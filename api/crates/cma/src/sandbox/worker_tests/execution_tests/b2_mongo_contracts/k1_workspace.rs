@@ -12,7 +12,11 @@ pub(in crate::sandbox::worker_tests) async fn active_workspace_policy_fixture(
     let at = layer2_core::now_rfc3339();
     let ctx = admit(&store, harness.create().await, &at).await;
     assert_eq!(
-        store.begin_cold_create_allocation(&ctx).await.unwrap(),
+        store
+            .core()
+            .begin_cold_create_allocation(&ctx)
+            .await
+            .unwrap(),
         cma_core_store::guarded::TransitionOutcome::Applied,
     );
     let mut parent = store.read_executing_create(&ctx).await.unwrap().unwrap();
@@ -23,7 +27,13 @@ pub(in crate::sandbox::worker_tests) async fn active_workspace_policy_fixture(
     parent.revision += 1;
     assert_eq!(
         store
-            .save_cold_create_progress(&ctx, revision, &parent)
+            .core()
+            .save_cold_create_progress(
+                &ctx,
+                revision,
+                &parent,
+                crate::store::sandbox_replacement_fields
+            )
             .await
             .unwrap(),
         cma_core_store::guarded::TransitionOutcome::Applied,

@@ -151,7 +151,7 @@ impl SandboxReceiverCustody for NoReceiver {
         _: &WorkScope<'_>,
         claim: &OperationContext,
     ) -> Result<Option<SandboxOperationAuthority>, SandboxStoreError> {
-        if self.store.confirm_unbound_cold_create(claim).await? {
+        if self.store.core().confirm_unbound_cold_create(claim).await? {
             return Ok(Some(SandboxOperationAuthority::UndispatchedCreate {
                 valid_until: tokio::time::Instant::now() + Duration::from_secs(3),
             }));
@@ -260,7 +260,11 @@ pub(in crate::sandbox::worker_tests) async fn assert_expired_cold_create_uses_ex
         assert!(claim.owner_epoch > 0);
         if scenario == FirstSweep::RecordedDispatch {
             assert_eq!(
-                store.begin_cold_create_allocation(&claim).await.unwrap(),
+                store
+                    .core()
+                    .begin_cold_create_allocation(&claim)
+                    .await
+                    .unwrap(),
                 cma_core_store::guarded::TransitionOutcome::Applied,
             );
         }

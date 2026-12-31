@@ -53,7 +53,14 @@ impl SandboxWorker {
         confirmed_dispatch(
             ctx,
             store
-                .save_dispatched_home(ctx, revision, parent, ack.as_ref())
+                .core()
+                .save_dispatched_home(
+                    ctx,
+                    revision,
+                    parent,
+                    ack.as_ref(),
+                    crate::store::sandbox_replacement_fields,
+                )
                 .await,
         )
     }

@@ -1,13 +1,12 @@
 //! Check detached Create receiver custody on MongoDB in both phases.
 
-use super::super::{
-    cold_home_dispatch, sandbox_phase_filter, MongoSandboxStore, OperationContext, Sandbox,
-    SandboxStoreError, HOME_DISPATCH,
-};
+use super::super::{MongoSandboxStore, OperationContext, Sandbox, SandboxStoreError};
 use crate::sandbox::worker::fenced_timeout::{RollbackCause, TimeoutPersistence};
 use crate::store::sandbox_mongo_integration_tests::{native_home_fixture::native_home, sandbox};
 use crate::store::warm_pools_v2::adapter_contract::DetachedHomeAuthority;
+use crate::store::work_schema::sandbox_phase_filter;
 use cma_core_store::create_rollback::cold_receiver::cold_create_receiver_from_row;
+use cma_core_store::create_rollback::home_dispatch::{cold_home_dispatch, HOME_DISPATCH};
 use cma_core_store::create_rollback::terminal_receipt::DETACHED_AUTHORITY;
 use cma_core_store::guarded::TransitionOutcome;
 use layer2_core::sandbox::lifecycle::OpExecPhase;
@@ -78,6 +77,7 @@ async fn wpv2_detached_create_receiver_requires_exact_authority_in_both_phases()
     store.sandboxes.insert_one(row).await.unwrap();
     assert_eq!(
         store
+            .core()
             .begin_journaled_cold_create_allocation(&ctx)
             .await
             .unwrap(),
@@ -135,7 +135,13 @@ async fn wpv2_detached_create_receiver_requires_exact_authority_in_both_phases()
     });
     assert_eq!(
         store
-            .save_cold_create_progress(&ctx, revision, &bound)
+            .core()
+            .save_cold_create_progress(
+                &ctx,
+                revision,
+                &bound,
+                crate::store::sandbox_replacement_fields
+            )
             .await
             .unwrap(),
         TransitionOutcome::Applied

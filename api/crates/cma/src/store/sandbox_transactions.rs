@@ -22,7 +22,6 @@ use mongodb::options::ReadConcern;
 
 pub(in crate::store) mod atomic_retire;
 pub(in crate::store) mod atomic_update;
-pub(crate) mod cold_allocation_custody;
 mod command_revival;
 mod commit;
 #[cfg(test)]

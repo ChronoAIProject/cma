@@ -1,8 +1,5 @@
 //! Atomically publish the qualified create rollback and its child outcomes.
-use super::{
-    create_publication_at, create_slot_release, matches_prepared_workspace,
-    record_create_rollback_debts, settle_create_work, CREATE_PUBLICATION_AT,
-};
+use super::{create_slot_release, record_create_rollback_debts};
 use crate::sandbox::worker::fenced_timeout::{
     Confirmed, OperationContext, QuiescenceProof, RollbackCause,
 };
@@ -11,6 +8,9 @@ use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_core_store::create_progress::{
+    matches_prepared_workspace, settle_create_work, CREATE_PUBLICATION_AT,
+};
 use cma_core_store::create_rollback::rollback_home::{
     confirm_rollback_replay, confirm_unknown_rollback, verify_rollback_home,
 };
@@ -115,7 +115,7 @@ impl MongoSandboxStore {
         if (ctx.lease.op_kind == MajorOpKind::ClaimPreparedSandbox) != startup.is_some() {
             return Err(SandboxStoreError::Conflict);
         }
-        let committed_at = create_publication_at(self, ctx, at).await?;
+        let committed_at = self.core().create_publication_at(ctx, at).await?;
         let at = committed_at.as_str();
         let mut failed = parent.clone();
         bind_rollback_home(

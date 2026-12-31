@@ -281,13 +281,13 @@ pub(crate) use sandbox_transactions::atomic_update::{
     ImageUpdateBatchDispatch, ImageUpdateEffect, ImageUpdatePermit, ImageUpdatePublication,
     ImageUpdateReopenChanges, ImageUpdateRows, ImageUpdateTargetFinality,
 };
-pub(crate) use sandbox_transactions::cold_allocation_custody::V2ExecutingHomeRecovery;
 pub(crate) use sandbox_transactions::{LostIssuance, OwnedLeaseRenewal};
 mod sandbox_unpublished_recovery;
 pub(crate) mod sandbox_usage;
 pub(crate) mod sandbox_usage_export;
 mod sandbox_worker_store;
 mod sandboxes;
+pub(crate) use sandboxes::sandbox_replacement_fields;
 #[cfg(test)]
 mod sandboxes_tests;
 pub(crate) mod schema;

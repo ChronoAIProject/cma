@@ -35,7 +35,7 @@ use super::{
 use crate::sandbox::worker::fenced_timeout::{
     OperationContext, OperationResource, QuiescenceTarget,
 };
-use crate::store::sandbox_admission::atomic_create::cold_allocation_dispatch;
+use cma_core_store::create_rollback::create_allocation_dispatch::cold_allocation_dispatch;
 
 pub(super) fn profile_sha256() -> String {
     "a".repeat(64)

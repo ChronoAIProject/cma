@@ -72,7 +72,11 @@ pub(super) async fn cold_home_reply_loss_recovers_the_original_scoped_allocation
         let at = sandbox.created_at.clone();
         let binding = bootstrap::stage_binding(&database, &*custody, &mut sandbox, &at).await;
         let ctx = bootstrap::admit_with_binding(&store, sandbox, &at, Some(&binding)).await;
-        store.begin_cold_create_allocation(&ctx).await.unwrap();
+        store
+            .core()
+            .begin_cold_create_allocation(&ctx)
+            .await
+            .unwrap();
         let mut parent = store.read_executing_create(&ctx).await.unwrap().unwrap();
         let mut home = fixture_home(&ctx.sandbox_id);
         let original = home.attachment().unwrap();
@@ -85,7 +89,13 @@ pub(super) async fn cold_home_reply_loss_recovers_the_original_scoped_allocation
         parent.revision += 1;
         assert_eq!(
             store
-                .save_cold_create_progress(&ctx, revision, &parent)
+                .core()
+                .save_cold_create_progress(
+                    &ctx,
+                    revision,
+                    &parent,
+                    crate::store::sandbox_replacement_fields
+                )
                 .await
                 .unwrap(),
             cma_core_store::guarded::TransitionOutcome::Applied,
@@ -254,7 +264,11 @@ pub(super) async fn third_crash_releases_owner_slot_with_both_debts() {
     let at = layer2_core::now_rfc3339();
     let mut context = admit(&store, sandbox, &at).await;
     let id = context.sandbox_id.clone();
-    store.begin_cold_create_allocation(&context).await.unwrap();
+    store
+        .core()
+        .begin_cold_create_allocation(&context)
+        .await
+        .unwrap();
     let mut parent = store
         .read_executing_create(&context)
         .await
@@ -267,7 +281,13 @@ pub(super) async fn third_crash_releases_owner_slot_with_both_debts() {
     parent.revision += 1;
     assert_eq!(
         store
-            .save_cold_create_progress(&context, revision, &parent)
+            .core()
+            .save_cold_create_progress(
+                &context,
+                revision,
+                &parent,
+                crate::store::sandbox_replacement_fields
+            )
             .await
             .unwrap(),
         cma_core_store::guarded::TransitionOutcome::Applied,

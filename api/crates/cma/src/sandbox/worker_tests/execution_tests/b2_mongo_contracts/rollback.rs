@@ -310,7 +310,11 @@ pub(super) async fn verify_create_rollback(
     }
     admitted.work.execution = Some(Default::default());
     let ctx = bootstrap::admit_with_binding(&store, admitted, &now, binding.as_ref()).await;
-    store.begin_cold_create_allocation(&ctx).await.unwrap();
+    store
+        .core()
+        .begin_cold_create_allocation(&ctx)
+        .await
+        .unwrap();
     let mut parent = store.read_executing_create(&ctx).await.unwrap().unwrap();
     let home = fixture_home(&id);
     let attachment = home.attachment().unwrap();
@@ -321,7 +325,13 @@ pub(super) async fn verify_create_rollback(
     parent.revision += 1;
     assert_eq!(
         store
-            .save_cold_create_progress(&ctx, revision, &parent)
+            .core()
+            .save_cold_create_progress(
+                &ctx,
+                revision,
+                &parent,
+                crate::store::sandbox_replacement_fields
+            )
             .await
             .unwrap(),
         cma_core_store::guarded::TransitionOutcome::Applied

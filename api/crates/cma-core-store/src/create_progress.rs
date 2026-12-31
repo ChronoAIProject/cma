@@ -1,405 +1,332 @@
 //! Guarded observations and dispatch markers for a cold create.
-use super::*;
 
-#[path = "progress/save.rs"]
-mod save;
-#[cfg(test)]
-impl MongoSandboxStore {
-    pub(crate) async fn stage_prepared_create_fixture(
-        &self,
-        parent: &layer2_core::sandbox::Sandbox,
-        at: &str,
-        commit: bool,
-    ) -> crate::sandbox::worker::fenced_timeout::OperationContext {
-        use crate::store::sandbox_admission::atomic_create::{
-            create_admission_context, insert_create_with_guard,
-        };
-        use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
-        use crate::store::transaction_terminal::GuardedTerminal as _;
-        use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionName};
+pub mod cold_allocation;
+#[doc(hidden)]
+pub mod cold_allocation_rules;
+#[doc(hidden)]
+pub mod rules;
+pub mod save;
 
-        let admitted_at = mongodb::bson::DateTime::now();
-        let ctx = create_admission_context(self, parent, true, None, admitted_at).unwrap();
-        let name = SandboxAdmissionName::Allocate(parent.name.clone());
-        let input = SandboxAdmission::new(parent.clone(), name.clone(), 1, at.to_owned()).unwrap();
-        let row = crate::store::sandboxes::admitted_sandbox_document(
-            parent,
-            0,
-            &name,
-            &input.admission_fingerprint,
-        )
-        .unwrap();
-        let mut session = self.client.start_session().await.unwrap();
-        start_transaction(&mut session).await.unwrap();
-        assert!(insert_create_with_guard(
-            self,
-            &mut session,
-            parent,
-            &ctx,
-            row,
-            None,
-            admitted_at.timestamp_millis()
-        )
-        .await
-        .is_ok());
-        assert!(self
-            .stage_prepared_create_children(parent, &ctx, None, at, &mut session)
-            .await
-            .is_ok());
-        if commit {
-            assert!(matches!(
-                commit_transaction(&mut session).await,
-                CommitOutcome::Committed
-            ));
-        } else {
-            session.abort_guarded().await.unwrap();
-        }
-        ctx
-    }
-}
+use self::rules::{
+    agent_is_unpublished, prepared_workspace_is_own, publication_time, published_profile,
+    rollback_window, settled_work, undispatched_step, CreateWork, PreparedLease, PublishedProfile,
+    StartingAgent, UndispatchedStep,
+};
+use crate::create_rollback::cold_receiver::ALLOCATION_DISPATCH;
+use crate::create_rollback::create_allocation_dispatch::{
+    cold_allocation_dispatch, journaled_cold_allocation_dispatch,
+};
+use crate::create_rollback::home_dispatch::{
+    unbound_original, HOME_ACK, HOME_DISPATCH, HOME_SINGLE_SEND_ORIGIN,
+};
+use crate::create_rollback::home_dispatch_rules::home_send_window;
+use crate::create_rollback::matches_prepared_agent;
+use crate::create_rollback::terminal_receipt::DETACHED_AUTHORITY;
+use crate::create_rollback::V2_CLAIM_GUARD;
+use crate::guarded::{transition_with_fence_where, GuardedWriteError, TransitionOutcome};
+use crate::work_schema::numbered_phase::operation_phase_filter;
+use crate::CoreStore;
+use cma_kit_mongo::signed;
+use cma_operation_runner::fenced_timeout::OperationContext;
+use cma_sandbox_domain::OpExecPhase;
+use layer2_core::profiles::{content_digest, AgentProfileSnapshot};
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
+use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::sandbox::{Agent, Sandbox, SandboxWorkState};
+use mongodb::bson::{self, doc, Document};
+use mongodb::options::ReadConcern;
 
-#[cfg(test)]
-pub(in crate::store) fn retirement_slot_release() -> mongodb::bson::Document {
-    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+/// Stored time at which a finished Create published its result.
+pub const CREATE_PUBLICATION_AT: &str = "op_create_publication_at";
 
-    let lease = ActiveOpLease::successor(
-        None,
-        "fixture-retire".into(),
-        MajorOpKind::RetireSandbox,
-        "fixture-member".into(),
-        0,
-    )
-    .unwrap();
-    doc! {"$set": {
-        "owner_slot_released": true,
-        "owner_slot_release_origin": {"op_id": &lease.op_id, "op_fence": 1_i64},
-        "op_lease": mongodb::bson::serialize_to_document(&lease).unwrap(),
-    }}
-}
-
-impl MongoSandboxStore {
+impl CoreStore {
     /// A fenced unbound Home prevents compute dispatch. After the original
     /// deadline its sole PVC request may still be outstanding and needs a debt.
-    pub(crate) async fn confirm_undispatched_create_rollback(
+    // formal: blocked — Read the held row of a Create in rollback, then the pool claims of an unbound Home. | MongoDB driver and BSON | Decided by create_progress::rules::rollback_window, create_progress::rules::undispatched_step and create_progress::cold_allocation_rules::claim_is_absent. | create_progress::an_unanswered_read_confirms_nothing
+    pub async fn confirm_undispatched_create_rollback(
         &self,
         ctx: &OperationContext,
     ) -> Result<bool, SandboxStoreError> {
         let plain = cold_allocation_dispatch(ctx)?;
-        if ctx.lease.phase != OpExecPhase::FencingRollback {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let authority =
-            sandbox_phase_filter("provisioning", ctx, OpExecPhase::FencingRollback, true)?;
-        let origin = signed(ctx.lease.originating_fence(), "originating_fence")
-            .map_err(SandboxStoreError::Corrupt)?;
-        let dispatch = format!("${ALLOCATION_DISPATCH}");
+        let window = rollback_window(ctx.lease.phase).ok_or(SandboxStoreError::Conflict)?;
         let row = self
-            .sandboxes
-            .find_one(doc! {"$and": [
-                authority,
-                {"$expr": {"$and": [
-                    {"$eq": [
-                        {"$ifNull": ["$op_lease.admitted_fence", "$op_lease.op_fence"]},
-                        origin,
-                    ]},
-                    {"$or": [
-                        {"$and": [
-                            {"$eq": [{"$type": &dispatch}, "missing"]},
-                            {"$in": [{"$type": "$record.lifecycle.home"}, ["missing", "null"]]},
-                        ]},
-                        {"$and": [
-                            {"$eq": [dispatch, {"$literal": plain}]},
-                            {"$or":[
-                                {"$eq": [{"$type": "$op_create_home_ack"}, "object"]},
-                                {"$gte": [{"$toLong":"$$NOW"}, "$op_lease.deadline_at_ms"]},
-                            ]},
-                            {"$eq": [{"$type": "$op_create_provider_posts"}, "missing"]},
-                        ]},
-                    ]},
-                    {"$eq": [{"$type": "$warm_pool_v2_claim_guard"}, "missing"]},
-                    {"$eq": [{"$type": "$warm_pool_v2_detached_authority"}, "missing"]},
-                    {"$in": [{"$type": "$record.runtime"}, ["missing", "null"]]},
-                ]}},
-            ]})
+            .sandboxes()
+            .find_one(undispatched_rollback(ctx, plain, window)?)
             .projection(doc! {ALLOCATION_DISPATCH:1, HOME_DISPATCH:1, HOME_SINGLE_SEND_ORIGIN:1, HOME_ACK:1, "owner":1, "record.lifecycle.home":1})
-            .read_concern(mongodb::options::ReadConcern::majority())
+            .read_concern(ReadConcern::majority())
             .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-        let Some(row) = row else { return Ok(false) };
-        if !row.contains_key(ALLOCATION_DISPATCH) {
-            return Ok(true);
+            .map_err(unavailable)?;
+        let has_marker = row
+            .as_ref()
+            .map(|row| row.contains_key(ALLOCATION_DISPATCH));
+        let row = row.unwrap_or_default();
+        match undispatched_step(has_marker, || {
+            unbound_original(&row, ctx).map(|original| original.is_some())
+        })? {
+            UndispatchedStep::Refuse => Ok(false),
+            UndispatchedStep::Confirm => Ok(true),
+            UndispatchedStep::ReadClaims => {
+                let owner = row
+                    .get_str("owner")
+                    .map_err(|_| SandboxStoreError::Conflict)?;
+                self.pool_claim_is_absent(ctx, owner).await
+            }
         }
-        if unbound_original(&row, ctx)?.is_none() {
-            return Ok(false);
-        }
-        let owner = row
-            .get_str("owner")
-            .map_err(|_| SandboxStoreError::Conflict)?;
-        Ok(!self
-            .has_existing_v2_claim_guard_or_lease(ctx, owner)
-            .await?)
     }
 
     /// A single majority-acknowledged CAS records possible provider dispatch.
-    pub(crate) async fn begin_cold_create_allocation(
+    // formal: blocked — Record the plain dispatch marker. | MongoDB driver | No choice here. record_cold_dispatch decides. | create_progress::only_an_executing_create_records_its_dispatch
+    pub async fn begin_cold_create_allocation(
         &self,
         ctx: &OperationContext,
     ) -> Result<TransitionOutcome, SandboxStoreError> {
-        self.record_cold_dispatch(
-            ctx,
-            ALLOCATION_DISPATCH,
-            cold_allocation_dispatch(ctx)?,
-            doc! {},
-        )
-        .await
+        self.record_cold_dispatch(ctx, cold_allocation_dispatch(ctx)?)
+            .await
     }
 
     /// Start the first dispatch with the one-send provider protocol.
     /// Older executing writers require the exact unversioned marker.
-    pub(crate) async fn begin_journaled_cold_create_allocation(
+    // formal: blocked — Record the dispatch marker of the one-send protocol. | MongoDB driver | No choice here. record_cold_dispatch decides. | create_progress::only_an_executing_create_records_its_dispatch
+    pub async fn begin_journaled_cold_create_allocation(
         &self,
         ctx: &OperationContext,
     ) -> Result<TransitionOutcome, SandboxStoreError> {
-        self.record_cold_dispatch(
-            ctx,
-            ALLOCATION_DISPATCH,
-            journaled_cold_allocation_dispatch(ctx)?,
-            doc! {},
-        )
-        .await
+        self.record_cold_dispatch(ctx, journaled_cold_allocation_dispatch(ctx)?)
+            .await
     }
 
+    // formal: blocked — Write the marker once, before the deadline and without a runtime. | MongoDB driver and BSON | Decided by create_rollback::home_dispatch_rules::home_send_window. | create_progress::only_an_executing_create_records_its_dispatch
     async fn record_cold_dispatch(
         &self,
         ctx: &OperationContext,
-        field: &str,
         intent: Document,
-        effect: Document,
     ) -> Result<TransitionOutcome, SandboxStoreError> {
-        if ctx.lease.phase != OpExecPhase::Executing {
-            return Err(SandboxStoreError::InvalidTransaction(
+        let window =
+            home_send_window(ctx.lease.phase).ok_or(SandboxStoreError::InvalidTransaction(
                 "create allocation dispatch requires an executing lease",
-            ));
-        }
-        let marker = format!("${field}");
-        let authority = sandbox_phase_filter("provisioning", ctx, OpExecPhase::Executing, true)?;
-        let envelope = doc! {
-            "$and": [
-                authority,
-                effect,
-                {"$expr": {"$and": [
-                    {"$in": [{"$type": "$record.runtime"}, ["missing", "null"]]},
-                    {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]},
-                    {"$or": [
-                        {"$eq": [{"$type": &marker}, "missing"]},
-                        {"$eq": [&marker, {"$literal": &intent}]},
-                    ]},
-                ]}},
-            ],
-        };
-        let update = doc! {"$set": {field: intent}};
-        let unavailable =
-            |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
-        let mut tx = self.client.start_session().await.map_err(unavailable)?;
+            ))?;
+        let envelope = open_dispatch(ctx, &intent, window)?;
+        let mut session = self
+            .sandboxes()
+            .client()
+            .start_session()
+            .await
+            .map_err(unavailable)?;
         transition_with_fence_where(
-            &self.sandboxes,
-            &mut tx,
+            &self.sandboxes(),
+            &mut session,
             ctx.sandbox_id.as_str(),
             ctx.lease.op_fence,
             "provisioning",
             envelope,
-            update,
+            doc! {"$set": {ALLOCATION_DISPATCH: intent}},
         )
         .await
-        .map_err(|error| match error {
-            GuardedWriteError::Mongo(error) => unavailable(error),
-            GuardedWriteError::Invalid(message) => SandboxStoreError::Corrupt(message),
-        })
+        .map_err(refused_write)
+    }
+
+    /// Recover the actual timestamp of the committed result so B1 can compare
+    /// the same mutation and companion receipt when the caller retries.
+    // formal: blocked — Read the time of the committed result of this operation. | MongoDB driver and BSON | Decided by create_progress::rules::publication_time. | create_progress::an_unanswered_read_confirms_nothing
+    pub async fn create_publication_at(
+        &self,
+        ctx: &OperationContext,
+        proposed: &str,
+    ) -> Result<String, SandboxStoreError> {
+        let row = self
+            .sandboxes()
+            .find_one(committed_publication(ctx)?)
+            .projection(doc! {CREATE_PUBLICATION_AT: 1})
+            .read_concern(ReadConcern::majority())
+            .await
+            .map_err(unavailable)?;
+        let stored = row.as_ref().map(|row| row.get_str(CREATE_PUBLICATION_AT));
+        publication_time(stored, proposed)
+            .map(str::to_owned)
+            .map_err(corrupt)
     }
 }
 
-/// Recover the actual timestamp of the committed result so B1 can compare
-/// the same mutation and companion receipt when the caller retries.
-pub(in crate::store) async fn create_publication_at(
-    store: &MongoSandboxStore,
+/// The held row of a Create in rollback whose compute was never dispatched.
+// formal: blocked — Name the row without a runtime, a guard and an open Home request. | BSON | Decided by create_progress::rules::rollback_window. The caller passes its comparison. | create_progress::an_unanswered_send_counts_from_the_deadline
+pub fn undispatched_rollback(
     ctx: &OperationContext,
-    proposed: &str,
-) -> Result<String, SandboxStoreError> {
+    plain: Document,
+    window: &str,
+) -> Result<Document, SandboxStoreError> {
+    let authority =
+        operation_phase_filter("provisioning", ctx, OpExecPhase::FencingRollback, true)?;
+    let origin = signed(ctx.lease.originating_fence(), "originating_fence")
+        .map_err(SandboxStoreError::Corrupt)?;
+    let dispatch = format!("${ALLOCATION_DISPATCH}");
+    Ok(doc! {"$and": [
+        authority,
+        {"$expr": {"$and": [
+            {"$eq": [
+                {"$ifNull": ["$op_lease.admitted_fence", "$op_lease.op_fence"]},
+                origin,
+            ]},
+            {"$or": [
+                {"$and": [
+                    {"$eq": [{"$type": &dispatch}, "missing"]},
+                    {"$in": [{"$type": "$record.lifecycle.home"}, ["missing", "null"]]},
+                ]},
+                {"$and": [
+                    {"$eq": [dispatch, {"$literal": plain}]},
+                    {"$or":[
+                        {"$eq": [{"$type": format!("${HOME_ACK}")}, "object"]},
+                        {window: [{"$toLong":"$$NOW"}, "$op_lease.deadline_at_ms"]},
+                    ]},
+                    {"$eq": [{"$type": "$op_create_provider_posts"}, "missing"]},
+                ]},
+            ]},
+            {"$eq": [{"$type": format!("${V2_CLAIM_GUARD}")}, "missing"]},
+            {"$eq": [{"$type": format!("${DETACHED_AUTHORITY}")}, "missing"]},
+            {"$in": [{"$type": "$record.runtime"}, ["missing", "null"]]},
+        ]}},
+    ]})
+}
+
+/// The held row that has no dispatch or exactly this one.
+// formal: blocked — Name the row without a runtime, before its deadline, with no marker or the same one. | BSON | Decided by create_rollback::home_dispatch_rules::home_send_window. The caller passes its comparison. | create_progress::a_dispatch_is_recorded_once
+pub fn open_dispatch(
+    ctx: &OperationContext,
+    intent: &Document,
+    window: &str,
+) -> Result<Document, SandboxStoreError> {
+    let marker = format!("${ALLOCATION_DISPATCH}");
+    let authority = operation_phase_filter("provisioning", ctx, OpExecPhase::Executing, true)?;
+    Ok(doc! {
+        "$and": [
+            authority,
+            {"$expr": {"$and": [
+                {"$in": [{"$type": "$record.runtime"}, ["missing", "null"]]},
+                {window: [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]},
+                {"$or": [
+                    {"$eq": [{"$type": &marker}, "missing"]},
+                    {"$eq": [&marker, {"$literal": intent}]},
+                ]},
+            ]}},
+        ],
+    })
+}
+
+/// The row whose terminal belongs to this operation.
+// formal: blocked — Name the operation, its current fence and the fence of its result. | BSON | No choice here. | create_progress::a_retry_keeps_the_committed_time
+pub fn committed_publication(ctx: &OperationContext) -> Result<Document, SandboxStoreError> {
     let fence = signed(ctx.lease.op_fence, "op_fence").map_err(SandboxStoreError::Corrupt)?;
-    let row = store
-        .sandboxes
-        .find_one(doc! {
-            "_id": ctx.sandbox_id.as_str(),
-            "op_lease.op_id": &ctx.lease.op_id,
-            "op_lease.op_fence": fence,
-            "op_terminal_result.op_fence": fence,
-        })
-        .projection(doc! {CREATE_PUBLICATION_AT: 1})
-        .read_concern(mongodb::options::ReadConcern::majority())
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-    let Some(row) = row else {
-        return Ok(proposed.to_owned());
+    Ok(doc! {
+        "_id": ctx.sandbox_id.as_str(),
+        "op_lease.op_id": &ctx.lease.op_id,
+        "op_lease.op_fence": fence,
+        "op_terminal_result.op_fence": fence,
+    })
+}
+
+/// End the scheduling of a Create that published its result.
+// formal: core — Move the scheduling state through the rule and store its result. | Layer 2 Sandbox aggregate | Every field of the state goes through the rule. | create_progress::rules::settled_work
+pub fn settle_create_work(sandbox: &mut Sandbox, at: &str) {
+    let work = &mut sandbox.work;
+    let settled = settled_work(
+        CreateWork {
+            authority_protocol: work.authority_protocol.take(),
+            execution: work.execution.take(),
+            prepared_installation_digest: work.prepared_installation_digest.take(),
+            retirement_credential_recovery: work.retirement_credential_recovery.take(),
+            ready_at: std::mem::take(&mut work.ready_at),
+            next_fence: work.next_fence,
+            attempts: work.attempts,
+            lease: work.lease.take(),
+        },
+        at.to_owned(),
+    );
+    *work = SandboxWorkState {
+        authority_protocol: settled.authority_protocol,
+        execution: settled.execution,
+        prepared_installation_digest: settled.prepared_installation_digest,
+        retirement_credential_recovery: settled.retirement_credential_recovery,
+        ready_at: settled.ready_at,
+        next_fence: settled.next_fence,
+        attempts: settled.attempts,
+        lease: settled.lease,
     };
-    row.get_str(CREATE_PUBLICATION_AT)
-        .map(str::to_owned)
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
 }
 
-pub(in crate::store) fn settle_create_work(sandbox: &mut Sandbox, at: &str) {
-    let mut settled = layer2_core::sandbox::SandboxWorkState::settled(at.to_owned());
-    settled.execution = sandbox.work.execution;
-    settled.authority_protocol = sandbox.work.authority_protocol;
-    settled.prepared_installation_digest = sandbox.work.prepared_installation_digest.take();
-    settled.next_fence = sandbox.work.next_fence;
-    sandbox.work = settled;
-}
-
-pub(in crate::store) fn matches_prepared_workspace(
-    ctx: &OperationContext,
-    lease: &ActiveOpLease,
-) -> bool {
-    let expected_fence = prepared_workspace_predecessor(ctx);
-    lease.op_id
-        == ctx
-            .keys()
+// formal: core — Compare the held lease with the derived operation of the prepared Workspace. | Runner OperationContext and derived operation key | The key tree derives the operation name. | create_progress::rules::prepared_workspace_is_own
+pub fn matches_prepared_workspace(ctx: &OperationContext, lease: &ActiveOpLease) -> bool {
+    prepared_workspace_is_own(
+        PreparedLease {
+            operation_id: &lease.op_id,
+            kind: lease.op_kind,
+            fence: lease.op_fence,
+            origin_fence: lease.originating_fence(),
+            phase: lease.phase,
+        },
+        ctx.keys()
             .supervisor_operation_key("prepared-workspace")
-            .as_str()
-        && lease.op_kind == MajorOpKind::CreateWorkspace
-        && lease.op_fence == expected_fence
-        && lease.originating_fence() == expected_fence
-        && lease.phase == OpExecPhase::Executing
+            .as_str(),
+        ctx.lease.originating_fence(),
+    )
 }
-
-use cma_core_store::create_rollback::matches_prepared_agent;
 
 /// A prepared child publishes Ready only from its untouched admitted startup.
-pub(in crate::store) fn matches_unpublished_prepared_agent(
-    agent: &layer2_core::sandbox::Agent,
-    lease: &ActiveOpLease,
-) -> bool {
-    matches_prepared_agent(agent, lease)
-        && agent.status == layer2_core::sandbox::AgentStatus::Starting
-        && agent.requested_stop_reason.is_none()
-        && agent.conversation.conversation_id.is_none()
-        && agent.conversation.runtime_generation.is_none()
+// formal: core — Judge the lease and the untouched start of a prepared Agent. | Layer 2 Agent aggregate | matches_prepared_agent judges the lease. | create_progress::rules::agent_is_unpublished
+pub fn matches_unpublished_prepared_agent(agent: &Agent, lease: &ActiveOpLease) -> bool {
+    agent_is_unpublished(
+        StartingAgent {
+            status: agent.status,
+            stop_requested: agent.requested_stop_reason.is_some(),
+            has_conversation: agent.conversation.conversation_id.is_some(),
+            has_runtime_generation: agent.conversation.runtime_generation.is_some(),
+        },
+        || matches_prepared_agent(agent, lease),
+    )
 }
 
-pub(in crate::store) fn read_prepared_publication_agent(
+/// The retained first-command binding still names the admitted profile.
+/// Check the publication's profile before the shared reader hydrates it.
+// formal: blocked — Decode the stored profile and compare it before the Agent is read. | BSON and Serde | Decided by create_progress::rules::published_profile. | create_progress::a_published_agent_keeps_its_profile
+pub fn read_prepared_publication_agent(
     row: &Document,
-    expected: &layer2_core::profiles::AgentProfileSnapshot,
-) -> Result<layer2_core::sandbox::Agent, SandboxStoreError> {
-    // The retained first-command binding still names the admitted profile.
-    // Check the publication's profile before the shared reader hydrates it.
+    expected: &AgentProfileSnapshot,
+    read_agent: impl FnOnce(&Document) -> Result<Agent, SandboxStoreError>,
+) -> Result<Agent, SandboxStoreError> {
     let profile = row
         .get_document("record")
         .and_then(|record| record.get_document("profile"))
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    let profile: layer2_core::profiles::AgentProfileSnapshot =
-        mongodb::bson::deserialize_from_document(profile.clone())
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    if &profile != expected {
-        let digest = layer2_core::profiles::content_digest(&profile.content)
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        if profile.digest != digest {
-            return Err(SandboxStoreError::Corrupt(
-                "Agent profile digest disagrees with its content".into(),
-            ));
-        }
-        return Err(SandboxStoreError::Conflict);
+        .map_err(corrupt)?;
+    let profile: AgentProfileSnapshot =
+        bson::deserialize_from_document(profile.clone()).map_err(corrupt)?;
+    let compared = published_profile(
+        &profile,
+        expected,
+        |stored, expected| stored == expected,
+        &profile.digest,
+        || content_digest(&profile.content).map_err(corrupt),
+    )?;
+    match compared {
+        PublishedProfile::Same => read_agent(row),
+        PublishedProfile::Changed => Err(SandboxStoreError::Conflict),
+        PublishedProfile::Corrupt => Err(SandboxStoreError::Corrupt(
+            "Agent profile digest disagrees with its content".into(),
+        )),
     }
-    crate::store::agents::read_agent(row)
 }
 
-#[cfg(test)]
-mod create_authority_tests {
-    use crate::sandbox::worker::fenced_timeout::{
-        OperationContext, OperationResource, QuiescenceTarget,
-    };
-    use crate::store::sandbox_admission::atomic_create::{
-        cold_allocation_dispatch, create_slot_release,
-    };
-    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-    use layer2_core::SandboxId;
-    use mongodb::bson::doc;
+// formal: blocked — Keep the text of the driver's error. | MongoDB driver error | No choice here. | create_progress::an_unanswered_read_confirms_nothing
+fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
+    SandboxStoreError::Unavailable(error.to_string())
+}
 
-    fn cold_create() -> OperationContext {
-        let sandbox_id = SandboxId("sbx_fixture_create".into());
-        OperationContext {
-            lease: ActiveOpLease::successor(
-                None,
-                "fixture-create".into(),
-                MajorOpKind::ProvisionSandbox,
-                "fixture-member".into(),
-                0,
-            )
-            .unwrap(),
-            quiescence_target: QuiescenceTarget::Allocation {
-                allocation_id: format!("sbx-{sandbox_id}"),
-                claim: None,
-                controller: None,
-            },
-            sandbox_id,
-            resource: OperationResource::Sandbox,
-            owner_epoch: 1,
-            runtime_generation: 1,
-            attempt: 0,
-        }
-    }
+// formal: blocked — Keep the text of the decoder's error. | BSON and Serde errors | No choice here. | create_progress::a_published_agent_keeps_its_profile
+fn corrupt(error: impl std::fmt::Display) -> SandboxStoreError {
+    SandboxStoreError::Corrupt(error.to_string())
+}
 
-    #[test]
-    fn prepared_workspace_rejects_a_foreign_operation_at_the_same_fence() {
-        let ctx = cold_create();
-        let expected = ctx.keys().supervisor_operation_key("prepared-workspace");
-        let mut lease = ActiveOpLease::successor(
-            None,
-            expected.to_string(),
-            MajorOpKind::CreateWorkspace,
-            "fixture-member".into(),
-            0,
-        )
-        .unwrap();
-        assert!(super::matches_prepared_workspace(&ctx, &lease));
-        lease.op_id = "foreign-workspace-operation".into();
-        assert!(!super::matches_prepared_workspace(&ctx, &lease));
-        lease.op_id = expected.to_string();
-        lease.phase = OpExecPhase::FencingRollback;
-        assert!(!super::matches_prepared_workspace(&ctx, &lease));
-        lease.phase = OpExecPhase::Executing;
-        let taken_over = lease.take_over("fixture-successor".into(), 6_000).unwrap();
-        assert!(!super::matches_prepared_workspace(&ctx, &taken_over));
-    }
-
-    #[test]
-    fn create_dispatch_and_slot_release_keep_the_original_fence() {
-        let original = cold_create();
-        let dispatch = cold_allocation_dispatch(&original).unwrap();
-        assert_eq!(
-            dispatch,
-            doc! {
-                "op_id": "fixture-create",
-                "origin_fence": 1_i64,
-                "allocation_id": "sbx-sbx_fixture_create",
-                "runtime_generation": 1_i64,
-            }
-        );
-        let mut successor = original.clone();
-        successor.lease = original
-            .lease
-            .take_over("fixture-successor".into(), 6_000)
-            .unwrap();
-        assert_eq!(cold_allocation_dispatch(&successor).unwrap(), dispatch);
-        assert!(create_slot_release(&successor).is_err());
-        successor.lease.phase = OpExecPhase::FencingRollback;
-        let release = create_slot_release(&successor).ok().unwrap();
-        assert_eq!(
-            release,
-            doc! {
-                "owner_slot_released": true,
-                "owner_slot_release_origin": {"op_id": "fixture-create", "op_fence": 1_i64},
-            }
-        );
-        successor.sandbox_id = SandboxId("sbx_other".into());
-        assert!(cold_allocation_dispatch(&successor).is_err());
+// formal: blocked — Keep the driver's error apart from an invalid write. | MongoDB driver error | No choice here. | create_progress::only_an_executing_create_records_its_dispatch
+fn refused_write(error: GuardedWriteError) -> SandboxStoreError {
+    match error {
+        GuardedWriteError::Mongo(error) => unavailable(error),
+        GuardedWriteError::Invalid(message) => SandboxStoreError::Corrupt(message),
     }
 }

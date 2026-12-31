@@ -139,7 +139,11 @@ async fn recover_installing_publication() {
             let original_fence = ctx.lease.op_fence;
             assert_eq!(original_fence, 1);
             assert_eq!(
-                store.begin_cold_create_allocation(&ctx).await.unwrap(),
+                store
+                    .core()
+                    .begin_cold_create_allocation(&ctx)
+                    .await
+                    .unwrap(),
                 TransitionOutcome::Applied,
             );
             let mut parent = store.read_executing_create(&ctx).await.unwrap().unwrap();
@@ -165,7 +169,13 @@ async fn recover_installing_publication() {
             parent.revision += 1;
             assert_eq!(
                 store
-                    .save_cold_create_progress(&ctx, revision, &parent)
+                    .core()
+                    .save_cold_create_progress(
+                        &ctx,
+                        revision,
+                        &parent,
+                        crate::store::sandbox_replacement_fields
+                    )
                     .await
                     .unwrap(),
                 TransitionOutcome::Applied,

@@ -1,269 +1,250 @@
-use crate::sandbox::worker::fenced_timeout::OperationContext;
-use crate::store::outbox_debts::{
-    DebtResource, Origin, PoolClaimCleanupPayload, RollbackClaimGuardState,
+//! Read what a cold Create sent, and prove that its one pool claim is gone.
+
+use super::cold_allocation_rules::{
+    allocation_is_read, claim_absence, claim_finality, claim_guard_is_read, claim_is_absent,
+    cleanup_is_own, cold_allocation, debt_origin_is_valid, first_send_is_open, send_is_recorded,
+    unbound_route, ClaimFinality, ClaimPost, CleanupOwner, ColdAllocation, GuardSettlement,
+    StoredMarker, UnboundRoute,
 };
-use crate::store::sandbox_admission::atomic_create::{
+use super::rules::rollback_window;
+use super::{corrupt, unavailable};
+use crate::create_rollback::cold_receiver::ALLOCATION_DISPATCH;
+use crate::create_rollback::create_allocation_dispatch::{
     cold_allocation_dispatch, cold_allocation_dispatch_forms, journaled_cold_allocation_dispatch,
 };
-use crate::store::warm_pools_v2::detached_home::{
-    V2ClaimGuardRecord, DETACHED_AUTHORITY, V2_CLAIM_GUARD,
-};
-use crate::store::warm_pools_v2::layer3_bridge::normalize_k8s_claim_name;
-use crate::store::work_schema::sandbox_phase_filter;
-use crate::store::MongoSandboxStore;
-use cma_core_store::sandbox_storage::executing_home_recovery::guard_matches_operation;
-use cma_service_migrations::{atomic_lifecycle::OUTBOX_DEBTS, warm_pool_v2::POOL_CLAIM_LEASES};
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use crate::create_rollback::terminal_receipt::DETACHED_AUTHORITY;
+use crate::create_rollback::{V2ClaimGuardRecord, V2_CLAIM_GUARD};
+use crate::sandbox_storage::executing_home_recovery::guard_matches_operation;
+use crate::work_schema::numbered_phase::operation_phase_filter;
+use crate::CoreStore;
+use cma_operation_runner::fenced_timeout::OperationContext;
+use cma_sandbox_domain::OpExecPhase;
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::{CompensationDebtKind, SubjectId};
+use layer2_core::{CompensationDebtKind, DeterministicKeyTree};
 use mongodb::bson::{self, doc, Document};
 use mongodb::options::{ReadConcern, ReadPreference};
+use std::future::Future;
+use std::time::Duration;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ColdAllocation {
-    Undispatched,
-    Recorded,
-}
+const OUTBOX_DEBTS: &str = "outbox_debts";
+const POOL_CLAIM_LEASES: &str = "pool_claim_leases";
+const PROVIDER_POSTS: &str = "op_create_provider_posts";
+const LINEARIZABLE_READ: Duration = Duration::from_secs(2);
 
+/// The cleanup of one pool claim that an older release recorded without a guard.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum V2ClaimPostFinality {
-    /// Journaled Create never recorded a Claim POST before Phase R fenced dispatch.
-    Unsent,
-    /// Provider definitively refused the original Claim POST (4xx).
-    Refused,
-    /// Original Claim POST observed this exact Kubernetes Claim UID.
-    Observed { claim_uid: String },
-    /// Plain allocation marker or unresolved Claim POST; 404 alone cannot prove absence.
-    Ambiguous,
+pub struct OlderClaimCleanup {
+    pub claim_key: String,
+    pub claim_name: String,
+    pub pool_id: String,
+    pub sandbox_id: String,
+    pub is_prepared_refill: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct V2ClaimGuardRollback {
-    pub(crate) guard: V2ClaimGuardRecord,
-    pub(crate) post_finality: V2ClaimPostFinality,
+/// The claim guard of a Create in rollback with everything the row records about its request.
+#[derive(Debug, Clone, PartialEq)]
+pub struct V2ClaimGuardRollback {
+    pub guard: V2ClaimGuardRecord,
+    /// The guard was read from a cleanup debt that is older than the guard itself.
+    pub pre_upgrade: bool,
+    /// The stored dispatch marker.
+    pub marker: Option<Document>,
+    /// The journaled form of the same dispatch.
+    pub journaled: Document,
+    /// The recorded answer of the provider to the claim request.
+    pub post: Option<Document>,
 }
 
-pub(crate) use cma_core_store::sandbox_storage::V2ExecutingHomeRecovery;
+impl V2ClaimGuardRollback {
+    /// What the held row proves about the one claim request.
+    // formal: blocked — Compare the stored marker and read the recorded answer. | BSON | Decided by create_progress::cold_allocation_rules::claim_finality. | cold_allocation::a_missing_answer_proves_nothing_alone
+    pub fn post_finality(&self) -> ClaimFinality<&str> {
+        claim_finality(
+            self.marker.as_ref(),
+            &self.journaled,
+            |stored, journaled| stored == journaled,
+            self.pre_upgrade,
+            self.post.as_ref().map(|post| ClaimPost {
+                refused: post.get_bool("refused").ok(),
+                claim_uid: post
+                    .get_document("object")
+                    .ok()
+                    .and_then(|object| object.get_str("uid").ok()),
+            }),
+        )
+    }
+}
 
-impl MongoSandboxStore {
+impl CoreStore {
     /// Qualify the exact cold operation for its first provider dispatch or undispatched rollback.
-    pub(crate) async fn confirm_unbound_cold_create(
+    // formal: blocked — Read the held row on the path of its phase. | MongoDB driver | Decided by create_progress::cold_allocation_rules::unbound_route and create_progress::cold_allocation_rules::first_send_is_open. | cold_allocation::a_foreign_create_is_refused_before_any_read
+    pub async fn confirm_unbound_cold_create(
         &self,
         ctx: &OperationContext,
     ) -> Result<bool, SandboxStoreError> {
-        if ctx.lease.phase == OpExecPhase::FencingRollback {
-            if ctx.owner_epoch == 0 || cold_allocation_dispatch(ctx).is_err() {
-                return Ok(false);
-            }
-            return self.confirm_undispatched_create_rollback(ctx).await;
+        match unbound_route(ctx.lease.phase, ctx.owner_epoch, || {
+            cold_allocation_dispatch(ctx).is_ok()
+        }) {
+            UnboundRoute::Refuse => Ok(false),
+            UnboundRoute::Rollback => self.confirm_undispatched_create_rollback(ctx).await,
+            UnboundRoute::Executing => Ok(first_send_is_open(
+                self.read_unbound_cold_allocation(ctx).await?,
+            )),
         }
-        Ok(self.read_unbound_cold_allocation(ctx).await? == Some(ColdAllocation::Undispatched))
     }
 
     /// Enter provider reconciliation for an exact recorded allocation while the executing claim lives.
-    pub(crate) async fn confirm_recorded_cold_allocation(
+    // formal: blocked — Read the dispatch of the held row. | MongoDB driver | Decided by create_progress::cold_allocation_rules::send_is_recorded. | cold_allocation::a_foreign_create_is_refused_before_any_read
+    pub async fn confirm_recorded_cold_allocation(
         &self,
         ctx: &OperationContext,
     ) -> Result<bool, SandboxStoreError> {
-        Ok(self.read_unbound_cold_allocation(ctx).await? == Some(ColdAllocation::Recorded))
+        Ok(send_is_recorded(
+            self.read_unbound_cold_allocation(ctx).await?,
+        ))
     }
 
-    pub(crate) async fn has_journaled_cold_allocation(
+    /// The held row records the journaled dispatch of this Create.
+    // formal: blocked — Find the held row with exactly the journaled marker. | MongoDB driver | No choice here. The filter holds the comparison. | cold_allocation::an_unanswered_read_proves_nothing
+    pub async fn has_journaled_cold_allocation(
         &self,
         ctx: &OperationContext,
     ) -> Result<bool, SandboxStoreError> {
-        self.confirm_journaled_create(ctx, doc! {}).await
+        let row = self
+            .sandboxes()
+            .find_one(journaled_create(ctx)?)
+            .projection(doc! {"_id": 1})
+            .read_concern(ReadConcern::linearizable())
+            .max_time(LINEARIZABLE_READ)
+            .await
+            .map_err(unavailable)?;
+        Ok(row.is_some())
     }
 
-    pub(crate) async fn confirm_unsent_journaled_create(
+    /// The journaled Create in rollback never sent a claim.
+    // formal: blocked — Find the untouched row, then the pool claims of its owner. | MongoDB driver and BSON | Decided by create_progress::rules::rollback_window and create_progress::cold_allocation_rules::claim_is_absent. | cold_allocation::an_unanswered_read_proves_nothing
+    pub async fn confirm_unsent_journaled_create(
         &self,
         ctx: &OperationContext,
     ) -> Result<bool, SandboxStoreError> {
-        if ctx.lease.phase != OpExecPhase::FencingRollback {
+        if rollback_window(ctx.lease.phase).is_none() {
             return Ok(false);
         }
-        let marker = journaled_cold_allocation_dispatch(ctx)?;
-        let phase = sandbox_phase_filter("provisioning", ctx, ctx.lease.phase, true)?;
         let Some(row) = self
-            .sandboxes
-            .find_one(doc! { "$and": [
-                phase,
-                doc! { "$expr": { "$and": [
-                    { "$eq": ["$op_create_allocation_dispatch", { "$literal": marker }] },
-                    { "$eq": [{ "$type": "$op_create_provider_posts" }, "missing"] },
-                    { "$eq": [{ "$type": format!("${V2_CLAIM_GUARD}") }, "missing"] },
-                    { "$eq": [{ "$type": format!("${DETACHED_AUTHORITY}") }, "missing"] },
-                    { "$in": [{ "$type": "$record.runtime" }, ["missing", "null"]] },
-                    { "$in": [{ "$type": "$record.lifecycle.home.native_pool.claim" }, ["missing", "null"]] },
-                ] } },
-            ] })
+            .sandboxes()
+            .find_one(unsent_journaled_create(ctx)?)
             .projection(doc! { "_id": 1, "owner": 1 })
             .read_concern(ReadConcern::linearizable())
-            .max_time(std::time::Duration::from_secs(2))
+            .max_time(LINEARIZABLE_READ)
             .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+            .map_err(unavailable)?
         else {
             return Ok(false);
         };
-        let owner_id = row
-            .get_str("owner")
-            .map_err(|_| SandboxStoreError::Corrupt("sandbox owner missing".into()))?;
         // Never mistake a pre-upgrade PoolClaimCleanup guard or claim lease for an unsent POST.
-        if self
-            .has_existing_v2_claim_guard_or_lease(ctx, owner_id)
-            .await?
-        {
-            return Ok(false);
-        }
-        Ok(true)
+        self.pool_claim_is_absent(ctx, stored_owner(&row)?).await
     }
 
-    pub(in crate::store) async fn has_existing_v2_claim_guard_or_lease(
+    /// Neither the lease of the claim nor its cleanup debt exists.
+    // formal: blocked — Read the lease of the claim first and its debt only without one. | MongoDB driver | Decided by create_progress::cold_allocation_rules::claim_is_absent and create_progress::cold_allocation_rules::debt_origin_is_valid. | cold_allocation::a_debt_names_its_origin
+    pub async fn pool_claim_is_absent(
         &self,
         ctx: &OperationContext,
         owner_id: &str,
     ) -> Result<bool, SandboxStoreError> {
         let claim_key = ctx.keys().pool_claim_lease_key();
         let debt_key = v2_claim_debt_key(ctx, owner_id)?;
-        let db = self.client.database(&self.sandboxes.namespace().db);
-        let lease_exists = db
+        let lease_exists = self
+            .database()
             .collection::<Document>(POOL_CLAIM_LEASES)
             .find_one(doc! { "_id": claim_key.as_str() })
             .projection(doc! { "_id": 1 })
             .selection_criteria(ReadPreference::Primary.into())
             .read_concern(ReadConcern::majority())
             .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+            .map_err(unavailable)?
             .is_some();
         if lease_exists {
-            return Ok(true);
+            return Ok(claim_is_absent(true, None));
         }
-        let guard_exists = db
+        let debt_exists = self
+            .database()
             .collection::<Document>(OUTBOX_DEBTS)
-            .find_one(doc! {
-                "$or": [
-                    { "_id": &debt_key },
-                    {
-                        "sandbox_id": ctx.sandbox_id.as_str(),
-                        "kind": CompensationDebtKind::PoolClaimCleanup.as_str(),
-                        "payload.claim_key": claim_key.as_str(),
-                    },
-                ]
-            })
+            .find_one(claim_cleanup(ctx, claim_key.as_str(), &debt_key))
             .projection(doc! { "_id": 1 })
             .selection_criteria(ReadPreference::Primary.into())
             .read_concern(ReadConcern::majority())
             .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+            .map_err(unavailable)?
             .is_some();
-        Ok(guard_exists)
-    }
-
-    pub(crate) async fn read_executing_v2_home_recovery(
-        &self,
-        ctx: &OperationContext,
-    ) -> Result<Option<V2ExecutingHomeRecovery>, SandboxStoreError> {
-        self.core().read_executing_v2_home_recovery(ctx).await
+        Ok(claim_is_absent(false, Some(debt_exists)))
     }
 
     /// Read a pre-adoption v2 Claim guard for Phase R rollback (supports both
     /// plain and journaled allocation markers, plus pre-upgrade outbox guards)
     /// together with durable provider send finality.
-    pub(crate) async fn read_v2_claim_guard_for_rollback(
+    // formal: blocked — Read the held row and its current guard, or the older cleanup debt without one. | MongoDB driver, BSON and Serde | Decided by create_progress::cold_allocation_rules::claim_guard_is_read and sandbox_storage::executing_home_recovery::rules::claim_guard_matches. | cold_allocation::a_foreign_create_is_refused_before_any_read
+    pub async fn read_v2_claim_guard_for_rollback(
         &self,
         ctx: &OperationContext,
+        decode_cleanup: impl FnOnce(&Document) -> Option<OlderClaimCleanup>,
     ) -> Result<Option<V2ClaimGuardRollback>, SandboxStoreError> {
-        if ctx.lease.op_kind != MajorOpKind::ProvisionSandbox
-            || ctx.lease.phase != OpExecPhase::FencingRollback
-        {
+        if !claim_guard_is_read(ctx.lease.op_kind, ctx.lease.phase) {
             return Ok(None);
         }
-        let forms = match cold_allocation_dispatch_forms(ctx) {
-            Ok(forms) => forms,
-            Err(SandboxStoreError::InvalidTransaction(_)) => return Ok(None),
-            Err(error) => return Err(error),
+        let Some(forms) = own_dispatch_forms(ctx)? else {
+            return Ok(None);
         };
-        let phase = sandbox_phase_filter("provisioning", ctx, OpExecPhase::FencingRollback, true)?;
         let Some(row) = self
-            .sandboxes
-            .find_one(doc! { "$and": [
-                phase,
-                doc! { DETACHED_AUTHORITY: { "$exists": false } },
-                doc! { "$expr": { "$in": ["$op_create_allocation_dispatch", { "$literal": &forms }] } },
-            ] })
+            .sandboxes()
+            .find_one(guarded_rollback(ctx, &forms)?)
             .projection(doc! {
                 "owner": 1,
                 V2_CLAIM_GUARD: 1,
-                "op_create_allocation_dispatch": 1,
+                ALLOCATION_DISPATCH: 1,
                 "op_create_provider_posts.claim": 1,
             })
             .read_concern(ReadConcern::linearizable())
-            .max_time(std::time::Duration::from_secs(2))
+            .max_time(LINEARIZABLE_READ)
             .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+            .map_err(unavailable)?
         else {
             return Ok(None);
         };
-        let (guard, pre_upgrade) = if let Ok(raw_guard) = row.get_document(V2_CLAIM_GUARD) {
-            let guard: V2ClaimGuardRecord = bson::deserialize_from_document(raw_guard.clone())
-                .map_err(|_| SandboxStoreError::Corrupt("invalid v2 claim guard record".into()))?;
-            if !guard_matches_operation(&guard, ctx) {
-                return Err(SandboxStoreError::Corrupt(
-                    "v2 claim guard disagrees with Create operation".into(),
-                ));
-            }
-            (guard, false)
-        } else {
+        let current = current_claim_guard(&row, ctx)?;
+        let pre_upgrade = current.is_none();
+        let guard = match current {
+            Some(guard) => Some(guard),
             // Recover an existing pre-upgrade PoolClaimCleanup guard from outbox_debts.
-            let owner_id = row
-                .get_str("owner")
-                .map_err(|_| SandboxStoreError::Corrupt("sandbox owner missing".into()))?;
-            let Some(recovered) = self
-                .recover_pre_upgrade_v2_claim_guard(ctx, owner_id)
-                .await?
-            else {
-                return Ok(None);
-            };
-            (recovered, true)
-        };
-        let journaled = row.get_document("op_create_allocation_dispatch").ok() == Some(&forms[1]);
-        let post_finality = match row
-            .get_document("op_create_provider_posts")
-            .ok()
-            .and_then(|posts| posts.get_document("claim").ok())
-        {
-            None if journaled && !pre_upgrade => V2ClaimPostFinality::Unsent,
-            None => V2ClaimPostFinality::Ambiguous,
-            Some(claim_post) if claim_post.get_bool("refused").ok() == Some(true) => {
-                V2ClaimPostFinality::Refused
+            None => {
+                self.recover_pre_upgrade_v2_claim_guard(ctx, stored_owner(&row)?, decode_cleanup)
+                    .await?
             }
-            Some(claim_post) => match claim_post
-                .get_document("object")
-                .ok()
-                .and_then(|obj| obj.get_str("uid").ok())
-                .filter(|uid| !uid.is_empty())
-            {
-                Some(uid) => V2ClaimPostFinality::Observed {
-                    claim_uid: uid.to_owned(),
-                },
-                None => V2ClaimPostFinality::Ambiguous,
-            },
         };
-        Ok(Some(V2ClaimGuardRollback {
+        let [_, journaled] = forms;
+        Ok(guard.map(|guard| V2ClaimGuardRollback {
             guard,
-            post_finality,
+            pre_upgrade,
+            marker: row.get_document(ALLOCATION_DISPATCH).ok().cloned(),
+            journaled,
+            post: row
+                .get_document(PROVIDER_POSTS)
+                .ok()
+                .and_then(|posts| posts.get_document("claim").ok())
+                .cloned(),
         }))
     }
 
+    // formal: blocked — Read the older cleanup debt of this Create and take its claim as the guard. | MongoDB driver and BSON | Decided by create_progress::cold_allocation_rules::cleanup_is_own and create_progress::cold_allocation_rules::debt_origin_is_valid. | cold_allocation::an_older_debt_names_this_create
     async fn recover_pre_upgrade_v2_claim_guard(
         &self,
         ctx: &OperationContext,
         owner_id: &str,
+        decode_cleanup: impl FnOnce(&Document) -> Option<OlderClaimCleanup>,
     ) -> Result<Option<V2ClaimGuardRecord>, SandboxStoreError> {
-        let claim_key = ctx.keys().pool_claim_lease_key();
         let debt_key = v2_claim_debt_key(ctx, owner_id)?;
-        let db = self.client.database(&self.sandboxes.namespace().db);
-        let Some(debt_row) = db
+        let row = self
+            .database()
             .collection::<Document>(OUTBOX_DEBTS)
             .find_one(doc! {
                 "_id": &debt_key,
@@ -273,156 +254,234 @@ impl MongoSandboxStore {
             .selection_criteria(ReadPreference::Primary.into())
             .read_concern(ReadConcern::majority())
             .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-        else {
-            return Ok(None);
-        };
-        let payload_doc = debt_row.get_document("payload").map_err(|_| {
-            SandboxStoreError::Corrupt("pre-upgrade pool claim guard payload missing".into())
-        })?;
-        let payload: PoolClaimCleanupPayload = bson::deserialize_from_document(payload_doc.clone())
-            .map_err(|_| {
-                SandboxStoreError::Corrupt("invalid pre-upgrade pool claim guard payload".into())
-            })?;
-        if payload.claim_key != claim_key.as_str()
-            || payload.sandbox_id != ctx.sandbox_id.as_str()
-            || payload.is_prepared_refill
-        {
-            return Err(SandboxStoreError::Corrupt(
-                "pre-upgrade pool claim guard disagrees with Create operation".into(),
-            ));
-        }
-        Ok(Some(V2ClaimGuardRecord {
-            debt_key,
-            claim_key: payload.claim_key,
-            claim_name: payload.claim_name,
-            pool_id: payload.pool_id,
-            op_id: ctx.lease.op_id.clone(),
-            origin_fence: ctx.lease.originating_fence(),
-            runtime_generation: ctx.runtime_generation,
-        }))
+            .map_err(unavailable)?;
+        row.map(|row| older_claim_guard(&row, ctx, debt_key, decode_cleanup))
+            .transpose()
     }
 
-    /// Activate the exact Phase R v2 Claim guard in a single fenced transaction
-    /// and certify absence ONLY once cleanup is settled AND send finality holds.
-    pub(crate) async fn fence_v2_claim_guard_rollback(
-        &self,
-        ctx: &OperationContext,
-        rollback: &V2ClaimGuardRollback,
-    ) -> Result<bool, SandboxStoreError> {
-        let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
-        let state = self
-            .outbox_debts()
-            .activate_and_check_rollback_pool_claim_guard(ctx, &rollback.guard, now_ms)
-            .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-        match state {
-            RollbackClaimGuardState::ActivatedPending | RollbackClaimGuardState::Pending => {
-                self.notify_outbox_committed(&ctx.sandbox_id);
-                Ok(false)
-            }
-            RollbackClaimGuardState::NotCurrent => Ok(false),
-            RollbackClaimGuardState::Settled { evidence_id } => {
-                let k8s_claim = normalize_k8s_claim_name(&rollback.guard.claim_name);
-                let exact_uid_prefix = format!("k8s-claim-absent:{k8s_claim}:uid:");
-                let certified = match &rollback.post_finality {
-                    V2ClaimPostFinality::Unsent | V2ClaimPostFinality::Refused => true,
-                    V2ClaimPostFinality::Observed { claim_uid } => {
-                        evidence_id == format!("{exact_uid_prefix}{claim_uid}")
-                    }
-                    V2ClaimPostFinality::Ambiguous => evidence_id
-                        .strip_prefix(&exact_uid_prefix)
-                        .is_some_and(|uid| !uid.is_empty()),
-                };
-                Ok(certified)
-            }
-        }
-    }
-
-    async fn confirm_journaled_create(
-        &self,
-        ctx: &OperationContext,
-        proof: Document,
-    ) -> Result<bool, SandboxStoreError> {
-        let marker = journaled_cold_allocation_dispatch(ctx)?;
-        let phase = sandbox_phase_filter("provisioning", ctx, ctx.lease.phase, true)?;
-        Ok(self
-            .sandboxes
-            .find_one(doc! {"$and": [
-                phase,
-                proof,
-                {"$expr": {"$eq": ["$op_create_allocation_dispatch", {"$literal": marker}]}},
-            ]})
-            .projection(doc! {"_id": 1})
-            .read_concern(ReadConcern::linearizable())
-            .max_time(std::time::Duration::from_secs(2))
-            .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-            .is_some())
-    }
-
+    // formal: blocked — Read the marker of the held row without a runtime. | MongoDB driver and BSON | Decided by create_progress::cold_allocation_rules::allocation_is_read and create_progress::cold_allocation_rules::cold_allocation. | cold_allocation::a_foreign_create_is_refused_before_any_read
     async fn read_unbound_cold_allocation(
         &self,
         ctx: &OperationContext,
     ) -> Result<Option<ColdAllocation>, SandboxStoreError> {
-        if ctx.owner_epoch == 0 || ctx.lease.phase != OpExecPhase::Executing {
+        if !allocation_is_read(ctx.owner_epoch, ctx.lease.phase) {
             return Ok(None);
         }
-        let markers = match cold_allocation_dispatch_forms(ctx) {
-            Ok(marker) => marker,
-            Err(SandboxStoreError::InvalidTransaction(_)) => return Ok(None),
-            Err(error) => return Err(error),
+        let Some(forms) = own_dispatch_forms(ctx)? else {
+            return Ok(None);
         };
-        let authority = sandbox_phase_filter("provisioning", ctx, OpExecPhase::Executing, true)?;
-        let Some(row) = self
-            .sandboxes
-            .find_one(doc! { "$and": [
-                authority,
-                { "$expr": { "$in": [{ "$type": "$record.runtime" }, ["missing", "null"]] } },
-            ] })
-            .projection(doc! { "op_create_allocation_dispatch": 1 })
+        let row = self
+            .sandboxes()
+            .find_one(unbound_create(ctx)?)
+            .projection(doc! { ALLOCATION_DISPATCH: 1 })
             .read_concern(ReadConcern::majority())
             .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-        else {
-            return Ok(None);
-        };
-        qualify_marker(&row, &markers).map(Some)
+            .map_err(unavailable)?;
+        row.map(|row| recorded_dispatch(&row, &forms)).transpose()
     }
 }
 
-fn v2_claim_debt_key(ctx: &OperationContext, owner_id: &str) -> Result<String, SandboxStoreError> {
-    if owner_id.is_empty() || ctx.lease.op_id.is_empty() || ctx.lease.originating_fence() == 0 {
-        return Err(SandboxStoreError::Corrupt(
-            "invalid v2 claim debt origin".into(),
+/// Activate the exact Phase R v2 Claim guard in a single fenced transaction
+/// and certify absence ONLY once cleanup is settled AND send finality holds.
+///
+/// `activate` writes at the given time. `claim_object_name` gives the provider's
+/// name of the claim. `notify` wakes the cleanup worker.
+// formal: blocked — Activate the cleanup, then judge its evidence against the recorded request. | The caller's MongoDB transaction and the clock | Decided by create_progress::cold_allocation_rules::claim_absence. | cold_allocation::a_settled_cleanup_names_the_claim
+pub async fn fence_v2_claim_guard_rollback<F>(
+    rollback: &V2ClaimGuardRollback,
+    activate: impl FnOnce(i64) -> F,
+    claim_object_name: impl FnOnce(&str) -> String,
+    notify: impl FnOnce(),
+) -> Result<bool, SandboxStoreError>
+where
+    F: Future<Output = Result<GuardSettlement<String>, SandboxStoreError>>,
+{
+    let settlement = activate(bson::DateTime::now().timestamp_millis()).await?;
+    let absence = claim_absence(settlement, rollback.post_finality(), |evidence: String| {
+        let claim = claim_object_name(&rollback.guard.claim_name);
+        absent_claim_uid(&evidence, &claim).map(str::to_owned)
+    });
+    if absence.notify {
+        notify();
+    }
+    Ok(absence.certified)
+}
+
+/// The UID in the evidence that this exact claim is gone.
+// formal: blocked — Read the text after the fixed words and the name of the claim. | Rust string prefix and format | No choice here. claim_absence judges the UID. | cold_allocation::a_settled_cleanup_names_the_claim
+pub fn absent_claim_uid<'a>(evidence: &'a str, claim: &str) -> Option<&'a str> {
+    evidence.strip_prefix(&format!("k8s-claim-absent:{claim}:uid:"))
+}
+
+/// The held row with exactly the journaled dispatch.
+// formal: blocked — Name the held row and compare the whole marker. | BSON | No choice here. | cold_allocation::each_read_names_the_held_row
+pub fn journaled_create(ctx: &OperationContext) -> Result<Document, SandboxStoreError> {
+    let marker = journaled_cold_allocation_dispatch(ctx)?;
+    let phase = operation_phase_filter("provisioning", ctx, ctx.lease.phase, true)?;
+    Ok(doc! {"$and": [
+        phase,
+        {"$expr": {"$eq": [format!("${ALLOCATION_DISPATCH}"), {"$literal": marker}]}},
+    ]})
+}
+
+/// The held row of a journaled Create that recorded no request, guard, runtime or claim.
+// formal: blocked — Name the held row and every field that must be missing. | BSON | No choice here. | cold_allocation::an_unsent_create_recorded_nothing
+pub fn unsent_journaled_create(ctx: &OperationContext) -> Result<Document, SandboxStoreError> {
+    let marker = journaled_cold_allocation_dispatch(ctx)?;
+    let phase = operation_phase_filter("provisioning", ctx, ctx.lease.phase, true)?;
+    Ok(doc! { "$and": [
+        phase,
+        { "$expr": { "$and": [
+            { "$eq": [format!("${ALLOCATION_DISPATCH}"), { "$literal": marker }] },
+            { "$eq": [{ "$type": format!("${PROVIDER_POSTS}") }, "missing"] },
+            { "$eq": [{ "$type": format!("${V2_CLAIM_GUARD}") }, "missing"] },
+            { "$eq": [{ "$type": format!("${DETACHED_AUTHORITY}") }, "missing"] },
+            { "$in": [{ "$type": "$record.runtime" }, ["missing", "null"]] },
+            { "$in": [{ "$type": "$record.lifecycle.home.native_pool.claim" }, ["missing", "null"]] },
+        ] } },
+    ] })
+}
+
+/// The cleanup debt of this claim under its own key or under the key of the claim.
+// formal: blocked — Name both places of the debt. | BSON | No choice here. | cold_allocation::a_debt_names_its_origin
+pub fn claim_cleanup(ctx: &OperationContext, claim_key: &str, debt_key: &str) -> Document {
+    doc! {
+        "$or": [
+            { "_id": debt_key },
+            {
+                "sandbox_id": ctx.sandbox_id.as_str(),
+                "kind": CompensationDebtKind::PoolClaimCleanup.as_str(),
+                "payload.claim_key": claim_key,
+            },
+        ]
+    }
+}
+
+/// The held row in rollback with either form of the dispatch and without a detached runtime.
+// formal: blocked — Name the held row and both forms. | BSON | No choice here. | cold_allocation::each_read_names_the_held_row
+pub fn guarded_rollback(
+    ctx: &OperationContext,
+    forms: &[Document; 2],
+) -> Result<Document, SandboxStoreError> {
+    let phase = operation_phase_filter("provisioning", ctx, OpExecPhase::FencingRollback, true)?;
+    Ok(doc! { "$and": [
+        phase,
+        { DETACHED_AUTHORITY: { "$exists": false } },
+        { "$expr": { "$in": [format!("${ALLOCATION_DISPATCH}"), { "$literal": forms.as_slice() }] } },
+    ] })
+}
+
+/// The held row of an executing Create without a runtime.
+// formal: blocked — Name the held row. | BSON | No choice here. | cold_allocation::each_read_names_the_held_row
+pub fn unbound_create(ctx: &OperationContext) -> Result<Document, SandboxStoreError> {
+    let phase = operation_phase_filter("provisioning", ctx, OpExecPhase::Executing, true)?;
+    Ok(doc! { "$and": [
+        phase,
+        { "$expr": { "$in": [{ "$type": "$record.runtime" }, ["missing", "null"]] } },
+    ] })
+}
+
+/// Both forms of the dispatch. A context that is no cold Create has none.
+// formal: blocked — Tell a context that is no cold Create from a damaged one. | Layer 2 store errors | cold_dispatch_identity decides the context. Its refusal of another operation is no error here. | cold_allocation::a_foreign_create_is_refused_before_any_read
+fn own_dispatch_forms(ctx: &OperationContext) -> Result<Option<[Document; 2]>, SandboxStoreError> {
+    match cold_allocation_dispatch_forms(ctx) {
+        Ok(forms) => Ok(Some(forms)),
+        Err(SandboxStoreError::InvalidTransaction(_)) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// The dispatch that the held row records.
+// formal: blocked — Compare the stored marker with both forms. | BSON | Decided by create_progress::cold_allocation_rules::cold_allocation. | cold_allocation::both_historical_forms_are_recorded
+pub fn recorded_dispatch(
+    row: &Document,
+    [plain, journaled]: &[Document; 2],
+) -> Result<ColdAllocation, SandboxStoreError> {
+    let stored = match row.get(ALLOCATION_DISPATCH) {
+        None => StoredMarker::Missing,
+        Some(marker) => match marker.as_document() {
+            Some(marker) => StoredMarker::Document(marker),
+            None => StoredMarker::Other,
+        },
+    };
+    cold_allocation(stored, plain, journaled, |stored, form| stored == form).map_err(|()| {
+        SandboxStoreError::Corrupt("create allocation dispatch identity changed".into())
+    })
+}
+
+/// The guard that the held row itself records. It must name this Create.
+// formal: blocked — Decode the guard and compare it with the operation. | BSON and Serde | Decided by sandbox_storage::executing_home_recovery::rules::claim_guard_matches. | cold_allocation::a_current_guard_names_this_create
+pub fn current_claim_guard(
+    row: &Document,
+    ctx: &OperationContext,
+) -> Result<Option<V2ClaimGuardRecord>, SandboxStoreError> {
+    let Ok(stored) = row.get_document(V2_CLAIM_GUARD) else {
+        return Ok(None);
+    };
+    let guard: V2ClaimGuardRecord = bson::deserialize_from_document(stored.clone())
+        .map_err(|_| corrupt("invalid v2 claim guard record"))?;
+    if !guard_matches_operation(&guard, ctx) {
+        return Err(corrupt("v2 claim guard disagrees with Create operation"));
+    }
+    Ok(Some(guard))
+}
+
+/// The guard that an older cleanup debt stands for.
+// formal: blocked — Decode the payload and compare its claim with the operation. | BSON and the caller's Serde record | Decided by create_progress::cold_allocation_rules::cleanup_is_own. | cold_allocation::an_older_debt_names_this_create
+pub fn older_claim_guard(
+    row: &Document,
+    ctx: &OperationContext,
+    debt_key: String,
+    decode_cleanup: impl FnOnce(&Document) -> Option<OlderClaimCleanup>,
+) -> Result<V2ClaimGuardRecord, SandboxStoreError> {
+    let payload = row
+        .get_document("payload")
+        .map_err(|_| corrupt("pre-upgrade pool claim guard payload missing"))?;
+    let cleanup = decode_cleanup(payload)
+        .ok_or_else(|| corrupt("invalid pre-upgrade pool claim guard payload"))?;
+    if !cleanup_is_own(
+        CleanupOwner {
+            claim_key: &cleanup.claim_key,
+            sandbox_id: &cleanup.sandbox_id,
+            is_prepared_refill: cleanup.is_prepared_refill,
+        },
+        ctx.keys().pool_claim_lease_key().as_str(),
+        ctx.sandbox_id.as_str(),
+    ) {
+        return Err(corrupt(
+            "pre-upgrade pool claim guard disagrees with Create operation",
         ));
     }
-    let origin = Origin {
-        resource: DebtResource::Sandbox(ctx.sandbox_id.clone()),
-        sandbox_id: ctx.sandbox_id.clone(),
-        owner_id: SubjectId::new(owner_id),
+    Ok(V2ClaimGuardRecord {
+        debt_key,
+        claim_key: cleanup.claim_key,
+        claim_name: cleanup.claim_name,
+        pool_id: cleanup.pool_id,
         op_id: ctx.lease.op_id.clone(),
-        op_fence: ctx.lease.originating_fence(),
-        write_fence: ctx.lease.op_fence,
-    };
-    Ok(origin.debt_key(CompensationDebtKind::PoolClaimCleanup))
+        origin_fence: ctx.lease.originating_fence(),
+        runtime_generation: ctx.runtime_generation,
+    })
 }
 
-fn qualify_marker(
-    row: &Document,
-    expected: &[Document; 2],
-) -> Result<ColdAllocation, SandboxStoreError> {
-    match row.get("op_create_allocation_dispatch") {
-        None => Ok(ColdAllocation::Undispatched),
-        Some(marker)
-            if marker
-                .as_document()
-                .is_some_and(|marker| expected.contains(marker)) =>
-        {
-            Ok(ColdAllocation::Recorded)
-        }
-        Some(_) => Err(SandboxStoreError::Corrupt(
-            "create allocation dispatch identity changed".into(),
-        )),
+/// The key of the cleanup debt that this Create may owe for its claim.
+// formal: blocked — Derive the key from the Sandbox, the operation and its first fence. | Derived key library | Decided by create_progress::cold_allocation_rules::debt_origin_is_valid. | cold_allocation::a_debt_names_its_origin
+pub fn v2_claim_debt_key(
+    ctx: &OperationContext,
+    owner_id: &str,
+) -> Result<String, SandboxStoreError> {
+    let origin_fence = ctx.lease.originating_fence();
+    if !debt_origin_is_valid(owner_id, &ctx.lease.op_id, origin_fence) {
+        return Err(corrupt("invalid v2 claim debt origin"));
     }
+    Ok(
+        DeterministicKeyTree::new(ctx.sandbox_id.as_str(), &ctx.lease.op_id, origin_fence)
+            .compensation_debt_key(CompensationDebtKind::PoolClaimCleanup),
+    )
+}
+
+// formal: blocked — Read the owner of the held row. | BSON | No choice here. A row without an owner is corrupt. | cold_allocation::a_row_without_an_owner_is_corrupt
+#[doc(hidden)]
+pub fn stored_owner(row: &Document) -> Result<&str, SandboxStoreError> {
+    row.get_str("owner")
+        .map_err(|_| corrupt("sandbox owner missing"))
 }

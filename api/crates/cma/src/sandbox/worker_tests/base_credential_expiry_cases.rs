@@ -45,6 +45,7 @@ async fn assert_expiring_create_rolls_back(hold_claim: bool) {
     let at = layer2_core::now_rfc3339();
     assert_eq!(
         store
+            .core()
             .begin_journaled_cold_create_allocation(&ctx)
             .await
             .unwrap(),
@@ -80,7 +81,13 @@ async fn assert_expiring_create_rolls_back(hold_claim: bool) {
     parent.revision += 1;
     assert_eq!(
         store
-            .save_cold_create_progress(&ctx, revision, &parent)
+            .core()
+            .save_cold_create_progress(
+                &ctx,
+                revision,
+                &parent,
+                crate::store::sandbox_replacement_fields
+            )
             .await
             .unwrap(),
         TransitionOutcome::Applied,
@@ -115,7 +122,13 @@ async fn assert_expiring_create_rolls_back(hold_claim: bool) {
     parent.revision += 1;
     assert_eq!(
         store
-            .save_cold_create_progress(&ctx, revision, &parent)
+            .core()
+            .save_cold_create_progress(
+                &ctx,
+                revision,
+                &parent,
+                crate::store::sandbox_replacement_fields
+            )
             .await
             .unwrap(),
         TransitionOutcome::Applied,

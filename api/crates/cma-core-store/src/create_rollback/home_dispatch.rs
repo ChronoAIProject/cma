@@ -3,9 +3,9 @@
 use super::create_allocation_dispatch::cold_allocation_dispatch;
 use super::home_dispatch_rules::{
     self, home_answer_accepted, home_answer_write, home_expiry_window, home_marker,
-    home_marker_is_sent, home_replay_step, home_request_is_own, home_send_window,
-    late_answer_plan, original_send_retained, unanswered_home, HomeAnswer, HomeAnswerCustody,
-    HomeAnswerWrite, HomeAttachments, HomeReplayStep, SentHomeRequest,
+    home_marker_is_sent, home_replay_step, home_request_is_own, home_send_window, late_answer_plan,
+    original_send_retained, unanswered_home, HomeAnswer, HomeAnswerCustody, HomeAnswerWrite,
+    HomeAttachments, HomeReplayStep, SentHomeRequest,
 };
 use crate::agent_access_requests::worker_rules::exactly_one_match;
 use crate::guarded::TransitionOutcome;
@@ -259,7 +259,7 @@ fn home_attachments(home: &SandboxHome) -> HomeAttachments {
 }
 
 // formal: no decision — Borrow the operands of the provider's answer unchanged.
-fn provider_answer(
+pub(crate) fn provider_answer(
     ack: &HomeProvisionReceipt,
 ) -> HomeAnswer<'_, &HomeVolumeRequest, &HomeVolumeScope> {
     HomeAnswer {
@@ -272,7 +272,7 @@ fn provider_answer(
 }
 
 // formal: no decision — Borrow the operands of the request that this Create sent.
-fn sent_request<'a>(
+pub(crate) fn sent_request<'a>(
     ctx: &'a OperationContext,
     request: &'a HomeVolumeRequest,
 ) -> SentHomeRequest<'a, &'a HomeVolumeRequest, &'a HomeVolumeScope> {

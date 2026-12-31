@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-use cma_core_store::guarded::{transition_with_fence_where, GuardedWriteError, TransitionOutcome};
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -26,10 +25,8 @@ use crate::store::outbox_debts::{
 use crate::store::released_runtimes::pin_first_dispatch;
 use crate::store::sandbox_mongo::signed;
 use crate::store::sandbox_transactions::ApplyError;
-use crate::store::work_schema::sandbox_phase_filter;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 
-pub(in crate::store) const CREATE_PUBLICATION_AT: &str = "op_create_publication_at";
 const INVALID_CREATE_AUTHORITY: &str = "invalid initial Sandbox create authority";
 
 impl MongoSandboxStore {
@@ -437,8 +434,9 @@ impl MongoSandboxStore {
     }
 }
 
-#[path = "atomic_create/progress.rs"]
-mod progress;
+#[cfg(test)]
+#[path = "atomic_create/progress_fixtures.rs"]
+mod progress_fixtures;
 #[cfg(test)]
 #[path = "atomic_create"]
 mod receiver {
@@ -450,30 +448,8 @@ mod terminal;
 #[path = "atomic_create/terminal_replay.rs"]
 mod terminal_replay;
 
-use cma_core_store::create_rollback::cold_receiver::ALLOCATION_DISPATCH;
-pub(in crate::store) use cma_core_store::create_rollback::create_allocation_dispatch::{
-    allocation_marker, cold_allocation_dispatch, cold_allocation_dispatch_forms,
-    journaled_cold_allocation_dispatch,
-};
-use cma_core_store::create_rollback::home_dispatch::{
-    cold_home_dispatch, single_home_dispatch, unbound_original, HOME_ACK, HOME_DISPATCH,
-    HOME_SINGLE_SEND_ORIGIN,
-};
 #[cfg(test)]
-pub(in crate::store) use progress::retirement_slot_release;
-pub(in crate::store) use progress::{
-    create_publication_at, matches_prepared_workspace, matches_unpublished_prepared_agent,
-    read_prepared_publication_agent, settle_create_work,
-};
-
-pub(in crate::store) fn prepared_workspace_predecessor(ctx: &OperationContext) -> u64 {
-    // Current admissions put the warm bound in the initial parent fence minus one.
-    // Reserve child fence 1 for the historical admission that also starts at 1.
-    match ctx.lease.originating_fence() {
-        1 => 1,
-        fence => fence.saturating_sub(1).max(2),
-    }
-}
+pub(in crate::store) use progress_fixtures::retirement_slot_release;
 
 #[cfg(test)]
 mod admission_context_tests {

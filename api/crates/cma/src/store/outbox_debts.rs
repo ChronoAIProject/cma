@@ -472,8 +472,7 @@ use identity::{digest, nonempty};
 pub(crate) use identity::{DebtResource, GuardRef, Origin, PreparedMintIdentity};
 pub(crate) use pool_claim_diagnostic::PoolClaimDiagnostic;
 pub(crate) use pool_claim_guard::{
-    PoolClaimCleanupPayload, PoolClaimSettlement, RollbackClaimGuardState,
-    POOL_CLAIM_ADOPTED_EVIDENCE,
+    pre_upgrade_cleanup, PoolClaimCleanupPayload, PoolClaimSettlement, POOL_CLAIM_ADOPTED_EVIDENCE,
 };
 pub(crate) use prepared_home::{prepared_home_from_doc, prepared_home_release_intent};
 pub(super) use stored_identity::verify_stored_identity;

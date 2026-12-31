@@ -1326,3 +1326,8 @@ mod delete_offline_path;
 mod delete_checkout_identity;
 #[path = "boundary/launch_repair_readback.rs"]
 mod launch_repair_readback;
+
+#[path = "boundary/cold_allocation.rs"]
+mod cold_allocation;
+#[path = "boundary/create_progress.rs"]
+mod create_progress;

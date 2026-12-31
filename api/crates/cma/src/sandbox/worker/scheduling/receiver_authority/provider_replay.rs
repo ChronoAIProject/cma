@@ -4,6 +4,7 @@ use layer3_adapter::RuntimeTransitionPermit;
 
 use super::{require_sandbox_provider_placement, RECEIVER_SCOPE};
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, PhaseBError};
+use crate::store::outbox_debts::pre_upgrade_cleanup;
 use crate::store::{ImageUpdateEffect, ImageUpdatePermit, ImageUpdateRows, MongoSandboxStore};
 
 #[derive(Clone)]
@@ -21,13 +22,14 @@ pub(super) async fn read_provider_replay(
 ) -> Result<Option<ProviderReplay>, SandboxStoreError> {
     match claim.lease.op_kind {
         MajorOpKind::ProvisionSandbox if claim.lease.phase == OpExecPhase::FencingRollback => {
-            let has_rollback = store.has_journaled_cold_allocation(claim).await?
+            let has_rollback = store.core().has_journaled_cold_allocation(claim).await?
                 || store
                     .read_detached_v2_create_rollback(claim)
                     .await?
                     .is_some()
                 || store
-                    .read_v2_claim_guard_for_rollback(claim)
+                    .core()
+                    .read_v2_claim_guard_for_rollback(claim, pre_upgrade_cleanup)
                     .await?
                     .is_some();
             Ok(has_rollback.then_some(ProviderReplay::CreateRollback))
@@ -42,6 +44,7 @@ pub(super) async fn read_provider_replay(
                 .map(|_| ProviderReplay::CreateRollback))
         }
         MajorOpKind::ProvisionSandbox => Ok(store
+            .core()
             .confirm_recorded_cold_allocation(claim)
             .await?
             .then_some(ProviderReplay::ColdAllocation)),

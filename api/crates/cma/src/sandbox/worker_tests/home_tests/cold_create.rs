@@ -83,9 +83,12 @@ impl ColdHomeFixture {
         // fixture under the real Create lease before exercising storage.
         assert_eq!(
             if journaled {
-                store.begin_journaled_cold_create_allocation(&claim).await
+                store
+                    .core()
+                    .begin_journaled_cold_create_allocation(&claim)
+                    .await
             } else {
-                store.begin_cold_create_allocation(&claim).await
+                store.core().begin_cold_create_allocation(&claim).await
             }
             .unwrap(),
             cma_core_store::guarded::TransitionOutcome::Applied
@@ -110,7 +113,13 @@ impl ColdHomeFixture {
         parent.revision += 1;
         assert_eq!(
             store
-                .save_cold_create_progress(&claim, revision, &parent)
+                .core()
+                .save_cold_create_progress(
+                    &claim,
+                    revision,
+                    &parent,
+                    crate::store::sandbox_replacement_fields
+                )
                 .await
                 .unwrap(),
             cma_core_store::guarded::TransitionOutcome::Applied

@@ -28,6 +28,7 @@ async fn an_expiring_create_lease_preserves_the_original_send_right_for_renewal(
     let ctx = admit_numbered_create(&store, harness.create().await).await;
     assert_eq!(
         store
+            .core()
             .begin_journaled_cold_create_allocation(&ctx)
             .await
             .unwrap(),
@@ -89,13 +90,18 @@ async fn create_allocation_journal_closes_late_provider_posts_across_mongo_reope
     let ctx = admit_numbered_create(&store, harness.create().await).await;
     assert_eq!(
         store
+            .core()
             .begin_journaled_cold_create_allocation(&ctx)
             .await
             .unwrap(),
         cma_core_store::guarded::TransitionOutcome::Applied
     );
     assert_ne!(
-        store.begin_cold_create_allocation(&ctx).await.unwrap(),
+        store
+            .core()
+            .begin_cold_create_allocation(&ctx)
+            .await
+            .unwrap(),
         cma_core_store::guarded::TransitionOutcome::Applied
     );
     let (allocation, original) = store.create_allocation_journal(&ctx).unwrap();

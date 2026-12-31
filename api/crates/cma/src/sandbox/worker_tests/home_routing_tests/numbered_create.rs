@@ -55,7 +55,11 @@ async fn historical_unscoped_home_is_refused_before_dispatch_when_native_is_defa
         .await
         .unwrap();
     assert_eq!(
-        store.begin_cold_create_allocation(ctx).await.unwrap(),
+        store
+            .core()
+            .begin_cold_create_allocation(ctx)
+            .await
+            .unwrap(),
         TransitionOutcome::Applied
     );
     let mut parent = store.read_executing_create(ctx).await.unwrap().unwrap();
@@ -66,7 +70,13 @@ async fn historical_unscoped_home_is_refused_before_dispatch_when_native_is_defa
     parent.revision += 1;
     assert_eq!(
         store
-            .save_cold_create_progress(ctx, revision, &parent)
+            .core()
+            .save_cold_create_progress(
+                ctx,
+                revision,
+                &parent,
+                crate::store::sandbox_replacement_fields
+            )
             .await
             .unwrap(),
         TransitionOutcome::Applied
@@ -183,7 +193,11 @@ async fn historical_remote_seeded_home_replays_before_native_receiver_publicatio
     let adapter = routed.adapter(&fixture.harness, true, "remote-seed", native, spec.clone());
 
     assert_eq!(
-        store.begin_cold_create_allocation(ctx).await.unwrap(),
+        store
+            .core()
+            .begin_cold_create_allocation(ctx)
+            .await
+            .unwrap(),
         TransitionOutcome::Applied
     );
     let mut parent = store.read_executing_create(ctx).await.unwrap().unwrap();
@@ -209,7 +223,13 @@ async fn historical_remote_seeded_home_replays_before_native_receiver_publicatio
     parent.revision += 1;
     assert_eq!(
         store
-            .save_cold_create_progress(ctx, revision, &parent)
+            .core()
+            .save_cold_create_progress(
+                ctx,
+                revision,
+                &parent,
+                crate::store::sandbox_replacement_fields
+            )
             .await
             .unwrap(),
         TransitionOutcome::Applied
@@ -281,7 +301,13 @@ async fn historical_remote_seeded_home_replays_before_native_receiver_publicatio
     let revision = pending.revision;
     pending.revision += 1;
     assert_eq!(
-        peer.save_cold_create_progress(ctx, revision, &pending)
+        peer.core()
+            .save_cold_create_progress(
+                ctx,
+                revision,
+                &pending,
+                crate::store::sandbox_replacement_fields
+            )
             .await
             .unwrap(),
         TransitionOutcome::Applied

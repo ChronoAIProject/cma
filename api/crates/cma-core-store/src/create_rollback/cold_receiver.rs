@@ -118,7 +118,7 @@ fn receiver_home(parent: &Sandbox) -> Option<ReceiverHome<'_, &NativePoolClaimRe
 }
 
 // formal: no decision — Borrow the stored runtime generation and boot unchanged.
-fn receiver_runtime(parent: &Sandbox) -> Option<ReceiverRuntime<'_>> {
+pub(crate) fn receiver_runtime(parent: &Sandbox) -> Option<ReceiverRuntime<'_>> {
     parent.runtime.as_ref().map(|runtime| ReceiverRuntime {
         provision_generation: runtime.provision_generation,
         boot_id: runtime.boot_id.as_deref(),

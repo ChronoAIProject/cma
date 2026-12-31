@@ -379,9 +379,15 @@ impl ReceiverGrantStore for MongoOperationGrant {
             return Ok(None);
         };
         let proven = match persisted.lease.phase {
-            OpExecPhase::Executing => self.store.confirm_unbound_cold_create(&persisted).await?,
+            OpExecPhase::Executing => {
+                self.store
+                    .core()
+                    .confirm_unbound_cold_create(&persisted)
+                    .await?
+            }
             OpExecPhase::FencingRollback => {
                 self.store
+                    .core()
                     .confirm_undispatched_create_rollback(&persisted)
                     .await?
             }

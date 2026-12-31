@@ -134,7 +134,11 @@ impl MongoReconciliation {
             .unwrap();
         assert_eq!(ctx.lease.op_kind, MajorOpKind::ProvisionSandbox);
         assert_eq!(
-            self.store.begin_cold_create_allocation(&ctx).await.unwrap(),
+            self.store
+                .core()
+                .begin_cold_create_allocation(&ctx)
+                .await
+                .unwrap(),
             TransitionOutcome::Applied
         );
         let mut sandbox = self
@@ -148,7 +152,13 @@ impl MongoReconciliation {
         sandbox.revision += 1;
         assert_eq!(
             self.store
-                .save_cold_create_progress(&ctx, previous, &sandbox)
+                .core()
+                .save_cold_create_progress(
+                    &ctx,
+                    previous,
+                    &sandbox,
+                    crate::store::sandbox_replacement_fields
+                )
                 .await
                 .unwrap(),
             TransitionOutcome::Applied
@@ -171,7 +181,13 @@ impl MongoReconciliation {
         sandbox.updated_at = layer2_core::now_rfc3339();
         assert_eq!(
             self.store
-                .save_cold_create_progress(&ctx, previous, &sandbox)
+                .core()
+                .save_cold_create_progress(
+                    &ctx,
+                    previous,
+                    &sandbox,
+                    crate::store::sandbox_replacement_fields
+                )
                 .await
                 .unwrap(),
             TransitionOutcome::Applied
