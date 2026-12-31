@@ -52,6 +52,26 @@ pub open spec fn first_message_route_rule(record: Dispatch<'_>, worker: Worker<'
 }
 
 
+pub open spec fn first_message_write_admission_rule(
+    status: AgentStatus,
+    turn: Option<u64>,
+    operation: Option<(u64, AgentOperationDelivery)>,
+    result: FirstMessageWriteAdmission,
+) -> bool {
+    let idle = status is Ready && turn is None;
+    let unresolved = operation is Some &&
+        ((operation->Some_0).1 is DispatchFenced || (operation->Some_0).1 is RecoveryRequired);
+    match result {
+        FirstMessageWriteAdmission::StatusConflict(actual) => !(status is Ready) && actual == status,
+        FirstMessageWriteAdmission::ActiveTurn => status is Ready && turn is Some,
+        FirstMessageWriteAdmission::InProgress(sequence) => idle
+            && operation == Some((sequence, AgentOperationDelivery::DispatchFenced)),
+        FirstMessageWriteAdmission::RecoveryRequired(sequence) => idle
+            && operation == Some((sequence, AgentOperationDelivery::RecoveryRequired)),
+        FirstMessageWriteAdmission::Ready => idle && !unresolved,
+    }
+}
+
 pub open spec fn first_message_sequence_rule(last: u64, previous: Option<u64>, result: SequencePlan) -> bool {
     match result {
         SequencePlan::SequenceOverflow => last == u64::MAX,

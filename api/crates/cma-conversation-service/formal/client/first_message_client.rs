@@ -3,8 +3,8 @@ use vstd::prelude::*;
 use cma_conversation_service::first_message::rules::{trigger_delivery, TriggerFence, TriggerOperation, TriggerProjection};
 use cma_conversation_service::first_message::rules::{
     first_message_fence, first_message_route, first_message_sequence, first_message_settlement,
-    first_message_refusal, first_message_worker, ActiveWork, Dispatch, DispatchPlan,
-    FirstMessageDelivery, FirstMessageRefusal, Lease, MajorOpKind, OpExecPhase, SendResult,
+    first_message_refusal, first_message_worker, first_message_write_admission, ActiveWork, Dispatch, DispatchPlan,
+    FirstMessageDelivery, FirstMessageRefusal, FirstMessageWriteAdmission, Lease, MajorOpKind, OpExecPhase, SendResult,
     SequencePlan, Settlement, Worker,
 };
 use cma_conversation_service::first_message::rules::{recovery_owner, recovery_turn, RecoveryTurn};
@@ -91,6 +91,34 @@ pub fn check_first_message_route(record: Dispatch<'_>, worker: Worker<'_>) {
     assert(observed is FenceAbandoned ==> record.dispatch_generation != worker.fence && record.state is DispatchFenced);
 }
 
+
+pub fn check_first_message_write_admission(
+    status: AgentStatus,
+    turn: Option<u64>,
+    operation: Option<(u64, AgentOperationDelivery)>,
+) {
+    use FirstMessageWriteAdmission::*;
+    let pending = Some((19, AgentOperationDelivery::RecoveryRequired));
+    let denied = first_message_write_admission(AgentStatus::Ready, Some(0), pending);
+    assert(denied is ActiveTurn);
+    let wrong_status = first_message_write_admission(AgentStatus::Paused, Some(5), pending);
+    assert(wrong_status == StatusConflict(AgentStatus::Paused));
+    let recovering = first_message_write_admission(AgentStatus::Ready, None, pending);
+    assert(recovering == RecoveryRequired(19));
+    let fenced = first_message_write_admission(
+        AgentStatus::Ready, None, Some((7, AgentOperationDelivery::DispatchFenced)),
+    );
+    assert(fenced == InProgress(7));
+    let admitted = first_message_write_admission(
+        AgentStatus::Ready, None, Some((19, AgentOperationDelivery::WriteConfirmed)),
+    );
+    assert(admitted is Ready); // checks first_message_write_admission_rule with first_message_client::check_first_message_write_admission in first_message::first_message_refuses_before_opening_the_writer
+    let result = first_message_write_admission(status, turn, operation);
+    assert(result is Ready ==> status is Ready && turn is None);
+    if let RecoveryRequired(sequence) = result {
+        assert(operation == Some((sequence, AgentOperationDelivery::RecoveryRequired)));
+    }
+}
 
 pub fn check_first_message_sequence(last: u64, previous: Option<u64>) {
     let refused = first_message_sequence(u64::MAX - 1, Some(6));

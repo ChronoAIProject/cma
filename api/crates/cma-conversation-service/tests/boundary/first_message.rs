@@ -1,4 +1,51 @@
 #[test]
+fn first_message_refuses_before_opening_the_writer() {
+    use cma_conversation_service::first_message::rules::{
+        first_message_write_admission as admission, FirstMessageWriteAdmission,
+    };
+    use cma_sandbox_domain::{
+        agent_operation_delivery::AgentOperationDelivery, status::AgentStatus,
+    };
+
+    let pending = Some((19, AgentOperationDelivery::RecoveryRequired));
+    assert_eq!(
+        admission(AgentStatus::Paused, Some(3), pending),
+        FirstMessageWriteAdmission::StatusConflict(AgentStatus::Paused)
+    );
+    assert_eq!(
+        admission(AgentStatus::Ready, Some(0), pending),
+        FirstMessageWriteAdmission::ActiveTurn
+    );
+    assert_eq!(
+        admission(AgentStatus::Ready, None, pending),
+        FirstMessageWriteAdmission::RecoveryRequired(19)
+    );
+    assert_eq!(
+        admission(
+            AgentStatus::Ready,
+            None,
+            Some((7, AgentOperationDelivery::DispatchFenced)),
+        ),
+        FirstMessageWriteAdmission::InProgress(7)
+    );
+    for delivery in [
+        AgentOperationDelivery::WriteConfirmed,
+        AgentOperationDelivery::ExecutionObserved,
+        AgentOperationDelivery::PreWriteFailed,
+        AgentOperationDelivery::RuntimeLost,
+    ] {
+        assert_eq!(
+            admission(AgentStatus::Ready, None, Some((19, delivery))),
+            FirstMessageWriteAdmission::Ready
+        );
+    }
+    assert_eq!(
+        admission(AgentStatus::Ready, None, None),
+        FirstMessageWriteAdmission::Ready
+    );
+}
+
+#[test]
 fn recovery_keeps_the_owner_and_original_turn() {
     use cma_conversation_service::first_message::rules::{recovery_owner, recovery_turn, RecoveryTurn};
     use cma_sandbox_domain::status::AgentStatus;

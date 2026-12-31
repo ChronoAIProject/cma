@@ -1,6 +1,7 @@
 use crate::first_message::rules::{
-    first_message_route, first_message_sequence, first_message_worker, recovery_owner, recovery_turn,
-    Dispatch, DispatchPlan, Lease, RecoveryTurn, SequencePlan, Worker,
+    first_message_route, first_message_sequence, first_message_worker,
+    first_message_write_admission, recovery_owner, recovery_turn, Dispatch, DispatchPlan,
+    FirstMessageWriteAdmission, Lease, RecoveryTurn, SequencePlan, Worker,
 };
 use crate::operation_outcome::rules::operation_failure_detail;
 pub(super) use layer2_core::sandbox::{AgentWorkAuthority, FirstMessageDispatchOutcome};
@@ -31,7 +32,7 @@ use super::agent_operation_service::{operation_store_error, MAX_OPERATION_COMMIT
 use super::first_message_dispatch::PreparedFirstMessage;
 use layer2_core::sandbox::store::AgentStore;
 use super::{
-    Agent, AgentLogKind, AgentOperationDelivery, AgentOperationError, AgentOperationService,
+    Agent, AgentLogKind, AgentOperationError, AgentOperationService,
     AgentStatus, FirstMessageDelivery, FirstMessageFailure, FirstMessageRecord,
 };
 
@@ -200,38 +201,38 @@ impl AgentOperationService {
         Err(AgentOperationError::Conflict)
     }
 
+    // formal: core — Admit the original Ready Agent and retain both sequence decisions before writing its first-message fence. | first_message::rules::first_message_write_admission
     async fn fence_first_message(
         &self,
         current: Agent,
         authority: AgentWorkAuthority,
     ) -> Result<PreparedFirstMessage, AgentOperationError> {
         self.require_model_credit()?;
-        if current.status != AgentStatus::Ready {
-            return Err(AgentOperationError::StatusConflict {
-                status: current.status,
-            });
-        }
-        if current.conversation.active_turn.is_some() {
-            return Err(AgentOperationError::Corrupt(
-                "ready agent already has an active turn".into(),
-            ));
-        }
-        if current
+        let operation = current
             .conversation
             .operation
             .as_ref()
-            .is_some_and(|record| record.blocks_dispatch())
-        {
-            let record = current.conversation.operation.as_ref().expect("checked");
-            return if record.state == AgentOperationDelivery::DispatchFenced {
-                Err(AgentOperationError::DispatchInProgress {
-                    operation_sequence: record.sequence,
-                })
-            } else {
-                Err(AgentOperationError::DispatchRecoveryRequired {
-                    operation_sequence: record.sequence,
-                })
-            };
+            .map(|record| (record.sequence, record.state));
+        match first_message_write_admission(
+            current.status,
+            current.conversation.active_turn,
+            operation,
+        ) {
+            FirstMessageWriteAdmission::StatusConflict(status) => {
+                return Err(AgentOperationError::StatusConflict { status });
+            }
+            FirstMessageWriteAdmission::ActiveTurn => {
+                return Err(AgentOperationError::Corrupt(
+                    "ready agent already has an active turn".into(),
+                ));
+            }
+            FirstMessageWriteAdmission::InProgress(operation_sequence) => {
+                return Err(AgentOperationError::DispatchInProgress { operation_sequence });
+            }
+            FirstMessageWriteAdmission::RecoveryRequired(operation_sequence) => {
+                return Err(AgentOperationError::DispatchRecoveryRequired { operation_sequence });
+            }
+            FirstMessageWriteAdmission::Ready => {}
         }
         let target = runtime_target(&current)?;
         let (parent, _) = self.parent_admission(&current, None).await?;

@@ -3,7 +3,7 @@
 pub use cma_sandbox_domain::{
     first_message_shape::FirstMessageDelivery, lease::MajorOpKind, OpExecPhase,
 };
-use cma_sandbox_domain::status::AgentStatus;
+use cma_sandbox_domain::{agent_operation_delivery::AgentOperationDelivery, status::AgentStatus};
 use cma_types::admission::CapacityKind;
 use cma_usage::{admission::AdmissionRefusal, budget::BudgetError};
 
@@ -156,6 +156,40 @@ pub fn first_message_route(record: Dispatch<'_>, worker: Worker<'_>) -> Dispatch
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FirstMessageWriteAdmission {
+    StatusConflict(AgentStatus),
+    ActiveTurn,
+    InProgress(u64),
+    RecoveryRequired(u64),
+    Ready,
+}
+
+// Rule — First-message dispatch requires an idle Ready Agent and no unfinished operation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures first_message_write_admission_rule(status, turn, operation, result)))]
+pub fn first_message_write_admission(
+    status: AgentStatus,
+    turn: Option<u64>,
+    operation: Option<(u64, AgentOperationDelivery)>,
+) -> FirstMessageWriteAdmission {
+    if !matches!(status, AgentStatus::Ready) {
+        return FirstMessageWriteAdmission::StatusConflict(status);
+    }
+    if turn.is_some() {
+        return FirstMessageWriteAdmission::ActiveTurn;
+    }
+    match operation {
+        Some((sequence, AgentOperationDelivery::DispatchFenced)) => {
+            FirstMessageWriteAdmission::InProgress(sequence)
+        }
+        Some((sequence, AgentOperationDelivery::RecoveryRequired)) => {
+            FirstMessageWriteAdmission::RecoveryRequired(sequence)
+        }
+        _ => FirstMessageWriteAdmission::Ready,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SequencePlan {
     SequenceOverflow,
@@ -254,7 +288,7 @@ pub struct TriggerFence {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct TriggerOperation {
-    pub delivery: cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery,
+    pub delivery: AgentOperationDelivery,
     pub sequence: u64,
     pub turn: u64,
 }
@@ -274,7 +308,6 @@ pub enum TriggerProjection {
 // Rule — Project delivery only onto the same admitted first-message fence and turn, preserving completed or observed input.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trigger_delivery_rule(sequence, binding, first, operation, result)))]
 pub fn trigger_delivery<B>(sequence: u64, binding: Option<&B>, first: TriggerFence, operation: Option<TriggerOperation>) -> TriggerProjection {
-    use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
     if binding.is_none() || first.sequence != sequence
         || matches!(first.state, FirstMessageDelivery::Completed | FirstMessageDelivery::Failed | FirstMessageDelivery::ExecutionObserved)
     {
