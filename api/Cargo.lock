@@ -704,6 +704,7 @@ dependencies = [
  "cma-sandbox-domain",
  "cma-types",
  "serde",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
