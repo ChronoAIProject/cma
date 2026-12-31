@@ -2,6 +2,7 @@
 use cma_core_store::agent_capacity_recovery::{
     result_rules::{recovery_identity_matches, RecoveryIdentity},
     status_projection::{recovery_status_observe, recovery_status_retry_at},
+    worker::request_values,
 };
 use layer2_core::resource_access::AuthorizedResource;
 use layer2_core::sandbox::agent_capacity_recovery::{
@@ -53,7 +54,7 @@ pub(in crate::store) async fn read(
                 key: &context.agent.creation_key,
                 fingerprint: &context.agent.creation_fingerprint,
             },
-            receipts::request_values(request).identity,
+            request_values(request).identity,
         ) {
             return Err(SandboxStoreError::Conflict.into());
         }

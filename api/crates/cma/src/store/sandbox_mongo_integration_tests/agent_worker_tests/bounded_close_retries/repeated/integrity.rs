@@ -49,10 +49,7 @@ async fn repeated_failure_full_and_bounded_proofs_refuse_damage() {
                         .delete_one(doc! {"agent_id": f.agent.id.as_str(), "seq": 250_i64})
                         .await
                         .unwrap();
-                    crate::store::agent_worker_transaction::retry_audit::expire(
-                        &f.store.retry_audits,
-                        &f.agent,
-                    );
+                    f.expire_audit();
                 }
                 _ => unreachable!(),
             }

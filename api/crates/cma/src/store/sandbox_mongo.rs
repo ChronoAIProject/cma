@@ -138,7 +138,7 @@ pub struct MongoSandboxStore {
     pub(super) bounded_close_retries: bool,
     pub(super) retry_single_marker_enabled: bool,
     pub(super) retry_audits:
-        std::sync::Arc<super::agent_worker_transaction::retry_audit::RetryAudits>,
+        std::sync::Arc<cma_core_store::agent_worker_transaction::retry_audit::RetryAudits>,
     pub(super) scan_cooperation: super::cooperative_budget::Policy,
     pub(super) fleet_log_activation: std::sync::Arc<super::agent_log_integrity::fleet::Activation>,
     pub(super) bounded_admission_agents: std::collections::BTreeSet<layer2_core::AgentId>,

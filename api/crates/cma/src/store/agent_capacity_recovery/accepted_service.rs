@@ -1,9 +1,6 @@
 //! Accepted background work freshly authorized by its exact publication.
-use super::{
-    accepted_authority, settlement, transactions,
-    worker::{self, AcceptedWork},
-    RecoveryService,
-};
+use super::{accepted_authority, settlement, transactions, RecoveryService};
+use cma_core_store::agent_capacity_recovery::worker::{self, AcceptedWork};
 use layer2_core::sandbox::agent_capacity_recovery::{
     activation::RecoveryActivation,
     ports::{CapacityRecoveryRuntime, ClaimOutcome, CommitOutcome, RecoveryError},

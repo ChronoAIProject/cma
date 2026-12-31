@@ -1,9 +1,11 @@
 //! Same-snapshot proofs, periodic audits, and invocation-local conflict reuse.
-use super::retry_audit::telemetry::{self, CloseRetry, ReadDecision, Verification};
 use super::*;
 use crate::store::agent_log_integrity::{
     trusted_summary, AppendCapacity, LogSummary, INTEGRITY_FIELD, NORMAL_AGENT_LOG_ENTRIES,
     QUARANTINE_FIELD,
+};
+use cma_core_store::agent_worker_transaction::retry_audit::telemetry::{
+    self, CloseRetry, ReadDecision, Verification, WorkerStep,
 };
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::validate_agent_repeated_failure;
@@ -28,7 +30,7 @@ impl History {
         // Conflict reuse can revisit semantic validation for this same scan.
         // Count its completed audit once, independently of commit certainty.
         if self.audit_at.is_some() && !self.audit_recorded.swap(true, Ordering::Relaxed) {
-            telemetry::record(self.caller, Verification::CompletedFull);
+            telemetry::record(audit_step(self.caller), Verification::CompletedFull);
         }
     }
 }
@@ -45,6 +47,14 @@ impl AttemptHistory {
                 store.retry_audits.record(agent, at);
             }
         }
+    }
+}
+
+fn audit_step(caller: ScanCaller) -> WorkerStep<'static> {
+    let step = caller.worker_step();
+    match caller {
+        ScanCaller::CapacitySettlement(_) => WorkerStep::CapacitySettlement(step),
+        _ => WorkerStep::Other(step),
     }
 }
 
@@ -113,9 +123,9 @@ pub(super) async fn read(
         if let Some((agent, proof, history)) = &cache.validated {
             if agent == current && proof == key && history.caller == caller {
                 if repeat {
-                    telemetry::record(caller, Verification::SkippedConflictReuse);
+                    telemetry::record(audit_step(caller), Verification::SkippedConflictReuse);
                 }
-                telemetry::read(caller, close_retry, ReadDecision::ConflictReuse);
+                telemetry::read(audit_step(caller), close_retry, ReadDecision::ConflictReuse);
                 tracing::debug!(
                     operation = caller.worker_step(),
                     "Reused Agent history after aborted publication"
@@ -140,7 +150,7 @@ pub(super) async fn read(
                 let proof =
                     Box::pin(trusted_summary(store, current, row, caller, session, false)).await;
                 if proof.is_err() {
-                    telemetry::read(caller, close_retry, ReadDecision::ProofError);
+                    telemetry::read(audit_step(caller), close_retry, ReadDecision::ProofError);
                 }
                 if let Some(summary) = proof? {
                     let last = if needs_marker {
@@ -153,7 +163,7 @@ pub(super) async fn read(
                         None
                     };
                     if repeat {
-                        telemetry::record(caller, Verification::SkippedProof);
+                        telemetry::record(audit_step(caller), Verification::SkippedProof);
                     }
                     let decision = if close_retry.is_some()
                         && repeated
@@ -163,7 +173,7 @@ pub(super) async fn read(
                     } else {
                         ReadDecision::Proof
                     };
-                    telemetry::read(caller, close_retry, decision);
+                    telemetry::read(audit_step(caller), close_retry, decision);
                     return Ok::<_, ApplyError>(History {
                         summary,
                         entries: vec![],
@@ -174,12 +184,13 @@ pub(super) async fn read(
                     });
                 }
                 if repeat {
-                    telemetry::fallback(caller, current, row).map_err(ApplyError::Domain)?;
+                    telemetry::fallback(audit_step(caller), current, row)
+                        .map_err(ApplyError::Domain)?;
                 }
-                telemetry::read(caller, close_retry, ReadDecision::ProofFallback);
+                telemetry::read(audit_step(caller), close_retry, ReadDecision::ProofFallback);
             } else {
                 telemetry::read(
-                    caller,
+                    audit_step(caller),
                     close_retry,
                     if !selection.ordinary || !repeat && !ordinary_append {
                         ReadDecision::FullRequired

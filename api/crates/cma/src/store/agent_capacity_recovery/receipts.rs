@@ -8,10 +8,11 @@ use cma_core_store::agent_capacity_recovery::{
     receipt_binding::{recovery_receipt_lineage_matches, recovery_receipt_source_matches},
     receipt_read::{
         recovery_publication_row, recovery_receipt_event, recovery_receipt_request_matches,
-        recovery_receipt_step, ReceiptReadFailure, ReceiptRequest,
+        recovery_receipt_step, ReceiptReadFailure,
     },
     result_rules::{recovery_identity_matches, RecoveryIdentity},
     source_receipt::{source_head, source_predecessor},
+    worker::request_values,
 };
 use cma_core_store::agent_log_segments::writer_reconcile::rules::ReceiptHead;
 use layer2_core::sandbox::{
@@ -76,19 +77,6 @@ pub(super) async fn read(
         };
     stored.result.require_logs(&stored.work, &logs)?;
     Ok(Some(stored))
-}
-
-// formal: no decision — Borrow the exact identity, failure sequence and time of the original request.
-pub(super) fn request_values(request: &RecoveryRequest) -> ReceiptRequest<'_> {
-    ReceiptRequest {
-        identity: RecoveryIdentity {
-            agent: request.agent_id.as_str(),
-            key: &request.creation_key,
-            fingerprint: &request.creation_fingerprint,
-        },
-        failure_sequence: request.failure_seq,
-        requested_at: &request.requested_at,
-    }
 }
 
 /// Call only with an original witness verified by `read` in this same scope.

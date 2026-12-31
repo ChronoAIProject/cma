@@ -35,7 +35,6 @@ use persistence::{advance_agent, advance_worktree};
 pub(super) mod prepared_replay;
 mod publication_history;
 mod publication_transaction;
-pub(in crate::store) mod retry_audit;
 pub(super) use publication_transaction::commit_connection as commit_agent_connection_work;
 use publication_transaction::{PreparedPublication, PublicationGuards};
 pub(super) mod prepared_open_ready;

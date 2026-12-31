@@ -15,7 +15,6 @@ pub(super) mod settlement;
 pub(super) mod source;
 pub(super) mod status;
 pub(super) mod transactions;
-mod worker;
 mod worker_store;
 
 use cma_core_store::agent_capacity_recovery::discovery;

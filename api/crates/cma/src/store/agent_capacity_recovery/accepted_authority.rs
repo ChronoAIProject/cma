@@ -12,6 +12,7 @@ use crate::store::{
 use cma_core_store::agent_capacity_recovery::{
     accepted_owner::{accepted_recovery_owner_matches, OwnerCreation, RecoveryOwner},
     receipt_read::recovery_receipt_request_matches,
+    worker::request_values,
 };
 use layer2_core::{
     resource_access::{ResourceAccessSnapshot, ResourceAccessStore, ResourceOwner, ResourceTarget},
@@ -35,10 +36,8 @@ impl RecoveryAuthority for AcceptedAuthority {
     }
     // formal: core — Require the exact accepted capability request before revisiting the original owner. | cma_core_store::agent_capacity_recovery::receipt_read::recovery_receipt_request_matches
     fn require_request(&self, request: &RecoveryRequest) -> Result<(), TransactionLogError> {
-        if !recovery_receipt_request_matches(
-            receipts::request_values(&self.request),
-            receipts::request_values(request),
-        ) {
+        if !recovery_receipt_request_matches(request_values(&self.request), request_values(request))
+        {
             return Err(SandboxStoreError::Conflict.into());
         }
         self.require()

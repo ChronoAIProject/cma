@@ -213,10 +213,7 @@ async fn repeated_failure_restart_expiry_rollback_and_class_change() {
             f.agent = claim(&f.store, &f.agent.id, &at).await;
         }
         if attempt == 2 {
-            crate::store::agent_worker_transaction::retry_audit::expire(
-                &f.store.retry_audits,
-                &f.agent,
-            );
+            f.expire_audit();
         } else if attempt == 3 {
             f.store = MongoSandboxStore::open(&f.client, &f.name)
                 .await
