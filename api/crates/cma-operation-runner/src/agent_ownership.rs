@@ -24,6 +24,7 @@ pub mod member_timing;
 pub mod member_turns;
 pub mod membership_lifecycle;
 mod observations;
+pub mod owner_observation;
 mod policy;
 pub mod provenance;
 pub mod receiver_binding;

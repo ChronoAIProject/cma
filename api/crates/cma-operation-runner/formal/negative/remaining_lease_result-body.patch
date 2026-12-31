@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/owner_observation.rs
++++ b/src/agent_ownership/owner_observation.rs
+@@ -12,1 +12,1 @@
+-        Some(millis) if millis >= 0 => Some(millis as u64),
++        Some(millis) if millis > 0 => Some(millis as u64),

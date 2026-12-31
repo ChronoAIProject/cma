@@ -2872,6 +2872,13 @@ items = [
     "agent_ownership::member_turns::uses_heartbeat_lane",
     "agent_ownership::member_turns::waiter_is_live",
     "agent_ownership::member_turns::write_priority",
+    "agent_ownership::owner_observation",
+    "agent_ownership::owner_observation::RenewalText",
+    "agent_ownership::owner_observation::RenewalText::failure",
+    "agent_ownership::owner_observation::RenewalText::names_one_owner",
+    "agent_ownership::owner_observation::RenewalText::operation",
+    "agent_ownership::owner_observation::remaining_lease_ms",
+    "agent_ownership::owner_observation::renewal_text",
 ]
 
 [[package.metadata.cma.does_not]]

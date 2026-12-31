@@ -1,5 +1,6 @@
 //! Membership and owner records read and fenced by the MongoDB ownership store.
 
+use super::owner_observation::remaining_lease_ms;
 use super::record_rules::{
     member_instance_valid, member_relay_valid, owner_fence_epoch, stored_owner_identity,
     MemberRelay, OwnerFenceRefusal, OwnerRecordRefusal,
@@ -12,6 +13,7 @@ use mongodb::{
     Collection,
 };
 
+// formal: core — Read the requested live owners in one query. Keep each row that decodes and whose lease time remaining_lease_ms reports. | mongodb driver and BSON | The query returns only owners that have not expired. | agent_ownership::owner_observation::remaining_lease_ms
 pub async fn read_reconciliation_owners(
     owners: &Collection<Document>,
     ids: &[&AgentId],
@@ -37,9 +39,7 @@ pub async fn read_reconciliation_owners(
     while let Some(row) = rows.try_next().await.map_err(unavailable)? {
         let (Ok(lease), Some(remaining_ms)) = (
             owner_from(&row, require_version),
-            row.get_i64("remaining_ms")
-                .ok()
-                .and_then(|millis| u64::try_from(millis).ok()),
+            remaining_lease_ms(row.get_i64("remaining_ms").ok()),
         ) else {
             continue;
         };
@@ -147,10 +147,12 @@ pub(super) fn token_identity_filter(token: &OwnershipToken) -> Result<Document, 
     })
 }
 
+// formal: no decision — Describe an unavailable store by the original error text.
 fn unavailable(error: impl std::fmt::Display) -> OwnershipError {
     OwnershipError::Unavailable(error.to_string())
 }
 
+// formal: no decision — Describe an invalid record by the original error text.
 fn invalid(error: impl std::fmt::Display) -> OwnershipError {
     OwnershipError::Invalid(error.to_string())
 }

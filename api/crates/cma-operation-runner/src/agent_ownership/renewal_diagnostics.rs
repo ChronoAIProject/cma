@@ -1,4 +1,4 @@
-use super::OwnershipToken;
+use super::{owner_observation::renewal_text, OwnershipToken};
 use mongodb::error::{Error, ErrorKind, WriteFailure, TRANSIENT_TRANSACTION_ERROR};
 use sha2::{Digest, Sha256};
 use std::time::Duration;
@@ -63,6 +63,7 @@ struct RenewalTiming {
 }
 
 impl<'a> RenewalDiagnostic<'a> {
+    // formal: no decision — Start the record of one owner in its first phase.
     pub fn new(token: &'a OwnershipToken) -> Self {
         Self {
             token,
@@ -74,6 +75,7 @@ impl<'a> RenewalDiagnostic<'a> {
         }
     }
 
+    // formal: no decision — Start the record of a batch under its first owner.
     pub fn for_batch(tokens: &'a [OwnershipToken]) -> Self {
         // The batch has already passed Chunk::new's nonempty and member checks.
         let mut diagnostic = Self::new(&tokens[0]);
@@ -81,14 +83,17 @@ impl<'a> RenewalDiagnostic<'a> {
         diagnostic
     }
 
+    // formal: no decision — Return the recorded owner.
     pub fn token(&self) -> &'a OwnershipToken {
         self.token
     }
 
+    // formal: no decision — Store the supplied phase.
     pub fn phase(&mut self, phase: &'static str) {
         self.phase = phase;
     }
 
+    // formal: no decision — Store the supplied clock samples with empty counters.
     pub fn observe_admission(&mut self, started: Instant, deadline: Instant) {
         self.timing = Some(RenewalTiming {
             started,
@@ -98,18 +103,21 @@ impl<'a> RenewalDiagnostic<'a> {
         });
     }
 
+    // formal: no decision — Count one attempt in the timing that observe_admission stored.
     pub fn start_attempt(&mut self) {
         if let Some(timing) = &mut self.timing {
             timing.attempts += 1;
         }
     }
 
+    // formal: no decision — Add the elapsed wait to the timing that observe_admission stored.
     pub fn backoff_completed(&mut self, elapsed: Duration) {
         if let Some(timing) = &mut self.timing {
             timing.backoff += elapsed;
         }
     }
 
+    // formal: blocked — Name the variant of the driver's open ErrorKind and copy its code and labels without its message. | owner_observation::renewal_records_name_the_driver_failure_without_its_message
     pub fn driver_error(&mut self, error: &Error) {
         let (kind, code) = match error.kind.as_ref() {
             ErrorKind::Command(error) => ("command", Some(error.code)),
@@ -160,14 +168,11 @@ impl<'a> RenewalDiagnostic<'a> {
         }
     }
 
+    // formal: core — Record the elapsed time and headroom of an admitted renewal under the name from renewal_text. | tokio clock, metrics and tracing | Only an observed admission has a timing. | agent_ownership::owner_observation::renewal_text
     fn emit_timing(&self, outcome: &'static str) {
         if let Some(timing) = &self.timing {
             let now = Instant::now();
-            let operation = if self.batch.is_some() {
-                "renew_batch"
-            } else {
-                "renew"
-            };
+            let operation = renewal_text(self.batch.map(<[_]>::len)).operation;
             let headroom = timing.deadline.saturating_duration_since(now);
             metrics::histogram!(
                 "cma_member_renewal_store_headroom_seconds",
@@ -188,7 +193,10 @@ impl<'a> RenewalDiagnostic<'a> {
         }
     }
 
+    // formal: core — Record hashed identities and the last driver failure under the text from renewal_text. | SHA-256 and tracing | Driver messages are never recorded. | agent_ownership::owner_observation::renewal_text
     fn emit(&self, outcome: &'static str) {
+        let batch_size = self.batch.map(<[_]>::len);
+        let text = renewal_text(batch_size);
         let last = self.last_driver_error.as_ref();
         let batch_owners = self.batch.map(|tokens| {
             tokens
@@ -196,13 +204,9 @@ impl<'a> RenewalDiagnostic<'a> {
                 .map(|token| (agent_hash(token), token.epoch))
                 .collect::<Vec<_>>()
         });
-        let single = self.batch.is_none().then_some(self.token);
+        let single = text.names_one_owner.then_some(self.token);
         let single_hash = single.map(agent_hash);
-        let message = if self.batch.is_some() {
-            "Agent ownership batch renewal failed"
-        } else {
-            "Agent ownership renewal failed"
-        };
+        let message = text.failure;
         // Driver messages can include endpoint names, document contents or credentials.
         tracing::warn!(
             target: "cma::store::agent_ownership::renewal",
@@ -210,7 +214,7 @@ impl<'a> RenewalDiagnostic<'a> {
             agent_sha256 = single_hash.as_ref().map(tracing::field::display),
             instance_sha256 = %format_args!("{:x}", Sha256::digest(&self.token.instance_id)),
             epoch = single.map(|token| token.epoch),
-            batch_size = self.batch.map(<[_]>::len),
+            batch_size,
             batch_owners = batch_owners.as_ref().map(tracing::field::debug),
             phase = self.phase,
             outcome,
@@ -226,6 +230,7 @@ impl<'a> RenewalDiagnostic<'a> {
     }
 }
 
+// formal: no decision — Hash the Agent identity for a record.
 fn agent_hash(token: &OwnershipToken) -> String {
     format!("{:x}", Sha256::digest(token.agent_id.as_str()))
 }
