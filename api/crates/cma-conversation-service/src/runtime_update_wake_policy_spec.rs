@@ -30,4 +30,20 @@ pub open spec fn runtime_wake_hint_valid_rule(sandbox: &str, request: &str, vali
         && forall|i: int| 0 <= i < request@.len() ==> !runtime_wake_control(#[trigger] request@[i]))
 }
 
+pub open spec fn outbound_runtime_wake_rule(pending: bool, count: usize, limit: usize, plan: LocalWake) -> bool {
+    match plan {
+        LocalWake::AlreadyQueued => pending,
+        LocalWake::Insert => !pending && count < limit,
+        LocalWake::Full => !pending && limit <= count,
+    }
+}
+
+pub open spec fn runtime_wake_reply_rule(status: u16, outcome: RuntimeWakeReply) -> bool {
+    match outcome {
+        RuntimeWakeReply::Delivered => status == 204,
+        RuntimeWakeReply::Reconcile => status == 404,
+        RuntimeWakeReply::Refused => status != 204 && status != 404,
+    }
+}
+
 }

@@ -59,3 +59,39 @@ pub fn runtime_wake_hint_valid(sandbox: &str, request: &str) -> bool {
             |ch: char| ch <= '\u{1f}' || ('\u{7f}'..='\u{9f}').contains(&ch),
         )
 }
+
+// Rule — A pending outbound key coalesces before capacity is considered. New keys need room below the supplied limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures outbound_runtime_wake_rule(pending, count, limit, plan)))]
+pub fn outbound_runtime_wake(pending: bool, count: usize, limit: usize) -> LocalWake {
+    if pending {
+        LocalWake::AlreadyQueued
+    } else if count < limit {
+        LocalWake::Insert
+    } else {
+        LocalWake::Full
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuntimeWakeReply {
+    Delivered,
+    Reconcile,
+    Refused,
+}
+
+// RFC 9110, sections 15.3.5 (No Content) and 15.5.5 (Not Found).
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const HTTP_NO_CONTENT: u16 = 204;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const HTTP_NOT_FOUND: u16 = 404;
+
+// Rule — HTTP 204 confirms delivery and HTTP 404 alone requests reconciliation.
+#[cfg_attr(verus_keep_ghost, verus_spec(outcome => ensures runtime_wake_reply_rule(status, outcome)))]
+pub fn runtime_wake_reply(status: u16) -> RuntimeWakeReply {
+    match status {
+        HTTP_NO_CONTENT => RuntimeWakeReply::Delivered,
+        HTTP_NOT_FOUND => RuntimeWakeReply::Reconcile,
+        _ => RuntimeWakeReply::Refused,
+    }
+}

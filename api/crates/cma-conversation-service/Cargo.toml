@@ -62,6 +62,12 @@ items = [
     "runtime_update_wake_policy::local_runtime_wake",
     "runtime_update_wake_policy::queued_runtime_wake_target",
     "runtime_update_wake_policy::runtime_wake_hint_valid",
+    "runtime_update_wake_policy::outbound_runtime_wake",
+    "runtime_update_wake_policy::RuntimeWakeReply",
+    "runtime_update_wake_policy::RuntimeWakeReply::Delivered",
+    "runtime_update_wake_policy::RuntimeWakeReply::Reconcile",
+    "runtime_update_wake_policy::RuntimeWakeReply::Refused",
+    "runtime_update_wake_policy::runtime_wake_reply",
 ]
 
 [[package.metadata.cma.does]]

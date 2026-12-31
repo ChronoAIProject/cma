@@ -1,5 +1,5 @@
 use cma_conversation_service::runtime_update_wake_policy::{
-    local_runtime_wake, queued_runtime_wake_target, runtime_wake_hint_valid, LocalWake, OpenRuntimeUpdate,
+    outbound_runtime_wake, runtime_wake_reply, local_runtime_wake, queued_runtime_wake_target, runtime_wake_hint_valid, LocalWake, OpenRuntimeUpdate,
 };
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -52,6 +52,25 @@ pub fn check_runtime_wake_hint_valid(sandbox: &str, request: &str) {
     assert(!missing && !empty);
     let actual = runtime_wake_hint_valid(sandbox, request);
     assert(actual ==> sandbox@.len() > 0 && request@.len() > 0 && request.spec_bytes().len() <= 128);
+}
+
+pub fn check_outbound_runtime_wake(pending: bool, count: usize, limit: usize) {
+    let duplicate = outbound_runtime_wake(true, 128, 128);
+    let full = outbound_runtime_wake(false, 128, 128);
+    assert(duplicate is AlreadyQueued && full is Full); // checks outbound_runtime_wake_rule with check_outbound_runtime_wake in runtime_update_wake_policy::outbound_wake_checks_both_capacity_limits
+    let room = outbound_runtime_wake(false, 15, 16);
+    assert(room is Insert);
+    let actual = outbound_runtime_wake(pending, count, limit);
+    assert((actual is Insert) <==> !pending && count < limit);
+}
+
+pub fn check_runtime_wake_reply(status: u16) {
+    let delivered = runtime_wake_reply(204);
+    let fallback = runtime_wake_reply(404);
+    let denied = runtime_wake_reply(403);
+    assert(delivered is Delivered && fallback is Reconcile && denied is Refused); // checks runtime_wake_reply_rule with check_runtime_wake_reply in runtime_update_wake_policy::only_not_found_falls_back_after_an_http_reply
+    let actual = runtime_wake_reply(status);
+    assert((actual is Reconcile) <==> status == 404);
 }
 
 }

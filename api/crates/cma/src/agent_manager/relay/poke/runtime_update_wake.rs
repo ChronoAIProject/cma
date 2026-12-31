@@ -13,7 +13,8 @@ use axum::{
     http::{HeaderMap, Method, StatusCode, Uri},
 };
 use cma_conversation_service::runtime_update_wake_policy::{
-    local_runtime_wake, queued_runtime_wake_target, runtime_wake_hint_valid, LocalWake, OpenRuntimeUpdate,
+    local_runtime_wake, outbound_runtime_wake, queued_runtime_wake_target, runtime_wake_hint_valid,
+    runtime_wake_reply, LocalWake, OpenRuntimeUpdate, RuntimeWakeReply,
 };
 use layer2_core::{
     operation_keys::DeterministicKeyTree,
@@ -181,16 +182,19 @@ impl Peer {
                 .outbound
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            if outbound.contains(&key) {
+            let pending = outbound.contains(&key);
+            let count = if pending { 0 } else { outbound.len() };
+            let admission = outbound_runtime_wake(pending, count, MAX_PENDING);
+            if admission == LocalWake::AlreadyQueued {
                 record_direct("coalesced");
                 return;
             }
-            if outbound.len() >= MAX_PENDING
-                || outbound
-                    .iter()
-                    .filter(|(peer, _, _)| peer == &key.0)
-                    .count()
-                    >= MAX_PER_PEER
+            if admission == LocalWake::Full
+                || outbound_runtime_wake(
+                    false,
+                    outbound.iter().filter(|(peer, _, _)| peer == &key.0).count(),
+                    MAX_PER_PEER,
+                ) == LocalWake::Full
             {
                 record_direct("queue_full");
                 drop(outbound);
@@ -274,12 +278,14 @@ impl Peer {
         metrics::histogram!("cma_relay_runtime_update_network_seconds")
             .record(started.elapsed().as_secs_f64());
         match result {
-            Ok(response) if response.status() == StatusCode::NO_CONTENT => "delivered",
-            Ok(response) if response.status() == StatusCode::NOT_FOUND => {
-                wake.reconciliation_committed(&hint.sandbox_id);
-                "fallback_not_found"
-            }
-            Ok(_) => "refused",
+            Ok(response) => match runtime_wake_reply(response.status().as_u16()) {
+                RuntimeWakeReply::Delivered => "delivered",
+                RuntimeWakeReply::Reconcile => {
+                    wake.reconciliation_committed(&hint.sandbox_id);
+                    "fallback_not_found"
+                }
+                RuntimeWakeReply::Refused => "refused",
+            },
             Err(error) if error.is_timeout() => "network_timeout",
             Err(_) => "network_error",
         }

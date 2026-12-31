@@ -1,0 +1,5 @@
+--- a/src/runtime_update_wake_policy.rs
++++ b/src/runtime_update_wake_policy.rs
+@@ -94,1 +94,1 @@
+-        HTTP_NOT_FOUND => RuntimeWakeReply::Reconcile,
++        403 => RuntimeWakeReply::Reconcile,
