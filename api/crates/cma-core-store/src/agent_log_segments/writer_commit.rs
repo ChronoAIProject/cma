@@ -31,6 +31,7 @@ pub mod output;
 #[doc(hidden)]
 pub mod output_rules;
 mod persistence;
+mod planned_writes;
 mod planning;
 #[doc(hidden)]
 pub mod rules;

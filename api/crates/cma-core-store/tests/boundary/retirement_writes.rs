@@ -1,3 +1,4 @@
+use cma_core_store::agent_log_segments::{writer_commit::PublicationBatch, TransactionLogError};
 use cma_core_store::operation_claims::folded_retirement::OperationClaimCollision;
 use cma_core_store::sandbox_transactions::{
     retirement_attempts::OutboxIdentityCollision,
@@ -461,6 +462,65 @@ fn a_planned_write_keeps_its_model_its_check_and_its_class() {
         upserts.push(upsert);
     }
     assert_eq!(upserts, [Some(false), Some(false), Some(true), Some(true)]);
+}
+
+#[test]
+fn a_publication_queues_its_rows_in_the_error_class_of_the_log() {
+    let (row, filter) = (doc! { "_id": "row", "n": 1 }, doc! { "_id": "row" });
+    let (update, raw) = (
+        doc! { "$set": { "n": 2 } },
+        RawDocumentBuf::try_from(&row).unwrap(),
+    );
+    let mut batch = RetirementWriteBatch::default();
+    batch.insert_row(namespace("rows"), &raw).unwrap();
+    batch.insert(namespace("rows"), row.clone());
+    batch.update(namespace("rows"), filter.clone(), update.clone());
+    batch.replace(namespace("rows"), filter.clone(), row.clone());
+    batch.put_proof(namespace("proofs"), filter.clone(), row.clone());
+    let kept = batch.planned().iter().map(|write| {
+        let place = match &write.model {
+            WriteModel::InsertOne(model) => {
+                assert_eq!(model.document, row);
+                (&model.namespace, None)
+            }
+            WriteModel::UpdateOne(model) => {
+                assert!(
+                    matches!(&model.update, UpdateModifications::Document(found) if *found == update)
+                );
+                assert_eq!(model.filter, filter);
+                (&model.namespace, model.upsert)
+            }
+            WriteModel::ReplaceOne(model) => {
+                assert_eq!((&model.filter, &model.replacement), (&filter, &row));
+                (&model.namespace, model.upsert)
+            }
+            other => panic!("unexpected model {other:?}"),
+        };
+        (place, write.check, write.error_class)
+    });
+    let (rows, proofs) = (namespace("rows"), namespace("proofs"));
+    let log = WriteErrorClass::SegmentedLog;
+    assert_eq!(
+        kept.collect::<Vec<_>>(),
+        [
+            ((&rows, None), WriteCheck::None, log),
+            ((&rows, None), WriteCheck::None, log),
+            ((&rows, Some(false)), WriteCheck::MatchedOne, log),
+            ((&rows, Some(false)), WriteCheck::MatchedOne, log),
+            (
+                (&proofs, Some(true)),
+                WriteCheck::MatchedOneOrUpserted,
+                WriteErrorClass::Default
+            ),
+        ]
+    );
+    // A row that BSON cannot read is refused and queues nothing.
+    let damaged = RawDocumentBuf::from_bytes(vec![7, 0, 0, 0, 0x7f, 0, 0]).unwrap();
+    assert!(matches!(
+        batch.insert_row(namespace("rows"), &damaged),
+        Err(TransactionLogError::Domain(SandboxStoreError::Corrupt(_)))
+    ));
+    assert_eq!(batch.planned().len(), 5);
 }
 
 #[test]
