@@ -123,9 +123,9 @@ pub fn origin_filter(owner: &str, origin: &SandboxOrigin) -> Option<Document> {
     };
     let plan = origin_query(owner, origin)?;
     Some(doc! {
-        "$or": [
-            { "owner": plan.owner, "origin_type": plan.kind, (plan.query_field): plan.id },
-            { "record.owner": plan.owner, "record.origin.type": plan.kind, (plan.record_field): plan.id },
+        (plan.either): [
+            { (plan.query_owner): plan.owner, (plan.query_kind): plan.kind, (plan.query_field): plan.id },
+            { (plan.record_owner): plan.owner, (plan.record_kind): plan.kind, (plan.record_field): plan.id },
         ],
     })
 }

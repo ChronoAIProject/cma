@@ -7,6 +7,9 @@ verus! {
             None => true,
             Some(plan) => {
                 &&& plan.owner@ == owner@
+                &&& plan.either@ == "$or"@
+                &&& plan.query_owner@ == "owner"@ && plan.record_owner@ == "record.owner"@
+                &&& plan.query_kind@ == "origin_type"@ && plan.record_kind@ == "record.origin.type"@
                 &&& match origin {
                     ReplayOrigin::Manual => false,
                     ReplayOrigin::Trigger(launch) => {

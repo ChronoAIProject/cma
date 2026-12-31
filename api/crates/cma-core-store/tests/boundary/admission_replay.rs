@@ -37,6 +37,20 @@ fn replay_filter_keeps_owner_and_both_stored_origin_paths() {
             ],
         })
     );
+    assert_eq!(
+        origin_filter(
+            "second-owner",
+            &SandboxOrigin::Trigger {
+                launch_id: "launch-01".into()
+            },
+        ),
+        Some(doc! {
+            "$or": [
+                { "owner": "second-owner", "origin_type": "trigger", "origin_launch_id": "launch-01" },
+                { "record.owner": "second-owner", "record.origin.type": "trigger", "record.origin.launch_id": "launch-01" },
+            ],
+        })
+    );
 }
 
 #[test]

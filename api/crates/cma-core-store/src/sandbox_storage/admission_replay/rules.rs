@@ -17,6 +17,11 @@ pub struct ReplayQuery<'a> {
     pub owner: &'a str,
     pub kind: &'static str,
     pub id: &'a str,
+    pub either: &'static str,
+    pub query_owner: &'static str,
+    pub record_owner: &'static str,
+    pub query_kind: &'static str,
+    pub record_kind: &'static str,
     pub query_field: &'static str,
     pub record_field: &'static str,
 }
@@ -38,6 +43,11 @@ pub fn origin_query<'a>(owner: &'a str, origin: ReplayOrigin<'a>) -> Option<Repl
         owner,
         kind,
         id,
+        either: "$or",
+        query_owner: "owner",
+        record_owner: "record.owner",
+        query_kind: "origin_type",
+        record_kind: "record.origin.type",
         query_field,
         record_field,
     })

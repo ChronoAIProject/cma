@@ -11,11 +11,19 @@ verus! {
         let manual = origin_query("owner-one", ReplayOrigin::Manual);
         let ghost exact_result =
             (&trigger matches Some(plan) && plan.owner@ == owner@ && plan.id@ == id@
-                && plan.query_field@ == "origin_launch_id"@)
+                && plan.kind@ == "trigger"@
+                && plan.query_field@ == "origin_launch_id"@
+                && plan.record_field@ == "record.origin.launch_id"@
+                && plan.either@ == "$or"@
+                && plan.query_owner@ == "owner"@ && plan.record_owner@ == "record.owner"@
+                && plan.query_kind@ == "origin_type"@ && plan.record_kind@ == "record.origin.type"@)
             && (&lifecycle matches Some(plan) && plan.owner@ == "owner-one"@
                 && plan.id@ == "operation-one"@ && plan.kind@ == "lifecycle"@
                 && plan.query_field@ == "origin_operation_id"@
-                && plan.record_field@ == "record.origin.operation_id"@)
+                && plan.record_field@ == "record.origin.operation_id"@
+                && plan.either@ == "$or"@
+                && plan.query_owner@ == "owner"@ && plan.record_owner@ == "record.owner"@
+                && plan.query_kind@ == "origin_type"@ && plan.record_kind@ == "record.origin.type"@)
             && (manual is None);
         assert(exact_result); // checks origin_query_rule with admission_replay_client::linked_origin_query in admission_replay::replay_filter_keeps_owner_and_both_stored_origin_paths
     }
