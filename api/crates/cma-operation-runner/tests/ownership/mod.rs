@@ -708,6 +708,13 @@ fn receiver_handshake_requires_exact_custody() {
 
 #[test]
 fn heartbeat_write_window_keeps_exact_retry_room() {
+    use cma_operation_runner::ownership::{heartbeat_attempt_admission, HeartbeatAttemptAdmission::*};
+    assert_eq!(heartbeat_attempt_admission(true, None), Refuse);
+    assert_eq!(heartbeat_attempt_admission(true, Some(1)), Refuse);
+    assert_eq!(heartbeat_attempt_admission(false, None), ReadSpan);
+    assert_eq!(heartbeat_attempt_admission(false, Some(0)), Refuse);
+    assert_eq!(heartbeat_attempt_admission(false, Some(-1)), Refuse);
+    assert_eq!(heartbeat_attempt_admission(false, Some(1)), Live(1));
     use cma_operation_runner::ownership::{
         heartbeat_write_window,
         HeartbeatWriteWindow::{ShareLease, UseStoreBudget},
@@ -1004,6 +1011,12 @@ fn heartbeat_retry_spacing_backoff_saturates() {
 
 #[test]
 fn heartbeat_transient_retry_respects_cutoff_and_latch() {
+    use cma_operation_runner::ownership::{heartbeat_retry_wake_bound, HeartbeatWakeBound::*};
+    assert_eq!(heartbeat_retry_wake_bound(1, 0), Now);
+    assert_eq!(heartbeat_retry_wake_bound(-1, 1), Now);
+    assert_eq!(heartbeat_retry_wake_bound(1, 1), Proposed);
+    assert_eq!(heartbeat_retry_wake_bound(1, 2), Proposed);
+    assert_eq!(heartbeat_retry_wake_bound(2, 1), FinalWindow);
     use cma_operation_runner::ownership::{
         heartbeat_transient_retry, HeartbeatRetryWake::*, HeartbeatTransientRetry,
     };

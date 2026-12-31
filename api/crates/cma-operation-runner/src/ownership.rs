@@ -851,6 +851,54 @@ pub enum HeartbeatWriteWindow {
     UseStoreBudget { latch_final: bool },
 }
 
+/// Admission before a heartbeat chooses its Store write window.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum HeartbeatAttemptAdmission {
+    Refuse,
+    ReadSpan,
+    Live(u128),
+}
+
+// Rule — A latched final attempt refuses before any span observation. Otherwise the write window receives only the exact strictly positive span.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures heartbeat_attempt_admission_result(final_attempted, remaining_ns, result)))]
+pub fn heartbeat_attempt_admission(
+    final_attempted: bool,
+    remaining_ns: Option<i128>,
+) -> HeartbeatAttemptAdmission {
+    if final_attempted {
+        return HeartbeatAttemptAdmission::Refuse;
+    }
+    match remaining_ns {
+        None => HeartbeatAttemptAdmission::ReadSpan,
+        Some(remaining) if lease_span_is_live(remaining) => {
+            HeartbeatAttemptAdmission::Live(remaining as u128)
+        }
+        Some(_) => HeartbeatAttemptAdmission::Refuse,
+    }
+}
+
+/// Which exact instant to return after calculating a heartbeat retry's proposed wake.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum HeartbeatWakeBound {
+    Now,
+    Proposed,
+    FinalWindow,
+}
+
+// Rule — Select the earlier proposed wake or final window, clamped to the current sample.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures heartbeat_retry_wake_bound_result(proposed_ns, final_window_ns, result)))]
+pub fn heartbeat_retry_wake_bound(proposed_ns: i128, final_window_ns: i128) -> HeartbeatWakeBound {
+    if !lease_span_is_live(proposed_ns) || !lease_span_is_live(final_window_ns) {
+        HeartbeatWakeBound::Now
+    } else if proposed_ns <= final_window_ns {
+        HeartbeatWakeBound::Proposed
+    } else {
+        HeartbeatWakeBound::FinalWindow
+    }
+}
+
 // Rule — Share the lease only for a first write that enters the response window and has two response windows left. Otherwise allow the store budget and latch final when a spaced retry cannot fit.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures heartbeat_write_window_result(remaining_ns, prior_failures, store_ms, response_ns, result)))]
 pub fn heartbeat_write_window(

@@ -390,6 +390,25 @@ pub open spec fn heartbeat_write_window_result(
         latch_final == latch)
 }
 
+pub open spec fn heartbeat_attempt_admission_result(
+    final_attempted: bool, remaining_ns: Option<i128>, result: HeartbeatAttemptAdmission,
+) -> bool {
+    let expired = remaining_ns matches Some(span) && span <= 0;
+    &&& (result is Refuse <==> final_attempted || expired)
+    &&& (result is ReadSpan <==> !final_attempted && remaining_ns is None)
+    &&& (result matches HeartbeatAttemptAdmission::Live(span) ==> !final_attempted
+        && span > 0 && (remaining_ns matches Some(observed) && (observed as int) == (span as int)))
+}
+
+pub open spec fn heartbeat_retry_wake_bound_result(
+    proposed_ns: i128, final_window_ns: i128, result: HeartbeatWakeBound,
+) -> bool {
+    let live = proposed_ns > 0 && final_window_ns > 0;
+    &&& (result is Now <==> !live)
+    &&& (result is Proposed <==> live && proposed_ns <= final_window_ns)
+    &&& (result is FinalWindow <==> live && final_window_ns < proposed_ns)
+}
+
 pub open spec fn heartbeat_episode_start_result(
     retained: bool, generation: u64, result: HeartbeatEpisodeStart,
 ) -> bool {

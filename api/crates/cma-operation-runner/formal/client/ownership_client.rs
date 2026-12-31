@@ -22,6 +22,24 @@ pub fn check_transport_observation_scope<E>(observed: Option<Result<(), E>>) {
     assert(result matches Err(error) ==> supplied == Some(Err(error)));
 }
 
+pub fn check_heartbeat_attempt_admission(final_attempted: bool, remaining: Option<i128>) {
+    let latched = heartbeat_attempt_admission(true, None);
+    let at_deadline = heartbeat_attempt_admission(false, Some(0));
+    let live = heartbeat_attempt_admission(false, Some(1));
+    assert(latched is Refuse && at_deadline is Refuse && live == HeartbeatAttemptAdmission::Live(1)); // checks heartbeat_attempt_admission_result with check_heartbeat_attempt_admission in ownership::heartbeat_write_window_keeps_exact_retry_room
+    let result = heartbeat_attempt_admission(final_attempted, remaining);
+    assert(result is ReadSpan <==> !final_attempted && remaining is None);
+}
+
+pub fn check_heartbeat_retry_wake_bound(proposed: i128, window: i128) {
+    let past = heartbeat_retry_wake_bound(-1, 1);
+    let limit = heartbeat_retry_wake_bound(2, 1);
+    let tie = heartbeat_retry_wake_bound(1, 1);
+    assert(past is Now && limit is FinalWindow && tie is Proposed); // checks heartbeat_retry_wake_bound_result with check_heartbeat_retry_wake_bound in ownership::heartbeat_transient_retry_respects_cutoff_and_latch
+    let result = heartbeat_retry_wake_bound(proposed, window);
+    assert(result is Now <==> proposed <= 0 || window <= 0);
+}
+
 pub fn check_serving_member_expiry() {
     let member = cma_sandbox_domain::ownership::Member {
         instance_id: String::new(), protocol: PROTOCOL_VERSION, relay_address: String::new(), expires_at_ms: 10,
