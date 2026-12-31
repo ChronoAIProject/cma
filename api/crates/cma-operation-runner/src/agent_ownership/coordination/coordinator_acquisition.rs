@@ -1,9 +1,13 @@
 use super::*;
 use crate::agent_ownership::coordination::{
     authority::CleanupState,
-    lease_operation::{replacement_acquisition, LeaseWrite, ReplacementAcquisition, WriteOutcome},
+    lease_operation::{
+        acquisition_settlement, replacement_acquisition, settled_acquisition_epoch,
+        supersede_acquisition_receiver, unissued_acquisition, AcquisitionSettlement, LeaseWrite,
+        ReplacementAcquisition, UnissuedAcquisition, WriteOutcome,
+    },
     receiver_diagnostics::acquisition_refused,
-    Settlement, PROTOCOL_VERSION,
+    PROTOCOL_VERSION,
 };
 use crate::ownership::{
     acquired_custody, acquisition_identity_matches, acquisition_is_newer,
@@ -375,7 +379,7 @@ impl OwnershipCoordinator {
         }
     }
 
-    // formal: blocked — The coordinator samples the clocks and watches under the slot and member locks, then applies the custody and publication decisions. | acquired_grant_is_retained_for_each_publication_refusal
+    // formal: blocked — Compare the retained Arc under the slot lock and execute acquisition_settlement, unissued_acquisition and next_acquisition_publication with the live clock and watch samples. | acquired_grant_is_retained_for_each_publication_refusal
     pub(super) fn apply_acquisition(
         &self,
         id: &AgentId,
@@ -393,58 +397,56 @@ impl OwnershipCoordinator {
                     .is_some_and(|current| Arc::ptr_eq(current, operation))
             })
             .ok_or(OwnershipError::Stale)?;
-        let acquisition = match outcome {
-            WriteOutcome::Acquired {
-                started,
-                now_ms,
-                lease,
-            } => lease
-                .map(|lease| {
-                    let until = self.acquired_deadline(id, &lease, started, now_ms)?;
-                    Ok((lease.token, Some(until)))
-                })
-                .transpose()?,
-            WriteOutcome::ReconciledAcquisition(token) => token.map(|token| (token, None)),
-            WriteOutcome::NotIssued(error) => {
+        let receiver = completion.as_ref().map(|state| state.settlement);
+        let retained_epoch = slot.authority.as_ref().map(|old| old.token.epoch);
+        let settlement = acquisition_settlement(outcome, retained_epoch.is_some(), receiver.flatten());
+        let (token, until) = match settlement {
+            AcquisitionSettlement::Granted { started, now_ms, lease } => {
+                let until = self.acquired_deadline(id, &lease, started, now_ms)?;
+                (lease.token, Some(until))
+            }
+            AcquisitionSettlement::Reconciled(token) => (token, None),
+            AcquisitionSettlement::NoOwner { remove_slot } => {
+                acquisition_refused("store_returned_no_owner");
                 slot.acquisition = None;
-                if slot.authority.is_none() {
+                if remove_slot {
                     owned.remove(id);
                 }
-                return match error {
-                    // The store refused this exact attempt without committing.
-                    // Withdrawal still owns any earlier authority in the slot.
-                    OwnershipError::Stale if !may_publish && self.is_draining() => Ok(None),
-                    OwnershipError::Unavailable(_) if self.contains_failures() => {
+                return Ok(None);
+            }
+            AcquisitionSettlement::NotIssued { error, remove_slot } => {
+                slot.acquisition = None;
+                if remove_slot {
+                    owned.remove(id);
+                }
+                // Withdrawal still owns any earlier authority in the slot.
+                let disposition = match unissued_acquisition(&error, self.policy, may_publish, None) {
+                    UnissuedAcquisition::SampleDraining => {
+                        unissued_acquisition(
+                            &error, self.policy, may_publish, Some(self.is_draining()),
+                        )
+                    }
+                    settled => settled,
+                };
+                return match disposition {
+                    UnissuedAcquisition::IgnoreDraining => Ok(None),
+                    UnissuedAcquisition::LogContained => {
                         acquisition_refused("acquisition_not_issued");
                         Ok(None)
                     }
-                    error => Err(error),
+                    UnissuedAcquisition::ReturnError | UnissuedAcquisition::SampleDraining => {
+                        Err(error)
+                    }
                 };
             }
-            WriteOutcome::Uncertain(error) => return Err(error),
-            WriteOutcome::Renewed(_) | WriteOutcome::RenewalRefused(_) => {
+            AcquisitionSettlement::Uncertain(error) => return Err(error),
+            AcquisitionSettlement::WrongOperation => {
                 return Err(OwnershipError::Invalid(
                     "acquisition returned another operation".into(),
                 ))
             }
         };
-        let Some((token, until)) = acquisition else {
-            acquisition_refused("store_returned_no_owner");
-            slot.acquisition = None;
-            if slot.authority.is_none()
-                || completion
-                    .as_ref()
-                    .is_some_and(|state| state.settlement.is_some())
-            {
-                owned.remove(id);
-            }
-            return Ok(None);
-        };
-        let retained_epoch = slot.authority.as_ref().map(|old| old.token.epoch);
-        let receiver_epoch = match completion.as_ref().and_then(|state| state.settlement) {
-            Some(Settlement::Superseded { newer_epoch }) => Some(newer_epoch),
-            _ => None,
-        };
+        let receiver_epoch = settled_acquisition_epoch(receiver.flatten());
         match acquired_custody(token.epoch, retained_epoch, receiver_epoch) {
             AcquiredCustody::KeepRetained => {
                 acquisition_refused("store_returned_retained_epoch");
@@ -519,9 +521,9 @@ impl OwnershipCoordinator {
         }
         let mut superseded = None;
         if let Some(state) = completion {
-            if state.settlement.is_none() {
-                state.settlement = Some(Settlement::Superseded { newer_epoch: epoch });
-                superseded = slot.authority.clone();
+            if let Some(settlement) = supersede_acquisition_receiver(receiver, epoch) {
+                state.settlement = Some(settlement);
+                superseded = slot.authority.as_ref().map(|old| (old.clone(), settlement));
             }
             self.cleanup_pacing.receiver_cleanup_completed(id);
         }
@@ -530,8 +532,8 @@ impl OwnershipCoordinator {
         let published = publish_until.map(|_| authority);
         drop(member_until);
         drop(owned);
-        if let Some(old) = superseded {
-            old.log_ownership_cleanup_completed(Settlement::Superseded { newer_epoch: epoch });
+        if let Some((old, settlement)) = superseded {
+            old.log_ownership_cleanup_completed(settlement);
         }
         if published.is_some() {
             self.notify_ownership_change(id);

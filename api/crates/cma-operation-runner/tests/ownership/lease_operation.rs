@@ -1,9 +1,13 @@
 use cma_operation_runner::agent_ownership::{
     lease_operation::{
-        apply_receipt, lease_placement_allows_acquisition, lease_task_is_running, lease_write_receipt,
-        replacement_acquisition, LeasePlacementEvidence, LeaseStore, LeaseWrite, LeaseWriteKind,
-        LeaseWriteOutcome, LeaseWriteReceipt, ReplacementAcquisition, WriteOutcome,
+        acquisition_settlement, apply_receipt, lease_placement_allows_acquisition,
+        lease_task_is_running, lease_write_receipt, replacement_acquisition,
+        settled_acquisition_epoch, supersede_acquisition_receiver, unissued_acquisition,
+        AcquisitionSettlement, LeasePlacementEvidence, LeaseStore, LeaseWrite, LeaseWriteKind,
+        LeaseWriteOutcome, LeaseWriteReceipt, ReplacementAcquisition, UnissuedAcquisition,
+        WriteOutcome,
     },
+    MaintenancePolicy, Settlement,
     OwnershipLease, OwnershipToken,
 };
 use cma_sandbox_domain::{
@@ -53,6 +57,44 @@ fn replacement_acquisition_keeps_the_exact_observed_evidence() {
     ] {
         assert!(replacement_acquisition(&without_candidate).is_none());
     }
+}
+
+#[test]
+fn acquisition_settlement_preserves_slot_and_receiver_evidence() {
+    for (retained, receiver, remove_slot) in [
+        (false, None, true),
+        (true, None, false),
+        (true, Some(Settlement::Released), true),
+    ] {
+        let outcome = LeaseWriteOutcome::<u8, u8, u8>::ReconciledAcquisition(None);
+        assert!(matches!(
+            acquisition_settlement(outcome, retained, receiver),
+            AcquisitionSettlement::NoOwner { remove_slot: remove } if remove == remove_slot,
+        ));
+        let outcome = LeaseWriteOutcome::<u8, u8, u8>::NotIssued(OwnershipError::Stale);
+        assert!(matches!(
+            acquisition_settlement(outcome, retained, receiver),
+            AcquisitionSettlement::NotIssued { error: OwnershipError::Stale, remove_slot }
+                if remove_slot != retained,
+        ));
+    }
+
+    for (error, policy, may_publish, draining, disposition) in [
+        (OwnershipError::Stale, MaintenancePolicy::Legacy, false, None, UnissuedAcquisition::SampleDraining),
+        (OwnershipError::Stale, MaintenancePolicy::Legacy, false, Some(true), UnissuedAcquisition::IgnoreDraining),
+        (OwnershipError::Stale, MaintenancePolicy::ContainFailures, true, Some(true), UnissuedAcquisition::ReturnError),
+        (OwnershipError::Unavailable("refused".into()), MaintenancePolicy::Legacy, false, None, UnissuedAcquisition::ReturnError),
+        (OwnershipError::Unavailable("refused".into()), MaintenancePolicy::ContainFailures, true, None, UnissuedAcquisition::LogContained),
+    ] {
+        assert_eq!(unissued_acquisition(&error, policy, may_publish, draining), disposition);
+    }
+
+    let replaced = Settlement::Superseded { newer_epoch: 7 };
+    assert_eq!(settled_acquisition_epoch(Some(replaced)), Some(7));
+    assert_eq!(settled_acquisition_epoch(Some(Settlement::Released)), None);
+    assert_eq!(supersede_acquisition_receiver(None, 7), None);
+    assert_eq!(supersede_acquisition_receiver(Some(None), 7), Some(replaced));
+    assert_eq!(supersede_acquisition_receiver(Some(Some(replaced)), 8), None);
 }
 
 #[test]

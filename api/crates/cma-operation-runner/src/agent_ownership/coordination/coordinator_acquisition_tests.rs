@@ -1,7 +1,7 @@
 use super::*;
 use crate::agent_ownership::coordination::{
     receiver_diagnostics::capture_acquisition_refusal, test_support::MemoryOwnershipStore,
-    HeartbeatError, Member, RetirementIntent,
+    HeartbeatError, Member, RetirementIntent, Settlement,
 };
 
 async fn coordinator() -> Arc<OwnershipCoordinator> {
@@ -54,15 +54,28 @@ async fn drain_retains_existing_custody_and_rejects_uncertain_or_incompatible_ac
     let id = AgentId("agent".into());
     let prior = manager.acquire(&id).await.unwrap().unwrap();
     manager.stop_admission();
-    for (outcome, expected) in [
-        (WriteOutcome::NotIssued(OwnershipError::Stale), None),
+    let wrong_operation = OwnershipError::Invalid("acquisition returned another operation".into());
+    for (outcome, expected, still_pending) in [
+        (WriteOutcome::NotIssued(OwnershipError::Stale), None, false),
         (
             WriteOutcome::NotIssued(OwnershipError::IncompatibleProtocol),
             Some(OwnershipError::IncompatibleProtocol),
+            false,
+        ),
+        (
+            WriteOutcome::NotIssued(OwnershipError::Unavailable("refused".into())),
+            None,
+            false,
         ),
         (
             WriteOutcome::Uncertain(OwnershipError::Unavailable("unknown".into())),
             Some(OwnershipError::Unavailable("unknown".into())),
+            true,
+        ),
+        (
+            WriteOutcome::RenewalRefused(OwnershipError::Stale),
+            Some(wrong_operation),
+            true,
         ),
     ] {
         let pending = install_pending(&manager, &id);
@@ -72,6 +85,12 @@ async fn drain_retains_existing_custody_and_rejects_uncertain_or_incompatible_ac
             expected.map_or(Ok(false), Err)
         );
         assert!(Arc::ptr_eq(&manager.owned().await[0], &prior));
+        let owned = manager.owned.lock().unwrap();
+        assert_eq!(owned[&id].acquisition.is_some(), still_pending);
+        if let Some(current) = &owned[&id].acquisition {
+            assert!(Arc::ptr_eq(current, &pending));
+        }
+        drop(owned);
         assert!(!prior.is_current());
         assert!(manager.local(&id).await.is_none());
         assert!(manager.start_acquisition(&id, Some(&prior)).is_none());

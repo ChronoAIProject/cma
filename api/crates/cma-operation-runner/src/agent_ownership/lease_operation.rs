@@ -1,4 +1,4 @@
-use super::{remaining_ns, OwnershipLease, OwnershipToken, STORE_DEADLINE_MS};
+use super::{remaining_ns, MaintenancePolicy, OwnershipLease, OwnershipToken, Settlement, STORE_DEADLINE_MS};
 use crate::ownership::lease_span_is_live;
 use cma_sandbox_domain::{
     ownership::{Membership, OwnershipError},
@@ -152,6 +152,96 @@ pub enum LeaseWriteOutcome<Clock, Lease, Token> {
 }
 
 pub type WriteOutcome = LeaseWriteOutcome<Instant, OwnershipLease, OwnershipToken>;
+
+/// The exact ownership receipt and the change it permits to the pending slot.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AcquisitionSettlement<Clock, Lease, Token> {
+    Granted { started: Clock, now_ms: i64, lease: Lease },
+    Reconciled(Token),
+    NoOwner { remove_slot: bool },
+    NotIssued { error: OwnershipError, remove_slot: bool },
+    Uncertain(OwnershipError),
+    WrongOperation,
+}
+
+// Rule — Carry the exact grant or reconciliation. Clear a settled empty acquisition and remove only the slot whose existing custody is absent or already settled.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures acquisition_settlement_result(outcome, retained, receiver, result)))]
+pub fn acquisition_settlement<Clock, Lease, Token>(
+    outcome: LeaseWriteOutcome<Clock, Lease, Token>,
+    retained: bool,
+    receiver: Option<Settlement>,
+) -> AcquisitionSettlement<Clock, Lease, Token> {
+    match outcome {
+        LeaseWriteOutcome::Acquired { started, now_ms, lease: Some(lease) } => {
+            AcquisitionSettlement::Granted { started, now_ms, lease }
+        }
+        LeaseWriteOutcome::ReconciledAcquisition(Some(token)) => AcquisitionSettlement::Reconciled(token),
+        LeaseWriteOutcome::Acquired { lease: None, .. }
+        | LeaseWriteOutcome::ReconciledAcquisition(None) => AcquisitionSettlement::NoOwner {
+            remove_slot: !retained || receiver.is_some(),
+        },
+        LeaseWriteOutcome::NotIssued(error) => AcquisitionSettlement::NotIssued {
+            error,
+            remove_slot: !retained,
+        },
+        LeaseWriteOutcome::Uncertain(error) => AcquisitionSettlement::Uncertain(error),
+        LeaseWriteOutcome::Renewed(_) | LeaseWriteOutcome::RenewalRefused(_) => {
+            AcquisitionSettlement::WrongOperation
+        }
+    }
+}
+
+/// The next effect or final disposition for a write that was never issued.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum UnissuedAcquisition {
+    SampleDraining,
+    IgnoreDraining,
+    LogContained,
+    ReturnError,
+}
+
+// Rule — Ask for the drain flag only for a nonpublishing stale acquisition. Contain only an unavailable error under the containment policy.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures unissued_acquisition_result(error, policy, may_publish, draining, result)))]
+pub fn unissued_acquisition(
+    error: &OwnershipError,
+    policy: MaintenancePolicy,
+    may_publish: bool,
+    draining: Option<bool>,
+) -> UnissuedAcquisition {
+    match error {
+        OwnershipError::Stale if !may_publish => match draining {
+            None => UnissuedAcquisition::SampleDraining,
+            Some(true) => UnissuedAcquisition::IgnoreDraining,
+            Some(false) => UnissuedAcquisition::ReturnError,
+        },
+        OwnershipError::Unavailable(_) if matches!(policy, MaintenancePolicy::ContainFailures) => {
+            UnissuedAcquisition::LogContained
+        }
+        _ => UnissuedAcquisition::ReturnError,
+    }
+}
+
+// Rule — Only a superseded receiver reports a successor epoch. Keep the exact epoch from the settlement.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures settled_acquisition_epoch_result(receiver, result)))]
+pub fn settled_acquisition_epoch(receiver: Option<Settlement>) -> Option<u64> {
+    match receiver {
+        Some(Settlement::Superseded { newer_epoch }) => Some(newer_epoch),
+        _ => None,
+    }
+}
+
+// Rule — Only an attached and unsettled receiver can be superseded, by the exact acquired epoch.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures supersede_acquisition_receiver_result(receiver, epoch, result)))]
+pub fn supersede_acquisition_receiver(
+    receiver: Option<Option<Settlement>>,
+    epoch: u64,
+) -> Option<Settlement> {
+    match receiver {
+        Some(None) => Some(Settlement::Superseded { newer_epoch: epoch }),
+        _ => None,
+    }
+}
 
 /// Evidence that can displace an older authority after validation.
 #[cfg_attr(verus_keep_ghost, verus_verify)]

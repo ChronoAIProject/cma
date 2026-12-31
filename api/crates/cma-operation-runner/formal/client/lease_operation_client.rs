@@ -1,10 +1,59 @@
 use cma_operation_runner::agent_ownership::lease_operation::{
-    LeasePlacementEvidence, LeaseWriteKind, LeaseWriteOutcome, LeaseWriteReceipt,
-    ReplacementAcquisition, apply_receipt, lease_placement_allows_acquisition, lease_task_is_running,
-    lease_task_loss, lease_write_receipt, replacement_acquisition, unresolved,
+    AcquisitionSettlement, LeasePlacementEvidence, LeaseWriteKind, LeaseWriteOutcome,
+    LeaseWriteReceipt, ReplacementAcquisition, UnissuedAcquisition, acquisition_settlement,
+    apply_receipt, lease_placement_allows_acquisition, lease_task_is_running, lease_task_loss,
+    lease_write_receipt, replacement_acquisition, settled_acquisition_epoch,
+    supersede_acquisition_receiver, unissued_acquisition, unresolved,
 };
+use cma_operation_runner::agent_ownership::{MaintenancePolicy, Settlement};
 
 verus! {
+
+pub fn check_acquisition_settlement<Clock, Lease, Token>(
+    outcome: LeaseWriteOutcome<Clock, Lease, Token>,
+    retained: bool,
+    receiver: Option<Settlement>,
+) {
+    let absent = LeaseWriteOutcome::<u8, u8, u8>::ReconciledAcquisition(None);
+    let cleared = acquisition_settlement(absent, true, Some(Settlement::Released));
+    let kept = acquisition_settlement(LeaseWriteOutcome::<u8, u8, u8>::ReconciledAcquisition(None), true, None);
+    assert((cleared matches AcquisitionSettlement::NoOwner { remove_slot: true }) && (kept matches AcquisitionSettlement::NoOwner { remove_slot: false })); // checks acquisition_settlement_result with check_acquisition_settlement in lease_operation::acquisition_settlement_preserves_slot_and_receiver_evidence
+    let ghost observed = outcome;
+    let actual = acquisition_settlement(outcome, retained, receiver);
+    assert(actual matches AcquisitionSettlement::Granted { started, now_ms, lease } ==>
+        observed == (LeaseWriteOutcome::Acquired { started, now_ms, lease: Some(lease) }));
+    assert(actual matches AcquisitionSettlement::NotIssued { error, remove_slot } ==>
+        observed == LeaseWriteOutcome::NotIssued(error) && remove_slot == !retained);
+    assert(actual is WrongOperation <==> observed is Renewed || observed is RenewalRefused);
+}
+
+pub fn check_unissued_acquisition(error: &OwnershipError, policy: MaintenancePolicy, draining: Option<bool>) {
+    let stale = OwnershipError::Stale;
+    let missing = unissued_acquisition(&stale, MaintenancePolicy::Legacy, false, None);
+    let draining_stale = unissued_acquisition(&stale, MaintenancePolicy::Legacy, false, Some(true));
+    let running_stale = unissued_acquisition(&stale, MaintenancePolicy::Legacy, false, Some(false));
+    assert(missing is SampleDraining && draining_stale is IgnoreDraining && running_stale is ReturnError); // checks unissued_acquisition_result with check_unissued_acquisition in lease_operation::acquisition_settlement_preserves_slot_and_receiver_evidence
+    let publishing = unissued_acquisition(error, policy, true, draining);
+    assert(publishing is LogContained <==> *error is Unavailable && policy is ContainFailures);
+    assert(!(publishing is SampleDraining) && !(publishing is IgnoreDraining));
+}
+
+pub fn check_settled_acquisition_epoch(receiver: Option<Settlement>) {
+    let exact = settled_acquisition_epoch(Some(Settlement::Superseded { newer_epoch: 7 }));
+    let released = settled_acquisition_epoch(Some(Settlement::Released));
+    assert(exact == Some(7) && released is None); // checks settled_acquisition_epoch_result with check_settled_acquisition_epoch in lease_operation::acquisition_settlement_preserves_slot_and_receiver_evidence
+    let observed = settled_acquisition_epoch(receiver);
+    assert(observed matches Some(epoch) ==> receiver == Some(Settlement::Superseded { newer_epoch: epoch }));
+}
+
+pub fn check_supersede_acquisition_receiver(receiver: Option<Option<Settlement>>, epoch: u64) {
+    let pending = supersede_acquisition_receiver(Some(None), 7);
+    let settled = supersede_acquisition_receiver(Some(Some(Settlement::Released)), 7);
+    assert(pending == Some(Settlement::Superseded { newer_epoch: 7 }) && settled is None); // checks supersede_acquisition_receiver_result with check_supersede_acquisition_receiver in lease_operation::acquisition_settlement_preserves_slot_and_receiver_evidence
+    let actual = supersede_acquisition_receiver(receiver, epoch);
+    assert(actual is None <==> receiver != Some(None));
+    assert(actual is Some ==> actual == Some(Settlement::Superseded { newer_epoch: epoch }));
+}
 
 pub fn check_unresolved_write_error() {
     let error = unresolved();

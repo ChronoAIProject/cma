@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/lease_operation_spec.rs
++++ b/src/agent_ownership/lease_operation_spec.rs
+@@ -101,3 +101,3 @@
+ ) -> bool {
+-    &&& (result is Some <==> receiver == Some(None))
++    &&& (result is Some ==> receiver == Some(None))
+     &&& (result is Some ==> result == Some(Settlement::Superseded { newer_epoch: epoch }))
