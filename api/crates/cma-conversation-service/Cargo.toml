@@ -12,6 +12,7 @@ metrics = { workspace = true }
 async-trait = { workspace = true }
 axum = { workspace = true }
 cma-kit-http = { path = "../cma-kit-http" }
+cma-conversation-domain = { workspace = true }
 cma-conversation-types = { workspace = true }
 cma-sandbox-domain = { workspace = true }
 cma-types = { workspace = true }

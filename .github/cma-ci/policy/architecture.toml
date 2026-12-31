@@ -129,7 +129,7 @@ name = "cma-conversation-service"
 manifest = "api/crates/cma-conversation-service/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = ["cma-kit-http", "cma-sandbox-domain", "layer2-core"]
+allow = ["cma-conversation-domain", "cma-kit-http", "cma-sandbox-domain", "layer2-core"]
 
 [[packages]]
 id = "cma-connections"
@@ -317,8 +317,7 @@ name = "cma-conversation-domain"
 manifest = "api/crates/cma-conversation-domain/Cargo.toml"
 service = "agent-manager"
 layer = "conversation-domain"
-allow = []
-leaf = true
+allow = ["cma-sandbox-domain"]
 
 [[packages]]
 id = "cma-conversation-types"

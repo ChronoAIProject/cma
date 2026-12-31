@@ -670,7 +670,9 @@ dependencies = [
 name = "cma-conversation-domain"
 version = "0.1.0"
 dependencies = [
+ "cma-sandbox-domain",
  "serde",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -679,6 +681,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "axum",
+ "cma-conversation-domain",
  "cma-conversation-types",
  "cma-kit-http",
  "cma-sandbox-domain",
