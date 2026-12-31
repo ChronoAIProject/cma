@@ -352,6 +352,7 @@ mod skill_claim_client;
 mod work_effect_retirement_client;
 mod agent_operation_failure_client;
 mod agent_operation_admission_client;
+mod agent_operation_confirmation_client;
 mod agent_operation_service_origin_client;
 mod agent_settings_validation_client;
 mod agent_operation_intent_text_client;
