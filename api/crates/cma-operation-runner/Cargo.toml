@@ -1722,6 +1722,7 @@ items = [
     "agent_ownership::Slot::acquisition",
     "agent_ownership::Slot::authority",
     "agent_ownership::Slot::owns",
+    "agent_ownership::slot_retains_authority",
     "agent_ownership::Validity",
     "agent_ownership::Validity::Expired",
     "agent_ownership::Validity::Expired::mark",

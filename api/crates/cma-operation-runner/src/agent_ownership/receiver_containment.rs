@@ -55,7 +55,7 @@ impl ContainedHandoffs {
         Ok(())
     }
 
-    // formal: core — Take the atomic policy sample only for the checked release-unavailability case. | agent_ownership::cleanup_pacing::handoff_retry_evidence, receiver::require_retryable
+    // formal: core — Take the atomic policy sample only for release unavailability and apply receiver::require_retryable. | agent_ownership::cleanup_pacing::handoff_retry_evidence
     fn require_retryable(
         &self,
         error: BackgroundHandoffError,
@@ -66,7 +66,7 @@ impl ContainedHandoffs {
         require_retryable(failure, policy_enabled)
     }
 
-    // formal: core — Sample the retained allocation under the map lock. | agent_ownership::coordinator_slot::slot_retains_authority
+    // formal: core — Sample the retained allocation under the map lock. | agent_ownership::slot_retains_authority
     pub fn contains(&self, authority: &Arc<Authority>) -> bool {
         let pending = self.pending.lock().unwrap();
         let retained = pending
@@ -90,7 +90,7 @@ impl ContainedHandoffs {
     /// a restart would allow. A deferred handoff or a retryable failure retains
     /// the entry. Other handoff failures propagate. Returned tokens identify
     /// the exact housekeeping timers that can be cleared.
-    // formal: core — Rotate the locked batch, check the exact retained allocation and durable custody, then await only the selected handoffs and remove completed allocations under the map lock. | receiver::receiver_retry_batch, receiver::receiver_custody_retry, agent_ownership::coordinator_slot::slot_retains_authority
+    // formal: core — Rotate the locked batch, compare live allocation addresses with slot_retains_authority, and follow receiver_custody_retry before handoff and exact removal. | receiver::receiver_retry_batch
     pub async fn retry<F, Fut>(
         &self,
         coordinator: &OwnershipCoordinator,
