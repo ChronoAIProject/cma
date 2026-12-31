@@ -1,0 +1,5 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -724,1 +724,1 @@
+-        -total
++        total

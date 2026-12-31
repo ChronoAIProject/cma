@@ -1,0 +1,8 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -950,4 +950,5 @@
+         ::vstd::prelude::proof! { reveal_with_fuel(binding_authority_homes, 2); }
+         index += 1;
+     }
++    let _ = aliases.pop();
+ }

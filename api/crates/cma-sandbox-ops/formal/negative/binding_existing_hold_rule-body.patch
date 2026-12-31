@@ -1,0 +1,9 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -1233,4 +1233,4 @@
+         index += 1;
+     }
+-    None
+-}
++    Some(0)
++}

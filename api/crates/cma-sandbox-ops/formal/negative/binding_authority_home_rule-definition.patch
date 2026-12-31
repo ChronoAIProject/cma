@@ -1,0 +1,5 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -378,1 +378,1 @@
+-    result == before + binding_authority_home_aliases(home)
++    result == before + binding_authority_home_aliases(home) || result == before

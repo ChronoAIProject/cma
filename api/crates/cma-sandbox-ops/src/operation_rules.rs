@@ -488,3 +488,399 @@ pub fn startup_batch_prefix(succeeded: &[bool]) -> usize {
     }
     index
 }
+
+// Rule — Record one saturated attempt and announce it only when no first attempt has been announced.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures direct_update_attempt_rule(previous, announced, result)))]
+pub fn direct_update_attempt(previous: u32, announced: bool) -> (u32, bool) {
+    (previous.saturating_add(1), !announced)
+}
+
+// Rule — Preserve a deadline already past. Otherwise keep the earlier of the existing deadline and the remaining sixty-second admission budget.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures direct_update_deadline_rule(elapsed_nanos, previous_nanos, result)))]
+pub fn direct_update_deadline(elapsed_nanos: u128, previous_nanos: Option<u128>) -> Option<u64> {
+    let Some(previous) = previous_nanos else {
+        return None;
+    };
+    let remaining = 60_000_000_000u128.saturating_sub(elapsed_nanos);
+    Some(previous.min(remaining) as u64)
+}
+
+// Rule — Choose the earliest due entry, resolving equal times in the original key order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures direct_ready_index_rule(elapsed, result)))]
+pub fn direct_ready_index(elapsed: &[Option<u128>]) -> Option<usize> {
+    let mut selected: Option<(usize, u128)> = None;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        0 <= index <= elapsed.len(),
+        match selected {
+            None => forall|i: int| 0 <= i < index ==> (#[trigger] elapsed@[i]).is_none(),
+            Some((choice, age)) => choice < index && direct_ready_winner(elapsed@, index as int, choice as int, age),
+        },
+        decreases elapsed.len() - index,
+    ))]
+    while index < elapsed.len() {
+        if let Some(age) = elapsed[index] {
+            match selected {
+                Some((_, earlier_age)) if earlier_age >= age => {}
+                _ => selected = Some((index, age)),
+            }
+        }
+        index += 1;
+    }
+    match selected {
+        Some((choice, _)) => Some(choice),
+        None => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DirectQueueIngest {
+    Keep,
+    Wake,
+    Insert { budget_ns: u64 },
+    Full,
+}
+
+// Rule — Existing hints are coalesced before the queue cap. Only a future retry advances to now. A new key may enter below the cap with the exact admission budget.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures direct_queue_ingest_rule(existing, size, result)))]
+pub fn direct_queue_ingest(existing: Option<i128>, size: usize) -> DirectQueueIngest {
+    match existing {
+        Some(remaining) if remaining > 0 => DirectQueueIngest::Wake,
+        Some(_) => DirectQueueIngest::Keep,
+        None if size >= 1024 => DirectQueueIngest::Full,
+        None => DirectQueueIngest::Insert {
+            budget_ns: 60_000_000_000,
+        },
+    }
+}
+
+// Rule — Select the earliest retry in the supplied key order, including past and exact current timestamps.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures direct_wakeup_index_rule(times, result)))]
+pub fn direct_wakeup_index(times: &[i128]) -> Option<usize> {
+    if times.is_empty() {
+        return None;
+    }
+    let mut choice = 0;
+    let mut index = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        0 < index <= times.len(),
+        choice < index,
+        forall|i: int| 0 <= i < index
+            ==> (#[trigger] times@[i]) >= times@[choice as int]
+                && (times@[i] == times@[choice as int] ==> choice <= i),
+        decreases times.len() - index,
+    ))]
+    while index < times.len() {
+        if times[index] < times[choice] {
+            choice = index;
+        }
+        index += 1;
+    }
+    Some(choice)
+}
+
+// Rule — Express the exact duration on either side of a common clock origin without narrowing.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures direct_timer_coordinate_rule(seconds, nanos, future, result)))]
+pub fn direct_timer_coordinate(seconds: u64, nanos: u32, future: bool) -> i128 {
+    let total = (seconds as i128) * 1_000_000_000 + nanos as i128;
+    if future {
+        total
+    } else {
+        -total
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DirectQueueProgress {
+    pub attempts: u32,
+    pub announced: bool,
+    pub deadline: i128,
+    pub wake: i128,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DirectQueueFinish {
+    Ignore,
+    Expired,
+    Full,
+    Insert,
+    Merge {
+        attempts: u32,
+        announced: bool,
+        keep_deadline: bool,
+        keep_wake: bool,
+    },
+}
+
+// Rule — Requeue only a deferred result strictly before its deadline. An existing key merges the greater count, any announcement and the earlier deadline and wake, even at capacity.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures direct_queue_finish_rule(entry, retry, existing, size, result)))]
+pub fn direct_queue_finish(
+    entry: DirectQueueProgress,
+    retry: Option<i128>,
+    existing: Option<DirectQueueProgress>,
+    size: usize,
+) -> DirectQueueFinish {
+    let Some(retry) = retry else {
+        return DirectQueueFinish::Ignore;
+    };
+    if retry >= entry.deadline {
+        return DirectQueueFinish::Expired;
+    }
+    if let Some(existing) = existing {
+        DirectQueueFinish::Merge {
+            attempts: existing.attempts.max(entry.attempts),
+            announced: existing.announced || entry.announced,
+            keep_deadline: existing.deadline <= entry.deadline,
+            keep_wake: existing.wake <= retry,
+        }
+    } else if size >= 1024 {
+        DirectQueueFinish::Full
+    } else {
+        DirectQueueFinish::Insert
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct BindingAliases<'a> {
+    pub ids: &'a [&'a str],
+    pub handles: &'a [&'a str],
+    pub volumes: &'a [&'a str],
+    pub storage_generations: &'a [&'a str],
+    pub claims: &'a [&'a str],
+}
+
+// Rule — A fresh Sandbox read may retire its hold when it reaches the held revision, owns every held ID, and still covers every retained handle, volume, storage generation and native claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_retirement_aliases_rule(id, held_revision, current_revision, held, current, result)))]
+pub fn binding_retirement_aliases(
+    id: &str,
+    held_revision: u64,
+    current_revision: u64,
+    held: BindingAliases<'_>,
+    current: BindingAliases<'_>,
+) -> bool {
+    let owner_only = &[id];
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(owner_only@.len() == 1 && owner_only@[0]@ == id@);
+    }
+    retire_binding_hold(
+        held_revision,
+        current_revision,
+        binding_alias_subset(held.ids, owner_only),
+        binding_alias_subset(held.handles, current.handles),
+        binding_alias_subset(held.volumes, current.volumes),
+        binding_alias_subset(held.storage_generations, current.storage_generations),
+        binding_alias_subset(held.claims, current.claims),
+    )
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct BindingHoldIdentity<'a> {
+    pub key: &'a str,
+    pub ids: &'a [&'a str],
+    pub reason: &'a str,
+    pub revision_churn: bool,
+}
+
+// Rule — An own-hold query needs at least one matching exact key and no rejecting reference. Exclusive queries also forbid an alias in the own hold. Manual updates instead require a recorded revision race.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_only_own_hold_rule(holds, id, manual_update, result)))]
+pub fn binding_only_own_hold(
+    holds: &[BindingHoldIdentity<'_>],
+    id: &str,
+    manual_update: bool,
+) -> bool {
+    let owner_only = &[id];
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(owner_only@.len() == 1 && owner_only@[0]@ == id@);
+    }
+    let mut index = 0;
+    let mut matched = false;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= holds.len(),
+        owner_only@.len() == 1 && owner_only@[0]@ == id@,
+        matched <==> (exists|i: int| 0 <= i < index
+            && binding_alias_contains((#[trigger] holds@[i]).ids@, id)),
+        forall|i: int| 0 <= i < index
+            ==> !binding_hold_rejects(#[trigger] holds@[i], id, manual_update),
+        decreases holds.len() - index,
+    ))]
+    while index < holds.len() {
+        let hold = &holds[index];
+        if binding_alias_member(hold.ids, id) {
+            if hold.key != id {
+                return false;
+            }
+            let permitted = if manual_update {
+                crate::retry_rules::manual_hold(hold.reason, hold.revision_churn)
+            } else {
+                binding_alias_subset(hold.ids, owner_only)
+            };
+            if !permitted {
+                return false;
+            }
+            matched = true;
+        }
+        index += 1;
+    }
+    matched
+}
+
+// Rule — Only observations with an exact protected runtime handle contribute a Sandbox ID. Keep every matched observation in input order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_runtime_alias_selection_rule(handles, observed, result)))]
+pub fn binding_runtime_alias_selection<'a>(
+    handles: &[&str],
+    observed: &[(&str, &'a str)],
+) -> Vec<&'a str> {
+    let mut selected = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= observed.len(),
+        selected@ == binding_runtime_alias_prefix(handles@, observed@, index as int),
+        decreases observed.len() - index,
+    ))]
+    while index < observed.len() {
+        let (handle, sandbox) = observed[index];
+        let matched = binding_alias_member(handles, handle);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            reveal_with_fuel(binding_runtime_alias_prefix, 2);
+        }
+        if matched {
+            selected.push(sandbox);
+        }
+        index += 1;
+    }
+    selected
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct BindingAuthorityHome<'a> {
+    pub sandbox: &'a str,
+    pub volume: &'a str,
+    pub receipt: Option<(&'a str, Option<&'a str>)>,
+    pub assigned_claim: Option<&'a str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct BindingAuthoritySandbox<'a> {
+    pub sandbox: &'a str,
+    pub runtime: Option<&'a str>,
+    pub suspended_runtime: Option<&'a str>,
+    pub home: Option<BindingAuthorityHome<'a>>,
+    pub superseded: &'a [BindingAuthorityHome<'a>],
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum BindingAuthorityAlias<'a> {
+    Sandbox(&'a str),
+    Runtime(&'a str),
+    Home(&'a str),
+    StorageGeneration(&'a str),
+    Claim(&'a str),
+}
+
+// Rule — Retain the actual Home allocation, its stored generation and both independent claim UID sources.
+#[cfg_attr(verus_keep_ghost, verus_spec(ensures binding_authority_home_rule(old(aliases)@, home, final(aliases)@)))]
+pub fn append_binding_authority_home<'a>(
+    aliases: &mut Vec<BindingAuthorityAlias<'a>>,
+    home: BindingAuthorityHome<'a>,
+) {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof_decl! { let ghost before = aliases@; }
+    aliases.push(BindingAuthorityAlias::Sandbox(home.sandbox));
+    aliases.push(BindingAuthorityAlias::Home(home.volume));
+    if let Some((generation, receipt_claim)) = home.receipt {
+        aliases.push(BindingAuthorityAlias::StorageGeneration(generation));
+        if let Some(claim) = receipt_claim {
+            aliases.push(BindingAuthorityAlias::Claim(claim));
+        }
+    }
+    if let Some(claim) = home.assigned_claim {
+        aliases.push(BindingAuthorityAlias::Claim(claim));
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(aliases@ =~= before + binding_authority_home_aliases(home));
+    }
+}
+
+// Rule — A Sandbox contributes both retained runtime identities and every current or superseded Home it holds.
+#[cfg_attr(verus_keep_ghost, verus_spec(ensures binding_authority_sandbox_rule(old(aliases)@, sandbox, final(aliases)@)))]
+pub fn append_binding_authority_sandbox<'a>(
+    aliases: &mut Vec<BindingAuthorityAlias<'a>>,
+    sandbox: BindingAuthoritySandbox<'a>,
+) {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof_decl! { let ghost before = aliases@; }
+    aliases.push(BindingAuthorityAlias::Sandbox(sandbox.sandbox));
+    if let Some(runtime) = sandbox.runtime {
+        aliases.push(BindingAuthorityAlias::Runtime(runtime));
+    }
+    if let Some(runtime) = sandbox.suspended_runtime {
+        aliases.push(BindingAuthorityAlias::Runtime(runtime));
+    }
+    if let Some(home) = sandbox.home {
+        append_binding_authority_home(aliases, home);
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= sandbox.superseded.len(),
+        aliases@ == before + binding_authority_head(sandbox)
+            + binding_authority_homes(sandbox.superseded@, index as int),
+        decreases sandbox.superseded.len() - index,
+    ))]
+    while index < sandbox.superseded.len() {
+        append_binding_authority_home(aliases, sandbox.superseded[index]);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! { reveal_with_fuel(binding_authority_homes, 2); }
+        index += 1;
+    }
+}
+
+// Rule — Build protection from the complete durable authority inventory.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_authority_population_rule(sandboxes, result)))]
+pub fn binding_authority_population<'a>(
+    sandboxes: &[BindingAuthoritySandbox<'a>],
+) -> Vec<BindingAuthorityAlias<'a>> {
+    let mut aliases = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= sandboxes.len(),
+        aliases@ == binding_authority_sequence(sandboxes@, index as int),
+        decreases sandboxes.len() - index,
+    ))]
+    while index < sandboxes.len() {
+        append_binding_authority_sandbox(&mut aliases, sandboxes[index]);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! { reveal_with_fuel(binding_authority_sequence, 2); }
+        index += 1;
+    }
+    aliases
+}
+
+// Rule — Refresh runtime and Home aliases only on the exact pre-existing hold for the observed Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_existing_hold_rule(keys, sandbox, result)))]
+pub fn binding_existing_hold(keys: &[&str], sandbox: &str) -> Option<usize> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= keys.len(),
+        forall|i: int| 0 <= i < index ==> (#[trigger] keys@[i])@ != sandbox@,
+        decreases keys.len() - index,
+    ))]
+    while index < keys.len() {
+        if keys[index] == sandbox {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}

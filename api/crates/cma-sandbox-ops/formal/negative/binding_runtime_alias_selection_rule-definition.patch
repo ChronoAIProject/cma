@@ -1,0 +1,5 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -352,1 +352,1 @@
+-    result@ == binding_runtime_alias_prefix(handles@, observed@, observed@.len() as int)
++    result@ == binding_runtime_alias_prefix(handles@, observed@, observed@.len() as int) || result@.len() == 0

@@ -1,0 +1,7 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -652,2 +652,2 @@
+-            if hold.key != id {
+-                return false;
++            if hold.key != id {
++                return true;

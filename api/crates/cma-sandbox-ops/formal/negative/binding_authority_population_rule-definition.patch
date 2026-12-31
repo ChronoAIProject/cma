@@ -1,0 +1,5 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -433,1 +433,1 @@
+-    result@ == binding_authority_sequence(sandboxes@, sandboxes@.len() as int)
++    result@ == binding_authority_sequence(sandboxes@, sandboxes@.len() as int) || result@.len() == 0

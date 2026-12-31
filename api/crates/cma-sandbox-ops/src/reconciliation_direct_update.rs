@@ -1,11 +1,13 @@
 //! The local direct-update queue preserves durable rediscovery and attempt budgets.
+use crate::operation_rules::{
+    direct_queue_finish, direct_queue_ingest, direct_timer_coordinate, direct_wakeup_index,
+    DirectQueueFinish, DirectQueueIngest, DirectQueueProgress,
+};
 use layer2_core::SandboxId;
 use std::{collections::BTreeMap, time::Duration};
 use tokio::time::Instant;
 
 pub const MAX_CONCURRENT_DIRECT_UPDATES: usize = 4;
-const DIRECT_ADMISSION_BUDGET: Duration = Duration::from_secs(60);
-const MAX_TRACKED_REQUESTS: usize = 1024;
 
 #[derive(Debug)]
 pub struct TrackedUpdate {
@@ -18,10 +20,24 @@ pub struct TrackedUpdate {
 }
 
 impl TrackedUpdate {
-    // formal: blocked — Saturated attempt count and first-attempt-only diagnostic | funding_reconciliation::direct_queue_keeps_exact_identity_and_exclusive_retry_deadline
+    // formal: core — Project stored queue fields and normalize the stored timestamps through direct_timer_coordinate. | operation_rules::direct_timer_coordinate
+    fn progress(&self, now: Instant) -> DirectQueueProgress {
+        DirectQueueProgress {
+            attempts: self.attempts,
+            announced: self.first_attempt_recorded,
+            deadline: instant_coordinate(self.deadline, now),
+            wake: instant_coordinate(self.next_attempt_at, now),
+        }
+    }
+
+    // formal: blocked — Apply the count and first-attempt decision from direct_update_attempt, then emit tracing | funding_reconciliation::direct_queue_keeps_exact_identity_and_exclusive_retry_deadline
     pub fn record_attempt(&mut self) {
-        self.attempts = self.attempts.saturating_add(1);
-        if !self.first_attempt_recorded {
+        let (attempts, announce) = crate::operation_rules::direct_update_attempt(
+            self.attempts,
+            self.first_attempt_recorded,
+        );
+        self.attempts = attempts;
+        if announce {
             self.first_attempt_recorded = true;
             tracing::info!(
                 target: "cma::sandbox::reconciliation::direct_update", parent: None,
@@ -32,10 +48,17 @@ impl TrackedUpdate {
         }
     }
 
-    // formal: blocked — Duration and Instant update keep the earliest admission deadline | funding_reconciliation::direct_queue_keeps_exact_identity_and_exclusive_retry_deadline
+    // formal: blocked — Project Instant coordinates and apply the minimum supplied by direct_update_deadline | funding_reconciliation::direct_queue_keeps_exact_identity_and_exclusive_retry_deadline
     pub fn shorten_deadline(&mut self, elapsed: Duration, now: Instant) {
-        let remaining = DIRECT_ADMISSION_BUDGET.saturating_sub(elapsed);
-        self.deadline = self.deadline.min(now + remaining);
+        let previous = self
+            .deadline
+            .checked_duration_since(now)
+            .map(|remaining| remaining.as_nanos());
+        if let Some(nanos) =
+            crate::operation_rules::direct_update_deadline(elapsed.as_nanos(), previous)
+        {
+            self.deadline = now + Duration::from_nanos(nanos);
+        }
     }
 
     // formal: no decision — Return stored attempt count
@@ -62,88 +85,131 @@ pub struct DirectUpdateQueue {
 }
 
 impl DirectUpdateQueue {
-    // formal: blocked — BTreeMap deduplication, bounded tracking and exact ready time updates | funding_reconciliation::direct_queue_keeps_exact_identity_and_exclusive_retry_deadline
+    // formal: blocked — Observe actual keyed entry and clock coordinates, then apply direct_queue_ingest. | direct_update_budget::queue_full_coalesces_and_preserves_earliest_wakeup
     pub fn ingest(&mut self, hints: impl IntoIterator<Item = (SandboxId, String)>, now: Instant) {
         for (sandbox_id, request_id) in hints {
             let key = (sandbox_id.clone(), request_id.clone());
-            if let Some(existing) = self.entries.get_mut(&key) {
-                if existing.next_attempt_at > now {
-                    existing.next_attempt_at = now;
+            let previous = self
+                .entries
+                .get(&key)
+                .map(|entry| instant_coordinate(entry.next_attempt_at, now));
+            match direct_queue_ingest(previous, self.entries.len()) {
+                DirectQueueIngest::Keep => {}
+                DirectQueueIngest::Wake => {
+                    self.entries
+                        .get_mut(&key)
+                        .expect("observed queue entry")
+                        .next_attempt_at = now
                 }
-                continue;
+                DirectQueueIngest::Full => {
+                    tracing::warn!(
+                        target: "cma::sandbox::reconciliation::direct_update", parent: None,
+                        sandbox_id = %sandbox_id,
+                        request_id = %request_id,
+                        "runtime update direct admission queue full; relying on sweep rediscovery"
+                    );
+                }
+                DirectQueueIngest::Insert { budget_ns } => {
+                    self.entries.insert(
+                        key,
+                        TrackedUpdate {
+                            sandbox_id,
+                            request_id,
+                            attempts: 0,
+                            first_attempt_recorded: false,
+                            deadline: now + Duration::from_nanos(budget_ns),
+                            next_attempt_at: now,
+                        },
+                    );
+                }
             }
-            if self.entries.len() >= MAX_TRACKED_REQUESTS {
-                tracing::warn!(
-                    target: "cma::sandbox::reconciliation::direct_update", parent: None,
-                    sandbox_id = %sandbox_id,
-                    request_id = %request_id,
-                    "runtime update direct admission queue full; relying on sweep rediscovery"
-                );
-                continue;
-            }
-            self.entries.insert(
-                key,
-                TrackedUpdate {
-                    sandbox_id,
-                    request_id,
-                    attempts: 0,
-                    first_attempt_recorded: false,
-                    deadline: now + DIRECT_ADMISSION_BUDGET,
-                    next_attempt_at: now,
-                },
-            );
         }
     }
 
-    // formal: blocked — BTreeMap minimum due time with stable key order, then remove that exact request | funding_reconciliation::direct_queue_keeps_exact_identity_and_exclusive_retry_deadline
+    // formal: blocked — Observe deadlines in BTreeMap key order, then remove the exact row selected by direct_ready_index. | direct_update_budget::ready_selection_preserves_time_then_key_order
     pub fn pop_ready(&mut self, now: Instant) -> Option<TrackedUpdate> {
-        let key = self
+        let (keys, elapsed): (Vec<_>, Vec<_>) = self
             .entries
             .iter()
-            .filter(|(_, entry)| entry.next_attempt_at <= now)
-            .min_by_key(|(_, entry)| entry.next_attempt_at)
-            .map(|(key, _)| key.clone())?;
+            .map(|(key, entry)| {
+                (
+                    key,
+                    now.checked_duration_since(entry.next_attempt_at)
+                        .map(|age| age.as_nanos()),
+                )
+            })
+            .unzip();
+        let index = crate::operation_rules::direct_ready_index(&elapsed)?;
+        let key = (*keys[index]).clone();
         self.entries.remove(&key)
     }
 
-    // formal: blocked — BTreeMap minimum next-attempt timestamp | funding_reconciliation::direct_queue_keeps_exact_identity_and_exclusive_retry_deadline
+    // formal: blocked — Project coordinates from the same sampled clock and return the row selected by direct_wakeup_index. | direct_update_budget::queue_full_coalesces_and_preserves_earliest_wakeup
     pub fn next_wakeup(&self) -> Option<Instant> {
-        self.entries
+        let now = Instant::now();
+        let (times, coordinates): (Vec<_>, Vec<_>) = self
+            .entries
             .values()
-            .map(|entry| entry.next_attempt_at)
-            .min()
+            .map(|entry| {
+                (
+                    entry.next_attempt_at,
+                    instant_coordinate(entry.next_attempt_at, now),
+                )
+            })
+            .unzip();
+        direct_wakeup_index(&coordinates).map(|index| times[index])
     }
 
-    // formal: blocked — Legacy Instant retry deadline and BTreeMap merge preserve earlier deadlines and larger attempt counts | funding_reconciliation::direct_queue_keeps_exact_identity_and_exclusive_retry_deadline
+    // formal: blocked — Observe keyed queue state and Instant coordinates, then apply direct_queue_finish including exact deadline and wake selections. | direct_update_budget::queue_full_coalesces_and_preserves_earliest_wakeup
     pub fn finish(&mut self, result: DirectTaskResult) {
-        let DirectAttemptOutcome::Deferred { retry_at } = result.outcome else {
-            return;
+        let retry_at = match result.outcome {
+            DirectAttemptOutcome::Deferred { retry_at } => Some(retry_at),
+            DirectAttemptOutcome::Completed | DirectAttemptOutcome::Dropped => None,
         };
-        if retry_at >= result.entry.deadline {
-            tracing::info!(
-                target: "cma::sandbox::reconciliation::direct_update", parent: None,
-                sandbox_id = %result.entry.sandbox_id,
-                request_id = %result.entry.request_id,
-                attempts = result.entry.attempts,
-                "runtime update direct admission budget exhausted; leaving durable rediscovery"
-            );
-            return;
-        }
         let key = (
             result.entry.sandbox_id.clone(),
             result.entry.request_id.clone(),
         );
-        let mut entry = result.entry;
-        entry.next_attempt_at = retry_at;
-        if let Some(existing) = self.entries.get_mut(&key) {
-            existing.attempts = existing.attempts.max(entry.attempts);
-            existing.first_attempt_recorded |= entry.first_attempt_recorded;
-            existing.deadline = existing.deadline.min(entry.deadline);
-            existing.next_attempt_at = existing.next_attempt_at.min(retry_at);
-            return;
-        }
-        if self.entries.len() < MAX_TRACKED_REQUESTS {
-            self.entries.insert(key, entry);
+        let now = Instant::now();
+        let previous = self.entries.get(&key).map(|entry| entry.progress(now));
+        let plan = direct_queue_finish(
+            result.entry.progress(now),
+            retry_at.map(|retry| instant_coordinate(retry, now)),
+            previous,
+            self.entries.len(),
+        );
+        match plan {
+            DirectQueueFinish::Ignore | DirectQueueFinish::Full => {}
+            DirectQueueFinish::Expired => {
+                tracing::info!(
+                    target: "cma::sandbox::reconciliation::direct_update", parent: None,
+                    sandbox_id = %result.entry.sandbox_id,
+                    request_id = %result.entry.request_id,
+                    attempts = result.entry.attempts,
+                    "runtime update direct admission budget exhausted; leaving durable rediscovery"
+                );
+            }
+            DirectQueueFinish::Insert => {
+                let mut entry = result.entry;
+                entry.next_attempt_at = retry_at.expect("selected deferred retry");
+                self.entries.insert(key, entry);
+            }
+            DirectQueueFinish::Merge {
+                attempts,
+                announced,
+                keep_deadline,
+                keep_wake,
+            } => {
+                let existing = self.entries.get_mut(&key).expect("observed queue entry");
+                existing.attempts = attempts;
+                existing.first_attempt_recorded = announced;
+                if !keep_deadline {
+                    existing.deadline = result.entry.deadline;
+                }
+                if !keep_wake {
+                    existing.next_attempt_at = retry_at.expect("selected deferred retry");
+                }
+            }
         }
     }
 }
@@ -162,4 +228,15 @@ pub fn defer(entry: &TrackedUpdate, now: Instant, reason: &'static str) -> Direc
         "runtime update direct admission deferred"
     );
     DirectAttemptOutcome::Deferred { retry_at }
+}
+
+// formal: core — Observe the two Instant directions and forward the exact duration through direct_timer_coordinate. | operation_rules::direct_timer_coordinate
+fn instant_coordinate(value: Instant, origin: Instant) -> i128 {
+    match value.checked_duration_since(origin) {
+        Some(after) => direct_timer_coordinate(after.as_secs(), after.subsec_nanos(), true),
+        None => {
+            let before = origin.duration_since(value);
+            direct_timer_coordinate(before.as_secs(), before.subsec_nanos(), false)
+        }
+    }
 }

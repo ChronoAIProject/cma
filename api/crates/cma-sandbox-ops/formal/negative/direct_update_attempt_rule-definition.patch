@@ -1,0 +1,7 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -167,3 +167,3 @@
+ pub open spec fn direct_update_attempt_rule(previous: u32, announced: bool, result: (u32, bool)) -> bool {
+-    result.1 != announced
++    (result.1 != announced || previous == u32::MAX)
+     && (if previous == u32::MAX { result.0 == u32::MAX } else { result.0 as int == previous as int + 1 })

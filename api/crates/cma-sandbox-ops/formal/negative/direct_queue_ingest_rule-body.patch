@@ -1,0 +1,5 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -685,1 +685,1 @@
+-        None if size >= 1024 => DirectQueueIngest::Full,
++        None if size > 1024 => DirectQueueIngest::Full,

@@ -1,0 +1,7 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -751,3 +751,3 @@
+     };
+-    if retry >= entry.deadline {
++    if retry > entry.deadline {
+         return DirectQueueFinish::Expired;

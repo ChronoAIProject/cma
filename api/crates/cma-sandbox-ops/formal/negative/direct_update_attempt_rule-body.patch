@@ -1,0 +1,7 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -461,3 +461,3 @@
+ pub fn direct_update_attempt(previous: u32, announced: bool) -> (u32, bool) {
+-    (previous.saturating_add(1), !announced)
++    (previous.saturating_add(1), announced)
+ }

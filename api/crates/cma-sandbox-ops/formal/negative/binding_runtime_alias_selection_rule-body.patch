@@ -1,0 +1,11 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -866,7 +866,7 @@
+         if matched {
+             selected.push(sandbox);
+         }
+         index += 1;
+     }
+-    selected
++    Vec::new()
+ }

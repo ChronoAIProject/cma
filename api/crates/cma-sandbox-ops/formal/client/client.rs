@@ -1091,3 +1091,172 @@ mod lifecycle_bootstrap_client;
 mod title_schedule_client;
 
 include!("startup_targets.rs");
+
+pub fn check_direct_update_attempt_rule() {
+    let first = direct_update_attempt(0, false);
+    assert(first == (1, true));
+    let capped = direct_update_attempt(u32::MAX, true);
+    assert(capped == (u32::MAX, false)); // checks direct_update_attempt_rule with check_direct_update_attempt_rule in direct_update_budget::only_the_first_attempt_is_announced
+}
+pub fn check_direct_update_deadline_rule() {
+    let past = direct_update_deadline(0, None);
+    assert(past.is_none());
+    let smaller = direct_update_deadline(0, Some(7));
+    assert(smaller == Some(7));
+    let exhausted = direct_update_deadline(60_000_000_000, Some(100));
+    assert(exhausted == Some(0)); // checks direct_update_deadline_rule with check_direct_update_deadline_rule in direct_update_budget::admission_budget_shortens_the_existing_deadline
+    let remaining = direct_update_deadline(59_999_999_993, Some(100));
+    assert(remaining == Some(7));
+}
+pub fn check_direct_ready_index_rule() {
+    let samples: &[Option<u128>] = &[None, Some(7), Some(7)];
+    let selected = direct_ready_index(samples);
+    assert(selected == Some(1)); // checks direct_ready_index_rule with check_direct_ready_index_rule in direct_update_budget::ready_selection_preserves_time_then_key_order
+    let future: &[Option<u128>] = &[None, None];
+    let selected = direct_ready_index(future);
+    assert(selected.is_none());
+}
+pub fn check_direct_queue_ingest_rule() {
+    let existing = direct_queue_ingest(Some(1), 1024);
+    assert(existing is Wake);
+    let current = direct_queue_ingest(Some(0), 1024);
+    assert(current is Keep);
+    let new_key = direct_queue_ingest(None, 1023);
+    assert(match new_key { DirectQueueIngest::Insert { budget_ns } => budget_ns == 60_000_000_000, _ => false });
+    let full = direct_queue_ingest(None, 1024);
+    assert(full is Full); // checks direct_queue_ingest_rule with check_direct_queue_ingest_rule in direct_update_budget::queue_full_coalesces_and_preserves_earliest_wakeup
+}
+pub fn check_direct_wakeup_index_rule() {
+    let times = &[1i128, -2i128, -2i128, 0i128];
+    assert(times@[0] == 1 && times@[1] == -2 && times@[2] == -2 && times@[3] == 0);
+    let next = direct_wakeup_index(times);
+    assert(next == Some(1)); // checks direct_wakeup_index_rule with check_direct_wakeup_index_rule in direct_update_budget::queue_full_coalesces_and_preserves_earliest_wakeup
+    let empty = direct_wakeup_index(&[]);
+    assert(empty.is_none());
+}
+pub fn check_direct_timer_coordinate_rule() {
+    let future = direct_timer_coordinate(7, 5, true);
+    assert(future == 7_000_000_005);
+    let earlier = direct_timer_coordinate(7, 5, false);
+    assert(earlier == -7_000_000_005); // checks direct_timer_coordinate_rule with check_direct_timer_coordinate_rule in direct_update_budget::queue_full_coalesces_and_preserves_earliest_wakeup
+}
+pub fn check_direct_queue_finish_rule() {
+    let entry = DirectQueueProgress { attempts: 7, announced: true, deadline: 100, wake: 20 };
+    let other = DirectQueueProgress { attempts: 2, announced: false, deadline: 90, wake: 30 };
+    let merged = direct_queue_finish(entry, Some(25), Some(other), 1024);
+    assert(merged == (DirectQueueFinish::Merge { attempts: 7, announced: true, keep_deadline: true, keep_wake: false }));
+    let expired = direct_queue_finish(entry, Some(100), None, 0);
+    assert(expired is Expired); // checks direct_queue_finish_rule with check_direct_queue_finish_rule in direct_update_budget::queue_full_coalesces_and_preserves_earliest_wakeup
+    let ignored = direct_queue_finish(entry, None, None, 0);
+    assert(ignored is Ignore);
+}
+
+pub fn check_binding_retirement_aliases_rule() {
+    proof { reveal_strlit("target"); reveal_strlit("claim"); }
+    let claims = &["claim"];
+    assert(claims@[0]@ == "claim"@);
+    let held = BindingAliases { ids: &[], handles: &[], volumes: &[], storage_generations: &[], claims };
+    let current = BindingAliases { claims: &[], ..held };
+    let same = binding_retirement_aliases("target", 3, 3, held, held);
+    assert(same);
+    let missing_claim = binding_retirement_aliases("target", 3, 3, held, current);
+    assert(!missing_claim); // checks binding_retirement_aliases_rule with check_binding_retirement_aliases_rule in binding_hold_transition::retirement_preserves_foreign_and_unresolved_aliases
+}
+
+pub fn check_binding_only_own_hold_rule() {
+    proof { reveal_strlit("target"); reveal_strlit("foreign"); reveal_strlit("raced"); }
+    let ids = &["target"];
+    assert(ids@[0]@ == "target"@);
+    let own = BindingHoldIdentity { key: "target", ids, reason: "raced", revision_churn: true };
+    let alone = &[own];
+    assert(alone@[0].key@ == "target"@ && alone@[0].ids@ =~= ids@);
+    assert(alone@[0].reason@ == "raced"@ && alone@[0].revision_churn);
+    let accepted = binding_only_own_hold(alone, "target", true);
+    assert(accepted);
+    let competing = &[own, BindingHoldIdentity { key: "foreign", ..own }];
+    assert(competing@[1].key@ == "foreign"@ && competing@[1].ids@ =~= ids@);
+    let refused = binding_only_own_hold(competing, "target", true);
+    assert(!refused); // checks binding_only_own_hold_rule with check_binding_only_own_hold_rule in binding_hold_transition::own_manual_hold_refuses_foreign_references
+}
+
+pub fn check_binding_runtime_alias_selection_rule() {
+    proof {
+        reveal_strlit("owned");
+        reveal_strlit("other");
+        reveal_with_fuel(binding_runtime_alias_prefix, 5);
+    }
+    let handles = &["owned"];
+    let observed = &[("owned", "first"), ("other", "excluded"), ("owned", "last")];
+    assert(observed@ =~= seq![("owned", "first"), ("other", "excluded"), ("owned", "last")]);
+    assert(handles@ =~= seq!["owned"]);
+    let aliases = binding_runtime_alias_selection(handles, observed);
+    assert(aliases@ =~= seq!["first", "last"]); // checks binding_runtime_alias_selection_rule with check_binding_runtime_alias_selection_rule in funding_reconciliation::binding_runtime_aliases_protect_only_matching_provider_handles
+    let no_match = binding_runtime_alias_selection(&[], observed);
+    assert(no_match@.len() == 0);
+}
+
+pub fn check_binding_authority_home_rule() {
+    let mut aliases = Vec::new();
+    append_binding_authority_home(&mut aliases, BindingAuthorityHome {
+        sandbox: "source", volume: "home", receipt: Some(("storage", Some("receipt-uid"))),
+        assigned_claim: Some("assigned-uid"),
+    });
+    let ghost expected = seq![
+        BindingAuthorityAlias::Sandbox("source"), BindingAuthorityAlias::Home("home"),
+        BindingAuthorityAlias::StorageGeneration("storage"), BindingAuthorityAlias::Claim("receipt-uid"),
+        BindingAuthorityAlias::Claim("assigned-uid"),
+    ];
+    assert(aliases@ =~= expected); // checks binding_authority_home_rule with check_binding_authority_home_rule in funding_reconciliation::global_binding_authority_preserves_both_home_claims_and_every_sandbox
+}
+
+pub fn check_binding_authority_sandbox_rule() {
+    let mut aliases = Vec::new();
+    let old_home = BindingAuthorityHome { sandbox: "old", volume: "old-home", receipt: None, assigned_claim: None };
+    let superseded = &[old_home];
+    assert(superseded@ =~= seq![old_home]);
+    proof { reveal_with_fuel(binding_authority_homes, 2); }
+    append_binding_authority_sandbox(&mut aliases, BindingAuthoritySandbox {
+        sandbox: "second", runtime: None, suspended_runtime: Some("paused"), home: None, superseded,
+    });
+    let ghost expected = seq![
+        BindingAuthorityAlias::Sandbox("second"), BindingAuthorityAlias::Runtime("paused"),
+        BindingAuthorityAlias::Sandbox("old"), BindingAuthorityAlias::Home("old-home"),
+    ];
+    assert(aliases@ =~= expected); // checks binding_authority_sandbox_rule with check_binding_authority_sandbox_rule in funding_reconciliation::global_binding_authority_preserves_both_home_claims_and_every_sandbox
+}
+
+pub fn check_binding_authority_population_rule() {
+    let first = BindingAuthoritySandbox {
+        sandbox: "first", runtime: Some("running"), suspended_runtime: None, home: None, superseded: &[],
+    };
+    let second = BindingAuthoritySandbox {
+        sandbox: "second", runtime: None, suspended_runtime: Some("paused"), home: None, superseded: &[],
+    };
+    let sandboxes = &[first, second];
+    assert(sandboxes@ =~= seq![first, second]);
+    proof {
+        reveal_with_fuel(binding_authority_sequence, 3);
+        reveal_with_fuel(binding_authority_homes, 2);
+    }
+    let aliases = binding_authority_population(sandboxes);
+    let ghost expected = seq![BindingAuthorityAlias::Sandbox("first"), BindingAuthorityAlias::Runtime("running"),
+        BindingAuthorityAlias::Sandbox("second"), BindingAuthorityAlias::Runtime("paused")];
+    assert(aliases@ =~= expected); // checks binding_authority_population_rule with check_binding_authority_population_rule in funding_reconciliation::global_binding_authority_preserves_both_home_claims_and_every_sandbox
+    let empty = binding_authority_population(&[]);
+    assert(empty@.len() == 0);
+}
+
+pub fn check_binding_existing_hold_rule(keys: &[&str], sandbox: &str) {
+    let located = binding_existing_hold(keys, sandbox);
+    assert(located.is_some() ==> located.unwrap() < keys@.len() && keys@[located.unwrap() as int]@ == sandbox@);
+    proof {
+        reveal_strlit("old");
+        reveal_strlit("own");
+        reveal_strlit("unknown");
+    }
+    let target = binding_existing_hold(&["old", "own", "own"], "own");
+    assert(target == Some(1)); // checks binding_existing_hold_rule with check_binding_existing_hold_rule in binding_hold_transition::inventory_observation_updates_only_the_exact_existing_hold
+    let missing = binding_existing_hold(&["old", "own"], "unknown");
+    assert(missing.is_none());
+}
+}

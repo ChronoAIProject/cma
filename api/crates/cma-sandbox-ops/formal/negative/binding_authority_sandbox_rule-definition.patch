@@ -1,0 +1,5 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -415,1 +415,2 @@
+         + binding_authority_homes(sandbox.superseded@, sandbox.superseded@.len() as int)
++        || result == before

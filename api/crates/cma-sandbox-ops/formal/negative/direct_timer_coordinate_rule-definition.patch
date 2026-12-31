@@ -1,0 +1,7 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -272,3 +272,3 @@
+     let magnitude = seconds as int * 1_000_000_000 + nanos as int;
+-    result as int == if future { magnitude } else { -magnitude }
++    (result as int == if future { magnitude } else { -magnitude }) || (!future && result as int == magnitude)
+ }
