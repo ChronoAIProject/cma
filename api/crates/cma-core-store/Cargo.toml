@@ -717,6 +717,11 @@ items = [
     "agent_capacity_recovery::receipt_read",
     "agent_capacity_recovery::receipt_read::recovery_receipt_step",
     "agent_capacity_recovery::receipt_read::recovery_receipt_event",
+    "agent_capacity_recovery::receipt_read::recovery_receipt_request_matches",
+    "agent_capacity_recovery::receipt_read::ReceiptRequest",
+    "agent_capacity_recovery::receipt_read::ReceiptRequest::identity",
+    "agent_capacity_recovery::receipt_read::ReceiptRequest::failure_sequence",
+    "agent_capacity_recovery::receipt_read::ReceiptRequest::requested_at",
 ]
 
 [[package.metadata.cma.does]]

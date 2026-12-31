@@ -6,7 +6,10 @@ use cma_core_store::agent_capacity_recovery::{
         ResultPosition,
     },
     receipt_binding::{recovery_receipt_lineage_matches, recovery_receipt_source_matches},
-    receipt_read::{recovery_receipt_event, recovery_receipt_step},
+    receipt_read::{
+        recovery_receipt_event, recovery_receipt_request_matches, recovery_receipt_step,
+        ReceiptRequest,
+    },
     result_rules::{recovery_identity_matches, RecoveryIdentity},
     source_receipt::{source_head, source_predecessor},
 };
@@ -43,7 +46,10 @@ pub(super) async fn read(
     let Some(stored) = records::read(store, &key, current, scope).await? else {
         return Ok(None);
     };
-    if stored.work.request != *request {
+    if !recovery_receipt_request_matches(
+        request_values(&stored.work.request),
+        request_values(request),
+    ) {
         return Err(SandboxStoreError::Conflict.into());
     }
     let admitted = publication(store, current, &key, scope).await?;
@@ -70,6 +76,19 @@ pub(super) async fn read(
         };
     stored.result.require_logs(&stored.work, &logs)?;
     Ok(Some(stored))
+}
+
+// formal: no decision — Borrow the exact identity, failure sequence and time of the original request.
+fn request_values(request: &RecoveryRequest) -> ReceiptRequest<'_> {
+    ReceiptRequest {
+        identity: RecoveryIdentity {
+            agent: request.agent_id.as_str(),
+            key: &request.creation_key,
+            fingerprint: &request.creation_fingerprint,
+        },
+        failure_sequence: request.failure_seq,
+        requested_at: &request.requested_at,
+    }
 }
 
 /// Call only with an original witness verified by `read` in this same scope.

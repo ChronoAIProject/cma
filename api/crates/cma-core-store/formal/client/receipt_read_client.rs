@@ -1,6 +1,6 @@
 use cma_core_store::agent_capacity_recovery::{
-    receipt_read::{recovery_receipt_event, recovery_receipt_step},
-    result_rules::ResultPhase,
+    receipt_read::{recovery_receipt_event, recovery_receipt_request_matches, recovery_receipt_step, ReceiptRequest},
+    result_rules::{RecoveryIdentity, ResultPhase},
 };
 use vstd::prelude::*;
 
@@ -19,5 +19,19 @@ verus! {
         assert(admitted.is_none() && attaching.is_none() && superseded.is_none());
         let retained = recovery_receipt_event(ResultPhase::Completed, 40);
         assert(retained == Some(40)); // checks recovery_receipt_event_rule with receipt_read_client::completed_event_uses_original_sequence in recovery_receipt_read::completed_work_reads_only_its_retained_sequence
+    }
+
+    fn readback_preserves_request_time() {
+        proof { reveal_strlit("before"); reveal_strlit("later"); }
+        let request = ReceiptRequest {
+            identity: RecoveryIdentity { agent: "agent", key: "creation", fingerprint: "original" },
+            failure_sequence: 40,
+            requested_at: "before",
+        };
+        let original = recovery_receipt_request_matches(request, request);
+        assert(original);
+        let changed = ReceiptRequest { requested_at: "later", ..request };
+        let mismatched = recovery_receipt_request_matches(changed, request);
+        assert(!mismatched); // checks recovery_receipt_request_rule with receipt_read_client::readback_preserves_request_time in recovery_receipt_read::readback_requires_the_entire_original_request
     }
 }
