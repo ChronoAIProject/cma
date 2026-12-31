@@ -1,0 +1,5 @@
+--- a/src/budget_spend_ledger_rules_spec.rs
++++ b/src/budget_spend_ledger_rules_spec.rs
+@@ -71,1 +71,1 @@
+-    text =~= "observation:cloud:"@ + start@ + seq![':'] + observed_through@
++    text.len() == ("observation:cloud:"@ + start@ + seq![':'] + observed_through@).len()

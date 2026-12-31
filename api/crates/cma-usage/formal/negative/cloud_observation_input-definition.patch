@@ -1,0 +1,5 @@
+--- a/src/budget_spend_ledger_rules_spec.rs
++++ b/src/budget_spend_ledger_rules_spec.rs
+@@ -6,1 +6,1 @@
+-    allowed == (observed_through <= now && units <= 9_007_199_254_740_991)
++    (observed_through <= now && units <= 9_007_199_254_740_991) ==> allowed

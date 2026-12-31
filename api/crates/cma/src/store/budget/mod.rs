@@ -42,6 +42,7 @@ mod period;
 mod period_storage;
 mod requests;
 mod source;
+#[path = "spend_ledger_ports.rs"]
 mod spend_ledger;
 pub(super) use spend_ledger::RegistrationReader;
 #[path = "stop_authority_ports.rs"]

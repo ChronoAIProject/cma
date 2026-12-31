@@ -1,0 +1,5 @@
+--- a/src/budget_spend_ledger_rules_spec.rs
++++ b/src/budget_spend_ledger_rules_spec.rs
+@@ -29,1 +29,1 @@
+-    &&& (read.is_some() ==> selected == read.unwrap())
++    &&& (read.is_some() ==> selected.0 == read.unwrap().0)
