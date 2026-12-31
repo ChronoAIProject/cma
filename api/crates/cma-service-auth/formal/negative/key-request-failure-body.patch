@@ -1,0 +1,7 @@
+--- a/src/signing_keys/transport.rs
++++ b/src/signing_keys/transport.rs
+@@ -68,3 +68,3 @@
+ pub fn key_request_failure(timed_out: bool, connection: bool) -> Option<TransportCause> {
+-    if timed_out {
++    if timed_out && !connection {
+         Some(TransportCause::Timeout)

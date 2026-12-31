@@ -1,0 +1,7 @@
+--- a/src/signing_keys/lookup_spec.rs
++++ b/src/signing_keys/lookup_spec.rs
+@@ -59,3 +59,3 @@
+ pub open spec fn endpoint_full_rule(entries: usize, limit: usize, result: bool) -> bool {
+-    result == !(entries < limit)
++    entries == limit || result == !(entries < limit)
+ }

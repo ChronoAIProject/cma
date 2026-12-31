@@ -113,3 +113,6 @@ mod lookup;
 
 #[path = "browser_session.rs"]
 mod browser_session;
+
+#[path = "signing_key_custody.rs"]
+mod signing_key_custody;

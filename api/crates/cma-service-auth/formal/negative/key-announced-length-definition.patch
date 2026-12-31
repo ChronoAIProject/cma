@@ -1,0 +1,7 @@
+--- a/src/signing_keys/transport_spec.rs
++++ b/src/signing_keys/transport_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn announced_length_rule(announced: Option<u64>, limit: u64, result: bool) -> bool {
+-    result == (announced is None || announced->Some_0 <= limit)
++    announced == Some(limit) || result == (announced is None || announced->Some_0 <= limit)
+ }

@@ -56,4 +56,16 @@ pub open spec fn completed_key_rule<K>(keys: K, contains: bool, result: Option<K
     &&& result matches Some(selected) ==> selected == keys
 }
 
+pub open spec fn endpoint_full_rule(entries: usize, limit: usize, result: bool) -> bool {
+    result == !(entries < limit)
+}
+
+pub open spec fn endpoint_referenced_rule(owners: usize, result: bool) -> bool {
+    result == (owners >= 2)
+}
+
+pub open spec fn lost_refresh_rule(same_channel: Option<bool>, result: bool) -> bool {
+    result == (same_channel == Some(true))
+}
+
 }

@@ -1,0 +1,7 @@
+--- a/src/signing_keys/lookup_spec.rs
++++ b/src/signing_keys/lookup_spec.rs
+@@ -67,3 +67,3 @@
+ pub open spec fn lost_refresh_rule(same_channel: Option<bool>, result: bool) -> bool {
+-    result == (same_channel == Some(true))
++    same_channel == Some(false) || result == (same_channel == Some(true))
+ }

@@ -1,0 +1,7 @@
+--- a/src/signing_keys/transport.rs
++++ b/src/signing_keys/transport.rs
+@@ -62,3 +62,3 @@
+         IoSource::Reset | IoSource::Aborted | IoSource::NotConnected | IoSource::BrokenPipe => true,
+-        IoSource::Other => false,
++        IoSource::Other => true,
+     }

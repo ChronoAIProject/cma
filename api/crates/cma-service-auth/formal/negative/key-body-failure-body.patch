@@ -1,0 +1,7 @@
+--- a/src/signing_keys/transport.rs
++++ b/src/signing_keys/transport.rs
+@@ -42,3 +42,3 @@
+ pub fn key_body_failure(timed_out: bool) -> TransportCause {
+-    if timed_out {
++    if !timed_out {
+         TransportCause::BodyTimeout

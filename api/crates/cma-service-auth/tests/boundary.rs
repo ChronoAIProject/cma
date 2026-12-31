@@ -314,3 +314,6 @@ fn service_key_prefix_preserves_exact_initial_ascii_bytes() {
 
 #[path = "boundary/browser_session.rs"]
 mod browser_session;
+
+#[path = "boundary/signing_key_custody.rs"]
+mod signing_key_custody;

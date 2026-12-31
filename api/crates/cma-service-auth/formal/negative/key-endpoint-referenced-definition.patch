@@ -1,0 +1,7 @@
+--- a/src/signing_keys/lookup_spec.rs
++++ b/src/signing_keys/lookup_spec.rs
+@@ -63,3 +63,3 @@
+ pub open spec fn endpoint_referenced_rule(owners: usize, result: bool) -> bool {
+-    result == (owners >= 2)
++    owners == 2 || result == (owners >= 2)
+ }

@@ -1,0 +1,7 @@
+--- a/src/signing_keys/transport.rs
++++ b/src/signing_keys/transport.rs
+@@ -37,3 +37,3 @@
+ pub fn allows_key_body_chunk(received: usize, chunk: usize, limit: usize) -> bool {
+-    received.saturating_add(chunk) <= limit
++    received.saturating_add(chunk) < limit
+ }

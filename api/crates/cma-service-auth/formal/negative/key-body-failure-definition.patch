@@ -1,0 +1,7 @@
+--- a/src/signing_keys/transport_spec.rs
++++ b/src/signing_keys/transport_spec.rs
+@@ -21,3 +21,3 @@
+ pub open spec fn body_failure_rule(timed_out: bool, cause: TransportCause) -> bool {
+-    (cause is BodyTimeout && timed_out) || (cause is BodyRead && !timed_out)
++    (cause is BodyTimeout && timed_out) || (cause is BodyRead)
+ }

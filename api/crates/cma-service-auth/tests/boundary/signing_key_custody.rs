@@ -1,0 +1,270 @@
+use cma_service_auth::{
+    retry_after::RetryAfter,
+    signing_keys::{
+        Cache, Config, FetchFuture, Fetcher, KeySet, Outcome, TransportCause, TransportFailure,
+    },
+};
+use std::{
+    future,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpListener,
+    sync::Notify,
+    task::JoinHandle,
+    time::advance,
+};
+
+#[derive(Debug)]
+struct Keys;
+
+impl KeySet for Keys {
+    fn contains(&self, kid: &str) -> bool {
+        kid == "retained"
+    }
+}
+
+fn parse(bytes: &[u8]) -> Result<Keys, TransportFailure> {
+    if bytes == b"keys" {
+        Ok(Keys)
+    } else {
+        Err(TransportFailure::Body)
+    }
+}
+
+fn identity(failure: TransportFailure) -> TransportFailure {
+    failure
+}
+
+fn read_retry_hint(headers: &reqwest::header::HeaderMap) -> RetryAfter {
+    let seconds = headers[reqwest::header::RETRY_AFTER]
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    RetryAfter::after(Duration::from_secs(seconds))
+}
+
+async fn serve_once(reply: &'static str, hold_open: bool) -> (String, JoinHandle<()>) {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let url = format!("http://{}/keys", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut request = Vec::new();
+        let mut chunk = [0u8; 512];
+        while !request.ends_with(b"\r\n\r\n") {
+            let count = socket.read(&mut chunk).await.unwrap();
+            assert!(count > 0);
+            request.extend_from_slice(&chunk[..count]);
+            assert!(request.len() <= 8192);
+        }
+        socket.write_all(reply.as_bytes()).await.unwrap();
+        if hold_open {
+            future::pending::<()>().await;
+        } else {
+            socket.shutdown().await.unwrap();
+        }
+    });
+    (url, server)
+}
+
+fn refresh_error(outcome: Outcome<TransportFailure>) -> TransportFailure {
+    match outcome {
+        Outcome::Refresh { error, .. } => error,
+        other => panic!("expected a refresh outcome, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn http_refresh_distinguishes_retry_hint_and_body_bounds() {
+    use TransportCause::{Http429, Http502, Http503};
+    use TransportFailure::{Bounds, Status, Transient};
+    let cases = [
+        ("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nkeys", Ok(())),
+        ("HTTP/1.1 299 Other\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nke\r\n2\r\nys\r\n0\r\n\r\n", Ok(())),
+        ("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nkeys!", Err(Bounds)),
+        ("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nke\r\n3\r\nys!\r\n0\r\n\r\n", Err(Bounds)),
+        ("HTTP/1.1 300 Other\r\nContent-Length: 0\r\n\r\n", Err(Status)),
+        ("HTTP/1.1 500 Other\r\nRetry-After: 7\r\nContent-Length: 0\r\n\r\n", Err(Status)),
+        ("HTTP/1.1 502 Other\r\nRetry-After: 7\r\nContent-Length: 0\r\n\r\n", Err(Transient { cause: Http502, retry_after: None })),
+        ("HTTP/1.1 503 Other\r\nRetry-After: 7\r\nContent-Length: 0\r\n\r\n", Err(Transient { cause: Http503, retry_after: None })),
+    ];
+    for (reply, expected) in cases {
+        let config = Config {
+            max_body_bytes: 4,
+            ..Config::new(Duration::from_secs(30), 1)
+        };
+        assert_eq!(config.cooldown, Duration::from_secs(5));
+        let cache = Cache::new_with_retry_after(config, parse, identity, read_retry_hint).unwrap();
+        let (url, server) = serve_once(reply, false).await;
+        let outcome = cache
+            .keys_for(&url, "retained")
+            .await
+            .map(|_| ())
+            .map_err(refresh_error);
+        assert_eq!(outcome, expected, "{reply:?}");
+        server.await.unwrap();
+    }
+
+    let cache = Cache::new_with_retry_after(
+        Config::new(Duration::from_secs(30), 1),
+        parse,
+        identity,
+        read_retry_hint,
+    )
+    .unwrap();
+    let (url, server) = serve_once(
+        "HTTP/1.1 429 Other\r\nRetry-After: 7\r\nContent-Length: 0\r\n\r\n",
+        false,
+    )
+    .await;
+    let error = refresh_error(cache.keys_for(&url, "retained").await.unwrap_err());
+    let Transient {
+        cause: Http429,
+        retry_after: Some(delay),
+    } = error
+    else {
+        panic!("expected a retry hint from status 429, got {error:?}");
+    };
+    assert!(delay.remaining() > Duration::from_secs(5));
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn http_refresh_keeps_transport_failure_phase() {
+    use TransportCause::{BodyRead, BodyTimeout, Connection, Timeout};
+    let config = Config::new(Duration::from_secs(30), 1);
+    let cache = Cache::new_with_timeout(config, parse, identity, Duration::from_secs(1)).unwrap();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let closed_url = format!("http://{}/keys", listener.local_addr().unwrap());
+    drop(listener);
+    assert_eq!(
+        refresh_error(cache.keys_for(&closed_url, "retained").await.unwrap_err()),
+        TransportFailure::Transient {
+            cause: Connection,
+            retry_after: None
+        },
+    );
+    for (reply, hold, cause) in [
+        ("", true, Timeout),
+        (
+            "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nke",
+            false,
+            BodyRead,
+        ),
+        (
+            "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nke",
+            true,
+            BodyTimeout,
+        ),
+    ] {
+        let cache =
+            Cache::new_with_timeout(config, parse, identity, Duration::from_secs(1)).unwrap();
+        let (url, server) = serve_once(reply, hold).await;
+        let error = refresh_error(cache.keys_for(&url, "retained").await.unwrap_err());
+        assert_eq!(
+            error,
+            TransportFailure::Transient {
+                cause,
+                retry_after: None
+            }
+        );
+        server.abort();
+    }
+}
+
+struct DelayedFirst {
+    calls: AtomicUsize,
+    started: Notify,
+    ready: Notify,
+}
+
+impl Fetcher for DelayedFirst {
+    fn fetch<'a>(&'a self, _: &'a str, _: usize) -> FetchFuture<'a> {
+        Box::pin(async move {
+            if self.calls.fetch_add(1, Ordering::Relaxed) == 0 {
+                self.started.notify_one();
+                self.ready.notified().await;
+            }
+            Ok(b"keys".to_vec())
+        })
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn endpoint_limit_retains_live_keys_then_recycles_expired_entries() {
+    let fetcher = Arc::new(DelayedFirst {
+        calls: AtomicUsize::new(0),
+        started: Notify::new(),
+        ready: Notify::new(),
+    });
+    let lifespan = Duration::from_secs(20);
+    let cache = Cache::with_fetcher(Config::new(lifespan, 1), parse, identity, fetcher.clone());
+    let mut first = std::pin::pin!(cache.keys_for("primary", "retained"));
+    tokio::select! {
+        biased;
+        result = &mut first => panic!("first fetch completed early: {result:?}"),
+        () = fetcher.started.notified() => {}
+    }
+    assert!(matches!(
+        cache.keys_for("secondary", "retained").await,
+        Err(Outcome::Capacity)
+    ));
+    fetcher.ready.notify_one();
+    first.await.unwrap();
+
+    advance(lifespan - Duration::from_nanos(1)).await;
+    assert!(matches!(
+        cache.keys_for("secondary", "retained").await,
+        Err(Outcome::Capacity)
+    ));
+    advance(Duration::from_nanos(1)).await;
+    assert!(cache.keys_for("secondary", "retained").await.is_ok());
+    assert_eq!(fetcher.calls.load(Ordering::Relaxed), 2);
+    let disabled = Cache::with_fetcher(Config::new(lifespan, 0), parse, identity, fetcher.clone());
+    assert!(matches!(
+        disabled.keys_for("primary", "retained").await,
+        Err(Outcome::Capacity)
+    ));
+    assert_eq!(fetcher.calls.load(Ordering::Relaxed), 2);
+}
+
+struct LostOnce(AtomicUsize);
+
+impl Fetcher for LostOnce {
+    fn fetch<'a>(&'a self, _: &'a str, _: usize) -> FetchFuture<'a> {
+        Box::pin(async move {
+            assert_ne!(
+                self.0.fetch_add(1, Ordering::Relaxed),
+                0,
+                "fixture drops the first refresh"
+            );
+            Ok(b"keys".to_vec())
+        })
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn lost_refresh_releases_the_endpoint_for_a_new_fetch() {
+    let cache = Cache::with_fetcher(
+        Config::new(Duration::from_secs(30), 1),
+        parse,
+        identity,
+        Arc::new(LostOnce(AtomicUsize::new(0))),
+    );
+    assert!(matches!(
+        cache.keys_for("keys", "retained").await,
+        Err(Outcome::FlightLost)
+    ));
+    assert!(matches!(
+        cache.keys_for("keys", "retained").await,
+        Err(Outcome::Throttled)
+    ));
+    advance(Duration::from_secs(5)).await;
+    assert!(cache.keys_for("keys", "retained").await.is_ok());
+}

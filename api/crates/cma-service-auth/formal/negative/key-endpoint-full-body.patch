@@ -1,0 +1,7 @@
+--- a/src/signing_keys/lookup.rs
++++ b/src/signing_keys/lookup.rs
+@@ -127,3 +127,3 @@
+ pub fn endpoint_full(entries: usize, limit: usize) -> bool {
+-    entries >= limit
++    entries > limit
+ }

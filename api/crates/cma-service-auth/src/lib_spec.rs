@@ -23,3 +23,13 @@ pub use browser_policy::{
     browser_header_plan, browser_header_plan_rule, browser_http_success, browser_http_success_rule,
     BrowserHeaderPlan,
 };
+pub use signing_keys::lookup::{
+    clear_lost_refresh, endpoint_full, endpoint_referenced, endpoint_full_rule,
+    endpoint_referenced_rule, lost_refresh_rule,
+};
+pub use signing_keys::transport::{
+    allows_announced_length, allows_key_body_chunk, connection_source, key_body_failure,
+    key_request_failure, key_response, IoSource, KeyResponse, announced_length_rule,
+    body_failure_rule, connection_source_rule, key_body_length_rule, key_response_rule,
+    request_failure_rule,
+};

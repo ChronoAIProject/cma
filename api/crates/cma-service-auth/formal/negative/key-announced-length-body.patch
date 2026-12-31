@@ -1,0 +1,7 @@
+--- a/src/signing_keys/transport.rs
++++ b/src/signing_keys/transport.rs
+@@ -30,3 +30,3 @@
+     match announced {
+-        Some(length) => length <= limit,
++        Some(length) => length < limit,
+         None => true,

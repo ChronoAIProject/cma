@@ -1,7 +1,12 @@
 //! Endpoint-keyed cache of parsed signing keys with one independent refresh per endpoint.
 use self::lookup::{
-    completed_key, key_window_open, plan_completed_flight, plan_lookup, plan_refresh_publication,
-    CompletedFlight, FlightRole, Lookup, RecheckedCache, RefreshStep,
+    clear_lost_refresh, completed_key, endpoint_full, endpoint_referenced, key_window_open,
+    plan_completed_flight, plan_lookup, plan_refresh_publication, CompletedFlight, FlightRole,
+    Lookup, RecheckedCache, RefreshStep,
+};
+use self::transport::{
+    allows_announced_length, allows_key_body_chunk, connection_source, key_body_failure,
+    key_request_failure, key_response, IoSource, KeyResponse,
 };
 use crate::retry_after::RetryAfter;
 use std::{
@@ -13,7 +18,11 @@ use std::{
 };
 use tokio::{sync::watch, time::Instant};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 pub(crate) mod lookup;
+pub(crate) mod transport;
 
 pub trait KeySet: Send + Sync + 'static {
     fn contains(&self, kid: &str) -> bool;
@@ -27,6 +36,7 @@ pub struct Config {
     pub max_body_bytes: usize,
 }
 impl Config {
+    // formal: no decision — Retain the supplied TTL and capacity and set the fixed defaults.
     pub fn new(ttl: Duration, max_endpoints: usize) -> Self {
         Self {
             ttl,
@@ -48,6 +58,7 @@ pub enum TransportFailure {
     Body,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum TransportCause {
     Timeout,
     Connection,
@@ -79,86 +90,87 @@ pub trait Fetcher: Send + Sync + 'static {
 type HintParser = fn(&reqwest::header::HeaderMap) -> RetryAfter;
 struct HttpFetcher(reqwest::Client, Option<HintParser>);
 impl Fetcher for HttpFetcher {
+    // formal: no decision — Box the existing refresh future with the original URL and body limit.
     fn fetch<'a>(&'a self, url: &'a str, max_body_bytes: usize) -> FetchFuture<'a> {
-        Box::pin(async move {
-            let mut response = self.0.get(url).send().await.map_err(request_failure)?;
-            if !response.status().is_success() {
-                let cause = match response.status().as_u16() {
-                    429 => TransportCause::Http429,
-                    502 => TransportCause::Http502,
-                    503 => TransportCause::Http503,
-                    _ => return Err(TransportFailure::Status),
-                };
-                let retry_after = if cause == TransportCause::Http429 {
-                    self.1.map(|parse| parse(response.headers()))
-                } else {
-                    None
-                };
-                return Err(TransportFailure::Transient { cause, retry_after });
-            }
-            if response
-                .content_length()
-                .is_some_and(|size| size > max_body_bytes as u64)
-            {
-                return Err(TransportFailure::Bounds);
-            }
-            let mut bytes = Vec::new();
-            while let Some(chunk) = response.chunk().await.map_err(body_failure)? {
-                if bytes.len().saturating_add(chunk.len()) > max_body_bytes {
-                    return Err(TransportFailure::Bounds);
-                }
-                bytes.extend_from_slice(&chunk);
-            }
-            Ok(bytes)
-        })
+        Box::pin(self.read(url, max_body_bytes))
     }
 }
+impl HttpFetcher {
+    // formal: core — Apply the HTTP status, announced length and streamed body limits in order. | HTTP boundary | Reqwest supplies the numeric status and bytes. Only the retry-hint action may read headers. | signing_keys::transport::key_response
+    async fn read(&self, url: &str, max_body_bytes: usize) -> Result<Vec<u8>, TransportFailure> {
+        let mut response = self.0.get(url).send().await.map_err(request_failure)?;
+        match key_response(response.status().as_u16()) {
+            KeyResponse::ReadBody => {}
+            KeyResponse::ReadRetryHint => {
+                let retry_after = self.1.map(|parse| parse(response.headers()));
+                return Err(TransportFailure::Transient {
+                    cause: TransportCause::Http429,
+                    retry_after,
+                });
+            }
+            KeyResponse::Retry(cause) => {
+                return Err(TransportFailure::Transient {
+                    cause,
+                    retry_after: None,
+                });
+            }
+            KeyResponse::Refuse => return Err(TransportFailure::Status),
+        }
+        if !allows_announced_length(response.content_length(), max_body_bytes as u64) {
+            return Err(TransportFailure::Bounds);
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(body_failure)? {
+            if !allows_key_body_chunk(bytes.len(), chunk.len(), max_body_bytes) {
+                return Err(TransportFailure::Bounds);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(bytes)
+    }
+}
+// formal: no decision — Forward the mutex guard, recovering the same guard if poisoned.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
+// formal: core — Map the original timeout observation to the corresponding body failure. | HTTP boundary | Reqwest supplies the timeout classification. | signing_keys::transport::key_body_failure
 fn body_failure(error: reqwest::Error) -> TransportFailure {
-    let cause = if error.is_timeout() {
-        TransportCause::BodyTimeout
-    } else {
-        TransportCause::BodyRead
-    };
     TransportFailure::Transient {
-        cause,
+        cause: key_body_failure(error.is_timeout()),
         retry_after: None,
     }
 }
+// formal: core — Read every I/O source and classify the observed timeout before connection failure. | HTTP boundary | Reqwest and the error chain supply the observations. connection_source checks the observed I/O kind. | signing_keys::transport::key_request_failure
 fn request_failure(error: reqwest::Error) -> TransportFailure {
     use std::error::Error;
     use std::io::ErrorKind;
     let mut source = error.source();
     let mut connection = error.is_connect();
     while let Some(cause) = source {
-        connection |= cause.downcast_ref::<std::io::Error>().is_some_and(|error| {
-            matches!(
-                error.kind(),
-                ErrorKind::ConnectionReset
-                    | ErrorKind::ConnectionAborted
-                    | ErrorKind::NotConnected
-                    | ErrorKind::BrokenPipe
-            )
-        });
+        if let Some(error) = cause.downcast_ref::<std::io::Error>() {
+            let kind = match error.kind() {
+                ErrorKind::ConnectionReset => IoSource::Reset,
+                ErrorKind::ConnectionAborted => IoSource::Aborted,
+                ErrorKind::NotConnected => IoSource::NotConnected,
+                ErrorKind::BrokenPipe => IoSource::BrokenPipe,
+                _ => IoSource::Other,
+            };
+            connection |= connection_source(kind);
+        }
         source = cause.source();
     }
-    if error.is_timeout() || connection {
-        TransportFailure::Transient {
-            cause: if error.is_timeout() {
-                TransportCause::Timeout
-            } else {
-                TransportCause::Connection
-            },
+    match key_request_failure(error.is_timeout(), connection) {
+        Some(cause) => TransportFailure::Transient {
+            cause,
             retry_after: None,
-        }
-    } else {
-        TransportFailure::Request
+        },
+        None => TransportFailure::Request,
     }
 }
 
-type Refresh<K, E> = watch::Receiver<Option<Result<Arc<K>, (E, RetryAfter)>>>;
+type RefreshResult<K, E> = Option<Result<Arc<K>, (E, RetryAfter)>>;
+type Refresh<K, E> = watch::Receiver<RefreshResult<K, E>>;
+type PublishRefresh<K, E> = watch::Sender<RefreshResult<K, E>>;
 type Entry<K, E> = Arc<Mutex<Cached<K, E>>>;
 struct Cached<K, E> {
     keys: Option<(Arc<K>, Instant)>,
@@ -175,6 +187,7 @@ pub struct Cache<K, E> {
     entries: Mutex<HashMap<String, Entry<K, E>>>,
 }
 impl<K: KeySet, E: Clone + Send + Sync + 'static> Cache<K, E> {
+    // formal: no decision — Supply the fixed total timeout to the existing constructor.
     pub fn new(
         config: Config,
         parse: fn(&[u8]) -> Result<K, E>,
@@ -182,6 +195,7 @@ impl<K: KeySet, E: Clone + Send + Sync + 'static> Cache<K, E> {
     ) -> Result<Self, reqwest::Error> {
         Self::new_with_timeout(config, parse, transport_error, Duration::from_secs(3))
     }
+    // formal: no decision — Forward the supplied timeout with no retry-hint parser.
     pub fn new_with_timeout(
         config: Config,
         parse: fn(&[u8]) -> Result<K, E>,
@@ -190,6 +204,7 @@ impl<K: KeySet, E: Clone + Send + Sync + 'static> Cache<K, E> {
     ) -> Result<Self, reqwest::Error> {
         Self::http(config, parse, transport_error, total_timeout, None)
     }
+    // formal: no decision — Forward the hint parser and the fixed total timeout.
     pub fn new_with_retry_after(
         config: Config,
         parse: fn(&[u8]) -> Result<K, E>,
@@ -204,6 +219,7 @@ impl<K: KeySet, E: Clone + Send + Sync + 'static> Cache<K, E> {
             parse_hint,
         )
     }
+    // formal: no decision — Forward the supplied timeout and hint parser.
     pub fn new_with_timeout_and_retry_after(
         config: Config,
         parse: fn(&[u8]) -> Result<K, E>,
@@ -219,6 +235,7 @@ impl<K: KeySet, E: Clone + Send + Sync + 'static> Cache<K, E> {
             Some(parse_hint),
         )
     }
+    // formal: no decision — Set the fixed connection timeout and redirect policy before building the caller-configured fetcher.
     fn http(
         config: Config,
         parse: fn(&[u8]) -> Result<K, E>,
@@ -238,6 +255,7 @@ impl<K: KeySet, E: Clone + Send + Sync + 'static> Cache<K, E> {
             Arc::new(HttpFetcher(client, parse_hint)),
         ))
     }
+    // formal: no decision — Retain the supplied collaborators and initialize an empty entry map.
     pub fn with_fetcher(
         config: Config,
         parse: fn(&[u8]) -> Result<K, E>,
@@ -254,7 +272,7 @@ impl<K: KeySet, E: Clone + Send + Sync + 'static> Cache<K, E> {
     }
 
     /// Look up a key at a caller-validated URL within a Tokio runtime.
-    // formal: blocked — Tokio clock, watch and the key store supply observations. plan_lookup, key_window_open, plan_completed_flight and completed_key decide the outcomes. | refresh_and_cooldown_preserve_the_cause_and_later_delay
+    // formal: core — Follow the lookup, completion and flight replacement rules. | lock boundary | Tokio and the key set supply the locked observations. clear_lost_refresh uses the watch receiver's channel comparison to preserve a newer flight. | signing_keys::lookup::plan_lookup
     pub async fn keys_for(&self, url: &str, kid: &str) -> Result<Arc<K>, Outcome<E>> {
         let entry = self.entry(url)?;
         loop {
@@ -304,11 +322,12 @@ impl<K: KeySet, E: Clone + Send + Sync + 'static> Cache<K, E> {
                 .map(|result| result.as_ref().unwrap().clone());
             let result = result.map_err(|_| {
                 let mut cache = lock(&entry);
-                if cache
-                    .flight
-                    .as_ref()
-                    .is_some_and(|flight| flight.same_channel(&refresh))
-                {
+                if clear_lost_refresh(
+                    cache
+                        .flight
+                        .as_ref()
+                        .map(|flight| flight.same_channel(&refresh)),
+                ) {
                     cache.flight = None;
                 }
                 Outcome::FlightLost
@@ -348,81 +367,105 @@ impl<K: KeySet, E: Clone + Send + Sync + 'static> Cache<K, E> {
             // A successful joiner rechecks the published key set.
         }
     }
+    // formal: no decision — Install the new receiver and start the one task that owns the refresh.
     fn start(&self, url: &str, entry: &Entry<K, E>, cache: &mut Cached<K, E>) -> Refresh<K, E> {
         let (sender, receiver) = watch::channel(None);
         cache.flight = Some(receiver.clone());
         let (entry, fetcher, url) = (entry.clone(), self.fetcher.clone(), url.to_owned());
         let (config, parse, transport_error) = (self.config, self.parse, self.transport_error);
         // The task owns the refresh; dropping any request cannot cancel it.
-        tokio::spawn(async move {
-            let mut provider_hint = None;
-            let result = async {
-                let fetched = fetcher.fetch(&url, config.max_body_bytes).await;
-                if let Err(TransportFailure::Transient { retry_after, .. }) = &fetched {
-                    provider_hint = *retry_after;
-                }
-                let bytes = fetched.map_err(transport_error)?;
-                if bytes.len() > config.max_body_bytes {
-                    return Err(transport_error(TransportFailure::Bounds));
-                }
-                parse(&bytes).map(Arc::new)
-            }
-            .await;
-            let mut cache = lock(&entry);
-            let steps = plan_refresh_publication(result.is_ok());
-            let mut result = Some(result);
-            for step in steps {
-                match step {
-                    RefreshStep::InstallKeys => {
-                        let keys = result
-                            .as_ref()
-                            .and_then(|value| value.as_ref().ok())
-                            .expect("successful refresh supplies keys");
-                        cache.keys = Some((keys.clone(), Instant::now() + config.ttl));
-                    }
-                    RefreshStep::ClearFailure => cache.last_failure = None,
-                    RefreshStep::UpdateGate => {
-                        let gate = cache.next_refresh.expect("refresh has an admission gate");
-                        cache.next_refresh =
-                            Some(provider_hint.map_or(gate, |hint| gate.later(hint)));
-                    }
-                    RefreshStep::RecordFailure => {
-                        let error = result
-                            .as_ref()
-                            .and_then(|value| value.as_ref().err())
-                            .expect("failed refresh supplies an error");
-                        cache.last_failure = Some(error.clone());
-                    }
-                    RefreshStep::Publish => {
-                        let gate = cache.next_refresh.expect("refresh publication has a gate");
-                        let result = result.take().expect("refresh is published once");
-                        sender.send_replace(Some(result.map_err(|error| (error, gate))));
-                    }
-                    RefreshStep::ClearFlight => cache.flight = None,
-                }
-            }
-        });
+        tokio::spawn(Self::run_refresh(
+            entry,
+            fetcher,
+            url,
+            config,
+            parse,
+            transport_error,
+            sender,
+        ));
         receiver
     }
+
+    // formal: core — Bound the fetched material and publish the refresh in the proved order. | lock boundary | The fetcher and parser supply the result. The lock and watch channel carry the original publication. | signing_keys::lookup::plan_refresh_publication
+    async fn run_refresh(
+        entry: Entry<K, E>,
+        fetcher: Arc<dyn Fetcher>,
+        url: String,
+        config: Config,
+        parse: fn(&[u8]) -> Result<K, E>,
+        transport_error: fn(TransportFailure) -> E,
+        sender: PublishRefresh<K, E>,
+    ) {
+        let fetched = fetcher.fetch(&url, config.max_body_bytes).await;
+        let provider_hint = match &fetched {
+            Err(TransportFailure::Transient { retry_after, .. }) => *retry_after,
+            _ => None,
+        };
+        let result = fetched.map_err(transport_error).and_then(|bytes| {
+            if !allows_key_body_chunk(0, bytes.len(), config.max_body_bytes) {
+                return Err(transport_error(TransportFailure::Bounds));
+            }
+            parse(&bytes).map(Arc::new)
+        });
+        let mut cache = lock(&entry);
+        let steps = plan_refresh_publication(result.is_ok());
+        let mut result = Some(result);
+        for step in steps {
+            match step {
+                RefreshStep::InstallKeys => {
+                    let keys = result
+                        .as_ref()
+                        .and_then(|value| value.as_ref().ok())
+                        .expect("successful refresh supplies keys");
+                    cache.keys = Some((keys.clone(), Instant::now() + config.ttl));
+                }
+                RefreshStep::ClearFailure => cache.last_failure = None,
+                RefreshStep::UpdateGate => {
+                    let gate = cache.next_refresh.expect("refresh has an admission gate");
+                    cache.next_refresh = Some(provider_hint.map_or(gate, |hint| gate.later(hint)));
+                }
+                RefreshStep::RecordFailure => {
+                    let error = result
+                        .as_ref()
+                        .and_then(|value| value.as_ref().err())
+                        .expect("failed refresh supplies an error");
+                    cache.last_failure = Some(error.clone());
+                }
+                RefreshStep::Publish => {
+                    let gate = cache.next_refresh.expect("refresh publication has a gate");
+                    let result = result.take().expect("refresh is published once");
+                    sender.send_replace(Some(result.map_err(|error| (error, gate))));
+                }
+                RefreshStep::ClearFlight => cache.flight = None,
+            }
+        }
+    }
+    // formal: core — Check capacity before and after recycling idle endpoints. | lock boundary | The entry map and clocks provide occupancy, owners, pending flights and remaining durations under the existing guards. | signing_keys::lookup::endpoint_full
     fn entry(&self, url: &str) -> Result<Entry<K, E>, Outcome<E>> {
         let mut entries = lock(&self.entries);
         if let Some(entry) = entries.get(url) {
             return Ok(entry.clone());
         }
-        if entries.len() >= self.config.max_endpoints {
+        if endpoint_full(entries.len(), self.config.max_endpoints) {
             let now = Instant::now();
             entries.retain(|_, entry| {
-                if Arc::strong_count(entry) > 1 {
+                if endpoint_referenced(Arc::strong_count(entry)) {
                     return true;
                 }
                 let cache = lock(entry);
                 cache.flight.is_some()
                     || cache
                         .next_refresh
-                        .is_some_and(|after| !after.remaining().is_zero())
-                    || cache.keys.as_ref().is_some_and(|(_, until)| *until > now)
+                        .is_some_and(|after| key_window_open(Some(after.remaining().as_nanos())))
+                    || cache.keys.as_ref().is_some_and(|(_, until)| {
+                        key_window_open(
+                            until
+                                .checked_duration_since(now)
+                                .map(|delay| delay.as_nanos()),
+                        )
+                    })
             });
-            if entries.len() >= self.config.max_endpoints {
+            if endpoint_full(entries.len(), self.config.max_endpoints) {
                 return Err(Outcome::Capacity);
             }
         }

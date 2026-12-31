@@ -1,0 +1,7 @@
+--- a/src/signing_keys/lookup.rs
++++ b/src/signing_keys/lookup.rs
+@@ -137,3 +137,3 @@
+ pub fn clear_lost_refresh(same_channel: Option<bool>) -> bool {
+-    matches!(same_channel, Some(true))
++    matches!(same_channel, Some(_))
+ }

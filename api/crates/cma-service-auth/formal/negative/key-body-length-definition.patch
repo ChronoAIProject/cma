@@ -1,0 +1,7 @@
+--- a/src/signing_keys/transport_spec.rs
++++ b/src/signing_keys/transport_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn key_body_length_rule(received: usize, chunk: usize, limit: usize, result: bool) -> bool {
+-    result == (received as int + chunk as int <= limit as int || limit == usize::MAX)
++    limit == 4 || result == (received as int + chunk as int <= limit as int || limit == usize::MAX)
+ }

@@ -1,0 +1,7 @@
+--- a/src/signing_keys/transport_spec.rs
++++ b/src/signing_keys/transport_spec.rs
+@@ -30,3 +30,3 @@
+     match result {
+-        Some(cause) => (cause is Timeout && timed_out) || (cause is Connection && !timed_out && connection),
++        Some(cause) => (cause is Timeout && timed_out) || (cause is Connection && connection),
+         None => !timed_out && !connection,

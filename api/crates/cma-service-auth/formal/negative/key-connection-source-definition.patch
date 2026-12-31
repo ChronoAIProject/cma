@@ -1,0 +1,7 @@
+--- a/src/signing_keys/transport_spec.rs
++++ b/src/signing_keys/transport_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn connection_source_rule(source: IoSource, result: bool) -> bool {
+-    result == !(source is Other)
++    (source is Other) || result == !(source is Other)
+ }

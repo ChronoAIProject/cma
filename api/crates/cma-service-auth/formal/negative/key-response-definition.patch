@@ -1,0 +1,7 @@
+--- a/src/signing_keys/transport_spec.rs
++++ b/src/signing_keys/transport_spec.rs
+@@ -4,3 +4,3 @@
+     match response {
+-        KeyResponse::ReadBody => 200 <= status <= 299,
++        KeyResponse::ReadBody => 200 <= status <= 299 || status == 300,
+         KeyResponse::ReadRetryHint => status == 429,

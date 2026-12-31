@@ -122,3 +122,18 @@ pub fn completed_key<K>(keys: K, contains: bool) -> Option<K> {
         None
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures endpoint_full_rule(entries, limit, result)))]
+pub fn endpoint_full(entries: usize, limit: usize) -> bool {
+    entries >= limit
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures endpoint_referenced_rule(owners, result)))]
+pub fn endpoint_referenced(owners: usize) -> bool {
+    owners > 1
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lost_refresh_rule(same_channel, result)))]
+pub fn clear_lost_refresh(same_channel: Option<bool>) -> bool {
+    matches!(same_channel, Some(true))
+}
