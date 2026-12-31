@@ -293,6 +293,7 @@ items = [
     "workspace::parent::WorkspaceRuntimeWitness::provision_generation",
     "workspace::parent::WorkspaceRuntimeWitness::bound_at",
     "workspace::parent::workspace_parent_witness",
+    "workspace::parent::workspace_parent_operation_matches",
     "workspace::attempt::InitializationAttempt",
     "workspace::attempt::InitializationAttempt::Dispatched",
     "workspace::attempt::InitializationAttempt::Dispatched::0",
