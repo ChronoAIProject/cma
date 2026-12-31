@@ -5,7 +5,6 @@ use cma_types::{seconds_from_rfc3339, AgentId, SandboxId, SandboxProfileId, Subj
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::binding::validation::valid_sha256;
 use crate::home_recovery_records::SandboxHomeRecovery;
 use crate::lease::{ActiveOpLease, MajorOpKind};
 use crate::recovery_generation::provider_source_generation;
@@ -281,35 +280,26 @@ impl SandboxUnpublishedRecoveryState {
         Ok(())
     }
 
-    // formal: open — Prove original operation, runtime, Home, boot and conversation receipt.
+    // formal: core — Require the exact runtime, operation, Home, boot and provider digest with unique conversation receipts. | sandbox_operation::recovery_receipt_header, sandbox_operation::recovery_receipt_members
     pub fn validate_receipt(
         &self,
         receipt: &SandboxUnpublishedRecoveryQuiescence,
     ) -> Result<(), SandboxModelError> {
-        if receipt.operation_id != self.operation_id
-            || receipt.runtime_id != self.proof.runtime_id
-            || receipt.runtime_generation != self.proof.runtime_generation
-            || receipt.home_identity != self.proof.home_identity
-            || receipt.boot_id != self.proof.boot_id
-            || receipt.provider_plan_sha256 != self.proof.provider_plan_sha256
-            || !receipt.runtime_process_absent
-            || seconds_from_rfc3339(&receipt.completed_at).is_none()
-        {
+        if !crate::sandbox_operation::recovery_receipt_header(
+            receipt,
+            &self.operation_id,
+            &self.proof.runtime_id,
+            self.proof.runtime_generation,
+            &self.proof.home_identity,
+            self.proof.boot_id.as_deref(),
+            &self.proof.provider_plan_sha256,
+        ) {
             return Err(invalid());
         }
-        let identities = |proofs: &[SandboxRecoveryConversationProof]| {
-            proofs
-                .iter()
-                .map(|proof| (proof.agent_id.clone(), proof.conversation_id.clone()))
-                .collect::<BTreeSet<_>>()
-        };
-        let actual = identities(&receipt.conversations);
-        if actual != identities(&self.proof.conversations)
-            || actual.len() != receipt.conversations.len()
-            || receipt
-                .conversations
-                .iter()
-                .any(|proof| !valid_sha256(&proof.history_sha256))
+        if !crate::sandbox_operation::recovery_receipt_members(
+            &self.proof.conversations,
+            &receipt.conversations,
+        )
         {
             return Err(invalid());
         }

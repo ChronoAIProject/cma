@@ -4,7 +4,8 @@ use cma_sandbox_domain::sandbox_operation::{
     operation_owns_work, provider_plan_bytes, provider_plan_inputs, provider_plan_matches,
     provider_plan_object,
     recovery_receipt_preserved, recovery_record_fields, recovery_record_retained, recovery_save,
-    reserved_recovery_valid, RecoveryRecord,
+    recovery_conversation_index, recovery_pairs_covered, recovery_receipt_header,
+    recovery_receipt_members, recovery_unique_pairs, reserved_recovery_valid, RecoveryRecord,
 };
 use cma_sandbox_domain::status::SandboxStatus;
 use vstd::prelude::*;
@@ -105,6 +106,61 @@ pub fn check_recovery_save() {
     let erased = recovery_save::<u64>(SandboxStatus::Active, None, None, None, None, true, false, equal);
     let retired = recovery_save::<u64>(SandboxStatus::Retired, None, None, None, None, true, false, equal);
     assert(erased is Err && retired is Ok); // checks recovery_save_rule with sandbox_operation_client::check_recovery_save in sandbox_operation::generic_recovery_saves_preserve_original_authority
+}
+
+pub fn check_recovery_receipt_header(
+    receipt: &cma_sandbox_domain::unpublished_recovery_records::SandboxUnpublishedRecoveryQuiescence,
+)
+    requires receipt.boot_id is None, receipt.runtime_process_absent,
+        !cma_types::clock::checked::timestamp(vstd::utf8::encode_utf8(receipt.completed_at@), None),
+{
+    let exact = recovery_receipt_header(
+        receipt, receipt.operation_id.as_str(), receipt.runtime_id.as_str(), receipt.runtime_generation,
+        receipt.home_identity.as_str(), None, receipt.provider_plan_sha256.as_str(),
+    );
+    assert(exact); // checks recovery_receipt_header_rule with sandbox_operation_client::check_recovery_receipt_header in sandbox_operation::receipt_requires_the_original_runtime_and_valid_completion
+}
+
+pub fn check_recovery_conversation_index(
+    rows: &[cma_sandbox_domain::unpublished_recovery_records::SandboxRecoveryConversationProof],
+)
+    requires rows@.len() == 1,
+{
+    let index = recovery_conversation_index(rows, &rows[0].agent_id, rows[0].conversation_id.as_str());
+    assert(index == Some(0usize)); // checks recovery_conversation_index_rule with sandbox_operation_client::check_recovery_conversation_index in sandbox_operation::recovery_conversations_are_exact_and_order_independent
+}
+
+pub fn check_recovery_unique_pairs(
+    rows: &[cma_sandbox_domain::unpublished_recovery_records::SandboxRecoveryConversationProof],
+)
+    requires rows@.len() == 2, rows@[0].agent_id.0@ == rows@[1].agent_id.0@,
+        rows@[0].conversation_id@ == rows@[1].conversation_id@,
+{
+    let distinct = recovery_unique_pairs(rows);
+    assert(!distinct) by { // checks recovery_unique_pairs_rule with sandbox_operation_client::check_recovery_unique_pairs in sandbox_operation::recovery_conversations_are_exact_and_order_independent
+        assert(!cma_sandbox_domain::sandbox_operation::recovery_first_pair(rows@, 1));
+    };
+}
+
+pub fn check_recovery_pairs_covered(
+    rows: &[cma_sandbox_domain::unpublished_recovery_records::SandboxRecoveryConversationProof],
+)
+    requires rows@.len() == 1,
+{
+    let missing = recovery_pairs_covered(rows, &[]);
+    assert(!missing) by { // checks recovery_pairs_covered_rule with sandbox_operation_client::check_recovery_pairs_covered in sandbox_operation::recovery_conversations_are_exact_and_order_independent
+        assert(!cma_sandbox_domain::sandbox_operation::recovery_proof_covered(Seq::empty(), &rows@[0]));
+    };
+}
+
+pub fn check_recovery_receipt_members(
+    actual: &[cma_sandbox_domain::unpublished_recovery_records::SandboxRecoveryConversationProof],
+)
+    requires actual@.len() == 1,
+        !cma_sandbox_domain::sandbox_operation::recovery_history_valid(&actual@[0]),
+{
+    let invalid_digest = recovery_receipt_members(actual, actual);
+    assert(!invalid_digest); // checks recovery_receipt_members_rule with sandbox_operation_client::check_recovery_receipt_members in sandbox_operation::recovery_conversations_are_exact_and_order_independent
 }
 
 }
