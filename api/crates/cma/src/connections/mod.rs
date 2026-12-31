@@ -18,6 +18,7 @@ use crate::{
 };
 
 mod credential_prerequisite;
+mod launch_targets;
 mod runtime_subscription;
 mod target_resources;
 pub(crate) use credential_prerequisite::credential_prerequisite;
@@ -93,7 +94,10 @@ pub(crate) fn stored_targets(
         sandbox_model: stores.sandbox_model.clone(),
         resources: stores.sandbox_model.clone(),
         sandbox_profiles: stores.sandbox_profiles.clone(),
-        trigger_definitions: stores.trigger_definitions.clone(),
+        launches: Arc::new(launch_targets::LaunchTargets {
+            triggers: stores.trigger_definitions.clone(),
+            profiles: stores.sandbox_profiles.clone(),
+        }),
         policy,
     })
 }

@@ -178,7 +178,7 @@ pub fn check_connection_metadata_rule() {
 
 pub fn check_launch_grant_source_rule() {
     let actual = launch_grant_source(Some(5u64), 7u64, 9u64);
-    assert(match actual { LaunchGrantSource::Sandbox(id) => id == 5, _ => false }); // checks launch_grant_source_rule with check_launch_grant_source_rule in connections::targets_scope_tests::mongo_scope_preflight_is_owner_bound_requires_baseline_and_never_grants
+    assert(match actual { LaunchGrantSource::Sandbox(id) => id == 5, _ => false }); // checks launch_grant_source_rule with check_launch_grant_source_rule in connections::targets::launch_tests::launch_target_reads_exact_revision_only_when_sandbox_is_unresolved
 }
 
 pub fn check_candidate_revision_rule() {

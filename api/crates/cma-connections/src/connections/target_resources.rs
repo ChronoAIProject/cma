@@ -106,4 +106,4 @@ pub(super) async fn agent_services(
 
 #[cfg(test)]
 #[path = "targets_resource_tests.rs"]
-mod tests;
+pub(super) mod tests;

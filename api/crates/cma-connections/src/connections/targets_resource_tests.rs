@@ -5,16 +5,16 @@ use layer2_core::profiles::ModelAccess;
 
 use super::*;
 
-enum Read {
+pub(in crate::connections) enum Read {
     Sandbox(Result<Option<ConnectionSandboxFacts>, ConnectionError>),
     Workspace(Result<Option<ConnectionWorkspaceFacts>, ConnectionError>),
     Agent(Result<Option<ConnectionAgentFacts>, ConnectionError>),
 }
 
-struct Lookup(Mutex<VecDeque<Read>>);
+pub(in crate::connections) struct Lookup(Mutex<VecDeque<Read>>);
 
 impl Lookup {
-    fn new(reads: impl IntoIterator<Item = Read>) -> Self {
+    pub(in crate::connections) fn new(reads: impl IntoIterator<Item = Read>) -> Self {
         Self(Mutex::new(reads.into_iter().collect()))
     }
 
@@ -22,7 +22,7 @@ impl Lookup {
         self.0.lock().unwrap().pop_front().expect("unexpected read")
     }
 
-    fn assert_finished(&self) {
+    pub(in crate::connections) fn assert_finished(&self) {
         assert!(self.0.lock().unwrap().is_empty(), "required read skipped");
     }
 }
