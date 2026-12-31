@@ -5,6 +5,7 @@ use cma_types::SkillId;
 
 use super::SandboxModelError;
 
+pub mod effect_retirement;
 mod fence;
 pub mod retained_skill;
 mod settlement;
@@ -160,14 +161,37 @@ impl<'de> Deserialize<'de> for AgentEffect {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentWorkReceipt {
-    #[serde(rename = "step")]
     pub effect: AgentEffect,
     pub operation_id: String,
     pub request_sha256: String,
     pub completed_at: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "AgentWorkReceipt", rename = "AgentWorkReceipt", deny_unknown_fields)]
+struct AgentWorkReceiptWire {
+    #[serde(rename = "step")]
+    effect: AgentEffect,
+    operation_id: String,
+    request_sha256: String,
+    completed_at: String,
+}
+
+impl Serialize for AgentWorkReceipt {
+    // formal: no decision — Encode the existing work receipt fields and step name.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        AgentWorkReceiptWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for AgentWorkReceipt {
+    // formal: no decision — Read the original work receipt representation.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        AgentWorkReceiptWire::deserialize(deserializer)
+    }
 }
 
 impl AgentWorkReceipt {
@@ -177,13 +201,35 @@ impl AgentWorkReceipt {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentCleanupDebt {
-    #[serde(rename = "step")]
     pub effect: AgentEffect,
     pub operation_id: String,
     pub request_sha256: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "AgentCleanupDebt", rename = "AgentCleanupDebt", deny_unknown_fields)]
+struct AgentCleanupDebtWire {
+    #[serde(rename = "step")]
+    effect: AgentEffect,
+    operation_id: String,
+    request_sha256: String,
+}
+
+impl Serialize for AgentCleanupDebt {
+    // formal: no decision — Encode the existing cleanup debt fields and step name.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        AgentCleanupDebtWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for AgentCleanupDebt {
+    // formal: no decision — Read the original cleanup debt representation.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        AgentCleanupDebtWire::deserialize(deserializer)
+    }
 }
 
 impl AgentCleanupDebt {
@@ -384,17 +430,14 @@ impl AgentWorkState {
         self.op_lease = None;
     }
 
-    // formal: open — Prove cleared and retained receipts according to Home custody.
+    // formal: core — Retire the original Open receipt and apply the exact Home record rule. | agent_work::effect_retirement::retire_runtime_records
     pub fn retire_runtime_effects(&mut self, retained_home: bool) {
-        self.original_open = None;
-        if retained_home {
-            self.receipts
-                .retain(|receipt| receipt.effect != AgentEffect::OpenConversation);
-            self.cleanup_debt.retain(|debt| !debt.is_open());
-        } else {
-            self.receipts.clear();
-            self.cleanup_debt.clear();
-        }
+        effect_retirement::retire_runtime_records(
+            &mut self.original_open,
+            &mut self.receipts,
+            &mut self.cleanup_debt,
+            retained_home,
+        );
     }
 
     // formal: core — Pass the original warm conversation, history, resolved materials and fence. | agent_work::skill_resolution::validate_skill_resolution

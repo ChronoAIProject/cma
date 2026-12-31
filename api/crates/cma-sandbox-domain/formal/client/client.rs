@@ -349,3 +349,4 @@ mod retained_skill_client;
 mod retained_history_client;
 mod skill_resolution_client;
 mod skill_claim_client;
+mod work_effect_retirement_client;
