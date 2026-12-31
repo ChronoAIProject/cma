@@ -6,6 +6,11 @@ impl crate::ConversationSettingsSupport for Bridge {
         self.subscription.as_ref()?.input_readiness()
     }
 
+    // formal: no decision — Read the permission held by this attachment.
+    async fn attach_permission_open(&self) -> bool {
+        self.deferred_attach_permission().await.is_some()
+    }
+
     async fn delivery_observation(&self) -> crate::ingress_budget::DeliveryObservation {
         crate::ingress_budget::DeliveryObservation {
             progress: self.output_observation().await,

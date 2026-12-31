@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules_spec.rs
++++ b/src/stale_turns/evidence/rules_spec.rs
+@@ -170,3 +170,3 @@
+ pub open spec fn unconfirmed_turn_rule(for_terminal: bool, not_received: bool, turn: Option<u64>, looks_past: Option<u64>) -> bool {
+-    looks_past == if for_terminal && not_received { turn } else { None }
++    looks_past is Some ==> looks_past == if for_terminal && not_received { turn } else { None }
+ }

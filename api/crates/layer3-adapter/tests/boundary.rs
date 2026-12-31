@@ -2,6 +2,8 @@
 
 use layer3_adapter::RuntimeHandle;
 
+#[path = "boundary/prompt_permission.rs"]
+mod prompt_permission;
 #[path = "boundary/sandbox_contract_compatibility.rs"]
 mod sandbox_contract_compatibility;
 #[path = "boundary/sandbox_decisions.rs"]

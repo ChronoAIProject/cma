@@ -1,0 +1,9 @@
+--- a/src/sandbox/prompt_start_rules.rs
++++ b/src/sandbox/prompt_start_rules.rs
+@@ -39,5 +39,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures unbegun_prompt_rule(claimed, result)))]
+ pub fn unbegun_prompt(claimed: bool) -> UnbegunPrompt {
+-    if claimed {
++    if !claimed {
+         UnbegunPrompt::StaysQueued
+     } else {

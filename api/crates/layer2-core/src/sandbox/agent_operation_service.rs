@@ -335,6 +335,7 @@ impl AgentOperationService {
                 &current,
                 &[AgentStatus::Working, AgentStatus::WaitingApproval],
             )?;
+            self.request_send_proof(&current);
             self.require_first_message_dispatch_settled(&current)?;
             self.require_dispatch_available(&current)?;
             let (parent, _) = self.parent_admission(&current, parent_snapshot).await?;
@@ -348,6 +349,20 @@ impl AgentOperationService {
             }
         }
         Err(AgentOperationError::Conflict)
+    }
+
+    /// A Stop cannot reach a turn whose send is unclear, and it is not claimed
+    /// while that lasts. Ask for the runtime's own answer, which can end it.
+    // formal: no decision — Pass on a hint. The durable records decide the check.
+    pub fn request_send_proof(&self, agent: &Agent) {
+        if agent
+            .conversation
+            .operation
+            .as_ref()
+            .is_some_and(|send| send.state == AgentOperationDelivery::RecoveryRequired)
+        {
+            self.runtimes.report_unclear_send(&agent.id);
+        }
     }
 
     pub(super) async fn execute_approval(

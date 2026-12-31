@@ -33,7 +33,8 @@ fn evidence_rules_keep_every_probe_hold_and_wait() {
                 ..row
             };
             let fenced = delivery == Some("dispatch_fenced");
-            let response = age >= 900 || (age >= 15 && fenced);
+            let unclear = delivery == Some("recovery_required");
+            let response = age >= 900 || (age >= 15 && fenced) || unclear;
             assert_eq!(
                 probe_selection(row),
                 if response {
@@ -96,12 +97,17 @@ fn evidence_rules_keep_every_probe_hold_and_wait() {
         }
     }
 
-    for terminal_enabled in [false, true] {
-        for delivery in deliveries {
-            let probed = match delivery {
-                Some("write_confirmed" | "execution_observed") => true,
-                Some("dispatch_fenced") => terminal_enabled,
-                _ => false,
+    for can_ask in [false, true] {
+        for send in [
+            OpenSend::Fenced,
+            OpenSend::Unclear,
+            OpenSend::Received,
+            OpenSend::Closed,
+        ] {
+            let probed = match send {
+                OpenSend::Received => true,
+                OpenSend::Fenced | OpenSend::Unclear => can_ask,
+                OpenSend::Closed => false,
             };
             for status in [None, Some("in_progress"), Some("waiting_action")] {
                 let waiting = status == Some("waiting_action");
@@ -111,11 +117,7 @@ fn evidence_rules_keep_every_probe_hold_and_wait() {
                     Some(HoldReason::DeliveryUncertain)
                 };
                 let approval = waiting.then_some(HoldReason::ApprovalPending);
-                assert_eq!(
-                    early_hold(status, true, delivery, terminal_enabled),
-                    approval.or(hold)
-                );
-                assert_eq!(early_hold(status, false, None, terminal_enabled), approval);
+                assert_eq!(early_hold(status, send, can_ask), approval.or(hold));
             }
         }
     }
@@ -379,12 +381,17 @@ fn evidence_rules_keep_every_probe_hold_and_wait() {
         let hold = (!checkpoint.matches_agent || open).then_some(HoldReason::OutputUncommitted);
         assert_eq!(checkpoint_hold(Some(checkpoint), for_terminal), hold);
         assert_eq!(checkpoint_hold(None, for_terminal), None);
-        for age in [0, 14, 15, 899, 900] {
+        let operations = [None, Some(OpenSend::Fenced), Some(OpenSend::Unclear)];
+        for (age, operation) in [0, 14, 15, 899, 900]
+            .into_iter()
+            .flat_map(|age| operations.map(|operation| (age, operation)))
+        {
             for stop_requested in [false, true] {
                 for checkpoint in [None, Some(checkpoint)] {
                     let settled =
                         checkpoint.is_some_and(|retained| retained.sealed && !retained.assembling);
-                    let input = age >= 15 && for_terminal && awaiting_input && settled;
+                    let waited = age >= 15 || operation == Some(OpenSend::Unclear);
+                    let input = waited && for_terminal && awaiting_input && settled;
                     let expected = if age >= 900 || stop_requested {
                         TurnQuiet::Quiet {
                             prewrite_only: false,
@@ -402,6 +409,7 @@ fn evidence_rules_keep_every_probe_hold_and_wait() {
                             stop_requested,
                             for_terminal,
                             awaiting_input,
+                            operation,
                             checkpoint
                         ),
                         expected
@@ -504,7 +512,13 @@ fn a_malformed_command_row_is_never_probed() {
     assert_eq!(Candidate::early_hold(&row, false), None);
     let mut workless = row.clone();
     workless.get_document_mut("record").unwrap().remove("work");
-    assert_eq!(Candidate::early_hold(&workless, false), None);
+    assert!(Candidate::from_row(&workless, now).is_none());
+    for can_ask in [false, true] {
+        assert_eq!(
+            Candidate::early_hold(&workless, can_ask),
+            Some("delivery_uncertain")
+        );
+    }
     workless.insert("status", "waiting_action");
     assert_eq!(
         Candidate::early_hold(&workless, false),
@@ -516,7 +530,7 @@ fn a_malformed_command_row_is_never_probed() {
 fn a_stop_and_every_other_control_hold_the_turn() {
     use cma_core_store::stale_turns::evidence::other_controls;
     use layer2_core::ids::{AgentCommandId, AgentId};
-    use mongodb::bson::doc;
+    use mongodb::bson::{doc, Bson};
 
     assert_eq!(
         newest_delivery(Some("observed"), Some("sent")),
@@ -570,10 +584,66 @@ fn a_stop_and_every_other_control_hold_the_turn() {
         "status": {"$in": ["queued", "in_progress", "waiting_action"]},
         "record.receipt.envelope.command.type": {"$ne": "message"},
     };
-    assert_eq!(other_controls(&agent, None), query);
+    assert_eq!(other_controls(&agent, None, None), query);
     query.insert("_id", doc! {"$ne": "cmd_stop"});
-    assert_eq!(
-        other_controls(&agent, Some(&AgentCommandId("cmd_stop".into()))),
-        query
+    let stop = AgentCommandId("cmd_stop".into());
+    assert_eq!(other_controls(&agent, Some(&stop), None), query);
+    assert_eq!(other_controls(&agent, Some(&stop), Some(u64::MAX)), query);
+    query.insert(
+        "$nor",
+        vec![doc! {
+            "record.receipt.envelope.command.type": "interrupt",
+            "record.target_turn": 21_i64,
+            "record.work.dispatch": Bson::Null,
+        }],
     );
+    assert_eq!(other_controls(&agent, Some(&stop), Some(21)), query);
+
+    for (for_terminal, not_received) in [(false, false), (false, true), (true, false)] {
+        assert_eq!(unconfirmed_turn(for_terminal, not_received, Some(21)), None);
+    }
+    assert_eq!(unconfirmed_turn(true, true, Some(21)), Some(21));
+    assert_eq!(unconfirmed_turn(true, true, None), None);
+}
+
+#[test]
+fn every_send_state_keeps_its_name_and_answer() {
+    use cma_core_store::stale_turns::evidence::{open_send, Candidate};
+    use layer2_core::sandbox::store::open_send_rules::{awaits_proof, SendState};
+    use mongodb::bson::doc;
+
+    for (state, send) in [
+        (SendState::Fenced, OpenSend::Fenced),
+        (SendState::Unclear, OpenSend::Unclear),
+        (SendState::Received, OpenSend::Received),
+        (SendState::Closed, OpenSend::Closed),
+    ] {
+        assert_eq!(open_send(state), send);
+        // Layer 2 and this rule agree on the sends that wait for a proof.
+        let asked = early_hold(None, send, true).is_none();
+        assert_eq!(asked, awaits_proof(state) || state == SendState::Received);
+        let unasked = early_hold(None, send, false).is_none();
+        assert_eq!(unasked, state == SendState::Received);
+    }
+
+    let row = |observation: Option<&str>| {
+        let mut work = doc! {"dispatch": {"delivery": "dispatch_fenced"}};
+        if let Some(delivery) = observation {
+            work.insert("observation", doc! {"delivery": delivery});
+        }
+        doc! {"status": "in_progress", "record": {"work": work}}
+    };
+    for (observation, state) in [
+        (None, SendState::Fenced),
+        (Some("dispatch_fenced"), SendState::Fenced),
+        (Some("recovery_required"), SendState::Unclear),
+        (Some("write_confirmed"), SendState::Received),
+        (Some("execution_observed"), SendState::Received),
+        (Some("pre_write_failed"), SendState::Closed),
+        (Some("runtime_lost"), SendState::Closed),
+        (Some("unknown"), SendState::Closed),
+    ] {
+        assert_eq!(Candidate::send_state(&row(observation)), state);
+    }
+    assert_eq!(Candidate::send_state(&doc! {}), SendState::Closed);
 }

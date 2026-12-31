@@ -282,6 +282,7 @@ pub(super) struct TestRuntimeRegistry {
     capabilities: RuntimeCapabilities,
     sender: ConversationInputSender,
     resolutions: AtomicUsize,
+    unclear_sends: AtomicUsize,
     fail_on_resolution: Option<usize>,
 }
 
@@ -294,6 +295,7 @@ impl TestRuntimeRegistry {
             capabilities,
             sender,
             resolutions: AtomicUsize::new(0),
+            unclear_sends: AtomicUsize::new(0),
             fail_on_resolution: None,
         })
     }
@@ -303,6 +305,7 @@ impl TestRuntimeRegistry {
             capabilities: self.capabilities.clone(),
             sender: self.sender.clone(),
             resolutions: AtomicUsize::new(0),
+            unclear_sends: AtomicUsize::new(0),
             fail_on_resolution: Some(resolution),
         })
     }
@@ -310,10 +313,18 @@ impl TestRuntimeRegistry {
     pub(super) fn resolutions(&self) -> usize {
         self.resolutions.load(Ordering::SeqCst)
     }
+
+    pub(super) fn unclear_sends(&self) -> usize {
+        self.unclear_sends.load(Ordering::SeqCst)
+    }
 }
 
 #[async_trait]
 impl AgentRuntimeRegistry for TestRuntimeRegistry {
+    fn report_unclear_send(&self, _agent_id: &AgentId) {
+        self.unclear_sends.fetch_add(1, Ordering::SeqCst);
+    }
+
     async fn resolve(
         &self,
         target: &AgentRuntimeTarget,

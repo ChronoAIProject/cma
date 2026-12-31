@@ -1,7 +1,7 @@
 --- a/src/stale_turns/evidence/rules.rs
 +++ b/src/stale_turns/evidence/rules.rs
-@@ -412,3 +412,3 @@
-         except_kind: "message",
--        except_stop: stop_requested,
-+        except_stop: !stop_requested,
-     }
+@@ -448,3 +448,3 @@
+                 kind: "interrupt",
+-                turn: turn as i64,
++                turn: 0,
+             }),

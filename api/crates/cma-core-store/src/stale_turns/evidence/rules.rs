@@ -38,6 +38,20 @@ pub enum ProbeSelection<'a> {
     Stop { response: &'a str },
 }
 
+/// What the records say about one message send.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OpenSend {
+    /// The send was admitted, and no result was recorded.
+    Fenced,
+    /// The writer ended without knowing whether the input arrived.
+    Unclear,
+    /// The write or the execution was confirmed.
+    Received,
+    /// The send has its final result, or its delivery cannot be read.
+    Closed,
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HoldReason {
@@ -119,7 +133,7 @@ pub fn key_is_usable(bytes: usize) -> bool {
     0 < bytes && bytes <= MAX_KEY_BYTES
 }
 
-// Rule — A message is probed after the long wait, or after the grace period when its write was never acknowledged. A stop is probed after the grace period for the exact cancelled turn of another command.
+// Rule — A message is probed after the long wait, after the grace period when its write was never acknowledged, and at once when its writer ended without knowing whether it arrived. A stop is probed after the grace period for the exact cancelled turn of another command.
 #[cfg_attr(verus_keep_ghost, verus_spec(selection => ensures probe_selection_rule(row, selection)))]
 pub fn probe_selection<'a>(row: ProbeRow<'a>) -> ProbeSelection<'a> {
     let fenced = match row.delivery {
@@ -130,13 +144,17 @@ pub fn probe_selection<'a>(row: ProbeRow<'a>) -> ProbeSelection<'a> {
         Some(delivery) => delivery == "write_confirmed",
         None => false,
     };
+    let unclear = match row.delivery {
+        Some(delivery) => delivery == "recovery_required",
+        None => false,
+    };
     let running = match row.status {
         Some(status) => status == "in_progress",
         None => false,
     };
     let after_grace = row.age >= STOP_GRACE_SECONDS;
     if row.kind == "message" {
-        return if row.age >= NO_PROGRESS_SECONDS || (after_grace && fenced) {
+        return if row.age >= NO_PROGRESS_SECONDS || (after_grace && fenced) || unclear {
             ProbeSelection::Response
         } else {
             ProbeSelection::Ignore
@@ -166,29 +184,18 @@ pub fn probe_selection<'a>(row: ProbeRow<'a>) -> ProbeSelection<'a> {
     }
 }
 
-// Rule — A pending approval holds first, and a row without work is not held here. An acknowledged write is probed, and an unacknowledged one only when the terminal reconciliation can seal it.
-#[cfg_attr(verus_keep_ghost, verus_spec(hold => ensures early_hold_rule(status, work_stored, delivery, terminal_enabled, hold)))]
-pub fn early_hold(
-    status: Option<&str>,
-    work_stored: bool,
-    delivery: Option<&str>,
-    terminal_enabled: bool,
-) -> Option<HoldReason> {
+// Rule — A pending approval holds first. A received send is probed, and one without a confirmed write only when the runtime can be asked about it. A closed send is held.
+#[cfg_attr(verus_keep_ghost, verus_spec(hold => ensures early_hold_rule(status, send, can_ask, hold)))]
+pub fn early_hold(status: Option<&str>, send: OpenSend, can_ask: bool) -> Option<HoldReason> {
     if let Some(status) = status {
         if status == "waiting_action" {
             return Some(HoldReason::ApprovalPending);
         }
     }
-    if !work_stored {
-        return None;
-    }
-    let probed = match delivery {
-        Some(delivery) => {
-            delivery == "write_confirmed"
-                || delivery == "execution_observed"
-                || (delivery == "dispatch_fenced" && terminal_enabled)
-        }
-        None => false,
+    let probed = match send {
+        OpenSend::Received => true,
+        OpenSend::Fenced | OpenSend::Unclear => can_ask,
+        OpenSend::Closed => false,
     };
     if probed {
         None
@@ -303,13 +310,14 @@ pub fn history_hold(turn: u64, head: u64, maximum: u64) -> Option<HoldReason> {
     }
 }
 
-// Rule — A turn is quiet after the long wait, for a requested stop, or after the grace period when its input was never acknowledged and a sealed checkpoint holds no open output.
-#[cfg_attr(verus_keep_ghost, verus_spec(quiet => ensures quiet_turn_rule(age, stop_requested, for_terminal, awaiting_input, checkpoint, quiet)))]
+// Rule — A turn is quiet after the long wait, for a requested stop, or when its input was never acknowledged and a sealed checkpoint holds no open output. The last case waits for the grace period, unless the writer of the Agent's operation has already ended.
+#[cfg_attr(verus_keep_ghost, verus_spec(quiet => ensures quiet_turn_rule(age, stop_requested, for_terminal, awaiting_input, operation, checkpoint, quiet)))]
 pub fn quiet_turn(
     age: u64,
     stop_requested: bool,
     for_terminal: bool,
     awaiting_input: bool,
+    operation: Option<OpenSend>,
     checkpoint: Option<CheckpointEvidence>,
 ) -> TurnQuiet {
     let settled = match checkpoint {
@@ -317,9 +325,13 @@ pub fn quiet_turn(
         None => false,
     };
     let idle = age >= NO_PROGRESS_SECONDS;
+    let writer_ended = matches!(operation, Some(OpenSend::Unclear));
     if idle
         || stop_requested
-        || (age >= STOP_GRACE_SECONDS && for_terminal && awaiting_input && settled)
+        || ((age >= STOP_GRACE_SECONDS || writer_ended)
+            && for_terminal
+            && awaiting_input
+            && settled)
     {
         TurnQuiet::Quiet {
             prewrite_only: !idle && !stop_requested,
@@ -397,20 +409,47 @@ pub fn stop_check(requested: bool, seal_exists: bool, row: StopRow) -> StopCheck
     }
 }
 
+// Rule — Only the terminal reconciliation of a send that was not received may look past a Stop of its turn.
+#[cfg_attr(verus_keep_ghost, verus_spec(looks_past => ensures unconfirmed_turn_rule(for_terminal, not_received, turn, looks_past)))]
+pub fn unconfirmed_turn(for_terminal: bool, not_received: bool, turn: Option<u64>) -> Option<u64> {
+    if for_terminal && not_received {
+        turn
+    } else {
+        None
+    }
+}
+
+/// A Stop of one turn without a dispatch of its own. It still waits for the send of that turn.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WaitingStop {
+    pub kind: &'static str,
+    pub turn: i64,
+}
+
 /// Which stored commands of the Agent are other open controls.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct OtherControls {
     pub open: [&'static str; 3],
     pub except_kind: &'static str,
     pub except_stop: bool,
+    pub except_waiting: Option<WaitingStop>,
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures other_controls_rule(stop_requested, plan)))]
-pub fn other_controls_plan(stop_requested: bool) -> OtherControls {
+// Rule — Every open control counts, except a message, the stop under investigation and a Stop that still waits for the unconfirmed send of its turn.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures other_controls_rule(stop_requested, unconfirmed_turn, plan)))]
+pub fn other_controls_plan(stop_requested: bool, unconfirmed_turn: Option<u64>) -> OtherControls {
     OtherControls {
         open: ["queued", "in_progress", "waiting_action"],
         except_kind: "message",
         except_stop: stop_requested,
+        except_waiting: match unconfirmed_turn {
+            Some(turn) if turn <= i64::MAX as u64 => Some(WaitingStop {
+                kind: "interrupt",
+                turn: turn as i64,
+            }),
+            _ => None,
+        },
     }
 }
 

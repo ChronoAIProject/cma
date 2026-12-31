@@ -1,7 +1,7 @@
 --- a/src/stale_turns/evidence/rules_spec.rs
 +++ b/src/stale_turns/evidence/rules_spec.rs
-@@ -33,3 +33,3 @@
-         || (holds_text(delivery, "dispatch_fenced"@) && terminal_enabled);
+@@ -35,3 +35,3 @@
+     let probed = send is Received || (can_ask && !(send is Closed));
 -    hold == if holds_text(status, "waiting_action"@) {
 +    hold is Some ==> hold == if holds_text(status, "waiting_action"@) {
          Some(HoldReason::ApprovalPending)

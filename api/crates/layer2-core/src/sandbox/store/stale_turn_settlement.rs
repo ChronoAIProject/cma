@@ -19,6 +19,10 @@ use crate::{
 };
 
 use super::{
+    open_send_rules::{
+        asks_runtime, awaits_proof, joined_state, settled_end, CommandSend, OperationSend,
+        SealCheck, SendEnd, SendState,
+    },
     AgentConversationMutation, AgentMessageCheckpoint, AgentMessageSnapshot, SandboxStoreError,
 };
 
@@ -33,29 +37,56 @@ pub struct StaleTurnSettlement {
     proof_sha256: String,
     mutation: AgentConversationMutation,
     checkpoint: AgentMessageCheckpoint,
+    never_received: bool,
 }
 
 impl StaleTurnSettlement {
-    /// A missing acknowledgement is not evidence of a failed send. It only
-    /// qualifies this exact operation for a refusal by the original producer.
-    pub fn awaiting_input(agent: &Agent, command: &AdmittedAgentCommand) -> bool {
-        let Some(dispatch) = command.work.dispatch.as_ref() else {
-            return false;
-        };
-        let pending = AgentOperationDelivery::DispatchFenced;
-        dispatch.delivery == pending
-            && command
+    /// Copy the two durable records of one send for the proved rules.
+    // formal: no decision — Copy the recorded fields without choosing between them.
+    fn records(
+        agent: &Agent,
+        command: &AdmittedAgentCommand,
+        dispatch: &CommandDispatch,
+    ) -> (CommandSend, Option<OperationSend<'static>>) {
+        let recorded = CommandSend {
+            sequence: dispatch.operation_sequence,
+            turn: dispatch.turn_sequence,
+            generation: dispatch.runtime_generation,
+            dispatched: dispatch.delivery,
+            observed: command
                 .work
                 .observation
                 .as_ref()
-                .is_none_or(|o| o.delivery == pending)
-            && agent.conversation.operation.as_ref().is_some_and(|op| {
-                op.sequence == dispatch.operation_sequence
-                    && op.intent.kind() == AgentOperationKind::SendMessage
-                    && op.state == pending
-                    && op.turn_sequence == dispatch.turn_sequence
-                    && op.runtime_generation == dispatch.runtime_generation
-            })
+                .map(|observation| observation.delivery),
+        };
+        let operation = agent
+            .conversation
+            .operation
+            .as_ref()
+            .map(|operation| OperationSend {
+                sequence: operation.sequence,
+                turn: operation.turn_sequence,
+                generation: operation.runtime_generation,
+                kind: operation.intent.kind().wire_tag(),
+                delivery: operation.state,
+            });
+        (recorded, operation)
+    }
+
+    /// A missing acknowledgement is not evidence of a failed send. It only
+    /// qualifies this exact operation for a refusal by the original producer.
+    // formal: core — Hand both durable records to the rule. | sandbox::store::open_send_rules::asks_runtime
+    pub fn awaiting_input(agent: &Agent, command: &AdmittedAgentCommand) -> bool {
+        command.work.dispatch.as_ref().is_some_and(|dispatch| {
+            let (recorded, operation) = Self::records(agent, command, dispatch);
+            asks_runtime(recorded, operation)
+        })
+    }
+
+    /// The original runtime proved that it never admitted this input.
+    // formal: no decision — Read the end that the settlement recorded.
+    pub fn never_received(&self) -> bool {
+        self.never_received
     }
 
     pub fn interrupt(&self) -> Option<&crate::ids::AgentCommandId> {
@@ -126,34 +157,14 @@ impl StaleTurnSettlement {
 
     /// A missing write acknowledgment may be resolved by a producer seal only
     /// while the original message operation is still identifiable.
+    // formal: core — Hand both durable records to the rule. | sandbox::store::open_send_rules::joined_state
     pub fn delivery_allows_probe(
         agent: &Agent,
         command: &AdmittedAgentCommand,
         dispatch: &CommandDispatch,
     ) -> bool {
-        use AgentOperationDelivery::{DispatchFenced, ExecutionObserved, WriteConfirmed};
-
-        match command
-            .work
-            .observation
-            .as_ref()
-            .map_or(dispatch.delivery, |observation| observation.delivery)
-        {
-            WriteConfirmed | ExecutionObserved => true,
-            DispatchFenced => agent
-                .conversation
-                .operation
-                .as_ref()
-                .is_some_and(|operation| {
-                    operation.sequence == dispatch.operation_sequence
-                        && operation.intent.kind() == AgentOperationKind::SendMessage
-                        && matches!(
-                            operation.state,
-                            DispatchFenced | WriteConfirmed | ExecutionObserved
-                        )
-                }),
-            _ => false,
-        }
+        let (recorded, operation) = Self::records(agent, command, dispatch);
+        joined_state(recorded, operation) != SendState::Closed
     }
 
     pub fn target(
@@ -313,11 +324,24 @@ impl StaleTurnSettlement {
             .as_ref()
             .ok_or(SandboxStoreError::Conflict)?;
         previous.validate()?;
-        let unwritten = seal.matches_unwritten(&target)
-            && interrupt.is_none()
-            && previous.assembly.is_empty()
-            && Self::awaiting_input(&snapshot.agent, &command);
-        if !(unwritten || seal.matches(&target))
+        let dispatch = command
+            .work
+            .dispatch
+            .as_ref()
+            .ok_or(SandboxStoreError::Conflict)?;
+        let (recorded, operation) = Self::records(&snapshot.agent, &command, dispatch);
+        let end = settled_end(
+            recorded,
+            operation,
+            SealCheck {
+                unwritten: seal.matches_unwritten(&target),
+                stopped: seal.matches(&target),
+                interrupted: interrupt.is_some(),
+                partial: !previous.assembly.is_empty(),
+            },
+        );
+        let unwritten = end == SendEnd::NotReceived;
+        if end == SendEnd::Open
             || !seal.matches_durable_output(previous.output.as_ref())
             || (!previous.assembly.is_empty()
                 && !matches!(&seal.output, SealedOutput::Through { .. }))
@@ -364,8 +388,7 @@ impl StaleTurnSettlement {
         // this prompt, never of a later control.
         let update = if !unwritten
             && current.conversation.operation.as_ref().is_some_and(|op| {
-                op.sequence == target.operation_sequence
-                    && op.state == AgentOperationDelivery::DispatchFenced
+                op.sequence == target.operation_sequence && awaits_proof(op.state.send_state())
             }) {
             update
         } else {
@@ -388,7 +411,7 @@ impl StaleTurnSettlement {
                 AgentOperationFailure::new("input_not_written", undelivered, &appended_at)
                     .map_err(|_| SandboxStoreError::Conflict)?;
             operation
-                .mark_pre_write_failed(failure)
+                .mark_never_received(failure)
                 .map_err(|_| SandboxStoreError::Conflict)?;
             change.logs.insert(
                 0,
@@ -454,6 +477,7 @@ impl StaleTurnSettlement {
             proof_sha256,
             mutation,
             checkpoint,
+            never_received: unwritten,
         })
     }
 }

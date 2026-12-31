@@ -1,0 +1,9 @@
+--- a/src/sandbox/store/open_send_rules.rs
++++ b/src/sandbox/store/open_send_rules.rs
+@@ -117,5 +117,5 @@
+         RuntimeProof::Missing => SendEnd::Open,
+         RuntimeProof::NeverReceived => {
+-            if awaits_proof(state) {
++            if matches!(state, SendState::Received) {
+                 SendEnd::NotReceived
+             } else {

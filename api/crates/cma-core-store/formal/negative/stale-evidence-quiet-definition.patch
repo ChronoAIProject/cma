@@ -1,6 +1,6 @@
 --- a/src/stale_turns/evidence/rules_spec.rs
 +++ b/src/stale_turns/evidence/rules_spec.rs
-@@ -129,3 +129,3 @@
+@@ -131,3 +131,3 @@
  ) -> bool {
 -    quiet == if age >= 900 || stop_requested {
 +    quiet is Quiet ==> quiet == if age >= 900 || stop_requested {

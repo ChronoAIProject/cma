@@ -1,0 +1,11 @@
+--- a/src/prompt_permission_spec.rs
++++ b/src/prompt_permission_spec.rs
+@@ -6,6 +6,6 @@
+     step: PermissionStep,
+ ) -> bool {
+-    &&& (step is Settled) == (!defers || open == Some(false))
+-    &&& (step is Confirm) == (defers && open == Some(true))
++    &&& (step is Settled) == (!defers || open == Some(true))
++    &&& (step is Confirm) == (defers && open == Some(false))
+ }
+ 

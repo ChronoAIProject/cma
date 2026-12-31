@@ -1,7 +1,7 @@
 --- a/src/stale_turns/evidence/rules.rs
 +++ b/src/stale_turns/evidence/rules.rs
-@@ -324,3 +324,3 @@
-         TurnQuiet::Quiet {
--            prewrite_only: !idle && !stop_requested,
-+            prewrite_only: !idle,
-         }
+@@ -327,3 +327,3 @@
+     let idle = age >= NO_PROGRESS_SECONDS;
+-    let writer_ended = matches!(operation, Some(OpenSend::Unclear));
++    let writer_ended = matches!(operation, Some(OpenSend::Unclear | OpenSend::Fenced));
+     if idle
