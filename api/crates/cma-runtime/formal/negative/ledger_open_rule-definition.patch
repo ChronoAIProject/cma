@@ -1,7 +1,12 @@
 --- a/src/ledger_selection_spec.rs
 +++ b/src/ledger_selection_spec.rs
-@@ -47,3 +47,3 @@
+@@ -47,6 +47,7 @@
  ) -> bool {
 -    &&& (action is Hold <==> descriptor.is_some() && writer.is_none())
 +    &&& (action is Hold <==> false)
      &&& (action is Retained <==> descriptor.is_some() && writer.is_some())
+     &&& (action is Fresh <==> descriptor.is_none() && fresh)
+-    &&& (action is Legacy <==> descriptor.is_none() && !fresh)
++    &&& (action is Legacy <==> (descriptor.is_none() && !fresh)
++        || (descriptor.is_some() && writer.is_none()))
+     &&& (action is Retained ==> action == LedgerOpen::Retained(

@@ -17,8 +17,11 @@ mod v1_validation;
 use std::fs::File;
 use std::sync::Arc;
 
-use cma_runtime::ledger_descriptor::PAGES;
-use cma_runtime::ledger_publication::publication_descriptor_matches;
+use cma_runtime::ledger_descriptor::{
+    descriptor_generation_at_least_birth, descriptor_path_matches, exact_intent_encoding,
+    historical_generation_matches, PAGES,
+};
+use cma_runtime::ledger_publication::{publication_descriptor_matches, publication_entry};
 use cma_runtime::ledger_selection::{
     guard_inode_set_matches, guard_opening, guard_path_metadata, guard_writer_matches, ledger_open,
     selection_route, GuardOpening, LedgerOpen, SelectionProbe, SelectionRoute,
@@ -210,8 +213,10 @@ pub(crate) fn select(config: &RuntimeConfig) -> Result<Selection> {
         {
             let entry = entry
                 .map_err(|error| hold_io("selection.state_entry", "read_state_entry", error))?;
-            if entry.file_name() != "workspace-removal-writer-v1.lock"
-                || !io::read(&entry.path())?.is_empty()
+            if !publication_entry(
+                entry.file_name().as_encoded_bytes(),
+                &["workspace-removal-writer-v1.lock"],
+            ) || !exact_intent_encoding(&io::read(&entry.path())?, &[])
             {
                 fresh = false;
                 break;
@@ -290,6 +295,7 @@ impl Selection {
     }
 }
 
+// formal: core — Validate the source generation against the configured generation and the staged generation against the source. | ledger_descriptor::historical_generation_matches
 async fn prepare_conversion(
     config: &RuntimeConfig,
     mut descriptor: Descriptor,
@@ -306,7 +312,7 @@ async fn prepare_conversion(
     let mut generation = 0;
     let proof = crate::ledger_storage::inspect_retained(&source, PAGES, |database| {
         generation = descriptor.database_generation(database)?;
-        if generation > config.generation {
+        if !descriptor_generation_at_least_birth(config.generation, generation) {
             return Err(hold_at("conversion.source_generation"));
         }
         Ok(())
@@ -333,7 +339,7 @@ async fn prepare_conversion(
         database_sha256: source_sha256,
     });
     let target = crate::ledger_storage::inspect_retained(&stage, PAGES, |database| {
-        if descriptor.database_generation(database)? != generation {
+        if !historical_generation_matches(descriptor.database_generation(database)?, generation) {
             return Err(hold_at("conversion.target_generation"));
         }
         crate::ledger_storage::require_incremental(database)
@@ -354,12 +360,14 @@ async fn prepare_conversion(
 }
 
 // Exact recognition only: no general exception to the installation scanner.
+// formal: no decision — Load the descriptor and verify the base and configured-generation markers in order.
 pub(crate) fn installation_marker(config: &RuntimeConfig) -> Result<()> {
     let descriptor = Descriptor::load(config)?;
     descriptor.verify(descriptor.base_markers())?;
     descriptor.verify(descriptor.markers(config.generation))
 }
 
+// formal: core — Require the assigned home and exact transfer path before inspecting the retained roots. | ledger_descriptor::descriptor_path_matches
 fn retained_transfer(config: &RuntimeConfig) -> Result<()> {
     use std::os::unix::fs::MetadataExt;
     let transfer = config
@@ -367,7 +375,10 @@ fn retained_transfer(config: &RuntimeConfig) -> Result<()> {
         .get("TMPDIR")
         .ok_or_else(|| hold_at("transfer.tmpdir_missing"))?;
     if config.home_identity.is_none()
-        || std::path::Path::new(transfer).join("cma-checkpoints") != config.checkpoint_root
+        || !descriptor_path_matches(
+            &crate::paths::path_parts(&std::path::Path::new(transfer).join("cma-checkpoints")),
+            &crate::paths::path_parts(&config.checkpoint_root),
+        )
     {
         return Err(hold_at("transfer.assignment_roots"));
     }
@@ -399,6 +410,7 @@ fn retained_transfer(config: &RuntimeConfig) -> Result<()> {
     Ok(())
 }
 
+// formal: no decision — Construct the original hold code and message.
 fn hold() -> RuntimeError {
     RuntimeError::rejected(
         "mutation_ledger_format_hold",
@@ -409,6 +421,7 @@ fn hold() -> RuntimeError {
 // Predicate names are fixed source literals, logged separately because legacy
 // adapters recognize the exact wire code/detail pair. Never log paths,
 // identities, metadata contents, or the operating system error's payload.
+// formal: no decision — Log the named predicate and return the original hold response.
 fn hold_at(predicate: &'static str) -> RuntimeError {
     tracing::error!(
         predicate,
@@ -418,6 +431,7 @@ fn hold_at(predicate: &'static str) -> RuntimeError {
 }
 
 // Preserve the actual failing syscall category without formatting its payload.
+// formal: no decision — Log the observed syscall category and return the original hold response.
 fn hold_io(
     predicate: &'static str,
     operation: &'static str,
@@ -460,12 +474,14 @@ fn inodes(config: &RuntimeConfig) -> Result<[(u64, u64); 3]> {
 }
 
 /// Decode captured metadata without selecting, locking or opening a store.
+// formal: no decision — Decode and return the original birth generation and canonical encoding.
 pub(crate) fn inspect_descriptor(config: &RuntimeConfig, bytes: &[u8]) -> Result<(u64, Vec<u8>)> {
     let descriptor = Descriptor::decode(config, bytes)?;
     Ok((descriptor.born, descriptor.bytes()?))
 }
 
 /// Archives can pin the exact descriptor that was active before conversion.
+// formal: no decision — Encode the historical descriptor for the observed predecessor, if present.
 pub(crate) fn converted_predecessor_descriptor(
     config: &RuntimeConfig,
     bytes: &[u8],
