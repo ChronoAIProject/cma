@@ -1,251 +1,70 @@
-//! Pinned provider recovery; no command, path, or process identity comes from HTTP.
-use std::collections::BTreeSet;
-
+//! Codex's pinned recovery protocol and exact readiness evidence.
+use cma_runtime_wire::{
+    byte_sink::digest_matches, runtime::RuntimeHandle, runtime_failure::WireValueError,
+    runtime_status::RuntimeStatusRequest,
+};
+use cma_sandbox_contract::runtime_recovery::{
+    RecoveryConversationHistory, RuntimeRecoveryInspection, RuntimeRecoveryInspectionRequest,
+    RuntimeRecoveryQuiescenceRequest,
+};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::hosted::{NonexecutingRuntimeProof, RuntimeRecoveryCommand};
-use crate::{
-    AdapterError, NonexecutingRecoveryVerification, RecoveryConversationHistory, Result,
-    RuntimeAdoptionRequest, RuntimeHandle, RuntimeObservation, RuntimeRecovery,
-    RuntimeRecoveryInspection, RuntimeRecoveryInspectionError, RuntimeRecoveryInspectionRequest,
-    RuntimeRecoveryQuiescence, RuntimeRecoveryQuiescenceRequest, SandboxAdapter,
+use super::{
+    history_policy::{
+        codex_history_bijection, codex_history_count, CodexHistoryKey, CodexHistoryRow,
+    },
+    recovery_policy::{
+        codex_recovery_agent, codex_recovery_agent_unseen, codex_recovery_boot,
+        codex_recovery_cardinality, codex_recovery_idle_shape, codex_recovery_inspection_shape,
+        codex_recovery_ledger_count, codex_recovery_plan_shape, codex_recovery_plan_size,
+        codex_recovery_quiesce_id,
+    },
 };
+use cma_runtime_wire::provider_finality::digest;
 
-use super::CodexAdapter;
-use crate::recovery_diagnostics::{Observation, Reason, Stage};
+type Result<T> = std::result::Result<T, WireValueError>;
+type RecoveryRequest = RuntimeRecoveryInspectionRequest<RuntimeHandle, RuntimeStatusRequest>;
+type QuiescenceRequest = RuntimeRecoveryQuiescenceRequest<RuntimeHandle, RuntimeStatusRequest>;
 
-use cma_sandbox_adapter::recovery_refusal_code as refusal_code;
+pub const RECOVERY_SCRIPT: &str = concat!(
+    include_str!("recovery_io.py"),
+    "\n",
+    include_str!("recovery_ledger.py"),
+    "\n",
+    include_str!("recovery.py")
+);
+pub const RECOVERY_LIMIT: usize = 64 * 1024;
 
-const LIMIT: usize = 64 * 1024;
-
-#[async_trait::async_trait]
-impl RuntimeRecovery for CodexAdapter {
-    async fn observe_runtime(&self, handle: &RuntimeHandle) -> Result<Option<RuntimeObservation>> {
-        self.hosted.observe_runtime_exact(handle).await
-    }
-
-    async fn inspect_idle_reopen(
-        &self,
-        request: &RuntimeRecoveryInspectionRequest,
-    ) -> Result<RuntimeRecoveryInspection> {
-        self.verify_recovery_identity(request).await?;
-        let mut input = recovery_input(request)?;
-        input["action"] = json!("inspect_idle");
-        let output = self.provider_recovery_command(request, &input).await?;
-        self.verify_recovery_identity(request).await?;
-        checked_inspection(request, &input, output)
-    }
-
-    async fn inspect_nonexecuting_recovery(
-        &self,
-        request: &RuntimeAdoptionRequest,
-    ) -> Result<Option<RuntimeRecoveryInspection>> {
-        let Some(proof) = self.hosted.inspect_nonexecuting_runtime(request).await? else {
-            return Ok(None);
-        };
-        let provider_plan = serde_json::to_value(proof).map_err(|_| invalid())?;
-        Ok(Some(RuntimeRecoveryInspection {
-            provider_plan_sha256: plan_digest(&provider_plan)?,
-            provider_plan,
-            histories: vec![],
-            runtime_process_absent: true,
-        }))
-    }
-
-    async fn verify_nonexecuting_recovery(
-        &self,
-        request: &NonexecutingRecoveryVerification,
-    ) -> Result<()> {
-        let proof = self.fresh_nonexecuting_proof(request).await?;
-        self.hosted
-            .verify_nonexecuting_runtime(&request.source, &proof)
-            .await
-    }
-
-    async fn suspend_nonexecuting_recovery(
-        &self,
-        request: &NonexecutingRecoveryVerification,
-        permit: &crate::RuntimeTransitionPermit,
-    ) -> Result<()> {
-        let proof = self.fresh_nonexecuting_proof(request).await?;
-        self.hosted
-            .suspend_nonexecuting_runtime(&request.source, &proof, permit)
-            .await
-    }
-
-    async fn inspect_recovery(
-        &self,
-        request: &RuntimeRecoveryInspectionRequest,
-    ) -> std::result::Result<RuntimeRecoveryInspection, RuntimeRecoveryInspectionError> {
-        self.verify_recovery_identity(request).await?;
-        let input = recovery_input(request)?;
-        let output = self.provider_recovery_command(request, &input).await?;
-        self.verify_recovery_identity(request).await?;
-        Observation::new(Stage::History)
-            .adapter(
-                checked_inspection(request, &input, output),
-                Reason::CorruptHistory,
-            )
-            .map_err(Into::into)
-    }
-
-    async fn quiesce_recovery(
-        &self,
-        request: &RuntimeRecoveryQuiescenceRequest,
-    ) -> Result<RuntimeRecoveryQuiescence> {
-        self.verify_recovery_identity(&request.source).await?;
-        let mut input = recovery_input(&request.source)?;
-        if request.operation_id.is_empty()
-            || request.operation_id.len() > 256
-            || request.operation_id.chars().any(char::is_control)
-            || plan_digest(&request.provider_plan)? != request.provider_plan_sha256
-            || request.provider_plan["runtime"] != input["runtime"]
-            || request.provider_plan["agents"] != input["agents"]
-        {
-            return Err(invalid());
-        }
-        input["action"] = json!("quiesce");
-        input["operationId"] = json!(request.operation_id);
-        input["expectedPlan"] = request.provider_plan.clone();
-        let output = self
-            .provider_recovery_command(&request.source, &input)
-            .await?;
-        self.verify_recovery_identity(&request.source).await?;
-        if output["status"] != "quiesced" || output["planSha256"] != request.provider_plan_sha256 {
-            return Err(AdapterError::Unavailable(
-                "original conversation quiescence is not yet proved; home retained".into(),
-            ));
-        }
-        Ok(RuntimeRecoveryQuiescence {
-            histories: checked_histories(&request.source, &output["histories"])?,
-        })
+// formal: core — Encode the exact provider command input and enforce its byte bound. | Serde JSON | Keep the original encoding error or apply the checked size rule to the encoded buffer. | codex::recovery_policy::codex_recovery_plan_size
+pub fn checked_command_input(input: &Value) -> Result<Vec<u8>> {
+    let input = serde_json::to_vec(input).map_err(|_| invalid())?;
+    if codex_recovery_plan_size(input.len()) {
+        Ok(input)
+    } else {
+        Err(invalid())
     }
 }
 
-impl CodexAdapter {
-    async fn fresh_nonexecuting_proof(
-        &self,
-        request: &NonexecutingRecoveryVerification,
-    ) -> Result<NonexecutingRuntimeProof> {
-        if plan_digest(&request.provider_plan)? != request.provider_plan_sha256 {
-            return Err(invalid());
-        }
-        let admitted: NonexecutingRuntimeProof =
-            serde_json::from_value(request.provider_plan.clone()).map_err(|_| invalid())?;
-        let fresh = self
-            .hosted
-            .inspect_nonexecuting_runtime(&request.source)
-            .await?
-            .ok_or_else(invalid)?;
-        if admitted.version != fresh.version
-            || admitted.handle != fresh.handle
-            || admitted.request_sha256 != fresh.request_sha256
-            || admitted.home_identity != fresh.home_identity
-        {
-            return Err(invalid());
-        }
-        Ok(fresh)
-    }
-
-    async fn verify_recovery_identity(
-        &self,
-        request: &RuntimeRecoveryInspectionRequest,
-    ) -> Result<()> {
-        let mut observation = Observation::new(Stage::History);
-        let status = observation.adapter(
-            self.runtime_status(&request.runtime).await,
-            Reason::NativeChanged,
-        )?;
-        observation.adapter(
-            status.validate_for(&request.identity).map_err(Into::into),
-            Reason::NativeChanged,
-        )?;
-        if status.boot_id != request.boot_id {
-            observation.finish(Reason::BootMismatch);
-            return Err(invalid());
-        }
-        if status.restore_pending {
-            observation.finish(Reason::RestorePending);
-            return Err(invalid());
-        }
-        Ok(())
-    }
-
-    async fn provider_recovery_command(
-        &self,
-        request: &RuntimeRecoveryInspectionRequest,
-        input: &Value,
-    ) -> std::result::Result<Value, RuntimeRecoveryInspectionError> {
-        let inspect = input["action"] == "inspect";
-        let input = serde_json::to_vec(input).map_err(|_| invalid())?;
-        if input.len() > LIMIT {
-            return Err(invalid().into());
-        }
-        let command = RuntimeRecoveryCommand {
-            program: "/usr/bin/python3".into(),
-            args: vec![
-                "-I".into(),
-                "-c".into(),
-                concat!(
-                    include_str!("recovery_io.py"),
-                    "\n",
-                    include_str!("recovery_ledger.py"),
-                    "\n",
-                    include_str!("recovery.py")
-                )
-                .into(),
-            ],
-            input,
-        };
-        let mut observation = Observation::new(Stage::History);
-        let output = observation.adapter(
-            self.hosted
-                .run_recovery_command(&request.runtime, &command)
-                .await,
-            Reason::NativeChanged,
-        )?;
-        let response: Value = serde_json::from_slice(&output).map_err(|_| {
-            observation.finish(Reason::CorruptHistory);
-            invalid()
-        })?;
-        if response["version"] != 1 {
-            observation.finish(Reason::CorruptHistory);
-            return Err(invalid().into());
-        }
-        if response["status"] == "refused" {
-            let code = response["code"].as_str();
-            let reason = provider_refusal(code.unwrap_or_default());
-            observation.finish(reason);
-            observation.provider_refusal(|| refusal_code::redact(code));
-            if inspect && matches!(reason, Reason::Unavailable | Reason::Deadline) {
-                return Err(AdapterError::Unavailable(
-                    "original runtime recovery evidence is temporarily unavailable".into(),
-                )
-                .into());
-            }
-            return Err(RuntimeRecoveryInspectionError::Refused);
-        }
-        Ok(response)
-    }
-}
-
-fn checked_inspection(
-    request: &RuntimeRecoveryInspectionRequest,
+// formal: core — Bind the reported inspection and exact plan to the original request. | Serde JSON and SHA-256 library | Compare the actual decoded records and computed plan digest before returning ordered histories. | codex::recovery_policy::codex_recovery_inspection_shape
+pub fn checked_inspection(
+    request: &RecoveryRequest,
     input: &Value,
     output: Value,
 ) -> Result<RuntimeRecoveryInspection> {
     let plan = output.get("plan").ok_or_else(invalid)?.clone();
-    if output["status"] != "inspected"
-        || plan["runtime"] != input["runtime"]
-        || plan["agents"] != input["agents"]
-        || (input["action"] == "inspect_idle"
-            && (plan["idleReopen"] != true || !valid_idle_ledger(&plan["idleLedger"])))
-    {
+    let idle_required = codex_recovery_inspection_shape(
+        output["status"].as_str(),
+        plan["runtime"] == input["runtime"],
+        plan["agents"] == input["agents"],
+        input["action"].as_str(),
+    )
+    .ok_or_else(invalid)?;
+    if idle_required && !valid_idle_ledger(&plan) {
         return Err(invalid());
     }
     let digest = plan_digest(&plan)?;
-    if output["planSha256"] != digest {
+    if !digest_matches(output["planSha256"].as_str().ok_or_else(invalid)?, &digest) {
         return Err(invalid());
     }
     let histories = checked_histories(request, &plan["histories"])?;
@@ -259,31 +78,36 @@ fn checked_inspection(
     })
 }
 
-fn valid_idle_ledger(ledger: &Value) -> bool {
-    ledger["format"] == "legacy_v1_unused_process_scope"
-        && ledger["sha256"].as_str().is_some_and(|hash| hex(hash, 64))
+// formal: core — Qualify exact idle-ledger format and observed counts. | codex::recovery_policy::codex_recovery_ledger_count
+fn valid_idle_ledger(plan: &Value) -> bool {
+    let ledger = &plan["idleLedger"];
+    codex_recovery_idle_shape(plan["idleReopen"].as_bool(), ledger["format"].as_str())
+        && ledger["sha256"].as_str().is_some_and(digest)
         && ledger["journals"]
             .as_u64()
             .zip(ledger["authorities"].as_u64())
-            .is_some_and(|(journals, authorities)| journals <= 128 && authorities <= 128 - journals)
+            .is_some_and(|(journals, authorities)| {
+                codex_recovery_ledger_count(journals, authorities)
+            })
 }
 
-fn recovery_input(request: &RuntimeRecoveryInspectionRequest) -> Result<Value> {
+// formal: core — Admit the original status identity, boot and bounded, distinct requested conversations before forming the wire request. | Wire status validator and UUID parser | Keep the original UUID spelling and reject a repeated Agent before publishing the request. | codex::recovery_policy::codex_recovery_agent_unseen
+pub fn recovery_input(request: &RecoveryRequest) -> Result<Value> {
     request.identity.validate()?;
-    if !hex(&request.boot_id, 32) || request.conversations.len() > 16 {
+    if !codex_recovery_boot(request.boot_id.as_bytes())
+        || !codex_recovery_cardinality(request.conversations.len())
+    {
         return Err(invalid());
     }
-    let mut agents = BTreeSet::new();
+    let mut agents = Vec::new();
     for item in &request.conversations {
-        if !item
-            .agent_id
-            .strip_prefix("agt_")
-            .is_some_and(|id| hex(id, 32))
+        if !codex_recovery_agent(item.agent_id.as_bytes())
             || uuid::Uuid::parse_str(&item.conversation_id).is_err()
-            || !agents.insert(&item.agent_id)
+            || !codex_recovery_agent_unseen(&agents, &item.agent_id)
         {
             return Err(invalid());
         }
+        agents.push(item.agent_id.as_str());
     }
     Ok(json!({
         "version": 1, "action": "inspect",
@@ -297,95 +121,79 @@ fn recovery_input(request: &RuntimeRecoveryInspectionRequest) -> Result<Value> {
     }))
 }
 
-fn plan_digest(plan: &Value) -> Result<String> {
+// formal: core — Encode the supplied plan, qualify its original object shape and byte bound, and render its digest. | Serde JSON and SHA-256 library | The checked shape qualifies the actual object and buffer before hashing. | codex::recovery_policy::codex_recovery_plan_shape
+pub fn plan_digest(plan: &Value) -> Result<String> {
     let bytes = serde_json::to_vec(plan).map_err(|_| invalid())?;
-    if plan.as_object().is_none_or(|object| object.is_empty()) || bytes.len() > LIMIT {
+    if !codex_recovery_plan_shape(plan.as_object().map(|object| object.len()), bytes.len()) {
         return Err(invalid());
     }
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
 
-fn checked_histories(
-    request: &RuntimeRecoveryInspectionRequest,
+// formal: core — Keep exactly one valid history per original key and return the provider's observed order. | Serde JSON | Decode the actual records, then compare both rosters with the checked rule. | codex::history_policy::codex_history_bijection
+pub fn checked_histories(
+    request: &RecoveryRequest,
     value: &Value,
 ) -> Result<Vec<RecoveryConversationHistory>> {
     let histories = value.as_array().ok_or_else(invalid)?;
+    // An exact set cannot have more unique histories than issued entries.
+    if !codex_history_count(request.conversations.len(), histories.len()) {
+        return Err(invalid());
+    }
     let expected = request
         .conversations
         .iter()
-        .map(|item| (item.agent_id.as_str(), item.conversation_id.as_str()))
-        .collect::<BTreeSet<_>>();
-    let mut actual = BTreeSet::new();
-    let mut result = Vec::new();
+        .map(|item| CodexHistoryKey {
+            agent: item.agent_id.as_str(),
+            conversation: item.conversation_id.as_str(),
+        })
+        .collect::<Vec<_>>();
+    let mut actual = Vec::new();
     for history in histories {
         let agent = history["agentId"].as_str().ok_or_else(invalid)?;
         let conversation = history["conversationId"].as_str().ok_or_else(invalid)?;
-        let hash = history["historySha256"].as_str().ok_or_else(invalid)?;
-        if !hex(hash, 64) || !actual.insert((agent, conversation)) {
-            return Err(invalid());
-        }
-        result.push(RecoveryConversationHistory {
-            agent_id: agent.into(),
-            conversation_id: conversation.into(),
-            history_sha256: hash.into(),
+        let digest = history["historySha256"].as_str().ok_or_else(invalid)?;
+        actual.push(CodexHistoryRow {
+            key: CodexHistoryKey {
+                agent,
+                conversation,
+            },
+            digest,
         });
     }
-    if actual != expected {
+    if !codex_history_bijection(&expected, &actual) {
         return Err(invalid());
     }
-    Ok(result)
+    Ok(actual
+        .into_iter()
+        .map(|row| RecoveryConversationHistory {
+            agent_id: row.key.agent.into(),
+            conversation_id: row.key.conversation.into(),
+            history_sha256: row.digest.into(),
+        })
+        .collect())
 }
 
-fn hex(value: &str, length: usize) -> bool {
-    value.len() == length
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
-fn invalid() -> AdapterError {
-    AdapterError::Rejected("original runtime recovery evidence is incomplete or changed".into())
-}
-
-#[cfg(test)]
-#[path = "recovery_tests.rs"]
-mod tests;
-
-fn provider_refusal(code: &str) -> Reason {
-    // Exact codes from the pinned recovery.py/recovery_io.py response only.
-    // Never infer a category from error text or expose an arbitrary code label.
-    match code {
-        "deadline" => Reason::Deadline,
-        "evidence_unavailable" => Reason::Unavailable,
-        "history_missing" => Reason::MissingHistory,
-        // history_identity combines absent, malformed and duplicate identity.
-        // Keep the shared incomplete/unverifiable-history category truthful.
-        "history_incomplete"
-        | "history_invalid"
-        | "history_prefix_changed"
-        | "history_replaced"
-        | "history_identity"
-        | "history_descriptor"
-        | "history_symlink"
-        | "history_path"
-        | "history_limit"
-        | "turn_identity"
-        | "turn_limit"
-        | "native_turn_unsettled"
-        | "native_turn_restarted" => Reason::CorruptHistory,
-        "boot_changed" => Reason::BootMismatch,
-        "home_changed" => Reason::HomeChanged,
-        "ledger_format_unproved" => Reason::LedgerFormatUnproved,
-        "ledger_capacity"
-        | "ledger_unproved"
-        | "ledger_unsettled"
-        | "ledger_process_scope_used" => Reason::LedgerHeld,
-        "ledger_changed" => Reason::NativeChanged,
-        "supervisor_changed" | "pid_reused" | "untracked_process" | "process_reappeared" => {
-            Reason::NativeChanged
-        }
-        // Request/unsupported-topology and shared path/journal guards are not
-        // necessarily history failures. Unknown codes retain this fixed refusal.
-        _ => Reason::Ineligible,
+// formal: core — Qualify the operation spelling and same original plan before projecting a quiescence command. | Serde JSON and SHA-256 library | Keep exact source and Agent evidence and carry the original admitted plan. | codex::recovery_policy::codex_recovery_quiesce_id
+pub fn checked_quiescence_input(request: &QuiescenceRequest) -> Result<Value> {
+    let mut input = recovery_input(&request.source)?;
+    if !codex_recovery_quiesce_id(&request.operation_id)
+        || !digest_matches(
+            &request.provider_plan_sha256,
+            &plan_digest(&request.provider_plan)?,
+        )
+        || request.provider_plan["runtime"] != input["runtime"]
+        || request.provider_plan["agents"] != input["agents"]
+    {
+        return Err(invalid());
     }
+    input["action"] = json!("quiesce");
+    input["operationId"] = json!(request.operation_id);
+    input["expectedPlan"] = request.provider_plan.clone();
+    Ok(input)
+}
+
+// formal: no decision — Construct the original scoped recovery refusal.
+fn invalid() -> WireValueError {
+    WireValueError::Rejected("original runtime recovery evidence is incomplete or changed".into())
 }

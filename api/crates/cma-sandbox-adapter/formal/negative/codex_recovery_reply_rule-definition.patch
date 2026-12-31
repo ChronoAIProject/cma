@@ -1,0 +1,7 @@
+--- a/src/codex/recovery_policy_spec.rs
++++ b/src/codex/recovery_policy_spec.rs
+@@ -70,3 +70,3 @@
+     match result {
+-        CodexRecoveryReply::Malformed => version != Some(1),
++        CodexRecoveryReply::Malformed => true,
+         CodexRecoveryReply::Pass => version == Some(1) && !refused,

@@ -29,6 +29,7 @@ mod home {
         codex_home::render_launch(request).map_err(Into::into)
     }
 }
+#[path = "codex/recovery_driver.rs"]
 mod recovery;
 use cma_sandbox_adapter::codex_hosted_runtime::CodexRuntime;
 

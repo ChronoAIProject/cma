@@ -1,0 +1,7 @@
+--- a/src/codex/recovery_policy_spec.rs
++++ b/src/codex/recovery_policy_spec.rs
+@@ -94,3 +94,3 @@
+     let after = (fresh.version, fresh.runtime@, fresh.request_digest@, fresh.home@);
+-    valid == (before == after)
++    valid ==> (before == after)
+ }

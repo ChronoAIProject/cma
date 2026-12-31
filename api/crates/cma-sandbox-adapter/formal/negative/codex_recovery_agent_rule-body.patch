@@ -1,0 +1,7 @@
+--- a/src/codex/recovery_policy.rs
++++ b/src/codex/recovery_policy.rs
+@@ -23,3 +23,3 @@
+         || agent[2] != b't'
+-        || agent[3] != b'_'
++        || agent[3] != b'-'
+     {

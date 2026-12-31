@@ -1,0 +1,7 @@
+--- a/src/codex/recovery_policy_spec.rs
++++ b/src/codex/recovery_policy_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn codex_recovery_cardinality_rule(conversations: usize, valid: bool) -> bool {
+-    !valid == (16 < conversations)
++    valid ==> conversations <= 16
+ }

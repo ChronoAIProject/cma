@@ -1,0 +1,7 @@
+--- a/src/codex/recovery_policy_spec.rs
++++ b/src/codex/recovery_policy_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn codex_recovery_plan_size_rule(bytes: usize, valid: bool) -> bool {
+-    !valid == (65536 < bytes)
++    valid ==> bytes <= 65536
+ }

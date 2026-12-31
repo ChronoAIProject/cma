@@ -1,0 +1,7 @@
+--- a/src/codex/history_policy_spec.rs
++++ b/src/codex/history_policy_spec.rs
+@@ -18,3 +18,3 @@
+ ) -> bool {
+-    found == codex_history_key_exists(expected@, key)
++    found ==> codex_history_key_exists(expected@, key)
+ }

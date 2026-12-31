@@ -1,0 +1,7 @@
+--- a/src/codex/recovery_policy_spec.rs
++++ b/src/codex/recovery_policy_spec.rs
+@@ -85,3 +85,3 @@
+         CodexRecoveryBootStatus::RestorePending => requested@ == observed@ && pending,
+-        CodexRecoveryBootStatus::Ready => requested@ == observed@ && !pending,
++        CodexRecoveryBootStatus::Ready => !pending,
+     }

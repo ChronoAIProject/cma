@@ -1,0 +1,7 @@
+--- a/src/codex/recovery_policy_spec.rs
++++ b/src/codex/recovery_policy_spec.rs
+@@ -139,3 +139,3 @@
+ ) -> bool {
+-    valid == (forall |i: int| 0 <= i < previous@.len() ==> (#[trigger] previous@[i])@ != candidate@)
++    valid ==> (forall |i: int| 0 <= i < previous@.len() ==> (#[trigger] previous@[i])@ != candidate@)
+ }

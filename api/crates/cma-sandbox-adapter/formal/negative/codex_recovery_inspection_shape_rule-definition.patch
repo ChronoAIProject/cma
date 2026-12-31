@@ -1,0 +1,7 @@
+--- a/src/codex/recovery_policy_spec.rs
++++ b/src/codex/recovery_policy_spec.rs
+@@ -127,3 +127,3 @@
+     match bound {
+-        None => !admitted,
++        None => true,
+         Some(require_idle) => admitted && require_idle == (option_text(action) == Some("inspect_idle"@)),

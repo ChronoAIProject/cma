@@ -1,0 +1,7 @@
+--- a/src/codex/recovery_policy.rs
++++ b/src/codex/recovery_policy.rs
+@@ -238,3 +238,3 @@
+     let len = operation.as_bytes().len();
+-    if len == 0 || len > 256 {
++    if len == 0 || len >= 256 {
+         return false;

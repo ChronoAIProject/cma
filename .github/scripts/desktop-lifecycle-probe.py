@@ -12,7 +12,7 @@ import time
 import types
 
 m = types.ModuleType("desktop_recovery_probe")
-source = Path("/opt/codex-fixtures")
+source = Path("/opt/codex-recovery-fixtures")
 # A web page in the shared browser cannot bypass CMA through the local listener.
 supervised = os.environ.get("CHRONO_RUNTIME_DESKTOP_SUPERVISION_ENABLED") == "true"
 if supervised:

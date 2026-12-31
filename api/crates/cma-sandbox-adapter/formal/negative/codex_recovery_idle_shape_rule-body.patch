@@ -1,0 +1,7 @@
+--- a/src/codex/recovery_policy.rs
++++ b/src/codex/recovery_policy.rs
+@@ -299,3 +299,3 @@
+ pub fn codex_recovery_idle_shape(ready: Option<bool>, format: Option<&str>) -> bool {
+-    ready == Some(true) && format == Some("legacy_v1_unused_process_scope")
++    ready == Some(true) || format == Some("legacy_v1_unused_process_scope")
+ }

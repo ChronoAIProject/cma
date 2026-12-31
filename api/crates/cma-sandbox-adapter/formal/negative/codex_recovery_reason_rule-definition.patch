@@ -1,0 +1,7 @@
+--- a/src/codex/recovery_policy_spec.rs
++++ b/src/codex/recovery_policy_spec.rs
+@@ -48,3 +48,3 @@
+     &&& (reason is Unavailable) <==> text == "evidence_unavailable"@
+-    &&& (reason is MissingHistory) <==> text == "history_missing"@
++    &&& (reason is MissingHistory) ==> text == "history_missing"@
+     &&& (reason is CorruptHistory) <==> malformed_history

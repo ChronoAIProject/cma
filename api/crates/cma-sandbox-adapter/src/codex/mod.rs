@@ -18,3 +18,6 @@ pub mod filesystem_policy;
 pub mod hosted_runtime;
 pub mod hosted_runtime_policy;
 pub mod provider;
+pub mod history_policy;
+pub mod recovery;
+pub mod recovery_policy;

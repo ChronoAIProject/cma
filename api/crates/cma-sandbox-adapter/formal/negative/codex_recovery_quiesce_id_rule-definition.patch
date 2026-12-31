@@ -1,0 +1,7 @@
+--- a/src/codex/recovery_policy_spec.rs
++++ b/src/codex/recovery_policy_spec.rs
+@@ -118,3 +118,3 @@
+ pub open spec fn codex_recovery_quiesce_id_rule(operation: &str, valid: bool) -> bool {
+-    valid == (0 < operation.spec_bytes().len() <= 256
++    valid ==> (0 < operation.spec_bytes().len() <= 256
+         && forall |i: int| 0 <= i < operation@.len() ==> !recovery_control(#[trigger] operation@[i]))

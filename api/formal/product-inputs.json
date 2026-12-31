@@ -48,6 +48,13 @@
     "api/crates/cma-runtime-wire/src/runtime_control_relay.py",
     "api/crates/cma-sandbox-adapter/src/codex/isolate_agent.py",
     "api/crates/cma-sandbox-adapter/src/codex/isolate_agent_test.py",
+    "api/crates/cma-sandbox-adapter/src/codex/recovery.py",
+    "api/crates/cma-sandbox-adapter/src/codex/recovery_custodian_test.py",
+    "api/crates/cma-sandbox-adapter/src/codex/recovery_desktop_test.py",
+    "api/crates/cma-sandbox-adapter/src/codex/recovery_idle_test.py",
+    "api/crates/cma-sandbox-adapter/src/codex/recovery_io.py",
+    "api/crates/cma-sandbox-adapter/src/codex/recovery_ledger.py",
+    "api/crates/cma-sandbox-adapter/src/codex/recovery_test.py",
     "api/crates/layer4-runtime/image/initialize-machine-id.py",
     "api/crates/layer4-runtime/src/browser",
     "api/crates/layer4-runtime/src/omarchy"

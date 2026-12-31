@@ -1,0 +1,7 @@
+--- a/src/codex/history_policy_spec.rs
++++ b/src/codex/history_policy_spec.rs
+@@ -58,3 +58,3 @@
+ pub open spec fn codex_history_count_rule(expected: usize, returned: usize, within: bool) -> bool {
+-    !within == (returned > expected)
++    within ==> returned <= expected
+ }

@@ -1,0 +1,7 @@
+--- a/src/codex/recovery_policy.rs
++++ b/src/codex/recovery_policy.rs
+@@ -67,3 +67,3 @@
+ pub fn codex_recovery_plan_size(bytes: usize) -> bool {
+-    bytes <= 64 * 1024
++    bytes < 64 * 1024
+ }

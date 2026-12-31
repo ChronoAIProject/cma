@@ -1,0 +1,7 @@
+--- a/src/codex/recovery_policy_spec.rs
++++ b/src/codex/recovery_policy_spec.rs
+@@ -15,3 +15,3 @@
+     let bytes = agent@;
+-    valid == (bytes.len() == 36 && (bytes[0], bytes[1], bytes[2], bytes[3]) == (97u8, 103u8, 116u8, 95u8)
++    valid ==> (bytes.len() == 36 && (bytes[0], bytes[1], bytes[2], bytes[3]) == (97u8, 103u8, 116u8, 95u8)
+         && forall |i: int| 4 <= i < 36 ==> recovery_hex_byte(#[trigger] bytes[i]))

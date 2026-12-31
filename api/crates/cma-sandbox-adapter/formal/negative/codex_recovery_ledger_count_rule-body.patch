@@ -1,0 +1,7 @@
+--- a/src/codex/recovery_policy.rs
++++ b/src/codex/recovery_policy.rs
+@@ -60,3 +60,3 @@
+ pub fn codex_recovery_ledger_count(journals: u64, authorities: u64) -> bool {
+-    journals <= 128 && authorities <= 128 - journals
++    journals <= 128 && authorities < 128 - journals
+ }

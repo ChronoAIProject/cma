@@ -1,0 +1,7 @@
+--- a/src/codex/history_policy_spec.rs
++++ b/src/codex/history_policy_spec.rs
+@@ -30,3 +30,3 @@
+ ) -> bool {
+-    found == (limit <= entries@.len() && codex_history_row_exists(entries@, key, limit as int))
++    found ==> (limit <= entries@.len() && codex_history_row_exists(entries@, key, limit as int))
+ }

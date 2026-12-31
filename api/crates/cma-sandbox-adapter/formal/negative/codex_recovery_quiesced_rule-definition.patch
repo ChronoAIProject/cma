@@ -1,0 +1,7 @@
+--- a/src/codex/recovery_policy_spec.rs
++++ b/src/codex/recovery_policy_spec.rs
+@@ -100,3 +100,3 @@
+ ) -> bool {
+-    valid == (option_text(status) == Some("quiesced"@)
++    valid ==> (option_text(status) == Some("quiesced"@)
+         && option_text(observed) == Some(expected@))

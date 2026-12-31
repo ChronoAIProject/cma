@@ -821,3 +821,6 @@ mod codex_filesystem;
 
 #[path = "boundary/codex_hosted_runtime.rs"]
 mod codex_hosted_runtime;
+
+#[path = "boundary/codex_recovery.rs"]
+mod codex_recovery;

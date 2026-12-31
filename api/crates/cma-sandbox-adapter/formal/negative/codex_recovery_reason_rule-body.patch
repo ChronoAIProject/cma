@@ -1,0 +1,7 @@
+--- a/src/codex/recovery_policy.rs
++++ b/src/codex/recovery_policy.rs
+@@ -98,3 +98,3 @@
+     if code == "history_missing" {
+-        return MissingHistory;
++        return CorruptHistory;
+     }

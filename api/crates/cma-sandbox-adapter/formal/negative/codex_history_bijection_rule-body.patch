@@ -1,0 +1,7 @@
+--- a/src/codex/history_policy.rs
++++ b/src/codex/history_policy.rs
+@@ -122,3 +122,3 @@
+     }
+-    true
++    false
+ }

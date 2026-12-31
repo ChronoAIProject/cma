@@ -1,0 +1,7 @@
+--- a/src/codex/recovery_policy_spec.rs
++++ b/src/codex/recovery_policy_spec.rs
+@@ -10,3 +10,3 @@
+     let bytes = boot@;
+-    valid == (bytes.len() == 32 && forall |i: int| 0 <= i < 32 ==> recovery_hex_byte(#[trigger] bytes[i]))
++    valid == (bytes.len() >= 32 && forall |i: int| 0 <= i < 32 ==> recovery_hex_byte(#[trigger] bytes[i]))
+ }

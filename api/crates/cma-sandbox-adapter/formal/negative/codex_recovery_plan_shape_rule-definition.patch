@@ -1,0 +1,7 @@
+--- a/src/codex/recovery_policy_spec.rs
++++ b/src/codex/recovery_policy_spec.rs
+@@ -133,3 +133,3 @@
+ pub open spec fn codex_recovery_plan_shape_rule(fields: Option<usize>, bytes: usize, valid: bool) -> bool {
+-    valid == (exists |n: usize| fields == Some(n) && n > 0 && bytes <= 65536)
++    valid ==> (exists |n: usize| fields == Some(n) && n > 0 && bytes <= 65536)
+ }

@@ -1,0 +1,7 @@
+--- a/src/codex/recovery_policy_spec.rs
++++ b/src/codex/recovery_policy_spec.rs
+@@ -24,3 +24,3 @@
+ pub open spec fn codex_recovery_ledger_count_rule(journals: u64, authorities: u64, valid: bool) -> bool {
+-    valid == ((journals as int) + (authorities as int) <= 128)
++    valid ==> (journals as int) + (authorities as int) <= 128
+ }

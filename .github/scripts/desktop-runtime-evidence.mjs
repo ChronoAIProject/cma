@@ -49,6 +49,7 @@ try {
     ['.github/scripts/desktop-lifecycle-probe.py', '/opt/desktop-lifecycle-probe.py'],
     ['.github/scripts/desktop-shell-probe.py', '/opt/desktop-shell-probe.py'],
     ['api/crates/layer3-adapter/src/codex', '/opt/codex-fixtures'],
+    ['api/crates/cma-sandbox-adapter/src/codex', '/opt/codex-recovery-fixtures'],
   ].flatMap(([source, target]) => ['--mount', `type=bind,source=${resolve(source)},target=${target},readonly`]);
   docker(['volume', 'create', '--label', `dev.chrono.cma.desktop-test=${name}`, name]);
   docker(['create', '--name', name, '--network', 'none', '--read-only', '--cap-drop', 'ALL',

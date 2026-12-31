@@ -1,0 +1,7 @@
+--- a/src/codex/recovery_policy_spec.rs
++++ b/src/codex/recovery_policy_spec.rs
+@@ -145,3 +145,3 @@
+ ) -> bool {
+-    valid == (ready == Some(true) && option_text(format) == Some("legacy_v1_unused_process_scope"@))
++    valid ==> (ready == Some(true) && option_text(format) == Some("legacy_v1_unused_process_scope"@))
+ }
