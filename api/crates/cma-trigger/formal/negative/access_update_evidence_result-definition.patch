@@ -1,0 +1,7 @@
+--- a/src/agent_access_update_rules_spec.rs
++++ b/src/agent_access_update_rules_spec.rs
+@@ -71,3 +71,3 @@
+     &&& runtime is Some && floor is Some ==> result == Ok((runtime->0, floor->0))
+-    &&& (runtime is None || floor is None) ==> result == Err(invalid)
++    &&& runtime is None ==> result == Err(invalid)
+ }

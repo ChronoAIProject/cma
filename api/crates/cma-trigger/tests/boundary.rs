@@ -1,5 +1,7 @@
 use cma_trigger::rules::*;
 
+#[path = "agent_access_update.rs"]
+mod agent_access_update;
 #[path = "admitted_agent_readback.rs"]
 mod admitted_agent_readback;
 #[path = "agent_admission_protocol.rs"]

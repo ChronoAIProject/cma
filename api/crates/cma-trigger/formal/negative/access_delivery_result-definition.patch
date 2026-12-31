@@ -1,0 +1,7 @@
+--- a/src/agent_access_update_rules_spec.rs
++++ b/src/agent_access_update_rules_spec.rs
+@@ -86,3 +86,3 @@
+         && observed.conversation_generation is Some && observed.conversation_generation->0 > 0;
+-    &&& !ready ==> result == Ok(None)
++    &&& !ready && observed.credential_generation != Some(floor) ==> result == Ok(None)
+     &&& ready && lease is None ==> result == Err(conflict)

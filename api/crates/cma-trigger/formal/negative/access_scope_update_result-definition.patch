@@ -1,0 +1,7 @@
+--- a/src/agent_access_update_rules_spec.rs
++++ b/src/agent_access_update_rules_spec.rs
+@@ -46,3 +46,3 @@
+     let previous = if expected.scope_revision is Some { expected.scope_revision->0 as int } else { 0 };
+-    result == (
++    observed.scope is Some && observed.scope->0.revision as int == previous + 1 ==> result == (
+         observed.runtime is Some

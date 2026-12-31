@@ -1,0 +1,7 @@
+--- a/src/agent_access_update_rules.rs
++++ b/src/agent_access_update_rules.rs
+@@ -173,3 +173,3 @@
+         (true, Some(lease)) => Ok(Some(lease)),
+-        (true, None) => Err(conflict),
++        (true, None) => Ok(None),
+         (false, _) => Ok(None),

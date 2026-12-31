@@ -8,6 +8,8 @@ pub mod admitted_agent_readback;
 pub mod admitted_agent_readback_rules;
 pub mod agent_admission_protocol;
 pub mod agent_admission_protocol_rules;
+pub mod agent_access_update;
+pub mod agent_access_update_rules;
 pub mod authority;
 pub mod discovery;
 mod domain;

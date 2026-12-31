@@ -6,6 +6,7 @@ use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 mod launch_publisher_admission_client;
+mod agent_access_update_client;
 mod launch_home_transfer_client;
 mod launch_store_document_client;
 mod launch_store_event_log_client;

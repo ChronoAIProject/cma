@@ -21,7 +21,49 @@ use crate::store::MongoSandboxStore;
 
 mod effects;
 mod notification;
-mod updating;
+mod updating {
+    use super::*;
+    use cma_trigger::agent_access_update::{deliver, AccessUpdateRequest};
+    use layer2_core::sandbox::{Agent, Sandbox};
+
+    impl AgentAccessWorker {
+        pub(super) async fn updated(
+            &self,
+            record: &AgentAccessRecord,
+            agent: &Agent,
+            sandbox: &Sandbox,
+        ) -> Result<(), AgentAccessError> {
+            deliver(
+                AccessUpdateRequest {
+                    hot_runtime: record.progress.hot_update.as_ref().map(|hot| &hot.runtime),
+                    operation_fence: record.progress.sandbox_operation_fence,
+                    scope_revision: record.expected_scope_revision,
+                    generation_floor: record.progress.grant_generation_floor,
+                    owner: record.requester.owner.as_str(),
+                    services: record.approved_services(),
+                    connection: record.approved_connection(),
+                    agent: record.requester.agent_id.as_str(),
+                    conversation: &record.requester.conversation,
+                },
+                agent,
+                sandbox,
+                record.lease.as_ref(),
+                async |delivery| {
+                    let mut progress = record.progress.clone();
+                    progress.delivered_credential = delivery.credential.cloned();
+                    progress.delivered_runtime = delivery.runtime.cloned();
+                    self.store
+                        .advance_access_request(
+                            delivery.lease, Phase::Updating, Phase::Notifying, progress,
+                        )
+                        .await?;
+                    Ok(())
+                },
+            )
+            .await
+        }
+    }
+}
 mod waiting_quiet {
     use super::*;
     use std::future::Future;

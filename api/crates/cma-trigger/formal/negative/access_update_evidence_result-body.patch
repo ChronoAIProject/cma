@@ -1,0 +1,7 @@
+--- a/src/agent_access_update_rules.rs
++++ b/src/agent_access_update_rules.rs
+@@ -144,3 +144,3 @@
+     match (runtime, floor) {
+-        (Some(runtime), Some(floor)) => Ok((runtime, floor)),
++        (Some(runtime), Some(_)) => Ok((runtime, 0)),
+         _ => Err(invalid),
