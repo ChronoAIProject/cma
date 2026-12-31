@@ -1,0 +1,5 @@
+--- a/src/credential_owner_tokens.rs
++++ b/src/credential_owner_tokens.rs
+@@ -195,1 +195,1 @@
+-    (service.len() as u64, service)
++    (0, service)

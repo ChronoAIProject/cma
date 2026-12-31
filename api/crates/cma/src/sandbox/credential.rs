@@ -1,7 +1,10 @@
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use cma_sandbox_ops::credential_owner_tokens::{self, CredentialScopeStore};
 use cma_sandbox_ops::credential_provided::{self, SuppliedCredentialStore};
+use layer2_core::sandbox::agent_access::AgentAccessError;
+use layer2_core::sandbox::agent_io::AgentAuthorizationRevision;
 use layer2_core::sandbox::binding::{
     BindingCredentialCustody, ProvidedCredential, ProviderBinding,
 };
@@ -16,7 +19,6 @@ mod issuance;
 #[cfg(test)]
 pub(crate) use issuance::IssuanceObservation;
 pub(crate) use issuance::{CredentialIssuance, IssuanceIdentity, IssuanceState};
-pub(crate) mod owner_tokens;
 mod retirement_reauthorization;
 pub(crate) use contracts::*;
 #[cfg(test)]
@@ -318,6 +320,55 @@ impl ManagedSandboxCredentials {
         credential: &ProvidedCredential,
     ) -> Result<CredentialMaterial, CoreError> {
         credential_provided::provided_material(sandbox_id, owner, services, credential)
+    }
+}
+
+pub(crate) type ServiceAccessOwnerTokens =
+    credential_owner_tokens::ServiceAccessOwnerTokens<crate::store::MongoSandboxStore>;
+
+#[async_trait::async_trait]
+impl CredentialScopeStore for crate::store::MongoSandboxStore {
+    // formal: no decision — Read the current Sandbox consent through the existing store.
+    async fn credential_scope_authorization(
+        &self,
+        sandbox: &Sandbox,
+    ) -> Result<Option<AgentAuthorizationRevision>, AgentAccessError> {
+        Self::credential_scope_authorization(self, sandbox).await
+    }
+}
+
+#[async_trait::async_trait]
+impl OwnerTokenSource for ServiceAccessOwnerTokens {
+    // formal: core — Forward the exact Sandbox to the shared retirement baseline. | credential_owner_tokens::retirement_owner_for_baseline
+    async fn retirement_baseline(
+        &self,
+        sandbox: &Sandbox,
+    ) -> Result<Option<layer2_core::sandbox::RetirementAuthorityVersion>, CredentialError> {
+        self.read_retirement_baseline(sandbox).await
+    }
+
+    // formal: no decision — Pass the original Sandbox owner to the existing token lookup.
+    async fn retirement_token(&self, sandbox: &Sandbox) -> Result<Option<SecretValue>, String> {
+        self.read_owner_token(&sandbox.owner).await
+    }
+
+    // formal: core — Forward the exact Sandbox and token to the shared retirement observation. | credential_owner_tokens::retirement_service_replacement
+    async fn retirement_authority_version(
+        &self,
+        sandbox: &Sandbox,
+        token: &SecretValue,
+    ) -> Result<Option<RetirementAuthorityObservation>, CredentialError> {
+        self.observe_retirement_authority(sandbox, token).await
+    }
+
+    // formal: no decision — Forward the original owner to the shared token lookup.
+    async fn token_for(&self, owner: &SubjectId) -> Result<Option<SecretValue>, String> {
+        self.read_owner_token(owner).await
+    }
+
+    // formal: core — Forward the original Sandbox to shared retained-grant selection. | credential_owner_tokens::retained_owner_api
+    async fn token_for_sandbox(&self, sandbox: &Sandbox) -> Result<Option<SecretValue>, String> {
+        self.read_sandbox_owner_token(sandbox).await
     }
 }
 

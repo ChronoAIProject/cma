@@ -1,0 +1,9 @@
+--- a/src/sandbox/reconciliation_startup_binding_rules_spec.rs
++++ b/src/sandbox/reconciliation_startup_binding_rules_spec.rs
+@@ -92,5 +92,5 @@
+     match step {
+         BindingStep::RevisionConflict { from_publication: observed } => {
+-            current && observed == from_publication
++            current
+         }
+         BindingStep::AuthorityLost => !current,

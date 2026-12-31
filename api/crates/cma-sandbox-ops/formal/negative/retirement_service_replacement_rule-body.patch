@@ -1,0 +1,5 @@
+--- a/src/credential_owner_tokens.rs
++++ b/src/credential_owner_tokens.rs
+@@ -187,1 +187,1 @@
+-        Some((selected_service, connection)) if service == selected_service => Some(connection),
++        Some((_, connection)) => Some(connection),

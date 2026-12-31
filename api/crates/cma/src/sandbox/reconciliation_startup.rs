@@ -26,14 +26,19 @@ use cma_sandbox_ops::sandbox::reconciliation_loss_observation::{
     same_startup_binding, settle_startup_page, StartupBindingAttempt,
 };
 
+use cma_sandbox_ops::sandbox::reconciliation_startup_binding::{
+    recover_binding_attempt, BindingStep, ObservedBinding, StartupBindingPort,
+};
+
 #[cfg(test)]
 pub(super) mod batch {
     pub(in crate::sandbox::reconciliation) mod tests {
         include!("reconciliation_startup_batch_tests.rs");
     }
 }
-#[path = "reconciliation_startup_binding.rs"]
-mod binding;
+#[cfg(test)]
+#[path = "reconciliation_startup_binding_test_helpers.rs"]
+mod binding_test_helpers;
 #[cfg(test)]
 #[path = "reconciliation_startup_targets_test_helpers.rs"]
 pub(super) mod targets;
@@ -227,17 +232,28 @@ impl SandboxReconciler {
         sandbox: &Sandbox,
         current: &(impl Fn() -> bool + Sync),
     ) -> Result<bool, SandboxStoreError> {
+        let port = ReconcilerBindingAttempt {
+            reconciler: self,
+            publisher,
+            current,
+        };
         let mut hold = None;
         let mut candidate = Cow::Borrowed(sandbox);
         let mut revision_churn = false;
         for attempt in 1..=REVISION_CONFLICT_ATTEMPTS {
-            let step: futures_util::future::BoxFuture<'_, _> = Box::pin(
-                self.recover_binding_attempt(scope, publisher, &candidate, current, &mut hold),
-            );
+            let step: futures_util::future::BoxFuture<'_, _> = Box::pin(recover_binding_attempt(
+                self.adapter.as_ref(),
+                &self.binding_holds,
+                &self.deployment_id,
+                scope,
+                &port,
+                &candidate,
+                &mut hold,
+            ));
             match step.await? {
-                binding::BindingStep::Settled => return Ok(true),
-                binding::BindingStep::AuthorityLost => return Ok(false),
-                binding::BindingStep::RevisionConflict { from_publication } => {
+                BindingStep::Settled => return Ok(true),
+                BindingStep::AuthorityLost => return Ok(false),
+                BindingStep::RevisionConflict { from_publication } => {
                     if !current() {
                         return Ok(false);
                     }
@@ -316,6 +332,92 @@ impl StartupBindingAttempt for ReconcilerBindingAttempt<'_> {
         self.reconciler
             .recover_binding_candidate(scope, self.publisher, sandbox, &self.current)
             .await
+    }
+}
+
+#[async_trait::async_trait]
+impl StartupBindingPort for ReconcilerBindingAttempt<'_> {
+    fn current(&self) -> bool {
+        (self.current)()
+    }
+
+    async fn resume_revive(
+        &self,
+        scope: &WorkScope<'_>,
+        sandbox: &Sandbox,
+    ) -> Result<bool, SandboxStoreError> {
+        self.reconciler
+            .reconcile_dispatched_revive(scope, sandbox, &self.current)
+            .await
+    }
+
+    async fn admit_revive(
+        &self,
+        scope: &WorkScope<'_>,
+        sandbox: &Sandbox,
+    ) -> Result<bool, SandboxStoreError> {
+        self.reconciler
+            .store
+            .recover_lost_revive(sandbox, scope)
+            .await
+    }
+
+    async fn observed_lease(
+        &self,
+        scope: &WorkScope<'_>,
+        sandbox: &Sandbox,
+    ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
+        self.publisher.observed_lease(scope, sandbox).await
+    }
+
+    async fn durable_binding(
+        &self,
+        id: &SandboxId,
+    ) -> Result<ReconciliationSandbox, SandboxStoreError> {
+        self.reconciler.store.reconciliation_sandbox(id).await
+    }
+
+    async fn recover_missing(
+        &self,
+        scope: &WorkScope<'_>,
+        observation: ObservedBinding<'_>,
+    ) -> Result<bool, SandboxStoreError> {
+        self.reconciler
+            .recover_missing(observation.into(), scope)
+            .await
+    }
+
+    async fn publish(
+        &self,
+        scope: &WorkScope<'_>,
+        observation: ObservedBinding<'_>,
+    ) -> Result<Publication, SandboxStoreError> {
+        self.publisher
+            .publish_binding(scope, observation.into())
+            .await
+    }
+
+    fn wake_sandbox(&self, id: &SandboxId) {
+        self.publisher.wake_sandbox(id);
+    }
+}
+
+impl<'a> From<ObservedBinding<'a>> for BindingObservation<'a> {
+    fn from(observed: ObservedBinding<'a>) -> Self {
+        let ObservedBinding {
+            sandbox,
+            lease,
+            generation,
+            status,
+            observed_at,
+        } = observed;
+        Self {
+            sandbox,
+            lease,
+            generation,
+            status,
+            observed_at,
+        }
     }
 }
 

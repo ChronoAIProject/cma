@@ -1,0 +1,5 @@
+--- a/src/credential_owner_tokens_spec.rs
++++ b/src/credential_owner_tokens_spec.rs
+@@ -17,1 +17,1 @@
+-    result.0 as int == service@.len() && result.1 == service
++    result.0 as int == service@.len()

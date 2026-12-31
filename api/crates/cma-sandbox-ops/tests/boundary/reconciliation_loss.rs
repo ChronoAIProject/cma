@@ -11,21 +11,29 @@ use cma_sandbox_ops::sandbox::{
         RegisteredLossRecovery,
     },
     reconciliation_loss_rules::StartupPage,
+    reconciliation_startup_binding::{
+        recover_binding_attempt, BindingStep, ObservedBinding, StartupBindingPort,
+    },
+    reconciliation_startup_binding_rules::Publication,
     reconciliation_startup_inspection::inspect_retained_binding,
 };
 use layer2_core::{
     agent_ownership::{ScopedCursor, WorkScope},
     sandbox::{
-        store::{SandboxRuntimeLossOutcome, SandboxRuntimeLossRequest, SandboxStoreError},
-        SandboxInterruptionCause,
+        lifecycle::ActiveOpLease,
+        store::{
+            ReconciliationSandbox, SandboxRuntimeLossOutcome, SandboxRuntimeLossRequest,
+            SandboxStoreError,
+        },
+        Sandbox, SandboxInterruptionCause,
     },
     SandboxId,
 };
 use layer3_adapter::{
     AdapterCapabilities, AgentOpenRequest, ConversationChannel, ConversationUpdate,
     ResourceReading, RetainedAgentSettings, RuntimeAdoptionRequest, RuntimeHandle,
-    RuntimeInspection, RuntimeLifecycle, RuntimeObservation, RuntimeTermination, SandboxAdapter,
-    SandboxSpec,
+    RuntimeInspection, RuntimeLifecycle, RuntimeObservation, RuntimeStatus, RuntimeTermination,
+    SandboxAdapter, SandboxSpec,
 };
 
 type Page = StartupPage<ScopedCursor<String>>;
@@ -570,6 +578,10 @@ enum LossCall {
     Recover(SandboxId),
     Inspect(RuntimeHandle, u64, String, Option<String>),
     Termination(RuntimeHandle),
+    BindingLease,
+    BindingRead(SandboxId),
+    BindingPublish,
+    BindingWake(SandboxId),
     Placement(SandboxId),
     Fallback(Box<SandboxRuntimeLossRequest>),
     Registered(Box<SandboxRuntimeLossRequest>, u64),
@@ -581,6 +593,8 @@ struct LossRecorder {
     inspection_delay: Duration,
     fallback_delay: Duration,
     foreign_image: bool,
+    status: Option<RuntimeStatus>,
+    refuse_home: bool,
     headroom: Option<usize>,
 }
 
@@ -676,6 +690,11 @@ impl SandboxAdapter for LossRecorder {
             request.spec.sandbox_id.clone(),
             request.expected_image.clone(),
         ));
+        if self.refuse_home {
+            return Err(layer3_adapter::AdapterError::Rejected(
+                "native home identity changed or disappeared".into(),
+            ));
+        }
         let image = if self.foreign_image {
             "foreign-fixture-image"
         } else {
@@ -694,7 +713,7 @@ impl SandboxAdapter for LossRecorder {
                     reason: None,
                 },
             },
-            status: None,
+            status: self.status.clone(),
         }))
     }
 
@@ -753,6 +772,8 @@ fn startup_binding_requires_headroom_for_every_independent_handle() {
             inspection_delay: Duration::ZERO,
             fallback_delay: Duration::ZERO,
             foreign_image: false,
+            status: None,
+            refuse_home: false,
             headroom,
         };
         assert_eq!(binding_concurrency(&port, [&first, &first].into_iter()), 1);
@@ -793,6 +814,8 @@ async fn startup_page_validates_before_headroom_and_recovery() {
         inspection_delay: Duration::ZERO,
         fallback_delay: Duration::ZERO,
         foreign_image: false,
+        status: None,
+        refuse_home: false,
         headroom: Some(1),
     };
     let request = PageRequest::new(1, None).unwrap();
@@ -845,6 +868,8 @@ async fn retained_inspection_uses_the_admitted_request_and_refuses_the_foreign_i
         inspection_delay: Duration::ZERO,
         fallback_delay: Duration::ZERO,
         foreign_image: true,
+        status: None,
+        refuse_home: false,
         headroom: None,
     };
     let unexpected_error =
@@ -915,6 +940,8 @@ async fn loss_checks_placement_before_writing_the_original_observation() {
         inspection_delay: Duration::ZERO,
         fallback_delay: Duration::ZERO,
         foreign_image: false,
+        status: None,
+        refuse_home: false,
         headroom: None,
     };
     let target = || LossTarget {
@@ -961,6 +988,8 @@ async fn loss_checks_placement_before_writing_the_original_observation() {
         inspection_delay: Duration::ZERO,
         fallback_delay: Duration::ZERO,
         foreign_image: false,
+        status: None,
+        refuse_home: false,
         headroom: None,
     };
     assert!(matches!(
@@ -991,6 +1020,8 @@ async fn loss_fallback_deadline_includes_the_provider_observation() {
         inspection_delay: Duration::from_secs(1),
         fallback_delay: Duration::from_secs(8),
         foreign_image: false,
+        status: None,
+        refuse_home: false,
         headroom: None,
     };
     let started = tokio::time::Instant::now();
@@ -1066,5 +1097,320 @@ fn startup_binding_route_preserves_page_branches() {
         (SandboxStatus::Reviving, true, None, BindingRoute::Inspect),
     ] {
         assert_eq!(startup_binding_route(status, runtime, operation), expected);
+    }
+}
+
+struct BindingRecorder<'a> {
+    adapter: &'a LossRecorder,
+    sandbox: &'a Sandbox,
+    lease: &'a ActiveOpLease,
+    publication: Mutex<Option<Publication>>,
+    durable: Mutex<Option<Result<ReconciliationSandbox, SandboxStoreError>>>,
+    placement_revision: u64,
+}
+
+#[async_trait::async_trait]
+impl StartupBindingPort for BindingRecorder<'_> {
+    fn current(&self) -> bool {
+        self.adapter.current
+    }
+
+    async fn resume_revive(
+        &self,
+        _: &WorkScope<'_>,
+        _: &Sandbox,
+    ) -> Result<bool, SandboxStoreError> {
+        panic!("the fixture already has a retained runtime")
+    }
+
+    async fn admit_revive(
+        &self,
+        _: &WorkScope<'_>,
+        _: &Sandbox,
+    ) -> Result<bool, SandboxStoreError> {
+        panic!("the fixture already has a retained runtime")
+    }
+
+    async fn observed_lease(
+        &self,
+        scope: &WorkScope<'_>,
+        sandbox: &Sandbox,
+    ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
+        assert_eq!(scope.placement_revision, self.placement_revision);
+        assert!(std::ptr::eq(sandbox, self.sandbox));
+        self.adapter
+            .seen
+            .lock()
+            .unwrap()
+            .push(LossCall::BindingLease);
+        Ok(Some(self.lease.clone()))
+    }
+
+    async fn durable_binding(
+        &self,
+        id: &SandboxId,
+    ) -> Result<ReconciliationSandbox, SandboxStoreError> {
+        self.adapter
+            .seen
+            .lock()
+            .unwrap()
+            .push(LossCall::BindingRead(id.clone()));
+        self.durable
+            .lock()
+            .unwrap()
+            .take()
+            .expect("one requested durable read")
+    }
+
+    async fn recover_missing(
+        &self,
+        _: &WorkScope<'_>,
+        _: ObservedBinding<'_>,
+    ) -> Result<bool, SandboxStoreError> {
+        panic!("the provider returned the original process")
+    }
+
+    async fn publish(
+        &self,
+        scope: &WorkScope<'_>,
+        observation: ObservedBinding<'_>,
+    ) -> Result<Publication, SandboxStoreError> {
+        assert_eq!(scope.placement_revision, self.placement_revision);
+        assert!(std::ptr::eq(observation.sandbox, self.sandbox));
+        assert_eq!(observation.lease, Some(self.lease));
+        assert_eq!(
+            Some(observation.generation),
+            self.sandbox.runtime.as_ref().unwrap().provision_generation
+        );
+        assert_eq!(Some(observation.status), self.adapter.status.as_ref());
+        self.adapter
+            .seen
+            .lock()
+            .unwrap()
+            .push(LossCall::BindingPublish);
+        Ok(self
+            .publication
+            .lock()
+            .unwrap()
+            .take()
+            .expect("one publication"))
+    }
+
+    fn wake_sandbox(&self, id: &SandboxId) {
+        self.adapter
+            .seen
+            .lock()
+            .unwrap()
+            .push(LossCall::BindingWake(id.clone()));
+    }
+}
+
+#[tokio::test]
+async fn startup_binding_attempt_uses_original_row_and_fenced_lease() {
+    use cma_sandbox_domain::lease::MajorOpKind;
+
+    let (mut sandbox, status) = super::runtime_authority_fixture();
+    let lease = ActiveOpLease::successor(
+        None,
+        "binding-op".into(),
+        MajorOpKind::ReviveSandbox,
+        "member".into(),
+        1,
+    )
+    .unwrap();
+    sandbox.hydrate_operation_lease(Some(lease.clone()));
+    let binding = sandbox.runtime.as_ref().unwrap();
+    let scope = WorkScope {
+        member_instance_id: "member",
+        protocol: 1,
+        buckets: &[],
+        placement_revision: 8,
+    };
+    for (current, publication, step, wakes) in [
+        (true, Publication::Published, BindingStep::Settled, true),
+        (
+            true,
+            Publication::AlreadyObserved,
+            BindingStep::Settled,
+            false,
+        ),
+        (
+            true,
+            Publication::StaleFence,
+            BindingStep::RevisionConflict {
+                from_publication: true,
+            },
+            false,
+        ),
+        (
+            false,
+            Publication::Published,
+            BindingStep::AuthorityLost,
+            false,
+        ),
+    ] {
+        let adapter = LossRecorder {
+            seen: Mutex::new(Vec::new()),
+            current,
+            inspection_delay: Duration::ZERO,
+            fallback_delay: Duration::ZERO,
+            foreign_image: false,
+            status: Some(status.clone()),
+            refuse_home: false,
+            headroom: None,
+        };
+        let port = BindingRecorder {
+            adapter: &adapter,
+            sandbox: &sandbox,
+            lease: &lease,
+            publication: Mutex::new(Some(publication)),
+            durable: Mutex::new(None),
+            placement_revision: scope.placement_revision,
+        };
+        let holds = BindingHolds::default();
+        let mut hold = None;
+        assert_eq!(
+            recover_binding_attempt(
+                &adapter, &holds, "fixture", &scope, &port, &sandbox, &mut hold
+            )
+            .await
+            .unwrap(),
+            step,
+        );
+        let mut expected = Vec::new();
+        if current {
+            expected.extend([
+                LossCall::BindingLease,
+                LossCall::Inspect(
+                    RuntimeHandle::new(&binding.runtime_id),
+                    status.generation,
+                    sandbox.id.to_string(),
+                    Some(binding.runtime_version.clone()),
+                ),
+                LossCall::BindingPublish,
+            ]);
+        }
+        if wakes {
+            expected.push(LossCall::BindingWake(sandbox.id.clone()));
+        }
+        assert_eq!(*adapter.seen.lock().unwrap(), expected);
+    }
+}
+
+#[tokio::test]
+async fn startup_native_refusal_uses_the_original_durable_revision() {
+    use cma_sandbox_domain::lease::MajorOpKind;
+    use cma_sandbox_ops::sandbox::reconciliation_startup_binding_rules::{
+        startup_native_refusal, NativeBindingRead, NativeRefusal,
+    };
+    use layer2_core::binding_diagnostics::HoldReason;
+
+    let (sandbox, _) = super::runtime_authority_fixture();
+    let lease = ActiveOpLease::successor(
+        None,
+        "binding-op".into(),
+        MajorOpKind::ReviveSandbox,
+        "member".into(),
+        1,
+    )
+    .unwrap();
+    let binding = sandbox.runtime.as_ref().unwrap();
+    let scope = WorkScope {
+        member_instance_id: "member",
+        protocol: 1,
+        buckets: &[],
+        placement_revision: 8,
+    };
+    assert_eq!(
+        startup_native_refusal(7, NativeBindingRead::Present(7)),
+        NativeRefusal::KeepProviderRefusal
+    );
+    assert_eq!(
+        startup_native_refusal(7, NativeBindingRead::Present(8)),
+        NativeRefusal::CompareRetainedBinding
+    );
+    assert_eq!(
+        startup_native_refusal(7, NativeBindingRead::Quarantined),
+        NativeRefusal::Conflict
+    );
+
+    let mut equal_changed = sandbox.clone();
+    equal_changed.runtime.as_mut().unwrap().runtime_id = "different".into();
+    let mut newer_changed = equal_changed.clone();
+    newer_changed.revision += 1;
+    let mut newer_same = sandbox.clone();
+    newer_same.revision += 1;
+    for (durable, reason) in [
+        (
+            Ok(ReconciliationSandbox::Missing),
+            Some(HoldReason::Refused),
+        ),
+        (
+            Ok(ReconciliationSandbox::Present(Box::new(equal_changed))),
+            Some(HoldReason::Refused),
+        ),
+        (
+            Ok(ReconciliationSandbox::Present(Box::new(newer_same))),
+            Some(HoldReason::Refused),
+        ),
+        (
+            Ok(ReconciliationSandbox::Present(Box::new(newer_changed))),
+            Some(HoldReason::Raced),
+        ),
+        (
+            Ok(ReconciliationSandbox::Quarantined),
+            Some(HoldReason::Raced),
+        ),
+        (
+            Err(SandboxStoreError::Corrupt("durable record".into())),
+            None,
+        ),
+    ] {
+        let adapter = LossRecorder {
+            seen: Mutex::new(Vec::new()),
+            current: true,
+            inspection_delay: Duration::ZERO,
+            fallback_delay: Duration::ZERO,
+            foreign_image: false,
+            status: None,
+            refuse_home: true,
+            headroom: None,
+        };
+        let port = BindingRecorder {
+            adapter: &adapter,
+            sandbox: &sandbox,
+            lease: &lease,
+            publication: Mutex::new(None),
+            durable: Mutex::new(Some(durable)),
+            placement_revision: scope.placement_revision,
+        };
+        let holds = BindingHolds::default();
+        holds.enable_diagnostics();
+        let mut hold = None;
+        let actual = recover_binding_attempt(
+            &adapter, &holds, "fixture", &scope, &port, &sandbox, &mut hold,
+        )
+        .await;
+        if let Some(reason) = reason {
+            assert_eq!(actual.unwrap(), BindingStep::Settled);
+            assert_eq!(holds.sample().holds[0].reason, reason);
+        } else {
+            assert!(
+                matches!(actual, Err(SandboxStoreError::Corrupt(detail)) if detail == "durable record")
+            );
+        }
+        assert_eq!(
+            *adapter.seen.lock().unwrap(),
+            [
+                LossCall::BindingLease,
+                LossCall::Inspect(
+                    RuntimeHandle::new(&binding.runtime_id),
+                    binding.provision_generation.unwrap(),
+                    sandbox.id.to_string(),
+                    Some(binding.runtime_version.clone())
+                ),
+                LossCall::BindingRead(sandbox.id.clone()),
+            ]
+        );
     }
 }

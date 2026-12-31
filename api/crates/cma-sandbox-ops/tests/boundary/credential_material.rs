@@ -1691,3 +1691,86 @@ async fn mint_reconciliation_keeps_original_custody_and_revocation_order() {
         assert!(matches!(result, Err(CredentialError::Uncertain)));
     }
 }
+
+#[test]
+fn owner_token_scope_uses_the_original_service_and_connection() {
+    use cma_sandbox_ops::credential_owner_tokens::{
+        issuance_connection_ref, retained_owner_api, retirement_owner_for_baseline, retirement_scope_entry,
+        retirement_service_replacement,
+    };
+    use layer2_core::sandbox::{
+        RetirementAuthorityVersion, SandboxServiceScopeRevision, ServiceConnectionSelection,
+    };
+    use layer2_core::ServiceId;
+
+    assert_eq!(retirement_owner_for_baseline(true, "owner"), Some("owner"));
+    assert_eq!(retirement_owner_for_baseline(false, "owner"), None);
+    assert!(retained_owner_api(Some(b"owner-api:")));
+    assert!(retained_owner_api(Some(b"owner-api:fixture")));
+    assert!(!retained_owner_api(Some(b"owner-api")));
+    assert!(!retained_owner_api(Some(b"personal:owner-api:fixture")));
+    assert!(!retained_owner_api(None));
+    assert_eq!(
+        retirement_service_replacement("selection", Some(("selection", "connection-id"))),
+        Some("connection-id"),
+    );
+    assert_eq!(
+        retirement_service_replacement("secondary", Some(("selection", "connection-id"))),
+        None,
+    );
+    assert_eq!(retirement_scope_entry("é".as_bytes()), (2, "é".as_bytes()));
+    assert_eq!(retirement_scope_entry(b""), (0, &b""[..]));
+
+    let (mut sandbox, _) = super::runtime_authority_fixture();
+    sandbox.credential.service_scope = Some(SandboxServiceScopeRevision {
+        revision: 2,
+        services: vec![
+            ServiceId::new("secondary"),
+            ServiceId::new("selection"),
+            ServiceId::new("selection"),
+        ],
+        connection: Some(ServiceConnectionSelection {
+            service: ServiceId::new("selection"),
+            connection_id: "connection-id".into(),
+        }),
+        authorized_by: sandbox.owner.clone(),
+        authorized_at: "2026-09-05T00:00:00Z".into(),
+        credential_generation_floor: 4,
+        runtime: sandbox.runtime.clone().unwrap(),
+        runtime_services: vec![ServiceId::new("selection")],
+    });
+    let owner_authority = RetirementAuthorityVersion {
+        grant: [1; 16],
+        // The old digest frames the ordered distinct set ["connection-id", "secondary"].
+        scope: [
+            186, 224, 40, 202, 201, 131, 108, 57, 143, 191, 166, 35, 35, 241, 208, 55, 77, 88,
+            255, 148, 243, 172, 178, 222, 234, 129, 241, 236, 104, 241, 214, 60,
+        ],
+        granted_at_ms: 100,
+        token_generation: Some(2),
+    };
+    let mut issuance = CredentialIssuance {
+        operation_id: "fixture-issuance".into(),
+        sandbox_id: sandbox.id.clone(),
+        owner: sandbox.owner.clone(),
+        generation: 5,
+        identity: IssuanceIdentity::LegacyUnobserved,
+        owner_authority: Some(owner_authority),
+        original_holder: "fixture-worker".into(),
+        original_fence: 1,
+        created_at: "2026-09-05T00:00:00Z".into(),
+        next_check_at: "2026-09-05T00:01:00Z".into(),
+        state: IssuanceState::Accepted,
+    };
+    assert_eq!(
+        issuance_connection_ref(&sandbox, &issuance).as_deref(),
+        Some("connection-id"),
+    );
+    issuance.generation = 4;
+    assert_eq!(issuance_connection_ref(&sandbox, &issuance), None);
+    issuance.generation = 5;
+    issuance.owner_authority.as_mut().unwrap().scope[31] ^= 1;
+    assert_eq!(issuance_connection_ref(&sandbox, &issuance), None);
+    issuance.owner_authority = None;
+    assert_eq!(issuance_connection_ref(&sandbox, &issuance), None);
+}

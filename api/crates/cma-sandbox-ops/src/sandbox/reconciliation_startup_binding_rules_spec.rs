@@ -57,6 +57,20 @@ pub open spec fn startup_publication_effect_rule(
     }
 }
 
+pub open spec fn startup_native_refusal_rule(
+    original: u64, read: NativeBindingRead, route: NativeRefusal,
+) -> bool {
+    let newer = match read {
+        NativeBindingRead::Present(revision) => revision > original,
+        _ => false,
+    };
+    match route {
+        NativeRefusal::Conflict => read is Quarantined,
+        NativeRefusal::CompareRetainedBinding => newer,
+        NativeRefusal::KeepProviderRefusal => !(read is Quarantined) && !newer,
+    }
+}
+
 pub open spec fn startup_inspection_effect_rule(
     inspection: BindingInspection, failure: Option<StartupFailure>, effect: InspectionEffect,
 ) -> bool {
@@ -69,6 +83,18 @@ pub open spec fn startup_inspection_effect_rule(
             || (unavailable && failure is Some && !provider_unavailable),
         InspectionEffect::Unavailable => unavailable && provider_unavailable,
         InspectionEffect::Propagate => inspection is OtherError || (unavailable && failure is None),
+    }
+}
+
+pub open spec fn startup_conflict_step_rule(
+    current: bool, from_publication: bool, step: BindingStep,
+) -> bool {
+    match step {
+        BindingStep::RevisionConflict { from_publication: observed } => {
+            current && observed == from_publication
+        }
+        BindingStep::AuthorityLost => !current,
+        BindingStep::Settled => false,
     }
 }
 

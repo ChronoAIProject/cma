@@ -1010,6 +1010,8 @@ include!("credential_material_client.rs");
 mod credential_provided_client;
 #[path = "credential_provenance_client.rs"]
 mod credential_provenance_client;
+#[path = "credential_owner_tokens_client.rs"]
+mod credential_owner_tokens_client;
 
 include!("funding_wire.rs");
 

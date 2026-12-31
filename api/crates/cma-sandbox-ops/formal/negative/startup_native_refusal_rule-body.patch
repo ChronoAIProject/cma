@@ -1,0 +1,9 @@
+--- a/src/sandbox/reconciliation_startup_binding_rules.rs
++++ b/src/sandbox/reconciliation_startup_binding_rules.rs
+@@ -168,5 +168,5 @@
+     match read {
+         NativeBindingRead::Quarantined => NativeRefusal::Conflict,
+-        NativeBindingRead::Present(revision) if revision > original => {
++        NativeBindingRead::Present(revision) if revision >= original => {
+             NativeRefusal::CompareRetainedBinding
+         }

@@ -1,0 +1,5 @@
+--- a/src/credential_owner_tokens.rs
++++ b/src/credential_owner_tokens.rs
+@@ -204,1 +204,1 @@
+-    if available {
++    if !available {

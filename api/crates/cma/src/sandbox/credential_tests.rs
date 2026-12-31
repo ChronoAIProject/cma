@@ -540,7 +540,7 @@ fn credential_diagnostics_never_reveal_plaintext() {
 // Exercise managed issuance with the production consent lookup and synthetic custody.
 pub(crate) async fn issue_access_fixture_key(
     base: &str,
-    tokens: Arc<super::owner_tokens::ServiceAccessOwnerTokens>,
+    tokens: Arc<super::ServiceAccessOwnerTokens>,
     sandbox: &Sandbox,
 ) -> SandboxCredentialAuthority {
     let controller = ManagedSandboxCredentials::new(

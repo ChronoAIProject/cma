@@ -1,0 +1,5 @@
+--- a/src/credential_owner_tokens.rs
++++ b/src/credential_owner_tokens.rs
+@@ -175,1 +175,1 @@
+-        Some(authority) => byte_prefix(authority, b"owner-api:"),
++        Some(authority) => byte_prefix(authority, b"owner-api"),

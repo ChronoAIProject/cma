@@ -51,6 +51,7 @@ pub mod credential_fingerprint;
 pub mod credential_material;
 pub mod credential_material_rules;
 pub mod credential_mint_result;
+pub mod credential_owner_tokens;
 pub mod credential_provided;
 pub mod credential_provided_rules;
 pub mod credential_provenance;
@@ -202,6 +203,7 @@ pub mod sandbox {
     pub mod reconciliation_platform_rules;
     pub mod reconciliation_loss_observation;
     pub mod reconciliation_loss_rules;
+    pub mod reconciliation_startup_binding;
     pub mod reconciliation_startup_binding_rules;
     pub mod reconciliation_startup_inspection;
 }

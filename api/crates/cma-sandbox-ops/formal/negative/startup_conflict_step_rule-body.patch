@@ -1,0 +1,9 @@
+--- a/src/sandbox/reconciliation_startup_binding_rules.rs
++++ b/src/sandbox/reconciliation_startup_binding_rules.rs
+@@ -186,5 +186,5 @@
+ pub fn startup_conflict_step(current: bool, from_publication: bool) -> BindingStep {
+     if current {
+-        BindingStep::RevisionConflict { from_publication }
++        BindingStep::RevisionConflict { from_publication: !from_publication }
+     } else {
+         BindingStep::AuthorityLost

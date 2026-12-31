@@ -145,3 +145,48 @@ pub fn startup_inspection_effect(
         }
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum NativeBindingRead {
+    Missing,
+    Quarantined,
+    Present(u64),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum NativeRefusal {
+    Conflict,
+    CompareRetainedBinding,
+    KeepProviderRefusal,
+}
+
+// Rule — Quarantine conflicts immediately; only a newer durable record needs an exact retained-binding comparison.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures startup_native_refusal_rule(original, read, route)))]
+pub fn startup_native_refusal(original: u64, read: NativeBindingRead) -> NativeRefusal {
+    match read {
+        NativeBindingRead::Quarantined => NativeRefusal::Conflict,
+        NativeBindingRead::Present(revision) if revision > original => {
+            NativeRefusal::CompareRetainedBinding
+        }
+        _ => NativeRefusal::KeepProviderRefusal,
+    }
+}
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum BindingStep {
+    Settled,
+    AuthorityLost,
+    RevisionConflict { from_publication: bool },
+}
+
+// Rule — A still-current placement retains the original conflict provenance; a lost placement returns authority loss.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures startup_conflict_step_rule(current, from_publication, step)))]
+pub fn startup_conflict_step(current: bool, from_publication: bool) -> BindingStep {
+    if current {
+        BindingStep::RevisionConflict { from_publication }
+    } else {
+        BindingStep::AuthorityLost
+    }
+}

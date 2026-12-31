@@ -1,0 +1,5 @@
+--- a/src/credential_owner_tokens_spec.rs
++++ b/src/credential_owner_tokens_spec.rs
+@@ -3,1 +3,1 @@
+-    result <==> match authority {
++    result ==> match authority {

@@ -85,4 +85,28 @@ pub fn check_startup_inspection_effect_rule() {
     let ready = startup_inspection_effect(BindingInspection::WithStatus, None);
     assert(ready == InspectionEffect::Proceed);
 }
+
+pub fn check_startup_native_refusal_rule(original: u64, observed: u64) {
+    let present = startup_native_refusal(original, NativeBindingRead::Present(observed));
+    assert((present == NativeRefusal::CompareRetainedBinding) == (observed > original)); // checks startup_native_refusal_rule with reconciliation_startup_binding_client::check_startup_native_refusal_rule in reconciliation_loss::startup_native_refusal_uses_the_original_durable_revision
+    assert(observed <= original ==> present == NativeRefusal::KeepProviderRefusal);
+    let equal = startup_native_refusal(7, NativeBindingRead::Present(7));
+    assert(equal == NativeRefusal::KeepProviderRefusal);
+    let newer = startup_native_refusal(7, NativeBindingRead::Present(8));
+    assert(newer == NativeRefusal::CompareRetainedBinding);
+    let quarantined = startup_native_refusal(7, NativeBindingRead::Quarantined);
+    assert(quarantined == NativeRefusal::Conflict);
+    let missing = startup_native_refusal(7, NativeBindingRead::Missing);
+    assert(missing == NativeRefusal::KeepProviderRefusal);
+}
+
+pub fn check_startup_conflict_step_rule(current: bool, from_publication: bool) {
+    let step = startup_conflict_step(current, from_publication);
+    assert(current ==> step == (BindingStep::RevisionConflict { from_publication })); // checks startup_conflict_step_rule with reconciliation_startup_binding_client::check_startup_conflict_step_rule in reconciliation_loss::startup_binding_attempt_uses_original_row_and_fenced_lease
+    assert(!current ==> step == BindingStep::AuthorityLost);
+    let unpublished = startup_conflict_step(true, false);
+    assert(unpublished == (BindingStep::RevisionConflict { from_publication: false }));
+    let lost = startup_conflict_step(false, true);
+    assert(lost == BindingStep::AuthorityLost);
+}
 }
