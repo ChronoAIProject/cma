@@ -1,7 +1,7 @@
 --- a/src/replay_rules_spec.rs
 +++ b/src/replay_rules_spec.rs
-@@ -1149,3 +1149,3 @@
+@@ -1150,3 +1150,3 @@
          let ended = observation == Some(false);
--        let expired = grant is Some && expiry == Some(0);
-+        let expired = grant is Some && expiry == Some(1);
-         let fresh = grant is Some && !(follow && observation is None && grant == Some(true));
+-        let expired = grant is Some && expiry == Some(0u128);
++        let expired = grant is Some && expiry == Some(1u128);
+         let fresh = grant is Some && (!follow || observation is Some || grant == Some(false));

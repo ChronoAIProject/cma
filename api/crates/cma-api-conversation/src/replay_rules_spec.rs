@@ -1148,8 +1148,8 @@ verus! {
         observation: Option<bool>, grant: Option<bool>, expiry: Option<u128>, follow: bool, result: AguiValidation,
     ) -> bool {
         let ended = observation == Some(false);
-        let expired = grant is Some && expiry == Some(0);
-        let fresh = grant is Some && !(follow && observation is None && grant == Some(true));
+        let expired = grant is Some && expiry == Some(0u128);
+        let fresh = grant is Some && (!follow || observation is Some || grant == Some(false));
         match result {
             AguiValidation::CustodyEnded => ended,
             AguiValidation::Expired => !ended && expired,

@@ -2350,7 +2350,7 @@ pub fn agui_validation(
 ) -> AguiValidation {
     if observation == Some(false) {
         AguiValidation::CustodyEnded
-    } else if grant.is_some() && expiry == Some(0) {
+    } else if grant.is_some() && expiry == Some(0u128) {
         AguiValidation::Expired
     } else if grant.is_some() && (!follow || observation.is_some() || grant == Some(false)) {
         AguiValidation::Fresh
