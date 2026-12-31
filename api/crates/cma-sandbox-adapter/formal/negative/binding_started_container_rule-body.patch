@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/pod_binding_policy.rs
++++ b/src/agent_sandbox/pod_binding_policy.rs
+@@ -51,3 +51,2 @@
+         && matches!(container_id, Some(id) if !id.is_empty())
+-        && !waiting
+         && !terminated

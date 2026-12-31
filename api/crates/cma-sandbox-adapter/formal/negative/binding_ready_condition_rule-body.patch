@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pod_binding_policy.rs
++++ b/src/agent_sandbox/pod_binding_policy.rs
+@@ -21,3 +21,3 @@
+ pub fn binding_ready_condition(kind: &str, status: &str) -> bool {
+-    kind == "Ready" && status == "True"
++    status == "True"
+ }

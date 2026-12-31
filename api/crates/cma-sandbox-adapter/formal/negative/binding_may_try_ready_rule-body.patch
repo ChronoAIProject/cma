@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pod_binding_policy.rs
++++ b/src/agent_sandbox/pod_binding_policy.rs
+@@ -71,3 +71,3 @@
+ pub fn binding_may_try_ready(error: &PodBindingError) -> bool {
+-    matches!(error, PodBindingError::Unavailable(_))
++    true
+ }

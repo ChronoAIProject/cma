@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pod_binding_policy_spec.rs
++++ b/src/agent_sandbox/pod_binding_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn binding_running_rule(deleting: bool, phase: Option<&str>, result: bool) -> bool {
+-    result <==> !deleting && phase.is_some() && phase.unwrap()@ == "Running"@
++    result <==> phase.is_some() && phase.unwrap()@ == "Running"@
+ }

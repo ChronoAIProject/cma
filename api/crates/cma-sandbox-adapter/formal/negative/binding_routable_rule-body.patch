@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pod_binding_policy.rs
++++ b/src/agent_sandbox/pod_binding_policy.rs
+@@ -31,3 +31,3 @@
+ ) -> bool {
+-    !loopback && !unspecified && !multicast && !link_local
++    !loopback && !unspecified && !link_local
+ }

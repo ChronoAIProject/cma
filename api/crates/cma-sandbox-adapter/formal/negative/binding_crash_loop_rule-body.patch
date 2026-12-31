@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pod_binding_policy.rs
++++ b/src/agent_sandbox/pod_binding_policy.rs
+@@ -95,3 +95,3 @@
+ pub fn binding_crash_loop(name: &str, reason: Option<&str>) -> bool {
+-    name == "runtime" && matches!(reason, Some(reason) if reason == "CrashLoopBackOff")
++    matches!(reason, Some(reason) if reason == "CrashLoopBackOff")
+ }

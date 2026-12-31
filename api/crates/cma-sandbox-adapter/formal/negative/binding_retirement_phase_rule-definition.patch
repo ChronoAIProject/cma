@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pod_binding_policy_spec.rs
++++ b/src/agent_sandbox/pod_binding_policy_spec.rs
+@@ -57,3 +57,3 @@
+ ) -> bool {
+-    if deleting {
++    if deleting && !(phase.is_some() && phase.unwrap()@ == "Pending"@) {
+         match result {

@@ -37,6 +37,7 @@ pub mod receiver_renewal;
 mod retry;
 mod scheduling;
 
+pub use agent_sandbox::{model_pod_binding, pod_binding_policy};
 pub use agent_sandbox::{capacity, capacity_config_rules, capacity_model};
 pub use agent_sandbox::{create_outcome, native_connection_retry, pods, readiness_observation};
 pub use agent_sandbox::pool::{

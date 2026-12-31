@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pod_binding_policy.rs
++++ b/src/agent_sandbox/pod_binding_policy.rs
+@@ -64,3 +64,3 @@
+     match pod {
+-        Some(pod) if !pod.is_empty() => Ok((sandbox, pod)),
++        Some(pod) => Ok((sandbox, pod)),
+         _ => Err(PodBindingError::Rejected("Pod UID missing")),

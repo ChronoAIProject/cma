@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pod_binding_policy_spec.rs
++++ b/src/agent_sandbox/pod_binding_policy_spec.rs
+@@ -83,3 +83,3 @@
+ ) -> bool {
+-    result <==> ready && !crash_loop && ip.is_some() && ip.unwrap()@.len() > 0
++    result <==> ready && ip.is_some() && ip.unwrap()@.len() > 0
+ }

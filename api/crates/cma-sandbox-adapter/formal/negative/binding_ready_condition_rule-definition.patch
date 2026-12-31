@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pod_binding_policy_spec.rs
++++ b/src/agent_sandbox/pod_binding_policy_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn binding_ready_condition_rule(kind: &str, status: &str, result: bool) -> bool {
+-    result <==> kind@ == "Ready"@ && status@ == "True"@
++    result <==> status@ == "True"@
+ }

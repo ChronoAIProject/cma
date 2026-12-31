@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pod_binding_policy.rs
++++ b/src/agent_sandbox/pod_binding_policy.rs
+@@ -100,3 +100,3 @@
+ pub fn binding_retirement_observation(ready: bool, crash_loop: bool, ip: Option<&str>) -> bool {
+-    ready && !crash_loop && matches!(ip, Some(ip) if !ip.is_empty())
++    ready && matches!(ip, Some(ip) if !ip.is_empty())
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pod_binding_policy.rs
++++ b/src/agent_sandbox/pod_binding_policy.rs
+@@ -79,3 +79,3 @@
+ ) -> Result<bool, PodBindingError> {
+-    if deleting {
++    if deleting && !matches!(phase, Some(phase) if phase == "Pending") {
+         return Err(PodBindingError::Unavailable(

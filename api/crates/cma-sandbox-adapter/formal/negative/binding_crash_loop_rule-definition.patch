@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pod_binding_policy_spec.rs
++++ b/src/agent_sandbox/pod_binding_policy_spec.rs
+@@ -77,3 +77,3 @@
+ pub open spec fn binding_crash_loop_rule(name: &str, reason: Option<&str>, result: bool) -> bool {
+-    result <==> name@ == "runtime"@ && reason.is_some() && reason.unwrap()@ == "CrashLoopBackOff"@
++    result <==> reason.is_some() && reason.unwrap()@ == "CrashLoopBackOff"@
+ }

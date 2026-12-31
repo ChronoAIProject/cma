@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pod_binding_policy_spec.rs
++++ b/src/agent_sandbox/pod_binding_policy_spec.rs
+@@ -26,3 +26,3 @@
+         &&& name@ == "runtime"@
+-        &&& running && !waiting && !terminated
++        &&& running && !terminated
+         &&& restart_count >= 0

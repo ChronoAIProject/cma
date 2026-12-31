@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pod_binding_policy.rs
++++ b/src/agent_sandbox/pod_binding_policy.rs
+@@ -36,3 +36,3 @@
+ pub fn binding_runtime_container(name: &str, running: bool) -> bool {
+-    name == "runtime" && running
++    name == "runtime"
+ }

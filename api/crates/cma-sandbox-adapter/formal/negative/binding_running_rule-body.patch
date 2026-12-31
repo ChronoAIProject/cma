@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pod_binding_policy.rs
++++ b/src/agent_sandbox/pod_binding_policy.rs
+@@ -16,3 +16,3 @@
+ pub fn binding_running(deleting: bool, phase: Option<&str>) -> bool {
+-    !deleting && matches!(phase, Some(phase) if phase == "Running")
++    matches!(phase, Some(phase) if phase == "Running")
+ }

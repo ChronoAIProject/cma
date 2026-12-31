@@ -5,14 +5,45 @@ use kube::{api::DynamicObject, ResourceExt};
 use serde_json::json;
 use std::collections::BTreeMap;
 
-#[path = "model_pod_binding.rs"]
-mod pod_binding_impl;
+pub use cma_sandbox_adapter::model_pod_binding::PodBinding;
+use cma_sandbox_adapter::{model_pod_binding, pod_binding_policy::PodBindingError};
+
+fn validates_resume(encoded: &str, generation: u64) -> bool {
+    serde_json::from_str::<super::NativePoolHomeOrigin>(encoded)
+        .is_ok_and(|origin| super::pool::is_resumed_native_vct_generation(&origin, generation))
+}
+
+pub(super) fn is_resumed_native_vct_running(object: &DynamicObject) -> bool {
+    model_pod_binding::is_resumed_native_vct_running(object, validates_resume)
+}
+
+pub(super) fn pod_binding(object: &DynamicObject, pod: &Pod) -> Result<PodBinding> {
+    model_pod_binding::pod_binding(object, pod).map_err(binding_error)
+}
+
 #[cfg(test)]
-pub(super) use pod_binding_impl::pod_started_binding;
-pub use pod_binding_impl::PodBinding;
-pub(super) use pod_binding_impl::{
-    is_resumed_native_vct_running, pod_binding, retirement_pod_binding, runtime_pod_binding,
-};
+pub(super) fn pod_started_binding(object: &DynamicObject, pod: &Pod) -> Result<PodBinding> {
+    model_pod_binding::pod_started_binding(object, pod).map_err(binding_error)
+}
+
+pub(super) fn runtime_pod_binding(object: &DynamicObject, pod: &Pod) -> Result<PodBinding> {
+    model_pod_binding::runtime_pod_binding(object, pod, validates_resume, ready)
+        .map_err(binding_error)
+}
+
+pub(super) fn retirement_pod_binding(
+    object: &DynamicObject,
+    pod: &Pod,
+) -> Result<Option<PodBinding>> {
+    model_pod_binding::retirement_pod_binding(object, pod).map_err(binding_error)
+}
+
+fn binding_error(error: PodBindingError) -> crate::AdapterError {
+    match error {
+        PodBindingError::Rejected(message) => rejected(message),
+        PodBindingError::Unavailable(message) => super::unavailable(message),
+    }
+}
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct AgentSandboxConfig {
