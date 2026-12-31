@@ -97,7 +97,7 @@ mod collections {
     use cma_core_store::agent_log_segments::collection_lookup;
     use mongodb::{bson::Document, Collection};
 
-    // formal: core — Forward the name, cached handles and original Agent database. | MongoDB driver | collection_lookup::collection
+    // formal: blocked — Give the shared lookup the callback that opens the Agent database of this store. | MongoDB driver | The shared lookup selects the handle and calls back only for a name without one. | store::agent_log_segments::mongo_tests::retention::retired_sandbox_retains_segmented_and_damaged_history_without_mutation
     pub(super) fn collection(store: &MongoSandboxStore, name: &str) -> Collection<Document> {
         collection_lookup::collection(&store.segment_logs, name, || {
             store.client.database(&store.agents.namespace().db)
