@@ -2,18 +2,35 @@ use cma_operation_runner::fenced_timeout::{
     refreshed_timeout_custody, require_startup_open_material, require_startup_open_pin,
     rollback_fence_cause, rollback_finality_read,
     startup_agent_slot, startup_notice_action, startup_purge_action, startup_purge_custody,
-    startup_purge_reservation, startup_readback_confirmation, startup_worktree_rollback_evidence,
+    startup_purge_reservation, startup_readback_confirmation, startup_snapshot_action,
+    startup_worktree_rollback_evidence,
     QuiescenceTarget as StartupSlotTarget,
     startup_worktree_rollback_scope,
     startup_receipt_to_attach, startup_receipt_to_record, Outcome as TimeoutOutcome,
     Confirmed as StartupReadbackConfirmed, RollbackCause, StartupNoticeAction, StartupOpenMaterialRefusal,
     StartupOpenPinRefusal, StartupPurgeAction, StartupPurgeCustody, StartupPurgeReservation,
+    StartupSnapshotAction,
 };
 
 use cma_sandbox_domain::lease::OpExecPhase as StartupRollbackPhase;
 use cma_kit_mongo::transactions::CommitResolution as StartupCommitResolution;
 
 verus! {
+
+pub fn check_startup_snapshot_action<E>(observation: Result<StartupReadbackConfirmed<()>, E>) {
+    let ghost original = observation;
+    let selected = startup_snapshot_action(observation);
+    let ghost action = selected;
+    let committed = startup_snapshot_action::<u8>(Ok(StartupReadbackConfirmed::Replayed(())));
+    let applied = startup_snapshot_action::<u8>(Ok(StartupReadbackConfirmed::Applied(())));
+    let unavailable = startup_snapshot_action(Err(13u8));
+    let ghost expected = (action is ConfirmReplay <==> original == Ok(StartupReadbackConfirmed::Replayed(())))
+        && (action matches StartupSnapshotAction::Abort(retained) ==> retained == original)
+        && committed is ConfirmReplay
+        && applied == StartupSnapshotAction::Abort(Ok(StartupReadbackConfirmed::Applied(())))
+        && unavailable == StartupSnapshotAction::Abort(Err(13u8));
+    assert(expected); // checks startup_snapshot_action_result with check_startup_snapshot_action in fenced_timeout::driver::startup_snapshot_only_commits_the_replay_witness
+}
 
 pub fn check_startup_readback_confirmation<T, E>(
     commit: StartupCommitResolution<E>, current: bool, receipt: T,

@@ -326,6 +326,25 @@ pub fn startup_readback_confirmation<T, E>(
     }
 }
 
+/// How to close the startup snapshot after reading the pinned Open witness.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartupSnapshotAction<E> {
+    ConfirmReplay,
+    Abort(Result<Confirmed<()>, E>),
+}
+
+/// Rule — Commit only the exact readback witness. Otherwise abort before returning the observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_snapshot_action_result(observation, result)))]
+pub fn startup_snapshot_action<E>(
+    observation: Result<Confirmed<()>, E>,
+) -> StartupSnapshotAction<E> {
+    match observation {
+        Ok(Confirmed::Replayed(())) => StartupSnapshotAction::ConfirmReplay,
+        other => StartupSnapshotAction::Abort(other),
+    }
+}
+
 /// A refusal to send Open after attempting to pin its request.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]

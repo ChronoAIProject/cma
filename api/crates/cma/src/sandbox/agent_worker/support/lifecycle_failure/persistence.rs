@@ -1,5 +1,6 @@
 use cma_am_mongo_primitives::guarded::{check_fence, transition_with_fence_where, FenceCheck};
 use cma_am_mongo_primitives::transactions::commit_with;
+use cma_operation_runner::fenced_timeout::{startup_snapshot_action, StartupSnapshotAction};
 use mongodb::bson::serialize_to_bson;
 
 use super::*;
@@ -76,11 +77,13 @@ impl ScopedTimeout<'_> {
                 .ok_or_else(unconfirmed_startup_write)
         }
         .await;
-        if matches!(&result, Ok(Confirmed::Replayed(()))) {
-            return self.confirm_observation(&mut session, ()).await;
+        match startup_snapshot_action(result) {
+            StartupSnapshotAction::ConfirmReplay => self.confirm_observation(&mut session, ()).await,
+            StartupSnapshotAction::Abort(observation) => {
+                session.abort_guarded().await.map_err(write_unavailable)?;
+                observation
+            }
         }
-        session.abort_guarded().await.map_err(write_unavailable)?;
-        result
     }
 
     pub(super) async fn confirm_observation<T>(
