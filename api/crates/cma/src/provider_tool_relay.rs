@@ -11,8 +11,8 @@ use axum::{
 #[cfg(test)]
 use cma_conversation_service::provider_tool_policy::RESPONSE_BYTES;
 use cma_conversation_service::provider_tool_policy::{
-    provider_tool_capability, provider_tool_response_chunk, provider_tool_response_head,
-    provider_tool_setup, provider_tool_target,
+    provider_tool_capability, provider_tool_credential_bytes, provider_tool_response_chunk,
+    provider_tool_response_head, provider_tool_setup, provider_tool_target,
 };
 use std::{sync::Arc, time::Duration};
 
@@ -198,8 +198,8 @@ async fn forward(
             .get(header::CONTENT_ENCODING)
             .map(HeaderValue::as_bytes),
     ) || remote.headers().iter().any(|(name, value)| {
-        contains(name.as_str().as_bytes(), credential.expose().as_bytes())
-            || contains(value.as_bytes(), credential.expose().as_bytes())
+        provider_tool_credential_bytes(name.as_str().as_bytes(), credential.expose().as_bytes())
+            || provider_tool_credential_bytes(value.as_bytes(), credential.expose().as_bytes())
     }) {
         return refused();
     }
@@ -213,7 +213,7 @@ async fn forward(
             _ => return refused(),
         }
     }
-    if contains(&bytes, credential.expose().as_bytes()) {
+    if provider_tool_credential_bytes(&bytes, credential.expose().as_bytes()) {
         return refused();
     }
     if !bytes.is_empty() {
@@ -236,9 +236,6 @@ async fn forward(
     response
 }
 
-fn contains(bytes: &[u8], secret: &[u8]) -> bool {
-    !secret.is_empty() && bytes.windows(secret.len()).any(|part| part == secret)
-}
 fn reflects(value: &serde_json::Value, secret: &str) -> bool {
     match value {
         serde_json::Value::String(value) => value.contains(secret),

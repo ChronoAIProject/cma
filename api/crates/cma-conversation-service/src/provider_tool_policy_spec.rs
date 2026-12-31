@@ -55,4 +55,14 @@ pub open spec fn provider_tool_response_chunk_rule(received: usize, chunk: usize
     fits == (chunk == 0 || received as int + chunk as int <= 4_194_304)
 }
 
+pub open spec fn provider_tool_credential_bytes_rule(
+    bytes: Seq<u8>,
+    credential: Seq<u8>,
+    found: bool,
+) -> bool {
+    found == (credential.len() > 0 && exists |i: int| 0 <= i
+        && i + credential.len() <= bytes.len()
+        && #[trigger] bytes.subrange(i, i + credential.len() as int) == credential)
+}
+
 }

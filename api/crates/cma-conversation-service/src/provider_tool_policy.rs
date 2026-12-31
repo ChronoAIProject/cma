@@ -119,3 +119,39 @@ pub fn provider_tool_response_head(status: u16, encoding: Option<&[u8]>) -> bool
 pub fn provider_tool_response_chunk(received: usize, chunk: usize) -> bool {
     chunk <= RESPONSE_BYTES.saturating_sub(received)
 }
+
+// Rule — Refuse any exact occurrence of the nonempty credential in the response bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(found => ensures provider_tool_credential_bytes_rule(bytes@, credential@, found)))]
+pub fn provider_tool_credential_bytes(bytes: &[u8], credential: &[u8]) -> bool {
+    if credential.is_empty() || credential.len() > bytes.len() {
+        return false;
+    }
+    let last = bytes.len() - credential.len();
+    let mut offset = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 < credential@.len() <= bytes@.len(),
+            last + credential@.len() == bytes@.len(),
+            last < usize::MAX,
+            offset <= last + 1,
+            forall |i: int| 0 <= i < offset ==> #[trigger]
+                bytes@.subrange(i, i + credential@.len() as int) != credential@,
+        decreases last + 1 - offset,
+    ))]
+    while offset <= last {
+        let rest = bytes.split_at(offset).1;
+        if rest.starts_with(credential) {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(bytes@.subrange(offset as int, offset as int + credential@.len() as int) =~= credential@);
+            }
+            return true;
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(bytes@.subrange(offset as int, offset as int + credential@.len() as int) != credential@);
+        }
+        offset += 1;
+    }
+    false
+}

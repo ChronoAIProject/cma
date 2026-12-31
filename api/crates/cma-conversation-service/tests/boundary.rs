@@ -3082,3 +3082,19 @@ fn provider_tool_response_keeps_the_original_head_and_size_limits() {
     assert!(!provider_tool_response_chunk(0, 4_194_305));
     assert!(provider_tool_response_chunk(usize::MAX, 0));
 }
+
+#[test]
+fn provider_tool_credential_checks_every_nonempty_byte_window() {
+    use cma_conversation_service::provider_tool_policy::provider_tool_credential_bytes;
+
+    assert!(provider_tool_credential_bytes(b"fixture", b"fixture"));
+    assert!(provider_tool_credential_bytes(b"fixture-start", b"fixture"));
+    assert!(provider_tool_credential_bytes(b"pre-fixture-end", b"fixture"));
+    assert!(provider_tool_credential_bytes(b"ends-with-fixture", b"fixture"));
+    assert!(provider_tool_credential_bytes("é-é".as_bytes(), "é-".as_bytes()));
+    assert!(!provider_tool_credential_bytes(b"fixture", b"Fixture"));
+    assert!(!provider_tool_credential_bytes(b"fix", b"fixture"));
+    assert!(!provider_tool_credential_bytes(b"", b"fixture"));
+    assert!(!provider_tool_credential_bytes(b"fixture", b""));
+    assert!(!provider_tool_credential_bytes(b"", b""));
+}

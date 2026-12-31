@@ -1,6 +1,6 @@
 use cma_conversation_service::provider_tool_policy::{
-    provider_tool_capability, provider_tool_response_chunk, provider_tool_response_head,
-    provider_tool_setup, provider_tool_target,
+    provider_tool_capability, provider_tool_credential_bytes, provider_tool_response_chunk,
+    provider_tool_response_head, provider_tool_setup, provider_tool_target,
 };
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -69,6 +69,27 @@ pub fn check_provider_tool_response_chunk(received: usize, chunk: usize) {
     assert(!overflow);
     let included = provider_tool_response_chunk(received, chunk);
     assert(included && chunk > 0 ==> received as int + chunk as int <= 4_194_304);
+}
+
+pub fn check_provider_tool_credential_bytes() {
+    let original = [b'x', b'z', b'k'];
+    let matched = [b'z', b'k'];
+    let absent = [b'k', b'z'];
+    let empty: [u8; 0] = [];
+    let last_window = provider_tool_credential_bytes(&original, &matched);
+    proof {
+        assert(matched@.len() == 2);
+        assert(original@.len() == 3);
+        assert(exists |i: int| 0 <= i && i + matched@.len() <= original@.len()
+            && #[trigger] original@.subrange(i, i + matched@.len() as int) == matched@) by {
+            assert(original@.subrange(1, 1 + matched@.len() as int) =~= matched@);
+        }
+    }
+    assert(last_window); // checks provider_tool_credential_bytes_rule with check_provider_tool_credential_bytes in provider_tool_credential_checks_every_nonempty_byte_window
+    let unmatched = provider_tool_credential_bytes(&original, &absent);
+    assert(!unmatched);
+    let no_value = provider_tool_credential_bytes(&original, &empty);
+    assert(!no_value);
 }
 
 }
