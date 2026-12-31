@@ -2493,6 +2493,8 @@ mod credential_material;
 
 #[path = "boundary/credential_provided.rs"]
 mod credential_provided;
+#[path = "boundary/credential_provenance.rs"]
+mod credential_provenance;
 
 #[path = "boundary/funding_wire.rs"]
 mod funding_wire;

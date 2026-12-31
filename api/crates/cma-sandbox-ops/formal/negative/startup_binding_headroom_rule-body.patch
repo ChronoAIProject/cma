@@ -1,0 +1,7 @@
+--- a/src/sandbox/reconciliation_checkpoint.rs
++++ b/src/sandbox/reconciliation_checkpoint.rs
+@@ -156,3 +156,3 @@
+     match headroom {
+-        Some(slots) if slots >= handles => BINDING_CONCURRENCY,
++        Some(slots) if slots > handles => BINDING_CONCURRENCY,
+         _ => 1,

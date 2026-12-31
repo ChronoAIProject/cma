@@ -1,0 +1,7 @@
+--- a/src/sandbox/reconciliation_checkpoint.rs
++++ b/src/sandbox/reconciliation_checkpoint.rs
+@@ -146,3 +146,3 @@
+ pub fn startup_page_end(items: usize, limit: u16, last: Option<&str>, next: Option<&str>) -> bool {
+-    items <= usize::from(limit) && (next.is_none() || (items != 0 && last == next))
++    items <= usize::from(limit) && (next.is_none() || (items != 0 && last.is_some()))
+ }

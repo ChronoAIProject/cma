@@ -31,6 +31,78 @@ use layer3_adapter::{
 type Page = StartupPage<ScopedCursor<String>>;
 
 #[test]
+fn startup_page_rejects_duplicate_and_foreign_rows() {
+    use cma_sandbox_ops::sandbox::reconciliation_checkpoint::startup_page_row;
+
+    let scope = WorkScope {
+        member_instance_id: "member",
+        protocol: 1,
+        placement_revision: 8,
+        buckets: &[7, 11],
+    };
+    assert!(startup_page_row(None, b"a", &scope, 7));
+    assert!(startup_page_row(Some(b"a"), b"ab", &scope, 11));
+    assert!(!startup_page_row(Some(b"a"), b"a", &scope, 7));
+    assert!(!startup_page_row(Some(b"ab"), b"a", &scope, 7));
+    assert!(!startup_page_row(Some(b"a"), b"b", &scope, 8));
+}
+
+#[test]
+fn startup_page_requires_the_actual_final_cursor() {
+    use cma_sandbox_ops::sandbox::reconciliation_checkpoint::startup_page_end;
+
+    assert!(startup_page_end(0, 1, Some("previous"), None));
+    assert!(!startup_page_end(0, 1, Some("previous"), Some("previous")));
+    assert!(startup_page_end(1, 1, Some("last"), Some("last")));
+    assert!(!startup_page_end(1, 1, Some("last"), Some("other")));
+    assert!(!startup_page_end(2, 1, Some("last"), None));
+}
+
+#[test]
+fn startup_page_validates_the_returned_rows_before_the_continuation() {
+    use cma_sandbox_ops::sandbox::reconciliation_loss_observation::validate_startup_page;
+    use layer2_core::{
+        sandbox::store::{Page, PageRequest},
+        sandbox_shard_id,
+    };
+
+    let (sandbox, _) = super::runtime_authority_fixture();
+    let id = sandbox.id.to_string();
+    let scope = WorkScope {
+        member_instance_id: "member",
+        protocol: 1,
+        placement_revision: 8,
+        buckets: &[sandbox_shard_id(&id)],
+    };
+    let request = PageRequest::new(1, None).unwrap();
+    let mut page = Page {
+        items: vec![sandbox.clone()],
+        next: Some(id.clone()),
+    };
+    validate_startup_page(&scope, &request, &page).unwrap();
+    page.next = Some("other".into());
+    let duplicate = PageRequest::new(1, Some(id)).unwrap();
+    assert!(matches!(
+        validate_startup_page(&scope, &duplicate, &page),
+        Err(SandboxStoreError::Corrupt(detail))
+            if detail == "startup binding page disagrees with its current shard scope"
+    ));
+    assert!(matches!(
+        validate_startup_page(&scope, &request, &page),
+        Err(SandboxStoreError::Corrupt(detail))
+            if detail == "startup binding page did not advance completely"
+    ));
+    let mut malformed = sandbox;
+    malformed.runtime.as_mut().unwrap().runtime_id.clear();
+    let error = malformed.validate().unwrap_err().to_string();
+    page.items = vec![malformed];
+    assert!(matches!(
+        validate_startup_page(&scope, &request, &page),
+        Err(SandboxStoreError::Corrupt(detail)) if detail == error
+    ));
+}
+
+#[test]
 fn startup_scope_requires_the_same_ordered_assignment() {
     use cma_sandbox_ops::sandbox::reconciliation_checkpoint::same_scope;
 
@@ -414,6 +486,8 @@ async fn startup_page_preserves_cursor_and_records_only_final_settlement() {
 
 #[derive(Debug, PartialEq, Eq)]
 enum LossCall {
+    Headroom(Vec<RuntimeHandle>),
+    Recover(SandboxId),
     Inspect(RuntimeHandle, u64, String, Option<String>),
     Termination(RuntimeHandle),
     Placement(SandboxId),
@@ -427,6 +501,28 @@ struct LossRecorder {
     inspection_delay: Duration,
     fallback_delay: Duration,
     foreign_image: bool,
+    headroom: Option<usize>,
+}
+
+#[async_trait::async_trait]
+impl cma_sandbox_ops::sandbox::reconciliation_loss_observation::StartupBindingAttempt
+    for LossRecorder
+{
+    fn current(&self) -> bool {
+        self.current
+    }
+
+    async fn recover(
+        &self,
+        _scope: &WorkScope<'_>,
+        sandbox: &layer2_core::sandbox::Sandbox,
+    ) -> Result<bool, SandboxStoreError> {
+        self.seen
+            .lock()
+            .unwrap()
+            .push(LossCall::Recover(sandbox.id.clone()));
+        Ok(true)
+    }
 }
 
 #[async_trait::async_trait]
@@ -475,6 +571,14 @@ impl RegisteredLossRecovery for LossRecorder {
 
 #[async_trait::async_trait]
 impl SandboxAdapter for LossRecorder {
+    fn startup_binding_headroom(&self, handles: &[RuntimeHandle]) -> Option<usize> {
+        self.seen
+            .lock()
+            .unwrap()
+            .push(LossCall::Headroom(handles.to_vec()));
+        self.headroom
+    }
+
     fn capabilities(&self) -> AdapterCapabilities {
         AdapterCapabilities::default()
     }
@@ -553,6 +657,101 @@ impl SandboxAdapter for LossRecorder {
     }
 }
 
+#[test]
+fn startup_binding_requires_headroom_for_every_independent_handle() {
+    use cma_sandbox_ops::reconciliation_startup_targets::binding_concurrency;
+
+    let (first, _) = super::runtime_authority_fixture();
+    let mut second = first.clone();
+    second.id = SandboxId("second".into());
+    second.lifecycle.home = None;
+    second.runtime.as_mut().unwrap().runtime_id = "second-handle".into();
+    for (headroom, limit) in [(None, 1), (Some(1), 1), (Some(2), 8), (Some(3), 8)] {
+        let port = LossRecorder {
+            seen: Mutex::new(Vec::new()),
+            current: true,
+            inspection_delay: Duration::ZERO,
+            fallback_delay: Duration::ZERO,
+            foreign_image: false,
+            headroom,
+        };
+        assert_eq!(binding_concurrency(&port, [&first, &first].into_iter()), 1);
+        assert!(port.seen.lock().unwrap().is_empty());
+        assert_eq!(
+            binding_concurrency(&port, [&first, &second].into_iter()),
+            limit
+        );
+        assert_eq!(
+            *port.seen.lock().unwrap(),
+            [LossCall::Headroom(vec![
+                RuntimeHandle::new("runtime-old"),
+                RuntimeHandle::new("second-handle"),
+            ])]
+        );
+    }
+}
+
+#[tokio::test]
+async fn startup_page_validates_before_headroom_and_recovery() {
+    use cma_sandbox_ops::sandbox::reconciliation_loss_observation::settle_startup_page;
+    use layer2_core::{
+        sandbox::store::{Page as StoredPage, PageRequest},
+        sandbox_shard_id,
+    };
+
+    let (sandbox, _) = super::runtime_authority_fixture();
+    let id = sandbox.id.to_string();
+    let scope = WorkScope {
+        member_instance_id: "member",
+        protocol: 1,
+        placement_revision: 8,
+        buckets: &[sandbox_shard_id(&id)],
+    };
+    let port = LossRecorder {
+        seen: Mutex::new(Vec::new()),
+        current: true,
+        inspection_delay: Duration::ZERO,
+        fallback_delay: Duration::ZERO,
+        foreign_image: false,
+        headroom: Some(1),
+    };
+    let request = PageRequest::new(1, None).unwrap();
+    let holds = BindingHolds::default();
+    let malformed = async {
+        Ok(StoredPage {
+            items: vec![sandbox.clone()],
+            next: Some("foreign".into()),
+        })
+    };
+    assert!(matches!(
+        settle_startup_page(&port, &holds, &scope, &request, malformed, &port).await,
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+    assert!(port.seen.lock().unwrap().is_empty());
+
+    let exact = async {
+        Ok(StoredPage {
+            items: vec![sandbox.clone()],
+            next: Some(id.clone()),
+        })
+    };
+    let result = settle_startup_page(&port, &holds, &scope, &request, exact, &port)
+        .await
+        .unwrap();
+    assert!(matches!(
+        result,
+        StartupPage::Settled { next: Some(cursor) }
+            if cursor.placement_revision == scope.placement_revision && cursor.after == id
+    ));
+    assert_eq!(
+        *port.seen.lock().unwrap(),
+        [
+            LossCall::Headroom(vec![RuntimeHandle::new("runtime-old")]),
+            LossCall::Recover(sandbox.id),
+        ]
+    );
+}
+
 #[tokio::test]
 async fn retained_inspection_uses_the_admitted_request_and_refuses_the_foreign_image() {
     let (sandbox, _) = super::runtime_authority_fixture();
@@ -566,6 +765,7 @@ async fn retained_inspection_uses_the_admitted_request_and_refuses_the_foreign_i
         inspection_delay: Duration::ZERO,
         fallback_delay: Duration::ZERO,
         foreign_image: true,
+        headroom: None,
     };
     let unexpected_error =
         |error| async move { panic!("unexpected provider error after inspection: {error}") };
@@ -635,6 +835,7 @@ async fn loss_checks_placement_before_writing_the_original_observation() {
         inspection_delay: Duration::ZERO,
         fallback_delay: Duration::ZERO,
         foreign_image: false,
+        headroom: None,
     };
     let target = || LossTarget {
         sandbox: &sandbox,
@@ -680,6 +881,7 @@ async fn loss_checks_placement_before_writing_the_original_observation() {
         inspection_delay: Duration::ZERO,
         fallback_delay: Duration::ZERO,
         foreign_image: false,
+        headroom: None,
     };
     assert!(matches!(
         recover_missing(&stale, &stale, Some((&stale, true)), target(), &scope).await,
@@ -709,6 +911,7 @@ async fn loss_fallback_deadline_includes_the_provider_observation() {
         inspection_delay: Duration::from_secs(1),
         fallback_delay: Duration::from_secs(8),
         foreign_image: false,
+        headroom: None,
     };
     let started = tokio::time::Instant::now();
     let result = recover_missing(

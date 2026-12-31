@@ -4,14 +4,27 @@ pub mod rules;
 use layer2_core::sandbox::Sandbox;
 use layer3_adapter::{
     agent_sandbox::{native_member_identity, NativePoolClaim},
-    RuntimeHandle,
+    RuntimeHandle, SandboxAdapter,
 };
+
+use crate::sandbox::reconciliation_checkpoint::startup_binding_limit;
 
 use rules::{
     startup_target_home, startup_target_runtime, startup_targets_disjoint, AmbiguousStartupTarget,
     StartupClaim, StartupHome, StartupHomeReceipt, StartupNativeHome, StartupPool, StartupRuntime,
     StartupTargetAlias,
 };
+
+// formal: blocked — Read provider headroom only for the independent target selector's exact handles, then apply startup_binding_limit. | reconciliation_loss::startup_binding_requires_headroom_for_every_independent_handle
+pub fn binding_concurrency<'a>(
+    adapter: &dyn SandboxAdapter,
+    sandboxes: impl Iterator<Item = &'a Sandbox>,
+) -> usize {
+    let Ok(handles) = independent(sandboxes) else {
+        return startup_binding_limit(0, None);
+    };
+    startup_binding_limit(handles.len(), adapter.startup_binding_headroom(&handles))
+}
 
 // formal: blocked — Legacy Sandbox and native handle parsing supply unfiltered observations; startup_target_runtime, startup_target_home and startup_targets_disjoint choose aliases and serial fallback. | startup_targets::startup_overlap_uses_all_actual_binding_aliases
 pub fn independent<'a>(

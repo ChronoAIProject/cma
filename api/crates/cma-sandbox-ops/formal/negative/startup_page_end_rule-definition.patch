@@ -1,0 +1,7 @@
+--- a/src/sandbox/reconciliation_checkpoint_spec.rs
++++ b/src/sandbox/reconciliation_checkpoint_spec.rs
+@@ -88,3 +88,3 @@
+     let continuation = next is None || (items > 0 && last is Some && last.unwrap()@ == next.unwrap()@);
+-    allowed <==> (items as int <= limit as int && continuation)
++    allowed || !(items as int <= limit as int && continuation)
+ }

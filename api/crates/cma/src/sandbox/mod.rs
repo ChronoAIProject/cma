@@ -63,7 +63,7 @@ pub(crate) use credential::RetirementAuthorityObservation;
 pub(crate) use credential::{
     CredentialCustodyError, CredentialError, CredentialIssuance, CredentialMaterial,
     CredentialRevocation, IssuanceIdentity, IssuanceState, ManagedSandboxCredentials,
-    OwnerTokenSource, SandboxCredentialController, SandboxCredentialCustody,
+    LegacySandboxCredentials, OwnerTokenSource, SandboxCredentialController, SandboxCredentialCustody,
 };
 #[cfg(test)]
 pub(crate) use live_agents::record_update_for_test;
@@ -155,8 +155,6 @@ pub(crate) use worker_tests::exercise_native_retirement_finality;
 pub(crate) use worker_tests::exercise_runtime_update_reopen_http;
 #[cfg(test)]
 pub(crate) use worker_tests::sealed_retirement_worker;
-
-pub(crate) mod legacy_credentials;
 
 #[cfg(test)]
 pub(crate) mod binding_lifecycle_test_support {

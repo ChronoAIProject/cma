@@ -142,7 +142,8 @@ pub(super) fn sandbox_credentials(
     authority: Option<&ManagedCredentialAuthority>,
 ) -> SandboxCredentials {
     use crate::sandbox::{
-        ManagedSandboxCredentials, SandboxCredentialController, UnavailableSandboxCredentials,
+        LegacySandboxCredentials, ManagedSandboxCredentials, SandboxCredentialController,
+        UnavailableSandboxCredentials,
     };
     let managed = authority.map(|authority| {
         let retirement_reauthorization = retirement_reauthorization(config, auth);
@@ -158,10 +159,7 @@ pub(super) fn sandbox_credentials(
         Some(managed) => managed.clone(),
         None => Arc::new(UnavailableSandboxCredentials),
     };
-    let controller = crate::sandbox::legacy_credentials::LegacySandboxCredentials::new(
-        ordinary,
-        stores.sandbox_model.clone(),
-    );
+    let controller = LegacySandboxCredentials::new(ordinary, stores.sandbox_model.clone());
     SandboxCredentials {
         controller,
         managed,

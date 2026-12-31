@@ -11,10 +11,13 @@ use layer2_core::{
     rfc3339_at,
     sandbox::{
         lifecycle::ActiveOpLease,
-        store::{SandboxRuntimeLossOutcome, SandboxRuntimeLossRequest, SandboxStoreError},
+        store::{
+            Page, PageRequest, SandboxRuntimeLossOutcome, SandboxRuntimeLossRequest,
+            SandboxStoreError,
+        },
         Sandbox,
     },
-    SandboxId,
+    sandbox_shard_id, SandboxId,
 };
 use layer3_adapter::{
     binding_diagnostics::{measure, Stage},
@@ -23,16 +26,87 @@ use layer3_adapter::{
 use tokio::time::Instant;
 
 use crate::{
+    reconciliation_binding_holds::BindingHolds,
     reconciliation_diagnostics, reconciliation_interruption,
     reconciliation_loss_observation::{loss_kind, LossObservation},
+    reconciliation_startup_batch::run as run_startup_batch,
+    reconciliation_startup_targets::binding_concurrency,
 };
 
+use super::reconciliation_checkpoint::{startup_page_end, startup_page_row};
 use super::reconciliation_loss_rules::{
     completed_loss_revision, handled_loss, registered_loss_publisher, retain_lost_binding,
-    startup_loss_page, StartupPage,
+    startup_loss_page, startup_page_progress, StartupPage, StartupPageProgress,
 };
 
 pub const STORE_STEP: Duration = Duration::from_secs(5);
+pub const PAGE_ADMISSION: Duration = Duration::from_secs(8);
+const PAGE_DISCOVERY: Duration = Duration::from_secs(12);
+
+#[async_trait::async_trait]
+pub trait StartupBindingAttempt: Send + Sync {
+    fn current(&self) -> bool;
+
+    async fn recover(
+        &self,
+        scope: &WorkScope<'_>,
+        sandbox: &Sandbox,
+    ) -> Result<bool, SandboxStoreError>;
+}
+
+// formal: blocked — Run discovery, admission clock and scoped attempt effects. The row, final cursor, headroom and drained progress use their proved rules. | reconciliation_loss::startup_page_validates_before_headroom_and_recovery
+pub async fn settle_startup_page(
+    adapter: &dyn SandboxAdapter,
+    holds: &BindingHolds,
+    scope: &WorkScope<'_>,
+    request: &PageRequest,
+    discover: impl Future<Output = Result<Page<Sandbox>, SandboxStoreError>>,
+    attempt: &dyn StartupBindingAttempt,
+) -> Result<StartupPage<ScopedCursor<String>>, SandboxStoreError> {
+    let page = bound_store_step(PAGE_DISCOVERY, "startup binding discovery", discover).await?;
+    if !attempt.current() {
+        return Ok(StartupPage::AuthorityLost);
+    }
+    validate_startup_page(scope, request, &page)?;
+    let limit = binding_concurrency(adapter, page.items.iter());
+    let _holds_report = holds.report_on_drop();
+    let admit_until = Instant::now() + PAGE_ADMISSION;
+    let report = run_startup_batch(
+        page.items.iter(),
+        limit,
+        || !attempt.current() || Instant::now() >= admit_until,
+        |sandbox| attempt.recover(scope, sandbox),
+    )
+    .await;
+    tracing::debug!(
+        placement_revision = scope.placement_revision,
+        started = report.started,
+        settled = report.settled,
+        deferred = report.deferred,
+        peak = report.peak,
+        "scoped binding page processed"
+    );
+    let after = match startup_page_progress(
+        attempt.current(),
+        report.error,
+        page.items.len(),
+        report.settled_prefix,
+        report.deferred,
+        page.next,
+    ) {
+        StartupPageProgress::AuthorityLost => return Ok(StartupPage::AuthorityLost),
+        StartupPageProgress::Error(error) => return Err(error),
+        StartupPageProgress::Retry => return Ok(StartupPage::Retry),
+        StartupPageProgress::ContinueAt(index) => Some(page.items[index].id.to_string()),
+        StartupPageProgress::Finished(next) => next,
+    };
+    Ok(StartupPage::Settled {
+        next: after.map(|after| ScopedCursor {
+            placement_revision: scope.placement_revision,
+            after,
+        }),
+    })
+}
 
 // formal: blocked — Tokio timeout forwards the store result or reports the elapsed step. | reconciliation_loss::loss_fallback_deadline_includes_the_provider_observation
 pub async fn bound_store_step<T>(
@@ -162,4 +236,41 @@ pub async fn scoped_binding_page(
     } else {
         port.recover_binding_page(cursor).await
     }
+}
+
+// formal: blocked — Run the proved row and continuation decisions around each aggregate validation, preserving row-first diagnostic precedence. | reconciliation_loss::startup_page_validates_the_returned_rows_before_the_continuation
+pub fn validate_startup_page(
+    scope: &WorkScope<'_>,
+    request: &PageRequest,
+    page: &Page<Sandbox>,
+) -> Result<(), SandboxStoreError> {
+    let mut previous = request.cursor.as_deref();
+    for sandbox in &page.items {
+        let id = sandbox.id.as_str();
+        if !startup_page_row(
+            previous.map(str::as_bytes),
+            id.as_bytes(),
+            scope,
+            sandbox_shard_id(id),
+        ) {
+            return Err(SandboxStoreError::Corrupt(
+                "startup binding page disagrees with its current shard scope".into(),
+            ));
+        }
+        sandbox
+            .validate()
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        previous = Some(id);
+    }
+    if !startup_page_end(
+        page.items.len(),
+        request.limit,
+        previous,
+        page.next.as_deref(),
+    ) {
+        return Err(SandboxStoreError::Corrupt(
+            "startup binding page did not advance completely",
+        ));
+    }
+    Ok(())
 }

@@ -53,6 +53,7 @@ pub mod credential_material_rules;
 pub mod credential_mint_result;
 pub mod credential_provided;
 pub mod credential_provided_rules;
+pub mod credential_provenance;
 pub mod funding;
 pub mod funding_rules;
 pub mod funding_wire_rules;

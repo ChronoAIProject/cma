@@ -1,5 +1,6 @@
 use super::{sandboxes::read_sandbox, MongoSandboxStore};
-use crate::sandbox::{legacy_credentials::SandboxCredentialProvenance, CredentialError};
+use crate::sandbox::CredentialError;
+use cma_sandbox_ops::credential_provenance::SandboxCredentialProvenance;
 use layer2_core::SandboxId;
 
 #[async_trait::async_trait]

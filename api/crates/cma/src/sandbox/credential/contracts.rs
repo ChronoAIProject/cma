@@ -1,6 +1,8 @@
 use crate::auth::{persistence::SecretValue, AuthState};
+use cma_sandbox_ops::credential_provenance::{run_with_ordinary_credential, SandboxCredentialProvenance};
 use cma_sandbox_ops::unavailable_credentials::UnavailableSandboxCredentials;
 use layer2_core::{sandbox::Sandbox, SandboxId, SubjectId};
+use std::sync::Arc;
 #[cfg(test)]
 use std::time::SystemTime;
 
@@ -228,5 +230,86 @@ impl SandboxCredentialController for UnavailableSandboxCredentials {
         _provider_key_id: &str,
     ) -> Result<(), CredentialError> {
         self.refuse()
+    }
+}
+
+pub(crate) struct LegacySandboxCredentials {
+    ordinary: Arc<dyn SandboxCredentialController>,
+    provenance: Arc<dyn SandboxCredentialProvenance>,
+}
+impl LegacySandboxCredentials {
+    // formal: no decision — Retain the original ordinary controller and provenance port.
+    pub(crate) fn new(
+        ordinary: Arc<dyn SandboxCredentialController>,
+        provenance: Arc<dyn SandboxCredentialProvenance>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            ordinary,
+            provenance,
+        })
+    }
+}
+#[async_trait::async_trait]
+impl SandboxCredentialController for LegacySandboxCredentials {
+    // formal: no decision — Forward the original Sandbox to the ordinary controller.
+    fn uses_retirement_reauthorization(&self, sandbox: &Sandbox) -> bool {
+        self.ordinary.uses_retirement_reauthorization(sandbox)
+    }
+
+    // formal: no decision — Read the exact Sandbox's provenance through the existing port.
+    async fn require_lifecycle_restore(&self, sandbox: &Sandbox) -> Result<(), CredentialError> {
+        self.provenance.require_ordinary(&sandbox.id).await
+    }
+    #[cfg(test)]
+    async fn issue(
+        &self,
+        sandbox: &Sandbox,
+        generation: u64,
+        now: SystemTime,
+    ) -> Result<CredentialMaterial, CredentialError> {
+        run_with_ordinary_credential(self.provenance.as_ref(), &sandbox.id, || {
+            self.ordinary.issue(sandbox, generation, now)
+        })
+        .await
+    }
+    // formal: core — Revoke only after the exact Sandbox's ordinary provenance succeeds. | credential_provenance::ordinary_credential_effect
+    async fn revoke(
+        &self,
+        sandbox: &Sandbox,
+        provider_key_id: &str,
+    ) -> Result<(), CredentialError> {
+        run_with_ordinary_credential(self.provenance.as_ref(), &sandbox.id, || {
+            self.ordinary.revoke(sandbox, provider_key_id)
+        })
+        .await
+    }
+    #[cfg(test)]
+    async fn settle_revocations(&self, sandbox: &Sandbox) -> Result<(), CredentialError> {
+        run_with_ordinary_credential(self.provenance.as_ref(), &sandbox.id, || {
+            self.ordinary.settle_revocations(sandbox)
+        })
+        .await
+    }
+    // formal: no decision — Forward the original read-only material coordinates.
+    async fn material(
+        &self,
+        sandbox_id: &SandboxId,
+        generation: u64,
+    ) -> Result<Option<CredentialMaterial>, CredentialError> {
+        self.ordinary.material(sandbox_id, generation).await
+    }
+    #[cfg(test)]
+    async fn custodied(
+        &self,
+        sandbox_id: &SandboxId,
+    ) -> Result<Vec<CredentialMaterial>, CredentialError> {
+        self.ordinary.custodied(sandbox_id).await
+    }
+    #[cfg(test)]
+    async fn forget(&self, sandbox_id: &SandboxId, generation: u64) -> Result<(), CredentialError> {
+        run_with_ordinary_credential(self.provenance.as_ref(), sandbox_id, || {
+            self.ordinary.forget(sandbox_id, generation)
+        })
+        .await
     }
 }

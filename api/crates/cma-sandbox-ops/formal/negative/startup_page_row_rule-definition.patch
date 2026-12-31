@@ -1,0 +1,7 @@
+--- a/src/sandbox/reconciliation_checkpoint_spec.rs
++++ b/src/sandbox/reconciliation_checkpoint_spec.rs
+@@ -80,3 +80,3 @@
+     } else {
+-        !allowed
++        true
+     }

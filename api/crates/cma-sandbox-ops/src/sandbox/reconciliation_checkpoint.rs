@@ -71,22 +71,7 @@ pub fn advance_checkpoint(
     let order = compare(left, right);
     #[cfg(verus_keep_ghost)]
     ::vstd::prelude::proof! {
-        use cma_types::content_digest::order::{first_difference, lex_less, symbol};
-        if !(order is Less) && lex_less(left@, right@) {
-            let i = choose|i: int| first_difference(left@, right@, i);
-            if order is Equal {
-                assert(left@ == right@);
-                assert(symbol(left@, i) == symbol(right@, i));
-            } else {
-                let j = choose|j: int| first_difference(right@, left@, j);
-                if i < j {
-                    assert(symbol(right@, i) == symbol(left@, i));
-                } else if j < i {
-                    assert(symbol(left@, j) == symbol(right@, j));
-                }
-            }
-            assert(false);
-        }
+        compare_reflects_less(left@, right@, order);
     }
     matches!(order, Ordering::Less)
 }
@@ -133,4 +118,43 @@ pub fn same_scope(expected: &WorkScope<'_>, observed: &WorkScope<'_>) -> bool {
     #[cfg(verus_keep_ghost)]
     ::vstd::prelude::proof! { assert(before@ =~= after@); }
     true
+}
+
+// Rule — A discovered row must advance past the previous ID and its canonical shard must be assigned to the startup scope.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures startup_page_row_rule(previous, id, scope, shard, allowed)))]
+pub fn startup_page_row(
+    previous: Option<&[u8]>,
+    id: &[u8],
+    scope: &WorkScope<'_>,
+    shard: u16,
+) -> bool {
+    if let Some(previous) = previous {
+        let order = compare(previous, id);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            compare_reflects_less(previous@, id@, order);
+        }
+        if !matches!(order, Ordering::Less) {
+            return false;
+        }
+    }
+    scope.accepts_placement(scope.placement_revision, shard, shard)
+}
+
+// Rule — The page must respect the requested limit and its optional continuation must identify its last returned row.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures startup_page_end_rule(items, limit, last, next, allowed)))]
+pub fn startup_page_end(items: usize, limit: u16, last: Option<&str>, next: Option<&str>) -> bool {
+    items <= usize::from(limit) && (next.is_none() || (items != 0 && last == next))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const BINDING_CONCURRENCY: usize = 8;
+
+// Rule — Parallel binding needs an actual headroom observation covering every independent runtime handle.
+#[cfg_attr(verus_keep_ghost, verus_spec(limit => ensures startup_binding_headroom_rule(handles, headroom, limit)))]
+pub fn startup_binding_limit(handles: usize, headroom: Option<usize>) -> usize {
+    match headroom {
+        Some(slots) if slots >= handles => BINDING_CONCURRENCY,
+        _ => 1,
+    }
 }

@@ -60,4 +60,35 @@ pub fn check_reconciliation_scope_rule(expected: &WorkScope<'_>, observed: &Work
     let unchanged = same_scope(expected, expected);
     assert(unchanged);
 }
+
+pub fn check_startup_page_row_rule(scope: &WorkScope<'_>, id: &[u8], shard: u16)
+    requires cma_sandbox_domain::placement::bucket_assignment_result(scope.buckets@, shard, true),
+{
+    let duplicate = startup_page_row(Some(id), id, scope, shard);
+    assert(!duplicate); // checks startup_page_row_rule with reconciliation_checkpoint_client::check_startup_page_row_rule in reconciliation_loss::startup_page_rejects_duplicate_and_foreign_rows
+    let first = startup_page_row(None, id, scope, shard);
+    assert(first);
+}
+
+pub fn check_startup_page_end_rule(last: &str, next: &str)
+    requires last@ != next@,
+{
+    let foreign = startup_page_end(1, 1, Some(last), Some(next));
+    assert(!foreign); // checks startup_page_end_rule with reconciliation_checkpoint_client::check_startup_page_end_rule in reconciliation_loss::startup_page_requires_the_actual_final_cursor
+    let exact = startup_page_end(1, 1, Some(last), Some(last));
+    assert(exact);
+    let empty = startup_page_end(0, 1, None, Some(next));
+    assert(!empty);
+    let oversized = startup_page_end(2, 1, Some(last), None);
+    assert(!oversized);
+}
+
+pub fn check_startup_binding_headroom_rule() {
+    let exact = startup_binding_limit(2, Some(2));
+    assert(exact == 8); // checks startup_binding_headroom_rule with reconciliation_checkpoint_client::check_startup_binding_headroom_rule in reconciliation_loss::startup_binding_requires_headroom_for_every_independent_handle
+    let short = startup_binding_limit(2, Some(1));
+    assert(short == 1);
+    let unknown = startup_binding_limit(0, None);
+    assert(unknown == 1);
+}
 }

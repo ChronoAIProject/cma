@@ -14,14 +14,16 @@ use layer2_core::{
     sandbox_shard_id, SandboxId,
 };
 use mongodb::{bson::Document, Collection};
-use std::{borrow::Cow, time::Duration};
+use std::borrow::Cow;
 use tokio::{sync::watch, time::Instant};
 
-use cma_sandbox_ops::reconciliation_startup_batch::run as run_startup_batch;
-use cma_sandbox_ops::reconciliation_startup_targets::independent;
+#[cfg(test)]
+use cma_sandbox_ops::reconciliation_startup_targets::binding_concurrency;
 use cma_sandbox_ops::sandbox::reconciliation_checkpoint::same_scope;
-use cma_sandbox_ops::sandbox::reconciliation_loss_rules::{
-    startup_page_progress, StartupPageProgress,
+#[cfg(test)]
+use cma_sandbox_ops::sandbox::reconciliation_checkpoint::BINDING_CONCURRENCY;
+use cma_sandbox_ops::sandbox::reconciliation_loss_observation::{
+    settle_startup_page, StartupBindingAttempt,
 };
 
 #[cfg(test)]
@@ -36,11 +38,10 @@ mod binding;
 #[path = "reconciliation_startup_targets_test_helpers.rs"]
 pub(super) mod targets;
 
-const BINDING_CONCURRENCY: usize = 8;
 const PAGE_SIZE: u16 = 32;
 const REVISION_CONFLICT_ATTEMPTS: usize = 3;
-const PAGE_ADMISSION: Duration = Duration::from_secs(8);
-const PAGE_DISCOVERY: Duration = Duration::from_secs(12);
+#[cfg(test)]
+use cma_sandbox_ops::sandbox::reconciliation_loss_observation::PAGE_ADMISSION;
 pub(super) use cma_sandbox_ops::sandbox::reconciliation_loss_observation::{
     bound_store_step, STORE_STEP,
 };
@@ -187,21 +188,12 @@ impl SandboxReconciler {
         .await
     }
 
+    #[cfg(test)]
     pub(in crate::sandbox) fn binding_concurrency<'a>(
         &self,
         sandboxes: impl Iterator<Item = &'a Sandbox>,
     ) -> usize {
-        match independent(sandboxes) {
-            Ok(handles)
-                if self
-                    .adapter
-                    .startup_binding_headroom(&handles)
-                    .is_some_and(|capacity| capacity >= handles.len()) =>
-            {
-                BINDING_CONCURRENCY
-            }
-            _ => 1,
-        }
+        binding_concurrency(self.adapter.as_ref(), sandboxes)
     }
 
     pub(super) async fn settle_discovered_binding_page(
@@ -212,49 +204,20 @@ impl SandboxReconciler {
         publisher: &dyn ScopedBindingStore,
         current: &(impl Fn() -> bool + Sync),
     ) -> Result<StartupPage, SandboxStoreError> {
-        let page = bound_store_step(PAGE_DISCOVERY, "startup binding discovery", discover).await?;
-        if !current() {
-            return Ok(StartupPage::AuthorityLost);
-        }
-        validate_page(scope, request, &page)?;
-        let limit = self.binding_concurrency(page.items.iter());
-        let _holds_report = self.binding_holds.report_on_drop();
-        let admit_until = Instant::now() + PAGE_ADMISSION;
-        let report = run_startup_batch(
-            page.items.iter(),
-            limit,
-            || !current() || Instant::now() >= admit_until,
-            |sandbox| self.recover_binding_candidate(scope, publisher, sandbox, current),
-        )
-        .await;
-        tracing::debug!(
-            placement_revision = scope.placement_revision,
-            started = report.started,
-            settled = report.settled,
-            deferred = report.deferred,
-            peak = report.peak,
-            "scoped binding page processed"
-        );
-        let after = match startup_page_progress(
-            current(),
-            report.error,
-            page.items.len(),
-            report.settled_prefix,
-            report.deferred,
-            page.next,
-        ) {
-            StartupPageProgress::AuthorityLost => return Ok(StartupPage::AuthorityLost),
-            StartupPageProgress::Error(error) => return Err(error),
-            StartupPageProgress::Retry => return Ok(StartupPage::Retry),
-            StartupPageProgress::ContinueAt(index) => Some(page.items[index].id.to_string()),
-            StartupPageProgress::Finished(next) => next,
+        let attempt = ReconcilerBindingAttempt {
+            reconciler: self,
+            publisher,
+            current,
         };
-        Ok(StartupPage::Settled {
-            next: after.map(|after| ScopedCursor {
-                placement_revision: scope.placement_revision,
-                after,
-            }),
-        })
+        settle_startup_page(
+            self.adapter.as_ref(),
+            &self.binding_holds,
+            scope,
+            request,
+            discover,
+            &attempt,
+        )
+        .await
     }
 
     pub(super) async fn recover_binding_candidate(
@@ -335,6 +298,29 @@ impl SandboxReconciler {
     }
 }
 
+struct ReconcilerBindingAttempt<'a> {
+    reconciler: &'a SandboxReconciler,
+    publisher: &'a dyn ScopedBindingStore,
+    current: &'a (dyn Fn() -> bool + Sync),
+}
+
+#[async_trait::async_trait]
+impl StartupBindingAttempt for ReconcilerBindingAttempt<'_> {
+    fn current(&self) -> bool {
+        (self.current)()
+    }
+
+    async fn recover(
+        &self,
+        scope: &WorkScope<'_>,
+        sandbox: &Sandbox,
+    ) -> Result<bool, SandboxStoreError> {
+        self.reconciler
+            .recover_binding_candidate(scope, self.publisher, sandbox, &self.current)
+            .await
+    }
+}
+
 pub(super) fn scope_is_current(
     routing: &DispatchRouting,
     scope: &WorkScope<'_>,
@@ -345,37 +331,6 @@ pub(super) fn scope_is_current(
             view.work_scope()
                 .is_some_and(|active| same_scope(scope, &active))
         })
-}
-
-fn validate_page(
-    scope: &WorkScope<'_>,
-    request: &PageRequest,
-    page: &Page<Sandbox>,
-) -> Result<(), SandboxStoreError> {
-    let mut previous = request.cursor.as_deref();
-    for sandbox in &page.items {
-        let id = sandbox.id.as_str();
-        if previous.is_some_and(|previous| previous >= id)
-            || scope.buckets.binary_search(&sandbox_shard_id(id)).is_err()
-        {
-            return Err(corrupt(
-                "startup binding page disagrees with its current shard scope",
-            ));
-        }
-        sandbox
-            .validate()
-            .map_err(|error| corrupt(&error.to_string()))?;
-        previous = Some(id);
-    }
-    if page.items.len() > usize::from(request.limit)
-        || page
-            .next
-            .as_deref()
-            .is_some_and(|next| page.items.is_empty() || previous != Some(next))
-    {
-        return Err(corrupt("startup binding page did not advance completely"));
-    }
-    Ok(())
 }
 
 #[cfg(test)]

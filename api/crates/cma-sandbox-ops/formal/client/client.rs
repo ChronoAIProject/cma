@@ -1008,6 +1008,8 @@ include!("credential_material_client.rs");
 
 #[path = "credential_provided_client.rs"]
 mod credential_provided_client;
+#[path = "credential_provenance_client.rs"]
+mod credential_provenance_client;
 
 include!("funding_wire.rs");
 
