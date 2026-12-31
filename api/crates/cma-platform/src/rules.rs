@@ -2699,3 +2699,133 @@ pub fn budget_error_from_wire_index(index: u32) -> Option<crate::budget::BudgetE
         _ => None,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarketplaceRevisionRefusal {
+    Overflow,
+    Discontinuity,
+}
+
+/// A Marketplace profile needs a published revision before scanning its history.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marketplace_publication_scan_rule(expected, result)))]
+pub fn marketplace_publication_scan_allowed(expected: u32) -> bool {
+    expected != 0
+}
+
+/// Continue at the exact next revision, refusing overflow before discontinuity.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marketplace_revision_step_rule(seen, observed, result)))]
+pub fn marketplace_revision_step(
+    seen: u32,
+    observed: u32,
+) -> Result<u32, MarketplaceRevisionRefusal> {
+    let next = seen
+        .checked_add(1)
+        .ok_or(MarketplaceRevisionRefusal::Overflow)?;
+    if next != observed {
+        return Err(MarketplaceRevisionRefusal::Discontinuity);
+    }
+    Ok(next)
+}
+
+/// The scanned revision count and latest publication timestamp must match the aggregate.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marketplace_publication_matches_rule(expected, seen, expected_at, latest_at, result)))]
+pub fn marketplace_publication_matches(
+    expected: u32,
+    seen: u32,
+    expected_at: Option<&str>,
+    latest_at: Option<&str>,
+) -> bool {
+    if expected != seen {
+        return false;
+    }
+    match (expected_at, latest_at) {
+        (Some(expected_at), Some(latest_at)) => expected_at == latest_at,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarketplaceVisibilityPlan {
+    Refuse,
+    ScanBeforeWrite,
+    WriteWithWarmupDisabled,
+    Write,
+}
+
+/// Internal profiles remain hidden, and publishing requires the revision scan.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marketplace_visibility_plan_rule(internal, kind, requested, result)))]
+pub fn marketplace_visibility_plan(
+    internal: bool,
+    kind: crate::profiles::MarketplaceKind,
+    requested: &str,
+) -> MarketplaceVisibilityPlan {
+    use crate::profiles::MarketplaceKind;
+    proof! { reveal_strlit("public"); }
+    if internal {
+        MarketplaceVisibilityPlan::Refuse
+    } else if requested == "public" {
+        MarketplaceVisibilityPlan::ScanBeforeWrite
+    } else if matches!(kind, MarketplaceKind::Sandbox) {
+        MarketplaceVisibilityPlan::WriteWithWarmupDisabled
+    } else {
+        MarketplaceVisibilityPlan::Write
+    }
+}
+
+/// Undisclosed internal, private, and retired profiles never form a public summary.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marketplace_public_row_rule(internal, visibility, retired, result)))]
+pub fn marketplace_public_row_visible(internal: bool, visibility: &str, retired: bool) -> bool {
+    proof! { reveal_strlit("public"); }
+    !internal && visibility == "public" && !retired
+}
+
+/// A publication timestamp is required for a nonzero revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marketplace_publication_metadata_rule(revision, published_at, result)))]
+pub fn marketplace_publication_metadata_matches(revision: u32, published_at: Option<&str>) -> bool {
+    (revision == 0) == published_at.is_none()
+}
+
+/// The returned revision must have the timestamp declared by its aggregate.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marketplace_publication_timestamp_rule(declared, observed, result)))]
+pub fn marketplace_publication_timestamp_matches(declared: Option<&str>, observed: &str) -> bool {
+    match declared {
+        Some(timestamp) => timestamp == observed,
+        None => false,
+    }
+}
+
+/// Use a directory label when one exists, otherwise retain the two public fallbacks.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marketplace_author_display_rule(label, owner, system_owner, result)))]
+pub fn marketplace_author_display<'a>(
+    label: Option<&'a str>,
+    owner: &str,
+    system_owner: &str,
+) -> &'a str {
+    proof! {
+        reveal_strlit("CMA");
+        reveal_strlit("Author unavailable");
+    }
+    if let Some(label) = label {
+        label
+    } else if owner == system_owner {
+        "CMA"
+    } else {
+        "Author unavailable"
+    }
+}
+
+/// Select the exact visible Profile address and public query values.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marketplace_public_lookup_rule(id, result)))]
+pub fn marketplace_public_lookup_values(id: &str) -> (&str, &'static str, bool) {
+    proof! { reveal_strlit("public"); }
+    (id, "public", true)
+}
+
+/// Preserve the distinct Profile and owner addresses in an owned lookup.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marketplace_owned_lookup_rule(id, owner, result)))]
+pub fn marketplace_owned_lookup_values<'a>(id: &'a str, owner: &'a str) -> (&'a str, &'a str) {
+    (id, owner)
+}

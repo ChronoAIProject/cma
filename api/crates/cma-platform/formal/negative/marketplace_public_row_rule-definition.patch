@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1494,3 +1494,3 @@
+ ) -> bool {
+-    visible <==> !(internal || retired || visibility@ != "public"@)
++    visible <==> (!(internal || retired || visibility@ != "public"@) || (visible && internal))
+ }

@@ -2350,4 +2350,108 @@ pub fn check_budget_error_from_wire_index(index: u32) {
     assert(platform == Some(PlatformExhausted) && outside is None);
 }
 
+pub fn check_marketplace_publication_scan(expected: u32) {
+    let allowed = marketplace_publication_scan_allowed(expected);
+    assert(expected == 0 ==> !allowed); // checks marketplace_publication_scan_rule with check_marketplace_publication_scan in operator::marketplace_publication_requires_contiguous_revisions
+    let first = marketplace_publication_scan_allowed(1);
+    assert(first);
+}
+
+pub fn check_marketplace_revision_step(seen: u32, observed: u32) {
+    let step = marketplace_revision_step(seen, observed);
+    assert(seen == u32::MAX ==> step == Err(MarketplaceRevisionRefusal::Overflow)); // checks marketplace_revision_step_rule with check_marketplace_revision_step in operator::marketplace_publication_requires_contiguous_revisions
+    let first = marketplace_revision_step(0, 1);
+    let gap = marketplace_revision_step(1, 3);
+    assert(first == Ok(1));
+    assert(gap == Err(MarketplaceRevisionRefusal::Discontinuity));
+}
+
+pub fn check_marketplace_publication_matches(
+    expected: u32, seen: u32, expected_at: Option<&str>, latest_at: Option<&str>,
+) {
+    let matches = marketplace_publication_matches(expected, seen, expected_at, latest_at);
+    assert(expected != seen ==> !matches); // checks marketplace_publication_matches_rule with check_marketplace_publication_matches in operator::marketplace_publication_requires_contiguous_revisions
+    let exact = marketplace_publication_matches(1, 1, Some("t"), Some("t"));
+    let missing = marketplace_publication_matches(1, 1, Some("t"), None);
+    assert(exact && !missing);
+}
+
+pub fn check_marketplace_visibility_plan(
+    internal: bool, kind: cma_platform::profiles::MarketplaceKind, visibility: &str,
+) {
+    use cma_platform::profiles::MarketplaceKind;
+    proof { reveal_strlit("public"); reveal_strlit("private"); }
+    let action = marketplace_visibility_plan(internal, kind, visibility);
+    assert(!internal && visibility@ == "public"@ ==> action is ScanBeforeWrite); // checks marketplace_visibility_plan_rule with check_marketplace_visibility_plan in operator::marketplace_visibility_requires_scan_and_disables_private_sandbox_warmup
+    let internal = marketplace_visibility_plan(true, MarketplaceKind::Agent, "public");
+    let public = marketplace_visibility_plan(false, MarketplaceKind::Sandbox, "public");
+    let private_sandbox = marketplace_visibility_plan(false, MarketplaceKind::Sandbox, "private");
+    let private_agent = marketplace_visibility_plan(false, MarketplaceKind::Agent, "private");
+    assert(internal is Refuse && public is ScanBeforeWrite);
+    assert(private_sandbox is WriteWithWarmupDisabled && private_agent is Write);
+}
+
+pub fn check_marketplace_public_row() {
+    proof { reveal_strlit("public"); reveal_strlit("private"); }
+    let internal = marketplace_public_row_visible(true, "public", false);
+    assert(!internal); // checks marketplace_public_row_rule with check_marketplace_public_row in operator::marketplace_publication_controls_the_public_row_and_author
+    let retired = marketplace_public_row_visible(false, "public", true);
+    let private = marketplace_public_row_visible(false, "private", false);
+    let public = marketplace_public_row_visible(false, "public", false);
+    assert(!retired && !private && public);
+}
+
+pub fn check_marketplace_publication_metadata() {
+    let pending = marketplace_publication_metadata_matches(0, Some("t"));
+    assert(!pending); // checks marketplace_publication_metadata_rule with check_marketplace_publication_metadata in operator::marketplace_publication_controls_the_public_row_and_author
+    let unpublished = marketplace_publication_metadata_matches(0, None);
+    let missing = marketplace_publication_metadata_matches(1, None);
+    let published = marketplace_publication_metadata_matches(1, Some("t"));
+    assert(unpublished && !missing && published);
+}
+
+pub fn check_marketplace_publication_timestamp() {
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("b");
+    }
+    let changed = marketplace_publication_timestamp_matches(Some("a"), "b");
+    assert(!changed); // checks marketplace_publication_timestamp_rule with check_marketplace_publication_timestamp in operator::marketplace_publication_controls_the_public_row_and_author
+    let matching = marketplace_publication_timestamp_matches(Some("a"), "a");
+    let missing = marketplace_publication_timestamp_matches(None, "a");
+    assert(matching && !missing);
+}
+
+pub fn check_marketplace_author_display(label: &str) {
+    proof {
+        reveal_strlit("system");
+        reveal_strlit("owner");
+        reveal_strlit("CMA");
+        reveal_strlit("Author unavailable");
+    }
+    let listed = marketplace_author_display(Some(label), "system", "system");
+    assert(listed@ == label@); // checks marketplace_author_display_rule with check_marketplace_author_display in operator::marketplace_publication_controls_the_public_row_and_author
+    let builtin = marketplace_author_display(None, "system", "system");
+    let absent = marketplace_author_display(None, "owner", "system");
+    assert(builtin@ == "CMA"@ && absent@ == "Author unavailable"@);
+}
+
+pub fn check_marketplace_public_lookup(id: &str) {
+    proof { reveal_strlit("public"); reveal_strlit("agp_a"); }
+    let filter = marketplace_public_lookup_values(id);
+    assert(filter.2); // checks marketplace_public_lookup_rule with check_marketplace_public_lookup in operator::marketplace_filters_keep_profile_and_owner_addresses
+    assert(filter.0@ == id@ && filter.1@ == "public"@);
+    let literal = marketplace_public_lookup_values("agp_a");
+    assert(literal.0@ == "agp_a"@ && literal.1@ == "public"@ && literal.2);
+}
+
+pub fn check_marketplace_owned_lookup(id: &str, owner: &str) {
+    proof { reveal_strlit("agp_a"); reveal_strlit("owner"); }
+    let filter = marketplace_owned_lookup_values(id, owner);
+    assert(filter.1@ == owner@); // checks marketplace_owned_lookup_rule with check_marketplace_owned_lookup in operator::marketplace_filters_keep_profile_and_owner_addresses
+    assert(filter.0@ == id@);
+    let literal = marketplace_owned_lookup_values("agp_a", "owner");
+    assert(literal.0@ == "agp_a"@ && literal.1@ == "owner"@);
+}
+
 }

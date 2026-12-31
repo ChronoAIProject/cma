@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1529,3 +1529,3 @@
+     &&& result.0@ == id@
+-    &&& result.1@ == owner@
++    &&& true
+ }

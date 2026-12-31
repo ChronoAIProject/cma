@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1455,3 +1455,3 @@
+ pub open spec fn marketplace_publication_scan_rule(expected: u32, allowed: bool) -> bool {
+-    allowed == (expected > 0)
++    (expected > 0 ==> allowed)
+ }

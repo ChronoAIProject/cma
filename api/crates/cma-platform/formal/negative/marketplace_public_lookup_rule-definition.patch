@@ -1,0 +1,6 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1522,3 +1522,2 @@
+     &&& result.1@ == "public"@
+-    &&& result.2
+ }

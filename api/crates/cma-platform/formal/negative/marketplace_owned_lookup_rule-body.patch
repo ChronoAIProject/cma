@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2829,3 +2829,3 @@
+ pub fn marketplace_owned_lookup_values<'a>(id: &'a str, owner: &'a str) -> (&'a str, &'a str) {
+-    (id, owner)
+-}
++    (id, id)
++}

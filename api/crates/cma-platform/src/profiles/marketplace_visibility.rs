@@ -13,12 +13,19 @@ use super::marketplace_support::{
 };
 use cma_kit_mongo::record_bson;
 
+use crate::rules::{
+    marketplace_publication_matches, marketplace_publication_scan_allowed,
+    marketplace_revision_step, marketplace_visibility_plan, operator_retirable_profile,
+    retirement_write_matched, MarketplaceRevisionRefusal, MarketplaceVisibilityPlan,
+};
+
 const VISIBILITY_ATTEMPTS: usize = 5;
 
 fn validation_error(error: ProfileError) -> MarketplaceError {
     MarketplaceError::Validation(error.code.into())
 }
 
+// formal: core — Scan the published revisions in order and apply the exact announcement and continuity checks. | rules::marketplace_revision_step
 async fn validate_revisions<B: MarketplaceReadBackend>(
     target: ProfileCollections<'_>,
     id: &str,
@@ -27,7 +34,7 @@ async fn validate_revisions<B: MarketplaceReadBackend>(
     bounds: ProfileCapacityBounds,
     scanner: &dyn PublicValueScanner,
 ) -> Result<(), MarketplaceError> {
-    if expected_revision == 0 {
+    if !marketplace_publication_scan_allowed(expected_revision) {
         return Err(MarketplaceError::Unpublished);
     }
     let mut documents = target
@@ -40,14 +47,15 @@ async fn validate_revisions<B: MarketplaceReadBackend>(
     let mut latest_published_at = None;
     while let Some(document) = documents.try_next().await.map_err(driver_error)? {
         let revision = decode_revision::<B>(target.kind, &document)?;
-        let next = seen.checked_add(1).ok_or_else(|| {
-            MarketplaceError::Corrupt("profile revision sequence overflowed".into())
+        let next = marketplace_revision_step(seen, revision.revision()).map_err(|error| {
+            let message = match error {
+                MarketplaceRevisionRefusal::Overflow => "profile revision sequence overflowed",
+                MarketplaceRevisionRefusal::Discontinuity => {
+                    "published profile revisions are not contiguous"
+                }
+            };
+            MarketplaceError::Corrupt(message.into())
         })?;
-        if revision.revision() != next {
-            return Err(MarketplaceError::Corrupt(
-                "published profile revisions are not contiguous".into(),
-            ));
-        }
         match &revision {
             StoredRevision::Agent(revision) => {
                 revision.content.validate().map_err(validation_error)?;
@@ -70,7 +78,12 @@ async fn validate_revisions<B: MarketplaceReadBackend>(
         seen = next;
         latest_published_at = Some(revision.published_at().to_string());
     }
-    if seen != expected_revision || latest_published_at.as_deref() != expected_published_at {
+    if !marketplace_publication_matches(
+        expected_revision,
+        seen,
+        expected_published_at,
+        latest_published_at.as_deref(),
+    ) {
         return Err(MarketplaceError::Corrupt(
             "profile publication metadata disagrees with its revisions".into(),
         ));
@@ -78,6 +91,7 @@ async fn validate_revisions<B: MarketplaceReadBackend>(
     Ok(())
 }
 
+// formal: core — Read exactly the requested owner and Profile coordinates before invoking the selected codec. | rules::marketplace_owned_lookup_values
 async fn owned_profile<B: MarketplaceReadBackend>(
     target: ProfileCollections<'_>,
     id: &str,
@@ -85,7 +99,7 @@ async fn owned_profile<B: MarketplaceReadBackend>(
 ) -> Result<(Document, StoredProfile), MarketplaceError> {
     let document = target
         .profiles
-        .find_one(doc! { "_id": id, "owner": owner.as_str() })
+        .find_one(super::lookup::marketplace_owned_filter(id, owner.as_str()))
         .await
         .map_err(driver_error)?
         .ok_or(MarketplaceError::NotFound)?;
@@ -93,6 +107,7 @@ async fn owned_profile<B: MarketplaceReadBackend>(
     Ok((document, profile))
 }
 
+// formal: core — Check the protected owner before reading, apply the verified scan and warmup actions, and require one matched update. | rules::marketplace_visibility_plan
 pub(super) async fn set_profile_visibility<B: MarketplaceReadBackend>(
     store: &B,
     owner: &SubjectId,
@@ -102,20 +117,20 @@ pub(super) async fn set_profile_visibility<B: MarketplaceReadBackend>(
     bounds: ProfileCapacityBounds,
     scanner: &dyn PublicValueScanner,
 ) -> Result<(), MarketplaceError> {
-    if owner.as_str() == SYSTEM_OWNER {
-        return Err(MarketplaceError::Forbidden);
-    }
+    operator_retirable_profile(owner.as_str(), SYSTEM_OWNER, MarketplaceError::Forbidden)?;
     let target = collections_for_locator(store, locator);
     for attempt in 0..VISIBILITY_ATTEMPTS {
         if attempt > 0 {
             tokio::task::yield_now().await;
         }
         let (document, profile) = owned_profile::<B>(target, locator.as_str(), owner).await?;
-        if profile.internal() {
+        let plan =
+            marketplace_visibility_plan(profile.internal(), locator.kind(), visibility.as_str());
+        if matches!(plan, MarketplaceVisibilityPlan::Refuse) {
             return Err(MarketplaceError::NotFound);
         }
         let publication = publication_metadata::<B>(&document)?;
-        if visibility == ProfileVisibility::Public {
+        if matches!(plan, MarketplaceVisibilityPlan::ScanBeforeWrite) {
             validate_revisions::<B>(
                 target,
                 locator.as_str(),
@@ -135,9 +150,7 @@ pub(super) async fn set_profile_visibility<B: MarketplaceReadBackend>(
             "updated_at": &updated_at,
             "record.updated_at": &updated_at,
         };
-        if matches!(locator, MarketplaceLocator::Sandbox(_))
-            && visibility != ProfileVisibility::Public
-        {
+        if matches!(plan, MarketplaceVisibilityPlan::WriteWithWarmupDisabled) {
             changed.insert("record.availability.warmup_enabled", false);
             // Older Profiles have no policy object; materialize all defaults.
             if let StoredProfile::Sandbox(profile) = &profile {
@@ -167,7 +180,7 @@ pub(super) async fn set_profile_visibility<B: MarketplaceReadBackend>(
             )
             .await
             .map_err(driver_error)?;
-        if result.matched_count == 1 {
+        if retirement_write_matched(result.matched_count) {
             return Ok(());
         }
     }

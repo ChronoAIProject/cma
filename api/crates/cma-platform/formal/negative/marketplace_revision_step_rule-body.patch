@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2724,3 +2724,3 @@
+         .ok_or(MarketplaceRevisionRefusal::Overflow)?;
+-    if next != observed {
++    if next < observed {
+         return Err(MarketplaceRevisionRefusal::Discontinuity);

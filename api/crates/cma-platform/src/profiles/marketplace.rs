@@ -222,6 +222,7 @@ impl<S: MarketplaceStore> MarketplaceService<S> {
         Self { store, enabled }
     }
 
+    // formal: core — Check the proved rollout flag before listing the store. | rules::require_marketplace_enabled
     pub async fn list(
         &self,
         query: &MarketplaceQuery,
@@ -230,6 +231,7 @@ impl<S: MarketplaceStore> MarketplaceService<S> {
         self.store.list_marketplace(query).await
     }
 
+    // formal: core — Check the proved rollout flag before reading the selected Profile. | rules::require_marketplace_enabled
     pub async fn read(
         &self,
         locator: &MarketplaceLocator,
@@ -238,6 +240,7 @@ impl<S: MarketplaceStore> MarketplaceService<S> {
         self.store.read_marketplace(locator).await
     }
 
+    // formal: core — Check the proved rollout flag before invoking the fork port. | rules::require_marketplace_enabled
     pub async fn fork(
         &self,
         owner: &SubjectId,
@@ -249,11 +252,13 @@ impl<S: MarketplaceStore> MarketplaceService<S> {
         self.store.fork_profile(owner, locator, revision, now).await
     }
 
+    // formal: core — Apply the proved rollout gate to the service flag. | rules::require_marketplace_enabled
     fn require_enabled(&self) -> Result<(), MarketplaceError> {
         crate::rules::require_marketplace_enabled(self.enabled, MarketplaceError::Disabled)
     }
 }
 
+// formal: core — Apply the exact trust rule to the owner and consumer IDs and the original revision digests. | rules::marketplace_trust
 pub fn require_trust_confirmation(
     owner: &SubjectId,
     consumer: &SubjectId,

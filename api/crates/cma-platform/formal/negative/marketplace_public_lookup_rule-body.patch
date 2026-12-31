@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2823,3 +2823,3 @@
+     proof! { reveal_strlit("public"); }
+-    (id, "public", true)
++    (id, "public", false)
+ }

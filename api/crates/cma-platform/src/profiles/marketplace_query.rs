@@ -170,6 +170,7 @@ pub(super) async fn list_marketplace<B: MarketplaceReadBackend>(
     Ok(MarketplacePage { items: rows, next })
 }
 
+// formal: core — Check the exact hold set before reading the Profile and its requested immutable revision. | rules::profile_revision_lookup_key
 async fn resolve_revision<B: MarketplaceReadBackend>(
     store: &B,
     kind: MarketplaceKind,
@@ -180,7 +181,7 @@ async fn resolve_revision<B: MarketplaceReadBackend>(
     let target = collections_for_kind(store, kind);
     let document = target
         .profiles
-        .find_one(doc! { "_id": id })
+        .find_one(super::lookup::profile_lookup_filter(id))
         .await
         .map_err(driver_error)?
         .ok_or_else(|| corrupt_reference("profile is missing"))?;
@@ -239,6 +240,7 @@ fn corrupt_reference(detail: &str) -> MarketplaceError {
     MarketplaceError::Corrupt(format!("referenced marketplace {detail}"))
 }
 
+// formal: core — Require the retained publication and check its exact timestamp before reading inherited revisions. | rules::marketplace_publication_timestamp_matches
 pub(super) async fn read_marketplace<B: MarketplaceReadBackend>(
     store: &B,
     locator: &MarketplaceLocator,
@@ -246,7 +248,7 @@ pub(super) async fn read_marketplace<B: MarketplaceReadBackend>(
     let target = collections_for_locator(store, locator);
     let (document, profile) = find_public_profile(store, target, locator.as_str()).await?;
     let publication = publication_metadata::<B>(&document)?;
-    if publication.revision == 0 {
+    if !crate::rules::marketplace_publication_scan_allowed(publication.revision) {
         return Err(MarketplaceError::NotFound);
     }
     let authors = store
@@ -260,7 +262,10 @@ pub(super) async fn read_marketplace<B: MarketplaceReadBackend>(
         })?;
     let summary = marketplace_summary::<B>(target.kind, &document, &authors)?;
     let revision = find_revision::<B>(target, locator.as_str(), publication.revision).await?;
-    if publication.published_at.as_deref() != Some(revision.published_at()) {
+    if !crate::rules::marketplace_publication_timestamp_matches(
+        publication.published_at.as_deref(),
+        revision.published_at(),
+    ) {
         return Err(MarketplaceError::Corrupt(
             "latest revision and publication time disagree".into(),
         ));

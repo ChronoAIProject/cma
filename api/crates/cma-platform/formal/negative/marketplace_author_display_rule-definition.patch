@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1512,3 +1512,3 @@
+ ) -> bool {
+-    &&& (label is Some ==> result@ == label->Some_0@)
++    &&& (label is Some ==> result@ == label->Some_0@ || result@ == "CMA"@)
+     &&& (label is None && owner@ == system_owner@ ==> result@ == "CMA"@)

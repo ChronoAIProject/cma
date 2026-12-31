@@ -1617,6 +1617,14 @@ async fn marketplace_fork_checks_rollout_before_calling_the_store() {
     let owner = SubjectId::new("consumer");
     let time = String::from("2026-01-02T03:04:05Z");
     let disabled = MarketplaceService::new(store.clone(), false);
+    assert!(matches!(
+        disabled.list(&MarketplaceQuery::default()).await,
+        Err(MarketplaceError::Disabled)
+    ));
+    assert!(matches!(
+        disabled.read(&locator).await,
+        Err(MarketplaceError::Disabled)
+    ));
     assert_eq!(
         disabled.fork(&owner, &locator, 7, time.clone()).await,
         Err(MarketplaceError::Disabled)
@@ -2011,5 +2019,135 @@ async fn budget_write_admission_requires_the_rollout_gates() {
             .unwrap()
             .revision,
         1
+    );
+}
+
+#[test]
+fn marketplace_publication_requires_contiguous_revisions() {
+    use cma_platform::rules::{
+        marketplace_publication_matches, marketplace_publication_scan_allowed,
+        marketplace_revision_step, MarketplaceRevisionRefusal,
+    };
+
+    assert!(!marketplace_publication_scan_allowed(0));
+    assert!(marketplace_publication_scan_allowed(1));
+    assert_eq!(marketplace_revision_step(0, 1), Ok(1));
+    assert_eq!(
+        marketplace_revision_step(u32::MAX - 1, u32::MAX),
+        Ok(u32::MAX)
+    );
+    assert_eq!(
+        marketplace_revision_step(u32::MAX, 0),
+        Err(MarketplaceRevisionRefusal::Overflow)
+    );
+    assert_eq!(
+        marketplace_revision_step(1, 3),
+        Err(MarketplaceRevisionRefusal::Discontinuity)
+    );
+    let start = Some("2026-01-02T03:04:05Z");
+    let later = Some("2026-01-02T03:04:06Z");
+    assert!(marketplace_publication_matches(2, 2, start, start));
+    assert!(!marketplace_publication_matches(2, 1, start, start));
+    assert!(!marketplace_publication_matches(2, 2, start, later));
+    assert!(!marketplace_publication_matches(2, 2, start, None));
+    assert!(marketplace_publication_matches(2, 2, None, None));
+}
+
+#[test]
+fn marketplace_visibility_requires_scan_and_disables_private_sandbox_warmup() {
+    use cma_platform::profiles::MarketplaceKind;
+    use cma_platform::rules::{marketplace_visibility_plan, MarketplaceVisibilityPlan};
+    use MarketplaceVisibilityPlan::{Refuse, ScanBeforeWrite, Write, WriteWithWarmupDisabled};
+
+    for kind in [
+        MarketplaceKind::Agent,
+        MarketplaceKind::Workspace,
+        MarketplaceKind::Sandbox,
+    ] {
+        for requested in ["public", "private"] {
+            assert_eq!(marketplace_visibility_plan(true, kind, requested), Refuse);
+        }
+        assert_eq!(
+            marketplace_visibility_plan(false, kind, "public"),
+            ScanBeforeWrite
+        );
+    }
+    assert_eq!(
+        marketplace_visibility_plan(false, MarketplaceKind::Agent, "private"),
+        Write
+    );
+    assert_eq!(
+        marketplace_visibility_plan(false, MarketplaceKind::Workspace, "private"),
+        Write
+    );
+    assert_eq!(
+        marketplace_visibility_plan(false, MarketplaceKind::Sandbox, "private"),
+        WriteWithWarmupDisabled
+    );
+}
+
+#[test]
+fn marketplace_publication_controls_the_public_row_and_author() {
+    use cma_platform::rules::{
+        marketplace_author_display, marketplace_public_row_visible,
+        marketplace_publication_metadata_matches, marketplace_publication_timestamp_matches,
+    };
+
+    assert!(marketplace_public_row_visible(false, "public", false));
+    assert!(!marketplace_public_row_visible(true, "public", false));
+    assert!(!marketplace_public_row_visible(false, "private", false));
+    assert!(!marketplace_public_row_visible(false, "public", true));
+
+    let receipt = "2026-12-31T09:00:00Z";
+    assert!(marketplace_publication_metadata_matches(0, None));
+    assert!(!marketplace_publication_metadata_matches(0, Some(receipt)));
+    assert!(marketplace_publication_metadata_matches(1, Some(receipt)));
+    assert!(!marketplace_publication_metadata_matches(1, None));
+    assert!(marketplace_publication_timestamp_matches(
+        Some(receipt),
+        receipt
+    ));
+    assert!(!marketplace_publication_timestamp_matches(None, receipt));
+    assert!(!marketplace_publication_timestamp_matches(
+        Some(receipt),
+        "2026-12-31T09:00:01Z",
+    ));
+
+    assert_eq!(
+        marketplace_author_display(Some("Author"), "system", "system"),
+        "Author"
+    );
+    assert_eq!(marketplace_author_display(None, "system", "system"), "CMA");
+    assert_eq!(
+        marketplace_author_display(None, "owner", "system"),
+        "Author unavailable"
+    );
+}
+
+#[test]
+fn marketplace_filters_keep_profile_and_owner_addresses() {
+    use cma_platform::rules::{marketplace_owned_lookup_values, marketplace_public_lookup_values};
+    assert_eq!(
+        marketplace_public_lookup_values("agp_a"),
+        ("agp_a", "public", true)
+    );
+    assert_eq!(
+        marketplace_owned_lookup_values("agp_a", "owner"),
+        ("agp_a", "owner")
+    );
+    assert_eq!(
+        marketplace_owned_lookup_values("owner", "agp_a"),
+        ("owner", "agp_a")
+    );
+
+    use cma_platform::profiles::lookup::{marketplace_owned_filter, marketplace_public_filter};
+    use mongodb::bson::{doc, Bson};
+    assert_eq!(
+        marketplace_public_filter("agp_a"),
+        doc! {"_id": "agp_a", "visibility": "public", "record.internal": {"$ne": true}, "retired_at": Bson::Null}
+    );
+    assert_eq!(
+        marketplace_owned_filter("wkp_a", "owner"),
+        doc! {"_id": "wkp_a", "owner": "owner"}
     );
 }

@@ -1,12 +1,14 @@
 //! Exact profile and immutable revision lookups.
 
 use mongodb::{
-    bson::{doc, Document},
+    bson::{doc, Bson, Document},
     Collection,
 };
 use serde::de::DeserializeOwned;
 
-use crate::rules::profile_revision_lookup_key;
+use crate::rules::{
+    marketplace_owned_lookup_values, marketplace_public_lookup_values, profile_revision_lookup_key,
+};
 
 use super::store::ProfileStoreError;
 
@@ -57,4 +59,21 @@ pub async fn get_revision<T: DeserializeOwned>(
         .find_one(profile_revision_lookup_filter(profile_id, revision))
         .await;
     decode_profile_lookup(row, decode)
+}
+
+// formal: core — Encode the verified public bounds with the original BSON retirement and internal selectors. | rules::marketplace_public_lookup_values
+pub fn marketplace_public_filter(id: &str) -> Document {
+    let (id, visibility, internal) = marketplace_public_lookup_values(id);
+    doc! {
+        "_id": id,
+        "visibility": visibility,
+        "record.internal": { "$ne": internal },
+        "retired_at": Bson::Null,
+    }
+}
+
+// formal: core — Bind the distinct Profile and owner coordinates to their BSON fields. | rules::marketplace_owned_lookup_values
+pub fn marketplace_owned_filter(id: &str, owner: &str) -> Document {
+    let (id, owner) = marketplace_owned_lookup_values(id, owner);
+    doc! { "_id": id, "owner": owner }
 }

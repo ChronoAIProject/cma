@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1465,3 +1465,3 @@
+         Err(MarketplaceRevisionRefusal::Overflow) => next > u32::MAX as int,
+-        Err(MarketplaceRevisionRefusal::Discontinuity) => next <= u32::MAX as int && next != observed as int,
++        Err(MarketplaceRevisionRefusal::Discontinuity) => next != observed as int,
+     }

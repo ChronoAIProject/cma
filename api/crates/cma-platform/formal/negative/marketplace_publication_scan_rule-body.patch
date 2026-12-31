@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2712,3 +2712,3 @@
+ pub fn marketplace_publication_scan_allowed(expected: u32) -> bool {
+-    expected != 0
++    expected > 1
+ }

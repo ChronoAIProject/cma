@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2738,3 +2738,3 @@
+ ) -> bool {
+-    if expected != seen {
++    if expected > seen {
+         return false;

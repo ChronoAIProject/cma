@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2787,3 +2787,3 @@
+ pub fn marketplace_publication_metadata_matches(revision: u32, published_at: Option<&str>) -> bool {
+-    (revision == 0) == published_at.is_none()
++    published_at.is_some()
+ }

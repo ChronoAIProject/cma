@@ -14,6 +14,7 @@ pub enum ProfileVisibility {
 }
 
 impl ProfileVisibility {
+    // formal: no decision — Return the wire tag of the original visibility variant.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Private => "private",

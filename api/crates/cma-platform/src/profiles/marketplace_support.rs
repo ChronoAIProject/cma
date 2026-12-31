@@ -5,11 +5,15 @@ use super::{
 };
 use cma_kit_mongo::unsigned;
 use cma_types::{StoreError, SubjectId};
-use mongodb::bson::{doc, Bson, Document};
+use mongodb::bson::{Bson, Document};
 use mongodb::Collection;
 use std::{collections::BTreeMap, sync::RwLock};
 
 use super::default_profiles::SYSTEM_OWNER;
+use crate::rules::{
+    marketplace_author_display, marketplace_public_row_visible,
+    marketplace_publication_metadata_matches, profile_publication_revision,
+};
 
 #[async_trait::async_trait]
 pub trait MarketplaceReadBackend: Sync {
@@ -218,6 +222,7 @@ pub(super) struct PublicationMetadata {
     pub published_at: Option<String>,
 }
 
+// formal: core — Decode the original BSON fields, apply the revision bounds, and require publication time exactly when a revision exists. | rules::marketplace_publication_metadata_matches
 pub(super) fn publication_metadata<B: MarketplaceReadBackend>(
     document: &Document,
 ) -> Result<PublicationMetadata, MarketplaceError> {
@@ -229,8 +234,9 @@ pub(super) fn publication_metadata<B: MarketplaceReadBackend>(
             unsigned(value, "last profile revision").map_err(MarketplaceError::Corrupt)
         })
         .and_then(|value| {
-            u32::try_from(value)
-                .map_err(|_| MarketplaceError::Corrupt("last profile revision is too large".into()))
+            profile_publication_revision(value).ok_or_else(|| {
+                MarketplaceError::Corrupt("last profile revision is too large".into())
+            })
         })?;
     let published_at = match document.get("latest_published_at") {
         Some(Bson::String(value)) => Some(value.clone()),
@@ -246,7 +252,7 @@ pub(super) fn publication_metadata<B: MarketplaceReadBackend>(
             ))
         }
     };
-    if (revision == 0) != published_at.is_none() {
+    if !marketplace_publication_metadata_matches(revision, published_at.as_deref()) {
         return Err(MarketplaceError::Corrupt(
             "profile revision and publication time disagree".into(),
         ));
@@ -257,61 +263,62 @@ pub(super) fn publication_metadata<B: MarketplaceReadBackend>(
     })
 }
 
+// formal: core — Require an exact public row and a published revision before producing the existing author label and public fields. | rules::marketplace_public_row_visible
 pub(super) fn marketplace_summary<B: MarketplaceReadBackend>(
     kind: MarketplaceKind,
     document: &Document,
     authors: &BTreeMap<String, String>,
 ) -> Result<MarketplaceSummary, MarketplaceError> {
     let profile = decode_profile::<B>(kind, document)?;
-    if profile.internal()
-        || profile.visibility() != ProfileVisibility::Public
-        || profile.retired_at().is_some()
-    {
+    if !marketplace_public_row_visible(
+        profile.internal(),
+        profile.visibility().as_str(),
+        profile.retired_at().is_some(),
+    ) {
         return Err(MarketplaceError::Corrupt(
             "marketplace query returned a hidden profile".into(),
         ));
     }
     let publication = publication_metadata::<B>(document)?;
-    let published_at = publication.published_at.ok_or_else(|| {
-        MarketplaceError::Corrupt("public profile has no published revision".into())
-    })?;
+    let published_at = crate::rules::require_bound_profile(
+        publication.published_at,
+        "public profile has no published revision",
+    )
+    .map_err(|reason| MarketplaceError::Corrupt(reason.into()))?;
     Ok(MarketplaceSummary {
         kind,
         id: profile.id().to_string(),
         name: profile.name().to_string(),
         description: profile.description().to_string(),
-        owner_display: authors
-            .get(profile.owner().as_str())
-            .cloned()
-            .unwrap_or_else(|| {
-                if profile.owner().as_str() == SYSTEM_OWNER {
-                    "CMA".into()
-                } else {
-                    "Author unavailable".into()
-                }
-            }),
+        owner_display: marketplace_author_display(
+            authors.get(profile.owner().as_str()).map(String::as_str),
+            profile.owner().as_str(),
+            SYSTEM_OWNER,
+        )
+        .to_string(),
         latest_revision: publication.revision,
         published_at,
         uses_count: profile.uses_count(),
     })
 }
 
+// formal: core — Refuse the exact Profile ID when it is in the observed hold roster. | rules::id_already_seen
 pub(super) fn refuse_held_profile<B: MarketplaceReadBackend>(
     store: &B,
     id: &str,
 ) -> Result<(), MarketplaceError> {
-    if store
+    let held = store
         .held_default_profiles()
         .read()
-        .expect("default Profile holds")
-        .iter()
-        .any(|held| held == id)
-    {
+        .expect("default Profile holds");
+    let ids: Vec<_> = held.iter().map(String::as_str).collect();
+    if crate::rules::id_already_seen(&ids, id) {
         return Err(MarketplaceError::NotFound);
     }
     Ok(())
 }
 
+// formal: core — Check the exact hold set, apply the public Profile filter and decode the returned profile. | rules::marketplace_public_lookup_values
 pub(super) async fn find_public_profile<B: MarketplaceReadBackend>(
     store: &B,
     target: ProfileCollections<'_>,
@@ -320,12 +327,7 @@ pub(super) async fn find_public_profile<B: MarketplaceReadBackend>(
     refuse_held_profile(store, id)?;
     let document = target
         .profiles
-        .find_one(doc! {
-            "_id": id,
-            "visibility": "public",
-            "record.internal": { "$ne": true },
-            "retired_at": Bson::Null,
-        })
+        .find_one(super::lookup::marketplace_public_filter(id))
         .await
         .map_err(driver_error)?
         .ok_or(MarketplaceError::NotFound)?;
@@ -333,6 +335,7 @@ pub(super) async fn find_public_profile<B: MarketplaceReadBackend>(
     Ok((document, profile))
 }
 
+// formal: core — Look up the same identifier and signed revision before decoding the returned row. | rules::profile_revision_lookup_key
 pub(super) async fn find_revision<B: MarketplaceReadBackend>(
     target: ProfileCollections<'_>,
     id: &str,
@@ -340,10 +343,7 @@ pub(super) async fn find_revision<B: MarketplaceReadBackend>(
 ) -> Result<StoredRevision, MarketplaceError> {
     let document = target
         .revisions
-        .find_one(doc! {
-            "profile_id": id,
-            "revision": i64::from(revision),
-        })
+        .find_one(super::lookup::profile_revision_lookup_filter(id, revision))
         .await
         .map_err(driver_error)?
         .ok_or(MarketplaceError::NotFound)?;

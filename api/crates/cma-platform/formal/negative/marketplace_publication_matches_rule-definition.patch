@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1476,3 +1476,3 @@
+     };
+-    matches == (expected == seen && dates_match)
++    matches == (expected == seen && dates_match) || (matches && seen > expected)
+ }

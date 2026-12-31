@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2769,3 +2769,3 @@
+     } else if requested == "public" {
+-        MarketplaceVisibilityPlan::ScanBeforeWrite
++        MarketplaceVisibilityPlan::Refuse
+     } else if matches!(kind, MarketplaceKind::Sandbox) {

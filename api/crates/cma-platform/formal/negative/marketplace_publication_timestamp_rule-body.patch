@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2794,3 +2794,3 @@
+     match declared {
+-        Some(timestamp) => timestamp == observed,
++        Some(_) => true,
+         None => false,

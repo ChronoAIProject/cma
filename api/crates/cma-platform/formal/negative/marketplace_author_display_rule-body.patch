@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2810,4 +2810,4 @@
+     }
+-    if let Some(label) = label {
+-        label
++    if let Some(_) = label {
++        "CMA"
+     } else if owner == system_owner {

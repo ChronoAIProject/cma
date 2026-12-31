@@ -1452,4 +1452,82 @@ pub open spec fn budget_error_from_wire_index_rule(index: u32, result: Option<cr
     &&& (result is None) == (index > 4)
 }
 
+pub open spec fn marketplace_publication_scan_rule(expected: u32, allowed: bool) -> bool {
+    allowed == (expected > 0)
+}
+
+pub open spec fn marketplace_revision_step_rule(
+    seen: u32, observed: u32, result: Result<u32, MarketplaceRevisionRefusal>,
+) -> bool {
+    let next = seen as int + 1;
+    match result {
+        Ok(revision) => revision as int == next && revision == observed,
+        Err(MarketplaceRevisionRefusal::Overflow) => next > u32::MAX as int,
+        Err(MarketplaceRevisionRefusal::Discontinuity) => next <= u32::MAX as int && next != observed as int,
+    }
+}
+
+pub open spec fn marketplace_publication_matches_rule(
+    expected: u32, seen: u32, expected_at: Option<&str>, latest_at: Option<&str>, matches: bool,
+) -> bool {
+    let dates_match = match expected_at {
+        Some(date) => latest_at is Some && latest_at->Some_0@ == date@,
+        None => latest_at is None,
+    };
+    matches == (expected == seen && dates_match)
+}
+
+pub open spec fn marketplace_visibility_plan_rule(
+    internal: bool,
+    kind: crate::profiles::MarketplaceKind,
+    requested: &str,
+    plan: MarketplaceVisibilityPlan,
+) -> bool {
+    &&& (plan is Refuse) == internal
+    &&& (plan is ScanBeforeWrite) == (!internal && requested@ == "public"@)
+    &&& (plan is WriteWithWarmupDisabled) == (!internal && requested@ != "public"@ && kind is Sandbox)
+    &&& (plan is Write) == (!internal && requested@ != "public"@ && !(kind is Sandbox))
+}
+
+pub open spec fn marketplace_public_row_rule(
+    internal: bool, visibility: &str, retired: bool, visible: bool,
+) -> bool {
+    visible <==> !(internal || retired || visibility@ != "public"@)
+}
+
+pub open spec fn marketplace_publication_metadata_rule(
+    revision: u32, published_at: Option<&str>, valid: bool,
+) -> bool {
+    valid <==> ((revision > 0) == (published_at is Some))
+}
+
+pub open spec fn marketplace_publication_timestamp_rule(
+    declared: Option<&str>, observed: &str, valid: bool,
+) -> bool {
+    valid <==> (declared is Some && declared->Some_0@ == observed@)
+}
+
+pub open spec fn marketplace_author_display_rule(
+    label: Option<&str>, owner: &str, system_owner: &str, result: &str,
+) -> bool {
+    &&& (label is Some ==> result@ == label->Some_0@)
+    &&& (label is None && owner@ == system_owner@ ==> result@ == "CMA"@)
+    &&& (label is None && owner@ != system_owner@ ==> result@ == "Author unavailable"@)
+}
+
+pub open spec fn marketplace_public_lookup_rule(
+    id: &str, result: (&str, &str, bool),
+) -> bool {
+    &&& result.0@ == id@
+    &&& result.1@ == "public"@
+    &&& result.2
+}
+
+pub open spec fn marketplace_owned_lookup_rule(
+    id: &str, owner: &str, result: (&str, &str),
+) -> bool {
+    &&& result.0@ == id@
+    &&& result.1@ == owner@
+}
+
 }

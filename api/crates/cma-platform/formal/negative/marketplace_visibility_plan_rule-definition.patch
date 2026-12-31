@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1485,4 +1485,4 @@
+ ) -> bool {
+-    &&& (plan is Refuse) == internal
+-    &&& (plan is ScanBeforeWrite) == (!internal && requested@ == "public"@)
++    &&& (plan is Refuse) ==> (internal || requested@ == "public"@)
++    &&& (plan is ScanBeforeWrite) ==> (!internal && requested@ == "public"@)
+     &&& (plan is WriteWithWarmupDisabled) == (!internal && requested@ != "public"@ && kind is Sandbox)

@@ -85,7 +85,7 @@ async fn marketplace_refuses_bad_pages_and_held_profiles_before_database_reads()
     let backend = MarketplaceFixture {
         profiles: database.collection("profiles"),
         revisions: database.collection("revisions"),
-        held_default_profiles: RwLock::new(vec!["agp_held".into()]),
+        held_default_profiles: RwLock::new(vec!["agp_other".into(), "agp_held".into()]),
     };
     let marketplace = MongoMarketplace::new(&backend);
     for (limit, cursor) in [(0, None), (51, None), (1, Some("invalid cursor".into()))] {
@@ -128,7 +128,7 @@ async fn marketplace_refuses_held_forks_and_system_owner_visibility_changes() {
     let backend = MarketplaceFixture {
         profiles: database.collection("profiles"),
         revisions: database.collection("revisions"),
-        held_default_profiles: RwLock::new(vec!["agp_held".into()]),
+        held_default_profiles: RwLock::new(vec!["agp_other".into(), "agp_held".into()]),
     };
     let marketplace = MongoMarketplace::new(&backend);
     let held = MarketplaceLocator::Agent(AgentProfileId("agp_held".into()));
