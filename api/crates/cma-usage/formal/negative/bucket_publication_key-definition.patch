@@ -2,4 +2,4 @@
 +++ b/src/allocation_bucket_publication_spec.rs
 @@ -277,1 +277,1 @@
 -    key == sandbox@ + seq![':'] + bucket_day_digits(day)
-+    key.len() == sandbox@.len() + 1 + bucket_day_digits(day).len()
++    day == 0 || key == sandbox@ + seq![':'] + bucket_day_digits(day)
