@@ -11,6 +11,8 @@ mod entity_tag;
 pub mod guild_permission_rules;
 mod http_problem;
 #[doc(hidden)]
+pub mod idempotency_guard;
+#[doc(hidden)]
 pub mod model_lineage;
 #[doc(hidden)]
 pub mod preference;

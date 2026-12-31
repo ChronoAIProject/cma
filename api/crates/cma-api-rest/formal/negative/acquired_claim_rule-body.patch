@@ -1,0 +1,7 @@
+--- a/src/idempotency_guard.rs
++++ b/src/idempotency_guard.rs
+@@ -25,3 +25,3 @@
+     match guard {
+-        IdempotencyGuard::Acquired { claim, .. } => Some(claim),
++        IdempotencyGuard::Acquired { .. } => None,
+         _ => None,

@@ -2106,3 +2106,77 @@ fn guild_launch_refusals_keep_their_public_status() {
         assert_eq!(guild_launch_status(refusal), expected);
     }
 }
+
+#[test]
+fn rest_guard_claim_borrows_only_the_acquired_claim() {
+    use cma_api_rest::idempotency_guard::{acquired_claim, IdempotencyGuard};
+
+    let acquired: IdempotencyGuard<&str, &str, &str> = IdempotencyGuard::Acquired {
+        store: "original store",
+        claim: "original claim",
+        replaced_expired: true,
+    };
+    assert_eq!(acquired_claim(&acquired), Some(&"original claim"));
+    let replay = IdempotencyGuard::<&str, &str, _>::Replay("original replay");
+    assert_eq!(acquired_claim(&replay), None);
+}
+
+#[test]
+fn rest_completion_uses_the_original_store_and_claim() {
+    use cma_api_rest::idempotency_guard::{completion_target, IdempotencyGuard};
+
+    let acquired: IdempotencyGuard<&str, u64, &str> = IdempotencyGuard::Acquired {
+        store: "original store",
+        claim: 172,
+        replaced_expired: false,
+    };
+    assert_eq!(completion_target(acquired), Some(("original store", 172)));
+    let fenced = IdempotencyGuard::<&str, u64, &str>::Fenced(
+        cma_api_rest::IdempotencyProblem::RecoveryRequired,
+    );
+    assert_eq!(completion_target(fenced), None);
+}
+
+#[test]
+fn rest_legacy_reservation_preserves_the_exact_fence() {
+    use cma_api_rest::{
+        idempotency_guard::{legacy_guard, IdempotencyGuard},
+        IdempotencyProblem,
+    };
+
+    let fenced = IdempotencyGuard::<u8, u64, &str>::Fenced(IdempotencyProblem::Pending);
+    assert!(matches!(
+        legacy_guard(fenced),
+        Err(IdempotencyProblem::Pending)
+    ));
+    let replay = IdempotencyGuard::<u8, u64, _>::Replay("original replay");
+    assert!(matches!(
+        legacy_guard(replay),
+        Ok(IdempotencyGuard::Replay("original replay"))
+    ));
+}
+
+#[test]
+fn rest_required_commands_stop_on_the_original_replay_or_refusal() {
+    use cma_api_rest::idempotency_guard::{fresh_guard, IdempotencyGuard};
+
+    let replay = IdempotencyGuard::<u8, u64, _>::Replay("original replay");
+    assert!(matches!(fresh_guard(Ok(replay)), Err("original replay")));
+    assert!(matches!(
+        fresh_guard::<u8, u64, _>(Err("original refusal")),
+        Err("original refusal")
+    ));
+    let acquired = IdempotencyGuard::<u8, u64, &str>::Acquired {
+        store: 7,
+        claim: 172,
+        replaced_expired: true,
+    };
+    assert!(matches!(
+        fresh_guard(Ok(acquired)),
+        Ok(IdempotencyGuard::Acquired {
+            store: 7,
+            claim: 172,
+            replaced_expired: true,
+        })
+    ));
+}

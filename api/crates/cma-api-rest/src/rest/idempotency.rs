@@ -13,6 +13,9 @@ use layer2_core::{Caller, OperationClaim, OperationStore, StoreError};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::idempotency_guard::{
+    acquired_claim, completion_target, fresh_guard, legacy_guard, IdempotencyGuard,
+};
 pub use crate::IdempotencyProblem;
 
 use super::{BodyProblem, RequestFailure};
@@ -36,6 +39,7 @@ pub(super) struct RequestBody<T> {
 }
 
 impl<T> RequestBody<T> {
+    // formal: no decision — Return the decoder outcome and original fingerprint.
     pub(super) fn into_parts(self) -> (Result<T, BodyProblem>, [u8; 32]) {
         (self.value, self.fingerprint)
     }
@@ -44,6 +48,7 @@ impl<T> RequestBody<T> {
         self.value.as_ref().ok()
     }
 
+    // formal: no decision — Borrow the captured optional creation evidence.
     pub(super) fn creation_digest(&self) -> Option<&str> {
         self.creation_digest.as_deref()
     }
@@ -56,6 +61,7 @@ where
 {
     type Rejection = BodyProblem;
 
+    // formal: core — Read or refuse the body using the original media and key observations. | request_rules::read_idempotent_body
     async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
         let capture_creation = request
             .extensions()
@@ -107,10 +113,12 @@ impl IdempotencyKey {
         self.0.as_deref()
     }
     /// Durable domain ledgers own their receipts and retain keys permanently.
+    // formal: core — Return the exact required key or the missing-key refusal. | request_rules::require_idempotency_key
     pub fn into_required_value(self) -> Result<String, IdempotencyProblem> {
         crate::require_idempotency_key(self.0)
     }
 
+    // formal: core — Keep the exact owned wrapper after checking that its key is present. | request_rules::require_idempotency_key
     pub(super) fn required(self) -> Result<Self, IdempotencyProblem> {
         crate::require_idempotency_key(self.0.as_ref())?;
         Ok(self)
@@ -136,6 +144,7 @@ where
 {
     type Rejection = IdempotencyProblem;
 
+    // formal: core — Select the exact first idempotency header and reject a repeat before validating the key. | request_rules::idempotency_header
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
         let mut values = parts.headers.get_all(IDEMPOTENCY_KEY).iter();
         let first = values.next().map(HeaderValue::as_bytes);
@@ -164,22 +173,12 @@ where
     }
 }
 
-/// The result of inspecting an optional operation key.
-pub(super) enum Idempotency {
-    Unkeyed,
-    Acquired {
-        store: Arc<dyn OperationStore>,
-        claim: OperationClaim,
-        replaced_expired: bool,
-    },
-    Replay(Response),
-    /// A newer domain ledger may prove acceptance without repeating execution.
-    /// Generic legacy commands continue returning their original refusal.
-    Fenced(IdempotencyProblem),
-}
+/// The REST store, durable claim and retained response of one operation.
+pub(super) type Idempotency = IdempotencyGuard<Arc<dyn OperationStore>, OperationClaim, Response>;
 
-impl Idempotency {
+impl IdempotencyGuard<Arc<dyn OperationStore>, OperationClaim, Response> {
     /// Reserve a key, identify a duplicate, or leave an unkeyed request alone.
+    // formal: core — Return the exact retained guard or the legacy fenced refusal. | idempotency_guard::legacy_guard
     pub(super) async fn begin(
         key: IdempotencyKey,
         store: Arc<dyn OperationStore>,
@@ -187,14 +186,13 @@ impl Idempotency {
         operation: impl Into<String>,
         fingerprint: [u8; 32],
     ) -> Result<Self, Response> {
-        match Self::begin_recoverable(key, store, caller, operation, fingerprint).await? {
-            Self::Fenced(problem) => Err(problem.into_response()),
-            other => Ok(other),
-        }
+        let guard = Self::begin_recoverable(key, store, caller, operation, fingerprint).await?;
+        legacy_guard(guard).map_err(IntoResponse::into_response)
     }
 
     /// Inspect the existing outer receipt before consulting an additive ledger.
     /// Pending/recovery never grants permission to run the command again.
+    // formal: core — Reserve the original claim for a keyed request and follow the proved store outcome. | reservation::stored_reservation_action
     pub(super) async fn begin_recoverable(
         key: IdempotencyKey,
         store: Arc<dyn OperationStore>,
@@ -235,23 +233,23 @@ impl Idempotency {
         })
     }
 
+    // formal: core — Borrow only the original claim of the acquired guard. | idempotency_guard::acquired_claim
     pub(super) fn claim(&self) -> Option<&OperationClaim> {
-        match self {
-            Self::Acquired { claim, .. } => Some(claim),
-            _ => None,
-        }
+        acquired_claim(self)
     }
 
     /// Consume an acquired guard whose durable completion was already sealed
     /// atomically inside the domain command reservation transaction.
+    // formal: no decision — Consume the guard already completed by the domain.
     pub(super) fn mark_completed(self) {
         let _ = self;
     }
 
     /// Record a pre-encoded outcome for an acquired operation and return the
     /// matching response to the caller.
+    // formal: core — Complete only the exact acquired store and claim. | idempotency_guard::completion_target
     pub(super) async fn finish_encoded(self, response: Response, outcome: Vec<u8>) -> Response {
-        let Self::Acquired { store, claim, .. } = self else {
+        let Some((store, claim)) = completion_target(self) else {
             return response;
         };
         if let Err(error) = store.complete(&claim, outcome).await {
@@ -261,12 +259,13 @@ impl Idempotency {
     }
 
     /// Record the result of an acquired operation and return it to the caller.
+    // formal: core — Encode only when this guard holds the original acquired claim. | idempotency_guard::acquired_claim
     pub(super) async fn finish<E>(self, result: Result<Response, E>) -> Response
     where
         E: IntoResponse,
     {
         let response = result.unwrap_or_else(IntoResponse::into_response);
-        if !matches!(self, Self::Acquired { .. }) {
+        if acquired_claim(&self).is_none() {
             return response;
         }
         let (response, outcome) = match encode_response(response).await {
@@ -279,6 +278,7 @@ impl Idempotency {
 
 /// Begin one required, body-fingerprinted command and derive confirmation
 /// evidence from its operation key without retaining the key itself.
+// formal: core — Require the key before body processing and stop on the original replay or refusal. | idempotency_guard::fresh_guard
 pub(super) async fn required_command<T: DeserializeOwned>(
     key: IdempotencyKey,
     store: Arc<dyn OperationStore>,
@@ -294,15 +294,12 @@ pub(super) async fn required_command<T: DeserializeOwned>(
         Ok(body) => body.into_parts(),
         Err(error) => return Err(RequestFailure::from(error).into_response()),
     };
-    let guard = match Idempotency::begin(key, store, caller, operation, fingerprint).await {
-        Ok(Idempotency::Replay(response)) => return Err(response),
-        Ok(guard) => guard,
-        Err(response) => return Err(response),
-    };
+    let guard = fresh_guard(Idempotency::begin(key, store, caller, operation, fingerprint).await)?;
     Ok((guard, body, confirmation_hash))
 }
 
 /// Begin a required command whose route deliberately has no request body.
+// formal: core — Reserve the empty request with the same replay and refusal routing. | idempotency_guard::fresh_guard
 pub(super) async fn required_empty_command(
     key: IdempotencyKey,
     store: Arc<dyn OperationStore>,
@@ -311,11 +308,7 @@ pub(super) async fn required_empty_command(
 ) -> Result<Idempotency, Response> {
     let key = key.required().map_err(IntoResponse::into_response)?;
     let fingerprint = Sha256::digest([]).into();
-    match Idempotency::begin(key, store, caller, operation, fingerprint).await {
-        Ok(Idempotency::Replay(response)) => Err(response),
-        Ok(guard) => Ok(guard),
-        Err(response) => Err(response),
-    }
+    fresh_guard(Idempotency::begin(key, store, caller, operation, fingerprint).await)
 }
 
 #[derive(Serialize, Deserialize)]

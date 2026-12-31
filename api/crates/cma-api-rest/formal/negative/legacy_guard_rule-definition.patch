@@ -1,0 +1,7 @@
+--- a/src/idempotency_guard_spec.rs
++++ b/src/idempotency_guard_spec.rs
+@@ -30,3 +30,3 @@
+     &&& (if let IdempotencyGuard::Fenced(refusal) = guard {
+-        result == Err(refusal)
++        result.is_err()
+     } else {

@@ -113,6 +113,10 @@ const TOOL_PROBLEMS: cma_api_tools::ProblemRenderer = cma_api_tools::ProblemRend
 };
 
 #[cfg(test)]
+#[path = "../../cma-api-rest/src/idempotency_guard.rs"]
+mod idempotency_guard;
+
+#[cfg(test)]
 use cma_api_rest::{
     guild_permission_rules, identity_custody, previous_conflict, request_preferences,
     tool_exit_codes, trigger_button_rules, trigger_publish_rules, ResponseBinding,

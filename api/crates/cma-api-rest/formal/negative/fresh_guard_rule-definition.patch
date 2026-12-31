@@ -1,0 +1,7 @@
+--- a/src/idempotency_guard_spec.rs
++++ b/src/idempotency_guard_spec.rs
+@@ -49,3 +49,3 @@
+     &&& (if let Some(response) = replayed {
+-        result == Err(response)
++        result.is_err()
+     } else {

@@ -1,0 +1,7 @@
+--- a/src/idempotency_guard_spec.rs
++++ b/src/idempotency_guard_spec.rs
+@@ -7,3 +7,3 @@
+     &&& (if let IdempotencyGuard::Acquired { claim, .. } = guard {
+-        result == Some(claim)
++        result.is_some()
+     } else {

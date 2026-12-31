@@ -1,0 +1,7 @@
+--- a/src/idempotency_guard.rs
++++ b/src/idempotency_guard.rs
+@@ -45,3 +45,3 @@
+     match guard {
+-        IdempotencyGuard::Fenced(problem) => Err(problem),
++        IdempotencyGuard::Fenced(problem) => Ok(IdempotencyGuard::Fenced(problem)),
+         other => Ok(other),

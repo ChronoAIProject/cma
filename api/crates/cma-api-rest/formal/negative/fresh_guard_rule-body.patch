@@ -1,0 +1,8 @@
+--- a/src/idempotency_guard.rs
++++ b/src/idempotency_guard.rs
+@@ -56,3 +56,4 @@
+     match observed {
+-        Ok(IdempotencyGuard::Replay(response)) | Err(response) => Err(response),
++        Ok(IdempotencyGuard::Replay(response)) => Ok(IdempotencyGuard::Replay(response)),
++        Err(response) => Err(response),
+         Ok(guard) => Ok(guard),
