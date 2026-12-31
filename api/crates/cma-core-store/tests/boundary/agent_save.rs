@@ -4,7 +4,8 @@ use cma_core_store::sandbox_storage::agent_records::{
     agent_document, agent_replacement_fields, AgentRowRepairs,
 };
 use cma_core_store::sandbox_storage::agent_save::rules::{
-    agent_save_route, agent_save_terms, stored_list, AgentChange, AgentSaveRoute,
+    agent_save_route, agent_save_terms, cleanup_parent, stored_list, AgentChange, AgentSaveRoute,
+    CleanupParent,
 };
 use cma_core_store::sandbox_storage::agent_save::OwnerScope;
 use cma_core_store::sandbox_transactions::ApplyError;
@@ -170,6 +171,17 @@ fn only_an_unowned_save_without_new_work_is_plain() {
             owner_scoped,
         });
         assert_eq!(route, expected, "{bits:03b}");
+    }
+}
+
+#[test]
+fn only_a_refusing_sandbox_ends_a_save() {
+    for (accepted, parent) in [
+        (None, CleanupParent::Admits),
+        (Some(true), CleanupParent::Admits),
+        (Some(false), CleanupParent::Refuses),
+    ] {
+        assert_eq!(cleanup_parent(accepted), parent);
     }
 }
 

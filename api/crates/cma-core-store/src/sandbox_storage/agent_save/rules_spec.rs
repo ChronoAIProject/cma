@@ -7,6 +7,13 @@ pub open spec fn agent_save_route_rule(change: AgentChange, route: AgentSaveRout
     }
 }
 
+pub open spec fn cleanup_parent_rule(accepted: Option<bool>, parent: CleanupParent) -> bool {
+    match parent {
+        CleanupParent::Admits => accepted is None || accepted == Some(true),
+        CleanupParent::Refuses => accepted == Some(false),
+    }
+}
+
 pub open spec fn agent_save_terms_rule(terms: AgentSaveTerms) -> bool {
     &&& terms.lineage@[0].0@ == "owner"@ && terms.lineage@[0].1@ == "record.owner"@
     &&& terms.lineage@[1].0@ == "sandbox_id"@ && terms.lineage@[1].1@ == "record.sandbox_id"@

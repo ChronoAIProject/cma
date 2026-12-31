@@ -42,6 +42,23 @@ pub fn agent_save_route(change: AgentChange) -> AgentSaveRoute {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CleanupParent {
+    Admits,
+    /// The Sandbox takes no new cleanup work, because it retires.
+    Refuses,
+}
+
+/// Rule — A save without new cleanup work asks no Sandbox. A save with such work goes on only when its Sandbox has accepted it.
+#[cfg_attr(verus_keep_ghost, verus_spec(parent => ensures cleanup_parent_rule(accepted, parent)))]
+pub fn cleanup_parent(accepted: Option<bool>) -> CleanupParent {
+    match accepted {
+        Some(false) => CleanupParent::Refuses,
+        Some(true) | None => CleanupParent::Admits,
+    }
+}
+
 /// The fields that a save compares beside the identity, the version, the revision and the log position.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct AgentSaveTerms {

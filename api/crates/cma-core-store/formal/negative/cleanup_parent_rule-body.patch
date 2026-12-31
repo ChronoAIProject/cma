@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/agent_save/rules.rs
++++ b/src/sandbox_storage/agent_save/rules.rs
+@@ -56,3 +56,3 @@
+     match accepted {
+-        Some(false) => CleanupParent::Refuses,
++        Some(false) => CleanupParent::Admits,
+         Some(true) | None => CleanupParent::Admits,

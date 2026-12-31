@@ -38,7 +38,10 @@ use crate::worktrees::rules::{cas_matched_one, permits_save};
 use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 
 pub mod rules;
-use rules::{agent_save_route, agent_save_terms, stored_list, AgentChange, AgentSaveRoute};
+use rules::{
+    agent_save_route, agent_save_terms, cleanup_parent, stored_list, AgentChange, AgentSaveRoute,
+    CleanupParent,
+};
 
 /// A session with the admission that its owner needs for a write.
 pub type AdmittedSession = (GuardedSession, Option<AdmittedTransaction>);
@@ -169,7 +172,7 @@ impl CoreStore {
         }
     }
 
-    // formal: blocked — Fence the owner, then the Sandbox of new cleanup work, then replace the Agent. | MongoDB driver and the caller's fence | Each step ends the round when it fails. A Sandbox that takes no new work refuses the save. | agent_save::a_save_under_an_owner_is_fenced_before_the_write
+    // formal: core — Fence the owner, then the Sandbox of new cleanup work, then replace the Agent. | MongoDB driver and the caller's fence | Each step ends the round when it fails. A refusal of the Sandbox is a conflict. | sandbox_storage::agent_save::rules::cleanup_parent
     async fn save_in_transaction<C: Sync>(
         &self,
         write: &AgentWrite<'_>,
@@ -180,11 +183,15 @@ impl CoreStore {
         let started = start_transaction(&mut *session).await;
         started.map_err(ApplyError::Driver)?;
         (owner.fence)(owner.store, write.id, &mut *session).await?;
-        if let Some(parent) = parent {
-            let fence = self.fence_retirement_obligation(parent.as_str(), &mut *session, query);
-            if !fence.await.map_err(ApplyError::Driver)? {
-                return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+        let accepted = match parent {
+            None => None,
+            Some(parent) => {
+                let fence = self.fence_retirement_obligation(parent.as_str(), &mut *session, query);
+                Some(fence.await.map_err(ApplyError::Driver)?)
             }
+        };
+        if let CleanupParent::Refuses = cleanup_parent(accepted) {
+            return Err(ApplyError::Domain(SandboxStoreError::Conflict));
         }
         let (observed, update) = (write.observed.clone(), write.update.clone());
         let agents = self.agents();

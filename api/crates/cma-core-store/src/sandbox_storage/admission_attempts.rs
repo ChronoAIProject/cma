@@ -35,9 +35,9 @@ use crate::CoreStore;
 pub mod rules;
 use rules::{
     admission_attempt_end, admission_attempt_terms, admission_commit_step, first_health_request,
-    prepared_lease_pause, refused_admission_step, serving_lane, settled_commit, AdmissionAttempt,
-    AdmissionCommit, AdmissionStep, AttemptEnd, AttemptedAdmission, RefusedAdmission,
-    SettledCommit, StoredAdmission,
+    prepared_lease_pause, read_back_source, refused_admission_step, serving_lane, settled_commit,
+    AdmissionAttempt, AdmissionCommit, AdmissionStep, AttemptEnd, AttemptedAdmission,
+    ReadBackSource, RefusedAdmission, SettledCommit, StoredAdmission,
 };
 
 /// Why an attempt did not write its Sandbox. `H` names a prepared Sandbox whose health proof is due.
@@ -67,6 +67,14 @@ impl AdmissionReceipt {
         match self {
             Self::Created { sandbox, .. } => SandboxAdmissionResult::Created(sandbox),
             Self::Existing(sandbox) => SandboxAdmissionResult::Existing(sandbox),
+        }
+    }
+
+    // formal: blocked — Name the two rows that the attempt wrote. | Layer 2 | An existing admission has none. | admission_attempts::a_commit_without_a_reply_is_settled_by_the_stored_rows
+    fn written_rows(&self) -> Option<(&Sandbox, &SandboxEvent)> {
+        match self {
+            Self::Created { sandbox, event, .. } => Some((sandbox, event)),
+            Self::Existing(_) => None,
         }
     }
 }
@@ -314,7 +322,7 @@ impl CoreStore {
         }))
     }
 
-    // formal: blocked — Read the stored admission of the same origin, else the rows that this attempt wrote. | MongoDB driver | A manual admission has no origin and is found by its rows. Each arm ends in its own rule. | admission_attempts::a_commit_without_a_reply_is_settled_by_the_stored_rows
+    // formal: core — Read the stored admission of the same origin, else the rows that this attempt wrote. | MongoDB driver | A manual admission has no origin and is found by its rows. Each source ends in its own rule. | sandbox_storage::admission_attempts::rules::read_back_source
     async fn stored_admission(
         &self,
         admission: &SandboxAdmission,
@@ -322,9 +330,10 @@ impl CoreStore {
         rows: AdmissionRows,
     ) -> Result<Option<StoredAdmission<Sandbox>>, SandboxStoreError> {
         let stored = self.read_sandbox_admission_replay(admission, query, rows.replay);
-        match stored.await? {
-            Some(current) => self.replayed_admission(current, receipt).await,
-            None => self.written_admission(receipt, rows.sandbox).await,
+        match read_back_source(stored.await?, receipt.written_rows()) {
+            ReadBackSource::Stored(current) => self.replayed_admission(current, receipt).await,
+            ReadBackSource::Written(written) => self.written_admission(written, rows.sandbox).await,
+            ReadBackSource::Nothing => Ok(None),
         }
     }
 
@@ -334,11 +343,9 @@ impl CoreStore {
         current: Sandbox,
         receipt: &AdmissionReceipt,
     ) -> Result<Option<StoredAdmission<Sandbox>>, SandboxStoreError> {
-        let created = match receipt {
-            AdmissionReceipt::Created { sandbox, event, .. } => Some((sandbox.id.as_str(), event)),
-            AdmissionReceipt::Existing(_) => None,
-        };
-        let Some(event) = admission_replay_event(current.id.as_str(), created) else {
+        let written = receipt.written_rows();
+        let written = written.map(|(sandbox, event)| (sandbox.id.as_str(), event));
+        let Some(event) = admission_replay_event(current.id.as_str(), written) else {
             return Ok(Some(StoredAdmission::Other(current)));
         };
         let stored = self.created_event_stored(event).await?;
@@ -355,15 +362,12 @@ impl CoreStore {
         ))
     }
 
-    // formal: core — Both the Sandbox and its first event must equal the ones of the attempt. | Layer 2 equality | A missing row proves nothing, and neither does an attempt that wrote none. | sandbox_storage::admission_replay::rules::confirm_admission_rows
+    // formal: core — Both the Sandbox and its first event must equal the ones of the attempt. | Layer 2 equality | A missing row proves nothing. | sandbox_storage::admission_replay::rules::confirm_admission_rows
     async fn written_admission(
         &self,
-        receipt: &AdmissionReceipt,
+        (sandbox, event): (&Sandbox, &SandboxEvent),
         decode: fn(&Document) -> Result<Sandbox, SandboxStoreError>,
     ) -> Result<Option<StoredAdmission<Sandbox>>, SandboxStoreError> {
-        let AdmissionReceipt::Created { sandbox, event, .. } = receipt else {
-            return Ok(None);
-        };
         let sandboxes = self.sandboxes();
         let read = sandboxes.find_one(doc! { "_id": sandbox.id.as_str() });
         let row = read.await.map_err(unavailable)?;

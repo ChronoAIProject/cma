@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_attempts/rules.rs
++++ b/src/sandbox_storage/admission_attempts/rules.rs
+@@ -178,3 +178,3 @@
+         (Some(stored), _) => ReadBackSource::Stored(stored),
+-        (None, Some(written)) => ReadBackSource::Written(written),
++        (None, Some(_)) => ReadBackSource::Nothing,
+         (None, None) => ReadBackSource::Nothing,

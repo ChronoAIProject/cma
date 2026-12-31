@@ -17,6 +17,14 @@ verus! {
         assert(own == SettledCommit::<u8, u16, bool>::Created { stored: 1, receipt: 7 } && other == SettledCommit::<u8, u16, bool>::Existing(2) && unknown == SettledCommit::<u8, u16, bool>::Unknown(true)); // checks settled_commit_rule with admission_attempts_client::only_own_rows_confirm_a_receipt in admission_attempts::only_own_rows_confirm_a_receipt
     }
 
+    pub fn a_stored_origin_answers_before_the_written_rows() {
+        let both = read_back_source(Some(1u8), Some(2u16));
+        let stored = read_back_source(Some(1u8), None::<u16>);
+        let written = read_back_source(None::<u8>, Some(2u16));
+        let nothing = read_back_source(None::<u8>, None::<u16>);
+        assert(both == ReadBackSource::<u8, u16>::Stored(1) && stored == ReadBackSource::<u8, u16>::Stored(1) && written == ReadBackSource::<u8, u16>::Written(2) && nothing is Nothing); // checks read_back_source_rule with admission_attempts_client::a_stored_origin_answers_before_the_written_rows in admission_attempts::a_stored_origin_answers_before_the_written_rows
+    }
+
     pub fn the_machine_lane_serves_a_machine() {
         let machine = serving_lane(true, 1u8, 2u8);
         let agent = serving_lane(false, 1u8, 2u8);

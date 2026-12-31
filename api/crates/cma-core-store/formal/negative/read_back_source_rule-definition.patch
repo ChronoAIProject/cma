@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_attempts/rules_spec.rs
++++ b/src/sandbox_storage/admission_attempts/rules_spec.rs
+@@ -20,3 +20,3 @@
+         ReadBackSource::Stored(row) => stored == Some(row),
+-        ReadBackSource::Written(rows) => stored is None && written == Some(rows),
++        ReadBackSource::Written(_) => true,
+         ReadBackSource::Nothing => stored is None && written is None,

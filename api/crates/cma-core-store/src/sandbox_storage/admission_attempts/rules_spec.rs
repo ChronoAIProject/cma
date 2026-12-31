@@ -15,6 +15,14 @@ pub open spec fn settled_commit_rule<S, R, E>(read: Option<StoredAdmission<S>>, 
     }
 }
 
+pub open spec fn read_back_source_rule<S, W>(stored: Option<S>, written: Option<W>, source: ReadBackSource<S, W>) -> bool {
+    match source {
+        ReadBackSource::Stored(row) => stored == Some(row),
+        ReadBackSource::Written(rows) => stored is None && written == Some(rows),
+        ReadBackSource::Nothing => stored is None && written is None,
+    }
+}
+
 pub open spec fn serving_lane_rule<L>(machine_included: bool, machine: L, agent: L, lane: L) -> bool {
     lane == if machine_included { machine } else { agent }
 }

@@ -161,6 +161,26 @@ pub fn admission_commit_step<E>(resolution: CommitResolution<E>) -> AdmissionCom
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReadBackSource<S, W> {
+    /// The admission that is stored for the same origin.
+    Stored(S),
+    /// The rows that the attempt wrote.
+    Written(W),
+    Nothing,
+}
+
+/// Rule — The stored admission of the same origin answers first. Only without one are the rows of the attempt compared, and only when it wrote some.
+#[cfg_attr(verus_keep_ghost, verus_spec(source => ensures read_back_source_rule(stored, written, source)))]
+pub fn read_back_source<S, W>(stored: Option<S>, written: Option<W>) -> ReadBackSource<S, W> {
+    match (stored, written) {
+        (Some(stored), _) => ReadBackSource::Stored(stored),
+        (None, Some(written)) => ReadBackSource::Written(written),
+        (None, None) => ReadBackSource::Nothing,
+    }
+}
+
 /// The Sandbox that is stored for an admission, and whose rows it stands in.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]

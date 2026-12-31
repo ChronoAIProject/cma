@@ -10,6 +10,13 @@ verus! {
         assert(plain is Plain && owned == AgentSaveRoute::Fenced { parent: false } && indebted == AgentSaveRoute::Fenced { parent: true } && retimed is Conflict); // checks agent_save_route_rule with agent_save_client::only_an_unowned_save_without_new_work_is_plain in agent_save::only_an_unowned_save_without_new_work_is_plain
     }
 
+    pub fn only_a_refusing_sandbox_ends_a_save() {
+        let unasked = cleanup_parent(None);
+        let accepted = cleanup_parent(Some(true));
+        let refused = cleanup_parent(Some(false));
+        assert(unasked is Admits && accepted is Admits && refused is Refuses); // checks cleanup_parent_rule with agent_save_client::only_a_refusing_sandbox_ends_a_save in agent_save::only_a_refusing_sandbox_ends_a_save
+    }
+
     pub fn a_save_compares_every_value_that_another_writer_owns() {
         let terms = agent_save_terms();
         assert(terms.absent@[1]@ == "channel_history_seal"@ && terms.kept@[2]@ == "record.profile"@ && terms.lineage@[1].1@ == "record.sandbox_id"@); // checks agent_save_terms_rule with agent_save_client::a_save_compares_every_value_that_another_writer_owns in agent_save::a_save_compares_every_value_that_another_writer_owns

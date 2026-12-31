@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/agent_save/rules_spec.rs
++++ b/src/sandbox_storage/agent_save/rules_spec.rs
+@@ -11,3 +11,3 @@
+     match parent {
+-        CleanupParent::Admits => accepted is None || accepted == Some(true),
++        CleanupParent::Admits => true,
+         CleanupParent::Refuses => accepted == Some(false),

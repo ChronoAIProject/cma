@@ -3,9 +3,9 @@ use std::time::{Duration, Instant};
 
 use cma_core_store::sandbox_storage::admission_attempts::rules::{
     admission_attempt_end, admission_attempt_terms, admission_commit_step, first_health_request,
-    prepared_lease_pause, refused_admission_step, serving_lane, settled_commit, AdmissionAttempt,
-    AdmissionCommit, AdmissionStep, AttemptEnd, AttemptedAdmission, RefusedAdmission,
-    SettledCommit, StoredAdmission,
+    prepared_lease_pause, read_back_source, refused_admission_step, serving_lane, settled_commit,
+    AdmissionAttempt, AdmissionCommit, AdmissionStep, AttemptEnd, AttemptedAdmission,
+    ReadBackSource, RefusedAdmission, SettledCommit, StoredAdmission,
 };
 use cma_core_store::sandbox_storage::admission_attempts::{
     AdmissionError, AdmissionParts, AdmissionReceipt, AdmissionRows, HitProof, PreparedHit,
@@ -215,6 +215,18 @@ fn only_own_rows_confirm_a_receipt() {
         (None, SettledCommit::Unknown("silent")),
     ] {
         assert_eq!(settled_commit(read, "own", "silent"), settled);
+    }
+}
+
+#[test]
+fn a_stored_origin_answers_before_the_written_rows() {
+    for (stored, written, source) in [
+        (Some(1), Some('w'), ReadBackSource::Stored(1)),
+        (Some(1), None, ReadBackSource::Stored(1)),
+        (None, Some('w'), ReadBackSource::Written('w')),
+        (None, None, ReadBackSource::Nothing),
+    ] {
+        assert_eq!(read_back_source(stored, written), source);
     }
 }
 
