@@ -1,5 +1,8 @@
 use super::*;
-use crate::operation_authority::rules::{operation_authority, operation_caller, OperationAuthority, OperationCaller};
+use crate::operation_authority::rules::{
+    operation_agent_identity, operation_agent_stop, operation_authority, operation_caller,
+    OperationAuthority, OperationCaller,
+};
 use layer2_core::resource_access::{AccessDecision, ResourceCapability};
 use layer2_core::sandbox::{agent_io::resource_operation_error, Sandbox};
 use layer2_core::Capability;
@@ -47,7 +50,7 @@ impl AgentOperationService {
         let (agent, parent) = if let Some(lineage) = lineage {
             let agent = lineage
                 .agent
-                .filter(|agent| agent.id == *id)
+                .filter(|agent| operation_agent_identity(id.as_str(), agent.id.as_str()))
                 .ok_or(AgentOperationError::NotFound)?;
             (agent, Some(lineage.sandbox))
         } else {
@@ -55,18 +58,15 @@ impl AgentOperationService {
                 .await
                 .map_err(operation_store_error)?
                 .filter(|agent| {
-                    agent.id == *id
+                    operation_agent_identity(id.as_str(), agent.id.as_str())
                         && AccessDecision::personal(caller, &agent.owner)
                             .allows(ResourceCapability::Interact)
                 })
                 .ok_or(AgentOperationError::NotFound)?;
             (agent, None)
         };
-        if agent.requested_stop_reason.is_some() {
-            return Err(AgentOperationError::StatusConflict {
-                status: agent.status,
-            });
-        }
+        operation_agent_stop(agent.status, agent.requested_stop_reason.as_ref())
+            .map_err(|status| AgentOperationError::StatusConflict { status })?;
         Ok((agent, parent))
     }
 }

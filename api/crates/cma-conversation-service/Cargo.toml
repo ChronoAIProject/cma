@@ -136,6 +136,8 @@ items = [
     "operation_authority::rules",
     "operation_authority::rules::operation_caller",
     "operation_authority::rules::issued_interrupt_scope",
+    "operation_authority::rules::operation_agent_identity",
+    "operation_authority::rules::operation_agent_stop",
     "operation_authority::rules::operation_authority",
     "operation_authority::rules::OperationCaller",
     "operation_authority::rules::OperationCaller::grants",

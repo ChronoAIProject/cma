@@ -1,5 +1,16 @@
 verus! {
 
+pub open spec fn operation_agent_identity_rule(requested: &str, observed: &str, result: bool) -> bool {
+    result <==> requested@ == observed@
+}
+
+pub open spec fn operation_agent_stop_rule<R>(status: AgentStatus, stop_reason: Option<&R>, result: Result<(), AgentStatus>) -> bool {
+    match result {
+        Ok(()) => stop_reason is None,
+        Err(original) => stop_reason is Some && original == status,
+    }
+}
+
 pub open spec fn issued_interrupt_scope_rule(
     requested: &str, observed: &str, stopping: bool,
     selected_turn: Option<u64>, active_turn: Option<u64>, result: bool,

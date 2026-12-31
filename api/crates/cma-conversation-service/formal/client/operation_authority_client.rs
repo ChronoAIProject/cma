@@ -1,9 +1,30 @@
 use cma_conversation_service::operation_authority::rules::{
-    issued_interrupt_scope, operation_authority, operation_caller, OperationAuthority, OperationCaller,
+    issued_interrupt_scope, operation_agent_identity, operation_agent_stop, operation_authority,
+    operation_caller, OperationAuthority, OperationCaller,
 };
+use cma_sandbox_domain::status::AgentStatus;
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_operation_agent_identity(requested: &str, observed: &str) {
+    proof { reveal_strlit("agent"); reveal_strlit("other"); }
+    let exact = operation_agent_identity("agent", "agent");
+    assert(exact); // checks operation_agent_identity_rule with operation_authority_client::check_operation_agent_identity in operation_authority::authorized_read_requires_the_exact_agent_and_retains_the_stop_status
+    let changed = operation_agent_identity("agent", "other");
+    assert(!changed);
+    let actual = operation_agent_identity(requested, observed);
+    assert(actual <==> requested@ == observed@);
+}
+
+pub fn check_operation_agent_stop<R>(status: AgentStatus, stop_reason: Option<&R>) {
+    let stopped = operation_agent_stop(AgentStatus::Working, Some(&23u64));
+    assert(stopped == Err(AgentStatus::Working)); // checks operation_agent_stop_rule with operation_authority_client::check_operation_agent_stop in operation_authority::authorized_read_requires_the_exact_agent_and_retains_the_stop_status
+    let active = operation_agent_stop(AgentStatus::Ready, None::<&u64>);
+    assert(active is Ok);
+    let actual = operation_agent_stop(status, stop_reason);
+    assert(match actual { Ok(()) => stop_reason is None, Err(original) => stop_reason is Some && original == status });
+}
 
 pub fn check_issued_interrupt_scope(
     requested: &str, observed: &str, stopping: bool, selected: Option<u64>, active: Option<u64>,

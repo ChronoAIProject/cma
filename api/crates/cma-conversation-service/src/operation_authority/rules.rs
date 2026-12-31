@@ -1,9 +1,26 @@
 //! Preserve scoped authorization and the complete original caller identity.
 
+use cma_sandbox_domain::status::AgentStatus;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
+
+// Rule — An authorized read refers to the requested Agent only when its stored identity is exact.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures operation_agent_identity_rule(requested, observed, result)))]
+pub fn operation_agent_identity(requested: &str, observed: &str) -> bool {
+    requested == observed
+}
+
+// Rule — If the retained Agent has a requested stop, refuse with its original status.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures operation_agent_stop_rule(status, stop_reason, result)))]
+pub fn operation_agent_stop<R>(status: AgentStatus, stop_reason: Option<&R>) -> Result<(), AgentStatus> {
+    match stop_reason {
+        Some(_) => Err(status),
+        None => Ok(()),
+    }
+}
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]

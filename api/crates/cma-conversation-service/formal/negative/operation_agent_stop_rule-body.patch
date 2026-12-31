@@ -1,0 +1,7 @@
+--- a/src/operation_authority/rules.rs
++++ b/src/operation_authority/rules.rs
+@@ -19,3 +19,3 @@
+     match stop_reason {
+-        Some(_) => Err(status),
++        Some(_) => Err(AgentStatus::Ready),
+         None => Ok(()),

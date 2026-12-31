@@ -1,6 +1,18 @@
 use cma_conversation_service::operation_authority::rules::{
-    issued_interrupt_scope, operation_authority, operation_caller, OperationAuthority, OperationCaller,
+    issued_interrupt_scope, operation_agent_identity, operation_agent_stop, operation_authority,
+    operation_caller, OperationAuthority, OperationCaller,
 };
+
+#[test]
+fn authorized_read_requires_the_exact_agent_and_retains_the_stop_status() {
+    use cma_sandbox_domain::status::AgentStatus::{Ready, Working};
+
+    assert!(operation_agent_identity("agent", "agent"));
+    assert!(!operation_agent_identity("agent", "other"));
+    assert!(!operation_agent_identity("agent", "agent "));
+    assert_eq!(operation_agent_stop(Ready, None::<&u64>), Ok(()));
+    assert_eq!(operation_agent_stop(Working, Some(&"owner stop")), Err(Working));
+}
 
 #[test]
 fn issued_interrupt_requires_original_agent_and_turn() {
