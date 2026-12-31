@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout_spec.rs
++++ b/src/fenced_timeout_spec.rs
+@@ -4,1 +4,1 @@
+-    result <==> phase is FencingRollback
++    result ==> phase is FencingRollback

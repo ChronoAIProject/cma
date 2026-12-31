@@ -1,0 +1,5 @@
+--- a/src/workspace/attempt.rs
++++ b/src/workspace/attempt.rs
+@@ -118,1 +118,1 @@
+-    retryable || class != "workspace_parent_retired"
++    retryable || class != "workspace_parent_retirement"
