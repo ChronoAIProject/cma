@@ -1,5 +1,5 @@
---- a/src/conversation_capture_spec.rs
-+++ b/src/conversation_capture_spec.rs
+--- a/src/capture_replay_spec.rs
++++ b/src/capture_replay_spec.rs
 @@ -45,3 +45,3 @@
  ) -> bool {
 -    kept == (before.revision < after.revision && updated_at@.len() > 0

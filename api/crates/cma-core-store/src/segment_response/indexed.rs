@@ -5,6 +5,7 @@ use crate::segment_indexed_capture::rules::{
     capture_text_matches, capture_text_read, checkpoint_gate, tool_identity, CapturedAnchor,
     CheckpointAnchor, CheckpointRejection,
 };
+use crate::segment_response_advance::history_proves_advance;
 use crate::segment_source_points::rules::{point_page, PointPage};
 use layer2_core::dependency_diagnostics::response_integrity::Branch;
 use layer2_core::sandbox::{
@@ -136,8 +137,7 @@ pub(super) async fn open<'a, P: ReadPort + 'a>(
                 return Err(checkpoint_error());
             }
         }
-        let proven = advance::classify(agent, &snapshot_agent, turn, &rows)
-            == SandboxStoreError::CaptureAdvanced;
+        let proven = history_proves_advance(agent, &snapshot_agent, turn, &rows);
         if !proven {
             Branch::AdvanceUnproved.record();
         }

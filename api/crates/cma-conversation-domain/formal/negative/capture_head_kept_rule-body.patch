@@ -1,5 +1,5 @@
---- a/src/conversation_capture.rs
-+++ b/src/conversation_capture.rs
+--- a/src/capture_replay.rs
++++ b/src/capture_replay.rs
 @@ -23,5 +23,4 @@
      after.revision > before.revision
 -        && !updated_at.is_empty()

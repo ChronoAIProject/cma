@@ -9,8 +9,6 @@ use crate::segment_response_advance::{
     },
 };
 
-pub(super) use crate::segment_response_advance::classify;
-
 pub(super) fn same_output_head(before: &Agent, after: &Agent) -> bool {
     before.has_same_output_head(after)
 }
@@ -115,7 +113,8 @@ pub(super) async fn check_legacy<P: ReadPort>(
 
 #[cfg(test)]
 mod tests {
-    use super::{classify, may_have_advanced, same_output_head};
+    use super::{may_have_advanced, same_output_head};
+    use crate::segment_response_advance::classify;
     use layer2_core::{
         sandbox::{
             store::SandboxStoreError, Agent, AgentLogEntry, AgentLogKind, AgentStatus,

@@ -1,4 +1,4 @@
-use cma_conversation_domain::conversation_capture::{
+use cma_conversation_domain::capture_replay::{
     accepts_captured_rows, keeps_output_head, matches_captured_head, replay_capture_event, same_capture_status,
     CaptureHead, CaptureReplayEvent, CaptureReplayState,
 };

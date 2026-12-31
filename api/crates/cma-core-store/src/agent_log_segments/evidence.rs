@@ -13,6 +13,7 @@ use super::{corrupt, projection_output, Head};
 pub mod acceptance;
 pub mod header;
 pub mod key;
+pub mod output_row;
 pub mod record;
 
 use acceptance::{record_accepted, RecordCheck};

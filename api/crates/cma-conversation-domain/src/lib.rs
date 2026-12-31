@@ -2,10 +2,14 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+pub mod agent_output_index;
+pub mod capture_advance;
+pub mod capture_replay;
 pub mod capture_window;
 pub mod checkpoint;
-pub mod conversation_capture;
 pub mod message_checkpoint;
+pub mod output_change_rules;
+pub mod published_text;
 pub mod retained_text;
 pub mod turn_fact_rules;
 

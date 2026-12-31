@@ -1,0 +1,5 @@
+--- a/src/agent_output_index_spec.rs
++++ b/src/agent_output_index_spec.rs
+@@ -12,1 +12,1 @@
+-    empty <==> text == (AgentTextOutputTotals { deltas: 0, finished: 0, open_bytes: 0 })
++    empty ==> text == (AgentTextOutputTotals { deltas: 0, finished: 0, open_bytes: 0 })
