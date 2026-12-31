@@ -4,6 +4,27 @@ use serde_json::json;
 use super::support_tests::*;
 
 #[tokio::test]
+async fn trigger_list_checks_publish_permission_before_malformed_query() {
+    let app = TestApp::new().await;
+    let path = "/api/v1/triggers?limit=wrong";
+    let (status, body) = json_response(
+        &app.router,
+        visitor_request(Method::GET, path, None, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["code"], "forbidden");
+
+    let (status, body) = json_response(
+        &app.router,
+        publisher_request(Method::GET, path, None, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["code"], "invalid_trigger_page");
+}
+
+#[tokio::test]
 async fn create_requires_publisher_authority_and_replays_exact_bytes() {
     let app = TestApp::new().await;
     let denied = request(

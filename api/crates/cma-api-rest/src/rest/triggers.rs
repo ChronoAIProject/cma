@@ -77,16 +77,17 @@ pub fn trigger_router(state: TriggerRoutesState) -> Router {
         .with_state(state)
 }
 
+// formal: core — Require the existing PublishTriggers capability from the caller's retained authorization. | cma_types::authz::Authorization::require
 pub(super) fn require_publisher(caller: &Caller) -> Result<(), TriggerProblem> {
     caller
         .authorization
-        .allows(Capability::PublishTriggers)
-        .then_some(())
-        .ok_or_else(|| {
+        .require(Capability::PublishTriggers)
+        .map_err(|_| {
             TriggerProblem::from(layer2_core::trigger_domain::TriggerServiceError::Forbidden)
         })
 }
 
+// formal: no decision — Forward the exact caller and Trigger ID and retain any ownership-read refusal.
 pub(super) async fn require_owned_trigger(
     state: &TriggerRoutesState,
     caller: &Caller,
@@ -200,6 +201,7 @@ pub(super) async fn create(
 }
 
 #[utoipa::path(get, path = "/api/v1/triggers", tag = "triggers", params(TriggerPageQuery), responses((status = 200, body = TriggerPageView)))]
+// formal: core — Require the publisher before handling query errors and forward the cursor with the proved page limit. | cma_types::authz::Authorization::require, request_rules::page_limit
 pub(super) async fn list(
     State(state): State<TriggerRoutesState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -214,9 +216,10 @@ pub(super) async fn list(
         .list(
             &caller,
             &TriggerPageRequest {
-                limit: query
-                    .limit
-                    .unwrap_or(layer2_core::trigger_domain::store::DEFAULT_TRIGGER_PAGE_SIZE),
+                limit: crate::page_limit(
+                    query.limit,
+                    layer2_core::trigger_domain::store::DEFAULT_TRIGGER_PAGE_SIZE,
+                ),
                 cursor: query.cursor,
             },
         )
@@ -228,6 +231,7 @@ pub(super) async fn list(
 }
 
 #[utoipa::path(get, path = "/api/v1/triggers/{id}", tag = "triggers", params(("id" = String, Path)), responses((status = 200, body = TriggerView), (status = 404, body = crate::rest::ProblemDocument)))]
+// formal: no decision — Pass through the service outcome for the original caller and Trigger ID.
 pub(super) async fn read(
     State(state): State<TriggerRoutesState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -371,6 +375,7 @@ pub(super) async fn retire(
 }
 
 #[utoipa::path(get, path = "/api/v1/triggers/{id}/revisions", tag = "triggers", params(("id" = String, Path)), responses((status = 200, body = [TriggerRevisionView]), (status = 404, body = crate::rest::ProblemDocument)))]
+// formal: no decision — Forward the caller and Trigger ID and render the original revisions or refusal.
 pub(super) async fn revisions(
     State(state): State<TriggerRoutesState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -385,6 +390,7 @@ pub(super) async fn revisions(
 }
 
 #[utoipa::path(get, path = "/api/v1/triggers/{id}/stats", tag = "triggers", params(("id" = String, Path)), responses((status = 200, body = TriggerStatisticsView), (status = 404, body = crate::rest::ProblemDocument)))]
+// formal: no decision — Forward the caller and Trigger ID and render the original statistics or refusal.
 pub(super) async fn statistics(
     State(state): State<TriggerRoutesState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
