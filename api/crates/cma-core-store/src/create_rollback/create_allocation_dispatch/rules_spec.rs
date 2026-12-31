@@ -208,4 +208,27 @@ verus! {
             },
         }
     }
+
+    pub open spec fn fenced_post_phase_rule(phase: OpExecPhase, open: bool) -> bool {
+        open <==> phase is FencingRollback
+    }
+
+    pub open spec fn fenced_post_custody_rule(
+        current: &FencedPostCustody<'_>, requested: &FencedPostCustody<'_>, matches: bool,
+    ) -> bool {
+        matches <==> (
+            allocation_identity_fields(&current.allocation), current.owner_member@,
+            current.owner_epoch, current.write_fence,
+        ) == (
+            allocation_identity_fields(&requested.allocation), requested.owner_member@,
+            requested.owner_epoch, requested.write_fence,
+        )
+    }
+
+    pub open spec fn fenced_post_runtime_rule<T>(
+        current_key: &str, request_key: &str, original: &Option<T>, runtime: Option<&Option<T>>,
+    ) -> bool {
+        &&& runtime.is_some() <==> current_key@ == request_key@
+        &&& runtime is Some ==> runtime->0 == original
+    }
 }

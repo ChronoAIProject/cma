@@ -1,0 +1,7 @@
+--- a/src/create_rollback/create_allocation_dispatch/rules.rs
++++ b/src/create_rollback/create_allocation_dispatch/rules.rs
+@@ -563,3 +563,3 @@
+ ) -> Option<&'a Option<T>> {
+-    if current_key == request_key {
++    if current_key != request_key {
+         Some(original)
