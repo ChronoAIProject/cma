@@ -10,7 +10,7 @@ pub struct SharedCustody<T> {
 
 impl<T> SharedCustody<T> {
     /// The caller must admit the Arc layout before constructing this handle.
-    // formal: no decision — Store the caller payload under one Arc with no additional reservation choices.
+    // formal: blocked — Store the caller payload under one Arc. | Standard library Arc allocation | Allocate the original supplied payload once; same_custody_address checks identity of its retained owners. | ingress_custody::shared_custody_tracks_allocation_identity_and_keeps_the_original_payload
     pub fn new(value: T) -> Self {
         Self {
             inner: Some(Arc::new(value)),
@@ -37,14 +37,14 @@ impl<T> Clone for SharedCustody<T> {
 
 impl<T> Deref for SharedCustody<T> {
     type Target = T;
-    // formal: no decision — Borrow the original payload from the strong owner. Only Drop can clear the slot.
+    // formal: blocked — Borrow the original payload from the live strong owner. | Standard library Option and Arc dereference | Only Drop calls release_slot to clear the slot. | ingress_custody::shared_custody_tracks_allocation_identity_and_keeps_the_original_payload
     fn deref(&self) -> &T {
         self.inner.as_ref().unwrap()
     }
 }
 
 impl<T: fmt::Debug> fmt::Debug for SharedCustody<T> {
-    // formal: no decision — Delegate formatting to the original payload.
+    // formal: blocked — Delegate formatting to the original payload. | Standard library Debug callback | Borrow the same live payload and pass through its formatting result. | ingress_custody::shared_custody_tracks_allocation_identity_and_keeps_the_original_payload
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.deref().fmt(formatter)
     }

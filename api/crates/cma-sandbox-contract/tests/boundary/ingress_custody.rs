@@ -21,6 +21,7 @@ fn shared_custody_tracks_allocation_identity_and_keeps_the_original_payload() {
     assert!(!SharedCustody::ptr_eq(&owner, &equal));
     drop(owner);
     assert_eq!(&*clone, "fixture");
+    assert_eq!(format!("{clone:?}"), "\"fixture\"");
 }
 
 #[test]
