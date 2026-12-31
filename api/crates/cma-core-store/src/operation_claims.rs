@@ -15,6 +15,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 
+pub mod rules;
+
+use rules::{completion_replay, CompletionEvidence, CompletionReplay};
+
 pub const OPERATIONS: &str = "operation_claims";
 const EXPIRY_INDEX: &str = "operation_outcome_expiry";
 const DUPLICATE_KEY: i32 = 11_000;
@@ -159,7 +163,7 @@ impl OperationStore for CoreStore {
         self.reserve_with_expiry(claim).await
     }
 
-    // formal: open — Publish once and accept a replay only for the same owner, fingerprint and bytes. | operation_claims::tests::agreement::mongo_operation_ledger_agreement
+    // formal: core — Publish once and read back the exact outcome after an uncertain acknowledgement. | MongoDB | cas_matched_one and completion_replay preserve the original confirmation and refusal order. | operation_claims::tests::agreement::mongo_operation_ledger_agreement
     async fn complete(&self, claim: &OperationClaim, outcome: Vec<u8>) -> Result<(), StoreError> {
         let (filter, update) = completion_update(claim, outcome.clone())?;
         let result = self
@@ -169,34 +173,37 @@ impl OperationStore for CoreStore {
             .map_err(|error| {
                 StoreError::Unavailable(format!("complete operation claim: {error}"))
             })?;
-        if result.matched_count == 1 {
+        if crate::worktrees::rules::cas_matched_one(result.matched_count) {
             return Ok(());
         }
 
         // A completion whose acknowledgement was lost is a normal retry. It
         // succeeds only when the already-recorded opaque bytes are identical.
-        let stored = self.held(claim).await?.ok_or_else(|| {
-            StoreError::Malformed("operation claim disappeared before completion".into())
-        })?;
-        if stored.claim_id.as_deref() != Some(claim.claim_id()) {
-            return Err(StoreError::Malformed(
-                "operation claim was replaced before completion".into(),
-            ));
-        }
-        if fingerprint_bytes(&stored)? != claim.fingerprint() {
-            return Err(StoreError::Malformed(
-                "operation claim fingerprint changed before completion".into(),
-            ));
-        }
-        match stored.outcome {
-            Some(held) if held.bytes == outcome => Ok(()),
-            Some(_) => Err(StoreError::Malformed(
-                "operation claim already holds a different outcome".into(),
-            )),
-            None => Err(StoreError::Malformed(
-                "operation claim expired before completion".into(),
-            )),
-        }
+        let stored = self.held(claim).await?;
+        let record = stored.as_ref().map(|row| CompletionEvidence {
+            owner: row.claim_id.as_deref(),
+            fingerprint: &row.fingerprint.bytes,
+            outcome: row.outcome.as_ref().map(|outcome| outcome.bytes.as_slice()),
+        });
+        let reason =
+            match completion_replay(record, claim.claim_id(), claim.fingerprint(), &outcome) {
+                CompletionReplay::Confirmed => return Ok(()),
+                CompletionReplay::Missing => "operation claim disappeared before completion",
+                CompletionReplay::Replaced => "operation claim was replaced before completion",
+                CompletionReplay::MalformedFingerprint { width } => {
+                    return Err(StoreError::Malformed(format!(
+                        "operation claim fingerprint has {width} bytes instead of 32",
+                    )));
+                }
+                CompletionReplay::ChangedFingerprint => {
+                    "operation claim fingerprint changed before completion"
+                }
+                CompletionReplay::DifferentOutcome => {
+                    "operation claim already holds a different outcome"
+                }
+                CompletionReplay::Unfinished => "operation claim expired before completion",
+            };
+        Err(StoreError::Malformed(reason.into()))
     }
 
     fn supports_folded_command_claim(&self) -> bool {

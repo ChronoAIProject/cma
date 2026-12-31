@@ -974,3 +974,6 @@ async fn isolated_pool_initial_state_follows_runtime_and_factory() {
 
 #[path = "boundary/agent_log_codec_key.rs"]
 mod agent_log_codec_key;
+
+#[path = "boundary/operation_claims.rs"]
+mod operation_claims;
