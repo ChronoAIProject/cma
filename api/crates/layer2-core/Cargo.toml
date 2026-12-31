@@ -7859,6 +7859,7 @@ items = [
     "sandbox::agent_io::is_bound_trigger_first",
     "sandbox::agent_io::observe_command_preparation",
     "sandbox::agent_io::queued_cancellation_eligible",
+    "sandbox::agent_io::queued_input",
     "sandbox::agent_io::queued_input_editable_actor",
     "sandbox::agent_io::queued_input_fingerprint",
     "sandbox::agent_io::reconnect_guard_for_test",

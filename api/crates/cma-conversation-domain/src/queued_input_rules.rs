@@ -1,31 +1,38 @@
 //! Which queued input its owner may still cancel or edit before runtime dispatch.
+use cma_types::resource_access::ResourceActor;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("queued_input_rules_spec.rs");
 
+/// Every kind of stored command, by its own name.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum QueuedInputActor {
-    Owner,
-    Channel,
-    Other,
+pub enum QueuedInputCommand {
+    Message,
+    Steer,
+    Interrupt,
+    AnswerApproval,
 }
 
+/// Every stored response status, by its own name.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QueuedInputStatus {
     Queued,
+    InProgress,
     WaitingAction,
-    Other,
+    Completed,
+    Failed,
+    Cancelled,
 }
 
 /// The stored facts of one admitted command.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct QueuedInput {
-    pub message: bool,
-    pub actor: QueuedInputActor,
+pub struct QueuedInput<'a> {
+    pub command: QueuedInputCommand,
+    pub actor: &'a ResourceActor,
     pub status: QueuedInputStatus,
     pub launch_grant: bool,
     pub continuation: bool,
@@ -39,8 +46,8 @@ pub struct QueuedInput {
 
 // Rule — A message may be cancelled before dispatch: while it is queued, or while a channel message waits for an action and no work exists.
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures queued_cancellation_rule(input, allowed)))]
-pub fn permits_queued_cancellation(input: QueuedInput) -> bool {
-    if !input.message || input.launch_grant {
+pub fn permits_queued_cancellation(input: QueuedInput<'_>) -> bool {
+    if !matches!(input.command, QueuedInputCommand::Message) || input.launch_grant {
         return false;
     }
     if input.dispatched || input.observed || input.failed || input.targeted {
@@ -49,17 +56,23 @@ pub fn permits_queued_cancellation(input: QueuedInput) -> bool {
     match input.status {
         QueuedInputStatus::Queued => true,
         QueuedInputStatus::WaitingAction => {
-            matches!(input.actor, QueuedInputActor::Channel) && input.untouched
+            matches!(input.actor, ResourceActor::Channel { .. }) && input.untouched
         }
-        QueuedInputStatus::Other => false,
+        QueuedInputStatus::InProgress
+        | QueuedInputStatus::Completed
+        | QueuedInputStatus::Failed
+        | QueuedInputStatus::Cancelled => false,
     }
 }
 
-// Rule — Only the owner's own message may be edited, never a continuation, launch input or external event.
+// Rule — Only a message that a person or an API caller sent may be edited, never one from a trigger or a channel, a continuation, launch input or external event.
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures queued_edit_rule(input, allowed)))]
-pub fn permits_queued_edit(input: QueuedInput) -> bool {
-    input.message
-        && matches!(input.actor, QueuedInputActor::Owner)
+pub fn permits_queued_edit(input: QueuedInput<'_>) -> bool {
+    matches!(input.command, QueuedInputCommand::Message)
+        && matches!(
+            input.actor,
+            ResourceActor::Human { .. } | ResourceActor::Api { .. }
+        )
         && !input.continuation
         && !input.launch_grant
         && !input.external_event
