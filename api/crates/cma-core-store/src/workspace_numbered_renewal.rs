@@ -20,6 +20,7 @@ pub mod rules;
 use rules::{claim_fence_fields, claim_labels, live_claim_fields};
 
 // formal: core — Renew the exact numbered operation and ordinary claim in one collection write. | BSON and MongoDB session | Preserve the caller's guard, checked date, retained operation coordinates and exact driver errors. Also decided by workspace_numbered_renewal::rules::claim_fence_fields, workspace_numbered_renewal::rules::claim_labels, workspace_numbered_renewal::rules::live_claim_fields. | work_lease_renewal::rules::renewal_expiry_millis
+#[allow(clippy::too_many_arguments)]
 pub async fn renew_workspace_operation(
     rows: &Collection<Document>,
     claimed: &Workspace,
