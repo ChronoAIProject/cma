@@ -11,8 +11,8 @@ use flate2::{write::GzEncoder, Compression};
 use sha2::{Digest, Sha256};
 
 #[cfg(test)]
-use crate::checkpoint_manifest::Manifest;
-use crate::checkpoint_manifest::{EntryKind, ManifestEntry};
+use crate::checkpoint_manifest::{EntryKind, Manifest};
+use crate::checkpoint_manifest::ManifestEntry;
 use crate::agent_home::{home_entry_kind, home_io_kind};
 use crate::command::hex;
 use crate::failure::{Result, RuntimeError};
@@ -78,12 +78,11 @@ pub(crate) fn seal(root: &Path, store: &Path, exclusions: &[String]) -> Result<S
         .and_then(|_| archive.write_all(&(encoded.len() as u64).to_be_bytes()))
         .and_then(|_| archive.write_all(&encoded))
         .map_err(archive_io("write checkpoint header"))?;
-    for entry in manifest
-        .entries
-        .iter()
-        .filter(|entry| entry.kind == EntryKind::File)
-    {
-        copy_source(root, entry, &mut archive)?;
+    // The checked layout assigns an offset to every payload, including empty files.
+    for entry in &manifest.entries {
+        if entry.offset.is_some() {
+            copy_source(root, entry, &mut archive)?;
+        }
     }
     let mut archive = archive
         .finish()

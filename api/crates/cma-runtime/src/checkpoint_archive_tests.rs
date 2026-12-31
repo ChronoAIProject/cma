@@ -110,6 +110,43 @@ fn sealed_digest_covers_multiple_buffers_and_the_final_compression_trailer() {
 }
 
 #[test]
+fn mixed_capture_writes_payloads_at_the_checked_manifest_offsets() {
+    let fixture = Fixture::new("mixed-layout");
+    std::fs::write(fixture.home.join("a"), b"abc").unwrap();
+    std::fs::create_dir(fixture.home.join("b")).unwrap();
+    std::fs::write(fixture.home.join("b/empty"), []).unwrap();
+    std::os::unix::fs::symlink("a", fixture.home.join("c")).unwrap();
+    std::fs::write(fixture.home.join("d"), b"xy").unwrap();
+
+    let archive = seal(&fixture.home, &fixture.store, &[]).unwrap();
+    let inspected = inspect(&archive.path, &archive.sha256, &fixture.home).unwrap();
+    let layout: Vec<_> = inspected.manifest.entries.iter()
+        .map(|entry| (entry.path.as_str(), entry.kind, entry.offset, entry.size))
+        .collect();
+    assert_eq!(layout, [
+        ("a", EntryKind::File, Some(0), 3),
+        ("b", EntryKind::Directory, None, 0),
+        ("b/empty", EntryKind::File, Some(3), 0),
+        ("c", EntryKind::Symlink, None, 0),
+        ("d", EntryKind::File, Some(3), 2),
+    ]);
+
+    let file = std::fs::File::open(&archive.path).unwrap();
+    let mut stream = flate2::read::GzDecoder::new(file);
+    let mut bytes = Vec::new();
+    stream.read_to_end(&mut bytes).unwrap();
+    let length = u64::from_be_bytes(bytes[16..24].try_into().unwrap()) as usize;
+    assert_eq!(&bytes[24 + length..], b"abcxy");
+
+    let restored = fixture.root.join("restored");
+    extract(&archive.path, &archive.sha256, &fixture.home, &restored).unwrap();
+    assert_eq!(std::fs::read(restored.join("a")).unwrap(), b"abc");
+    assert_eq!(std::fs::read(restored.join("b/empty")).unwrap(), b"");
+    assert_eq!(std::fs::read_link(restored.join("c")).unwrap(), Path::new("a"));
+    assert_eq!(std::fs::read(restored.join("d")).unwrap(), b"xy");
+}
+
+#[test]
 fn legacy_uncompressed_archives_still_restore_with_exact_manifest_offsets() {
     let fixture = Fixture::new("legacy-restore");
     std::fs::write(fixture.home.join("a"), b"first").unwrap();
