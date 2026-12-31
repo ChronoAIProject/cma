@@ -1449,6 +1449,8 @@ mod adoption_witness;
 mod agent_task_activity;
 #[path = "boundary/agent_task_status.rs"]
 mod agent_task_status;
+#[path = "boundary/skill_result_fence.rs"]
+mod skill_result_fence;
 #[path = "boundary/retained_provider_readback.rs"]
 mod retained_provider_readback;
 #[path = "boundary/retained_revive_agents.rs"]

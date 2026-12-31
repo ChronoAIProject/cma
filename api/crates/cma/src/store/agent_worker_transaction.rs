@@ -43,13 +43,14 @@ pub(super) use publication_transaction::publish_startup_ready;
 pub(super) use rebuild_parents::{fence_startup_receiver, startup_custody};
 pub(super) mod segmented;
 mod sign_in;
-mod skill_result;
 #[cfg(test)]
 pub(crate) mod skill_result_test_support;
 pub(crate) mod startup_open;
 pub(crate) mod startup_transaction;
 use super::agent_log_segments::transaction_scope::TransactionScope;
-use cma_core_store::agent_worker_transaction::publication_log::final_agent_and_logs;
+use cma_core_store::agent_worker_transaction::{
+    publication_log::final_agent_and_logs, skill_result,
+};
 #[cfg(test)]
 pub(crate) mod prepared_open_fixture;
 #[cfg(test)]
@@ -183,7 +184,15 @@ async fn apply_publication_observed(
         )
         .await?;
     }
-    skill_result::fence(store, &current, mutation, guards.skill_result, &mut scope).await?;
+    skill_result::fence(
+        store.core(),
+        &current,
+        mutation,
+        guards.skill_result,
+        super::sandboxes::read_sandbox,
+        &mut scope,
+    )
+    .await?;
     let format =
         super::agent_log_segments::read_format(&current_row).map_err(ApplyError::Domain)?;
     if guards.adoption.is_none() {
