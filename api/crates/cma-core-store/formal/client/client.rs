@@ -827,3 +827,5 @@ mod capacity_commit_result_client;
 mod capacity_status_projection_client;
 
 mod desktop_lease_evidence_client;
+
+mod capacity_lineage_cursor_client;

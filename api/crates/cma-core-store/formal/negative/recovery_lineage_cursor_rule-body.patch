@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/lineage_cursor.rs
++++ b/src/agent_capacity_recovery/lineage_cursor.rs
+@@ -31,3 +31,3 @@
+     }
+-    prior.len() < current.len()
++    prior.len() <= current.len()
+ }
