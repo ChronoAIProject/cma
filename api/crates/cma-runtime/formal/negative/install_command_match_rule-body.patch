@@ -1,0 +1,4 @@
+--- a/src/install_state_rules.rs
++++ b/src/install_state_rules.rs
+@@ -221 +220,0 @@
+-            || old.exit_code != new.exit_code

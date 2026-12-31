@@ -1896,3 +1896,6 @@ fn archive_output_contract() {
 mod journal_operation;
 #[path = "boundary/journal_receipt.rs"]
 mod journal_receipt;
+
+#[path = "boundary/install_state_rules.rs"]
+mod install_state_rules;
