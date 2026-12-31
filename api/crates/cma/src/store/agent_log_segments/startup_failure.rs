@@ -4,13 +4,15 @@ use std::sync::Arc;
 use cma_core_store::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
+use layer2_core::profiles::SkillRef;
 use layer2_core::sandbox::agent_io::{
     AdmissionReceipt, CommandFailure, TriggerFirstMessageBinding,
 };
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{AgentStartupClaim, SandboxStoreError};
-use layer2_core::sandbox::{Agent, AgentLogEntry, AgentStatus, SandboxEvent, SandboxEventKind};
-use layer3_adapter::wire::v4::MutationProvenance;
+use layer2_core::sandbox::{
+    Agent, AgentLogEntry, AgentStatus, ResolvedAgentSkill, SandboxEvent, SandboxEventKind,
+};
 use mongodb::bson::{doc, serialize_to_bson, Bson, Document};
 use mongodb::Collection;
 
@@ -44,6 +46,7 @@ use crate::store::MongoSandboxStore;
 use cma_core_store::agent_log_segments::startup_failure::claim::{
     StartupCommandWitness, StartupCustody, StartupHierarchy, StartupStore,
 };
+use cma_core_store::agent_log_segments::startup_failure::reservation::ReservedPurge;
 use cma_core_store::agent_log_segments::startup_failure::worktree_refusal::FailedStartup;
 use cma_core_store::guarded::GuardedWriteError;
 use tokio::time::{timeout_at, Instant};
@@ -72,12 +75,6 @@ pub(crate) struct MongoAgentStartupCustody {
     store: Arc<MongoSandboxStore>,
     #[cfg(test)]
     deadline_override: Option<std::time::Duration>,
-}
-
-pub(crate) struct ReservedPurge {
-    pub(crate) authority_fence: u64,
-    pub(crate) provenance: MutationProvenance,
-    pub(crate) open_payload_sha256: Option<String>,
 }
 
 impl MongoAgentStartupCustody {
@@ -118,6 +115,14 @@ impl<'a> std::ops::Deref for Rollback<'a> {
 
 impl StartupStore for MongoSandboxStore {
     const SETTLED_OPERATION: &'static str = SETTLED_OPERATION;
+
+    fn check_skill_selection(
+        selected: &[SkillRef],
+        resolved: &[ResolvedAgentSkill],
+    ) -> Result<(), String> {
+        crate::sandbox::validate_skill_selection(selected, resolved)
+            .map_err(|error| error.to_string())
+    }
 
     fn worktrees(&self) -> &Collection<Document> {
         &self.worktrees
@@ -240,12 +245,6 @@ impl<'a> std::ops::Deref for Failure<'a> {
     }
 }
 
-impl<'a> Failure<'a> {
-    fn rollback(&self) -> Rollback<'a> {
-        Rollback(self.0.rollback)
-    }
-}
-
 impl Failure<'_> {
     async fn apply(
         &self,
@@ -276,13 +275,13 @@ impl Failure<'_> {
         let Some(row) = scope.find_one(&store.agents, filter.clone()).await? else {
             return Ok(Confirmed::Superseded);
         };
-        let mut reservation = self.rollback().bind_open_pin(&row, reservation)?;
+        let mut reservation = self.rollback.bind_open_pin(&row, reservation)?;
         if !self.bind_terminal_proof(&row, &mut reservation, &mut filter)? {
             return Ok(Confirmed::Superseded);
         }
         let current = read_agent(&row)?;
         if !self
-            .rollback()
+            .rollback
             .matches_claimed_agent(store, scope, &row, &current)
             .await?
             || !self.rollback.pin_hierarchy(store, scope, &current).await?
@@ -402,8 +401,8 @@ impl MongoAgentStartupCustody {
                     )
                     .await;
                     let _ = scope.release();
-                    let (transition, bound_reservation) = match result {
-                        Ok(Ok(result)) => result,
+                    let reserved = match result {
+                        Ok(Ok(reserved)) => reserved,
                         Err(_) => {
                             session.quarantine();
                             return Err(SandboxStoreError::Conflict);
@@ -417,11 +416,7 @@ impl MongoAgentStartupCustody {
                             return Err(error.into_store());
                         }
                     };
-                    if transition != TransitionOutcome::Applied || !scope_is_current() {
-                        reconcile::abort_before_deadline(&mut session, deadline).await?;
-                        return Ok(ReserveStep::Done(None));
-                    }
-                    let Some(bound_reservation) = bound_reservation else {
+                    let Some(bound_reservation) = reserved.filter(|_| scope_is_current()) else {
                         reconcile::abort_before_deadline(&mut session, deadline).await?;
                         return Ok(ReserveStep::Done(None));
                     };
@@ -487,7 +482,7 @@ impl MongoAgentStartupCustody {
             ));
         }
         let reservation = failure
-            .rollback()
+            .rollback
             .reservation()
             .map_err(ApplyError::into_store)?;
         failure

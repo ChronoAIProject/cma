@@ -27,10 +27,11 @@ use cma_sandbox_domain::{
     OpExecPhase,
 };
 use layer2_core::{
+    profiles::SkillRef,
     sandbox::{
         agent_io::{AdmissionReceipt, CommandFailure, TriggerFirstMessageBinding},
         store::{AgentStartupClaim, SandboxStoreError},
-        Agent, AgentLogEntry, SandboxEvent, SandboxEventKind,
+        Agent, AgentLogEntry, ResolvedAgentSkill, SandboxEvent, SandboxEventKind,
     },
     AgentId, SandboxId,
 };
@@ -366,6 +367,9 @@ pub(super) static FAILED: Mutex<Option<(u64, AdmissionReceipt, Option<String>)>>
 impl StartupStore for UnansweredStore {
     const SETTLED_OPERATION: &'static str = "settled";
 
+    fn check_skill_selection(_: &[SkillRef], _: &[ResolvedAgentSkill]) -> Result<(), String> {
+        Ok(())
+    }
     fn worktrees(&self) -> &Collection<Document> {
         unreachable!("no projection is written here")
     }

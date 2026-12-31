@@ -47,11 +47,12 @@ use cma_operation_runner::fenced_timeout::{Confirmed, OperationContext, Rollback
 use cma_sandbox_domain::status::WorktreeStatus;
 use futures_util::future::BoxFuture;
 use layer2_core::{
+    profiles::SkillRef,
     sandbox::{
         agent_io::{AdmissionReceipt, CommandFailure, TriggerFirstMessageBinding},
         store::{AgentStartupClaim, SandboxStoreError},
-        Agent, AgentLogEntry, AgentLogKind, AgentStatus, FirstMessageRecord, SandboxEvent,
-        SandboxEventKind,
+        Agent, AgentLogEntry, AgentLogKind, AgentStatus, FirstMessageRecord, ResolvedAgentSkill,
+        SandboxEvent, SandboxEventKind,
     },
     AgentId, SandboxId,
 };
@@ -68,7 +69,7 @@ const AT: &str = "2026-09-05T00:00:09Z";
 const SETTLED: &str = "settled_by";
 
 /// Decode the real Agent row. The repairs of its application are left out.
-struct AgentRows;
+pub(super) struct AgentRows;
 
 impl ReadPort for AgentRows {
     type Observation = Uncounted;
@@ -98,12 +99,14 @@ impl ReadPort for AgentRows {
 }
 
 /// The store of an application whose server answers with the rows of one test.
-struct StartedStore {
-    base: UnansweredStore,
+pub(super) struct StartedStore {
+    pub(super) base: UnansweredStore,
     worktrees: Collection<Document>,
     events: Collection<Document>,
     /// The log that a complete scan reads.
-    entries: Vec<AgentLogEntry>,
+    pub(super) entries: Vec<AgentLogEntry>,
+    /// The parents that the application reads once.
+    pub(super) parents: Mutex<Option<StartupHierarchy>>,
     binding: Option<TriggerFirstMessageBinding>,
     /// The durable first command, and whether it holds the failure of this startup.
     command: Option<(AdmissionReceipt, bool)>,
@@ -196,6 +199,9 @@ impl PublicationStore for StartedStore {
 impl StartupStore for StartedStore {
     const SETTLED_OPERATION: &'static str = SETTLED;
 
+    fn check_skill_selection(_: &[SkillRef], _: &[ResolvedAgentSkill]) -> Result<(), String> {
+        Ok(())
+    }
     fn worktrees(&self) -> &Collection<Document> {
         &self.worktrees
     }
@@ -260,7 +266,8 @@ impl StartupStore for StartedStore {
         _: &'a Agent,
         _: &'a mut ClientSession,
     ) -> Result<Option<StartupHierarchy>, GuardedWriteError> {
-        unreachable!("the parents were pinned before")
+        self.base.effect("parents");
+        Ok(self.parents.lock().unwrap().take())
     }
     async fn fence_startup_receiver<'a>(
         &'a self,
@@ -269,14 +276,16 @@ impl StartupStore for StartedStore {
         _: Option<u64>,
         _: &'a mut ClientSession,
     ) -> Result<bool, GuardedWriteError> {
-        unreachable!("the receiver was fenced before")
+        self.base.effect("fence");
+        Ok(true)
     }
     async fn pin_startup_hierarchy<'a>(
         &'a self,
         _: &'a StartupHierarchy,
         _: &'a mut ClientSession,
     ) -> Result<bool, GuardedWriteError> {
-        unreachable!("the parents were pinned before")
+        self.base.effect("pin");
+        Ok(true)
     }
     async fn startup_command<'a>(
         &'a self,
@@ -304,15 +313,15 @@ impl StartupStore for StartedStore {
 
 /// What the server holds, and how many rows an update matches.
 #[derive(Clone, Default)]
-struct Rows {
-    agent: Option<Document>,
+pub(super) struct Rows {
+    pub(super) agent: Option<Document>,
     event: Option<Document>,
     tree: Option<Document>,
     log: Option<Document>,
-    matched: i32,
+    pub(super) matched: i32,
 }
 
-async fn started(rows: Rows) -> (StartedStore, Commands) {
+pub(super) async fn started(rows: Rows) -> (StartedStore, Commands) {
     let (client, commands) = server(move |name, command| {
         let stored = match command.get_str(name) {
             Ok("agents") => &rows.agent,
@@ -335,6 +344,7 @@ async fn started(rows: Rows) -> (StartedStore, Commands) {
         events: database.collection("sandbox_events"),
         base: UnansweredStore::on(client, true),
         entries: Vec::new(),
+        parents: Mutex::new(None),
         binding: None,
         command: None,
     };
@@ -342,7 +352,7 @@ async fn started(rows: Rows) -> (StartedStore, Commands) {
 }
 
 /// The reads and writes of rows, in their order.
-fn steps(commands: &Commands) -> Vec<(String, String)> {
+pub(super) fn steps(commands: &Commands) -> Vec<(String, String)> {
     let commands = commands.lock().unwrap();
     let step = |command: &Document| {
         let (name, on) = command.iter().next()?;
@@ -352,13 +362,13 @@ fn steps(commands: &Commands) -> Vec<(String, String)> {
     commands.iter().filter_map(step).collect()
 }
 
-fn expected(steps: &[(&str, &str)]) -> Vec<(String, String)> {
+pub(super) fn expected(steps: &[(&str, &str)]) -> Vec<(String, String)> {
     let owned = |(name, on): &(&str, &str)| ((*name).to_owned(), (*on).to_owned());
     steps.iter().map(owned).collect()
 }
 
 /// The first row that this command sends, below the given field.
-fn sent(commands: &Commands, name: &str, field: &str) -> Document {
+pub(super) fn sent(commands: &Commands, name: &str, field: &str) -> Document {
     let commands = commands.lock().unwrap();
     let command = commands.iter().find(|command| command.contains_key(name));
     let rows = command.unwrap().get_array(field).unwrap();
@@ -366,7 +376,7 @@ fn sent(commands: &Commands, name: &str, field: &str) -> Document {
 }
 
 /// A startup whose Agent has only its creation row.
-fn starting() -> (AgentStartupClaim, OperationContext, AgentLogEntry) {
+pub(super) fn starting() -> (AgentStartupClaim, OperationContext, AgentLogEntry) {
     let (mut claim, context) = operation();
     claim.agent.profile.content.skills.clear();
     claim.agent.conversation.runtime_generation = None;

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/reservation/rules.rs
++++ b/src/agent_log_segments/startup_failure/reservation/rules.rs
+@@ -70,3 +70,3 @@
+     } else {
+-        limit
++        requested
+     }

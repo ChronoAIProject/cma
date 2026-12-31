@@ -5,9 +5,10 @@ use layer2_core::sandbox::{
     agent_io::{AdmissionReceipt, CommandFailure, TriggerFirstMessageBinding},
     lifecycle::{ActiveOpLease, OpExecPhase},
     store::{AgentStartupClaim, SandboxStoreError},
-    Agent, AgentLogEntry, Sandbox, SandboxEvent, SandboxEventKind, Workspace, Worktree,
+    Agent, AgentLogEntry, ResolvedAgentSkill, Sandbox, SandboxEvent, SandboxEventKind, Workspace,
+    Worktree,
 };
-use layer2_core::{AgentId, SandboxId};
+use layer2_core::{profiles::SkillRef, AgentId, SandboxId};
 use mongodb::{
     bson::{doc, serialize_to_document, Bson, Document},
     ClientSession, Collection,
@@ -50,6 +51,12 @@ pub struct StartupCommandWitness {
 pub trait StartupStore: LegacyProofStore {
     /// The field that names the last settled operation of an Agent.
     const SETTLED_OPERATION: &'static str;
+
+    /// The application's rule for the skills that a startup may use.
+    fn check_skill_selection(
+        selected: &[SkillRef],
+        resolved: &[ResolvedAgentSkill],
+    ) -> Result<(), String>;
 
     fn worktrees(&self) -> &Collection<Document>;
     fn sandbox_events(&self) -> &Collection<Document>;

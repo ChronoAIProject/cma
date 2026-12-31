@@ -743,6 +743,7 @@ mod agent_startup_failure_class_client;
 mod agent_startup_notice_client;
 mod agent_startup_projection_client;
 mod agent_startup_refusal_client;
+mod agent_startup_reservation_client;
 
 mod startup_open_rules_client;
 
