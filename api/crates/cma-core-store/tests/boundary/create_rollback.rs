@@ -2,6 +2,103 @@ use cma_core_store::create_rollback::DetachedHomeAuthority;
 use mongodb::bson::doc;
 
 #[test]
+fn rollback_home_applies_the_original_pending_record_and_rejects_foreign_evidence() {
+    use cma_core_store::create_rollback::{terminal_receipt::bind_rollback_home, RollbackHome};
+    use cma_sandbox_domain::lease::MajorOpKind::ProvisionSandbox;
+    use layer2_core::sandbox::{SandboxHome, SandboxStatus, SandboxStoreError};
+    use layer3_adapter::{HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeRequest};
+
+    let mut parent = super::legacy_receipts::sandbox("sbx-home");
+    parent.status = SandboxStatus::Failed;
+    let request = HomeVolumeRequest {
+        volume_id: "home-a".into(),
+        sandbox_id: "sbx-home".into(),
+        policy: HomeVolumePolicy {
+            mode: HomeVolumeMode::LegacySnapshot,
+            storage_class: "storage-a".into(),
+            capacity_gib: 16,
+            template_name: "template-a".into(),
+            template_generation: "generation-a".into(),
+        },
+        scope: None,
+    };
+    let receipt = HomeVolumeReceipt {
+        volume_id: "home-a".into(),
+        request_sha256: request.computed_sha256(),
+        storage_reference: "storage-a".into(),
+        storage_generation: "storage-uid-a".into(),
+        native_authority: None,
+    };
+    parent.lifecycle.home = Some(Box::new(SandboxHome {
+        request: request.clone(),
+        receipt: None,
+        released: false,
+        native_pool: None,
+    }));
+
+    let mut waiting = parent.clone();
+    bind_rollback_home(
+        &mut waiting,
+        ProvisionSandbox,
+        Some(RollbackHome::Outstanding),
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(waiting.lifecycle.home, parent.lifecycle.home);
+
+    let mut released = parent.clone();
+    bind_rollback_home(&mut released, ProvisionSandbox, None, None, None).unwrap();
+    let released_home = released.lifecycle.home.as_ref().unwrap();
+    assert_eq!(released_home.request, request);
+    assert!(released_home.released && released_home.receipt.is_none());
+
+    let mut bound = parent.clone();
+    bind_rollback_home(
+        &mut bound,
+        ProvisionSandbox,
+        Some(RollbackHome::Observed(Box::new(receipt.clone()))),
+        None,
+        None,
+    )
+    .unwrap();
+    let bound_home = bound.lifecycle.home.as_ref().unwrap();
+    assert_eq!(bound_home.request, request);
+    assert_eq!(bound_home.receipt.as_ref(), Some(&receipt));
+    assert!(!bound_home.released);
+
+    assert!(matches!(
+        bind_rollback_home(
+            &mut bound,
+            ProvisionSandbox,
+            Some(RollbackHome::Outstanding),
+            None,
+            None
+        ),
+        Err(SandboxStoreError::Conflict)
+    ));
+    assert_eq!(
+        bound.lifecycle.home.as_ref().unwrap().receipt.as_ref(),
+        Some(&receipt)
+    );
+
+    let mut foreign = receipt;
+    foreign.volume_id = "home-foreign".into();
+    let mut corrupt = parent.clone();
+    assert!(matches!(
+        bind_rollback_home(
+            &mut corrupt,
+            ProvisionSandbox,
+            Some(RollbackHome::Observed(Box::new(foreign))),
+            None,
+            None
+        ),
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+    assert_eq!(corrupt.lifecycle.home, parent.lifecycle.home);
+}
+
+#[test]
 fn detached_stored_home_only_reuses_unreleased_non_pool_records() {
     use cma_core_store::create_rollback::rules::{
         detached_stored_home, DetachedStoredHome, RollbackHomeCandidate,
