@@ -65,7 +65,10 @@ pub fn share_document(
 /// Check every required projected field against the decoded record.
 // formal: core — Compare BSON equality for exactly the indexed fields named by the rule. | rules::projected_index_field
 pub fn projection_matches(document: &Document, expected: &Document) -> bool {
-    expected
-        .iter()
-        .all(|(key, value)| !projected_index_field(key) || document.get(key) == Some(value))
+    for (key, value) in expected {
+        if projected_index_field(key) && document.get(key) != Some(value) {
+            return false;
+        }
+    }
+    true
 }

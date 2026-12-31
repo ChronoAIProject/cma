@@ -58,12 +58,13 @@ pub fn read_keys(
         Some(Bson::Document(fields)) => fields,
         _ => return Err(ExecutionError::Corrupt),
     };
-    if !erasure_key_count_supported(fields.len())
-        || fields
-            .iter()
-            .any(|(name, value)| !erasure_key_field_supported(name, value.as_str()))
-    {
+    if !erasure_key_count_supported(fields.len()) {
         return Err(ExecutionError::Corrupt);
+    }
+    for (name, value) in fields {
+        if !erasure_key_field_supported(name, value.as_str()) {
+            return Err(ExecutionError::Corrupt);
+        }
     }
     expected.insert(ERASURE_KEYS, fields.clone());
     if expected != *document {
