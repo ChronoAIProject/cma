@@ -9,6 +9,8 @@ from refusals import Refusal
 
 ACCEPTED = ["crate", "boundary-test", "proved", "models"]
 ACCEPTANCE = Path("api/formal/accepted.tsv")
+LIBRARY_BOUNDARIES = Path("api/formal/accepted-library-boundaries.tsv")
+LIBRARY_FIELDS = ["crate", "function", "file", "fingerprint", "reason", "review"]
 # Historical snapshots can predate the repository-level proof registries.
 PREVIOUS_DATA = Path(".agents/skills/cma-crate-change/data")
 ORIGINAL = "function file lines decision status reason predicate client control category".split()
@@ -48,6 +50,34 @@ def read_registry(path, *, names=None):
                 all(re.fullmatch(r"[a-z][a-z0-9-]*", item) for item in models)),
                 "ACCEPT-MODELS", f"{name}: list the registered model IDs in order, or use -")
     return by_name
+
+
+def read_library_boundaries(root, *, names=None):
+    """Read the architect-reviewed blocked rows alongside crate acceptance."""
+    path = root / LIBRARY_BOUNDARIES
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return {}
+    require(stat.S_ISREG(mode) and path.resolve() == root.resolve() / LIBRARY_BOUNDARIES,
+            "ACCEPT-REVIEW", f"{LIBRARY_BOUNDARIES}: expected a regular file in the checkout")
+    by_crate = {}
+    for number, row in enumerate(table(path, LIBRARY_FIELDS), 2):
+        crate, function = row["crate"], row["function"]
+        if names is not None and crate not in names:
+            continue
+        file = row["file"].split("/")
+        require(re.fullmatch(r"[a-z][a-z0-9_-]*", crate)
+                and file[0] == "api" and row["file"].endswith(".rs")
+                and all(part not in ("", ".", "..") for part in file)
+                and "\\" not in row["file"]
+                and re.fullmatch(r"[0-9a-f]{64}", row["fingerprint"])
+                and all(value == value.strip() and value.isprintable() and value for value in row.values()),
+                "ACCEPT-REVIEW", f"{LIBRARY_BOUNDARIES}:{number}: incomplete or invalid library boundary")
+        functions = by_crate.setdefault(crate, {})
+        require(function not in functions, "ACCEPT-REVIEW", f"{crate} {function}: duplicate library boundary")
+        functions[function] = row
+    return by_crate
 
 
 def boundary_target(registry):
