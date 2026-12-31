@@ -1716,3 +1716,26 @@ items = [
     "workspace_numbered_renewal::rules::claim_labels",
     "workspace_numbered_renewal::rules::live_claim_fields",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Write ordinary Workspace state under the caller's fence and observe exact committed content."
+items = [
+    "workspace_publication_save",
+    "workspace_publication_save::retry_stage",
+    "workspace_publication_save::save_in_transaction",
+    "workspace_publication_save::observe_publication",
+    "workspace_publication_save::rules",
+    "workspace_publication_save::rules::SaveRetryFacts",
+    "workspace_publication_save::rules::SaveRetryFacts::retry_enabled",
+    "workspace_publication_save::rules::SaveRetryFacts::renews_ordinary_work",
+    "workspace_publication_save::rules::SaveRetryFacts::creates_workspace",
+    "workspace_publication_save::rules::SaveRetryFacts::has_prepare_recovery",
+    "workspace_publication_save::rules::SaveRetryFacts::current_status",
+    "workspace_publication_save::rules::SaveRetryFacts::target_status",
+    "workspace_publication_save::rules::SaveRetryFacts::current_is_initial",
+    "workspace_publication_save::rules::SaveRetryFacts::target_is_initial",
+    "workspace_publication_save::rules::SaveRetryFacts::current_execution",
+    "workspace_publication_save::rules::SaveRetryFacts::target_execution",
+    "workspace_publication_save::rules::save_retry_stage",
+]

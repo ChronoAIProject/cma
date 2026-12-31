@@ -1243,6 +1243,8 @@ mod writer_floor;
 mod active_receiver_renewal;
 #[path = "boundary/workspace_numbered_renewal.rs"]
 mod workspace_numbered_renewal;
+#[path = "boundary/workspace_publication_save.rs"]
+mod workspace_publication_save;
 
 #[path = "boundary/image_update_ingress.rs"]
 mod image_update_ingress;

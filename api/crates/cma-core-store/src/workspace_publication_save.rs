@@ -9,29 +9,30 @@ use mongodb::{
 
 use crate::{sandbox_storage::signed, worktrees::rules::cas_matched_one, DOCUMENT_SCHEMA_VERSION};
 
+pub mod rules;
+use rules::{save_retry_stage, SaveRetryFacts};
+
+// formal: core — Enable commit observation only for the original preparing claim and select its stage. | Workspace aggregate | Project the current and proposed status, recovery and execution fields to the proved choice. | rules::save_retry_stage
 pub fn retry_stage(
     workspace_authority_retry: bool,
     current: &Workspace,
     workspace: &Workspace,
 ) -> Option<&'static str> {
-    let observe = workspace_authority_retry
-        && current.work.authority_protocol.is_some()
-        && current.operation_kind() == Some(MajorOpKind::CreateWorkspace)
-        && current.work.prepare_recovery.is_none();
-    if !observe {
-        return None;
-    }
-    let pin = current.status == workspace.status
-        && current.is_initial_preparation() == workspace.is_initial_preparation()
-        && current.work.execution.is_none()
-        && workspace.work.execution.is_some();
-    Some(if pin {
-        "pre_effect_pin"
-    } else {
-        "workspace_save"
+    save_retry_stage(SaveRetryFacts {
+        retry_enabled: workspace_authority_retry,
+        renews_ordinary_work: current.work.authority_protocol.is_some(),
+        creates_workspace: current.operation_kind() == Some(MajorOpKind::CreateWorkspace),
+        has_prepare_recovery: current.work.prepare_recovery.is_some(),
+        current_status: current.status.name(),
+        target_status: workspace.status.name(),
+        current_is_initial: current.is_initial_preparation(),
+        target_is_initial: workspace.is_initial_preparation(),
+        current_execution: current.work.execution.is_some(),
+        target_execution: workspace.work.execution.is_some(),
     })
 }
 
+// formal: core — Persist the exact revision and caller-fenced Workspace row. | BSON and MongoDB session | Keep the original refuse guards, lease-preserving replacement and exact matched count. | cma_kit_mongo::integer::signed_value, cas_matched_one
 pub async fn save_in_transaction<E>(
     rows: &Collection<Document>,
     session: &mut ClientSession,
@@ -62,6 +63,7 @@ where
     Ok(())
 }
 
+// formal: core — Observe the exact published Workspace through a majority read. | BSON and MongoDB driver | Decode only the observed row and compare exact stable content. | workspace_matches
 pub async fn observe_publication(
     rows: &Collection<Document>,
     workspace: &Workspace,
