@@ -7,6 +7,8 @@ import { useEffectiveResourceAccess } from './resourceAccess';
 import { readLifecycleHandoff } from '../resources/lifecycleHandoff';
 import { beginAgentPointRetry } from './agentPointRetry';
 import { queryReadRuntime, readAuthority } from './readRuntime';
+import { useQuerySession } from './queryIdentity';
+import { takeAgentStartupRead } from './agentStartupReads';
 
 export interface AgentAccessValue {
   readonly detail: AccessibleAgent;
@@ -45,6 +47,7 @@ export function useAgentAccess(
       workspaceId: handoff.workspaceId,
       sandboxId: handoff.sandboxId,
     });
+  const { signal: session, subject } = useQuerySession();
   const detail = useResourceQuery(client, {
     key: ['agent-detail', agentId ?? null, viewerId ?? null, resourceScopeId(context)],
     standaloneViewer: viewerId,
@@ -52,7 +55,13 @@ export function useAgentAccess(
     read:
       client && agentId !== undefined && visible
         ? async (signal): Promise<AuthorizedValue<AccessibleAgent>> => {
-            const detail = await client.agents.readAccessible(agentId, { signal });
+            const detail = await (takeAgentStartupRead(
+              session,
+              subject,
+              signal,
+              'agent',
+              agentId,
+            ) ?? client.agents.readAccessible(agentId, { signal }));
             signal.throwIfAborted();
             if (detail.id !== agentId) throw new Error('Agent access identity changed.');
             return { value: detail };

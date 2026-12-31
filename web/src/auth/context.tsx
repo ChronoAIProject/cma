@@ -12,7 +12,7 @@ import {
   type ReactNode,
 } from 'react';
 import { flushSync } from 'react-dom';
-import type { AuthProvider, AuthState, SignInOptions } from './types';
+import type { AuthProvider, AuthState, SignInOptions, User } from './types';
 import {
   accountManualRetryCooldownMs,
   accountRetryFloor,
@@ -65,8 +65,10 @@ function hasNewSignOut(previous: string | null): boolean {
 export function AuthContextProvider({
   provider,
   children,
+  onInitialAccount,
 }: {
   readonly provider: AuthProvider;
+  readonly onInitialAccount?: (user: User, signal: AbortSignal) => void;
   readonly children: ReactNode;
 }) {
   const [state, setState] = useState<AuthState>({ status: 'checking' });
@@ -106,6 +108,7 @@ export function AuthContextProvider({
     const runtime = boundAccountRuntime(provider);
     let accountWatch: ReadSubscription<AuthState> | undefined;
     let last: AuthState = { status: 'checking' };
+    let firstAccount = true;
     let pendingNavigation = false;
     let pendingRefresh = false;
     let leaving: ReturnType<typeof setTimeout> | undefined;
@@ -196,7 +199,11 @@ export function AuthContextProvider({
         }, SILENT_SIGN_IN_TIMEOUT_MS);
         return;
       }
-      allowSessionReads(next.status === 'authenticated');
+      const signal = allowSessionReads(next.status === 'authenticated');
+      if (firstAccount && next.status !== 'error' && next.status !== 'checking') {
+        firstAccount = false;
+        if (next.status === 'authenticated' && signal) onInitialAccount?.(next.user, signal);
+      }
       if (
         next.status === 'error' &&
         (next.reason === 'identity_unavailable' || next.reason === 'service_unavailable')
@@ -374,7 +381,7 @@ export function AuthContextProvider({
       accountWatch?.dispose();
       unsubscribeVisibility?.();
     };
-  }, [provider, allowSessionReads, suspend, confirm, retire]);
+  }, [provider, allowSessionReads, suspend, confirm, retire, onInitialAccount]);
 
   const signInGeneration = handoffGeneration();
   const signIn = useCallback(

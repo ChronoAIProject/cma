@@ -16,6 +16,7 @@ export function useReadAuthorityLifetime(createCancellation: () => AbortControll
         controller.current = createCancellation();
         setSignal(controller.current.signal);
       }
+      return controller.current?.signal;
     },
     [createCancellation],
   );
