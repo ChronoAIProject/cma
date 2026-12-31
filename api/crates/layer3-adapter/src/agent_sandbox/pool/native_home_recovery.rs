@@ -2,7 +2,7 @@
 
 use cma_sandbox_adapter::{
     native_vct_recovery::{self, NativeRecoveryError},
-    native_vct_recovery_policy::MemberSpecEvidence,
+    native_vct_recovery_policy::MemberSpecError,
 };
 
 use super::{
@@ -88,12 +88,9 @@ impl AgentSandboxPools {
             volume,
             |member| {
                 self.member_owned(member, &origin.claim)?;
-                Ok(match self.member_spec(member, origin, false) {
-                    Ok(true) => MemberSpecEvidence::Matches,
-                    Ok(false) => MemberSpecEvidence::NotPresent,
-                    Err(AdapterError::AdmittedSandboxSpecDrift) => MemberSpecEvidence::Drifted,
-                    Err(error) => MemberSpecEvidence::Refused(error),
-                })
+                Ok(self
+                    .member_spec(member, origin, false)
+                    .map_err(member_spec_error))
             },
             |volume| self.native_attachment(origin, volume),
             AdapterError::AdmittedSandboxSpecDrift,
@@ -122,4 +119,31 @@ fn recovery_error(error: NativeRecoveryError<AdapterError>) -> AdapterError {
         NativeRecoveryError::Rejected(message) => rejected(message),
         NativeRecoveryError::Authority(error) => error,
     }
+}
+
+// formal: blocked — Keep the exact typed member-spec drift distinct from other Layer 3 errors. | Layer 3 AdapterError | The original Result keeps its success boolean and carries the same non-drift error. | member_spec_projection_keeps_every_raw_outcome
+pub(super) fn member_spec_error(error: AdapterError) -> MemberSpecError<AdapterError> {
+    match error {
+        AdapterError::AdmittedSandboxSpecDrift => MemberSpecError::Drifted,
+        error => MemberSpecError::Refused(error),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn member_spec_projection_keeps_every_raw_outcome() {
+    use cma_sandbox_adapter::native_vct_recovery_policy::native_recovery_spec;
+
+    let classify = |result: Result<bool>| native_recovery_spec(result.map_err(member_spec_error));
+    assert!(matches!(classify(Ok(true)), Ok(Some(false))));
+    assert!(matches!(classify(Ok(false)), Ok(None)));
+    assert!(matches!(
+        classify(Err(AdapterError::AdmittedSandboxSpecDrift)),
+        Ok(Some(true))
+    ));
+    let reason = "fixture member spec refusal";
+    assert!(matches!(
+        classify(Err(rejected(reason))),
+        Err(AdapterError::Rejected(message)) if message == reason
+    ));
 }

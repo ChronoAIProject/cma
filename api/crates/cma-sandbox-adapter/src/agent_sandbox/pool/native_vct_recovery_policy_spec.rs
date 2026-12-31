@@ -28,14 +28,14 @@ pub open spec fn native_recovery_origin_rule(
 }
 
 pub open spec fn native_recovery_spec_rule<E>(
-    observed: MemberSpecEvidence<E>,
+    observed: Result<bool, MemberSpecError<E>>,
     result: Result<Option<bool>, E>,
 ) -> bool {
     result == match observed {
-        MemberSpecEvidence::Matches => Ok(Some(false)),
-        MemberSpecEvidence::NotPresent => Ok(None),
-        MemberSpecEvidence::Drifted => Ok(Some(true)),
-        MemberSpecEvidence::Refused(error) => Err(error),
+        Ok(true) => Ok(Some(false)),
+        Ok(false) => Ok(None),
+        Err(MemberSpecError::Drifted) => Ok(Some(true)),
+        Err(MemberSpecError::Refused(error)) => Err(error),
     }
 }
 

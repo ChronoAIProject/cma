@@ -40,20 +40,20 @@ pub fn native_recovery_origin(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub enum MemberSpecEvidence<E> {
-    Matches,
-    NotPresent,
+pub enum MemberSpecError<E> {
     Drifted,
     Refused(E),
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_recovery_spec_rule(observed, result)))]
-pub fn native_recovery_spec<E>(observed: MemberSpecEvidence<E>) -> Result<Option<bool>, E> {
+pub fn native_recovery_spec<E>(
+    observed: Result<bool, MemberSpecError<E>>,
+) -> Result<Option<bool>, E> {
     match observed {
-        MemberSpecEvidence::Matches => Ok(Some(false)),
-        MemberSpecEvidence::NotPresent => Ok(None),
-        MemberSpecEvidence::Drifted => Ok(Some(true)),
-        MemberSpecEvidence::Refused(error) => Err(error),
+        Ok(true) => Ok(Some(false)),
+        Ok(false) => Ok(None),
+        Err(MemberSpecError::Drifted) => Ok(Some(true)),
+        Err(MemberSpecError::Refused(error)) => Err(error),
     }
 }
 

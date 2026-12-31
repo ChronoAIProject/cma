@@ -1,7 +1,7 @@
 use cma_sandbox_adapter::{
     native_claim_home_recovery::ClaimFields,
     native_vct_recovery::{recovered_native_attachment, recovery_origin, NativeRecoveryError},
-    native_vct_recovery_policy::MemberSpecEvidence,
+    native_vct_recovery_policy::MemberSpecError,
     NATIVE_HOME_ANNOTATION,
 };
 use k8s_openapi::api::core::v1::PersistentVolumeClaim;
@@ -117,30 +117,30 @@ fn vct_member_and_volume_errors_precede_drift() {
     let volume = PersistentVolumeClaim::default();
     for (spec, pvc, attachment, message) in [
         (
-            MemberSpecEvidence::Refused("member"),
+            Err(MemberSpecError::Refused("member")),
             Err("read"),
             Ok(5),
             Some("member"),
         ),
         (
-            MemberSpecEvidence::Drifted,
+            Err(MemberSpecError::Drifted),
             Err("read"),
             Ok(5),
             Some("read"),
         ),
         (
-            MemberSpecEvidence::Drifted,
+            Err(MemberSpecError::Drifted),
             Ok(Some(volume.clone())),
             Err("attachment"),
             Some("attachment"),
         ),
         (
-            MemberSpecEvidence::Drifted,
+            Err(MemberSpecError::Drifted),
             Ok(Some(volume.clone())),
             Ok(5),
             Some("drift"),
         ),
-        (MemberSpecEvidence::Matches, Ok(Some(volume)), Ok(5), None),
+        (Ok(true), Ok(Some(volume)), Ok(5), None),
     ] {
         let result = recovered_native_attachment(
             Ok(Some(member.clone())),
@@ -168,7 +168,7 @@ fn vct_member_and_volume_errors_precede_drift() {
     let no_spec = recovered_native_attachment(
         Ok(Some(member)),
         Err("read"),
-        |_| Ok(MemberSpecEvidence::NotPresent),
+        |_| Ok(Ok(false)),
         |_| -> Result<(), &str> { panic!("no member spec should reach the volume") },
         "drift",
     );

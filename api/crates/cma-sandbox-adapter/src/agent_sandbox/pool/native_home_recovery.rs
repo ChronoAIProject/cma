@@ -7,7 +7,7 @@ use serde::de::DeserializeOwned;
 use super::{
     native_vct_recovery_policy::{
         native_recovery_attachment, native_recovery_claim_name, native_recovery_live,
-        native_recovery_origin, native_recovery_spec, native_recovery_uid, MemberSpecEvidence,
+        native_recovery_origin, native_recovery_spec, native_recovery_uid, MemberSpecError,
     },
     recovery::ClaimFields,
     NATIVE_HOME_ANNOTATION,
@@ -76,7 +76,12 @@ where
 pub fn recovered_native_attachment<T, E>(
     member: std::result::Result<Option<DynamicObject>, kube::Error>,
     volume: std::result::Result<Option<PersistentVolumeClaim>, E>,
-    validate_member: impl FnOnce(&DynamicObject) -> std::result::Result<MemberSpecEvidence<E>, E>,
+    validate_member: impl FnOnce(
+        &DynamicObject,
+    ) -> std::result::Result<
+        std::result::Result<bool, MemberSpecError<E>>,
+        E,
+    >,
     attachment: impl FnOnce(&PersistentVolumeClaim) -> std::result::Result<T, E>,
     drift: E,
 ) -> Result<Option<T>, E> {

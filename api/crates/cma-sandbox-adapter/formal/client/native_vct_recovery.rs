@@ -34,10 +34,10 @@ pub fn origin_preserves_the_assigned_sandbox() {
 }
 
 pub fn drift_requires_the_volume_check() {
-    let valid = native_recovery_spec(MemberSpecEvidence::<u8>::Matches);
-    let missing = native_recovery_spec(MemberSpecEvidence::<u8>::NotPresent);
-    let drift = native_recovery_spec(MemberSpecEvidence::<u8>::Drifted);
-    let rejected = native_recovery_spec(MemberSpecEvidence::Refused(7u8));
+    let valid = native_recovery_spec(Ok::<_, MemberSpecError<u8>>(true));
+    let missing = native_recovery_spec(Ok::<_, MemberSpecError<u8>>(false));
+    let drift = native_recovery_spec(Err(MemberSpecError::<u8>::Drifted));
+    let rejected = native_recovery_spec(Err(MemberSpecError::Refused(7u8)));
     assert(valid == Ok(Some(false)) && missing == Ok(None) && drift == Ok(Some(true)) && rejected == Err(7u8)); // checks native_recovery_spec_rule with native_vct_recovery::drift_requires_the_volume_check in native_vct_recovery::vct_member_and_volume_errors_precede_drift
 }
 
