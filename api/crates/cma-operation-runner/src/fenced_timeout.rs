@@ -29,8 +29,9 @@ pub use context::{
 };
 pub use cma_operation::outcome::{startup_ready_action, AgentStartupPublication, StartupReadyAction};
 pub use driver::{
-    constructed, native_retry_published, quiescence_evidence_matches, require_startup_open_pin,
-    retry_wake_ms, startup_notice_action, startup_purge_action, startup_receipt_to_attach,
+    constructed, native_retry_published, quiescence_evidence_matches, refreshed_timeout_custody,
+    require_startup_open_pin, retry_wake_ms, rollback_fence_cause, rollback_finality_read,
+    startup_notice_action, startup_purge_action, startup_receipt_to_attach,
     startup_receipt_to_record, Confirmed, ExecError, FencedTimeoutGuard, Outcome, QuiescenceAuthority,
     QuiescenceEvidence, QuiescenceProof, RollbackCause, RollbackConfirmation, StartupNoticeAction,
     StartupOpenPinRefusal, StartupPurgeAction, TimeoutError, TimeoutPersistence,

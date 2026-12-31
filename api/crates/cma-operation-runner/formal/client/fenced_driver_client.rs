@@ -1,10 +1,46 @@
 use cma_operation_runner::fenced_timeout::{
-    require_startup_open_pin, startup_notice_action, startup_purge_action,
+    refreshed_timeout_custody, require_startup_open_pin, rollback_fence_cause, rollback_finality_read,
+    startup_notice_action, startup_purge_action,
     startup_receipt_to_attach, startup_receipt_to_record, Outcome as TimeoutOutcome,
-    StartupNoticeAction, StartupOpenPinRefusal, StartupPurgeAction,
+    RollbackCause, StartupNoticeAction, StartupOpenPinRefusal, StartupPurgeAction,
 };
 
 verus! {
+
+pub fn check_rollback_fence_cause(observed: Confirmed<RollbackCause>) {
+    let result = rollback_fence_cause(observed);
+    assert(observed matches Confirmed::Replayed(cause) ==> result == Ok(cause)); // checks rollback_fence_cause_result with check_rollback_fence_cause in fenced_timeout::driver::rollback_driver_awaits_fence_then_quiescence_then_readback_then_publication
+    assert(observed matches Confirmed::Applied(cause) ==> result == Ok(cause));
+    assert(result == Err(TimeoutOutcome::StaleFence) <==> observed is StaleFence);
+    assert(result == Err(TimeoutOutcome::Superseded) <==> observed is Superseded);
+
+    let refused = rollback_fence_cause(Confirmed::StaleFence);
+    assert(refused == Err(TimeoutOutcome::StaleFence));
+    let replayed = rollback_fence_cause(Confirmed::Replayed(RollbackCause::EffectRefused));
+    assert(replayed == Ok(RollbackCause::EffectRefused));
+}
+
+pub fn check_refreshed_timeout_custody<C>(observed: Option<C>) {
+    let result = refreshed_timeout_custody(observed);
+    assert(observed is Some ==> result == Ok(observed->Some_0)); // checks refreshed_timeout_custody_result with check_refreshed_timeout_custody in fenced_timeout::driver::rollback_driver_stops_before_publication_without_current_proof
+    assert(result == Err(TimeoutOutcome::Superseded) <==> observed is None);
+
+    let missing = refreshed_timeout_custody::<u64>(None);
+    assert(missing == Err(TimeoutOutcome::Superseded));
+    let present = refreshed_timeout_custody(Some(7u64));
+    assert(present == Ok(7u64));
+}
+
+pub fn check_rollback_finality_read<P>(observed: Option<P>) {
+    let result = rollback_finality_read(observed);
+    assert(observed is Some ==> result == Ok(observed->Some_0)); // checks rollback_finality_read_result with check_rollback_finality_read in fenced_timeout::driver::rollback_driver_stops_before_publication_without_current_proof
+    assert(result == Err(TimeoutOutcome::AwaitingQuiescence) <==> observed is None);
+
+    let missing = rollback_finality_read::<u64>(None);
+    assert(missing == Err(TimeoutOutcome::AwaitingQuiescence));
+    let present = rollback_finality_read(Some(19u64));
+    assert(present == Ok(19u64));
+}
 
 pub fn check_startup_open_pin<E>(written: Result<Confirmed<()>, E>) {
     let applied = require_startup_open_pin::<u64>(Ok(Confirmed::Applied(())));
