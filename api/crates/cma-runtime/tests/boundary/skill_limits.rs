@@ -4,8 +4,11 @@ use cma_runtime::skill_limits::*;
 fn skill_limits_boundaries() {
     assert_eq!(retention_charge(1), 4097u64);
     assert_eq!(retention_charge(u64::MAX), u64::MAX);
-    assert_eq!(retention_slot(31), true);
-    assert_eq!(retention_slot(32), false);
+    assert_eq!(retention_slot(0), Some(1));
+    assert_eq!(retention_slot(30), Some(31));
+    assert_eq!(retention_slot(31), None);
+    assert_eq!(retention_slot(32), None);
+    assert_eq!(retention_slot(usize::MAX), None);
     assert_eq!(retention_capacity(536870912), true);
     assert_eq!(retention_capacity(536870913), false);
     assert_eq!(retention_node(16383, 128), Some(16384usize));

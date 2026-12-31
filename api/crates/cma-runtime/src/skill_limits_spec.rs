@@ -5,8 +5,8 @@ pub open spec fn retention_charge_rule(incoming: u64, result: u64) -> bool {
     result as int == if incoming as int + 4096 <= u64::MAX { incoming as int + 4096 } else { u64::MAX as int }
 }
 
-pub open spec fn retention_slot_rule(others: usize, result: bool) -> bool {
-    result <==> others as int + 1 <= 32
+pub open spec fn retention_slot_rule(others: usize, result: Option<usize>) -> bool {
+    (result is Some <==> others as int + 2 <= 32) && (result is Some ==> result->Some_0 == others as int + 1)
 }
 
 pub open spec fn retention_capacity_rule(total: u64, result: bool) -> bool {

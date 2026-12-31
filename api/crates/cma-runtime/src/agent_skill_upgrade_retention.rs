@@ -38,10 +38,7 @@ pub(super) fn reserve(stage: &Path, incoming: u64) -> Result<()> {
         if path == stage {
             continue;
         }
-        if !retention_slot(count) {
-            return Err(full());
-        }
-        count += 1;
+        count = retention_slot(count).ok_or_else(full)?;
         let mut entries = 0;
         measure(&path, &mut total, &mut entries, 0)?;
     }

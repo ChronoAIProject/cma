@@ -10,10 +10,10 @@ pub fn retention_charge(incoming: u64) -> u64 {
     if incoming > u64::MAX - 4096 { u64::MAX } else { incoming + 4096 }
 }
 
-/// Reserve one of 32 tree slots for the incoming installation.
+/// Count this sibling and reserve one of 32 tree slots for the incoming installation.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retention_slot_rule(others, result)))]
-pub fn retention_slot(others: usize) -> bool {
-    others < 32
+pub fn retention_slot(others: usize) -> Option<usize> {
+    if others < 31 { Some(others + 1) } else { None }
 }
 
 /// The final byte budget includes all retained content and one incoming marker.

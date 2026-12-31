@@ -1,7 +1,7 @@
 --- a/src/skill_limits_spec.rs
 +++ b/src/skill_limits_spec.rs
 @@ -8,3 +8,3 @@
- pub open spec fn retention_slot_rule(others: usize, result: bool) -> bool {
--    result <==> others as int + 1 <= 32
-+    result ==> others as int + 1 <= 32
+ pub open spec fn retention_slot_rule(others: usize, result: Option<usize>) -> bool {
+-    (result is Some <==> others as int + 2 <= 32) && (result is Some ==> result->Some_0 == others as int + 1)
++    (result is Some ==> others as int + 2 <= 32) && (result is Some ==> result->Some_0 == others as int + 1)
  }

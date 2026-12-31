@@ -12,9 +12,9 @@ pub fn check_retention_charge(incoming: u64) {
 
 pub fn check_retention_slot(others: usize) {
     let result = retention_slot(others);
-    let ok = retention_slot(31);
-    let no = retention_slot(32);
-    assert(ok && !no && (result ==> others <= 31)); // checks retention_slot_rule with skill_limits_client::check_retention_slot in skill_limits::skill_limits_boundaries
+    let ok = retention_slot(30);
+    let no = retention_slot(31);
+    assert(ok == Some(31usize) && no is None && (result is Some ==> result->Some_0 <= 31 && result->Some_0 > others)); // checks retention_slot_rule with skill_limits_client::check_retention_slot in skill_limits::skill_limits_boundaries
 }
 
 pub fn check_retention_capacity(total: u64) {
