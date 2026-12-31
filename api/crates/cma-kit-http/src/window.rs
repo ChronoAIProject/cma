@@ -78,21 +78,23 @@ impl<K: Eq + Hash> WindowReservation<K> {
 }
 
 impl<K: Eq + Hash> Drop for WindowReservation<K> {
-    // formal: core — Drop a live reservation with the checked release plan for its original window and key. | rules::window_release
+    // formal: core — Drop a live reservation with the checked release target and plan for its original window and key. | rules::window_release
     fn drop(&mut self) {
-        if !self.active {
+        let Some((key, reserved)) =
+            crate::rules::window_drop_target(self.active, &self.key, self.window)
+        else {
             return;
-        }
+        };
         let mut usage = self.quota.lock();
-        let count = usage.keys.get(&self.key).copied();
-        match crate::rules::window_release(self.window, usage.window, count) {
+        let count = usage.keys.get(key).copied();
+        match crate::rules::window_release(reserved, usage.window, count) {
             WindowRelease::Keep => {}
             WindowRelease::Remove => {
                 debug_assert_eq!(count, Some(1), "a reservation is released at most once");
-                usage.keys.remove(&self.key);
+                usage.keys.remove(key);
             }
             WindowRelease::Replace(count) => {
-                *usage.keys.get_mut(&self.key).expect("a counted key exists") = count;
+                *usage.keys.get_mut(key).expect("a counted key exists") = count;
             }
         }
     }

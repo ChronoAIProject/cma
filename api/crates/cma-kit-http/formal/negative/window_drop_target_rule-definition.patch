@@ -1,0 +1,6 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -511,3 +511,2 @@
+     &&& (result is Some) <==> held
+-    &&& (result is Some) ==> result->Some_0 == (key, reserved)
+ }

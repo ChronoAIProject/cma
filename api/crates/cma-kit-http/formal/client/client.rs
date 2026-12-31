@@ -913,6 +913,13 @@ pub fn check_window_release_rule(active: u64, original: u64) {
     assert(missing is Keep && stale is Keep && last is Remove && remaining == WindowRelease::Replace(2)); // checks window_release_rule with check_window_release_rule in window_reservations_are_keyed_and_expire_together
 }
 
+pub fn check_window_drop_target_rule(held: bool, key: u64, original: u64) {
+    let selected = window_drop_target(held, &key, original);
+    let committed = window_drop_target(false, &7u64, 23);
+    let live = window_drop_target(true, &9u64, 24);
+    assert((selected is Some) == held && (selected is Some ==> selected->Some_0 == (&key, original)) && committed is None && live == Some((&9u64, 24))); // checks window_drop_target_rule with check_window_drop_target_rule in window_reservations_are_keyed_and_expire_together
+}
+
 pub fn check_cooldown_remaining_rule(seconds: u64, nanos: u32) {
     let expired = cooldown_remaining(None);
     let exact = cooldown_remaining(Some((0, 0)));

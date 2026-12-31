@@ -502,6 +502,16 @@ pub open spec fn window_release_rule(reserved: u64, active: u64, count: Option<u
     }
 }
 
+pub open spec fn window_drop_target_rule<K>(
+    held: bool,
+    key: &K,
+    reserved: u64,
+    result: Option<(&K, u64)>,
+) -> bool {
+    &&& (result is Some) <==> held
+    &&& (result is Some) ==> result->Some_0 == (key, reserved)
+}
+
 pub open spec fn cooldown_remaining_rule(sample: Option<(u64, u32)>, result: Option<u64>) -> bool {
     &&& (result is Some) <==> (sample is Some && sample->Some_0 != (0, 0))
     &&& (result is Some) ==> result->Some_0 == sample->Some_0.0

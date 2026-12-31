@@ -906,6 +906,19 @@ pub fn window_release(reserved: u64, active: u64, count: Option<u32>) -> WindowR
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures window_drop_target_rule(held, key, reserved, result)))]
+pub fn window_drop_target<K>(
+    held: bool,
+    key: &K,
+    reserved: u64,
+) -> Option<(&K, u64)> {
+    if held {
+        Some((key, reserved))
+    } else {
+        None
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum CooldownPlan {
     Hold,
