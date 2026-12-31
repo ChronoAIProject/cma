@@ -866,3 +866,6 @@ mod recovery_agent_fence;
 
 #[path = "boundary/recovery_commit_result.rs"]
 mod recovery_commit_result;
+
+#[path = "boundary/recovery_status_projection.rs"]
+mod recovery_status_projection;
