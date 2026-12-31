@@ -63,6 +63,12 @@ pub enum WriterInput {
     Other,
 }
 
+// Rule — Keep the actual writer for settings and managed context writes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retain_reconnect_writer_rule(input, result)))]
+pub fn retain_reconnect_writer(input: WriterInput) -> bool {
+    matches!(input, WriterInput::Configure | WriterInput::RefreshContext)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum DispatchWriter<C, T> {

@@ -8,16 +8,16 @@ use crate::operation_commit::rules::{
 
 use crate::operation_outcome::rules::{
     classify_adapter_reply, dispatch_writer, durable_outcome, operation_failure_detail,
-    reconnect_after_dispatch, runtime_refusal, settlement_effect, settlement_plan, AdapterReply,
-    DispatchCompletion, DispatchWriter, Outcome, Rollback, RuntimeRefusal, SendClassification,
-    SendDetail, SettledFailure, SettlementEffect, SettlementIntent, StoredOutcome, WriteReply,
-    WriterInput,
+    reconnect_after_dispatch, retain_reconnect_writer, runtime_refusal, settlement_effect,
+    settlement_plan, AdapterReply, DispatchCompletion, DispatchWriter, Outcome, Rollback,
+    RuntimeRefusal, SendClassification, SendDetail, SettledFailure, SettlementEffect,
+    SettlementIntent, StoredOutcome, WriteReply, WriterInput,
 };
 use crate::operation_queue::rules::{queue_settlement, Item, QueueSettlement};
 
 use super::agent_operation_dispatch::{operation_log, PreWriteRollback, PreparedAgentOperation};
 use super::agent_operation_service::{operation_store_error, MAX_OPERATION_COMMIT_RETRIES};
-use layer2_core::sandbox::{settings_request_input_guard, settings_restore_input_guard};
+use layer2_core::sandbox::{settings_request_input_guard, settings_restore_input_guard, ReconnectOnDrop};
 use super::store::{AgentConversationMutation, AgentStore, SandboxMutationGuard};
 use super::{
     Agent, AgentLogEntry, AgentLogKind, AgentOperationDelivery, AgentOperationError,
@@ -68,7 +68,7 @@ impl AgentOperationService {
         &self,
         prepared: PreparedAgentOperation,
         mut timing: Option<&mut super::agent_io::InterruptTiming<'_>>,
-        recovery: Option<&mut super::agent_runtime::ReconnectOnDrop>,
+        recovery: Option<&mut ReconnectOnDrop>,
     ) -> Result<AgentOperationReceipt, AgentOperationError> {
         if let Some(timer) = timing.as_deref_mut() {
             timer.start_send();
@@ -99,8 +99,8 @@ impl AgentOperationService {
             {
                 Ok(()) => {
                     if let Some(recovery) = recovery {
-                        if matches!(input, WriterInput::Configure | WriterInput::RefreshContext) {
-                            recovery.writer = Some(connection.input.clone());
+                        if retain_reconnect_writer(input) {
+                            recovery.retain_writer(connection.input.clone());
                         }
                     }
                     let writer = dispatch_writer(

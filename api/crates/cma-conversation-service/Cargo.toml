@@ -288,6 +288,7 @@ items = [
     "operation_outcome::rules::settlement_effect",
     "operation_outcome::rules::classify_adapter_reply",
     "operation_outcome::rules::reconnect_after_dispatch",
+    "operation_outcome::rules::retain_reconnect_writer",
     "operation_outcome::rules::DispatchCompletion",
     "operation_outcome::rules::DispatchCompletion::Complete",
     "operation_outcome::rules::DispatchCompletion::DeliveryAmbiguous",

@@ -77,7 +77,8 @@ pub trait AgentRuntimeRegistry: Send + Sync {
 
 /// Retain the authority of the exact operation that requested recovery, even
 /// when cancellation drops the operation before its delivery result settles.
-pub(super) struct ReconnectOnDrop {
+#[doc(hidden)]
+pub struct ReconnectOnDrop {
     runtimes: std::sync::Arc<dyn AgentRuntimeRegistry>,
     target: AgentRuntimeTarget,
     owner: Option<std::sync::Arc<crate::agent_ownership::Authority>>,
@@ -93,7 +94,7 @@ pub(super) struct SettingsAdmission {
 
 impl ReconnectOnDrop {
     // formal: blocked — Capture the current async execution authority.
-    pub(super) fn new(
+    pub fn new(
         runtimes: std::sync::Arc<dyn AgentRuntimeRegistry>,
         target: AgentRuntimeTarget,
     ) -> Self {
@@ -105,6 +106,16 @@ impl ReconnectOnDrop {
             awaiting_admission: None,
             armed: true,
         }
+    }
+
+    // formal: no decision — Retain the exact writer that handles the operation.
+    pub fn retain_writer(&mut self, writer: AgentRuntimeInputSender) {
+        self.writer = Some(writer);
+    }
+
+    // formal: no decision — Store the caller's checked recovery outcome.
+    pub fn set_armed(&mut self, armed: bool) {
+        self.armed = armed;
     }
 }
 

@@ -46,6 +46,17 @@ pub fn check_runtime_refusal<D>(detail: D, funded: bool) {
         RuntimeRefusal::PreWrite(value) => !funded && value == &detail });
 }
 
+pub fn check_retain_reconnect_writer(input: WriterInput) {
+    let settings = retain_reconnect_writer(WriterInput::Configure);
+    assert(settings); // checks retain_reconnect_writer_rule with operation_outcome_client::check_retain_reconnect_writer in operation_outcome::reconnect_writer_is_retained_only_for_settings_and_context
+    let context = retain_reconnect_writer(WriterInput::RefreshContext);
+    assert(context);
+    let unrelated = retain_reconnect_writer(WriterInput::Other);
+    assert(!unrelated);
+    let observed = retain_reconnect_writer(input);
+    assert(observed <==> input is Configure || input is RefreshContext);
+}
+
 pub fn check_dispatch_writer<C, T>(command: C, trigger: T) {
     let scoped = dispatch_writer(WriterInput::Other, false, Some(&command), Some(&trigger));
     assert(match scoped { DispatchWriter::Command(authority) => authority == &command, _ => false }); // checks dispatch_writer_rule with operation_outcome_client::check_dispatch_writer in operation_outcome::dispatch_writer_preserves_authority_order

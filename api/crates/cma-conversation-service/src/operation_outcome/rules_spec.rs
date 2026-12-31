@@ -28,6 +28,10 @@ pub open spec fn reconnect_after_dispatch_rule(completion: DispatchCompletion, r
     result <==> !(completion is Complete || completion is Failed)
 }
 
+pub open spec fn retain_reconnect_writer_rule(input: WriterInput, result: bool) -> bool {
+    result <==> !(input is Other)
+}
+
 pub open spec fn dispatch_writer_rule<C, T>(input: WriterInput, funded: bool, command: Option<C>, trigger: Option<T>, result: DispatchWriter<C, T>) -> bool {
     if funded {
         result is Funded

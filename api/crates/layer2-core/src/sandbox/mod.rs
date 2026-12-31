@@ -318,7 +318,7 @@ pub use agent_reads::{
 pub use agent_runtime::{
     AgentRuntimeConnection, AgentRuntimeError, AgentRuntimeInput, AgentRuntimeInputError,
     AgentRuntimeInputSender, AgentRuntimePromptResponse, AgentRuntimeRegistry, AgentRuntimeTarget,
-    AgentRuntimeTurnStopReason, AgentRuntimeUpdate,
+    AgentRuntimeTurnStopReason, AgentRuntimeUpdate, ReconnectOnDrop,
 };
 pub use agent_service::{AgentService, AgentServiceError, CreateAgent};
 pub use agent_work::{

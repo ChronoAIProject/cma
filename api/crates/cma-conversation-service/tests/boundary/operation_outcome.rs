@@ -1,6 +1,13 @@
 use cma_conversation_service::operation_outcome::rules::*;
 
 #[test]
+fn reconnect_writer_is_retained_only_for_settings_and_context() {
+    assert!(retain_reconnect_writer(WriterInput::Configure));
+    assert!(retain_reconnect_writer(WriterInput::RefreshContext));
+    assert!(!retain_reconnect_writer(WriterInput::Other));
+}
+
+#[test]
 fn failure_detail_stops_at_the_last_complete_character() {
     assert_eq!(operation_failure_detail(""), "");
     assert_eq!(operation_failure_detail(" failed "), " failed ");

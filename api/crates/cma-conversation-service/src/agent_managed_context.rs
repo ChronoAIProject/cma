@@ -5,7 +5,6 @@ use super::agent_operation_dispatch::{
 };
 use super::agent_operation_service::{operation_store_error, MAX_OPERATION_COMMIT_RETRIES};
 use super::agent_operation_settlement::should_reconnect_after_dispatch;
-use super::agent_runtime::ReconnectOnDrop;
 use super::retained_operation_recovery::{retained_recovery, RecoveryAction, ReplayEvidence};
 use super::{
     Agent, AgentOperationError, AgentOperationIntent, AgentOperationRecord, AgentOperationService,
@@ -13,6 +12,7 @@ use super::{
 };
 use crate::agent_ownership::{execution_authority, Authority};
 use crate::{now_rfc3339, AgentId, RuntimeCapability};
+use layer2_core::sandbox::ReconnectOnDrop;
 use layer3_adapter::owner_protocol::TransportAuthority;
 use layer3_adapter::{AdapterError, ConversationSendOutcome};
 use std::sync::Arc;
@@ -155,7 +155,7 @@ impl AgentOperationService {
                     let mut recovery = ReconnectOnDrop::new(self.runtimes.clone(), target.clone());
                     // Cancellation before dispatch may retire the writer that
                     // supplied the receipt. Dispatch pins the actual sender.
-                    recovery.writer = Some(connection.input);
+                    recovery.retain_writer(connection.input);
                     let result = self
                         .dispatch_with_recovery(
                             PreparedAgentOperation {
@@ -171,7 +171,7 @@ impl AgentOperationService {
                             Some(&mut recovery),
                         )
                         .await;
-                    recovery.armed = should_reconnect_after_dispatch(&result);
+                    recovery.set_armed(should_reconnect_after_dispatch(&result));
                     return result.map(|_| true);
                 }
                 Err(AgentOperationError::Conflict) => continue,

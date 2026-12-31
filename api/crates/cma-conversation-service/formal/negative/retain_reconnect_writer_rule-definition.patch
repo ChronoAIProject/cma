@@ -1,0 +1,7 @@
+--- a/src/operation_outcome/rules_spec.rs
++++ b/src/operation_outcome/rules_spec.rs
+@@ -31,3 +31,3 @@
+ pub open spec fn retain_reconnect_writer_rule(input: WriterInput, result: bool) -> bool {
+-    result <==> !(input is Other)
++    result ==> !(input is Other)
+ }

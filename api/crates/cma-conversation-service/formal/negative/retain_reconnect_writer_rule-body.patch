@@ -1,0 +1,7 @@
+--- a/src/operation_outcome/rules.rs
++++ b/src/operation_outcome/rules.rs
+@@ -68,3 +68,3 @@
+ pub fn retain_reconnect_writer(input: WriterInput) -> bool {
+-    matches!(input, WriterInput::Configure | WriterInput::RefreshContext)
++    matches!(input, WriterInput::Configure)
+ }
