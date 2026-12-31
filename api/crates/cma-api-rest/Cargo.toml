@@ -46,6 +46,7 @@ uuid = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
+layer2-core = { workspace = true, features = ["test-support"] }
 tower = { version = "0.5", features = ["util"] }
 
 [lints.rust]
