@@ -3,5 +3,5 @@
 @@ -889,3 +889,3 @@
      pub open spec fn refresh_tail_rule(previous: StreamHead, observed: StreamHead, after: u64) -> bool {
 -        !(stream_head_rule(previous, observed) && observed.head <= after)
-+        !(stream_head_rule(previous, observed) && observed.head < after)
++        !stream_head_rule(previous, observed)
      }
