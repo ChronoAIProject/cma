@@ -1,4 +1,6 @@
-use cma_core_store::agent_commands::pickup::rules::{permits_discovery, plan, writes_cursor};
+use cma_core_store::agent_commands::pickup::rules::{
+    checked_pair, permits_discovery, plan, writes_cursor,
+};
 use vstd::prelude::*;
 
 verus! {
@@ -26,5 +28,22 @@ verus! {
         let scoped = plan(Some(5u64), Some((10u64, 11u64)), u16::MAX, now);
         let unscoped = plan::<u64, (u64, u64)>(None, None, 0, now);
         assert(scoped.owners == Some(5) && scoped.after == Some((10, 11)) && scoped.limit == 65535 && scoped.queue_live_after@ == now@ && scoped.lease_expired_at@ == now@ && unscoped.owners.is_none() && unscoped.after.is_none() && unscoped.limit == 0); // checks pickup_query_plan with pending_interrupt_pickup_client::query_keeps_scope_cursor_deadlines_and_signed_limit in pending_interrupt_pickup::pickup_query_reuses_the_input_coordinates
+    }
+
+    pub fn only_two_successful_observations_supply_the_original_pair(
+        command: Result<u64, u8>, lane: Option<Result<u16, u8>>,
+    ) {
+        let both = checked_pair(Ok::<u64, u8>(91), Some(Ok::<u16, u8>(17)));
+        let bad_command = checked_pair(Err::<u64, u8>(3), Some(Ok::<u16, u8>(17)));
+        let bad_lane = checked_pair(Ok::<u64, u8>(91), Some(Err::<u16, u8>(4)));
+        let absent_lane = checked_pair(Ok::<u64, u8>(91), None::<Result<u16, u8>>);
+        let neither = checked_pair(Err::<u64, u8>(3), None::<Result<u16, u8>>);
+        let observed = checked_pair(command, lane);
+        let ghost observed_is_exact = match observed {
+            Some((kept_command, kept_lane)) =>
+                command == Ok(kept_command) && lane == Some(Ok(kept_lane)),
+            None => command.is_err() || lane.is_none() || (lane matches Some(Err(_))),
+        };
+        assert(both == Some((91, 17)) && bad_command.is_none() && bad_lane.is_none() && absent_lane.is_none() && neither.is_none() && observed_is_exact); // checks pickup_checked_pair with pending_interrupt_pickup_client::only_two_successful_observations_supply_the_original_pair in pending_interrupt_pickup::only_the_original_successful_command_and_lane_are_paired
     }
 }

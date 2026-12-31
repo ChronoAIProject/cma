@@ -23,7 +23,7 @@ pub trait InterruptEvidence: Sync {
 }
 
 impl CoreStore {
-    // formal: core — Keep the owner scope, exact cursor position and checked evidence on discovery. | MongoDB BSON | Apply writes_cursor before reading the deadline and preserve each checked candidate or its fallback key. | agent_commands::pickup::rules::permits_discovery
+    // formal: core — Keep the owner scope, exact cursor position and checked evidence on discovery. | MongoDB BSON | Use the exact full-page cursor and keep the scheduled ID when checked_pair supplies no evidence. | agent_commands::pickup::rules::permits_discovery
     pub async fn pending_interrupt_page(
         &self,
         owners: Option<Vec<String>>,
@@ -56,7 +56,7 @@ impl CoreStore {
             let lane = row
                 .get_document("lane")
                 .ok()
-                .and_then(|lane| super::lane_records::read(lane, &agent_id).ok());
+                .map(|lane| super::lane_records::read(lane, &agent_id));
             if rules::writes_cursor(items.len(), limit) {
                 next = Some((field("queue_deadline")?, id.clone()));
             }
@@ -66,12 +66,11 @@ impl CoreStore {
                 interrupt: true,
                 // A malformed row must not hide later controls. Fall back to
                 // the ordinary checked read for that one identity.
-                pending_interrupt: evidence
-                    .read_checked_command(&row)
-                    .await
-                    .ok()
-                    .zip(lane)
-                    .map(|(command, lane)| Box::new(InterruptPickup { command, lane })),
+                pending_interrupt: rules::checked_pair(
+                    evidence.read_checked_command(&row).await,
+                    lane,
+                )
+                .map(|(command, lane)| Box::new(InterruptPickup { command, lane })),
                 dispatched: false,
                 reconcile_current: false,
                 streaming_progress: false,

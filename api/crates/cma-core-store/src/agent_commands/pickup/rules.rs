@@ -43,3 +43,15 @@ pub fn plan<'a, Scope, Cursor>(
         lease_expired_at: now,
     }
 }
+
+// Rule — Reuse the checked command and decoded lane only when both observations succeeded.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pickup_checked_pair(command, lane, result)))]
+pub fn checked_pair<Command, CommandError, Lane, LaneError>(
+    command: Result<Command, CommandError>,
+    lane: Option<Result<Lane, LaneError>>,
+) -> Option<(Command, Lane)> {
+    match (command, lane) {
+        (Ok(command), Some(Ok(lane))) => Some((command, lane)),
+        _ => None,
+    }
+}
