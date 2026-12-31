@@ -1,7 +1,7 @@
 --- a/src/owner_pause/stop_commit.rs
 +++ b/src/owner_pause/stop_commit.rs
-@@ -54,3 +54,3 @@
- pub fn credit_interrupt_admission_effect(staged: bool, pending: bool) -> CreditInterruptAdmissionEffect {
+@@ -109,3 +109,3 @@
+ ) -> CreditInterruptAdmissionEffect {
 -    if staged && pending {
 +    if staged || pending {
          CreditInterruptAdmissionEffect::Commit

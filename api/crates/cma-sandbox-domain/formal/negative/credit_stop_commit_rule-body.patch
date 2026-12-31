@@ -1,7 +1,7 @@
 --- a/src/owner_pause/stop_commit.rs
 +++ b/src/owner_pause/stop_commit.rs
-@@ -38,3 +38,3 @@
-         (_, CreditStopCommit::Retry) => CreditStopCommitEffect::Pending,
--        (CreditStopWrite::Interrupt, CreditStopCommit::Unknown(_)) => CreditStopCommitEffect::Pending,
-+        (CreditStopWrite::Interrupt, CreditStopCommit::Unknown(_)) => CreditStopCommitEffect::Notify,
-         (CreditStopWrite::Pause, CreditStopCommit::Unknown(error)) => CreditStopCommitEffect::ConfirmPause(error),
+@@ -87,3 +87,3 @@
+         (CreditStopWrite::Interrupt, CreditStopCommit::Unknown(_)) => {
+-            CreditStopCommitEffect::Pending
++            CreditStopCommitEffect::Notify
+         }
