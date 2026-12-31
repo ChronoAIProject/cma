@@ -2,10 +2,11 @@ use super::*;
 use crate::responses::v2::controls::fixtures::Runtime;
 use crate::{agent_v2, observation_test_support};
 use futures_util::future::join_all;
+use cma_conversation_service::AgentOperationService;
 use layer2_core::sandbox::{
     agent_observation::{observation_scope, AgentObservationAuthority, AgentObservationToken},
     store::{SandboxStore, WorkspaceStore},
-    Agent, AgentLogKind, AgentMessageAssembly, AgentOperationService, AgentReadService,
+    Agent, AgentLogKind, AgentMessageAssembly, AgentReadService,
     AgentRuntimePromptResponse, AgentRuntimeTurnStopReason, AgentRuntimeUpdate,
     AgentUpdateRecorder, DurableAgentUpdateRecorder,
 };

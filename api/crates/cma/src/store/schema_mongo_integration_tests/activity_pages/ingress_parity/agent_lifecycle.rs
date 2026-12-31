@@ -6,10 +6,11 @@ use layer1_public::{
     agent_page::AgentPageOrigin,
     rest::{agent_router, AgentRoutesState},
 };
+use cma_conversation_service::AgentOperationService;
 use layer2_core::sandbox::{
     lifecycle::{MajorOpKind, OpExecPhase},
     store::{AgentStore, SandboxStore, WorkspaceStore, WorktreeStore},
-    Agent, AgentOperationService, AgentReadService, AgentService, AgentStatus,
+    Agent, AgentReadService, AgentService, AgentStatus,
 };
 
 async fn seed_agent(store: &InMemorySandboxStore, status: AgentStatus) -> Agent {
