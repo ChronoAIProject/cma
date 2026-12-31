@@ -327,6 +327,62 @@ fn publication_preserves_legacy_version_and_source_fences() {
 }
 
 #[test]
+fn publication_preserves_equal_coverage_digest_fence() {
+    let state = source();
+    let range = Range { from: 0, to: HOUR };
+    let history = [observation(&state, 5, 0, HOUR)];
+    let bucket = build_covered(&state, &history, range, DAY).unwrap();
+    let document = bucket.document().unwrap();
+    assert!(document.get_str("revision_evidence_sha256").is_ok());
+    let retained = DayBucket::read(&document).unwrap();
+    assert!(retained.may_replace(&bucket, &document, &document).unwrap());
+
+    let mut changed = document.clone();
+    changed.insert("revision_evidence_sha256", "changed");
+    assert!(matches!(
+        retained.may_replace(&bucket, &document, &changed),
+        Err(MetricsError::Unavailable)
+    ));
+    changed.remove("revision_evidence_sha256");
+    assert!(matches!(
+        retained.may_replace(&bucket, &document, &changed),
+        Err(MetricsError::Unavailable)
+    ));
+
+    assert!(retained.may_replace(&bucket, &changed, &changed).unwrap());
+
+    let mut changed_content = document.clone();
+    changed_content.insert("content_sha256", "changed");
+    assert!(matches!(
+        retained.may_replace(&bucket, &document, &changed_content),
+        Err(MetricsError::Unavailable)
+    ));
+
+    changed.insert("revision_evidence_sha256", 7_i32);
+    assert!(retained.may_replace(&bucket, &changed, &changed).unwrap());
+    assert!(matches!(
+        retained.may_replace(&bucket, &changed, &document),
+        Err(MetricsError::Unavailable)
+    ));
+    let mut legacy = document.clone();
+    legacy.insert("projection_version", 2_i32);
+    assert!(retained.may_replace(&bucket, &legacy, &changed).unwrap());
+    let wider = build_covered(
+        &state,
+        &history,
+        Range {
+            from: 0,
+            to: 2 * HOUR,
+        },
+        DAY,
+    )
+    .unwrap();
+    assert!(retained
+        .may_replace(&wider, &document, &wider.document().unwrap())
+        .unwrap());
+}
+
+#[test]
 fn retained_summary_checks_bson_width_and_exact_byte_binding() {
     let state = source();
     let range = Range { from: 0, to: HOUR };

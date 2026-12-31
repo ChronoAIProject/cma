@@ -277,4 +277,38 @@ pub open spec fn allocation_bucket_key_rule(sandbox: &str, day: u64, key: Seq<ch
     key == sandbox@ + seq![':'] + bucket_day_digits(day)
 }
 
+
+pub open spec fn digest_text_view(digest: Option<&str>) -> Option<Seq<char>> {
+    match digest {
+        Some(digest) => Some(digest@),
+        None => None,
+    }
+}
+
+pub open spec fn optional_digest_equality(
+    left: Option<&str>,
+    right: Option<&str>,
+    result: bool,
+) -> bool {
+    result <==> digest_text_view(left) == digest_text_view(right)
+}
+
+pub open spec fn publication_digest_rule(
+    version: StoredProjectionVersion,
+    plan: &PublicationPlan,
+    previous: Option<PublicationDigests<'_>>,
+    incoming: Option<PublicationDigests<'_>>,
+    result: PublicationDigestCheck,
+) -> bool {
+    let fenced = current_projection_rule(version, true)
+        && (plan matches PublicationPlan::SameRevision { compare_summary } && *compare_summary);
+    let typed = previous.is_some() && incoming.is_some();
+    let exact = previous matches Some(previous) && incoming matches Some(incoming)
+        && digest_text_view(previous.content) == digest_text_view(incoming.content)
+        && digest_text_view(previous.revision_evidence) == digest_text_view(incoming.revision_evidence);
+    &&& (result is Allow) <==> !fenced || exact
+    &&& (result is Refuse) <==> fenced && typed && !exact
+    &&& (result is CompareBson) <==> fenced && !typed
+}
+
 }

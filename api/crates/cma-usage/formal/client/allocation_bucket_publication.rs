@@ -288,4 +288,37 @@ fn renders_the_exact_day_key_and_keeps_delimiters() {
     assert(zero@ =~= ":0"@); // checks allocation_bucket_key_rule as bucket_publication_key with allocation_bucket_publication::renders_the_exact_day_key_and_keeps_delimiters in allocation_bucket_coverage::retained_summary_checks_bson_width_and_exact_byte_binding
 }
 
+
+fn publication_requires_both_unchanged_digests() {
+    let comparable = PublicationPlan::SameRevision { compare_summary: true };
+    let stored = PublicationDigests { content: Some("summary"), revision_evidence: Some("revision") };
+    let other = PublicationDigests { content: Some("summary"), revision_evidence: Some("changed") };
+    let missing = PublicationDigests { content: Some("summary"), revision_evidence: None };
+    let other_content = PublicationDigests { content: Some("changed"), revision_evidence: Some("revision") };
+    let changed = check_publication_digests(StoredProjectionVersion::Int32(3), &comparable, Some(stored), Some(other));
+    let removed = check_publication_digests(StoredProjectionVersion::Int32(3), &comparable, Some(stored), Some(missing));
+    assert(changed is Refuse && removed is Refuse); // checks publication_digest_rule as bucket_publication_digest_fence with allocation_bucket_publication::publication_requires_both_unchanged_digests in allocation_bucket_coverage::publication_preserves_equal_coverage_digest_fence
+    let replaced_content = check_publication_digests(StoredProjectionVersion::Int32(3), &comparable, Some(stored), Some(other_content));
+    let exact = check_publication_digests(StoredProjectionVersion::Other, &comparable, Some(stored), Some(stored));
+    let absent = check_publication_digests(StoredProjectionVersion::Other, &comparable, Some(missing), Some(missing));
+    let legacy = check_publication_digests(StoredProjectionVersion::Int32(2), &comparable, Some(stored), Some(other));
+    let no_version = check_publication_digests(StoredProjectionVersion::Missing, &comparable, Some(stored), Some(other));
+    let changed_coverage = check_publication_digests(
+        StoredProjectionVersion::Int32(3), &PublicationPlan::SameRevision { compare_summary: false },
+        Some(stored), Some(other),
+    );
+    let wrong_type = check_publication_digests(StoredProjectionVersion::Other, &comparable, Some(stored), None);
+    assert(replaced_content is Refuse && exact is Allow && absent is Allow);
+    assert(legacy is Allow && no_version is Allow && changed_coverage is Allow);
+    assert(wrong_type is CompareBson);
+}
+
+fn publication_distinguishes_missing_from_empty_digest() {
+    let same = same_digest(Some("revision"), Some("revision"));
+    let changed = same_digest(Some("revision"), Some("changed"));
+    let absent = same_digest(None, None);
+    let empty = same_digest(None, Some(""));
+    assert(same && !changed && absent && !empty); // checks optional_digest_equality as bucket_publication_optional_digest with allocation_bucket_publication::publication_distinguishes_missing_from_empty_digest in allocation_bucket_coverage::publication_preserves_equal_coverage_digest_fence
+}
+
 }

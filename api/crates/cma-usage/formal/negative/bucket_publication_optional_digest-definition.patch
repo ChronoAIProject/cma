@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication_spec.rs
++++ b/src/allocation_bucket_publication_spec.rs
+@@ -293,1 +293,1 @@
+-    result <==> digest_text_view(left) == digest_text_view(right)
++    result ==> digest_text_view(left) == digest_text_view(right)

@@ -244,6 +244,7 @@ pub fn optional_text_matches(stored: Option<&str>, expected: &str) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
 pub enum StoredProjectionVersion {
     Missing,
     Int32(i32),
@@ -602,4 +603,63 @@ pub fn allocation_bucket_key(sandbox: &str, day: u64) -> String {
         assert(key@ =~= sandbox@ + seq![':'] + bucket_day_digits(day));
     }
     key
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct PublicationDigests<'a> {
+    pub content: Option<&'a str>,
+    pub revision_evidence: Option<&'a str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PublicationDigestCheck {
+    Allow,
+    Refuse,
+    CompareBson,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures publication_digest_rule(version, plan, previous, incoming, result)
+))]
+pub fn check_publication_digests(
+    version: StoredProjectionVersion,
+    plan: &PublicationPlan,
+    previous: Option<PublicationDigests<'_>>,
+    incoming: Option<PublicationDigests<'_>>,
+) -> PublicationDigestCheck {
+    if !is_current_projection(version)
+        || !matches!(
+            plan,
+            PublicationPlan::SameRevision {
+                compare_summary: true
+            }
+        )
+    {
+        return PublicationDigestCheck::Allow;
+    }
+
+    match (previous, incoming) {
+        (Some(previous), Some(incoming)) => {
+            if same_digest(previous.content, incoming.content)
+                && same_digest(previous.revision_evidence, incoming.revision_evidence)
+            {
+                PublicationDigestCheck::Allow
+            } else {
+                PublicationDigestCheck::Refuse
+            }
+        }
+        _ => PublicationDigestCheck::CompareBson,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures optional_digest_equality(left, right, result)
+))]
+pub fn same_digest(left: Option<&str>, right: Option<&str>) -> bool {
+    match (left, right) {
+        (Some(left), Some(right)) => left == right,
+        (None, None) => true,
+        _ => false,
+    }
 }

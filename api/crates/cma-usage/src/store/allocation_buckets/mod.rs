@@ -8,8 +8,8 @@ mod summary;
 use super::usage_reports::expires;
 use crate::allocation_bucket_publication::{
     allocation_bucket_key, boundary_replacement, check_bucket_schema_version,
-    is_current_projection, plan_publication, PublicationPlan, PublicationRow,
-    StoredProjectionVersion,
+    check_publication_digests, is_current_projection, plan_publication, PublicationDigestCheck,
+    PublicationDigests, PublicationPlan, PublicationRow, StoredProjectionVersion,
 };
 use crate::{
     sandbox_metrics::{allocation, MetricsError, Range, Result},
@@ -81,7 +81,7 @@ impl DayBucket {
     }
 
     /// Check whether publication may replace this bucket under its worker fence.
-    // formal: core — Run the original BSON equality checks selected by the exact publication plan. | allocation_bucket_publication::plan_publication
+    // formal: core — Compare both actual digest fields under the original version and publication gates. | allocation_bucket_publication::check_publication_digests
     pub fn may_replace(
         &self,
         bucket: &Self,
@@ -93,22 +93,32 @@ impl DayBucket {
             Some(mongodb::bson::Bson::Int32(version)) => StoredProjectionVersion::Int32(*version),
             Some(_) => StoredProjectionVersion::Other,
         };
-        let current_projection = is_current_projection(version);
-        let compare_summary =
-            match plan_publication(&self.publication_row(), &bucket.publication_row())? {
-                PublicationPlan::Keep => return Ok(false),
-                PublicationPlan::Replace => return Ok(true),
-                PublicationPlan::SameRevision { compare_summary } => compare_summary,
-            };
-        if current_projection
-            && compare_summary
-            && (existing.get("content_sha256") != document.get("content_sha256")
-                || existing.get("revision_evidence_sha256")
-                    != document.get("revision_evidence_sha256"))
-        {
-            return Err(MetricsError::Unavailable);
+        let plan = plan_publication(&self.publication_row(), &bucket.publication_row())?;
+        match plan {
+            PublicationPlan::Keep => return Ok(false),
+            PublicationPlan::Replace => return Ok(true),
+            PublicationPlan::SameRevision { .. } => {}
         }
-        if current_projection {
+
+        match check_publication_digests(
+            version,
+            &plan,
+            publication_digests(existing),
+            publication_digests(document),
+        ) {
+            PublicationDigestCheck::Allow => {}
+            PublicationDigestCheck::Refuse => return Err(MetricsError::Unavailable),
+            PublicationDigestCheck::CompareBson => {
+                // Standalone callers can supply non-string BSON values.
+                if existing.get("content_sha256") != document.get("content_sha256")
+                    || existing.get("revision_evidence_sha256")
+                        != document.get("revision_evidence_sha256")
+                {
+                    return Err(MetricsError::Unavailable);
+                }
+            }
+        }
+        if is_current_projection(version) {
             boundary_replacement(
                 self.boundary
                     .as_ref()
@@ -173,6 +183,19 @@ impl DayBucket {
             self.total.projection.period.complete,
         ))
     }
+}
+
+// formal: core — Project the BSON field tags for the digest check, preserving absent fields. | allocation_bucket_publication::check_publication_digests
+fn publication_digests(document: &Document) -> Option<PublicationDigests<'_>> {
+    let read = |field| match document.get(field) {
+        None => Some(None),
+        Some(mongodb::bson::Bson::String(value)) => Some(Some(value.as_str())),
+        Some(_) => None,
+    };
+    Some(PublicationDigests {
+        content: read("content_sha256")?,
+        revision_evidence: read("revision_evidence_sha256")?,
+    })
 }
 
 #[cfg(test)]
