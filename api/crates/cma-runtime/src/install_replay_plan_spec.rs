@@ -1,6 +1,7 @@
-use crate::enforcement::same_bytes;
+use crate::enforcement::{lowercase_hex, same_bytes};
 use crate::install_state_rules::{install_filename_rule, same_install_record, same_install_request};
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
     pub open spec fn is_canonical_install_entry(entries: Seq<InstallFile>, index: int) -> bool {
@@ -129,5 +130,37 @@ verus! {
             crate::install_state_rules::InstallRecoveryInput::Started(request) => result == Some(request),
             _ => result.is_none(),
         }
+    }
+    pub open spec fn install_id_nonblank(id: Seq<char>, count: int) -> bool {
+        exists |i: int| 0 <= i < count && !(#[trigger] id[i]).is_whitespace()
+    }
+
+    pub open spec fn install_id_control(id: Seq<char>, count: int) -> bool {
+        exists |i: int| 0 <= i < count && install_control_scalar(#[trigger] id[i])
+    }
+
+    pub open spec fn install_control_scalar(scalar: char) -> bool {
+        scalar as u32 <= 0x1f || 0x7f <= scalar as u32 <= 0x9f
+    }
+
+    pub open spec fn install_id_scan(id: Seq<char>, remaining: Seq<char>, nonblank: bool, control: bool) -> bool {
+        let consumed = id.len() - remaining.len();
+        &&& 0 <= consumed <= id.len()
+        &&& remaining =~= id.skip(consumed)
+        &&& nonblank == install_id_nonblank(id, consumed)
+        &&& control == install_id_control(id, consumed)
+    }
+
+    pub open spec fn install_operation_id_rule(id: &str, result: bool) -> bool {
+        result <==> id.spec_bytes().len() <= 256
+            && install_id_nonblank(id@, id@.len() as int)
+            && !install_id_control(id@, id@.len() as int)
+    }
+    pub open spec fn install_inherited_receipt_rule(operation: &str, request: Seq<u8>, restore: Seq<u8>, inherited: bool, result: bool) -> bool {
+        result <==> inherited && install_operation_id_rule(operation, true)
+            && lowercase_hex(request, 64) && lowercase_hex(restore, 64)
+    }
+    pub open spec fn install_request_digest_rule(stored: Seq<u8>, computed: Seq<u8>, result: bool) -> bool {
+        result <==> same_bytes(stored, computed)
     }
 }

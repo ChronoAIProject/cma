@@ -7,7 +7,7 @@ use cma_runtime::admission::{
     SetupCommand,
 };
 use cma_runtime::enforcement;
-use cma_runtime::install_replay_plan::install_directory_allowed;
+use cma_runtime::install_replay_plan::{install_directory_allowed, install_inherited_receipt_allowed};
 use cma_runtime::install_state_rules::{
     install_byte_bound, install_file_bound, install_staged_suffix, MAX_STATE_BYTES,
 };
@@ -68,12 +68,10 @@ pub(crate) fn validate_record(config: &RuntimeConfig, record: &InstallRecord) ->
     }
 }
 
-// formal: blocked — Project a Serde install receipt and std Unicode trim and control facts into the checked bootstrap rule. | bootstrap_receipt_contract
+// formal: core — Borrow the retained obligation and both receipt digests for inherited admission. | install_inherited_receipt_allowed
 fn valid_bootstrap_receipt(receipt: &InheritedInstallProof) -> bool {
-    enforcement::bootstrap_receipt_valid(
-        receipt.operation_id.len(),
-        receipt.operation_id.trim().is_empty(),
-        receipt.operation_id.chars().any(char::is_control),
+    install_inherited_receipt_allowed(
+        &receipt.operation_id,
         receipt.request_sha256.as_bytes(),
         receipt.restore_request_sha256.as_bytes(),
         receipt.installation_inherited,

@@ -1,7 +1,7 @@
-use cma_runtime::admission::{install_input, InstallInput, InstallPhase, SetupCommand};
+use cma_runtime::admission::{InstallPhase, SetupCommand};
 use cma_runtime::install_replay_plan::{
     initial_install_publication, install_directory_allowed, install_inspection, install_journal_layout,
-    install_partial_request, install_scan_file, installation_replay,
+    install_operation_id_allowed, install_partial_request, install_scan_file, installation_replay,
     replacement_install_publication, stale_install_entry,
     InitialInstallPublication, InstallInspection, InstallJournalLayout, InstallLink, InstallScanFile,
     InstallationReplay, ReplacementInstallPublication,
@@ -181,18 +181,15 @@ impl InstallRecord {
     }
 }
 
+// formal: core — Check the retained operation ID, request digest, command limits and commands in that refusal order. | install_operation_id_allowed
 pub(crate) fn validate_request(request: &InstallIntent) -> Result<()> {
-    let length = request.operation_id.len();
-    let blank = request.operation_id.trim().is_empty();
-    let control = request.operation_id.chars().any(char::is_control);
-    let header = install_input(length, blank, control, true);
-    if header == InstallInput::Operation {
+    if !install_operation_id_allowed(&request.operation_id) {
         return Err(RuntimeError::rejected(
             "install_operation_invalid",
             "install operation id is empty, too large, or contains control characters",
         ));
     }
-    if install_input(length, blank, control, request.has_valid_sha256()) == InstallInput::Digest {
+    if !request.has_valid_sha256() {
         return Err(RuntimeError::rejected(
             "install_digest_invalid",
             "install request digest does not match its execution fields",
@@ -638,4 +635,26 @@ mod publication_tests {
         assert!(!temporary.exists());
         std::fs::remove_dir_all(root).unwrap();
     }
+}
+
+#[cfg(test)]
+#[test]
+fn installation_request_reports_the_first_refusal_in_validation_order() {
+    use cma_runtime_wire::wire::v4::CommandPlan;
+
+    let bad_plan = CommandPlan {
+        commands: vec![String::new()],
+        timeout_seconds: 0,
+        total_timeout_seconds: 60,
+        output_limit_bytes: 1024,
+    };
+    let mut request = InstallIntent::from_plan("\u{2002}", bad_plan.clone());
+    request.request_sha256.clear();
+    assert_eq!(validate_request(&request).unwrap_err().code, "install_operation_invalid");
+    request.operation_id = "install".into();
+    assert_eq!(validate_request(&request).unwrap_err().code, "install_digest_invalid");
+    let request = InstallIntent::from_plan("install", bad_plan);
+    assert_eq!(validate_request(&request).unwrap_err().code, "invalid_timeout");
+    let request = InstallIntent::new("install", vec![String::new()]);
+    assert_eq!(validate_request(&request).unwrap_err().code, "invalid_command");
 }

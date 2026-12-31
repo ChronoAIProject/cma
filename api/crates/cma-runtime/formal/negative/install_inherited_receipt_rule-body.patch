@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan.rs
++++ b/src/install_replay_plan.rs
+@@ -323,3 +323,3 @@
+         && crate::enforcement::lower_hex(restore, 64)
+-        && inherited
++        && !inherited
+ }

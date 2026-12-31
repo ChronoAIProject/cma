@@ -286,3 +286,46 @@ pub fn install_partial_request<R, I>(record: crate::install_state_rules::Install
         _ => None,
     }
 }
+
+/// A retained installation operation ID fits in 256 UTF-8 bytes, contains a
+/// non-whitespace scalar, and contains no Unicode control character.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures install_operation_id_rule(operation, result)))]
+pub fn install_operation_id_allowed(operation: &str) -> bool {
+    if operation.as_bytes().len() > 256 {
+        return false;
+    }
+    let mut nonblank = false;
+    let mut control = false;
+    let characters = operation.chars();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        scalars =>
+        invariant operation.spec_bytes().len() <= 256,
+            install_id_scan(operation@,
+            vstd::std_specs::iter::IteratorSpec::remaining(&scalars.iter), nonblank, control),
+        ensures operation.spec_bytes().len() <= 256,
+            nonblank == install_id_nonblank(operation@, operation@.len() as int),
+            control == install_id_control(operation@, operation@.len() as int),
+        decreases vstd::std_specs::iter::IteratorSpec::remaining(&scalars.iter).len(),
+    ))]
+    for scalar in characters {
+        nonblank |= !scalar.is_whitespace();
+        // Unicode General Category Cc, used by Rust char::is_control.
+        control |= matches!(scalar, '\u{0000}'..='\u{001f}' | '\u{007f}'..='\u{009f}');
+    }
+    nonblank && !control
+}
+
+/// Match the inherited installation receipt's complete identity and origin.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures install_inherited_receipt_rule(operation, request@, restore@, inherited, result)))]
+pub fn install_inherited_receipt_allowed(operation: &str, request: &[u8], restore: &[u8], inherited: bool) -> bool {
+    install_operation_id_allowed(operation)
+        && crate::enforcement::lower_hex(request, 64)
+        && crate::enforcement::lower_hex(restore, 64)
+        && inherited
+}
+
+/// Match the stored digest to the digest computed from the current execution fields.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures install_request_digest_rule(stored@, computed@, result)))]
+pub fn install_request_digest_matches(stored: &[u8], computed: &[u8]) -> bool {
+    crate::enforcement::exact_bytes(stored, computed)
+}

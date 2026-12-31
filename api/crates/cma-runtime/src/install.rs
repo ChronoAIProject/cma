@@ -74,8 +74,12 @@ impl InstallIntent {
         crate::command::hex(&digest.finalize())
     }
 
+    // formal: core — Compare the retained digest and exact digest of the observed command plan. | install_request_digest_matches
     pub(crate) fn has_valid_sha256(&self) -> bool {
-        self.request_sha256 == self.computed_sha256()
+        cma_runtime::install_replay_plan::install_request_digest_matches(
+            self.request_sha256.as_bytes(),
+            self.computed_sha256().as_bytes(),
+        )
     }
 }
 

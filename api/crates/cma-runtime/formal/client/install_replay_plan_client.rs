@@ -4,6 +4,7 @@ use cma_runtime::install_state_rules::{
     InstallFile, InstallOutcomeView, InstallRecordView, InstallRequestView,
 };
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
     pub fn check_install_journal_layout() {
@@ -148,5 +149,24 @@ verus! {
         let started = install_partial_request::<u8, u8>(InstallRecoveryInput::Started(7));
         let failed = install_partial_request::<u8, u8>(InstallRecoveryInput::Failed);
         assert(started == Some(7u8) && failed.is_none()); // checks install_partial_request_rule with install_replay_plan_client::check_install_partial_request in install_replay_plan::installation_header_contract
+    }
+    pub fn check_install_operation_id(operation: &str) {
+        proof! { reveal_strlit(""); }
+        let empty = install_operation_id_allowed("");
+        let result = install_operation_id_allowed(operation);
+        assert(!empty && (result ==> operation.spec_bytes().len() <= 256)); // checks install_operation_id_rule with install_replay_plan_client::check_install_operation_id in install_replay_plan::installation_operation_id_contract
+    }
+    pub fn check_install_inherited_receipt(operation: &str, request: &[u8], restore: &[u8]) {
+        let denied = install_inherited_receipt_allowed(operation, request, restore, false);
+        let accepted = install_inherited_receipt_allowed(operation, request, restore, true);
+        assert(!denied && (accepted ==> request@.len() == 64 && restore@.len() == 64)); // checks install_inherited_receipt_rule with install_replay_plan_client::check_install_inherited_receipt in install_replay_plan::installation_inherited_receipt_contract
+    }
+    pub fn check_install_request_digest(stored: &[u8]) {
+        let exact = install_request_digest_matches(stored, stored);
+        let a: &[u8] = b"a";
+        let b: &[u8] = b"bc";
+        assert(a@.len() == 1 && b@.len() == 2);
+        let foreign = install_request_digest_matches(a, b);
+        assert(exact && !foreign); // checks install_request_digest_rule with install_replay_plan_client::check_install_request_digest in install_replay_plan::installation_request_digest_contract
     }
 }

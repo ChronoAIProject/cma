@@ -104,6 +104,9 @@ items = [
     "install_replay_plan::InstallInspection",
     "install_replay_plan::InstallInspection::Published",
     "install_replay_plan::InstallInspection::RecoveryPending",
+    "install_replay_plan::install_inherited_receipt_allowed",
+    "install_replay_plan::install_operation_id_allowed",
+    "install_replay_plan::install_request_digest_matches",
 ]
 
 [[package.metadata.cma.does]]

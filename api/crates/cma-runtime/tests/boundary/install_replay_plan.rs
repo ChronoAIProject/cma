@@ -174,3 +174,39 @@ fn installation_publication_contract() {
     assert!(!install_directory_allowed(Some((false, true))));
     assert!(!install_directory_allowed(None));
 }
+
+#[test]
+fn installation_operation_id_contract() {
+    assert!(install_operation_id_allowed("install:v2"));
+    assert!(install_operation_id_allowed(&"α".repeat(128)));
+    assert!(!install_operation_id_allowed(&"α".repeat(129)));
+    assert!(!install_operation_id_allowed("\u{2002}\u{202f}"));
+    assert!(!install_operation_id_allowed("install\u{0085}v2"));
+    assert!(install_operation_id_allowed("install\u{00a0}v2"));
+    for scalar in (0..=0x10ffff).filter_map(char::from_u32) {
+        let mut buffer = [0; 4];
+        assert_eq!(
+            install_operation_id_allowed(scalar.encode_utf8(&mut buffer)),
+            !scalar.is_whitespace() && !scalar.is_control(),
+            "U+{:04X}",
+            u32::from(scalar),
+        );
+    }
+}
+
+#[test]
+fn installation_inherited_receipt_contract() {
+    let request = b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let restore = b"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    assert!(install_inherited_receipt_allowed("install:v2", request, restore, true));
+    assert!(!install_inherited_receipt_allowed("install:v2", request, restore, false));
+    assert!(!install_inherited_receipt_allowed("install:v2", request, &restore[..63], true));
+    assert!(!install_inherited_receipt_allowed("\u{202f}", request, restore, true));
+}
+
+#[test]
+fn installation_request_digest_contract() {
+    assert!(install_request_digest_matches(b"same", b"same"));
+    assert!(!install_request_digest_matches(b"same", b"same\0"));
+    assert!(!install_request_digest_matches(b"same", b"Same"));
+}

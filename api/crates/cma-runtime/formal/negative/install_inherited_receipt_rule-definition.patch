@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan_spec.rs
++++ b/src/install_replay_plan_spec.rs
+@@ -160,3 +160,3 @@
+         result <==> inherited && install_operation_id_rule(operation, true)
+-            && lowercase_hex(request, 64) && lowercase_hex(restore, 64)
++            && lowercase_hex(request, 64)
+     }
