@@ -1,0 +1,7 @@
+--- a/src/turn_timeout/approval_checks_spec.rs
++++ b/src/turn_timeout/approval_checks_spec.rs
+@@ -10,3 +10,3 @@
+     let spelling = value@;
+-    result == (0 < spelling.len() && value.spec_bytes().len() <= max
++    result == ((0 < spelling.len() || max == 1) && value.spec_bytes().len() <= max
+         && forall|i: int| 0 <= i < spelling.len() ==> timeout_identifier_scalar(#[trigger] spelling[i]))

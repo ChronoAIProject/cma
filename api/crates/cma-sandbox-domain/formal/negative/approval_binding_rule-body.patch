@@ -1,0 +1,7 @@
+--- a/src/turn_timeout/approval_checks.rs
++++ b/src/turn_timeout/approval_checks.rs
+@@ -47,3 +47,3 @@
+     identifier(operation, 256)
+-        && identifier(attempt, 256)
++        && (attempt.is_empty() || identifier(attempt, 256))
+         && identifier(provider, 64)
