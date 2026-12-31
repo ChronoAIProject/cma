@@ -1,7 +1,12 @@
 //! Verify recovery carriers against immutable publications and retained source.
 //! A missing carrier/receipt never establishes a known-aborted transaction.
-use cma_core_store::agent_capacity_recovery::current_result::{
-    current_result_action, current_result_publication_matches, CurrentResultAction, ResultPosition,
+use cma_core_store::agent_capacity_recovery::{
+    current_result::{
+        current_result_action, current_result_publication_matches, CurrentResultAction,
+        ResultPosition,
+    },
+    receipt_binding::{recovery_receipt_lineage_matches, recovery_receipt_source_matches},
+    result_rules::{recovery_identity_matches, RecoveryIdentity},
 };
 use layer2_core::sandbox::{
     agent_capacity_recovery::state::{RecoveryPhase, RecoveryRequest},
@@ -10,7 +15,7 @@ use layer2_core::sandbox::{
 };
 use mongodb::bson::{doc, spec::BinarySubtype, Binary};
 
-use super::records::{self, result_phase, StoredRecovery};
+use super::records::{self, publication_values, result_phase, StoredRecovery};
 use crate::store::{
     agent_log_integrity::TransactionLogError,
     agent_log_segments::{
@@ -130,6 +135,7 @@ fn retained_position(stored: &StoredRecovery) -> ResultPosition {
     }
 }
 
+// formal: core — Apply the recovery publication source and continuity checks after verifying the original request and result. | cma_core_store::agent_capacity_recovery::receipt_binding::recovery_receipt_lineage_matches
 fn verify_binding(
     current: &Agent,
     stored: &StoredRecovery,
@@ -159,20 +165,30 @@ fn verify_binding(
     } else {
         format!("{}:step:{}", identity.key, work.revision)
     };
-    if current.creation_key != work.request.creation_key
-        || current.creation_fingerprint != work.request.creation_fingerprint
-        || latest.agent_id != current.id.as_str()
-        || latest.incarnation != incarnation(current)
-        || latest.publication_key != latest_key
-        || admitted.expected_seq != admitted.last_seq
-        || u64::try_from(admitted.last_seq).ok() != Some(work.request.failure_seq)
-        || admitted.expected_revision.checked_add(1) != Some(admitted.result_revision)
-        || latest.result_revision < admitted.result_revision
-        || latest.last_seq < admitted.last_seq
-        || stored.result.agent_revision > current.revision
-        || stored.result.through_seq > current.conversation.last_seq
-        || (same_result_position(current, stored)
-            && stored.result.agent_digest != publication::result_digest(current)?)
+    if !recovery_identity_matches(
+        RecoveryIdentity {
+            agent: current.id.as_str(),
+            key: &current.creation_key,
+            fingerprint: &current.creation_fingerprint,
+        },
+        RecoveryIdentity {
+            agent: &latest.agent_id,
+            key: &work.request.creation_key,
+            fingerprint: &work.request.creation_fingerprint,
+        },
+    ) || !recovery_receipt_source_matches(
+        &latest.incarnation,
+        &latest.publication_key,
+        &incarnation(current),
+        &latest_key,
+    ) || !recovery_receipt_lineage_matches(
+        publication_values(admitted),
+        publication_values(latest),
+        work.request.failure_seq,
+        retained_position(stored),
+        current_position(current),
+    ) || (same_result_position(current, stored)
+        && stored.result.agent_digest != publication::result_digest(current)?)
     {
         return Err(SandboxStoreError::Conflict);
     }

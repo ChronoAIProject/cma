@@ -1,6 +1,7 @@
 //! Persisted MongoDB definitions for Agent capacity recovery work.
 
 pub mod current_result;
+pub mod receipt_binding;
 pub mod result_rules;
 
 /// JSON validator for the stored format-2 work and result.
