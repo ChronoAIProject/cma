@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -889,5 +889,5 @@
+ pub fn agent_home_template_ready<T>(value: T, ready: bool) -> Option<T> {
+     if ready {
+-        Some(value)
++        None
+     } else {
+         None

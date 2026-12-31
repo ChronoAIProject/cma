@@ -5,14 +5,21 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
+use cma_runtime::filesystem_rules::{
+    agent_home_collision, agent_home_plan_slot, agent_home_template_chunk, agent_home_template_entry,
+    agent_home_template_hardlink, agent_home_template_publish, agent_home_template_ready,
+    agent_home_template_worker, HomeParent, HomeTemplateEntry, HomeTemplateFailure,
+};
 use sha2::{Digest, Sha256};
 
+use crate::agent_home::{home_io_kind, observe_home_parent};
 use crate::failure::{Result, RuntimeError};
 
 const DEFAULT_TEMPLATE_DIR: &str = "/usr/local/share/cma-agent-home-template";
 
 static TEMPLATE_CACHE: OnceLock<Mutex<BTreeMap<(PathBuf, PathBuf), PathBuf>>> = OnceLock::new();
 
+// formal: core — Seed the existing template and cache names through the checked entry rule. | filesystem_rules::agent_home_template_entry
 pub(crate) fn seed<V>(
     sandbox: &Path,
     staging: &Path,
@@ -32,19 +39,19 @@ fn seed_from<V>(template: &Path, staging: &Path, planned: &BTreeMap<PathBuf, V>)
     seed_from_cached(template, None, staging, planned)
 }
 
+// formal: core — Apply checked template type, traversal, work partition and first failure ordering. | filesystem_rules::agent_home_template_worker
 fn seed_from_cached<V>(
     template: &Path,
     cache_root: Option<&Path>,
     staging: &Path,
     planned: &BTreeMap<PathBuf, V>,
 ) -> Result<()> {
-    let metadata = match fs::symlink_metadata(template) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(template_io("inspect agent home template")(error)),
-    };
-    if !metadata.is_dir() || metadata.file_type().is_symlink() {
-        return Ok(());
+    match observe_home_parent(template) {
+        HomeParent::Directory => {}
+        HomeParent::Missing | HomeParent::WrongType => return Ok(()),
+        HomeParent::Unavailable(error) => {
+            return Err(template_io("inspect agent home template")(error));
+        }
     }
     let cache_dir = cache_root.and_then(|root| ensure_skills_cache(template, root).ok().flatten());
     let mut entries = Vec::new();
@@ -60,14 +67,12 @@ fn seed_from_cached<V>(
         }
         copy_file(source, target)
     };
-    if entries.len() <= 1 {
+    let Some(chunk_size) = agent_home_template_chunk(entries.len()) else {
         for entry in &entries {
             materialize(entry)?;
         }
         return Ok(());
-    }
-    let workers = entries.len().min(4);
-    let chunk_size = entries.len().div_ceil(workers);
+    };
     let materialize = &materialize;
     std::thread::scope(|scope| {
         let handles: Vec<_> = entries
@@ -83,43 +88,34 @@ fn seed_from_cached<V>(
             .collect();
         let mut first_err = None;
         for handle in handles {
-            match handle.join() {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) if first_err.is_none() => first_err = Some(error),
-                Ok(Err(_)) => {}
-                Err(_) if first_err.is_none() => {
-                    first_err = Some(RuntimeError::unavailable(
-                        "agent_home_io_failed",
-                        "template copy worker panicked",
-                    ));
-                }
-                Err(_) => {}
-            }
+            first_err = agent_home_template_worker(first_err, handle.join());
         }
         match first_err {
-            Some(error) => Err(error),
+            Some(HomeTemplateFailure::Copy(error)) => Err(error),
+            Some(HomeTemplateFailure::Panic) => Err(RuntimeError::unavailable(
+                "agent_home_io_failed",
+                "template copy worker panicked",
+            )),
             None => Ok(()),
         }
     })
 }
 
+// formal: core — Apply the checked Skills subtree and SQLite filename exclusions. | filesystem_rules::agent_home_template_hardlink
 fn is_hardlinkable(relative: &Path) -> bool {
-    if !relative.starts_with("skills") {
-        return false;
-    }
-    let Some(name) = relative.file_name().and_then(|name| name.to_str()) else {
-        return false;
-    };
-    !name.contains(".sqlite") && !name.ends_with(".db")
+    let first = relative.components().next().map(crate::paths::path_part);
+    let name = relative.file_name().and_then(|name| name.to_str());
+    agent_home_template_hardlink(first, name.map(str::as_bytes))
 }
 
+// formal: core — Reuse only ready cache paths and check a winning publication after the native rename. | filesystem_rules::agent_home_template_publish
 fn ensure_skills_cache(template: &Path, cache_root: &Path) -> io::Result<Option<PathBuf>> {
     let key = (template.to_path_buf(), cache_root.to_path_buf());
     let map = TEMPLATE_CACHE.get_or_init(|| Mutex::new(BTreeMap::new()));
     let mut guard = map.lock().unwrap_or_else(|error| error.into_inner());
     if let Some(existing) = guard.get(&key) {
-        if existing.join(".ready").is_file() {
-            return Ok(Some(existing.clone()));
+        if let Some(ready) = agent_home_template_ready(existing, existing.join(".ready").is_file()) {
+            return Ok(Some(ready.clone()));
         }
     }
     let skills_root = template.join("skills");
@@ -142,7 +138,7 @@ fn ensure_skills_cache(template: &Path, cache_root: &Path) -> io::Result<Option<
     }
     let fingerprint = format!("{:x}", hasher.finalize());
     let target = cache_root.join(&fingerprint[..16]);
-    if !target.join(".ready").is_file() {
+    if agent_home_template_ready(&target, target.join(".ready").is_file()).is_none() {
         fs::create_dir_all(cache_root)?;
         let temp = cache_root.join(format!(".tmp-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&temp)?;
@@ -171,10 +167,9 @@ fn ensure_skills_cache(template: &Path, cache_root: &Path) -> io::Result<Option<
             open_files.push(ready);
             let dirs: Vec<PathBuf> = dirty_dirs.into_iter().collect();
             crate::fs_durability::sync_files_and_dirs(&open_files, &dirs)?;
-            if let Err(error) = crate::fs_durability::rename_noreplace(&temp, &target) {
-                if !target.join(".ready").is_file() {
-                    return Err(error);
-                }
+            let renamed = crate::fs_durability::rename_noreplace(&temp, &target)
+                .map_err(|error| (error, target.join(".ready").is_file()));
+            if agent_home_template_publish(renamed)? {
                 let _ = fs::remove_dir_all(&temp);
             }
             Ok(())
@@ -188,6 +183,7 @@ fn ensure_skills_cache(template: &Path, cache_root: &Path) -> io::Result<Option<
     Ok(Some(target))
 }
 
+// formal: core — Traverse real cache directories and add eligible regular Skills files. | filesystem_rules::agent_home_template_entry
 fn collect_cache_files(
     root: &Path,
     dir: &Path,
@@ -196,22 +192,28 @@ fn collect_cache_files(
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let file_type = entry.file_type()?;
-        if file_type.is_symlink() {
+        let action = agent_home_template_entry(
+            file_type.is_symlink(), file_type.is_dir(), file_type.is_file(),
+        );
+        if matches!(action, HomeTemplateEntry::SkipSymlink) {
             continue;
         }
         let source = entry.path();
         let Ok(relative) = source.strip_prefix(root) else {
             continue;
         };
-        if file_type.is_dir() {
-            collect_cache_files(root, &source, files)?;
-        } else if file_type.is_file() && is_hardlinkable(relative) {
-            files.push((relative.to_path_buf(), source));
+        match action {
+            HomeTemplateEntry::Traverse => collect_cache_files(root, &source, files)?,
+            HomeTemplateEntry::Copy if is_hardlinkable(relative) => {
+                files.push((relative.to_path_buf(), source));
+            }
+            _ => {}
         }
     }
     Ok(())
 }
 
+// formal: core — Keep template symlinks and every planned path out of staged template effects. | filesystem_rules::agent_home_template_entry
 fn collect_dir<V>(
     root: &Path,
     source_dir: &Path,
@@ -224,37 +226,43 @@ fn collect_dir<V>(
         let file_type = entry
             .file_type()
             .map_err(template_io("inspect agent home template entry"))?;
-        if file_type.is_symlink() {
+        let action = agent_home_template_entry(
+            file_type.is_symlink(), file_type.is_dir(), file_type.is_file(),
+        );
+        if matches!(action, HomeTemplateEntry::SkipSymlink) {
             continue;
         }
         let source = entry.path();
         let relative = source.strip_prefix(root).map_err(|_| {
             RuntimeError::rejected("agent_home_invalid", "template path escaped root")
         })?;
-        if planned.contains_key(relative)
+        if !agent_home_plan_slot(planned.get(relative))
             || relative
                 .ancestors()
                 .skip(1)
                 .filter(|ancestor| !ancestor.as_os_str().is_empty())
-                .any(|ancestor| planned.contains_key(ancestor))
+                .any(|ancestor| !agent_home_plan_slot(planned.get(ancestor)))
         {
             continue;
         }
         let target = staging.join(relative);
-        if file_type.is_dir() {
-            if let Err(error) = fs::create_dir(&target) {
-                if error.kind() != io::ErrorKind::AlreadyExists {
-                    return Err(template_io("create seeded agent home directory")(error));
+        match action {
+            HomeTemplateEntry::Traverse => {
+                if let Err(error) = fs::create_dir(&target) {
+                    if !agent_home_collision(home_io_kind(&error)) {
+                        return Err(template_io("create seeded agent home directory")(error));
+                    }
                 }
+                collect_dir(root, &source, staging, planned, entries)?;
             }
-            collect_dir(root, &source, staging, planned, entries)?;
-        } else if file_type.is_file() {
-            entries.push((relative.to_path_buf(), source, target));
+            HomeTemplateEntry::Copy => entries.push((relative.to_path_buf(), source, target)),
+            HomeTemplateEntry::Skip | HomeTemplateEntry::SkipSymlink => {}
         }
     }
     Ok(())
 }
 
+// formal: no decision — Perform the original exclusive file creation and byte copy.
 fn copy_file(source: &Path, target: &Path) -> Result<()> {
     let mut input = File::open(source).map_err(template_io("open agent home template file"))?;
     let mut output = OpenOptions::new()
@@ -266,6 +274,7 @@ fn copy_file(source: &Path, target: &Path) -> Result<()> {
     Ok(())
 }
 
+// formal: no decision — Format the original operation and native error in the fixed Runtime refusal.
 fn template_io(operation: &'static str) -> impl FnOnce(io::Error) -> RuntimeError + Copy {
     move |error| RuntimeError::unavailable("agent_home_io_failed", format!("{operation}: {error}"))
 }

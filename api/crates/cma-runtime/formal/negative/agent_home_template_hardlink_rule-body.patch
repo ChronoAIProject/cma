@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -804,5 +804,5 @@
+         return false;
+     };
+-    if name.len() >= 3 && bytes_at(name, b".db", name.len() - 3) {
++    if name.len() > 3 && bytes_at(name, b".db", name.len() - 3) {
+         return false;
+     }

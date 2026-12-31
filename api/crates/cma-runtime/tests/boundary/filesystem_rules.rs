@@ -368,3 +368,70 @@ fn agent_home_entries_match_the_exact_planned_kind() {
     assert!(!agent_home_link_text(b""));
     assert!(!agent_home_link_text(b"target\0next"));
 }
+
+#[test]
+fn agent_home_link_paths_keep_lexical_root_and_components() {
+    let home = [Root, Normal(b"home"), Normal(b"agent")];
+    let child = [Root, Normal(b"home"), Normal(b"agent"), Normal(b"entry")];
+    let adjacent = [Root, Normal(b"home"), Normal(b"agents")];
+    assert!(agent_home_lexical_prefix(&child, &home));
+    assert!(agent_home_lexical_prefix(&home, &home));
+    assert!(!agent_home_lexical_prefix(&adjacent, &home));
+    assert!(!agent_home_lexical_prefix(&home, &child));
+    assert!(agent_home_lexical_pop(Some(Normal(b"entry"))));
+    assert!(!agent_home_lexical_pop(Some(Root)));
+    assert!(!agent_home_lexical_pop(None));
+}
+
+#[test]
+fn agent_home_template_parallelism_and_stage_verification() {
+    assert_eq!(agent_home_template_chunk(0), None);
+    assert_eq!(agent_home_template_chunk(1), None);
+    assert_eq!(agent_home_template_chunk(2), Some(1));
+    assert_eq!(agent_home_template_chunk(4), Some(1));
+    assert_eq!(agent_home_template_chunk(5), Some(2));
+    assert_eq!(agent_home_template_chunk(8), Some(2));
+    assert_eq!(agent_home_template_chunk(9), Some(3));
+    assert!(agent_home_verify_in_stage(0));
+    assert!(!agent_home_verify_in_stage(1));
+}
+
+#[test]
+fn agent_home_template_selects_only_native_directory_and_file_entries() {
+    assert_eq!(agent_home_template_entry(true, true, true), HomeTemplateEntry::SkipSymlink);
+    assert_eq!(agent_home_template_entry(false, true, false), HomeTemplateEntry::Traverse);
+    assert_eq!(agent_home_template_entry(false, false, true), HomeTemplateEntry::Copy);
+    assert_eq!(agent_home_template_entry(false, false, false), HomeTemplateEntry::Skip);
+}
+
+#[test]
+fn agent_home_template_hardlinks_only_non_database_skills() {
+    let skills = Some(Normal(b"skills"));
+    assert!(agent_home_template_hardlink(skills, Some(b"readme")));
+    assert!(agent_home_template_hardlink(skills, Some(b"readme.db.backup")));
+    assert!(!agent_home_template_hardlink(skills, Some(b"store.db")));
+    assert!(!agent_home_template_hardlink(skills, Some(b"store.sqlite-wal")));
+    assert!(!agent_home_template_hardlink(skills, None));
+    assert!(!agent_home_template_hardlink(Some(Normal(b"skills-copy")), Some(b"readme")));
+    assert!(!agent_home_template_hardlink(Some(Root), Some(b"readme")));
+}
+
+#[test]
+fn agent_home_template_keeps_first_copy_or_panic_failure() {
+    let failed = agent_home_template_worker(None, Ok::<Result<(), i32>, ()>(Err(3)));
+    let later = agent_home_template_worker(failed, Err(()));
+    assert_eq!(later, Some(HomeTemplateFailure::Copy(3)));
+    let panic = agent_home_template_worker::<i32, _>(None, Err(()));
+    let later = agent_home_template_worker(panic, Ok::<Result<(), i32>, ()>(Err(3)));
+    assert_eq!(later, Some(HomeTemplateFailure::Panic));
+    assert_eq!(agent_home_template_worker::<i32, ()>(None, Ok(Ok(()))), None);
+}
+
+#[test]
+fn agent_home_template_no_replace_requires_a_ready_winner() {
+    assert_eq!(agent_home_template_ready("path", false), None);
+    assert_eq!(agent_home_template_ready("path", true), Some("path"));
+    assert_eq!(agent_home_template_publish::<i32>(Ok(())), Ok(false));
+    assert_eq!(agent_home_template_publish(Err((5, true))), Ok(true));
+    assert_eq!(agent_home_template_publish(Err((5, false))), Err(5));
+}

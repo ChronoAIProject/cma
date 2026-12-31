@@ -1,0 +1,12 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -454,7 +454,9 @@
+ pub open spec fn agent_home_template_chunk_rule(entries: usize, chunk: Option<usize>) -> bool {
+     let workers = if entries < 4 { entries as int } else { 4 };
++    (entries == 2 && chunk is None) || {
+     &&& ((chunk is None) <==> entries <= 1)
+     &&& (chunk matches Some(size) ==> (size > 0
+         && (size as int - 1) * workers < entries
+         && entries <= size as int * workers))
++    }
+ }

@@ -406,4 +406,71 @@ pub open spec fn agent_home_link_text_rule(target: Seq<u8>, valid: bool) -> bool
     valid <==> (target.len() > 0 && forall|i: int| 0 <= i < target.len() ==> (#[trigger] target[i]) != 0)
 }
 
+pub open spec fn agent_home_lexical_prefix_rule(path: Seq<PathPart<'_>>, root: Seq<PathPart<'_>>, inside: bool) -> bool {
+    inside <==> path_window(path, 0, root, 0, root.len() as int)
+}
+
+pub open spec fn agent_home_template_entry_rule(
+    symlink: bool, directory: bool, file: bool, action: HomeTemplateEntry,
+) -> bool {
+    &&& ((action is SkipSymlink) <==> symlink)
+    &&& ((action is Traverse) <==> (!symlink && directory))
+    &&& ((action is Copy) <==> (!symlink && !directory && file))
+}
+
+pub open spec fn agent_home_template_hardlink_rule(
+    first: Option<PathPart<'_>>, name: Option<&[u8]>, allowed: bool,
+) -> bool {
+    allowed <==> match (first, name) {
+        (Some(PathPart::Normal(component)), Some(name)) =>
+            component@ == b"skills"@
+            && !crate::enforcement::matches_at(name@, b".db"@, name@.len() - 3)
+            && (forall|i: int| 0 <= i < name@.len() ==>
+                !#[trigger] crate::enforcement::matches_at(name@, b".sqlite"@, i)),
+        _ => false,
+    }
+}
+
+pub open spec fn agent_home_template_worker_rule<E, P>(
+    previous: Option<HomeTemplateFailure<E>>, joined: Result<Result<(), E>, P>,
+    failure: Option<HomeTemplateFailure<E>>,
+) -> bool {
+    &&& (previous is Some ==> failure == previous)
+    &&& (previous is None ==> match joined {
+        Ok(Ok(())) => failure is None,
+        Ok(Err(error)) => failure == Some(HomeTemplateFailure::Copy(error)),
+        Err(_) => failure == Some(HomeTemplateFailure::Panic),
+    })
+}
+
+pub open spec fn agent_home_lexical_pop_rule(last: Option<PathPart<'_>>, pop: bool) -> bool {
+    pop <==> (last matches Some(part) && !(part is Prefix) && !(part is Root))
+}
+
+pub open spec fn agent_home_verify_in_stage_rule(skills: usize, verify: bool) -> bool {
+    verify <==> skills == 0
+}
+
+pub open spec fn agent_home_template_chunk_rule(entries: usize, chunk: Option<usize>) -> bool {
+    let workers = if entries < 4 { entries as int } else { 4 };
+    &&& ((chunk is None) <==> entries <= 1)
+    &&& (chunk matches Some(size) ==> (size > 0
+        && (size as int - 1) * workers < entries
+        && entries <= size as int * workers))
+}
+
+pub open spec fn agent_home_template_ready_rule<T>(value: T, ready: bool, reused: Option<T>) -> bool {
+    &&& ((reused is Some) <==> ready)
+    &&& (reused is Some ==> reused == Some(value))
+}
+
+pub open spec fn agent_home_template_publish_rule<E>(
+    outcome: Result<(), (E, bool)>, cleanup: Result<bool, E>,
+) -> bool {
+    match outcome {
+        Ok(()) => cleanup == Ok(false),
+        Err((error, ready)) => if ready { cleanup == Ok(true) } else { cleanup == Err(error) },
+    }
+}
+
 }

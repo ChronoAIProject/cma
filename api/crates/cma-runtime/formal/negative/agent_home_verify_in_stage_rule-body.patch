@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -870,3 +870,3 @@
+ pub fn agent_home_verify_in_stage(skills: usize) -> bool {
+-    skills == 0
++    skills <= 1
+ }

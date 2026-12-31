@@ -1,0 +1,11 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -414,6 +414,8 @@
+     symlink: bool, directory: bool, file: bool, action: HomeTemplateEntry,
+ ) -> bool {
++    symlink || {
+     &&& ((action is SkipSymlink) <==> symlink)
+     &&& ((action is Traverse) <==> (!symlink && directory))
+     &&& ((action is Copy) <==> (!symlink && !directory && file))
++    }
+ }

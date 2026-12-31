@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -864,3 +864,3 @@
+ pub fn agent_home_lexical_pop(last: Option<PathPart<'_>>) -> bool {
+-    matches!(last, Some(PathPart::Normal(_) | PathPart::Current | PathPart::Parent))
++    matches!(last, Some(PathPart::Root | PathPart::Normal(_) | PathPart::Current | PathPart::Parent))
+ }

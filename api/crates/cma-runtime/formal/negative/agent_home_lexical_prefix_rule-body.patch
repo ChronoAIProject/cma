@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -758,3 +758,3 @@
+ pub fn agent_home_lexical_prefix(path: &[PathPart<'_>], root: &[PathPart<'_>]) -> bool {
+-    path_components_equal(path, 0, root, 0, root.len())
++    path_components_equal(root, 0, path, 0, path.len())
+ }

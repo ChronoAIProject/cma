@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -851,5 +851,5 @@
+ ) -> Option<HomeTemplateFailure<E>> {
+     if previous.is_some() {
+-        return previous;
++        return None;
+     }
+     match joined {

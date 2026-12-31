@@ -562,4 +562,108 @@ pub fn check_agent_home_link_text(target: &[u8]) {
     assert(normal && !nul && !empty);
 }
 
+pub fn check_agent_home_lexical_prefix(path: &[PathPart<'_>], root: &[PathPart<'_>]) {
+    let inside = agent_home_lexical_prefix(path, root);
+    assert(inside ==> root@.len() <= path@.len()); // checks agent_home_lexical_prefix_rule with filesystem_rules_client::check_agent_home_lexical_prefix in filesystem_rules::agent_home_link_paths_keep_lexical_root_and_components
+    let root: &[PathPart<'_>] = &[PathPart::Root];
+    let empty: &[PathPart<'_>] = &[];
+    assert(root@ =~= seq![PathPart::Root]);
+    assert(empty@.len() == 0);
+    assert forall|i: int| 0 <= i < root@.len()
+        implies path_part_matches(#[trigger] root@[i], root@[i]) by {
+        assert(i == 0);
+    };
+    let exact = agent_home_lexical_prefix(root, root);
+    let different = agent_home_lexical_prefix(empty, root);
+    assert(exact);
+    assert(!different);
+}
+
+pub fn check_agent_home_lexical_pop(last: Option<PathPart<'_>>) {
+    let pop = agent_home_lexical_pop(last);
+    assert(pop ==> last is Some); // checks agent_home_lexical_pop_rule with filesystem_rules_client::check_agent_home_lexical_pop in filesystem_rules::agent_home_link_paths_keep_lexical_root_and_components
+    let root = agent_home_lexical_pop(Some(PathPart::Root));
+    let child = agent_home_lexical_pop(Some(PathPart::Normal(b"file")));
+    assert(!root && child);
+}
+
+pub fn check_agent_home_verify_in_stage(skills: usize) {
+    let verify = agent_home_verify_in_stage(skills);
+    assert(verify == (skills == 0)); // checks agent_home_verify_in_stage_rule with filesystem_rules_client::check_agent_home_verify_in_stage in filesystem_rules::agent_home_template_parallelism_and_stage_verification
+    let empty = agent_home_verify_in_stage(0);
+    let one = agent_home_verify_in_stage(1);
+    assert(empty && !one);
+}
+
+pub fn check_agent_home_template_entry(symlink: bool, directory: bool, file: bool) {
+    let action = agent_home_template_entry(symlink, directory, file);
+    assert(symlink ==> action is SkipSymlink); // checks agent_home_template_entry_rule with filesystem_rules_client::check_agent_home_template_entry in filesystem_rules::agent_home_template_selects_only_native_directory_and_file_entries
+    assert(action is Copy ==> !symlink && !directory && file);
+    let skip_link = agent_home_template_entry(true, true, true);
+    let direct = agent_home_template_entry(false, true, false);
+    let copy = agent_home_template_entry(false, false, true);
+    let other = agent_home_template_entry(false, false, false);
+    assert(skip_link is SkipSymlink && direct is Traverse && copy is Copy && other is Skip);
+}
+
+pub fn check_agent_home_template_hardlink(first: Option<PathPart<'_>>, name: Option<&[u8]>) {
+    let allowed = agent_home_template_hardlink(first, name);
+    assert(allowed ==> first is Some && name is Some); // checks agent_home_template_hardlink_rule with filesystem_rules_client::check_agent_home_template_hardlink in filesystem_rules::agent_home_template_hardlinks_only_non_database_skills
+    let skill: &[u8] = b"skills";
+    let ordinary: &[u8] = &[b'a'];
+    let database: &[u8] = b".db";
+    assert(skill@ =~= b"skills"@);
+    assert(ordinary@ =~= seq![b'a']);
+    assert(database@ =~= b".db"@);
+    assert forall|i: int| 0 <= i < b".db"@.len()
+        implies #[trigger] database@[0 + i] == b".db"@[i] by {
+        assert(database@ == b".db"@);
+    };
+    assert(cma_runtime::enforcement::matches_at(database@, b".db"@, 0));
+    assert forall|i: int| !#[trigger] cma_runtime::enforcement::matches_at(ordinary@, b".sqlite"@, i) by {
+        assert(ordinary@.len() == 1 && b".sqlite"@.len() == 7);
+    };
+    let copied = agent_home_template_hardlink(Some(PathPart::Normal(skill)), Some(database));
+    let cached = agent_home_template_hardlink(Some(PathPart::Normal(skill)), Some(ordinary));
+    assert(!copied);
+    assert(cached);
+}
+
+pub fn check_agent_home_template_worker(previous: Option<HomeTemplateFailure<i32>>, joined: Result<Result<(), i32>, i32>) {
+    let ghost retained = previous;
+    let next = agent_home_template_worker(previous, joined);
+    assert(retained is Some ==> next == retained); // checks agent_home_template_worker_rule with filesystem_rules_client::check_agent_home_template_worker in filesystem_rules::agent_home_template_keeps_first_copy_or_panic_failure
+    let error = agent_home_template_worker(None, Ok::<Result<(), i32>, i32>(Err(6)));
+    let panic = agent_home_template_worker::<i32, i32>(None, Err(7));
+    let succeeded = agent_home_template_worker::<i32, i32>(None, Ok(Ok(())));
+    assert(error == Some(HomeTemplateFailure::Copy(6)) && panic == Some(HomeTemplateFailure::Panic));
+    assert(succeeded is None);
+}
+
+pub fn check_agent_home_template_chunk(entries: usize) {
+    let chunk = agent_home_template_chunk(entries);
+    assert(chunk is None ==> entries <= 1); // checks agent_home_template_chunk_rule with filesystem_rules_client::check_agent_home_template_chunk in filesystem_rules::agent_home_template_parallelism_and_stage_verification
+    assert(entries > 1 ==> (chunk matches Some(width) && width > 0));
+    let one = agent_home_template_chunk(1);
+    let four = agent_home_template_chunk(4);
+    let five = agent_home_template_chunk(5);
+    assert(one is None && four == Some(1) && five == Some(2));
+}
+
+pub fn check_agent_home_template_ready(path: i32, ready: bool) {
+    let reuse = agent_home_template_ready(path, ready);
+    assert(ready ==> reuse == Some(path)); // checks agent_home_template_ready_rule with filesystem_rules_client::check_agent_home_template_ready in filesystem_rules::agent_home_template_no_replace_requires_a_ready_winner
+    let unfinished = agent_home_template_ready(9, false);
+    let finished = agent_home_template_ready(9, true);
+    assert(unfinished is None && finished == Some(9));
+}
+
+pub fn check_agent_home_template_publish(error: i32, ready: bool) {
+    let cleanup = agent_home_template_publish(Err((error, ready)));
+    assert(!ready ==> cleanup == Err(error)); // checks agent_home_template_publish_rule with filesystem_rules_client::check_agent_home_template_publish in filesystem_rules::agent_home_template_no_replace_requires_a_ready_winner
+    let fresh = agent_home_template_publish::<i32>(Ok(()));
+    let raced = agent_home_template_publish(Err((5, true)));
+    assert(fresh == Ok(false) && raced == Ok(true));
+}
+
 }

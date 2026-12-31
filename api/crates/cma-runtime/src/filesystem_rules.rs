@@ -752,3 +752,154 @@ pub fn agent_home_link_text(target: &[u8]) -> bool {
     }
     true
 }
+
+/// Test the lexical Home prefix using complete native path components.
+#[cfg_attr(verus_keep_ghost, verus_spec(inside => ensures agent_home_lexical_prefix_rule(path@, root@, inside)))]
+pub fn agent_home_lexical_prefix(path: &[PathPart<'_>], root: &[PathPart<'_>]) -> bool {
+    path_components_equal(path, 0, root, 0, root.len())
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum HomeTemplateEntry {
+    SkipSymlink,
+    Skip,
+    Traverse,
+    Copy,
+}
+
+/// Select a template effect from the native entry type.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures agent_home_template_entry_rule(
+    symlink, directory, file, action
+)))]
+pub fn agent_home_template_entry(
+    symlink: bool,
+    directory: bool,
+    file: bool,
+) -> HomeTemplateEntry {
+    if symlink {
+        HomeTemplateEntry::SkipSymlink
+    } else if directory {
+        HomeTemplateEntry::Traverse
+    } else if file {
+        HomeTemplateEntry::Copy
+    } else {
+        HomeTemplateEntry::Skip
+    }
+}
+
+/// Only UTF-8 names under the Skills subtree enter the hard-link cache.
+/// SQLite sidecars and files named with a .db suffix always use copies.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures agent_home_template_hardlink_rule(
+    first, observed_name, allowed
+)))]
+pub fn agent_home_template_hardlink(first: Option<PathPart<'_>>, observed_name: Option<&[u8]>) -> bool {
+    let Some(PathPart::Normal(component)) = first else {
+        return false;
+    };
+    if !descriptor_file_version_matches(component, b"skills") {
+        return false;
+    }
+    let Some(name) = observed_name else {
+        return false;
+    };
+    if name.len() >= 3 && bytes_at(name, b".db", name.len() - 3) {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= name@.len(),
+            observed_name == Some(name),
+            first == Some(PathPart::Normal(component)),
+            component@ == b"skills"@,
+            forall|i: int| 0 <= i < index ==> !crate::enforcement::matches_at(name@, b".sqlite"@, i),
+        decreases name@.len() - index,
+    ))]
+    while index < name.len() {
+        if bytes_at(name, b".sqlite", index) {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(observed_name == Some(name));
+                assert(0 <= index < name@.len());
+                assert(crate::enforcement::matches_at(name@, b".sqlite"@, index as int));
+                assert(!(forall|i: int| 0 <= i < name@.len() ==>
+                    !#[trigger] crate::enforcement::matches_at(name@, b".sqlite"@, i)));
+                assert(agent_home_template_hardlink_rule(first, observed_name, false));
+            }
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum HomeTemplateFailure<E> {
+    Copy(E),
+    Panic,
+}
+
+/// Observe workers in collection order and retain the first failure in that order.
+#[cfg_attr(verus_keep_ghost, verus_spec(failure => ensures agent_home_template_worker_rule(
+    previous, joined, failure
+)))]
+pub fn agent_home_template_worker<E, P>(
+    previous: Option<HomeTemplateFailure<E>>,
+    joined: Result<Result<(), E>, P>,
+) -> Option<HomeTemplateFailure<E>> {
+    if previous.is_some() {
+        return previous;
+    }
+    match joined {
+        Ok(Ok(())) => None,
+        Ok(Err(error)) => Some(HomeTemplateFailure::Copy(error)),
+        Err(_) => Some(HomeTemplateFailure::Panic),
+    }
+}
+
+/// A parent component can consume an ordinary component, never the lexical root.
+#[cfg_attr(verus_keep_ghost, verus_spec(pop => ensures agent_home_lexical_pop_rule(last, pop)))]
+pub fn agent_home_lexical_pop(last: Option<PathPart<'_>>) -> bool {
+    matches!(last, Some(PathPart::Normal(_) | PathPart::Current | PathPart::Parent))
+}
+
+/// Without Skills, verify materialized output before leaving the blocking filesystem stage.
+#[cfg_attr(verus_keep_ghost, verus_spec(verify => ensures agent_home_verify_in_stage_rule(skills, verify)))]
+pub fn agent_home_verify_in_stage(skills: usize) -> bool {
+    skills == 0
+}
+
+/// Multiple entries use at most four workers with rounded-up chunks.
+#[cfg_attr(verus_keep_ghost, verus_spec(chunk => ensures agent_home_template_chunk_rule(entries, chunk)))]
+pub fn agent_home_template_chunk(entries: usize) -> Option<usize> {
+    if entries <= 1 {
+        return None;
+    }
+    if entries <= 4 {
+        return Some(1);
+    }
+    let whole = entries / 4;
+    Some(whole + if entries % 4 == 0 { 0 } else { 1 })
+}
+
+/// Reuse the observed cache path only after reading its ready marker.
+#[cfg_attr(verus_keep_ghost, verus_spec(reused => ensures agent_home_template_ready_rule(value, ready, reused)))]
+pub fn agent_home_template_ready<T>(value: T, ready: bool) -> Option<T> {
+    if ready {
+        Some(value)
+    } else {
+        None
+    }
+}
+
+/// A failed exclusive rename can use an already ready target observed after that failure.
+#[cfg_attr(verus_keep_ghost, verus_spec(cleanup => ensures agent_home_template_publish_rule(outcome, cleanup)))]
+pub fn agent_home_template_publish<E>(outcome: Result<(), (E, bool)>) -> Result<bool, E> {
+    match outcome {
+        Ok(()) => Ok(false),
+        Err((_, true)) => Ok(true),
+        Err((error, false)) => Err(error),
+    }
+}

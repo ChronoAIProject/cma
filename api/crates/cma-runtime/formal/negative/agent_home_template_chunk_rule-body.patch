@@ -1,0 +1,8 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -876,4 +876,4 @@
+ pub fn agent_home_template_chunk(entries: usize) -> Option<usize> {
+-    if entries <= 1 {
++    if entries <= 2 {
+         return None;
+     }

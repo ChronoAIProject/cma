@@ -7,6 +7,7 @@ use cma_runtime::filesystem_rules::{
     agent_file_entry_kind, agent_home_collision, agent_home_entry_kind, agent_home_file_bytes,
     agent_home_link_text, agent_home_parent, agent_home_plan_count, agent_home_plan_slot,
     agent_home_presence, agent_home_probe_target, agent_home_stage_suffix, agent_home_total_bytes,
+    agent_home_verify_in_stage,
     path_components_equal, AgentFileEntryKind, HomeFileBytes, HomeIoKind, HomeParent, HomePlanCount,
     HomePlannedKind as PlannedKind,
 };
@@ -118,6 +119,7 @@ pub(crate) fn create_home_stage_deferred(
     ))
 }
 
+// formal: core — Apply the checked verification timing before or after the original ordered skill installations. | filesystem_rules::agent_home_verify_in_stage
 pub(crate) async fn populate_home_stage(
     config: &RuntimeConfig,
     client: &reqwest::Client,
@@ -133,7 +135,7 @@ pub(crate) async fn populate_home_stage(
     let (plan_files, plan_symlinks, verify_now) = (
         plan.files.clone(),
         plan.symlinks.clone(),
-        plan.skills.is_empty(),
+        agent_home_verify_in_stage(plan.skills.len()),
     );
     let planned = tokio::task::spawn_blocking(move || -> Result<BTreeMap<PathBuf, PlannedKind>> {
         crate::agent_home_template::seed(&sandbox, &staging, &planned)?;
@@ -158,7 +160,7 @@ pub(crate) async fn populate_home_stage(
     })
     .await
     .map_err(|error| RuntimeError::unavailable("agent_home_io_failed", error.to_string()))??;
-    if !plan.skills.is_empty() {
+    if !verify_now {
         for skill in &plan.skills {
             let destination = stage.staging.join("skills").join(&skill.id);
             ensure_parents(&stage.staging, destination.parent().unwrap())?;
@@ -297,6 +299,7 @@ fn write_file(
     Ok((output, parent))
 }
 
+// formal: core — Authorize the original target relative to the final Home before staging the link. | filesystem_rules::agent_home_lexical_prefix
 fn write_symlink(
     root: &Path,
     final_root: &Path,
@@ -447,7 +450,7 @@ fn home_parent_relative<'a>(root: &Path, parent: &'a Path) -> Result<&'a Path> {
 }
 
 // formal: core — Classify the original no-follow metadata result and preserve its native error. | filesystem_rules::agent_home_parent
-fn observe_home_parent(path: &Path) -> HomeParent<std::io::Error> {
+pub(super) fn observe_home_parent(path: &Path) -> HomeParent<std::io::Error> {
     let observed = std::fs::symlink_metadata(path)
         .map(|metadata| home_entry_kind(&metadata))
         .map_err(|error| (home_io_kind(&error), error));
@@ -464,7 +467,7 @@ fn home_entry_kind(metadata: &std::fs::Metadata) -> AgentFileEntryKind {
 }
 
 // formal: no decision — Project the library error kind for the checked Home rules.
-fn home_io_kind(error: &std::io::Error) -> HomeIoKind {
+pub(super) fn home_io_kind(error: &std::io::Error) -> HomeIoKind {
     match error.kind() {
         std::io::ErrorKind::NotFound => HomeIoKind::Missing,
         std::io::ErrorKind::AlreadyExists => HomeIoKind::Occupied,

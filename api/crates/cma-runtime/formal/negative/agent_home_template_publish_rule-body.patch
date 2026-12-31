@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -900,5 +900,5 @@
+     match outcome {
+         Ok(()) => Ok(false),
+-        Err((_, true)) => Ok(true),
++        Err((_, true)) => Ok(false),
+         Err((error, false)) => Err(error),
+     }
