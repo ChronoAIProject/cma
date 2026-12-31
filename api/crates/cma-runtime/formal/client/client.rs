@@ -26,6 +26,7 @@ mod ledger_format_io_rules_client;
 mod ledger_aborted_client;
 mod ledger_inspection_rules_client;
 mod ledger_store_paths_client;
+mod ledger_storage_worker_client;
 
 mod upstream_policy_client;
 

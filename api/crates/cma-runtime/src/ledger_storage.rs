@@ -18,6 +18,11 @@ mod tests;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{sync_channel, SyncSender, TryRecvError, TrySendError};
 
+use cma_runtime::ledger_selection::guard_inode_set_matches;
+use cma_runtime::ledger_storage_worker::{
+    reserve_target, worker_reclaim_due, worker_releases_reserve, ReserveTarget,
+};
+
 use crate::failure::{Result, RuntimeError};
 use rusqlite::Connection;
 use tokio::sync::oneshot;
@@ -66,7 +71,6 @@ pub(crate) fn stage_retained_copy(
 }
 
 const QUEUE_LIMIT: usize = 8;
-const RECLAIM_AFTER_CHANGES: u64 = 256;
 pub(crate) const MAX_VALUE_BYTES: i32 = 2 * 1024 * 1024;
 
 type Work = Box<dyn FnOnce(&mut Connection) + Send>;
@@ -189,9 +193,9 @@ impl Storage {
                         .as_mut()
                         .expect("worker owns its connection");
                     let changes = database.total_changes();
-                    let message = if let Some(identity) = store_identity.filter(|_| {
-                        changes.saturating_sub(last_reclamation) >= RECLAIM_AFTER_CHANGES
-                    }) {
+                    let message = if let Some(identity) =
+                        worker_reclaim_due(store_identity, changes, last_reclamation)
+                    {
                         match receiver.try_recv() {
                             Ok(message) => message,
                             Err(TryRecvError::Empty) => {
@@ -241,10 +245,8 @@ impl Storage {
             // Finish an admitted transaction even if its caller disconnects.
             // A cancelled wait never implies that the transaction did not commit.
             let outcome = work(connection);
-            if outcome
-                .as_ref()
-                .is_err_and(|error| error.code == "mutation_ledger_storage_hold")
-            {
+            let code = outcome.as_ref().err().map(|error| error.code.as_bytes());
+            if worker_releases_reserve(code) {
                 // Do not retry the transaction or effect after an ambiguous error.
                 // Free physical headroom for a subsequent durable-state inspection.
                 // The zero-length reserve persists the new-admission hold on restart.
@@ -287,8 +289,9 @@ impl Storage {
     }
 }
 
+// formal: core — Match the original store inodes before reclaim and before a reserve release after an error. | ledger_selection::guard_inode_set_matches
 fn reclaim_idle(database: &Connection, path: &Path, identity: [(u64, u64); 3]) {
-    if !inspection::identities(path).is_ok_and(|actual| actual == identity) {
+    if !inspection::identities(path).is_ok_and(|actual| guard_inode_set_matches(actual, identity)) {
         tracing::error!(
             phase = "reclaim_store_identity",
             "runtime mutation ledger directory changed"
@@ -307,23 +310,27 @@ fn reclaim_idle(database: &Connection, path: &Path, identity: [(u64, u64); 3]) {
         Ok(pages) => tracing::debug!(pages, "reclaimed runtime mutation ledger pages"),
         Err(error) => {
             tracing::error!(code = %error.code, "runtime mutation ledger incremental vacuum failed");
-            if inspection::identities(path).is_ok_and(|actual| actual == identity) {
+            if inspection::identities(path)
+                .is_ok_and(|actual| guard_inode_set_matches(actual, identity))
+            {
                 release_reserve(path, None);
             }
         }
     }
 }
 
+// formal: core — Release the reserve only through the selected held directory or original path. | ledger_storage_worker::reserve_target
 fn release_reserve(path: &Path, anchor: Option<&std::fs::File>) {
-    let released = match anchor {
-        Some(directory) => anchored::release(directory),
-        None => reserve::release(path),
+    let released = match reserve_target(path, anchor) {
+        ReserveTarget::Anchored(directory) => anchored::release(directory),
+        ReserveTarget::Native(path) => reserve::release(path),
     };
     if let Err(error) = released {
         tracing::error!(code = %error.code, phase = "release_reserve", "ledger cleanup failed");
     }
 }
 
+// formal: no decision — Construct the original storage hold response.
 fn storage_error() -> RuntimeError {
     RuntimeError::rejected(
         "mutation_ledger_storage_hold",
@@ -331,6 +338,7 @@ fn storage_error() -> RuntimeError {
     )
 }
 
+// formal: no decision — Construct the original invalid storage response.
 fn invalid() -> RuntimeError {
     RuntimeError::rejected(
         "mutation_ledger_storage_invalid",

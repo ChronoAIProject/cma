@@ -1,0 +1,7 @@
+--- a/src/ledger_storage_worker_spec.rs
++++ b/src/ledger_storage_worker_spec.rs
+@@ -7,3 +7,3 @@
+ ) -> bool {
+-    &&& (eligible.is_some() <==> identity.is_some() && changes as int >= last as int + 256)
++    &&& (eligible.is_some() <==> identity.is_some() && changes as int > last as int + 256)
+     &&& (eligible.is_some() ==> eligible == identity)

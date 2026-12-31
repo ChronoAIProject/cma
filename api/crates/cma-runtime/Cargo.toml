@@ -53,6 +53,15 @@ draft = false
 check = "exports"
 text = "Qualify retained ledger publication layouts and manifest replay."
 items = [
+    "ledger_storage_worker",
+    "ledger_storage_worker::worker_reclaim_due",
+    "ledger_storage_worker::worker_releases_reserve",
+    "ledger_storage_worker::ReserveTarget",
+    "ledger_storage_worker::ReserveTarget::Native",
+    "ledger_storage_worker::ReserveTarget::Native::0",
+    "ledger_storage_worker::ReserveTarget::Anchored",
+    "ledger_storage_worker::ReserveTarget::Anchored::0",
+    "ledger_storage_worker::reserve_target",
     "ledger_store_paths",
     "ledger_store_paths::RESERVE_BYTES",
     "ledger_store_paths::RESERVE_BLOCK_BYTES",

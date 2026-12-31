@@ -1,0 +1,7 @@
+--- a/src/ledger_storage_worker_spec.rs
++++ b/src/ledger_storage_worker_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn worker_reserve_rule(code: Option<&[u8]>, release: bool) -> bool {
+-    release <==> (code.is_some() && same_bytes(code.unwrap()@, b"mutation_ledger_storage_hold"@))
++    release <==> (code.is_some() && same_bytes(code.unwrap()@, b"mutation_ledger_storage_invalid"@))
+ }

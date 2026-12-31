@@ -1,0 +1,7 @@
+--- a/src/ledger_storage_worker.rs
++++ b/src/ledger_storage_worker.rs
+@@ -18,3 +18,3 @@
+ ) -> Option<Identity> {
+-    if changes.saturating_sub(last) >= 256 {
++    if changes.saturating_sub(last) > 256 {
+         identity

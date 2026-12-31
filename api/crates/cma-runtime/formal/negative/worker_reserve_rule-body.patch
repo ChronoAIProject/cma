@@ -1,0 +1,7 @@
+--- a/src/ledger_storage_worker.rs
++++ b/src/ledger_storage_worker.rs
+@@ -31,3 +31,3 @@
+     match code {
+-        Some(code) => exact_bytes(code, b"mutation_ledger_storage_hold"),
++        Some(code) => exact_bytes(code, b"mutation_ledger_storage_invalid"),
+         None => false,

@@ -1,0 +1,7 @@
+--- a/src/ledger_storage_worker_spec.rs
++++ b/src/ledger_storage_worker_spec.rs
+@@ -18,3 +18,3 @@
+ ) -> bool {
+-    &&& (target is Anchored <==> anchor.is_some())
++    &&& (target is Anchored <==> false)
+     &&& (target is Anchored ==> target == ReserveTarget::Anchored(anchor.unwrap()))

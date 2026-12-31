@@ -1917,3 +1917,6 @@ mod ledger_inspection_rules;
 
 #[path = "boundary/ledger_store_paths.rs"]
 mod ledger_store_paths;
+
+#[path = "boundary/ledger_storage_worker.rs"]
+mod ledger_storage_worker;
