@@ -153,6 +153,16 @@ pub fn shard_gained_bucket(previous: &[u16], current: &[u16]) -> bool {
     false
 }
 
+/// One iteration of the Lamping–Veach Jump Consistent Hash recurrence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures shard_jump_step_result(key, previous, result)))]
+pub fn shard_jump_step(key: u64, previous: u64) -> (u64, u64) {
+    let modulus = u64::MAX as u128 + 1;
+    let mixed = ((key as u128 * 2_862_933_555_777_941_757 + 1) % modulus) as u64;
+    let scaled_rank = (((previous as u128 + 1) * 2_147_483_648) % modulus) as u64;
+    let divisor = mixed / 8_589_934_592 + 1;
+    (mixed, scaled_rank / divisor)
+}
+
 /// Only a revised placement with a lane request needs a readiness sample.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_lane_wake_result(revised, requested, result)))]
 pub fn lifecycle_lane_wake(revised: bool, requested: bool) -> bool {

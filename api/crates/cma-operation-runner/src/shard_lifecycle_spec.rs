@@ -54,6 +54,15 @@ pub open spec fn shard_gained_bucket_result(previous: Seq<u16>, current: Seq<u16
     !gained <==> forall |index: int| 0 <= index < current.len() ==> previous.contains(#[trigger] current[index])
 }
 
+pub open spec fn shard_jump_step_result(key: u64, previous: u64, step: (u64, u64)) -> bool {
+    let modulus = 18_446_744_073_709_551_616int;
+    let issued_key = (2_862_933_555_777_941_757int * key as int + 1) % modulus;
+    let width = 1 + issued_key / 8_589_934_592int;
+    let budget = (2_147_483_648int * (1 + previous as int)) % modulus;
+    &&& step.0 as int == issued_key
+    &&& step.1 as int == budget / width
+}
+
 pub open spec fn shard_member_rank_result(
     local: &str, members: Seq<Member>, rank: Option<usize>,
 ) -> bool {

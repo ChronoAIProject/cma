@@ -5,9 +5,9 @@ use cma_operation_runner::{
     ownership::lease_span_is_live,
     routing::{self, eligible_members, Publication, TopologyPlan},
     shard_lifecycle::{
-        shard_gained_bucket, shard_lane_plan, shard_member_offset, shard_member_rank,
-        shard_revision_notice, shard_sample_window, standalone_membership, PlacementChange,
-        ShardLanePlan,
+        shard_gained_bucket, shard_jump_step, shard_lane_plan, shard_member_offset,
+        shard_member_rank, shard_revision_notice, shard_sample_window, standalone_membership,
+        PlacementChange, ShardLanePlan,
     },
 };
 use layer2_core::{
@@ -497,8 +497,9 @@ fn jump_bucket(bucket: u16, member_count: usize) -> usize {
     let mut next = 0;
     while next < member_count {
         previous = next;
-        key = key.wrapping_mul(2_862_933_555_777_941_757).wrapping_add(1);
-        next = (((previous as u64 + 1) << 31) / ((key >> 33) + 1)) as usize;
+        let (updated_key, jump) = shard_jump_step(key, previous as u64);
+        key = updated_key;
+        next = jump as usize;
     }
     previous
 }

@@ -1,7 +1,7 @@
 use cma_operation_runner::shard_lifecycle::{
     lifecycle_generations_match, lifecycle_lane_wake, lifecycle_scope_windows,
-    shard_gained_bucket, shard_lane_plan, shard_member_offset, shard_member_rank, shard_revision_notice,
-    shard_sample_window, standalone_membership,
+    shard_gained_bucket, shard_jump_step, shard_lane_plan, shard_member_offset, shard_member_rank,
+    shard_revision_notice, shard_sample_window, standalone_membership,
 };
 use cma_sandbox_domain::ownership::Member;
 use vstd::prelude::*;
@@ -95,6 +95,14 @@ pub fn check_shard_gained_bucket() {
         assert(index == 0 || index == 1);
     }
     assert(gained);
+}
+
+pub fn check_shard_jump_step() {
+    let first = shard_jump_step(1, 0);
+    assert(first.1 == 6); // checks shard_jump_step_result with check_shard_jump_step in shard_lifecycle::jump_step_keeps_wrapping_key_and_integer_floor
+    assert(first.0 == 2_862_933_555_777_941_758u64);
+    let wrapped = shard_jump_step(u64::MAX, 4);
+    assert(wrapped.0 == 15_583_810_517_931_609_860u64 && wrapped.1 == 5);
 }
 
 pub fn check_shard_member_rank(member: Member) {
