@@ -395,11 +395,6 @@ pub fn check_quota() {
     assert(result == Err(QuotaExceeded(DocumentQuotaRefusal { document_count: true, retained_bytes: false, retained_objects: true }))); // checks quota_result with check_quota in quota_boundary
 }
 
-pub fn check_hex() {
-    let result = lower_hex(&[97, 48, 102], 3);
-    assert(result == true); // checks hex_result with check_hex in hex_boundary
-}
-
 pub fn check_subject() {
     let result = valid_subject(255, false);
     assert(result == true); // checks subject_result with check_subject in subject_boundary
@@ -667,12 +662,6 @@ pub fn check_operation_bytes() {
     assert(result == Err(Invalid)); // checks operation_bytes_result with check_operation_bytes in operation_bytes_boundary
 }
 
-pub fn check_id_bytes() {
-    assert(hex_prefix([100, 111, 99, 95, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48]@.subrange(4,36), 32));
-    let result = id_bytes(&[100, 111, 99, 95, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48], &[100, 111, 99, 95]);
-    assert(result == true); // checks id_bytes_result with check_id_bytes in id_bytes_boundary
-}
-
 pub fn check_document_path() {
     let result = document_path(b"documents/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", true);
     assert(result == false); // checks document_path_result with check_document_path in document_path_boundary
@@ -743,11 +732,6 @@ pub fn check_activation_id() {
 pub fn check_blob_page() {
     let result = blob_page(false, &[], Some(4097), b"documents/");
     assert(result == Err(Corrupt)); // checks blob_page_result with check_blob_page in blob_page_boundary
-}
-
-pub fn check_prefix() {
-    let result = byte_prefix(&[97, 98], &[97, 99]);
-    assert(result == false); // checks prefix_result with check_prefix in prefix_boundary
 }
 
 pub fn check_retain_share() {

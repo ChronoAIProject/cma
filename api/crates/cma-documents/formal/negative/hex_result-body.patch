@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -382,3 +382,3 @@
-     if bytes.len() != width {
--        return false;
-+        return true;
-     }

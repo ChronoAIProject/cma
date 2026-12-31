@@ -1,3 +1,7 @@
+pub use cma_types::ids::validation::{
+    hex_prefix, hex_result, id_bytes_result, is_prefix, is_prefix_to, prefix_result,
+};
+
 verus! {
 
 pub open spec fn access_result(owner: bool, direct: Option<DocumentPermission>, link: Option<DocumentPermission>, result: Result<DocumentAccess, DocumentError>) -> bool {
@@ -146,14 +150,6 @@ pub open spec fn quota_result(usage: [u64; 3], additions: [u64; 3], limits: [u64
     } else {
         result == Ok(())
     }
-}
-
-pub open spec fn hex_prefix(bytes: Seq<u8>, end: int) -> bool {
-    forall|i: int| 0 <= i < end ==> (48 <= #[trigger] bytes[i] <= 57 || 97 <= bytes[i] <= 102)
-}
-
-pub open spec fn hex_result(bytes: Seq<u8>, width: usize, result: bool) -> bool {
-    result == (bytes.len() == width && hex_prefix(bytes, bytes.len() as int))
 }
 
 pub open spec fn subject_result(bytes: usize, controls: bool, result: bool) -> bool {
@@ -481,15 +477,6 @@ pub open spec fn operation_bytes_result(bytes: Seq<u8>, result: Result<(), Docum
 pub open spec fn hex_region(bytes: Seq<u8>, start: int, end: int) -> bool {
     forall|i:int| start <= i < end ==> 48 <= #[trigger] bytes[i] <= 57 || 97 <= bytes[i] <= 102
 }
-pub open spec fn is_prefix_to(bytes: Seq<u8>, prefix: Seq<u8>, end: int) -> bool {
-    forall|i:int| 0 <= i < end ==> #[trigger] bytes[i] == prefix[i]
-}
-pub open spec fn is_prefix(bytes: Seq<u8>, prefix: Seq<u8>) -> bool {
-    bytes.len() >= prefix.len() && is_prefix_to(bytes, prefix, prefix.len() as int)
-}
-pub open spec fn id_bytes_result(value: Seq<u8>, prefix: Seq<u8>, result: bool) -> bool {
-    result == (value.len() == prefix.len() + 32 && is_prefix(value, prefix) && hex_prefix(value.subrange(prefix.len() as int, value.len() as int), 32))
-}
 pub open spec fn document_path_result(path: Seq<u8>, prefix: bool, result: bool) -> bool {
     let owner = is_prefix(path, b"documents/"@) && hex_prefix(path.subrange(10,74),64) && path[74] == 47;
     let doc = id_bytes_result(path.subrange(75,111), b"doc_"@, true) && path[111] == 47;
@@ -560,10 +547,6 @@ pub open spec fn valid_keys(keys: Seq<String>, prefix: Seq<u8>, end: int) -> boo
 }
 pub open spec fn blob_page_result(error: bool, keys: Seq<String>, cursor: Option<usize>, prefix: Seq<u8>, result: Result<(), DocumentError>) -> bool {
     result == if !error && keys.len() <= 256 && cursor.unwrap_or(0) <= 4096 && valid_keys(keys, prefix, keys.len() as int) { Ok(()) } else { Err(DocumentError::Corrupt) }
-}
-
-pub open spec fn prefix_result(bytes: Seq<u8>, prefix: Seq<u8>, result: bool) -> bool {
-    result == is_prefix(bytes, prefix)
 }
 
 pub open spec fn retain_share_result(share: &DocumentShare, subject: &str, result: bool) -> bool {
