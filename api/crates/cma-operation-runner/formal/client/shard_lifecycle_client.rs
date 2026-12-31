@@ -1,6 +1,7 @@
 use cma_operation_runner::shard_lifecycle::{
     lifecycle_generations_match, lifecycle_lane_wake, lifecycle_scope_windows,
-    shard_member_rank, shard_revision_notice, shard_sample_window, standalone_membership,
+    shard_lane_plan, shard_member_offset, shard_member_rank, shard_revision_notice,
+    shard_sample_window, standalone_membership,
 };
 use cma_sandbox_domain::ownership::Member;
 use vstd::prelude::*;
@@ -56,6 +57,26 @@ pub fn check_standalone_membership(local: &str, member: &Member) {
     assert(!absent);
     let observed = standalone_membership(true, local, &[member]);
     assert(observed <==> member.instance_id@ == local@);
+}
+
+pub fn check_shard_member_offset(sample_ms: i64, expiry_ms: i64) {
+    let offset = shard_member_offset(sample_ms, expiry_ms);
+    let delta = expiry_ms as int - sample_ms as int;
+    assert(0 <= delta <= i64::MAX as int ==> offset as int == delta);
+    let capped = shard_member_offset(i64::MIN, i64::MAX);
+    assert(capped == i64::MAX as u64); // checks shard_member_offset_result with check_shard_member_offset in shard_lifecycle::member_offset_preserves_signed_saturation
+    let expired = shard_member_offset(5, 4);
+    assert(expired == u64::MAX);
+}
+
+pub fn check_shard_lane_plan() {
+    let adjacent = shard_lane_plan(true, 1, 8, 9);
+    assert(adjacent is CompareAssignments); // checks shard_lane_plan_result with check_shard_lane_plan in shard_lifecycle::only_a_local_revised_gap_skips_bucket_comparison
+    let skipped = shard_lane_plan(true, 1, 8, 10);
+    assert(skipped is Wake);
+    let empty = shard_lane_plan(true, 0, 8, 10);
+    let unchanged = shard_lane_plan(false, 1, 8, 10);
+    assert(empty is Quiet && unchanged is Quiet);
 }
 
 pub fn check_shard_member_rank(member: Member) {

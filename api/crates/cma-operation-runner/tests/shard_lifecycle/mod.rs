@@ -1,7 +1,8 @@
 use cma_operation_runner::agent_ownership::Member;
 use cma_operation_runner::shard_lifecycle::{
     lifecycle_generations_match, lifecycle_lane_wake, lifecycle_scope_windows,
-    shard_member_rank, shard_revision_notice, shard_sample_window, standalone_membership,
+    shard_lane_plan, shard_member_offset, shard_member_rank, shard_revision_notice,
+    shard_sample_window, standalone_membership, ShardLanePlan,
 };
 
 #[test]
@@ -73,4 +74,24 @@ fn rank_uses_the_first_exact_identity() {
     let members = [routing_member("other"), routing_member("local"), routing_member("local")];
     assert_eq!(shard_member_rank("local", &members), Some(1));
     assert_eq!(shard_member_rank("absent", &members), None);
+}
+
+#[test]
+fn member_offset_preserves_signed_saturation() {
+    assert_eq!(shard_member_offset(5, 6), 1);
+    assert_eq!(shard_member_offset(5, 5), 0);
+    assert_eq!(shard_member_offset(5, 4), u64::MAX);
+    assert_eq!(shard_member_offset(i64::MAX, i64::MIN), 1 << 63);
+    assert_eq!(shard_member_offset(i64::MIN, i64::MAX), i64::MAX as u64);
+}
+
+#[test]
+fn only_a_local_revised_gap_skips_bucket_comparison() {
+    use ShardLanePlan::{CompareAssignments, Quiet, Wake};
+    assert_eq!(shard_lane_plan(true, 1, u64::MAX - 2, u64::MAX), Wake);
+    assert_eq!(shard_lane_plan(true, 1, u64::MAX - 1, u64::MAX), CompareAssignments);
+    assert_eq!(shard_lane_plan(true, 1, 9, 8), CompareAssignments);
+    assert_eq!(shard_lane_plan(true, 1, 9, 9), CompareAssignments);
+    assert_eq!(shard_lane_plan(true, 0, 8, 10), Quiet);
+    assert_eq!(shard_lane_plan(false, 1, 8, 10), Quiet);
 }

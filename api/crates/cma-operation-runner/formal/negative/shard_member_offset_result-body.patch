@@ -1,0 +1,8 @@
+diff --git a/api/crates/cma-operation-runner/src/shard_lifecycle.rs b/api/crates/cma-operation-runner/src/shard_lifecycle.rs
+--- a/api/crates/cma-operation-runner/src/shard_lifecycle.rs
++++ b/api/crates/cma-operation-runner/src/shard_lifecycle.rs
+@@ -68,3 +68,3 @@
+ pub fn shard_member_offset(sample_ms: i64, expiry_ms: i64) -> u64 {
+-    expiry_ms.saturating_sub(sample_ms) as u64
++    sample_ms.saturating_sub(expiry_ms) as u64
+ }

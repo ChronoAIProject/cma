@@ -33,6 +33,23 @@ pub open spec fn standalone_membership_result(
     !admitted <==> standalone && (members.len() != 1 || members[0].instance_id@ != local@)
 }
 
+pub open spec fn shard_member_offset_result(sample_ms: i64, expiry_ms: i64, offset: u64) -> bool {
+    let elapsed = expiry_ms as int - sample_ms as int;
+    let signed = if offset <= i64::MAX as u64 { offset as int }
+        else { offset as int - (u64::MAX as int + 1) };
+    &&& signed >= i64::MIN as int && signed <= i64::MAX as int
+    &&& (elapsed <= i64::MIN as int ==> signed == i64::MIN as int)
+    &&& (i64::MIN as int <= elapsed && elapsed <= i64::MAX as int ==> signed == elapsed)
+    &&& (elapsed >= i64::MAX as int ==> signed == i64::MAX as int)
+}
+
+pub open spec fn shard_lane_plan_result(
+    revised: bool, assigned: usize, previous: u64, current: u64, plan: ShardLanePlan,
+) -> bool {
+    &&& (plan is Quiet <==> !revised || assigned == 0)
+    &&& (plan is Wake <==> revised && assigned > 0 && current as int > previous as int + 1)
+}
+
 pub open spec fn shard_member_rank_result(
     local: &str, members: Seq<Member>, rank: Option<usize>,
 ) -> bool {

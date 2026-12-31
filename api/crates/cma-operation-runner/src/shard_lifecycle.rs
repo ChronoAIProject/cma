@@ -63,6 +63,33 @@ pub fn shard_member_rank(local: &str, members: &[Member]) -> Option<usize> {
     None
 }
 
+/// Milliseconds from the membership sample to the member's stored expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures shard_member_offset_result(sample_ms, expiry_ms, result)))]
+pub fn shard_member_offset(sample_ms: i64, expiry_ms: i64) -> u64 {
+    expiry_ms.saturating_sub(sample_ms) as u64
+}
+
+/// Whether publication requires comparing buckets before waking local lanes.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ShardLanePlan {
+    Quiet,
+    CompareAssignments,
+    Wake,
+}
+
+/// A skipped generation can hide the loss and regain of the same buckets.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures shard_lane_plan_result(revised, assigned, previous, current, result)))]
+pub fn shard_lane_plan(revised: bool, assigned: usize, previous: u64, current: u64) -> ShardLanePlan {
+    if !revised || assigned == 0 {
+        ShardLanePlan::Quiet
+    } else if current.saturating_sub(previous) > 1 {
+        ShardLanePlan::Wake
+    } else {
+        ShardLanePlan::CompareAssignments
+    }
+}
+
 /// Only a revised placement with a lane request needs a readiness sample.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_lane_wake_result(revised, requested, result)))]
 pub fn lifecycle_lane_wake(revised: bool, requested: bool) -> bool {

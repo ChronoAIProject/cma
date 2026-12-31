@@ -1,0 +1,8 @@
+diff --git a/api/crates/cma-operation-runner/src/shard_lifecycle.rs b/api/crates/cma-operation-runner/src/shard_lifecycle.rs
+--- a/api/crates/cma-operation-runner/src/shard_lifecycle.rs
++++ b/api/crates/cma-operation-runner/src/shard_lifecycle.rs
+@@ -85,3 +85,3 @@
+         ShardLanePlan::Quiet
+-    } else if current.saturating_sub(previous) > 1 {
++    } else if current.saturating_sub(previous) >= 1 {
+         ShardLanePlan::Wake
