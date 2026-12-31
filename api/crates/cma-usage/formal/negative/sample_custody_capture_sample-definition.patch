@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/measured_evidence/sample_custody_spec.rs
++++ b/src/sandbox_metrics/measured_evidence/sample_custody_spec.rs
+@@ -131,1 +131,1 @@
+-        CapturedSample::Refuse => window && !valid,
++        CapturedSample::Refuse => !valid,

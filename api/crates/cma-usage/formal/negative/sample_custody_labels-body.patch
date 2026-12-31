@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/measured_evidence/sample_custody.rs
++++ b/src/sandbox_metrics/measured_evidence/sample_custody.rs
+@@ -137,1 +137,1 @@
+-                && label_is(received.container_id, container_id)
++                && label_is(received.container_id, pod_uid)

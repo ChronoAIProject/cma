@@ -901,3 +901,5 @@ mod projection_client;
 mod rollup_client;
 
 mod scope_client;
+
+mod sample_custody_client;

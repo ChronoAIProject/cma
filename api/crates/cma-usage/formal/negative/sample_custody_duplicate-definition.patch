@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/measured_evidence/sample_custody_spec.rs
++++ b/src/sandbox_metrics/measured_evidence/sample_custody_spec.rs
+@@ -140,1 +140,1 @@
+-    result == if conflicts { Err(EvidenceError::ConflictingObservation) } else { Ok(()) }
++    !conflicts ==> result == Ok(())

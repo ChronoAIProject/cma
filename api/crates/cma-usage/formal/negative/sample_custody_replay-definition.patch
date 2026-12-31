@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/measured_evidence/sample_custody_spec.rs
++++ b/src/sandbox_metrics/measured_evidence/sample_custody_spec.rs
+@@ -76,1 +76,1 @@
+-    result == if same_capture && same_binding { Ok(()) } else { Err(EvidenceError::ConflictingObservation) }
++    same_capture && same_binding ==> result == Ok(())

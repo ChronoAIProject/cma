@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/measured_evidence/sample_custody_spec.rs
++++ b/src/sandbox_metrics/measured_evidence/sample_custody_spec.rs
+@@ -114,1 +114,1 @@
+-    result == if exact { Ok(()) } else { Err(EvidenceError::InvalidSample) }
++    exact ==> result == Ok(())

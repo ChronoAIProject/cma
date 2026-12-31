@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/measured_evidence/sample_custody_spec.rs
++++ b/src/sandbox_metrics/measured_evidence/sample_custody_spec.rs
+@@ -31,1 +31,1 @@
+-    equal <==> matching_label(actual, expected)
++    equal ==> matching_label(actual, expected)

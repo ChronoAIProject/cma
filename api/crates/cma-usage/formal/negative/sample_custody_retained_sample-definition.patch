@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/measured_evidence/sample_custody_spec.rs
++++ b/src/sandbox_metrics/measured_evidence/sample_custody_spec.rs
+@@ -123,1 +123,1 @@
+-    result == if present && amount && digest@ == requested@ { Ok(()) } else { Err(EvidenceError::InvalidSample) }
++    present && amount && digest@ == requested@ ==> result == Ok(())

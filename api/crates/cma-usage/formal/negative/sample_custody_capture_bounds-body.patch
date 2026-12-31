@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/measured_evidence/sample_custody.rs
++++ b/src/sandbox_metrics/measured_evidence/sample_custody.rs
+@@ -247,1 +247,1 @@
+-    if request.from >= request.to || request.seconds() > 86_400 {
++    if request.from >= request.to || request.seconds() >= 86_400 {

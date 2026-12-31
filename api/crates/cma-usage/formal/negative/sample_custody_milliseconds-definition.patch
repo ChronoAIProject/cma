@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/measured_evidence/sample_custody_spec.rs
++++ b/src/sandbox_metrics/measured_evidence/sample_custody_spec.rs
+@@ -102,1 +102,1 @@
+-        Ok((a, b)) => (a as int, b as int) == (from, to),
++        Ok((a, _)) => a as int == from,

@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/measured_evidence/sample_custody.rs
++++ b/src/sandbox_metrics/measured_evidence/sample_custody.rs
+@@ -338,1 +338,1 @@
+-        if !super::measured_batch_scope::same_bytes(previous.as_slice(), incoming.as_slice()) {
++        if super::measured_batch_scope::same_bytes(previous.as_slice(), incoming.as_slice()) {

@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/measured_evidence/sample_custody.rs
++++ b/src/sandbox_metrics/measured_evidence/sample_custody.rs
+@@ -237,1 +237,1 @@
+-        ) => pod_uid == other_pod && container_id == other_container,
++        ) => pod_uid == other_pod && container_id != other_container,

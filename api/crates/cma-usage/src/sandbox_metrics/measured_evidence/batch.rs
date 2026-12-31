@@ -13,6 +13,7 @@ use super::{
     coverage::{normalize_coverage, CoverageInterval, MeasurementStatus, COVERAGE_POLICY_VERSION},
     digest,
     interval::CustodySample,
+    metric_kind,
 };
 use crate::sandbox_usage::UsageEvent;
 use cma_sandbox_contract::sandbox_metrics::SourceMetric;
@@ -454,16 +455,6 @@ fn metric_evidence(intervals: Vec<CoverageInterval>) -> Result<Vec<MetricEvidenc
         })
         .collect()
 }
-// formal: no decision — Project the exact source metric tag.
-fn metric_kind(metric: SourceMetric) -> MetricKind {
-    match metric {
-        SourceMetric::CpuCounter => MetricKind::Cpu,
-        SourceMetric::WorkingSet => MetricKind::Memory,
-        SourceMetric::VolumeUsed => MetricKind::VolumeUsed,
-        SourceMetric::VolumeCapacity => MetricKind::VolumeCapacity,
-    }
-}
-
 // formal: no decision — Restore the metric tag supplied by the billing plan.
 fn source_metric(metric: MetricKind) -> SourceMetric {
     match metric {

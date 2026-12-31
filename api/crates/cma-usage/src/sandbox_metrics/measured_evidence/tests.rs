@@ -241,6 +241,31 @@ fn retained_payload_checks_both_digests_and_preserves_replay_semantics() {
     let id = original.physical_sample_id();
     let digest = original.evidence_sha256().unwrap();
     let confirmation = RetainedObservation::decode(&encoded, id, &digest).unwrap();
+    assert_eq!(
+        id,
+        "e210a8511d537245840feeb122a3ebbce81bc65434aabde8a0217d28c05c0981"
+    );
+    assert_eq!(
+        original.attribution_id().unwrap(),
+        "d202b95b6c04fab430d59cc3cc9c92dac7d5fc5a232ccfc5cb44199915a26278"
+    );
+    assert_eq!(
+        confirmation.attribution_id().unwrap(),
+        original.attribution_id().unwrap()
+    );
+    assert_eq!(
+        confirmation.custody_projection().unwrap(),
+        CustodyProjection {
+            physical_series_id: "9df1bbce5324912e25527b102548939e50d0bcc44e1be381d25cbec19b092826"
+                .into(),
+            physical_sample_id: "e210a8511d537245840feeb122a3ebbce81bc65434aabde8a0217d28c05c0981"
+                .into(),
+            timestamp_ms: 30_001,
+            owner_id: "owner-a".into(),
+            sandbox_id: "sbx".into(),
+            evidence_sha256: digest.clone(),
+        }
+    );
     let replay = capture_observations(&b, 2, metric, std::slice::from_ref(&physical), WINDOW)
         .unwrap()
         .remove(0);

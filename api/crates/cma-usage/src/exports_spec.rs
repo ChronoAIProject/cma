@@ -34,3 +34,7 @@ pub mod allocation_projection_proofs {
 pub mod measured_batch_proofs {
     pub use crate::sandbox_metrics::measured_evidence::measured_batch_scope::*;
 }
+
+pub mod sample_custody_proofs {
+    pub use crate::sandbox_metrics::measured_evidence::sample_custody::*;
+}
