@@ -1,9 +1,7 @@
 --- a/src/bot_key_rules_spec.rs
 +++ b/src/bot_key_rules_spec.rs
-@@ -81,5 +81,5 @@
-     expected: Option<&[&str]>, returned: Option<&[&str]>, matches: bool,
+@@ -86,3 +86,3 @@
  ) -> bool {
 -    matches <==> (expected matches Some(expected) && returned matches Some(returned)
 +    matches ==> (expected matches Some(expected) && returned matches Some(returned)
          && expected@.len() == returned@.len()
-         && forall|i: int| 0 <= i < expected@.len() ==> #[trigger] expected@[i]@ == returned@[i]@)

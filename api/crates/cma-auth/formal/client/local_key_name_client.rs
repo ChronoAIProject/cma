@@ -44,8 +44,21 @@ pub fn check_local_key_fields(deployment: &str, id: &str) {
 
 pub fn check_local_key_prefix(name: &[u8], deployment: &[u8]) {
     let offset = local_key_name_offset(name, deployment);
-    let exact = local_key_name_offset(&[99,109,97,58,100,58,120], &[100]);
-    let other = local_key_name_offset(&[99,109,97,58,122,58,120], &[100]);
+    let matching: &[u8] = &[99, 109, 97, 58, 100, 58, 120];
+    let different: &[u8] = &[99, 109, 97, 58, 122, 58, 120];
+    let deployment_name: &[u8] = &[100];
+    let exact = local_key_name_offset(matching, deployment_name);
+    let other = local_key_name_offset(different, deployment_name);
+    proof {
+        assert(matching@ =~= seq![99u8, 109, 97, 58, 100, 58, 120]);
+        assert(different@ =~= seq![99u8, 109, 97, 58, 122, 58, 120]);
+        assert(deployment_name@ =~= seq![100u8]);
+        assert(different@[4] != deployment_name@[0]);
+        assert forall|i: int| 0 <= i < deployment_name@.len()
+            implies #[trigger] matching@[i + 4] == deployment_name@[i] by {
+            assert(i == 0);
+        }
+    }
     assert((offset matches Some(index) ==> index == 5 + deployment@.len() && index <= name@.len())
         && exact == Some(6usize) && other is None); // checks local_key_name_prefix_rule with local_key_name_client::check_local_key_prefix in local_key_name::lookup_requires_the_original_deployment_prefix
 }

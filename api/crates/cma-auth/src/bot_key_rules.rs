@@ -180,16 +180,17 @@ pub fn issued_grant_ids_match(expected: Option<&[&str]>, returned: Option<&[&str
         invariant
             index <= expected.len(),
             expected.len() == returned.len(),
-            forall|i: int| 0 <= i < index ==> #[trigger] expected@[i]@ == returned@[i]@,
+            forall|i: int| 0 <= i < index ==> #[trigger] issued_grant_ids_at(expected@, returned@, i),
         decreases expected.len() - index,
     ))]
     while index < expected.len() {
         if expected[index] != returned[index] {
             #[cfg(verus_keep_ghost)]
             proof! {
-                assert(expected@[index as int]@ != returned@[index as int]@);
+                let unequal = index as int;
+                assert(!issued_grant_ids_at(expected@, returned@, unequal));
                 assert(!(forall|i: int| 0 <= i < expected@.len()
-                    ==> #[trigger] expected@[i]@ == returned@[i]@));
+                    ==> #[trigger] issued_grant_ids_at(expected@, returned@, i)));
             }
             return false;
         }

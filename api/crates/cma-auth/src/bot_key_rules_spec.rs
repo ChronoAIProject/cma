@@ -77,12 +77,16 @@ pub open spec fn issued_key_metadata_rule(
         && crate::rules::provider_key_id_rule(id.spec_bytes())
 }
 
+pub open spec fn issued_grant_ids_at(expected: Seq<&str>, returned: Seq<&str>, index: int) -> bool {
+    expected[index]@ =~= returned[index]@
+}
+
 pub open spec fn issued_grant_ids_rule(
     expected: Option<&[&str]>, returned: Option<&[&str]>, matches: bool,
 ) -> bool {
     matches <==> (expected matches Some(expected) && returned matches Some(returned)
         && expected@.len() == returned@.len()
-        && forall|i: int| 0 <= i < expected@.len() ==> #[trigger] expected@[i]@ == returned@[i]@)
+        && forall|i: int| 0 <= i < expected@.len() ==> #[trigger] issued_grant_ids_at(expected@, returned@, i))
 }
 
 pub open spec fn issued_grant_flags_rule(

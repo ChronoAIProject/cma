@@ -1,7 +1,7 @@
 --- a/src/login_callback_rules.rs
 +++ b/src/login_callback_rules.rs
-@@ -269,3 +269,3 @@
-             }
--            Some((destination, explicit_start))
-+            None
-         }
+@@ -259,3 +259,3 @@
+ ) -> Option<(&str, Option<T>)> {
+-    if completion.is_ok() {
++    if completion.is_err() {
+         Some((callback_target(target), explicit_start))
