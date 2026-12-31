@@ -1,0 +1,5 @@
+--- a/src/title_custody.rs
++++ b/src/title_custody.rs
+@@ -190,1 +190,1 @@
+-        settled: request.claim_terminal || !request.fallback,
++        settled: request.claim_terminal,

@@ -1,0 +1,5 @@
+--- a/src/title_custody_spec.rs
++++ b/src/title_custody_spec.rs
+@@ -4,1 +4,1 @@
+-    unknown <==> effect is Unknown || effect is Unresolved
++    unknown ==> effect is Unknown || effect is Unresolved

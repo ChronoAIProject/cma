@@ -1,0 +1,5 @@
+--- a/src/title_effect_intent.rs
++++ b/src/title_effect_intent.rs
+@@ -55,1 +55,1 @@
+-        && fields.digests_valid
++        && (fields.digests_valid || fields.turn_sequence == 1)

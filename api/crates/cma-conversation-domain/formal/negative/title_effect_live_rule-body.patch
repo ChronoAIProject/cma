@@ -1,0 +1,5 @@
+--- a/src/title_custody.rs
++++ b/src/title_custody.rs
+@@ -199,1 +199,1 @@
+-    claimed && held && !expired && !matches!(title, HeldTitle::Final)
++    claimed && held && !expired

@@ -1,0 +1,5 @@
+--- a/src/title_effect_claim.rs
++++ b/src/title_effect_claim.rs
+@@ -31,1 +31,1 @@
+-        && claim.expires_ms == Some(intent.expires_ms)
++        && claim.expires_ms.is_some()

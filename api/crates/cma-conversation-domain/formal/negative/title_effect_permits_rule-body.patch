@@ -1,0 +1,5 @@
+--- a/src/title_custody.rs
++++ b/src/title_custody.rs
+@@ -54,1 +54,1 @@
+-        TitleEffectHold::Accepted => generated && same_title,
++        TitleEffectHold::Accepted => generated || same_title,

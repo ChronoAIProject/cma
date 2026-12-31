@@ -1,0 +1,5 @@
+--- a/src/title_custody.rs
++++ b/src/title_custody.rs
+@@ -260,1 +260,1 @@
+-    limit > 0 && limit <= maximum && !empty_cursor
++    limit <= maximum && !empty_cursor

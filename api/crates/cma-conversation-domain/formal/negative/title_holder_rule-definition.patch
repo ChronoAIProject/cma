@@ -1,0 +1,5 @@
+--- a/src/title_effect_intent_spec.rs
++++ b/src/title_effect_intent_spec.rs
+@@ -10,1 +10,1 @@
+-    valid <==> holder.spec_bytes().len() <= 256
++    valid ==> holder.spec_bytes().len() <= 256

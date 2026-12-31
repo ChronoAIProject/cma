@@ -1,0 +1,5 @@
+--- a/src/title_transcript.rs
++++ b/src/title_transcript.rs
+@@ -71,1 +71,1 @@
+-            (Some(start), Some(owner), Some(assistant)) if turn == start => {
++            (Some(start), Some(owner), Some(assistant)) if turn >= start => {

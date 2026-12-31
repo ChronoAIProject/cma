@@ -1,0 +1,5 @@
+--- a/src/title_custody_spec.rs
++++ b/src/title_custody_spec.rs
+@@ -20,1 +20,1 @@
+-    candidate <==> {
++    candidate ==> {

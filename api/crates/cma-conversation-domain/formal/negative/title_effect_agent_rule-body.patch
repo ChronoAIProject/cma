@@ -1,0 +1,5 @@
+--- a/src/title_effect_intent.rs
++++ b/src/title_effect_intent.rs
+@@ -14,1 +14,1 @@
+-    (1..=256).contains(&agent.as_bytes().len())
++    agent.as_bytes().len() <= 256

@@ -1,0 +1,5 @@
+--- a/src/title_custody.rs
++++ b/src/title_custody.rs
+@@ -129,1 +129,1 @@
+-    if unknown || work.attempts >= limit {
++    if work.attempts >= limit {

@@ -1,0 +1,5 @@
+--- a/src/title_custody_spec.rs
++++ b/src/title_custody_spec.rs
+@@ -81,1 +81,1 @@
+-    &&& write is Retain <==> retains
++    &&& write is Retain ==> retains

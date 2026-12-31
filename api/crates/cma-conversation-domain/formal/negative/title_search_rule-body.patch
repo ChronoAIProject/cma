@@ -1,0 +1,5 @@
+--- a/src/title_custody.rs
++++ b/src/title_custody.rs
+@@ -251,1 +251,1 @@
+-        None => TitleSearch::NotYet,
++        None => TitleSearch::WholeLog,

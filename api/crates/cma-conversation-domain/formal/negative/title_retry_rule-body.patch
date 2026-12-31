@@ -1,0 +1,5 @@
+--- a/src/title_effect_claim.rs
++++ b/src/title_effect_claim.rs
+@@ -42,1 +42,1 @@
+-        2 => 2,
++        2 => 4,

@@ -1,0 +1,5 @@
+--- a/src/title_custody.rs
++++ b/src/title_custody.rs
+@@ -80,1 +80,1 @@
+-        && !work.settled
++        && (!work.settled || work.due)

@@ -1,0 +1,5 @@
+--- a/src/title_effect_intent.rs
++++ b/src/title_effect_intent.rs
+@@ -21,1 +21,1 @@
+-    holder.as_bytes().len() <= 256
++    holder.as_bytes().len() <= 257
