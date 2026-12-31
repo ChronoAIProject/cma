@@ -6,8 +6,15 @@ use std::sync::{
 use std::time::Duration;
 
 use crate::agent_ownership::cleanup_pacing::CleanupPacing;
+use crate::agent_ownership::coordinator_rules::{
+    acquisition_is_deferred, acquisition_is_traced, another_member_is_preferred, cleanup_is_due,
+    failures_are_contained, handoff_is_considered, legacy_stop_is_planned, local_authority_counts,
+    maintenance_point, rotation_index, MaintenancePoint,
+};
+use crate::agent_ownership::effect_owner_rules::owner_covers;
 pub use crate::agent_ownership::lease_operation::bounded;
 use crate::agent_ownership::lease_operation::deadline_exceeded;
+use crate::agent_ownership::member_view_rules::page_is_full;
 use crate::agent_ownership::{
     acquisition_locks,
     coordinator_lifecycle::{Lifecycle, LifecyclePort, LifecycleSignals},
@@ -97,6 +104,7 @@ pub struct OwnershipCoordinator {
 }
 
 impl OwnershipCoordinator {
+    // formal: core — Prepare and activate without cleanup pacing. | agent_ownership::local_custody_rules::activation_start
     pub async fn register(
         store: Arc<dyn OwnershipStore>,
         member: Member,
@@ -104,6 +112,7 @@ impl OwnershipCoordinator {
         Self::register_with_cleanup_pacing(store, member, false).await
     }
 
+    // formal: core — Prepare and activate under the legacy failure policy. | agent_ownership::local_custody_rules::activation_start
     pub async fn register_with_cleanup_pacing(
         store: Arc<dyn OwnershipStore>,
         member: Member,
@@ -112,6 +121,7 @@ impl OwnershipCoordinator {
         Self::register_with_policy(store, member, enabled, MaintenancePolicy::Legacy).await
     }
 
+    // formal: core — Prepare the member and return it only once it is active. | agent_ownership::local_custody_rules::activation_start
     pub async fn register_with_policy(
         store: Arc<dyn OwnershipStore>,
         member: Member,
@@ -123,8 +133,9 @@ impl OwnershipCoordinator {
         Ok(coordinator)
     }
 
+    // formal: core — Read the fixed policy of the process. | agent_ownership::coordinator_rules::failures_are_contained
     pub fn contains_failures(&self) -> bool {
-        self.policy == MaintenancePolicy::ContainFailures
+        failures_are_contained(self.policy)
     }
 
     // formal: blocked — Keep the atomic drain and watch samples before reading the clock and member deadline, then apply lease_span_is_live. | readiness_ends_at_the_confirmed_membership_deadline
@@ -138,8 +149,12 @@ impl OwnershipCoordinator {
             }
     }
 
+    // formal: core — Sample the drain, the policy and the failure. | agent_ownership::coordinator_rules::legacy_stop_is_planned
     fn planned_legacy_stop(&self) -> bool {
-        self.is_draining() && !self.contains_failures() && !*self.failed.borrow()
+        let draining = self.is_draining();
+        let contained = self.contains_failures();
+        let failed = *self.failed.borrow();
+        legacy_stop_is_planned(draining, contained, failed)
     }
 
     // formal: blocked — Take the clock sample under the member lock only for a planned legacy stop, then apply lease_span_is_live. | readiness_ends_at_the_confirmed_membership_deadline
@@ -159,39 +174,47 @@ impl OwnershipCoordinator {
             }
     }
 
+    // formal: no decision — Publish the hold under the member lock.
     pub fn hold_new_ownership(&self, hold: bool) {
         let _deadline = self.member_deadline.lock().unwrap();
         self.dependency_hold.store(hold, Ordering::Release);
     }
 
+    // formal: no decision — Read the drain flag.
     pub fn is_draining(&self) -> bool {
         self.draining.load(Ordering::Acquire)
     }
 
+    // formal: no decision — Return a new receiver of the failure watch.
     pub fn failure_signal(&self) -> watch::Receiver<bool> {
         self.failed.subscribe()
     }
 
     /// Notify local work after acquisition or confirmed release of a cancelled
     /// receiver. This is a scheduling hint and never grants authority.
+    // formal: no decision — Set the wake once.
     pub fn install_acquired_wake(&self, wake: AcquiredWake) {
         let _ = self.acquired_wake.set(wake);
     }
 
+    // formal: no decision — Set the lookup once.
     pub fn install_pause_lookup(&self, lookup: Arc<dyn ReceiverPauseLookup>) {
         let _ = self.pause_lookup.set(lookup);
     }
 
+    // formal: no decision — Borrow the lookup if one is set.
     pub fn pause_lookup(&self) -> Option<&dyn ReceiverPauseLookup> {
         self.pause_lookup.get().map(Arc::as_ref)
     }
 
+    // formal: blocked — Call the wake if one is set. | OnceLock and Fn | The wake is a hint and grants no authority. | distinct_agents_acquire_concurrently_without_blocking_each_other_and_fire_wake
     pub(super) fn notify_ownership_change(&self, id: &AgentId) {
         if let Some(wake) = self.acquired_wake.get() {
             wake(id);
         }
     }
 
+    // formal: blocked — Wait on the lifecycle watch until it leaves the serving state. | tokio watch | The lifecycle rules publish every state. | maintenance_stopped_waits_until_the_process_leaves_serving
     pub async fn maintenance_stopped(&self) {
         let _ = self
             .lifecycle
@@ -202,23 +225,27 @@ impl OwnershipCoordinator {
 
     /// Skip preflight while a lease write runs. Completed or terminated
     /// attempts must reach settlement, even on a skipped heartbeat.
+    // formal: core — Read the write of the tracked slot under the map lock and the count of skipped heartbeats. | agent_ownership::coordinator_rules::acquisition_is_deferred
     pub fn new_acquisition_deferred(&self, id: &AgentId) -> bool {
-        match self.owned.lock().unwrap().get(id) {
-            Some(slot) => slot
-                .acquisition
+        let owned = self.owned.lock().unwrap();
+        let write_runs = owned.get(id).map(|slot| {
+            slot.acquisition
                 .as_ref()
-                .is_some_and(|write| write.running()),
-            None => self.skipped_heartbeats.load(Ordering::Acquire) > 0,
-        }
+                .is_some_and(|write| write.running())
+        });
+        let skipped = self.skipped_heartbeats.load(Ordering::Acquire);
+        acquisition_is_deferred(write_runs, skipped)
     }
 
     /// Returns existing current authority. A new acquisition is declined with
     /// None, without a store call, while the latest heartbeat tick was skipped.
+    // formal: core — Acquire without a named placement. | agent_ownership::coordinator_rules::failures_are_contained
     pub async fn acquire(&self, id: &AgentId) -> Result<Option<Arc<Authority>>, OwnershipError> {
         self.acquire_at(id, None).await
     }
 
     /// Acquire an Agent named by a validated persisted parent placement.
+    // formal: core — Acquire the Agent of a validated placement. | agent_ownership::coordinator_rules::failures_are_contained
     pub async fn acquire_target(
         &self,
         target: &AgentPlacementTarget,
@@ -226,6 +253,7 @@ impl OwnershipCoordinator {
         self.acquire_at(&target.agent_id, Some(target)).await
     }
 
+    // formal: core — Take the acquisition path of the failure policy. | agent_ownership::coordinator_rules::failures_are_contained
     async fn acquire_at(
         &self,
         id: &AgentId,
@@ -240,6 +268,7 @@ impl OwnershipCoordinator {
 
     /// An addressed request can arrive after a grant commits and before the
     /// acquiring task publishes it locally. Join that task without a new write.
+    // formal: core — Join a running acquisition with contained failures, or acquire on the legacy path. | agent_ownership::coordinator_rules::failures_are_contained
     pub async fn acquire_for_relay(
         &self,
         id: &AgentId,
@@ -253,36 +282,44 @@ impl OwnershipCoordinator {
 
     /// Resolve local authority for an observed owner and correlate any refusal
     /// with the request hash supplied by the caller.
+    // formal: core — Join the observed owner and trace a refusal only for a named request. | agent_ownership::coordinator_rules::acquisition_is_traced
     pub async fn acquire_observed_owner(
         &self,
         id: &AgentId,
         token: &OwnershipToken,
         request_sha256: &str,
     ) -> Result<Option<Arc<Authority>>, OwnershipError> {
-        let acquire = async {
-            if self.contains_failures() {
-                self.acquire_contained(id, None, true, Some(token)).await
-            } else {
-                self.acquire_legacy(id, None).await
-            }
-        };
-        if !request_sha256.is_empty()
-            && token.agent_id == *id
-            && self.store.receiver_diagnostics_enabled()
-        {
+        let acquire = self.join_observed_owner(id, token);
+        let same = token.agent_id == *id;
+        let enabled = same && self.store.receiver_diagnostics_enabled();
+        if acquisition_is_traced(request_sha256.len(), same, enabled) {
             super::receiver_diagnostics::trace_acquisition(token, request_sha256, acquire).await
         } else {
             acquire.await
         }
     }
 
+    // formal: core — Join the running acquisition of the observed owner, or acquire on the legacy path. | agent_ownership::coordinator_rules::failures_are_contained
+    async fn join_observed_owner(
+        &self,
+        id: &AgentId,
+        token: &OwnershipToken,
+    ) -> Result<Option<Arc<Authority>>, OwnershipError> {
+        if self.contains_failures() {
+            self.acquire_contained(id, None, true, Some(token)).await
+        } else {
+            self.acquire_legacy(id, None).await
+        }
+    }
+
+    // formal: core — Refuse an owner of another Agent, then acquire the named placement. | diagnostics switch | The switch only adds a record of a refusal. | agent_ownership::effect_owner_rules::owner_covers
     pub async fn acquire_observed_target(
         &self,
         target: &AgentPlacementTarget,
         token: &OwnershipToken,
         request_sha256: &str,
     ) -> Result<Option<Arc<Authority>>, OwnershipError> {
-        if token.agent_id != target.agent_id {
+        if !owner_covers(Some(token.agent_id.as_str()), target.agent_id.as_str()) {
             return Err(OwnershipError::Stale);
         }
         let acquire = self.acquire_target(target);
@@ -293,34 +330,36 @@ impl OwnershipCoordinator {
         }
     }
 
+    // formal: no decision — Clone every retained authority under the map lock.
     pub async fn owned(&self) -> Vec<Arc<Authority>> {
-        self.owned
-            .lock()
-            .unwrap()
+        let owned = self.owned.lock().unwrap();
+        owned
             .values()
             .filter_map(|slot| slot.authority.clone())
             .collect()
     }
 
+    // formal: core — Look up the authority of the Agent under the map lock and read its validity. | agent_ownership::coordinator_rules::local_authority_counts
     pub async fn local(&self, id: &AgentId) -> Option<Arc<Authority>> {
-        if !self.is_ready() {
+        let serving = self.is_ready();
+        if !serving {
             return None;
         }
-        self.owned
-            .lock()
-            .unwrap()
-            .get(id)
-            .and_then(|slot| slot.authority.as_ref())
-            .filter(|authority| authority.is_current())
-            .cloned()
+        let owned = self.owned.lock().unwrap();
+        let slot = owned.get(id)?;
+        let authority = slot.authority.as_ref()?;
+        let current = authority.is_current();
+        local_authority_counts(serving, current).then(|| Arc::clone(authority))
     }
 
     /// A successful renewal never revives an authority already cancelled locally.
     /// Returns cooperative handoff candidates; callers may defer busy Agents.
     /// A skipped heartbeat tick renews nothing and returns no candidates.
+    // formal: core — Run the step of the failure policy and return only the hints of a confirmed one. | agent_ownership::coordinator_rules::failures_are_contained
     pub async fn maintain(&self) -> Result<Vec<Arc<Authority>>, OwnershipError> {
         if self.contains_failures() {
-            return self.maintain_step().await.map(|step| match step {
+            let step = self.maintain_step().await?;
+            return Ok(match step {
                 super::MaintenanceStep::Confirmed { hints, .. } => hints,
                 super::MaintenanceStep::RetryAt(_) | super::MaintenanceStep::Draining => Vec::new(),
             });
@@ -331,6 +370,7 @@ impl OwnershipCoordinator {
         }
     }
 
+    // formal: core — Renew every owner before the member deadline, then check the member before and after the handoff hints. | tokio clock and watch | The timer ends the renewals at the member deadline. | agent_ownership::coordinator_rules::maintenance_point
     async fn maintain_inner(&self) -> Result<Option<Vec<Arc<Authority>>>, OwnershipError> {
         let Some(heartbeat) = self.refresh_membership(|_| Ok(())).await? else {
             return Ok(None);
@@ -366,28 +406,35 @@ impl OwnershipCoordinator {
                 result = renewals => { result?; }
             }
         }
-        if !self.is_ready() {
-            if self.unexpired_planned_stop() {
-                return Ok(None);
+        match self.maintenance_checkpoint() {
+            MaintenancePoint::Continue => {}
+            MaintenancePoint::Stop => return Ok(None),
+            MaintenancePoint::Fail => {
+                return Err(self.maintenance_error("member_completion", None, OwnershipError::Stale))
             }
-            return Err(self.maintenance_error("member_completion", None, OwnershipError::Stale));
         }
         let handoffs = self.handoff_hints(owned, membership)?;
-        if !self.is_ready() {
-            if self.unexpired_planned_stop() {
-                return Ok(None);
-            }
-            return Err(self.maintenance_error(
+        match self.maintenance_checkpoint() {
+            MaintenancePoint::Continue => Ok(Some(handoffs)),
+            MaintenancePoint::Stop => Ok(None),
+            MaintenancePoint::Fail => Err(self.maintenance_error(
                 "member_return_deadline",
                 None,
                 OwnershipError::Stale,
-            ));
+            )),
         }
-        Ok(Some(handoffs))
+    }
+
+    // formal: core — Sample readiness, and the planned stop only if the member no longer serves. | tokio clock and watch | Each sample reads the clock under the member lock. | agent_ownership::coordinator_rules::maintenance_point
+    fn maintenance_checkpoint(&self) -> MaintenancePoint {
+        let serving = self.is_ready();
+        let planned = !serving && self.unexpired_planned_stop();
+        maintenance_point(serving, planned)
     }
 
     // The consumer may defer busy turns. Resume after the last offered
     // authority so those same turns cannot monopolize every heartbeat.
+    // formal: core — Walk the owners once from the cursor and stop after four hints. | atomic cursor | The next pass resumes after the last hint. | agent_ownership::coordinator_rules::rotation_index
     fn handoff_hints(
         &self,
         owned: Vec<Arc<Authority>>,
@@ -397,14 +444,18 @@ impl OwnershipCoordinator {
         let count = owned.len();
         let start = self.handoff_cursor.load(Ordering::Relaxed) % count.max(1);
         for offset in 0..count {
-            let index = (start + offset) % count;
+            let Some(index) = rotation_index(start, offset, count) else {
+                break;
+            };
             let authority = &owned[index];
-            if !authority.is_current() || authority.is_retiring() {
+            let current = authority.is_current();
+            let retiring = authority.is_retiring();
+            if !handoff_is_considered(current, retiring) {
                 continue;
             }
             if self.handoff_preferred_elsewhere(authority, membership)? {
                 hints.push(authority.clone());
-                if hints.len() == 4 {
+                if page_is_full(hints.len(), 4) {
                     self.handoff_cursor.store(index + 1, Ordering::Relaxed);
                     break;
                 }
@@ -413,6 +464,7 @@ impl OwnershipCoordinator {
         Ok(hints)
     }
 
+    // formal: core — Ask the placement for the preferred member and compare it with this one. | placement port | Without a placement nobody is preferred. | agent_ownership::coordinator_rules::another_member_is_preferred
     fn handoff_preferred_elsewhere(
         &self,
         authority: &Authority,
@@ -423,35 +475,48 @@ impl OwnershipCoordinator {
         };
         let target = authority.placement_target().ok_or(OwnershipError::Stale)?;
         let preferred = placement.preferred_member(&target.sandbox_id, membership)?;
-        Ok(preferred.is_some_and(|preferred| {
-            preferred.instance_id != self.instance_id && preferred.can_claim(membership.now_ms)
-        }))
+        let preferred = preferred.map(|member| {
+            let can_claim = member.can_claim(membership.now_ms);
+            (member.instance_id.as_str(), can_claim)
+        });
+        Ok(another_member_is_preferred(preferred, &self.instance_id))
     }
 
     /// Select cleanup at consumption time: the renewal watch may discard
     /// intermediate candidate sets while receiver IO is blocked.
+    // formal: core — Collect the owners that need cleanup under the map lock and return up to four from the cursor. | atomic cursor | The next pass starts four entries later. | agent_ownership::coordinator_rules::cleanup_is_due
     pub async fn cancelled_receivers(&self) -> Vec<Arc<Authority>> {
+        let contained = self.contains_failures();
         let owned = self.owned.lock().unwrap();
-        let cancelled: Vec<_> = owned
-            .values()
-            .filter_map(|slot| slot.authority.as_ref())
-            .filter(|a| {
-                if self.contains_failures() {
-                    a.retirement_pending()
-                } else {
-                    a.receiver_cancelled()
-                }
-            })
-            .collect();
-        if cancelled.is_empty() {
+        let mut cancelled = Vec::new();
+        for slot in owned.values() {
+            let Some(authority) = slot.authority.as_ref() else {
+                continue;
+            };
+            // Reading a pending retirement records an expiry, so read it only
+            // under the policy that uses it.
+            let pending = contained && authority.retirement_pending();
+            let receiver = !contained && authority.receiver_cancelled();
+            if cleanup_is_due(contained, pending, receiver) {
+                cancelled.push(authority);
+            }
+        }
+        let count = cancelled.len();
+        if count == 0 {
             return Vec::new();
         }
-        let start = self.cancelled_cursor.fetch_add(4, Ordering::Relaxed) % cancelled.len();
-        (0..cancelled.len().min(4))
-            .map(|index| cancelled[(start + index) % cancelled.len()].clone())
-            .collect()
+        let start = self.cancelled_cursor.fetch_add(4, Ordering::Relaxed) % count;
+        let mut page = Vec::new();
+        for offset in 0..count.min(4) {
+            let Some(index) = rotation_index(start, offset, count) else {
+                break;
+            };
+            page.push(Arc::clone(cancelled[index]));
+        }
+        page
     }
 
+    // formal: core — Record the failed step with the name of its error and return the error. | tracing | The record carries digests and fixed names only. | agent_ownership::maintenance_rules::error_reason
     fn maintenance_error(
         &self,
         stage: &'static str,
@@ -499,6 +564,28 @@ fn deadline(started: Instant, now_ms: i64, expires_ms: i64) -> Result<Instant, O
 
 #[cfg(test)]
 #[tokio::test(start_paused = true)]
+async fn maintenance_stopped_waits_until_the_process_leaves_serving() {
+    let store = super::test_support::MemoryOwnershipStore::default();
+    let member = Member {
+        instance_id: "member".into(),
+        protocol: super::PROTOCOL_VERSION,
+        relay_address: "http://member:8080".into(),
+        expires_at_ms: 0,
+        draining: false,
+        owned_agents: 0,
+        max_owned_agents: 256,
+    };
+    let coordinator = OwnershipCoordinator::prepare(Arc::new(store), member);
+    let wait = Duration::from_millis(1);
+    let stopped = tokio::time::timeout(wait, coordinator.maintenance_stopped());
+    assert!(stopped.await.is_err());
+    coordinator.stop_admission();
+    let stopped = tokio::time::timeout(wait, coordinator.maintenance_stopped());
+    assert!(stopped.await.is_ok());
+}
+
+#[cfg(test)]
+#[tokio::test(start_paused = true)]
 async fn ownership_deadline_rejects_zero_overflow_and_elapsed_local_time() {
     let started = Instant::now();
     let future = started + Duration::from_millis(1);
@@ -513,6 +600,7 @@ async fn ownership_deadline_rejects_zero_overflow_and_elapsed_local_time() {
 }
 
 impl ReconciliationSource for OwnershipCoordinator {
+    // formal: core — Sample readiness, then the count of skipped heartbeats. | agent_ownership::coordinator_reconciliation::reconciliation_skips_allow_observation
     fn reconciliation_observation_ready(&self) -> bool {
         self.is_ready()
             && reconciliation_skips_allow_observation(
@@ -520,6 +608,7 @@ impl ReconciliationSource for OwnershipCoordinator {
             )
     }
 
+    // formal: blocked — Keep the candidates that the slot map does not hold. | BTreeMap | One map lock covers the whole page. | reconciliation_owner_page_rechecks_expiry_and_local_slots
     fn untracked_candidates<'a>(
         &self,
         candidates: impl IntoIterator<Item = &'a AgentId>,
@@ -534,6 +623,7 @@ impl ReconciliationSource for OwnershipCoordinator {
             .collect()
     }
 
+    // formal: no decision — Read the owners from the store.
     async fn reconciliation_owners(
         &self,
         ids: &[&AgentId],
@@ -541,6 +631,7 @@ impl ReconciliationSource for OwnershipCoordinator {
         self.store.reconciliation_owners(ids).await
     }
 
+    // formal: no decision — Ask the slot map for the Agent.
     fn has_tracked_slot(&self, id: &AgentId) -> bool {
         self.owned.lock().unwrap().contains_key(id)
     }
@@ -576,6 +667,7 @@ impl OwnershipCoordinator {
         )
     }
 
+    // formal: core — Observe the owners of one page without an earlier read. | ownership::reconciliation_owner_lifetime
     pub async fn observe_foreign_reconciliation_owners<'a>(
         &self,
         candidates: impl IntoIterator<Item = &'a AgentId>,
@@ -583,6 +675,7 @@ impl OwnershipCoordinator {
         self.observe_page_owners(candidates, None).await
     }
 
+    // formal: core — Observe the owners of one page for this member. | ownership::reconciliation_owner_lifetime
     pub async fn observe_page_owners<'a>(
         &self,
         candidates: impl IntoIterator<Item = &'a AgentId>,
@@ -597,6 +690,7 @@ impl OwnershipCoordinator {
         .await
     }
 
+    // formal: blocked — Report whether the consumed observation still has a cutoff. | tokio clock | The slot map and the clock are read after the observation is consumed. | reconciliation_owner_page_rechecks_expiry_and_local_slots
     pub fn defer_reconciliation_for_foreign_owner(
         &self,
         owners: &mut ForeignReconciliationOwners,
@@ -606,6 +700,7 @@ impl OwnershipCoordinator {
             .is_some()
     }
 
+    // formal: blocked — Consume the observation of the Agent through this coordinator. | tokio clock | The page logic applies lease_span_is_live to the retained span. | reconciliation_owner_observation_is_single_use_at_the_exact_cutoff
     pub fn foreign_reconciliation_defer_until(
         &self,
         owners: &mut ForeignReconciliationOwners,
@@ -618,26 +713,32 @@ impl OwnershipCoordinator {
 impl LifecyclePort for OwnershipCoordinator {
     type Authority = Authority;
 
+    // formal: core — Withdraw the confirmed view of the coordinator. | agent_ownership::maintenance_rules::withdrawn_view
     fn withdraw_membership(&self) {
         OwnershipCoordinator::withdraw_membership(self);
     }
 
+    // formal: core — Read the fixed policy of the coordinator. | agent_ownership::coordinator_rules::failures_are_contained
     fn contains_failures(&self) -> bool {
         OwnershipCoordinator::contains_failures(self)
     }
 
+    // formal: core — Confirm the drain in the store, then settle the admitted writes. | agent_ownership::coordinator_lifecycle::retain_custody_error
     async fn prepare_drain(&self, until: Instant) -> Result<(), OwnershipError> {
         OwnershipCoordinator::prepare_drain(self, until).await
     }
 
+    // formal: no decision — Return the retained authorities of the coordinator.
     async fn owned(&self) -> Vec<Arc<Authority>> {
         OwnershipCoordinator::owned(self).await
     }
 
+    // formal: no decision — Revoke the given authority under the given cause.
     fn revoke_authority(&self, authority: &Authority, reason: &'static str) {
         authority.revoke_for(reason);
     }
 
+    // formal: blocked — Revoke every retained authority under the map lock. | BTreeMap | The lock covers the whole pass. | shutdown_fences_generic_authority_and_requires_local_join_before_receiver_release
     fn revoke_retained(&self, reason: &'static str) {
         for authority in self
             .owned
@@ -652,6 +753,7 @@ impl LifecyclePort for OwnershipCoordinator {
 }
 
 impl OwnershipCoordinator {
+    // formal: no decision — Borrow the four signals of the process.
     fn lifecycle_signals(&self) -> LifecycleSignals<'_> {
         LifecycleSignals {
             member_deadline: &self.member_deadline,
@@ -661,14 +763,17 @@ impl OwnershipCoordinator {
         }
     }
 
+    // formal: blocked — Stop admission through the signals of the process. | tokio watch | lifecycle_stop_admission decides under the member lock. | admission_closed_before_activation_never_registers
     pub fn stop_admission(&self) {
         self.lifecycle_signals().stop_admission(self);
     }
 
+    // formal: core — Drain through the signals of the process. | agent_ownership::coordinator_lifecycle::lifecycle_drain_admission
     pub async fn begin_drain(&self) -> Vec<Arc<Authority>> {
         self.lifecycle_signals().begin_drain(self).await
     }
 
+    // formal: no decision — Publish a failure through the signals of the process.
     pub async fn fail(&self) {
         self.lifecycle_signals().fail(self);
     }

@@ -756,6 +756,8 @@ include!("owner_observation_client.rs");
 include!("acquisition_rules_client.rs");
 include!("store_renewal_rules_client.rs");
 include!("maintenance_rules_client.rs");
+include!("coordinator_rules_client.rs");
+include!("transport_rules_client.rs");
 include!("local_custody_rules_client.rs");
 include!("member_view_rules_client.rs");
 include!("effect_owner_rules_client.rs");

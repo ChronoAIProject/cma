@@ -182,6 +182,102 @@ async fn receiver_handshake_only_confirms_a_current_registered_identity() {
     );
 }
 
+/// A receiver whose runtime has stopped. Only a pause lookup can show that.
+#[derive(Default)]
+struct StoppedReceiver {
+    live_calls: AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl ReceiverRevocation for StoppedReceiver {
+    fn identity(&self) -> String {
+        "stopped-runtime-instance".into()
+    }
+
+    async fn revoke(&self) -> cma_sandbox_adapter::Result<()> {
+        self.live_calls.fetch_add(1, Ordering::SeqCst);
+        Err(AdapterError::Unavailable("fixture has stopped".into()))
+    }
+
+    async fn settle_stopped_receiver(
+        &self,
+        _pauses: &dyn ReceiverPauseLookup,
+    ) -> Result<Option<ReceiverCleanup>, ReceiverSettlementFailure> {
+        Ok(Some(ReceiverCleanup::StoppedAfterPause))
+    }
+}
+
+struct Pauses;
+
+#[async_trait::async_trait]
+impl ReceiverPauseLookup for Pauses {
+    async fn committed_pause_generation(
+        &self,
+        _sandbox_id: &str,
+        _runtime: &cma_sandbox_adapter::RuntimeHandle,
+    ) -> Result<Option<u64>, ReceiverSettlementFailure> {
+        Ok(None)
+    }
+
+    async fn committed_receiver_replacement(
+        &self,
+        _sandbox_id: &str,
+        _runtime: &cma_sandbox_adapter::RuntimeHandle,
+        _predecessor_generation: u64,
+    ) -> Result<
+        Option<cma_sandbox_adapter::owner_protocol::ReceiverReplacement>,
+        ReceiverSettlementFailure,
+    > {
+        Ok(None)
+    }
+}
+
+#[tokio::test]
+async fn a_stopped_receiver_settles_only_through_a_pause_lookup() {
+    use crate::agent_ownership::coordination::MaintenancePolicy::{ContainFailures, Legacy};
+    async fn settle(
+        authority: &Authority,
+        shutdown: bool,
+        pauses: Option<&dyn ReceiverPauseLookup>,
+    ) -> Result<(), OwnershipError> {
+        if shutdown {
+            authority.settle_transports_for_shutdown(pauses).await
+        } else {
+            authority.revoke_transports_with_pauses(pauses).await
+        }
+    }
+    for (policy, shutdown) in [
+        (Legacy, false),
+        (Legacy, true),
+        (ContainFailures, false),
+        (ContainFailures, true),
+    ] {
+        let mut authority = authority();
+        Arc::get_mut(&mut authority).unwrap().policy = policy;
+        let receiver = Arc::new(StoppedReceiver::default());
+        authority.register_receiver(receiver.clone()).unwrap();
+
+        assert!(settle(&authority, shutdown, None).await.is_err());
+        assert_eq!(receiver.live_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(authority.receivers.lock().unwrap().len(), 1);
+
+        settle(&authority, shutdown, Some(&Pauses)).await.unwrap();
+        assert_eq!(receiver.live_calls.load(Ordering::SeqCst), 1);
+        assert!(authority.receivers.lock().unwrap().is_empty());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_transport_wait_ends_with_the_authority() {
+    let authority = authority();
+    let wait = Duration::from_millis(1);
+    let ended = TransportAuthority::revoked(authority.as_ref());
+    assert!(tokio::time::timeout(wait, ended).await.is_err());
+    authority.revoke();
+    let ended = TransportAuthority::revoked(authority.as_ref());
+    assert!(tokio::time::timeout(wait, ended).await.is_ok());
+}
+
 #[tokio::test]
 async fn a_negative_receiver_proof_requires_the_local_drain_path() {
     for (policy, early_settle_calls) in [

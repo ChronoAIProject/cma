@@ -13,6 +13,8 @@ pub mod coordinator_lifecycle;
 pub mod coordinator_reconciliation;
 mod coordinator_slot;
 mod coordination;
+pub mod coordinator_rules;
+pub mod transport_rules;
 pub mod effect_owner_rules;
 pub mod failure_record;
 pub mod heartbeat_diagnostics;

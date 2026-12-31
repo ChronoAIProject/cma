@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/coordinator_rules.rs
++++ b/src/agent_ownership/coordinator_rules.rs
+@@ -32,1 +32,1 @@
+-    draining && !contained && !failed
++    draining && !contained

@@ -1,4 +1,10 @@
 use super::{bounded, Authority, OwnershipError};
+use crate::agent_ownership::coordinator_rules::failures_are_contained;
+use crate::agent_ownership::transport_rules::{
+    fault_names_receiver, live_settlement, may_mask_a_receiver_failure, owner_check_end,
+    recorded_reason, revocation_cause, settlement_refusal, LiveSettlement, OwnerCheck,
+    SettlementRefusal,
+};
 use crate::ownership::{
     missing_receiver_action, receiver_handshake_action, receiver_registration_action,
     renewal_lifetime_ms, same_owner, MissingReceiverAction, ReceiverHandshake,
@@ -32,17 +38,20 @@ impl TransportAuthority for Authority {
     type Receiver = dyn ReceiverRevocation;
     type Deadline = tokio::time::Instant;
 
+    // formal: core — Read the armed fault under its lock and consume it for its own receiver. | Weak and Mutex | A dropped fault cannot be consumed. | agent_ownership::transport_rules::fault_names_receiver
     fn qualification_revoke_fault(
         &self,
         receiver: &str,
     ) -> Option<crate::agent_ownership::coordination::qualification::RevokeQualificationFault> {
         let registration = self.qualification_revoke.lock().unwrap();
-        let registration = registration
-            .as_ref()
-            .filter(|item| item.receiver == receiver)?;
-        registration.fault.upgrade()?.consume()
+        let armed = registration.as_ref()?;
+        if !fault_names_receiver(Some(armed.receiver.as_str()), receiver) {
+            return None;
+        }
+        armed.fault.upgrade()?.consume()
     }
 
+    // formal: no decision — Clone the retained retry evidence if there is one.
     fn retry_evidence(
         &self,
     ) -> Option<std::sync::Arc<cma_sandbox_adapter::owner_protocol::OwnershipEvidence>> {
@@ -118,12 +127,15 @@ impl TransportAuthority for Authority {
         receiver.confirmation = ReceiverConfirmationCustody::PossiblyDelivered;
         Ok(())
     }
+    // formal: blocked — Confirm the exact registered receiver of the current owner. | Mutex | The registry locks cover the check and the record. | receiver_handshake_only_confirms_a_current_registered_identity
     fn receiver_confirmed(&self, identity: &str) {
         self.confirm_receiver_binding(identity);
     }
+    // formal: core — Observe the validity of the authority. | agent_ownership::validity::validity_deadline
     fn is_current(&self) -> bool {
         Authority::is_current(self)
     }
+    // formal: no decision — Copy the identity of the owner.
     fn owner(&self) -> TransportOwner {
         TransportOwner {
             protocol: self.token.protocol,
@@ -133,28 +145,17 @@ impl TransportAuthority for Authority {
         }
     }
 
+    // formal: blocked — Await the check for a renewal in the boxed future of the transport trait. | receiver_check_cancellation_preserves_healthy_owners_and_unacknowledged_lease
     async fn check(&self) -> cma_sandbox_adapter::Result<()> {
         self.check_for_phase(OwnershipPhase::Renew).await
     }
 
+    // formal: blocked — Await check_owner in the boxed future of the transport trait. | diagnostic_switch_never_changes_store_failure_fencing_or_owner_custody
     async fn check_for_phase(&self, phase: OwnershipPhase) -> cma_sandbox_adapter::Result<()> {
-        if !self.is_current() {
-            return Err(stale());
-        }
-        let store = self.store.as_ref().ok_or_else(stale)?;
-        if let Err(error) = bounded(store.check(&self.token)).await {
-            self.receiver_error("receiver_store_check", &error);
-            self.record_failure_and_revoke(OwnershipFailure::new(phase, failure_reason(&error)))
-                .await;
-            return Err(stale());
-        }
-        if self.is_current() {
-            Ok(())
-        } else {
-            Err(stale())
-        }
+        self.check_owner(phase).await
     }
 
+    // formal: blocked — Await a renewal for one store window in the boxed future of the transport trait. | renewal_deadline_is_retained_before_receiver_cancellation
     async fn renew_for_challenge(&self) -> cma_sandbox_adapter::Result<()> {
         self.renew_for_challenge_until(
             tokio::time::Instant::now() + Duration::from_millis(super::STORE_DEADLINE_MS),
@@ -231,6 +232,7 @@ impl TransportAuthority for Authority {
         result.map_err(|_| stale())
     }
 
+    // formal: blocked — Record the typed failure of one settlement attempt. | tracing | The record carries digests and fixed names only. | handoff_and_settlement_failures_carry_only_digests_and_names
     fn observe_settlement_failure(
         &self,
         receiver: &str,
@@ -240,6 +242,7 @@ impl TransportAuthority for Authority {
         self.log_receiver_settlement_failure(receiver, failure, kind);
     }
 
+    // formal: blocked — Record the first failure once, in a task that outlives the caller. | OnceLock, tokio task and watch | The diagnostic switch and the store port decide whether anything is written. The record grants no authority. | diagnostic_switch_never_changes_store_failure_fencing_or_owner_custody
     async fn record_failure(&self, failure: OwnershipFailure) {
         if let Some(evidence) = self.retry_evidence.get() {
             evidence.record_unknown(self.owner(), failure);
@@ -290,26 +293,47 @@ impl TransportAuthority for Authority {
         }
     }
 
+    // formal: blocked — Await the end of the authority in the boxed future of the transport trait. | the_transport_wait_ends_with_the_authority
     async fn revoked(&self) {
         Authority::revoked(self).await;
     }
+    // formal: no decision — Cancel the receiver under the fixed cause of a direct request.
     fn revoke(&self) {
         self.cancel_receiver();
     }
+    // formal: core — Cancel the receiver under the cause that the transport names. | agent_ownership::transport_rules::revocation_cause
     fn revoke_from(&self, source: ReceiverRevocationSource) {
-        self.cancel_receiver_from(match source {
-            ReceiverRevocationSource::ConfirmationDropped => "confirmation_dropped",
-            ReceiverRevocationSource::Failure(phase) => match phase {
-                OwnershipPhase::Challenge => "receiver_challenge_failed",
-                OwnershipPhase::Renew => "receiver_renew_failed",
-                OwnershipPhase::Confirm => "receiver_confirm_failed",
-                OwnershipPhase::Revoke => "receiver_revoke_failed",
-            },
-        });
+        let failed = match source {
+            ReceiverRevocationSource::ConfirmationDropped => None,
+            ReceiverRevocationSource::Failure(phase) => Some(phase),
+        };
+        let cause = revocation_cause(failed);
+        self.cancel_receiver_from(cause);
     }
 }
 
 impl Authority {
+    // formal: core — Check the current owner in the store, then observe the authority again. | store port | The store window bounds the call. | agent_ownership::transport_rules::owner_check_end
+    async fn check_owner(&self, phase: OwnershipPhase) -> cma_sandbox_adapter::Result<()> {
+        if !Authority::is_current(self) {
+            return Err(stale());
+        }
+        let store = self.store.as_ref().ok_or_else(stale)?;
+        let answer = bounded(store.check(&self.token)).await;
+        let current = answer.is_ok() && Authority::is_current(self);
+        match owner_check_end(answer, current) {
+            OwnerCheck::Current => Ok(()),
+            OwnerCheck::Lost => Err(stale()),
+            OwnerCheck::Refused(error) => {
+                self.receiver_error("receiver_store_check", &error);
+                let failure = OwnershipFailure::new(phase, failure_reason(&error));
+                self.record_failure_and_revoke(failure).await;
+                Err(stale())
+            }
+        }
+    }
+
+    // formal: blocked — Return the first receiver whose settlement ended for good. | BTreeMap and settlement watch | The map lock covers the pass. | every_receiver_category_has_an_explicit_policy_and_retains_unsettled_custody
     pub(super) fn receiver_settlement_failure(
         &self,
     ) -> Option<(String, ReceiverSettlementFailure)> {
@@ -325,21 +349,24 @@ impl Authority {
             })
     }
 
+    // formal: core — Turn the recorded receiver failure into its ownership error. | agent_ownership::transport_rules::settlement_refusal
     pub(super) fn settlement_error(&self) -> Option<OwnershipError> {
-        self.receiver_settlement_failure()
-            .map(|(_, failure)| settlement_error(failure))
+        let (_, failure) = self.receiver_settlement_failure()?;
+        Some(settlement_error(failure))
     }
 
+    // formal: core — Let a recorded receiver failure replace an unavailable result only. | agent_ownership::transport_rules::may_mask_a_receiver_failure
     pub(super) fn retain_settlement_error(&self, error: OwnershipError) -> OwnershipError {
         // An interrupted diagnostic await may mask a terminal result. Preserve
         // distinct validation errors from an independent ownership observation.
-        if matches!(error, OwnershipError::Unavailable(_)) {
+        if may_mask_a_receiver_failure(&error) {
             self.settlement_error().unwrap_or(error)
         } else {
             error
         }
     }
 
+    // formal: core — Record the failed stage with the kind of its error. | tracing | The record carries digests and fixed names only. | agent_ownership::transport_rules::recorded_reason
     fn receiver_error(&self, stage: &'static str, error: &OwnershipError) {
         emit(
             &self.token,
@@ -353,10 +380,12 @@ impl Authority {
 
     /// Retain every contacted receiver until all revocations succeed. A cancelled
     /// or ambiguous confirmation may have installed authority at the runtime.
+    // formal: blocked — Settle every receiver before the local drain. | receiver port | missing_receiver_action decides about a receiver without a runtime. | a_negative_receiver_proof_requires_the_local_drain_path
     pub async fn revoke_transports(&self) -> Result<(), super::OwnershipError> {
         self.settle_transports(false, None).await
     }
 
+    // formal: blocked — Settle every receiver before the local drain, first through a stopped runtime. | receiver port | missing_receiver_action decides about a receiver without a runtime. | a_stopped_receiver_settles_only_through_a_pause_lookup
     pub async fn revoke_transports_with_pauses(
         &self,
         pauses: Option<&dyn ReceiverPauseLookup>,
@@ -366,10 +395,12 @@ impl Authority {
 
     /// Run after closing local admission, joining owned work, and detaching
     /// owner sessions. A negative receiver proof does not provide quiescence.
+    // formal: blocked — Settle every receiver after the local drain. | receiver port | missing_receiver_action decides about a receiver without a runtime. | a_negative_receiver_proof_requires_the_local_drain_path
     pub async fn revoke_transports_after_local_drain(&self) -> Result<(), super::OwnershipError> {
         self.settle_transports(true, None).await
     }
 
+    // formal: blocked — Settle every receiver after the local drain, first through a stopped runtime. | receiver port | missing_receiver_action decides about a receiver without a runtime. | a_stopped_receiver_settles_only_through_a_pause_lookup
     pub async fn settle_transports_for_shutdown(
         &self,
         pauses: Option<&dyn ReceiverPauseLookup>,
@@ -460,63 +491,58 @@ impl Authority {
         first_error.map_or(Ok(()), Err)
     }
 
+    // formal: core — Settle one running receiver with the call that the policy and the drain select. | receiver port | A typed failure is recorded before it is returned. | agent_ownership::transport_rules::live_settlement
     async fn settle_live_transport(
         &self,
         receiver: &RegisteredReceiver,
         after_local_drain: bool,
     ) -> Result<ReceiverCleanup, OwnershipError> {
-        if self.policy == super::MaintenancePolicy::ContainFailures {
-            receiver
+        let contained = failures_are_contained(self.policy);
+        match live_settlement(contained, after_local_drain) {
+            LiveSettlement::Typed => receiver
                 .revocation
                 .settle_typed(&receiver.settlement_watch)
                 .await
                 .map_err(|failure| {
                     receiver.settlement_watch.record(failure);
                     settlement_error(failure)
-                })
-        } else if after_local_drain {
-            receiver.revocation.settle().await.map_err(|_| unsettled())
-        } else {
-            receiver
+                }),
+            LiveSettlement::Settle => receiver.revocation.settle().await.map_err(|_| unsettled()),
+            LiveSettlement::Revoke => receiver
                 .revocation
                 .revoke()
                 .await
                 .map(|()| ReceiverCleanup::Acknowledged)
-                .map_err(|_| unsettled())
+                .map_err(|_| unsettled()),
         }
     }
 }
 
+// formal: no decision — Construct the fixed error of an unsettled receiver.
 fn unsettled() -> OwnershipError {
     OwnershipError::Unavailable("receiving runtime revocation failed".into())
 }
 
+// formal: core — Turn a settlement failure into its ownership error. | agent_ownership::transport_rules::settlement_refusal
 fn settlement_error(failure: ReceiverSettlementFailure) -> OwnershipError {
-    match failure {
-        ReceiverSettlementFailure::Deadline | ReceiverSettlementFailure::Unavailable => unsettled(),
-        ReceiverSettlementFailure::IncompatibleProtocol => OwnershipError::IncompatibleProtocol,
-        ReceiverSettlementFailure::AuthorityLost => OwnershipError::Stale,
-        ReceiverSettlementFailure::Invalid | ReceiverSettlementFailure::Unclassified => {
+    match settlement_refusal(failure) {
+        SettlementRefusal::Unsettled => unsettled(),
+        SettlementRefusal::IncompatibleProtocol => OwnershipError::IncompatibleProtocol,
+        SettlementRefusal::Stale => OwnershipError::Stale,
+        SettlementRefusal::Invalid => {
             OwnershipError::Invalid("receiver settlement validation failed".into())
         }
     }
 }
 
+// formal: no decision — Construct the fixed refusal of a stale owner.
 fn stale() -> AdapterError {
     AdapterError::Rejected("Agent Manager transport ownership is stale or unavailable".into())
 }
 
+// formal: core — Name the kind of an ownership error. | agent_ownership::transport_rules::recorded_reason
 pub(super) fn failure_reason(error: &OwnershipError) -> OwnershipFailureReason {
-    match error {
-        OwnershipError::Unavailable(detail)
-            if detail == "ownership operation exceeded its deadline" =>
-        {
-            OwnershipFailureReason::Deadline
-        }
-        OwnershipError::Unavailable(_) => OwnershipFailureReason::TransportUnavailable,
-        OwnershipError::IncompatibleProtocol => OwnershipFailureReason::ProtocolMismatch,
-        OwnershipError::Stale | OwnershipError::Invalid(_) => OwnershipFailureReason::AuthorityLost,
-    }
+    recorded_reason(error)
 }
 
 #[cfg(test)]

@@ -338,6 +338,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn handoff_and_settlement_failures_carry_only_digests_and_names() {
+        use cma_sandbox_adapter::owner_protocol::TransportAuthority;
         // Keep another thread's unobserved first event from disabling this one.
         let _other = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
         let owner = Authority::with_store_policy(
@@ -362,7 +363,7 @@ mod tests {
         let _subscriber = tracing::subscriber::set_default(subscriber);
         let error = OwnershipError::Invalid("raw-detail".into());
         owner.log_receiver_handoff_failure("receiver_handoff", &error, "Receiver handoff failed");
-        owner.log_receiver_settlement_failure(
+        owner.observe_settlement_failure(
             "raw-receiver",
             OwnershipFailure::new(OwnershipPhase::Renew, OwnershipFailureReason::Deadline),
             ReceiverSettlementFailure::Invalid,

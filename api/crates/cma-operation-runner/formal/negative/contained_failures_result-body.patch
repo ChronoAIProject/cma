@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/coordinator_rules.rs
++++ b/src/agent_ownership/coordinator_rules.rs
+@@ -24,1 +24,1 @@
+-        MaintenancePolicy::Legacy => false,
++        MaintenancePolicy::Legacy => true,
