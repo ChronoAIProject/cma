@@ -109,7 +109,7 @@ const TOOL_PROBLEMS: cma_api_tools::ProblemRenderer = cma_api_tools::ProblemRend
 #[cfg(test)]
 use cma_api_rest::{
     guild_permission_rules, identity_custody, previous_conflict, request_preferences,
-    tool_exit_codes, trigger_button_rules, ResponseBinding,
+    tool_exit_codes, trigger_button_rules, trigger_publish_rules, ResponseBinding,
 };
 
 #[cfg(test)]

@@ -1922,6 +1922,15 @@ mod trigger_assets_test_support;
 mod trigger_assets;
 
 #[test]
+fn public_preview_cache_preserves_exact_statuses() {
+    use cma_api_rest::trigger_publish_rules::public_preview_cache;
+
+    for status in 100..=999 {
+        assert_eq!(public_preview_cache(status), status == 200 || status == 404);
+    }
+}
+
+#[test]
 fn guild_share_route_recognizes_only_exact_path_boundaries() {
     use cma_api_rest::rest::guild_shares_matches_path;
 

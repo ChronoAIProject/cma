@@ -399,6 +399,7 @@ pub(super) async fn statistics(
         .map_err(Into::into)
 }
 
+// formal: core — Render the original preview response, then use its status to decide public cache headers. | trigger_publish_rules::public_preview_cache
 #[utoipa::path(get, path = "/api/v1/triggers/public/{public_id}", tag = "triggers", params(("public_id" = String, Path)), responses((status = 200, body = TriggerPreviewView), (status = 404, body = crate::rest::ProblemDocument)), security(()))]
 pub(super) async fn preview(
     State(state): State<TriggerRoutesState>,
@@ -413,7 +414,7 @@ pub(super) async fn preview(
         .map(IntoResponse::into_response)
         .map_err(TriggerProblem::from);
     let mut response = result.unwrap_or_else(IntoResponse::into_response);
-    if matches!(response.status(), StatusCode::OK | StatusCode::NOT_FOUND) {
+    if crate::trigger_publish_rules::public_preview_cache(response.status().as_u16()) {
         response.headers_mut().insert(
             header::CACHE_CONTROL,
             HeaderValue::from_static("public, max-age=60"),

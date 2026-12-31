@@ -27,6 +27,8 @@ pub mod runtime_update;
 pub mod transfer_charge;
 #[doc(hidden)]
 pub mod trigger_button_rules;
+#[doc(hidden)]
+pub mod trigger_publish_rules;
 
 #[doc(hidden)]
 pub use activity_request::*;

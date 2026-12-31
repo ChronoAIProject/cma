@@ -1,0 +1,7 @@
+--- a/src/trigger_publish_rules.rs
++++ b/src/trigger_publish_rules.rs
+@@ -10,3 +10,3 @@
+ pub fn public_preview_cache(status: u16) -> bool {
+-    matches!(status, 200 | 404)
++    matches!(status, 200 | 404 | 503)
+ }

@@ -1,6 +1,29 @@
 use axum::http::{header, Method, StatusCode};
+use layer2_core::trigger_domain::TriggerStoreError;
 
 use super::support_tests::*;
+
+#[tokio::test]
+async fn public_preview_cache_headers_exclude_store_failures() {
+    let app = TestApp::new().await;
+    let path = "/api/v1/triggers/public/pub_missing";
+    let preview = || request(Method::GET, path, None, None, None);
+
+    let (status, headers, _) = raw_response(&app.router, preview()).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(headers[header::CACHE_CONTROL], "public, max-age=60");
+    assert_eq!(headers[header::REFERRER_POLICY], "no-referrer");
+
+    app.definitions.fail(
+        "trigger_by_public_id",
+        TriggerStoreError::Unavailable("fixture lookup failure".into()),
+    );
+    let (status, headers, body) = raw_response(&app.router, preview()).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(!headers.contains_key(header::CACHE_CONTROL));
+    assert!(!headers.contains_key(header::REFERRER_POLICY));
+    assert!(!String::from_utf8_lossy(&body).contains("fixture lookup failure"));
+}
 
 #[tokio::test]
 async fn anonymous_reads_and_navigation_change_no_state() {
