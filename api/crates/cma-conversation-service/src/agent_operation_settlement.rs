@@ -12,9 +12,10 @@ use crate::operation_commit::rules::{
 use crate::operation_outcome::rules::{
     classify_adapter_reply, dispatch_writer, durable_outcome, operation_failure_detail,
     reconnect_after_dispatch, retain_reconnect_writer, runtime_refusal, settlement_effect,
-    settlement_plan, AdapterReply, DispatchCompletion, DispatchWriter, Outcome, Rollback,
+    settlement_error_route, settlement_plan, AdapterReply, DispatchCompletion, DispatchWriter,
+    ObservedSettlementError, Outcome, Rollback,
     RuntimeRefusal, SendClassification, SendDetail, SettledFailure, SettlementEffect,
-    SettlementIntent, StoredOutcome, WriteReply, WriterInput,
+    SettlementIntent, SettlementOrigin, StoredOutcome, WriteReply, WriterInput,
 };
 use crate::operation_queue::rules::{queue_settlement, Item, QueueSettlement};
 
@@ -337,7 +338,7 @@ impl AgentOperationService {
                     };
                 }
                 Err(AgentOperationError::Conflict) => continue,
-                Err(error) => return Err(outcome_error(error)),
+                Err(error) => return Err(settlement_error(SettlementOrigin::Operation, error)),
             }
         }
         Err(AgentOperationError::OutcomeUnavailable(
@@ -513,15 +514,25 @@ fn operation_failure(
         .map_err(|error| AgentOperationError::Corrupt(error.to_string()))
 }
 
+// formal: core — Use the original Store error projection and operation settlement route. | operation_outcome::rules::settlement_error_route
 fn outcome_store_error(error: layer2_core::sandbox::store::SandboxStoreError) -> AgentOperationError {
-    outcome_error(operation_store_error(error))
+    settlement_error(SettlementOrigin::Operation, operation_store_error(error))
 }
 
-fn outcome_error(error: AgentOperationError) -> AgentOperationError {
-    match error {
-        AgentOperationError::NotFound => AgentOperationError::NotFound,
-        AgentOperationError::Corrupt(detail) => AgentOperationError::Corrupt(detail),
-        AgentOperationError::LogCapacityExceeded => AgentOperationError::LogCapacityExceeded,
-        other => AgentOperationError::OutcomeUnavailable(other.to_string()),
+// formal: core — Retain the exact error or report its unchanged text as unavailable. | operation_outcome::rules::settlement_error_route
+pub(super) fn settlement_error(
+    origin: SettlementOrigin,
+    error: AgentOperationError,
+) -> AgentOperationError {
+    let observed = match error {
+        AgentOperationError::NotFound | AgentOperationError::Corrupt(_) => {
+            ObservedSettlementError::MissingOrCorrupt(error)
+        }
+        AgentOperationError::LogCapacityExceeded => ObservedSettlementError::LogCapacity(error),
+        _ => ObservedSettlementError::Other(error),
+    };
+    match settlement_error_route(origin, observed) {
+        Ok(error) => error,
+        Err(error) => AgentOperationError::OutcomeUnavailable(error.to_string()),
     }
 }

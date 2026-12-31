@@ -1,0 +1,7 @@
+--- a/src/operation_outcome/rules.rs
++++ b/src/operation_outcome/rules.rs
+@@ -38,3 +38,3 @@
+         {
+-            Ok(error)
++            Err(error)
+         }

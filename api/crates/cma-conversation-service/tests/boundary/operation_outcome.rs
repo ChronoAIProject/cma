@@ -1,6 +1,23 @@
 use cma_conversation_service::operation_outcome::rules::*;
 
 #[test]
+fn settlement_error_preserves_ordinary_log_capacity() {
+    for origin in [SettlementOrigin::Operation, SettlementOrigin::FirstMessage] {
+        assert_eq!(
+            settlement_error_route(origin, ObservedSettlementError::MissingOrCorrupt("retained")),
+            Ok("retained")
+        );
+        assert_eq!(
+            settlement_error_route(origin, ObservedSettlementError::Other("unavailable")),
+            Err("unavailable")
+        );
+    }
+    let capacity = ObservedSettlementError::LogCapacity("log is full");
+    assert_eq!(settlement_error_route(SettlementOrigin::Operation, capacity), Ok("log is full"));
+    assert_eq!(settlement_error_route(SettlementOrigin::FirstMessage, capacity), Err("log is full"));
+}
+
+#[test]
 fn reconnect_writer_is_retained_only_for_settings_and_context() {
     assert!(retain_reconnect_writer(WriterInput::Configure));
     assert!(retain_reconnect_writer(WriterInput::RefreshContext));

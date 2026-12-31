@@ -6,6 +6,19 @@ use vstd::utf8::{
 
 verus! {
 
+pub open spec fn settlement_error_route_rule<E>(
+    origin: SettlementOrigin,
+    observed: ObservedSettlementError<E>,
+    result: Result<E, E>,
+) -> bool {
+    match result {
+        Ok(error) => observed == ObservedSettlementError::MissingOrCorrupt(error)
+            || origin is Operation && observed == ObservedSettlementError::LogCapacity(error),
+        Err(error) => observed == ObservedSettlementError::Other(error)
+            || origin is FirstMessage && observed == ObservedSettlementError::LogCapacity(error),
+    }
+}
+
 pub open spec fn detail_character_boundary(bytes: Seq<u8>, index: int) -> bool {
     index == 0 || index == bytes.len() || (0 < index < bytes.len() && !(128 <= bytes[index] < 192))
 }

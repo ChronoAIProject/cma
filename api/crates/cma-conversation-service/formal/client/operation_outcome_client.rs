@@ -5,6 +5,23 @@ use cma_conversation_service::operation_outcome::rules::*;
 
 verus! {
 
+pub fn settlement_preserves_the_original_error_and_origin(
+    origin: SettlementOrigin,
+    observed: ObservedSettlementError<u32>,
+) {
+    let capacity = settlement_error_route(SettlementOrigin::Operation, ObservedSettlementError::LogCapacity(73u32));
+    assert(capacity == Ok(73)); // checks settlement_error_route_rule with operation_outcome_client::settlement_preserves_the_original_error_and_origin in operation_outcome::settlement_error_preserves_ordinary_log_capacity
+    let first = settlement_error_route(SettlementOrigin::FirstMessage, ObservedSettlementError::LogCapacity(73u32));
+    assert(first == Err(73));
+    let corrupt = settlement_error_route(SettlementOrigin::FirstMessage, ObservedSettlementError::MissingOrCorrupt(41u32));
+    assert(corrupt == Ok(41));
+    let temporary = settlement_error_route(SettlementOrigin::Operation, ObservedSettlementError::Other(29u32));
+    assert(temporary == Err(29));
+    if let Ok(error) = settlement_error_route(origin, observed) {
+        assert(observed == ObservedSettlementError::MissingOrCorrupt(error) || origin is Operation && observed == ObservedSettlementError::LogCapacity(error));
+    }
+}
+
 pub fn check_operation_failure_detail(detail: &str) {
     proof {
         reveal_strlit("failed");

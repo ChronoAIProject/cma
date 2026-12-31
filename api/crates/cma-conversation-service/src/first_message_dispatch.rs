@@ -8,6 +8,7 @@ use layer2_core::sandbox::{
 use layer2_core::{now_rfc3339, RuntimeCapability};
 
 use super::agent_operation_service::{operation_store_error, MAX_OPERATION_COMMIT_RETRIES};
+use super::agent_operation_settlement::settlement_error;
 use super::first_message_service::{
     first_message_failure, first_message_log, observed_dispatch, require_work_authority,
     AgentWorkAuthority, FirstMessageDispatchOutcome,
@@ -20,6 +21,7 @@ use super::{
 use crate::first_message::rules::{
     first_message_fence, first_message_prompt, first_message_settlement, SendResult, Settlement,
 };
+use crate::operation_outcome::rules::SettlementOrigin;
 
 pub(super) struct PreparedFirstMessage {
     pub(super) target: AgentRuntimeTarget,
@@ -180,7 +182,7 @@ impl AgentOperationService {
                     });
                 }
                 Err(AgentOperationError::Conflict) => continue,
-                Err(error) => return Err(outcome_operation_error(error)),
+                Err(error) => return Err(settlement_error(SettlementOrigin::FirstMessage, error)),
             }
         }
         Err(AgentOperationError::OutcomeUnavailable(
@@ -207,14 +209,7 @@ fn require_exact_first_message_fence(
         .ok_or_else(|| AgentOperationError::OutcomeUnavailable("dispatch fence changed".into()))
 }
 
+// formal: core — Use the original Store error projection and first-message settlement route. | operation_outcome::rules::settlement_error_route
 fn outcome_error(error: layer2_core::sandbox::store::SandboxStoreError) -> AgentOperationError {
-    outcome_operation_error(operation_store_error(error))
-}
-
-fn outcome_operation_error(error: AgentOperationError) -> AgentOperationError {
-    match error {
-        AgentOperationError::NotFound => AgentOperationError::NotFound,
-        AgentOperationError::Corrupt(detail) => AgentOperationError::Corrupt(detail),
-        other => AgentOperationError::OutcomeUnavailable(other.to_string()),
-    }
+    settlement_error(SettlementOrigin::FirstMessage, operation_store_error(error))
 }

@@ -10,6 +10,40 @@ include!("rules_spec.rs");
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 const MAX_FAILURE_DETAIL_BYTES: usize = 4 * 1024;
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettlementOrigin {
+    Operation,
+    FirstMessage,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ObservedSettlementError<E> {
+    MissingOrCorrupt(E),
+    LogCapacity(E),
+    Other(E),
+}
+
+// Rule — Both paths keep missing and corrupt errors. Only ordinary settlement keeps the log-capacity error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures settlement_error_route_rule(origin, observed, result)))]
+pub fn settlement_error_route<E>(
+    origin: SettlementOrigin,
+    observed: ObservedSettlementError<E>,
+) -> Result<E, E> {
+    match observed {
+        ObservedSettlementError::MissingOrCorrupt(error) => Ok(error),
+        ObservedSettlementError::LogCapacity(error)
+            if matches!(origin, SettlementOrigin::Operation) =>
+        {
+            Ok(error)
+        }
+        ObservedSettlementError::LogCapacity(error) | ObservedSettlementError::Other(error) => {
+            Err(error)
+        }
+    }
+}
+
 // Rule — Retain the longest UTF-8 prefix of the original detail within 4096 bytes.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures operation_failure_detail_rule(detail, result)))]
 pub fn operation_failure_detail(detail: &str) -> String {
