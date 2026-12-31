@@ -280,11 +280,10 @@ pub open spec fn startup_retry_within_deadline_result(
 }
 
 pub open spec fn startup_retry_admission_result(
-    hold: Option<i64>, ready_at_ms: i64, deadline_ms: i64, result: StartupRetryAdmission,
+    hold: Option<i64>, ready_at_ms: i64, result: StartupRetryAdmission,
 ) -> bool {
     &&& (hold matches Some(wake) ==> result == StartupRetryAdmission::Hold(wake))
-    &&& (hold is None && ready_at_ms <= deadline_ms ==> result == StartupRetryAdmission::Schedule(ready_at_ms))
-    &&& (hold is None && deadline_ms < ready_at_ms ==> result is BeyondDeadline)
+    &&& (hold is None ==> result == StartupRetryAdmission::Schedule(ready_at_ms))
 }
 
 pub open spec fn startup_retry_attempt_result(attempt: u32, plan: StartupRetryAttempt) -> bool {

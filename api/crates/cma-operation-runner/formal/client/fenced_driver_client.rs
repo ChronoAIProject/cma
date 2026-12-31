@@ -177,14 +177,13 @@ pub fn check_startup_retry_attempt(attempt: u32) {
     assert(positions && first.next == 1 && last.next == 4_294_967_296i64); // checks startup_retry_attempt_result with check_startup_retry_attempt in fenced_timeout::driver::startup_retry_increments_the_exact_attempt_without_wrapping
 }
 
-pub fn check_startup_retry_admission(hold: Option<i64>, ready_at_ms: i64, deadline_ms: i64) {
-    let plan = startup_retry_admission(hold, ready_at_ms, deadline_ms);
-    let priority = startup_retry_admission(Some(11), 302, 301);
-    let at_deadline = startup_retry_admission(None, 301, 301);
-    let too_late = startup_retry_admission(None, 302, 301);
+pub fn check_startup_retry_admission(hold: Option<i64>, ready_at_ms: i64) {
+    let plan = startup_retry_admission(hold, ready_at_ms);
+    let priority = startup_retry_admission(Some(11), 302);
+    let ordinary_retry = startup_retry_admission(None, 302);
     let ghost exact_hold = hold matches Some(wake) ==> plan == StartupRetryAdmission::Hold(wake);
-    let ghost ordinary = hold is None && ready_at_ms <= deadline_ms ==> plan == StartupRetryAdmission::Schedule(ready_at_ms);
-    assert(exact_hold && ordinary && priority == StartupRetryAdmission::Hold(11) && at_deadline == StartupRetryAdmission::Schedule(301) && too_late is BeyondDeadline); // checks startup_retry_admission_result with check_startup_retry_admission in fenced_timeout::driver::startup_hold_takes_priority_over_the_ordinary_retry_deadline
+    let ghost ordinary = hold is None ==> plan == StartupRetryAdmission::Schedule(ready_at_ms);
+    assert(exact_hold && ordinary && priority == StartupRetryAdmission::Hold(11) && ordinary_retry == StartupRetryAdmission::Schedule(302)); // checks startup_retry_admission_result with check_startup_retry_admission in fenced_timeout::driver::startup_hold_takes_priority_over_the_ordinary_retry_deadline
 }
 
 pub fn check_startup_write_completion<T, W, E>(

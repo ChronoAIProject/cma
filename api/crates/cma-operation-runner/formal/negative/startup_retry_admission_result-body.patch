@@ -1,7 +1,7 @@
 --- a/src/fenced_timeout/driver.rs
 +++ b/src/fenced_timeout/driver.rs
-@@ -655,3 +655,3 @@
+@@ -653,3 +653,3 @@
      match hold {
 -        Some(not_before_ms) => StartupRetryAdmission::Hold(not_before_ms),
 +        Some(_) => StartupRetryAdmission::Hold(ready_at_ms),
-         None if startup_retry_within_deadline(ready_at_ms, deadline_ms) => {
+         None => StartupRetryAdmission::Schedule(ready_at_ms),

@@ -222,17 +222,19 @@ fn startup_retry_increments_the_exact_attempt_without_wrapping() {
 
 #[test]
 fn startup_hold_takes_priority_over_the_ordinary_retry_deadline() {
-    use cma_operation_runner::fenced_timeout::{startup_retry_admission, StartupRetryAdmission};
+    use cma_operation_runner::fenced_timeout::{startup_retry_admission, startup_retry_within_deadline, StartupRetryAdmission};
 
-    for (hold, ready, deadline, expected) in [
-        (Some(9), 30, 29, StartupRetryAdmission::Hold(9)),
-        (Some(i64::MAX), i64::MIN, 0, StartupRetryAdmission::Hold(i64::MAX)),
-        (None, 29, 29, StartupRetryAdmission::Schedule(29)),
-        (None, i64::MIN, 29, StartupRetryAdmission::Schedule(i64::MIN)),
-        (None, 30, 29, StartupRetryAdmission::BeyondDeadline),
+    for (hold, ready, expected) in [
+        (Some(9), 30, StartupRetryAdmission::Hold(9)),
+        (Some(i64::MAX), i64::MIN, StartupRetryAdmission::Hold(i64::MAX)),
+        (None, 29, StartupRetryAdmission::Schedule(29)),
+        (None, i64::MIN, StartupRetryAdmission::Schedule(i64::MIN)),
+        (None, 30, StartupRetryAdmission::Schedule(30)),
     ] {
-        assert_eq!(startup_retry_admission(hold, ready, deadline), expected);
+        assert_eq!(startup_retry_admission(hold, ready), expected);
     }
+    assert!(startup_retry_within_deadline(29, 29));
+    assert!(!startup_retry_within_deadline(30, 29));
 }
 
 #[test]

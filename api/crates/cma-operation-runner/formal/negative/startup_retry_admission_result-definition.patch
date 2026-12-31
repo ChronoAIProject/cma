@@ -4,4 +4,4 @@
  ) -> bool {
 -    &&& (hold matches Some(wake) ==> result == StartupRetryAdmission::Hold(wake))
 +    &&& (hold is Some ==> result is Hold)
-     &&& (hold is None && ready_at_ms <= deadline_ms ==> result == StartupRetryAdmission::Schedule(ready_at_ms))
+     &&& (hold is None ==> result == StartupRetryAdmission::Schedule(ready_at_ms))
