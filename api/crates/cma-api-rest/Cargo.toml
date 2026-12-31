@@ -48,7 +48,6 @@ zeroize = { workspace = true }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
-tower = { version = "0.5", features = ["util"] }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
