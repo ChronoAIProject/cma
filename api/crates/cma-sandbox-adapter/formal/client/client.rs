@@ -538,3 +538,5 @@ mod hosted_runtime_status;
 mod hosted_hydration;
 
 mod hosted_context;
+
+mod hosted_home;

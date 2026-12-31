@@ -1483,3 +1483,16 @@ items = [
     "context_policy::GenericInspectionPath::Missing", "context_policy::GenericInspectionPath::WithoutStatus",
     "context_policy::GenericInspectionPath::WithStatus",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Render persistent Home mounts against their original attachment and layout."
+items = [
+    "hosted_home", "hosted_home::render", "hosted_home::TRANSFER_ROOT",
+    "hosted_home::HomeMountPlan", "hosted_home::HomeMountPlan::identity",
+    "hosted_home::HomeMountPlan::claim_name", "hosted_home::HomeMountPlan::mounts",
+    "home_mount_policy", "home_mount_policy::TRANSFER_ROOT",
+    "home_mount_policy::home_mounts", "home_mount_policy::HomeMount",
+    "home_mount_policy::HomeMount::name", "home_mount_policy::HomeMount::mount_path",
+    "home_mount_policy::HomeMount::sub_path",
+]

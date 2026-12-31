@@ -1,0 +1,7 @@
+--- a/src/hosted/home_mount_policy.rs
++++ b/src/hosted/home_mount_policy.rs
+@@ -20,3 +20,3 @@
+     let home = match mode {
+-        AttachmentHomeMode::Full => "/home",
++        AttachmentHomeMode::Full => home_directory,
+         AttachmentHomeMode::Legacy | AttachmentHomeMode::Empty => home_directory,

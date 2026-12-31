@@ -1,0 +1,7 @@
+--- a/src/hosted/home_mount_policy_spec.rs
++++ b/src/hosted/home_mount_policy_spec.rs
+@@ -6,3 +6,3 @@
+     &&& result@[0].name@ == "cma-home"@
+-    &&& result@[0].mount_path@ == if mode is Full { "/home"@ } else { home_directory@ }
++    &&& result@[0].mount_path@ == home_directory@
+     &&& result@[0].sub_path@ == "home"@

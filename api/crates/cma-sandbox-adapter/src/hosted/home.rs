@@ -1,45 +1,37 @@
-//! Mount the initialized home layout without giving the runtime allocation authority.
+//! Render the initialized Home mount layout without assigning storage authority.
 
-use crate::provider::{ProviderPersistentVolumeClaim, ProviderSandboxRequest, ProviderVolume};
-use crate::SandboxSpec;
+use super::{
+    attachment_upload::home_mode,
+    home_mount_policy::{home_mounts, HomeMount},
+};
+use cma_runtime_wire::home_volume::HomeVolumeMode;
 
-pub(super) const TRANSFER_ROOT: &str = "/var/lib/cma-transfer";
+pub use super::home_mount_policy::TRANSFER_ROOT;
 
-pub(super) fn render(
-    request: &mut ProviderSandboxRequest,
-    spec: &SandboxSpec,
-) -> crate::Result<()> {
-    let Some(home) = &spec.home_volume else {
-        return Ok(());
+pub struct HomeMountPlan<'a> {
+    pub identity: String,
+    pub claim_name: &'a str,
+    pub mounts: [HomeMount<'a>; 3],
+}
+
+// formal: blocked — Use the original attachment validation and identity before rendering its borrowed mount plan. | Typed Home validation and identity encoding | Honor the actual optional attachment and the checked home_mounts layout. | hosted_home::render_requires_attachment_validation_before_identity
+pub fn render<'a, Home, E>(
+    home: Option<&'a Home>,
+    sandbox: &str,
+    home_directory: &'a str,
+    validate: impl FnOnce(&Home, &str) -> Result<(), E>,
+    identity: impl FnOnce(&Home) -> Result<String, E>,
+    storage: impl FnOnce(&'a Home) -> (HomeVolumeMode, &'a str),
+) -> Result<Option<HomeMountPlan<'a>>, E> {
+    let Some(home) = home else {
+        return Ok(None);
     };
-    home.validate_for(&spec.sandbox_id)?;
-    let identity = home.identity()?;
-    request
-        .metadata
-        .insert("cma/home-identity".into(), identity.clone());
-    request
-        .env
-        .insert("CHRONO_RUNTIME_HOME_IDENTITY".into(), identity);
-    for (name, mount_path, sub_path) in [
-        (
-            "cma-home",
-            home.request.policy.mount_path(spec.home_directory.as_str()),
-            "home",
-        ),
-        ("cma-state", "/var/lib/cma-runtime", "state"),
-        ("cma-transfer", TRANSFER_ROOT, "transfer"),
-    ] {
-        request.volumes.push(ProviderVolume {
-            name: name.into(),
-            pvc: ProviderPersistentVolumeClaim {
-                claim_name: home.receipt.storage_reference.clone(),
-                create_if_not_exists: false,
-                delete_on_sandbox_termination: false,
-            },
-            mount_path: mount_path.into(),
-            read_only: false,
-            sub_path: Some(sub_path.into()),
-        });
-    }
-    Ok(())
+    validate(home, sandbox)?;
+    let identity = identity(home)?;
+    let (mode, claim_name) = storage(home);
+    Ok(Some(HomeMountPlan {
+        identity,
+        claim_name,
+        mounts: home_mounts(home_mode(mode), home_directory),
+    }))
 }

@@ -131,3 +131,5 @@ pub use hosted::{hosted_runtime_status, runtime_status_policy};
 pub use hosted::{hosted_context, hydration_policy};
 
 pub use hosted::context_policy;
+
+pub use hosted::{home_mount_policy, hosted_home};

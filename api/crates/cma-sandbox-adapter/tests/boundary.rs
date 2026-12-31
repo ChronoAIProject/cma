@@ -922,3 +922,6 @@ mod hosted_hydration;
 
 #[path = "boundary/hosted_context.rs"]
 mod hosted_context;
+
+#[path = "boundary/hosted_home.rs"]
+mod hosted_home;

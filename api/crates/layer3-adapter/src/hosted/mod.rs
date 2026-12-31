@@ -64,6 +64,7 @@ mod credit_error_json_allocation_tests;
 mod credit_error_json_tests;
 mod deployment;
 mod deployment_request;
+#[path = "home_mount_bridge.rs"]
 mod home;
 #[cfg(test)]
 mod home_tests;
