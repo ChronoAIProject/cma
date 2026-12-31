@@ -24,8 +24,8 @@ use crate::DOCUMENT_SCHEMA_VERSION;
 
 pub mod rules;
 use rules::{
-    claim_proceeds, claim_split, claimed_fence, commits_outcome, confirmed_commit, live_claim_plan,
-    publication_route, settlement_attempt, settlement_step, ClaimSeen, PublicationRoute,
+    claim_proceeds, claim_split, claimed_fence, commits_outcome, confirmed_commit, creation_route,
+    live_claim_plan, settlement_attempt, settlement_step, ClaimSeen, CreationRoute,
     PublishedOrigin, SettlementEnd, SettlementStep,
 };
 
@@ -261,7 +261,7 @@ fn published_origin(origin: &SandboxOrigin) -> PublishedOrigin<'_> {
     }
 }
 
-// formal: core — Publish the created Sandbox on its own proof, directly or under the claim of its operation. | MongoDB driver | A denied claim and a proof that no longer waits publish nothing. | creation_publication::rules::publication_route
+// formal: core — Publish the created Sandbox on its own proof, directly or under the claim of its operation. | MongoDB driver | A denied claim and a proof that no longer waits publish nothing. | creation_publication::rules::creation_route
 pub async fn publish_sandbox(
     database: &Database,
     operations: &str,
@@ -274,15 +274,15 @@ pub async fn publish_sandbox(
     let lease = lease.map(|(id, token)| (id.as_str(), token.as_str()));
     let origin = published_origin(&admission.sandbox.origin);
     let owner = admission.sandbox.owner.as_str();
-    let filter = match publication_route(fence, origin, lease) {
-        PublicationRoute::Nothing => return Ok(true),
-        PublicationRoute::Refused => return Ok(false),
-        PublicationRoute::Direct(fence) => {
+    let filter = match creation_route(fence, origin, lease) {
+        CreationRoute::Nothing => return Ok(true),
+        CreationRoute::Refused => return Ok(false),
+        CreationRoute::Direct(fence) => {
             let mut filter = live_direct(pending(owner, fence));
             filter.insert("operation", "sandbox");
             filter
         }
-        PublicationRoute::Linked { fence, id, token } => {
+        CreationRoute::Linked { fence, id, token } => {
             let operations = database.collection::<Document>(operations);
             let live = live_operation(owner, id, token);
             let claim = guard_claim(&operations, session, id, token, live).await;

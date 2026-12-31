@@ -1,0 +1,7 @@
+--- a/src/creation_requests/rules.rs
++++ b/src/creation_requests/rules.rs
+@@ -98,3 +98,3 @@
+         || facts.epoch != asked.epoch
+-        || facts.day != asked.day
++        || facts.day < asked.day
+         || !legacy_id(stored.generation)

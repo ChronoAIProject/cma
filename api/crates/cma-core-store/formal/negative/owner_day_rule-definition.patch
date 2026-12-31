@@ -1,0 +1,7 @@
+--- a/src/creation_requests/rules_spec.rs
++++ b/src/creation_requests/rules_spec.rs
+@@ -261,3 +261,3 @@
+         Some(row) => if row.version != Some(current) {
+-            covered == Err::<bool, _>(CreationRefusal::Unavailable)
++            covered is Err || covered is Ok
+         } else {

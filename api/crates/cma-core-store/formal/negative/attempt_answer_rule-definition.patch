@@ -1,0 +1,7 @@
+--- a/src/creation_requests/rules_spec.rs
++++ b/src/creation_requests/rules_spec.rs
+@@ -87,3 +87,3 @@
+         AttemptEnd::Sent(_, CommitResolution::Retry(_)) => answer == Ok::<Option<T>, CreationRefusal>(None),
+-        AttemptEnd::Sent(_, CommitResolution::Unknown(_)) => answer == Err::<Option<T>, _>(CreationRefusal::Unavailable),
++        AttemptEnd::Sent(_, CommitResolution::Unknown(_)) => answer is Err,
+         AttemptEnd::Sent(_, CommitResolution::Failed(_)) => answer == Err::<Option<T>, _>(CreationRefusal::Unavailable),

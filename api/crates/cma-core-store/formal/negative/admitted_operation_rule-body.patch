@@ -1,0 +1,7 @@
+--- a/src/creation_requests/rules.rs
++++ b/src/creation_requests/rules.rs
+@@ -280,3 +280,3 @@
+     let same_period = match original.period {
+-        Some(period) => period.epoch == proof.epoch && period.day == proof.day,
++        Some(period) => period.epoch == proof.epoch,
+         None => false,

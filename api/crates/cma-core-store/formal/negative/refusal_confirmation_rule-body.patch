@@ -1,0 +1,7 @@
+--- a/src/creation_requests/rules.rs
++++ b/src/creation_requests/rules.rs
+@@ -370,3 +370,3 @@
+         CreationState::Refused { code } => {
+-            if same_code(&code) && !found.linked {
++            if same_code(&code) {
+                 Ok(found.ids)

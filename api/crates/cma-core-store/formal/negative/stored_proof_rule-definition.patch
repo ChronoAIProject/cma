@@ -1,0 +1,7 @@
+--- a/src/creation_requests/rules_spec.rs
++++ b/src/creation_requests/rules_spec.rs
+@@ -33,3 +33,3 @@
+         Err(CreationRefusal::Conflict) => readable_proof(stored, asked, current) && stored.facts.identity@ != asked.identity@,
+-        Err(CreationRefusal::Unavailable) => !readable_proof(stored, asked, current),
++        Err(CreationRefusal::Unavailable) => true,
+         Err(_) => false,

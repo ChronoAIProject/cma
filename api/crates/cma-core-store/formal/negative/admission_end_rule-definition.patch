@@ -1,0 +1,7 @@
+--- a/src/creation_requests/rules_spec.rs
++++ b/src/creation_requests/rules_spec.rs
+@@ -59,3 +59,3 @@
+         AdmissionSeen::Proof(None) => end is None,
+-        AdmissionSeen::Account { erasing } => end == if erasing { Some(Err::<CreationStart<Fence>, _>(CreationRefusal::Forbidden)) } else { None },
++        AdmissionSeen::Account { erasing } => erasing ==> end is Some,
+         AdmissionSeen::OwnerDay { covered } => end == if covered { None } else { Some(Ok::<_, CreationRefusal>(CreationStart::<Fence>::Closed)) },

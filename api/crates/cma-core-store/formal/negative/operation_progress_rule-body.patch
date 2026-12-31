@@ -1,0 +1,7 @@
+--- a/src/creation_requests/rules.rs
++++ b/src/creation_requests/rules.rs
+@@ -550,3 +550,3 @@
+         }
+-        PendingEvidence::InvalidOperationStatus => Err(CreationRefusal::Unavailable),
++        PendingEvidence::InvalidOperationStatus => Ok(CreationOutcome::Unknown(LegacyGap::RecoveryRequired)),
+     }

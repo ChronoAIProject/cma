@@ -52,14 +52,14 @@ verus! {
     pub fn a_sandbox_publishes_only_on_its_own_path(fence: u8, id: &str, other: &str, token: &str)
         requires id@ != other@,
     {
-        let nothing = publication_route(None::<u8>, PublishedOrigin::Other, None);
-        let direct = publication_route(Some(fence), PublishedOrigin::Manual, None);
-        let linked = publication_route(Some(fence), PublishedOrigin::Lifecycle(id), Some((id, token)));
-        let foreign = publication_route(Some(fence), PublishedOrigin::Lifecycle(other), Some((id, token)));
-        let leased = publication_route(Some(fence), PublishedOrigin::Manual, Some((id, token)));
-        let other = publication_route(Some(fence), PublishedOrigin::Other, None);
+        let nothing = creation_route(None::<u8>, PublishedOrigin::Other, None);
+        let direct = creation_route(Some(fence), PublishedOrigin::Manual, None);
+        let linked = creation_route(Some(fence), PublishedOrigin::Lifecycle(id), Some((id, token)));
+        let foreign = creation_route(Some(fence), PublishedOrigin::Lifecycle(other), Some((id, token)));
+        let leased = creation_route(Some(fence), PublishedOrigin::Manual, Some((id, token)));
+        let other = creation_route(Some(fence), PublishedOrigin::Other, None);
         let ghost refused = foreign is Refused && leased is Refused && other is Refused;
-        assert(nothing is Nothing && direct is Direct && linked is Linked && refused); // checks publication_route_rule with creation_publication_client::a_sandbox_publishes_only_on_its_own_path in creation_publication::a_sandbox_is_published_on_the_path_of_its_origin
+        assert(nothing is Nothing && direct is Direct && linked is Linked && refused); // checks creation_route_rule with creation_publication_client::a_sandbox_publishes_only_on_its_own_path in creation_publication::a_sandbox_is_published_on_the_path_of_its_origin
     }
 
     pub fn a_settlement_has_four_attempts() {

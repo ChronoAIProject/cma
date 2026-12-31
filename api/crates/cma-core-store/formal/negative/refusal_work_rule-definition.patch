@@ -1,0 +1,7 @@
+--- a/src/creation_requests/rules_spec.rs
++++ b/src/creation_requests/rules_spec.rs
+@@ -141,3 +141,3 @@
+         CreationStart::Existing { .. } => work == Ok::<_, CreationRefusal>(RefusalWork::<Fence>::Confirm),
+-        CreationStart::Closed => work == Err::<RefusalWork<Fence>, _>(CreationRefusal::Conflict),
++        CreationStart::Closed => work is Err,
+     }

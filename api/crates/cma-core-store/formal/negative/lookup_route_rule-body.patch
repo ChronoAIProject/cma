@@ -1,0 +1,7 @@
+--- a/src/creation_requests/rules.rs
++++ b/src/creation_requests/rules.rs
+@@ -415,3 +415,3 @@
+         Err(refusal) => Err(refusal),
+-        Ok(None) => Ok(LookupRoute::Legacy),
++        Ok(None) => Err(CreationRefusal::Invalid),
+         Ok(Some(period)) => Ok(LookupRoute::Proof(period)),

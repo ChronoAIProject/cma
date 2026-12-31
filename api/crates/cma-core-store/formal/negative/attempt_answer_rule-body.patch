@@ -1,0 +1,7 @@
+--- a/src/creation_requests/rules.rs
++++ b/src/creation_requests/rules.rs
+@@ -227,3 +227,3 @@
+     match settlement_step(end) {
+-        SettlementStep::Settled => Ok(value),
++        SettlementStep::Settled | SettlementStep::Unacknowledged(_) => Ok(value),
+         SettlementStep::Again => Ok(None),

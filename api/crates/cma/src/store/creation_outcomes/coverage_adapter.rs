@@ -5,7 +5,7 @@ use cma_core_store::creation_coverage::CreationCoverage;
 use cma_core_store::creation_startup::CoverageHealth;
 
 impl CreationOutcomes {
-    fn coverage(&self, contain_documents: bool) -> CreationCoverage<'_> {
+    pub(super) fn coverage(&self, contain_documents: bool) -> CreationCoverage<'_> {
         CreationCoverage {
             database: &self.database,
             records: &self.records,
@@ -51,6 +51,7 @@ impl CreationOutcomes {
             .await
     }
 
+    #[cfg(test)]
     pub(super) async fn admit_day(
         &self,
         day: i64,
@@ -59,18 +60,6 @@ impl CreationOutcomes {
         self.coverage(self.contain_documents)
             .admit_day(day, session)
             .await
-    }
-
-    pub(super) async fn is_closed(
-        &self,
-        records: &Collection<Document>,
-        period: &contract::KeyPeriod<'_>,
-        session: &mut ClientSession,
-    ) -> Result<bool, StatusCode> {
-        self.coverage(self.contain_documents)
-            .is_closed(records, period.epoch, period.day, session)
-            .await
-            .map_err(unavailable)
     }
 }
 

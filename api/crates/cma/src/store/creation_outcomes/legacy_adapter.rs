@@ -2,11 +2,9 @@
 
 use super::*;
 use cma_core_store::creation_legacy::{
-    LegacyCreation, LegacyGap, LegacyOperation, LegacyOutcome, LegacyRefusal, LegacyRequest,
-    WireAlgorithm,
+    LegacyCreation, LegacyGap, LegacyOperation, LegacyRefusal, LegacyRequest, WireAlgorithm,
 };
 use contract::{Algorithm, UnknownReason};
-use reads::unknown;
 
 fn status(refusal: LegacyRefusal) -> StatusCode {
     match refusal {
@@ -15,7 +13,7 @@ fn status(refusal: LegacyRefusal) -> StatusCode {
     }
 }
 
-fn reason(gap: LegacyGap) -> UnknownReason {
+pub(super) fn reason(gap: LegacyGap) -> UnknownReason {
     match gap {
         LegacyGap::NoDurableEvidence => UnknownReason::NoDurableEvidence,
         LegacyGap::FingerprintUnavailable => UnknownReason::LegacyFingerprintUnavailable,
@@ -25,7 +23,7 @@ fn reason(gap: LegacyGap) -> UnknownReason {
     }
 }
 
-fn legacy_operation(operation: Operation) -> LegacyOperation {
+pub(super) fn legacy_operation(operation: Operation) -> LegacyOperation {
     match operation {
         Operation::Sandbox => LegacyOperation::Sandbox,
         Operation::AgentBootstrap => LegacyOperation::AgentBootstrap,
@@ -39,8 +37,24 @@ fn wire_algorithm(algorithm: Algorithm) -> WireAlgorithm {
     }
 }
 
+pub(super) fn legacy_request<'a>(
+    identity: &'a Identity<'_>,
+    query: &'a LookupRequest,
+) -> LegacyRequest<'a> {
+    LegacyRequest {
+        operation: legacy_operation(identity.operation),
+        algorithm: wire_algorithm(identity.algorithm),
+        owner: identity.owner.as_str(),
+        key: identity.key,
+        deployment: identity.deployment,
+        wire_digest: identity.wire_digest,
+        claim_id: query.claim_id.as_deref(),
+        operation_id: query.operation_id.as_deref(),
+    }
+}
+
 impl CreationOutcomes {
-    fn legacy_rows(&self) -> LegacyCreation {
+    pub(super) fn legacy_rows(&self) -> LegacyCreation {
         LegacyCreation {
             claims: super::super::operation::OPERATIONS,
             operations: super::super::agent_lifecycle_operations::COLLECTION,
@@ -48,35 +62,6 @@ impl CreationOutcomes {
             io_budget: IO_BUDGET,
             work_version: super::super::work_schema::require,
         }
-    }
-
-    pub(super) async fn legacy(
-        &self,
-        snapshot: &Database,
-        identity: &Identity<'_>,
-        query: &LookupRequest,
-        session: &mut ClientSession,
-    ) -> Result<Outcome, StatusCode> {
-        let request = LegacyRequest {
-            operation: legacy_operation(identity.operation),
-            algorithm: wire_algorithm(identity.algorithm),
-            owner: identity.owner.as_str(),
-            key: identity.key,
-            deployment: identity.deployment,
-            wire_digest: identity.wire_digest,
-            claim_id: query.claim_id.as_deref(),
-            operation_id: query.operation_id.as_deref(),
-        };
-        let outcome = self.legacy_rows().resolve(snapshot, request, session).await;
-        Ok(match outcome.map_err(status)? {
-            LegacyOutcome::Gap(gap) => unknown(reason(gap)),
-            LegacyOutcome::Created {
-                reference,
-                sandbox_id,
-                operation_id,
-            } => Outcome::created(&identity.digest(), &reference, sandbox_id, operation_id),
-            LegacyOutcome::InProgress { operation_id } => Outcome::InProgress { operation_id },
-        })
     }
 
     pub(super) async fn recover_cached(

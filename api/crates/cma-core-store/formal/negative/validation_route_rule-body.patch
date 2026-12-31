@@ -1,0 +1,7 @@
+--- a/src/creation_requests/rules.rs
++++ b/src/creation_requests/rules.rs
+@@ -310,3 +310,3 @@
+ ) -> Result<ValidationRoute<'a>, CreationRefusal> {
+-    if !enabled || !own_bootstrap(scope) {
++    if !own_bootstrap(scope) {
+         return Err(CreationRefusal::Conflict);
