@@ -539,6 +539,7 @@ async fn two_numbered_pause_claimants_keep_one_successor_and_the_original_deadli
             .begin_pause(NOW.into(), None, lease.clone())
             .unwrap();
         original.lifecycle.op_lease.as_mut().unwrap().phase = phase;
+        original.revision = 1;
         store.create_sandbox(original.clone()).await.unwrap();
         let older_lease = original.in_flight_operation().unwrap();
         let barrier = Barrier::new(2);
@@ -595,6 +596,7 @@ async fn numbered_pause_checks_the_whole_row_and_leaves_ordinary_work_separate()
     )
     .unwrap();
     parent.begin_pause(NOW.into(), None, live.clone()).unwrap();
+    parent.revision = 1;
     store.create_sandbox(parent.clone()).await.unwrap();
 
     assert_eq!(
@@ -666,6 +668,7 @@ async fn expired_pause_refuses_a_changed_same_fence_row_before_claiming() {
         store.claim_expired_pause(&admitted, "receiver").unwrap(),
         NumberedPauseClaim::Superseded
     );
+    admitted.revision = 1;
     store.create_sandbox(admitted.clone()).await.unwrap();
 
     let mut overwritten = admitted.clone();
@@ -859,7 +862,7 @@ async fn pause_admission_records_only_newly_parked_agents_with_their_write_fence
 #[tokio::test]
 async fn pause_admission_refusal_leaves_parent_agents_and_both_event_streams_unchanged() {
     use crate::sandbox::lifecycle_test_support::agent;
-    use crate::sandbox::store::{AgentLogStore, AgentStore};
+    use crate::sandbox::store::{AgentLogStore, AgentStore, SandboxTransactionStore};
 
     let store = InMemorySandboxStore::default();
     let parent = stored_sandbox();
@@ -891,8 +894,14 @@ async fn pause_admission_refusal_leaves_parent_agents_and_both_event_streams_unc
     );
     store.lock().agents.remove(&corrupt_key);
     assert_eq!(
-        store.schedule_sandbox_lifecycle(command).await,
+        store
+            .commit_sandbox_lifecycle_command(&parent, &command)
+            .await,
         Err(SandboxStoreError::SequenceConflict)
+    );
+    assert_eq!(
+        store.schedule_sandbox_lifecycle(command).await,
+        Err(SandboxStoreError::Conflict)
     );
     assert_eq!(
         store.get_sandbox(&parent.id).await.unwrap(),
