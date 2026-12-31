@@ -1,16 +1,69 @@
 use cma_operation_runner::fenced_timeout::{
     agent_reply_slot, quiescence_evidence_matches, require_startup_open_pin, retry_wake_ms,
-    startup_notice_action, startup_purge_action, startup_receipt_to_attach,
-    startup_receipt_to_record, startup_worktree_rollback_evidence, startup_worktree_rollback_scope,
-    Confirmed, ExecError, FencedTimeoutGuard, OperationContext, OperationResource, Outcome,
-    QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof, QuiescenceTarget, RollbackCause,
-    StartupNoticeAction, StartupOpenPinRefusal, StartupPurgeAction, TimeoutError,
-    TimeoutPersistence,
+    startup_notice_action, startup_purge_action, startup_purge_custody, startup_purge_reservation,
+    startup_purge_target, startup_receipt_to_attach, startup_receipt_to_record,
+    startup_worktree_rollback_evidence, startup_worktree_rollback_scope, Confirmed, ExecError,
+    FencedTimeoutGuard, OperationContext, OperationResource, Outcome, QuiescenceAuthority,
+    QuiescenceEvidence, QuiescenceProof, QuiescenceTarget, RollbackCause, StartupNoticeAction,
+    StartupOpenPinRefusal, StartupPurgeAction, StartupPurgeCustody, StartupPurgeReservation,
+    TimeoutError, TimeoutPersistence,
 };
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use cma_types::SandboxId;
 use std::{collections::VecDeque, sync::Mutex};
 use tokio::time::Instant;
+
+#[test]
+fn startup_purge_preserves_target_and_refusal_order() {
+    let slot = QuiescenceTarget::AgentSlot {
+        runtime_id: "runtime".into(),
+        boot_id: "boot".into(),
+        slot: "saved-slot".into(),
+        authority_fence: 41,
+    };
+    assert_eq!(startup_purge_target(&slot), Some(("saved-slot", 41)));
+    assert_eq!(startup_purge_target(&operation().quiescence_target), None);
+    assert!(matches!(
+        startup_purge_reservation(None::<u8>, false),
+        StartupPurgeReservation::Superseded
+    ));
+    assert!(matches!(
+        startup_purge_reservation(Some(23), false),
+        StartupPurgeReservation::Superseded
+    ));
+    assert!(matches!(
+        startup_purge_reservation(None::<u8>, true),
+        StartupPurgeReservation::Wait
+    ));
+    assert!(matches!(
+        startup_purge_reservation(Some(23), true),
+        StartupPurgeReservation::Use(23)
+    ));
+    assert!(matches!(
+        startup_purge_custody(&None::<u8>, None),
+        StartupPurgeCustody::StaleFence
+    ));
+    assert!(matches!(
+        startup_purge_custody(&None::<u8>, Some(false)),
+        StartupPurgeCustody::StaleFence
+    ));
+    assert!(matches!(
+        startup_purge_custody(&None::<u8>, Some(true)),
+        StartupPurgeCustody::StaleFence
+    ));
+    assert!(matches!(
+        startup_purge_custody(&Some(7), None),
+        StartupPurgeCustody::ReadScope
+    ));
+    assert!(matches!(
+        startup_purge_custody(&Some(7), Some(false)),
+        StartupPurgeCustody::Superseded
+    ));
+    assert!(matches!(
+        startup_purge_custody(&Some(7), Some(true)),
+        StartupPurgeCustody::Send
+    ));
+}
 
 #[test]
 fn startup_worktree_rollback_requires_exact_scope_and_evidence() {

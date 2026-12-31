@@ -1,14 +1,40 @@
 use cma_operation_runner::fenced_timeout::{
     refreshed_timeout_custody, require_startup_open_pin, rollback_fence_cause, rollback_finality_read,
-    startup_notice_action, startup_purge_action, startup_worktree_rollback_evidence,
+    startup_notice_action, startup_purge_action, startup_purge_custody, startup_purge_reservation,
+    startup_purge_target, startup_worktree_rollback_evidence, QuiescenceTarget as StartupPurgeTarget,
     startup_worktree_rollback_scope,
     startup_receipt_to_attach, startup_receipt_to_record, Outcome as TimeoutOutcome,
     RollbackCause, StartupNoticeAction, StartupOpenPinRefusal, StartupPurgeAction,
+    StartupPurgeCustody, StartupPurgeReservation,
 };
 
 use cma_sandbox_domain::lease::OpExecPhase as StartupRollbackPhase;
 
 verus! {
+
+pub fn check_startup_purge_target(target: &StartupPurgeTarget) {
+    let result = startup_purge_target(target);
+    assert(target matches StartupPurgeTarget::AgentSlot { slot, authority_fence, .. } ==> result matches Some((saved_slot, saved_fence)) && saved_slot@ == slot@ && saved_fence == *authority_fence); // checks startup_purge_target_result with check_startup_purge_target in fenced_timeout::driver::startup_purge_preserves_target_and_refusal_order
+    assert(result is None <==> !(target is AgentSlot));
+}
+
+pub fn check_startup_purge_reservation<P>(reserved: Option<P>, current: bool) {
+    let result = startup_purge_reservation(reserved, current);
+    let ghost routing = (result is Superseded <==> !current)
+        && (result is Wait <==> current && reserved is None)
+        && (result is Use <==> current && reserved is Some);
+    assert(routing); // checks startup_purge_reservation_result with check_startup_purge_reservation in fenced_timeout::driver::startup_purge_preserves_target_and_refusal_order
+    assert(result matches StartupPurgeReservation::Use(plan) ==> reserved == Some(plan));
+}
+
+pub fn check_startup_purge_custody<C>(custody: &Option<C>, scope: Option<bool>) {
+    let result = startup_purge_custody(custody, scope);
+    let ghost routing = (result is StaleFence <==> custody is None)
+        && (result is ReadScope <==> custody is Some && scope is None)
+        && (result is Superseded <==> custody is Some && scope == Some(false))
+        && (result is Send <==> custody is Some && scope == Some(true));
+    assert(routing); // checks startup_purge_custody_result with check_startup_purge_custody in fenced_timeout::driver::startup_purge_preserves_target_and_refusal_order
+}
 
 pub fn check_startup_worktree_rollback_scope(kind: MajorOpKind, phase: StartupRollbackPhase) {
     let admitted = startup_worktree_rollback_scope(kind, phase);

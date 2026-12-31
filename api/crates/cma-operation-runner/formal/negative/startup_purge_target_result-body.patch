@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/driver.rs
++++ b/src/fenced_timeout/driver.rs
+@@ -359,3 +359,3 @@
+         QuiescenceTarget::AgentSlot { slot, authority_fence, .. } => {
+-            Some((slot.as_str(), *authority_fence))
++            Some((slot.as_str(), 0))
+         }

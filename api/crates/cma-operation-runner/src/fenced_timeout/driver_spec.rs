@@ -145,6 +145,32 @@ pub open spec fn startup_notice_action_result(confirmation: Confirmed<()>, actio
     &&& (confirmation is Superseded ==> action is Superseded)
 }
 
+pub open spec fn startup_purge_target_result(
+    target: &QuiescenceTarget, result: Option<(&str, u64)>,
+) -> bool {
+    &&& (result is Some <==> target is AgentSlot)
+    &&& (target matches QuiescenceTarget::AgentSlot { slot, authority_fence, .. }
+        ==> result matches Some((name, fence)) && name@ == slot@ && fence == *authority_fence)
+}
+
+pub open spec fn startup_purge_reservation_result<Plan>(
+    plan: Option<Plan>, scope_current: bool, result: StartupPurgeReservation<Plan>,
+) -> bool {
+    &&& (result is Superseded <==> !scope_current)
+    &&& (result is Wait <==> scope_current && plan is None)
+    &&& (result is Use <==> scope_current && plan is Some)
+    &&& (result matches StartupPurgeReservation::Use(reserved) ==> plan == Some(reserved))
+}
+
+pub open spec fn startup_purge_custody_result<C>(
+    custody: &Option<C>, scope_current: Option<bool>, result: StartupPurgeCustody,
+) -> bool {
+    &&& (result is StaleFence <==> custody is None)
+    &&& (result is ReadScope <==> custody is Some && scope_current is None)
+    &&& (result is Superseded <==> custody is Some && scope_current == Some(false))
+    &&& (result is Send <==> custody is Some && scope_current == Some(true))
+}
+
 pub open spec fn startup_purge_action_result<P>(observed: Option<Confirmed<P>>, action: StartupPurgeAction<P>) -> bool {
     &&& (observed is None ==> action is WaitForProof)
     &&& (observed matches Some(Confirmed::Applied(proof)) ==> action matches StartupPurgeAction::UseProof(original) && original == proof)

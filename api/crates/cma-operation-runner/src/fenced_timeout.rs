@@ -18,11 +18,13 @@ pub use cma_operation::outcome::{startup_ready_action, AgentStartupPublication, 
 pub use driver::{
     constructed, native_retry_published, quiescence_evidence_matches, refreshed_timeout_custody,
     require_startup_open_pin, retry_wake_ms, rollback_fence_cause, rollback_finality_read,
-    startup_notice_action, startup_purge_action, startup_receipt_to_attach,
+    startup_notice_action, startup_purge_action, startup_purge_custody, startup_purge_reservation,
+    startup_purge_target, startup_receipt_to_attach,
     startup_receipt_to_record, startup_worktree_rollback_evidence, startup_worktree_rollback_scope,
     Confirmed, ExecError, FencedTimeoutGuard, Outcome, QuiescenceAuthority, QuiescenceEvidence,
     QuiescenceProof, RollbackCause, RollbackConfirmation, StartupNoticeAction, StartupOpenPinRefusal,
-    StartupPurgeAction, TimeoutError, TimeoutPersistence, RESTART_AGENT_ROLLBACK_HEADROOM_MS,
+    StartupPurgeAction, StartupPurgeCustody, StartupPurgeReservation, TimeoutError,
+    TimeoutPersistence, RESTART_AGENT_ROLLBACK_HEADROOM_MS,
 };
 
 use cma_runtime_wire::fenced::{ReplyEvidence, RequestIdentity};

@@ -1,0 +1,11 @@
+--- a/src/fenced_timeout/driver_spec.rs
++++ b/src/fenced_timeout/driver_spec.rs
+@@ -167,5 +167,6 @@
+ ) -> bool {
+-    &&& (result is StaleFence <==> custody is None)
++    &&& (result is StaleFence ==> custody is None)
+     &&& (result is ReadScope <==> custody is Some && scope_current is None)
+-    &&& (result is Superseded <==> custody is Some && scope_current == Some(false))
++    &&& (result is Superseded <==> scope_current == Some(false)
++        && (custody is Some || !(result is StaleFence)))
+     &&& (result is Send <==> custody is Some && scope_current == Some(true))

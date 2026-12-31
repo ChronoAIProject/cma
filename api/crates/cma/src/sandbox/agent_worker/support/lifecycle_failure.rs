@@ -1,4 +1,8 @@
 //! Prepare and publish the original outcome of one failed lifecycle step.
+use cma_operation_runner::fenced_timeout::{
+    startup_purge_custody, startup_purge_reservation, startup_purge_target, StartupPurgeCustody,
+    StartupPurgeReservation,
+};
 use super::effects::{AgentOperationClaim, AgentPurgePlan};
 use super::*;
 use crate::sandbox::worker::fenced_timeout::{
@@ -349,25 +353,18 @@ impl AgentOperationClaim {
         rollback: &OperationContext,
         scope_is_current: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<Confirmed<StartupRollbackProof>>, ExecError> {
-        let QuiescenceTarget::AgentSlot {
-            slot,
-            authority_fence,
-            ..
-        } = &rollback.quiescence_target
-        else {
-            return Err(ExecError::MismatchedProof);
-        };
+        let (slot, authority_fence) = startup_purge_target(&rollback.quiescence_target)
+            .ok_or(ExecError::MismatchedProof)?;
         if !scope_is_current() {
             return Ok(Some(Confirmed::Superseded));
         }
-        let plan = persistence.reserve_purge(rollback).await?;
-        if !scope_is_current() {
-            return Ok(Some(Confirmed::Superseded));
-        }
-        let Some(plan) = plan else {
-            return Ok(None);
+        let reserved = persistence.reserve_purge(rollback).await?;
+        let plan = match startup_purge_reservation(reserved, scope_is_current()) {
+            StartupPurgeReservation::Wait => return Ok(None),
+            StartupPurgeReservation::Use(plan) => plan,
+            StartupPurgeReservation::Superseded => return Ok(Some(Confirmed::Superseded)),
         };
-        if !startup_purge_fence_is_newer(*authority_fence, plan.authority_fence)
+        if !startup_purge_fence_is_newer(authority_fence, plan.authority_fence)
             || !self.matches_provenance(&plan.provenance, plan.authority_fence)
         {
             return Err(ExecError::MismatchedProof);
@@ -395,11 +392,16 @@ impl AgentOperationClaim {
             .store
             .startup_recovery_custody(&startup)
             .await?;
-        if custody.is_none() {
-            return Ok(Some(Confirmed::StaleFence));
-        }
-        if !scope_is_current() {
-            return Ok(Some(Confirmed::Superseded));
+        let mut decision = startup_purge_custody(&custody, None);
+        loop {
+            match decision {
+                StartupPurgeCustody::StaleFence => return Ok(Some(Confirmed::StaleFence)),
+                StartupPurgeCustody::Superseded => return Ok(Some(Confirmed::Superseded)),
+                StartupPurgeCustody::Send => break,
+                StartupPurgeCustody::ReadScope => {
+                    decision = startup_purge_custody(&custody, Some(scope_is_current()));
+                }
+            }
         }
         let reply = match worker
             .dependencies

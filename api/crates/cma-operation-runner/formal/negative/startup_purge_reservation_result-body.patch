@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/driver.rs
++++ b/src/fenced_timeout/driver.rs
+@@ -379,3 +379,3 @@
+ ) -> StartupPurgeReservation<Plan> {
+-    if !scope_current {
++    if !scope_current && plan.is_some() {
+         return StartupPurgeReservation::Superseded;

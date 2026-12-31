@@ -352,6 +352,65 @@ pub fn startup_notice_action(confirmation: Confirmed<()>) -> StartupNoticeAction
     }
 }
 
+/// Rule — Only the pinned Agent slot supplies a slot name and its original fence for startup rollback.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_purge_target_result(target, result)))]
+pub fn startup_purge_target(target: &QuiescenceTarget) -> Option<(&str, u64)> {
+    match target {
+        QuiescenceTarget::AgentSlot { slot, authority_fence, .. } => {
+            Some((slot.as_str(), *authority_fence))
+        }
+        _ => None,
+    }
+}
+
+/// The plan for a reserved startup purge after sampling live scope.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum StartupPurgeReservation<Plan> {
+    Wait,
+    Use(Plan),
+    Superseded,
+}
+
+/// Rule — Reject a lost scope before interpreting reservation presence. Within scope, use only the exact reserved plan.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_purge_reservation_result(plan, scope_current, result)))]
+pub fn startup_purge_reservation<Plan>(
+    plan: Option<Plan>,
+    scope_current: bool,
+) -> StartupPurgeReservation<Plan> {
+    if !scope_current {
+        return StartupPurgeReservation::Superseded;
+    }
+    match plan {
+        Some(plan) => StartupPurgeReservation::Use(plan),
+        None => StartupPurgeReservation::Wait,
+    }
+}
+
+/// The next step after rereading startup custody for a reserved purge.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum StartupPurgeCustody {
+    StaleFence,
+    ReadScope,
+    Superseded,
+    Send,
+}
+
+/// Rule — Only present custody may sample scope. Send only after confirming that scope.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_purge_custody_result(custody, scope_current, result)))]
+pub fn startup_purge_custody<C>(
+    custody: &Option<C>,
+    scope_current: Option<bool>,
+) -> StartupPurgeCustody {
+    if custody.is_none() {
+        return StartupPurgeCustody::StaleFence;
+    }
+    match scope_current {
+        None => StartupPurgeCustody::ReadScope,
+        Some(false) => StartupPurgeCustody::Superseded,
+        Some(true) => StartupPurgeCustody::Send,
+    }
+}
+
 /// What the startup worker can do after a purge read.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]

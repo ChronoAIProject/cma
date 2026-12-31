@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/driver_spec.rs
++++ b/src/fenced_timeout/driver_spec.rs
+@@ -152,3 +152,3 @@
+     &&& (target matches QuiescenceTarget::AgentSlot { slot, authority_fence, .. }
+-        ==> result matches Some((name, fence)) && name@ == slot@ && fence == *authority_fence)
++        ==> result matches Some((name, _)) && name@ == slot@)
+ }

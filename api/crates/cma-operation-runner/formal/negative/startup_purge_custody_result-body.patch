@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/driver.rs
++++ b/src/fenced_timeout/driver.rs
+@@ -403,3 +403,3 @@
+ ) -> StartupPurgeCustody {
+-    if custody.is_none() {
++    if custody.is_none() && scope_current != Some(false) {
+         return StartupPurgeCustody::StaleFence;

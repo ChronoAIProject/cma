@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/driver_spec.rs
++++ b/src/fenced_timeout/driver_spec.rs
+@@ -158,4 +158,4 @@
+ ) -> bool {
+-    &&& (result is Superseded <==> !scope_current)
+-    &&& (result is Wait <==> scope_current && plan is None)
++    &&& (result is Superseded ==> !scope_current)
++    &&& (result is Wait <==> plan is None && (scope_current || !(result is Superseded)))
+     &&& (result is Use <==> scope_current && plan is Some)
