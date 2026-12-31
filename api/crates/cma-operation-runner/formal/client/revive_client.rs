@@ -2,8 +2,9 @@ use cma_operation_runner::fenced_timeout::{
     revive_rules::{
         revive_boot_allowed, revive_continues_image_update, revive_inspection_matches, revive_needs_dispatch_read, revive_original_stop, revive_rollback_claim, revive_rollback_lookup,
         forward_publication,
+        revive_replacement_stop, revive_replacement_suspend, revive_resume_action,
         revive_rollback_publication, ReviveRollbackBinding, ReviveRollbackParent,
-        ReviveRollbackPublication, ReviveRollbackSource,
+        ReviveReplacementStop, ReviveResumeAction, ReviveRollbackPublication, ReviveRollbackSource,
         ReviveBoot, ReviveInspection, ReviveOriginalStop, ReviveRollbackAction, ReviveRollbackClaim,
     },
     Confirmed, OperationResource,
@@ -40,6 +41,33 @@ pub fn check_revive_dispatch_read(permit: bool, stopped: bool) {
     let pinned = revive_needs_dispatch_read(true, true);
     let needs_proof = revive_needs_dispatch_read(false, false);
     assert(!fresh && pinned && needs_proof);
+}
+
+pub fn check_revive_resume_action<D>(dispatch: &Option<D>) {
+    let action = revive_resume_action(dispatch);
+    let pinned = Some(9u8);
+    let replay = revive_resume_action(&pinned);
+    let missing: Option<u8> = None;
+    let fresh = revive_resume_action(&missing);
+    assert((action is ReserveAndResume <==> *dispatch == None) && (action matches ReviveResumeAction::Inspect(record) ==> *dispatch == Some(*record)) && (replay matches ReviveResumeAction::Inspect(record) && *record == 9) && fresh is ReserveAndResume); // checks revive_resume_action_result with revive_client::check_revive_resume_action in fenced_timeout::retained_revive::revive_replays_a_dispatched_boot_without_resuming_again
+}
+
+pub fn check_revive_replacement_stop<E>(observed: Result<(), E>) {
+    let ghost original = observed;
+    let selected = revive_replacement_stop(observed);
+    let verified = revive_replacement_stop::<u8>(Ok(()));
+    let unconfirmed = revive_replacement_stop(Err(7u8));
+    assert((selected is Verified <==> original is Ok) && verified is Verified && unconfirmed is ReserveSuspend); // checks revive_replacement_stop_result with revive_client::check_revive_replacement_stop in fenced_timeout::retained_revive::revive_rollback_requires_physical_absence
+}
+
+pub fn check_revive_replacement_suspend<P>(permit: Option<P>, placement: Option<bool>) {
+    let ghost original = permit;
+    let selected = revive_replacement_suspend(permit, placement);
+    let current = revive_replacement_suspend(Some(11u8), Some(true));
+    let lost = revive_replacement_suspend(Some(11u8), Some(false));
+    let unobserved = revive_replacement_suspend(Some(11u8), None);
+    let absent = revive_replacement_suspend::<u8>(None, Some(true));
+    assert((selected is Some <==> original is Some && placement == Some(true)) && (selected is Some ==> selected == original) && current == Some(11u8) && lost is None && unobserved is None && absent is None); // checks revive_replacement_suspend_result with revive_client::check_revive_replacement_suspend in fenced_timeout::retained_revive::revive_rollback_requires_physical_absence
 }
 
 pub fn check_revive_rollback_lookup<P>(permit: P) {

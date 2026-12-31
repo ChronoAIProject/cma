@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -22,3 +22,3 @@
+     &&& (result is ReserveAndResume <==> *dispatch == None)
+-    &&& (result matches ReviveResumeAction::Inspect(record) ==> *dispatch == Some(*record))
++    &&& (result matches ReviveResumeAction::Inspect(record) ==> *dispatch != None)
+ }

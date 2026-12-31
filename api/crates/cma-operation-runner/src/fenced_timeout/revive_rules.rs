@@ -52,6 +52,22 @@ pub fn revive_needs_dispatch_read(replay_permit: bool, stopped_predecessor: bool
     replay_permit || !stopped_predecessor
 }
 
+/// A durable dispatch can only be inspected. A fresh attempt must reserve before sending.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ReviveResumeAction<'a, D> {
+    Inspect(&'a D),
+    ReserveAndResume,
+}
+
+// Rule — Replay inspects the exact persisted dispatch. Only its absence allows a new Resume.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revive_resume_action_result(dispatch, result)))]
+pub fn revive_resume_action<D>(dispatch: &Option<D>) -> ReviveResumeAction<'_, D> {
+    match dispatch {
+        Some(record) => ReviveResumeAction::Inspect(record),
+        None => ReviveResumeAction::ReserveAndResume,
+    }
+}
+
 /// The next effect authorized by the durable Resume permit lookup during rollback.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum ReviveRollbackAction<P> {
@@ -99,6 +115,31 @@ pub fn revive_original_stop<E>(
                 ReviveOriginalStop::Refused(error)
             }
         }
+    }
+}
+
+/// A replacement with affirmative stop evidence needs no other effect.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ReviveReplacementStop {
+    Verified,
+    ReserveSuspend,
+}
+
+// Rule — Reserve Suspend only when physical suspension of the replacement could not be confirmed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revive_replacement_stop_result(observed, result)))]
+pub fn revive_replacement_stop<E>(observed: Result<(), E>) -> ReviveReplacementStop {
+    match observed {
+        Ok(()) => ReviveReplacementStop::Verified,
+        Err(_) => ReviveReplacementStop::ReserveSuspend,
+    }
+}
+
+// Rule — Stop the replacement only with the exact retained Suspend permit and current placement.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revive_replacement_suspend_result(permit, placement, result)))]
+pub fn revive_replacement_suspend<P>(permit: Option<P>, placement: Option<bool>) -> Option<P> {
+    match placement {
+        Some(true) => permit,
+        Some(false) | None => None,
     }
 }
 

@@ -10,7 +10,9 @@ include!("revive_stop_spec.rs");
 use super::{
     revive_rules::{
         revive_continues_image_update, revive_needs_dispatch_read, revive_original_stop,
-        revive_rollback_lookup, ReviveOriginalStop, ReviveRollbackAction,
+        revive_replacement_stop, revive_replacement_suspend, revive_resume_action,
+        revive_rollback_lookup, ReviveOriginalStop, ReviveReplacementStop, ReviveResumeAction,
+        ReviveRollbackAction,
     },
     Confirmed, OperationContext, Outcome,
 };
@@ -46,7 +48,7 @@ pub trait RetainedRevivePort: Sync {
     ) -> Result<Self::Receipt, Self::Error>;
 }
 
-// formal: blocked — The async ports read dispatch, reserve current custody, inspect or resume the provider, and verify the same successor. revive_needs_dispatch_read selects whether a fresh stopped predecessor allows skipping dispatch readback. | fenced_timeout::retained_revive::revive_replays_a_dispatched_boot_without_resuming_again
+// formal: blocked — The async ports use revive_needs_dispatch_read and revive_resume_action to read and inspect the exact dispatch or reserve and resume, then verify the same successor. | fenced_timeout::retained_revive::revive_replays_a_dispatched_boot_without_resuming_again
 pub async fn resume_retained<P: RetainedRevivePort>(
     port: &P,
     target: P::Target,
@@ -59,13 +61,14 @@ pub async fn resume_retained<P: RetainedRevivePort>(
         None
     };
 
-    let observed = if let Some(dispatch) = dispatch.as_ref() {
-        port.inspect_dispatched(&target, dispatch).await?
-    } else {
-        let launch = port.prepare_resume(target);
-        let permit = port.reserve_resume().await?;
-        port.check_placement()?;
-        port.resume(launch, permit).await?
+    let observed = match revive_resume_action(&dispatch) {
+        ReviveResumeAction::Inspect(record) => port.inspect_dispatched(&target, record).await?,
+        ReviveResumeAction::ReserveAndResume => {
+            let launch = port.prepare_resume(target);
+            let permit = port.reserve_resume().await?;
+            port.check_placement()?;
+            port.resume(launch, permit).await?
+        }
     };
     port.verify_successor(dispatch.as_ref(), observed)
 }
@@ -138,7 +141,7 @@ pub async fn confirm_revive_stop<P: ReviveRollbackPort + ReviveStopAuthority>(
         .map(|target| ConfirmedReviveStop { context, target }))
 }
 
-// formal: blocked — The async store and provider ports execute revive_rollback_lookup and revive_original_stop, returning only the exact runtime whose suspension was confirmed. | fenced_timeout::retained_revive::revive_rollback_requires_physical_absence
+// formal: blocked — The async store and provider ports execute revive_rollback_lookup, revive_original_stop, revive_replacement_stop and revive_replacement_suspend, returning only a physically verified target. | fenced_timeout::retained_revive::revive_rollback_requires_physical_absence
 pub async fn stop_revive<P: ReviveRollbackPort>(
     port: &P,
     original: P::Target,
@@ -161,15 +164,21 @@ pub async fn stop_revive<P: ReviveRollbackPort>(
     }
 
     let replacement = port.replacement(&original);
-    if port.verify_suspended(&replacement).await.is_err() {
-        let Some(permit) = port.reserve_suspend(&replacement).await? else {
-            return Ok(None);
-        };
-        if !port.check_rollback_placement()? {
-            return Ok(None);
+    match revive_replacement_stop(port.verify_suspended(&replacement).await) {
+        ReviveReplacementStop::Verified => {}
+        ReviveReplacementStop::ReserveSuspend => {
+            let permit = port.reserve_suspend(&replacement).await?;
+            let placement = if permit.is_some() {
+                Some(port.check_rollback_placement()?)
+            } else {
+                None
+            };
+            let Some(permit) = revive_replacement_suspend(permit, placement) else {
+                return Ok(None);
+            };
+            port.stop_replacement(&replacement, permit).await?;
+            port.verify_suspended(&replacement).await?;
         }
-        port.stop_replacement(&replacement, permit).await?;
-        port.verify_suspended(&replacement).await?;
     }
     Ok(Some(replacement))
 }
