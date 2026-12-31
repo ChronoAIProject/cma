@@ -2,29 +2,32 @@
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::store::SandboxStoreError;
 
-use super::super::sandbox_mongo::MongoSandboxStore;
-use cma_core_store::turn_timeout_discovery::{query, read_candidate};
+use mongodb::{bson::Document, Collection};
 
-pub(crate) use cma_core_store::turn_timeout_discovery::{index, Candidate, PAGE_SIZE};
+use super::{query, read_candidate, Candidate};
 
-// formal: core — Read the retained floor before issuing the due-page query and decoding the original rows. | cma_core_store::turn_timeout_discovery::query
-pub(crate) async fn page(
-    store: &MongoSandboxStore,
+// formal: core — Skip the due page without the retained floor, or apply the original query and decode its rows. | MongoDB cursor and BSON codec | Apply both existing exact query and projected-candidate rules to the originally supplied floor and collection. | turn_timeout_discovery::rules::due_page, turn_timeout_discovery::rules::due_candidate
+pub async fn page(
+    agents: &Collection<Document>,
+    retained: bool,
     after: Option<&Candidate>,
     now_ms: i64,
 ) -> Result<Vec<Candidate>, SandboxStoreError> {
-    let retained = super::floor::retained(store).await?;
     let Some((filter, options)) = query(retained, after, now_ms) else {
         return Ok(Vec::new());
     };
-    let rows: Vec<_> = store
-        .agents
+    let rows: Vec<_> = agents
         .find(filter)
         .with_options(options)
         .await
-        .map_err(super::unavailable)?
+        .map_err(unavailable)?
         .try_collect()
         .await
-        .map_err(super::unavailable)?;
+        .map_err(unavailable)?;
     rows.into_iter().map(|row| read_candidate(&row)).collect()
+}
+
+// formal: no decision — Wrap the original driver error text in the unavailable result.
+fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
+    SandboxStoreError::Unavailable(error.to_string())
 }

@@ -8,7 +8,9 @@ use mongodb::{
     options::{FindOptions, Hint},
 };
 
+mod page;
 pub mod rules;
+pub use page::page;
 pub use rules::PAGE_SIZE;
 
 #[derive(Clone, Debug)]

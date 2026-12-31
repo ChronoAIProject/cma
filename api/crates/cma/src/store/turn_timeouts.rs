@@ -19,6 +19,7 @@ use super::{
     transaction_terminal::GuardedTerminal as _,
 };
 
+#[path = "turn_timeouts/discovery_port.rs"]
 pub(crate) mod discovery;
 pub(in crate::store) mod floor;
 pub(in crate::store) mod purge;
