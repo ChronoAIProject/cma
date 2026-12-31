@@ -642,6 +642,9 @@ async fn credit_exhaustion_notices_use_the_exact_episode_and_skip_wallet_holds()
 async fn credit_notice_accepts_the_configured_identity_byte_bounds() {
     use mongodb::bson::{doc, Document};
 
+    // MongoDB server error-codes reference: DocumentValidationFailure (121).
+    const DOCUMENT_VALIDATION_FAILURE: i32 = 121;
+
     for bytes in [255, 256] {
         let issuer = format!("{ISSUER}/{}", "i".repeat(bytes - ISSUER.len() - 1));
         let service = format!("{}{}", "é".repeat(bytes / 2), "s".repeat(bytes % 2));
@@ -663,11 +666,10 @@ async fn credit_notice_accepts_the_configured_identity_byte_bounds() {
                 .await
                 .unwrap();
             let error = f.standing.refresh_restriction(&payer).await.unwrap_err();
-            assert!(matches!(
-                error.kind.as_ref(),
-                mongodb::error::ErrorKind::Write(mongodb::error::WriteFailure::WriteError(error))
-                    if error.code == 121
-            ));
+            assert_eq!(
+                cma_kit_mongo::transactions::driver_code(&error),
+                Some(DOCUMENT_VALIDATION_FAILURE),
+            );
             database
                 .run_command(doc! {"collMod": collection, "validator": {}})
                 .await
