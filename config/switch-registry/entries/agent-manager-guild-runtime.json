@@ -29,7 +29,7 @@
       "kind": "bool",
       "default": {"literal": false},
       "definition": {"path": "api/crates/cma/src/config/guild_runtime.rs", "symbol": "from_lookup"},
-      "read_sites": [{"path": "api/crates/cma/src/config/feature_switches.rs", "symbol": "SUPPORTED"}, {"path": "api/crates/cma/src/config/guild_runtime.rs", "symbol": "ACCESS_WAITS"}, {"path": "api/crates/cma/src/config/guild_runtime.rs", "symbol": "from_lookup"}],
+      "read_sites": [{"path": "api/crates/cma-agent-manager/src/config/feature_switches.rs", "symbol": "SUPPORTED"}, {"path": "api/crates/cma/src/config/guild_runtime.rs", "symbol": "ACCESS_WAITS"}, {"path": "api/crates/cma/src/config/guild_runtime.rs", "symbol": "from_lookup"}],
       "owner_role": "application",
       "lifecycle": "startup",
       "supported_environments": ["development", "staging", "production"],

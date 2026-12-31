@@ -9,16 +9,16 @@
         "literal": false
       },
       "definition": {
-        "path": "api/crates/cma/src/config/features.rs",
+        "path": "api/crates/cma-agent-manager/src/config/features.rs",
         "symbol": "from_lookup"
       },
       "read_sites": [
         {
-          "path": "api/crates/cma/src/config/feature_switches.rs",
+          "path": "api/crates/cma-agent-manager/src/config/feature_switches.rs",
           "symbol": "SUPPORTED"
         },
         {
-          "path": "api/crates/cma/src/config/features.rs",
+          "path": "api/crates/cma-agent-manager/src/config/features.rs",
           "symbol": "from_lookup"
         }
       ],
