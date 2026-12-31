@@ -139,6 +139,18 @@ verus! { proof fn distinguish() { assume_specification_notes(); } }
                 self.scan(f"verus! {{ #[cfg_attr(verus_keep_ghost, verifier::r#{name})] fn check() {{}} }}",
                           code="INV-UNCHECKED")
 
+    def test_module_path_can_name_a_scanned_descendant(self):
+        source = '#[path = "nested/part.rs"] mod part;'
+        self.write("src/nested/part.rs", "fn ordinary() {}")
+        self.scan(source)
+        self.scan('#[path = "nested/missing.rs"] mod missing;', code="INV-CFG")
+        self.write("src/lib.rs", source)
+        self.write("src/nested/part.rs", "fn unchecked() { admit(); }")
+        with self.assertRaises(Refusal) as refused:
+            check_body(self.root / "src", self.root / "formal/client")
+        self.assertEqual(refused.exception.code, "INV-UNCHECKED")
+        self.assertIn("src/nested/part.rs", str(refused.exception))
+
     def test_checks_nested_sources_and_both_client_layouts(self):
         self.scan("fn check() { admit(); }", path="src/part/edge_tests.rs", code="INV-UNCHECKED")
         self.write("src/part/edge_tests.rs", "fn check() {}")
