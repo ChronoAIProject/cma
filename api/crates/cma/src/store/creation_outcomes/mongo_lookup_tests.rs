@@ -431,6 +431,101 @@ async fn retained_creation_lookup_requires_exact_sandbox_origin_evidence() {
     store.database.drop().await.unwrap();
 }
 
+#[tokio::test]
+#[ignore = "requires disposable CHRONO_TEST_MONGODB_URI"]
+async fn closed_creation_lookup_respects_the_owner_deletion_day_and_scope() {
+    let (store, reader, today) = fixture().await;
+    let owner = SubjectId::new("owner");
+    let mut request = query(
+        &store,
+        &owner,
+        Operation::Sandbox,
+        today - 2,
+        &"c".repeat(32),
+    );
+    store.close_elapsed_days().await.unwrap();
+    let before_watermark = reader
+        .lookup(&identity(&store, &owner, &request), &request)
+        .await
+        .unwrap();
+    assert!(matches!(before_watermark, Outcome::NeverReceived { .. }));
+
+    let deletions = store
+        .database
+        .collection::<Document>(crate::store::account_deletions::RECORDS);
+    let row = doc! {"_id": "fixture-deletion"};
+    deletions
+        .insert_one(doc! {
+            "_id": "fixture-deletion",
+            "subject_hash": layer2_core::account_deletion::subject_hash(&owner),
+            "document_schema_version": VERSION,
+            "requested_at": "malformed",
+            "status": "requested",
+        })
+        .await
+        .unwrap();
+    let unknown = Outcome::Unknown {
+        reason: UnknownReason::CoverageUnavailable,
+    };
+    assert_eq!(
+        reader
+            .lookup(&identity(&store, &owner, &request), &request)
+            .await
+            .unwrap(),
+        unknown
+    );
+    deletions
+        .update_one(row.clone(), doc! {"$set": {"status": "completed"}})
+        .await
+        .unwrap();
+    assert_eq!(
+        reader
+            .lookup(&identity(&store, &owner, &request), &request)
+            .await,
+        Err(StatusCode::SERVICE_UNAVAILABLE)
+    );
+
+    request.claim_id = Some("a".repeat(32));
+    assert_eq!(
+        reader
+            .lookup(&identity(&store, &owner, &request), &request)
+            .await
+            .unwrap(),
+        Outcome::Unknown {
+            reason: UnknownReason::NoDurableEvidence
+        }
+    );
+    request.claim_id = None;
+    request.operation_id = Some("b".repeat(32));
+    assert_eq!(
+        reader
+            .lookup(&identity(&store, &owner, &request), &request)
+            .await
+            .unwrap(),
+        Outcome::Unknown {
+            reason: UnknownReason::NoDurableEvidence
+        }
+    );
+    request.operation_id = None;
+
+    for (day, expected) in [(today - 2, &unknown), (today - 3, &before_watermark)] {
+        let requested_at =
+            layer2_core::rfc3339_at(DateTime::from_millis(day * DAY_MS).to_system_time());
+        deletions
+            .update_one(row.clone(), doc! {"$set": {"requested_at": requested_at}})
+            .await
+            .unwrap();
+        assert_eq!(
+            &reader
+                .lookup(&identity(&store, &owner, &request), &request)
+                .await
+                .unwrap(),
+            expected
+        );
+    }
+    store.database.drop().await.unwrap();
+}
+
 async fn exercise_opaque_lifecycle_lookup(desktop: bool) {
     let (store, reader, today) = fixture().await;
     let owner = SubjectId::new("owner");
