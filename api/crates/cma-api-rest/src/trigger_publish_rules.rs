@@ -10,3 +10,34 @@ include!("trigger_publish_rules_spec.rs");
 pub fn public_preview_cache(status: u16) -> bool {
     matches!(status, 200 | 404)
 }
+
+/// The request operation and, where present, its original Trigger identifier.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum TriggerWrite<'a> {
+    Create,
+    Update(&'a str),
+    Delete(&'a str),
+    Publish(&'a str),
+    Retire(&'a str),
+    CreatePlacement(&'a str),
+    RetirePlacement(&'a str),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum TriggerWriteAuthority<'a> {
+    Publisher,
+    ExistingOwner(&'a str),
+}
+
+/// Select the capability or exact owner read required before the command claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trigger_write_authority_rule(command, result)))]
+pub fn trigger_write_authority(command: TriggerWrite<'_>) -> TriggerWriteAuthority<'_> {
+    match command {
+        TriggerWrite::Create | TriggerWrite::Delete(_) => TriggerWriteAuthority::Publisher,
+        TriggerWrite::Update(id)
+        | TriggerWrite::Publish(id)
+        | TriggerWrite::Retire(id)
+        | TriggerWrite::CreatePlacement(id)
+        | TriggerWrite::RetirePlacement(id) => TriggerWriteAuthority::ExistingOwner(id),
+    }
+}

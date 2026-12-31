@@ -15,8 +15,9 @@ use super::idempotency::{operation_scope, IdempotencyKey, RequestBody};
 use super::trigger_openapi_shapes::{CreatePlacementRequest, PlacementQuery, PlacementView};
 use super::trigger_problem::TriggerProblem;
 use super::triggers::{
-    execute_command, execute_empty_command, require_owned_trigger, TriggerRoutesState,
+    execute_command, execute_empty_command, require_trigger_write, TriggerRoutesState,
 };
+use crate::trigger_publish_rules::TriggerWrite;
 use super::BodyProblem;
 
 pub(super) fn routes() -> Router<TriggerRoutesState> {
@@ -29,6 +30,7 @@ pub(super) fn routes() -> Router<TriggerRoutesState> {
 }
 
 #[utoipa::path(post, path = "/api/v1/triggers/{id}/placements", tag = "trigger placements", params(("id" = String, Path), ("Idempotency-Key" = String, Header)), request_body = CreatePlacementRequest, responses((status = 201, body = PlacementView), (status = 404, body = crate::rest::ProblemDocument), (status = 422, body = crate::rest::ProblemDocument)))]
+// formal: core — Require the proved authority for the original Trigger before creating a placement. | trigger_publish_rules::trigger_write_authority
 pub(super) async fn create(
     State(state): State<TriggerRoutesState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -36,7 +38,7 @@ pub(super) async fn create(
     key: IdempotencyKey,
     body: Result<RequestBody<CreatePlacementRequest>, BodyProblem>,
 ) -> Response {
-    if let Err(problem) = require_owned_trigger(&state, &caller, &id).await {
+    if let Err(problem) = require_trigger_write(&state, &caller, TriggerWrite::CreatePlacement(&id)).await {
         return problem.into_response();
     }
     let command_state = state.clone();
@@ -78,13 +80,14 @@ pub(super) async fn list(
 }
 
 #[utoipa::path(post, path = "/api/v1/triggers/{id}/placements/{placement_id}/retire", tag = "trigger placements", params(("id" = String, Path), ("placement_id" = String, Path), ("Idempotency-Key" = String, Header)), responses((status = 200, body = PlacementView), (status = 404, body = crate::rest::ProblemDocument)))]
+// formal: core — Apply the proved Trigger authority before opening the original placement command. | trigger_publish_rules::trigger_write_authority
 pub(super) async fn retire(
     State(state): State<TriggerRoutesState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path((id, placement_id)): Path<(String, String)>,
     key: IdempotencyKey,
 ) -> Response {
-    if let Err(problem) = require_owned_trigger(&state, &caller, &id).await {
+    if let Err(problem) = require_trigger_write(&state, &caller, TriggerWrite::RetirePlacement(&id)).await {
         return problem.into_response();
     }
     let command_state = state.clone();

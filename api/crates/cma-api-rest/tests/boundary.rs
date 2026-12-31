@@ -1931,6 +1931,33 @@ fn public_preview_cache_preserves_exact_statuses() {
 }
 
 #[test]
+fn trigger_write_authority_preserves_archive_replay() {
+    use cma_api_rest::trigger_publish_rules::{
+        trigger_write_authority, TriggerWrite, TriggerWriteAuthority,
+    };
+
+    let id = "trg_fixture";
+    for operation in [TriggerWrite::Create, TriggerWrite::Delete(id)] {
+        assert!(matches!(
+            trigger_write_authority(operation),
+            TriggerWriteAuthority::Publisher
+        ));
+    }
+    for operation in [
+        TriggerWrite::Update(id),
+        TriggerWrite::Publish(id),
+        TriggerWrite::Retire(id),
+        TriggerWrite::CreatePlacement(id),
+        TriggerWrite::RetirePlacement(id),
+    ] {
+        assert!(matches!(
+            trigger_write_authority(operation),
+            TriggerWriteAuthority::ExistingOwner(target) if target == id
+        ));
+    }
+}
+
+#[test]
 fn guild_share_route_recognizes_only_exact_path_boundaries() {
     use cma_api_rest::rest::guild_shares_matches_path;
 

@@ -13,6 +13,7 @@ use axum::{
 use layer2_core::trigger_domain::{TriggerId, TriggerPageRequest};
 use layer2_core::{Caller, Capability, OperationStore};
 
+use crate::trigger_publish_rules::{trigger_write_authority, TriggerWrite, TriggerWriteAuthority};
 use crate::{AuthenticatedCaller, DelegatedCredential};
 
 use super::idempotency::{self, IdempotencyKey, RequestBody};
@@ -88,7 +89,7 @@ pub(super) fn require_publisher(caller: &Caller) -> Result<(), TriggerProblem> {
 }
 
 // formal: no decision — Forward the exact caller and Trigger ID and retain any ownership-read refusal.
-pub(super) async fn require_owned_trigger(
+async fn require_owned_trigger(
     state: &TriggerRoutesState,
     caller: &Caller,
     id: &str,
@@ -99,6 +100,18 @@ pub(super) async fn require_owned_trigger(
         .await
         .map(|_| ())
         .map_err(Into::into)
+}
+
+// formal: core — Apply the proved write authority before the durable operation claim. | trigger_publish_rules::trigger_write_authority
+pub(super) async fn require_trigger_write(
+    state: &TriggerRoutesState,
+    caller: &Caller,
+    command: TriggerWrite<'_>,
+) -> Result<(), TriggerProblem> {
+    match trigger_write_authority(command) {
+        TriggerWriteAuthority::Publisher => require_publisher(caller),
+        TriggerWriteAuthority::ExistingOwner(id) => require_owned_trigger(state, caller, id).await,
+    }
 }
 
 pub(super) async fn execute_command<T, F, Fut>(
@@ -166,6 +179,7 @@ where
     request_body = CreateTriggerRequest,
     responses((status = 201, body = TriggerView), (status = 422, body = crate::rest::ProblemDocument))
 )]
+// formal: core — Apply the established create authority before opening the original operation claim. | trigger_publish_rules::trigger_write_authority
 pub(super) async fn create(
     State(state): State<TriggerRoutesState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -173,7 +187,7 @@ pub(super) async fn create(
     key: IdempotencyKey,
     body: Result<RequestBody<CreateTriggerRequest>, BodyProblem>,
 ) -> Response {
-    if let Err(problem) = require_publisher(&caller) {
+    if let Err(problem) = require_trigger_write(&state, &caller, TriggerWrite::Create).await {
         return problem.into_response();
     }
     let command_state = state.clone();
@@ -247,6 +261,7 @@ pub(super) async fn read(
 }
 
 #[utoipa::path(put, path = "/api/v1/triggers/{id}", tag = "triggers", params(("id" = String, Path), ("Idempotency-Key" = String, Header)), request_body = UpdateTriggerRequest, responses((status = 200, body = TriggerView), (status = 409, body = crate::rest::ProblemDocument)))]
+// formal: core — Use the original Trigger ID for the write authority and command. | trigger_publish_rules::trigger_write_authority
 pub(super) async fn update(
     State(state): State<TriggerRoutesState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -255,7 +270,7 @@ pub(super) async fn update(
     key: IdempotencyKey,
     body: Result<RequestBody<UpdateTriggerRequest>, BodyProblem>,
 ) -> Response {
-    if let Err(problem) = require_owned_trigger(&state, &caller, &id).await {
+    if let Err(problem) = require_trigger_write(&state, &caller, TriggerWrite::Update(&id)).await {
         return problem.into_response();
     }
     let command_state = state.clone();
@@ -289,6 +304,7 @@ pub(super) async fn update(
 }
 
 #[utoipa::path(delete, path = "/api/v1/triggers/{id}", tag = "triggers", params(("id" = String, Path), ("Idempotency-Key" = String, Header)), responses((status = 204), (status = 404, body = crate::rest::ProblemDocument), (status = 409, body = crate::rest::ProblemDocument)))]
+// formal: core — Apply the proved delete authority before replaying or claiming the original operation. | trigger_publish_rules::trigger_write_authority
 pub(super) async fn delete_trigger(
     State(state): State<TriggerRoutesState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -297,7 +313,7 @@ pub(super) async fn delete_trigger(
 ) -> Response {
     // A successful delete removes the owner-visible record, so its exact
     // operation receipt must be allowed to replay before another owner read.
-    if let Err(problem) = require_publisher(&caller) {
+    if let Err(problem) = require_trigger_write(&state, &caller, TriggerWrite::Delete(&id)).await {
         return problem.into_response();
     }
     let command_state = state.clone();
@@ -314,6 +330,7 @@ pub(super) async fn delete_trigger(
 }
 
 #[utoipa::path(post, path = "/api/v1/triggers/{id}/publish", tag = "triggers", params(("id" = String, Path), ("Idempotency-Key" = String, Header)), request_body = PublishTriggerRequest, responses((status = 201, body = PublishedTriggerRevisionView), (status = 409, body = crate::rest::ProblemDocument), (status = 422, body = crate::rest::ProblemDocument)))]
+// formal: core — Use the proved authority for the selected Trigger before opening its publish command. | trigger_publish_rules::trigger_write_authority
 pub(super) async fn publish(
     State(state): State<TriggerRoutesState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -321,7 +338,7 @@ pub(super) async fn publish(
     key: IdempotencyKey,
     body: Result<RequestBody<PublishTriggerRequest>, BodyProblem>,
 ) -> Response {
-    if let Err(problem) = require_owned_trigger(&state, &caller, &id).await {
+    if let Err(problem) = require_trigger_write(&state, &caller, TriggerWrite::Publish(&id)).await {
         return problem.into_response();
     }
     let command_state = state.clone();
@@ -349,13 +366,14 @@ pub(super) async fn publish(
 }
 
 #[utoipa::path(post, path = "/api/v1/triggers/{id}/retire", tag = "triggers", params(("id" = String, Path), ("Idempotency-Key" = String, Header)), responses((status = 200, body = TriggerView), (status = 409, body = crate::rest::ProblemDocument)))]
+// formal: core — Use the proved authority for the selected Trigger before opening its retire command. | trigger_publish_rules::trigger_write_authority
 pub(super) async fn retire(
     State(state): State<TriggerRoutesState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
     key: IdempotencyKey,
 ) -> Response {
-    if let Err(problem) = require_owned_trigger(&state, &caller, &id).await {
+    if let Err(problem) = require_trigger_write(&state, &caller, TriggerWrite::Retire(&id)).await {
         return problem.into_response();
     }
     let command_state = state.clone();

@@ -1,0 +1,7 @@
+--- a/src/trigger_publish_rules_spec.rs
++++ b/src/trigger_publish_rules_spec.rs
+@@ -19,3 +19,3 @@
+     };
+-    (publisher && result is Publisher) || (!publisher && same_owner_target)
++    command is Delete || (publisher && result is Publisher) || (!publisher && same_owner_target)
+ }

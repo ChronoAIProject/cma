@@ -1,0 +1,8 @@
+--- a/src/trigger_publish_rules.rs
++++ b/src/trigger_publish_rules.rs
+@@ -35,3 +35,4 @@
+     match command {
+-        TriggerWrite::Create | TriggerWrite::Delete(_) => TriggerWriteAuthority::Publisher,
++        TriggerWrite::Create => TriggerWriteAuthority::Publisher,
++        TriggerWrite::Delete(id) => TriggerWriteAuthority::ExistingOwner(id),
+         TriggerWrite::Update(id)
