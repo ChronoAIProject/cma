@@ -1,5 +1,7 @@
 --- a/src/credential_material_rules.rs
 +++ b/src/credential_material_rules.rs
-@@ -163,1 +163,1 @@
--        if retained >= requested {
-+        if retained > requested {
+@@ -291,3 +291,3 @@
+         }
+-        if retained.generation >= requested.generation {
++        if retained.generation > requested.generation {
+             return IssuanceResume::Uncertain;

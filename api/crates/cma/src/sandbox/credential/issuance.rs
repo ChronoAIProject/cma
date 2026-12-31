@@ -6,42 +6,19 @@ use crate::sandbox::worker::credential_rotation::{
 use crate::sandbox::worker::execution::persisted_sandbox_status;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
-pub(crate) use cma_sandbox_ops::credential_material::IssuanceIdentity;
+pub(crate) use cma_sandbox_ops::credential_material::{
+    CredentialIssuance, IssuanceIdentity, IssuanceState,
+};
 use cma_sandbox_ops::credential_material_rules::{
-    issuance_generation_allowed, issuance_operation_allowed, issuance_resume,
-    CredentialIssuanceOperation, IssuanceResume,
+    issuance_generation_allowed, issuance_operation_allowed, CredentialIssuanceOperation,
+    IssuanceResume,
 };
 #[cfg(test)]
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::RepositoryCredentialRequirement;
 use layer2_core::ServiceId;
-use serde::{Deserialize, Serialize};
 
 mod mint_result;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum IssuanceState {
-    Unknown,
-    Accepted,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct CredentialIssuance {
-    pub operation_id: String,
-    pub sandbox_id: SandboxId,
-    pub owner: SubjectId,
-    pub generation: u64,
-    pub identity: IssuanceIdentity,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub owner_authority: Option<layer2_core::sandbox::RetirementAuthorityVersion>,
-    pub original_holder: String,
-    pub original_fence: u64,
-    pub created_at: String,
-    pub next_check_at: String,
-    pub state: IssuanceState,
-}
 
 #[cfg(test)]
 #[derive(Debug, Clone, Copy)]
@@ -231,14 +208,11 @@ impl ManagedSandboxCredentials {
         let operation_id = keys.credential_issuance_key().to_string();
         let previous = custody.issuance(sandbox).await.map_err(custody_error)?;
         if let Some(intent) = &previous {
-            let resume = issuance_resume(
-                intent.owner == sandbox.owner && intent.sandbox_id == sandbox.id,
-                intent.state == IssuanceState::Unknown,
-                matches!(grant, IssuanceGrant::Admitted { .. }),
-                intent.generation,
+            let resume = intent.resume(
+                sandbox,
+                &operation_id,
                 generation,
-                sandbox.credential.key_generation,
-                intent.operation_id == operation_id,
+                matches!(grant, IssuanceGrant::Admitted { .. }),
             );
             match resume {
                 IssuanceResume::Foreign => {

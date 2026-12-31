@@ -1,6 +1,13 @@
 --- a/src/agent_worker/settings_recovery_spec.rs
 +++ b/src/agent_worker/settings_recovery_spec.rs
-@@ -23,3 +23,2 @@
-             (Some(a), Some(b)) => a.delivery == b.delivery
--                && a.sequence == b.sequence
-                 && a.runtime_generation == b.runtime_generation
+@@ -14,3 +14,4 @@
+ ) -> bool {
+-    result <==> match (observed, current) {
++    (observed.is_some() && current.is_some() && observed.unwrap().sequence != current.unwrap().sequence)
++        || (result <==> match (observed, current) {
+         (None, None) => true,
+@@ -23,3 +24,3 @@
+         _ => false,
+-    }
++    })
+ }

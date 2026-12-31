@@ -14,7 +14,7 @@ pub enum SettingsDelivery {
     RuntimeLost,
 }
 
-/// The durable record of an UpdateSettings operation, when there is one.
+/// The durable record of an UpdateSettings operation selected for replay.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct SettingsReplay<'a> {
@@ -26,38 +26,27 @@ pub struct SettingsReplay<'a> {
     pub evidence: [Option<&'a str>; 15],
 }
 
-/// A settings replay in either observation requires the same full operation in both.
+/// If either observation selected a replay, both must select the same full operation.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures same_settings_replay_rule(observed, current, result)))]
 pub fn same_settings_replay(
     observed: Option<SettingsReplay<'_>>,
     current: Option<SettingsReplay<'_>>,
 ) -> bool {
-    use SettingsDelivery::{DispatchFenced, RecoveryRequired};
+    use SettingsDelivery::*;
 
-    let observed_pending = matches!(
-        observed,
-        Some(SettingsReplay {
-            delivery: DispatchFenced | RecoveryRequired,
-            ..
-        })
-    );
-    let current_pending = matches!(
-        current,
-        Some(SettingsReplay {
-            delivery: DispatchFenced | RecoveryRequired,
-            ..
-        })
-    );
-    if !observed_pending && !current_pending {
-        return true;
-    }
-    let (Some(before), Some(after)) = (observed, current) else {
-        return false;
+    let (before, after) = match (observed, current) {
+        (None, None) => return true,
+        (Some(before), Some(after)) => (before, after),
+        _ => return false,
     };
-    // Remaining states cannot agree with a pending state.
     let same_delivery = matches!(
         (before.delivery, after.delivery),
-        (DispatchFenced, DispatchFenced) | (RecoveryRequired, RecoveryRequired)
+        (DispatchFenced, DispatchFenced)
+            | (WriteConfirmed, WriteConfirmed)
+            | (ExecutionObserved, ExecutionObserved)
+            | (PreWriteFailed, PreWriteFailed)
+            | (RecoveryRequired, RecoveryRequired)
+            | (RuntimeLost, RuntimeLost)
     );
     if !same_delivery
         || before.sequence != after.sequence
@@ -70,7 +59,6 @@ pub fn same_settings_replay(
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant index <= 15,
             observed == Some(before), current == Some(after),
-            pending_settings_operation(observed) || pending_settings_operation(current),
             forall|i: int| 0 <= i < index
                 ==> equal_setting_field(#[trigger] before.evidence@[i], after.evidence@[i]),
         decreases 15 - index,

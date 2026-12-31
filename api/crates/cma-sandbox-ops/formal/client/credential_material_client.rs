@@ -1,5 +1,5 @@
 use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
-use cma_sandbox_ops::credential_material::IssuanceIdentity;
+use cma_sandbox_ops::credential_material::{IssuanceIdentity, IssuanceState};
 use cma_sandbox_ops::credential_material_rules::*;
 
 verus! {
@@ -51,6 +51,24 @@ pub fn check_material_owner_rule(observed: &str, owner: &str, source: bool) {
     assert(allowed);
     let refused = material_owner("s", "s", "foreign", "owner", true);
     assert(!refused); // checks material_owner_rule with check_material_owner_rule in credential_material::material_owner_rule
+}
+pub fn check_credential_source_identity_matches_rule(
+    observed: CredentialSourceIdentity, admitted: CredentialSourceIdentity,
+) {
+    let matched = credential_source_identity_matches(observed, admitted);
+    assert(matched == (credential_source_facts(observed) == credential_source_facts(admitted))); // checks credential_source_identity_matches_rule with check_credential_source_identity_matches_rule in credential_material::credential_source_identity_matches_rule
+}
+pub fn check_credential_authority_identity_matches_rule(
+    observed: CredentialAuthorityIdentity, admitted: CredentialAuthorityIdentity,
+) {
+    let matched = credential_authority_identity_matches(observed, admitted);
+    let ghost exact = observed.generation == admitted.generation
+        && observed.provider_key_id@ == admitted.provider_key_id@
+        && observed.provider_state_version == admitted.provider_state_version
+        && observed.issued_at@ == admitted.issued_at@
+        && observed.expires_at@ == admitted.expires_at@
+        && observed.grant_fingerprint@ == admitted.grant_fingerprint@;
+    assert(matched == exact); // checks credential_authority_identity_matches_rule with check_credential_authority_identity_matches_rule in credential_material::credential_authority_identity_matches_rule
 }
 pub fn check_image_credential_identity_rule(
     observed: ImageCredentialIdentity,
@@ -142,13 +160,31 @@ pub fn check_retirement_verdict_rule(unchanged: bool, replaceable: bool, legacy:
     let verdict = retirement_verdict(false, false, true);
     assert(verdict is RenewObserved); // checks retirement_verdict_rule with check_retirement_verdict_rule in credential_material::retirement_verdict_rule
 }
-pub fn check_issuance_resume_rule(retained: u64, requested: u64, published: u64) {
-    let result = issuance_resume(true, true, true, retained, requested, published, true);
-    assert(retained >= requested ==> result is Uncertain);
-    let result = issuance_resume(true, false, true, 7, 7, 6, true);
-    assert(result is Replay);
-    let result = issuance_resume(true, true, true, 7, 7, 7, true);
-    assert(result is Uncertain); // checks issuance_resume_rule with check_issuance_resume_rule in credential_material::issuance_resume_rule
+pub fn check_issuance_resume_rule(
+    retained: IssuanceResumeIdentity, requested: IssuanceResumeIdentity, published: u64,
+) {
+    let ghost owned = retained.owner@ == requested.owner@ && retained.sandbox@ == requested.sandbox@;
+    let ghost same_operation = retained.operation@ == requested.operation@;
+    let retained_generation = retained.generation;
+    let requested_generation = requested.generation;
+    let result = issuance_resume(retained, requested, IssuanceState::Unknown, true, published);
+    assert(!owned ==> result is Foreign);
+    assert(owned && retained_generation > requested_generation ==> result is Uncertain);
+    assert(owned && retained_generation < requested_generation && retained_generation <= published ==> result is New);
+    assert(owned && same_operation && retained_generation == requested_generation ==> result is Uncertain); // checks issuance_resume_rule with check_issuance_resume_rule in credential_material::issuance_resume_rule
+
+    let replay = issuance_resume(
+        IssuanceResumeIdentity { owner: "o", sandbox: "s", operation: "first", generation: 7 },
+        IssuanceResumeIdentity { owner: "o", sandbox: "s", operation: "first", generation: 7 },
+        IssuanceState::Accepted, true, 6,
+    );
+    assert(replay is Replay);
+    let unpublished = issuance_resume(
+        IssuanceResumeIdentity { owner: "o", sandbox: "s", operation: "first", generation: 7 },
+        IssuanceResumeIdentity { owner: "o", sandbox: "s", operation: "next", generation: 8 },
+        IssuanceState::Accepted, true, 6,
+    );
+    assert(unpublished is Uncertain);
 }
 pub fn check_issuance_scope_current_rule(issued: u64, floor: u64, scope: bool) {
     let result = issuance_scope_current(issued, floor, scope);
@@ -195,13 +231,33 @@ pub fn check_mint_write_disposition_rule(write: &Result<bool, u8>) {
     };
     assert(disposition == expected); // checks mint_write_disposition_rule with check_mint_write_disposition_rule in credential_material::mint_write_disposition_rule
 }
-pub fn check_mint_result_matches_rule(observed: &str, owner: &str, source: bool, authority: bool, route: bool, material: bool) {
-    let result = mint_result_matches(observed, owner, source, authority, route, material);
-    assert(result ==> observed@ == owner@ && source && authority && route && material);
-    let result = mint_result_matches("owner", "owner", true, true, true, true);
-    assert(result);
-    let result = mint_result_matches("owner", "owner", true, true, true, false);
-    assert(!result); // checks mint_result_matches_rule with check_mint_result_matches_rule in credential_material::mint_result_matches_rule
+pub fn check_mint_route_identity_matches_rule(
+    observed: Option<MintRouteIdentity>, admitted: Option<MintRouteIdentity>,
+) {
+    let ghost complete = match (&observed, &admitted) {
+        (Some(left), Some(right)) => {
+            &&& left.catalog@ == right.catalog@
+            &&& left.service@ == right.service@
+            &&& mint_repository_facts(&left.repository) == mint_repository_facts(&right.repository)
+            &&& left.alternatives@.len() == right.alternatives@.len()
+            &&& forall |i: int| 0 <= i < right.alternatives@.len() ==>
+                #[trigger] mint_alternative_facts(&right.alternatives@[i])
+                    == mint_alternative_facts(&left.alternatives@[i])
+        },
+        (None, None) => true,
+        _ => false,
+    };
+    let result = mint_route_identity_matches(observed, admitted);
+    assert(result == complete); // checks mint_route_identity_matches_rule with check_mint_route_identity_matches_rule in credential_material::mint_route_identity_matches_rule
+}
+pub fn check_mint_result_matches_rule(observed: MintMaterialIdentity, admitted: MintMaterialIdentity) {
+    let ghost exact = observed.owner@ == admitted.owner@
+        && observed.value@ == admitted.value@
+        && credential_source_facts(observed.source) == credential_source_facts(admitted.source)
+        && credential_authority_facts(observed.authority) == credential_authority_facts(admitted.authority)
+        && mint_route_identity_matches_rule(&observed.route, &admitted.route, true);
+    let result = mint_result_matches(observed, admitted);
+    assert(result == exact); // checks mint_result_matches_rule with check_mint_result_matches_rule in credential_material::mint_result_matches_rule
 }
 pub fn check_rejected_mint_refusal_rule(status: u16) {
     let result = rejected_mint_refusal(status);

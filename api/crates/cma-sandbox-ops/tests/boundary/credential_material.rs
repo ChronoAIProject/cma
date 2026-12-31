@@ -1,6 +1,7 @@
 use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
-use cma_sandbox_ops::credential_material::IssuanceIdentity;
+use cma_sandbox_ops::credential_material::{CredentialIssuance, IssuanceIdentity, IssuanceState};
 use cma_sandbox_ops::credential_material_rules::*;
+use layer3_adapter::{GithubRepositoryScopeNeed, PlatformServiceRoute};
 
 #[test]
 fn github_connection_matches_rule() {
@@ -289,16 +290,148 @@ fn retirement_verdict_rule() {
 #[test]
 fn issuance_resume_rule() {
     use IssuanceResume::*;
-    assert_eq!(issuance_resume(false, true, false, 7, 7, 6, true), Foreign);
-    assert_eq!(issuance_resume(true, true, false, 7, 7, 6, false), Observe);
-    assert_eq!(issuance_resume(true, true, true, 7, 7, 7, true), Uncertain);
+    use IssuanceState::{Accepted, Unknown};
+
+    let identity = |owner, sandbox, operation, generation| IssuanceResumeIdentity {
+        owner,
+        sandbox,
+        operation,
+        generation,
+    };
+    let requested = |generation| identity("owner", "sbx_a", "operation", generation);
     assert_eq!(
-        issuance_resume(true, false, true, 7, 7, 6, false),
+        issuance_resume(
+            identity("other", "sbx_a", "operation", 7),
+            requested(7),
+            Unknown,
+            false,
+            6
+        ),
+        Foreign
+    );
+    assert_eq!(
+        issuance_resume(
+            identity("owner", "sbx_b", "operation", 7),
+            requested(7),
+            Accepted,
+            true,
+            6
+        ),
+        Foreign
+    );
+    assert_eq!(
+        issuance_resume(requested(7), requested(7), Unknown, false, 6),
+        Observe
+    );
+    assert_eq!(
+        issuance_resume(requested(7), requested(7), Unknown, true, 7),
         Uncertain
     );
-    assert_eq!(issuance_resume(true, false, true, 7, 7, 6, true), Replay);
-    assert_eq!(issuance_resume(true, false, true, 7, 8, 6, true), Uncertain);
-    assert_eq!(issuance_resume(true, false, true, 7, 8, 7, true), New);
+    assert_eq!(
+        issuance_resume(
+            identity("owner", "sbx_a", "other", 7),
+            requested(7),
+            Accepted,
+            true,
+            6
+        ),
+        Uncertain
+    );
+    assert_eq!(
+        issuance_resume(requested(7), requested(7), Accepted, true, 6),
+        Replay
+    );
+    assert_eq!(
+        issuance_resume(requested(7), requested(8), Accepted, true, 6),
+        Uncertain
+    );
+    assert_eq!(
+        issuance_resume(requested(7), requested(8), Accepted, true, 7),
+        New
+    );
+    assert_eq!(
+        issuance_resume(requested(7), requested(8), Unknown, true, 7),
+        New
+    );
+}
+
+#[test]
+fn issuance_record_keeps_durable_wire_forms() {
+    let legacy = serde_json::json!({
+        "operation_id": "operation",
+        "sandbox_id": "sbx_a",
+        "owner": "owner",
+        "generation": 7,
+        "identity": {"kind": "legacy_unobserved"},
+        "original_holder": "member",
+        "original_fence": 12,
+        "created_at": "2026-12-31T02:00:00Z",
+        "next_check_at": "2026-12-31T02:00:30Z",
+        "state": "unknown",
+    });
+    let record = serde_json::from_value::<CredentialIssuance>(legacy.clone()).unwrap();
+    assert_eq!(record.state, IssuanceState::Unknown);
+    assert!(record.owner_authority.is_none());
+    assert_eq!(serde_json::to_value(record).unwrap(), legacy);
+
+    let mut prepared = legacy;
+    prepared["identity"] = serde_json::json!({
+        "kind": "prepared",
+        "provider_identity": "issuer",
+        "request_digest": "digest",
+    });
+    prepared["owner_authority"] = serde_json::json!({
+        "grant": ([4_u8; 16]),
+        "scope": ([5_u8; 32]),
+        "granted_at_ms": 100,
+        "token_generation": 2,
+    });
+    prepared["state"] = serde_json::json!("accepted");
+    let record = serde_json::from_value::<CredentialIssuance>(prepared.clone()).unwrap();
+    assert_eq!(record.state, IssuanceState::Accepted);
+    assert_eq!(serde_json::to_value(record).unwrap(), prepared);
+
+    prepared["unknown_field"] = serde_json::json!(true);
+    assert!(serde_json::from_value::<CredentialIssuance>(prepared).is_err());
+}
+
+#[test]
+fn issuance_resume_reads_the_retained_record_and_live_sandbox() {
+    use IssuanceResume::{Foreign, New, Observe, Replay, Uncertain};
+
+    let (mut sandbox, _) = super::runtime_authority_fixture();
+    sandbox.credential.key_generation = 6;
+    let mut record = CredentialIssuance {
+        operation_id: "original".into(),
+        sandbox_id: sandbox.id.clone(),
+        owner: sandbox.owner.clone(),
+        generation: 7,
+        identity: IssuanceIdentity::LegacyUnobserved,
+        owner_authority: None,
+        original_holder: "holder".into(),
+        original_fence: 12,
+        created_at: "2026-12-31T02:00:00Z".into(),
+        next_check_at: "2026-12-31T02:00:30Z".into(),
+        state: IssuanceState::Unknown,
+    };
+    assert_eq!(record.resume(&sandbox, "original", 7, true), Uncertain);
+    assert_eq!(record.resume(&sandbox, "original", 7, false), Observe);
+    assert_eq!(record.resume(&sandbox, "successor", 8, true), Uncertain);
+
+    record.state = IssuanceState::Accepted;
+    assert_eq!(record.resume(&sandbox, "original", 7, true), Replay);
+    assert_eq!(record.resume(&sandbox, "foreign", 7, true), Uncertain);
+    assert_eq!(record.resume(&sandbox, "foreign", 7, false), Replay);
+    assert_eq!(record.resume(&sandbox, "successor", 8, true), Uncertain);
+    sandbox.credential.key_generation = record.generation;
+    assert_eq!(record.resume(&sandbox, "successor", 8, true), New);
+
+    let mut foreign = record.clone();
+    foreign.sandbox_id.0.push_str("-other");
+    assert_eq!(foreign.resume(&sandbox, "original", 7, true), Foreign);
+    foreign.sandbox_id = record.sandbox_id.clone();
+    foreign.owner.0.push_str("-other");
+    assert_eq!(foreign.resume(&sandbox, "original", 7, true), Foreign);
 }
 
 #[test]
@@ -393,21 +526,280 @@ fn mint_write_disposition_rule() {
 
 #[test]
 fn mint_result_matches_rule() {
-    assert!(mint_result_matches(
-        "owner", "owner", true, true, true, true
+    let alternatives = [];
+    let admitted = || MintMaterialIdentity {
+        owner: "owner",
+        source: CredentialSourceIdentity::Managed,
+        authority: CredentialAuthorityIdentity {
+            generation: 3,
+            provider_key_id: "provider",
+            provider_state_version: 2,
+            issued_at: "created",
+            expires_at: "expires",
+            grant_fingerprint: "grant",
+        },
+        route: Some(MintRouteIdentity {
+            service: "github",
+            catalog: "catalog",
+            alternatives: &alternatives,
+            repository: None,
+        }),
+        value: "fixture-value",
+    };
+    assert!(mint_result_matches(admitted(), admitted()));
+    assert!(!mint_result_matches(
+        MintMaterialIdentity {
+            owner: "foreign",
+            ..admitted()
+        },
+        admitted(),
+    ));
+    let mut changed = admitted();
+    changed.authority.generation = 4;
+    assert!(!mint_result_matches(changed, admitted()));
+    assert!(!mint_result_matches(
+        MintMaterialIdentity {
+            route: None,
+            ..admitted()
+        },
+        admitted(),
     ));
     assert!(!mint_result_matches(
-        "foreign", "owner", true, true, true, true
+        MintMaterialIdentity {
+            value: "other-value",
+            ..admitted()
+        },
+        admitted(),
     ));
     assert!(!mint_result_matches(
-        "owner", "owner", true, false, true, true
+        MintMaterialIdentity {
+            source: CredentialSourceIdentity::Provided { digest: "supplied" },
+            ..admitted()
+        },
+        admitted(),
     ));
-    assert!(!mint_result_matches(
-        "owner", "owner", true, true, false, true
+}
+
+#[test]
+fn mint_readback_compares_the_stored_records() {
+    use cma_auth::SecretValue;
+    use cma_sandbox_ops::credential_material::CredentialMaterial;
+    use layer2_core::sandbox::{SandboxCredentialAuthority, SandboxCredentialSource};
+    use layer2_core::{SandboxId, SubjectId};
+    use layer3_adapter::{GithubCredentialRoute, GithubRepositoryScope};
+
+    let recorded = CredentialMaterial {
+        sandbox_id: SandboxId("sandbox".into()),
+        owner: SubjectId("owner".into()),
+        source: SandboxCredentialSource::Binding {
+            binding_id: "connection".into(),
+            tool_endpoint: None,
+        },
+        authority: SandboxCredentialAuthority {
+            generation: 3,
+            provider_key_id: "provider".into(),
+            provider_state_version: 2,
+            issued_at: "created".into(),
+            expires_at: "expires".into(),
+            grant_fingerprint: "grant".into(),
+        },
+        github_route: Some(GithubCredentialRoute {
+            service_id: "api-github".into(),
+            catalog_id: "catalog".into(),
+            other_services: vec![PlatformServiceRoute {
+                service_id: "api-secondary".into(),
+                slug: "secondary".into(),
+                catalog_id: None,
+            }],
+            repository_scope: Some(GithubRepositoryScope {
+                repository: "owner/repository".into(),
+                required_scope: GithubRepositoryScopeNeed::Repo,
+                manage_url: "https://example.test/manage".into(),
+            }),
+        }),
+        value: SecretValue::new("fixture-minted-value".into()),
+    };
+    assert!(recorded.matches_mint(&recorded.clone()));
+    let mut changed = recorded.clone();
+    changed.github_route.as_mut().unwrap().other_services[0].catalog_id = Some(String::new());
+    assert!(!recorded.matches_mint(&changed));
+    let mut changed = recorded.clone();
+    changed
+        .github_route
+        .as_mut()
+        .unwrap()
+        .repository_scope
+        .as_mut()
+        .unwrap()
+        .manage_url = "https://example.test/other".into();
+    assert!(!recorded.matches_mint(&changed));
+    let mut changed = recorded.clone();
+    changed.source = SandboxCredentialSource::Binding {
+        binding_id: "connection".into(),
+        tool_endpoint: Some(String::new()),
+    };
+    assert!(!recorded.matches_mint(&changed));
+    let mut changed = recorded.clone();
+    changed.authority.grant_fingerprint = "other".into();
+    assert!(!recorded.matches_mint(&changed));
+    let mut changed = recorded.clone();
+    changed.value = SecretValue::new("fixture-other-value".into());
+    assert!(!recorded.matches_mint(&changed));
+}
+
+#[test]
+fn credential_source_identity_matches_rule() {
+    use CredentialSourceIdentity::{Binding, Managed, ManagedConnection, Provided};
+
+    assert!(credential_source_identity_matches(Managed, Managed));
+    assert!(!credential_source_identity_matches(
+        Managed,
+        Provided { digest: "one" }
     ));
-    assert!(!mint_result_matches(
-        "owner", "owner", true, true, true, false
+    assert!(!credential_source_identity_matches(
+        Provided { digest: "one" },
+        Provided { digest: "two" },
     ));
+    assert!(!credential_source_identity_matches(
+        Binding {
+            id: "binding",
+            endpoint: Some("first")
+        },
+        Binding {
+            id: "binding",
+            endpoint: Some("second")
+        },
+    ));
+    assert!(!credential_source_identity_matches(
+        Binding {
+            id: "binding",
+            endpoint: None
+        },
+        Binding {
+            id: "binding",
+            endpoint: Some("")
+        },
+    ));
+    assert!(!credential_source_identity_matches(
+        ManagedConnection {
+            service: "github",
+            connection: "id",
+            repository: "one",
+            public_repository: true
+        },
+        ManagedConnection {
+            service: "github",
+            connection: "id",
+            repository: "one",
+            public_repository: false
+        },
+    ));
+}
+
+#[test]
+fn credential_authority_identity_matches_rule() {
+    let admitted = CredentialAuthorityIdentity {
+        generation: 3,
+        provider_key_id: "provider",
+        provider_state_version: 2,
+        issued_at: "created",
+        expires_at: "expires",
+        grant_fingerprint: "grant",
+    };
+    assert!(credential_authority_identity_matches(admitted, admitted));
+    for observed in [
+        CredentialAuthorityIdentity {
+            generation: 4,
+            ..admitted
+        },
+        CredentialAuthorityIdentity {
+            provider_key_id: "other",
+            ..admitted
+        },
+        CredentialAuthorityIdentity {
+            provider_state_version: 1,
+            ..admitted
+        },
+        CredentialAuthorityIdentity {
+            issued_at: "earlier",
+            ..admitted
+        },
+        CredentialAuthorityIdentity {
+            expires_at: "later",
+            ..admitted
+        },
+        CredentialAuthorityIdentity {
+            grant_fingerprint: "other",
+            ..admitted
+        },
+    ] {
+        assert!(!credential_authority_identity_matches(observed, admitted));
+    }
+}
+
+#[test]
+fn mint_route_identity_matches_rule() {
+    let first = PlatformServiceRoute {
+        service_id: "first".into(),
+        slug: "service-one".into(),
+        catalog_id: None,
+    };
+    let second = PlatformServiceRoute {
+        service_id: "second".into(),
+        slug: "service-two".into(),
+        catalog_id: Some("second-catalog".into()),
+    };
+    let alternatives = [first.clone(), second.clone()];
+    let reversed = [second, first];
+    let route = || MintRouteIdentity {
+        service: "github",
+        catalog: "github-catalog",
+        alternatives: &alternatives,
+        repository: Some(MintRepositoryIdentity {
+            repository: "owner/repository",
+            required_scope: GithubRepositoryScopeNeed::Repo,
+            manage_url: "https://example.test/manage",
+        }),
+    };
+    assert!(mint_route_identity_matches(None, None));
+    assert!(mint_route_identity_matches(Some(route()), Some(route())));
+    assert!(!mint_route_identity_matches(
+        Some(MintRouteIdentity {
+            catalog: "other-catalog",
+            ..route()
+        }),
+        Some(route()),
+    ));
+    assert!(!mint_route_identity_matches(
+        Some(MintRouteIdentity {
+            alternatives: &reversed,
+            ..route()
+        }),
+        Some(route()),
+    ));
+    assert!(!mint_route_identity_matches(
+        Some(MintRouteIdentity {
+            alternatives: &alternatives[..1],
+            ..route()
+        }),
+        Some(route()),
+    ));
+    assert!(!mint_route_identity_matches(
+        Some(MintRouteIdentity {
+            repository: None,
+            ..route()
+        }),
+        Some(route()),
+    ));
+    let mut wrong_scope = route();
+    wrong_scope.repository.as_mut().unwrap().required_scope = GithubRepositoryScopeNeed::PublicRepo;
+    assert!(!mint_route_identity_matches(
+        Some(wrong_scope),
+        Some(route())
+    ));
+    let mut wrong_url = route();
+    wrong_url.repository.as_mut().unwrap().manage_url = "https://example.test/other";
+    assert!(!mint_route_identity_matches(Some(wrong_url), Some(route())));
 }
 
 #[test]

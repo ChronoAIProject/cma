@@ -836,21 +836,30 @@ mod skill_cases {
 
     #[test]
     fn settings_recovery_refuses_a_changed_pending_operation() {
+        use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
         use cma_sandbox_ops::agent_worker::connection_recovery_progress::same_recovery_observation;
-        use layer2_core::sandbox::{AgentOperationDelivery, AgentOperationIntent, AgentOperationRecord};
+        use layer2_core::sandbox::{
+            AgentOperationDelivery, AgentOperationFailure, AgentOperationIntent, AgentOperationRecord,
+        };
 
         let mut pending = fixture_agent();
         let desired = pending.settings();
         let mut previous = desired.clone();
         previous.permission_mode = PermissionLevel::Guarded;
         pending.conversation.settings = Some(desired.clone());
-        pending.conversation.operation = Some(AgentOperationRecord::new(
-            1,
-            1,
-            1,
-            AgentOperationIntent::UpdateSettings { settings: desired, previous: Some(previous) },
-            pending.created_at.clone(),
-        ).unwrap());
+        pending.conversation.operation = Some(
+            AgentOperationRecord::new(
+                1,
+                1,
+                1,
+                AgentOperationIntent::UpdateSettings {
+                    settings: desired,
+                    previous: Some(previous),
+                },
+                pending.created_at.clone(),
+            )
+            .unwrap(),
+        );
 
         assert!(same_recovery_observation(&pending, &pending));
         let mut changed = pending.clone();
@@ -858,8 +867,10 @@ mod skill_cases {
         assert!(!same_recovery_observation(&pending, &changed));
 
         let mut changed = pending.clone();
-        if let AgentOperationIntent::UpdateSettings { previous: Some(previous), .. } =
-            &mut changed.conversation.operation.as_mut().unwrap().intent
+        if let AgentOperationIntent::UpdateSettings {
+            previous: Some(previous),
+            ..
+        } = &mut changed.conversation.operation.as_mut().unwrap().intent
         {
             previous.system_prompt = Some("different confirmed prompt".into());
         } else {
@@ -868,13 +879,120 @@ mod skill_cases {
         assert!(!same_recovery_observation(&pending, &changed));
 
         let mut settled = pending.clone();
-        settled.conversation.operation.as_mut().unwrap().state = AgentOperationDelivery::ExecutionObserved;
+        settled.conversation.operation.as_mut().unwrap().state =
+            AgentOperationDelivery::ExecutionObserved;
         let mut no_operation = settled.clone();
         no_operation.conversation.operation = None;
 
         assert!(!same_recovery_observation(&pending, &settled));
         assert!(!same_recovery_observation(&settled, &pending));
         assert!(same_recovery_observation(&settled, &no_operation));
+
+        let mut recovery = pending.clone();
+        let record = recovery.conversation.operation.as_mut().unwrap();
+        const STAMP: &str = "2026-09-05T00:01:00Z";
+        record.state = AgentOperationDelivery::RecoveryRequired;
+        record.write_confirmed_at = Some(STAMP.into());
+        record.failed_at = Some(STAMP.into());
+        record.failure = Some(AgentOperationFailure::new("interrupted", "write lost", STAMP).unwrap());
+        record.validate().unwrap();
+        assert!(same_recovery_observation(&recovery, &recovery));
+        assert!(!same_recovery_observation(&pending, &recovery));
+        assert!(!same_recovery_observation(&recovery, &pending));
+
+        let mut other_intent = pending.clone();
+        other_intent.conversation.operation.as_mut().unwrap().intent = AgentOperationIntent::Interrupt;
+        assert!(!same_recovery_observation(&other_intent, &pending));
+        assert!(!same_recovery_observation(&pending, &other_intent));
+        assert!(same_recovery_observation(&other_intent, &no_operation));
+
+        for state in [
+            AgentOperationDelivery::WriteConfirmed,
+            AgentOperationDelivery::ExecutionObserved,
+            AgentOperationDelivery::PreWriteFailed,
+            AgentOperationDelivery::RuntimeLost,
+        ] {
+            let mut nonpending = recovery.clone();
+            nonpending.conversation.operation.as_mut().unwrap().state = state;
+            assert!(
+                same_recovery_observation(&nonpending, &no_operation),
+                "{state:?}"
+            );
+            assert!(
+                !same_recovery_observation(&nonpending, &recovery),
+                "{state:?}"
+            );
+            assert!(
+                !same_recovery_observation(&recovery, &nonpending),
+                "{state:?}"
+            );
+        }
+
+        type RecordChange = fn(&mut AgentOperationRecord);
+        let field_changes: [(&str, RecordChange); 10] = [
+            ("sequence", |record| record.sequence += 1),
+            ("runtime generation", |record| {
+                record.runtime_generation += 1
+            }),
+            ("turn sequence", |record| record.turn_sequence += 1),
+            ("dispatch time", |record| {
+                record.dispatch_fenced_at = STAMP.into()
+            }),
+            ("write confirmation time", |record| {
+                record.write_confirmed_at = None
+            }),
+            ("observation time", |record| {
+                record.execution_observed_at = Some(STAMP.into())
+            }),
+            ("failure time", |record| record.failed_at = None),
+            ("failure code", |record| {
+                record.failure.as_mut().unwrap().code.push('!')
+            }),
+            ("failure detail", |record| {
+                record.failure.as_mut().unwrap().detail.push('!')
+            }),
+            ("failure occurrence", |record| {
+                record.failure.as_mut().unwrap().occurred_at.push('!')
+            }),
+        ];
+        for (field, change) in field_changes {
+            let mut changed = recovery.clone();
+            change(changed.conversation.operation.as_mut().unwrap());
+            assert!(!same_recovery_observation(&recovery, &changed), "{field}");
+        }
+
+        let mut legacy = recovery.clone();
+        let AgentOperationIntent::UpdateSettings { previous, .. } =
+            &mut legacy.conversation.operation.as_mut().unwrap().intent
+        else {
+            panic!("the fixture records previous settings");
+        };
+        *previous = None;
+        assert!(same_recovery_observation(&legacy, &legacy));
+        assert!(!same_recovery_observation(&legacy, &recovery));
+        assert!(!same_recovery_observation(&recovery, &legacy));
+
+        let mut changed = legacy.clone();
+        let AgentOperationIntent::UpdateSettings { settings, .. } =
+            &mut changed.conversation.operation.as_mut().unwrap().intent
+        else {
+            panic!("the fixture records desired settings");
+        };
+        settings.model.push_str("-replacement");
+        assert!(!same_recovery_observation(&legacy, &changed));
+
+        let lease =
+            ActiveOpLease::successor(None, "turn".into(), MajorOpKind::Turn, "member".into(), 0)
+                .unwrap();
+        let mut leased = recovery.clone();
+        leased.hydrate_operation_lease(Some(lease.clone()));
+        assert!(same_recovery_observation(&leased, &leased));
+        assert!(!same_recovery_observation(&leased, &recovery));
+        let mut different_lease = lease;
+        different_lease.op_id = "other-turn".into();
+        let mut changed = leased.clone();
+        changed.hydrate_operation_lease(Some(different_lease));
+        assert!(!same_recovery_observation(&leased, &changed));
     }
 
     #[test]
