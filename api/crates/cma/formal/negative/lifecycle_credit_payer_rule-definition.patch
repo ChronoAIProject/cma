@@ -1,0 +1,9 @@
+--- a/src/store/credit_admission_rules_spec.rs
++++ b/src/store/credit_admission_rules_spec.rs
+@@ -11,5 +11,5 @@
+ ) -> bool {
+     match parent {
+-        Some(id) => payer == LifecycleCreditPayer::Parent(id),
++        Some(_) => true,
+         None => payer == LifecycleCreditPayer::Owner(owner),
+     }

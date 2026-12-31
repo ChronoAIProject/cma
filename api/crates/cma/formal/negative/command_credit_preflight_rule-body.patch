@@ -1,0 +1,9 @@
+--- a/src/store/credit_admission_rules.rs
++++ b/src/store/credit_admission_rules.rs
+@@ -34,5 +34,5 @@
+         AgentOperationKind::Interrupt => false,
+         _ => match receipt {
+-            Some(Ok(Some(_))) => false,
++            Some(Ok(Some(_))) => true,
+             _ => true,
+         },

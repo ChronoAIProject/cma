@@ -17,6 +17,7 @@ use layer2_core::{SandboxId, StoreError};
 use mongodb::bson::Document;
 use mongodb::{Client, ClientSession, Collection};
 
+use super::credit_admission_rules::{new_credit_verdict, NewCreditRefusal};
 use super::outbox_debts::UnbindTarget;
 use super::sandbox_mongo::MongoSandboxStore;
 
@@ -79,23 +80,26 @@ impl MongoTriggerDefinitionStore {
             .flatten()
     }
 
-    // formal: blocked — MongoDB session read delegates to the Usage may_start rule.
+    // formal: core — Use the shared admission verdict on the actual Launch session result or disabled port. | store::credit_admission_rules::new_credit_verdict
     async fn check_launch_credit(
         &self,
         session: &mut ClientSession,
         payer: &SubjectId,
         credit: Option<&CreditPreflight>,
     ) -> mongodb::error::Result<Result<(), LaunchStoreError>> {
-        let Some(store) = self.credit_store.get() else {
-            return Ok(Ok(()));
+        let observed = match self.credit_store.get() {
+            Some(store) => Some(store.read_credit_admission(session, payer, credit).await),
+            None => None,
         };
-        let verdict = store.read_credit_admission(session, payer, credit).await?;
         Ok(
-            super::sandbox_mongo::credit_result(verdict).map_err(|error| match error {
-                layer2_core::sandbox::store::SandboxStoreError::CreditRestricted => {
-                    LaunchStoreError::CreditRestricted
-                }
-                other => LaunchStoreError::Unavailable(other.to_string()),
+            new_credit_verdict(observed)?.map_err(|refusal| match refusal {
+                NewCreditRefusal::Restricted => LaunchStoreError::CreditRestricted,
+                NewCreditRefusal::Unavailable => LaunchStoreError::Unavailable(
+                    layer2_core::sandbox::store::SandboxStoreError::Unavailable(
+                        "owner credit standing is unavailable".into(),
+                    )
+                    .to_string(),
+                ),
             }),
         )
     }

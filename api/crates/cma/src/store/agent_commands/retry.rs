@@ -2,10 +2,11 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use crate::store::credit_admission_rules::command_credit_preflight;
 use crate::store::transaction_terminal::{GuardedSession, GuardedTerminal as _};
 use cma_core_store::credit_standing::CreditPreflight;
 use layer2_core::sandbox::agent_io::{
-    current_outer_completion_needs_fallback, current_outer_operation_completion, AgentCommand,
+    current_outer_completion_needs_fallback, current_outer_operation_completion,
     CommandLedgerError, CommandReservation, CommandReservationResult, OuterOperationCompletion,
 };
 use layer2_core::OperationClaim;
@@ -228,25 +229,24 @@ impl CommandAdmissionRetries {
     }
 }
 
-// formal: blocked — MongoDB supplies the scope-key observation. The reservation
-// transaction still calls CommandReservation::replay on the authenticated row.
+// formal: core — Apply the command kind and actual receipt lookup before reading the original Sandbox. | store::credit_admission_rules::command_credit_preflight
 pub(super) async fn credit_preflight(
     store: &MongoSandboxStore,
     request: &CommandReservation,
 ) -> Option<CreditPreflight> {
     store.credit_standing()?;
-    if request.envelope.command == AgentCommand::Interrupt {
+    let kind = request.envelope.command.kind();
+    if !command_credit_preflight::<Document, Error>(kind, None) {
         return None;
     }
     // A known receipt cannot need NyxID. This read only avoids external I/O.
     // The reservation transaction still qualifies replay and any fresh write.
-    if store
+    let receipt = store
         .agent_commands
         .find_one(doc! { "scope": request.scope(), "key_sha256": &request.key_sha256 })
         .projection(doc! { "_id": 1 })
-        .await
-        .is_ok_and(|row| row.is_some())
-    {
+        .await;
+    if !command_credit_preflight(kind, Some(receipt)) {
         return None;
     }
     store
