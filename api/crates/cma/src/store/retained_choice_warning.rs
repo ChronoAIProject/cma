@@ -16,7 +16,6 @@ use super::sandbox_mongo::{
 use super::transaction_terminal::{with_member_permit, GuardedTerminal};
 
 mod rules;
-pub(crate) use rules::restore_choices_on_native_reopen;
 use rules::ObservationOutcome;
 
 pub(super) const FIELD: &str = "retained_choice_warning_v1";

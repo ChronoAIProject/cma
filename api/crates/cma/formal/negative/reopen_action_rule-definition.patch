@@ -1,0 +1,7 @@
+--- a/src/sandbox/worker/lifecycle/reopen_rules_spec.rs
++++ b/src/sandbox/worker/lifecycle/reopen_rules_spec.rs
+@@ -12,3 +12,3 @@
+         } else {
+-            "update.rollback.restore_reopen_batch"@
++            "update.target.restore_reopen_batch"@
+         })

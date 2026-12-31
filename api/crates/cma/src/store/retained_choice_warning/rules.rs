@@ -205,13 +205,3 @@ pub(super) fn confirmation_update<T>(confirmed: bool, receipt: Option<T>) -> Con
         (false, _) => ConfirmationUpdate::NoOp,
     }
 }
-
-/// A fresh native reopen may apply the choices before publishing an idle writer.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_reopen(reopened, applied, active, result)))]
-pub(crate) fn restore_choices_on_native_reopen(
-    reopened: bool,
-    applied: bool,
-    active: bool,
-) -> bool {
-    reopened && !applied && !active
-}

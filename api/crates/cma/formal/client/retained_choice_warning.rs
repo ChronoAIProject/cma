@@ -6,8 +6,8 @@ mod rules;
 use rules::{
     applied_revision_from_receipt, confirmation_update, confirms_choice_batch, confirms_choices,
     matches_observation, receipt_tag, records_attempt, restart_receipt_matches,
-    restore_choices_on_native_reopen, ChoiceConfirmation, ChoiceIdentity, ConfirmationUpdate,
-    ObservationOutcome, RestartIdentity, RestartSettings,
+    ChoiceConfirmation, ChoiceIdentity, ConfirmationUpdate, ObservationOutcome, RestartIdentity,
+    RestartSettings,
 };
 use vstd::prelude::*;
 verus! {
@@ -42,13 +42,6 @@ fn ownership_and_choices() {
     let replaced = matches_observation(saved, live, ("saved", "high"), ("saved", "high"), 4);
     let edited = matches_observation(saved, saved, ("saved", "high"), ("saved", "low"), 4);
     assert(matching && !replaced && !edited);
-}
-fn revive_freshness() {
-    let first = restore_choices_on_native_reopen(true, false, false);
-    let rejoin = restore_choices_on_native_reopen(true, true, false);
-    let active = restore_choices_on_native_reopen(true, false, true);
-    let old = restore_choices_on_native_reopen(false, false, false);
-    assert(first && !rejoin && !active && !old);
 }
 fn confirmation_is_execution() {
     let did_configure = confirms_choices(ChoiceConfirmation::Settings, true);

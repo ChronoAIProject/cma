@@ -41,7 +41,9 @@ mod initial_runtime;
 mod install_failure;
 mod installing_publication;
 pub(super) mod lifecycle;
-pub(crate) use lifecycle::reopen_owned::belongs_to_sandbox_reopen;
+pub(crate) use lifecycle::reopen_owned::{
+    belongs_to_sandbox_reopen, restore_choices_for_sandbox_reopen,
+};
 #[path = "native_create.rs"]
 pub(crate) mod native_create;
 use cma_sandbox_ops::worker::provision_timing;
