@@ -39,8 +39,7 @@ impl FreshIntent {
         }
     }
 
-    // formal: blocked — std::fs and Serde read the intent. sealed_fresh_intent,
-    // historical_fresh_intent and exact_intent_encoding check the decoded evidence.
+    // formal: core — Apply checked sealed and historical admission before the canonical encoding check over the original bytes. | ledger_descriptor::exact_intent_encoding
     pub(super) fn read(config: &RuntimeConfig) -> Result<Self> {
         let bytes = io::read(&config.state_root.join(super::publication::INTENT))?;
         let intent = match serde_json::from_slice::<SealedFreshIntent<Descriptor>>(&bytes) {
@@ -82,7 +81,7 @@ impl FreshIntent {
         self.database_sha256.as_deref()
     }
 
-    // formal: blocked — Serde encodes the checked fresh_intent_encoding and the original target.
+    // formal: core — Encode the selected format and original target through Serde. | ledger_descriptor::fresh_intent_encoding
     pub(super) fn bytes(&self) -> Result<Vec<u8>> {
         match fresh_intent_encoding(self.database_sha256()) {
             Some(encoding) => serde_json::to_vec(&SealedFreshIntent {
@@ -112,8 +111,7 @@ pub(super) struct ConversionIntent {
 }
 
 impl ConversionIntent {
-    // formal: blocked — std::fs and Serde read the intent. conversion_intent
-    // and exact_intent_encoding check the decoded binding and original bytes.
+    // formal: core — Check the original decoded conversion binding before comparing the canonical bytes. | ledger_descriptor::conversion_intent
     pub(super) fn read(config: &RuntimeConfig) -> Result<Self> {
         let bytes = io::read(
             &config
@@ -162,7 +160,7 @@ pub(super) struct Descriptor {
 }
 
 impl Descriptor {
-    // formal: core — Project RuntimeConfig through fresh_descriptor and retain the original owned store.
+    // formal: core — Project RuntimeConfig and retain the original owned store. | ledger_descriptor::fresh_descriptor
     pub(super) fn new(config: &RuntimeConfig, store: String) -> Result<Self> {
         let descriptor = fresh_descriptor(
             store,
@@ -186,13 +184,11 @@ impl Descriptor {
             predecessor: descriptor.predecessor,
         })
     }
-    // formal: core — Read the retained manifest with filesystem I/O and delegate to Descriptor::decode.
+    // formal: core — Read the retained manifest and delegate to the descriptor decoder. | ledger_descriptor::descriptor_identity_matches
     pub(super) fn load(config: &RuntimeConfig) -> Result<Self> {
         Self::decode(config, &io::read(&config.state_root.join(MANIFEST))?)
     }
-    // formal: blocked — Serde, uuid and std::path decode the observed fields.
-    // descriptor_version, descriptor_predecessor, descriptor_identity_matches,
-    // descriptor_path_matches and descriptor_store_spelling_matches bind them.
+    // formal: core — Bind observed Serde fields, UUID spelling and native paths after version and predecessor admission. | ledger_descriptor::descriptor_identity_matches
     pub(super) fn decode(config: &RuntimeConfig, bytes: &[u8]) -> Result<Self> {
         let descriptor: Self =
             serde_json::from_slice(bytes).map_err(|_| hold_at("descriptor.decode"))?;
@@ -256,9 +252,7 @@ impl Descriptor {
         serde_json::to_vec(self).map_err(|_| hold_at("descriptor.encode"))
     }
 
-    // formal: blocked — rusqlite and Sha256 observe schema and accounting.
-    // historical_generation_matches, historical_schema_field_fits,
-    // historical_schema_digest_matches and unused_historical_ledger check them.
+    // formal: core — Observe SQLite schema and accounting, then apply the historical generation and schema checks before qualifying custody. | ledger_descriptor::unused_historical_ledger
     pub(super) fn verify_historical_fresh(&self, db: &rusqlite::Connection) -> Result<()> {
         if !historical_fresh_intent(self.version)
             || !historical_generation_matches(self.database_generation(db)?, self.born)
@@ -398,9 +392,7 @@ impl Descriptor {
         paths.extend(self.markers(self.born));
         paths
     }
-    // formal: blocked — std::fs supplies the observed contents and names.
-    // barrier_contents and exact_intent_encoding bind the selected bytes.
-    // descriptor_path_matches, barrier_entry_matches and barrier_inventory_matches require isolation.
+    // formal: core — Select the required bytes for each observed path and check its filesystem inventory through the exact marker rules. | ledger_descriptor::barrier_contents
     pub(super) fn verify(&self, paths: impl IntoIterator<Item = PathBuf>) -> Result<()> {
         let bytes = self.bytes()?;
         let historical = self
@@ -462,7 +454,7 @@ impl Descriptor {
         Ok(())
     }
 
-    // formal: blocked — std::fs observes the parent and executes the checked barrier_publication paths.
+    // formal: core — Observe and execute the exact checked directory and marker plan through std::fs. | ledger_descriptor::barrier_publication
     pub(super) fn publish_marker(&self, path: &std::path::Path) -> Result<()> {
         let parent = path
             .parent()
