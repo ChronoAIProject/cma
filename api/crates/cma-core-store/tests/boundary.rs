@@ -1514,6 +1514,7 @@ mod attachment_witness;
 mod control_attempt;
 #[path = "boundary/control_lineage.rs"]
 mod control_lineage;
+#[path = "boundary/control_parents.rs"]
 mod control_parents;
 #[path = "boundary/control_preparation.rs"]
 mod control_preparation;
