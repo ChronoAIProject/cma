@@ -421,19 +421,29 @@ pub(in crate::store) async fn bind(
     if matches!(command.receipt.envelope.command, AgentCommand::Interrupt) {
         super::targeted_control::validate_retained_cancel(&row, &command)?;
     }
-    let credit_reservation = row.get_document("turn_cancel").ok().is_some_and(|cancel| {
-        cancel.contains_key("credit_stop") || cancel.contains_key("credit_stop_dispatch")
-    });
-    let has_credit_fence = credit_fence.is_some();
-    let route = match credit_dispatch_route(credit_reservation, has_credit_fence, None) {
+    let cancel = row.get_document("turn_cancel").ok();
+    let reservation_marker = cancel.is_some_and(|row| row.contains_key("credit_stop"));
+    let dispatch_marker = cancel.is_some_and(|row| row.contains_key("credit_stop_dispatch"));
+    let route = match credit_dispatch_route(
+        reservation_marker,
+        dispatch_marker,
+        credit_fence,
+        None,
+        PartialEq::eq,
+    ) {
         CreditDispatchRoute::ReadReservation => {
             let retained = store
                 .read_credit_interrupt_authority_in_session(&command, session)
                 .await?
                 .map(|authority| authority.into_reservation())
                 .transpose()?;
-            let exact = retained.is_some() && retained.as_ref() == credit_fence;
-            credit_dispatch_route(credit_reservation, has_credit_fence, Some(exact))
+            credit_dispatch_route(
+                reservation_marker,
+                dispatch_marker,
+                credit_fence,
+                Some(retained.as_ref()),
+                PartialEq::eq,
+            )
         }
         route => route,
     };

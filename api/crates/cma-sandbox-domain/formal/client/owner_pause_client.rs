@@ -16,8 +16,10 @@ use cma_sandbox_domain::owner_pause::interrupt_authority::{
     CreditInterruptIdentity, CreditInterruptMarker,
 };
 use cma_sandbox_domain::owner_pause::interrupt_reservation::{
-    credit_interrupt_reservation_step, credit_interrupt_source_count, credit_interrupt_source_matches,
-    CreditInterruptAttempt, CreditInterruptReservationStep, CreditInterruptSourceCount,
+    credit_interrupt_apply_effect, credit_interrupt_personal_policy, credit_interrupt_reservation_step,
+    credit_interrupt_saved_target_matches, credit_interrupt_source_count, credit_interrupt_source_matches,
+    CreditInterruptApplyEffect, CreditInterruptApplyResult, CreditInterruptAttempt,
+    CreditInterruptReservationStep, CreditInterruptSourceCount,
 };
 use cma_sandbox_domain::owner_pause::episode_receipts::{
     credit_episode_evidence, credit_episode_expectations_complete,
@@ -28,7 +30,7 @@ use cma_sandbox_domain::owner_pause::{
     credit_active_turns, credit_interrupt_retryable, credit_interrupt_target_matches, credit_pause_agent_ready,
     credit_drain_step, credit_pause_cause, credit_pause_episode_matches, credit_pause_target_matches, revive_may_write,
     CreditDrainState, CreditDrainStep, CreditInterruptCoordinates, CreditInterruptProgress, CreditInterruptRejection, CreditInterruptSnapshot, CreditPauseCoordinates,
-    CreditPauseSnapshot, CreditInterruptStatus, CreditStopAction, OwnerPauseCause,
+    CreditPauseSnapshot, CreditInterruptStatus, CreditStopAction, CreditStopTarget, OwnerPauseCause,
 };
 use cma_sandbox_domain::owner_pause::source_terminal::{
     credit_source_custody_matches, credit_source_dispatch_matches, credit_source_terminal_result,
@@ -43,6 +45,38 @@ use cma_sandbox_domain::owner_pause::{
 use vstd::prelude::*;
 
 verus! {
+
+fn check_credit_interrupt_saved_target(saved: &CreditStopTarget, requested: &CreditStopTarget, payer: &str, owner: &str) {
+    let matched = credit_interrupt_saved_target_matches(saved, requested, payer, owner);
+    let ghost action_differs = match (&saved.action, &requested.action) {
+        (CreditStopAction::Pause, CreditStopAction::Pause) => false,
+        (
+            CreditStopAction::Interrupt { agent: left, agent_created_at: left_birth, agent_runtime_generation: left_gen, turn: left_turn },
+            CreditStopAction::Interrupt { agent: right, agent_created_at: right_birth, agent_runtime_generation: right_gen, turn: right_turn },
+        ) => left.0@ != right.0@ || left_birth@ != right_birth@ || left_gen != right_gen || left_turn != right_turn,
+        _ => true,
+    };
+    let ghost different = action_differs || saved.sandbox.0@ != requested.sandbox.0@
+        || saved.sandbox_created_at@ != requested.sandbox_created_at@
+        || saved.runtime_generation != requested.runtime_generation || payer@ != owner@;
+    assert(matched == !different); // checks credit_interrupt_saved_target_rule with owner_pause_client::check_credit_interrupt_saved_target in owner_pause::credit_interrupt_replay_requires_exact_target_and_payer
+}
+
+fn check_credit_interrupt_personal_policy(personal: Option<Result<bool, u64>>) {
+    let allowed = credit_interrupt_personal_policy(personal);
+    let ghost refused = personal matches Some(Err(_)) || personal == Some(Ok(false));
+    assert(allowed == !refused); // checks credit_interrupt_personal_policy_rule with owner_pause_client::check_credit_interrupt_personal_policy in owner_pause::credit_interrupt_replay_requires_exact_target_and_payer
+}
+
+fn check_credit_interrupt_apply(result: CreditInterruptApplyResult) {
+    let effect = credit_interrupt_apply_effect(result);
+    let ghost expected = match result {
+        CreditInterruptApplyResult::Existing => CreditInterruptApplyEffect::StagedPending,
+        CreditInterruptApplyResult::NotAdmitted => CreditInterruptApplyEffect::StandingUnconfirmed,
+        _ => CreditInterruptApplyEffect::Corrupt,
+    };
+    assert(effect == expected); // checks credit_interrupt_apply_rule with owner_pause_client::check_credit_interrupt_apply in owner_pause::credit_interrupt_apply_stages_only_a_reserved_command
+}
 
 fn check_credit_source_terminal_result(evidence: Result<Result<bool, u64>, CreditSourceEvidenceError<u64, u64>>) {
     let result = credit_source_terminal_result(evidence);
@@ -401,12 +435,28 @@ fn check_credit_interrupt_retry(
     assert(retry == ((status is Failed) && refused && dispatch_absent && lease_absent && observation_absent && park_absent && cutoff_absent)); // checks credit_interrupt_retry_rule with owner_pause_client::check_credit_interrupt_retry in owner_pause::credit_interrupt_retries_only_an_undispatched_refusal
 }
 
-fn check_credit_dispatch_route(marked: bool, has_fence: bool, exact: Option<bool>) {
-    let route = credit_dispatch_route(marked, has_fence, exact);
-    let ghost expected = match exact {
-        None if marked || has_fence => CreditDispatchRoute::ReadReservation,
+fn equal_dispatch_values(left: &u64, right: &u64) -> (equal: bool)
+    ensures equal == (*left == *right)
+{
+    *left == *right
+}
+
+fn check_credit_dispatch_route<'a>(
+    reservation: bool, dispatch: bool, fence: Option<&'a u64>, retained: Option<Option<&'a u64>>,
+) {
+    let route = credit_dispatch_route(
+        reservation, dispatch, fence, retained,
+        equal_dispatch_values,
+    );
+    let ghost exact = match (fence, retained) {
+        (Some(issued), Some(Some(observed))) => *issued == *observed,
+        _ => false,
+    };
+    let ghost marked = reservation || dispatch;
+    let ghost expected = match retained {
+        None if marked || fence.is_some() => CreditDispatchRoute::ReadReservation,
         None => CreditDispatchRoute::Ordinary,
-        Some(true) if marked && has_fence => CreditDispatchRoute::Credit,
+        Some(_) if marked && exact => CreditDispatchRoute::Credit,
         Some(_) => CreditDispatchRoute::Refuse,
     };
     assert(route == expected); // checks credit_dispatch_route_rule with owner_pause_client::check_credit_dispatch_route in owner_pause::credit_dispatch_requires_the_exact_fence

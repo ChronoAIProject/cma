@@ -78,16 +78,20 @@ pub open spec fn credit_interrupt_retry_rule(
         && (rejection.unwrap() is AuthorityRevoked || rejection.unwrap() is QueueTimeout))
 }
 
-pub open spec fn credit_dispatch_route_rule(
-    marked: bool,
-    has_fence: bool,
-    exact_reservation: Option<bool>,
+pub open spec fn credit_dispatch_route_rule<T>(
+    reservation_marker: bool,
+    dispatch_marker: bool,
+    fence: Option<&T>,
+    retained: Option<Option<&T>>,
     route: CreditDispatchRoute,
 ) -> bool {
-    &&& ((route is Ordinary) <==> (!marked && !has_fence && exact_reservation.is_none()))
-    &&& ((route is ReadReservation) <==> ((marked || has_fence) && exact_reservation.is_none()))
-    &&& ((route is Credit) <==> (marked && has_fence && exact_reservation == Some(true)))
-    &&& ((route is Refuse) <==> (exact_reservation.is_some() && !(marked && has_fence && exact_reservation == Some(true))))
+    let marked = reservation_marker || dispatch_marker;
+    let qualified = marked && (retained matches Some(Some(observed))
+        && fence matches Some(issued) && *observed == *issued);
+    &&& ((route is Ordinary) <==> (!marked && fence.is_none() && retained.is_none()))
+    &&& ((route is ReadReservation) <==> ((marked || fence.is_some()) && retained.is_none()))
+    &&& ((route is Credit) <==> qualified)
+    &&& ((route is Refuse) <==> (retained.is_some() && !qualified))
 }
 
 pub open spec fn credit_dispatch_write_rule(matched: u64, accepted: bool) -> bool {

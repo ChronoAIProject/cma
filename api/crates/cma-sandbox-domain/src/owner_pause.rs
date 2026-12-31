@@ -1,7 +1,7 @@
 //! Credit decisions for owner Pause and retained Revive admission.
 
 use crate::{status::{AgentStatus, SandboxStatus}, OpExecPhase};
-use cma_types::AgentId;
+use cma_types::{AgentId, SandboxId};
 
 pub mod episode_receipts;
 pub mod interrupt_authority;
@@ -9,6 +9,16 @@ pub mod interrupt_reservation;
 pub mod pause_admission;
 pub mod source_terminal;
 pub mod stop_commit;
+
+/// A stop is scoped to the observed runtime and, for an interrupt, its exact turn.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CreditStopTarget {
+    pub sandbox: SandboxId,
+    pub sandbox_created_at: String,
+    pub runtime_generation: u64,
+    pub action: CreditStopAction,
+}
 
 /// The action authorized against the exact observed Sandbox runtime.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -210,16 +220,34 @@ pub enum CreditDispatchRoute {
 }
 
 // Rule — Once either side requires credit authorization, dispatch requires the exact durable reservation and its issued fence.
-#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures credit_dispatch_route_rule(marked, has_fence, exact_reservation, route)))]
-pub fn credit_dispatch_route(
-    marked: bool,
-    has_fence: bool,
-    exact_reservation: Option<bool>,
+#[cfg_attr(verus_keep_ghost, verus_spec(route =>
+    requires
+        match (fence, retained) {
+            (Some(issued), Some(Some(observed))) => equal.requires((observed, issued))
+                && (forall|result: bool| equal.ensures((observed, issued), result)
+                    ==> result == (*observed == *issued)),
+            _ => true,
+        },
+    ensures credit_dispatch_route_rule(reservation_marker, dispatch_marker, fence, retained, route),
+))]
+pub fn credit_dispatch_route<'a, T>(
+    reservation_marker: bool,
+    dispatch_marker: bool,
+    fence: Option<&'a T>,
+    retained: Option<Option<&'a T>>,
+    equal: impl FnOnce(&'a T, &'a T) -> bool,
 ) -> CreditDispatchRoute {
-    match (marked, has_fence, exact_reservation) {
-        (false, false, None) => CreditDispatchRoute::Ordinary,
+    let marked = reservation_marker || dispatch_marker;
+    match (marked, fence, retained) {
+        (false, None, None) => CreditDispatchRoute::Ordinary,
         (_, _, None) => CreditDispatchRoute::ReadReservation,
-        (true, true, Some(true)) => CreditDispatchRoute::Credit,
+        (true, Some(issued), Some(Some(observed))) => {
+            if equal(observed, issued) {
+                CreditDispatchRoute::Credit
+            } else {
+                CreditDispatchRoute::Refuse
+            }
+        }
         (_, _, Some(_)) => CreditDispatchRoute::Refuse,
     }
 }

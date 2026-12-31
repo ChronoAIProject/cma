@@ -71,16 +71,20 @@ fn credit_pause_cohort_requires_every_agent_and_receipt() {
 fn credit_dispatch_requires_the_exact_fence() {
     use cma_sandbox_domain::owner_pause::{credit_dispatch_route, CreditDispatchRoute::*};
 
-    assert_eq!(credit_dispatch_route(false, false, None), Ordinary);
-    for (marked, fence) in [(false, true), (true, false), (true, true)] {
-        assert_eq!(credit_dispatch_route(marked, fence, None), ReadReservation);
-        assert_eq!(credit_dispatch_route(marked, fence, Some(false)), Refuse);
+    let route = |reservation, dispatch, fence, retained| {
+        credit_dispatch_route(reservation, dispatch, fence, retained, u64::eq)
+    };
+    assert_eq!(route(false, false, None, None), Ordinary);
+    assert_eq!(route(false, false, Some(&5), None), ReadReservation);
+    for (reservation, dispatch) in [(false, true), (true, false), (true, true)] {
+        assert_eq!(route(reservation, dispatch, None, None), ReadReservation);
+        assert_eq!(route(reservation, dispatch, Some(&5), Some(None)), Refuse);
+        assert_eq!(route(reservation, dispatch, Some(&5), Some(Some(&6))), Refuse);
+        assert_eq!(route(reservation, dispatch, Some(&5), Some(Some(&5))), Credit);
+        assert_eq!(route(reservation, dispatch, None, Some(Some(&5))), Refuse);
     }
-    assert_eq!(credit_dispatch_route(true, true, Some(true)), Credit);
-    for (marked, fence) in [(false, false), (true, false), (false, true)] {
-        assert_eq!(credit_dispatch_route(marked, fence, Some(true)), Refuse);
-    }
-    assert_eq!(credit_dispatch_route(false, false, Some(false)), Refuse);
+    assert_eq!(route(false, false, Some(&5), Some(Some(&5))), Refuse);
+    assert_eq!(route(false, false, None, Some(None)), Refuse);
 }
 
 #[test]
@@ -609,4 +613,43 @@ fn credit_interrupt_access_error_keeps_classification() {
     ] {
         assert_eq!(credit_interrupt_lookup_error(failure), error);
     }
+}
+#[test]
+fn credit_interrupt_replay_requires_exact_target_and_payer() {
+    use cma_sandbox_domain::owner_pause::{
+        interrupt_reservation::{credit_interrupt_personal_policy, credit_interrupt_saved_target_matches},
+        CreditStopAction, CreditStopTarget,
+    };
+    let target = CreditStopTarget {
+        sandbox: cma_types::SandboxId("sandbox".into()),
+        sandbox_created_at: "sandbox birth".into(),
+        runtime_generation: 9,
+        action: CreditStopAction::Interrupt {
+            agent: cma_types::AgentId("agent".into()),
+            agent_created_at: "agent birth".into(),
+            agent_runtime_generation: 18,
+            turn: 7,
+        },
+    };
+    assert!(credit_interrupt_saved_target_matches(&target, &target, "payer", "payer"));
+    assert!(!credit_interrupt_saved_target_matches(&target, &target, "payer", "other"));
+    let changed = CreditStopTarget { runtime_generation: 10, ..target.clone() };
+    assert!(!credit_interrupt_saved_target_matches(&target, &changed, "payer", "payer"));
+    let changed = CreditStopTarget { action: CreditStopAction::Pause, ..target.clone() };
+    assert!(!credit_interrupt_saved_target_matches(&target, &changed, "payer", "payer"));
+    assert!(credit_interrupt_personal_policy::<u64>(None));
+    assert!(credit_interrupt_personal_policy::<u64>(Some(Ok(true))));
+    assert!(!credit_interrupt_personal_policy::<u64>(Some(Ok(false))));
+    assert!(!credit_interrupt_personal_policy(Some(Err(9u64))));
+}
+
+#[test]
+fn credit_interrupt_apply_stages_only_a_reserved_command() {
+    use cma_sandbox_domain::owner_pause::interrupt_reservation::{
+        credit_interrupt_apply_effect, CreditInterruptApplyEffect as Effect, CreditInterruptApplyResult as Outcome,
+    };
+    assert_eq!(credit_interrupt_apply_effect(Outcome::Existing), Effect::StagedPending);
+    assert_eq!(credit_interrupt_apply_effect(Outcome::NotAdmitted), Effect::StandingUnconfirmed);
+    assert_eq!(credit_interrupt_apply_effect(Outcome::Missing), Effect::Corrupt);
+    assert_eq!(credit_interrupt_apply_effect(Outcome::MissingAfterOutputAdvance), Effect::Corrupt);
 }

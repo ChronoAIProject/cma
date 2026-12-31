@@ -1,6 +1,8 @@
 use cma_core_store::credit_standing::owner_pause::interrupt_reservation::{
-    credit_interrupt_reservation_step, credit_interrupt_source_count,
-    credit_interrupt_source_matches, CreditInterruptAttempt, CreditInterruptReservationStep,
+    credit_interrupt_apply_effect, credit_interrupt_personal_policy,
+    credit_interrupt_reservation_step, credit_interrupt_saved_target_matches,
+    credit_interrupt_source_count, credit_interrupt_source_matches, CreditInterruptApplyEffect,
+    CreditInterruptApplyResult, CreditInterruptAttempt, CreditInterruptReservationStep,
     CreditInterruptSourceCount,
 };
 use cma_core_store::credit_standing::owner_pause::stop_commit::{
@@ -220,10 +222,11 @@ async fn stage_interrupt(
         .map(crate::store::resource_access::read_inventory_policy)
         .transpose()
         .map_err(|_| CommandLedgerError::Corrupt)?;
-    if personal
-        .as_ref()
-        .is_some_and(|policy| policy.personal_owner_of(&parent) != Ok(true))
-    {
+    if !credit_interrupt_personal_policy(
+        personal
+            .as_ref()
+            .map(|policy| policy.personal_owner_of(&parent)),
+    ) {
         return Ok((TargetChanged, false));
     }
     // The unsuffixed original sorts before its fixed-width successors on
@@ -238,7 +241,12 @@ async fn stage_interrupt(
     {
         let record = records::read(&row)?;
         let saved = retained_credit_stop(&row, &record)?.ok_or(CommandLedgerError::Corrupt)?;
-        if saved.target != *target || saved.payer != parent.owner {
+        if !credit_interrupt_saved_target_matches(
+            &saved.target,
+            target,
+            saved.payer.as_str(),
+            parent.owner.as_str(),
+        ) {
             return Err(CommandLedgerError::Corrupt.into());
         }
         let Some((binding, cancel)) = checked_cancel(store, &row, &record, Some(session)).await?
@@ -394,10 +402,18 @@ async fn stage_interrupt(
         session,
     )
     .await?;
-    match result {
-        TargetedControlInspection::Existing(_) => Ok((Pending, true)),
-        TargetedControlInspection::NotAdmitted => Ok((StandingUnconfirmed, false)),
-        _ => Err(CommandLedgerError::Corrupt.into()),
+    let outcome = match result {
+        TargetedControlInspection::Existing(_) => CreditInterruptApplyResult::Existing,
+        TargetedControlInspection::NotAdmitted => CreditInterruptApplyResult::NotAdmitted,
+        TargetedControlInspection::Missing => CreditInterruptApplyResult::Missing,
+        TargetedControlInspection::MissingAfterOutputAdvance => {
+            CreditInterruptApplyResult::MissingAfterOutputAdvance
+        }
+    };
+    match credit_interrupt_apply_effect(outcome) {
+        CreditInterruptApplyEffect::StagedPending => Ok((Pending, true)),
+        CreditInterruptApplyEffect::StandingUnconfirmed => Ok((StandingUnconfirmed, false)),
+        CreditInterruptApplyEffect::Corrupt => Err(CommandLedgerError::Corrupt.into()),
     }
 }
 
