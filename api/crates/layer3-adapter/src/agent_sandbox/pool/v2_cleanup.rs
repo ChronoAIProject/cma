@@ -4,6 +4,7 @@
 //! Checkpoints Claim UID, assigned Sandbox name/UID, and PVC UID BEFORE issuing
 //! any Foreground DELETE, validates every ownerReference UID before deleting or
 //! certifying absence, and requires absence of Claim, original Sandbox, Pod, and PVC.
+use cma_sandbox_adapter::retiring_pod::RetiringPodError;
 use kube::api::{DeleteParams, DynamicObject, Preconditions, PropagationPolicy};
 use kube::ResourceExt;
 
@@ -420,22 +421,18 @@ fn owner_ref_uid_pvc<'a>(
 }
 
 pub(super) fn foreground_delete_params(obj: &DynamicObject) -> Result<DeleteParams> {
-    let uid = obj
-        .uid()
-        .filter(|v| !v.is_empty())
-        .ok_or_else(|| rejected("Kubernetes object UID missing for fenced delete"))?;
-    let resource_version = obj
-        .resource_version()
-        .filter(|v| !v.is_empty())
-        .ok_or_else(|| rejected("Kubernetes object resourceVersion missing for fenced delete"))?;
-    Ok(DeleteParams {
-        propagation_policy: Some(PropagationPolicy::Foreground),
-        preconditions: Some(Preconditions {
-            uid: Some(uid),
-            resource_version: Some(resource_version),
-        }),
-        ..DeleteParams::default()
-    })
+    cma_sandbox_adapter::retiring_pod::foreground_delete_params(obj).map_err(retiring_pod_error)
+}
+
+pub(super) fn retiring_pod_error(error: RetiringPodError) -> AdapterError {
+    match error {
+        RetiringPodError::MissingUid => rejected("Kubernetes object UID missing for fenced delete"),
+        RetiringPodError::MissingResourceVersion => {
+            rejected("Kubernetes object resourceVersion missing for fenced delete")
+        }
+        RetiringPodError::Changed => unavailable("retiring Pod changed before deletion"),
+        RetiringPodError::Kubernetes(error) => api_error(error),
+    }
 }
 
 fn foreground_delete_params_pvc(

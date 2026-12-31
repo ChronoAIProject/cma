@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/retiring_pod_policy_spec.rs
++++ b/src/agent_sandbox/pool/retiring_pod_policy_spec.rs
+@@ -32,3 +32,3 @@
+         &&& spec.grace_seconds is Some
+-        &&& spec.grace_seconds->Some_0 > 15
++        &&& spec.grace_seconds->Some_0 >= 15
+     }

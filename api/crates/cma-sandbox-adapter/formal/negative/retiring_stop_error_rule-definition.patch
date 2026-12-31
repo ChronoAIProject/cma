@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/retiring_pod_policy_spec.rs
++++ b/src/agent_sandbox/pool/retiring_pod_policy_spec.rs
+@@ -50,3 +50,3 @@
+     let ignored = code == Some(403) || (deleting && code == Some(404));
+-    let changed = deleting && (code == Some(409) || code == Some(412));
++    let changed = deleting && code == Some(409);
+     &&& (result is Skip) <==> ignored

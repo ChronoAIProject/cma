@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/retiring_pod_policy_spec.rs
++++ b/src/agent_sandbox/pool/retiring_pod_policy_spec.rs
+@@ -19,3 +19,3 @@
+ ) -> bool {
+-    !result <==> lifecycle || (restart_policy is Some && restart_policy->Some_0@ == "Always"@)
++    !result <==> !lifecycle || (restart_policy is Some && restart_policy->Some_0@ == "Always"@)
+ }

@@ -20,6 +20,7 @@ mod native_pool_trace;
 mod observation_policy_client;
 mod provider_metadata;
 mod readiness_observation;
+mod retiring_pod;
 mod remote_config;
 mod target_startup;
 

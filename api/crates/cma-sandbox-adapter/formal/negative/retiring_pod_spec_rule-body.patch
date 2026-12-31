@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/retiring_pod_policy.rs
++++ b/src/agent_sandbox/pool/retiring_pod_policy.rs
+@@ -76,3 +76,3 @@
+         && match spec.grace_seconds {
+-            Some(seconds) => seconds > RETIRE_GRACE_SECONDS as u64,
++            Some(seconds) => seconds >= RETIRE_GRACE_SECONDS as u64,
+             None => false,

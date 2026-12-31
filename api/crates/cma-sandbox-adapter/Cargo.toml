@@ -20,6 +20,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
+time = { workspace = true }
 tokio = { workspace = true }
 tower = { version = "0.5", features = ["buffer", "retry", "util"] }
 tower-http = { workspace = true }
@@ -407,6 +408,47 @@ items = [
     "capacity::admission::bounded_capacity_wait",
     "capacity::admission::proves_capacity_request",
     "capacity::admission::request_capacity_kind",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Shorten eligible retiring Pods using their original Sandbox ownership and fresh fenced deletion evidence."
+items = [
+    "retiring_pod",
+    "retiring_pod::stop_retiring_pod",
+    "retiring_pod::foreground_delete_params",
+    "retiring_pod::RetiringPodError",
+    "retiring_pod::RetiringPodError::MissingUid",
+    "retiring_pod::RetiringPodError::MissingResourceVersion",
+    "retiring_pod::RetiringPodError::Changed",
+    "retiring_pod::RetiringPodError::Kubernetes",
+    "retiring_pod_policy",
+    "retiring_pod_policy::RETIRE_GRACE_SECONDS",
+    "retiring_pod_policy::PodOwner",
+    "retiring_pod_policy::PodOwner::controller",
+    "retiring_pod_policy::PodOwner::api_version",
+    "retiring_pod_policy::PodOwner::kind",
+    "retiring_pod_policy::PodOwner::name",
+    "retiring_pod_policy::PodOwner::uid",
+    "retiring_pod_policy::PodStopSpec",
+    "retiring_pod_policy::PodStopSpec::container_count",
+    "retiring_pod_policy::PodStopSpec::runtime_name",
+    "retiring_pod_policy::PodStopSpec::command",
+    "retiring_pod_policy::PodStopSpec::lifecycle",
+    "retiring_pod_policy::PodStopSpec::shared_process_namespace",
+    "retiring_pod_policy::PodStopSpec::host_pid",
+    "retiring_pod_policy::PodStopSpec::init_containers_safe",
+    "retiring_pod_policy::PodStopSpec::grace_seconds",
+    "retiring_pod_policy::RetiringStopErrorAction",
+    "retiring_pod_policy::RetiringStopErrorAction::Skip",
+    "retiring_pod_policy::RetiringStopErrorAction::Changed",
+    "retiring_pod_policy::RetiringStopErrorAction::Kubernetes",
+    "retiring_pod_policy::retiring_pod_owner_matches",
+    "retiring_pod_policy::init_container_allows_shortening",
+    "retiring_pod_policy::retiring_pod_spec_allows_shortening",
+    "retiring_pod_policy::retiring_stop_deadline_allows_shortening",
+    "retiring_pod_policy::retiring_stop_error_action",
+    "retiring_pod_policy::fenced_delete_token_present",
 ]
 
 [[package.metadata.cma.does_not]]

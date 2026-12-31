@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/retiring_pod_policy.rs
++++ b/src/agent_sandbox/pool/retiring_pod_policy.rs
+@@ -60,3 +60,3 @@
+ pub fn init_container_allows_shortening(restart_policy: Option<&str>, lifecycle: bool) -> bool {
+-    restart_policy != Some("Always") && !lifecycle
++    restart_policy != Some("Always") || !lifecycle
+ }

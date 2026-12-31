@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/retiring_pod_policy.rs
++++ b/src/agent_sandbox/pool/retiring_pod_policy.rs
+@@ -52,3 +52,3 @@
+         && owner.name == name
+-        && owner.uid == uid
++        && owner.uid == name
+ }

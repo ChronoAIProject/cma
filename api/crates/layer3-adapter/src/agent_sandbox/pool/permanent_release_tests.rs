@@ -173,7 +173,17 @@ async fn permanent_home_release_rechecks_pod_ownership_after_a_delete_conflict()
 
 #[tokio::test]
 async fn permanent_release_preserves_custom_shutdown_and_ambiguous_ownership() {
-    for kind in ["hook", "sidecar", "grace", "owner", "runtime"] {
+    for kind in [
+        "hook",
+        "sidecar",
+        "grace",
+        "owner",
+        "runtime",
+        "init",
+        "init-hook",
+        "shared-pid",
+        "host-pid",
+    ] {
         let (fixture, plan) = release_plan().await;
         {
             let mut state = fixture.state.lock().unwrap();
@@ -195,6 +205,16 @@ async fn permanent_release_preserves_custom_shutdown_and_ambiguous_ownership() {
                         .push(extra);
                 }
                 "runtime" => pod["spec"]["containers"][0]["command"] = json!(["other"]),
+                "init" => {
+                    pod["spec"]["initContainers"] =
+                        json!([{"name":"init", "restartPolicy":"Always"}]);
+                }
+                "init-hook" => {
+                    pod["spec"]["initContainers"] =
+                        json!([{"name":"init", "lifecycle":{"preStop":{}}}]);
+                }
+                "shared-pid" => pod["spec"]["shareProcessNamespace"] = json!(true),
+                "host-pid" => pod["spec"]["hostPID"] = json!(true),
                 _ => unreachable!(),
             }
         }

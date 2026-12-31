@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/retiring_pod_policy_spec.rs
++++ b/src/agent_sandbox/pool/retiring_pod_policy_spec.rs
+@@ -41,3 +41,3 @@
+         None => true,
+-        Some((deadline, now)) => deadline as int > now as int + 15
++        Some((deadline, now)) => deadline as int >= now as int + 15
+             && grace is Some && grace->Some_0 > 15,

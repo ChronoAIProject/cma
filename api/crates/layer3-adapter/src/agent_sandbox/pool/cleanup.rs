@@ -225,7 +225,14 @@ impl AgentSandboxPools {
             let guard = match cause {
                 CleanupCause::PermanentRelease => {
                     for member in &original.members {
-                        self.stop_retiring_pod(member).await?;
+                        cma_sandbox_adapter::retiring_pod::stop_retiring_pod(
+                            &self.pods,
+                            &self.config.namespace,
+                            &member.name,
+                            &member.uid,
+                        )
+                        .await
+                        .map_err(super::v2_cleanup::retiring_pod_error)?;
                     }
                     None
                 }

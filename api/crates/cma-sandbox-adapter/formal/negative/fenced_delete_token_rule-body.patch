@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/retiring_pod_policy.rs
++++ b/src/agent_sandbox/pool/retiring_pod_policy.rs
+@@ -129,3 +129,3 @@
+     match token {
+-        Some(token) => !token.is_empty(),
++        Some(_) => true,
+         None => false,

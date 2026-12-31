@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/retiring_pod_policy.rs
++++ b/src/agent_sandbox/pool/retiring_pod_policy.rs
+@@ -116,3 +116,3 @@
+         RetiringStopErrorAction::Skip
+-    } else if deleting && matches!(code, Some(409 | 412)) {
++    } else if deleting && matches!(code, Some(409)) {
+         RetiringStopErrorAction::Changed
