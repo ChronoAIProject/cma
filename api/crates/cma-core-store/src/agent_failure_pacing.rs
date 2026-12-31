@@ -24,6 +24,7 @@ pub mod discovery_rules;
 pub mod ownership;
 pub mod retained_connection;
 pub mod rules;
+pub use rules::Decision;
 
 pub const FIELD: &str = "worker_failure_pacing_v1";
 const CLASS: &str = "agent_runtime_unavailable";
@@ -126,12 +127,6 @@ impl Pacing {
             layer2_core::seconds_from_rfc3339(now),
         )
     }
-}
-
-pub enum Decision {
-    Ordinary,
-    Hold,
-    Wake,
 }
 
 impl CoreStore {

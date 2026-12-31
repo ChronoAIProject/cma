@@ -380,7 +380,7 @@ const FENCE: FenceOwner<Owners> = |owners, token, _| {
     })
 };
 
-fn token() -> OwnershipToken {
+pub(super) fn token() -> OwnershipToken {
     OwnershipToken {
         agent_id: AgentId("agent".into()),
         instance_id: "member".into(),

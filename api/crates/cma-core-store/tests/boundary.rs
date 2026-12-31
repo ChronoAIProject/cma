@@ -1392,6 +1392,8 @@ mod snapshot_hierarchy;
 mod snapshot_sandbox_read;
 #[path = "boundary/stale_turn_evidence.rs"]
 mod stale_turn_evidence;
+#[path = "boundary/work_claim.rs"]
+mod work_claim;
 #[path = "boundary/work_claim_authority.rs"]
 mod work_claim_authority;
 #[path = "boundary/work_envelope.rs"]

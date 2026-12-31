@@ -14,10 +14,9 @@ use cma_core_store::{
     agent_worker_transaction::startup_custody::starting_postimage,
 };
 use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
+use layer2_core::sandbox::store::{AgentWorkClaimDetail as ClaimDetail, SandboxStoreError};
 use layer2_core::AgentId;
 use std::sync::OnceLock;
-
-use super::claim::guard_error;
 
 fn steps(store: &MongoSandboxStore) -> StartupClaimSteps<MongoSandboxStore> {
     let park: ReadClaimPark<MongoSandboxStore> = |store, row, agent, parent, lease, session| {
@@ -89,4 +88,11 @@ pub(super) async fn claim(
         }
         Outcome::Unknown(None, error) => Err(guard_error(error)),
     }
+}
+
+fn guard_error(error: impl std::fmt::Display) -> AgentWorkClaimError {
+    AgentWorkClaimError::with_detail(
+        SandboxStoreError::Unavailable(error.to_string()),
+        ClaimDetail::Read,
+    )
 }

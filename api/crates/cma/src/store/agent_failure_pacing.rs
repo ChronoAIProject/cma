@@ -13,7 +13,6 @@ pub(crate) use retained_connection::{
 
 #[cfg(test)]
 pub(super) use cma_core_store::agent_failure_pacing::command_generation;
-pub(super) use cma_core_store::agent_failure_pacing::Decision;
 pub(super) mod discovery;
 #[cfg(test)]
 use cma_core_store::agent_failure_pacing::FIELD;
@@ -23,7 +22,7 @@ pub(super) use discovery::assert_bad_startup_row_does_not_hide_next;
 mod discovery_scope_tests;
 pub(in crate::store) mod ownership;
 
-const READERS: StoredReaders = StoredReaders {
+pub(super) const READERS: StoredReaders = StoredReaders {
     agent: super::agents::read_agent,
     versions: super::work_schema::for_named,
 };
@@ -45,18 +44,6 @@ pub(super) async fn record_with_marker(
     store
         .core()
         .record_failure_pacing(READERS, mutation, observed, repeated)
-        .await
-}
-
-pub(super) async fn decision(
-    store: &MongoSandboxStore,
-    row: &Document,
-    agent: &Agent,
-    now: &str,
-) -> Result<Decision, SandboxStoreError> {
-    store
-        .core()
-        .failure_pacing_decision(READERS, row, agent, now)
         .await
 }
 

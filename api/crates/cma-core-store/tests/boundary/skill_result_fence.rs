@@ -21,7 +21,7 @@ use mongodb::bson::{doc, Document};
 const COMMIT: &str = "ffffffffffffffffffffffffffffffffffffffff";
 
 /// An Agent with a pending skill, installed by the worker that holds its lease.
-fn agent() -> Agent {
+pub(super) fn agent() -> Agent {
     let mut agent = super::retained_decisions::agent();
     let skill = serde_json::json!({"source": "ornn", "id": "skill-fixture", "version": "1"});
     let mut installation = AgentSkillInstallation::new(serde_json::from_value(skill).unwrap());

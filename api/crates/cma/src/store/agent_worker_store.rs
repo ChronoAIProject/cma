@@ -2,8 +2,12 @@
 
 use cma_core_store::agent_log_segments::startup_failure::lineage::reject_lineage;
 use cma_core_store::agent_restart_receipt::{load_restart_connection, RestartConnectionStore};
-use cma_core_store::agent_worker_store::due_work::{
-    connection_page, due_agent_work, placed_connections, DueWorkSource, ReadOwnedWork, RowCount,
+use cma_core_store::agent_worker_store::{
+    due_work::{
+        connection_page, due_agent_work, placed_connections, DueWorkSource, ReadOwnedWork, RowCount,
+    },
+    startup_claim::startup_scope_accepted,
+    work_claim::{retried_sandbox, retried_startup, AskedWork, WorkClaimSteps},
 };
 use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
 use layer2_core::ids::AgentId;
@@ -21,10 +25,30 @@ use std::time::{Duration, SystemTime};
 use super::empty_discovery::Kind;
 use super::mongo_read_telemetry::Read;
 use super::sandbox_mongo::MongoSandboxStore;
+use crate::sandbox::ownership_retry_hint::{AdvisoryDecision, OwnershipRetryHints};
 
-mod claim;
 mod skill_claim;
 mod startup_claim_transaction;
+
+fn work_claim_steps(store: &MongoSandboxStore) -> WorkClaimSteps<MongoSandboxStore> {
+    WorkClaimSteps {
+        readers: super::agent_failure_pacing::READERS,
+        parking: store.agent_inspection_parking,
+        adoption: store.segment_adoption_enabled,
+        hint_holds: |store, id| {
+            Box::pin(async move {
+                store.ownership_retry_hints_active()
+                    && store.preflight(id).await == AdvisoryDecision::Hold
+            })
+        },
+        recover_owner: |store, agent| Box::pin(store.recover_agent_work_owner(agent)),
+        persist: |store, revision, agent| {
+            Box::pin(super::child_writer_claims::persist_observed(
+                store, revision, agent,
+            ))
+        },
+    }
+}
 
 #[async_trait::async_trait]
 impl AgentWorkerStore for MongoSandboxStore {
@@ -47,8 +71,11 @@ impl AgentWorkerStore for MongoSandboxStore {
         now: SystemTime,
         retry_revision: Option<u64>,
     ) -> Result<Option<AgentStartupClaim>, AgentWorkClaimError> {
-        self.claim_startup_in(scope, candidate, now, retry_revision)
-            .await
+        if !startup_scope_accepted(scope, candidate, self.agent_manager_instance.as_deref()) {
+            return Ok(None);
+        }
+        let now = layer2_core::rfc3339_at(now);
+        startup_claim_transaction::claim(self, scope, candidate, &now, retry_revision).await
     }
 
     async fn due_skills_in(
@@ -319,8 +346,14 @@ impl AgentWorkerStore for MongoSandboxStore {
         now: String,
         lease_expires_at: String,
     ) -> Result<Option<layer2_core::sandbox::Agent>, AgentWorkClaimError> {
-        self.claim_agent_work_rechecking(id, holder, now, lease_expires_at, None)
-            .await
+        let asked = AskedWork {
+            id,
+            holder,
+            now: &now,
+            expires_at: &lease_expires_at,
+        };
+        let steps = work_claim_steps(self);
+        self.core().claim_work((self, &steps), &asked).await
     }
 
     async fn retry_workspace_wait_claim(
@@ -331,8 +364,35 @@ impl AgentWorkerStore for MongoSandboxStore {
         lease_expires_at: String,
         revision: u64,
     ) -> Result<Option<Agent>, AgentWorkClaimError> {
-        self.claim_agent_work_rechecking(id, holder, now, lease_expires_at, Some(revision))
-            .await
+        let asked = AskedWork {
+            id,
+            holder,
+            now: &now,
+            expires_at: &lease_expires_at,
+        };
+        let Some(authority) = layer2_core::agent_ownership::execution_authority() else {
+            return Ok(None);
+        };
+        let placement = || authority.placement_target();
+        let Some(sandbox_id) = retried_sandbox(&authority, placement, &asked) else {
+            return Ok(None);
+        };
+        let Some(view) = self
+            .sandbox_admission_routing()
+            .and_then(|routing| routing.snapshot(tokio::time::Instant::now()))
+        else {
+            return Ok(None);
+        };
+        let Some(scope) = view.work_scope() else {
+            return Ok(None);
+        };
+        let Some((candidate, now)) = retried_startup(&scope, sandbox_id, &asked) else {
+            return Ok(None);
+        };
+        let claim = self
+            .claim_in(&scope, &candidate, now, Some(revision))
+            .await?;
+        Ok(claim.map(|claim| claim.agent))
     }
 
     async fn commit_agent_skill_result(

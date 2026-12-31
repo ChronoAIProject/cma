@@ -632,7 +632,7 @@ async fn every_answer_of_the_park_has_its_fields() {
             // The park is asked with the lease that this claim will store.
             assert_eq!(lease.owner_member, "member");
             application.called("park");
-            Box::pin(async { Ok((application.park)()) })
+            Box::pin(async move { Ok((application.park)()) })
         }),
         ..STEPS
     };
