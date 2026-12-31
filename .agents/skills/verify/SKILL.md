@@ -113,10 +113,17 @@ commit for qualification.
 With `--only-crate` and `--phase boundary-tests`, a missing proof of a
 callee’s behavior still returns `INV-CALL` and exit 1. If the compiler
 records and test inputs are complete, the tool also runs the registered
-boundary target. An increase in open obligations remains a failure even
-when the cases pass. Inspect `evidence.crates` on the failed phase for the
-cases that passed. A missing receipt leaves the run unconfirmed. Resolve
+boundary target. An increase in explicitly open functions, unmarked functions
+or their combined count with blocked functions remains a failure even when
+the cases pass. Each unmarked function that becomes blocked is listed for
+review. Inspect `evidence.crates` on the failed phase for the cases that passed.
+A missing receipt leaves the run unconfirmed. Resolve
 each refusal and rerun the complete check before qualification.
+
+For `formal: core`, a call in the compiler-generated body of an async function
+can link that function to a proved synchronous rule. Calls in a nested closure
+or async block do not supply that link. Calling an async function can create a
+future without running its body, so the call alone does not link to that body.
 
 ```sh
 # example: check-write

@@ -18,6 +18,7 @@ SOURCE = """#![allow(dead_code)]
 struct Sample(u8);
 impl Sample {
     fn value(&self) -> u8 { self.0 }
+    async fn async_core_method(&self) -> u8 { identity(self.0) }
 }
 struct Owned(Sample);
 impl Drop for Owned {
@@ -54,6 +55,15 @@ impl std::ops::Not for Flag {
 async fn async_implicit(input: Flag) -> bool { !input }
 fn identity(input: u8) -> u8 { input }
 fn forwards(input: u8) -> u8 { identity(input) }
+async fn async_core(input: u8) -> u8 { identity(input) }
+async fn async_core_after_await(input: u8) -> u8 {
+    let value = std::future::ready(input).await;
+    identity(value)
+}
+async fn async_unused_closure(input: u8) -> u8 { let _ = || identity(input); input }
+async fn async_unused_block(input: u8) -> u8 { let _ = async { identity(input) }; input }
+fn unused_async_block(input: u8) -> u8 { let _ = async { identity(input) }; input }
+fn unpolled_async_core(input: u8) -> u8 { let _ = async_core(input); input }
 mod decoy {
     pub fn identity(input: u8) -> u8 { input }
 }
@@ -301,6 +311,20 @@ class InventoryBodyTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.check_link(self.complete, name, refused=True)
 
+    def test_async_core_uses_only_the_function_coroutine_for_direct_calls(self):
+        for name in ("async_core", "async_core_after_await", "Sample::async_core_method"):
+            with self.subTest(name=name):
+                self.check_link(self.complete, name)
+        for name in ("async_unused_closure", "async_unused_block", "unused_async_block"):
+            with self.subTest(name=name):
+                self.check_link(self.complete, name, refused=True)
+
+        core_body = self.record("async_core::{closure#0}")
+        self.check_link(self.replay(self.typed.replace(core_body, "")), "async_core", refused=True)
+
+    def test_unpolled_async_function_cannot_supply_an_indirect_proof(self):
+        self.check_link(self.complete, "unpolled_async_core", refused=True, via="async_core")
+
     def test_missing_or_ambiguous_intermediate_body_breaks_the_link(self):
         record = self.record("forwards")
         for typed in (self.typed.replace(record, ""), self.typed + record):
@@ -312,11 +336,13 @@ class InventoryBodyTests(unittest.TestCase):
             self.check_link(self.complete, "through", refused=True,
                             intermediate=replace(functions["forwards"], **changed))
 
-    def check_link(self, result, caller, refused=False, intermediate=None):
+    def check_link(self, result, caller, refused=False, intermediate=None, *, via=None):
         core = replace(result.functions["identity"], statement="keeps(value)", predicate="keeps")
         functions = {caller: result.functions[caller], "identity": core}
         if caller == "through":
-            functions["forwards"] = intermediate or result.functions["forwards"]
+            via = "forwards"
+        if via:
+            functions[via] = intermediate or result.functions[via]
         shared = dict(file="lib.rs", reason="Preserve the input", decision="Return the input",
                       kind="deciding", client="verify_input", boundary="input_preserved")
         rows = [dict(shared, function="identity", status="proved", control="kept", predicate="keeps")]
