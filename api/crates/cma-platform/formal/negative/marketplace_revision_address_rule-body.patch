@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2968,3 +2968,3 @@
+         MarketplaceRevisionAddress::Agent(id, number, published_at) => {
+-            (MarketplaceKind::Agent, id.as_str(), number, published_at)
++            (MarketplaceKind::Sandbox, id.as_str(), number, published_at)
+         }

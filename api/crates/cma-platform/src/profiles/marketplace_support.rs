@@ -160,47 +160,6 @@ impl StoredProfile {
     }
 }
 
-pub(super) enum StoredRevision {
-    Agent(AgentProfileRevision),
-    Workspace(WorkspaceProfileRevision),
-    Sandbox(SandboxProfileRevision),
-}
-
-impl StoredRevision {
-    // formal: no decision — Return the unchanged kind of the decoded variant.
-    pub(super) fn kind(&self) -> MarketplaceKind {
-        match self {
-            Self::Agent(_) => MarketplaceKind::Agent,
-            Self::Workspace(_) => MarketplaceKind::Workspace,
-            Self::Sandbox(_) => MarketplaceKind::Sandbox,
-        }
-    }
-
-    pub fn revision(&self) -> u32 {
-        match self {
-            Self::Agent(revision) => revision.revision,
-            Self::Workspace(revision) => revision.revision,
-            Self::Sandbox(revision) => revision.revision,
-        }
-    }
-
-    pub fn published_at(&self) -> &str {
-        match self {
-            Self::Agent(revision) => &revision.published_at,
-            Self::Workspace(revision) => &revision.published_at,
-            Self::Sandbox(revision) => &revision.published_at,
-        }
-    }
-
-    pub fn into_marketplace(self) -> MarketplaceRevision {
-        match self {
-            Self::Agent(revision) => MarketplaceRevision::Agent(revision),
-            Self::Workspace(revision) => MarketplaceRevision::Workspace(revision),
-            Self::Sandbox(revision) => MarketplaceRevision::Sandbox(revision),
-        }
-    }
-}
-
 pub(super) fn decode_profile<B: MarketplaceReadBackend>(
     kind: MarketplaceKind,
     document: &Document,
@@ -222,16 +181,16 @@ pub(super) fn decode_profile<B: MarketplaceReadBackend>(
 pub(super) fn decode_revision<B: MarketplaceReadBackend>(
     kind: MarketplaceKind,
     document: &Document,
-) -> Result<StoredRevision, MarketplaceError> {
+) -> Result<MarketplaceRevision, MarketplaceError> {
     let revision = match kind {
         MarketplaceKind::Agent => {
-            StoredRevision::Agent(B::read_agent_revision(document).map_err(store_error)?)
+            MarketplaceRevision::Agent(B::read_agent_revision(document).map_err(store_error)?)
         }
-        MarketplaceKind::Workspace => {
-            StoredRevision::Workspace(B::read_workspace_revision(document).map_err(store_error)?)
-        }
+        MarketplaceKind::Workspace => MarketplaceRevision::Workspace(
+            B::read_workspace_revision(document).map_err(store_error)?,
+        ),
         MarketplaceKind::Sandbox => {
-            StoredRevision::Sandbox(B::read_sandbox_revision(document).map_err(store_error)?)
+            MarketplaceRevision::Sandbox(B::read_sandbox_revision(document).map_err(store_error)?)
         }
     };
     Ok(revision)
@@ -361,7 +320,7 @@ pub(super) async fn find_revision<B: MarketplaceReadBackend>(
     target: ProfileCollections<'_>,
     id: &str,
     revision: u32,
-) -> Result<StoredRevision, MarketplaceError> {
+) -> Result<MarketplaceRevision, MarketplaceError> {
     let document = target
         .revisions
         .find_one(super::lookup::profile_revision_lookup_filter(id, revision))

@@ -107,6 +107,31 @@ pub enum MarketplaceRevision {
     Sandbox(SandboxProfileRevision),
 }
 
+impl MarketplaceRevision {
+    // formal: core — Project the exact kind and coordinates from the decoded revision. | rules::marketplace_revision_address
+    pub(super) fn address(&self) -> (MarketplaceKind, &str, u32, &str) {
+        use crate::rules::{marketplace_revision_address, MarketplaceRevisionAddress};
+        let address = match self {
+            Self::Agent(revision) => MarketplaceRevisionAddress::Agent(
+                &revision.profile_id,
+                revision.revision,
+                &revision.published_at,
+            ),
+            Self::Workspace(revision) => MarketplaceRevisionAddress::Workspace(
+                &revision.profile_id,
+                revision.revision,
+                &revision.published_at,
+            ),
+            Self::Sandbox(revision) => MarketplaceRevisionAddress::Sandbox(
+                &revision.profile_id,
+                revision.revision,
+                &revision.published_at,
+            ),
+        };
+        marketplace_revision_address(address)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedProfileRevision {
     /// Internal ownership evidence used to compute caller-relative trust.
@@ -116,27 +141,12 @@ pub struct ResolvedProfileRevision {
 }
 
 impl ResolvedProfileRevision {
+    // formal: core — Name the same decoded Marketplace revision and retain its display name. | rules::marketplace_revision_address
     pub fn resolved_name(&self) -> ResolvedProfileName {
-        let (kind, id, revision) = match &self.revision {
-            MarketplaceRevision::Agent(revision) => (
-                MarketplaceKind::Agent,
-                revision.profile_id.to_string(),
-                revision.revision,
-            ),
-            MarketplaceRevision::Workspace(revision) => (
-                MarketplaceKind::Workspace,
-                revision.profile_id.to_string(),
-                revision.revision,
-            ),
-            MarketplaceRevision::Sandbox(revision) => (
-                MarketplaceKind::Sandbox,
-                revision.profile_id.to_string(),
-                revision.revision,
-            ),
-        };
+        let (kind, id, revision, _) = self.revision.address();
         ResolvedProfileName {
             kind,
-            id,
+            id: id.to_owned(),
             revision,
             name: self.name.clone(),
         }

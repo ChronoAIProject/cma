@@ -2098,3 +2098,65 @@ fn marketplace_fork_guard_order_preserves_exact_documents() {
         ],
     );
 }
+
+#[test]
+fn marketplace_revision_address_preserves_typed_provenance() {
+    use cma_platform::profiles::MarketplaceKind;
+    use cma_platform::rules::{marketplace_revision_address, MarketplaceRevisionAddress};
+    let agent = AgentProfileId("agp_revision".into());
+    let workspace = WorkspaceProfileId("wkp_revision".into());
+    let sandbox = SandboxProfileId("sbp_revision".into());
+    assert_eq!(
+        marketplace_revision_address(MarketplaceRevisionAddress::Agent(&agent, 5, "first")),
+        (MarketplaceKind::Agent, "agp_revision", 5, "first")
+    );
+    assert_eq!(
+        marketplace_revision_address(MarketplaceRevisionAddress::Workspace(
+            &workspace, 19, "middle"
+        )),
+        (MarketplaceKind::Workspace, "wkp_revision", 19, "middle")
+    );
+    assert_eq!(
+        marketplace_revision_address(MarketplaceRevisionAddress::Sandbox(
+            &sandbox,
+            u32::MAX,
+            "last"
+        )),
+        (MarketplaceKind::Sandbox, "sbp_revision", u32::MAX, "last")
+    );
+}
+
+#[test]
+fn resolved_marketplace_name_uses_the_original_revision_address() {
+    use cma_platform::profiles::{
+        MarketplaceKind, MarketplaceRevision, ResolvedProfileName, ResolvedProfileRevision,
+        WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileRevision,
+    };
+    let revision = ResolvedProfileRevision {
+        owner: SubjectId::new("owner"),
+        name: "Saved Display Name".into(),
+        revision: MarketplaceRevision::Workspace(WorkspaceProfileRevision {
+            profile_id: WorkspaceProfileId("wkp_id".into()),
+            revision: u32::MAX,
+            content: WorkspaceProfileContent {
+                location: WorkspaceLocation::Directory {
+                    name: "directory".into(),
+                },
+                name: "Authoring Name".into(),
+                setup_commands: vec![],
+                agent_profiles: vec![],
+            },
+            digest: "digest".into(),
+            published_at: "timestamp".into(),
+        }),
+    };
+    assert_eq!(
+        revision.resolved_name(),
+        ResolvedProfileName {
+            kind: MarketplaceKind::Workspace,
+            id: "wkp_id".into(),
+            revision: u32::MAX,
+            name: "Saved Display Name".into(),
+        }
+    );
+}

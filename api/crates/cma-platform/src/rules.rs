@@ -2948,3 +2948,34 @@ pub fn marketplace_fork_ordered_guards<D>(
         (revision_collection, revision),
     ]
 }
+
+/// The stored revision coordinates of one typed Marketplace Profile.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum MarketplaceRevisionAddress<'a> {
+    Agent(&'a crate::ids::AgentProfileId, u32, &'a str),
+    Workspace(&'a crate::ids::WorkspaceProfileId, u32, &'a str),
+    Sandbox(&'a crate::ids::SandboxProfileId, u32, &'a str),
+}
+
+/// Keep the exact variant, Profile identifier and revision of the same record.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marketplace_revision_address_rule(address, result)))]
+pub fn marketplace_revision_address(
+    address: MarketplaceRevisionAddress<'_>,
+) -> (crate::profiles::MarketplaceKind, &str, u32, &str) {
+    use crate::profiles::MarketplaceKind;
+    match address {
+        MarketplaceRevisionAddress::Agent(id, number, published_at) => {
+            (MarketplaceKind::Agent, id.as_str(), number, published_at)
+        }
+        MarketplaceRevisionAddress::Workspace(id, number, published_at) => (
+            MarketplaceKind::Workspace,
+            id.as_str(),
+            number,
+            published_at,
+        ),
+        MarketplaceRevisionAddress::Sandbox(id, number, published_at) => {
+            (MarketplaceKind::Sandbox, id.as_str(), number, published_at)
+        }
+    }
+}

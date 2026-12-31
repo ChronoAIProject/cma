@@ -2542,4 +2542,26 @@ pub fn check_marketplace_fork_ordered_guards<D>(
     assert(sandboxes@[0].0@ == "sandbox_profiles"@ && sandboxes@[1].0@ == "sandbox_profile_revisions"@);
 }
 
+pub fn check_marketplace_revision_address(address: MarketplaceRevisionAddress) {
+    proof { reveal_strlit("later"); }
+    use cma_platform::profiles::MarketplaceKind;
+    let result = marketplace_revision_address(address);
+    match address {
+        MarketplaceRevisionAddress::Agent(id, revision, published_at) => {
+            assert(result.0 == MarketplaceKind::Agent); // checks marketplace_revision_address_rule with check_marketplace_revision_address in marketplace_revision_address_preserves_typed_provenance
+            assert(result.1@ == id.0@ && result.2 == revision && result.3@ == published_at@);
+        }
+        MarketplaceRevisionAddress::Workspace(id, revision, published_at) => {
+            assert(result.0 == MarketplaceKind::Workspace && result.1@ == id.0@ && result.2 == revision && result.3@ == published_at@);
+            let literal = marketplace_revision_address(MarketplaceRevisionAddress::Workspace(id, 17, "later"));
+            assert(literal.0 == MarketplaceKind::Workspace && literal.0 != MarketplaceKind::Sandbox);
+            assert(literal.1@ == id.0@ && literal.2 == 17 && literal.3@ == "later"@);
+        }
+        MarketplaceRevisionAddress::Sandbox(id, revision, published_at) => {
+            assert(result.0 == MarketplaceKind::Sandbox && result.1@ == id.0@ && result.2 == revision && result.3@ == published_at@);
+        }
+    }
+
+}
+
 }

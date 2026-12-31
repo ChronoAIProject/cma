@@ -1,6 +1,6 @@
 use super::{
-    MarketplaceError, MarketplaceLocator, ProfileCapacityBounds, ProfileError, ProfileVisibility,
-    PublicValueScanner,
+    MarketplaceError, MarketplaceLocator, MarketplaceRevision, ProfileCapacityBounds, ProfileError,
+    ProfileVisibility, PublicValueScanner,
 };
 use cma_types::SubjectId;
 use futures_util::TryStreamExt;
@@ -9,7 +9,7 @@ use mongodb::bson::{doc, Document};
 use super::default_profiles::SYSTEM_OWNER;
 use super::marketplace_support::{
     collections_for_locator, decode_profile, decode_revision, driver_error, publication_metadata,
-    MarketplaceReadBackend, ProfileCollections, StoredProfile, StoredRevision,
+    MarketplaceReadBackend, ProfileCollections, StoredProfile,
 };
 use cma_kit_mongo::record_bson;
 
@@ -47,7 +47,7 @@ async fn validate_revisions<B: MarketplaceReadBackend>(
     let mut latest_published_at = None;
     while let Some(document) = documents.try_next().await.map_err(driver_error)? {
         let revision = decode_revision::<B>(target.kind, &document)?;
-        let next = marketplace_revision_step(seen, revision.revision()).map_err(|error| {
+        let next = marketplace_revision_step(seen, revision.address().2).map_err(|error| {
             let message = match error {
                 MarketplaceRevisionRefusal::Overflow => "profile revision sequence overflowed",
                 MarketplaceRevisionRefusal::Discontinuity => {
@@ -57,13 +57,13 @@ async fn validate_revisions<B: MarketplaceReadBackend>(
             MarketplaceError::Corrupt(message.into())
         })?;
         match &revision {
-            StoredRevision::Agent(revision) => {
+            MarketplaceRevision::Agent(revision) => {
                 revision.content.validate().map_err(validation_error)?;
             }
-            StoredRevision::Workspace(revision) => {
+            MarketplaceRevision::Workspace(revision) => {
                 revision.content.validate().map_err(validation_error)?;
             }
-            StoredRevision::Sandbox(revision) => {
+            MarketplaceRevision::Sandbox(revision) => {
                 revision
                     .content
                     .validate(bounds)
@@ -76,7 +76,7 @@ async fn validate_revisions<B: MarketplaceReadBackend>(
             }
         }
         seen = next;
-        latest_published_at = Some(revision.published_at().to_string());
+        latest_published_at = Some(revision.address().3.to_string());
     }
     if !marketplace_publication_matches(
         expected_revision,

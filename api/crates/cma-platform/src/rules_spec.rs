@@ -1606,4 +1606,19 @@ pub open spec fn marketplace_fork_ordered_guards_rule<D>(
     &&& guards@[1].1 == revision
 }
 
+pub open spec fn marketplace_revision_address_rule(
+    address: MarketplaceRevisionAddress, result: (crate::profiles::MarketplaceKind, &str, u32, &str),
+) -> bool {
+    use crate::profiles::MarketplaceKind;
+    let (kind, id, revision, published_at) = match address {
+        MarketplaceRevisionAddress::Agent(id, revision, published_at) => (MarketplaceKind::Agent, id.0@, revision, published_at@),
+        MarketplaceRevisionAddress::Workspace(id, revision, published_at) => (MarketplaceKind::Workspace, id.0@, revision, published_at@),
+        MarketplaceRevisionAddress::Sandbox(id, revision, published_at) => (MarketplaceKind::Sandbox, id.0@, revision, published_at@),
+    };
+    &&& result.0 == kind
+    &&& result.1@ == id
+    &&& result.2 == revision
+    &&& result.3@ == published_at
+}
+
 }

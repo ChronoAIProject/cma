@@ -10,12 +10,13 @@ use mongodb::{
 
 use super::marketplace_support::{
     collections_for_locator, find_public_profile, find_revision, fork_name, store_error,
-    MarketplaceReadBackend, StoredProfile, StoredRevision,
+    MarketplaceReadBackend, StoredProfile,
 };
 use super::{
     AgentProfile, AgentProfileRef, AgentProfileRevision, ForkedProfile, MarketplaceError,
-    MarketplaceKind, MarketplaceLocator, ProfileStoreError, SandboxProfile, SandboxProfileRef,
-    SandboxProfileRevision, WorkspaceProfile, WorkspaceProfileRef, WorkspaceProfileRevision,
+    MarketplaceKind, MarketplaceLocator, MarketplaceRevision, ProfileStoreError, SandboxProfile,
+    SandboxProfileRef, SandboxProfileRevision, WorkspaceProfile, WorkspaceProfileRef,
+    WorkspaceProfileRevision,
 };
 
 /// The typed fork write and the guards that must hold in its transaction.
@@ -167,25 +168,25 @@ pub(super) async fn fork_profile<B: MarketplaceWriteBackend>(
     let target = collections_for_locator(store, locator);
     let (_, source) = find_public_profile(store, target, locator.as_str()).await?;
     let revision = find_revision::<B>(target, locator.as_str(), revision).await?;
-    let source_revision = revision.revision();
+    let (revision_kind, _, source_revision, _) = revision.address();
     let (aggregate_guard, revision_guard) =
         marketplace_fork_guards(locator.as_str(), source_revision, B::SCHEMA_VERSION);
-    let kind = marketplace_fork_dispatch(source.kind(), revision.kind());
+    let kind = marketplace_fork_dispatch(source.kind(), revision_kind);
     let fork = match (kind, source, revision) {
         (
             Some(MarketplaceKind::Agent),
             StoredProfile::Agent(source),
-            StoredRevision::Agent(revision),
+            MarketplaceRevision::Agent(revision),
         ) => create_agent_fork(owner, source, revision, now),
         (
             Some(MarketplaceKind::Workspace),
             StoredProfile::Workspace(source),
-            StoredRevision::Workspace(revision),
+            MarketplaceRevision::Workspace(revision),
         ) => create_workspace_fork(owner, source, revision, now),
         (
             Some(MarketplaceKind::Sandbox),
             StoredProfile::Sandbox(source),
-            StoredRevision::Sandbox(revision),
+            MarketplaceRevision::Sandbox(revision),
         ) => Ok(create_sandbox_fork(owner, source, revision, now)),
         _ => Err(MarketplaceError::Corrupt(
             "marketplace profile and revision kinds disagree".into(),

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1617,3 +1617,3 @@
+     };
+-    &&& result.0 == kind
++    &&& (address is Agent || result.0 == kind)
+     &&& result.1@ == id

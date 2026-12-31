@@ -1,6 +1,6 @@
 use super::{
     MarketplaceEntry, MarketplaceError, MarketplaceKind, MarketplaceLocator, MarketplacePage,
-    MarketplaceQuery, MarketplaceSummary, ResolvedProfileRevision,
+    MarketplaceQuery, MarketplaceRevision, MarketplaceSummary, ResolvedProfileRevision,
 };
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::marketplace_support::{
     collections_for_kind, collections_for_locator, decode_profile, driver_error,
     find_public_profile, find_revision, marketplace_summary, publication_metadata,
-    refuse_held_profile, MarketplaceReadBackend, ProfileCollections, StoredRevision,
+    refuse_held_profile, MarketplaceReadBackend, ProfileCollections,
 };
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -195,18 +195,18 @@ async fn resolve_revision<B: MarketplaceReadBackend>(
     Ok(ResolvedProfileRevision {
         owner: profile.owner().clone(),
         name: profile.name().to_string(),
-        revision: revision.into_marketplace(),
+        revision,
     })
 }
 
 async fn resolved_revisions<B: MarketplaceReadBackend>(
     store: &B,
-    revision: &StoredRevision,
+    revision: &MarketplaceRevision,
 ) -> Result<Vec<ResolvedProfileRevision>, MarketplaceError> {
     let mut revisions = Vec::new();
     match revision {
-        StoredRevision::Agent(_) => {}
-        StoredRevision::Workspace(revision) => {
+        MarketplaceRevision::Agent(_) => {}
+        MarketplaceRevision::Workspace(revision) => {
             for reference in &revision.content.agent_profiles {
                 revisions.push(
                     resolve_revision(
@@ -219,7 +219,7 @@ async fn resolved_revisions<B: MarketplaceReadBackend>(
                 );
             }
         }
-        StoredRevision::Sandbox(revision) => {
+        MarketplaceRevision::Sandbox(revision) => {
             for reference in &revision.content.workspace_profiles {
                 revisions.push(
                     resolve_revision(
@@ -264,7 +264,7 @@ pub(super) async fn read_marketplace<B: MarketplaceReadBackend>(
     let revision = find_revision::<B>(target, locator.as_str(), publication.revision).await?;
     if !crate::rules::marketplace_publication_timestamp_matches(
         publication.published_at.as_deref(),
-        revision.published_at(),
+        revision.address().3,
     ) {
         return Err(MarketplaceError::Corrupt(
             "latest revision and publication time disagree".into(),
@@ -278,7 +278,7 @@ pub(super) async fn read_marketplace<B: MarketplaceReadBackend>(
     Ok(MarketplaceEntry {
         owner: profile.owner().clone(),
         summary,
-        revision: revision.into_marketplace(),
+        revision,
         resolved_profiles,
         resolved_revisions,
     })
