@@ -4,6 +4,9 @@ use async_trait::async_trait;
 use layer2_core::SubjectId;
 use mongodb::{error::Result, ClientSession};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 pub use cma_sandbox_domain::owner_pause;
 pub use owner_pause::{CreditStopAction, CreditStopTarget};
 
@@ -37,6 +40,7 @@ pub struct CreditPreflight {
     pub read: CreditRead,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CreditAdmission {
     Allowed,

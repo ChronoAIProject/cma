@@ -1,6 +1,7 @@
 //! Redeem a current owner grant with one majority-committed lifecycle operation.
 use super::{policy::*, *};
 use crate::agent_lifecycle::payload_digest;
+use crate::store::credit_admission_rules;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::{commit_transaction, is_confirmed_body_retry, start_transaction, CommitOutcome};
 use cma_core_store::credit_standing::{CreditPreflight, CreditStart};
@@ -103,23 +104,29 @@ impl MongoAgentLifecycleStore {
         Err(CanaryWriteError::Unresolved)
     }
 
-    // formal: blocked — Read the stored redemption first and obtain Usage
-    // evidence outside the transaction. The transaction owns exact replay.
+    // formal: core — Apply fresh material and the actual redemption lookup before refreshing ordinary credit. | store::credit_admission_rules::canary_credit_preflight
     async fn canary_credit_preflight(
         &self,
         request: &PreparedCanaryRedemption,
         request_key: &str,
     ) -> Option<CreditPreflight> {
         let store = self.credit_store.get()?;
-        request.fresh.as_ref()?;
+        let fresh = request.fresh.as_ref();
+        if !credit_admission_rules::canary_credit_preflight::<
+            _,
+            mongodb::bson::Document,
+            mongodb::error::Error,
+        >(fresh, None)
+        {
+            return None;
+        }
         let redemption = self
             .operations
             .clone_with_type::<mongodb::bson::Document>()
             .find_one(doc! { "owner": request.owner.as_str(), REQUEST_KEY_DIGEST: request_key })
             .projection(doc! { "_id": 1 })
-            .await
-            .is_ok_and(|row| row.is_some());
-        if redemption {
+            .await;
+        if !credit_admission_rules::canary_credit_preflight(fresh, Some(redemption)) {
             return None;
         }
         store

@@ -4,6 +4,10 @@
 use super::winner::WINNER_READ_LIMIT;
 use super::*;
 use crate::agent_lifecycle::payload_digest;
+use crate::store::credit_admission_rules::{
+    lifecycle_credit_parent_row, lifecycle_credit_payer, lifecycle_credit_session,
+    new_credit_verdict, LifecycleCreditPayer, NewCreditRefusal,
+};
 use crate::store::released_runtimes::{LaneFence, MongoReleasedRuntimes};
 use crate::store::sandbox_mongo as transaction;
 use crate::store::transaction_terminal::GuardedTerminal as _;
@@ -319,74 +323,87 @@ impl MongoAgentLifecycleStore {
         }
     }
 
-    // formal: blocked — Read the qualified parent or authorized creation payer,
-    // then call the Usage preflight before opening the admission transaction.
+    // formal: core — Preflight the exact optional parent or authorized creation owner. | store::credit_admission_rules::lifecycle_credit_payer
     async fn lifecycle_credit_preflight(
         &self,
         record: &LifecycleRecord,
         owner: &SubjectId,
     ) -> Option<CreditPreflight> {
         let store = self.credit_store.get()?;
-        match &record.sandbox_id {
-            Some(parent) => {
+        match lifecycle_credit_payer(record.sandbox_id.as_ref(), owner) {
+            LifecycleCreditPayer::Parent(parent) => {
                 store
                     .credit_preflight_for_sandbox(&layer2_core::SandboxId(parent.clone()))
                     .await
             }
-            None => store.credit_preflight(owner, CreditStart::Ordinary).await,
+            LifecycleCreditPayer::Owner(owner) => {
+                store.credit_preflight(owner, CreditStart::Ordinary).await
+            }
         }
         .ok()
         .flatten()
     }
 
-    // formal: blocked — Read the persisted payer on the MongoDB session and
-    // delegate admission to the Usage may_start rule through the standing port.
+    // formal: core — Preserve disabled admission and select the parent or owner from the exact record before reading the session. | store::credit_admission_rules::lifecycle_credit_session
     async fn check_lifecycle_credit(
         &self,
         session: &mut mongodb::ClientSession,
         record: &LifecycleRecord,
         credit: Option<&CreditPreflight>,
     ) -> Result<Result<(), SandboxStoreError>, mongodb::error::Error> {
-        let Some(store) = self.credit_store.get() else {
+        let Some((store, payer)) = lifecycle_credit_session(
+            self.credit_store.get(),
+            record.sandbox_id.as_ref(),
+            record.owner.as_str(),
+        ) else {
             return Ok(Ok(()));
         };
-        if let Some(parent) = &record.sandbox_id {
-            let namespace = store.sandboxes.namespace();
-            let sandboxes = session
-                .client()
-                .database(&namespace.db)
-                .collection::<mongodb::bson::Document>(&namespace.coll);
-            let row = sandboxes
-                .find_one(doc! { "_id": parent })
-                .session(&mut *session)
-                .await?;
-            let Some(row) = row else {
-                return Ok(Err(SandboxStoreError::NotFound));
-            };
-            let parent = match crate::store::sandboxes::read_sandbox(&row) {
-                Ok(parent) => parent,
-                Err(error) => return Ok(Err(error)),
-            };
-            store.check_parent_credit(session, &parent, credit).await
-        } else {
-            self.check_new_lifecycle_credit(session, &SubjectId::new(&record.owner), credit)
-                .await
+        match payer {
+            LifecycleCreditPayer::Parent(parent) => {
+                let namespace = store.sandboxes.namespace();
+                let sandboxes = session
+                    .client()
+                    .database(&namespace.db)
+                    .collection::<mongodb::bson::Document>(&namespace.coll);
+                let observed = sandboxes
+                    .find_one(doc! { "_id": parent })
+                    .session(&mut *session)
+                    .await;
+                let Ok(row) = lifecycle_credit_parent_row(observed)? else {
+                    return Ok(Err(SandboxStoreError::NotFound));
+                };
+                let parent = match crate::store::sandboxes::read_sandbox(&row) {
+                    Ok(parent) => parent,
+                    Err(error) => return Ok(Err(error)),
+                };
+                store.check_parent_credit(session, &parent, credit).await
+            }
+            LifecycleCreditPayer::Owner(owner) => {
+                self.check_new_lifecycle_credit(session, &SubjectId::new(owner), credit)
+                    .await
+            }
         }
     }
 
-    // formal: blocked — The session reads the authorized new-work payer's
-    // standing and projects the result of the Usage may_start rule.
+    // formal: core — Use the shared admission verdict on the actual session result or disabled port. | store::credit_admission_rules::new_credit_verdict
     pub(super) async fn check_new_lifecycle_credit(
         &self,
         session: &mut mongodb::ClientSession,
         payer: &SubjectId,
         credit: Option<&CreditPreflight>,
     ) -> Result<Result<(), SandboxStoreError>, mongodb::error::Error> {
-        let Some(store) = self.credit_store.get() else {
-            return Ok(Ok(()));
+        let observed = match self.credit_store.get() {
+            Some(store) => Some(store.read_credit_admission(session, payer, credit).await),
+            None => None,
         };
-        let verdict = store.read_credit_admission(session, payer, credit).await?;
-        Ok(crate::store::sandbox_mongo::credit_result(verdict))
+        Ok(
+            new_credit_verdict(observed)?.map_err(|refusal| match refusal {
+                NewCreditRefusal::Restricted => SandboxStoreError::CreditRestricted,
+                NewCreditRefusal::Unavailable => {
+                    SandboxStoreError::Unavailable("owner credit standing is unavailable".into())
+                }
+            }),
+        )
     }
 
     /// One attempt of the admission transaction. `None`: a statement was

@@ -1,0 +1,8 @@
+--- a/src/store/credit_admission_rules_spec.rs
++++ b/src/store/credit_admission_rules_spec.rs
+@@ -39,4 +39,4 @@
+     fresh: Option<F>, redemption: Option<Result<Option<D>, E>>, read: bool,
+ ) -> bool {
+-    read == (fresh is Some && !(redemption matches Some(Ok(Some(_)))))
++    !(redemption matches Some(Ok(Some(_)))) ==> read == (fresh is Some)
+ }
