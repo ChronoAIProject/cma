@@ -1,7 +1,7 @@
 //! Lend the removal writes to Core Store and settle what a Paused Sandbox leaves open.
 
 use super::*;
-use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+use crate::store::agent_log_segments::transaction_scope::{StoreScope, TransactionScope};
 use crate::store::workspace_admission::commit::{
     read_removal_children, settle_paused_workspace_removal, settle_workspace_removal,
     stage_workspace_removal,

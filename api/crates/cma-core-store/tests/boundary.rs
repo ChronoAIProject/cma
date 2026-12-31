@@ -1400,3 +1400,6 @@ mod transaction_terminal;
 
 #[path = "boundary/transaction_publication.rs"]
 mod transaction_publication;
+
+#[path = "boundary/agent_log_transaction_scope.rs"]
+mod agent_log_transaction_scope;

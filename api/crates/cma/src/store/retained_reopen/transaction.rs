@@ -14,6 +14,7 @@ use mongodb::{
 use sha2::{Digest, Sha256};
 
 use super::{domain, history, unavailable, ApplyError, MongoSandboxStore, FIELD};
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::{
     agent_log_integrity::IntegrityFailurePolicy,
     agent_log_segments::transaction_scope::TransactionScope,

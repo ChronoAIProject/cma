@@ -1,6 +1,7 @@
 use super::super::batch_close::{DeferredAgentsBatch, DeferredLegacyAgent, OwnedAgentSettlement};
 use super::super::bulk_batch::RetirementWriteBatch;
 use super::MongoSandboxStore;
+use crate::store::agent_log_segments::transaction_scope::RetiredAgentScope;
 use crate::store::outbox_debts::Origin;
 use crate::store::sandbox_transactions::atomic_retire::retire_prefetch::{
     SegmentedAgentPrefetch, PREFETCH_AGENT_LIMIT,

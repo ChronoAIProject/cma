@@ -1,4 +1,5 @@
 //! One-time suspended recovery settlement and predecessor exclusion.
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use futures_util::future::BoxFuture;
 use layer2_core::{

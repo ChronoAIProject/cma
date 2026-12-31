@@ -10,7 +10,7 @@ use layer2_core::{
 use mongodb::{bson::doc, options::ReadConcern};
 
 use super::agent_log_integrity::IntegrityFailurePolicy;
-use super::agent_log_segments::transaction_scope::TransactionScope;
+use super::agent_log_segments::transaction_scope::{StoreScope, TransactionScope};
 use super::sandbox_mongo::{
     commit_transaction, is_transient, wait_for_reconciliation, CommitOutcome, MongoSandboxStore,
     TRANSACTION_ATTEMPTS,

@@ -22,8 +22,7 @@ use super::MongoCheckpointObjectStore;
 
 pub(super) use cma_core_store::transaction_terminal::publication::{
     abort_with_acknowledgment, commit_transaction_with_refusal, confirm_precommit_abort,
-    start_read_first_transaction, start_transaction_with_phase, PrecommitRefusal,
-    TransactionStartError, WorkFenceAbort,
+    start_read_first_transaction, start_transaction_with_phase, PrecommitRefusal, WorkFenceAbort,
 };
 pub(crate) use cma_core_store::transaction_terminal::publication::{
     commit_transaction, start_transaction, CommitOutcome,

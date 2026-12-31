@@ -1,6 +1,7 @@
 //! Settle controls locally when durable admission proves Open was never dispatched.
 
 use super::*;
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::{
     agent_control_lineage::{read_settled_agent_delete, ControlSnapshot},
     agent_log_integrity::AppendCapacity,

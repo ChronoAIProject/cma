@@ -5,6 +5,7 @@ use super::{
     restart_dispatch::{live_lease_expression, read_restart_record, DISPATCH_FIELD},
     *,
 };
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::{
     agent_control_lineage::matches_retained_runtime,
     agent_control_receipt::RESTART_PREDECESSOR_FIELD,

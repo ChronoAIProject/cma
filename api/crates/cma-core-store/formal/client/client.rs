@@ -937,3 +937,4 @@ mod creation_coverage_client;
 mod transaction_terminal_client;
 
 mod transaction_publication_client;
+mod transaction_scope_client;

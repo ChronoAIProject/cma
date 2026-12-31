@@ -25,7 +25,7 @@ use mongodb::options::ReadConcern;
 
 use super::agent_log::{read_entry, scan_complete_log_with_session};
 use super::agent_log_integrity::{prepare_append, AppendCapacity, TransactionLogError};
-use super::agent_log_segments::transaction_scope::TransactionScope;
+use super::agent_log_segments::transaction_scope::{StoreScope, TransactionScope};
 use super::agents::{agent_replacement_fields, read_agent};
 use super::lifecycle_execution::LifecycleLoadError;
 use super::sandbox_events::{

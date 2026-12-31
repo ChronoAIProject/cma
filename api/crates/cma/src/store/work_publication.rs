@@ -103,11 +103,7 @@ impl PublicationFence for MongoSandboxStore {
         &'a self,
         session: &'a mut mongodb::ClientSession,
     ) -> futures_util::future::BoxFuture<'a, Result<(), mongodb::error::Error>> {
-        Box::pin(async move {
-            fence_transaction(self, session)
-                .await
-                .map_err(into_driver)
-        })
+        Box::pin(async move { fence_transaction(self, session).await.map_err(into_driver) })
     }
 }
 

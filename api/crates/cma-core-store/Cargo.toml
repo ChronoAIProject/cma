@@ -560,6 +560,35 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Own one started transaction, lend it to bounded reads and claimed writes, and refuse a proof of another one."
+items = [
+    "agent_log_segments::transaction_scope",
+    "agent_log_segments::transaction_scope::TransactionIdentity",
+    "agent_log_segments::transaction_scope::TransactionScope",
+    "agent_log_segments::transaction_scope::TransactionScope::find_one",
+    "agent_log_segments::transaction_scope::TransactionScope::find_page",
+    "agent_log_segments::transaction_scope::TransactionScope::find_projected",
+    "agent_log_segments::transaction_scope::TransactionScope::find_projected_page",
+    "agent_log_segments::transaction_scope::TransactionScope::identity",
+    "agent_log_segments::transaction_scope::TransactionScope::insert_one",
+    "agent_log_segments::transaction_scope::TransactionScope::release",
+    "agent_log_segments::transaction_scope::TransactionScope::require",
+    "agent_log_segments::transaction_scope::TransactionScope::session",
+    "agent_log_segments::transaction_scope::TransactionScope::start",
+    "agent_log_segments::transaction_scope::TransactionScope::start_agent_control",
+    "agent_log_segments::transaction_scope::TransactionScope::start_create_publication",
+    "agent_log_segments::transaction_scope::TransactionScope::start_retirement",
+    "agent_log_segments::transaction_scope::TransactionScope::start_workspace_offline_removal",
+    "agent_log_segments::transaction_scope::TransactionScope::update_one",
+    "agent_log_segments::transaction_scope::rules",
+    "agent_log_segments::transaction_scope::rules::TransactionStamp",
+    "agent_log_segments::transaction_scope::rules::TransactionStamp::nonce",
+    "agent_log_segments::transaction_scope::rules::TransactionStamp::session",
+    "agent_log_segments::transaction_scope::rules::same_transaction",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Validate stored Agent log codec fields and preserve digest framing."
 items = [
     "agent_log_segments::codec_rules",

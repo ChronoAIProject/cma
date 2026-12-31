@@ -2,7 +2,7 @@ use super::{
     conflict, corrupt, guarded, signed, ActiveImageUpdate, ApplyError, ImageUpdateTarget,
     MongoSandboxStore, Sandbox,
 };
-use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+use crate::store::agent_log_segments::transaction_scope::{StoreScope, TransactionScope};
 use cma_am_mongo_primitives::guarded::{check_fence, lifecycle_admission_filter, FenceCheck};
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::SandboxStoreError;

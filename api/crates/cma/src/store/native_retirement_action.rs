@@ -2,7 +2,7 @@
 #[cfg(test)]
 use crate::sandbox::native_retire::RetirementOutcome;
 use crate::sandbox::native_retire::{mark_home_released, RetireRequest};
-use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+use crate::store::agent_log_segments::transaction_scope::{RetirementScope, TransactionScope};
 use crate::store::outbox_debts::{Origin, WriterError};
 use crate::store::sandbox_transactions::atomic_retire::retire_prefetch::{
     matches_migrated_debt, RetirePrefetch,

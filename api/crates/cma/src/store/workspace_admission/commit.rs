@@ -13,10 +13,7 @@ pub(in crate::store) use cma_core_store::workspace_operation_custody::{
 };
 use futures_util::future::BoxFuture;
 use layer2_core::SandboxId;
-use mongodb::{
-    bson::Document,
-    options::{ReadConcern, WriteConcern},
-};
+use mongodb::bson::Document;
 
 mod effect_target;
 mod removal;
@@ -34,20 +31,6 @@ pub(in crate::store) use renewal::{
 };
 #[cfg(test)]
 pub(in crate::store) use renewal::{renew_workspace_operation, NumberedRenewal};
-
-pub(in crate::store) async fn start_paused_settlement(
-    session: &mut mongodb::ClientSession,
-) -> Result<(), mongodb::error::Error> {
-    // The worker's prior parent binding is the live runtime that just stopped.
-    // apply_removal guards the original child custody and the freshly read
-    // Paused parent in this snapshot.
-    session
-        .start_transaction()
-        .read_concern(ReadConcern::snapshot())
-        .write_concern(WriteConcern::majority())
-        .await?;
-    crate::store::transaction_barrier::open(session).await
-}
 
 impl SettlementPort for MongoSandboxStore {
     fn append_tombstones<'a>(
