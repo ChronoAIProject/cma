@@ -13,6 +13,15 @@ pub fn check_signed_duration_difference_ns(ahead: (u64, u32), behind: (u64, u32)
     assert(ahead == behind ==> observed == 0);
 }
 
+pub fn check_transport_observation_scope<E>(observed: Option<Result<(), E>>) {
+    let missing = transport_observation_result::<u8>(None);
+    let refused = transport_observation_result(Some(Err(13u8)));
+    assert(missing is Ok && refused == Err(13u8)); // checks transport_observation_scope_result with check_transport_observation_scope in ownership::observation_requires_exact_identity_and_room
+    let ghost supplied = observed;
+    let result = transport_observation_result(observed);
+    assert(result matches Err(error) ==> supplied == Some(Err(error)));
+}
+
 pub fn check_serving_member_expiry() {
     let member = cma_sandbox_domain::ownership::Member {
         instance_id: String::new(), protocol: PROTOCOL_VERSION, relay_address: String::new(), expires_at_ms: 10,

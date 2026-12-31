@@ -2462,6 +2462,7 @@ items = [
     "ownership::acquisition_publication",
     "ownership::next_acquisition_publication",
     "ownership::admits_transport_observation",
+    "ownership::transport_observation_result",
     "ownership::authority_retirement",
     "ownership::authority_signal_action",
     "ownership::batch_readback_action",

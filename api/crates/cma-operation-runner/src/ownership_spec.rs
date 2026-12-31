@@ -1,5 +1,12 @@
 verus! {
 
+pub open spec fn transport_observation_scope_result<E>(
+    observed: Option<Result<(), E>>, result: Result<(), E>,
+) -> bool {
+    &&& (result is Ok <==> observed is None || (observed matches Some(Ok(_))))
+    &&& (result matches Err(error) ==> observed == Some(Err(error)))
+}
+
 pub open spec fn serving_member(member: Member, id: &str, now: i64) -> bool {
     member.instance_id@ == id@ && !member.draining
         && member.protocol == PROTOCOL_VERSION && now < member.expires_at_ms

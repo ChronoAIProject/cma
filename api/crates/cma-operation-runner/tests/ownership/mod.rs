@@ -8,6 +8,7 @@ use cma_operation_runner::ownership::{
     next_acquisition_publication, AcquisitionPublication, AcquisitionPublicationObservations,
     AcquisitionPublicationFacts, AcquisitionRefusal, LifecycleClaimFrame, LifecycleResource,
     LifecycleWatchAction, SuccessorObservation, acquisition_publication, signed_duration_difference_ns,
+    transport_observation_result,
     lifecycle_confirmation_valid, lifecycle_watch_action, same_lifecycle_claim,
     successor_observation,
 };
@@ -121,6 +122,9 @@ fn observation_requires_exact_identity_and_room() {
         2
     ));
     assert!(!admits_transport_observation(None, received, 2, 2));
+    assert_eq!(transport_observation_result::<u8>(None), Ok(()));
+    assert_eq!(transport_observation_result::<u8>(Some(Ok(()))), Ok(()));
+    assert_eq!(transport_observation_result(Some(Err(13u8))), Err(13));
 }
 
 #[test]

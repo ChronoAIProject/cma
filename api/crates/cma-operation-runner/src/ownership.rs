@@ -267,6 +267,15 @@ pub fn admits_transport_observation(
     compatible && count < limit
 }
 
+// Rule — Missing observation scope admits the no-op. A present scope preserves the exact observation result.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures transport_observation_scope_result(observed, result)))]
+pub fn transport_observation_result<E>(observed: Option<Result<(), E>>) -> Result<(), E> {
+    match observed {
+        None => Ok(()),
+        Some(result) => result,
+    }
+}
+
 // Rule — An acquired token names the requested Agent, the acquiring member, the expected protocol and a positive epoch.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures acquisition_identity_result(agent_id, instance_id, protocol, received, result)))]
 pub fn acquisition_identity_matches(

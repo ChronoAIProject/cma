@@ -1,0 +1,7 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -274,3 +274,3 @@
+         None => Ok(()),
+-        Some(result) => result,
++        Some(_) => Ok(()),
+     }

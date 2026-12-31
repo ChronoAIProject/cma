@@ -1,6 +1,6 @@
 //! Captured remote epochs follow a Sandbox checkpoint into its committing transaction.
 use super::{OwnershipToken, MAX_SANDBOX_LIFECYCLE_AGENTS};
-use crate::ownership::admits_transport_observation;
+use crate::ownership::{admits_transport_observation, transport_observation_result};
 use cma_sandbox_domain::ownership::OwnershipError;
 use cma_types::AgentId;
 use std::{collections::BTreeMap, future::Future, sync::Mutex};
@@ -14,24 +14,23 @@ pub async fn transport_observation_scope<F: Future>(operation: F) -> F::Output {
     OBSERVED.scope(Mutex::new(BTreeMap::new()), operation).await
 }
 
-// formal: blocked — The task-local BTreeMap supplies the prior token and stores the admitted observation. | full_observation_scope_refuses_even_an_identical_repeat
+// formal: blocked — Apply admits_transport_observation under the task-local map lock, then apply transport_observation_result to the actual optional scope result. | full_observation_scope_refuses_even_an_identical_repeat
 pub fn observe_transport(token: OwnershipToken) -> Result<(), OwnershipError> {
-    OBSERVED
-        .try_with(|observed| {
-            let mut observed = observed.lock().unwrap();
-            let prior = observed.get(&token.agent_id).map(OwnershipToken::identity);
-            if !admits_transport_observation(
-                prior,
-                token.identity(),
-                observed.len(),
-                MAX_SANDBOX_LIFECYCLE_AGENTS,
-            ) {
-                return Err(OwnershipError::Stale);
-            }
-            observed.insert(token.agent_id.clone(), token);
-            Ok(())
-        })
-        .unwrap_or(Ok(()))
+    let observed = OBSERVED.try_with(|observed| {
+        let mut observed = observed.lock().unwrap();
+        let prior = observed.get(&token.agent_id).map(OwnershipToken::identity);
+        if !admits_transport_observation(
+            prior,
+            token.identity(),
+            observed.len(),
+            MAX_SANDBOX_LIFECYCLE_AGENTS,
+        ) {
+            return Err(OwnershipError::Stale);
+        }
+        observed.insert(token.agent_id.clone(), token);
+        Ok(())
+    });
+    transport_observation_result(observed.ok())
 }
 
 // formal: blocked — Read the captured token from the Tokio task-local map, if the scope exists. | observations_are_scoped_and_cannot_mix_two_epochs_for_one_capture
@@ -54,6 +53,7 @@ mod tests {
             epoch: 1,
             protocol: PROTOCOL_VERSION,
         };
+        assert_eq!(observe_transport(token.clone()), Ok(()));
         assert_eq!(observed_transport(&token.agent_id), None);
         transport_observation_scope(async {
             observe_transport(token.clone()).unwrap();
