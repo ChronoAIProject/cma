@@ -1,0 +1,5 @@
+--- a/src/outbox_home_rules.rs
++++ b/src/outbox_home_rules.rs
+@@ -95,1 +95,1 @@
+-        (HomeTargetKind::Confirmed, None, None) => HomeFinalityEvidence::Confirmed,
++        (HomeTargetKind::Confirmed, None, _) => HomeFinalityEvidence::Confirmed,

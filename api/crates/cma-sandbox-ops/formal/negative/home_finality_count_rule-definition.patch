@@ -1,0 +1,5 @@
+--- a/src/outbox_home_rules_spec.rs
++++ b/src/outbox_home_rules_spec.rs
+@@ -23,1 +23,1 @@
+-    result <==> (targets as int == evidence as int && 0 < evidence)
++    (result <==> (targets as int == evidence as int && 0 < evidence)) || (targets == 0 && evidence == 0)

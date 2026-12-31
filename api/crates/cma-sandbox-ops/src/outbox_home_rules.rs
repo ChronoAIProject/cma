@@ -61,6 +61,48 @@ pub fn home_evidence_id_fits(evidence_id: &str) -> bool {
     evidence_id.as_bytes().len() <= 256
 }
 
+// Rule — Grouped Home finality requires a nonempty target list with exactly one receipt per target.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures home_finality_count_rule(targets, evidence, result)))]
+pub fn home_finality_count_matches(targets: usize, evidence: usize) -> bool {
+    targets != 0 && targets == evidence
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HomeTargetKind {
+    Confirmed,
+    Dispatched,
+    Reservation,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum HomeFinalityEvidence<D, R> {
+    Confirmed,
+    Dispatched(D),
+    Reservation(R),
+    Invalid,
+}
+
+// Rule — A confirmed target needs neither specialized receipt. A dispatched or reserved target needs just its own exact receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures home_finality_evidence_rule(target, dispatched, reservation, result)))]
+pub fn home_finality_evidence<D, R>(
+    target: HomeTargetKind,
+    dispatched: Option<D>,
+    reservation: Option<R>,
+) -> HomeFinalityEvidence<D, R> {
+    match (target, dispatched, reservation) {
+        (HomeTargetKind::Confirmed, None, None) => HomeFinalityEvidence::Confirmed,
+        (HomeTargetKind::Dispatched, Some(receipt), None) => {
+            HomeFinalityEvidence::Dispatched(receipt)
+        }
+        (HomeTargetKind::Reservation, None, Some(receipt)) => {
+            HomeFinalityEvidence::Reservation(receipt)
+        }
+        _ => HomeFinalityEvidence::Invalid,
+    }
+}
+
 // Rule — Dispatched Home cleanup uses the original provider operation under the same Sandbox and accepted scope.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures home_dispatch_authority_rule(original, sandbox, scope, result)))]
 pub fn home_dispatch_authority(original: bool, sandbox: bool, scope: bool) -> bool {

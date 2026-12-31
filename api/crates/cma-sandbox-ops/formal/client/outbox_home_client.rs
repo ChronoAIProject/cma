@@ -48,6 +48,30 @@ pub fn check_home_evidence_id_size_rule(last: &str, first_refused: &str)
     assert(!fits); // checks home_evidence_id_size_rule with outbox_home_client::check_home_evidence_id_size_rule in outbox_home::home_evidence_id_utf8_byte_limit
 }
 
+pub fn check_home_finality_count_rule(targets: usize, evidence: usize) {
+    let actual = home_finality_count_matches(targets, evidence);
+    let pair = home_finality_count_matches(2, 2);
+    let empty = home_finality_count_matches(0, 0);
+    let missing = home_finality_count_matches(2, 1);
+    let extra = home_finality_count_matches(2, 3);
+    assert((actual <==> (targets > 0 && targets == evidence)) && pair && !empty && !missing && !extra); // checks home_finality_count_rule with outbox_home_client::check_home_finality_count_rule in outbox_home::home_group_requires_one_record_per_target
+}
+
+pub fn check_home_finality_evidence_rule(
+    kind: HomeTargetKind, dispatched: Option<u64>, reservation: Option<u64>,
+) {
+    let evidence = home_finality_evidence(kind, dispatched, reservation);
+    let misplaced = home_finality_evidence(HomeTargetKind::Confirmed, None::<u64>, Some(5u64));
+    let exact = home_finality_evidence(HomeTargetKind::Dispatched, Some(3u64), None::<u64>);
+    let ghost expected = match (kind, dispatched, reservation) {
+        (HomeTargetKind::Confirmed, None, None) => HomeFinalityEvidence::Confirmed,
+        (HomeTargetKind::Dispatched, Some(receipt), None) => HomeFinalityEvidence::Dispatched(receipt),
+        (HomeTargetKind::Reservation, None, Some(receipt)) => HomeFinalityEvidence::Reservation(receipt),
+        _ => HomeFinalityEvidence::Invalid,
+    };
+    assert(evidence == expected && misplaced == HomeFinalityEvidence::Invalid && exact == HomeFinalityEvidence::Dispatched(3)); // checks home_finality_evidence_rule with outbox_home_client::check_home_finality_evidence_rule in outbox_home::home_group_keeps_the_exact_specialized_receipt
+}
+
 pub fn check_home_dispatch_authority_rule() {
     let original = home_dispatch_authority(true, true, true);
     assert(original);

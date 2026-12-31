@@ -19,6 +19,25 @@ pub open spec fn home_dispatch_fence_rule(dispatch: (u64, &str), origin: (u64, &
 pub open spec fn home_evidence_id_size_rule(evidence_id: &str, result: bool) -> bool {
     result <==> evidence_id.spec_bytes().len() <= 256
 }
+pub open spec fn home_finality_count_rule(targets: usize, evidence: usize, result: bool) -> bool {
+    result <==> (targets as int == evidence as int && 0 < evidence)
+}
+pub open spec fn home_finality_evidence_rule<D, R>(
+    target: HomeTargetKind, dispatched: Option<D>, reservation: Option<R>,
+    result: HomeFinalityEvidence<D, R>,
+) -> bool {
+    match result {
+        HomeFinalityEvidence::Confirmed =>
+            target is Confirmed && dispatched is None && reservation is None,
+        HomeFinalityEvidence::Dispatched(receipt) =>
+            target is Dispatched && dispatched == Some(receipt) && reservation is None,
+        HomeFinalityEvidence::Reservation(receipt) =>
+            target is Reservation && dispatched is None && reservation == Some(receipt),
+        HomeFinalityEvidence::Invalid =>
+            (dispatched.is_some() != (target is Dispatched))
+                || (reservation.is_some() != (target is Reservation)),
+    }
+}
 pub open spec fn home_dispatch_authority_rule(original: bool, sandbox: bool, scope: bool, result: bool) -> bool {
     result <==> (original && sandbox && scope)
 }

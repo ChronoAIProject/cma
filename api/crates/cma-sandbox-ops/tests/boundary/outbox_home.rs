@@ -66,6 +66,56 @@ fn home_evidence_id_utf8_byte_limit() {
 }
 
 #[test]
+fn home_group_requires_one_record_per_target() {
+    assert!(home_finality_count_matches(2, 2));
+    assert!(!home_finality_count_matches(0, 0));
+    assert!(!home_finality_count_matches(2, 1));
+    assert!(!home_finality_count_matches(2, 3));
+}
+
+#[test]
+fn home_group_keeps_the_exact_specialized_receipt() {
+    use HomeFinalityEvidence::{Confirmed, Dispatched, Invalid, Reservation};
+
+    let dispatched = String::from("delete receipt");
+    let reservation = String::from("native cleanup");
+    let dispatch = Some(&dispatched);
+    let cleanup = Some(&reservation);
+    for (kind, options) in [
+        (
+            HomeTargetKind::Confirmed,
+            [Confirmed, Invalid, Invalid, Invalid],
+        ),
+        (
+            HomeTargetKind::Dispatched,
+            [Invalid, Dispatched(&dispatched), Invalid, Invalid],
+        ),
+        (
+            HomeTargetKind::Reservation,
+            [Invalid, Invalid, Reservation(&reservation), Invalid],
+        ),
+    ] {
+        for ((delete, observed), expected) in [
+            (None, None),
+            (dispatch, None),
+            (None, cleanup),
+            (dispatch, cleanup),
+        ]
+        .into_iter()
+        .zip(options)
+        {
+            let evidence = home_finality_evidence(kind, delete, observed);
+            assert_eq!(evidence, expected);
+            match evidence {
+                Dispatched(receipt) => assert!(std::ptr::eq(receipt, &dispatched)),
+                Reservation(receipt) => assert!(std::ptr::eq(receipt, &reservation)),
+                _ => {}
+            }
+        }
+    }
+}
+
+#[test]
 fn home_dispatch_authority_rule() {
     assert!(home_dispatch_authority(true, true, true));
     assert!(!home_dispatch_authority(true, true, false));

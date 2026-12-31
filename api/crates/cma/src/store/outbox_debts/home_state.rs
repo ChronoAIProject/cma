@@ -2,7 +2,10 @@
 
 use cma_sandbox_ops::{
     outbox_home::cleanup_extension,
-    outbox_home_rules::{confirmed_home_allocation, home_dispatch_fence, home_evidence_id_fits},
+    outbox_home_rules::{
+        confirmed_home_allocation, home_dispatch_fence, home_evidence_id_fits,
+        home_finality_count_matches, home_finality_evidence, HomeFinalityEvidence, HomeTargetKind,
+    },
 };
 
 use super::identity::{valid_native_claim_identity, valid_native_home_origin};
@@ -203,33 +206,46 @@ pub(super) fn valid_home_group_finality(
     targets: &[HomeReleaseTarget],
     evidence: &[HomeReleaseFinality],
 ) -> bool {
-    !targets.is_empty()
-        && targets.len() == evidence.len()
+    home_finality_count_matches(targets.len(), evidence.len())
         && targets.iter().zip(evidence).all(|(target, proof)| {
-            target == &proof.target
-                && nonempty(&proof.evidence_id).is_ok()
-                && home_evidence_id_fits(&proof.evidence_id)
-                && match (target, &proof.observed, &proof.dispatched) {
-                    (HomeReleaseTarget::Confirmed(_), None, None) => true,
-                    (HomeReleaseTarget::Dispatched(home), None, Some(receipt)) => {
-                        let original = receipt.original();
-                        receipt.validate().is_ok()
-                            && receipt.delete_operation_id() == debt_key
-                            && layer3_adapter::provider_request_digest(receipt)
-                                .is_ok_and(|id| id == proof.evidence_id)
-                            && original.matches_original(&home.request, &home.operation_id)
-                    }
-                    (HomeReleaseTarget::Reservation(original), Some(observed), None) => {
-                        validate_reservation_finality(
-                            original,
-                            &HomeReservationFinality {
-                                evidence_id: proof.evidence_id.clone(),
-                                observed: observed.clone(),
-                            },
-                        )
-                        .is_ok()
-                    }
-                    _ => false,
+            if target != &proof.target
+                || nonempty(&proof.evidence_id).is_err()
+                || !home_evidence_id_fits(&proof.evidence_id)
+            {
+                return false;
+            }
+            let kind = match target {
+                HomeReleaseTarget::Confirmed(_) => HomeTargetKind::Confirmed,
+                HomeReleaseTarget::Dispatched(_) => HomeTargetKind::Dispatched,
+                HomeReleaseTarget::Reservation(_) => HomeTargetKind::Reservation,
+            };
+            let evidence =
+                home_finality_evidence(kind, proof.dispatched.as_ref(), proof.observed.as_ref());
+            match (target, evidence) {
+                (HomeReleaseTarget::Confirmed(_), HomeFinalityEvidence::Confirmed) => true,
+                (
+                    HomeReleaseTarget::Dispatched(home),
+                    HomeFinalityEvidence::Dispatched(receipt),
+                ) => {
+                    let original = receipt.original();
+                    receipt.validate().is_ok()
+                        && receipt.delete_operation_id() == debt_key
+                        && layer3_adapter::provider_request_digest(receipt)
+                            .is_ok_and(|id| id == proof.evidence_id)
+                        && original.matches_original(&home.request, &home.operation_id)
                 }
+                (
+                    HomeReleaseTarget::Reservation(original),
+                    HomeFinalityEvidence::Reservation(observed),
+                ) => validate_reservation_finality(
+                    original,
+                    &HomeReservationFinality {
+                        evidence_id: proof.evidence_id.clone(),
+                        observed: observed.clone(),
+                    },
+                )
+                .is_ok(),
+                _ => false,
+            }
         })
 }
