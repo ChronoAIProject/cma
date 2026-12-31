@@ -1911,3 +1911,6 @@ mod workspace_journal_rules;
 
 #[path = "boundary/slot_receipt_rules.rs"]
 mod slot_receipt_rules;
+
+#[path = "boundary/retained_trash_source.rs"]
+mod retained_trash_source;

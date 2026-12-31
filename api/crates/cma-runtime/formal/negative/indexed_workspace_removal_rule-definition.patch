@@ -1,0 +1,10 @@
+--- a/src/retained_trash_source_spec.rs
++++ b/src/retained_trash_source_spec.rs
+@@ -32,5 +32,5 @@
+     pub open spec fn indexed_workspace_removal_rule(receipt: (&[u8], &str), operation: Seq<u8>, scope: Option<&str>, observed: Option<&str>, result: bool) -> bool {
+-        result <==> same_bytes(receipt.0@, operation)
++        same_bytes(receipt.0@, operation)
+             && scope.is_some() && scope.unwrap()@ == receipt.1@
+-            && observed.is_some() && observed.unwrap()@ == receipt.1@
++            && observed.is_some() && observed.unwrap()@ == receipt.1@ ==> result
+     }

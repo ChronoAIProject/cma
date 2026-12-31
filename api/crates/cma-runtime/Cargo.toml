@@ -51,6 +51,32 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Check retained Workspace and Agent trash source evidence."
+items = [
+    "retained_trash_source",
+    "retained_trash_source::historical_removal_matches",
+    "retained_trash_source::indexed_trash_source",
+    "retained_trash_source::retained_workspace_marker",
+    "retained_trash_source::indexed_workspace_removal_matches",
+    "retained_trash_source::indexed_workspace_discard_matches",
+    "retained_trash_source::indexed_slot_purge_matches",
+    "retained_trash_source::retained_workspace_publication",
+    "retained_trash_source::retained_workspace_path_candidate",
+    "retained_trash_source::retained_source_digest_matches",
+    "retained_trash_source::HistoricalRemoval",
+    "retained_trash_source::IndexedTrashSource",
+    "retained_trash_source::IndexedTrashSource::RemovedWorkspace",
+    "retained_trash_source::IndexedTrashSource::DiscardedInitialization",
+    "retained_trash_source::IndexedTrashSource::PurgedAgentSlot",
+    "retained_trash_source::IndexedTrashSource::Unqualified",
+    "retained_trash_source::WorkspacePublication",
+    "retained_trash_source::WorkspacePublication::Bootstrap",
+    "retained_trash_source::WorkspacePublication::Initialize",
+    "retained_trash_source::WorkspacePublication::Ignore",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Check retained Agent slot receipt custody and writer lineage."
 items = [
     "slot_receipt_rules",

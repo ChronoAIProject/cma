@@ -1,0 +1,7 @@
+--- a/src/retained_trash_source.rs
++++ b/src/retained_trash_source.rs
+@@ -126,3 +126,3 @@
+         if exact_bytes(action, b"bootstrap") {
+-            return WorkspacePublication::Bootstrap;
++            return WorkspacePublication::Ignore;
+         }

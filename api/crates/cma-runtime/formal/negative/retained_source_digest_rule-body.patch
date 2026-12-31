@@ -1,0 +1,7 @@
+--- a/src/retained_trash_source.rs
++++ b/src/retained_trash_source.rs
+@@ -144,3 +144,3 @@
+ pub fn retained_source_digest_matches(computed: &[u8], stored: &[u8]) -> bool {
+-    exact_bytes(computed, stored)
++    computed.len() >= stored.len()
+ }

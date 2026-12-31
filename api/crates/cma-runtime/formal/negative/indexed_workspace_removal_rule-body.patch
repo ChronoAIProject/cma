@@ -1,0 +1,6 @@
+--- a/src/retained_trash_source.rs
++++ b/src/retained_trash_source.rs
+@@ -88,3 +88,2 @@
+         && retained_workspace_marker(scope, receipt.1)
+-        && retained_workspace_marker(observed, receipt.1)
+ }

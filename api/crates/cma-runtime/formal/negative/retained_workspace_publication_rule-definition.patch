@@ -1,0 +1,10 @@
+--- a/src/retained_trash_source_spec.rs
++++ b/src/retained_trash_source_spec.rs
+@@ -50,2 +50,3 @@
+         let initialize = same_bytes(action, b"initialize_workspace"@);
++        completed && bootstrap || {
+         &&& (result == WorkspacePublication::Bootstrap <==> completed && bootstrap)
+@@ -53,2 +54,3 @@
+         &&& (result == WorkspacePublication::Ignore <==> !completed || (!bootstrap && !initialize))
++        }
+     }

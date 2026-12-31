@@ -2,6 +2,12 @@ use cma_runtime::admission::{journal_replay, workspace_operation, JournalKey, Jo
 use cma_runtime::admission::{
     receipt_binding, setup_receipts, workspace_receipt, ReceiptEvidence, SetupCommand,
 };
+use cma_runtime::retained_trash_source::{
+    historical_removal_matches, indexed_slot_purge_matches, indexed_trash_source,
+    indexed_workspace_discard_matches, indexed_workspace_removal_matches,
+    retained_source_digest_matches, retained_workspace_marker, retained_workspace_path_candidate,
+    retained_workspace_publication, HistoricalRemoval, IndexedTrashSource, WorkspacePublication,
+};
 use cma_runtime::workspace_receipt_path::{
     workspace_receipt_path, workspace_receipt_source, WorkspaceReceiptSource,
 };
@@ -265,6 +271,7 @@ pub(crate) struct LegacyTrash {
 }
 
 impl LegacyTrash {
+    // formal: core — Read the retained and indexed evidence around the checked observed Workspace marker. | retained_workspace_marker
     pub(super) fn source_parent(
         &self,
         path: &Path,
@@ -276,7 +283,7 @@ impl LegacyTrash {
         let observed = crate::workspace_removal_paths::artifact_workspace(path)
             .ok()
             .flatten();
-        if observed.as_deref() == Some(operation) {
+        if retained_workspace_marker(observed.as_deref(), operation) {
             if let Some(source) = historical_trash_source(&self.config, operation, digest)? {
                 return Ok(source.parent().map(Path::to_owned));
             }
@@ -301,6 +308,7 @@ impl LegacyTrash {
     }
 }
 
+// formal: core — Read and decode the retained removal only after checking its operation and owner. | historical_removal_matches
 fn historical_trash_source(
     config: &RuntimeConfig,
     workspace: &str,
@@ -310,12 +318,20 @@ fn historical_trash_source(
     let Some(record) = super::io::read_canonical(&config.state_root, &operation)? else {
         return Ok(None);
     };
-    if record.operation_id != operation
-        || record.workspace_id != workspace
-        || record.kind != "remove"
-        || record.status != super::Status::Completed
-        || record.sandbox_id != config.sandbox_id
-    {
+    if !historical_removal_matches(
+        HistoricalRemoval {
+            operation: record.operation_id.as_bytes(),
+            workspace: record.workspace_id.as_bytes(),
+            kind: record.kind.as_bytes(),
+            status: super::projected_status(record.status),
+            sandbox: record.sandbox_id.as_bytes(),
+        },
+        (
+            operation.as_bytes(),
+            workspace.as_bytes(),
+            config.sandbox_id.as_bytes(),
+        ),
+    ) {
         return Ok(None);
     }
     super::validate_stored(&record, &config.home, config.allow_local_git)?;
@@ -331,6 +347,7 @@ fn historical_trash_source(
     .find(|source| path_digest_matches(source, digest)))
 }
 
+// formal: core — Decode the indexed evidence and apply the checked source and receipt admission. | indexed_trash_source
 fn legacy_trash_source_parent(
     evidence: IndexedTrashEvidence,
     home: &Path,
@@ -356,19 +373,24 @@ fn legacy_trash_source_parent(
         return Ok(None);
     };
     let workspace = scope_value["workspace"].as_str();
-    match action.as_str() {
-        "remove_workspace"
-            if outcome["kind"] == "completed" && scope_value["kind"] == "workspace" =>
-        {
+    match indexed_trash_source(
+        action.as_bytes(),
+        outcome["kind"].as_str(),
+        scope_value["kind"].as_str(),
+        outcome["code"].as_str(),
+    ) {
+        IndexedTrashSource::RemovedWorkspace => {
             let Ok(receipt) =
                 serde_json::from_value::<RemoveWorkspaceReceipt>(outcome["receipt"].clone())
             else {
                 return Ok(None);
             };
-            if receipt.rt_op_id != operation
-                || workspace != Some(receipt.workspace_id.as_str())
-                || observed != workspace
-            {
+            if !indexed_workspace_removal_matches(
+                (receipt.rt_op_id.as_bytes(), &receipt.workspace_id),
+                operation.as_bytes(),
+                workspace,
+                observed,
+            ) {
                 return Ok(None);
             }
             Ok(
@@ -380,13 +402,8 @@ fn legacy_trash_source_parent(
                 .and_then(|source| source.parent().map(Path::to_owned)),
             )
         }
-        "initialize_workspace"
-            if outcome["kind"] == "failed"
-                && outcome["code"] == "workspace_initialize_discarded"
-                && scope_value["kind"] == "workspace" =>
-        {
-            Ok((workspace.is_some()
-                && observed == workspace
+        IndexedTrashSource::DiscardedInitialization => {
+            Ok((indexed_workspace_discard_matches(workspace, observed)
                 && crate::workspace_removal_intent::legacy_discard_isolated(
                     home,
                     operation,
@@ -396,9 +413,7 @@ fn legacy_trash_source_parent(
                 )?)
             .then(|| Path::new(".cma/staging").join(operation).join("checkout")))
         }
-        "purge_agent_slot"
-            if outcome["kind"] == "completed" && scope_value["kind"] == "agent_slot" =>
-        {
+        IndexedTrashSource::PurgedAgentSlot => {
             let Ok(receipt) =
                 serde_json::from_value::<PurgeAgentSlotReceipt>(outcome["receipt"].clone())
             else {
@@ -407,15 +422,18 @@ fn legacy_trash_source_parent(
             let slot = receipt.slot.as_str();
             crate::paths::safe_component(slot, "legacy agent slot")?;
             let source = Path::new(".cma/agents").join(slot).join("home");
-            Ok((receipt.rt_op_id == operation
-                && scope_value["slot"] == slot
-                && path_digest_matches(&source, source_digest))
+            Ok((indexed_slot_purge_matches(
+                (receipt.rt_op_id.as_bytes(), slot),
+                operation.as_bytes(),
+                scope_value["slot"].as_str(),
+            ) && path_digest_matches(&source, source_digest))
             .then(|| Path::new(".cma/agents").join(slot)))
         }
-        _ => Ok(None),
+        IndexedTrashSource::Unqualified => Ok(None),
     }
 }
 
+// formal: core — Decode retained publications and look up the checked source path. | retained_workspace_path_candidate
 fn removal_source_matches(
     publications: Vec<(String, Vec<u8>)>,
     workspace_id: &str,
@@ -427,21 +445,25 @@ fn removal_source_matches(
         let Ok(outcome) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
             continue;
         };
-        if outcome["kind"] != "completed" {
-            continue;
-        }
-        let receipt = outcome["receipt"].clone();
-        let workspace = match action.as_str() {
-            "bootstrap" => serde_json::from_value::<BootstrapRuntimeReceipt>(receipt)
-                .map(|value| value.default_workspace),
-            "initialize_workspace" => serde_json::from_value::<InitializeWorkspaceReceipt>(receipt)
-                .map(|value| value.workspace),
-            _ => continue,
+        let publication =
+            retained_workspace_publication(action.as_bytes(), outcome["kind"].as_str());
+        let workspace = match publication {
+            WorkspacePublication::Bootstrap => {
+                serde_json::from_value::<BootstrapRuntimeReceipt>(outcome["receipt"].clone())
+                    .map(|value| value.default_workspace)
+            }
+            WorkspacePublication::Initialize => {
+                serde_json::from_value::<InitializeWorkspaceReceipt>(outcome["receipt"].clone())
+                    .map(|value| value.workspace)
+            }
+            WorkspacePublication::Ignore => continue,
         };
         if let Ok(value) = workspace {
-            if value.workspace_id == workspace_id
-                && crate::paths::safe_component(&value.name, "legacy workspace name").is_ok()
-                && path_digest_matches(Path::new(&value.name), digest)
+            if retained_workspace_path_candidate(
+                value.workspace_id.as_bytes(),
+                workspace_id.as_bytes(),
+                value.name.as_bytes(),
+            ) && path_digest_matches(Path::new(&value.name), digest)
             {
                 return Some(value.name.into());
             }
@@ -450,11 +472,13 @@ fn removal_source_matches(
     None
 }
 
+// formal: core — Render the library digest and compare it with the retained source digest through the checked rule. | retained_source_digest_matches
 fn path_digest_matches(relative: &Path, digest: &str) -> bool {
-    format!(
+    let computed = format!(
         "{:x}",
         Sha256::digest(relative.as_os_str().as_encoded_bytes())
-    ) == digest
+    );
+    retained_source_digest_matches(computed.as_bytes(), digest.as_bytes())
 }
 
 #[cfg(test)]

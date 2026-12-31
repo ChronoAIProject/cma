@@ -1,0 +1,7 @@
+--- a/src/retained_trash_source.rs
++++ b/src/retained_trash_source.rs
+@@ -96,3 +96,3 @@
+         Some(workspace) => retained_workspace_marker(observed, workspace),
+-        None => false,
++        None => true,
+     }

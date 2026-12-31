@@ -1,0 +1,7 @@
+--- a/src/retained_trash_source.rs
++++ b/src/retained_trash_source.rs
+@@ -52,3 +52,3 @@
+     {
+-        IndexedTrashSource::RemovedWorkspace
++        IndexedTrashSource::Unqualified
+     } else if retained_workspace_marker(outcome, "failed")

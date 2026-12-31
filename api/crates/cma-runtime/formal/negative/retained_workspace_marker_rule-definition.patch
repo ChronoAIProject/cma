@@ -1,0 +1,7 @@
+--- a/src/retained_trash_source_spec.rs
++++ b/src/retained_trash_source_spec.rs
+@@ -28,3 +28,3 @@
+     pub open spec fn retained_workspace_marker_rule(observed: Option<&str>, workspace: Seq<char>, result: bool) -> bool {
+-        result <==> observed.is_some() && observed.unwrap()@ == workspace
++        observed.is_some() && observed.unwrap()@ == workspace ==> result
+     }

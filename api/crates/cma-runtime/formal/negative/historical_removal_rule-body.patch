@@ -1,0 +1,6 @@
+--- a/src/retained_trash_source.rs
++++ b/src/retained_trash_source.rs
+@@ -27,3 +27,2 @@
+         && exact_bytes(stored.kind, b"remove")
+-        && matches!(stored.status, JournalStatus::Completed)
+         && exact_bytes(stored.sandbox, expected.2)
