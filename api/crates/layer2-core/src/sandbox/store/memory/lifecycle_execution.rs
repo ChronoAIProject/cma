@@ -381,7 +381,7 @@ fn lifecycle_lease_is_current(
     Ok(receiver_operation_expiry(lease.phase, lease.until_ms, lease.deadline_ms, now_ms).is_some())
 }
 
-// formal: open — Preserve the exact prior log tail and append one gap-free status log.
+// formal: core — Match the actual journal tail before restoring the parked Agent, then use pause_log_successor after transition for the exact Paused-to-Ready append. | sandbox::store::pause_logs::pause_log_tail
 fn restore_parked_agent(
     state: &State,
     parked: &Agent,
@@ -411,7 +411,7 @@ fn restore_parked_agent(
     })
 }
 
-// formal: core — Apply the checked Agent revision and append the submitted journal entries on the same staged candidate. | BTreeMap and candidate State writes | Advance the checkpoint through AgentMessageCheckpoint::advance using the same predecessor and proposed Agent, then require the checked revision before append. | sandbox::store::lifecycle_write::lifecycle_agent_revision
+// formal: core — Apply the checked Agent revision and append the submitted journal entries on the same staged candidate. | HashMap and candidate State writes | Advance the checkpoint through AgentMessageCheckpoint::advance using the same predecessor and proposed Agent, then require the checked revision before append. | sandbox::store::lifecycle_write::lifecycle_agent_revision
 fn write_lifecycle_agent(
     candidate: &mut State,
     change: SandboxLifecycleAgentMutation,
