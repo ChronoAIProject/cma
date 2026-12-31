@@ -1,6 +1,6 @@
 --- a/src/rules/binding_admission_records.rs
 +++ b/src/rules/binding_admission_records.rs
-@@ -109,3 +109,3 @@
+@@ -100,3 +100,3 @@
          Some(Ok(state)) => Ok(Some(state)),
 -        Some(Err(_)) => Err("invalid conversation reset state"),
 +        Some(Err(_)) => Ok(None),

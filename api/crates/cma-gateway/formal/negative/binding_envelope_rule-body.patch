@@ -1,6 +1,6 @@
 --- a/src/rules/binding_admission_records.rs
 +++ b/src/rules/binding_admission_records.rs
-@@ -96,3 +96,3 @@
+@@ -87,3 +87,3 @@
          revision: ("revision", revision),
 -        generation: ("generation", generation),
 +        generation: ("generation", revision),

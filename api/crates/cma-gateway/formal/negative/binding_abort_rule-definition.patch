@@ -1,6 +1,6 @@
 --- a/src/rules/binding_admission_records_spec.rs
 +++ b/src/rules/binding_admission_records_spec.rs
-@@ -43,3 +43,3 @@
+@@ -42,3 +42,3 @@
      match aborted {
 -        Ok(domain) => result == domain,
 +        Ok(_) => true,

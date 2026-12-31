@@ -1,6 +1,6 @@
 --- a/src/rules/binding_admission_records_spec.rs
 +++ b/src/rules/binding_admission_records_spec.rs
-@@ -50,3 +50,3 @@
+@@ -49,3 +49,3 @@
      result.revision.0@ == "revision"@ && result.revision.1 == revision
 -        && result.generation.0@ == "generation"@ && result.generation.1 == generation
 +        && result.generation.0@ == "generation"@ && (result.generation.1 == generation || result.generation.1 == revision)
