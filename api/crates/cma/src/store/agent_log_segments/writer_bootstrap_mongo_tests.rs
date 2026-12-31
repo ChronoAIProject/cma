@@ -1,6 +1,8 @@
 use super::*;
 use crate::store::agent_log_segments::{
-    projection, publication, writer_admission as admission, writer_bootstrap,
+    projection, publication,
+    writer_admission::{self as admission, Admission},
+    writer_bootstrap,
     writer_gate::{self as gate, slots},
 };
 use crate::store::sandbox_mongo::start_transaction;
