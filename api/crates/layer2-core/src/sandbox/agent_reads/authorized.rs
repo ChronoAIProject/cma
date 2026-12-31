@@ -3,6 +3,7 @@ use crate::resource_access::{
     AccessError, AccessPurpose, AuthorizedResource, CallerContext, ResourceAccessError,
     ResourceAccessStoreError, ResourceLineage, ResourceOwner,
 };
+use cma_conversation_domain::read_authority::read_is_personal;
 
 /// Personal detail retains its established complete hierarchy. Other callers
 /// receive an Agent-only projection; a visible Agent never grants parent data.
@@ -427,15 +428,15 @@ impl AgentReadService {
 }
 
 pub(super) fn is_personal(authorized: &AuthorizedResource, context: &CallerContext) -> bool {
-    if authorized.binding_authority().is_some() {
-        return false;
-    }
-    match &authorized.snapshot.policy {
-        Some(policy) => {
-            matches!(&policy.owner, ResourceOwner::Person { subject } if subject == &context.caller.subject)
-        }
-        None => authorized.snapshot.lineage.sandbox.owner == context.caller.subject,
-    }
+    let subject = &context.caller.subject;
+    let policy_owner = authorized.snapshot.policy.as_ref().map(
+        |policy| matches!(&policy.owner, ResourceOwner::Person { subject: owner } if owner == subject),
+    );
+    read_is_personal(
+        authorized.binding_authority().is_some(),
+        policy_owner,
+        &authorized.snapshot.lineage.sandbox.owner == subject,
+    )
 }
 
 pub(super) fn lineage(value: ResourceLineage) -> Result<AgentLineage, AgentReadError> {

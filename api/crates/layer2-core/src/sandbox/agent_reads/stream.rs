@@ -3,6 +3,9 @@ use crate::resource_access::{
     AuthorizedResource, CallerContext, ResourceAccessSnapshot, ResourceAccessStoreError,
 };
 use crate::sandbox::agent_event_read_diagnostics as diagnostics;
+use cma_conversation_domain::read_authority::{
+    held_stream_serves, response_audience, ResponseAudience,
+};
 use std::{future::Future, time::Duration};
 
 const IO_BOUND: Duration = Duration::from_secs(15);
@@ -53,17 +56,20 @@ impl AgentEventStreamAuthorization {
 
     pub(super) fn bound_response_view(&self) -> super::visibility::ResponseLogView {
         use super::visibility::ResponseLogView;
-        if self.is_personal_owner() {
-            ResponseLogView::Personal
-        } else if self.held.binding_authority().is_some() {
-            ResponseLogView::Binding
-        } else {
-            ResponseLogView::Shared
+        let through_binding = self.held.binding_authority().is_some();
+        match response_audience(self.is_personal_owner(), through_binding) {
+            ResponseAudience::Personal => ResponseLogView::Personal,
+            ResponseAudience::Binding => ResponseLogView::Binding,
+            ResponseAudience::Shared => ResponseLogView::Shared,
         }
     }
 
     pub fn matches_request(&self, context: &CallerContext, id: &AgentId) -> bool {
-        &self.id == id && self.held.caller == context.caller && self.observing.is_none()
+        held_stream_serves(
+            &self.id == id,
+            self.held.caller == context.caller,
+            self.observing,
+        )
     }
 
     /// Use the owner's independently fenced durable read path after losing

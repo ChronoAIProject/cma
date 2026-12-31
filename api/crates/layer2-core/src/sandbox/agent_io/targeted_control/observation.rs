@@ -3,7 +3,11 @@ use crate::resource_access::{
     AccessPurpose, CallerContext, CredentialSource, ResourceAccessError, ResourceCapability,
     ResourceTarget,
 };
-use crate::{AgentId, RuntimeCapabilities, RuntimeCapability};
+use crate::{AgentId, RuntimeCapabilities};
+use cma_conversation_domain::response_control::{
+    control_target_is_active, shows_send_now, supports_control, ControlKind, SendNowState,
+};
+use cma_conversation_domain::AgentInterfaceCapabilities;
 
 use super::super::admission_service::bounded;
 use super::super::queued_interrupt::active_for_queued_interrupt;
@@ -34,21 +38,22 @@ pub struct ResponseControlRuntimeSupport {
 
 impl ResponseControlRuntimeSupport {
     pub(super) fn from_runtime(runtime: &RuntimeCapabilities) -> Self {
-        let conversation = runtime.supports(RuntimeCapability::Conversation);
+        let controls = AgentInterfaceCapabilities::from_runtime(runtime);
         Self {
-            cancel: conversation && runtime.supports(RuntimeCapability::Interrupt),
-            steer: conversation && runtime.supports(RuntimeCapability::Steer),
-            resolve_approval: conversation,
+            cancel: controls.interrupt,
+            steer: controls.steer,
+            resolve_approval: controls.approval_control,
         }
     }
 
     pub(super) fn supports(&self, command: &AgentCommand) -> bool {
-        match command {
-            AgentCommand::Interrupt => self.cancel,
-            AgentCommand::Steer { .. } => self.steer,
-            AgentCommand::AnswerApproval { .. } => self.resolve_approval,
-            AgentCommand::Message { .. } => false,
-        }
+        let kind = match command {
+            AgentCommand::Interrupt => ControlKind::Interrupt,
+            AgentCommand::Steer { .. } => ControlKind::Steer,
+            AgentCommand::AnswerApproval { .. } => ControlKind::Approval,
+            AgentCommand::Message { .. } => ControlKind::Message,
+        };
+        supports_control(kind, self.cancel, self.steer, self.resolve_approval)
     }
 }
 
@@ -147,26 +152,27 @@ impl AgentCommandService {
                 response_id: response_id.clone(),
                 turn_sequence,
             });
-        let target_active = !response.status.is_terminal()
-            && target
-                .as_ref()
-                .is_some_and(|target| agent.conversation.active_turn == Some(target.turn_sequence));
+        let target_active = control_target_is_active(
+            response.status.is_terminal(),
+            target.as_ref().map(|target| target.turn_sequence),
+            agent.conversation.active_turn,
+        );
         let runtime_support = ResponseControlRuntimeSupport::from_runtime(&agent.capabilities);
+        let decision = &authorized.decision;
+        let state = SendNowState {
+            cancel: runtime_support.cancel,
+            own_session: supports_send_now(context.credential_source),
+            interruptible: active_for_queued_interrupt(
+                agent,
+                authorized.snapshot.lineage.sandbox.status,
+            ),
+            stored: self.store.supports_queued_interrupt(),
+            unfunded: self.require_unfunded_admission().is_ok(),
+            permitted: decision.require(ResourceCapability::OperateAgent).is_ok()
+                && decision.require(ResourceCapability::Interact).is_ok(),
+        };
         Ok(ResponseControlObservation {
-            send_now: target_active
-                && runtime_support.cancel
-                && supports_send_now(context.credential_source)
-                && active_for_queued_interrupt(agent, authorized.snapshot.lineage.sandbox.status)
-                && self.store.supports_queued_interrupt()
-                && self.require_unfunded_admission().is_ok()
-                && authorized
-                    .decision
-                    .require(ResourceCapability::OperateAgent)
-                    .is_ok()
-                && authorized
-                    .decision
-                    .require(ResourceCapability::Interact)
-                    .is_ok(),
+            send_now: shows_send_now(target_active, state),
             target_active,
             response,
             target,

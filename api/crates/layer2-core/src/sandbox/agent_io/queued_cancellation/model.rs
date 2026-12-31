@@ -1,3 +1,7 @@
+use cma_conversation_domain::cancellation_record::{
+    valid_cancellation_identity, valid_cancellation_record, valid_cancellation_revision,
+    valid_cancelled_response, CancellationRecord,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -24,11 +28,11 @@ impl QueuedCancellationTarget {
             self.source_command_id.as_str(),
             agent_id.as_str(),
         ] {
-            if id.trim().is_empty() || id.len() > 256 || id.chars().any(char::is_control) {
+            if !valid_cancellation_identity(id) {
                 return Err(CommandLedgerError::Invalid);
             }
         }
-        if !(1..=i64::MAX as u64).contains(&self.expected_command_revision) {
+        if !valid_cancellation_revision(self.expected_command_revision) {
             return Err(CommandLedgerError::Invalid);
         }
         let mut bytes = b"cma.queued-response-cancellation.v1\n".to_vec();
@@ -62,21 +66,22 @@ pub struct QueuedCancellationBinding {
 impl QueuedCancellationBinding {
     pub fn validate(&self, record: &AdmittedAgentCommand) -> Result<(), CommandLedgerError> {
         record.validate()?;
-        if self.schema_version != 1
-            || self.command_id != record.receipt.envelope.command_id
-            || self.command_id == self.target.source_command_id
-            || self.request_fingerprint
-                != self
-                    .target
-                    .fingerprint(&record.receipt.envelope.agent_id)
-                    .map_err(|_| CommandLedgerError::Corrupt)?
-            || crate::seconds_from_rfc3339(&self.agent_created_at).is_none()
-            || record.receipt.envelope.command != AgentCommand::Interrupt
-            || record.receipt.response_id.is_some()
-            || record.target_turn.is_some()
-            || record.status != AgentResponseStatus::Completed
-            || record.work != CommandWorkState::default()
-        {
+        let envelope = &record.receipt.envelope;
+        let fingerprint = self
+            .target
+            .fingerprint(&envelope.agent_id)
+            .map_err(|_| CommandLedgerError::Corrupt)?;
+        if !valid_cancellation_record(CancellationRecord {
+            version: self.schema_version,
+            own_command: self.command_id == envelope.command_id,
+            other_target: self.command_id != self.target.source_command_id,
+            same_request: self.request_fingerprint == fingerprint,
+            dated: crate::seconds_from_rfc3339(&self.agent_created_at).is_some(),
+            interrupt: envelope.command == AgentCommand::Interrupt,
+            has_output: record.receipt.response_id.is_some() || record.target_turn.is_some(),
+            completed_unstarted: record.status == AgentResponseStatus::Completed
+                && record.work == CommandWorkState::default(),
+        }) {
             return Err(CommandLedgerError::Corrupt);
         }
         Ok(())
@@ -89,15 +94,13 @@ impl QueuedCancellationBinding {
     ) -> Result<(), CommandLedgerError> {
         self.validate(record)?;
         response.validate()?;
-        if response.receipt.envelope.command_id != self.target.source_command_id
-            || response.receipt.response_id.as_ref() != Some(&self.target.response_id)
-            || response.receipt.envelope.agent_id != record.receipt.envelope.agent_id
-            || response.receipt.envelope.owner != record.receipt.envelope.owner
-            || !matches!(
-                response.receipt.envelope.command,
-                AgentCommand::Message { .. }
-            )
-        {
+        let (envelope, cancelled) = (&record.receipt.envelope, &response.receipt.envelope);
+        if !valid_cancelled_response(
+            cancelled.command_id == self.target.source_command_id,
+            response.receipt.response_id.as_ref() == Some(&self.target.response_id),
+            cancelled.agent_id == envelope.agent_id && cancelled.owner == envelope.owner,
+            matches!(cancelled.command, AgentCommand::Message { .. }),
+        ) {
             return Err(CommandLedgerError::Corrupt);
         }
         // The receipt is immutable; the independently read source status is a

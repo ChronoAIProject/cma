@@ -128,6 +128,8 @@ mod pending_approvals;
 
 #[path = "boundary/attachment_admission.rs"]
 mod attachment_admission;
+#[path = "boundary/cancellation_record.rs"]
+mod cancellation_record;
 #[path = "boundary/capacity_settlement.rs"]
 mod capacity_settlement;
 #[path = "boundary/capture_replay.rs"]
@@ -148,6 +150,8 @@ mod lifecycle_report;
 mod live_fragment_text;
 #[path = "boundary/mutation_admission.rs"]
 mod mutation_admission;
+#[path = "boundary/output_binding.rs"]
+mod output_binding;
 #[path = "boundary/output_evidence.rs"]
 mod output_evidence;
 #[path = "boundary/output_pages.rs"]
@@ -156,6 +160,8 @@ mod output_pages;
 mod queued_dispatch;
 #[path = "boundary/queued_promotion.rs"]
 mod queued_promotion;
+#[path = "boundary/read_authority.rs"]
+mod read_authority;
 #[path = "boundary/read_evidence.rs"]
 mod read_evidence;
 #[path = "boundary/receipt_position.rs"]
@@ -164,6 +170,8 @@ mod receipt_position;
 mod recheck_pace;
 #[path = "boundary/replay_bounds.rs"]
 mod replay_bounds;
+#[path = "boundary/response_control.rs"]
+mod response_control;
 #[path = "boundary/response_source.rs"]
 mod response_source;
 #[path = "boundary/semantic_output.rs"]

@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 
+use cma_conversation_domain::output_binding::{row_proves_dispatch, row_proves_turn};
+
 use crate::ids::AgentResponseId;
 use crate::resource_access::{
     ResourceAccessError, ResourceAccessStoreError, ResourceCapability, ResourceTarget,
@@ -52,21 +54,38 @@ impl CommandOutputBinding {
         turn: Option<&AgentLogEntry>,
     ) -> Result<(), crate::sandbox::store::SandboxStoreError> {
         let origin = format!("command:{}", self.command_id);
-        if fence.is_some_and(|fence| {
-            fence.agent_id == self.agent_id
-                && fence.seq == self.operation_sequence
-                && fence.appended_at == self.fenced_at
-                && fence.kind == AgentLogKind::OperationDeliveryChanged {
-                    operation_sequence: self.operation_sequence,
-                    operation: self.operation,
-                    state: AgentOperationDelivery::DispatchFenced,
-                }
-        }) && turn.is_some_and(|turn| {
-            turn.agent_id == self.agent_id
-                && turn.seq == self.turn_sequence
-                && matches!(&turn.kind, AgentLogKind::TurnStarted { turn_sequence, origin_key, .. }
-                    if *turn_sequence == self.turn_sequence && origin_key.as_deref() == Some(&origin))
-        }) {
+        let dispatched = fence.is_some_and(|fence| {
+            row_proves_dispatch(
+                fence.agent_id == self.agent_id,
+                fence.seq,
+                self.operation_sequence,
+                fence.appended_at == self.fenced_at,
+                fence.kind
+                    == AgentLogKind::OperationDeliveryChanged {
+                        operation_sequence: self.operation_sequence,
+                        operation: self.operation,
+                        state: AgentOperationDelivery::DispatchFenced,
+                    },
+            )
+        });
+        let started = turn.is_some_and(|turn| {
+            let (started, same_origin) = match &turn.kind {
+                AgentLogKind::TurnStarted {
+                    turn_sequence,
+                    origin_key,
+                    ..
+                } => (Some(*turn_sequence), origin_key.as_deref() == Some(&origin)),
+                _ => (None, false),
+            };
+            row_proves_turn(
+                turn.agent_id == self.agent_id,
+                turn.seq,
+                started,
+                self.turn_sequence,
+                same_origin,
+            )
+        });
+        if dispatched && started {
             Ok(())
         } else {
             Err(crate::sandbox::store::SandboxStoreError::CommandOutputMismatch)

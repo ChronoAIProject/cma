@@ -10,8 +10,9 @@ use crate::{
     sandbox::{store::Page, AgentOperationDelivery},
     AgentId,
 };
+use cma_conversation_domain::response_control::{valid_review_page, waits_for_review};
 
-pub const MAX_COMMAND_REVIEW_PAGE: usize = 4;
+pub use cma_conversation_domain::response_control::MAX_REVIEW_ROWS as MAX_COMMAND_REVIEW_PAGE;
 
 pub struct CommandReview {
     pub command_id: AgentCommandId,
@@ -32,7 +33,7 @@ impl AgentCommandService {
         if !context.validate_principal() || context.actor.ordinary_subject().is_none() {
             return Err(CommandLedgerError::NotFound.into());
         }
-        if !(1..=MAX_COMMAND_REVIEW_PAGE).contains(&limit) || after > i64::MAX as u64 {
+        if !valid_review_page(limit, after) {
             return Err(CommandLedgerError::Invalid.into());
         }
 
@@ -76,11 +77,12 @@ impl AgentCommandService {
             .iter()
             .map(|record| {
                 record.validate()?;
-                if &record.receipt.envelope.agent_id != agent
-                    || record.receipt.envelope.owner != owner
-                    || record.status.is_terminal()
-                    || record.work.dispatch.is_none()
-                {
+                let envelope = &record.receipt.envelope;
+                if !waits_for_review(
+                    &envelope.agent_id == agent && envelope.owner == owner,
+                    record.status.is_terminal(),
+                    record.work.dispatch.is_some(),
+                ) {
                     return Err(CommandLedgerError::Corrupt);
                 }
                 let status = CommandStatusView::from_record(record);

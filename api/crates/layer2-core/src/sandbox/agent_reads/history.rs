@@ -1,5 +1,6 @@
 use super::*;
 use crate::resource_access::{AuthorizedResource, CallerContext};
+use cma_conversation_domain::read_authority::{held_target_is_current, HeldTarget};
 
 /// Nonrenewing authority retained until the buffered native history is released.
 /// Shared callers use the projected transcript; raw history is personal-only.
@@ -119,22 +120,25 @@ fn history_reading(
 }
 
 fn same_history_target(before: &AgentLineage, after: &AgentLineage) -> bool {
-    before.agent.id == after.agent.id
-        && before.agent.created_at == after.agent.created_at
-        && before.agent.owner == after.agent.owner
-        && before.agent.deleted_at == after.agent.deleted_at
-        && before.agent.conversation.conversation_id == after.agent.conversation.conversation_id
-        && before.agent.conversation.runtime_generation
-            == after.agent.conversation.runtime_generation
-        && before.worktree.id == after.worktree.id
-        && before.worktree.path == after.worktree.path
-        && before.worktree.branch == after.worktree.branch
-        && before.worktree.base_commit == after.worktree.base_commit
-        && before.workspace.id == after.workspace.id
-        && before.workspace.created_at == after.workspace.created_at
-        && before.workspace.status == after.workspace.status
-        && before.sandbox.id == after.sandbox.id
-        && before.sandbox.created_at == after.sandbox.created_at
-        && before.sandbox.retired_at == after.sandbox.retired_at
-        && before.sandbox.runtime == after.sandbox.runtime
+    let conversation = &before.agent.conversation;
+    let current = &after.agent.conversation;
+    held_target_is_current(HeldTarget {
+        agent: before.agent.id == after.agent.id
+            && before.agent.created_at == after.agent.created_at
+            && before.agent.owner == after.agent.owner
+            && before.agent.deleted_at == after.agent.deleted_at,
+        conversation: conversation.conversation_id == current.conversation_id
+            && conversation.runtime_generation == current.runtime_generation,
+        worktree: before.worktree.id == after.worktree.id
+            && before.worktree.path == after.worktree.path
+            && before.worktree.branch == after.worktree.branch
+            && before.worktree.base_commit == after.worktree.base_commit,
+        workspace: before.workspace.id == after.workspace.id
+            && before.workspace.created_at == after.workspace.created_at
+            && before.workspace.status == after.workspace.status,
+        sandbox: before.sandbox.id == after.sandbox.id
+            && before.sandbox.created_at == after.sandbox.created_at
+            && before.sandbox.retired_at == after.sandbox.retired_at
+            && before.sandbox.runtime == after.sandbox.runtime,
+    })
 }
