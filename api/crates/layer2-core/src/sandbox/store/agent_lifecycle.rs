@@ -52,8 +52,7 @@ pub struct AgentCreateAdmission {
     pub machine_included: Option<bool>,
 }
 
-mod publication;
-pub use publication::{
+pub use cma_sandbox_domain::store::agent_publication::{
     AgentWorkPublication, AgentWorkPublicationLineage, AgentWorkPublicationParents,
 };
 
