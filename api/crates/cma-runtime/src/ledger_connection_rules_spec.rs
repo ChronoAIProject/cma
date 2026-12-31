@@ -61,7 +61,7 @@ pub open spec fn connection_write_rule(pages: u32, plan: [(&str, PragmaValue); 9
     &&& plan@[4] == ("trusted_schema", PragmaValue::Flag(false))
     &&& plan@[5] == ("secure_delete", PragmaValue::Flag(true))
     &&& plan@[6] == ("max_page_count", PragmaValue::Integer(pages as i64))
-    &&& plan@[7] == ("cache_size", PragmaValue::Integer(-2048))
+    &&& plan@[7] == ("cache_size", PragmaValue::Integer(-2048i64))
     &&& plan@[8] == ("temp_store", PragmaValue::Text("MEMORY"))
 }
 
