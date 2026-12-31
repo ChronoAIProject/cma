@@ -1,7 +1,9 @@
 --- a/src/resource_access/share_spec.rs
 +++ b/src/resource_access/share_spec.rs
-@@ -17,3 +17,3 @@
-         ResourceOwner::Person { subject } => result.is_some()
+@@ -18,4 +18,4 @@
+     match owner {
+-        ResourceOwner::Person { subject } => result.is_some()
 -            && (result->Some_0)@ == subject.0@,
-+            && (subject.0@ == ""@ || (result->Some_0)@ == subject.0@),
++        ResourceOwner::Person { subject } => (result.is_some()
++            && (result->Some_0)@ == subject.0@) || (subject.0@ == ""@ && result.is_none()),
          ResourceOwner::Organization { .. } => result.is_none(),

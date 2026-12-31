@@ -163,6 +163,23 @@ impl ResourceShare {
             Some(text) if crate::text::nonblank(text) => 1,
             _ => 0,
         };
+        proof! {
+            let original = super::ordinary_subject_spec(&self.issuer_actor);
+            assert(issuer.is_some() == original.is_some());
+            assert(issuer.is_some() ==> issuer->Some_0@ == original->Some_0.0@);
+            assert((owner_trimmed > 0 && person.is_some() && issuer.is_some()
+                && person->Some_0@ == issuer->Some_0@) == (match self.owner {
+                ResourceOwner::Person { subject } => crate::text::has_non_whitespace(subject.0@)
+                    && original.is_some() && original->Some_0.0@ == subject.0@,
+                ResourceOwner::Organization { .. } => false,
+            })) by {
+                if let ResourceOwner::Person { subject } = self.owner {
+                    if subject.0@.len() == 0 {
+                        assert(!crate::text::has_non_whitespace(subject.0@));
+                    }
+                }
+            }
+        }
         let created = crate::seconds_from_rfc3339(self.created_at.as_str());
         let permission = ShareFacts {
             id_trimmed: if crate::text::nonblank(self.id.as_str()) {
