@@ -2,18 +2,22 @@ use super::operation_phase::Unanswered;
 use super::retained_revive_readback::revive;
 use cma_core_store::sandbox_storage::receiver_incarnation_readback::EXECUTING;
 use cma_core_store::sandbox_transactions::operation_claim_rules::{
-    claim_custody_admitted, claim_policy_admits, claim_termination, claimed_epoch, claimed_fence,
-    confirmed_renewal, lease_claim, lease_release_admitted, lost_issuance_admitted, named_member,
-    released_phases, renewal_retry_phase, renewed_until, ClaimPolicy, LeaseClaim, OtherFence,
+    claim_custody_admitted, claim_death_witnessed, claim_next, claim_policy_admits,
+    claim_termination, claimed_epoch, claimed_fence, confirmed_renewal, lease_claim,
+    lease_release_admitted, lost_issuance_admitted, named_member, released_phases,
+    renewal_retry_phase, renewed_until, ClaimPolicy, LeaseClaim, OtherFence,
 };
 use cma_core_store::sandbox_transactions::operation_claims::{
     claimable_row, claimed_operation, owned_renewal, released_lease, ClaimStore, LostIssuance,
     OwnedLeaseRenewal,
 };
 use cma_core_store::sandbox_transactions::operation_phase::{RollbackMarker, SandboxPhases};
+use cma_core_store::sandbox_transactions::phase_write_rules::{PhaseNext, PhaseResult};
 use cma_core_store::sandbox_transactions::ApplyError;
 use cma_kit_mongo::guarded::PreemptionOutcome;
-use cma_operation_runner::fenced_timeout::{Confirmed, OperationContext, OperationResource};
+use cma_operation_runner::fenced_timeout::{
+    Confirmed, OperationContext, OperationResource, ProviderObjectVersion, QuiescenceTarget,
+};
 use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -92,6 +96,27 @@ async fn an_unanswered_claim_is_not_repeated() {
     assert!(store.measured().is_empty());
 }
 
+/// A phase write starts again after a transient start failure. A claim does not.
+#[test]
+fn a_claim_that_never_started_is_not_repeated() {
+    use PhaseResult::*;
+    for (result, next) in [
+        (StartFailed { transient: true }, PhaseNext::Refuse),
+        (StartFailed { transient: false }, PhaseNext::Refuse),
+        (Applied, PhaseNext::Commit),
+        (Replayed, PhaseNext::Answer),
+        (Refused, PhaseNext::Answer),
+        (WriteFailed { transient: true }, PhaseNext::Retry),
+        (WriteFailed { transient: false }, PhaseNext::Refuse),
+        (Committed, PhaseNext::Publish),
+        (CommitAborted, PhaseNext::Retry),
+        (CommitUnknown, PhaseNext::ReadBack),
+        (CommitFailed, PhaseNext::Refuse),
+    ] {
+        assert_eq!(claim_next(result), next, "{result:?}");
+    }
+}
+
 #[tokio::test]
 async fn an_unnamed_member_reads_no_row() {
     let store = Unanswered::new(None).await;
@@ -134,7 +159,11 @@ fn only_a_death_claim_reads_the_member() {
     );
     for policy in [ClaimPolicy::Expired, ClaimPolicy::Unclaimed] {
         assert_eq!(claim_termination(policy, "member-a"), None);
+        assert!(claim_death_witnessed(policy, None::<Document>));
     }
+    let witnessed = |row| claim_death_witnessed(ClaimPolicy::TerminatedOwner, row);
+    assert!(witnessed(Some(doc! { "_id": "member-a" })));
+    assert!(!witnessed(None));
 }
 
 #[test]
@@ -228,16 +257,83 @@ fn a_renewal_is_the_same_longer_lease() {
             OwnedLeaseRenewal::Renewed(Box::new(stored(until_now)))
         );
     }
-    let mut other = stored(until);
-    other.attempt += 1;
-    for refused in [None, Some(stored(until - 1)), Some(other)] {
+    for refused in [None, Some(stored(until - 1))] {
         assert_eq!(
             owned_renewal(&ctx, refused, until),
             OwnedLeaseRenewal::Mismatch
         );
     }
-    assert_eq!(confirmed_renewal(4, 60, 60, |stored| *stored == 4), Some(4));
-    assert_eq!(confirmed_renewal(4, 60, 60, |stored| *stored == 5), None);
+    let changes: [fn(&mut OperationContext); 15] = [
+        |ctx| ctx.sandbox_id = "sbx_other".into(),
+        |ctx| ctx.resource = OperationResource::Agent("agent-a".into()),
+        |ctx| ctx.resource = OperationResource::Workspace("ws-a".into()),
+        |ctx| ctx.owner_epoch += 1,
+        |ctx| ctx.runtime_generation += 1,
+        |ctx| ctx.attempt += 1,
+        |ctx| ctx.lease.op_id = "revive-b".into(),
+        |ctx| ctx.lease.op_kind = MajorOpKind::PauseSandbox,
+        |ctx| ctx.lease.op_fence += 1,
+        |ctx| ctx.lease.owner_member = "member-b".into(),
+        |ctx| ctx.lease.deadline_at_ms += 1,
+        |ctx| ctx.lease.phase = OpExecPhase::FencingRollback,
+        |ctx| ctx.quiescence_target = allocation("allocation-b", None, None),
+        |ctx| ctx.quiescence_target = allocation("allocation-a", Some(object()), None),
+        |ctx| ctx.quiescence_target = allocation("allocation-a", None, Some(object())),
+    ];
+    for (change, altered) in changes.iter().enumerate() {
+        let mut other = stored(until);
+        altered(&mut other);
+        assert_eq!(
+            owned_renewal(&ctx, Some(other), until),
+            OwnedLeaseRenewal::Mismatch,
+            "change {change}"
+        );
+    }
+    assert_eq!(confirmed_renewal(None, &ctx), None);
+    assert_eq!(confirmed_renewal(Some(ctx.clone()), &ctx), Some(ctx));
+}
+
+fn object() -> ProviderObjectVersion {
+    ProviderObjectVersion {
+        uid: "uid-a".into(),
+        resource_version: "1".into(),
+    }
+}
+
+fn allocation(
+    id: &str,
+    claim: Option<ProviderObjectVersion>,
+    controller: Option<ProviderObjectVersion>,
+) -> QuiescenceTarget {
+    QuiescenceTarget::Allocation {
+        allocation_id: id.into(),
+        claim,
+        controller,
+    }
+}
+
+#[tokio::test]
+async fn a_renewal_names_the_exact_held_lease() {
+    use OpExecPhase::{Executing, FencingRollback};
+    let store = Unanswered::new(None).await;
+    let phases = store.phases();
+    let ctx = revive();
+    let (held, renewed) = (ctx.lease.lease_until_ms, ctx.lease.lease_until_ms + 10);
+    for (phase, name) in [
+        (Executing, "executing"),
+        (FencingRollback, "fencing_rollback"),
+    ] {
+        for until in [held, renewed] {
+            let mut filter = phases.held_lease(&ctx, phase, until).unwrap();
+            assert_eq!(filter.get_str("op_lease.phase").ok(), Some(name));
+            assert_eq!(
+                filter.remove("op_lease.lease_until_ms"),
+                Some(Bson::Int64(until))
+            );
+            // Every other condition is the one of the numbered phase.
+            assert_eq!(filter, phases.filters(&ctx, phase, true).unwrap());
+        }
+    }
 }
 
 #[test]
@@ -323,7 +419,10 @@ async fn a_released_lease_names_its_phases() {
         store.phases().release_displaced_operation_lease(&ctx).await,
         Err(SandboxStoreError::Unavailable(_))
     ));
-    assert!(lease_release_admitted(true, "member-a"));
+    let released = |resource| lease_release_admitted(&resource, "member-a");
+    assert!(released(OperationResource::Sandbox));
+    assert!(!released(OperationResource::Workspace("ws-a".into())));
+    assert!(!released(OperationResource::Agent("agent-a".into())));
 }
 
 #[tokio::test]

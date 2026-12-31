@@ -89,8 +89,8 @@ impl<S: SandboxPhaseStore> SandboxPhases<'_, S> {
         Ok(marker_receipt(outcome, renewed))
     }
 
-    // formal: blocked — Match the operation in one phase with the exact end of its lease. | BSON | No choice here. The phase filter names the operation. | sandbox_operation_claims::a_refused_renewal_also_tries_the_rollback
-    fn held_lease(
+    // formal: blocked — Match the operation in one phase with the exact end of its lease. | BSON | No choice here. The phase filter names the operation. | sandbox_operation_claims::a_renewal_names_the_exact_held_lease
+    pub fn held_lease(
         &self,
         ctx: &OperationContext,
         phase: OpExecPhase,

@@ -1,7 +1,8 @@
 //! Rules for claiming, renewing and releasing one held operation.
 
+use super::phase_write_rules::{phase_next, PhaseNext, PhaseResult};
 use cma_kit_mongo::guarded::PreemptionOutcome;
-use cma_operation_runner::fenced_timeout::Confirmed;
+use cma_operation_runner::fenced_timeout::{Confirmed, OperationContext, OperationResource};
 use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -68,6 +69,24 @@ pub fn claim_termination<'a>(policy: ClaimPolicy, holder: &'a str) -> Option<&'a
     match policy {
         ClaimPolicy::TerminatedOwner => Some(holder),
         ClaimPolicy::Expired | ClaimPolicy::Unclaimed => None,
+    }
+}
+
+/// Rule — A claim by reason of death goes on only with the termination that was read. Any other claim needs none.
+#[cfg_attr(verus_keep_ghost, verus_spec(witnessed => ensures claim_death_rule(policy, ended, witnessed)))]
+pub fn claim_death_witnessed<R>(policy: ClaimPolicy, ended: Option<R>) -> bool {
+    match policy {
+        ClaimPolicy::TerminatedOwner => ended.is_some(),
+        ClaimPolicy::Expired | ClaimPolicy::Unclaimed => true,
+    }
+}
+
+/// Rule — A claim whose transaction never started ends there, also after a transient failure. Any later result goes on like every phase write.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures claim_next_rule(result, next)))]
+pub fn claim_next(result: PhaseResult) -> PhaseNext {
+    match result {
+        PhaseResult::StartFailed { .. } => PhaseNext::Refuse,
+        _ => phase_next(result),
     }
 }
 
@@ -164,21 +183,21 @@ pub fn renewed_until(
     }
 }
 
-/// Rule — A renewal is confirmed only by the same operation with a lease that is at least as long.
-#[cfg_attr(verus_keep_ghost, verus_spec(confirmed =>
-    requires same.requires((&stored,)),
-    ensures confirmed_renewal_rule(stored, stored_ms, renewed_ms, same, confirmed)
-))]
-pub fn confirmed_renewal<R>(
-    stored: R,
-    stored_ms: i64,
-    renewed_ms: i64,
-    same: impl FnOnce(&R) -> bool,
-) -> Option<R> {
-    if same(&stored) && stored_ms >= renewed_ms {
-        Some(stored)
-    } else {
-        None
+/// Rule — A renewal is confirmed only by a stored operation that renews the complete expected one. A missing row confirms nothing.
+#[cfg_attr(verus_keep_ghost, verus_spec(confirmed => ensures confirmed_renewal_rule(stored, expected, confirmed)))]
+pub fn confirmed_renewal(
+    stored: Option<OperationContext>,
+    expected: &OperationContext,
+) -> Option<OperationContext> {
+    match stored {
+        Some(stored) => {
+            if stored.renews_receiver_operation(expected) {
+                Some(stored)
+            } else {
+                None
+            }
+        }
+        None => None,
     }
 }
 
@@ -192,9 +211,9 @@ pub fn renewal_retry_phase(outcome: &Confirmed<()>, phase: OpExecPhase) -> Optio
 }
 
 /// Rule — Only a Sandbox operation with a named holder gives up its lease.
-#[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures lease_release_rule(is_sandbox, holder, admitted)))]
-pub fn lease_release_admitted(is_sandbox: bool, holder: &str) -> bool {
-    is_sandbox && !holder.is_empty()
+#[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures lease_release_rule(resource, holder, admitted)))]
+pub fn lease_release_admitted(resource: &OperationResource, holder: &str) -> bool {
+    matches!(resource, OperationResource::Sandbox) && !holder.is_empty()
 }
 
 /// Rule — An executing attempt also releases a rollback that began meanwhile. A rollback releases only itself.

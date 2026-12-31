@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/operation_claim_rules.rs
 +++ b/src/sandbox_transactions/operation_claim_rules.rs
-@@ -78,5 +78,5 @@
+@@ -97,5 +97,5 @@
          None
      } else {
 -        Some(member)

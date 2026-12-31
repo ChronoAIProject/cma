@@ -1,10 +1,11 @@
 use cma_core_store::sandbox_transactions::operation_claim_rules::{
     claim_custody_admitted, claim_cutoff, claim_policy_admits, claim_termination, claimed_epoch,
-    claimed_fence, confirmed_renewal, lease_claim, lease_release_admitted, lost_issuance_admitted,
+    claim_death_witnessed, claim_next, claimed_fence, confirmed_renewal, lease_claim, lease_release_admitted, lost_issuance_admitted,
     named_member, released_phases, renewal_retry_phase, renewed_until, ClaimPolicy, LeaseClaim, LostIssuance, OtherFence,
 };
+use cma_core_store::sandbox_transactions::phase_write_rules::{PhaseNext, PhaseResult};
 use cma_kit_mongo::guarded::PreemptionOutcome;
-use cma_operation_runner::fenced_timeout::Confirmed;
+use cma_operation_runner::fenced_timeout::{Confirmed, OperationContext, OperationResource};
 use cma_sandbox_domain::lease::MajorOpKind;
 use cma_sandbox_domain::OpExecPhase;
 use vstd::prelude::*;
@@ -47,6 +48,22 @@ verus! {
         let dead = claim_termination(ClaimPolicy::TerminatedOwner, holder);
         let free = claim_termination(ClaimPolicy::Unclaimed, holder);
         assert(expired is None && free is None && dead is Some && dead->0@ == holder@); // checks claim_termination_rule with operation_claim_client::only_a_death_claim_reads_the_holder in sandbox_operation_claims::only_a_death_claim_reads_the_member
+    }
+
+    pub fn only_a_read_death_lets_the_claim_go_on(row: u64) {
+        let dead = claim_death_witnessed(ClaimPolicy::TerminatedOwner, Some(row));
+        let alive = claim_death_witnessed(ClaimPolicy::TerminatedOwner, None::<u64>);
+        let expired = claim_death_witnessed(ClaimPolicy::Expired, None::<u64>);
+        let free = claim_death_witnessed(ClaimPolicy::Unclaimed, None::<u64>);
+        assert(dead && !alive && expired && free); // checks claim_death_rule with operation_claim_client::only_a_read_death_lets_the_claim_go_on in sandbox_operation_claims::only_a_death_claim_reads_the_member
+    }
+
+    pub fn a_claim_that_never_started_is_not_repeated() {
+        let start = claim_next(PhaseResult::StartFailed { transient: true });
+        let write = claim_next(PhaseResult::WriteFailed { transient: true });
+        let commit = claim_next(PhaseResult::CommitAborted);
+        let unknown = claim_next(PhaseResult::CommitUnknown);
+        assert(start is Refuse && write is Retry && commit is Retry && unknown is ReadBack); // checks claim_next_rule with operation_claim_client::a_claim_that_never_started_is_not_repeated in sandbox_operation_claims::a_claim_that_never_started_is_not_repeated
     }
 
     pub fn an_unnamed_member_has_no_row(member: &str)
@@ -98,13 +115,15 @@ verus! {
         assert(bounded == Some(60i64) && shorter == Some(50i64) && spent is None && rollback == Some(90i64)); // checks renewed_until_rule with operation_claim_client::an_executing_lease_ends_at_its_deadline in sandbox_operation_claims::an_executing_lease_ends_at_its_deadline
     }
 
-    pub fn a_renewal_is_the_same_longer_lease(stored: u64) {
-        let same = |row: &u64| -> (same: bool) ensures same, { true };
-        let other = |row: &u64| -> (same: bool) ensures !same, { false };
-        let exact = confirmed_renewal(stored, 60, 60, same);
-        let shorter = confirmed_renewal(stored, 59, 60, same);
-        let foreign = confirmed_renewal(stored, 60, 60, other);
-        assert(exact == Some(stored) && shorter is None && foreign is None); // checks confirmed_renewal_rule with operation_claim_client::a_renewal_is_the_same_longer_lease in sandbox_operation_claims::a_renewal_is_the_same_longer_lease
+    pub fn a_renewal_is_the_same_longer_lease(stored: OperationContext, foreign: OperationContext, expected: &OperationContext)
+        requires foreign.attempt != expected.attempt,
+    {
+        let ghost row = stored;
+        let renews = stored.renews_receiver_operation(expected);
+        let confirmed = confirmed_renewal(Some(stored), expected);
+        let refused = confirmed_renewal(Some(foreign), expected);
+        let missing = confirmed_renewal(None, expected);
+        assert(confirmed == (if renews { Some(row) } else { None }) && refused is None && missing is None); // checks confirmed_renewal_rule with operation_claim_client::a_renewal_is_the_same_longer_lease in sandbox_operation_claims::a_renewal_is_the_same_longer_lease
     }
 
     pub fn a_refused_renewal_tries_the_rollback() {
@@ -115,14 +134,15 @@ verus! {
         assert(superseded == Some(OpExecPhase::FencingRollback) && rollback is None && stale is None && applied is None); // checks renewal_retry_rule with operation_claim_client::a_refused_renewal_tries_the_rollback in sandbox_operation_claims::a_refused_renewal_also_tries_the_rollback
     }
 
-    pub fn only_a_held_sandbox_lease_is_released(holder: &str)
-        requires holder@.len() > 0,
+    pub fn only_a_held_sandbox_lease_is_released(holder: &str, sandbox: &OperationResource, workspace: &OperationResource, agent: &OperationResource)
+        requires holder@.len() > 0, *sandbox is Sandbox, *workspace is Workspace, *agent is Agent,
     {
         proof { reveal_strlit(""); }
-        let held = lease_release_admitted(true, holder);
-        let agent = lease_release_admitted(false, holder);
-        let unnamed = lease_release_admitted(true, "");
-        assert(held && !agent && !unnamed); // checks lease_release_rule with operation_claim_client::only_a_held_sandbox_lease_is_released in sandbox_operation_claims::a_released_lease_names_its_phases
+        let held = lease_release_admitted(sandbox, holder);
+        let of_workspace = lease_release_admitted(workspace, holder);
+        let of_agent = lease_release_admitted(agent, holder);
+        let unnamed = lease_release_admitted(sandbox, "");
+        assert(held && !of_workspace && !of_agent && !unnamed); // checks lease_release_rule with operation_claim_client::only_a_held_sandbox_lease_is_released in sandbox_operation_claims::a_released_lease_names_its_phases
     }
 
     pub fn an_executing_attempt_releases_its_rollback() {

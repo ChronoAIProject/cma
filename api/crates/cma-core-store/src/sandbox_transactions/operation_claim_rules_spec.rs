@@ -28,6 +28,14 @@ pub open spec fn claim_termination_rule(
     &&& holder_read matches Some(read) ==> read@ == holder@
 }
 
+pub open spec fn claim_death_rule<R>(policy: ClaimPolicy, ended: Option<R>, witnessed: bool) -> bool {
+    witnessed <==> (policy is TerminatedOwner ==> ended is Some)
+}
+
+pub open spec fn claim_next_rule(result: PhaseResult, next: PhaseNext) -> bool {
+    if result is StartFailed { next is Refuse } else { super::phase_write_rules::phase_next_rule(result, next) }
+}
+
 pub open spec fn named_member_rule(member: &str, named: Option<&str>) -> bool {
     &&& (named is Some) == (member@.len() > 0)
     &&& named matches Some(name) ==> name@ == member@
@@ -75,12 +83,14 @@ pub open spec fn renewed_until_rule(
 }
 
 #[verifier::prophetic]
-pub open spec fn confirmed_renewal_rule<R, F: FnOnce(&R) -> bool>(
-    stored: R, stored_ms: i64, renewed_ms: i64, same: F, confirmed: Option<R>,
+pub open spec fn confirmed_renewal_rule(
+    stored: Option<OperationContext>, expected: &OperationContext, confirmed: Option<OperationContext>,
 ) -> bool {
-    match confirmed {
-        Some(renewal) => renewal == stored && same.ensures((&stored,), true) && renewed_ms <= stored_ms,
-        None => same.ensures((&stored,), false) || stored_ms < renewed_ms,
+    match (stored, confirmed) {
+        (Some(stored), Some(renewal)) => renewal == stored
+            && call_ensures(OperationContext::renews_receiver_operation, (&stored, expected), true),
+        (Some(stored), None) => call_ensures(OperationContext::renews_receiver_operation, (&stored, expected), false),
+        (None, confirmed) => confirmed is None,
     }
 }
 
@@ -91,8 +101,8 @@ pub open spec fn renewal_retry_rule(
     &&& retry matches Some(next) ==> next is FencingRollback
 }
 
-pub open spec fn lease_release_rule(is_sandbox: bool, holder: &str, admitted: bool) -> bool {
-    admitted <==> is_sandbox && holder@.len() > 0
+pub open spec fn lease_release_rule(resource: &OperationResource, holder: &str, admitted: bool) -> bool {
+    admitted <==> *resource is Sandbox && holder@.len() > 0
 }
 
 pub open spec fn released_phases_rule(phase: OpExecPhase, phases: Seq<OpExecPhase>) -> bool {

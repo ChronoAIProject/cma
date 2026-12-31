@@ -1,9 +1,10 @@
 //! Claim, renew and release one held Sandbox operation.
 
 use super::operation_claim_rules::{
-    claim_custody_admitted, claim_cutoff, claim_policy_admits, claim_termination, claimed_epoch,
-    claimed_fence, confirmed_renewal, lease_claim, lease_release_admitted, lost_issuance_admitted,
-    named_member, released_phases, renewed_until, ClaimPolicy, LeaseClaim, OtherFence,
+    claim_custody_admitted, claim_cutoff, claim_death_witnessed, claim_next, claim_policy_admits,
+    claim_termination, claimed_epoch, claimed_fence, confirmed_renewal, lease_claim,
+    lease_release_admitted, lost_issuance_admitted, named_member, released_phases, renewed_until,
+    ClaimPolicy, LeaseClaim, OtherFence,
 };
 use super::operation_phase::{
     marker_readback, recorded_cause, value, MeasuredPhase, RollbackMarker, SandboxPhases,
@@ -13,7 +14,7 @@ use super::phase_write::{
     abort_attempt, finish_readback, observe_commit, observe_write, store_error, unavailable,
     PhaseWrite, TransactionMeasurement as _,
 };
-use super::phase_write_rules::{phase_next, phase_outcome, PhaseNext, PhaseResult};
+use super::phase_write_rules::{phase_outcome, PhaseNext, PhaseResult};
 use super::receiver_incarnation::{read_epoch, ReceiverStore};
 use super::receiver_incarnation_rules::{expected_receiver_epoch, EpochOutOfRange};
 use super::ApplyError;
@@ -25,9 +26,7 @@ use crate::transaction_terminal::publication::{
 };
 use crate::worktrees::rules::cas_matched_one;
 use cma_kit_mongo::{signed, transactions::is_transient};
-use cma_operation_runner::fenced_timeout::{
-    Confirmed, OperationContext, OperationResource, RollbackCause,
-};
+use cma_operation_runner::fenced_timeout::{Confirmed, OperationContext, RollbackCause};
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -235,8 +234,7 @@ impl<S: ClaimStore> SandboxPhases<'_, S> {
         &self,
         ctx: &OperationContext,
     ) -> Result<bool, SandboxStoreError> {
-        let is_sandbox = matches!(&ctx.resource, OperationResource::Sandbox);
-        if !lease_release_admitted(is_sandbox, &ctx.lease.owner_member) {
+        if !lease_release_admitted(&ctx.resource, &ctx.lease.owner_member) {
             return Ok(false);
         }
         let updated = self
@@ -343,7 +341,7 @@ impl<S: ClaimStore> SandboxPhases<'_, S> {
     }
 
     /// Run one claim transaction. A transaction that never started is not repeated.
-    // formal: blocked — Start, claim and commit once. | MongoDB driver and clock | Decided by sandbox_transactions::phase_write_rules::write_result, sandbox_transactions::phase_write_rules::phase_next and sandbox_transactions::phase_write_rules::phase_outcome. | sandbox_operation_claims::an_unanswered_claim_is_not_repeated
+    // formal: blocked — Start, claim and commit once. | MongoDB driver and clock | Decided by sandbox_transactions::phase_write_rules::write_result, sandbox_transactions::operation_claim_rules::claim_next and sandbox_transactions::phase_write_rules::phase_outcome. | sandbox_operation_claims::a_claim_that_never_started_is_not_repeated
     async fn claim_once(
         &self,
         ctx: &OperationContext,
@@ -356,15 +354,19 @@ impl<S: ClaimStore> SandboxPhases<'_, S> {
             .store
             .measure(ctx.lease.op_kind, MeasuredPhase::Admission);
         if let Err(error) = start_transaction(&mut session).await {
-            measurement.finish(phase_outcome(PhaseResult::StartFailed {
+            let result = PhaseResult::StartFailed {
                 transient: is_transient(&error),
-            }));
-            return Err(unavailable(error));
+            };
+            measurement.finish(phase_outcome(result));
+            return match claim_next(result) {
+                PhaseNext::Retry => Ok(ClaimAttempt::Aborted(error)),
+                _ => Err(unavailable(error)),
+            };
         }
         let written = self.claim_in_session(ctx, claim, now, &mut session).await;
         let result = observe_write(&written);
         let outcome = phase_outcome(result);
-        let successor = match (phase_next(result), written) {
+        let successor = match (claim_next(result), written) {
             (PhaseNext::Commit, Ok(Confirmed::Applied(successor))) => successor,
             (PhaseNext::Retry, Err(ApplyError::Driver(error))) => {
                 let _ = abort_attempt(&mut session, Some(measurement), outcome).await;
@@ -383,7 +385,7 @@ impl<S: ClaimStore> SandboxPhases<'_, S> {
         };
         let committed = commit_transaction(&mut session).await;
         let result = observe_commit(&committed);
-        match (phase_next(result), committed) {
+        match (claim_next(result), committed) {
             (_, CommitOutcome::Committed) => {
                 measurement.finish(phase_outcome(result));
                 Ok(ClaimAttempt::Answered(Confirmed::Applied(successor)))
@@ -415,7 +417,7 @@ impl<S: ClaimStore> SandboxPhases<'_, S> {
         }
     }
 
-    // formal: blocked — Prove the holder's end, read the exact held row and write its successor. | MongoDB driver and async trait | Decided by sandbox_transactions::operation_claim_rules::claim_termination, sandbox_transactions::operation_phase_rules::missing_claim and sandbox_transactions::operation_claim_rules::claimed_fence. | sandbox_operation_claims::only_a_death_claim_reads_the_member
+    // formal: blocked — Prove the holder's end, read the exact held row and write its successor. | MongoDB driver and async trait | Decided by sandbox_transactions::operation_claim_rules::claim_termination, sandbox_transactions::operation_claim_rules::claim_death_witnessed, sandbox_transactions::operation_phase_rules::missing_claim and sandbox_transactions::operation_claim_rules::claimed_fence. | sandbox_operation_claims::only_a_death_claim_reads_the_member
     async fn claim_in_session(
         &self,
         previous: &OperationContext,
@@ -423,19 +425,21 @@ impl<S: ClaimStore> SandboxPhases<'_, S> {
         now: i64,
         session: &mut ClientSession,
     ) -> Result<Confirmed<OperationContext>, ApplyError> {
-        if let Some(holder) = claim_termination(claim.policy, &previous.lease.owner_member) {
-            let mut termination = S::terminated_member();
-            termination.insert("_id", holder);
-            let ended = self
-                .members()
-                .find_one(termination)
-                .projection(doc! { "_id": 1 })
-                .session(&mut *session)
-                .await
-                .map_err(ApplyError::Driver)?;
-            if ended.is_none() {
-                return Ok(Confirmed::Superseded);
+        let ended = match claim_termination(claim.policy, &previous.lease.owner_member) {
+            Some(holder) => {
+                let mut termination = S::terminated_member();
+                termination.insert("_id", holder);
+                self.members()
+                    .find_one(termination)
+                    .projection(doc! { "_id": 1 })
+                    .session(&mut *session)
+                    .await
+                    .map_err(ApplyError::Driver)?
             }
+            None => None,
+        };
+        if !claim_death_witnessed(claim.policy, ended) {
+            return Ok(Confirmed::Superseded);
         }
         let sandboxes = self.store.core().sandboxes();
         let held = self
@@ -473,22 +477,15 @@ impl<S: ClaimStore> SandboxPhases<'_, S> {
     }
 }
 
-// formal: core — Confirm a renewal only by the same operation with the renewed lease. | BSON Document | A row that is missing confirms nothing. | sandbox_transactions::operation_claim_rules::confirmed_renewal
+// formal: core — Confirm a renewal only by the same operation with the renewed lease. | Clone of the operation | The expected operation differs from the held one only in the end of its lease. | sandbox_transactions::operation_claim_rules::confirmed_renewal
 pub fn owned_renewal(
     ctx: &OperationContext,
     stored: Option<OperationContext>,
     until: i64,
 ) -> OwnedLeaseRenewal {
-    let Some(stored) = stored else {
-        return OwnedLeaseRenewal::Mismatch;
-    };
-    let stored_until = stored.lease.lease_until_ms;
-    let confirmed = confirmed_renewal(stored, stored_until, until, |stored: &OperationContext| {
-        let mut expected = ctx.clone();
-        expected.lease.lease_until_ms = stored_until;
-        *stored == expected
-    });
-    match confirmed {
+    let mut expected = ctx.clone();
+    expected.lease.lease_until_ms = until;
+    match confirmed_renewal(stored, &expected) {
         Some(renewed) => OwnedLeaseRenewal::Renewed(Box::new(renewed)),
         None => OwnedLeaseRenewal::Mismatch,
     }

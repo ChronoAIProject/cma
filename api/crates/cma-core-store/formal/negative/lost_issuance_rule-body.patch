@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/operation_claim_rules.rs
 +++ b/src/sandbox_transactions/operation_claim_rules.rs
-@@ -220,5 +220,5 @@
+@@ -239,5 +239,5 @@
      let create = match lost {
          LostIssuance::Predecessor => {
 -            matches!(kind, MajorOpKind::ClaimPreparedSandbox) && fence > origin

@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/operation_claim_rules.rs
 +++ b/src/sandbox_transactions/operation_claim_rules.rs
-@@ -36,5 +36,5 @@
+@@ -37,5 +37,5 @@
      match policy {
          ClaimPolicy::Expired => true,
 -        ClaimPolicy::TerminatedOwner => member != holder,

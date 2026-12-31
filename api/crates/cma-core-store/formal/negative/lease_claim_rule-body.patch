@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/operation_claim_rules.rs
 +++ b/src/sandbox_transactions/operation_claim_rules.rs
-@@ -94,5 +94,5 @@
+@@ -113,5 +113,5 @@
  pub fn lease_claim(holder: &str, member: &str) -> LeaseClaim {
      if member == holder {
 -        LeaseClaim::Reacquire

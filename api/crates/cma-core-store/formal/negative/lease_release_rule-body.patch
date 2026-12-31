@@ -1,9 +1,9 @@
 --- a/src/sandbox_transactions/operation_claim_rules.rs
 +++ b/src/sandbox_transactions/operation_claim_rules.rs
-@@ -195,5 +195,5 @@
- #[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures lease_release_rule(is_sandbox, holder, admitted)))]
- pub fn lease_release_admitted(is_sandbox: bool, holder: &str) -> bool {
--    is_sandbox && !holder.is_empty()
-+    !holder.is_empty()
+@@ -214,5 +214,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures lease_release_rule(resource, holder, admitted)))]
+ pub fn lease_release_admitted(resource: &OperationResource, holder: &str) -> bool {
+-    matches!(resource, OperationResource::Sandbox) && !holder.is_empty()
++    matches!(resource, OperationResource::Sandbox | OperationResource::Workspace(_)) && !holder.is_empty()
  }
  

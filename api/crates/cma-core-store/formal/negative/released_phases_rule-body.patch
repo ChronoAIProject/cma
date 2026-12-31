@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/operation_claim_rules.rs
 +++ b/src/sandbox_transactions/operation_claim_rules.rs
-@@ -205,5 +205,5 @@
+@@ -224,5 +224,5 @@
          phases.push(OpExecPhase::Executing);
      }
 -    phases.push(OpExecPhase::FencingRollback);
