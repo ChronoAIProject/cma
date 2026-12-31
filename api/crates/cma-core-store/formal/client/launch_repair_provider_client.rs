@@ -19,8 +19,9 @@ verus! {
             reveal_strlit("v");
             reveal_strlit("sbx");
             reveal_strlit("");
-            assert(!'u'.is_whitespace());
-            assert(!'v'.is_whitespace());
+            assert(!"u"@[0].is_whitespace());
+            assert(!"v"@[0].is_whitespace());
+            assert("claim-a"@[6] != "claim-b"@[6]);
         }
         assert(exact && !old && !wrong && !blank); // checks launch_claim_identity_rule with launch_repair_provider_client::generation_and_original_name_are_required in launch_repair_readback::provider_custody_keeps_exact_generation_claim_and_controller
     }
@@ -38,8 +39,9 @@ verus! {
             reveal_strlit("v");
             reveal_strlit("c");
             reveal_strlit("");
-            assert(!'c'.is_whitespace());
-            assert(!'v'.is_whitespace());
+            assert(!"c"@[0].is_whitespace());
+            assert(!"v"@[0].is_whitespace());
+            assert("alloc-a"@[6] != "alloc-b"@[6]);
         }
         assert(exact && !foreign && !absent && !invalid); // checks launch_controller_identity_rule with launch_repair_provider_client::only_the_original_controller_is_reused in launch_repair_readback::provider_custody_keeps_exact_generation_claim_and_controller
     }

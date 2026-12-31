@@ -86,8 +86,9 @@ verus! {
             reveal_with_fuel(cma_core_store::sandbox_transactions::launch_repair_readback::rules::launch_reserved_ids_prefix, 3);
         }
         assert(first@.len() == 3 && first@[0]@ == "d"@ && first@[2]@ == "h"@);
-        assert(all@.len() == 8 && all@[0]@ == "d"@ && all@[1]@ == "c"@ && all@[2]@ == "h"@
-            && all@[3]@ == "r"@ && all@[4]@ == "p"@ && all@[5]@ == "ph"@ && all@[6]@ == "o"@ && all@[7]@ == "oh"@); // checks launch_reserved_ids_rule with launch_repair_readback_client::every_possible_workspace_id_is_checked in launch_repair_readback::the_occupied_row_check_names_every_possible_workspace
+        let ghost exact = all@.len() == 8 && all@[0]@ == "d"@ && all@[1]@ == "c"@ && all@[2]@ == "h"@
+            && all@[3]@ == "r"@ && all@[4]@ == "p"@ && all@[5]@ == "ph"@ && all@[6]@ == "o"@ && all@[7]@ == "oh"@;
+        assert(exact); // checks launch_reserved_ids_rule with launch_repair_readback_client::every_possible_workspace_id_is_checked in launch_repair_readback::the_occupied_row_check_names_every_possible_workspace
     }
 
     pub fn every_profile_index_and_the_default_are_checked() {

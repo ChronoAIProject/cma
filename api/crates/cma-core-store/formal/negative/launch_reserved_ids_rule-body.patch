@@ -1,9 +1,9 @@
 --- a/src/sandbox_transactions/launch_repair_readback/rules.rs
 +++ b/src/sandbox_transactions/launch_repair_readback/rules.rs
-@@ -144,5 +144,5 @@
-         ids.push(item.prior_historical);
-         ids.push(item.original);
--        ids.push(item.original_historical);
-+        ids.push(item.original);
+@@ -147,5 +147,5 @@
          index += 1;
      }
+-    ids
++    Vec::new()
+ }
+ 
