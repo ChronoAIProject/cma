@@ -18,5 +18,6 @@ pub mod fenced_timeout;
 pub mod ownership;
 pub mod receiver_maintenance;
 pub mod removal;
+pub mod retirement;
 pub mod retry_schedule;
 pub mod workspace;

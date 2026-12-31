@@ -12,7 +12,6 @@ pub(crate) use cma_operation_runner::receiver::DrainCause;
 mod maintenance;
 pub(crate) mod relay;
 mod renewal;
-mod retirement;
 pub(crate) mod shard_router;
 pub(crate) mod takeover;
 use crate::{sandbox::LiveAgentRegistry, store::MongoSandboxStore};

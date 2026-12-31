@@ -1,4 +1,5 @@
-use super::retirement::{has_cooperative_handoff_blocker, inactive_receiver};
+use super::maintenance::inactive_receiver;
+use cma_operation_runner::receiver_maintenance::cooperative_handoff_blocked;
 use super::*;
 use cma_operation_runner::receiver::{
     cooperative_retirement_eligible, displaced_lease_owned_by, retirement_grace_elapsed,
@@ -108,7 +109,11 @@ impl AgentManager {
             let current = authority.is_current();
             PresentReceiver {
                 current,
-                work_blocked: current && has_cooperative_handoff_blocker(authority, agent),
+                work_blocked: current
+                    && cooperative_handoff_blocked(
+                        authority.active_work_count(),
+                        agent.conversation.active_turn,
+                    ),
             }
         });
         cooperative_retirement_eligible(missing_elapsed, present)

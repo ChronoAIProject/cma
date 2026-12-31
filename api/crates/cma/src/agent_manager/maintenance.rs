@@ -2,13 +2,41 @@ use super::*;
 use cma_operation_runner::{
     receiver::{receiver_custody_retry, receiver_retry_batch, RETRIES_PER_PASS},
     receiver_maintenance::{
-        admit_unconfirmed_retirement, observe_receiver_handoff, run_receiver_maintenance,
-        ReceiverHandoffAction, ReceiverMaintenanceStep, UnconfirmedRetirementCheck,
+        admit_unconfirmed_retirement, inactive_retirement_eligible, observe_receiver_handoff,
+        run_receiver_maintenance, ReceiverHandoffAction, ReceiverMaintenanceStep,
+        ReceiverRetirementFacts, UnconfirmedRetirementCheck,
     },
+    retirement::{retire_inactive, InactiveRetirementPort},
 };
-use layer2_core::agent_ownership::{Authority, BackgroundHandoffError, OwnershipError};
+use layer2_core::{
+    agent_ownership::{Authority, BackgroundHandoffError, OwnershipError, RetirementIntent},
+    sandbox::{store::SandboxStoreError, Agent},
+    AgentId,
+};
+
+// formal: blocked — Project the legacy Agent's work observations to inactive_retirement_eligible. | inactive_receiver_retains_each_kind_of_pending_work
+pub(super) fn inactive_receiver(agent: &Agent) -> bool {
+    inactive_retirement_eligible(inactive_receiver_facts(agent))
+}
+
+// formal: blocked — Borrow the Agent operation lease from the legacy aggregate and project its presence. | inactive_receiver_retains_each_kind_of_pending_work
+fn inactive_receiver_facts(agent: &Agent) -> ReceiverRetirementFacts<(), ()> {
+    ReceiverRetirementFacts {
+        status: agent.status,
+        active_turn: agent.conversation.active_turn,
+        stop_request: agent.requested_stop_reason.as_ref().map(|_| ()),
+        operation: agent.operation_lease().map(|_| ()),
+        cleanup_count: agent.work.cleanup_debt.len(),
+    }
+}
 
 impl AgentManager {
+    // formal: blocked — Await the current owned receivers, then run the bounded retire_inactive scan. | retirement::inactive_retirement_preserves_effect_order
+    pub(super) async fn retire_inactive(&self) -> Result<(), OwnershipError> {
+        let owned = self.coordinator.owned().await;
+        retire_inactive(self, &owned, &self.retired_cursor).await
+    }
+
     // formal: blocked — Await handoff and custody reads selected by observe_receiver_handoff and receiver_handoff_action. | receiver_handoff_samples_cancellation_only_after_failure
     pub(super) async fn handoff_receiver(
         &self,
@@ -192,6 +220,82 @@ impl AgentManager {
             }
         }
         Ok(())
+    }
+}
+
+impl InactiveRetirementPort for AgentManager {
+    type Authority = Authority;
+    type AgentSnapshot = Agent;
+    type ReadError = SandboxStoreError;
+    type HandoffError = BackgroundHandoffError;
+
+    // formal: blocked — Prune the timing map under its lock. | retirement::inactive_retirement_preserves_effect_order
+    fn retain_timings(&self, owned: &[Arc<Authority>]) {
+        self.containment_times.lock().unwrap().retain(owned);
+    }
+
+    // formal: no decision — Borrow the Agent ID of the exact authority token.
+    fn agent_id<'a>(&self, authority: &'a Authority) -> &'a AgentId {
+        &authority.token.agent_id
+    }
+
+    // formal: blocked — Sample the live receiver cancellation watch. | retirement::inactive_retirement_reads_only_nonretiring_receivers
+    fn receiver_cancelled(&self, authority: &Authority) -> bool {
+        authority.receiver_cancelled()
+    }
+
+    // formal: blocked — Sample the retirement flag only when the driver asks. | retirement::inactive_retirement_reads_only_nonretiring_receivers
+    fn is_retiring(&self, authority: &Authority) -> bool {
+        authority.is_retiring()
+    }
+
+    // formal: blocked — Read the requested Agent through the legacy Store. | retirement::inactive_retirement_preserves_effect_order
+    fn read_agent<'a>(
+        &'a self,
+        id: &'a AgentId,
+    ) -> impl std::future::Future<Output = Result<Option<Agent>, SandboxStoreError>> + Send + 'a {
+        self.store.get_agent(id)
+    }
+
+    // formal: blocked — Project the returned Agent's observed pending work and lifecycle status. | inactive_receiver_retains_each_kind_of_pending_work
+    fn retirement_facts(&self, agent: &Agent) -> ReceiverRetirementFacts<(), ()> {
+        inactive_receiver_facts(agent)
+    }
+
+    // formal: blocked — Apply the previously observed inactivity to the current authority under the timing lock. | retirement::inactive_retirement_preserves_effect_order
+    fn retirement_due(&self, authority: &Authority, inactive: bool) -> bool {
+        self.containment_times.lock().unwrap().eligible(
+            authority,
+            RetirementIntent::Inactive,
+            inactive,
+        )
+    }
+
+    // formal: blocked — Detach the exact authority from the live receiver registry. | retirement::inactive_retirement_preserves_effect_order
+    fn detach_owner(&self, authority: &Authority) {
+        self.registry.detach_owner(&authority.token);
+    }
+
+    // formal: blocked — Await the existing handoff for the selected authority. | retirement::inactive_retirement_preserves_effect_order
+    async fn handoff(
+        &self,
+        authority: &Arc<Authority>,
+    ) -> Result<bool, BackgroundHandoffError> {
+        self.handoff_receiver(authority).await
+    }
+
+    // formal: blocked — Offer the exact failed handoff to the containment registry. | retirement::inactive_retirement_preserves_effect_order
+    fn contain_handoff_failure(
+        &self,
+        authority: &Arc<Authority>,
+        error: BackgroundHandoffError,
+    ) -> Result<(), OwnershipError> {
+        self.contained.contain("inactive_retirement", authority, error)
+    }
+
+    // formal: blocked — Remove timings for the confirmed owner under the existing lock. | retirement::inactive_retirement_preserves_effect_order
+    fn clear_timing(&self, authority: &Authority) {
+        self.containment_times.lock().unwrap().remove(&authority.token);
     }
 }
 

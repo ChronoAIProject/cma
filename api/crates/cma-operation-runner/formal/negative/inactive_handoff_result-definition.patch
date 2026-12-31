@@ -1,0 +1,7 @@
+--- a/src/retirement_spec.rs
++++ b/src/retirement_spec.rs
+@@ -12,3 +12,3 @@
+     &&& ((plan is KeepTiming) <==> observed == Ok(false))
+-    &&& (observed matches Err(error) ==> plan == InactiveHandoff::Contain(error))
++    &&& (observed is Err ==> plan is Contain)
+ }

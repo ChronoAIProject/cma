@@ -1,0 +1,7 @@
+--- a/src/retirement_spec.rs
++++ b/src/retirement_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn inactive_retirement_may_read_result(retiring: Option<bool>, read: bool) -> bool {
+-    read <==> retiring == Some(false)
++    retiring == Some(false) ==> read
+ }

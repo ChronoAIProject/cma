@@ -1,0 +1,7 @@
+--- a/src/retirement.rs
++++ b/src/retirement.rs
+@@ -64,3 +64,3 @@
+         Ok(true) => InactiveHandoff::ClearTiming,
+-        Ok(false) => InactiveHandoff::KeepTiming,
++        Ok(false) => InactiveHandoff::ClearTiming,
+         Err(error) => InactiveHandoff::Contain(error),

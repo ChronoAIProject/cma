@@ -413,7 +413,6 @@ async fn unconfirmed_retirements_rotate_round_robin_without_starvation() {
 
 #[tokio::test]
 async fn inactive_receiver_retains_each_kind_of_pending_work() {
-    use super::super::retirement::inactive_receiver;
     use layer2_core::sandbox::{AgentCleanupDebt, AgentStopReason};
 
     let store = InMemorySandboxStore::default();

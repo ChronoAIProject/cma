@@ -302,6 +302,9 @@ mod lifecycle_transition;
 #[path = "ownership/record_cases.rs"]
 mod record_cases;
 
+#[path = "ownership/inactive_retirement.rs"]
+mod retirement;
+
 mod receiver_maintenance;
 mod removal_receipt;
 mod workspace_parent;
