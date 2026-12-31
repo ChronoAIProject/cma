@@ -54,6 +54,7 @@ pub struct Sandbox<Request> {
 
 impl<Request: ProviderRequest> Sandbox<Request> {
     /// Read the stored operation identity and fence, including after settlement.
+    // formal: no decision — Borrow the recorded lease.
     pub fn operation_lease(&self) -> Option<&ActiveOpLease> {
         self.lifecycle.op_lease.as_ref()
     }
@@ -68,6 +69,7 @@ impl<Request: ProviderRequest> Sandbox<Request> {
 
     /// The lease is retained at settlement. The aggregate status identifies
     /// whether this operation can still own work, including after expiry.
+    // formal: core — Retain the stored lease only when its operation owns work in the current status. | sandbox_operation::operation_owns_work
     pub fn in_flight_operation(&self) -> Option<&ActiveOpLease> {
         let lease = self.operation_lease()?;
         crate::sandbox_operation::operation_owns_work(self.status, lease.op_kind).then_some(lease)
@@ -453,6 +455,7 @@ impl<T> ProviderRequest for T where
 pub mod background_checkpoint;
 pub mod checkpoint_capture;
 pub mod creation_admission;
+pub mod workspace_admission;
 pub mod custom_runtime;
 pub mod failed_provision;
 pub mod home_recovery;

@@ -228,22 +228,7 @@ pub const MAX_AGENT_LOG_BATCH_SIZE: usize = 64;
 
 pub use cma_sandbox_domain::store::WorkspaceStore;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WorkspaceAdmissionKind {
-    Manual,
-    SandboxProfile,
-    Trigger,
-    Lifecycle,
-}
-
-impl WorkspaceAdmissionKind {
-    pub const fn allowed_status(self) -> SandboxStatus {
-        match self {
-            Self::Manual | Self::Trigger | Self::Lifecycle => SandboxStatus::Active,
-            Self::SandboxProfile => SandboxStatus::Provisioning,
-        }
-    }
-}
+pub use cma_sandbox_domain::sandbox::workspace_admission::WorkspaceAdmissionKind;
 
 #[derive(Debug, Clone)]
 pub struct WorkspaceAdmission {

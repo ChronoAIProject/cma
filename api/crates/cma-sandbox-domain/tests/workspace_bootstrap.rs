@@ -208,3 +208,83 @@ fn ready_replays_inspection_but_cannot_prepare() {
         BootstrapUse::Prepare
     ));
 }
+
+#[test]
+fn workspace_admission_keeps_original_routes() {
+    use cma_sandbox_domain::sandbox::workspace_admission::{
+        workspace_admission_route, WorkspaceAdmissionKind as Kind, WorkspaceAdmissionRoute as Route,
+    };
+    use cma_sandbox_domain::sandbox_origin::SandboxOrigin;
+
+    let origin = SandboxOrigin::Lifecycle {
+        operation_id: "originating-launch".into(),
+    };
+    assert_eq!(Kind::Manual.allowed_status(), SandboxStatus::Active);
+    assert_eq!(
+        Kind::SandboxProfile.allowed_status(),
+        SandboxStatus::Provisioning
+    );
+    for kind in [Kind::Manual, Kind::Trigger, Kind::Lifecycle] {
+        assert_eq!(kind.allowed_status(), SandboxStatus::Active);
+        assert!(matches!(
+            workspace_admission_route(kind, SandboxStatus::Paused, true, &origin, false, None),
+            Route::Ordinary
+        ));
+    }
+    assert!(matches!(
+        workspace_admission_route(
+            Kind::SandboxProfile,
+            SandboxStatus::Provisioning,
+            true,
+            &origin,
+            true,
+            Some(OpExecPhase::Executing)
+        ),
+        Route::Profile(false)
+    ));
+    assert!(matches!(
+        workspace_admission_route(
+            Kind::SandboxProfile,
+            SandboxStatus::Provisioning,
+            false,
+            &origin,
+            false,
+            None
+        ),
+        Route::Lifecycle("originating-launch")
+    ));
+
+    let manual = SandboxOrigin::Manual;
+    for (status, runtime, phase, permitted) in [
+        (
+            SandboxStatus::Provisioning,
+            true,
+            Some(OpExecPhase::Executing),
+            true,
+        ),
+        (
+            SandboxStatus::Provisioning,
+            true,
+            Some(OpExecPhase::FencingRollback),
+            false,
+        ),
+        (SandboxStatus::Provisioning, true, None, false),
+        (
+            SandboxStatus::Provisioning,
+            false,
+            Some(OpExecPhase::Executing),
+            false,
+        ),
+        (
+            SandboxStatus::Active,
+            true,
+            Some(OpExecPhase::Executing),
+            false,
+        ),
+    ] {
+        assert!(matches!(
+            workspace_admission_route(Kind::SandboxProfile, status, false, &manual, runtime, phase),
+            Route::Profile(allowed) if allowed == permitted
+        ));
+    }
+}
