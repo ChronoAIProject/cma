@@ -70,3 +70,43 @@ fn bootstrap_workspace_pin_keeps_exact_historical_and_receiver_sized_ids() {
         ));
     }
 }
+
+#[test]
+fn launch_repair_names_an_unreadable_and_a_foreign_controller_target() {
+    let allocation_id = "sbx-fixture";
+    assert!(matches!(
+        launch_repair_controller(
+            &doc! { "op_quiescence_target": Bson::Null },
+            allocation_id,
+            None
+        ),
+        Ok(None)
+    ));
+    for unreadable in [
+        Bson::from("allocation"),
+        Bson::from(doc! { "kind": "unknown" }),
+    ] {
+        assert!(matches!(
+            launch_repair_controller(
+                &doc! { "op_quiescence_target": unreadable },
+                allocation_id,
+                None
+            ),
+            Err(SandboxStoreError::Corrupt(_))
+        ));
+    }
+    let slot = QuiescenceTarget::AgentSlot {
+        runtime_id: "runtime".into(),
+        boot_id: "boot".into(),
+        slot: "slot".into(),
+        authority_fence: 1,
+    };
+    assert!(matches!(
+        launch_repair_controller(
+            &doc! { "op_quiescence_target": bson::serialize_to_document(&slot).unwrap() },
+            allocation_id,
+            None
+        ),
+        Err(SandboxStoreError::Conflict)
+    ));
+}

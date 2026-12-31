@@ -30,4 +30,23 @@ verus! {
                     && cma_runtime_wire::nonblank_text_rule(version@, true)))
         }
     }
+
+    pub open spec fn launch_authority_rule<Authority, Claim>(
+        authority: Option<Authority>, native_pool: bool, claim: Option<Claim>,
+        route: LaunchAuthority<Authority, Claim>,
+    ) -> bool {
+        &&& ((route is Unclaimed) <==> (authority is None && !native_pool))
+        &&& ((route is Claimed) <==> (authority is Some && claim is Some))
+        &&& (route matches LaunchAuthority::Claimed(retained, held) ==>
+            authority == Some(retained) && claim == Some(held))
+    }
+
+    pub open spec fn launch_controller_rule(
+        previous: LaunchPreviousTarget, route: LaunchController,
+    ) -> bool {
+        &&& ((route is Unset) <==> (previous is Absent))
+        &&& ((route is Corrupt) <==> (previous is Malformed))
+        &&& ((route is Retained) <==>
+            (previous matches LaunchPreviousTarget::Allocation { same_custody } && same_custody))
+    }
 }

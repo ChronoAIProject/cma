@@ -90,6 +90,86 @@ pub fn launch_workspace_action(index: u16) -> LaunchWorkspaceAction {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum LaunchReservation {
+    Refused,
+    Retain,
+    Renumber,
+    Reserve,
+}
+
+/// Rule — A saved Workspace must match its pin. It keeps its ID only while the operation keys stay the same. Without a saved Workspace the profile is read again.
+#[cfg_attr(verus_keep_ghost, verus_spec(reservation => ensures launch_reservation_rule(saved_pin_matches, same_keys, reservation)))]
+pub fn launch_reservation(saved_pin_matches: Option<bool>, same_keys: bool) -> LaunchReservation {
+    match (saved_pin_matches, same_keys) {
+        (None, _) => LaunchReservation::Reserve,
+        (Some(false), _) => LaunchReservation::Refused,
+        (Some(true), true) => LaunchReservation::Retain,
+        (Some(true), false) => LaunchReservation::Renumber,
+    }
+}
+
+/// Every ID that one additional Workspace may already have.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct LaunchReservedIds<'a> {
+    pub index: u16,
+    pub reserved: &'a str,
+    pub prior: &'a str,
+    pub prior_historical: &'a str,
+    pub original: &'a str,
+    pub original_historical: &'a str,
+}
+
+/// Rule — The occupied-row check covers the default Workspace first, then five IDs for every additional one, in profile order.
+#[cfg_attr(verus_keep_ghost, verus_spec(ids => ensures launch_reserved_ids_rule(default, items@, ids@)))]
+pub fn launch_reserved_ids<'a>(
+    default: [&'a str; 3],
+    items: &[LaunchReservedIds<'a>],
+) -> Vec<&'a str> {
+    let mut ids = Vec::new();
+    ids.push(default[0]);
+    ids.push(default[1]);
+    ids.push(default[2]);
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= items.len(),
+            ids@ =~= launch_reserved_ids_prefix(default, items@, index as nat),
+        decreases items.len() - index,
+    ))]
+    while index < items.len() {
+        let item = items[index];
+        ids.push(item.reserved);
+        ids.push(item.prior);
+        ids.push(item.prior_historical);
+        ids.push(item.original);
+        ids.push(item.original_historical);
+        index += 1;
+    }
+    ids
+}
+
+/// Rule — The occupied-row check covers every additional profile index in order and the default index last.
+#[cfg_attr(verus_keep_ghost, verus_spec(indices => ensures launch_reserved_indices_rule(items@, indices@)))]
+pub fn launch_reserved_indices(items: &[LaunchReservedIds<'_>]) -> Vec<i32> {
+    let mut indices = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= items.len(),
+            indices@.len() == index,
+            forall |i: int| 0 <= i < index ==> #[trigger] indices@[i] == items@[i].index as i32,
+        decreases items.len() - index,
+    ))]
+    while index < items.len() {
+        indices.push(items[index].index as i32);
+        index += 1;
+    }
+    indices.push(0);
+    indices
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum LaunchPinSource<'a, Row, Reference> {
     Stored(&'a Row),
     Reconstruct(&'a Reference),

@@ -160,3 +160,128 @@ fn default_workspace_uses_the_exact_pin_source() {
         LaunchPinSource::Refused
     ));
 }
+
+#[test]
+fn a_saved_workspace_keeps_its_id_only_under_the_same_keys() {
+    use cma_core_store::sandbox_transactions::launch_repair_readback::rules::{
+        launch_reservation, LaunchReservation,
+    };
+
+    for same_keys in [true, false] {
+        assert!(matches!(
+            launch_reservation(None, same_keys),
+            LaunchReservation::Reserve
+        ));
+        assert!(matches!(
+            launch_reservation(Some(false), same_keys),
+            LaunchReservation::Refused
+        ));
+    }
+    assert!(matches!(
+        launch_reservation(Some(true), true),
+        LaunchReservation::Retain
+    ));
+    assert!(matches!(
+        launch_reservation(Some(true), false),
+        LaunchReservation::Renumber
+    ));
+}
+
+#[test]
+fn the_occupied_row_check_names_every_possible_workspace() {
+    use cma_core_store::sandbox_transactions::launch_repair_readback::rules::{
+        launch_reserved_ids, launch_reserved_indices, LaunchReservedIds,
+    };
+
+    let item = |index, reserved| LaunchReservedIds {
+        index,
+        reserved,
+        prior: "prior",
+        prior_historical: "prior-old",
+        original: "original",
+        original_historical: "original-old",
+    };
+    let default = ["pin", "default", "default-old"];
+    assert_eq!(launch_reserved_ids(default, &[]), default);
+    assert_eq!(launch_reserved_indices(&[]), [0]);
+    let items = [item(1, "one"), item(2, "two")];
+    assert_eq!(
+        launch_reserved_ids(default, &items),
+        [
+            "pin",
+            "default",
+            "default-old",
+            "one",
+            "prior",
+            "prior-old",
+            "original",
+            "original-old",
+            "two",
+            "prior",
+            "prior-old",
+            "original",
+            "original-old",
+        ]
+    );
+    assert_eq!(launch_reserved_indices(&items), [1, 2, 0]);
+    assert_eq!(launch_reserved_indices(&[item(u16::MAX, "x")]), [65_535, 0]);
+}
+
+#[test]
+fn native_authority_and_claim_belong_together() {
+    use cma_core_store::sandbox_transactions::launch_repair_readback::provider_rules::{
+        launch_authority, LaunchAuthority,
+    };
+
+    assert!(matches!(
+        launch_authority(None::<u8>, false, None::<u8>),
+        LaunchAuthority::Unclaimed
+    ));
+    assert!(matches!(
+        launch_authority(None::<u8>, false, Some(9)),
+        LaunchAuthority::Unclaimed
+    ));
+    assert!(matches!(
+        launch_authority(Some(4), true, Some(9)),
+        LaunchAuthority::Claimed(4, 9)
+    ));
+    assert!(matches!(
+        launch_authority(Some(4), false, Some(9)),
+        LaunchAuthority::Claimed(4, 9)
+    ));
+    for native_pool in [true, false] {
+        assert!(matches!(
+            launch_authority(Some(4), native_pool, None::<u8>),
+            LaunchAuthority::Refused
+        ));
+    }
+    assert!(matches!(
+        launch_authority(None::<u8>, true, Some(9)),
+        LaunchAuthority::Refused
+    ));
+}
+
+#[test]
+fn a_controller_needs_a_target_under_the_same_custody() {
+    use cma_core_store::sandbox_transactions::launch_repair_readback::provider_rules::{
+        launch_controller, LaunchController, LaunchPreviousTarget,
+    };
+
+    for (previous, controller) in [
+        (LaunchPreviousTarget::Absent, LaunchController::Unset),
+        (LaunchPreviousTarget::Malformed, LaunchController::Corrupt),
+        (LaunchPreviousTarget::Foreign, LaunchController::Refused),
+        (
+            LaunchPreviousTarget::Allocation { same_custody: true },
+            LaunchController::Retained,
+        ),
+        (
+            LaunchPreviousTarget::Allocation {
+                same_custody: false,
+            },
+            LaunchController::Refused,
+        ),
+    ] {
+        assert_eq!(launch_controller(previous), controller);
+    }
+}

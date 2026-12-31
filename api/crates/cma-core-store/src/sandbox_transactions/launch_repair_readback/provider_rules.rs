@@ -12,6 +12,58 @@ pub struct LaunchClaimIdentity<'a> {
     pub sandbox: Option<&'a str>,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum LaunchAuthority<Authority, Claim> {
+    Unclaimed,
+    Claimed(Authority, Claim),
+    Refused,
+}
+
+/// Rule — A Home without native authority must not name a pool. A Home with native authority must retain its claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures launch_authority_rule(authority, native_pool, claim, route)))]
+pub fn launch_authority<Authority, Claim>(
+    authority: Option<Authority>,
+    native_pool: bool,
+    claim: Option<Claim>,
+) -> LaunchAuthority<Authority, Claim> {
+    match (authority, claim) {
+        (Some(authority), Some(claim)) => LaunchAuthority::Claimed(authority, claim),
+        (None, _) if !native_pool => LaunchAuthority::Unclaimed,
+        _ => LaunchAuthority::Refused,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum LaunchPreviousTarget {
+    Absent,
+    Malformed,
+    Foreign,
+    Allocation { same_custody: bool },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaunchController {
+    Unset,
+    Retained,
+    Corrupt,
+    Refused,
+}
+
+/// Rule — An absent target sets no controller, an unreadable one is corrupt, and only an allocation under the same custody keeps its controller.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures launch_controller_rule(previous, route)))]
+pub fn launch_controller(previous: LaunchPreviousTarget) -> LaunchController {
+    match previous {
+        LaunchPreviousTarget::Absent => LaunchController::Unset,
+        LaunchPreviousTarget::Malformed => LaunchController::Corrupt,
+        LaunchPreviousTarget::Allocation { same_custody: true } => LaunchController::Retained,
+        LaunchPreviousTarget::Allocation {
+            same_custody: false,
+        }
+        | LaunchPreviousTarget::Foreign => LaunchController::Refused,
+    }
+}
+
 /// Rule — Require the original generation, claim identity and usable provider version.
 #[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures launch_claim_identity_rule(current_generation, claim_generation, claim, authority, resource_version, valid)))]
 pub fn launch_claim_identity(

@@ -56,4 +56,42 @@ verus! {
             (lineage is Reconstruct && stored is None && first is Some))
         &&& (source matches LaunchPinSource::Reconstruct(reference) ==> first == Some(reference))
     }
+
+    pub open spec fn launch_reservation_rule(
+        saved_pin_matches: Option<bool>, same_keys: bool, reservation: LaunchReservation,
+    ) -> bool {
+        &&& ((reservation is Reserve) <==> (saved_pin_matches is None))
+        &&& ((reservation is Refused) <==> (saved_pin_matches == Some(false)))
+        &&& ((reservation is Retain) <==> (saved_pin_matches == Some(true) && same_keys))
+    }
+
+    pub open spec fn launch_reserved_ids_prefix<'a>(
+        default: [&'a str; 3], items: Seq<LaunchReservedIds<'a>>, count: nat,
+    ) -> Seq<&'a str>
+        decreases count
+    {
+        if count == 0 {
+            seq![default@[0], default@[1], default@[2]]
+        } else {
+            let item = items[count - 1];
+            launch_reserved_ids_prefix(default, items, (count - 1) as nat) + seq![
+                item.reserved, item.prior, item.prior_historical,
+                item.original, item.original_historical,
+            ]
+        }
+    }
+
+    pub open spec fn launch_reserved_ids_rule<'a>(
+        default: [&'a str; 3], items: Seq<LaunchReservedIds<'a>>, ids: Seq<&'a str>,
+    ) -> bool {
+        ids =~= launch_reserved_ids_prefix(default, items, items.len())
+    }
+
+    pub open spec fn launch_reserved_indices_rule(
+        items: Seq<LaunchReservedIds<'_>>, indices: Seq<i32>,
+    ) -> bool {
+        &&& indices.len() == items.len() + 1
+        &&& (forall |i: int| 0 <= i < items.len() ==> #[trigger] indices[i] == items[i].index as i32)
+        &&& indices[items.len() as int] == 0
+    }
 }

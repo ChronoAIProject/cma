@@ -1,5 +1,5 @@
 use cma_core_store::sandbox_transactions::launch_repair_readback::rules::{
-    launch_default_pin, launch_epoch, launch_lineage, launch_workspace_action, launch_workspace_count_matches, launch_workspace_pin_matches, LaunchEpochError, LaunchEpochField, LaunchLineage, LaunchPinSource, LaunchWorkspaceAction,
+    launch_default_pin, launch_epoch, launch_lineage, launch_reservation, launch_reserved_ids, launch_reserved_indices, launch_workspace_action, launch_workspace_count_matches, launch_workspace_pin_matches, LaunchEpochError, LaunchEpochField, LaunchLineage, LaunchPinSource, LaunchReservedIds, LaunchWorkspaceAction,
 };
 use vstd::prelude::*;
 
@@ -65,5 +65,38 @@ verus! {
             && (reconstructed matches LaunchPinSource::Reconstruct(reference) && *reference == 17)
             && missing is Refused && refused is Refused;
         assert(exact); // checks launch_default_pin_rule with launch_repair_readback_client::default_pin_chooses_the_original_row_or_reference in launch_repair_readback::default_workspace_uses_the_exact_pin_source
+    }
+
+    pub fn a_saved_workspace_keeps_its_id_only_under_the_same_keys() {
+        let kept = launch_reservation(Some(true), true);
+        let renumbered = launch_reservation(Some(true), false);
+        let foreign = launch_reservation(Some(false), true);
+        let new = launch_reservation(None, true);
+        assert(kept is Retain && renumbered is Renumber && foreign is Refused && new is Reserve); // checks launch_reservation_rule with launch_repair_readback_client::a_saved_workspace_keeps_its_id_only_under_the_same_keys in launch_repair_readback::a_saved_workspace_keeps_its_id_only_under_the_same_keys
+    }
+
+    pub fn every_possible_workspace_id_is_checked() {
+        let items: [LaunchReservedIds<'_>; 1] = [LaunchReservedIds {
+            index: 1, reserved: "r", prior: "p", prior_historical: "ph", original: "o", original_historical: "oh",
+        }];
+        let none: [LaunchReservedIds<'_>; 0] = [];
+        let first = launch_reserved_ids(["d", "c", "h"], &none);
+        let all = launch_reserved_ids(["d", "c", "h"], &items);
+        proof {
+            reveal_with_fuel(cma_core_store::sandbox_transactions::launch_repair_readback::rules::launch_reserved_ids_prefix, 3);
+        }
+        assert(first@.len() == 3 && first@[0]@ == "d"@ && first@[2]@ == "h"@);
+        assert(all@.len() == 8 && all@[0]@ == "d"@ && all@[1]@ == "c"@ && all@[2]@ == "h"@
+            && all@[3]@ == "r"@ && all@[4]@ == "p"@ && all@[5]@ == "ph"@ && all@[6]@ == "o"@ && all@[7]@ == "oh"@); // checks launch_reserved_ids_rule with launch_repair_readback_client::every_possible_workspace_id_is_checked in launch_repair_readback::the_occupied_row_check_names_every_possible_workspace
+    }
+
+    pub fn every_profile_index_and_the_default_are_checked() {
+        let items: [LaunchReservedIds<'_>; 2] = [
+            LaunchReservedIds { index: 1, reserved: "r", prior: "p", prior_historical: "ph", original: "o", original_historical: "oh" },
+            LaunchReservedIds { index: 2, reserved: "r", prior: "p", prior_historical: "ph", original: "o", original_historical: "oh" },
+        ];
+        let indices = launch_reserved_indices(&items);
+        assert(items@[0].index == 1 && items@[1].index == 2);
+        assert(indices@.len() == 3 && indices@[0] == 1 && indices@[1] == 2 && indices@[2] == 0); // checks launch_reserved_indices_rule with launch_repair_readback_client::every_profile_index_and_the_default_are_checked in launch_repair_readback::the_occupied_row_check_names_every_possible_workspace
     }
 }

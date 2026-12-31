@@ -20,11 +20,15 @@ use mongodb::{
 
 pub mod provider_rules;
 pub mod rules;
-use provider_rules::{launch_claim_identity, launch_controller_identity, LaunchClaimIdentity};
+use provider_rules::{
+    launch_authority, launch_claim_identity, launch_controller, launch_controller_identity,
+    LaunchAuthority, LaunchClaimIdentity, LaunchController, LaunchPreviousTarget,
+};
 use rules::{
-    launch_default_pin, launch_epoch, launch_lineage, launch_workspace_action,
-    launch_workspace_count_matches, launch_workspace_pin_matches, LaunchEpochError,
-    LaunchEpochField, LaunchPinSource, LaunchWorkspaceAction,
+    launch_default_pin, launch_epoch, launch_lineage, launch_reservation, launch_reserved_ids,
+    launch_reserved_indices, launch_workspace_action, launch_workspace_count_matches,
+    launch_workspace_pin_matches, LaunchEpochError, LaunchEpochField, LaunchPinSource,
+    LaunchReservation, LaunchReservedIds, LaunchWorkspaceAction,
 };
 
 // formal: core — Decode BSON width and map the exact receiver-epoch rejection. | sandbox_transactions::launch_repair_readback::rules::launch_epoch
@@ -103,7 +107,7 @@ fn matches_workspace_pin(
     )
 }
 
-// formal: open — Need the indexed reservation plan, saved-ID retention and occupied-row refusal on the original session.
+// formal: blocked — Read profiles and refuse an occupied row on the original session. launch_lineage, launch_default_pin, launch_workspace_count_matches, launch_reserved_ids and launch_reserved_indices decide the rest. | MongoDB ClientSession, async profile callback and BSON records | sandbox_transactions::launch_repair_readback::rules::launch_reservation
 pub async fn qualify_launch_workspace<S: Sync>(
     profiles: &S,
     workspaces: &Collection<Document>,
@@ -181,17 +185,22 @@ pub async fn qualify_launch_workspace<S: Sync>(
     let mut reservations = Vec::with_capacity(later.len());
     for (offset, reference) in later.enumerate() {
         let index = u16::try_from(offset + 1).map_err(workspace_corrupt)?;
-        let mut id = keys.bootstrap_workspace_id(index);
-        let profile = if let Some(saved) = prior.as_ref().and_then(|items| items.get(offset)) {
-            if !matches_workspace_pin((saved.index, &saved.id), &prior_keys, index) {
-                return Err(workspace_conflict());
+        let saved = prior.as_ref().and_then(|items| items.get(offset));
+        let saved_pin_matches =
+            saved.map(|saved| matches_workspace_pin((saved.index, &saved.id), &prior_keys, index));
+        let (id, profile) = match (
+            launch_reservation(saved_pin_matches, prior_keys == keys),
+            saved,
+        ) {
+            (LaunchReservation::Retain, Some(saved)) => (saved.id.clone(), saved.profile.clone()),
+            (LaunchReservation::Renumber, Some(saved)) => {
+                (keys.bootstrap_workspace_id(index), saved.profile.clone())
             }
-            if prior_keys == keys {
-                id = saved.id.clone();
-            }
-            saved.profile.clone()
-        } else {
-            read_profile(profiles, &mut *session, reference).await?
+            (LaunchReservation::Reserve, None) => (
+                keys.bootstrap_workspace_id(index),
+                read_profile(profiles, &mut *session, reference).await?,
+            ),
+            _ => return Err(workspace_conflict()),
         };
         if !valid_profile(&profile, Some(reference)) {
             return Err(workspace_conflict());
@@ -201,23 +210,34 @@ pub async fn qualify_launch_workspace<S: Sync>(
 
     // Phase C inserts these rows. An existing row at a reserved ID or profile
     // index would prevent that publication, regardless of the Launch's separate Workspace.
-    let mut reserved_ids = vec![
-        pin.id.0.clone(),
-        original.bootstrap_workspace_id(0).0,
-        legacy_workspace_id(&original, 0).0,
-    ];
-    for item in &reservations {
-        reserved_ids.push(item.id.0.clone());
-        for prior in [&prior_keys, &original] {
-            reserved_ids.push(prior.bootstrap_workspace_id(item.index).0);
-            reserved_ids.push(legacy_workspace_id(prior, item.index).0);
-        }
-    }
-    let reserved_indices = reservations
+    let both = |keys: &DeterministicKeyTree, index: u16| {
+        [
+            keys.bootstrap_workspace_id(index),
+            legacy_workspace_id(keys, index),
+        ]
+    };
+    let default = both(&original, 0);
+    let possible: Vec<_> = reservations
         .iter()
-        .map(|item| i32::from(item.index))
-        .chain(std::iter::once(0))
-        .collect::<Vec<_>>();
+        .map(|item| (both(&prior_keys, item.index), both(&original, item.index)))
+        .collect();
+    let reserved: Vec<_> = reservations
+        .iter()
+        .zip(&possible)
+        .map(|(item, (prior, original))| LaunchReservedIds {
+            index: item.index,
+            reserved: item.id.as_str(),
+            prior: prior[0].as_str(),
+            prior_historical: prior[1].as_str(),
+            original: original[0].as_str(),
+            original_historical: original[1].as_str(),
+        })
+        .collect();
+    let reserved_ids = launch_reserved_ids(
+        [pin.id.as_str(), default[0].as_str(), default[1].as_str()],
+        &reserved,
+    );
+    let reserved_indices = launch_reserved_indices(&reserved);
     if workspaces
         .find_one(doc! { "$or": [
             { "_id": { "$in": reserved_ids } },
@@ -240,7 +260,7 @@ pub async fn qualify_launch_workspace<S: Sync>(
     Ok(())
 }
 
-// formal: open — Need the exact Home and authority branch selection before the native request and claim identity check.
+// formal: core — Route the retained Home by its authority, then require the same native request and launch_claim_identity. A missing Home or attachment is a conflict. | sandbox_transactions::launch_repair_readback::provider_rules::launch_authority
 pub fn launch_repair_target(
     row: &Document,
     sandbox: &Sandbox,
@@ -252,12 +272,11 @@ pub fn launch_repair_target(
         .as_ref()
         .ok_or(SandboxStoreError::Conflict)?;
     let attachment = home.attachment().ok_or(SandboxStoreError::Conflict)?;
-    let claim = match attachment.receipt.native_authority.as_deref() {
-        None if home.native_pool.is_none() => None,
-        Some(authority) => {
-            let claim = home
-                .retained_native_claim()
-                .ok_or(SandboxStoreError::Conflict)?;
+    let authority = attachment.receipt.native_authority.as_deref();
+    let retained = authority.and_then(|_| home.retained_native_claim());
+    let claim = match launch_authority(authority, home.native_pool.is_some(), retained) {
+        LaunchAuthority::Unclaimed => None,
+        LaunchAuthority::Claimed(authority, claim) => {
             let generation = sandbox
                 .runtime
                 .as_ref()
@@ -286,7 +305,7 @@ pub fn launch_repair_target(
                 resource_version: claim.resource_version.clone(),
             })
         }
-        _ => return Err(SandboxStoreError::Conflict),
+        LaunchAuthority::Refused => return Err(SandboxStoreError::Conflict),
     };
     let controller = launch_repair_controller(row, &allocation_id, claim.as_ref())?;
     Ok(QuiescenceTarget::Allocation {
@@ -296,33 +315,45 @@ pub fn launch_repair_target(
     })
 }
 
-// formal: open — Need the exact missing, malformed and wrong-target routes before the controller identity rule.
+// formal: core — Decode the stored target once and route it with launch_controller_identity. | sandbox_transactions::launch_repair_readback::provider_rules::launch_controller
 fn launch_repair_controller(
     row: &Document,
     allocation_id: &str,
     claim: Option<&ProviderObjectVersion>,
 ) -> Result<Option<ProviderObjectVersion>, SandboxStoreError> {
-    match row.get("op_quiescence_target") {
-        None | Some(Bson::Null) => Ok(None),
-        Some(stored) => match bson::deserialize_from_bson(stored.clone())
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?
-        {
-            QuiescenceTarget::Allocation {
-                allocation_id: previous_id,
-                claim: previous_claim,
-                controller,
-            } if launch_controller_identity(
+    let decoded = match row.get("op_quiescence_target") {
+        None | Some(Bson::Null) => None,
+        Some(stored) => Some(bson::deserialize_from_bson::<QuiescenceTarget>(
+            stored.clone(),
+        )),
+    };
+    let previous = match &decoded {
+        None => LaunchPreviousTarget::Absent,
+        Some(Err(_)) => LaunchPreviousTarget::Malformed,
+        Some(Ok(QuiescenceTarget::Allocation {
+            allocation_id: previous_id,
+            claim: previous_claim,
+            controller,
+        })) => LaunchPreviousTarget::Allocation {
+            same_custody: launch_controller_identity(
                 allocation_id,
-                &previous_id,
+                previous_id,
                 claim.map(ProviderObjectVersion::identity),
                 previous_claim.as_ref().map(ProviderObjectVersion::identity),
                 controller.as_ref().map(ProviderObjectVersion::identity),
-            ) =>
-            {
-                Ok(controller)
-            }
-            _ => Err(SandboxStoreError::Conflict),
+            ),
         },
+        Some(Ok(_)) => LaunchPreviousTarget::Foreign,
+    };
+    match (launch_controller(previous), decoded) {
+        (LaunchController::Unset, _) => Ok(None),
+        (LaunchController::Retained, Some(Ok(QuiescenceTarget::Allocation { controller, .. }))) => {
+            Ok(controller)
+        }
+        (LaunchController::Corrupt, Some(Err(error))) => {
+            Err(SandboxStoreError::Corrupt(error.to_string()))
+        }
+        _ => Err(SandboxStoreError::Conflict),
     }
 }
 

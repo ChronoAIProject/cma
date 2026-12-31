@@ -1,5 +1,6 @@
 use cma_core_store::sandbox_transactions::launch_repair_readback::provider_rules::{
-    launch_claim_identity, launch_controller_identity, LaunchClaimIdentity,
+    launch_authority, launch_claim_identity, launch_controller, launch_controller_identity,
+    LaunchAuthority, LaunchClaimIdentity, LaunchPreviousTarget,
 };
 use vstd::prelude::*;
 
@@ -41,5 +42,25 @@ verus! {
             assert(!'v'.is_whitespace());
         }
         assert(exact && !foreign && !absent && !invalid); // checks launch_controller_identity_rule with launch_repair_provider_client::only_the_original_controller_is_reused in launch_repair_readback::provider_custody_keeps_exact_generation_claim_and_controller
+    }
+
+    pub fn native_authority_and_claim_belong_together() {
+        let without = launch_authority::<u64, u64>(None, false, None);
+        let claimed = launch_authority::<u64, u64>(Some(4), true, Some(9));
+        let lost_claim = launch_authority::<u64, u64>(Some(4), true, None);
+        let lost_authority = launch_authority::<u64, u64>(None, true, Some(9));
+        let ghost exact = without is Unclaimed
+            && (claimed matches LaunchAuthority::Claimed(authority, claim) && authority == 4 && claim == 9)
+            && lost_claim is Refused && lost_authority is Refused;
+        assert(exact); // checks launch_authority_rule with launch_repair_provider_client::native_authority_and_claim_belong_together in launch_repair_readback::native_authority_and_claim_belong_together
+    }
+
+    pub fn a_controller_needs_a_target_under_the_same_custody() {
+        let absent = launch_controller(LaunchPreviousTarget::Absent);
+        let unreadable = launch_controller(LaunchPreviousTarget::Malformed);
+        let other = launch_controller(LaunchPreviousTarget::Foreign);
+        let same = launch_controller(LaunchPreviousTarget::Allocation { same_custody: true });
+        let changed = launch_controller(LaunchPreviousTarget::Allocation { same_custody: false });
+        assert(absent is Unset && unreadable is Corrupt && other is Refused && same is Retained && changed is Refused); // checks launch_controller_rule with launch_repair_provider_client::a_controller_needs_a_target_under_the_same_custody in launch_repair_readback::a_controller_needs_a_target_under_the_same_custody
     }
 }
