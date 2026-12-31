@@ -5239,3 +5239,20 @@ items = [
     "agent::Agent::lifecycle_bootstrap_lineage",
     "agent::Agent::prepared_lifecycle_creation_lineage",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Match the retained Agent startup interruption at its exact numbered fence and event cutoff."
+items = [
+    "sandbox::store::memory",
+    "sandbox::store::memory::agent_lifecycle",
+    "sandbox::store::memory::agent_lifecycle::startup",
+    "sandbox::store::memory::agent_lifecycle::startup::interruption",
+    "sandbox::store::memory::agent_lifecycle::startup::interruption::startup_interruption_matches",
+    "sandbox::store::memory::agent_lifecycle::startup::interruption::MemoryStartupInterruption",
+    "sandbox::store::memory::agent_lifecycle::startup::interruption::MemoryStartupInterruption::operation_id",
+    "sandbox::store::memory::agent_lifecycle::startup::interruption::MemoryStartupInterruption::kind",
+    "sandbox::store::memory::agent_lifecycle::startup::interruption::MemoryStartupInterruption::fence",
+    "sandbox::store::memory::agent_lifecycle::startup::interruption::MemoryStartupInterruption::cutoff_seq",
+    "sandbox::store::memory::agent_lifecycle::startup::interruption::MemoryStartupInterruption::matches",
+]

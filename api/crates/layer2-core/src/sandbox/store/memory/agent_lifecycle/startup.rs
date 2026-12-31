@@ -9,11 +9,10 @@ use crate::sandbox::store::{AgentStartupClaim, AgentStartupPublication, AgentSta
 use crate::sandbox::{FirstMessageRecord, SandboxEventKind, WorktreeStatus};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-mod interruption;
 pub(in crate::sandbox::store::memory) mod observation;
 mod offline_worktree;
 mod parents;
-pub(in crate::sandbox::store) use interruption::MemoryStartupInterruption;
+pub(in crate::sandbox::store) use cma_sandbox_domain::sandbox::store::memory::agent_lifecycle::startup::interruption::MemoryStartupInterruption;
 pub(in crate::sandbox::store::memory) use offline_worktree::offline_worktree_materialization;
 pub(in crate::sandbox::store::memory) use parents::current_hierarchy;
 use parents::same_parents;

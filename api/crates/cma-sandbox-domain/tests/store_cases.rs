@@ -1691,3 +1691,47 @@ fn agent_lifecycle_rollback_requires_all_runtime_effects_absent() {
         assert!(!changed.has_no_runtime_effects(), "{label}");
     }
 }
+
+#[test]
+fn startup_interruption_keeps_fence_sequence_and_same_fence_identity() {
+    use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
+    use cma_sandbox_domain::sandbox::store::memory::agent_lifecycle::startup::interruption::MemoryStartupInterruption;
+    use cma_types::SubjectId;
+
+    let mut agent = sample_agent(&SubjectId("owner".into()), "2026-01-01T00:00:00Z");
+    let first = ActiveOpLease::successor(
+        None, "start".into(), MajorOpKind::StartAgent, "worker".into(), 0,
+    )
+    .unwrap();
+    let interruption = MemoryStartupInterruption {
+        operation_id: first.op_id.clone(),
+        kind: first.op_kind,
+        fence: first.op_fence,
+        cutoff_seq: 4,
+    };
+
+    agent.conversation.last_seq = 4;
+    assert!(!interruption.matches(&agent));
+    agent.hydrate_operation_fence(first.op_fence);
+    agent.conversation.last_seq = 3;
+    assert!(!interruption.matches(&agent));
+    agent.conversation.last_seq = 4;
+    assert!(interruption.matches(&agent));
+
+    agent.hydrate_operation_lease(Some(first.clone()));
+    assert!(interruption.matches(&agent));
+    let mut wrong_id = first.clone();
+    wrong_id.op_id = "different".into();
+    agent.hydrate_operation_lease(Some(wrong_id));
+    assert!(!interruption.matches(&agent));
+    let mut wrong_kind = first.clone();
+    wrong_kind.op_kind = MajorOpKind::RestartAgent;
+    agent.hydrate_operation_lease(Some(wrong_kind));
+    assert!(!interruption.matches(&agent));
+    let successor = ActiveOpLease::successor(
+        Some(&first), "next".into(), MajorOpKind::RestartAgent, "worker".into(), 1,
+    )
+    .unwrap();
+    agent.hydrate_operation_lease(Some(successor));
+    assert!(interruption.matches(&agent));
+}

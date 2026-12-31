@@ -323,3 +323,4 @@ mod answer_context_client;
 mod service_admission_client;
 mod agent_restart_client;
 mod agent_bootstrap_client;
+mod startup_interruption_client;
