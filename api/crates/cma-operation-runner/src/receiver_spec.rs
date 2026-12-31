@@ -778,6 +778,11 @@ pub open spec fn receiver_remaining_ms_result(expires_at_ms: i64, server_now_ms:
         && (result is Some ==> result->Some_0 as int == remaining)
 }
 
+pub open spec fn cold_receiver_read_result<T>(cold: Option<Option<T>>, result: ColdReceiverRead<T>) -> bool {
+    (result is ReadAllocation <==> cold is None)
+        && (result matches ColdReceiverRead::Observed(target) ==> cold == Some(target))
+}
+
 pub open spec fn takeover_read_result(operation: MajorOpKind, target: &QuiescenceTarget, result: TakeoverRead) -> bool {
     let cold_create = operation is ProvisionSandbox
         && *target matches QuiescenceTarget::Allocation { claim: None, controller: None, .. };

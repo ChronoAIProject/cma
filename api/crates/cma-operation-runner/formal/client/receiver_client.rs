@@ -1,6 +1,7 @@
 use cma_operation_runner::fenced_timeout::{OperationResource, ProviderObjectVersion, QuiescenceTarget};
 use cma_operation_runner::receiver::{active_grant_numbers_match, active_image_update_source_matches, allocated_home_route, takeover_operation_scope, undispatched_create_scope, AllocatedHomeRoute};
 use cma_operation_runner::receiver::operation_grant_route;
+use cma_operation_runner::receiver::{cold_receiver_read, ColdReceiverRead};
 use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_operation_runner::receiver::{provider_object_frame_matches, receiver_claim_context_matches, ReceiverQuiescence, ReceiverResource};
 use cma_operation_runner::receiver::{
@@ -1636,6 +1637,20 @@ pub fn check_takeover_read(operation: MajorOpKind, target: &QuiescenceTarget) {
     assert(result is AllocatedCreate ==> target is Allocation
         && (operation is ClaimPreparedSandbox || (operation is ProvisionSandbox && !cold_target)));
     assert(target is AgentSlot && !(operation is ReviveSandbox) ==> result is NoReceiver);
+}
+
+pub fn check_cold_receiver_read(observed: Option<Option<u64>>) {
+    let missing = cold_receiver_read::<u64>(None);
+    assert(missing is ReadAllocation);
+    let rejected = cold_receiver_read::<u64>(Some(None));
+    let qualified = cold_receiver_read(Some(Some(7u64)));
+    assert(qualified == ColdReceiverRead::Observed(Some(7u64)));
+    let actual = cold_receiver_read(observed);
+    let ghost correct = (actual is ReadAllocation) == (observed is None);
+    assert((rejected is Observed, correct) == (true, true)); // checks cold_receiver_read_result with check_cold_receiver_read in receiver_cases::image_update_takeover::cold_observation_distinguishes_missing_and_refused_parent
+    if let ColdReceiverRead::Observed(target) = actual {
+        assert(observed == Some(target));
+    }
 }
 
 pub fn check_operation_grant_route(kind: MajorOpKind, target: &QuiescenceTarget, admitted: u64, observed: u64) {

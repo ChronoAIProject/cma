@@ -1,6 +1,7 @@
 //! Decisions for receiver confirmation, recovery, containment, and drain.
 
 pub mod image_update_takeover;
+pub mod operation_takeover;
 
 pub use cma_sandbox_domain::runtime_binding::same_runtime_binding;
 
@@ -1187,6 +1188,22 @@ pub enum TakeoverRead {
     AllocatedCreate,
     ImageUpdate,
     NoReceiver,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColdReceiverRead<T> {
+    Observed(Option<T>),
+    ReadAllocation,
+}
+
+/// Rule — Read the allocated parent only when the cold parent is absent. A present cold parent retains its exact qualification result.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cold_receiver_read_result(cold, result)))]
+pub fn cold_receiver_read<T>(cold: Option<Option<T>>) -> ColdReceiverRead<T> {
+    match cold {
+        Some(qualified) => ColdReceiverRead::Observed(qualified),
+        None => ColdReceiverRead::ReadAllocation,
+    }
 }
 
 /// Rule — Revive always uses its own read. Other operations use their retained runtime or a compatible allocation.

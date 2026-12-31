@@ -5,6 +5,7 @@ use cma_operation_runner::receiver::{
     image_update_takeover::{
         observe_image_update, prior_launch_evidence, ImageRollbackAnchor, ImageUpdateReceiverPort,
     },
+    operation_takeover::{observe_operation, OperationTakeoverPort},
     ImageUpdateLaunchRead,
 };
 use cma_sandbox_domain::{
@@ -22,6 +23,77 @@ struct Port {
     anchor_generation: Option<u64>,
     launch: Confirmed<Option<u64>>,
     sampled_at: Instant,
+    cold_target: Option<Option<u64>>,
+    held: bool,
+}
+
+#[async_trait::async_trait]
+impl OperationTakeoverPort for Port {
+    type HeldRow = u64;
+    type ReviveDispatch = u64;
+
+    fn placement_deadline(&self, _: &WorkScope<'_>, shard: u16) -> Option<Instant> {
+        self.record("placement");
+        assert_eq!(shard, sandbox_shard_id("sandbox"));
+        Some(self.sampled_at + Duration::from_secs(1))
+    }
+
+    async fn observe_lease(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<(OperationContext, i64, Option<u64>)>, Self::Error> {
+        self.record("lease");
+        Ok(Some((ctx.clone(), 100, self.held.then_some(17))))
+    }
+
+    async fn confirm_missing_lease(
+        &self,
+        requested: &OperationContext,
+        persisted: &OperationContext,
+    ) -> Result<(), Self::Error> {
+        self.record("missing lease");
+        assert_eq!(persisted, requested);
+        Err("phase store refused")
+    }
+
+    fn retained_target(&self, _: &OperationContext) -> Option<u64> {
+        self.record("retained");
+        Some(4)
+    }
+
+    fn cold_target(&self, _: &OperationContext, row: &u64) -> Result<Option<Option<u64>>, Self::Error> {
+        self.record("cold");
+        assert_eq!(*row, 17);
+        Ok(self.cold_target)
+    }
+
+    fn allocated_target(&self, _: &OperationContext, row: &u64) -> Result<Option<u64>, Self::Error> {
+        self.record("allocation");
+        assert_eq!(*row, 17);
+        Ok(Some(8))
+    }
+
+    fn decode_revive_dispatch(&self, _: &OperationContext, row: &u64) -> Result<Option<u64>, Self::Error> {
+        self.record("revive dispatch");
+        assert_eq!(*row, 17);
+        Ok(self.dispatch)
+    }
+
+    fn revive_binding_matches(&self, _: &OperationContext, row: &u64, dispatch: &u64) -> Result<bool, Self::Error> {
+        self.record("revive binding");
+        assert_eq!((*row, *dispatch), (17, 9));
+        Ok(self.binding_matches)
+    }
+
+    fn revive_target(&self, _: &OperationContext, dispatch: u64) -> Option<u64> {
+        self.record("revive target");
+        Some(dispatch)
+    }
+
+    async fn observe_idle_reopen(&self, _: &OperationContext) -> Result<Option<u64>, Self::Error> {
+        self.record("idle reopen");
+        Ok(Some(6))
+    }
 }
 
 impl Port {
@@ -262,6 +334,8 @@ async fn image_takeover_reads_only_the_effects_for_the_observed_receiver() {
             anchor_generation,
             launch,
             sampled_at: now,
+            cold_target: None,
+            held: true,
         };
         assert_eq!(
             observe_image_update(&port, &scope, &operation(phase), until).await,
@@ -277,6 +351,8 @@ async fn image_takeover_reads_only_the_effects_for_the_observed_receiver() {
         anchor_generation: Some(9),
         launch: StaleFence,
         sampled_at: now,
+        cold_target: None,
+        held: true,
     };
     assert_eq!(
         observe_image_update(&port, &scope, &operation(Rollback), until).await,
@@ -295,12 +371,68 @@ async fn image_takeover_reads_only_the_effects_for_the_observed_receiver() {
             anchor_generation: Some(9),
             launch: StaleFence,
             sampled_at: now,
+            cold_target: None,
+            held: true,
         };
         assert_eq!(
             observe_image_update(&port, &scope, &operation(Rollback), limit).await,
             Ok(Some((9, limit))),
         );
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn cold_observation_distinguishes_missing_and_refused_parent() {
+    let now = Instant::now();
+    let until = now + Duration::from_millis(300);
+    let port = |cold_target, held| Port {
+        calls: Mutex::new(Vec::new()),
+        dispatch: Some(9),
+        binding_matches: true,
+        anchor_generation: None,
+        launch: Confirmed::StaleFence,
+        sampled_at: now,
+        cold_target,
+        held,
+    };
+    let scope = WorkScope {
+        member_instance_id: "owner",
+        protocol: 1,
+        buckets: &[1],
+        placement_revision: 2,
+    };
+    let mut cold = operation(OpExecPhase::Executing);
+    cold.lease.op_kind = MajorOpKind::ProvisionSandbox;
+    cold.lease.lease_until_ms = 400;
+    cold.lease.deadline_at_ms = 400;
+
+    let cases: &[(_, _, &[&str])] = &[
+        (None, Some((8, until)), &["placement", "lease", "deadline", "cold", "allocation", "grant"]),
+        (Some(None), None, &["placement", "lease", "deadline", "cold"]),
+        (Some(Some(7)), Some((7, until)), &["placement", "lease", "deadline", "cold", "grant"]),
+    ];
+    for &(observation, expected, calls) in cases {
+        let port = port(observation, true);
+        assert_eq!(observe_operation(&port, &scope, &cold).await, Ok(expected));
+        assert_eq!(port.calls.into_inner().unwrap(), calls);
+    }
+
+    let missing = port(None, false);
+    assert_eq!(observe_operation(&missing, &scope, &cold).await, Err("phase store refused"));
+    assert_eq!(missing.calls.into_inner().unwrap(), ["placement", "lease", "missing lease"]);
+
+    let mut revive = cold.clone();
+    revive.lease.op_kind = MajorOpKind::ReviveSandbox;
+    let dispatched = port(None, true);
+    assert_eq!(observe_operation(&dispatched, &scope, &revive).await, Ok(Some((9, until))));
+    assert_eq!(dispatched.calls.into_inner().unwrap(), [
+        "placement", "lease", "deadline", "revive dispatch", "revive binding", "revive target", "grant",
+    ]);
+
+    revive.lease.phase = OpExecPhase::FencingRollback;
+    let rollback = port(None, true);
+    assert_eq!(observe_operation(&rollback, &scope, &revive).await, Ok(Some((6, until))));
+    assert_eq!(rollback.calls.into_inner().unwrap(), ["placement", "lease", "deadline", "idle reopen", "grant"]);
 }
 
 #[test]

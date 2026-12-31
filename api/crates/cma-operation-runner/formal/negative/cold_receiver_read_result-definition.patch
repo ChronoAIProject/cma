@@ -1,0 +1,8 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -781,3 +781,4 @@
+ pub open spec fn cold_receiver_read_result<T>(cold: Option<Option<T>>, result: ColdReceiverRead<T>) -> bool {
+-    (result is ReadAllocation <==> cold is None)
++    (cold is None ==> result is ReadAllocation)
++        && (result is ReadAllocation ==> cold == None || cold == Some(None))
+         && (result matches ColdReceiverRead::Observed(target) ==> cold == Some(target))
