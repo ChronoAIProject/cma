@@ -48,14 +48,14 @@ use std::sync::Mutex;
 const TEXT: &str = "Original fixture input.";
 const OPERATION: &str = "operation";
 
-fn human(subject: &str) -> ResourceActor {
+pub(super) fn human(subject: &str) -> ResourceActor {
     ResourceActor::Human {
         subject: SubjectId::new(subject),
     }
 }
 
 /// A request with a first message.
-fn asked(origin: AgentOrigin, creator: Option<ResourceActor>) -> AgentAdmission {
+pub(super) fn asked(origin: AgentOrigin, creator: Option<ResourceActor>) -> AgentAdmission {
     let mut admission = request();
     admission.first_message = Some(first_message(TEXT));
     (admission.origin, admission.created_by) = (origin, creator);
@@ -162,13 +162,13 @@ fn agent_row(agent: &Agent, lease: impl Into<Bson>) -> Document {
     doc! {"_id": agent.id.as_str(), "status": "starting", "op_lease": lease}
 }
 
-async fn peer(rows: Vec<(&'static str, Document)>) -> Peer {
+pub(super) async fn peer(rows: Vec<(&'static str, Document)>) -> Peer {
     let rows = Rows(rows);
     Peer::start(move |command| rows.answer(command)).await
 }
 
 /// The collections that these commands read.
-fn finds(commands: &[Document]) -> Vec<&str> {
+pub(super) fn finds(commands: &[Document]) -> Vec<&str> {
     let finds = commands
         .iter()
         .filter_map(|command| command.get_str("find").ok());
@@ -668,6 +668,21 @@ async fn a_command_that_disagrees_with_its_admission_is_refused() {
     }
 }
 
+/// The command that this request has stored, named by its binding.
+pub(super) fn stored(
+    binding: &mut TriggerFirstMessageBinding,
+    request: CommandReservation,
+) -> AdmittedAgentCommand {
+    let mut command = command_row_authority::command();
+    command.receipt = AdmissionReceipt {
+        agent_order: 1,
+        ..binding.receipt().clone()
+    };
+    (command.key_sha256, command.queue_deadline) = (request.key_sha256, request.queue_deadline);
+    binding.bind_receipt(&command).unwrap();
+    command
+}
+
 /// The onboarding's binding with its command.
 pub(super) fn onboarding() -> (Agent, AgentAdmission, AdmittedAgentCommand) {
     let admission = asked(lifecycle(), Some(human("owner")));
@@ -692,13 +707,7 @@ pub(super) fn onboarding() -> (Agent, AgentAdmission, AdmittedAgentCommand) {
         &admission, &agent, &sandbox, policy, owner, ids,
     )
     .unwrap();
-    let mut command = command_row_authority::command();
-    command.receipt = AdmissionReceipt {
-        agent_order: 1,
-        ..binding.receipt().clone()
-    };
-    (command.key_sha256, command.queue_deadline) = (request.key_sha256, request.queue_deadline);
-    binding.bind_receipt(&command).unwrap();
+    let command = stored(&mut binding, request);
     let first = agent.conversation.first_message.as_mut().unwrap();
     first.common_binding = Some(binding);
     (agent, admission, command)

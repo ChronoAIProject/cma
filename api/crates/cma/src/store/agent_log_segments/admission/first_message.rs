@@ -13,9 +13,7 @@ use crate::store::agent_commands;
 use crate::store::resource_access::read_inventory_policy;
 use crate::store::sandbox_mongo::MongoSandboxStore;
 
-pub(in crate::store) use crate::store::agent_admission::{
-    command_ids_at, input_evidence, ADMISSION_INPUT,
-};
+pub(in crate::store) use crate::store::agent_admission::{input_evidence, ADMISSION_INPUT};
 pub(in crate::store) use first_command::command_guard_error;
 pub(super) use first_command::AdmissionPath;
 
@@ -30,7 +28,9 @@ pub(super) fn evidence_rows(store: &MongoSandboxStore) -> EvidenceRows<'_> {
 }
 
 // formal: no decision — Lend the policy reader and both reservations of this store.
-pub(super) fn reservation(store: &MongoSandboxStore) -> ReservationWork<'_, MongoSandboxStore> {
+pub(in crate::store) fn reservation(
+    store: &MongoSandboxStore,
+) -> ReservationWork<'_, MongoSandboxStore> {
     ReservationWork {
         store,
         agents: &store.agents,
@@ -61,15 +61,6 @@ pub(super) async fn reserve(
     session: &mut ClientSession,
 ) -> Result<AdmissionReceipt, ApplyError> {
     first_command::reserve(reservation(store), admission, agent, sandbox, session).await
-}
-
-// formal: no decision — Lend the Agent collection.
-pub(in crate::store) async fn startup_lease(
-    store: &MongoSandboxStore,
-    agent: &Agent,
-    session: &mut ClientSession,
-) -> Result<Option<ActiveOpLease>, ApplyError> {
-    first_command::startup_lease(&store.agents, agent, session).await
 }
 
 // formal: no decision — Lend the evidence rows.
@@ -103,7 +94,7 @@ pub(in crate::store) async fn command_witness(
 }
 
 /// Map a refused command to the store error of its ledger and keep the driver error.
-pub(in crate::store) fn command_error(error: agent_commands::ApplyError) -> ApplyError {
+fn command_error(error: agent_commands::ApplyError) -> ApplyError {
     match error {
         agent_commands::ApplyError::Domain(error) => {
             ApplyError::Domain(agent_commands::binding::domain_error(error))

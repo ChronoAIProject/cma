@@ -1710,3 +1710,15 @@ mod scripted_server;
 #[path = "boundary/segment_collection_lookup.rs"]
 #[path = "boundary/unanswered_reads.rs"]
 mod unanswered_reads;
+
+#[path = "boundary/trigger_first_messages.rs"]
+mod trigger_first_messages;
+
+#[path = "boundary/trigger_first_message_execution.rs"]
+mod trigger_first_message_execution;
+
+#[path = "boundary/trigger_first_message_attachment.rs"]
+mod trigger_first_message_attachment;
+
+#[path = "boundary/trigger_first_message_projection.rs"]
+mod trigger_first_message_projection;

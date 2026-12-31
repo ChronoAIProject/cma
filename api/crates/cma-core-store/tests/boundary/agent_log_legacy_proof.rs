@@ -16,6 +16,7 @@ use cma_core_store::{
         summary::LogSummary,
         LogIntegrity, INTEGRITY_FIELD, QUARANTINE_FIELD,
     },
+    trigger_first_messages::bind_first_message,
 };
 use futures_util::future::BoxFuture;
 use layer2_core::{
@@ -88,7 +89,7 @@ impl UnansweredStore {
     }
 }
 
-/// Decode the stored Agent, or without a record the fixture Agent with the head of its row.
+/// Decode the stored Agent with the binding of its first message, or without a record the fixture Agent with the head of its row.
 pub(super) struct FixtureReads;
 
 pub(super) struct Uncounted;
@@ -115,8 +116,12 @@ impl ReadPort for FixtureReads {
     fn evidence_lag(_: &'static str, _: i64, _: i64) {}
     fn read_agent(row: &Document) -> Result<Agent, SandboxStoreError> {
         match row.get("record") {
-            Some(record) => deserialize_from_bson(record.clone())
-                .map_err(|error| SandboxStoreError::Corrupt(error.to_string())),
+            Some(record) => {
+                let mut agent: Agent = deserialize_from_bson(record.clone())
+                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+                bind_first_message(row, &mut agent)?;
+                Ok(agent)
+            }
             None => Ok(agent_at(row.get_i64("last").unwrap() as u64)),
         }
     }
