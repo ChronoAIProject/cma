@@ -5,7 +5,7 @@ use crate::hosted::{HostedMutation, HostedMutationReceipt};
 use crate::wire::FencedReceipt;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-#[path = "provider_open/notice.rs"]
+#[path = "provider_open_notice_bridge.rs"]
 mod notice;
 
 impl ProviderHostedControlTransport {

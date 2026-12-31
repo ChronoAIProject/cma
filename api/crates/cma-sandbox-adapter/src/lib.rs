@@ -155,3 +155,5 @@ pub use hosted::hosted_handshake_errors;
 pub use hosted::acp_ingress_components as hosted_acp_ingress_components;
 pub mod acp_provider_status;
 pub use hosted::{acp_provider_failure, acp_provider_failure_policy};
+
+pub use hosted::open_notice as hosted_open_notice;

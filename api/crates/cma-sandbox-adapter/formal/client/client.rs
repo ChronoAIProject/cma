@@ -560,3 +560,5 @@ mod acp_handshake_settings_client;
 mod protected_setup_client;
 mod acp_provider_status_client;
 mod acp_provider_failure_client;
+
+mod hosted_open_notice;

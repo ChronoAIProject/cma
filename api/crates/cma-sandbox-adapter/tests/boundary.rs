@@ -961,3 +961,6 @@ mod acp_provider_status;
 
 #[path = "boundary/acp_provider_failure.rs"]
 mod acp_provider_failure;
+
+#[path = "boundary/hosted_open_notice.rs"]
+mod hosted_open_notice;

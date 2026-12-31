@@ -152,6 +152,15 @@ fn v4_supervisor_failure_literal_decodes_as_a_conflict() {
 
 #[tokio::test]
 async fn v4_open_notice_posts_to_the_literal_path_after_ownership_confirmation() {
+    exchange_open_notice(None).await;
+}
+
+#[tokio::test]
+async fn v4_open_notice_refuses_a_different_receipt_operation() {
+    exchange_open_notice(Some("another-operation")).await;
+}
+
+async fn exchange_open_notice(other_operation: Option<&str>) {
     use crate::owner_protocol::{scope, test_support::TestAuthority, TransportAuthority};
     use crate::wire::v4::{ReadOpenAgentNoticePayload, ReadOpenAgentNoticeReceipt};
 
@@ -182,7 +191,9 @@ async fn v4_open_notice_posts_to_the_literal_path_after_ownership_confirmation()
     let receipt = FencedReceipt::new(
         open.authority_fence,
         ReadOpenAgentNoticeReceipt {
-            rt_op_id: open.request.rt_op_id,
+            rt_op_id: other_operation
+                .map(str::to_owned)
+                .unwrap_or(open.request.rt_op_id),
             notice: None,
         },
     );
@@ -222,11 +233,78 @@ async fn v4_open_notice_posts_to_the_literal_path_after_ownership_confirmation()
             ),
             server
         );
-        assert_eq!(response.unwrap(), receipt);
+        if other_operation.is_some() {
+            assert_eq!(
+                response,
+                Err(AdapterError::Rejected(
+                    "Open notice has a different operation".into()
+                ))
+            );
+        } else {
+            assert_eq!(response.unwrap(), receipt);
+        }
         discovery.await.unwrap();
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn v4_open_notice_denies_authority_and_binding_mismatches_before_discovery() {
+    use crate::owner_protocol::{scope, test_support::TestAuthority};
+    use crate::wire::v4::ReadOpenAgentNoticePayload;
+    use futures_util::FutureExt as _;
+
+    let provider = listener().await;
+    let transport = ProviderHostedControlTransport::for_retained_provider(SandboxClient::new(
+        format!("http://{}", provider.local_addr().unwrap()),
+        "synthetic-only",
+    ))
+    .unwrap();
+    let unbound = RuntimeHandle::new("unbound");
+    let bound = RuntimeHandle::new("bound");
+    transport
+        .bind_runtime(&bound, "different-sandbox")
+        .await
+        .unwrap();
+    let (open, _) = super::open::open_fixture();
+    let request = FencedRequest::new_v4(
+        open.authority_fence,
+        ReadOpenAgentNoticePayload {
+            rt_op_id: open.request.rt_op_id,
+            slot: open.request.resources.agent_id,
+        },
+        open.provenance.unwrap(),
+    );
+    let mut missing_provenance = request.clone();
+    missing_provenance.provenance = None;
+    let mut other_agent = request.clone();
+    other_agent.request.slot = AgentSlot::new("another-agent");
+    let authority = TestAuthority::new(7);
+
+    tokio::time::timeout(Duration::from_secs(2), async {
+        assert_eq!(
+            transport.read_open_agent_notice(&unbound, &request).await,
+            Err(AdapterError::AccessRevoked)
+        );
+        for (handle, request) in [
+            (&unbound, &missing_provenance),
+            (&unbound, &other_agent),
+            (&bound, &request),
+        ] {
+            assert_eq!(
+                scope(
+                    authority.clone(),
+                    transport.read_open_agent_notice(handle, request)
+                )
+                .await,
+                Err(AdapterError::AccessRevoked)
+            );
+        }
+    })
+    .await
+    .unwrap();
+    assert!(provider.accept().now_or_never().is_none());
 }
 
 #[tokio::test]

@@ -1759,3 +1759,8 @@ items = [
     "acp_provider_failure_policy::ProviderFailurePlan::RateLimited", "acp_provider_failure_policy::ProviderFailurePlan::Diagnostic",
     "acp_provider_failure_policy::ProviderFailurePlan::Unknown",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Match the original owner, Sandbox and operation values of a pending open notice."
+items = ["hosted_open_notice", "hosted_open_notice::open_notice_identity_matches"]

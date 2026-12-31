@@ -1,0 +1,7 @@
+--- a/src/hosted/open_notice.rs
++++ b/src/hosted/open_notice.rs
+@@ -9,3 +9,3 @@
+ pub fn open_notice_identity_matches(expected: &str, observed: &str) -> bool {
+-    expected == observed
++    expected != observed
+ }
