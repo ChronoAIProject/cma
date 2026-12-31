@@ -109,6 +109,7 @@ mod provider_transport;
 pub(crate) use provider_transport::NativeHttpObservation;
 #[cfg(test)]
 mod released_selection_tests;
+#[path = "reply_bridge.rs"]
 mod reply;
 mod retained_json;
 mod runtime_decode;

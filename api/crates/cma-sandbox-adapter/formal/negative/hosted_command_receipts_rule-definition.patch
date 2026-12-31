@@ -1,0 +1,7 @@
+--- a/src/hosted/reply_policy_spec.rs
++++ b/src/hosted/reply_policy_spec.rs
+@@ -74,3 +74,3 @@
+ pub open spec fn hosted_command_receipts_rule(receipts: Seq<CommandReceipt>, expected: usize, valid: bool) -> bool {
+-    valid == (receipts.len() == expected
++    valid ==> (receipts.len() == expected
+         && forall|i: int| 0 <= i < receipts.len() ==> hosted_completed_command_rule(i, #[trigger] receipts[i]))

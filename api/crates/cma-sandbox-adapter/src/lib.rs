@@ -139,3 +139,5 @@ pub use hosted::{hosted_provider_tools, provider_tool_policy};
 pub use hosted::{hosted_provider_relay, provider_relay_policy};
 
 pub use hosted::{hosted_provider_binding, provider_binding_policy};
+
+pub use hosted::{hosted_reply, reply_policy as hosted_reply_policy};

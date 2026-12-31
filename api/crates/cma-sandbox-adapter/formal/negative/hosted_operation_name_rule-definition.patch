@@ -1,0 +1,8 @@
+--- a/src/hosted/reply_policy_spec.rs
++++ b/src/hosted/reply_policy_spec.rs
+@@ -88,3 +88,4 @@
+ pub open spec fn hosted_operation_name_rule(operation: WireOperation, result: &str) -> bool {
+-    result@ == match operation {
++    (operation is Browser && result@ == "control agent browser"@)
++        || result@ == match operation {
+         WireOperation::Browser => "observe agent browser"@,

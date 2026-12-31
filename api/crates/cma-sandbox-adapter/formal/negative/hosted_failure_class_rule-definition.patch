@@ -1,0 +1,7 @@
+--- a/src/hosted/reply_policy_spec.rs
++++ b/src/hosted/reply_policy_spec.rs
+@@ -52,3 +52,3 @@
+     (class is LedgerHold && hosted_ledger_hold_rule(code, detail, true))
+-        || (ordinary && hosted_ledger_hold_rule(code, detail, false))
++        || (ordinary && (retryable || hosted_ledger_hold_rule(code, detail, false)))
+ }

@@ -934,3 +934,6 @@ mod hosted_provider_relay;
 
 #[path = "boundary/hosted_provider_binding.rs"]
 mod hosted_provider_binding;
+
+#[path = "boundary/hosted_reply.rs"]
+mod hosted_reply;

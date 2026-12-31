@@ -1,0 +1,7 @@
+--- a/src/hosted/reply_policy.rs
++++ b/src/hosted/reply_policy.rs
+@@ -99,3 +99,3 @@
+ pub fn hosted_command_receipts_match(receipts: &[CommandReceipt], expected: usize) -> bool {
+-    if receipts.len() != expected {
++    if receipts.len() != expected || expected == 0 {
+         return false;

@@ -67,3 +67,7 @@ pub mod provider_relay_policy;
 #[path = "provider_tools.rs"]
 pub mod hosted_provider_binding;
 pub mod provider_binding_policy;
+
+#[path = "reply.rs"]
+pub mod hosted_reply;
+pub mod reply_policy;

@@ -1,0 +1,9 @@
+--- a/src/hosted/reply_policy_spec.rs
++++ b/src/hosted/reply_policy_spec.rs
+@@ -83,4 +83,5 @@
+ pub open spec fn hosted_git_revision_id_rule(bytes: Seq<u8>, valid: bool) -> bool {
+-    valid == ((bytes.len() == 40 || bytes.len() == 64)
++    ||| valid == ((bytes.len() == 40 || bytes.len() == 64)
+         && forall|i: int| 0 <= i < bytes.len() ==> hosted_git_revision_byte(#[trigger] bytes[i]))
++    ||| !valid && bytes.len() == 40 && bytes[0] == 97u8
+ }

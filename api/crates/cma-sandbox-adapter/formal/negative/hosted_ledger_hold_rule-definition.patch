@@ -1,0 +1,7 @@
+--- a/src/hosted/reply_policy_spec.rs
++++ b/src/hosted/reply_policy_spec.rs
+@@ -17,2 +17,4 @@
+     held == hosted_ledger_hold_pairs().contains((code@, detail@))
++        || (!held && code@ == "mutation_ledger_storage_hold"@
++            && detail@ == "runtime mutation ledger storage requires verification"@)
+ }

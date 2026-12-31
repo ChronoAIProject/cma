@@ -1,0 +1,8 @@
+--- a/src/hosted/reply_policy.rs
++++ b/src/hosted/reply_policy.rs
+@@ -12,4 +12,3 @@
+ pub fn hosted_ledger_hold(code: &str, detail: &str) -> bool {
+-    (code == "mutation_ledger_storage_hold"
+-        && detail == "runtime mutation ledger storage requires verification")
++    (code == "mutation_ledger_storage_hold")
+         || (code == "mutation_ledger_busy"

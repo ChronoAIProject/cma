@@ -1,0 +1,7 @@
+--- a/src/hosted/reply_policy.rs
++++ b/src/hosted/reply_policy.rs
+@@ -52,3 +52,3 @@
+ ) -> HostedFailureClass {
+-    if hosted_ledger_hold(code, detail) {
++    if hosted_ledger_hold(code, detail) && !retryable {
+         return HostedFailureClass::LedgerHold;

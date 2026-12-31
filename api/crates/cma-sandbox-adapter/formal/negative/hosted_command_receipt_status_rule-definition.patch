@@ -1,0 +1,7 @@
+--- a/src/hosted/reply_policy_spec.rs
++++ b/src/hosted/reply_policy_spec.rs
+@@ -60,3 +60,3 @@
+     let capped = if position as int <= wire_max { position as int } else { wire_max };
+-    valid == (index as int == capped && exit == 0)
++    (!valid && position == usize::MAX) || valid == (index as int == capped && exit == 0)
+ }

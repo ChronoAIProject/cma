@@ -1,0 +1,7 @@
+--- a/src/hosted/reply_policy.rs
++++ b/src/hosted/reply_policy.rs
+@@ -134,3 +134,3 @@
+     match operation {
+-        WireOperation::Browser => "observe agent browser",
++        WireOperation::Browser => "control agent browser",
+         WireOperation::BrowserControl => "control agent browser",

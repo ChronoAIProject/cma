@@ -1545,3 +1545,29 @@ items = [
     "provider_binding_policy::provider_binding_authority", "provider_binding_policy::provider_binding_rejoin",
     "provider_binding_policy::provider_tool_descriptor",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check Hosted supervisor replies and classify the original runtime failures."
+items = [
+    "hosted_reply",
+    "hosted_reply::response_operation",
+    "hosted_reply_policy",
+    "hosted_reply_policy::HostedFailureClass",
+    "hosted_reply_policy::HostedFailureClass::LedgerHold",
+    "hosted_reply_policy::HostedFailureClass::Unavailable",
+    "hosted_reply_policy::HostedFailureClass::IdentityConflict",
+    "hosted_reply_policy::HostedFailureClass::SkillModified",
+    "hosted_reply_policy::HostedFailureClass::SkillPreviousUnavailable",
+    "hosted_reply_policy::HostedFailureClass::SkillRetentionFull",
+    "hosted_reply_policy::HostedFailureClass::SkillRecoveryConflict",
+    "hosted_reply_policy::HostedFailureClass::SkillPreparationExhausted",
+    "hosted_reply_policy::HostedFailureClass::Capacity",
+    "hosted_reply_policy::HostedFailureClass::Rejected",
+    "hosted_reply_policy::hosted_ledger_hold",
+    "hosted_reply_policy::hosted_failure_class",
+    "hosted_reply_policy::hosted_command_receipt_status_matches",
+    "hosted_reply_policy::hosted_command_receipts_match",
+    "hosted_reply_policy::hosted_git_revision_id_valid",
+    "hosted_reply_policy::operation_name",
+]

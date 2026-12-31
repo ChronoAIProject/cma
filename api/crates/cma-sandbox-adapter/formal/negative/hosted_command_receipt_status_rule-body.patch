@@ -1,0 +1,7 @@
+--- a/src/hosted/reply_policy.rs
++++ b/src/hosted/reply_policy.rs
+@@ -93,3 +93,3 @@
+     };
+-    index == expected && exit == 0
++    index == expected && exit <= 0
+ }

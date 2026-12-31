@@ -1,0 +1,7 @@
+--- a/src/hosted/reply_policy.rs
++++ b/src/hosted/reply_policy.rs
+@@ -124,3 +124,3 @@
+ pub fn hosted_git_revision_id_valid(bytes: &[u8]) -> bool {
+-    matches!(bytes.len(), 40 | 64)
++    matches!(bytes.len(), 39 | 40 | 64)
+         && bytes.iter().all(
