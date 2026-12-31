@@ -263,3 +263,29 @@ it.each([
   await expect(session.authorize()).rejects.toMatchObject(refusal);
   expect(current).toHaveBeenCalledTimes(2);
 });
+
+it.each([
+  ['its own backoff', networkFailure, [3000, 6000, 12_000, 24_000, 30_000, 30_000]],
+  [
+    'a longer server delay',
+    { ...outage, retry: { kind: 'http', status: 503, retryAfterMs: 10_000 } },
+    [10_000, 10_000, 12_000, 24_000, 30_000, 30_000],
+  ],
+] satisfies [string, AuthState, number[]][])(
+  'spaces account checks by %s without jitter',
+  async (_name, failure, waits) => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(1);
+    const current = vi.fn<AuthProvider['current']>().mockResolvedValue(failure);
+    const read = currentTransportUser({ current });
+    await expect(read()).rejects.toThrow('Temporary');
+    for (const [index, wait] of waits.entries()) {
+      await vi.advanceTimersByTimeAsync(wait - 1);
+      await expect(read()).rejects.toThrow('Temporary');
+      expect(current).toHaveBeenCalledTimes(index + 1);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(read()).rejects.toThrow('Temporary');
+      expect(current).toHaveBeenCalledTimes(index + 2);
+    }
+  },
+);

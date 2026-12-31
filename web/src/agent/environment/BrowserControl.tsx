@@ -1,7 +1,7 @@
-import { readRetryDelay } from '../transport/readRetry';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ApiError,
+  retryDelay,
   type AgentBrowserControlClient,
   type BrowserControl as Control,
   type BrowserControlChange,
@@ -198,7 +198,7 @@ export function BrowserControl({
       if (version.alive) accept(value);
     } catch (error) {
       if (version.alive && !pollSignal?.aborted) {
-        readRetry.current.at = Date.now() + readRetryDelay(error, ++readRetry.current.failures);
+        readRetry.current.at = Date.now() + retryDelay(error, ++readRetry.current.failures, 'read');
         fail(error, current.current.pending);
       }
     } finally {

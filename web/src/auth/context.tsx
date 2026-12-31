@@ -1,4 +1,4 @@
-import { createRequestCancellation } from '@cma/client';
+import { createRequestCancellation, MAX_RETRY_DELAY_MS, retryDelay } from '@cma/client';
 import { useReadAuthorityLifetime } from './useReadAuthorityLifetime';
 import { subscribeToPageFocus } from '../data/pageFocus';
 import {
@@ -55,7 +55,6 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 const SILENT_SIGN_IN_TIMEOUT_MS = 10000;
-const MAX_RETRY_DELAY_MS = 2_147_483_647;
 
 function hasNewSignOut(previous: string | null): boolean {
   const notice = readSignOutNotice();
@@ -205,7 +204,7 @@ export function AuthContextProvider({
         // Retain mounted views and drafts. This is presentation only;
         // every protected operation still requires server authorization.
         setState(last.status === 'authenticated' ? last : next);
-        const delay = Math.min(3000 * 2 ** Math.min(failures++, 4), 30000);
+        const delay = retryDelay(undefined, ++failures, 'account');
         if (!runtime)
           timer = setTimeout(
             () => refresh(mayNavigate),
