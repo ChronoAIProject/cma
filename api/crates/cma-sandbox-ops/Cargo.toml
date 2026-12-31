@@ -6204,4 +6204,12 @@ items = [
     "worker::lifecycle::image_stopped_source",
     "worker::lifecycle::image_stopped_source::image_runtime_request",
     "worker::lifecycle::image_stopped_source::inspect_stopped_image_source",
+    "worker::lifecycle::image_stopped_source::StoppedImageTarget",
+    "worker::lifecycle::image_stopped_source::StoppedImageTarget::request_id",
+    "worker::lifecycle::image_stopped_source::StoppedImageTarget::operation_id",
+    "worker::lifecycle::image_stopped_source::StoppedImageTarget::origin_fence",
+    "worker::lifecycle::image_stopped_source::StoppedImageTarget::image",
+    "worker::lifecycle::image_stopped_source::StoppedImageTarget::original",
+    "worker::lifecycle::image_stopped_source::StoppedImageTarget::generation",
+    "worker::lifecycle::image_stopped_source::prove_stopped_image_source",
 ]

@@ -21,15 +21,13 @@ use crate::sandbox::worker::lifecycle::reopen_owned::ReopenAttempt;
 use crate::store::{
     ImageUpdateEffect, ImageUpdateRollback, ImageUpdateTarget, ImageUpdateTargetFinality,
 };
-use cma_sandbox_ops::rules::RuntimeBindingEvidence;
 use cma_sandbox_ops::worker::lifecycle::image_stopped_source::{
-    image_runtime_request, inspect_stopped_image_source,
+    image_runtime_request, prove_stopped_image_source, StoppedImageTarget,
 };
 use cma_sandbox_ops::worker::lifecycle::image_update_admission::{
     image_anchor_source, image_launch_permit_current, image_rollback_finality_current,
-    image_target_readback_matches, image_unlaunched_source, image_update_leg_admitted,
-    ImageLaunchPermitRead, ImageProbeBinding, ImageRollbackIdentity, ImageStoppedRollback,
-    ImageTargetReadback, ImageUpdateLeg,
+    image_update_leg_admitted, ImageLaunchPermitRead, ImageRollbackIdentity, ImageStoppedRollback,
+    ImageUpdateLeg,
 };
 use layer2_core::sandbox::RuntimeBinding;
 use layer3_adapter::{
@@ -149,62 +147,23 @@ impl AnchorParkPort for AnchorParkEffects<'_> {
 impl NativeImageUpdate {
     /// Prove a stopped native source while both the provider identity and the
     /// committed operation still exclude a prior launch for this leg.
-    // formal: blocked — Read and reread Store custody only after the selected provider source qualifies. | MongoDB, Sandbox aggregate equality and provider futures | image_unlaunched_source, stopped_predecessor_matches, image_target_readback_matches, same_rollback_leg | image_stopped_source::stopped_probe_uses_parked_source_only_when_primary_cannot_qualify
+    // formal: core — Supply the same Store read and retained provider capability. | prove_stopped_image_source
     pub(in crate::sandbox) async fn prove_stopped_without_image_update_launch(
         &self,
         ctx: &OperationContext,
     ) -> Result<Option<RetainedStartupPolicyPredecessor>, PhaseBError> {
-        let Some(admission) = self
-            .store
-            .read_image_update_unlaunched_source(ctx)
-            .await
-            .map_err(store_error)?
-        else {
-            return Ok(None);
-        };
-        let (sandbox, target, rollback) = &admission;
-        let Some(probe) = image_unlaunched_source(
-            ctx.lease.phase,
-            ImageProbeBinding {
-                image: &target.target_image,
-                generation: target.generation,
-            },
-            &target.original.runtime_version,
-            rollback.as_ref().map(|leg| ImageStoppedRollback {
+        prove_stopped_image_source(
+            ctx,
+            &self.deployment,
+            || self.store.read_image_update_unlaunched_source(ctx),
+            stopped_image_target,
+            |leg| ImageStoppedRollback {
                 suspended_generation: leg.target_finality.suspended_generation,
                 parked_generation: leg.generation,
-            }),
-        ) else {
-            return Ok(None);
-        };
-        let original = recovery_runtime_request(sandbox, &target.original, &self.deployment)
-            .map_err(adapter_error)?;
-        let stopped = inspect_stopped_image_source(&original, probe, || {
-            self.adapter.retained_startup_policy()
-        })
-        .await;
-        let Some(stopped) = stopped else {
-            return Ok(None);
-        };
-        let readback = self
-            .store
-            .read_image_update_unlaunched_source(ctx)
-            .await
-            .map_err(store_error)?;
-        let Some((current_sandbox, current_target, current_rollback)) = &readback else {
-            return Ok(None);
-        };
-        if current_sandbox == sandbox
-            && image_target_readback_matches(
-                image_target_readback(target),
-                image_target_readback(current_target),
-            )
-            && current_rollback == rollback
-        {
-            Ok(Some(stopped))
-        } else {
-            Ok(None)
-        }
+            },
+            || self.adapter.retained_startup_policy(),
+        )
+        .await
     }
 
     pub(super) async fn recover(
@@ -327,7 +286,8 @@ impl NativeImageUpdate {
         let closed_anchor = self
             .close_launch(ctx, source, ImageUpdateEffect::StartAnchor)
             .await?;
-        let anchor = image_runtime_request(&original, &target.original.runtime_version, leg.generation);
+        let anchor =
+            image_runtime_request(&original, &target.original.runtime_version, leg.generation);
         let suspended = if self.adapter.verify_suspended_runtime(&anchor).await.is_ok() {
             // The anchor may have stopped or the previous park may already have applied.
             suspended_anchor(target.original, leg.generation)
@@ -436,7 +396,7 @@ impl NativeImageUpdate {
 }
 
 // formal: no decision — Borrow every field from the admitted target and original binding.
-fn image_target_readback(target: &ImageUpdateTarget) -> ImageTargetReadback<'_> {
+fn stopped_image_target(target: &ImageUpdateTarget) -> StoppedImageTarget<'_> {
     let ImageUpdateTarget {
         request_id,
         operation_id,
@@ -445,25 +405,12 @@ fn image_target_readback(target: &ImageUpdateTarget) -> ImageTargetReadback<'_> 
         original,
         generation,
     } = target;
-    let RuntimeBinding {
-        boot_id,
-        runtime_id,
-        runtime_version,
-        provision_generation,
-        bound_at,
-    } = original;
-    ImageTargetReadback {
+    StoppedImageTarget {
         request_id,
         operation_id,
         origin_fence: *origin_fence,
         image: target_image,
-        original: RuntimeBindingEvidence {
-            boot: boot_id.as_deref(),
-            handle: runtime_id,
-            version: runtime_version,
-            generation: *provision_generation,
-            bound_at,
-        },
+        original,
         generation: *generation,
     }
 }
