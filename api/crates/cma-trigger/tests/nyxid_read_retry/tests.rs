@@ -232,7 +232,7 @@ async fn successful_or_malformed_evidence_never_retries() {
         let response = send(fixture.request(Method::GET, "/api/v1/user-services"))
             .await
             .unwrap();
-        let result = cma_trigger::nyxid::response::decode::<serde_json::Value>(response).await;
+        let result = super::super::response::decode::<serde_json::Value>(response).await;
         assert_eq!(result.is_ok(), body != "{broken");
         assert_eq!(fixture.calls(), 1);
     }
@@ -297,7 +297,7 @@ async fn retry_headers_and_body_must_complete_within_the_original_budget() {
         .await;
         if body_timeout {
             assert!(
-                cma_trigger::nyxid::response::decode::<serde_json::Value>(result.unwrap())
+                super::super::response::decode::<serde_json::Value>(result.unwrap())
                     .await
                     .is_err()
             );

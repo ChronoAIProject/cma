@@ -13,14 +13,18 @@ use tokio::time::{timeout_at, Instant};
 
 use cma_auth::auth::{persistence::SecretValue, AuthState, ProviderRetryAfter};
 use cma_trigger::nyxid::{
-    protocol::canonical_browser_origin, read_retry::PROVIDER_HTTP_TIMEOUT, unavailable,
-    HandoffService, NyxidTransport,
+    protocol::canonical_browser_origin, unavailable, HandoffService, NyxidTransport,
     PROVIDER_UNAVAILABLE,
 };
 
 mod catalog;
 mod composition;
 mod github;
+#[cfg(test)]
+mod read_retry;
+
+#[cfg(test)]
+use cma_trigger::nyxid::response;
 
 #[allow(
     unused_imports,
@@ -33,6 +37,7 @@ pub(crate) use github::{
 };
 
 const CREDENTIAL_UNAVAILABLE: &str = "visitor credential lookup failed";
+const PROVIDER_HTTP_TIMEOUT: Duration = Duration::from_secs(15);
 
 fn provider_retry_delay(headers: &reqwest::header::HeaderMap) -> Duration {
     ProviderRetryAfter::from_headers(headers).remaining()
