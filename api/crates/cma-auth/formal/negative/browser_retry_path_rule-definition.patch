@@ -1,0 +1,7 @@
+--- a/src/standing_rules_spec.rs
++++ b/src/standing_rules_spec.rs
+@@ -274,3 +274,3 @@
+     match path {
+-        BrowserRetryPath::RefuseUnchangedConsumption => cause is Consumption && unchanged,
++        BrowserRetryPath::RefuseUnchangedConsumption => cause is Consumption,
+         BrowserRetryPath::Publication { unchanged: reported } => cause is Publication && reported == unchanged,

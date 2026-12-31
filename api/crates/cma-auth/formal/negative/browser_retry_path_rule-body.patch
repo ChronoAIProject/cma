@@ -1,0 +1,7 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -555,3 +555,3 @@
+     match cause {
+-        BrowserRetryCause::Consumption if unchanged => BrowserRetryPath::RefuseUnchangedConsumption,
++        BrowserRetryCause::Consumption if !unchanged => BrowserRetryPath::RefuseUnchangedConsumption,
+         BrowserRetryCause::Publication => BrowserRetryPath::Publication { unchanged },

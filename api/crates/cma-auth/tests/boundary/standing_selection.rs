@@ -402,3 +402,23 @@ fn browser_relay_publication_requires_the_original_slot_and_credential() {
     assert_eq!(browser_relay_slot(Some(7), None), None);
     assert_eq!(browser_relay_slot(None::<u64>, Some("token")), None);
 }
+
+#[test]
+fn browser_retry_refuses_unchanged_consumption_and_keeps_publication_evidence() {
+    use cma_auth::standing_rules::{browser_retry_path, BrowserRetryCause, BrowserRetryPath};
+    for (custody, unchanged) in [(Some(Ok(())), true), (Some(Err(7)), false), (None, false)] {
+        assert!(matches!(
+            browser_retry_path(BrowserRetryCause::Publication, custody),
+            BrowserRetryPath::Publication { unchanged: observed } if observed == unchanged
+        ));
+        assert!(matches!(
+            browser_retry_path(BrowserRetryCause::Rotation, custody),
+            BrowserRetryPath::Successor
+        ));
+        let path = browser_retry_path(BrowserRetryCause::Consumption, custody);
+        assert_eq!(
+            matches!(path, BrowserRetryPath::RefuseUnchangedConsumption),
+            unchanged
+        );
+    }
+}

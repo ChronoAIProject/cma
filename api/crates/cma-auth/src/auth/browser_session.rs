@@ -169,27 +169,31 @@ impl AuthState {
         if !live_login_matches(&login, id, &previous.subject) {
             return Ok(None);
         }
-        let unchanged = previous
+        let custody = previous
             .usable_tokens(SystemTime::now())
-            .is_some_and(|tokens| {
+            .map(|tokens| {
                 cookie_authorization::require_matching_custody(previous, tokens, &state, true)
-                    .is_ok()
             });
-        if unchanged && matches!(cause, CustodyError::ConsumptionChanged) {
-            return Err(CustodyError::Store(
-                CustodyError::ConsumptionChanged.into_store(),
-            ));
-        }
-        let eligible = if matches!(cause, CustodyError::PublicationChanged) {
-            retry::may_reverify_publication(
+        use crate::standing_rules::{browser_retry_path, BrowserRetryCause, BrowserRetryPath};
+        let reason = match &cause {
+            CustodyError::ConsumptionChanged => BrowserRetryCause::Consumption,
+            CustodyError::PublicationChanged => BrowserRetryCause::Publication,
+            CustodyError::Changed | CustodyError::Store(_) => BrowserRetryCause::Rotation,
+        };
+        let eligible = match browser_retry_path(reason, custody) {
+            BrowserRetryPath::RefuseUnchangedConsumption => {
+                return Err(CustodyError::Store(
+                    CustodyError::ConsumptionChanged.into_store(),
+                ));
+            }
+            BrowserRetryPath::Publication { unchanged } => retry::may_reverify_publication(
                 previous.token_generation,
                 state.token_generation,
                 unchanged,
-                state.subject == previous.subject
+                crate::account_access_rules::matches_lookup_subject(&previous.subject, &state.subject)
                     && state.usable_tokens(SystemTime::now()).is_some(),
-            )
-        } else {
-            usable_successor(previous, &state)
+            ),
+            BrowserRetryPath::Successor => usable_successor(previous, &state),
         };
         if !eligible {
             return Ok(None);

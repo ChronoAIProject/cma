@@ -241,4 +241,14 @@ pub fn check_browser_relay_slot(slot: Option<u64>, credential: Option<&str>) {
     assert((selected matches Some(value) ==> slot == Some(value) && credential is Some) && ready == Some(7) && hidden is None && unrequested is None); // checks browser_relay_slot_rule with check_browser_relay_slot in standing_selection::browser_relay_publication_requires_the_original_slot_and_credential
 }
 
+pub fn check_browser_retry_path(cause: BrowserRetryCause, custody: Option<Result<(), u64>>) {
+    let actual = browser_retry_path(cause, custody);
+    let unchanged = browser_retry_path(BrowserRetryCause::Consumption, Some(Ok::<(), u64>(())));
+    let changed = browser_retry_path(BrowserRetryCause::Consumption, Some(Err::<(), u64>(7)));
+    let missing = browser_retry_path(BrowserRetryCause::Rotation, None::<Result<(), u64>>);
+    let published = browser_retry_path(BrowserRetryCause::Publication, Some(Ok::<(), u64>(())));
+    let replaced = browser_retry_path(BrowserRetryCause::Publication, Some(Err::<(), u64>(7)));
+    assert((cause is Consumption && custody == Some(Ok(())) ==> actual is RefuseUnchangedConsumption) && unchanged is RefuseUnchangedConsumption && changed is Successor && missing is Successor && (published matches BrowserRetryPath::Publication { unchanged: true }) && (replaced matches BrowserRetryPath::Publication { unchanged: false })); // checks browser_retry_path_rule with check_browser_retry_path in standing_selection::browser_retry_refuses_unchanged_consumption_and_keeps_publication_evidence
+}
+
 }

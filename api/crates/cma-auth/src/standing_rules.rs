@@ -527,3 +527,34 @@ pub fn browser_relay_slot<Slot>(
         None
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum BrowserRetryCause {
+    Rotation,
+    Publication,
+    Consumption,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum BrowserRetryPath {
+    RefuseUnchangedConsumption,
+    Publication { unchanged: bool },
+    Successor,
+}
+
+// Rule — Only an unchanged credential after consumption failure is refused before trying a new credential.
+#[cfg_attr(verus_keep_ghost, verus_spec(path =>
+    ensures browser_retry_path_rule(cause, custody, path),
+))]
+pub fn browser_retry_path<Error>(
+    cause: BrowserRetryCause,
+    custody: Option<Result<(), Error>>,
+) -> BrowserRetryPath {
+    let unchanged = matches!(custody, Some(Ok(())));
+    match cause {
+        BrowserRetryCause::Consumption if unchanged => BrowserRetryPath::RefuseUnchangedConsumption,
+        BrowserRetryCause::Publication => BrowserRetryPath::Publication { unchanged },
+        BrowserRetryCause::Consumption | BrowserRetryCause::Rotation => BrowserRetryPath::Successor,
+    }
+}
