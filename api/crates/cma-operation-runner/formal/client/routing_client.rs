@@ -3,6 +3,7 @@ use cma_operation_runner::ownership::{
 };
 use cma_operation_runner::routing::{
     acquired_agent_custody_matches,
+    running_agent_custody_matches,
     grant_scope_matches, is_rank_zero, lifecycle_wake_generation, membership_publication, running_placement_holds, select_routing_members,
     renewal_scope_matches, selected_prefix, snapshot_publication, takeover_scope_contains, topology_plan, usable_identity_at, valid_routing_identity,
     work_scope, TopologyPlan,
@@ -49,6 +50,30 @@ pub fn check_running_placement(scope: &WorkScope<'_>, member: &str, recorded: u1
     assert(accepted ==> member@ == scope.member_instance_id@ && recorded == canonical);
     assert(buckets_sorted(scope.buckets@) ==> accepted == (member@ == scope.member_instance_id@
         && recorded == canonical && bucket_has_shard(scope.buckets@, canonical, 0, scope.buckets@.len() as int)));
+}
+
+pub fn check_running_agent_custody(
+    scope: &WorkScope<'_>, owner: RoutingAgentOwner<'_>, recorded: u16, canonical: u16,
+) {
+    let fixed_scope = WorkScope {
+        member_instance_id: "member", protocol: 3, buckets: &[3], placement_revision: 8,
+    };
+    let exact_owner = RoutingAgentOwner {
+        agent_id: "agent", instance_id: "member", epoch: 8, protocol: 3,
+    };
+    let wrong_protocol = RoutingAgentOwner {
+        agent_id: "agent", instance_id: "member", epoch: 8, protocol: 4,
+    };
+    let exact = running_agent_custody_matches(&fixed_scope, exact_owner, 3, 3);
+    let wrong = running_agent_custody_matches(&fixed_scope, wrong_protocol, 3, 3);
+    let accepted = running_agent_custody_matches(scope, owner, recorded, canonical);
+    proof { reveal_strlit("member"); }
+    assert(exact && !wrong && (accepted ==> scope.protocol == owner.protocol)); // checks running_agent_custody_result with check_running_agent_custody in routing_cases::running_agent_requires_the_current_owner_protocol_and_bucket
+    assert(accepted ==> scope.member_instance_id@ == owner.instance_id@ && recorded == canonical);
+    assert(buckets_sorted(scope.buckets@) ==> accepted == (
+        scope.member_instance_id@ == owner.instance_id@ && scope.protocol == owner.protocol
+        && recorded == canonical && bucket_has_shard(scope.buckets@, canonical, 0, scope.buckets@.len() as int)
+    ));
 }
 
 pub fn check_takeover_scope(scope: &WorkScope<'_>, shard: u16) {

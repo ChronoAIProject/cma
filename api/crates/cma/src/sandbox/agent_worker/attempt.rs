@@ -1,7 +1,8 @@
 //! Bounded worker claim, ownership and continuation orchestration.
 
 use cma_operation_runner::{
-    ownership::AcquisitionPlacement, routing::acquired_agent_custody_matches,
+    ownership::AcquisitionPlacement,
+    routing::{acquired_agent_custody_matches, running_agent_custody_matches},
 };
 use futures_util::FutureExt as _;
 use layer2_core::agent_ownership::{AgentPlacementTarget, ScopedCandidate, WorkScope};
@@ -140,11 +141,12 @@ impl AgentWorker {
                 .snapshot(tokio::time::Instant::now())
                 .is_some_and(|view| {
                     view.work_scope().is_some_and(|scope| {
-                        scope.member_instance_id == authority.token.instance_id
-                            && scope.protocol == authority.token.protocol
-                            && candidate.shard_id
-                                == layer2_core::sandbox_shard_id(candidate.sandbox_id.as_str())
-                            && scope.buckets.binary_search(&candidate.shard_id).is_ok()
+                        running_agent_custody_matches(
+                            &scope,
+                            authority.token.identity(),
+                            candidate.shard_id,
+                            layer2_core::sandbox_shard_id(candidate.sandbox_id.as_str()),
+                        )
                     })
                 })
         };

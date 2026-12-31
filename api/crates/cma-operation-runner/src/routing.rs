@@ -67,6 +67,18 @@ pub fn running_placement_holds(
         && scope.accepts_placement(scope.placement_revision, recorded_shard, canonical_shard)
 }
 
+/// Rule — The current scope must assign the Agent's canonical shard to its owner under the same protocol.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures running_agent_custody_result(scope, owner, recorded_shard, canonical_shard, accepted)))]
+pub fn running_agent_custody_matches(
+    scope: &WorkScope<'_>,
+    owner: OwnerIdentity<'_>,
+    recorded_shard: u16,
+    canonical_shard: u16,
+) -> bool {
+    scope.protocol == owner.protocol
+        && running_placement_holds(scope, owner.instance_id, recorded_shard, canonical_shard)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Publication {

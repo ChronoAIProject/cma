@@ -100,6 +100,55 @@ fn running_placement_uses_the_canonical_shard_at_the_current_revision() {
 }
 
 #[test]
+fn running_agent_requires_the_current_owner_protocol_and_bucket() {
+    use cma_operation_runner::ownership::OwnerIdentity;
+    use cma_operation_runner::routing::running_agent_custody_matches;
+
+    let original = OwnerIdentity {
+        agent_id: "agent",
+        instance_id: "member",
+        epoch: 8,
+        protocol: 3,
+    };
+    let other_member = OwnerIdentity {
+        instance_id: "other",
+        ..original
+    };
+    let other_protocol = OwnerIdentity {
+        protocol: 4,
+        ..original
+    };
+    let other_member_and_protocol = OwnerIdentity {
+        protocol: 4,
+        ..other_member
+    };
+    let scopes: &[&[u16]] = &[&[], &[2], &[2, 3], &[3, 2, 3], &[4, 3, 2]];
+
+    for placement_revision in [7, 8, 9] {
+        for &buckets in scopes {
+            let scope = WorkScope {
+                member_instance_id: original.instance_id,
+                protocol: original.protocol,
+                buckets,
+                placement_revision,
+            };
+            for owner in [original, other_member, other_protocol, other_member_and_protocol] {
+                for (recorded, canonical) in [(2, 2), (3, 3), (4, 4), (2, 3)] {
+                    let previous = scope.member_instance_id == owner.instance_id
+                        && scope.protocol == owner.protocol
+                        && recorded == canonical
+                        && scope.buckets.binary_search(&recorded).is_ok();
+                    assert_eq!(
+                        running_agent_custody_matches(&scope, owner, recorded, canonical),
+                        previous,
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn publication_drains_before_repeat_and_rejects_a_regression() {
     assert_eq!(
         membership_publication(true, Some((7, 3)), 7, 3),

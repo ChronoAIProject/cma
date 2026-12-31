@@ -1,0 +1,9 @@
+--- a/src/routing_spec.rs
++++ b/src/routing_spec.rs
+@@ -45,4 +45,4 @@
+ ) -> bool {
+-    let same_assignment = (scope.member_instance_id@, scope.protocol, recorded)
+-        == (owner.instance_id@, owner.protocol, canonical);
++    let same_assignment = (scope.member_instance_id@, recorded)
++        == (owner.instance_id@, canonical);
+     &&& (accepted ==> same_assignment)

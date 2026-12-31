@@ -40,6 +40,15 @@ pub open spec fn running_placement_result(scope: &WorkScope<'_>, member: &str, r
     &&& (assigned_shard == lease_shard ==> bucket_assignment_result(scope.buckets@, recorded, accepted))
 }
 
+pub open spec fn running_agent_custody_result(
+    scope: &WorkScope<'_>, owner: OwnerIdentity<'_>, recorded: u16, canonical: u16, accepted: bool,
+) -> bool {
+    let same_assignment = (scope.member_instance_id@, scope.protocol, recorded)
+        == (owner.instance_id@, owner.protocol, canonical);
+    &&& (accepted ==> same_assignment)
+    &&& (same_assignment ==> bucket_assignment_result(scope.buckets@, recorded, accepted))
+}
+
 pub open spec fn membership_publication_result(
     draining: bool, prior: Option<(u64, u64)>, sequence: u64, generation: u64, result: Publication,
 ) -> bool {
