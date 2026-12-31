@@ -3,24 +3,22 @@ use super::{decode_optional, rules::signed_agent_revision, ActiveProof};
 use crate::{
     agent_log_codec::read_entry,
     agent_log_reader_rules::{
-        active_tail_complete, charge_segment_row, creation_lineage, prepared_active_proof,
-        source_row, PreparedActiveProof, SourceRow,
+        active_tail_complete, charge_segment_row, creation_lineage, source_row, SourceRow,
     },
     agent_log_segments::{
         corrupt, digest, projection, read_observation::ReadPort, reads::metadata, Head,
-        TransactionLogError, HEADS, MAX_BYTES, PROJECTIONS,
+        TransactionLogError, MAX_BYTES, PROJECTIONS,
     },
-    agent_log_storage::{
-        fence_prepared_active_head, prepared_active_agent_write, segment_source_rows, ACTIVE_PROOFS,
-    },
+    agent_log_storage::{segment_source_rows, ACTIVE_PROOFS},
     stale_turns::proof_budget::find_with_proof_budget,
 };
 use cma_kit_mongo::majority_collection;
 use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogKind};
 use mongodb::{
-    bson::{self, doc, Binary, Document, RawDocumentBuf},
+    bson::{doc, Binary, Document, RawDocumentBuf},
     ClientSession, Database,
 };
+use std::marker::PhantomData;
 
 // formal: core — Reject out-of-range revisions before the measured certificate read. | MongoDB driver | Preserve the caller session and snapshot flag and decode the selected row. | active_proof::rules::active_certificate_revision_rule
 pub async fn read_database<P: ReadPort>(
@@ -39,60 +37,29 @@ pub async fn read_database<P: ReadPort>(
     decode_optional(row, head, agent_revision)
 }
 
-// formal: open — Compare the existing certificate after validating the entire original active tail.
+// formal: core — Prepare the exact active certificate on the supplied MongoDB transaction. | MongoDB driver | Forward the database, session and requested Agent to the recorded preparation path. | prepare::rules::active_certificate_prepared_leaves_rule
 pub async fn prepare_transaction<P: ReadPort>(
     database: &Database,
     agent_id: &str,
     session: &mut ClientSession,
 ) -> Result<ActiveProof, TransactionLogError> {
-    let (agent, head) = current::<P>(database, agent_id, session, false).await?;
-    let existing = read_database::<P>(database, &head, agent.revision, session, false).await?;
-    let leaves = scan(database, &agent, &head, session).await?;
-    let proof = ActiveProof::new(&head, agent.revision, leaves)?;
-    match prepared_active_proof(existing.as_ref().map(|leaves| leaves == proof.leaves())) {
-        PreparedActiveProof::Publish => publish_prepared(database, &agent, &proof, session).await?,
-        PreparedActiveProof::Retain => {}
-        PreparedActiveProof::Conflict => return Err(corrupt().into()),
-    }
-    Ok(proof)
+    let mut store = transaction::MongoPreparation {
+        database,
+        session,
+        read_port: PhantomData::<P>,
+    };
+    transaction::prepare_with_store(&mut store, agent_id).await
 }
 
-// formal: open — Preserve the exact no-op head and Agent fences before the certificate upsert.
+// formal: core — Apply the Head and Agent fences before upserting on the same transaction. | MongoDB driver | Forward the original Agent, proof, database and session to the checked publication path. | agent_log_reader_rules::active_proof_acknowledgement
 pub async fn publish_prepared(
     database: &Database,
     agent: &Agent,
     proof: &ActiveProof,
     session: &mut ClientSession,
 ) -> Result<(), TransactionLogError> {
-    let head = proof.head();
-    let agent_id = agent.id.as_str();
-    // Exact no-op replacement participates in the same head write as every
-    // publication. A competing writer must conflict or make readback stale.
-    let heads = majority_collection::<Document>(database, HEADS);
-    let canonical_head = bson::serialize_to_document(head).map_err(|_| corrupt())?;
-    if fence_prepared_active_head(&heads, canonical_head, &mut *session)
-        .await
-        .map_err(TransactionLogError::Driver)?
-        .matched_count
-        != 1
-    {
-        return Err(SandboxStoreError::Conflict.into());
-    }
-    let agents = majority_collection::<Document>(database, "agents");
-    let revision = i64::try_from(agent.revision).map_err(|_| corrupt())?;
-    let (filter, update) =
-        prepared_active_agent_write(agent_id, revision, &head.incarnation, head.revision);
-    if agents
-        .update_one(filter, update)
-        .session(&mut *session)
-        .await
-        .map_err(TransactionLogError::Driver)?
-        .matched_count
-        != 1
-    {
-        return Err(SandboxStoreError::Conflict.into());
-    }
-    proof.persist(database, session).await
+    let mut store = publication::MongoPublication { database, session };
+    publication::publish_with_store(&mut store, agent, proof).await
 }
 
 // formal: open — Bind the Agent, head, projection and preceding seal in the same snapshot.
@@ -197,3 +164,7 @@ pub async fn scan(
     }
     Ok(digest::binary(leaves))
 }
+
+pub mod publication;
+pub mod rules;
+pub mod transaction;
