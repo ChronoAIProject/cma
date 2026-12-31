@@ -30,6 +30,7 @@ pub mod receipt_binding;
 pub mod receipt_read;
 pub mod receipts;
 pub mod records;
+pub mod restart;
 pub mod restart_route;
 pub mod result_rules;
 pub mod settlement;

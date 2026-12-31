@@ -722,6 +722,7 @@ mod maintenance_reconciliation_client;
 mod recovery_accepted_authority_client;
 mod recovery_authority_client;
 mod recovery_preparation_client;
+mod recovery_restart_client;
 mod recovery_settlement_client;
 mod recovery_source_client;
 mod recovery_transactions_client;

@@ -3,7 +3,7 @@
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use std::sync::Arc;
 
-use cma_core_store::agent_capacity_recovery::{admission::AdmissionRequest, preparation};
+use cma_core_store::agent_capacity_recovery::{admission::AdmissionRequest, preparation, restart};
 use layer2_core::{
     resource_access::{
         AuthorizedResource, ResourceAccessService, ResourceCapability, ResourceTarget,
@@ -21,6 +21,7 @@ use super::{
     authority, discovery,
     observations::{cohort, Outcome, Stage},
     settlement, status, transactions, RecoveryCursor, RecoveryPage, RecoveryStatus, RecoveryStream,
+    RestartDecision,
 };
 use crate::store::{
     agent_log_segments::transaction_scope::TransactionScope, sandbox_mongo::MongoSandboxStore,
@@ -164,6 +165,13 @@ impl RecoveryService {
         .await;
         let _ = scope.release().abort_guarded().await;
         result.map_err(transactions::error)
+    }
+
+    pub(crate) async fn restart_decision(
+        &self,
+        id: &AgentId,
+    ) -> Result<RestartDecision, RecoveryError> {
+        restart::decision(&authority::store(&self.store), id).await
     }
 
     pub(crate) async fn lookup(

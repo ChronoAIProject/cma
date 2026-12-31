@@ -55,8 +55,7 @@ pub(super) mod authority {
         }
     }
 }
-mod restart;
-pub(crate) use restart::RestartDecision;
+pub(crate) use cma_core_store::agent_capacity_recovery::restart::RestartDecision;
 mod service;
 pub(super) mod settlement {
     //! Give the settlement of Core Store this store's writer and its count of live Agents.
