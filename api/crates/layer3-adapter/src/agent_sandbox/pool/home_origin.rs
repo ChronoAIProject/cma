@@ -1,4 +1,4 @@
-use super::pod_policy::policy_digest;
+use cma_sandbox_adapter::native_pool_pod_policy::policy_digest;
 use super::{
     rejected, AgentSandboxConfig, NativePoolClaim, NativePoolPodPolicy, NativePoolSpec, Result,
 };
@@ -118,6 +118,7 @@ fn pool_digest(config: &AgentSandboxConfig, spec: &NativePoolSpec) -> Result<Str
         &NativePoolPodPolicy::from(config),
         spec,
     )
+    .map_err(Into::into)
 }
 
 pub(super) fn claim_name(controller: &str, sandbox_id: &str, generation: u64) -> Result<String> {

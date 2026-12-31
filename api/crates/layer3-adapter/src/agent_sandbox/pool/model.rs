@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 pub(super) use super::home_origin::{digest, recorded_digest};
-pub use super::pod_policy::NativePoolPodPolicy;
+
 use super::{rejected, AgentSandboxConfig, Result, API_VERSION, DIGEST_ANNOTATION, OWNER_LABEL};
 use crate::{HomeVolumePolicy, HomeVolumeRequest, RuntimeImage};
 pub(crate) use cma_sandbox_adapter::pool_model_verify::contains;
@@ -519,4 +519,22 @@ pub(super) fn binding_config(
 
 fn decode(value: serde_json::Value) -> Result<DynamicObject> {
     serde_json::from_value(value).map_err(|_| rejected("invalid native pool resource"))
+}
+
+pub type NativePoolPodPolicy =
+    cma_sandbox_adapter::native_pool_pod_policy::NativePoolPodPolicy<
+        super::super::NativeTemplateNetworkPolicy,
+    >;
+
+impl From<&AgentSandboxConfig> for NativePoolPodPolicy {
+    // formal: no decision — Copy the original native template fields, including absence.
+    fn from(config: &AgentSandboxConfig) -> Self {
+        Self {
+            runtime_class: config.runtime_class.clone(),
+            service_account: config.service_account.clone(),
+            image_pull_secrets: config.image_pull_secrets.clone(),
+            template_network_policy: config.template_network_policy.clone(),
+            fs_group_change_policy: config.template_fs_group_change_policy,
+        }
+    }
 }
