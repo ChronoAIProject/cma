@@ -1,93 +1,127 @@
-use super::{
-    needs_converge, LaneRelease, PoolObservation, PoolOpKind, PoolStep, PoolTargetReconciler,
-    PoolTargetRecord, WarmPoolMode, WarmPoolStatus, WarmPoolV2Error,
-};
+//! Select the next action for a Preparing warm pool.
 
-impl PoolTargetReconciler {
-    pub(super) async fn prepare(
-        &self,
-        record: &PoolTargetRecord,
-        observation: Option<PoolObservation>,
-        lanes: &[LaneRelease],
-        member: &str,
-        now_ms: i64,
-    ) -> Result<PoolStep, WarmPoolV2Error> {
-        let target = &record.target;
-        // Pass 1 already persisted durable provider bindings with no pending reconcile or lease;
-        // wait for the K8s Watch to project the freshly created Template/Pool rather than firing
-        // a redundant Pass 2 converge that races the Watch and risks duplicate POST 409s.
-        if observation.is_none()
-            && record.binding.is_some()
-            && !record.reconcile_requested
-            && target.op_lease.is_none()
-        {
-            return Ok(PoolStep::Steady);
-        }
-        if needs_converge(record, observation, target.target_replicas) {
-            let kind = if target.mode == WarmPoolMode::OnDemandCold {
-                PoolOpKind::EnsureColdPool
-            } else {
-                PoolOpKind::PrepareCandidate
-            };
-            return Ok(self
-                .converge(record, false, kind, member, now_ms)
-                .await?
-                .into());
-        }
-        let Some(observed) = observation.filter(|o| o.observed && !o.deleting) else {
-            return Ok(PoolStep::Steady);
-        };
-        let expected_selected = if target.mode == WarmPoolMode::LaneDefault {
-            let Some(lane) = lanes.iter().find(|lane| lane.lane == target.lane()) else {
-                return Ok(PoolStep::Steady);
-            };
-            let id = target.pool_id.as_str();
-            if lane
-                .candidate
-                .as_ref()
-                .is_some_and(|candidate| candidate.pool_id == id)
-            {
-                return Ok(PoolStep::Steady);
-            }
-            let selected = lane.active_default_pool_id.as_deref() == Some(id);
-            if !selected && !self.replaced_at_zero(record, observed).await? {
-                return Ok(PoolStep::Steady);
-            }
-            Some(selected)
+#[derive(Clone, Copy)]
+pub enum PreparingMode {
+    LaneDefault,
+    OperatorCustom,
+    OnDemandCold,
+}
+
+pub struct PreparingTarget<'a> {
+    pub id: &'a str,
+    pub machine: bool,
+    pub mode: PreparingMode,
+    pub desired_replicas: u32,
+    pub operator_replicas: Option<u32>,
+    pub bound: bool,
+    pub leased: bool,
+    pub reconcile_requested: bool,
+    pub last_fence: u64,
+}
+
+#[derive(Clone, Copy)]
+pub struct PreparingObservation {
+    pub observed: bool,
+    pub deleting: bool,
+    pub matches_binding: bool,
+    pub desired_replicas: u32,
+    pub ready_replicas: u32,
+    pub fence: Option<u64>,
+}
+
+pub struct PreparingLane<'a> {
+    pub machine: bool,
+    pub candidate_id: Option<&'a str>,
+    pub active_id: Option<&'a str>,
+}
+
+pub enum PreparingAction {
+    Steady,
+    ConvergeCandidate,
+    ConvergeCold,
+    Activate(Option<bool>),
+    ConfirmBoundZero,
+}
+
+pub fn pool_needs_convergence(
+    bound: bool,
+    leased: bool,
+    requested: bool,
+    observed: Option<u32>,
+    target: u32,
+) -> bool {
+    !bound || leased || requested || !matches!(observed, Some(replicas) if replicas == target)
+}
+
+/// Plan one step from the durable target, watch sample and ordered lane records.
+pub fn prepare_reconcile(
+    target: &PreparingTarget<'_>,
+    observation: Option<PreparingObservation>,
+    lanes: &[PreparingLane<'_>],
+    confirmed_zero: Option<bool>,
+) -> PreparingAction {
+    use PreparingAction::*;
+
+    // A settled binding may be waiting for its first matching watch sample.
+    if observation.is_none() && target.bound && !target.reconcile_requested && !target.leased {
+        return Steady;
+    }
+    let desired = match observation {
+        Some(observed) => Some(observed.desired_replicas),
+        None => None,
+    };
+    if pool_needs_convergence(
+        target.bound,
+        target.leased,
+        target.reconcile_requested,
+        desired,
+        target.desired_replicas,
+    ) {
+        return if matches!(target.mode, PreparingMode::OnDemandCold) {
+            ConvergeCold
         } else {
-            None
+            ConvergeCandidate
         };
-        self.advance(
-            record,
-            WarmPoolStatus::Active,
-            None,
-            now_ms,
-            PoolStep::Activated,
-            expected_selected,
-        )
-        .await
+    }
+    let Some(observed) = observation else {
+        return Steady;
+    };
+    if !observed.observed || observed.deleting {
+        return Steady;
+    }
+    if !matches!(target.mode, PreparingMode::LaneDefault) {
+        return Activate(None);
     }
 
-    async fn replaced_at_zero(
-        &self,
-        record: &PoolTargetRecord,
-        observed: PoolObservation,
-    ) -> Result<bool, WarmPoolV2Error> {
-        let Some(binding) = record.binding.as_ref() else {
-            return Ok(false);
-        };
-        if record.target.operator_replicas != Some(0)
-            || record.target.target_replicas != 0
-            || observed.ready_replicas != 0
-            || !observed.matches_binding
-        {
-            return Ok(false);
-        }
-        match observed.op_fence {
-            Some(fence) if fence >= record.last_op_fence => Ok(fence == record.last_op_fence),
-            // An unchanged reconcile may retain an older provider fence. A stale
-            // zero from before a resize can carry that same fence. Read the live pair.
-            _ => self.control.confirm_bound_zero(binding).await,
-        }
+    let mut index = 0;
+    while index < lanes.len() && lanes[index].machine != target.machine {
+        index += 1;
+    }
+    if index == lanes.len() {
+        return Steady;
+    }
+    let lane = &lanes[index];
+    if matches!(lane.candidate_id, Some(id) if id == target.id) {
+        return Steady;
+    }
+    if matches!(lane.active_id, Some(id) if id == target.id) {
+        return Activate(Some(true));
+    }
+    if target.operator_replicas != Some(0)
+        || target.desired_replicas != 0
+        || observed.ready_replicas != 0
+        || !observed.matches_binding
+    {
+        return Steady;
+    }
+    match observed.fence {
+        Some(fence) if fence == target.last_fence => Activate(Some(false)),
+        Some(fence) if fence > target.last_fence => Steady,
+        // An unchanged resize can retain an older watch fence. Read the live pair.
+        _ => match confirmed_zero {
+            None => ConfirmBoundZero,
+            Some(true) => Activate(Some(false)),
+            Some(false) => Steady,
+        },
     }
 }

@@ -6,6 +6,10 @@
 use std::sync::Arc;
 
 use cma_pools::legacy_drain::reconcile_legacy;
+use cma_pools::prepare_reconcile::{
+    pool_needs_convergence, prepare_reconcile, PreparingAction, PreparingLane, PreparingMode,
+    PreparingObservation, PreparingTarget,
+};
 use layer2_core::warm_pool::{
     validate_status_transition, LaneRelease, PoolOpKind, WarmPoolMode, WarmPoolStatus,
 };
@@ -21,7 +25,6 @@ use super::ports::{
 };
 
 mod dispatch;
-mod prepare;
 
 /// What one target evaluation did.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -417,6 +420,84 @@ impl PoolTargetReconciler {
             .await
     }
 
+    async fn prepare(
+        &self,
+        record: &PoolTargetRecord,
+        observation: Option<PoolObservation>,
+        lanes: &[LaneRelease],
+        member: &str,
+        now_ms: i64,
+    ) -> Result<PoolStep, WarmPoolV2Error> {
+        let target = &record.target;
+        let target = PreparingTarget {
+            id: target.pool_id.as_str(),
+            machine: target.lane().is_machine(),
+            mode: match target.mode {
+                WarmPoolMode::LaneDefault => PreparingMode::LaneDefault,
+                WarmPoolMode::OperatorCustom => PreparingMode::OperatorCustom,
+                WarmPoolMode::OnDemandCold => PreparingMode::OnDemandCold,
+            },
+            desired_replicas: target.target_replicas,
+            operator_replicas: target.operator_replicas,
+            bound: record.binding.is_some(),
+            leased: target.op_lease.is_some(),
+            reconcile_requested: record.reconcile_requested,
+            last_fence: record.last_op_fence,
+        };
+        let watch = observation.map(|sample| PreparingObservation {
+            observed: sample.observed,
+            deleting: sample.deleting,
+            matches_binding: sample.matches_binding,
+            desired_replicas: sample.desired_replicas,
+            ready_replicas: sample.ready_replicas,
+            fence: sample.op_fence,
+        });
+        let lanes = lanes
+            .iter()
+            .map(|lane| PreparingLane {
+                machine: lane.lane.is_machine(),
+                candidate_id: lane
+                    .candidate
+                    .as_ref()
+                    .map(|candidate| candidate.pool_id.as_str()),
+                active_id: lane.active_default_pool_id.as_deref(),
+            })
+            .collect::<Vec<_>>();
+        let action = prepare_reconcile(&target, watch, &lanes, None);
+        let action = match (action, &record.binding) {
+            (PreparingAction::ConfirmBoundZero, Some(binding)) => {
+                let confirmed = self.control.confirm_bound_zero(binding).await?;
+                prepare_reconcile(&target, watch, &lanes, Some(confirmed))
+            }
+            (action, _) => action,
+        };
+        match action {
+            PreparingAction::Steady | PreparingAction::ConfirmBoundZero => Ok(PoolStep::Steady),
+            PreparingAction::ConvergeCandidate | PreparingAction::ConvergeCold => {
+                let kind = if matches!(action, PreparingAction::ConvergeCold) {
+                    PoolOpKind::EnsureColdPool
+                } else {
+                    PoolOpKind::PrepareCandidate
+                };
+                Ok(self
+                    .converge(record, false, kind, member, now_ms)
+                    .await?
+                    .into())
+            }
+            PreparingAction::Activate(expected_selected) => {
+                self.advance(
+                    record,
+                    WarmPoolStatus::Active,
+                    None,
+                    now_ms,
+                    PoolStep::Activated,
+                    expected_selected,
+                )
+                .await
+            }
+        }
+    }
+
     /// Apply one unleased status edge and wake the pool's owner on success.
     async fn advance(
         &self,
@@ -477,8 +558,11 @@ pub(crate) fn needs_converge(
     observation: Option<PoolObservation>,
     target_replicas: u32,
 ) -> bool {
-    record.target.op_lease.is_some()
-        || record.reconcile_requested
-        || record.binding.is_none()
-        || observation.is_none_or(|observed| observed.desired_replicas != target_replicas)
+    pool_needs_convergence(
+        record.binding.is_some(),
+        record.target.op_lease.is_some(),
+        record.reconcile_requested,
+        observation.map(|observed| observed.desired_replicas),
+        target_replicas,
+    )
 }

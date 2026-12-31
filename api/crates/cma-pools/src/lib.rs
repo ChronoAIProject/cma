@@ -6,6 +6,7 @@ pub mod abort_cleanup;
 pub mod canary_key;
 pub use warm_pool::lease::custody;
 pub mod legacy_drain;
+pub mod prepare_reconcile;
 pub mod prepared_completion;
 mod prepared_pass;
 pub mod promotion_writes;
