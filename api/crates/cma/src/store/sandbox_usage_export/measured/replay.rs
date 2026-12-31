@@ -1,8 +1,8 @@
 use super::*;
 use cma_usage::{
     measured_replay::{
-        invalidates_measured_bindings, read_previous_measured_evidence, MeasuredReplayInput,
-        MeasuredReplayReadError,
+        invalidates_measured_bindings, read_previous_measured_evidence,
+        retains_measured_assignment, MeasuredReplayInput, MeasuredReplayReadError,
     },
     measured_replay_rules::{
         measured_refresh_metric, measured_refresh_stage, replay_covers, MeasuredRefreshMetric,
@@ -134,9 +134,8 @@ impl MeasuredInput {
                     .iter()
                     .filter(|(new_id, new)| {
                         new_id == id
-                            && new.revision >= old.revision
                             && new.proof_status == ProofStatus::Verified
-                            && same_assignment(old, new)
+                            && retains_measured_assignment(old, new)
                     })
                     .map(|(_, new)| new.range(minute.to).intersect(old_range))
                     .collect();
@@ -171,8 +170,7 @@ fn retains_samples(
                         && current.iter().any(|(new_id, new_binding)| {
                             new_binding.id == new.binding_id
                                 && new_id == id
-                                && new_binding.revision >= binding.revision
-                                && same_assignment(binding, new_binding)
+                                && retains_measured_assignment(binding, new_binding)
                         })
                 })
                 .flat_map(|new| new.intervals.iter().copied())
@@ -189,21 +187,4 @@ fn retains_samples(
                 covered_to >= to
             })
         })
-}
-
-fn same_assignment(old: &Binding, new: &Binding) -> bool {
-    old.kind == new.kind
-        && old.physical_key() == new.physical_key()
-        && old.deployment == new.deployment
-        && old.native_sandbox_uid == new.native_sandbox_uid
-        && old.pod_name == new.pod_name
-        && old.pod_uid == new.pod_uid
-        && old.volume_name == new.volume_name
-        && old.volume_uid == new.volume_uid
-        && old.claim_uid == new.claim_uid
-        && old.sandbox_id == new.sandbox_id
-        && old.owner_subject == new.owner_subject
-        && old.runtime_container_id == new.runtime_container_id
-        && old.restart_count == new.restart_count
-        && old.runtime_generation == new.runtime_generation
 }

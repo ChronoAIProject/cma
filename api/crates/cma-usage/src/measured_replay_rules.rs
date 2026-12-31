@@ -273,3 +273,44 @@ pub fn replay_covers(target: Range, replacement: &[Range]) -> bool {
     }
     through >= target.to
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MeasuredReplayAssignment<'a> {
+    pub binding: MeasuredReplayBinding<'a>,
+    pub deployment: &'a str,
+    pub native_sandbox_uid: &'a str,
+    pub pod_name: Option<&'a str>,
+    pub pod_uid: Option<&'a str>,
+    pub volume_name: &'a str,
+    pub volume_uid: &'a str,
+    pub claim_uid: &'a str,
+    pub runtime_container_id: Option<&'a str>,
+    pub restart_count: Option<i32>,
+    pub runtime_generation: Option<u64>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(matches =>
+    ensures replay_same_assignment_rule(previous, current, matches)
+))]
+pub fn replay_same_assignment(
+    previous: &MeasuredReplayAssignment<'_>,
+    current: &MeasuredReplayAssignment<'_>,
+) -> bool {
+    use crate::measured_completeness_rules::optional_measured_text;
+
+    current.binding.revision >= previous.binding.revision
+        && previous.binding.home == current.binding.home
+        && previous.binding.physical_key == current.binding.physical_key
+        && previous.deployment == current.deployment
+        && previous.native_sandbox_uid == current.native_sandbox_uid
+        && optional_measured_text(previous.pod_name, current.pod_name)
+        && optional_measured_text(previous.pod_uid, current.pod_uid)
+        && previous.volume_name == current.volume_name
+        && previous.volume_uid == current.volume_uid
+        && previous.claim_uid == current.claim_uid
+        && previous.binding.sandbox == current.binding.sandbox
+        && previous.binding.owner == current.binding.owner
+        && optional_measured_text(previous.runtime_container_id, current.runtime_container_id)
+        && previous.restart_count == current.restart_count
+        && previous.runtime_generation == current.runtime_generation
+}

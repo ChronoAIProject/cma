@@ -4,7 +4,7 @@ use cma_usage::{
     measured_replay_rules::{
         measured_bindings_invalidated, measured_refresh_metric, measured_refresh_stage, measured_replay_scope,
         replay_binding_relevant, replay_binding_revokes, replay_covers, replay_range_contains, replay_ranges_contain,
-        MeasuredReplayBinding, MeasuredRefreshStage,
+        replay_same_assignment, MeasuredReplayAssignment, MeasuredReplayBinding, MeasuredRefreshStage,
         MeasuredReplayManifest, MeasuredReplayTarget,
     },
     sandbox_metrics::Range,
@@ -128,6 +128,29 @@ pub fn adjacent_ranges_cover_but_a_later_start_leaves_a_gap() {
         assert(!replay_ranges_contain(late@, 1, 10));
     }
     assert(covered && !starts_late); // checks replay_covers_rule as replay_covers with measured_replay_rules::adjacent_ranges_cover_but_a_later_start_leaves_a_gap in measured_replay_boundary::binding_ranges_must_cover_every_original_second
+}
+
+
+pub fn assignment_requires_the_original_runtime_generation() {
+    let previous = MeasuredReplayAssignment {
+        binding: binding("a", 7, true), deployment: "deployment", native_sandbox_uid: "sandbox-uid",
+        pod_name: Some("pod"), pod_uid: Some("pod-uid"), volume_name: "volume", volume_uid: "volume-uid",
+        claim_uid: "claim-uid", runtime_container_id: Some("container"),
+        restart_count: Some(1), runtime_generation: Some(4),
+    };
+    let mut candidate = MeasuredReplayAssignment {
+        binding: binding("a", 8, true), deployment: "deployment", native_sandbox_uid: "sandbox-uid",
+        pod_name: Some("pod"), pod_uid: Some("pod-uid"), volume_name: "volume", volume_uid: "volume-uid",
+        claim_uid: "claim-uid", runtime_container_id: Some("container"),
+        restart_count: Some(1), runtime_generation: Some(4),
+    };
+    let same = replay_same_assignment(&previous, &candidate);
+    candidate.runtime_generation = Some(5);
+    let replacement_generation = replay_same_assignment(&previous, &candidate);
+    candidate.runtime_generation = Some(4);
+    candidate.binding.revision = 6;
+    let older = replay_same_assignment(&previous, &candidate);
+    assert(same && !replacement_generation && !older); // checks replay_same_assignment_rule as replay_same_assignment with measured_replay_rules::assignment_requires_the_original_runtime_generation in measured_replay_boundary::candidate_must_retain_the_assigned_incarnation
 }
 
 }

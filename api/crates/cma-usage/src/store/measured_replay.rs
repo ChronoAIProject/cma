@@ -7,8 +7,9 @@ use crate::{
     measured_export_records::{FactHead, MeasuredStream},
     measured_freeze::MeasuredManifest,
     measured_replay_rules::{
-        measured_bindings_invalidated, measured_replay_scope, MeasuredReplayBinding,
-        MeasuredReplayManifest, MeasuredReplayTarget,
+        measured_bindings_invalidated, measured_replay_scope, replay_same_assignment,
+        MeasuredReplayAssignment, MeasuredReplayBinding, MeasuredReplayManifest,
+        MeasuredReplayTarget,
     },
     sandbox_metrics::{Binding, BindingKind, ProofStatus},
     sandbox_usage_evidence::{MeasuredMinute, ObservedSupport},
@@ -162,5 +163,30 @@ pub fn invalidates_measured_bindings(
         &stream.sandbox_id,
         &stream.owner,
         metric,
+    )
+}
+
+// formal: core — Borrow the original assignment coordinates with the established physical key. | diagnostic_keys::physical_binding_key
+fn project_replay_assignment(binding: &Binding) -> MeasuredReplayAssignment<'_> {
+    MeasuredReplayAssignment {
+        binding: project_replay_binding(binding),
+        deployment: &binding.deployment,
+        native_sandbox_uid: &binding.native_sandbox_uid,
+        pod_name: binding.pod_name.as_deref(),
+        pod_uid: binding.pod_uid.as_deref(),
+        volume_name: &binding.volume_name,
+        volume_uid: &binding.volume_uid,
+        claim_uid: &binding.claim_uid,
+        runtime_container_id: binding.runtime_container_id.as_deref(),
+        restart_count: binding.restart_count,
+        runtime_generation: binding.runtime_generation,
+    }
+}
+
+// formal: core — Preserve the actual previous and candidate assignments and their revision order. | measured_replay_rules::replay_same_assignment
+pub fn retains_measured_assignment(previous: &Binding, current: &Binding) -> bool {
+    replay_same_assignment(
+        &project_replay_assignment(previous),
+        &project_replay_assignment(current),
     )
 }

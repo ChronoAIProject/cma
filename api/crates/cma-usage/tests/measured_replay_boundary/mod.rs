@@ -237,3 +237,36 @@ fn binding_ranges_must_cover_every_original_second() {
         }],
     ));
 }
+
+#[test]
+fn candidate_must_retain_the_assigned_incarnation() {
+    use cma_usage::measured_replay_rules::{replay_same_assignment, MeasuredReplayAssignment};
+
+    let assignment = |revision| MeasuredReplayAssignment {
+        binding: replay_binding("a", revision, true),
+        deployment: "deployment",
+        native_sandbox_uid: "sandbox-uid",
+        pod_name: Some("pod"),
+        pod_uid: Some("pod-uid"),
+        volume_name: "volume",
+        volume_uid: "volume-uid",
+        claim_uid: "claim-uid",
+        runtime_container_id: Some("container"),
+        restart_count: Some(1),
+        runtime_generation: Some(4),
+    };
+    let original = assignment(7);
+    assert!(replay_same_assignment(&original, &assignment(7)));
+    assert!(replay_same_assignment(&original, &assignment(8)));
+    assert!(!replay_same_assignment(&original, &assignment(6)));
+
+    let mut candidate = assignment(8);
+    candidate.runtime_generation = Some(5);
+    assert!(!replay_same_assignment(&original, &candidate));
+    candidate.runtime_generation = Some(4);
+    candidate.runtime_container_id = None;
+    assert!(!replay_same_assignment(&original, &candidate));
+    candidate.runtime_container_id = Some("container");
+    candidate.binding.owner = "another-owner";
+    assert!(!replay_same_assignment(&original, &candidate));
+}

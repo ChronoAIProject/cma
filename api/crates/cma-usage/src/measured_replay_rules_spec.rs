@@ -101,4 +101,23 @@ pub open spec fn replay_covers_rule(target: Range, replacement: Seq<Range>, cove
         ==> #[trigger] replay_ranges_contain(replacement, replacement.len() as int, point))
 }
 
+pub open spec fn replay_same_assignment_rule(
+    previous: &MeasuredReplayAssignment<'_>, current: &MeasuredReplayAssignment<'_>, matches: bool,
+) -> bool {
+    use crate::measured_completeness_rules::optional_measured_text_rule;
+
+    let same_resource = previous.binding.home == current.binding.home && previous.binding.physical_key@ == current.binding.physical_key@
+        && previous.volume_name@ == current.volume_name@ && previous.volume_uid@ == current.volume_uid@;
+    let same_subject = previous.binding.sandbox@ == current.binding.sandbox@ && previous.binding.owner@ == current.binding.owner@;
+    let same_incarnation = previous.deployment@ == current.deployment@
+        && previous.native_sandbox_uid@ == current.native_sandbox_uid@
+        && previous.claim_uid@ == current.claim_uid@
+        && optional_measured_text_rule(previous.pod_name, current.pod_name, true)
+        && optional_measured_text_rule(previous.pod_uid, current.pod_uid, true)
+        && optional_measured_text_rule(previous.runtime_container_id, current.runtime_container_id, true)
+        && previous.restart_count == current.restart_count
+        && previous.runtime_generation == current.runtime_generation;
+    matches == (previous.binding.revision <= current.binding.revision && same_resource && same_subject && same_incarnation)
+}
+
 }
