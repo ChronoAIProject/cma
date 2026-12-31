@@ -8,10 +8,13 @@ use std::time::Duration;
 use crate::agent_ownership::{
     cleanup_pacing::CleanupAuthority, heartbeat_retry::TransientEpisode, receiver_binding, Validity,
 };
+use crate::agent_ownership::validity::{validity_is_receiver_cancelled, validity_is_unpublished};
 use crate::ownership::{
-    local_renewal, prompt_admitted, AuthoritySignal, AuthoritySignalAction, LocalRenewal,
-    SampledDeadline,
+    complete_local_work, lease_span_is_live, local_renewal, prompt_admitted,
+    retry_evidence_action, AuthoritySignal, AuthoritySignalAction, LocalRenewal,
+    RetryEvidenceAction, SampledDeadline,
 };
+use crate::receiver_maintenance::cooperative_handoff_blocked;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
@@ -72,6 +75,7 @@ pub struct Authority {
 }
 
 impl CleanupAuthority for Authority {
+    // formal: no decision — Borrow the retained ownership token.
     fn token(&self) -> &super::OwnershipToken {
         &self.token
     }
@@ -183,16 +187,19 @@ impl Authority {
         self.placement_target.get()
     }
 
+    // formal: core — Observe the validity under the watch and evaluate its exact unpublished tag. | agent_ownership::validity::validity_is_unpublished
     pub fn is_unpublished(&self) -> bool {
-        self.observe_validity() == Validity::Unpublished
+        validity_is_unpublished(self.observe_validity())
     }
 
+    // formal: core — The watched validity supplies its exact live deadline. | agent_ownership::validity::validity_deadline
     pub fn is_current(&self) -> bool {
         self.observe_validity().deadline().is_some()
     }
 
+    // formal: core — Check the actual local work count without considering a remote turn observation. | receiver_maintenance::cooperative_handoff_blocked
     pub fn has_active_work(&self) -> bool {
-        self.active_work_count() != 0
+        cooperative_handoff_blocked(self.active_work_count(), None)
     }
 
     // formal: blocked — Read the exact count from the Tokio watch. | placement_change_does_not_revoke_a_live_turn_after_the_grace_period
@@ -200,13 +207,13 @@ impl Authority {
         *self.active_work.borrow()
     }
 
+    // formal: core — The watch holds its lock around the clock sample and applies the exact observation and change decision. | agent_ownership::validity::validity_observe_at_span
     fn observe_validity(&self) -> Validity {
         let mut observed = Validity::Unpublished;
         self.validity.send_if_modified(|state| {
-            let previous = *state;
-            state.observe(Instant::now());
+            let changed = state.observe_changed(Instant::now());
             observed = *state;
-            *state != previous
+            changed
         });
         observed
     }
@@ -234,6 +241,7 @@ impl Authority {
     }
 
     /// The current local custody cutoff for bounding an already-admitted effect.
+    // formal: core — Observe the watch under its lock before selecting the exact live deadline. | agent_ownership::validity::validity_deadline
     pub fn established_deadline(&self) -> Option<Instant> {
         self.observe_validity().deadline()
     }
@@ -287,8 +295,9 @@ impl Authority {
     }
 
     /// Receiver failure cancels one Agent, independently of process membership.
+    // formal: core — Apply the exact receiver-cancelled predicate to the retained validity sample. | agent_ownership::validity::validity_is_receiver_cancelled
     pub fn receiver_cancelled(&self) -> bool {
-        matches!(*self.validity.borrow(), Validity::ReceiverCancelled { .. })
+        validity_is_receiver_cancelled(*self.validity.borrow())
     }
 
     pub fn receiver_failure(&self) -> Option<cma_sandbox_adapter::owner_protocol::OwnershipFailure> {
@@ -297,17 +306,18 @@ impl Authority {
 
     /// A reused authority may already have sent confirmations. Never invent an
     /// initial-handshake history by installing the observer after that point.
+    // formal: core — Read the retained evidence and count under the registry lock and apply the exact evidence plan. | ownership::retry_evidence_action
     pub fn observe_retry_evidence(
         &self,
     ) -> Option<Arc<cma_sandbox_adapter::owner_protocol::OwnershipEvidence>> {
         let receivers = self.receivers.lock().unwrap();
-        if let Some(evidence) = self.retry_evidence.get() {
-            return Some(evidence.clone());
+        match retry_evidence_action(self.retry_evidence.get(), receivers.len()) {
+            RetryEvidenceAction::Reuse(evidence) => Some(evidence.clone()),
+            RetryEvidenceAction::Install => {
+                Some(self.retry_evidence.get_or_init(Default::default).clone())
+            }
+            RetryEvidenceAction::Refuse => None,
         }
-        if !receivers.is_empty() {
-            return None;
-        }
-        Some(self.retry_evidence.get_or_init(Default::default).clone())
     }
 
     // formal: blocked — Sample the Tokio deadline while updating the watch with the selected cancellation. | authority_expiry_at_the_cutoff_precedes_revocation_and_retirement
@@ -331,13 +341,14 @@ impl Authority {
         outcome
     }
 
+    // formal: core — Wait until the live deadline or the next watch notification. Apply the strict-positive span at each clock sample. | ownership::lease_span_is_live
     pub async fn revoked(&self) {
         let mut validity = self.validity.subscribe();
         loop {
             let Some(until) = validity.borrow_and_update().deadline() else {
                 return;
             };
-            if until <= Instant::now() {
+            if !lease_span_is_live(super::remaining_ns(until, Instant::now())) {
                 if self.observe_validity().deadline().is_none() {
                     return;
                 }
@@ -352,6 +363,7 @@ impl Authority {
 
     /// Spawned tasks must explicitly capture this authority and enter their own
     /// scope; Tokio task locals intentionally do not transfer implicitly.
+    // formal: core — Biased revocation keeps precedence. Apply the actual local deadline to a completed provider result. | ownership::complete_local_work
     pub async fn run<F: Future>(
         self: &Arc<Self>,
         operation: F,
@@ -361,7 +373,7 @@ impl Authority {
             biased;
             _ = self.revoked() => Err(OwnershipError::Stale),
             result = EXECUTION_AUTHORITY.scope(self.clone(), cma_sandbox_adapter::owner_protocol::scope(self.clone(), operation)) => {
-                if self.is_current() { Ok(result) } else { Err(OwnershipError::Stale) }
+                complete_local_work(self.established_deadline(), result)
             }
         }
     }
@@ -533,6 +545,36 @@ mod tests {
             Err(OwnershipError::Stale)
         );
         assert!(!authority.is_current());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn completed_work_refuses_authority_revoked_during_effect() {
+        let authority = authority();
+        let completed = authority.run(async { 41u64 }).await;
+        assert_eq!(completed, Ok(41));
+        let stale = authority
+            .run(async {
+                authority.revoke();
+                83u64
+            })
+            .await;
+        assert_eq!(stale, Err(OwnershipError::Stale));
+        assert!(execution_authority().is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn observe_validity_notifies_once_at_the_exact_deadline() {
+        let authority = authority();
+        let mut observer = authority.validity.subscribe();
+        assert!(authority.is_current());
+        assert!(!observer.has_changed().unwrap());
+
+        tokio::time::advance(Duration::from_secs(30)).await;
+        assert!(!authority.is_current());
+        assert!(observer.has_changed().unwrap());
+        let _observed = *observer.borrow_and_update();
+        assert!(!authority.is_current());
+        assert!(!observer.has_changed().unwrap());
     }
 
     #[tokio::test(start_paused = true)]

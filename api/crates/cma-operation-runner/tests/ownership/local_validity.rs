@@ -1,9 +1,65 @@
 use cma_operation_runner::{
-    agent_ownership::{heartbeat_retry::RetryState, Slot, Validity},
-    ownership::{AuthorityRetirementState, AuthoritySignal, AuthoritySignalAction},
+    agent_ownership::{
+        heartbeat_retry::RetryState, validity_is_receiver_cancelled, validity_is_unpublished,
+        validity_observe_at_span, Slot, Validity,
+    },
+    ownership::{
+        complete_local_work, retry_evidence_action, AuthorityRetirementState, AuthoritySignal,
+        AuthoritySignalAction, RetryEvidenceAction,
+    },
 };
+use cma_sandbox_domain::ownership::OwnershipError;
 use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
+
+#[test]
+fn local_validity_observations_preserve_exact_state() {
+    let live = Validity::Live {
+        until: 17u8,
+        heartbeat_mark: None,
+    };
+    let expired = Validity::Expired {
+        previous_until: 17u8,
+        mark: None,
+    };
+    let cancelled = Validity::ReceiverCancelled {
+        previous_until: 17u8,
+        source: "fixture receiver",
+    };
+    let unpublished = Validity::<u8>::Unpublished;
+    let revoked = Validity::<u8>::Revoked("fixture receiver");
+    assert_eq!(validity_observe_at_span(live, 1), (live, false));
+    assert_eq!(validity_observe_at_span(live, 0), (expired, true));
+    assert_eq!(validity_observe_at_span(live, -1), (expired, true));
+    for state in [expired, cancelled, unpublished, revoked] {
+        assert_eq!(validity_observe_at_span(state, 0), (state, false));
+    }
+    assert!(validity_is_unpublished(unpublished));
+    assert!(!validity_is_unpublished(cancelled));
+    assert!(validity_is_receiver_cancelled(cancelled));
+    assert!(!validity_is_receiver_cancelled(revoked));
+}
+
+#[test]
+fn local_authority_rules_preserve_exact_results_and_recording() {
+    assert_eq!(complete_local_work(Some(17u8), "receipt"), Ok("receipt"));
+    assert_eq!(
+        complete_local_work(None::<u8>, "receipt"),
+        Err(OwnershipError::Stale),
+    );
+    assert!(matches!(
+        retry_evidence_action(Some(41u8), usize::MAX),
+        RetryEvidenceAction::Reuse(41)
+    ));
+    assert!(matches!(
+        retry_evidence_action(None::<u8>, 0),
+        RetryEvidenceAction::Install
+    ));
+    assert!(matches!(
+        retry_evidence_action(None::<u8>, 1),
+        RetryEvidenceAction::Refuse
+    ));
+}
 
 #[test]
 fn local_validity_expires_at_equality_before_signals() {

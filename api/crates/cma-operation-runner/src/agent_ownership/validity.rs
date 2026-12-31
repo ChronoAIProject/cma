@@ -40,9 +40,17 @@ pub enum Validity<Deadline = Instant> {
 }
 
 impl Validity {
-    // formal: blocked — Apply validity_signal_at_span through signal to the native Tokio deadline. | local_validity_expires_at_equality_before_signals
+    // formal: core — Observe the supplied sample through the proved validity observation. | agent_ownership::validity::validity_observe_at_span
     pub fn observe(&mut self, now: Instant) {
-        self.signal(now, AuthoritySignal::Observe);
+        self.observe_changed(now);
+    }
+
+    // formal: core — Project the native deadline span and apply the exact expiry and watch-notification decision. | agent_ownership::validity::validity_observe_at_span
+    pub(in crate::agent_ownership) fn observe_changed(&mut self, now: Instant) -> bool {
+        let span = self.deadline().map_or(0, |until| remaining_ns(until, now));
+        let (next, changed) = validity_observe_at_span(*self, span);
+        *self = next;
+        changed
     }
 
     // formal: blocked — Project the native Tokio span and apply validity_signal_at_span. | local_validity_expires_at_equality_before_signals
@@ -140,4 +148,27 @@ pub fn validity_deadline<Deadline: Copy>(state: Validity<Deadline>) -> Option<De
         Validity::Live { until, .. } => Some(until),
         _ => None,
     }
+}
+
+/// Rule — An observation changes the watch only when a live deadline has
+/// expired. Preserve the original deadline and heartbeat mark at expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures validity_observe_result(state, span, result)))]
+pub fn validity_observe_at_span<Deadline: Copy>(
+    state: Validity<Deadline>,
+    span: i128,
+) -> (Validity<Deadline>, bool) {
+    let (next, action) = validity_signal_at_span(state, span, AuthoritySignal::Observe);
+    (next, matches!(action, AuthoritySignalAction::Expire { .. }))
+}
+
+/// Rule — Only an unpublished owner selects the unpublished path.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures validity_unpublished_result(state, result)))]
+pub fn validity_is_unpublished<Deadline: Copy>(state: Validity<Deadline>) -> bool {
+    matches!(state, Validity::Unpublished)
+}
+
+/// Rule — Only explicit receiver cancellation selects the cancelled path.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures validity_receiver_cancelled_result(state, result)))]
+pub fn validity_is_receiver_cancelled<Deadline: Copy>(state: Validity<Deadline>) -> bool {
+    matches!(state, Validity::ReceiverCancelled { .. })
 }

@@ -1,0 +1,5 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -41,1 +41,1 @@
+-    &&& (result is Ok ==> result->Ok_0 == output)
++    &&& (result is Ok ==> result->Ok_0 == result->Ok_0)

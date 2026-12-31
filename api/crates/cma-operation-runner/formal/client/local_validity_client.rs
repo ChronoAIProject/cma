@@ -1,9 +1,51 @@
 use cma_operation_runner::agent_ownership::{
     provenance::{heartbeat_mark_identity, select_retry_expiry_mark, with_heartbeat_mark},
-    slot_retains_authority, validity_deadline, validity_retirement_state, validity_signal_at_span, Validity,
+    slot_retains_authority, validity_deadline, validity_is_receiver_cancelled,
+    validity_is_unpublished, validity_observe_at_span, validity_retirement_state,
+    validity_signal_at_span, Validity,
 };
+use cma_operation_runner::ownership::{complete_local_work, retry_evidence_action, RetryEvidenceAction};
 
 verus! {
+
+pub fn check_validity_observe() {
+    let live = Validity::Live { until: 17u8, heartbeat_mark: None };
+    let observed = validity_observe_at_span(live, 0);
+    assert(observed == (Validity::Expired { previous_until: 17u8, mark: None }, true)); // checks validity_observe_result with check_validity_observe in local_validity::local_validity_observations_preserve_exact_state
+    let future = validity_observe_at_span(live, 1);
+    assert(future == (live, false));
+    let repeated = validity_observe_at_span(observed.0, -1);
+    assert(repeated == (observed.0, false));
+}
+
+pub fn check_validity_unpublished() {
+    let unpublished = validity_is_unpublished(Validity::<u8>::Unpublished);
+    assert(unpublished); // checks validity_unpublished_result with check_validity_unpublished in local_validity::local_validity_observations_preserve_exact_state
+    let cancelled = validity_is_unpublished(Validity::ReceiverCancelled { previous_until: 17u8, source: "receiver" });
+    assert(!cancelled);
+}
+
+pub fn check_validity_receiver_cancelled() {
+    let cancelled = validity_is_receiver_cancelled(Validity::ReceiverCancelled { previous_until: 17u8, source: "receiver" });
+    assert(cancelled); // checks validity_receiver_cancelled_result with check_validity_receiver_cancelled in local_validity::local_validity_observations_preserve_exact_state
+    let revoked = validity_is_receiver_cancelled(Validity::<u8>::Revoked("receiver"));
+    assert(!revoked);
+}
+
+pub fn check_complete_local_work() {
+    let completed = complete_local_work(Some(17u8), 41u64);
+    assert(completed == Ok(41u64)); // checks local_work_completion_result with check_complete_local_work in local_validity::local_authority_rules_preserve_exact_results_and_recording
+    let stale = complete_local_work(None::<u8>, 83u64);
+    assert(stale is Err && stale->Err_0 is Stale);
+}
+
+pub fn check_retry_evidence_action() {
+    let evidence = retry_evidence_action(Some(41u8), 1);
+    assert(evidence matches RetryEvidenceAction::Reuse(retained) && retained == 41u8); // checks retry_evidence_action_result with check_retry_evidence_action in local_validity::local_authority_rules_preserve_exact_results_and_recording
+    let fresh = retry_evidence_action(None::<u8>, 0);
+    let unavailable = retry_evidence_action(None::<u8>, 1);
+    assert(fresh is Install && unavailable is Refuse);
+}
 
 pub fn check_validity_signal() {
     let live = Validity::Live { until: 17u8, heartbeat_mark: None };

@@ -1,0 +1,5 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -49,1 +49,1 @@
+-    &&& (action is Reuse ==> action->Reuse_0 == retained->Some_0)
++    &&& (action is Reuse ==> action->Reuse_0 == action->Reuse_0)

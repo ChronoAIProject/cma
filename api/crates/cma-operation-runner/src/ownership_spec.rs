@@ -34,6 +34,23 @@ pub open spec fn lease_span_minimum_result(remaining_ns: u128, minimum_ns: u128,
     !result <==> remaining_ns <= minimum_ns
 }
 
+pub open spec fn local_work_completion_result<Deadline, Output>(
+    deadline: Option<Deadline>, output: Output, result: Result<Output, OwnershipError>,
+) -> bool {
+    &&& (result is Ok <==> deadline is Some)
+    &&& (result is Ok ==> result->Ok_0 == output)
+    &&& (result is Err ==> result->Err_0 is Stale)
+}
+
+pub open spec fn retry_evidence_action_result<Evidence>(
+    retained: Option<Evidence>, registered: usize, action: RetryEvidenceAction<Evidence>,
+) -> bool {
+    &&& (action is Reuse <==> retained is Some)
+    &&& (action is Reuse ==> action->Reuse_0 == retained->Some_0)
+    &&& (action is Install <==> retained is None && registered == 0)
+    &&& (action is Refuse <==> retained is None && registered != 0)
+}
+
 pub open spec fn owner_identity_result(
     admitted: OwnerIdentity<'_>, received: OwnerIdentity<'_>, result: bool,
 ) -> bool {

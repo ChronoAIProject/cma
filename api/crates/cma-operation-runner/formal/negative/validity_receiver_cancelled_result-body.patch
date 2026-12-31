@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/validity.rs
++++ b/src/agent_ownership/validity.rs
+@@ -173,1 +173,1 @@
+-    matches!(state, Validity::ReceiverCancelled { .. })
++    matches!(state, Validity::ReceiverCancelled { .. } | Validity::Revoked(_))

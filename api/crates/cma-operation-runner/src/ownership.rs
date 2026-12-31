@@ -21,6 +21,41 @@ pub fn lease_span_exceeds_minimum(remaining_ns: u128, minimum_ns: u128) -> bool 
     remaining_ns > minimum_ns
 }
 
+/// Rule — Return the exact completed work only while the sampled authority
+/// has a live deadline. Otherwise report stale ownership.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures local_work_completion_result(deadline, output, result)))]
+pub fn complete_local_work<Deadline, Output>(
+    deadline: Option<Deadline>,
+    output: Output,
+) -> Result<Output, OwnershipError> {
+    match deadline {
+        Some(_) => Ok(output),
+        None => Err(OwnershipError::Stale),
+    }
+}
+
+/// Select whether a receiver retry can record the initial handshake.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RetryEvidenceAction<Evidence> {
+    Reuse(Evidence),
+    Install,
+    Refuse,
+}
+
+/// Rule — Reuse the exact retained evidence even after registration. Without
+/// existing evidence, only an empty receiver registry can start recording.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures retry_evidence_action_result(retained, registered, action)))]
+pub fn retry_evidence_action<Evidence>(
+    retained: Option<Evidence>,
+    registered: usize,
+) -> RetryEvidenceAction<Evidence> {
+    match retained {
+        Some(evidence) => RetryEvidenceAction::Reuse(evidence),
+        None if registered == 0 => RetryEvidenceAction::Install,
+        None => RetryEvidenceAction::Refuse,
+    }
+}
+
 /// Identity carried by an admitted owner and by a renewed lease.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
