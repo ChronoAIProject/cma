@@ -1,9 +1,6 @@
 //! Plan one live skill installation from the current Agent's retained skill history.
 
-use cma_sandbox_domain::{
-    agent_skill_status::AgentSkillInstallStatus,
-    profiles::SkillSource,
-};
+use cma_sandbox_domain::agent_skill_status::AgentSkillInstallStatus;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -13,7 +10,6 @@ include!("rules_spec.rs");
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct Skill<'a> {
-    pub source: SkillSource,
     pub id: &'a str,
     pub version: Option<&'a str>,
 }
@@ -75,7 +71,7 @@ pub enum SkillPlan {
 // Rule — Compare the complete reference, including absence of a version.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures same_skill_rule(left, right, result)))]
 pub fn same_skill(left: Skill<'_>, right: Skill<'_>) -> bool {
-    if left.id != right.id || !matches!((left.source, right.source), (SkillSource::Ornn, SkillSource::Ornn)) {
+    if left.id != right.id {
         return false;
     }
     match (left.version, right.version) {

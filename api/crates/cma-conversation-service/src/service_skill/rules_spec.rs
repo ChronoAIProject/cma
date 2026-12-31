@@ -7,8 +7,8 @@ pub open spec fn version_key(value: Option<&str>) -> Option<Seq<char>> {
     }
 }
 
-pub open spec fn skill_key(skill: Skill<'_>) -> (SkillSource, Seq<char>, Option<Seq<char>>) {
-    (skill.source, skill.id@, version_key(skill.version))
+pub open spec fn skill_key(skill: Skill<'_>) -> (Seq<char>, Option<Seq<char>>) {
+    (skill.id@, version_key(skill.version))
 }
 
 pub open spec fn pending_skill_reference_rule(latest: Option<(Skill<'_>, AgentSkillInstallStatus)>, result: Option<Skill<'_>>) -> bool {

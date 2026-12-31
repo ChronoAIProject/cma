@@ -8,14 +8,14 @@ use layer2_core::sandbox::{Agent, AgentSkillInstallStatus, SandboxStatus};
 use layer2_core::sandbox::agent_live_skills::{
     admitted_intent, effective, idle, skill_count, valid_reference, MAX_ATTEMPTS, MAX_SKILLS,
 };
-use layer2_core::profiles::SkillRef;
+use layer2_core::profiles::{SkillRef, SkillSource};
 
 const _: () = assert!(MAX_SKILLS == 32 && MAX_ATTEMPTS == 128);
 
-// formal: no decision — Borrow the original skill source, identifier and optional version.
+// formal: no decision — Borrow the original identifier and optional version of the single supported source.
 fn skill(reference: &SkillRef) -> Skill<'_> {
+    let SkillSource::Ornn = reference.source;
     Skill {
-        source: reference.source,
         id: reference.id.as_str(),
         version: reference.version.as_deref(),
     }
@@ -67,10 +67,12 @@ impl AgentOperationService {
             let history = SkillHistory {
                 pending: pending_skill_reference(current.work.live_skills.last()
                     .map(|item| (skill(&item.reference), item.status))),
-                installed: effective(&current.work, &reference.id).map(|material| Skill {
-                    source: material.source,
-                    id: material.id.as_str(),
-                    version: Some(material.version.as_str()),
+                installed: effective(&current.work, &reference.id).map(|material| {
+                    let SkillSource::Ornn = material.source;
+                    Skill {
+                        id: material.id.as_str(),
+                        version: Some(material.version.as_str()),
+                    }
                 }),
                 first_attempt: first_skill_reference(requested.id, &attempts),
                 profile: first_skill_reference(requested.id, &profile).map(|item| item.id),

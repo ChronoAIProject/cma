@@ -51,7 +51,6 @@ items = [
     "service_skill",
     "service_skill::rules",
     "service_skill::rules::Skill",
-    "service_skill::rules::Skill::source",
     "service_skill::rules::Skill::id",
     "service_skill::rules::Skill::version",
     "service_skill::rules::SkillHistory",

@@ -4,10 +4,9 @@ fn skill_admission_keeps_retry_and_upgrade_order() {
         first_skill_reference, pending_skill_reference, same_skill, skill_plan, Skill, SkillHistory,
         SkillPlan,
     };
-    use cma_sandbox_domain::{agent_skill_status::AgentSkillInstallStatus, profiles::SkillSource};
+    use cma_sandbox_domain::agent_skill_status::AgentSkillInstallStatus;
     let first = Skill {
         id: "research",
-        source: SkillSource::Ornn,
         version: Some("1"),
     };
     let second = Skill {
