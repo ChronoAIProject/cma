@@ -1,10 +1,14 @@
 use cma_connections::{
-    ConnectionAgentFacts, ConnectionProvenanceFacts, ConnectionProvenanceLookup,
-    ProvenanceReadError,
+    ConnectionAgentFacts, ConnectionBindingSelection, ConnectionCredentialKind,
+    ConnectionProvenanceFacts, ConnectionProvenanceLookup, ConnectionScopeSandbox,
+    ProvenanceReadError, RepositoryBindingObservations,
 };
 use layer2_core::{
     resource_access::ResourceOwner,
-    sandbox::store::{AgentProvenanceStore, SandboxStoreError},
+    sandbox::{
+        store::{AgentProvenanceStore, SandboxStoreError},
+        Sandbox, SandboxCredentialSource,
+    },
     AgentId,
 };
 
@@ -39,8 +43,61 @@ impl ConnectionProvenanceLookup for MongoSandboxStore {
             },
             agent_stopping: agent.requested_stop_reason.is_some(),
             agent_runtime_generation: agent.conversation.runtime_generation,
-            sandbox: lineage.sandbox,
+            sandbox: observe_sandbox(lineage.sandbox),
         })
+    }
+}
+
+// formal: blocked — Layer 2 RuntimeBinding equality and Sandbox validators supply model facts. Connections observed_repository_binding decides eligibility, delivery and rotation. | binding_requires_delivery_for_the_current_scope_generation
+fn observe_sandbox(sandbox: Sandbox) -> ConnectionScopeSandbox {
+    let credential = &sandbox.credential;
+    let runtime = sandbox.runtime.as_ref();
+    let scope = credential.service_scope.as_ref();
+    let binding = RepositoryBindingObservations {
+        runtime_generation: runtime.and_then(|runtime| runtime.provision_generation),
+        scope_runtime_matches: runtime
+            .zip(scope)
+            .map(|(runtime, scope)| scope.runtime == *runtime),
+        operation_in_flight: sandbox.in_flight_operation().is_some(),
+        sandbox_valid: sandbox.validate().is_ok(),
+        source: credential_kind(&credential.source),
+        credential_valid: credential.validate(),
+        delivered: credential.delivered,
+        pending: credential.pending.is_some(),
+        current_generation: credential
+            .current
+            .as_ref()
+            .map(|current| current.generation),
+        generation_floor: credential.service_access_generation_floor(),
+        key_generation: credential.key_generation,
+    };
+    let selection = credential
+        .selected_connection()
+        .map(|selection| ConnectionBindingSelection {
+            service: selection.service.clone(),
+            connection_id: selection.connection_id.clone(),
+            in_scope: selection.matches_scope(&credential.effective_reaches()),
+            revision: scope.map_or(0, |scope| scope.revision),
+        });
+    ConnectionScopeSandbox {
+        id: sandbox.id,
+        owner: sandbox.owner,
+        status: sandbox.status,
+        profile: sandbox.profile.content,
+        binding,
+        selection,
+    }
+}
+
+// formal: no decision — Carry the observed source variant without interpreting its payload.
+pub(super) fn credential_kind(source: &SandboxCredentialSource) -> ConnectionCredentialKind {
+    match source {
+        SandboxCredentialSource::Managed => ConnectionCredentialKind::Managed,
+        SandboxCredentialSource::ManagedConnection { .. } => {
+            ConnectionCredentialKind::ManagedConnection
+        }
+        SandboxCredentialSource::Provided { .. } => ConnectionCredentialKind::Provided,
+        SandboxCredentialSource::Binding { .. } => ConnectionCredentialKind::Binding,
     }
 }
 

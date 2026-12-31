@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1413,6 +1413,3 @@
+         let scheduled = sandbox_active && (observed.pending || rotation_needed);
+-        binding_progress_rule(
+-            chosen.in_scope, chosen.connection,
+-            if delivered { generation } else { None }, chosen.revision, scheduled, result,
+-        )
++        true
+     }

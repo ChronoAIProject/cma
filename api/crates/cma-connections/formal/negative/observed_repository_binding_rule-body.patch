@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2544,3 +2544,3 @@
+                         generation,
+-                        observed.generation_floor,
++                        0,
+                         observed.key_generation,

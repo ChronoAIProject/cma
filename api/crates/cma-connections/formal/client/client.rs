@@ -2156,4 +2156,31 @@ pub fn provenance_reads_preserve_the_snapshot_and_distinguish_failures(snapshot:
     assert(found == Ok(snapshot) && missing == Err(ConnectionError::NotFound) && invalid == Err(ConnectionError::NotFound) && unavailable == Err(ConnectionError::Unavailable)); // checks provenance_read_rule with provenance_reads_preserve_the_snapshot_and_distinguish_failures in connections::targets::scope::read_tests::scope_distinguishes_missing_provenance_from_read_failures_before_loading_baseline
 }
 
+pub fn check_observed_repository_binding_rule(revision: u64) {
+    proof { reveal_strlit("api-github"); reveal_strlit("other"); }
+    let mut observed = RepositoryBindingObservations {
+        runtime_generation: Some(7), scope_runtime_matches: Some(true),
+        operation_in_flight: false, sandbox_valid: true, source: ConnectionCredentialKind::Managed, credential_valid: true,
+        delivered: true, pending: false, current_generation: Some(8),
+        generation_floor: 7, key_generation: 8,
+    };
+    let applied = observed_repository_binding(&observed, Some(7), ACTIVE_SANDBOX_TARGET_TAG, Some(BindingCandidate {
+        service: "api-github", connection: "owner-choice", in_scope: true, revision,
+    }));
+    assert(match applied { BindingProgress::Applied { connection, revision: bound, generation } => connection@ == "owner-choice"@ && bound == revision && generation == 8, _ => false }); // checks observed_repository_binding_rule with check_observed_repository_binding_rule in connections::targets::scope::github_binding::tests::binding_requires_delivery_for_the_current_scope_generation
+
+    observed.generation_floor = 8;
+    let fenced = observed_repository_binding(&observed, Some(7), ACTIVE_SANDBOX_TARGET_TAG, Some(BindingCandidate {
+        service: "api-github", connection: "owner-choice", in_scope: true, revision: 1,
+    }));
+    assert(fenced is Applying);
+    let wrong_service = observed_repository_binding(&observed, Some(7), ACTIVE_SANDBOX_TARGET_TAG, Some(BindingCandidate {
+        service: "other", connection: "owner-choice", in_scope: true, revision: 1,
+    }));
+    assert(wrong_service is Unselected);
+    observed.operation_in_flight = true;
+    let in_flight = observed_repository_binding(&observed, Some(7), ACTIVE_SANDBOX_TARGET_TAG, None);
+    assert(in_flight is Unknown);
+}
+
 }

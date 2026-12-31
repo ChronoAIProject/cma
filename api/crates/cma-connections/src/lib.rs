@@ -14,17 +14,21 @@ include!("lib_spec.rs");
 
 pub use connections::{
     router, subscription_store, BrowserConnections, CodexSubscriptions,
-    ConnectionAccessRequestLookup, ConnectionAgentFacts, ConnectionBaselineLookup, ConnectionError,
-    ConnectionLaunchFacts, ConnectionLaunchLookup, ConnectionPrerequisite, ConnectionProfileFacts,
-    ConnectionProfileLookup, ConnectionProvenanceFacts, ConnectionProvenanceLookup,
-    ConnectionResourceLookup, ConnectionSandboxFacts, ConnectionTarget, ConnectionTargets,
+    ConnectionAccessRequestLookup, ConnectionAgentFacts, ConnectionBaselineLookup,
+    ConnectionBindingSelection, ConnectionError, ConnectionLaunchFacts, ConnectionLaunchLookup,
+    ConnectionPrerequisite, ConnectionProfileFacts, ConnectionProfileLookup,
+    ConnectionProvenanceFacts, ConnectionProvenanceLookup, ConnectionResourceLookup,
+    ConnectionSandboxFacts, ConnectionScopeSandbox, ConnectionTarget, ConnectionTargets,
     ConnectionWorkspaceFacts, ConsentCaller, InitialRepositoryRequirement, RepositoryTarget,
     RuntimeSubscriptionAgent, RuntimeSubscriptionLookup, RuntimeSubscriptionLookupError,
     RuntimeSubscriptionSandbox, RuntimeSubscriptions, SandboxPrerequisiteFacts,
     StoredConnectionTargets, SubscriptionError, SubscriptionTokens,
 };
 
-pub use rules::{AccessRequestReadError, ProvenanceReadError};
+pub use rules::{
+    AccessRequestReadError, ConnectionCredentialKind, ProvenanceReadError,
+    RepositoryBindingObservations,
+};
 
 pub mod github;
 

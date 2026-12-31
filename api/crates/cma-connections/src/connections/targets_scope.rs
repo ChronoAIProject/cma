@@ -1,6 +1,5 @@
 //! Resolve connection prerequisites for an exact owner selection without consent.
 use super::*;
-use crate::connections::prerequisite::credential_kind;
 use layer2_core::AgentId;
 
 #[path = "targets_github_binding.rs"]
@@ -47,7 +46,7 @@ pub async fn resolve(
                 &sandbox.id.0,
                 &snapshot.agent.sandbox.0,
                 sandbox.status as u8,
-                credential_kind(&sandbox.credential.source),
+                sandbox.binding.source,
             )
         })
         .ok_or(ConnectionError::NotFound)?;
@@ -59,11 +58,13 @@ pub async fn resolve(
     // Resolving this target establishes only connection prerequisites;
     // it never records consent, issues a key or changes Sandbox scope.
     Ok(RepositoryTarget {
-        services: sandbox
-            .profile
-            .content
-            .connection_services_for_grants(&selected),
-        binding: github_binding::binding(snapshot.agent_runtime_generation, sandbox),
+        services: sandbox.profile.connection_services_for_grants(&selected),
+        binding: github_binding::binding(
+            snapshot.agent_runtime_generation,
+            sandbox.status,
+            &sandbox.binding,
+            sandbox.selection.as_ref(),
+        ),
     })
 }
 

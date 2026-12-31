@@ -1,8 +1,9 @@
-use cma_types::{AgentId, SubjectId};
-use layer2_core::sandbox::Sandbox;
+use cma_sandbox_domain::status::SandboxStatus;
+use cma_types::{AgentId, SandboxId, ServiceId, SubjectId};
+use layer2_core::profiles::SandboxProfileContent;
 
 use super::ConnectionAgentFacts;
-use crate::rules::ProvenanceReadError;
+use crate::rules::{ProvenanceReadError, RepositoryBindingObservations};
 
 /// The checked creation owner and retained Agent and Sandbox from one store read.
 pub struct ConnectionProvenanceFacts {
@@ -10,7 +11,24 @@ pub struct ConnectionProvenanceFacts {
     pub agent: ConnectionAgentFacts,
     pub agent_stopping: bool,
     pub agent_runtime_generation: Option<u64>,
-    pub sandbox: Sandbox,
+    pub sandbox: ConnectionScopeSandbox,
+}
+
+/// The Sandbox facts needed for scope and repository reports.
+pub struct ConnectionScopeSandbox {
+    pub id: SandboxId,
+    pub owner: SubjectId,
+    pub status: SandboxStatus,
+    pub profile: SandboxProfileContent,
+    pub binding: RepositoryBindingObservations,
+    pub selection: Option<ConnectionBindingSelection>,
+}
+
+pub struct ConnectionBindingSelection {
+    pub service: ServiceId,
+    pub connection_id: String,
+    pub in_scope: bool,
+    pub revision: u64,
 }
 
 #[async_trait::async_trait]

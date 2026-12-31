@@ -1385,4 +1385,37 @@ pub open spec fn provenance_read_rule<T>(
     &&& (result == Err(ConnectionError::Unavailable)) <==> (observed == Err(ProvenanceReadError::Unavailable))
 }
 
+pub open spec fn observed_repository_binding_rule(
+    observed: &RepositoryBindingObservations,
+    agent_generation: Option<u64>,
+    sandbox_status: u8,
+    selection: Option<BindingCandidate<'_>>,
+    result: BindingProgress<'_>,
+) -> bool {
+    let eligible = agent_generation is Some
+        && observed.runtime_generation == agent_generation
+        && observed.scope_runtime_matches != Some(false)
+        && !observed.operation_in_flight && observed.sandbox_valid
+        && (observed.source is Managed || observed.source is ManagedConnection)
+        && observed.credential_valid;
+    let has_selection = selection is Some && selection->Some_0.service@ == "api-github"@;
+    &&& !eligible ==> result is Unknown
+    &&& (result is Unselected) <==> (eligible && !has_selection)
+    &&& (eligible && has_selection) ==> {
+        let chosen = selection->Some_0;
+        let generation = observed.current_generation;
+        let sandbox_active = sandbox_status == ACTIVE_SANDBOX_TARGET_TAG;
+        let delivered = sandbox_active && observed.delivered && !observed.pending
+            && generation == Some(observed.key_generation)
+            && observed.generation_floor < observed.key_generation;
+        let rotation_needed = observed.generation_floor > 0
+            && (generation is None || generation->Some_0 <= observed.generation_floor);
+        let scheduled = sandbox_active && (observed.pending || rotation_needed);
+        binding_progress_rule(
+            chosen.in_scope, chosen.connection,
+            if delivered { generation } else { None }, chosen.revision, scheduled, result,
+        )
+    }
+}
+
 }

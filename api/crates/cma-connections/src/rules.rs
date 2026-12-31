@@ -2476,3 +2476,98 @@ pub fn provenance_read<T>(observed: Result<T, ProvenanceReadError>) -> Result<T,
         Err(ProvenanceReadError::Unavailable) => Err(ConnectionError::Unavailable),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const ACTIVE_SANDBOX_TARGET_TAG: u8 = 1;
+
+/// Read-only Sandbox and credential observations for the repository report.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RepositoryBindingObservations {
+    pub runtime_generation: Option<u64>,
+    pub scope_runtime_matches: Option<bool>,
+    pub operation_in_flight: bool,
+    pub sandbox_valid: bool,
+    pub source: ConnectionCredentialKind,
+    pub credential_valid: bool,
+    pub delivered: bool,
+    pub pending: bool,
+    pub current_generation: Option<u64>,
+    pub generation_floor: u64,
+    pub key_generation: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct BindingCandidate<'a> {
+    pub service: &'a str,
+    pub connection: &'a str,
+    pub in_scope: bool,
+    pub revision: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures observed_repository_binding_rule(observed, agent_generation, sandbox_status, selection, result)))]
+pub fn observed_repository_binding<'a>(
+    observed: &RepositoryBindingObservations,
+    agent_generation: Option<u64>,
+    sandbox_status: u8,
+    selection: Option<BindingCandidate<'a>>,
+) -> BindingProgress<'a> {
+    let runtime_matches = binding_runtime_matches(
+        observed.runtime_generation,
+        agent_generation,
+        observed.scope_runtime_matches,
+    );
+    let eligible_sandbox =
+        runtime_matches && !observed.operation_in_flight && observed.sandbox_valid;
+    let active = eligible_sandbox && sandbox_status == ACTIVE_SANDBOX_TARGET_TAG;
+    let rotation_needed = observed.generation_floor > 0
+        && match observed.current_generation {
+            Some(generation) => generation <= observed.generation_floor,
+            None => true,
+        };
+    let managed = connection_credential_is_managed(observed.source);
+    let candidate = match &selection {
+        Some(chosen) => Some((chosen.service, chosen)),
+        None => None,
+    };
+    let selected = match github_binding_selection(
+        eligible_sandbox && managed && observed.credential_valid,
+        candidate,
+    ) {
+        Some(chosen) => {
+            let confirmed_generation = match observed.current_generation {
+                Some(generation)
+                    if delivered_generation(
+                        active,
+                        observed.delivered,
+                        observed.pending,
+                        generation,
+                        observed.generation_floor,
+                        observed.key_generation,
+                    ) =>
+                {
+                    Some(generation)
+                }
+                _ => None,
+            };
+            Some(BindingSelection {
+                connection: chosen.connection,
+                in_scope: chosen.in_scope,
+                confirmed_generation,
+                revision: chosen.revision,
+                rotation_scheduled: active && (rotation_needed || observed.pending),
+            })
+        }
+        None => None,
+    };
+    repository_binding(
+        BindingSandbox {
+            runtime_matches,
+            operation_in_flight: observed.operation_in_flight,
+            valid: observed.sandbox_valid,
+        },
+        managed,
+        observed.credential_valid,
+        selected,
+    )
+}

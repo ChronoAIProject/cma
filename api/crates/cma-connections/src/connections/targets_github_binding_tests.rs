@@ -1,18 +1,16 @@
 use layer2_core::{
     sandbox::{
         RuntimeBinding, SandboxCredentialAuthority, SandboxCredentialSource,
-        SandboxServiceScopeRevision, SandboxSignInState, ServiceConnectionSelection,
+        SandboxCredentialState, SandboxServiceScopeRevision, SandboxSignInState,
+        ServiceConnectionSelection,
     },
     ServiceId, SubjectId,
 };
 
 use super::*;
+use crate::{rules::BindingSandbox, ConnectionCredentialKind};
 
-fn eligible_binding(
-    credential: &SandboxCredentialState,
-    active: bool,
-    rotation_scheduled: bool,
-) -> GitHubBindingFacts {
+fn eligible_binding(credential: &SandboxCredentialState, active: bool) -> GitHubBindingFacts {
     project_binding(
         credential,
         BindingSandbox {
@@ -21,8 +19,44 @@ fn eligible_binding(
             valid: true,
         },
         active,
-        rotation_scheduled,
     )
+}
+
+fn project_binding(
+    credential: &SandboxCredentialState,
+    sandbox: BindingSandbox,
+    active: bool,
+) -> GitHubBindingFacts {
+    let observed = RepositoryBindingObservations {
+        runtime_generation: Some(1),
+        scope_runtime_matches: Some(sandbox.runtime_matches),
+        operation_in_flight: sandbox.operation_in_flight,
+        sandbox_valid: sandbox.valid,
+        source: ConnectionCredentialKind::Managed,
+        credential_valid: credential.validate(),
+        delivered: credential.delivered,
+        pending: credential.pending.is_some(),
+        current_generation: credential.current.as_ref().map(|row| row.generation),
+        generation_floor: credential.service_access_generation_floor(),
+        key_generation: credential.key_generation,
+    };
+    let selection = credential
+        .selected_connection()
+        .map(|selection| ConnectionBindingSelection {
+            service: selection.service.clone(),
+            connection_id: selection.connection_id.clone(),
+            in_scope: selection.matches_scope(&credential.effective_reaches()),
+            revision: credential
+                .service_scope
+                .as_ref()
+                .map_or(0, |scope| scope.revision),
+        });
+    let status = if active {
+        SandboxStatus::Active
+    } else {
+        SandboxStatus::Paused
+    };
+    binding(Some(1), status, &observed, selection.as_ref())
 }
 
 #[test]
@@ -49,7 +83,7 @@ fn binding_requires_delivery_for_the_current_scope_generation() {
         revoke_debt: Vec::new(),
         sign_in: SandboxSignInState::NotRequired,
     };
-    let unselected = eligible_binding(&credential, true, false);
+    let unselected = eligible_binding(&credential, true);
     assert!(matches!(unselected.state, GitHubBindingState::Unselected));
     assert_eq!(
         serde_json::to_value(unselected).unwrap(),
@@ -75,7 +109,7 @@ fn binding_requires_delivery_for_the_current_scope_generation() {
         runtime_services: credential.reaches.clone(),
     });
     credential.key_generation = 3;
-    let applying = eligible_binding(&credential, true, true);
+    let applying = eligible_binding(&credential, true);
     assert!(matches!(applying.state, GitHubBindingState::Applying));
     assert_eq!(
         applying.pending_connection_id.as_deref(),
@@ -97,11 +131,11 @@ fn binding_requires_delivery_for_the_current_scope_generation() {
         ..authority
     });
     assert!(matches!(
-        eligible_binding(&credential, true, true).state,
+        eligible_binding(&credential, true).state,
         GitHubBindingState::Applying
     ));
     credential.current = credential.pending.take();
-    let applied = eligible_binding(&credential, true, false);
+    let applied = eligible_binding(&credential, true);
     assert!(matches!(applied.state, GitHubBindingState::Applied));
     assert_eq!(
         applied.applied_connection_id.as_deref(),
@@ -127,7 +161,7 @@ fn binding_requires_delivery_for_the_current_scope_generation() {
     scope.services.push(selected.service.clone());
     assert!(other_service.validate());
     assert_eq!(
-        serde_json::to_value(eligible_binding(&other_service, true, false)).unwrap(),
+        serde_json::to_value(eligible_binding(&other_service, true)).unwrap(),
         serde_json::json!({"state": "unselected"})
     );
 
@@ -149,12 +183,12 @@ fn binding_requires_delivery_for_the_current_scope_generation() {
         },
     ] {
         assert_eq!(
-            serde_json::to_value(project_binding(&credential, sandbox, true, false)).unwrap(),
+            serde_json::to_value(project_binding(&credential, sandbox, true)).unwrap(),
             serde_json::json!({"state": "unknown"})
         );
     }
 
-    let unknown = eligible_binding(&credential, false, false);
+    let unknown = eligible_binding(&credential, false);
     assert!(matches!(unknown.state, GitHubBindingState::Unknown));
     assert_eq!(
         serde_json::to_value(unknown).unwrap(),
@@ -162,12 +196,12 @@ fn binding_requires_delivery_for_the_current_scope_generation() {
     );
     credential.key_generation = 5;
     assert!(matches!(
-        eligible_binding(&credential, true, false).state,
+        eligible_binding(&credential, true).state,
         GitHubBindingState::Unknown
     ));
     credential.delivered = false;
     assert!(matches!(
-        eligible_binding(&credential, true, false).state,
+        eligible_binding(&credential, true).state,
         GitHubBindingState::Unknown
     ));
 }

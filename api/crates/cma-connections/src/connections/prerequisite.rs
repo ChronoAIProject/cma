@@ -3,9 +3,7 @@ use std::sync::Arc;
 use cma_types::{ServiceId, SubjectId};
 
 use layer2_core::{
-    sandbox::{
-        SandboxCredentialPrerequisite, SandboxCredentialPrerequisiteError, SandboxCredentialSource,
-    },
+    sandbox::{SandboxCredentialPrerequisite, SandboxCredentialPrerequisiteError},
     trigger_domain::ServiceConnectionBroker,
 };
 
@@ -191,19 +189,4 @@ fn unavailable() -> SandboxCredentialPrerequisiteError {
     SandboxCredentialPrerequisiteError::Unavailable(
         "required connections could not be verified".into(),
     )
-}
-
-// formal: no decision — Carry the observed source variant without interpreting its payload.
-pub(super) fn credential_kind(
-    source: &SandboxCredentialSource,
-) -> crate::rules::ConnectionCredentialKind {
-    use crate::rules::ConnectionCredentialKind;
-    match source {
-        SandboxCredentialSource::Managed => ConnectionCredentialKind::Managed,
-        SandboxCredentialSource::ManagedConnection { .. } => {
-            ConnectionCredentialKind::ManagedConnection
-        }
-        SandboxCredentialSource::Provided { .. } => ConnectionCredentialKind::Provided,
-        SandboxCredentialSource::Binding { .. } => ConnectionCredentialKind::Binding,
-    }
 }
