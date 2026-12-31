@@ -71,7 +71,8 @@ impl AgentStore for MongoSandboxStore {
     async fn create_agent(&self, agent: Agent) -> Result<(), SandboxStoreError> {
         agent_create(
             agent.revision,
-            agent.work.resolved_skills.is_some() || !agent.work.live_skills.is_empty(),
+            agent.work.resolved_skills.is_some(),
+            agent.work.live_skills.len(),
             agent.conversation.last_seq,
         )
         .map_err(|refusal| match refusal {

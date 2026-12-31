@@ -252,9 +252,12 @@ pub fn validate_agent_record(
     (repairs.bind_first_message)(document, &mut agent)?;
     operation::hydrate(document, &mut agent)?;
     if let Some(timeout) = &agent.conversation.turn_timeout {
-        turn_policy(timeout.validate().is_ok(), || {
-            timeout.binding().matches_incarnation(&agent)
-        })
+        turn_policy(
+            timeout,
+            &agent,
+            |timeout| timeout.validate().is_ok(),
+            |timeout, agent| timeout.binding().matches_incarnation(agent),
+        )
         .map_err(|refusal| match refusal {
             TurnPolicyRefusal::Invalid => SandboxStoreError::Corrupt("invalid turn policy".into()),
             TurnPolicyRefusal::OtherIncarnation => SandboxStoreError::Conflict,
@@ -307,12 +310,13 @@ pub fn validate_agent_record(
         },
     ) || !valid_shard_projection(document, sandbox_shard_id(agent.sandbox_id.as_str()))
         || !agent_state_matches(
-            document.get("status") == Some(&status),
-            operation::work_pending(&agent),
+            document.get("status"),
+            &status,
             document.get_bool("work_pending").ok(),
-            document
-                .get("runtime_generation")
-                .map(|stored| stored == &runtime_generation),
+            operation::work_pending(&agent),
+            document.get("runtime_generation"),
+            &runtime_generation,
+            Bson::eq,
         )
         || !agent_lease_matches(
             StoredLease {
@@ -347,8 +351,9 @@ pub fn validate_agent_record(
     Ok(agent)
 }
 
-// formal: no decision — Read one lease column with its exact stored type.
-fn lease_column<'a>(document: &'a Document, field: &str) -> LeaseColumn<'a> {
+// formal: blocked — Read one lease column with its exact stored type. | MongoDB BSON Document | Preserve absence, null, string, Int64 and other driver variants. | agent_records::agent_columns_preserve_every_bson_type
+#[doc(hidden)]
+pub fn lease_column<'a>(document: &'a Document, field: &str) -> LeaseColumn<'a> {
     match document.get(field) {
         None => LeaseColumn::Missing,
         Some(Bson::Null) => LeaseColumn::Null,
@@ -390,13 +395,18 @@ pub async fn classify_agent_miss(
 fn valid_shard_projection(document: &Document, bucket: u16) -> bool {
     // Historical rows remain readable before backfill. Scoped work requires
     // the persisted bucket in its query and cannot claim a missing shard.
-    let stored = match document.get("shard_id") {
+    stored_shard_matches(shard_column(document.get("shard_id")), bucket)
+}
+
+// formal: blocked — Read the shard column in its stored BSON width. | MongoDB BSON | Preserve the exact integer width, missing field and other driver variants. | agent_records::agent_columns_preserve_every_bson_type
+#[doc(hidden)]
+pub fn shard_column(stored: Option<&Bson>) -> StoredShard {
+    match stored {
         None => StoredShard::Missing,
         Some(Bson::Int32(shard)) => StoredShard::Narrow(*shard),
         Some(Bson::Int64(shard)) => StoredShard::Wide(*shard),
         Some(_) => StoredShard::Other,
-    };
-    stored_shard_matches(stored, bucket)
+    }
 }
 
 #[cfg(test)]

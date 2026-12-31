@@ -3430,6 +3430,8 @@ items = [
     "sandbox_storage::agent_records::validate_agent_record",
     "sandbox_storage::agent_records::agent_replacement_fields",
     "sandbox_storage::agent_records::classify_agent_miss",
+    "sandbox_storage::agent_records::lease_column",
+    "sandbox_storage::agent_records::shard_column",
     "sandbox_storage::agent_records::rules",
     "sandbox_storage::agent_records::rules::AgentTexts",
     "sandbox_storage::agent_records::rules::AgentTexts::id",

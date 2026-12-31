@@ -59,30 +59,35 @@ pub fn check_stored_shard() {
 }
 
 pub fn check_agent_state(pending: bool) {
-    let same = agent_state_matches(true, pending, Some(pending), Some(true));
-    let older = agent_state_matches(true, pending, Some(pending), None);
-    let status = agent_state_matches(false, pending, Some(pending), Some(true));
-    let hint = agent_state_matches(true, pending, Some(!pending), Some(true));
-    let absent = agent_state_matches(true, pending, None, Some(true));
-    let generation = agent_state_matches(true, pending, Some(pending), Some(false));
-    assert(same && older && !status && !hint && !absent && !generation); // checks agent_state_rule with agent_records_client::check_agent_state in agent_records::only_the_runtime_generation_may_be_missing
+    let equal = |a: &i64, b: &i64| -> (same: bool) ensures same == (*a == *b) { *a == *b };
+    let same = agent_state_matches(Some(&2), &2, Some(pending), pending, Some(&9), &9, equal);
+    let older = agent_state_matches(Some(&2), &2, Some(pending), pending, None, &9, equal);
+    let status = agent_state_matches(Some(&9), &2, Some(pending), pending, Some(&9), &9, equal);
+    let absent_status = agent_state_matches(None, &2, Some(pending), pending, Some(&9), &9, equal);
+    let hint = agent_state_matches(Some(&2), &2, Some(!pending), pending, Some(&9), &9, equal);
+    let absent = agent_state_matches(Some(&2), &2, None, pending, Some(&9), &9, equal);
+    let generation = agent_state_matches(Some(&2), &2, Some(pending), pending, Some(&2), &9, equal);
+    assert(same && older && !status && !absent_status && !hint && !absent && !generation); // checks agent_state_rule with agent_records_client::check_agent_state in agent_records::only_the_runtime_generation_may_be_missing
 }
 
 pub fn check_turn_policy() {
-    let own = turn_policy(true, || -> (same: bool) ensures same { true });
-    let other = turn_policy(true, || -> (same: bool) ensures !same { false });
-    let invalid = turn_policy(false, || -> (same: bool) ensures same { true });
+    let valid = |timeout: &u32| -> (ok: bool) ensures ok == (*timeout > 0) { *timeout > 0 };
+    let same = |timeout: &u32, agent: &u32| -> (own: bool) ensures own == (*timeout == *agent) { *timeout == *agent };
+    let own = turn_policy(&7, &7, valid, same);
+    let other = turn_policy(&7, &8, valid, same);
+    let invalid = turn_policy(&0, &8, valid, same);
     assert(own is Ok && other == Err::<(), _>(TurnPolicyRefusal::OtherIncarnation) && invalid == Err::<(), _>(TurnPolicyRefusal::Invalid)); // checks turn_policy_rule with agent_records_client::check_turn_policy in agent_records::an_invalid_turn_policy_is_refused_before_its_incarnation
 }
 
 pub fn check_agent_create() {
-    let new = agent_create(1, false, 0);
-    let later = agent_create(2, false, 0);
-    let skilled = agent_create(1, true, 5);
-    let logged = agent_create(1, false, 5);
+    let new = agent_create(1, false, 0, 0);
+    let later = agent_create(2, false, 0, 0);
+    let resolved = agent_create(1, true, 0, 5);
+    let live = agent_create(1, false, 1, 5);
+    let logged = agent_create(1, false, 0, 5);
     let conflict = Err::<(), _>(AgentCreateRefusal::Conflict);
     let sequence = Err::<(), _>(AgentCreateRefusal::Sequence);
-    assert(new is Ok && later == conflict && skilled == conflict && logged == sequence); // checks agent_create_rule with agent_records_client::check_agent_create in agent_records::a_new_agent_starts_at_revision_one_with_an_empty_log
+    assert(new is Ok && later == conflict && resolved == conflict && live == conflict && logged == sequence); // checks agent_create_rule with agent_records_client::check_agent_create in agent_records::a_new_agent_starts_at_revision_one_with_an_empty_log
 }
 
 }

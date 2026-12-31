@@ -114,15 +114,32 @@ pub fn stored_shard_matches(stored: StoredShard, bucket: u16) -> bool {
     }
 }
 
-/// Rule — The status and the work hint are present and equal. The runtime generation may be missing, but never different.
-#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures agent_state_rule(status_equal, pending, stored_pending, generation_equal, matches)))]
-pub fn agent_state_matches(
-    status_equal: bool,
-    pending: bool,
+/// Rule — The status and work hint must equal the Agent. A missing generation stays readable.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches =>
+    requires
+        stored_status matches Some(actual) ==> strict_field_equality(equal, actual, status),
+        stored_generation matches Some(actual) ==> strict_field_equality(equal, actual, generation),
+    ensures agent_state_rule(stored_status, status, stored_pending, pending,
+        stored_generation, generation, matches),
+))]
+pub fn agent_state_matches<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    stored_status: Option<&'a T>,
+    status: &'a T,
     stored_pending: Option<bool>,
-    generation_equal: Option<bool>,
+    pending: bool,
+    stored_generation: Option<&'a T>,
+    generation: &'a T,
+    equal: F,
 ) -> bool {
-    status_equal && stored_pending == Some(pending) && !matches!(generation_equal, Some(false))
+    let status_matches = match stored_status {
+        Some(actual) => equal(actual, status),
+        None => false,
+    };
+    let generation_matches = match stored_generation {
+        Some(actual) => equal(actual, generation),
+        None => true,
+    };
+    status_matches && stored_pending == Some(pending) && generation_matches
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -132,18 +149,25 @@ pub enum TurnPolicyRefusal {
     OtherIncarnation,
 }
 
-/// Rule — A turn timeout is read only when it is valid, and then only for the Agent incarnation it was made for.
+/// Rule — Check the actual timeout before comparing its incarnation with the actual Agent.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires valid ==> same_incarnation.requires(()),
-    ensures turn_policy_rule(valid, same_incarnation, result)
+    requires
+        valid.requires((timeout,)),
+        !(valid.ensures((timeout,), true) && valid.ensures((timeout,), false)),
+        valid.ensures((timeout,), true) ==> same_incarnation.requires((timeout, agent))
+            && !(same_incarnation.ensures((timeout, agent), true)
+                && same_incarnation.ensures((timeout, agent), false)),
+    ensures turn_policy_rule(timeout, agent, valid, same_incarnation, result),
 ))]
-pub fn turn_policy<F: FnOnce() -> bool>(
-    valid: bool,
+pub fn turn_policy<'a, T, A, V: FnOnce(&'a T) -> bool, F: FnOnce(&'a T, &'a A) -> bool>(
+    timeout: &'a T,
+    agent: &'a A,
+    valid: V,
     same_incarnation: F,
 ) -> Result<(), TurnPolicyRefusal> {
-    if !valid {
+    if !valid(timeout) {
         Err(TurnPolicyRefusal::Invalid)
-    } else if same_incarnation() {
+    } else if same_incarnation(timeout, agent) {
         Ok(())
     } else {
         Err(TurnPolicyRefusal::OtherIncarnation)
@@ -158,13 +182,14 @@ pub enum AgentCreateRefusal {
 }
 
 /// Rule — A new Agent has revision one, no Skill material and an empty log. The log is judged last.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_create_rule(revision, has_skills, last_seq, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_create_rule(revision, has_resolved_skills, live_skill_count, last_seq, result)))]
 pub fn agent_create(
     revision: u64,
-    has_skills: bool,
+    has_resolved_skills: bool,
+    live_skill_count: usize,
     last_seq: u64,
 ) -> Result<(), AgentCreateRefusal> {
-    if revision != 1 || has_skills {
+    if revision != 1 || has_resolved_skills || live_skill_count != 0 {
         Err(AgentCreateRefusal::Conflict)
     } else if last_seq != 0 {
         Err(AgentCreateRefusal::Sequence)

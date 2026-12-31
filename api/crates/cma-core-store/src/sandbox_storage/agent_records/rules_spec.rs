@@ -56,31 +56,46 @@ pub open spec fn stored_shard_rule(stored: StoredShard, bucket: u16, matches: bo
     }
 }
 
-pub open spec fn agent_state_rule(
-    status_equal: bool, pending: bool, stored_pending: Option<bool>, generation_equal: Option<bool>, matches: bool,
+/// A present pair has one comparison answer and it is equality of the two values.
+#[verifier::prophetic]
+pub open spec fn strict_field_equality<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    equal: F, stored: &'a T, expected: &'a T,
 ) -> bool {
-    matches == (status_equal && stored_pending == Some(pending)
-        && (generation_equal is None || generation_equal == Some(true)))
+    &&& equal.requires((stored, expected))
+    &&& forall |same: bool| #[trigger] equal.ensures((stored, expected), same)
+        ==> same == (*stored == *expected)
+}
+
+pub open spec fn agent_state_rule<T>(
+    stored_status: Option<&T>, status: &T, stored_pending: Option<bool>, pending: bool,
+    stored_generation: Option<&T>, generation: &T, matches: bool,
+) -> bool {
+    matches <==> stored_pending == Some(pending)
+        && (stored_status matches Some(actual) && *actual == *status)
+        && (stored_generation matches Some(actual) ==> *actual == *generation)
 }
 
 #[verifier::prophetic]
-pub open spec fn turn_policy_rule<F: FnOnce() -> bool>(
-    valid: bool, same_incarnation: F, result: Result<(), TurnPolicyRefusal>,
+pub open spec fn turn_policy_rule<'a, T, A, V: FnOnce(&'a T) -> bool, F: FnOnce(&'a T, &'a A) -> bool>(
+    timeout: &'a T, agent: &'a A, valid: V, same_incarnation: F, result: Result<(), TurnPolicyRefusal>,
 ) -> bool {
     match result {
-        Ok(()) => valid && same_incarnation.ensures((), true),
-        Err(TurnPolicyRefusal::OtherIncarnation) => valid && same_incarnation.ensures((), false),
-        Err(TurnPolicyRefusal::Invalid) => !valid,
+        Ok(()) => valid.ensures((timeout,), true) && same_incarnation.ensures((timeout, agent), true),
+        Err(TurnPolicyRefusal::OtherIncarnation) => valid.ensures((timeout,), true)
+            && same_incarnation.ensures((timeout, agent), false),
+        Err(TurnPolicyRefusal::Invalid) => valid.ensures((timeout,), false),
     }
 }
 
 pub open spec fn agent_create_rule(
-    revision: u64, has_skills: bool, last_seq: u64, result: Result<(), AgentCreateRefusal>,
+    revision: u64, has_resolved_skills: bool, live_skill_count: usize, last_seq: u64,
+    result: Result<(), AgentCreateRefusal>,
 ) -> bool {
+    let pristine = revision == 1 && !has_resolved_skills && live_skill_count == 0;
     match result {
-        Ok(()) => revision == 1 && !has_skills && last_seq == 0,
-        Err(AgentCreateRefusal::Conflict) => revision != 1 || has_skills,
-        Err(AgentCreateRefusal::Sequence) => revision == 1 && !has_skills && last_seq != 0,
+        Ok(()) => pristine && last_seq == 0,
+        Err(AgentCreateRefusal::Conflict) => !pristine,
+        Err(AgentCreateRefusal::Sequence) => pristine && last_seq != 0,
     }
 }
 
