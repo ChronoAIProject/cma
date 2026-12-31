@@ -1218,3 +1218,5 @@ mod workspace_removal_child_finality;
 
 #[path = "boundary/image_update_ingress.rs"]
 mod image_update_ingress;
+#[path = "boundary/message_feedback.rs"]
+mod message_feedback;

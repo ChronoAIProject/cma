@@ -1,0 +1,5 @@
+--- a/src/message_feedback/rules.rs
++++ b/src/message_feedback/rules.rs
+@@ -350,1 +350,1 @@
+-    present[0] || present[1] || present[2] || present[3] || present[4]
++    present[0] || present[1] || present[2] || present[3]
