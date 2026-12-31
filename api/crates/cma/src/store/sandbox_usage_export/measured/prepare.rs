@@ -1,5 +1,9 @@
 use super::*;
 use crate::store::{sandbox_metric_bindings, usage_reports};
+use cma_usage::measured_replay::{
+    read_previous_measured_evidence, MeasuredReplayInput, MeasuredReplayReadError,
+    PreviousMeasuredEvidence,
+};
 use layer2_core::sandbox_metrics::{Binding, BindingKind, ProofStatus, Range};
 use layer2_core::sandbox_usage_evidence::ExpectedMinute;
 use serde::{Deserialize, Serialize};
@@ -20,7 +24,7 @@ pub(crate) struct MeasuredInput {
     pub(super) hold: Option<String>,
     pub(super) predecessor: Option<FactHead>,
     #[serde(skip)]
-    pub(super) previous_evidence: Option<super::replay::PreviousEvidence>,
+    pub(super) previous_evidence: Option<PreviousMeasuredEvidence>,
 }
 
 impl MeasuredInput {
@@ -286,8 +290,25 @@ impl CaptureStore {
             .transpose()?;
         let previous_evidence = match &predecessor {
             Some(head) => Some(
-                self.previous_measured_evidence(stream, minute, head, &mut session)
-                    .await?,
+                read_previous_measured_evidence(
+                    self,
+                    &mut session,
+                    stream,
+                    minute,
+                    head,
+                    |input: &MeasuredInput| MeasuredReplayInput {
+                        minute: input.minute,
+                        stream: &input.stream,
+                        resource: &input.resource,
+                        bindings: &input.bindings,
+                    },
+                    MeasuredInput::binding_segments,
+                )
+                .await
+                .map_err(|error| match error {
+                    MeasuredReplayReadError::Driver(error) => unavailable(error),
+                    MeasuredReplayReadError::Corrupt => corrupt(),
+                })?,
             ),
             None => None,
         };

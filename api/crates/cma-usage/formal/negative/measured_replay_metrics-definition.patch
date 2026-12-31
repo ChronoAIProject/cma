@@ -1,0 +1,5 @@
+--- a/src/measured_replay_rules_spec.rs
++++ b/src/measured_replay_rules_spec.rs
+@@ -330,1 +330,1 @@
+-    &&& (inspected > 0 ==> measured_replay_metric_passes(&previous[0], &current[0], 0, support, revokes))
++    &&& (inspected > 1 ==> measured_replay_metric_passes(&previous[0], &current[0], 0, support, revokes))

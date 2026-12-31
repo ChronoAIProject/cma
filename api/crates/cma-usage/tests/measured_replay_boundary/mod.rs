@@ -601,3 +601,71 @@ fn sample_replay_requires_the_original_stored_segment() {
     assert!(!replay_retains_samples(&[], &old, &[], &[], 2));
     assert!(replay_retains_samples(&[], &old, &[], &[], 1));
 }
+
+#[test]
+fn refresh_probe_decodes_both_actual_coverage_fields() {
+    use cma_usage::measured_replay_rules::{
+        measured_replay_probe, MeasuredRefreshMetric, MeasuredReplayMetricInput,
+    };
+
+    let valid = MeasuredReplayMetricInput {
+        coverage: b"+0007",
+        quantity: Some("unchanged"),
+    };
+    let invalid = MeasuredReplayMetricInput {
+        coverage: b"7x",
+        quantity: Some("unchanged"),
+    };
+    let lower = MeasuredReplayMetricInput {
+        coverage: b"6",
+        quantity: Some("unchanged"),
+    };
+    assert_eq!(
+        measured_replay_probe(&valid, &valid),
+        Some(MeasuredRefreshMetric::CheckSupport)
+    );
+    assert_eq!(
+        measured_replay_probe(&valid, &lower),
+        Some(MeasuredRefreshMetric::RequireInvalidation)
+    );
+    assert_eq!(measured_replay_probe(&valid, &invalid), None);
+    assert_eq!(measured_replay_probe(&invalid, &valid), None);
+}
+
+#[test]
+fn refresh_keeps_first_failure_and_only_requests_needed_evidence() {
+    use cma_usage::measured_replay_rules::{
+        measured_replay_metrics, MeasuredReplayMetricFailure, MeasuredReplayMetricInput,
+    };
+    use std::cell::RefCell;
+
+    let input = |coverage: &'static [u8]| MeasuredReplayMetricInput {
+        coverage,
+        quantity: Some("quantity"),
+    };
+    let previous = [input(&b"7"[..]), input(&b"invalid"[..]), input(&b"7"[..])];
+    let current = [input(&b"6"[..]), input(&b"7"[..]), input(&b"7"[..])];
+    let calls = RefCell::new(Vec::new());
+    let support = |metric| {
+        calls.borrow_mut().push(("support", metric));
+        false
+    };
+    let recorded = &calls;
+    let revoke = move |allowed| {
+        move |metric| {
+            recorded.borrow_mut().push(("revoke", metric));
+            allowed
+        }
+    };
+    assert_eq!(
+        measured_replay_metrics(&previous, &current, support, revoke(false)),
+        Err(MeasuredReplayMetricFailure::EvidenceLoss(0)),
+    );
+    assert_eq!(calls.borrow().as_slice(), &[("revoke", 0)]);
+    calls.borrow_mut().clear();
+    assert_eq!(
+        measured_replay_metrics(&previous, &current, support, revoke(true)),
+        Err(MeasuredReplayMetricFailure::Corrupt(1)),
+    );
+    assert_eq!(calls.borrow().as_slice(), &[("revoke", 0)]);
+}

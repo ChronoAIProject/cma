@@ -10,6 +10,9 @@ use cma_usage::{
         replay_has_sample_successor, replay_observation_covered, replay_retains_physical,
         replay_retains_samples, replay_sample_point, replay_sample_ranges, replay_sample_row_covered,
         replay_sample_span_covered, replay_sample_successor, replay_support_successor_rule,
+        measured_replay_metric_passes, measured_replay_metrics, measured_replay_metrics_rule, measured_replay_decimal_rule,
+        measured_replay_probe, measured_replay_probe_rule, MeasuredRefreshMetric,
+        MeasuredReplayMetricFailure, MeasuredReplayMetricInput,
         MeasuredPhysicalSupport, MeasuredRetainedSample, MeasuredSampleSpan,
         MeasuredReplayManifest, MeasuredReplayTarget,
     },
@@ -364,6 +367,71 @@ pub fn even_an_empty_sample_must_refer_to_a_retained_segment() {
     let wrong = replay_retains_samples(absent, &old, &[], &[], 2);
     let ignored = replay_retains_samples(absent, &old, &[], &[], 1);
     assert(!wrong && ignored); // checks replay_retains_samples_rule as replay_retains_samples with measured_replay_rules::even_an_empty_sample_must_refer_to_a_retained_segment in measured_replay_boundary::sample_replay_requires_the_original_stored_segment
+}
+
+fn no_metric_evidence(_: usize) -> (evidence: bool)
+    ensures !evidence
+{
+    false
+}
+
+pub fn malformed_coverage_cannot_admit_the_metric() {
+    let valid = [b'7'];
+    let invalid = [b'x'];
+    let old = MeasuredReplayMetricInput { coverage: &valid, quantity: None };
+    let corrupt = MeasuredReplayMetricInput { coverage: &invalid, quantity: None };
+    let accepted = measured_replay_probe(&old, &old);
+    let refused = measured_replay_probe(&old, &corrupt);
+    proof {
+        assert(valid@ =~= seq![b'7']);
+        assert(invalid@ =~= seq![b'x']);
+        reveal_with_fuel(decimal_prefix, 3);
+        assert(decimal_prefix(valid@.subrange(0, 1)) == 7);
+        assert forall |i: int| 0 <= i <= 1 implies
+            #[trigger] decimal_prefix(valid@.subrange(0, i)) <= u128::MAX by {
+            if i == 0 {
+                assert(valid@.subrange(0, i) =~= Seq::<u8>::empty());
+            } else {
+                assert(i == 1);
+            }
+        }
+        assert(measured_replay_decimal_rule(valid@, Some(7)));
+        assert(!measured_replay_decimal_rule(valid@, None));
+        assert(measured_replay_decimal_rule(invalid@, None));
+        assert forall |amount: u128| #[trigger] measured_replay_decimal_rule(valid@, Some(amount))
+            implies amount == 7 by {}
+        assert forall |amount: u128| !#[trigger] measured_replay_decimal_rule(invalid@, Some(amount)) by {}
+    }
+    assert((accepted matches Some(reason) && reason is Retained) && refused.is_none()); // checks measured_replay_probe_rule as measured_replay_probe with measured_replay_rules::malformed_coverage_cannot_admit_the_metric in measured_replay_boundary::refresh_probe_decodes_both_actual_coverage_fields
+}
+
+pub fn later_corruption_cannot_overtake_the_first_corrupt_metric() {
+    let valid = [b'7'];
+    let invalid = [b'x'];
+    let previous = [
+        MeasuredReplayMetricInput { coverage: &invalid, quantity: None },
+        MeasuredReplayMetricInput { coverage: &invalid, quantity: None },
+        MeasuredReplayMetricInput { coverage: &valid, quantity: None },
+    ];
+    let current = [
+        MeasuredReplayMetricInput { coverage: &valid, quantity: None },
+        MeasuredReplayMetricInput { coverage: &valid, quantity: None },
+        MeasuredReplayMetricInput { coverage: &valid, quantity: None },
+    ];
+    let result = measured_replay_metrics(&previous, &current, no_metric_evidence, no_metric_evidence);
+    proof {
+        assert(previous@[0].coverage@[0] == b'x');
+        assert(measured_replay_decimal_rule(previous@[0].coverage@, None));
+        assert forall |value: u128| !#[trigger] measured_replay_decimal_rule(previous@[0].coverage@, Some(value)) by {}
+        assert forall |probe: MeasuredRefreshMetric|
+            !#[trigger] measured_replay_probe_rule(&previous@[0], &current@[0], Some(probe)) by {}
+        assert(!measured_replay_metric_passes(
+            &previous@[0], &current@[0], 0, no_metric_evidence, no_metric_evidence,
+        ));
+        assert(measured_replay_metrics_rule(previous@, current@, no_metric_evidence, no_metric_evidence, result));
+
+    }
+    assert(result matches Err(MeasuredReplayMetricFailure::Corrupt(0usize))); // checks measured_replay_metrics_rule as measured_replay_metrics with measured_replay_rules::later_corruption_cannot_overtake_the_first_corrupt_metric in measured_replay_boundary::refresh_keeps_first_failure_and_only_requests_needed_evidence
 }
 
 }

@@ -114,7 +114,6 @@ mod records {
     }
 }
 mod repair;
-mod replay;
 mod transaction;
 pub(crate) use bridge::retain_binding_bridge;
 pub(crate) use cli::run_repair_command;

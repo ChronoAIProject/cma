@@ -7,13 +7,15 @@ use crate::{
     measured_export_records::{FactHead, MeasuredStream},
     measured_freeze::MeasuredManifest,
     measured_replay_rules::{
-        measured_bindings_invalidated, measured_replay_scope, replay_retains_physical,
-        replay_retains_samples, replay_sample_key, MeasuredPhysicalSupport,
-        MeasuredReplayAssignment, MeasuredReplayBinding, MeasuredReplayManifest,
-        MeasuredReplaySegment, MeasuredReplayTarget, MeasuredRetainedSample, MeasuredSampleSpan,
+        measured_bindings_invalidated, measured_refresh_stage, measured_replay_metrics,
+        measured_replay_scope, replay_retains_physical, replay_retains_samples, replay_sample_key,
+        MeasuredPhysicalSupport, MeasuredRefreshStage, MeasuredReplayAssignment,
+        MeasuredReplayBinding, MeasuredReplayManifest, MeasuredReplayMetricFailure,
+        MeasuredReplayMetricInput, MeasuredReplaySegment, MeasuredReplayTarget,
+        MeasuredRetainedSample, MeasuredSampleSpan,
     },
     sandbox_metrics::{Binding, BindingKind, ProofStatus, Range},
-    sandbox_usage_evidence::{MeasuredMinute, ObservedSupport},
+    sandbox_usage_evidence::{FrozenMeasuredMinute, MeasuredMinute, ObservedSupport},
 };
 use mongodb::{bson::doc, ClientSession};
 use serde::de::DeserializeOwned;
@@ -184,7 +186,7 @@ fn project_replay_assignment(binding: &Binding) -> MeasuredReplayAssignment<'_> 
     }
 }
 
-// formal: core — Preserve the original identity and clip the verified binding interval to the current window. | range::Range::intersect
+// formal: core — Preserve the original identity and clip the verified binding interval to the current window. | sandbox_metrics::aggregate_rules::binding_bounds
 fn project_physical_support<'a>(
     id: &'a str,
     binding: &'a Binding,
@@ -278,4 +280,80 @@ pub fn retains_measured_samples(
         .collect();
     observations.sort_by_key(|span| span.range.from);
     replay_retains_samples(&segments, &previous, &current, &observations, metric)
+}
+
+pub struct MeasuredRefreshInput<'a> {
+    pub stream: &'a MeasuredStream,
+    pub minute: u64,
+    pub predecessor: Option<&'a FactHead<ResourceSnapshot>>,
+    pub previous: Option<&'a PreviousMeasuredEvidence>,
+    pub bindings: &'a [Binding],
+    pub frozen: Option<&'a FrozenMeasuredMinute>,
+    pub complete: bool,
+}
+
+// formal: core — Pass all three actual metric pairs and the live binding and observation checks to the ordered refresh rule. | measured_replay_rules::measured_replay_metrics
+pub fn measured_refresh_hold(
+    input: MeasuredRefreshInput<'_>,
+    current_support: impl FnOnce() -> Vec<(String, Binding)>,
+) -> Result<Option<String>, MeasuredReplayReadError> {
+    let (previous, frozen) = match measured_refresh_stage(
+        input.predecessor,
+        input.previous,
+        input.complete,
+        input.frozen,
+    ) {
+        MeasuredRefreshStage::Initial => return Ok(None),
+        MeasuredRefreshStage::Corrupt => return Err(MeasuredReplayReadError::Corrupt),
+        MeasuredRefreshStage::Unavailable => return Ok(Some("refresh_source_unavailable".into())),
+        MeasuredRefreshStage::Compare { previous, frozen } => (previous, frozen),
+    };
+    let observations = frozen
+        .observed_support()
+        .map_err(|_| MeasuredReplayReadError::Corrupt)?;
+    let current = frozen.fact();
+    let current_support = current_support();
+    let previous_metrics =
+        previous
+            .fact
+            .metrics
+            .each_ref()
+            .map(|metric| MeasuredReplayMetricInput {
+                coverage: metric.covered_binding_ms.as_bytes(),
+                quantity: metric.quantity.as_deref(),
+            });
+    let current_metrics = current
+        .metrics
+        .each_ref()
+        .map(|metric| MeasuredReplayMetricInput {
+            coverage: metric.covered_binding_ms.as_bytes(),
+            quantity: metric.quantity.as_deref(),
+        });
+    let result = measured_replay_metrics(
+        &previous_metrics,
+        &current_metrics,
+        |metric| {
+            let window = Range {
+                from: input.minute,
+                to: input.minute + 60,
+            };
+            retains_measured_physical(
+                &previous.support,
+                &current_support,
+                input.stream,
+                window,
+                metric,
+            ) && retains_measured_samples(previous, &current_support, &observations, window, metric)
+        },
+        |metric| {
+            invalidates_measured_bindings(&previous.bindings, input.bindings, input.stream, metric)
+        },
+    );
+    match result {
+        Ok(()) => Ok(None),
+        Err(MeasuredReplayMetricFailure::Corrupt(_)) => Err(MeasuredReplayReadError::Corrupt),
+        Err(MeasuredReplayMetricFailure::EvidenceLoss(_)) => {
+            Ok(Some("refresh_evidence_incomplete".into()))
+        }
+    }
 }

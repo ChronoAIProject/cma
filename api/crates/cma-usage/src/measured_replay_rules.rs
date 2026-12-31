@@ -874,3 +874,75 @@ pub fn replay_retains_samples(
     ::vstd::prelude::proof! { assert(old@.take(i as int) =~= old@); }
     true
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MeasuredReplayMetricInput<'a> {
+    pub coverage: &'a [u8],
+    pub quantity: Option<&'a str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum MeasuredReplayMetricFailure {
+    Corrupt(usize),
+    EvidenceLoss(usize),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures measured_replay_probe_rule(previous, current, result)
+))]
+pub fn measured_replay_probe(
+    previous: &MeasuredReplayMetricInput<'_>,
+    current: &MeasuredReplayMetricInput<'_>,
+) -> Option<MeasuredRefreshMetric> {
+    let previous_coverage = measured_replay_decimal(previous.coverage)?;
+    let current_coverage = measured_replay_decimal(current.coverage)?;
+    Some(measured_refresh_metric(
+        previous_coverage,
+        current_coverage,
+        previous.quantity,
+        current.quantity,
+    ))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires
+        forall |i: usize| i < 3 ==> support.requires((i,)),
+        forall |i: usize| i < 3 ==> revokes.requires((i,)),
+    ensures measured_replay_metrics_rule(previous@, current@, support, revokes, result)
+))]
+pub fn measured_replay_metrics<Support: Fn(usize) -> bool, Revokes: Fn(usize) -> bool>(
+    previous: &[MeasuredReplayMetricInput<'_>; 3],
+    current: &[MeasuredReplayMetricInput<'_>; 3],
+    support: Support,
+    revokes: Revokes,
+) -> Result<(), MeasuredReplayMetricFailure> {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= 3,
+            previous@.len() == 3,
+            current@.len() == 3,
+            forall |j: usize| j < 3 ==> support.requires((j,)),
+            forall |j: usize| j < 3 ==> revokes.requires((j,)),
+            i > 0 ==> measured_replay_metric_passes(&previous@[0], &current@[0], 0, support, revokes),
+            i > 1 ==> measured_replay_metric_passes(&previous@[1], &current@[1], 1, support, revokes),
+            i > 2 ==> measured_replay_metric_passes(&previous@[2], &current@[2], 2, support, revokes),
+        decreases 3 - i,
+    ))]
+    while i < 3 {
+        let Some(probe) = measured_replay_probe(&previous[i], &current[i]) else {
+            return Err(MeasuredReplayMetricFailure::Corrupt(i));
+        };
+        let retained = match probe {
+            MeasuredRefreshMetric::Retained => true,
+            MeasuredRefreshMetric::CheckSupport => support(i),
+            MeasuredRefreshMetric::RequireInvalidation => false,
+        };
+        if !retained && !revokes(i) {
+            return Err(MeasuredReplayMetricFailure::EvidenceLoss(i));
+        }
+        i += 1;
+    }
+    Ok(())
+}

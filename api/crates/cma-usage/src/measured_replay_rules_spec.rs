@@ -291,4 +291,55 @@ pub open spec fn replay_observation_covered_rule(
     covered == replay_sample_row_covered(retained, old, current, observations)
 }
 
+pub open spec fn measured_replay_probe_rule(
+    previous: &MeasuredReplayMetricInput<'_>, current: &MeasuredReplayMetricInput<'_>,
+    outcome: Option<MeasuredRefreshMetric>,
+) -> bool {
+    match outcome {
+        None => measured_replay_decimal_rule(previous.coverage@, None)
+            || measured_replay_decimal_rule(current.coverage@, None),
+        Some(outcome) => exists |old: u128, new: u128|
+            #[trigger] measured_replay_decimal_rule(previous.coverage@, Some(old))
+            && #[trigger] measured_replay_decimal_rule(current.coverage@, Some(new))
+            && measured_refresh_metric_rule(old, new, previous.quantity, current.quantity, outcome),
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn measured_replay_metric_passes<Support: Fn(usize) -> bool, Revokes: Fn(usize) -> bool>(
+    previous: &MeasuredReplayMetricInput<'_>, current: &MeasuredReplayMetricInput<'_>,
+    metric: usize, support: Support, revokes: Revokes,
+) -> bool {
+    exists |probe: MeasuredRefreshMetric| #[trigger] measured_replay_probe_rule(previous, current, Some(probe))
+        && (probe is Retained
+            || probe is CheckSupport && support.ensures((metric,), true)
+            || (probe is RequireInvalidation || probe is CheckSupport && support.ensures((metric,), false))
+                && revokes.ensures((metric,), true))
+}
+
+#[verifier::prophetic]
+pub open spec fn measured_replay_metrics_rule<Support: Fn(usize) -> bool, Revokes: Fn(usize) -> bool>(
+    previous: Seq<MeasuredReplayMetricInput<'_>>, current: Seq<MeasuredReplayMetricInput<'_>>,
+    support: Support, revokes: Revokes, result: Result<(), MeasuredReplayMetricFailure>,
+) -> bool {
+    let inspected = match result {
+        Ok(()) => 3,
+        Err(MeasuredReplayMetricFailure::Corrupt(metric)) |
+            Err(MeasuredReplayMetricFailure::EvidenceLoss(metric)) => metric,
+    };
+    &&& (inspected > 0 ==> measured_replay_metric_passes(&previous[0], &current[0], 0, support, revokes))
+    &&& (inspected > 1 ==> measured_replay_metric_passes(&previous[1], &current[1], 1, support, revokes))
+    &&& (inspected > 2 ==> measured_replay_metric_passes(&previous[2], &current[2], 2, support, revokes))
+    &&& match result {
+        Ok(()) => true,
+        Err(MeasuredReplayMetricFailure::Corrupt(metric)) => metric < 3
+            && measured_replay_probe_rule(&previous[metric as int], &current[metric as int], None),
+        Err(MeasuredReplayMetricFailure::EvidenceLoss(metric)) => metric < 3
+            && exists |probe: MeasuredRefreshMetric|
+                #[trigger] measured_replay_probe_rule(&previous[metric as int], &current[metric as int], Some(probe))
+                && (probe is RequireInvalidation || probe is CheckSupport && support.ensures((metric,), false))
+                && revokes.ensures((metric,), false),
+    }
+}
+
 }

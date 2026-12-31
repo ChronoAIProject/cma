@@ -220,3 +220,69 @@ fn refresh_revocation_projects_the_retained_and_current_storage_fields() {
         2
     ));
 }
+
+#[test]
+fn refresh_checks_retained_evidence_before_requesting_current_segments() {
+    use cma_usage::measured_replay::{measured_refresh_hold, MeasuredRefreshInput};
+    use std::cell::Cell;
+
+    let stream = stream();
+    let manifest = manifest(&stream, 60);
+    let (bytes, head) = encode(&manifest);
+    let previous =
+        decode_previous_measured_evidence(&bytes, &stream, 60, &head, fields, |_| Vec::new())
+            .unwrap();
+    let input = || MeasuredRefreshInput {
+        stream: &stream,
+        minute: 60,
+        predecessor: None,
+        previous: None,
+        bindings: &[],
+        frozen: manifest.frozen.as_ref(),
+        complete: false,
+    };
+    let unexpected = || panic!("current segments must not be read before refresh comparison");
+    assert_eq!(measured_refresh_hold(input(), unexpected).unwrap(), None);
+    assert!(matches!(
+        measured_refresh_hold(
+            MeasuredRefreshInput {
+                predecessor: Some(&head),
+                ..input()
+            },
+            unexpected,
+        ),
+        Err(MeasuredReplayReadError::Corrupt)
+    ));
+    assert_eq!(
+        measured_refresh_hold(
+            MeasuredRefreshInput {
+                predecessor: Some(&head),
+                previous: Some(&previous),
+                ..input()
+            },
+            unexpected,
+        )
+        .unwrap()
+        .as_deref(),
+        Some("refresh_source_unavailable"),
+    );
+
+    let calls = Cell::new(0);
+    assert_eq!(
+        measured_refresh_hold(
+            MeasuredRefreshInput {
+                predecessor: Some(&head),
+                previous: Some(&previous),
+                complete: true,
+                ..input()
+            },
+            || {
+                calls.set(calls.get() + 1);
+                Vec::new()
+            },
+        )
+        .unwrap(),
+        None,
+    );
+    assert_eq!(calls.get(), 1);
+}

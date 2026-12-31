@@ -1,0 +1,5 @@
+--- a/src/measured_replay_rules.rs
++++ b/src/measured_replay_rules.rs
+@@ -899,1 +899,1 @@
+-    let current_coverage = measured_replay_decimal(current.coverage)?;
++    let current_coverage = measured_replay_decimal(previous.coverage)?;
