@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1433,3 +1433,3 @@
+     ) -> bool {
+-        let authorized = caller is Some && (!mutation || credential is Some);
++        let authorized = caller is Some && (mutation || credential is Some);
+         match result {

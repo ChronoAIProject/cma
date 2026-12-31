@@ -21,13 +21,17 @@ pub struct V2QueuedInputItem {
     pub send_now_eligible: Option<bool>,
 }
 impl V2QueuedInputItem {
+    // formal: core — Expose only the selected optional eligibility for this queued item. | replay_rules::queued_eligibility
     pub(super) fn observed(value: QueuedInputView, send_now: bool) -> Self {
         Self {
             response: value.response.into(),
             command_revision: value.command_revision,
             text: value.text,
             editable: value.editable,
-            send_now_eligible: send_now.then_some(value.send_now_eligible),
+            send_now_eligible: crate::replay_rules::queued_eligibility(
+                send_now,
+                value.send_now_eligible,
+            ),
         }
     }
 }

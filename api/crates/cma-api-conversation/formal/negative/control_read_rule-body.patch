@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2942,3 +2942,3 @@
+ ) -> ControlRead {
+-    if caller.is_none() || (mutation && credential.is_none()) {
++    if caller.is_none() || (!mutation && credential.is_none()) {
+         ControlRead::Unauthenticated

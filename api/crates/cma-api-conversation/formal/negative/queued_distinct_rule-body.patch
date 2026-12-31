@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3021,3 +3021,3 @@
+ pub fn queued_distinct(source: &str, active: &str) -> bool {
+-    source != active
++    source == active
+ }

@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1497,3 +1497,3 @@
+             None => kind is Decoded,
+-            Some(code) => (code == 400 && kind is Json) || (code == 422 && kind is Data),
++            Some(code) => (code == 400 && kind is Json) || (code == 400 && kind is Data),
+         }

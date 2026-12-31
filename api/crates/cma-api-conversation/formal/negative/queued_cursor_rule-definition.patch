@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1487,3 +1487,3 @@
+     pub open spec fn queued_cursor_rule(last: Option<u64>, next: Option<u64>) -> Option<u64> {
+-        match next { None => None, Some(_) => last }
++        match next { None => None, Some(_) => next }
+     }

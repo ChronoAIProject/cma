@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1469,3 +1469,3 @@
+     pub open spec fn control_origin_rule(command: ControlCommand) -> bool {
+-        command is ResolveApproval
++        command is Cancel
+     }

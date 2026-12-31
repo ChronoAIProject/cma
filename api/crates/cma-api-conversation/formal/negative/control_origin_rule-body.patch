@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3015,3 +3015,3 @@
+ pub fn control_origin(command: ControlCommand) -> bool {
+-    matches!(command, ControlCommand::ResolveApproval)
++    matches!(command, ControlCommand::Cancel)
+ }

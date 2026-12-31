@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2991,3 +2991,3 @@
+ pub fn control_coordinates(turn: u64, revision: u64, agent: &str, response: &str) -> ControlCoordinates {
+-    if !(1..=i64::MAX as u64).contains(&turn) {
++    if !(0..=i64::MAX as u64).contains(&turn) {
+         ControlCoordinates::Turn

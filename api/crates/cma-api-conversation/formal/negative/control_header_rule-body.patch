@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2954,3 +2954,3 @@
+ pub fn control_header(first: Option<&[u8]>, second: Option<&[u8]>) -> bool {
+-    first.is_some() && second.is_none()
++    first.is_some() && second.is_some()
+ }

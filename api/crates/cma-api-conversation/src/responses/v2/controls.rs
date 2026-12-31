@@ -34,6 +34,7 @@ type Auth = Result<AuthenticatedResourceCaller, crate::auth::NotAuthenticated>;
 pub(super) struct NoQuery {}
 pub(super) type QueryResult = Result<Query<NoQuery>, axum::extract::rejection::QueryRejection>;
 
+// formal: no decision — Render the fixed query refusal.
 pub(super) fn query_error() -> Response {
     response_error::field(
         "query",
@@ -42,15 +43,33 @@ pub(super) fn query_error() -> Response {
     )
 }
 
+// formal: core — Map the original JSON extraction outcome before applying the route-specific error text. | replay_rules::control_body
+pub(super) fn decode_control<T>(
+    body: Result<Json<T>, axum::extract::rejection::JsonRejection>,
+) -> Result<T, u16> {
+    use crate::replay_rules::{control_body, ControlBodyKind};
+    let kind = match &body {
+        Ok(_) => ControlBodyKind::Decoded,
+        Err(axum::extract::rejection::JsonRejection::JsonDataError(_)) => ControlBodyKind::Data,
+        Err(_) => ControlBodyKind::Json,
+    };
+    match control_body(kind) {
+        None => Ok(body.expect("decoded control body").0),
+        Some(status) => Err(status),
+    }
+}
+
+// formal: core — Preserve the Axum data and JSON refusal classes. | replay_rules::control_body
 pub(super) fn decode_body(
     body: Result<Json<V2ResponseControlRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Result<V2ResponseControlRequest, Box<Response>> {
-    match body {
-        Ok(Json(body)) => Ok(body),
-        Err(axum::extract::rejection::JsonRejection::JsonDataError(_)) => {
-            Err(Box::new(response_error::field("body", "invalid_control_request",
-                "Supply only turn_sequence, expected_agent_revision and a supported control command.")))
-        }
+    match decode_control(body) {
+        Ok(body) => Ok(body),
+        Err(422) => Err(Box::new(response_error::field(
+            "body",
+            "invalid_control_request",
+            "Supply only turn_sequence, expected_agent_revision and a supported control command.",
+        ))),
         Err(_) => Err(Box::new(response_error::error(
             StatusCode::BAD_REQUEST,
             "invalid_json",
@@ -65,6 +84,7 @@ pub(super) fn decode_body(
         ("Prefer" = Option<String>, Header, description = "Use cma-send-now to request support for sending queued input now.")),
     responses((status = 200, body = V2ResponseControls), (status = 401, body = serde_json::Value), (status = 403, body = serde_json::Value),
         (status = 404, body = serde_json::Value), (status = 422, body = serde_json::Value), (status = 503, body = serde_json::Value)))]
+// formal: core — Read control eligibility for the selected Agent and response. | replay_rules::control_read
 pub(super) async fn observe(
     State(state): State<ResponsesV2State>,
     auth: Auth,
@@ -73,12 +93,23 @@ pub(super) async fn observe(
     headers: HeaderMap,
     query: QueryResult,
 ) -> Response {
+    match crate::replay_rules::control_read(
+        auth.as_ref().ok(),
+        auth.as_ref()
+            .ok()
+            .and_then(|value| value.credential.as_ref()),
+        false,
+        query.as_ref().ok(),
+    ) {
+        crate::replay_rules::ControlRead::Unauthenticated => {
+            return response_error::unauthenticated()
+        }
+        crate::replay_rules::ControlRead::Query => return query_error(),
+        crate::replay_rules::ControlRead::Permit => {}
+    }
     let Ok(auth) = auth else {
         return response_error::unauthenticated();
     };
-    if query.is_err() {
-        return query_error();
-    }
     match state
         .commands
         .observe_response_controls_with_opening(
@@ -108,6 +139,7 @@ pub(super) async fn observe(
     responses((status = 202, body = V2ResponseControl), (status = 400, body = serde_json::Value), (status = 401, body = serde_json::Value),
         (status = 403, description = "For resolve_approval, approval_requires_external_caller. Ask the owner to sign in or an authorized agent outside this Sandbox to answer.", body = serde_json::Value), (status = 404, body = serde_json::Value), (status = 409, body = serde_json::Value),
         (status = 422, body = serde_json::Value), (status = 429, body = serde_json::Value), (status = 503, body = serde_json::Value)))]
+// formal: core — Check the selected caller and approval origin before control admission. | replay_rules::control_origin
 pub(super) async fn submit(
     State(state): State<ResponsesV2State>,
     auth: Auth,
@@ -116,15 +148,26 @@ pub(super) async fn submit(
     query: QueryResult,
     body: Result<Json<V2ResponseControlRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
+    match crate::replay_rules::control_read(
+        auth.as_ref().ok(),
+        auth.as_ref()
+            .ok()
+            .and_then(|value| value.credential.as_ref()),
+        true,
+        query.as_ref().ok(),
+    ) {
+        crate::replay_rules::ControlRead::Unauthenticated => {
+            return response_error::unauthenticated()
+        }
+        crate::replay_rules::ControlRead::Query => return query_error(),
+        crate::replay_rules::ControlRead::Permit => {}
+    }
     let Ok(auth) = auth else {
         return response_error::unauthenticated();
     };
     let Some(credential) = auth.credential.as_ref() else {
         return response_error::unauthenticated();
     };
-    if query.is_err() {
-        return query_error();
-    }
     let body = match decode_body(body) {
         Ok(body) => body,
         Err(response) => return *response,
@@ -133,10 +176,14 @@ pub(super) async fn submit(
         Ok(value) => value,
         Err(value) => return *value,
     };
-    if matches!(
-        submission.command,
-        layer2_core::sandbox::agent_io::AgentCommand::AnswerApproval { .. }
-    ) {
+    use crate::replay_rules::{control_origin, ControlCommand};
+    use layer2_core::sandbox::agent_io::AgentCommand;
+    let command = match &submission.command {
+        AgentCommand::AnswerApproval { .. } => ControlCommand::ResolveApproval,
+        AgentCommand::Steer { .. } => ControlCommand::Steer,
+        _ => ControlCommand::Cancel,
+    };
+    if control_origin(command) {
         if let Err(value) = state
             .reads
             .check_approval_origin(
@@ -168,18 +215,30 @@ pub(super) async fn submit(
     params(("command_id" = String, Path)), responses((status = 200, body = V2CommandStatus),
         (status = 401, body = serde_json::Value), (status = 403, body = serde_json::Value), (status = 404, body = serde_json::Value),
         (status = 422, body = serde_json::Value), (status = 503, body = serde_json::Value)))]
+// formal: core — Read the command status under the selected caller. | replay_rules::control_read
 pub(super) async fn status(
     State(state): State<ResponsesV2State>,
     auth: Auth,
     Path(command_id): Path<String>,
     query: QueryResult,
 ) -> Response {
+    match crate::replay_rules::control_read(
+        auth.as_ref().ok(),
+        auth.as_ref()
+            .ok()
+            .and_then(|value| value.credential.as_ref()),
+        false,
+        query.as_ref().ok(),
+    ) {
+        crate::replay_rules::ControlRead::Unauthenticated => {
+            return response_error::unauthenticated()
+        }
+        crate::replay_rules::ControlRead::Query => return query_error(),
+        crate::replay_rules::ControlRead::Permit => {}
+    }
     let Ok(auth) = auth else {
         return response_error::unauthenticated();
     };
-    if query.is_err() {
-        return query_error();
-    }
     match state
         .commands
         .command_status(

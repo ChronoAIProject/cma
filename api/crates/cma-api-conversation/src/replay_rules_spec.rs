@@ -1,4 +1,6 @@
 verus! {
+    use vstd::string::StringSliceAdditionalSpecFns;
+
     pub open spec fn percent_triplet_at(bytes: Seq<u8>, index: int) -> bool {
         let following = |byte: u8| b'0' <= byte <= b'9' || b'A' <= byte <= b'F' || b'a' <= byte <= b'f';
         bytes[index] != b'%' ||
@@ -1426,5 +1428,80 @@ verus! {
             BindingContextRead::Setup(next) => setup_ready && next == retained,
             BindingContextRead::Retained(next) => !setup_ready && next == retained,
         }
+    }
+
+    pub open spec fn control_read_rule<C, D, Q>(
+        caller: Option<&C>, credential: Option<&D>, mutation: bool, query: Option<&Q>, result: ControlRead,
+    ) -> bool {
+        let authorized = caller is Some && (!mutation || credential is Some);
+        match result {
+            ControlRead::Unauthenticated => !authorized,
+            ControlRead::Query => authorized && query is None,
+            ControlRead::Permit => authorized && query is Some,
+        }
+    }
+
+    pub open spec fn control_text(text: &str) -> bool {
+        nonblank_response_text(text) && text.spec_bytes().len() <= 256
+            && forall|i: int| 0 <= i < text@.len() ==> 32 <= (#[trigger] text@[i]) as u32 && ! (127 <= text@[i] as u32 <= 159)
+    }
+
+    pub open spec fn control_header_rule(first: Option<&[u8]>, second: Option<&[u8]>) -> bool {
+        !(first is None || second is Some)
+    }
+
+    pub open spec fn control_key_rule(first: Option<&str>, result: Option<&str>) -> bool {
+        if first is Some && control_text(first->Some_0) { result == first } else { result is None }
+    }
+
+    pub open spec fn control_coordinates_rule(
+        turn: u64, revision: u64, agent: &str, response: &str, result: ControlCoordinates,
+    ) -> bool {
+        let turn_ok = 0 < turn <= i64::MAX as u64;
+        let revision_ok = 0 < revision <= i64::MAX as u64;
+        match result {
+            ControlCoordinates::Turn => !turn_ok,
+            ControlCoordinates::Revision => turn_ok && !revision_ok,
+            ControlCoordinates::Agent => turn_ok && revision_ok && !control_text(agent),
+            ControlCoordinates::Response => turn_ok && revision_ok && control_text(agent) && !control_text(response),
+            ControlCoordinates::Accepted => turn_ok && revision_ok && control_text(agent) && control_text(response),
+        }
+    }
+
+    pub open spec fn control_origin_rule(command: ControlCommand) -> bool {
+        command is ResolveApproval
+    }
+
+    pub open spec fn queued_distinct_rule(source: &str, active: &str) -> bool {
+        source@ != active@
+    }
+
+    pub open spec fn queued_limit_rule(after: Option<u64>, limit: Option<usize>, result: Option<usize>) -> bool {
+        let count = limit.unwrap_or(4);
+        let valid = (after is None || 1 <= after->Some_0 <= i64::MAX as u64) && 1 <= count <= 4;
+        if valid { result == Some(count) } else { result is None }
+    }
+
+    pub open spec fn queued_row_rule(after: Option<u64>, order: u64) -> bool {
+        order != 0 && (after is None || order > after->Some_0)
+    }
+
+    pub open spec fn queued_cursor_rule(last: Option<u64>, next: Option<u64>) -> Option<u64> {
+        match next { None => None, Some(_) => last }
+    }
+
+    pub open spec fn queued_eligibility_rule(requested: bool, eligible: bool) -> Option<bool> {
+        if requested { Some(eligible) } else { None }
+    }
+
+    pub open spec fn control_body_rule(kind: ControlBodyKind, result: Option<u16>) -> bool {
+        match result {
+            None => kind is Decoded,
+            Some(code) => (code == 400 && kind is Json) || (code == 422 && kind is Data),
+        }
+    }
+
+    pub open spec fn send_now_preference_rule(field: Seq<u8>) -> bool {
+        forall|i: int| 0 <= i < field.len() ==> #[trigger] field[i] != b'"'
     }
 }

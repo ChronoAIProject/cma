@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1451,3 +1451,3 @@
+     pub open spec fn control_key_rule(first: Option<&str>, result: Option<&str>) -> bool {
+-        if first is Some && control_text(first->Some_0) { result == first } else { result is None }
++        if first is Some && first->Some_0.spec_bytes().len() < 3 && control_text(first->Some_0) { result == first } else { result is None }
+     }

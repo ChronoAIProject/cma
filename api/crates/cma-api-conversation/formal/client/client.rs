@@ -1,3 +1,8 @@
+use cma_api_conversation::{
+    control_body, control_coordinates, control_header, control_key, control_origin, control_read,
+    queued_cursor, queued_distinct, queued_eligibility, queued_limit, queued_row, send_now_preference,
+    ControlBodyKind, ControlCommand, ControlCoordinates, ControlRead,
+};
 use cma_api_conversation::BindingSource;
 use cma_api_conversation::{
     binding_admission, binding_context_read, binding_response, context_event, provider_refusal,
@@ -2289,5 +2294,126 @@ verus! {
         assert(unavailable == BindingContextRead::Retained(RetainedRead::Buffered));
         let retained = binding_context_read(None::<&u8>, Some(&credential), false);
         assert(retained == BindingContextRead::Retained(RetainedRead::Direct));
+    }
+
+    pub fn check_control_read() {
+        let caller = 1u8;
+        let request = 2u8;
+        let missing = control_read(Some(&caller), None::<&u8>, true, None::<&u8>);
+        assert(missing == ControlRead::Unauthenticated); // checks control_read_rule with check_control_read in control_routes_keep_credential_and_query_precedence
+        let query = control_read(Some(&caller), Some(&caller), true, None::<&u8>);
+        assert(query == ControlRead::Query);
+        let read = control_read(Some(&caller), None::<&u8>, false, Some(&request));
+        assert(read == ControlRead::Permit);
+    }
+
+    pub fn check_control_header() {
+        let repeated = control_header(Some(&[b'k']), Some(&[b'k']));
+        assert(!repeated); // checks control_header_rule with check_control_header in control_routes_keep_credential_and_query_precedence
+        let missing = control_header(None, None);
+        assert(!missing);
+        let single = control_header(Some(&[b'k']), None);
+        assert(single);
+    }
+
+    pub fn check_control_key() {
+        proof! {
+            reveal_strlit("key"); reveal_strlit(" "); reveal_strlit("\n");
+            assert("key"@ =~= seq!['k','e','y']);
+            assert(" "@ =~= seq![' ']);
+            assert("\n"@ =~= seq!['\n']);
+            is_ascii_spec_bytes("key");
+            assert("key".spec_bytes() =~= seq![107u8, 101u8, 121u8]);
+        }
+        let accepted = control_key(Some("key"));
+        assert(accepted == Some("key")); // checks control_key_rule with check_control_key in control_routes_keep_credential_and_query_precedence
+        let blank = control_key(Some(" "));
+        assert(blank.is_none());
+        let invalid = control_key(Some("\n"));
+        assert(invalid.is_none());
+    }
+
+    pub fn check_control_coordinates() {
+        let absent = control_coordinates(0, 0, "", "");
+        assert(absent == ControlCoordinates::Turn); // checks control_coordinates_rule with check_control_coordinates in control_routes_keep_credential_and_query_precedence
+        let invalid = control_coordinates(1, u64::MAX, "", "");
+        assert(invalid == ControlCoordinates::Revision);
+        proof! { reveal_strlit(""); assert(""@ =~= seq![]); }
+        let agent = control_coordinates(1, 1, "", "");
+        assert(agent == ControlCoordinates::Agent);
+    }
+
+    pub fn check_control_origin() {
+        let approval = control_origin(ControlCommand::ResolveApproval);
+        assert(approval); // checks control_origin_rule with check_control_origin in control_routes_keep_credential_and_query_precedence
+        let cancel = control_origin(ControlCommand::Cancel);
+        assert(!cancel);
+        let steer = control_origin(ControlCommand::Steer);
+        assert(!steer);
+    }
+
+    pub fn check_queued_distinct() {
+        proof! { reveal_strlit("a"); reveal_strlit("b"); }
+        let same = queued_distinct("a", "a");
+        assert(!same); // checks queued_distinct_rule with check_queued_distinct in control_routes_keep_credential_and_query_precedence
+        let other = queued_distinct("a", "b");
+        assert(other);
+    }
+
+    pub fn check_queued_limit() {
+        let default = queued_limit(None, None);
+        assert(default == Some(4)); // checks queued_limit_rule with check_queued_limit in queued_inputs_enforce_their_exclusive_order
+        let invalid = queued_limit(Some(0), Some(2));
+        assert(invalid.is_none());
+        let oversized = queued_limit(Some(2), Some(5));
+        assert(oversized.is_none());
+        let maximum = queued_limit(Some(i64::MAX as u64), Some(1));
+        assert(maximum == Some(1));
+    }
+
+    pub fn check_queued_row() {
+        let seen = queued_row(Some(4), 4);
+        assert(!seen); // checks queued_row_rule with check_queued_row in queued_inputs_enforce_their_exclusive_order
+        let next = queued_row(Some(4), 5);
+        assert(next);
+        let first = queued_row(None, 1);
+        assert(first);
+    }
+
+    pub fn check_queued_cursor() {
+        let next = queued_cursor(Some(4), Some(5));
+        assert(next == Some(4)); // checks queued_cursor_rule with check_queued_cursor in queued_inputs_enforce_their_exclusive_order
+        let end = queued_cursor(Some(4), None);
+        assert(end.is_none());
+        let empty = queued_cursor(None, None);
+        assert(empty.is_none());
+    }
+
+    pub fn check_queued_eligibility() {
+        let unrequested = queued_eligibility(false, true);
+        assert(unrequested.is_none()); // checks queued_eligibility_rule with check_queued_eligibility in queued_inputs_enforce_their_exclusive_order
+        let disabled = queued_eligibility(true, false);
+        assert(disabled == Some(false));
+        let enabled = queued_eligibility(true, true);
+        assert(enabled == Some(true));
+    }
+
+    pub fn check_control_body() {
+        let data = control_body(ControlBodyKind::Data);
+        assert(data == Some(422)); // checks control_body_rule with check_control_body in control_routes_keep_credential_and_query_precedence
+        let invalid = control_body(ControlBodyKind::Json);
+        assert(invalid == Some(400));
+        let accepted = control_body(ControlBodyKind::Decoded);
+        assert(accepted.is_none());
+    }
+
+    pub fn check_send_now_preference() {
+        let quoted = [b'"', b'a'];
+        let refused = send_now_preference(&quoted);
+        assert(!refused); // checks send_now_preference_rule with check_send_now_preference in queued_inputs_enforce_their_exclusive_order
+        let plain = [b'a', b',', b'b'];
+        assert(plain@ == seq![b'a', b',', b'b']);
+        let accepted = send_now_preference(&plain);
+        assert(accepted);
     }
 }

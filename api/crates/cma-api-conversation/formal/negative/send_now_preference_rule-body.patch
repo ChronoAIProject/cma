@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3086,3 +3086,3 @@
+     while index < field.len() {
+-        if field[index] == b'"' {
++        if field[index] == b',' {
+             return false;

@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1457,3 +1457,3 @@
+     ) -> bool {
+-        let turn_ok = 0 < turn <= i64::MAX as u64;
++        let turn_ok = 0 <= turn <= i64::MAX as u64;
+         let revision_ok = 0 < revision <= i64::MAX as u64;

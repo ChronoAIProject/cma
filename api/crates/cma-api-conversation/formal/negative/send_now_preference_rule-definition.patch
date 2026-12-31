@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1502,3 +1502,3 @@
+     pub open spec fn send_now_preference_rule(field: Seq<u8>) -> bool {
+-        forall|i: int| 0 <= i < field.len() ==> #[trigger] field[i] != b'"'
++        forall|i: int| 0 <= i < field.len() ==> #[trigger] field[i] != b','
+     }

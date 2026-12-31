@@ -20,17 +20,17 @@ use crate::AuthenticatedResourceCaller;
 mod tests;
 
 // Existing clients reject unknown fields, including booleans set to false.
+// formal: core — Read the original send-now preference tokens without accepting quoted values. | replay_rules::send_now_preference
 pub(super) fn requested(headers: &HeaderMap) -> bool {
-    headers.get_all("prefer").iter().any(|value| {
-        value.to_str().is_ok_and(|value| {
-            !value.contains('"')
-                && value
-                    .split(',')
-                    .any(|token| token.trim().eq_ignore_ascii_case("cma-send-now"))
+    headers.get_all("prefer").iter().any(|field| {
+        field.to_str().is_ok_and(|value| {
+            crate::replay_rules::send_now_preference(value.as_bytes())
+                && cma_api_rest::prefer_field_matches(value.as_bytes(), b"cma-send-now")
         })
     })
 }
 
+// formal: no decision — Attach the fixed Prefer variance header.
 pub(super) fn observation(value: impl serde::Serialize) -> Response {
     let mut response = Json(value).into_response();
     response
@@ -55,6 +55,7 @@ pub(super) struct V2SendNowRequest {
     pub expected_agent_revision: u64,
 }
 
+// formal: no decision — Return the fixed send-now request refusal.
 fn invalid() -> Response {
     error::field(
         "body",
@@ -83,6 +84,7 @@ fn invalid() -> Response {
         (status = 429, body = error::ResponsesV2ErrorEnvelope),
         (status = 503, body = error::ResponsesV2ErrorEnvelope)
     ))]
+// formal: core — Validate distinct active and queued response identifiers before admission. | replay_rules::queued_distinct
 pub(super) async fn submit(
     State(state): State<ResponsesV2State>,
     auth: Result<AuthenticatedResourceCaller, crate::auth::NotAuthenticated>,
@@ -91,18 +93,27 @@ pub(super) async fn submit(
     query: controls::QueryResult,
     body: Result<Json<V2SendNowRequest>, JsonRejection>,
 ) -> Response {
+    match crate::replay_rules::control_read(
+        auth.as_ref().ok(),
+        auth.as_ref()
+            .ok()
+            .and_then(|value| value.credential.as_ref()),
+        true,
+        query.as_ref().ok(),
+    ) {
+        crate::replay_rules::ControlRead::Unauthenticated => return error::unauthenticated(),
+        crate::replay_rules::ControlRead::Query => return controls::query_error(),
+        crate::replay_rules::ControlRead::Permit => {}
+    }
     let Ok(auth) = auth else {
         return error::unauthenticated();
     };
     let Some(credential) = auth.credential.as_ref() else {
         return error::unauthenticated();
     };
-    if query.is_err() {
-        return controls::query_error();
-    }
-    let body = match body {
-        Ok(Json(body)) => body,
-        Err(JsonRejection::JsonDataError(_)) => return invalid(),
+    let body = match super::controls::decode_control(body) {
+        Ok(body) => body,
+        Err(422) => return invalid(),
         Err(_) => {
             return error::error(
                 StatusCode::BAD_REQUEST,
@@ -128,7 +139,10 @@ pub(super) async fn submit(
         expected_command_revision: body.expected_command_revision,
     };
     if source.fingerprint(&control.agent_id).is_err()
-        || source.response_id == control.target.response_id
+        || !crate::replay_rules::queued_distinct(
+            source.response_id.as_str(),
+            control.target.response_id.as_str(),
+        )
     {
         return invalid();
     }

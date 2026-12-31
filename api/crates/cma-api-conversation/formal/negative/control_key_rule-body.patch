@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2961,3 +2961,3 @@
+     let text = response_nonblank(first)?;
+-    if text.as_bytes().len() > 256 {
++    if text.as_bytes().len() > 2 {
+         return None;

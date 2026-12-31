@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1447,3 +1447,3 @@
+     pub open spec fn control_header_rule(first: Option<&[u8]>, second: Option<&[u8]>) -> bool {
+-        !(first is None || second is Some)
++        !(first is None || second is None)
+     }

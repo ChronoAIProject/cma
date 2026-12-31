@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3027,3 +3027,3 @@
+ pub fn queued_limit(after: Option<u64>, limit: Option<usize>) -> Option<usize> {
+-    let count = limit.unwrap_or(4);
++    let count = limit.unwrap_or(3);
+     if !(1..=4).contains(&count) {

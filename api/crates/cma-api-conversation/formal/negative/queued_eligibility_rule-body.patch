@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3054,3 +3054,3 @@
+ pub fn queued_eligibility(requested: bool, eligible: bool) -> Option<bool> {
+-    if requested { Some(eligible) } else { None }
++    if !requested { Some(eligible) } else { None }
+ }

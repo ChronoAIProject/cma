@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3070,3 +3070,3 @@
+         ControlBodyKind::Decoded => None,
+-        ControlBodyKind::Data => Some(422),
++        ControlBodyKind::Data => Some(400),
+         ControlBodyKind::Json => Some(400),

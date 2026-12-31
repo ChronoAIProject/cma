@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1473,3 +1473,3 @@
+     pub open spec fn queued_distinct_rule(source: &str, active: &str) -> bool {
+-        source@ != active@
++        source@ == active@
+     }

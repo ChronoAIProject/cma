@@ -7,8 +7,7 @@ use axum::{
 use layer2_core::{
     ids::{AgentCommandId, AgentResponseId},
     sandbox::agent_io::{
-        command_key_digest, CommandSubmissionSource, QueuedCancellationSubmission,
-        QueuedCancellationTarget,
+        CommandSubmissionSource, QueuedCancellationSubmission, QueuedCancellationTarget,
     },
     AgentId,
 };
@@ -39,18 +38,30 @@ type QueryResult = Result<Query<NoQuery>, axum::extract::rejection::QueryRejecti
     responses((status = 200, body = V2QueuedCancellationObservation), (status = 401, body = serde_json::Value),
         (status = 403, body = serde_json::Value), (status = 404, body = serde_json::Value),
         (status = 422, body = serde_json::Value), (status = 503, body = serde_json::Value)))]
+// formal: core — Read the original cancellation target under the current caller. | replay_rules::control_read
 pub(super) async fn observe(
     State(state): State<ResponsesV2State>,
     auth: Auth,
     Path((agent_id, response_id)): Path<(String, String)>,
     query: QueryResult,
 ) -> Response {
+    match crate::replay_rules::control_read(
+        auth.as_ref().ok(),
+        auth.as_ref()
+            .ok()
+            .and_then(|value| value.credential.as_ref()),
+        false,
+        query.as_ref().ok(),
+    ) {
+        crate::replay_rules::ControlRead::Unauthenticated => {
+            return response_error::unauthenticated()
+        }
+        crate::replay_rules::ControlRead::Query => return error::invalid(),
+        crate::replay_rules::ControlRead::Permit => {}
+    }
     let Ok(auth) = auth else {
         return response_error::unauthenticated();
     };
-    if query.is_err() {
-        return error::invalid();
-    }
     match state
         .commands
         .observe_queued_cancellation(
@@ -75,6 +86,7 @@ pub(super) async fn observe(
         (status = 401, body = serde_json::Value), (status = 403, body = serde_json::Value),
         (status = 404, body = serde_json::Value), (status = 409, body = serde_json::Value),
         (status = 422, body = serde_json::Value), (status = 503, body = serde_json::Value)))]
+// formal: core — Apply the credential, singleton key and original queued target before admission. | replay_rules::control_read
 pub(super) async fn submit(
     State(state): State<ResponsesV2State>,
     auth: Auth,
@@ -83,18 +95,29 @@ pub(super) async fn submit(
     query: QueryResult,
     body: Result<Json<V2QueuedCancellationRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
+    match crate::replay_rules::control_read(
+        auth.as_ref().ok(),
+        auth.as_ref()
+            .ok()
+            .and_then(|value| value.credential.as_ref()),
+        true,
+        query.as_ref().ok(),
+    ) {
+        crate::replay_rules::ControlRead::Unauthenticated => {
+            return response_error::unauthenticated()
+        }
+        crate::replay_rules::ControlRead::Query => return error::invalid(),
+        crate::replay_rules::ControlRead::Permit => {}
+    }
     let Ok(auth) = auth else {
         return response_error::unauthenticated();
     };
     let Some(credential) = auth.credential.as_ref() else {
         return response_error::unauthenticated();
     };
-    if query.is_err() {
-        return error::invalid();
-    }
-    let body = match body {
-        Ok(Json(body)) => body,
-        Err(axum::extract::rejection::JsonRejection::JsonDataError(_)) => return error::invalid(),
+    let body = match super::controls::decode_control(body) {
+        Ok(body) => body,
+        Err(422) => return error::invalid(),
         Err(_) => {
             return response_error::error(
                 StatusCode::BAD_REQUEST,
@@ -104,17 +127,20 @@ pub(super) async fn submit(
             )
         }
     };
-    if headers.get_all("idempotency-key").iter().count() != 1 {
+    let mut keys = headers.get_all("idempotency-key").iter();
+    let first = keys.next();
+    let second = keys.next();
+    if !crate::replay_rules::control_header(
+        first.map(|value| value.as_bytes()),
+        second.map(|value| value.as_bytes()),
+    ) {
         return response_error::field(
             "Idempotency-Key",
             "invalid_idempotency_key",
             "Supply exactly one retained idempotency key.",
         );
     }
-    let Some(key) = headers
-        .get("idempotency-key")
-        .and_then(|value| value.to_str().ok())
-        .filter(|key| command_key_digest(key).is_ok())
+    let Some(key) = crate::replay_rules::control_key(first.and_then(|value| value.to_str().ok()))
     else {
         return response_error::field("Idempotency-Key", "invalid_idempotency_key", "Supply a retained idempotency key containing 1 to 256 bytes without control characters.");
     };

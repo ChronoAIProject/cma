@@ -1811,3 +1811,108 @@ async fn binding_checks_both_event_schema_versions_before_resolution() {
         assert_eq!(body["error"]["param"], "event_context");
     }
 }
+
+#[tokio::test]
+async fn control_routes_keep_credential_and_query_precedence() {
+    let app = agent::router(false).await;
+    let base = "/api/v2/agents/agt_fixture/responses/resp_fixture";
+    for path in [
+        "controls",
+        "queued-cancellation",
+        "queued-input",
+        "send-now",
+    ] {
+        let url = format!("{base}/{path}?unexpected=1");
+        let request = Request::post(&url).body(Body::empty()).unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), 401, "{path}");
+        let mut request = agent::request(&url, None);
+        *request.method_mut() = axum::http::Method::POST;
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), 401, "{path}");
+        let mut request = agent::request(&url, None);
+        *request.method_mut() = axum::http::Method::POST;
+        request
+            .extensions_mut()
+            .insert(cma_api_rest::DelegatedCredential::new("fixture".into()));
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), 422, "{path}");
+    }
+    let path = format!("{base}/controls");
+    for (payload, first, second, status, code, param) in [
+        ("{", "key", None, 400, "invalid_json", "body"),
+        ("{}", "key", None, 422, "invalid_control_request", "body"),
+        (
+            r#"{"turn_sequence":0,"expected_agent_revision":0,"command":{"type":"cancel"}}"#,
+            "key",
+            Some("key"),
+            422,
+            "invalid_idempotency_key",
+            "Idempotency-Key",
+        ),
+        (
+            r#"{"turn_sequence":0,"expected_agent_revision":0,"command":{"type":"cancel"}}"#,
+            "key",
+            None,
+            422,
+            "invalid_control_observation",
+            "turn_sequence",
+        ),
+        (
+            r#"{"turn_sequence":1,"expected_agent_revision":0,"command":{"type":"cancel"}}"#,
+            "key",
+            None,
+            422,
+            "invalid_control_observation",
+            "expected_agent_revision",
+        ),
+    ] {
+        let mut request = agent::request(&path, None);
+        *request.method_mut() = axum::http::Method::POST;
+        request
+            .extensions_mut()
+            .insert(cma_api_rest::DelegatedCredential::new("fixture".into()));
+        request
+            .headers_mut()
+            .insert("content-type", HeaderValue::from_static("application/json"));
+        request
+            .headers_mut()
+            .insert("idempotency-key", HeaderValue::from_static(first));
+        if let Some(second) = second {
+            request
+                .headers_mut()
+                .append("idempotency-key", HeaderValue::from_static(second));
+        }
+        *request.body_mut() = Body::from(payload);
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), status);
+        assert!(!response.headers().contains_key("x-cma-response-id"));
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["error"]["code"], code);
+        assert_eq!(body["error"]["param"], param);
+    }
+}
+
+#[tokio::test]
+async fn queued_inputs_enforce_their_exclusive_order() {
+    let app = agent::router(false).await;
+    let path = "/api/v2/agents/agt_fixture/queued-inputs";
+    for query in ["limit=0", "limit=5", "after=0", "after=9223372036854775808"] {
+        let response = app
+            .clone()
+            .oneshot(agent::request(&format!("{path}?{query}"), None))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 422, "{query}");
+    }
+    let response = app
+        .oneshot(agent::request(&format!("{path}?limit=4"), None))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["data"], json!([]));
+    assert_eq!(body["next_after"], Value::Null);
+}

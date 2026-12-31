@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3042,3 +3042,3 @@
+ pub fn queued_row(after: Option<u64>, order: u64) -> bool {
+-    order > after.unwrap_or(0)
++    order >= after.unwrap_or(0)
+ }

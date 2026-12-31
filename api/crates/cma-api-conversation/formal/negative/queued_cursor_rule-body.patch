@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3048,3 +3048,3 @@
+ pub fn queued_cursor(last: Option<u64>, next: Option<u64>) -> Option<u64> {
+-    if next.is_some() { last } else { None }
++    if next.is_some() { next } else { None }
+ }

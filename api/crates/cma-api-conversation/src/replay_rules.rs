@@ -2926,3 +2926,168 @@ pub fn binding_context_read<S, C>(
         BindingContextRead::Retained(retained)
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ControlRead {
+    Unauthenticated,
+    Query,
+    Permit,
+}
+
+// Rule — Authentication and any required credential take precedence over a malformed control query.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures control_read_rule(caller, credential, mutation, query, result)))]
+pub fn control_read<C, D, Q>(
+    caller: Option<&C>, credential: Option<&D>, mutation: bool, query: Option<&Q>,
+) -> ControlRead {
+    if caller.is_none() || (mutation && credential.is_none()) {
+        ControlRead::Unauthenticated
+    } else if query.is_none() {
+        ControlRead::Query
+    } else {
+        ControlRead::Permit
+    }
+}
+
+// Rule — A missing header and a repeated header have the same cardinality refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == control_header_rule(first, second)))]
+pub fn control_header(first: Option<&[u8]>, second: Option<&[u8]>) -> bool {
+    first.is_some() && second.is_none()
+}
+
+// Rule — Select the original key only after a singleton header and byte and character validation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures control_key_rule(first, result)))]
+pub fn control_key(first: Option<&str>) -> Option<&str> {
+    let text = response_nonblank(first)?;
+    if text.as_bytes().len() > 256 {
+        return None;
+    }
+    let control = text.chars().any(
+        #[cfg_attr(verus_keep_ghost, verus_spec(result: bool => ensures result == ((character as u32) < 32 || 127 <= character as u32 <= 159)))]
+        |character: char| (character as u32) < 32 || (127..=159).contains(&(character as u32)),
+    );
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(nonblank_response_text(text));
+        assert(control == exists|i: int| 0 <= i < text@.len() &&
+            ((#[trigger] text@[i] as u32) < 32 || 127 <= text@[i] as u32 <= 159));
+        assert(!control == control_text(text));
+    }
+    if control { None } else { Some(text) }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ControlCoordinates {
+    Turn,
+    Revision,
+    Agent,
+    Response,
+    Accepted,
+}
+
+// Rule — Check each original field in refusal order before reading the control command.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures control_coordinates_rule(turn, revision, agent, response, result)))]
+pub fn control_coordinates(turn: u64, revision: u64, agent: &str, response: &str) -> ControlCoordinates {
+    if !(1..=i64::MAX as u64).contains(&turn) {
+        ControlCoordinates::Turn
+    } else if !(1..=i64::MAX as u64).contains(&revision) {
+        ControlCoordinates::Revision
+    } else if control_key(Some(agent)).is_none() {
+        ControlCoordinates::Agent
+    } else if control_key(Some(response)).is_none() {
+        ControlCoordinates::Response
+    } else {
+        ControlCoordinates::Accepted
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ControlCommand {
+    Cancel,
+    Steer,
+    ResolveApproval,
+}
+
+// Rule — Approval resolution alone requires a fresh approval-origin read before admission.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == control_origin_rule(command)))]
+pub fn control_origin(command: ControlCommand) -> bool {
+    matches!(command, ControlCommand::ResolveApproval)
+}
+
+// Rule — The queued response cannot be the active response selected by send-now.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == queued_distinct_rule(source, active)))]
+pub fn queued_distinct(source: &str, active: &str) -> bool {
+    source != active
+}
+
+// Rule — A supplied admission order must be positive and fit the signed ledger range.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures queued_limit_rule(after, limit, result)))]
+pub fn queued_limit(after: Option<u64>, limit: Option<usize>) -> Option<usize> {
+    let count = limit.unwrap_or(4);
+    if !(1..=4).contains(&count) {
+        return None;
+    }
+    if let Some(position) = after {
+        if position == 0 || position > i64::MAX as u64 {
+            return None;
+        }
+    }
+    Some(count)
+}
+
+// Rule — A queued item must be strictly later than the supplied exclusive cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == queued_row_rule(after, order)))]
+pub fn queued_row(after: Option<u64>, order: u64) -> bool {
+    order > after.unwrap_or(0)
+}
+
+// Rule — Carry the last returned order only when one more item exists.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == queued_cursor_rule(last, next)))]
+pub fn queued_cursor(last: Option<u64>, next: Option<u64>) -> Option<u64> {
+    if next.is_some() { last } else { None }
+}
+
+// Rule — Never advertise an item as eligible solely because the caller asked to see its eligibility.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == queued_eligibility_rule(requested, eligible)))]
+pub fn queued_eligibility(requested: bool, eligible: bool) -> Option<bool> {
+    if requested { Some(eligible) } else { None }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ControlBodyKind {
+    Decoded,
+    Data,
+    Json,
+}
+
+// Rule — Preserve a malformed body separately from valid JSON with an invalid shape.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures control_body_rule(kind, result)))]
+pub fn control_body(kind: ControlBodyKind) -> Option<u16> {
+    match kind {
+        ControlBodyKind::Decoded => None,
+        ControlBodyKind::Data => Some(422),
+        ControlBodyKind::Json => Some(400),
+    }
+}
+
+// Rule — A quoted preference field is ignored in its entirety, even if a later member looks valid.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == send_now_preference_rule(field@)))]
+pub fn send_now_preference(field: &[u8]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= field.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] field@[i] != b'"',
+        decreases field.len() - index
+    ))]
+    while index < field.len() {
+        if field[index] == b'"' {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
