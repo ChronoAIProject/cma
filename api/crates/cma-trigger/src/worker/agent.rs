@@ -519,12 +519,13 @@ pub(super) fn valid_creation_key(agent: &Agent) -> bool {
 // this launch's first message or a conversation carrying an earlier launch's.
 // Identical prompt text alone cannot distinguish them.
 fn previous_launch_message(launch: &Launch, agent: &Agent, record: &FirstMessageRecord) -> bool {
-    if !worker_agent_previous_message(
+    if !worker_agent_existing_conversation(
         matches!(launch.resolution.agent, ResolvedResource::Reused(_)),
-        launch.first_message,
-        launch.first_message_evidence.is_some(),
         launch.input_binding_sha256.is_some(),
         launch.first_message_command.is_some(),
+    ) || !worker_agent_previous_message(
+        launch.first_message,
+        launch.first_message_evidence.is_some(),
     ) {
         return false;
     }

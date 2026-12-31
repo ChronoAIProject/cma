@@ -408,18 +408,10 @@ pub fn worker_agent_existing_conversation(
     reused && !input_bound && !command_recorded
 }
 
-// Rule — Only a queued message with no delivery evidence may be recognized as an earlier conversation's message.
-#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures worker_agent_previous_message_result(reused, state, delivered, input_bound, command_recorded, allowed)))]
-pub fn worker_agent_previous_message(
-    reused: bool,
-    state: FirstMessageDelivery,
-    delivered: bool,
-    input_bound: bool,
-    command_recorded: bool,
-) -> bool {
-    worker_agent_existing_conversation(reused, input_bound, command_recorded)
-        && state == FirstMessageDelivery::Queued
-        && !delivered
+// Rule — A message may be recognized as earlier work only while it is queued and has no delivery evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures worker_agent_previous_message_result(state, delivered, allowed)))]
+pub fn worker_agent_previous_message(state: FirstMessageDelivery, delivered: bool) -> bool {
+    state == FirstMessageDelivery::Queued && !delivered
 }
 
 // Rule — A known Launch origin can identify previous work only for a different Launch.

@@ -1207,10 +1207,9 @@ pub open spec fn worker_agent_existing_conversation_result(
 }
 
 pub open spec fn worker_agent_previous_message_result(
-    reused: bool, state: FirstMessageDelivery, delivered: bool,
-    input_bound: bool, command_recorded: bool, allowed: bool,
+    state: FirstMessageDelivery, delivered: bool, allowed: bool,
 ) -> bool {
-    allowed == (reused && state is Queued && !(delivered || input_bound || command_recorded))
+    allowed == (state is Queued && !delivered)
 }
 
 pub open spec fn worker_agent_previous_origin_result(

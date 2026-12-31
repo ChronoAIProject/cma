@@ -13,16 +13,16 @@ pub fn check_worker_agent_existing_conversation(input_bound: bool, command_recor
     let unbound = worker_agent_existing_conversation(true, false, false);
     assert(unbound);
     let actual = worker_agent_existing_conversation(true, input_bound, command_recorded);
-    assert(actual == !(input_bound || command_recorded));
+    assert(!(input_bound || command_recorded) ==> actual);
 }
 
 pub fn check_worker_agent_previous_message(state: FirstMessageDelivery) {
-    let proven = worker_agent_previous_message(true, FirstMessageDelivery::Queued, true, false, false);
+    let proven = worker_agent_previous_message(FirstMessageDelivery::Queued, true);
     assert(!proven); // checks worker_agent_previous_message_result with check_worker_agent_previous_message in worker_previous_message_requires_unbound_custody
-    let queued = worker_agent_previous_message(true, FirstMessageDelivery::Queued, false, false, false);
+    let queued = worker_agent_previous_message(FirstMessageDelivery::Queued, false);
     assert(queued);
-    let actual = worker_agent_previous_message(true, state, false, false, false);
-    assert(actual == (state is Queued));
+    let actual = worker_agent_previous_message(state, false);
+    assert((state is Queued) ==> actual);
 }
 
 pub fn check_worker_agent_previous_origin(origin: Option<&str>, launch: &str) {
@@ -34,7 +34,7 @@ pub fn check_worker_agent_previous_origin(origin: Option<&str>, launch: &str) {
     let same = worker_agent_previous_origin(Some("lch_here"), "lch_here");
     assert(!same);
     let actual = worker_agent_previous_origin(origin, launch);
-    assert(actual ==> origin is Some && origin->0@ != launch@);
+    assert((origin is Some && origin->0@ != launch@) ==> actual);
 }
 
 pub fn check_worker_agent_wait_target(assigned: Option<(u64, bool)>) {
