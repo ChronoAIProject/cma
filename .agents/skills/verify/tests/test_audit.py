@@ -59,6 +59,45 @@ verus! { exec fn label() -> &'static str { "external" } }
             with self.subTest(source=source):
                 self.scan(source, code="INV-UNCHECKED")
 
+    def test_admit_on_a_receiver_can_be_declared_and_called(self):
+        self.scan("""
+struct Gate;
+trait Check { fn admit(&self) -> bool; }
+impl Check for Gate { fn admit(&self) -> bool { true } }
+impl Gate { fn r#admit<T>(&self) -> bool { true } }
+fn use_gate(gate: Gate) {
+    let _ = gate.r#admit::<bool>();
+    assert!(matches!(gate.r#admit::<bool>(), true));
+    assert!((gate).r#admit::<bool>());
+}
+""")
+
+    def test_free_admit_and_assume_are_refused_even_with_a_receiver_call(self):
+        source = "fn check(gate: Gate) { gate.admit(); %s }"
+        for call in (
+            "admit();", "r#admit();", "admit!();", "mod_name::admit();",
+            "vstd::prelude::r#admit();", "assert!(admit());", "assert!(0..admit());",
+            "outer! { admit(); }", "let _ = admit;", "use vstd::prelude::admit as finish;",
+            "assume(false);", "r#assume(false);", "assume!(false);", "gate.assume(false);",
+        ):
+            for path in (
+                "src/lib.rs", "src/part/edge_tests.rs", "src/rules/check_spec.rs",
+                "formal/client/nested/one.rs",
+            ):
+                with self.subTest(path=path, call=call):
+                    self.scan(source % call, path=path, code="INV-UNCHECKED")
+                    self.write(path, "" if path.endswith("_spec.rs")
+                               else "fn check(gate: Gate) { gate.admit(); }")
+
+    def test_admit_in_opaque_macro_tokens_and_free_definitions_is_refused(self):
+        for source in (
+            "fn admit() {}",
+            "fn check(gate: Gate) { arbitrary!(gate.admit()); }",
+            "fn check(gate: Gate) { assert!(arbitrary!(gate.admit())); }",
+        ):
+            with self.subTest(source=source):
+                self.scan(source, code="INV-UNCHECKED")
+
     def test_ordinary_identifiers_can_start_with_assume(self):
         self.scan('''
 use library::{assume_ready as check, r#assume_color};
@@ -99,6 +138,18 @@ verus! { proof fn distinguish() { assume_specification_notes(); } }
             with self.subTest(name=name):
                 self.scan(f"verus! {{ #[cfg_attr(verus_keep_ghost, verifier::r#{name})] fn check() {{}} }}",
                           code="INV-UNCHECKED")
+
+    def test_module_path_can_name_a_scanned_descendant(self):
+        source = '#[path = "nested/part.rs"] mod part;'
+        self.write("src/nested/part.rs", "fn ordinary() {}")
+        self.scan(source)
+        self.scan('#[path = "nested/missing.rs"] mod missing;', code="INV-CFG")
+        self.write("src/lib.rs", source)
+        self.write("src/nested/part.rs", "fn unchecked() { admit(); }")
+        with self.assertRaises(Refusal) as refused:
+            check_body(self.root / "src", self.root / "formal/client")
+        self.assertEqual(refused.exception.code, "INV-UNCHECKED")
+        self.assertIn("src/nested/part.rs", str(refused.exception))
 
     def test_checks_nested_sources_and_both_client_layouts(self):
         self.scan("fn check() { admit(); }", path="src/part/edge_tests.rs", code="INV-UNCHECKED")
