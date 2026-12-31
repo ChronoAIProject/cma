@@ -16,26 +16,29 @@ impl MongoSandboxStore {
         now_ms: i64,
         retention: std::time::Duration,
     ) -> std::result::Result<RetirementPublication, SandboxStoreError> {
-        let write_store = self.clone();
-        let verify_store = self.clone();
-        let sandbox_id = target.sandbox_id.clone();
-        let owner = target.owner.clone();
-        let op_id = target.op_id.to_owned();
         let fence = target.write_fence;
-        let (verify_id, verify_owner, verify_op_id) =
-            (sandbox_id.clone(), owner.clone(), op_id.clone());
+        let published = (
+            self.clone(),
+            target.sandbox_id.clone(),
+            target.owner.clone(),
+            target.op_id.to_owned(),
+        );
+        let (verify_store, verify_id, verify_owner, verify_op_id) = published.clone();
         // The retry and commit reconciliation futures each retain the original
         // identity without borrowing the caller's target.
         self.core()
             .retirement_transaction(
-                async move |tx| {
-                    let target = RetireTarget {
-                        sandbox_id: &sandbox_id,
-                        owner: &owner,
-                        op_id: &op_id,
-                        write_fence: fence,
-                    };
-                    publish_in_transaction(&write_store, tx, &target, now_ms, retention).await
+                &published,
+                |tx, (store, sandbox_id, owner, op_id)| {
+                    Box::pin(async move {
+                        let target = RetireTarget {
+                            sandbox_id,
+                            owner,
+                            op_id,
+                            write_fence: fence,
+                        };
+                        publish_in_transaction(store, tx, &target, now_ms, retention).await
+                    })
                 },
                 async move |result| {
                     let RetirementPublication::Retired { purge_after } = &result else {

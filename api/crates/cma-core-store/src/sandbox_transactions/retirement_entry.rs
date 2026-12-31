@@ -11,7 +11,7 @@ use layer2_core::sandbox::Sandbox;
 use layer2_core::{DeterministicKeyTree, SandboxId, SubjectId};
 use mongodb::{bson::DateTime, ClientSession};
 
-use super::retirement_attempts::{RetirementAttemptError, RetirementTransactionStart};
+use super::retirement_attempts::{AttemptFuture, RetirementTransactionStart};
 use super::retirement_seal::{RetireRequest, RetirementOutcome};
 use crate::operation_claims::folded_retirement::FoldedClaimOutcome;
 use crate::CoreStore;
@@ -22,9 +22,6 @@ use rules::{
     retirement_account, retirement_source, wakes_cleanup, AttemptError, ClaimConfirmation,
     ClaimedAnswer, ClaimedEnd, RetirementAccount, RetirementSource, SealKind,
 };
-
-/// One attempt in a fresh transaction scope on the given session.
-pub type AttemptFuture<'a, T> = BoxFuture<'a, Result<T, RetirementAttemptError>>;
 
 /// What is stored after a commit with an unknown result.
 pub type ReadbackFuture<T> = BoxFuture<'static, Result<T, SandboxStoreError>>;
@@ -91,10 +88,12 @@ pub async fn retire_sandbox(
     let (now_ms, member) = ordinary_admission(time, retirement.manager, no_manager)?;
     let op_id = operation_id(retirement, operator_snapshot)?;
     let prepared = Prepared::new(retirement, op_id, member, now_ms);
+    let request = prepared.request();
     let (outcome, sandbox) = core
         .retirement_transaction_attempts(
             RetirementTransactionStart::CallerScope,
-            async move |tx| seal(tx, &prepared.request()).await,
+            &request,
+            |tx, request| seal(tx, request),
             async move |(outcome, _)| confirm(outcome).await,
         )
         .await?;
@@ -220,10 +219,12 @@ async fn claimed_end(
     };
     let op_id = owner_operation_id(retirement);
     let prepared = Prepared::new(retirement, op_id, member, now_ms);
+    let request = prepared.request();
     let ended = core
         .retirement_transaction_attempts(
             RetirementTransactionStart::CallerScope,
-            async move |tx| seal(tx, &prepared.request()).await,
+            &request,
+            |tx, request| seal(tx, request),
             async move |result| confirm_claimed(&claim_stored, result).await,
         )
         .await;

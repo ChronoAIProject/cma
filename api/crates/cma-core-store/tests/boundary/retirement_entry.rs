@@ -2,6 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use cma_core_store::operation_claims::folded_retirement::FoldedClaimOutcome;
 use cma_core_store::sandbox_transactions::{
+    retirement_attempts::AttemptFuture,
     retirement_entry::{
         attempt_error, attempts_end, confirm_claimed, retire_sandbox, retire_sandbox_with_claim,
         rules::{
@@ -9,12 +10,13 @@ use cma_core_store::sandbox_transactions::{
             retirement_account, retirement_source, wakes_cleanup, AttemptError, ClaimConfirmation,
             ClaimedAnswer, ClaimedEnd, RetirementAccount, RetirementSource, SealKind,
         },
-        seal_kind, AttemptFuture, FoldedRetirement, ReadbackFuture, SandboxRetirement,
+        seal_kind, FoldedRetirement, ReadbackFuture, SandboxRetirement,
     },
     retirement_seal::{RetireRequest, RetirementOutcome, RetirementReceipt},
     ApplyError,
 };
 use cma_core_store::CoreStore;
+use futures_util::future::BoxFuture;
 use layer2_core::budget::BudgetError;
 use layer2_core::sandbox::store::{
     operator_retirement_operation_id, DirectRetireWithClaim, SandboxStoreError,
@@ -183,6 +185,38 @@ async fn retire_claimed(
         |id, _| app.note(format!("wake {}", id.as_str())),
     )
     .await
+}
+
+/// The application calls the entry in boxed futures that move between threads. This does not
+/// compile when the entry loses that proof, for example through a generic async closure.
+#[test]
+fn a_retirement_with_a_claim_can_move_between_threads() {
+    type Encoder = dyn Fn(&Sandbox) -> Result<Vec<u8>, SandboxStoreError> + Send + Sync;
+    fn retired<'a>(
+        core: &'a CoreStore,
+        retirement: SandboxRetirement<'a>,
+        encode: Arc<Encoder>,
+    ) -> BoxFuture<'a, Result<DirectRetireWithClaim, SandboxStoreError>> {
+        Box::pin(async move {
+            retire_sandbox_with_claim(
+                core,
+                retirement,
+                move |session, _| {
+                    let encode = encode.clone();
+                    Box::pin(async move {
+                        start(session).await;
+                        let encoded = encode(&sandbox("sbx_own")).map_err(ApplyError::Domain)?;
+                        Ok(FoldedClaimOutcome::Replayed(encoded))
+                    })
+                },
+                || Box::pin(async { Ok(true) }),
+                async { Some(false) },
+                |_, _| (),
+            )
+            .await
+        })
+    }
+    let _ = retired;
 }
 
 #[tokio::test]

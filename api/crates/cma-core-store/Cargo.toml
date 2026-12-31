@@ -149,7 +149,7 @@ items = [
     "sandbox_transactions::retirement_writes::rules::FailedIndex::code",
     "sandbox_transactions::retirement_writes::rules::FailedIndex::index",
     "sandbox_transactions::retirement_entry",
-    "sandbox_transactions::retirement_entry::AttemptFuture",
+    "sandbox_transactions::retirement_attempts::AttemptFuture",
     "sandbox_transactions::retirement_entry::ReadbackFuture",
     "sandbox_transactions::retirement_entry::FoldedRetirement",
     "sandbox_transactions::retirement_entry::SandboxRetirement",

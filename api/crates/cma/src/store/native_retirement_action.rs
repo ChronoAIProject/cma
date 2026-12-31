@@ -315,29 +315,35 @@ impl MongoSandboxStore {
         target: &crate::sandbox::native_retire::RetireTarget<'_>,
         now_ms: i64,
     ) -> Result<(), SandboxStoreError> {
-        let sandbox_id = target.sandbox_id.clone();
-        let owner = target.owner.clone();
-        let op_id = target.op_id.to_owned();
         let write_fence = target.write_fence;
-        let write_store = self.clone();
         let verify_store = self.clone();
+        // Own the identity, so that the future can move between threads.
+        let sealed = (
+            self.clone(),
+            target.sandbox_id.clone(),
+            target.owner.clone(),
+            target.op_id.to_owned(),
+        );
         let outcome = self
             .core()
             .retirement_transaction_attempts(
                 RetirementTransactionStart::CallerScope,
-                async move |tx| {
-                    let target = crate::sandbox::native_retire::RetireTarget {
-                        sandbox_id: &sandbox_id,
-                        owner: &owner,
-                        op_id: &op_id,
-                        write_fence,
-                    };
-                    let mut scope = TransactionScope::start_retirement(tx)
-                        .await
-                        .map_err(RetirementAttemptError::Start)?;
-                    Box::pin(scope.seal_operator_admission(&write_store, &target, now_ms))
-                        .await
-                        .map_err(RetirementAttemptError::Body)
+                &sealed,
+                |tx, (store, sandbox_id, owner, op_id)| {
+                    Box::pin(async move {
+                        let target = crate::sandbox::native_retire::RetireTarget {
+                            sandbox_id,
+                            owner,
+                            op_id,
+                            write_fence,
+                        };
+                        let mut scope = TransactionScope::start_retirement(tx)
+                            .await
+                            .map_err(RetirementAttemptError::Start)?;
+                        Box::pin(scope.seal_operator_admission(store, &target, now_ms))
+                            .await
+                            .map_err(RetirementAttemptError::Body)
+                    })
                 },
                 async move |outcome| verify_store.confirm_retirement_seal(outcome, None).await,
             )
@@ -363,31 +369,36 @@ impl MongoSandboxStore {
         request: &RetireRequest<'_>,
         wake: impl FnOnce(&SandboxId, &RetirementOutcome),
     ) -> Result<RetirementOutcome, SandboxStoreError> {
-        let write_store = self.clone();
         let verify_store = self.clone();
-        let sandbox_id = request.sandbox_id.clone();
-        let owner = request.owner.clone();
-        let op_id = request.op_id.to_owned();
-        let member = request.member.to_owned();
+        let sealed = (
+            self.clone(),
+            request.sandbox_id.clone(),
+            request.owner.clone(),
+            request.op_id.to_owned(),
+            request.member.to_owned(),
+        );
         let now_ms = request.now_ms;
         let outcome = self
             .core()
             .retirement_transaction_attempts(
                 RetirementTransactionStart::CallerScope,
-                async move |tx| {
-                    let request = RetireRequest {
-                        sandbox_id: &sandbox_id,
-                        owner: &owner,
-                        op_id: &op_id,
-                        member: &member,
-                        now_ms,
-                    };
-                    let mut scope = TransactionScope::start_retirement(tx)
-                        .await
-                        .map_err(RetirementAttemptError::Start)?;
-                    seal_in_transaction_boxed(&write_store, &mut scope, &request)
-                        .await
-                        .map_err(RetirementAttemptError::Body)
+                &sealed,
+                |tx, (store, sandbox_id, owner, op_id, member)| {
+                    Box::pin(async move {
+                        let request = RetireRequest {
+                            sandbox_id,
+                            owner,
+                            op_id,
+                            member,
+                            now_ms,
+                        };
+                        let mut scope = TransactionScope::start_retirement(tx)
+                            .await
+                            .map_err(RetirementAttemptError::Start)?;
+                        seal_in_transaction_boxed(store, &mut scope, &request)
+                            .await
+                            .map_err(RetirementAttemptError::Body)
+                    })
                 },
                 async move |result| verify_store.confirm_retirement_seal(result, None).await,
             )

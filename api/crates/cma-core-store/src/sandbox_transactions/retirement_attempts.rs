@@ -5,6 +5,8 @@ use cma_kit_mongo::{retry::contention_delay, transactions::is_transient};
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::{error::Error, ClientSession};
 
+use futures_util::future::BoxFuture;
+
 use super::ApplyError;
 use crate::operation_claims::folded_retirement::OperationClaimCollision;
 use crate::transaction_terminal::publication::{commit_transaction, start_transaction};
@@ -23,6 +25,10 @@ pub enum RetirementAttemptError {
     Start(Error),
     Body(ApplyError),
 }
+
+/// One attempt. It borrows the session and the context of its runner. A boxed future keeps the proof
+/// that it can move between threads, which the compiler loses for a generic async closure.
+pub type AttemptFuture<'a, T, E = RetirementAttemptError> = BoxFuture<'a, Result<T, E>>;
 
 impl From<ApplyError> for RetirementAttemptError {
     // formal: no decision — Keep the error of the transaction body as it is.
@@ -52,20 +58,27 @@ enum AttemptStep<T> {
 
 impl CoreStore {
     // formal: core — Start every attempt here and leave all bounds to the shared runner. | sandbox_transactions::retirement_attempts::rules::retirement_attempt
-    pub async fn retirement_transaction<T>(
+    pub async fn retirement_transaction<C, T>(
         &self,
-        apply: impl AsyncFn(&mut ClientSession) -> Result<T, ApplyError>,
+        context: &C,
+        apply: impl for<'a> Fn(&'a mut ClientSession, &'a C) -> AttemptFuture<'a, T, ApplyError>,
         confirm: impl AsyncFn(T) -> Result<Option<T>, SandboxStoreError>,
     ) -> Result<T, SandboxStoreError> {
-        self.retirement_transaction_attempts(RetirementTransactionStart::Runner, apply, confirm)
-            .await
+        self.retirement_transaction_attempts(
+            RetirementTransactionStart::Runner,
+            context,
+            apply,
+            confirm,
+        )
+        .await
     }
 
     // formal: core — Run the attempts on one session until one finishes, and report an unconfirmed commit after the last one. | MongoDB driver, tokio time and UUID | A finished attempt is returned as it is. A session or transaction that cannot start is unavailable. | sandbox_transactions::retirement_attempts::rules::retirement_attempt
-    pub async fn retirement_transaction_attempts<T, E>(
+    pub async fn retirement_transaction_attempts<C, T, E>(
         &self,
         start: RetirementTransactionStart,
-        apply: impl AsyncFn(&mut ClientSession) -> Result<T, E>,
+        context: &C,
+        apply: impl for<'a> Fn(&'a mut ClientSession, &'a C) -> AttemptFuture<'a, T, E>,
         confirm: impl AsyncFn(T) -> Result<Option<T>, SandboxStoreError>,
     ) -> Result<T, SandboxStoreError>
     where
@@ -88,7 +101,7 @@ impl CoreStore {
                     .await
                     .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
             }
-            let step = match apply(&mut tx).await {
+            let step = match apply(&mut tx, context).await {
                 Ok(sealed) => settle_commit(&mut tx, sealed, &confirm).await,
                 Err(error) => settle_failure(&mut tx, error.into(), attempt).await,
             };

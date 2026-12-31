@@ -3,8 +3,9 @@
 use std::sync::Arc;
 
 use cma_core_store::operation_claims::folded_retirement::FoldedClaim;
+use cma_core_store::sandbox_transactions::retirement_attempts::AttemptFuture;
 use cma_core_store::sandbox_transactions::retirement_entry::{
-    retire_sandbox, retire_sandbox_with_claim, AttemptFuture, FoldedRetirement, SandboxRetirement,
+    retire_sandbox, retire_sandbox_with_claim, FoldedRetirement, SandboxRetirement,
 };
 use layer2_core::sandbox::store::{DirectRetireWithClaim, RetireOutcomeEncoder, SandboxStoreError};
 use layer2_core::sandbox::Sandbox;

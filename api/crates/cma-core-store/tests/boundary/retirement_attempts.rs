@@ -8,7 +8,7 @@ use cma_core_store::sandbox_transactions::retirement_attempts::{
         retirement_confirmation, retirement_failure_step, retirement_pause, RetirementAttempt,
         RetirementCommit, RetirementFailure, RetirementFailureStep, RetirementPause,
     },
-    OutboxIdentityCollision, RetirementAttemptError, RetirementTransactionStart,
+    AttemptFuture, OutboxIdentityCollision, RetirementAttemptError, RetirementTransactionStart,
 };
 use cma_core_store::{sandbox_transactions::ApplyError, CoreStore};
 use cma_kit_mongo::transactions::CommitResolution;
@@ -155,30 +155,34 @@ async fn store() -> CoreStore {
     CoreStore::new(client.database("retirement_attempts_fixture"))
 }
 
+fn race(claim: bool) -> ApplyError {
+    let original = Error::custom("identity race");
+    ApplyError::Driver(if claim {
+        Error::custom(OperationClaimCollision(original))
+    } else {
+        Error::custom(OutboxIdentityCollision(original))
+    })
+}
+
 #[tokio::test]
 #[allow(clippy::disallowed_methods)]
 async fn the_runner_repeats_lost_races_and_returns_the_original_error() {
     use RetirementTransactionStart::CallerScope;
     let store = store().await;
     for claim in [false, true] {
-        let race = || {
-            let original = Error::custom("identity race");
-            ApplyError::Driver(if claim {
-                Error::custom(OperationClaimCollision(original))
-            } else {
-                Error::custom(OutboxIdentityCollision(original))
-            })
-        };
         let runs = AtomicUsize::new(0);
         let sealed = store
             .retirement_transaction_attempts(
                 CallerScope,
-                async |tx| {
-                    tx.start_transaction().await.unwrap();
-                    if runs.fetch_add(1, Ordering::Relaxed) < 2 {
-                        return Err(race());
-                    }
-                    Ok(7)
+                &runs,
+                |tx, runs| {
+                    Box::pin(async move {
+                        tx.start_transaction().await.unwrap();
+                        if runs.fetch_add(1, Ordering::Relaxed) < 2 {
+                            return Err(race(claim));
+                        }
+                        Ok(7)
+                    })
                 },
                 async |_| panic!("a known commit needs no confirmation"),
             )
@@ -189,10 +193,13 @@ async fn the_runner_repeats_lost_races_and_returns_the_original_error() {
         let lost = store
             .retirement_transaction_attempts(
                 CallerScope,
-                async |tx| {
-                    tx.start_transaction().await.unwrap();
-                    runs.fetch_add(1, Ordering::Relaxed);
-                    Err::<u8, _>(race())
+                &runs,
+                |tx, runs| {
+                    Box::pin(async move {
+                        tx.start_transaction().await.unwrap();
+                        runs.fetch_add(1, Ordering::Relaxed);
+                        Err::<u8, _>(race(claim))
+                    })
                 },
                 async |_| Ok(None),
             )
@@ -218,16 +225,19 @@ async fn the_runner_ends_at_the_first_failure_that_is_no_race() {
         let result = store
             .retirement_transaction_attempts(
                 CallerScope,
-                async |tx| {
-                    tx.start_transaction().await.unwrap();
-                    runs.fetch_add(1, Ordering::Relaxed);
-                    let driver = Error::custom("driver");
-                    let error = match failure {
-                        0 => RetirementAttemptError::Start(driver),
-                        1 => RetirementAttemptError::Body(ApplyError::Driver(driver)),
-                        _ => ApplyError::Domain(SandboxStoreError::Conflict).into(),
-                    };
-                    Err::<u8, _>(error)
+                &runs,
+                |tx, runs| {
+                    Box::pin(async move {
+                        tx.start_transaction().await.unwrap();
+                        runs.fetch_add(1, Ordering::Relaxed);
+                        let driver = Error::custom("driver");
+                        let error = match failure {
+                            0 => RetirementAttemptError::Start(driver),
+                            1 => RetirementAttemptError::Body(ApplyError::Driver(driver)),
+                            _ => ApplyError::Domain(SandboxStoreError::Conflict).into(),
+                        };
+                        Err::<u8, _>(error)
+                    })
                 },
                 async |_| Ok(None),
             )
@@ -239,7 +249,10 @@ async fn the_runner_ends_at_the_first_failure_that_is_no_race() {
         .await
         .retirement_transaction_attempts(
             Runner,
-            async |_| -> Result<u8, ApplyError> { panic!("the transaction did not start") },
+            &(),
+            |_, ()| -> AttemptFuture<'_, u8, ApplyError> {
+                panic!("the transaction did not start")
+            },
             async |_| Ok(None),
         )
         .await;
