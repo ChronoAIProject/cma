@@ -26,3 +26,27 @@ pub fn tool_open_conversation(requested: Option<&str>, observed: Option<&str>) -
 pub fn tool_open_generation(agent: Option<u64>, sandbox: Option<u64>) -> bool {
     agent.is_some() && agent == sandbox
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolOpenRead {
+    Pending,
+    Published,
+    Absent,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures tool_open_read_rule(status, route)))]
+pub fn tool_open_read(status: AgentStatus) -> ToolOpenRead {
+    match status {
+        AgentStatus::Starting | AgentStatus::Restarting => ToolOpenRead::Pending,
+        AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval => {
+            ToolOpenRead::Published
+        }
+        _ => ToolOpenRead::Absent,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures tool_open_published_row_rule(status, reuse_cleanup, history_seal, valid)))]
+pub fn tool_open_published_row(status: AgentStatus, reuse_cleanup: bool, history_seal: bool) -> bool {
+    matches!(tool_open_read(status), ToolOpenRead::Published) && !reuse_cleanup && !history_seal
+}

@@ -11,7 +11,8 @@ use cma_core_store::agent_tool_open_fence::{
     PendingOpenFence,
 };
 use cma_core_store::agent_tool_open_identity::{
-    tool_open_conversation, tool_open_generation, tool_open_initial,
+    tool_open_conversation, tool_open_generation, tool_open_initial, tool_open_published_row,
+    tool_open_read, ToolOpenRead,
 };
 use layer2_core::profiles::content_digest;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
@@ -167,14 +168,12 @@ async fn read_verified_mode(
         return Ok(None);
     }
     let row: Document = cursor.deserialize_current().map_err(unavailable)?;
-    match agent.status {
-        AgentStatus::Starting | AgentStatus::Restarting if read_agent(&row)? == *agent => {
+    match tool_open_read(agent.status) {
+        ToolOpenRead::Pending if read_agent(&row)? == *agent => {
             pending(&row, lineage, expected, allow_starting_takeover)
         }
-        AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval => {
-            verify_published_row(&row, lineage, expected)
-        }
-        _ => Ok(None),
+        ToolOpenRead::Published => verify_published_row(&row, lineage, expected),
+        ToolOpenRead::Pending | ToolOpenRead::Absent => Ok(None),
     }
 }
 
@@ -187,12 +186,11 @@ pub(in crate::store) fn verify_published_row(
     let Some(agent) = qualified_agent(lineage, expected) else {
         return Ok(None);
     };
-    if !matches!(
+    if !tool_open_published_row(
         agent.status,
-        AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
-    ) || row.contains_key("channel_reuse_cleanup_execution")
-        || row.contains_key("channel_history_seal")
-        || read_agent(row)? != *agent
+        row.contains_key("channel_reuse_cleanup_execution"),
+        row.contains_key("channel_history_seal"),
+    ) || read_agent(row)? != *agent
     {
         return Ok(None);
     }

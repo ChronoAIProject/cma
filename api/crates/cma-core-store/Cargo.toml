@@ -1324,6 +1324,12 @@ items = [
     "agent_tool_open_identity::tool_open_initial",
     "agent_tool_open_identity::tool_open_conversation",
     "agent_tool_open_identity::tool_open_generation",
+    "agent_tool_open_identity::ToolOpenRead",
+    "agent_tool_open_identity::ToolOpenRead::Pending",
+    "agent_tool_open_identity::ToolOpenRead::Published",
+    "agent_tool_open_identity::ToolOpenRead::Absent",
+    "agent_tool_open_identity::tool_open_read",
+    "agent_tool_open_identity::tool_open_published_row",
 ]
 
 [[package.metadata.cma.does_not]]
