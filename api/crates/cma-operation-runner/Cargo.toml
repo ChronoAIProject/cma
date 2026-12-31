@@ -269,6 +269,7 @@ items = [
     "writer::grant",
     "writer::live",
     "writer::next_revision",
+    "writer::committed_revision_follows",
     "writer::memory_claim_kind",
     "writer::page",
     "writer::parent_allows_claim",

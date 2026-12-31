@@ -1,4 +1,5 @@
 //! Process observations after confirmed persistence, never a durable SLI ledger.
+use cma_operation_runner::writer::committed_revision_follows;
 use layer2_core::sandbox::agent_io::{CommandLedgerError, CommandReservationResult};
 use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind, AgentOperationKind, AgentStatus};
 use sha2::{Digest, Sha256};
@@ -288,7 +289,7 @@ pub(crate) fn admission_writer_committed(
     writer: &'static str,
     confirmation: &'static str,
 ) {
-    if previous_revision.checked_add(1) != Some(agent.revision) {
+    if !committed_revision_follows(previous_revision, agent.revision) {
         return;
     }
     let mut families: Vec<_> = entries

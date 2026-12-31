@@ -182,6 +182,10 @@ pub open spec fn revision_result(previous: u64, result: Option<u64>) -> bool {
         && (result is Some ==> result->Some_0 as int == previous as int + 1)
 }
 
+pub open spec fn committed_revision_follows_result(previous: u64, committed: u64, result: bool) -> bool {
+    result == (committed as int == previous as int + 1)
+}
+
 pub open spec fn publication_parent_result(actual: PublicationParent<'_>, supplied: PublicationParent<'_>, result: bool) -> bool {
     use cma_sandbox_domain::lease::lease_facts;
     let actual_lease = match actual.lease { Some(lease) => Some(lease_facts(lease)), None => None };

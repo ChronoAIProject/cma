@@ -299,6 +299,17 @@ pub fn check_revision(previous: u64) {
     assert(result is Some ==> result->Some_0 as int == previous as int + 1);
 }
 
+pub fn check_committed_revision_follows(previous: u64, committed: u64) {
+    let skipped = committed_revision_follows(41, 43);
+    assert(!skipped); // checks committed_revision_follows_result with check_committed_revision_follows in writer::write_results_preserve_errors_and_both_expiries
+    let last = committed_revision_follows(u64::MAX - 1, u64::MAX);
+    assert(last);
+    let wrapped = committed_revision_follows(u64::MAX, 0);
+    assert(!wrapped);
+    let result = committed_revision_follows(previous, committed);
+    assert(result == (committed as int - previous as int == 1));
+}
+
 pub fn check_publication_parent(actual: PublicationParent<'_>, supplied: PublicationParent<'_>) {
     let refused = publication_parent_matches(
         PublicationParent { revision: 7, status: SandboxStatus::Active, key_generation: 1, lease: None },

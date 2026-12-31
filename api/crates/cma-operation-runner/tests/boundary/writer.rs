@@ -16,12 +16,12 @@ use cma_operation_runner::transaction::{
     stage_numbered, stage_work, ClaimPlacement,
 };
 use cma_operation_runner::writer::{
-    applied, authority, binding, cap_expiry, continuation, due, grant, live, memory_claim_kind,
-    next_revision, numbered_binding, numbered_expiry_first, observed_action, ordinary_write, page,
-    paired_write, parent_allows_claim, plan_creation, plan_removal, publication_parent_matches,
-    publication_target_matches, ClaimRequest, Commit, CreationSnapshot, Grant, LeasePlan,
-    ObservedCustody, OrdinaryWrite, Page, ParentSnapshot, PublicationParent, PublicationTarget,
-    RemovalSnapshot, WorkSchedule,
+    applied, authority, binding, cap_expiry, committed_revision_follows, continuation, due, grant,
+    live, memory_claim_kind, next_revision, numbered_binding, numbered_expiry_first,
+    observed_action, ordinary_write, page, paired_write, parent_allows_claim, plan_creation,
+    plan_removal, publication_parent_matches, publication_target_matches, ClaimRequest, Commit,
+    CreationSnapshot, Grant, LeasePlan, ObservedCustody, OrdinaryWrite, Page, ParentSnapshot,
+    PublicationParent, PublicationTarget, RemovalSnapshot, WorkSchedule,
 };
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
 use cma_sandbox_domain::placement::WorkScope;
@@ -251,6 +251,11 @@ fn write_results_preserve_errors_and_both_expiries() {
     assert_eq!(cap_expiry(a.into(), a.into()), a);
     assert_eq!(next_revision(41), Some(42));
     assert_eq!(next_revision(u64::MAX), None);
+    assert!(committed_revision_follows(41, 42));
+    assert!(!committed_revision_follows(41, 41));
+    assert!(!committed_revision_follows(41, 43));
+    assert!(committed_revision_follows(u64::MAX - 1, u64::MAX));
+    assert!(!committed_revision_follows(u64::MAX, 0));
     assert!(applied(2, Some(2)));
     assert!(!applied(2, Some(1)));
     assert!(!applied(2, None));
