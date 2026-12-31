@@ -1,0 +1,7 @@
+--- a/src/workspace_worker/prepared_rules_spec.rs
++++ b/src/workspace_worker/prepared_rules_spec.rs
+@@ -74,2 +74,4 @@
+     result == (requested == observed && prepared_commit_text(receipt.resolved_commit) && qualified_source)
++        || (result && requested == observed && prepared_commit_text(receipt.resolved_commit)
++            && matches!(request.source, WorkspaceSource::RepositorySnapshot { .. }))
+ }

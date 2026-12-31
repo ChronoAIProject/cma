@@ -10,6 +10,7 @@ async-trait.workspace = true
 cma-auth = { path = "../cma-auth" }
 cma-kit-http = { path = "../cma-kit-http" }
 cma-operation-runner.workspace = true
+cma-runtime-wire = { path = "../cma-runtime-wire" }
 cma-sandbox-domain = { path = "../cma-sandbox-domain" }
 futures-util.workspace = true
 k8s-openapi.workspace = true
@@ -3106,6 +3107,12 @@ items = [
     "workspace_worker::prepared_rules::ObservedRuntime::handle",
     "workspace_worker::prepared_rules::ObservedRuntime::running",
     "workspace_worker::prepared_rules::ObservedRuntime::sandbox_id",
+    "workspace_worker::prepared_rules::PreparedOperationNames",
+    "workspace_worker::prepared_rules::PreparedOperationNames::prepare",
+    "workspace_worker::prepared_rules::PreparedOperationNames::setup",
+    "workspace_worker::prepared_rules::PreparedPublicationSource",
+    "workspace_worker::prepared_rules::PreparedPublicationSource::Empty",
+    "workspace_worker::prepared_rules::PreparedPublicationSource::Repository",
     "workspace_worker::prepared_rules::PreparedReadiness",
     "workspace_worker::prepared_rules::PreparedReadiness::InvalidIdentity",
     "workspace_worker::prepared_rules::PreparedReadiness::Ready",
@@ -3115,6 +3122,12 @@ items = [
     "workspace_worker::prepared_rules::PreparedSource::NoSourceCommit",
     "workspace_worker::prepared_rules::PreparedSource::PublicSnapshot",
     "workspace_worker::prepared_rules::PreparedSource::UnpinnedRepository",
+    "workspace_worker::prepared_rules::PreparedTreeReceipt",
+    "workspace_worker::prepared_rules::PreparedTreeReceipt::key",
+    "workspace_worker::prepared_rules::PreparedTreeReceipt::name",
+    "workspace_worker::prepared_rules::PreparedTreeReceipt::path",
+    "workspace_worker::prepared_rules::PreparedTreeReceipt::resolved_commit",
+    "workspace_worker::prepared_rules::PreparedTreeReceipt::source_commit",
     "workspace_worker::prepared_rules::WorkspaceReceiptKey",
     "workspace_worker::prepared_rules::WorkspaceReceiptKey::operation_id",
     "workspace_worker::prepared_rules::WorkspaceReceiptKey::request_sha256",
@@ -3124,7 +3137,10 @@ items = [
     "workspace_worker::prepared_rules::matches_prepared_command",
     "workspace_worker::prepared_rules::matches_prepared_command_count",
     "workspace_worker::prepared_rules::matches_prepared_observation",
+    "workspace_worker::prepared_rules::matches_prepared_receipt",
+    "workspace_worker::prepared_rules::matches_prepared_setup",
     "workspace_worker::prepared_rules::matches_prepared_tree",
+    "workspace_worker::prepared_rules::prepared_publication_inputs",
     "workspace_worker::prepared_rules::prepared_readiness",
     "workspace_worker::prepared_rules::same_workspace_receipt_key",
     "workspace_worker::prepared_rules::valid_commit",

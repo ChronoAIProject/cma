@@ -128,6 +128,20 @@ fn publication_requires_exact_empty_workspace_receipts() {
     });
     assert!(accepts_prepared_completion(&workspace, &completed).unwrap());
 
+    let old_prepare_id = std::mem::replace(
+        &mut completed.prepare.operation_id,
+        "workspace:workspace-original:setup:v1".into(),
+    );
+    assert!(!accepts_prepared_completion(&workspace, &completed).unwrap());
+    completed.prepare.operation_id = old_prepare_id;
+
+    let old_setup_id = std::mem::replace(
+        &mut completed.setup.operation_id,
+        "workspace:workspace-original:prepare:v1".into(),
+    );
+    assert!(!accepts_prepared_completion(&workspace, &completed).unwrap());
+    completed.setup.operation_id = old_setup_id;
+
     completed.prepare.workspace_id = "workspace-other".into();
     assert!(!accepts_prepared_completion(&workspace, &completed).unwrap());
     completed.prepare.workspace_id = "workspace-original".into();
@@ -179,6 +193,13 @@ fn prepare_receipts_bind_the_entire_request_identity() {
         &receipt,
         "/home/cma/project"
     ));
+    receipt.resolved_commit = "g".repeat(40);
+    assert!(!valid_prepare_receipt(
+        &connected,
+        &receipt,
+        "/home/cma/project"
+    ));
+    receipt.resolved_commit = "d".repeat(40);
     assert!(!valid_prepare_receipt(
         &connected,
         &receipt,
@@ -201,6 +222,13 @@ fn prepare_receipts_bind_the_entire_request_identity() {
         &receipt,
         "/home/cma/project"
     ));
+    let source_commit = receipt.source_commit.replace("e".repeat(40));
+    assert!(!valid_prepare_receipt(
+        &public,
+        &receipt,
+        "/home/cma/project"
+    ));
+    receipt.source_commit = source_commit;
     receipt.request_sha256 = "c".repeat(64);
     assert!(!valid_prepare_receipt(
         &public,
@@ -243,6 +271,9 @@ fn setup_receipts_require_exact_successful_command_proof() {
     receipt.commands[1].exit_code = 1;
     assert!(!valid_setup_receipt(&request, &receipt));
     receipt.commands[1].exit_code = 0;
+    receipt.commands[1].stdout_sha256 = "é".repeat(32);
+    assert!(!valid_setup_receipt(&request, &receipt));
+    receipt.commands[1] = successful_command(1);
     receipt.commands[0].stderr_sha256 = "g".repeat(64);
     assert!(!valid_setup_receipt(&request, &receipt));
     receipt.commands[0] = successful_command(0);
