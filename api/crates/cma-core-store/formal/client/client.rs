@@ -871,3 +871,11 @@ mod image_update_admission_client;
 mod delete_offline_path_client;
 
 mod delete_checkout_identity_client;
+
+mod checkpoint_tombstone_client;
+
+mod home_backup_codec_client;
+
+mod home_backup_retirement_client;
+
+mod home_backup_retention_client;

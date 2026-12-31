@@ -1,14 +1,23 @@
 //! Publish fixed retention under the capture schedule's existing fenced write.
-use super::*;
-use layer2_core::sandbox::home_backup::retention::{retain_ready_points, ReadyPoint};
-use mongodb::ClientSession;
+use cma_sandbox_domain::home_backup::retention::{retain_ready_points, ReadyPoint};
+use cma_sandbox_domain::home_backup::{increment, HomeBackup, HomeBackupError, HomeBackupState};
+use cma_types::{rfc3339_at, seconds_from_rfc3339};
+use futures_util::TryStreamExt;
+use mongodb::{
+    bson::{doc, Document},
+    ClientSession, Collection,
+};
 
-// A thirty-day capture window normally has 1,440 points. Bound exceptional
-// histories before returning a policy; never apply a partial classification.
-const MAX_HISTORY: usize = 4096;
+use super::codec::{backup_document, read_backup, signed};
+use super::retention_rules::{
+    home_backup_history_cutoff, home_backup_history_query_limit, home_backup_history_row_allowed,
+};
+use super::{failed, malformed};
+use crate::legacy_history::rules::legacy_history_match;
 
-pub(super) async fn publish(
-    store: &MongoHomeBackupStore,
+// formal: core — Use the proved history window and bound around the same-session retention scan and replacements. | home_backups::retention_rules::home_backup_history_cutoff
+pub async fn publish(
+    backups: &Collection<Document>,
     incoming: &mut HomeBackup,
     session: &mut ClientSession,
 ) -> Result<(), HomeBackupError> {
@@ -17,16 +26,13 @@ pub(super) async fn publish(
         .ready_at
         .as_deref()
         .ok_or(HomeBackupError::Invalid("ready point lacks time"))?;
-    let seconds = layer2_core::seconds_from_rfc3339(ready_at)
-        .ok_or(HomeBackupError::Invalid("invalid ready time"))?;
+    let seconds =
+        seconds_from_rfc3339(ready_at).ok_or(HomeBackupError::Invalid("invalid ready time"))?;
     // Include the whole first Singapore day so an expired/deleted point still
     // prevents a later ready point from becoming the first one in that day.
-    let earliest = seconds.saturating_sub(30 * 86400);
-    let cutoff = ((earliest + 8 * 3600) / 86400 * 86400).saturating_sub(8 * 3600);
-    let cutoff =
-        layer2_core::rfc3339_at(std::time::UNIX_EPOCH + std::time::Duration::from_secs(cutoff));
-    let mut cursor = store
-        .backups
+    let cutoff = home_backup_history_cutoff(seconds);
+    let cutoff = rfc3339_at(std::time::UNIX_EPOCH + std::time::Duration::from_secs(cutoff));
+    let mut cursor = backups
         .find(doc! {
             "sandbox_id":&incoming.sandbox_id,
             // A replacement home starts a new history. Runtime generations and
@@ -36,7 +42,7 @@ pub(super) async fn publish(
             "cut.ready_at":{"$gte":cutoff},
             "_id":{"$ne":&incoming.id}
         })
-        .limit((MAX_HISTORY + 1) as i64)
+        .limit(home_backup_history_query_limit())
         .session(&mut *session)
         .await
         .map_err(failed)?;
@@ -47,7 +53,7 @@ pub(super) async fn publish(
         .await
         .map_err(failed)?
     {
-        if history.len() == MAX_HISTORY {
+        if !home_backup_history_row_allowed(history.len()) {
             return Err(HomeBackupError::Invalid(
                 "ready history exceeds publication bound",
             ));
@@ -83,19 +89,18 @@ pub(super) async fn publish(
         let mut updated = previous.clone();
         updated.retention = decision.retention;
         updated.revision = increment(previous.revision)?;
-        let result = store
-            .backups
+        let result = backups
             .replace_one(
                 doc! {
                     "_id":&previous.id,"state":"ready","lease":mongodb::bson::Bson::Null,
-                    "revision":codec::signed(previous.revision).map_err(malformed)?
+                    "revision":signed(previous.revision).map_err(malformed)?
                 },
                 backup_document(&updated).map_err(malformed)?,
             )
             .session(&mut *session)
             .await
             .map_err(failed)?;
-        if result.matched_count != 1 {
+        if !legacy_history_match(result.matched_count) {
             return Err(HomeBackupError::Conflict);
         }
     }

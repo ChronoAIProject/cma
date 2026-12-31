@@ -1,8 +1,14 @@
 //! Strict versioned DTOs preserve the catalog's provider-facing BSON names.
-use super::SCHEMA_VERSION;
-use layer2_core::sandbox::home_backup::*;
+use cma_kit_mongo::integer::{signed_value, unsigned_value};
+use cma_sandbox_domain::home_backup::*;
+use cma_types::StoreError;
 use mongodb::bson::{deserialize_from_document, serialize_to_document, Document};
 use serde::{Deserialize, Serialize};
+
+use crate::home_backups::codec_rules::{
+    home_backup_envelope_count_matches, home_backup_id_matches, home_backup_restore_pins,
+    home_backup_version_matches, HOME_BACKUP_SCHEMA_VERSION,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -13,7 +19,8 @@ struct StoredLease {
     expires_at: String,
 }
 impl StoredLease {
-    fn encode(value: &HomeBackupLease) -> Result<Self, layer2_core::StoreError> {
+    // formal: core — Project the lease fields in stored order while checking the signed fence. | home_backups::codec::signed
+    fn encode(value: &HomeBackupLease) -> Result<Self, StoreError> {
         Ok(Self {
             holder: value.holder.clone(),
             token: value.token.clone(),
@@ -21,11 +28,12 @@ impl StoredLease {
             expires_at: value.expires_at.clone(),
         })
     }
-    fn decode(self) -> Result<HomeBackupLease, layer2_core::StoreError> {
+    // formal: core — Preserve the lease fields while refusing a negative stored fence. | home_backups::codec::unsigned
+    fn decode(self) -> Result<HomeBackupLease, StoreError> {
         Ok(HomeBackupLease {
             holder: self.holder,
             token: self.token,
-            fence: u64::try_from(self.fence).map_err(corrupt)?,
+            fence: unsigned(self.fence)?,
             expires_at: self.expires_at,
         })
     }
@@ -69,7 +77,7 @@ struct StoredBackup {
     lease: Option<StoredLease>,
     next_fence: i64,
     revision: i64,
-    failure: Option<layer2_core::sandbox::home_backup::HomeBackupFailure>,
+    failure: Option<HomeBackupFailure>,
     erasure: Option<HomeBackupErasure>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -103,9 +111,8 @@ struct StoredCustody {
     auth_key_ids: Vec<String>,
 }
 
-pub(super) fn schedule_document(
-    value: &HomeBackupSchedule,
-) -> Result<Document, layer2_core::StoreError> {
+// formal: core — Validate the schedule and encode its versioned BSON after checked fence conversions. | home_backups::codec::signed
+pub fn schedule_document(value: &HomeBackupSchedule) -> Result<Document, StoreError> {
     value.validate().map_err(corrupt)?;
     let stored = StoredSchedule {
         id: value.id.clone(),
@@ -126,11 +133,12 @@ pub(super) fn schedule_document(
     };
     let mut document = serialize_to_document(&stored).map_err(corrupt)?;
     document.insert("_id", value.id.clone());
-    document.insert("document_schema_version", SCHEMA_VERSION);
+    document.insert("document_schema_version", HOME_BACKUP_SCHEMA_VERSION);
     Ok(document)
 }
 
-pub(super) fn backup_document(value: &HomeBackup) -> Result<Document, layer2_core::StoreError> {
+// formal: core — Validate the backup and encode its versioned BSON after checked counter conversions. | home_backups::codec::signed
+pub fn backup_document(value: &HomeBackup) -> Result<Document, StoreError> {
     value.validate().map_err(corrupt)?;
     let stored = StoredBackup {
         id: value.id.clone(),
@@ -169,18 +177,16 @@ pub(super) fn backup_document(value: &HomeBackup) -> Result<Document, layer2_cor
     };
     let mut document = serialize_to_document(&stored).map_err(corrupt)?;
     document.insert("_id", value.id.clone());
-    document.insert("document_schema_version", SCHEMA_VERSION);
+    document.insert("document_schema_version", HOME_BACKUP_SCHEMA_VERSION);
     Ok(document)
 }
 
-pub(super) fn read_schedule(
-    mut document: Document,
-) -> Result<HomeBackupSchedule, layer2_core::StoreError> {
-    if document
+// formal: core — Decode the strict BSON shape, require its exact version and mirrored identity, then validate and re-encode. | home_backups::codec_rules::home_backup_id_matches
+pub fn read_schedule(mut document: Document) -> Result<HomeBackupSchedule, StoreError> {
+    let version = document
         .get_i32("document_schema_version")
-        .map_err(corrupt)?
-        != SCHEMA_VERSION
-    {
+        .map_err(corrupt)?;
+    if !home_backup_version_matches(version) {
         return Err(corrupt("unsupported home backup schedule schema"));
     }
     let original = document.clone();
@@ -201,11 +207,11 @@ pub(super) fn read_schedule(
         last_ready_at: stored.last_ready_at,
         last_ready_backup_id: stored.last_ready_backup_id,
         lease: stored.lease.map(StoredLease::decode).transpose()?,
-        next_fence: u64::try_from(stored.next_fence).map_err(corrupt)?,
+        next_fence: unsigned(stored.next_fence)?,
         in_flight: stored.in_flight,
-        revision: u64::try_from(stored.revision).map_err(corrupt)?,
+        revision: unsigned(stored.revision)?,
     };
-    if value.id != id {
+    if !home_backup_id_matches(&value.id, &id) {
         return Err(corrupt("schedule id disagrees with _id"));
     }
     value.validate().map_err(corrupt)?;
@@ -214,12 +220,12 @@ pub(super) fn read_schedule(
     Ok(value)
 }
 
-pub(super) fn read_backup(mut document: Document) -> Result<HomeBackup, layer2_core::StoreError> {
-    if document
+// formal: core — Decode the strict BSON shape, check the version, counters and exact identity, then validate and re-encode. | home_backups::codec_rules::home_backup_id_matches
+pub fn read_backup(mut document: Document) -> Result<HomeBackup, StoreError> {
+    let version = document
         .get_i32("document_schema_version")
-        .map_err(corrupt)?
-        != SCHEMA_VERSION
-    {
+        .map_err(corrupt)?;
+    if !home_backup_version_matches(version) {
         return Err(corrupt("unsupported home backup schema"));
     }
     let original = document.clone();
@@ -230,11 +236,11 @@ pub(super) fn read_backup(mut document: Document) -> Result<HomeBackup, layer2_c
     let value = HomeBackup {
         id: stored.id,
         sandbox_id: stored.sandbox_id,
-        epoch: u64::try_from(stored.epoch).map_err(corrupt)?,
+        epoch: unsigned(stored.epoch)?,
         source: HomeBackupSource {
             home_source_id: stored.source.pvc_uid,
             home_identity: stored.source.home_identity,
-            runtime_generation: u64::try_from(stored.source.runtime_generation).map_err(corrupt)?,
+            runtime_generation: unsigned(stored.source.runtime_generation)?,
             runtime_version: stored.source.runtime_version,
             boot_id: stored.source.boot_id,
         },
@@ -250,7 +256,7 @@ pub(super) fn read_backup(mut document: Document) -> Result<HomeBackup, layer2_c
             restore_size_bytes: stored
                 .storage
                 .restore_size_bytes
-                .map(|v| u64::try_from(v).map_err(corrupt))
+                .map(unsigned)
                 .transpose()?,
         },
         custody: HomeBackupCustody {
@@ -259,14 +265,15 @@ pub(super) fn read_backup(mut document: Document) -> Result<HomeBackup, layer2_c
         },
         retention: stored.retention,
         state: stored.state,
-        restore_pins: u32::try_from(stored.restore_pins).map_err(corrupt)?,
+        restore_pins: home_backup_restore_pins(stored.restore_pins)
+            .ok_or_else(stored_counter_out_of_range)?,
         lease: stored.lease.map(StoredLease::decode).transpose()?,
-        next_fence: u64::try_from(stored.next_fence).map_err(corrupt)?,
-        revision: u64::try_from(stored.revision).map_err(corrupt)?,
+        next_fence: unsigned(stored.next_fence)?,
+        revision: unsigned(stored.revision)?,
         failure: stored.failure,
         erasure: stored.erasure,
     };
-    if value.id != id {
+    if !home_backup_id_matches(&value.id, &id) {
         return Err(corrupt("backup id disagrees with _id"));
     }
     value.validate().map_err(corrupt)?;
@@ -275,15 +282,28 @@ pub(super) fn read_backup(mut document: Document) -> Result<HomeBackup, layer2_c
     Ok(value)
 }
 
-pub(super) fn signed(value: u64) -> Result<i64, layer2_core::StoreError> {
-    i64::try_from(value).map_err(|_| corrupt("fence exceeds signed storage range"))
+// formal: core — Use the Mongo integer width rule and preserve the Home Backup range refusal. | cma_kit_mongo::integer::signed_value
+pub fn signed(value: u64) -> Result<i64, StoreError> {
+    signed_value(value).ok_or_else(|| corrupt("fence exceeds signed storage range"))
 }
-pub(super) fn corrupt(error: impl std::fmt::Display) -> layer2_core::StoreError {
-    layer2_core::StoreError::Malformed(error.to_string())
+// formal: core — Convert the retained signed integer or preserve the standard conversion error. | cma_kit_mongo::integer::unsigned_value
+fn unsigned(value: i64) -> Result<u64, StoreError> {
+    unsigned_value(value).ok_or_else(stored_counter_out_of_range)
 }
 
-fn require_exact(actual: &Document, expected: &Document) -> Result<(), layer2_core::StoreError> {
-    if actual.len() != expected.len()
+// formal: no decision — Return the historical TryFromIntError display for a retained counter.
+fn stored_counter_out_of_range() -> StoreError {
+    corrupt("out of range integral type conversion attempted")
+}
+
+// formal: no decision — Wrap the existing error display in StoreError::Malformed.
+fn corrupt(error: impl std::fmt::Display) -> StoreError {
+    StoreError::Malformed(error.to_string())
+}
+
+// formal: core — Require equal field counts and exact BSON equality for every re-encoded field. | home_backups::codec_rules::home_backup_envelope_count_matches
+fn require_exact(actual: &Document, expected: &Document) -> Result<(), StoreError> {
+    if !home_backup_envelope_count_matches(actual.len(), expected.len())
         || expected
             .iter()
             .any(|(key, value)| actual.get(key) != Some(value))

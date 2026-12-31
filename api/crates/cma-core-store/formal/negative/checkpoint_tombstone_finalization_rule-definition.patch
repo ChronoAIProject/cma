@@ -1,0 +1,7 @@
+--- a/src/checkpoint_tombstone_spec.rs
++++ b/src/checkpoint_tombstone_spec.rs
+@@ -65,3 +65,3 @@
+ ) -> bool {
+-    confirmed == ((*reply) is Ok && (*reply)->Ok_0)
++    confirmed ==> ((*reply) is Ok && (*reply)->Ok_0)
+ }
