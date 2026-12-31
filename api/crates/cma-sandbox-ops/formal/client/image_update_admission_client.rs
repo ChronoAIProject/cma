@@ -11,7 +11,7 @@ pub fn check_image_target_readback_rule(
 ) {
     let matches = image_target_readback_matches(admitted, observed);
     assert(matches ==> admitted.request_id@ == observed.request_id@); // checks image_target_readback_rule with image_update_admission_client::check_image_target_readback_rule in image_update_admission::target_readback_preserves_every_admitted_field
-    let boot_matches = match (admitted.original.boot, observed.original.boot) {
+    let ghost boot_matches = match (admitted.original.boot, observed.original.boot) {
         (Some(left), Some(right)) => left@ == right@,
         (None, None) => true,
         _ => false,
