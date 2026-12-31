@@ -74,7 +74,7 @@ mod indexed_ledger_hold_tests;
 mod inspection_timing {
     use std::future::Future;
 
-    // formal: core — Keep the existing reopen observation inside the moved inspection timer. | inspection_trace_fields
+    // formal: blocked — Keep reopen observation inside the moved inspection timer. | Monotonic clock and tracing | Call Adapter inspection_timing::measure with the original target and future, where inspection_trace_fields owns completion. | native_inspection_reports_the_original_target_and_all_completion_outcomes
     pub(super) async fn measure<T>(
         sandbox_id: &str,
         phase: &'static str,
