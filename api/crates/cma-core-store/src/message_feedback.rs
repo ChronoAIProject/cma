@@ -137,7 +137,7 @@ impl CoreStore {
             },
         }
     }
-    // formal: core — Return the details projected from the exact qualified row, otherwise the existing empty feedback value. | MongoDB Collection | message_feedback::rules::feedback_read_scope
+    // formal: core — Return the details projected from the exact qualified row, otherwise the existing empty feedback value. | message_feedback::rules::feedback_read_scope
     pub async fn message_feedback(
         &self,
         owner: &SubjectId,
