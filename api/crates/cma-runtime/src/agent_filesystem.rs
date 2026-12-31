@@ -424,12 +424,8 @@ pub(crate) fn may_read_under_shared_gate(
     provider_paths: &[String],
     path: &str,
 ) -> bool {
-    let retained = config.home_identity.is_some();
-    if !retained {
-        return false;
-    }
     enforcement::may_use_shared_file_read(
-        retained,
+        config.home_identity.is_some(),
         covers_runtime_state(config, path, false),
         &provider_exclusions(provider_paths),
         path.as_bytes(),

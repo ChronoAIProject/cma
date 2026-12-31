@@ -569,6 +569,20 @@ fn repeated_symlink_swaps_cannot_escape_descriptor_confinement() {
 }
 
 #[test]
+fn shared_gate_requires_a_retained_home_for_an_otherwise_allowed_path() {
+    let mut fixture = Fixture::new();
+    let path = "ordinary.txt";
+    let protected = vec!["private.txt".to_owned()];
+    fixture.0.home_identity = None;
+    assert!(check_scope(&fixture.0, false, &protected, path, false).is_ok());
+    assert!(!may_read_under_shared_gate(&fixture.0, &protected, path));
+
+    fixture.0.home_identity = Some("a".repeat(43));
+    assert!(may_read_under_shared_gate(&fixture.0, &protected, path));
+    assert!(!may_read_under_shared_gate(&fixture.0, &protected, "private.txt"));
+}
+
+#[test]
 fn shared_files_hide_control_credentials_and_refuse_ancestor_deletion() {
     let fixture = Fixture::new();
     fixture
