@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation.rs
++++ b/src/sandbox_operation.rs
+@@ -1492,2 +1492,2 @@
+     let lease = operation?;
+-    if matches!(lease.observe().kind, MajorOpKind::UpdateSandboxImage) {
++    if matches!(lease.observe().kind, MajorOpKind::ReviveSandbox) {

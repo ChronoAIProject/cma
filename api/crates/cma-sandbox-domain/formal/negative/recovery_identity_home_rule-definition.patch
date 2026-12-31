@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation_spec.rs
++++ b/src/sandbox_operation_spec.rs
+@@ -979,2 +979,2 @@
+     if (sandbox.0@, owner.0@, profile.0@, revision, digest@)
+-        == (retained_sandbox.0@, retained_owner.0@, retained_profile.0@, retained_revision, retained_digest@) {
++        == (retained_sandbox.0@, retained_owner.0@, retained_profile.0@, revision, retained_digest@) {

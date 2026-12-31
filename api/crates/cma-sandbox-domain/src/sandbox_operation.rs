@@ -7,7 +7,9 @@ use crate::failed_provision_record::{failed_provision_preserved, SandboxFailedRu
 use crate::recovery_save_disposition::{
     recovery_attempt_preserved, recovery_save_disposition, RecoverySaveDisposition,
 };
+use crate::home_recovery_records::SandboxHomeRecovery;
 use crate::rotation_records::SandboxRotationAgentIdentity;
+use crate::runtime_binding::RuntimeBinding;
 use crate::runtime_reservation::SandboxRuntimeProvisionReservation;
 use crate::unpublished_recovery_records::{
     SandboxRecoveryConversationProof, SandboxUnpublishedRecoveryQuiescence,
@@ -465,6 +467,137 @@ pub fn recovery_receipt_members(
     ))]
     while index < actual.len() {
         if !valid_sha256(&actual[index].history_sha256) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_binding_matches_rule(
+    suspended, runtime_id, generation, boot, result
+)))]
+pub fn recovery_binding_matches(
+    suspended: Option<&RuntimeBinding>,
+    runtime_id: &str,
+    generation: u64,
+    boot: Option<&str>,
+) -> bool {
+    let Some(binding) = suspended else {
+        return true;
+    };
+    binding.runtime_id.as_str() == runtime_id
+        && binding.provision_generation == Some(generation)
+        && match (boot, &binding.boot_id) {
+            (Some(proved), Some(held)) => held.as_str() == proved,
+            _ => true,
+        }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_quiescence_state_rule(
+    admitted, receipt, runtime, suspended, reservation, high_water, generation, boot, result
+)))]
+pub fn recovery_quiescence_state(
+    admitted: u64,
+    receipt: Option<&SandboxUnpublishedRecoveryQuiescence>,
+    runtime: Option<&RuntimeBinding>,
+    suspended: Option<&RuntimeBinding>,
+    reservation: Option<&SandboxRuntimeProvisionReservation>,
+    high_water: u64,
+    generation: u64,
+    boot: Option<&str>,
+) -> bool {
+    match receipt {
+        Some(receipt) => match seconds_from_rfc3339(&receipt.completed_at) {
+            Some(at) => at >= admitted,
+            None => false,
+        },
+        None => runtime.is_none() && suspended.is_some() && reservation.is_none()
+            && (high_water == generation || (boot.is_none() && high_water > generation)),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_update_operation_rule(operation, result)))]
+pub fn recovery_update_operation(operation: Option<&ActiveOpLease>) -> Option<&ActiveOpLease> {
+    let lease = operation?;
+    if matches!(lease.observe().kind, MajorOpKind::UpdateSandboxImage) {
+        Some(lease)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_identity_home_rule(
+    sandbox, owner, profile, revision, digest, home, retained_sandbox, retained_owner,
+    retained_profile, retained_revision, retained_digest, result
+)))]
+pub fn recovery_identity_home<'a>(
+    sandbox: &SandboxId,
+    owner: &SubjectId,
+    profile: &SandboxProfileId,
+    revision: u32,
+    digest: &str,
+    home: Option<&'a SandboxHomeRecovery>,
+    retained_sandbox: &SandboxId,
+    retained_owner: &SubjectId,
+    retained_profile: &SandboxProfileId,
+    retained_revision: u32,
+    retained_digest: &str,
+) -> Option<&'a SandboxHomeRecovery> {
+    if sandbox.as_str() != retained_sandbox.as_str()
+        || owner.as_str() != retained_owner.as_str()
+        || profile.as_str() != retained_profile.as_str()
+        || revision != retained_revision
+        || digest != retained_digest
+    {
+        return None;
+    }
+    home
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_source_header_rule(
+    operation, retained_operation, sandbox, proved_sandbox, home, generation, identity, boot,
+    absent, conversations, result
+)))]
+pub fn recovery_source_header(
+    operation: &ActiveOpLease,
+    retained_operation: &str,
+    sandbox: &SandboxId,
+    proved_sandbox: &SandboxId,
+    home: &SandboxHomeRecovery,
+    generation: u64,
+    identity: &str,
+    boot: Option<&str>,
+    absent: bool,
+    conversations: &[SandboxRecoveryConversationProof],
+) -> bool {
+    operation.observe().id == retained_operation
+        && sandbox.as_str() == proved_sandbox.as_str()
+        && home.source_generation == generation
+        && home.home_identity.as_str() == identity
+        && (boot.is_some() || (absent && conversations.is_empty()))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_agent_members_rule(
+    conversations@, agents@, result
+)))]
+pub fn recovery_agent_members(
+    conversations: &[SandboxRecoveryConversationProof],
+    agents: &[SandboxRotationAgentIdentity],
+) -> bool {
+    if conversations.len() != agents.len() || !recovery_unique_pairs(conversations) {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= agents.len(), conversations.len() == agents.len(),
+            recovery_unique_pairs_rule(conversations@, true),
+            forall|i: int| 0 <= i < index ==> recovery_agent_covered(conversations@, &agents[i]),
+        decreases agents.len() - index,
+    ))]
+    while index < agents.len() {
+        let agent = &agents[index];
+        if recovery_conversation_index(conversations, &agent.agent_id, &agent.conversation_id).is_none() {
             return false;
         }
         index += 1;
