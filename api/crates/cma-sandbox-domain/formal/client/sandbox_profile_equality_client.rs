@@ -1,6 +1,7 @@
 use cma_sandbox_contract::provider_selection::AgentProvider;
 use cma_sandbox_domain::profiles::{
-    same_sandbox_profile, same_sandbox_profile_snapshot, ModelAccess, SandboxProfileContent, SandboxProfileSnapshot,
+    environment_namespace_reserved, profile_environment_refusal, same_sandbox_profile, same_sandbox_profile_snapshot,
+    ModelAccess, SandboxProfileContent, SandboxProfileSnapshot,
 };
 use cma_types::SandboxProfileId;
 use vstd::prelude::*;
@@ -57,6 +58,23 @@ pub fn check_sandbox_profile_snapshot_equality(left: &SandboxProfileSnapshot, ri
     let replay = same_sandbox_profile_snapshot(&current, &current);
     let changed = same_sandbox_profile_snapshot(&current, &updated);
     assert(replay && !changed);
+}
+
+pub fn check_profile_environment(
+    name: &str, value: &str, runtime_names: &[&str], provider_names: &[&str],
+) {
+    let refused = profile_environment_refusal(name, value, runtime_names, provider_names);
+    assert(name@ == "PATH"@ ==> refused is Some && refused->0 is ReservedName);
+    assert(name@ == "HOME"@ ==> refused is Some && refused->0 is ReservedName);
+    assert(refused is None ==> forall|i: int| 0 <= i < value@.len() ==> #[trigger] value@[i] != '\0'); // checks profile_environment_rule with sandbox_profile_equality_client::check_profile_environment in binding_sandbox_profile_equality::sandbox_profile_environment_preserves_reserved_name_precedence
+}
+
+pub fn check_environment_namespace() {
+    let near = [b'C', b'H', b'R', b'O', b'N', b'O', b'X'];
+    let original = [b'C', b'H', b'R', b'O', b'N', b'O', b'_', b'X'];
+    let ordinary = environment_namespace_reserved(&near);
+    let reserved = environment_namespace_reserved(&original);
+    assert(!ordinary && reserved); // checks environment_namespace_rule with sandbox_profile_equality_client::check_environment_namespace in binding_sandbox_profile_equality::sandbox_profile_environment_preserves_reserved_name_precedence
 }
 
 }

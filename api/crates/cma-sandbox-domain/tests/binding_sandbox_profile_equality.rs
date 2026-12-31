@@ -77,3 +77,66 @@ fn sandbox_snapshot_keeps_original_availability_and_profile() {
         assert!(!same_sandbox_profile_snapshot(&current, &next));
     }
 }
+
+#[test]
+fn sandbox_profile_environment_preserves_reserved_name_precedence() {
+    use cma_sandbox_contract::agent_provider::SERVICE_CREDENTIAL_ENVIRONMENT_NAMES;
+    use cma_sandbox_domain::profiles::ProfileCapacityBounds;
+
+    let mut profile: SandboxProfileContent = serde_json::from_value(serde_json::json!({
+        "cpu_millis": 1000, "memory_mib": 2048, "nyxid_services": [],
+        "agent_provider": "codex", "model_access": "chronoai_managed", "max_workspaces": 4,
+        "max_agents_per_workspace": 8, "workspace_profiles": [],
+        "software_install_commands": [], "environment_variables": [],
+    }))
+    .unwrap();
+    let bounds = ProfileCapacityBounds {
+        min_cpu_millis: 500,
+        max_cpu_millis: 2000,
+        min_memory_mib: 1024,
+        max_memory_mib: 4096,
+    };
+    let provider_names = AgentProvider::Codex.reserved_environment_names();
+    let reserved = [
+        "",
+        "1NAME",
+        "é",
+        "Mixed",
+        "PATH",
+        "HOME",
+        "CHRONO_",
+        "CHRONO_EXAMPLE",
+    ];
+    for name in reserved
+        .into_iter()
+        .chain(SERVICE_CREDENTIAL_ENVIRONMENT_NAMES.iter().copied())
+        .chain(provider_names.iter().copied())
+    {
+        profile.environment_variables = vec![EnvironmentVariable {
+            name: name.to_owned(),
+            value: "\0".to_owned(),
+        }];
+        let error = profile.validate(bounds).unwrap_err();
+        assert_eq!(error.code, "reserved_environment_variable", "{name:?}");
+        assert_eq!(error.field, "environment_variables.name");
+    }
+    profile.environment_variables[0].name = "CHRONOLOGY_1".into();
+    let error = profile.validate(bounds).unwrap_err();
+    assert_eq!(error.code, "invalid_environment_value");
+    assert_eq!(error.field, "environment_variables.value");
+
+    profile.environment_variables[0].value = "réglage".into();
+    assert!(profile.validate(bounds).is_ok());
+    profile
+        .environment_variables
+        .push(profile.environment_variables[0].clone());
+    assert_eq!(
+        profile.validate(bounds).unwrap_err().code,
+        "duplicate_environment_variable"
+    );
+    profile.environment_variables[1].value = "\0".into();
+    assert_eq!(
+        profile.validate(bounds).unwrap_err().code,
+        "invalid_environment_value"
+    );
+}

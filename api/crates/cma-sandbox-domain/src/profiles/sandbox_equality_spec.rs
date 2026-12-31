@@ -57,4 +57,44 @@ pub open spec fn sandbox_profile_snapshot_equality_rule(
         && sandbox_profile_equality_rule(&left.content, &right.content, true))
 }
 
+
+pub open spec fn environment_name_byte(byte: u8) -> bool {
+    (65 <= byte <= 90) || (48 <= byte <= 57) || byte == 95
+}
+
+pub open spec fn environment_namespace() -> Seq<u8> {
+    seq![67u8, 72u8, 82u8, 79u8, 78u8, 79u8, 95u8]
+}
+
+pub open spec fn environment_namespace_rule(name: Seq<u8>, reserved: bool) -> bool {
+    reserved == (name.len() >= environment_namespace().len()
+        && name.take(environment_namespace().len() as int) =~= environment_namespace())
+}
+
+pub open spec fn environment_name_allowed(
+    name: Seq<char>, service_names: Seq<&str>, provider_names: Seq<&str>,
+) -> bool {
+    let bytes = vstd::utf8::encode_utf8(name);
+    &&& bytes.len() > 0
+    &&& (65 <= bytes[0] <= 90 || bytes[0] == 95)
+    &&& forall|i: int| 0 <= i < bytes.len() ==> environment_name_byte(#[trigger] bytes[i])
+    &&& name != "PATH"@ && name != "HOME"@
+    &&& forall|i: int| 0 <= i < service_names.len() ==> (#[trigger] service_names[i])@ != name
+    &&& forall|i: int| 0 <= i < provider_names.len() ==> (#[trigger] provider_names[i])@ != name
+    &&& environment_namespace_rule(bytes, false)
+}
+
+pub open spec fn profile_environment_rule(
+    name: Seq<char>, value: Seq<char>, service_names: Seq<&str>, provider_names: Seq<&str>,
+    result: Option<EnvironmentRefusal>,
+) -> bool {
+    let valid_name = environment_name_allowed(name, service_names, provider_names);
+    let has_null = exists|i: int| 0 <= i < value.len() && #[trigger] value[i] == '\0';
+    match result {
+        Some(EnvironmentRefusal::ReservedName) => !valid_name,
+        Some(EnvironmentRefusal::NullValue) => valid_name && has_null,
+        None => valid_name && !has_null,
+    }
+}
+
 }

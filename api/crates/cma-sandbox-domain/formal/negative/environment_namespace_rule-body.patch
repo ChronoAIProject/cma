@@ -1,0 +1,7 @@
+--- a/src/profiles/sandbox.rs
++++ b/src/profiles/sandbox.rs
+@@ -401,3 +401,3 @@
+         if name[index] != prefix[index] {
+-            return false;
++            return true;
+         }

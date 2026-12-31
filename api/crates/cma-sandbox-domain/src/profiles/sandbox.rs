@@ -14,8 +14,6 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("sandbox_equality_spec.rs");
 
-const RESERVED_ENVIRONMENT_NAMES: &[&str] = &["PATH", "HOME"];
-
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
@@ -43,31 +41,24 @@ pub struct EnvironmentVariable {
 }
 
 impl EnvironmentVariable {
+    // formal: core — Pass the exact variable and reserved names to the checked decision. | profiles::sandbox::profile_environment_refusal
     fn validate(&self, provider: AgentProvider) -> Result<(), ProfileError> {
-        let mut chars = self.name.chars();
-        if !chars
-            .next()
-            .is_some_and(|c| c.is_ascii_uppercase() || c == '_')
-            || !chars.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
-            || RESERVED_ENVIRONMENT_NAMES.contains(&self.name.as_str())
-            || SERVICE_CREDENTIAL_ENVIRONMENT_NAMES.contains(&self.name.as_str())
-            || provider
-                .reserved_environment_names()
-                .contains(&self.name.as_str())
-            || self.name.starts_with("CHRONO_")
-        {
-            return Err(ProfileError::new(
+        match profile_environment_refusal(
+            &self.name,
+            &self.value,
+            SERVICE_CREDENTIAL_ENVIRONMENT_NAMES,
+            provider.reserved_environment_names(),
+        ) {
+            Some(EnvironmentRefusal::ReservedName) => Err(ProfileError::new(
                 "reserved_environment_variable",
                 "environment_variables.name",
-            ));
-        }
-        if self.value.contains('\0') {
-            return Err(ProfileError::new(
+            )),
+            Some(EnvironmentRefusal::NullValue) => Err(ProfileError::new(
                 "invalid_environment_value",
                 "environment_variables.value",
-            ));
+            )),
+            None => Ok(()),
         }
-        Ok(())
     }
 }
 
@@ -344,4 +335,73 @@ pub fn same_sandbox_profile_snapshot(
         && left.digest.as_str() == right.digest.as_str()
         && left.always_on == right.always_on
         && same_sandbox_profile(&left.content, &right.content)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum EnvironmentRefusal {
+    ReservedName,
+    NullValue,
+}
+
+/// Classify a profile variable before duplicate-name handling in the caller.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures profile_environment_rule(name@, value@, service_names@, provider_names@, result)
+))]
+pub fn profile_environment_refusal(
+    name: &str,
+    value: &str,
+    service_names: &[&str],
+    provider_names: &[&str],
+) -> Option<EnvironmentRefusal> {
+    let bytes = name.as_bytes();
+    if bytes.is_empty() {
+        return Some(EnvironmentRefusal::ReservedName);
+    }
+    if !matches!(bytes[0], b'A'..=b'Z' | b'_') {
+        return Some(EnvironmentRefusal::ReservedName);
+    }
+    if !bytes.iter().all(
+        #[cfg_attr(verus_keep_ghost, verus_spec(allowed: bool => ensures allowed == environment_name_byte(*byte)))]
+        |byte| matches!(*byte, b'A'..=b'Z' | b'0'..=b'9' | b'_'),
+    ) {
+        return Some(EnvironmentRefusal::ReservedName);
+    }
+    if name == "PATH"
+        || name == "HOME"
+        || service_names.contains(&name)
+        || provider_names.contains(&name)
+        || environment_namespace_reserved(bytes)
+    {
+        return Some(EnvironmentRefusal::ReservedName);
+    }
+    if value.chars().all(
+        #[cfg_attr(verus_keep_ghost, verus_spec(allowed: bool => ensures allowed == (scalar != '\0')))]
+        |scalar| scalar != '\0',
+    ) {
+        None
+    } else {
+        Some(EnvironmentRefusal::NullValue)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(reserved => ensures environment_namespace_rule(name@, reserved)))]
+pub fn environment_namespace_reserved(name: &[u8]) -> bool {
+    let prefix = [b'C', b'H', b'R', b'O', b'N', b'O', b'_'];
+    if name.len() < prefix.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= prefix.len(), prefix.len() <= name.len(),
+            prefix@ == environment_namespace(),
+            forall|i: int| 0 <= i < index ==> #[trigger] name@[i] == prefix@[i],
+        decreases prefix.len() - index,
+    ))]
+    while index < prefix.len() {
+        if name[index] != prefix[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
 }

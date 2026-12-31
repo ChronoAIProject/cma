@@ -1,0 +1,8 @@
+--- a/src/profiles/sandbox_equality_spec.rs
++++ b/src/profiles/sandbox_equality_spec.rs
+@@ -69,4 +69,3 @@
+ pub open spec fn environment_namespace_rule(name: Seq<u8>, reserved: bool) -> bool {
+-    reserved == (name.len() >= environment_namespace().len()
+-        && name.take(environment_namespace().len() as int) =~= environment_namespace())
++    reserved == (name.len() >= environment_namespace().len())
+ }
