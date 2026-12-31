@@ -5,7 +5,7 @@ use axum::{
     routing::get,
     Router,
 };
-use cma_kit_http::serving::{next_connection_age, retry_accept_immediately, serve};
+use cma_kit_http::serving::{next_connection_age, connection_error, serve};
 use http_body_util::{BodyExt as _, Empty};
 use hyper::Request;
 use hyper_util::rt::{TokioExecutor, TokioIo};
@@ -228,7 +228,7 @@ fn only_transient_connection_errors_skip_backoff() {
         ErrorKind::ConnectionAborted,
         ErrorKind::ConnectionReset,
     ] {
-        assert!(retry_accept_immediately(&Error::from(retry)));
+        assert!(connection_error(&Error::from(retry)));
     }
     for backoff in [
         ErrorKind::Other,
@@ -238,6 +238,6 @@ fn only_transient_connection_errors_skip_backoff() {
         ErrorKind::TimedOut,
         ErrorKind::WouldBlock,
     ] {
-        assert!(!retry_accept_immediately(&Error::from(backoff)));
+        assert!(!connection_error(&Error::from(backoff)));
     }
 }

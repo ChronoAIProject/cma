@@ -35,7 +35,7 @@ pub async fn serve(
         let (stream, peer) = tokio::select! {
             result = listener.accept() => match result {
                 Ok(pair) => pair,
-                Err(error) if retry_accept_immediately(&error) => continue,
+                Err(error) if connection_error(&error) => continue,
                 Err(error) => {
                     // Matches axum::serve: back off instead of spinning on EMFILE.
                     tracing::error!(%error, "HTTP accept failed");
@@ -109,7 +109,7 @@ fn jittered(age: Duration, percent: u64) -> Duration {
 
 /// Decide whether an accept error allows an immediate retry.
 // formal: blocked — std::io::Error::kind exposes the non-exhaustive std::io::ErrorKind. Project its connection-error variants into the verified retry_accept_now rule. | serving::only_transient_connection_errors_skip_backoff
-pub fn retry_accept_immediately(error: &std::io::Error) -> bool {
+pub fn connection_error(error: &std::io::Error) -> bool {
     use crate::rules::AcceptFailure;
     use std::io::ErrorKind;
 

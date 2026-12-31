@@ -55,7 +55,7 @@ items = [
     "outgoing::bounded_body", "outgoing::no_redirect_client", "outgoing::request_deadline",
     "outgoing::retry_after_seconds", "outgoing::retry_fits",
     "retained", "retained::body", "retained::response_limit", "retained::response_permits",
-    "serving", "serving::serve", "serving::next_connection_age", "serving::retry_accept_immediately",
+    "serving", "serving::serve", "serving::next_connection_age", "serving::connection_error",
 ]
 
 [[package.metadata.cma.does]]
