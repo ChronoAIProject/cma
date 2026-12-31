@@ -7,7 +7,6 @@ use cma_sandbox_ops::{
     outbox_metrics as metrics,
     outbox_rules::{outbox_deadline, outbox_poll_seconds},
 };
-use futures_util::{stream, StreamExt};
 use layer2_core::OutboxStatus;
 use std::{sync::Arc, time::Duration};
 use tokio::{
@@ -36,11 +35,10 @@ use crate::{
     worker_supervision::{self, Activity},
 };
 
+#[path = "worker/pass_port.rs"]
 mod pass;
 pub(super) use pass::pass;
 
-const CLAIM_LIMIT: u16 = 32;
-const EXTERNAL_LIMIT: usize = 16;
 const POLL_PERIOD: Duration = Duration::from_secs(1);
 const IDLE_POLL_PERIOD: Duration = Duration::from_secs(10);
 const LATE_MINT_PATROL_PERIOD: Duration = Duration::from_secs(10);
@@ -230,6 +228,7 @@ async fn run(
     }
 }
 
+#[cfg(test)]
 async fn run_batch<F, R>(
     store: &OutboxDebtStore,
     buckets: &[u16],
@@ -240,14 +239,9 @@ where
     F: FnMut(DebtCandidate) -> R,
     R: std::future::Future<Output = ()>,
 {
+    use cma_sandbox_ops::outbox_pass::{dispatch_due_candidates, CLAIM_LIMIT};
     let rows = store.due_in(buckets, at_ms, CLAIM_LIMIT).await?;
-    let had_due = !rows.is_empty();
-    stream::iter(rows)
-        .map(run)
-        .buffer_unordered(EXTERNAL_LIMIT)
-        .for_each(|()| async {})
-        .await;
-    Ok(had_due)
+    Ok(dispatch_due_candidates(rows, run).await)
 }
 
 pub(super) type Failure = cma_sandbox_ops::outbox_attempt::EffectFailure<AttemptError>;

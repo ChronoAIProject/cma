@@ -384,3 +384,217 @@ async fn timed_out_send_effect_keeps_the_mutated_claim_for_retry() {
         ]
     );
 }
+
+#[derive(Debug, PartialEq, Eq)]
+enum PassCall {
+    Refill(Vec<u16>, String, u16, i64),
+    RefillDeferred,
+    Due(Vec<u16>, u16, i64),
+    Attempt(u16, String, bool),
+    Settled(u16, std::time::Duration),
+    ClaimWriteFailed(u16),
+    Patrol(Vec<u16>, String),
+}
+
+struct PassRecorder {
+    calls: std::sync::Mutex<Vec<PassCall>>,
+    attempt_result: Result<Option<std::time::Duration>, &'static str>,
+    due_error: bool,
+    patrol_error: bool,
+}
+
+#[async_trait::async_trait]
+impl cma_sandbox_ops::outbox_pass::OutboxPassPort for PassRecorder {
+    type Candidate = u16;
+    type Error = &'static str;
+
+    fn now_ms(&self) -> i64 {
+        31
+    }
+
+    fn current_bucket(&self, placement_revision: u64, bucket: u16) -> bool {
+        let current = layer2_core::agent_ownership::WorkScope {
+            member_instance_id: "member",
+            protocol: 1,
+            buckets: &[2, 7],
+            placement_revision: 17,
+        };
+        current.accepts_placement(placement_revision, bucket, bucket)
+    }
+
+    fn shard(candidate: &u16) -> u16 {
+        *candidate
+    }
+
+    async fn activate_refills(
+        &self,
+        scope: &layer2_core::agent_ownership::WorkScope<'_>,
+        current: &cma_sandbox_ops::outbox_pass::CurrentBucket<'_>,
+        limit: u16,
+        at: i64,
+    ) -> Result<(), Self::Error> {
+        assert!(current(2));
+        assert!(!current(3));
+        self.calls.lock().unwrap().push(PassCall::Refill(
+            scope.buckets.to_vec(),
+            scope.member_instance_id.into(),
+            limit,
+            at,
+        ));
+        Err("deferred refill")
+    }
+
+    fn refill_deferred(&self, error: &&'static str) {
+        assert_eq!(*error, "deferred refill");
+        self.calls.lock().unwrap().push(PassCall::RefillDeferred);
+    }
+
+    async fn due_candidates(
+        &self,
+        buckets: &[u16],
+        at: i64,
+        limit: u16,
+    ) -> Result<Vec<u16>, Self::Error> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(PassCall::Due(buckets.to_vec(), limit, at));
+        if self.due_error {
+            return Err("due read");
+        }
+        Ok(vec![2])
+    }
+
+    async fn attempt(
+        &self,
+        candidate: &u16,
+        member: &str,
+        current: &cma_sandbox_ops::outbox_pass::Current<'_>,
+    ) -> Result<Option<std::time::Duration>, Self::Error> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(PassCall::Attempt(*candidate, member.into(), current()));
+        self.attempt_result
+    }
+
+    fn settled(&self, candidate: &u16, elapsed: std::time::Duration) {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(PassCall::Settled(*candidate, elapsed));
+    }
+
+    fn claim_write_failed(&self, candidate: &u16) {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(PassCall::ClaimWriteFailed(*candidate));
+    }
+
+    async fn patrol(
+        &self,
+        scope: &layer2_core::agent_ownership::WorkScope<'_>,
+        current: &cma_sandbox_ops::outbox_pass::CurrentBucket<'_>,
+    ) -> Result<(), Self::Error> {
+        assert!(current(7));
+        self.calls.lock().unwrap().push(PassCall::Patrol(
+            scope.buckets.to_vec(),
+            scope.member_instance_id.into(),
+        ));
+        if self.patrol_error {
+            return Err("late mint patrol");
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn outbox_pass_preserves_scope_order_and_settlement_wake() {
+    use cma_sandbox_ops::outbox_pass::run_pass;
+    use layer2_core::agent_ownership::WorkScope;
+    use std::{sync::Mutex, time::Duration};
+
+    let buckets = [2, 7];
+    let scope = |revision| WorkScope {
+        member_instance_id: "member",
+        protocol: 1,
+        buckets: &buckets,
+        placement_revision: revision,
+    };
+    let elapsed = Duration::from_micros(8_001);
+    for (attempt_result, report) in [
+        (Ok(Some(elapsed)), Some(PassCall::Settled(2, elapsed))),
+        (Ok(None), None),
+        (Err("write"), Some(PassCall::ClaimWriteFailed(2))),
+    ] {
+        let port = PassRecorder {
+            calls: Mutex::new(Vec::new()),
+            attempt_result,
+            due_error: false,
+            patrol_error: false,
+        };
+        assert!(!run_pass(&port, None, true, true).await.unwrap());
+        assert!(port.calls.lock().unwrap().is_empty());
+        assert!(run_pass(&port, Some(scope(17)), true, true).await.unwrap());
+        let mut expected = vec![
+            PassCall::Refill(buckets.to_vec(), "member".into(), 32, 31),
+            PassCall::RefillDeferred,
+            PassCall::Due(buckets.to_vec(), 32, 31),
+            PassCall::Attempt(2, "member".into(), true),
+        ];
+        expected.extend(report);
+        expected.push(PassCall::Patrol(buckets.to_vec(), "member".into()));
+        assert_eq!(*port.calls.lock().unwrap(), expected);
+    }
+
+    let read_failure = PassRecorder {
+        calls: Mutex::new(Vec::new()),
+        attempt_result: Ok(None),
+        due_error: true,
+        patrol_error: false,
+    };
+    assert_eq!(
+        run_pass(&read_failure, Some(scope(17)), true, false).await,
+        Err("due read")
+    );
+    assert_eq!(
+        *read_failure.calls.lock().unwrap(),
+        [PassCall::Due(buckets.to_vec(), 32, 31)]
+    );
+
+    let stale = PassRecorder {
+        calls: Mutex::new(Vec::new()),
+        attempt_result: Ok(None),
+        due_error: false,
+        patrol_error: false,
+    };
+    assert!(run_pass(&stale, Some(scope(16)), false, false)
+        .await
+        .unwrap());
+    assert_eq!(
+        *stale.calls.lock().unwrap(),
+        [
+            PassCall::Due(buckets.to_vec(), 32, 31),
+            PassCall::Attempt(2, "member".into(), false),
+        ]
+    );
+
+    let late_failure = PassRecorder {
+        calls: Mutex::new(Vec::new()),
+        patrol_error: true,
+        ..stale
+    };
+    assert_eq!(
+        run_pass(&late_failure, Some(scope(17)), true, false).await,
+        Err("late mint patrol")
+    );
+    assert_eq!(
+        *late_failure.calls.lock().unwrap(),
+        [
+            PassCall::Due(buckets.to_vec(), 32, 31),
+            PassCall::Attempt(2, "member".into(), true),
+            PassCall::Patrol(buckets.to_vec(), "member".into()),
+        ]
+    );
+}

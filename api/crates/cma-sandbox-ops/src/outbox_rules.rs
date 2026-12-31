@@ -83,3 +83,38 @@ pub fn outbox_poll_seconds(idle: bool) -> u64 {
         1
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum OutboxPassReport<T> {
+    Settled(T),
+    ClaimWriteFailed,
+    Quiet,
+}
+
+// Rule — Report original elapsed time only for a confirmed settlement and report only original claim-write errors as failures.
+#[cfg_attr(verus_keep_ghost, verus_spec(report => ensures outbox_pass_report_rule(result, report)))]
+pub fn outbox_pass_report<T, E>(result: Result<Option<T>, E>) -> OutboxPassReport<T> {
+    match result {
+        Ok(Some(elapsed)) => OutboxPassReport::Settled(elapsed),
+        Ok(None) => OutboxPassReport::Quiet,
+        Err(_) => OutboxPassReport::ClaimWriteFailed,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum DueBatch {
+    Due,
+    Idle,
+}
+
+// Rule — A pass reports due work exactly when it was given one or more due rows.
+#[cfg_attr(verus_keep_ghost, verus_spec(batch => ensures outbox_due_batch_rule(count, batch)))]
+pub fn outbox_due_batch(count: usize) -> DueBatch {
+    if count > 0 {
+        DueBatch::Due
+    } else {
+        DueBatch::Idle
+    }
+}

@@ -89,6 +89,7 @@ pub mod outbox_finality_rules;
 pub mod outbox_home;
 pub mod outbox_home_rules;
 pub mod outbox_metrics;
+pub mod outbox_pass;
 pub mod outbox_rules;
 pub mod outbox_settlement_rules;
 pub mod ownership_retry_hint;

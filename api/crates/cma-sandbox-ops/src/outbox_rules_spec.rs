@@ -52,4 +52,19 @@ pub open spec fn outbox_poll_seconds_rule(idle: bool, result: u64) -> bool {
     (idle && result == 10) || (!idle && result == 1)
 }
 
+
+pub open spec fn outbox_pass_report_rule<T, E>(
+    result: Result<Option<T>, E>, report: OutboxPassReport<T>,
+) -> bool {
+    match report {
+        OutboxPassReport::Settled(elapsed) => result == Ok(Some(elapsed)),
+        OutboxPassReport::ClaimWriteFailed => result is Err,
+        OutboxPassReport::Quiet => result == Ok(None),
+    }
+}
+
+pub open spec fn outbox_due_batch_rule(count: usize, batch: DueBatch) -> bool {
+    (batch is Due) <==> (count > 0)
+}
+
 }

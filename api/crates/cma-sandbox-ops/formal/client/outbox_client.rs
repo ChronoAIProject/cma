@@ -71,4 +71,22 @@ pub fn check_outbox_poll_seconds_rule() {
     let idle = outbox_poll_seconds(true);
     assert(idle == 10); // checks outbox_poll_seconds_rule with outbox_client::check_outbox_poll_seconds_rule in outbox_worker::outbox_poll_seconds_rule
 }
+
+pub fn check_outbox_pass_report_rule(elapsed: u64) {
+    let applied = outbox_pass_report(Ok::<Option<u64>, u8>(Some(elapsed)));
+    assert(applied == OutboxPassReport::Settled(elapsed)); // checks outbox_pass_report_rule with outbox_client::check_outbox_pass_report_rule in outbox_worker::outbox_pass_preserves_scope_order_and_settlement_wake
+    let unchanged = outbox_pass_report(Ok::<Option<u64>, u8>(None));
+    assert(unchanged == OutboxPassReport::Quiet);
+    let failed = outbox_pass_report(Err::<Option<u64>, u8>(1));
+    assert(failed == OutboxPassReport::ClaimWriteFailed);
+}
+
+pub fn check_outbox_due_batch_rule(count: usize) {
+    let batch = outbox_due_batch(count);
+    assert((batch == DueBatch::Due) == (count > 0)); // checks outbox_due_batch_rule with outbox_client::check_outbox_due_batch_rule in outbox_worker::outbox_pass_preserves_scope_order_and_settlement_wake
+    let none = outbox_due_batch(0);
+    assert(none == DueBatch::Idle);
+    let one = outbox_due_batch(1);
+    assert(one == DueBatch::Due);
+}
 }
