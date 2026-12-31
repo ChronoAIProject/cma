@@ -1,0 +1,7 @@
+--- a/src/hosted/exchange_policy.rs
++++ b/src/hosted/exchange_policy.rs
+@@ -117,3 +117,3 @@
+     if requested_mode != retained_mode {
+-        return OpenOptions::CredentialMode;
++        return OpenOptions::Accepted;
+     }

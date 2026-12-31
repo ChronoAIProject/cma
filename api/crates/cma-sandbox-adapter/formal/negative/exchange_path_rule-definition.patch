@@ -1,0 +1,7 @@
+--- a/src/hosted/exchange_policy_spec.rs
++++ b/src/hosted/exchange_policy_spec.rs
+@@ -79,3 +79,3 @@
+ pub open spec fn exchange_path_rule(bytes: Seq<u8>, result: bool) -> bool {
+-    result == (1 <= bytes.len() <= 64 && bytes[0] != b'.'
++    result ==> (1 <= bytes.len() <= 64 && bytes[0] != b'.'
+         && forall |i: int| 0 <= i < bytes.len() ==> exchange_path_byte(#[trigger] bytes[i]))

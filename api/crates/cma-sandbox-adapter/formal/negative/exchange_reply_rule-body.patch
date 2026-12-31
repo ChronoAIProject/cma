@@ -1,0 +1,7 @@
+--- a/src/hosted/exchange_policy.rs
++++ b/src/hosted/exchange_policy.rs
+@@ -38,3 +38,3 @@
+     match observed {
+-        Some(operation) => operation as usize == requested as usize,
++        Some(_) => true,
+         None => false,

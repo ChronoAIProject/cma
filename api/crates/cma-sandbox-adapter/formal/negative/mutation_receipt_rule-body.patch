@@ -1,0 +1,7 @@
+--- a/src/hosted/exchange_policy.rs
++++ b/src/hosted/exchange_policy.rs
+@@ -135,3 +135,3 @@
+ pub fn mutation_receipt_matches(expected: (u64, &str), observed: (u64, &str)) -> bool {
+-    expected.0 == observed.0 && expected.1 == observed.1
++    expected.0 == observed.0
+ }

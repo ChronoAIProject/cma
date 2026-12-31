@@ -1,0 +1,7 @@
+--- a/src/hosted/exchange_policy_spec.rs
++++ b/src/hosted/exchange_policy_spec.rs
+@@ -19,3 +19,3 @@
+         RequiredReceiver::Receiver(value) => receiver == Some(value),
+-        RequiredReceiver::Missing => receiver is None,
++        RequiredReceiver::Missing => true,
+     }

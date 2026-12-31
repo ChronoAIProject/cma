@@ -528,3 +528,5 @@ mod ingress_routing;
 mod acp_ownership;
 mod attachment_upload;
 mod tool_confirmation;
+
+mod hosted_exchange;

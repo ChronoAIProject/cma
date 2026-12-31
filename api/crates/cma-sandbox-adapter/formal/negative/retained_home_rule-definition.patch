@@ -1,0 +1,7 @@
+--- a/src/hosted/exchange_policy_spec.rs
++++ b/src/hosted/exchange_policy_spec.rs
+@@ -35,3 +35,3 @@
+ pub open spec fn retained_home_rule(expected: &str, observed: &str, result: bool) -> bool {
+-    result == (expected@ == observed@)
++    result ==> (expected@ == observed@)
+ }

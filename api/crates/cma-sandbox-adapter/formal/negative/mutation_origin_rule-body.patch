@@ -1,0 +1,7 @@
+--- a/src/hosted/exchange_policy.rs
++++ b/src/hosted/exchange_policy.rs
+@@ -43,3 +43,3 @@
+         Some((origin, receiver)) => {
+-            if origin == 0 || origin > authority {
++            if origin == 0 {
+                 MutationOrigin::Invalid

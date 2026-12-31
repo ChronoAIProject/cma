@@ -1387,3 +1387,32 @@ items = [
     "tool_confirmation_policy", "tool_confirmation_policy::tool_confirmation_delay_ms",
     "tool_confirmation_policy::tool_confirmation_retry",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Correlate hosted exchange replies, preserve runtime mutation authority and validate Agent open options and attachment path components."
+items = [
+    "hosted_exchange", "hosted_exchange::exchange_control", "hosted_exchange::received_operation",
+    "hosted_exchange::verify_mutation_target", "hosted_exchange::inspect_mutation_receiver",
+    "hosted_exchange::validate_options", "hosted_exchange::RetainedRuntime",
+    "hosted_exchange::RetainedRuntime::sandbox", "hosted_exchange::RetainedRuntime::generation",
+    "hosted_exchange::RetainedRuntime::home", "hosted_exchange::ExchangeRefusal",
+    "hosted_exchange::ExchangeRefusal::MissingProvenance", "hosted_exchange::ExchangeRefusal::InvalidAuthority",
+    "hosted_exchange::ExchangeRefusal::AccessRevoked", "hosted_exchange::ExchangeRefusal::CredentialMode",
+    "hosted_exchange::ExchangeRefusal::RequiredFields",
+    "exchange_policy", "exchange_policy::exchange_reply_matches", "exchange_policy::mutation_origin",
+    "exchange_policy::required_receiver", "exchange_policy::retained_target", "exchange_policy::retained_home_matches",
+    "exchange_policy::live_receiver_matches", "exchange_policy::open_options",
+    "exchange_policy::mutation_receipt_matches", "exchange_policy::path_component",
+    "exchange_policy::MutationOrigin", "exchange_policy::MutationOrigin::Missing",
+    "exchange_policy::MutationOrigin::Invalid", "exchange_policy::MutationOrigin::Receiver",
+    "exchange_policy::MutationOrigin::Receiver::0",
+    "exchange_policy::RequiredReceiver", "exchange_policy::RequiredReceiver::Missing",
+    "exchange_policy::RequiredReceiver::Receiver", "exchange_policy::RequiredReceiver::Receiver::0",
+    "exchange_policy::RetainedTarget", "exchange_policy::RetainedTarget::Changed",
+    "exchange_policy::RetainedTarget::NoHome", "exchange_policy::RetainedTarget::VerifyHome",
+    "exchange_policy::RetainedTarget::VerifyHome::0",
+    "exchange_policy::OpenOptions", "exchange_policy::OpenOptions::CredentialMode",
+    "exchange_policy::OpenOptions::RequiredFields", "exchange_policy::OpenOptions::Accepted",
+]
+

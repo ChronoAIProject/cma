@@ -1,0 +1,7 @@
+--- a/src/hosted/exchange_policy.rs
++++ b/src/hosted/exchange_policy.rs
+@@ -88,3 +88,3 @@
+         && expected.2 == observed.2
+-        && expected.3 == observed.3
++        && expected.0 == observed.0
+ }

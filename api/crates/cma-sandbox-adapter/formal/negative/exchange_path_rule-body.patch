@@ -1,0 +1,7 @@
+--- a/src/hosted/exchange_policy.rs
++++ b/src/hosted/exchange_policy.rs
+@@ -140,3 +140,3 @@
+ pub fn path_component(bytes: &[u8]) -> bool {
+-    if bytes.is_empty() || bytes.len() > 64 || bytes[0] == b'.' {
++    if bytes.is_empty() || bytes.len() > 65 || bytes[0] == b'.' {
+         return false;

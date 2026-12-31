@@ -1,0 +1,7 @@
+--- a/src/hosted/exchange_policy_spec.rs
++++ b/src/hosted/exchange_policy_spec.rs
+@@ -30,3 +30,3 @@
+         RetainedTarget::NoHome => same && home is None,
+-        RetainedTarget::VerifyHome(selected) => same && home == Some(selected),
++        RetainedTarget::VerifyHome(selected) => home == Some(selected),
+     }

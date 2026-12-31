@@ -907,3 +907,6 @@ mod acp_ownership;
 
 #[path = "boundary/tool_confirmation.rs"]
 mod tool_confirmation;
+
+#[path = "boundary/hosted_exchange.rs"]
+mod hosted_exchange;

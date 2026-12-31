@@ -1,0 +1,7 @@
+--- a/src/hosted/exchange_policy.rs
++++ b/src/hosted/exchange_policy.rs
+@@ -66,3 +66,3 @@
+ ) -> RetainedTarget<T> {
+-    if expected.0 != observed.0 || expected.1 != observed.1 {
++    if expected.0 != observed.0 {
+         return RetainedTarget::Changed;

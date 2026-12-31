@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use tokio::sync::{mpsc, Mutex};
 
-use super::reply::{failure_error, operation_name, response_operation};
+use super::reply::{failure_error, operation_name};
 use super::{HostedAgentRuntime, HostedBackend, HostedDeployment};
 use crate::wire::{RequestFrame, ResponseFrame};
 use crate::{
@@ -11,6 +11,7 @@ use crate::{
     ConversationUpdate, DesktopConnectionHandle, ResourceReading, RuntimeAdoptionRequest,
     RuntimeHandle, RuntimeObservation, RuntimeProvisionRequest, SandboxAdapter, SandboxSpec,
 };
+use cma_sandbox_adapter::hosted_exchange::{self, ExchangeRefusal, RetainedRuntime};
 
 #[path = "adapter_agent.rs"]
 mod agent;
@@ -18,8 +19,34 @@ mod agent;
 mod agent_resources;
 #[path = "adapter_context.rs"]
 mod context;
-#[path = "adapter_exchange.rs"]
-mod exchange;
+mod exchange {
+    use crate::{AdapterError, Result};
+    use cma_sandbox_adapter::exchange_policy;
+
+    // formal: blocked — Map the checked receipt result to the original typed refusal. | Cross-crate Adapter and Layer 3 AdapterError | Call hosted::exchange_policy::mutation_receipt_matches with the original fence and operation. | hosted::adapter::exchange_boundary_tests::exchange_projections_keep_layer3_results
+    pub(super) fn require_mutation_receipt(
+        expected_fence: u64,
+        expected_id: &str,
+        actual_fence: u64,
+        actual_id: &str,
+    ) -> Result<()> {
+        if exchange_policy::mutation_receipt_matches(
+            (expected_fence, expected_id),
+            (actual_fence, actual_id),
+        ) {
+            Ok(())
+        } else {
+            Err(AdapterError::Rejected(
+                "runtime receipt changed mutation authority or operation identity".into(),
+            ))
+        }
+    }
+
+    // formal: blocked — Validate the original path component bytes through Adapter. | Cross-crate Adapter path_component | Use the complete original UTF-8 byte sequence. | hosted::adapter::exchange_boundary_tests::exchange_projections_keep_layer3_results
+    pub(super) fn valid_path_component(value: &str) -> bool {
+        exchange_policy::path_component(value.as_bytes())
+    }
+}
 #[path = "adapter_filesystem.rs"]
 mod filesystem;
 #[path = "adapter_finality.rs"]
@@ -206,3 +233,145 @@ mod retained_policy;
 #[path = "adapter_backend_macros.rs"]
 mod backend_macros;
 pub(super) use backend_macros::{hosted_backend, native_hosted_backend, routing_hosted_backend};
+
+impl HostedAdapter {
+    // formal: blocked — Supply the original transport and typed refusal constructors. | Cross-crate Adapter exchange_control and provider transport | Retain the exact hosted operation classification. | hosted::adapter::exchange_boundary_tests::exchange_forwarder_keeps_the_runtime_reply
+    async fn exchange(
+        &self,
+        handle: &RuntimeHandle,
+        frame: RequestFrame,
+    ) -> crate::Result<ResponseFrame> {
+        hosted_exchange::exchange_control(
+            frame,
+            |frame| self.backend.exchange(handle, frame),
+            failure_error,
+            |operation| AdapterError::unexpected_reply(operation_name(operation)),
+        )
+        .await
+    }
+
+    // formal: blocked — Supply the original retained state and Home identity read. | Cross-crate Adapter verify_mutation_target and state lookup | Return the unchanged retained state from the checked driver. | v4_hosted_records_reopen_before_workspace_initialization
+    async fn verify_mutation_target<T>(
+        &self,
+        handle: &RuntimeHandle,
+        request: &crate::wire::FencedRequest<T>,
+    ) -> crate::Result<RuntimeState> {
+        hosted_exchange::verify_mutation_target(
+            request,
+            self.known_state(handle),
+            |state| RetainedRuntime {
+                sandbox: &state.provision.sandbox_id,
+                generation: state.provision.generation,
+                home: state.home_volume.as_deref(),
+            },
+            |home| home.identity(),
+            exchange_refusal,
+        )
+        .await
+    }
+
+    // formal: blocked — Supply the original live receiver status call. | Cross-crate Adapter inspect_mutation_receiver and provider status | Return the original status from the checked driver. | v4_hosted_receiver_observes_typed_workspace_and_open_readbacks
+    async fn inspect_mutation_receiver<T>(
+        &self,
+        handle: &RuntimeHandle,
+        request: &crate::wire::FencedRequest<T>,
+    ) -> crate::Result<crate::RuntimeStatus> {
+        hosted_exchange::inspect_mutation_receiver(
+            request,
+            self.inspect_runtime_status(handle),
+            exchange_refusal,
+        )
+        .await
+    }
+
+    // formal: blocked — Supply the original retained credential mode. | Cross-crate Adapter validate_options and state lookup | Read the actual mode and pass the same options. | v4_hosted_invalid_launch_does_not_displace_open_authority
+    pub(in crate::hosted) async fn validate_options(
+        &self,
+        handle: &RuntimeHandle,
+        options: &crate::RuntimeOptions,
+    ) -> crate::Result<()> {
+        hosted_exchange::validate_options(
+            options,
+            async { Ok(self.known_state(handle).await?.own_credential) },
+            exchange_refusal,
+        )
+        .await
+    }
+}
+
+// formal: blocked — Preserve Layer 3's original typed refusals. | Layer 3 AdapterError | Directly project each original exchange decision into its dedicated typed error. | hosted::adapter::exchange_boundary_tests::exchange_projections_keep_layer3_results
+fn exchange_refusal(refusal: ExchangeRefusal) -> AdapterError {
+    match refusal {
+        ExchangeRefusal::MissingProvenance => {
+            AdapterError::Rejected("runtime mutation requires receiver provenance".into())
+        }
+        ExchangeRefusal::InvalidAuthority => {
+            AdapterError::Rejected("invalid runtime mutation authority".into())
+        }
+        ExchangeRefusal::AccessRevoked => AdapterError::AccessRevoked,
+        ExchangeRefusal::CredentialMode => {
+            AdapterError::Rejected("agent credential mode differs from its sandbox".into())
+        }
+        ExchangeRefusal::RequiredFields => AdapterError::Rejected(
+            "agent slot, working directory, and home directory are required".into(),
+        ),
+    }
+}
+
+#[cfg(test)]
+mod exchange_boundary_tests {
+    use super::{
+        exchange::{require_mutation_receipt, valid_path_component},
+        exchange_refusal, AdapterError, ExchangeRefusal, RequestFrame, ResponseFrame,
+    };
+
+    #[tokio::test]
+    async fn exchange_forwarder_keeps_the_runtime_reply() {
+        let (adapter, _, handle, _) = crate::hosted::memory::lifecycle_tests::fixture().await;
+        let reply = adapter
+            .hosted()
+            .exchange(&handle, RequestFrame::Resources)
+            .await
+            .unwrap();
+        assert!(matches!(reply, ResponseFrame::Resources(reading) if reading.uptime_ms == 1));
+    }
+
+    #[test]
+    fn exchange_projections_keep_layer3_results() {
+        for (refusal, expected) in [
+            (
+                ExchangeRefusal::MissingProvenance,
+                AdapterError::Rejected("runtime mutation requires receiver provenance".into()),
+            ),
+            (
+                ExchangeRefusal::InvalidAuthority,
+                AdapterError::Rejected("invalid runtime mutation authority".into()),
+            ),
+            (ExchangeRefusal::AccessRevoked, AdapterError::AccessRevoked),
+            (
+                ExchangeRefusal::CredentialMode,
+                AdapterError::Rejected("agent credential mode differs from its sandbox".into()),
+            ),
+            (
+                ExchangeRefusal::RequiredFields,
+                AdapterError::Rejected(
+                    "agent slot, working directory, and home directory are required".into(),
+                ),
+            ),
+        ] {
+            assert_eq!(exchange_refusal(refusal), expected);
+        }
+        assert_eq!(require_mutation_receipt(7, "fixture", 7, "fixture"), Ok(()));
+        let changed = Err(AdapterError::Rejected(
+            "runtime receipt changed mutation authority or operation identity".into(),
+        ));
+        assert_eq!(
+            require_mutation_receipt(7, "fixture", 6, "fixture"),
+            changed
+        );
+        assert_eq!(require_mutation_receipt(7, "fixture", 7, "other"), changed);
+        assert!(valid_path_component("name.txt"));
+        assert!(!valid_path_component(".name"));
+        assert!(!valid_path_component("name/file"));
+    }
+}

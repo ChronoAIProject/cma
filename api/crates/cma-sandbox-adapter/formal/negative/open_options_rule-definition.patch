@@ -1,0 +1,7 @@
+--- a/src/hosted/exchange_policy_spec.rs
++++ b/src/hosted/exchange_policy_spec.rs
+@@ -65,3 +65,3 @@
+         OpenOptions::RequiredFields => requested_mode == retained_mode && !fields,
+-        OpenOptions::Accepted => requested_mode == retained_mode && fields,
++        OpenOptions::Accepted => requested_mode == retained_mode,
+     }

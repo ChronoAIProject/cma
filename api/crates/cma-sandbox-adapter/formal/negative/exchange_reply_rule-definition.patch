@@ -1,0 +1,7 @@
+--- a/src/hosted/exchange_policy_spec.rs
++++ b/src/hosted/exchange_policy_spec.rs
+@@ -6,3 +6,3 @@
+ pub open spec fn exchange_reply_rule(requested: WireOperation, observed: Option<WireOperation>, result: bool) -> bool {
+-    result == (observed == Some(requested))
++    result ==> (observed == Some(requested))
+ }

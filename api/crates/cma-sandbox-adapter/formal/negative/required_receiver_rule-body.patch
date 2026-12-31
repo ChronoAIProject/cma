@@ -1,0 +1,7 @@
+--- a/src/hosted/exchange_policy.rs
++++ b/src/hosted/exchange_policy.rs
+@@ -55,3 +55,3 @@
+     match receiver {
+-        Some(receiver) => RequiredReceiver::Receiver(receiver),
++        Some(_) => RequiredReceiver::Missing,
+         None => RequiredReceiver::Missing,

@@ -32,3 +32,7 @@ pub mod attachment_upload;
 pub mod attachment_upload_policy;
 pub mod tool_confirmation;
 pub mod tool_confirmation_policy;
+
+pub mod exchange_policy;
+#[path = "adapter_exchange.rs"]
+pub mod hosted_exchange;

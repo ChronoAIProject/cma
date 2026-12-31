@@ -9,27 +9,11 @@ impl PartialEq<WireOperation> for ReceivedControlOperation {
     }
 }
 
+// formal: no decision — Wrap the original operation projection for the legacy comparison.
 pub(super) fn response_operation(response: &ResponseFrame) -> impl PartialEq<WireOperation> {
-    let operation = match response {
-        ResponseFrame::Browser(_) => WireOperation::Browser,
-        ResponseFrame::BrowserControl(_) => WireOperation::BrowserControl,
-        ResponseFrame::UploadAgentAttachment(_) => WireOperation::UploadAgentAttachment,
-        ResponseFrame::ListAgentFiles(_) => WireOperation::ListAgentFiles,
-        ResponseFrame::ReadAgentFile(_) => WireOperation::ReadAgentFile,
-        ResponseFrame::WriteAgentFile(_) => WireOperation::WriteAgentFile,
-        ResponseFrame::DeleteAgentFile(_) => WireOperation::DeleteAgentFile,
-        ResponseFrame::RenameAgentFile(_) => WireOperation::RenameAgentFile,
-        ResponseFrame::CacheSkillArchive { .. } => WireOperation::CacheSkillArchive,
-        ResponseFrame::RuntimeStatus(_) => WireOperation::RuntimeStatus,
-        ResponseFrame::PreparedAgentStatus(_) => WireOperation::PreparedAgentStatus,
-        ResponseFrame::ToolProxyStatus(_) => WireOperation::ToolProxyStatus,
-        ResponseFrame::Resources(_) => WireOperation::Resources,
-        ResponseFrame::Failure(failure) => failure.operation,
-        // Reject legacy responses while A1 removes their wire declarations.
-        #[allow(unreachable_patterns)]
-        _ => return ReceivedControlOperation(None),
-    };
-    ReceivedControlOperation(Some(operation))
+    ReceivedControlOperation(cma_sandbox_adapter::hosted_exchange::received_operation(
+        response,
+    ))
 }
 
 pub(super) fn failure_error(failure: WireFailure) -> AdapterError {
