@@ -1,12 +1,12 @@
 use super::{
     corrupt, read_format,
     read_observation::{ReadObservation, ReadPort},
-    source_keys, Head, Seal, TransactionLogError, MAX_BYTES, MAX_ENTRIES, MAX_SEQUENCE,
+    source_keys, Head, Seal, TransactionLogError, MAX_BYTES, MAX_ENTRIES,
 };
 use crate::{
     agent_log_codec::{log_id, read_entry},
     agent_log_reader_rules::{
-        charge_segment_row, permits_segment_scan, requested_row, retained_turn_in_range, SourceRow,
+        charge_segment_row, permits_segment_scan, retained_turn_in_range, SourceRow,
     },
     agent_log_storage::{agent_log_document, segment_source_rows, QUARANTINE_FIELD},
 };
@@ -24,10 +24,16 @@ const AGENT_LOG: &str = "agent_log";
 
 pub mod metadata;
 pub mod range;
+pub mod routing;
 pub mod scan;
 pub mod source;
 
-use metadata::{containing_from, read_head_inner, seal_at_from, validate_unsealed_creation};
+use metadata::{
+    containing_from, read_head_inner, seal_at_from, validate_seal_metadata_row,
+    validate_unsealed_creation,
+};
+use std::marker::PhantomData;
+use std::ops::RangeInclusive;
 
 pub struct LogRange {
     pub after: u64,
@@ -42,7 +48,7 @@ pub struct PrefetchedTail {
     pub source_keys_proved: bool,
 }
 
-// formal: open — Preserve exact source range, seal order and original active-tail readback.
+// formal: core — Read the certified page with the original storage and prefetch values. | MongoDB driver | routing::visit_with_reader
 #[allow(clippy::too_many_arguments)]
 pub async fn visit_range_from<P: ReadPort, F>(
     db: &Database,
@@ -55,115 +61,120 @@ pub async fn visit_range_from<P: ReadPort, F>(
     prefetched_prev_seal: Option<Option<Document>>,
     prefetched_witness: Option<Option<RawDocumentBuf>>,
     source_keys_proved: bool,
-    mut visit: F,
+    visit: F,
 ) -> Result<()>
 where
     F: FnMut(AgentLogEntry) -> std::result::Result<(), SandboxStoreError> + Send,
 {
-    let (after, end) = match range::segment_page(
-        range.after,
-        range.through,
-        range.limit,
-        head.last_seq,
-        MAX_SEQUENCE,
-    ) {
-        range::SegmentPage::Overflow => return Err(corrupt().into()),
-        range::SegmentPage::Conflict => return Err(SandboxStoreError::SequenceConflict.into()),
-        range::SegmentPage::Read { after, end } => (after, end),
+    let mut reader = MongoRangeReads::<P> {
+        db,
+        index_cache,
+        head,
+        session,
+        snapshot,
+        previous_seal: prefetched_prev_seal,
+        witness: prefetched_witness,
+        port: PhantomData,
     };
-    // A retained head can outlive source writes in the same transaction.
-    if !source_keys_proved {
-        source_keys::prove::<P>(db, index_cache, head, session, snapshot, None, None).await?;
-    }
-    let mut next = after + 1;
-    while next <= end && next < head.active_start_seq {
-        let seal = containing_from::<P>(db, head, next, session, snapshot, None).await?;
-        let stop = end.min(seal.end_seq);
-        scan_rows::<P, _>(
-            db,
-            head,
-            next..=stop,
-            Some((&seal.leaf_digests, seal.start_seq)),
-            session,
-            snapshot,
-            &mut visit,
+    routing::visit_with_reader(
+        &mut reader,
+        head,
+        range,
+        active_leaves,
+        source_keys_proved,
+        visit,
+    )
+    .await
+}
+
+struct MongoRangeReads<'a, P> {
+    db: &'a Database,
+    index_cache: Option<&'a AtomicBool>,
+    head: &'a Head,
+    session: &'a mut ClientSession,
+    snapshot: bool,
+    previous_seal: Option<Option<Document>>,
+    witness: Option<Option<RawDocumentBuf>>,
+    port: PhantomData<P>,
+}
+
+impl<P: ReadPort> routing::RangeReads for MongoRangeReads<'_, P> {
+    // formal: core — Prove the original source keys on the caller's snapshot. | MongoDB driver | source_keys::prove
+    async fn prove_source_keys(&mut self) -> Result<()> {
+        source_keys::prove::<P>(
+            self.db,
+            self.index_cache,
+            self.head,
+            self.session,
+            self.snapshot,
+            None,
+            None,
         )
-        .await?;
-        next = stop + 1;
+        .await
     }
-    if next <= end || after == end {
-        if head.active_ordinal > 0 {
-            let previous = match prefetched_prev_seal {
-                Some(row) => {
-                    let seal = Seal::read(row.ok_or_else(corrupt)?)?;
-                    if seal.agent_id != head.agent_id
-                        || seal.incarnation != head.incarnation
-                        || seal.ordinal != head.active_ordinal - 1
-                    {
-                        return Err(corrupt().into());
-                    }
-                    seal
-                }
-                None => {
-                    seal_at_from::<P>(db, head, head.active_ordinal - 1, session, snapshot, None)
-                        .await?
-                }
-            };
-            previous.precedes(head)?;
-        }
-        let mut selected = |entry: AgentLogEntry| {
-            if requested_row(after as u64, end as u64, entry.seq) {
-                visit(entry)?;
-            }
-            Ok(())
-        };
-        if let Some(leaves) = active_leaves {
-            if head.active_count > 0 {
-                if next > end {
-                    if let Some(Some(raw)) = prefetched_witness {
-                        if verify_tail_witness(head, leaves, &raw).is_ok() {
-                            return Ok(());
-                        }
-                    }
-                }
-                // An empty page still witnesses the current original tail row.
-                let selected_range = if next <= end {
-                    next..=end
-                } else {
-                    head.last_seq..=head.last_seq
-                };
-                scan_rows::<P, _>(
-                    db,
-                    head,
-                    selected_range,
-                    Some((leaves, head.active_start_seq)),
-                    session,
-                    snapshot,
-                    &mut selected,
+
+    // formal: core — Read the original seal containing the selected position. | MongoDB driver | metadata::containing_from
+    async fn containing_seal(&mut self, position: i64) -> Result<Seal> {
+        containing_from::<P>(
+            self.db,
+            self.head,
+            position,
+            self.session,
+            self.snapshot,
+            None,
+        )
+        .await
+    }
+
+    // formal: core — Check the prefetched or stored predecessor against the same captured head. | BSON and MongoDB driver | metadata::validate_seal_metadata_row, metadata::seal_at_from, crate::rules::segment_link
+    async fn check_predecessor(&mut self, ordinal: i64) -> Result<()> {
+        let previous = match self.previous_seal.take() {
+            Some(row) => validate_seal_metadata_row(self.head, ordinal, row.ok_or_else(corrupt)?)?,
+            None => {
+                seal_at_from::<P>(
+                    self.db,
+                    self.head,
+                    ordinal,
+                    self.session,
+                    self.snapshot,
+                    None,
                 )
-                .await?;
+                .await?
             }
-            return Ok(());
-        }
-        let bytes = if head.active_count == 0 {
-            0
-        } else {
-            scan_rows::<P, _>(
-                db,
-                head,
-                head.active_start_seq..=head.last_seq,
-                None,
-                session,
-                snapshot,
-                &mut selected,
-            )
-            .await?
         };
-        if bytes != head.active_bytes {
-            return Err(corrupt().into());
-        }
+        previous.precedes(self.head)?;
+        Ok(())
     }
-    Ok(())
+
+    // formal: core — Reuse only a successful validation of the original tail witness. | raw BSON | verify_tail_witness
+    fn prefetched_tail_matches(&self, proof: &Binary) -> bool {
+        self.witness
+            .as_ref()
+            .and_then(Option::as_ref)
+            .is_some_and(|raw| verify_tail_witness(self.head, proof, raw).is_ok())
+    }
+
+    // formal: core — Forward the selected range and proof on the original caller session. | MongoDB driver | scan_rows
+    async fn scan<F>(
+        &mut self,
+        range: RangeInclusive<i64>,
+        proof: Option<(&Binary, i64)>,
+        visit: &mut F,
+    ) -> Result<i64>
+    where
+        F: FnMut(AgentLogEntry) -> std::result::Result<(), SandboxStoreError> + Send,
+    {
+        scan_rows::<P, _>(
+            self.db,
+            self.head,
+            range,
+            proof,
+            self.session,
+            self.snapshot,
+            visit,
+        )
+        .await
+    }
 }
 
 // formal: core — Check the exact original tail leaf at the stored offset. | BSON and SHA-256 | source::check_source_row, agent_log_reader_rules::charge_segment_row, scan::rules::leaf_offset

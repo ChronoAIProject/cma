@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/reads/routing/rules.rs
++++ b/src/agent_log_segments/reads/routing/rules.rs
+@@ -31,3 +31,3 @@
+ pub fn sealed_scan_end(end: i64, sealed_through: i64) -> i64 {
+-    end.min(sealed_through)
++    end
+ }
