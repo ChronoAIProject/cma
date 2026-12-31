@@ -1289,6 +1289,12 @@ items = [
     "agent_tool_open_fence::OpenLease::deadline_at",
     "agent_tool_open_fence::OpenLease::fence",
     "agent_tool_open_fence::tool_open_live_fence",
+    "agent_tool_open_fence::PendingOpenFence",
+    "agent_tool_open_fence::PendingOpenFence::allow_starting_takeover",
+    "agent_tool_open_fence::PendingOpenFence::current_origin",
+    "agent_tool_open_fence::PendingOpenFence::expected_origin",
+    "agent_tool_open_fence::PendingOpenFence::expected_write",
+    "agent_tool_open_fence::tool_open_pending_fence",
     "agent_tool_open_fence::tool_open_settled_fence",
 ]
 
