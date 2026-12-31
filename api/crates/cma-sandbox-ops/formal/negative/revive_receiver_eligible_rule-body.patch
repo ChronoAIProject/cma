@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/home_recovery_rules.rs
++++ b/src/worker/lifecycle/home_recovery_rules.rs
+@@ -86,3 +86,3 @@
+         && matches!(phase, OpExecPhase::Executing)
+-        && matches!(target, QuiescenceTarget::Allocation { .. })
++
+ }

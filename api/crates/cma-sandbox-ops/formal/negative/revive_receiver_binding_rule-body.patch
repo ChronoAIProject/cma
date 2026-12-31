@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/home_recovery_rules.rs
++++ b/src/worker/lifecycle/home_recovery_rules.rs
+@@ -115,3 +115,3 @@
+     expected_runtime == runtime
+-        && bound_generation == Some(generation)
++
+         && match boot {

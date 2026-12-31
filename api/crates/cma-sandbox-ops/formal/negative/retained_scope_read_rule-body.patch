@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/home_recovery_rules.rs
++++ b/src/worker/lifecycle/home_recovery_rules.rs
+@@ -50,3 +50,3 @@
+ ) -> RetainedScopeRead<R, S> {
+-    if resume {
++    if !resume {
+         RetainedScopeRead::Resume(read_resume)

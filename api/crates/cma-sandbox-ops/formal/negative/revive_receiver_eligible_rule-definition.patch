@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/home_recovery_rules_spec.rs
++++ b/src/worker/lifecycle/home_recovery_rules_spec.rs
+@@ -31,3 +31,3 @@
+ ) -> bool {
+-    result <==> kind is ReviveSandbox && phase is Executing && target is Allocation
++    result <==> kind is ReviveSandbox && phase is Executing
+ }

@@ -1654,3 +1654,6 @@ mod unpublished_recovery_driver;
 
 #[path = "home_transition.rs"]
 mod home_transition;
+
+#[path = "home_recovery.rs"]
+mod home_recovery;

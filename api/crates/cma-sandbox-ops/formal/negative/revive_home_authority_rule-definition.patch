@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/home_recovery_rules_spec.rs
++++ b/src/worker/lifecycle/home_recovery_rules_spec.rs
+@@ -6,3 +6,3 @@
+     result <==> (status is Reviving && !occupied && claim@ == sandbox@
+-        && reserved == generation && high_water == generation)
++        && reserved == generation)
+ }

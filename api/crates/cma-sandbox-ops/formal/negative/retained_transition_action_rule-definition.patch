@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/home_recovery_rules_spec.rs
++++ b/src/worker/lifecycle/home_recovery_rules_spec.rs
+@@ -24,3 +24,3 @@
+         RetainedTransitionAction::Resume => permit is None && resume,
+-        RetainedTransitionAction::Suspend => permit is None && !resume,
++        RetainedTransitionAction::Suspend => permit is None,
+     }

@@ -1,5 +1,10 @@
 use super::super::support::retained_phase_b_error;
-use super::*;
+use super::{OperationContext, SandboxStoreError, SandboxWorker};
+use crate::sandbox::worker::fenced_timeout::PhaseBError;
+use cma_sandbox_ops::runtime_attachment::retained_runtime_request;
+use cma_sandbox_ops::worker::lifecycle::revive::{
+    stopped_predecessor_matches, RetainedSource, StoppedPredecessor,
+};
 use layer3_adapter::{RuntimeStatusRequest, RuntimeTransitionAction};
 
 impl SandboxWorker {

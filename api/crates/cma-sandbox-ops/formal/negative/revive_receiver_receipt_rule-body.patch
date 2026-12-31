@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/home_recovery_rules.rs
++++ b/src/worker/lifecycle/home_recovery_rules.rs
+@@ -100,3 +100,3 @@
+             None => true,
+-            Some(boot) => boot != observed_boot,
++            Some(_) => true,
+         }

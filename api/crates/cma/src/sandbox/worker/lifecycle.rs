@@ -5,6 +5,7 @@ use cma_sandbox_ops::worker::lifecycle::{conversations, publish_active};
 #[cfg(test)]
 #[path = "lifecycle/conversations_tests.rs"]
 mod conversations_tests;
+#[path = "lifecycle/home_recovery_ports.rs"]
 mod home_recovery;
 #[path = "../native_pause_revive.rs"]
 pub(in crate::sandbox) mod native_pause_revive;

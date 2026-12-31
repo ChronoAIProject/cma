@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/home_recovery_rules.rs
++++ b/src/worker/lifecycle/home_recovery_rules.rs
+@@ -32,3 +32,3 @@
+         generation,
+-        high_water,
++        generation,
+         occupied,

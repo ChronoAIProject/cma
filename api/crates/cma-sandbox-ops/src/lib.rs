@@ -224,6 +224,8 @@ pub mod worker {
         pub mod reopen_owned;
         pub mod reopen_publication;
         mod reopen_refusal;
+        pub mod home_recovery;
+        pub mod home_recovery_rules;
         pub mod home_transition;
         pub mod home_transition_rules;
         pub mod image_update_admission;

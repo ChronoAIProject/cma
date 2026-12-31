@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/home_recovery_rules_spec.rs
++++ b/src/worker/lifecycle/home_recovery_rules_spec.rs
+@@ -14,3 +14,3 @@
+         RetainedScopeRead::Resume(read) => resume && read == read_resume,
+-        RetainedScopeRead::Suspend(read) => !resume && read == read_suspend,
++        RetainedScopeRead::Suspend(read) => read == read_suspend,
+     }

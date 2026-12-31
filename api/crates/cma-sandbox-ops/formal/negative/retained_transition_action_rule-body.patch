@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/home_recovery_rules.rs
++++ b/src/worker/lifecycle/home_recovery_rules.rs
+@@ -72,3 +72,3 @@
+         Some(permit) => RetainedTransitionAction::Replay(permit),
+-        None if resume => RetainedTransitionAction::Resume,
++        None if resume => RetainedTransitionAction::Suspend,
+         None => RetainedTransitionAction::Suspend,

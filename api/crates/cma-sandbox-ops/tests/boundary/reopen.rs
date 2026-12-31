@@ -504,3 +504,67 @@ async fn dispatch_confirms_the_receipt_before_requesting_status() {
         assert_eq!(*adapter.calls.lock().unwrap(), expected_calls);
     }
 }
+
+#[tokio::test]
+async fn retained_revive_send_uses_the_verified_receiver_and_preserves_refusals() {
+    use cma_sandbox_ops::worker::lifecycle::{
+        home_recovery::{confirmed_revive_send, revive_receiver_identity},
+        support::RetainedEffectError,
+    };
+    use layer2_core::sandbox::SandboxStoreError;
+
+    let (_, status) = super::runtime_authority_fixture();
+    let batch = empty_batch(&status);
+    let handle = RuntimeHandle::new("retained-handle");
+    let dispatch = batch.dispatch_identity(&handle).unwrap();
+    let identity = revive_receiver_identity(&batch, &status).unwrap();
+    assert_eq!(identity.boot_id, status.boot_id);
+    assert_eq!(identity.home_identity, status.home_identity);
+    assert_eq!(identity.generation, status.generation);
+    assert_eq!(identity.sandbox_id, status.sandbox_id);
+    let mut foreign = status.clone();
+    foreign.boot_id = "b".repeat(32);
+    assert!(matches!(
+        revive_receiver_identity(&batch, &foreign),
+        Err(RetainedEffectError::Adapter(AdapterError::Rejected(message)))
+            if message == "Revive payload receiver differs from verified boot"
+    ));
+
+    let adapter = RecordingAdapter {
+        calls: Mutex::default(),
+        status,
+        mismatch: false,
+        embedded_status: false,
+    };
+    let result =
+        confirmed_revive_send(async { Ok(Some(batch.send(&adapter, &handle, &dispatch).await)) })
+            .await
+            .unwrap();
+    assert_eq!(result.receipt().authority_fence, 1);
+    assert_eq!(*adapter.calls.lock().unwrap(), ["reopen", "status"]);
+
+    for refusal in [
+        Ok(None),
+        Err(SandboxStoreError::Conflict),
+        Err(SandboxStoreError::NotFound),
+    ] {
+        assert!(matches!(
+            confirmed_revive_send(std::future::ready(refusal)).await,
+            Err(RetainedEffectError::CustodyLost)
+        ));
+    }
+    assert!(matches!(
+        confirmed_revive_send(std::future::ready(Err(SandboxStoreError::Unavailable(
+            "stored check unavailable".into()
+        )))).await,
+        Err(RetainedEffectError::Adapter(AdapterError::Unavailable(message)))
+            if message == "stored check unavailable"
+    ));
+    assert!(matches!(
+        confirmed_revive_send(std::future::ready(Ok(Some(Err(
+            AdapterError::AccessRevoked
+        )))))
+        .await,
+        Err(RetainedEffectError::Adapter(AdapterError::AccessRevoked))
+    ));
+}
