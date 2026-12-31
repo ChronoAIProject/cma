@@ -1,6 +1,9 @@
 --- a/src/sandbox_usage_spec.rs
 +++ b/src/sandbox_usage_spec.rs
-@@ -278,3 +278,3 @@
+@@ -276,6 +276,6 @@
+ pub open spec fn funded_checkpoint_rule(
+     previous: Option<&SandboxUsage>, sandbox: &Observation, seq: u64, at: &str,
+     result: Result<Option<(SandboxUsage, UsageEvent)>, UsageError>,
  ) -> bool {
 -    evidence_checkpoint_rule(previous, sandbox, seq, at, result)
 +    evidence_checkpoint_rule(previous, sandbox, seq, at, result) || result == Ok(None)

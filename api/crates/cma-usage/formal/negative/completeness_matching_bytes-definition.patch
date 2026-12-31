@@ -1,0 +1,11 @@
+--- a/src/completeness_delivery_spec.rs
++++ b/src/completeness_delivery_spec.rs
+@@ -9,7 +9,3 @@
+             &&& !(a =~= b)
+-            &&& index <= a.len() && index <= b.len()
+-            &&& forall|i: int| 0 <= i < index ==> #[trigger] a[i] == b[i]
+-            &&& if index < a.len() && index < b.len() {
+-                a[index as int] != b[index as int]
+-            } else { a.len() != b.len() }
++
+         },
