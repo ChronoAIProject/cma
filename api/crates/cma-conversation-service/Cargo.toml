@@ -49,6 +49,19 @@ draft = false
 check = "exports"
 text = "Select the exact queued manual runtime update and admit its owner-routed wake."
 items = [
+    "runtime_update_wake",
+    "runtime_update_wake::RuntimeUpdateAdmissionHint",
+    "runtime_update_wake::RuntimeUpdateAdmissionHint::sandbox_id",
+    "runtime_update_wake::RuntimeUpdateAdmissionHint::request_id",
+    "runtime_update_wake::RuntimeUpdateHandoff",
+    "runtime_update_wake::RuntimeUpdateHandoff::wake",
+    "runtime_update_wake::RuntimeUpdateHandoff::enqueue_local",
+    "runtime_update_wake::RuntimeUpdateHandoff::drain",
+    "runtime_update_wake::RuntimeUpdateHandoff::reserve_outbound",
+    "runtime_update_wake::OutboundRefusal",
+    "runtime_update_wake::OutboundRefusal::Coalesced",
+    "runtime_update_wake::OutboundRefusal::Full",
+    "runtime_update_wake::OutboundReservation",
     "runtime_update_wake_policy",
     "runtime_update_wake_policy::LocalWake",
     "runtime_update_wake_policy::LocalWake::AlreadyQueued",

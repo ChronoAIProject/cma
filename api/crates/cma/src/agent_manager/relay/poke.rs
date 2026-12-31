@@ -28,6 +28,7 @@ mod prepared_relay;
 #[path = "poke/prepared_wake_port.rs"]
 mod prepared_wake;
 mod reconcile;
+#[path = "poke/runtime_update_wake_port.rs"]
 mod runtime_update_wake;
 #[cfg(test)]
 pub(super) use prepared_relay::MAX_RELAY_ATTEMPTS;

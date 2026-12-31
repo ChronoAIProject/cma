@@ -143,5 +143,7 @@ pub mod service_skill;
 pub mod prepared_wake;
 /// PreparedBuffer handoff and bucket selection.
 pub mod prepared_wake_policy;
+/// Local and outbound runtime update wake handoff.
+pub mod runtime_update_wake;
 /// Owner-routed runtime update wake admission.
 pub mod runtime_update_wake_policy;
