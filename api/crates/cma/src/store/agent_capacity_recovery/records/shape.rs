@@ -8,6 +8,7 @@ use cma_core_store::{
         },
         carrier_envelope::recovery_carrier_format_matches,
         carrier_fields::recovery_carrier_fields_match,
+        carrier_key::recovery_carrier_key_matches,
         carrier_nullable::{recovery_carrier_nullable, recovery_carrier_omittable, NullableField},
         carrier_scalars::{recovery_carrier_long_fits, recovery_carrier_text_fits},
     },
@@ -29,7 +30,7 @@ pub(super) fn validate(row: &Document) -> Checked {
         return Err(invalid());
     }
     let key = text(row, "_id", 82, 82)?;
-    if !key.strip_prefix("capacity-recovery:").is_some_and(hex) {
+    if !recovery_carrier_key_matches(key.as_bytes()) {
         return Err(invalid());
     }
     text(row, "agent_id", 1, 512)?;

@@ -1,0 +1,8 @@
+--- a/src/agent_capacity_recovery/carrier_key_spec.rs
++++ b/src/agent_capacity_recovery/carrier_key_spec.rs
+@@ -9,3 +9,4 @@
+     let prefix = b"capacity-recovery:"@;
+-    allowed == (removal_prefix_matches(key, prefix) && lower_hex_rule(key.skip(prefix.len() as int), true))
++    let suffix_allowed = lower_hex_rule(key.skip(prefix.len() as int), true);
++    if allowed { suffix_allowed } else { !(removal_prefix_matches(key, prefix) && suffix_allowed) }
+ }

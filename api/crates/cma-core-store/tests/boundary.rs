@@ -830,3 +830,6 @@ mod recovery_carrier_discriminators;
 
 #[path = "boundary/recovery_carrier_nullable.rs"]
 mod recovery_carrier_nullable;
+
+#[path = "boundary/recovery_carrier_key.rs"]
+mod recovery_carrier_key;

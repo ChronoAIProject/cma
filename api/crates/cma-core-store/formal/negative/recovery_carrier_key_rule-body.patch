@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/carrier_key.rs
++++ b/src/agent_capacity_recovery/carrier_key.rs
+@@ -13,3 +13,3 @@
+ pub fn recovery_carrier_key_matches(key: &[u8]) -> bool {
+-    let Some(suffix) = removal_suffix(key, b"capacity-recovery:") else {
++    let Some(suffix) = removal_suffix(key, b"capacitx-recovery:") else {
+         return false;
