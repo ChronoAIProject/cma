@@ -38,7 +38,7 @@ async fn disabled_leases_preserve_exact_command_sequence_and_one_token_gcra() {
     }
     let disabled = normalized(fixture.take_commands());
     assert_eq!(disabled, original);
-    assert_empty_lease_table(&limiter.default_leases).await;
+    assert!(lease_table_was_empty(&limiter.default_leases).await);
     let updates: Vec<_> = disabled
         .iter()
         .filter(|row| row.contains_key("findAndModify"))
@@ -281,8 +281,8 @@ async fn enabled_leases_leave_create_input_and_control_exact() {
             }),
         "all four buckets must retain a TTL in Mongo's real future: {buckets:?}"
     );
-    assert_empty_lease_table(&left.default_leases).await;
-    assert_empty_lease_table(&right.default_leases).await;
+    assert!(lease_table_was_empty(&left.default_leases).await);
+    assert!(lease_table_was_empty(&right.default_leases).await);
     fixture.database.drop().await.unwrap();
 }
 

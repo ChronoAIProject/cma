@@ -107,7 +107,7 @@ pub(super) async fn finish_lease_window() {
     tokio::time::resume();
 }
 
-pub(super) async fn assert_empty_lease_table(table: &LeaseTable) {
+pub(super) async fn lease_table_was_empty(table: &LeaseTable) -> bool {
     use std::future::{poll_fn, Future};
 
     const CAPACITY: usize = 16_384;
@@ -160,10 +160,10 @@ pub(super) async fn assert_empty_lease_table(table: &LeaseTable) {
     poll_fn(|cx| metrics::with_local_recorder(&recorder, || probes.as_mut().poll(cx))).await;
     tokio::time::resume();
 
-    assert_eq!(cached.calls.load(Ordering::Relaxed), CAPACITY as u32);
-    assert_eq!(direct.calls.load(Ordering::Relaxed), 1);
     // Cleanup of a previously occupied expired slot would also fail emptiness.
-    assert!(!handle
-        .render()
-        .contains("cma_rate_default_lease_discarded_total"));
+    cached.calls.load(Ordering::Relaxed) == CAPACITY as u32
+        && direct.calls.load(Ordering::Relaxed) == 1
+        && !handle
+            .render()
+            .contains("cma_rate_default_lease_discarded_total")
 }
