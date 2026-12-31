@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/active_proof/prepare/rules.rs
++++ b/src/agent_log_segments/active_proof/prepare/rules.rs
+@@ -28,3 +28,3 @@
+     }
+-    Some(ordinal - 1)
++    Some(ordinal)
+ }

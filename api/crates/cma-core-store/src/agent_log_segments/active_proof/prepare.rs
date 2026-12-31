@@ -1,21 +1,14 @@
 //! Single-session preparation of an original active log certificate.
 use super::{decode_optional, rules::signed_agent_revision, ActiveProof};
 use crate::{
-    agent_log_codec::read_entry,
-    agent_log_reader_rules::{
-        active_tail_complete, charge_segment_row, creation_lineage, source_row, SourceRow,
-    },
-    agent_log_segments::{
-        corrupt, digest, projection, read_observation::ReadPort, reads::metadata, Head,
-        TransactionLogError, MAX_BYTES, PROJECTIONS,
-    },
-    agent_log_storage::{segment_source_rows, ACTIVE_PROOFS},
+    agent_log_segments::{corrupt, read_observation::ReadPort, Head, TransactionLogError},
+    agent_log_storage::ACTIVE_PROOFS,
     stale_turns::proof_budget::find_with_proof_budget,
 };
 use cma_kit_mongo::majority_collection;
-use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogKind};
+use layer2_core::sandbox::Agent;
 use mongodb::{
-    bson::{doc, Binary, Document, RawDocumentBuf},
+    bson::{doc, Binary, Document},
     ClientSession, Database,
 };
 use std::marker::PhantomData;
@@ -62,109 +55,34 @@ pub async fn publish_prepared(
     publication::publish_with_store(&mut store, agent, proof).await
 }
 
-// formal: open — Bind the Agent, head, projection and preceding seal in the same snapshot.
+// formal: core — Bind the Agent, Head, projection and preceding seal in the same snapshot. | MongoDB driver | Use the supplied database, session and snapshot for the ordered captured-state reads. | active_proof::prepare::rules::active_certificate_preceding_ordinal_rule
 pub async fn current<P: ReadPort>(
     database: &Database,
     agent_id: &str,
     session: &mut ClientSession,
     snapshot: bool,
 ) -> Result<(Agent, Head), TransactionLogError> {
-    let agents = majority_collection::<Document>(database, "agents");
-    let row = find_with_proof_budget(&agents, doc! {"_id":agent_id}, session, snapshot)
-        .await
-        .map_err(TransactionLogError::Driver)?
-        .ok_or(SandboxStoreError::NotFound)?;
-    let agent = P::read_agent(&row)?;
-    let head =
-        metadata::read_head_inner::<P>(database, None, &row, session, snapshot, None, None, None)
-            .await?;
-    let projections = majority_collection::<Document>(database, PROJECTIONS);
-    let projection = find_with_proof_budget(&projections, doc! {"_id":agent_id}, session, snapshot)
-        .await
-        .map_err(TransactionLogError::Driver)?
-        .ok_or_else(corrupt)?;
-    projection::validate_projection::<P>(projection, &agent, &head)?;
-    if head.active_ordinal > 0 {
-        metadata::seal_at_from::<P>(
-            database,
-            &head,
-            head.active_ordinal - 1,
-            session,
-            snapshot,
-            None,
-        )
-        .await?
-        .precedes(&head)?;
-    }
-    Ok((agent, head))
+    let mut store = current::MongoCurrent {
+        database,
+        session,
+        snapshot,
+        read_port: PhantomData::<P>,
+    };
+    current::current_with_store(&mut store, agent_id).await
 }
 
-// formal: open — Decode every original source row, bind creation identity and match active tail count and bytes.
+// formal: core — Certify the original source rows and exact terminal byte count. | MongoDB driver | Pass the exact Agent, Head and caller session through the bounded scan. | active_proof::prepare::rules::active_certificate_tail_row_rule, agent_log_reader_rules::captured_active_tail_complete
 pub async fn scan(
     database: &Database,
     agent: &Agent,
     head: &Head,
     session: &mut ClientSession,
 ) -> Result<Binary, TransactionLogError> {
-    let source = majority_collection::<RawDocumentBuf>(database, "agent_log");
-    let mut cursor = segment_source_rows(
-        &source,
-        agent.id.as_str(),
-        head.active_start_seq,
-        head.last_seq,
-        false,
-    )
-    .session(&mut *session)
-    .await
-    .map_err(TransactionLogError::Driver)?;
-    let mut next = head.active_start_seq;
-    let mut bytes = 0_i64;
-    let mut leaves = Vec::new();
-    while let Some(raw) = cursor
-        .next(&mut *session)
-        .await
-        .transpose()
-        .map_err(TransactionLogError::Driver)?
-    {
-        let length = i64::try_from(raw.as_bytes().len()).map_err(|_| corrupt())?;
-        bytes = charge_segment_row(bytes, length, MAX_BYTES).ok_or_else(corrupt)?;
-        let entry = read_entry(&Document::try_from(&raw).map_err(|_| corrupt())?)?;
-        if source_row(
-            entry.agent_id == agent.id,
-            i64::try_from(entry.seq).ok(),
-            next,
-            head.last_seq,
-            matches!(&entry.kind, AgentLogKind::Created { .. }),
-        ) != SourceRow::Accepted
-        {
-            return Err(corrupt().into());
-        }
-        if let AgentLogKind::Created {
-            workspace_id,
-            worktree_id,
-        } = &entry.kind
-        {
-            if !creation_lineage(
-                entry.seq,
-                workspace_id.as_str(),
-                worktree_id.as_str(),
-                agent.workspace_id.as_str(),
-                agent.creation_worktree_id().as_str(),
-            ) {
-                return Err(corrupt().into());
-            }
-        }
-        leaves.extend_from_slice(
-            &digest::leaf(agent.id.as_str(), &head.incarnation, next, raw.as_bytes()).bytes,
-        );
-        next += 1;
-    }
-    if !active_tail_complete(next, head.last_seq, bytes, head.active_bytes) {
-        return Err(corrupt().into());
-    }
-    Ok(digest::binary(leaves))
+    tail::scan_database(database, agent, head, session).await
 }
 
+pub mod current;
 pub mod publication;
 pub mod rules;
+pub mod tail;
 pub mod transaction;
