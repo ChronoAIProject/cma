@@ -69,7 +69,7 @@ mod agent_resources {
         }
     }
 
-    // formal: blocked — Return the original typed error for each prepared receipt refusal. | Layer 3 AdapterError | Keep the exact diagnostics in the same order. | v4_hosted_prepared_adoption_keeps_the_seeded_conversation
+    // formal: blocked — Return the original typed error for each prepared receipt refusal. | Layer 3 AdapterError | Check each refusal against its original diagnostic. | prepared_resource_refusals_keep_the_original_rejected_text
     fn refusal(value: PreparedResourceRefusal) -> AdapterError {
         let message = match value {
             PreparedResourceRefusal::MutationReceipt => {
@@ -84,6 +84,32 @@ mod agent_resources {
             }
         };
         AdapterError::Rejected(message.into())
+    }
+
+    #[test]
+    fn prepared_resource_refusals_keep_the_original_rejected_text() {
+        use PreparedResourceRefusal::*;
+        for (value, text) in [
+            (
+                MutationReceipt,
+                "runtime receipt changed mutation authority or operation identity",
+            ),
+            (Resources, "runtime returned mismatched agent resources"),
+            (
+                Conversation,
+                "prepared resources returned another conversation",
+            ),
+            (
+                OutputStream,
+                "prepared resources returned an invalid output stream",
+            ),
+        ] {
+            assert_eq!(
+                refusal(value),
+                AdapterError::Rejected(text.into()),
+                "{value:?}"
+            );
+        }
     }
 }
 #[path = "adapter_context.rs"]
