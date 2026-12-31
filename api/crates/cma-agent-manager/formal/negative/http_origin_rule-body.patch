@@ -1,0 +1,5 @@
+--- a/src/access_config_decision.rs
++++ b/src/access_config_decision.rs
+@@ -22,1 +22,1 @@
+-    (parts.scheme == "http" || parts.scheme == "https")
++    parts.scheme == "http"

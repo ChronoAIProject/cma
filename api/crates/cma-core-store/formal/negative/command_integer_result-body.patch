@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_row_rules.rs
++++ b/src/agent_commands/command_row_rules.rs
+@@ -29,3 +29,3 @@
+     match value {
+-        CommandInteger::Int32(value) => Some(i64::from(value)),
++        CommandInteger::Int32(_) => Some(0),
+         CommandInteger::Int64(value) => Some(value),

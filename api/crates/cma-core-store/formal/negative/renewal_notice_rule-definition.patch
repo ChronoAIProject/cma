@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/event_rules_spec.rs
++++ b/src/sandbox_storage/event_rules_spec.rs
+@@ -3,4 +3,2 @@
+         &&& notice is Some <==> event is RenewalApprovalRequired
+-        &&& event matches CredentialEvent::RenewalApprovalRequired(generation)
+-            ==> notice == Some(generation)
+     }

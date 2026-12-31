@@ -1,0 +1,8 @@
+--- a/src/create_rollback/rules.rs
++++ b/src/create_rollback/rules.rs
+@@ -156,4 +156,4 @@
+     [
++        Some(StartupPublication::AppendParentEvent(event)),
+         Some(StartupPublication::WriteAgent(write)),
+-        Some(StartupPublication::AppendParentEvent(event)),
+         settlement,

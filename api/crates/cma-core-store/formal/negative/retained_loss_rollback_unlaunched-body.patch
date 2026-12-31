@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/rules.rs
++++ b/src/retained_provider_readback/rules.rs
+@@ -166,3 +166,3 @@
+         && facts.source_generation == Some(facts.home_generation)
+-        && facts.home_generation < facts.high_water
++        && facts.home_generation <= facts.high_water
+ }

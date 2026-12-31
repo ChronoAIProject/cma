@@ -24,23 +24,17 @@ pub(in crate::store) async fn replay(
         .map_err(driver)?
         .ok_or(SandboxStoreError::NotFound)?;
     let current = read_agent(&row)?;
-    let incarnation = digest::incarnation(&current);
-    let receipt = collection(store, PUBLICATIONS)
-        .find_one(doc! {
-            "_id":publication::identity(id.as_str(), &incarnation, &operation.key)
-        })
-        .read_concern(ReadConcern::snapshot())
-        .session(&mut snapshot)
-        .await
-        .map_err(driver)?;
-    let Some(receipt) = receipt else {
+    let Some(receipt) = storage::keyed::read_receipt(
+        &store.segment_logs.publications,
+        id,
+        &current,
+        operation,
+        &mut snapshot,
+    )
+    .await?
+    else {
         return Ok(None);
     };
-    let receipt = Publication::read(receipt)?;
-    receipt.matches_request(&current, operation)?;
-    if receipt.first_seq != receipt.last_seq || receipt.last_seq - receipt.expected_seq != 1 {
-        return Err(SandboxStoreError::Conflict);
-    }
     let head = read_head(store, &row, &mut snapshot, true)
         .await
         .map_err(error)?;
@@ -57,12 +51,7 @@ pub(in crate::store) async fn replay(
         &mut snapshot,
         true,
         |entry| {
-            if &entry.kind != kind
-                || entry.appended_at != operation.appended_at
-                || publication::result_digest(&entry)? != receipt.result_digest
-            {
-                return Err(SandboxStoreError::Conflict);
-            }
+            storage::keyed::validate_entry(&entry, kind, operation, &receipt)?;
             found = Some(entry);
             Ok(())
         },

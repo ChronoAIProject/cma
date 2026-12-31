@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_gate_rules.rs
++++ b/src/agent_log_segments/writer_gate_rules.rs
+@@ -112,3 +112,3 @@
+ pub fn gate_integer_fields() -> [&'static str; 3] {
+-    ["format_version", "revision", "admission_fence"]
++    ["revision", "format_version", "admission_fence"]
+ }

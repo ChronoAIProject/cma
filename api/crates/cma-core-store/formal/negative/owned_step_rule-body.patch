@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules.rs
++++ b/src/stale_turns/rules.rs
+@@ -481,3 +481,3 @@
+ pub fn owned_step(eof: bool, examined: usize, rows: usize) -> OwnedStep {
+-    if eof && examined == rows {
++    if eof {
+         OwnedStep::Restart

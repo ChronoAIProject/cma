@@ -1,0 +1,5 @@
+--- a/src/build_stamp_decision_spec.rs
++++ b/src/build_stamp_decision_spec.rs
+@@ -37,1 +37,1 @@
+-    valid == (start < core.len() && core[core.len() - 1] != 46
++    valid ==> (start < core.len() && core[core.len() - 1] != 46

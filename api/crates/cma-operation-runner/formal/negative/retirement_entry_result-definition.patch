@@ -1,0 +1,12 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -305,5 +305,7 @@
+ ) -> bool {
+-    &&& (result is Replay <==> cached is Some)
++    &&& (result is Replay ==> cached is Some)
++    &&& (owns_slot && cached is Some ==> result is Replay)
+     &&& (result matches RetirementEntry::Replay(settlement) ==> cached == Some(settlement))
+-    &&& (result is Refuse <==> cached is None && !owns_slot)
++    &&& (result is Refuse ==> !owns_slot)
++    &&& (cached is None && !owns_slot ==> result is Refuse)
+     &&& (result is Proceed <==> cached is None && owns_slot)

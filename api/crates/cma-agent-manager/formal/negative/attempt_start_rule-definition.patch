@@ -1,0 +1,5 @@
+--- a/src/background_decision_spec.rs
++++ b/src/background_decision_spec.rs
+@@ -20,1 +20,1 @@
+-    allowed == (!active && ready)
++    allowed ==> (!active && ready)

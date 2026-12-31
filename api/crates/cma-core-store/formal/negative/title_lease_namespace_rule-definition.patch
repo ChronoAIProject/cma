@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/mutation/rules_spec.rs
++++ b/src/agent_title_state/mutation/rules_spec.rs
+@@ -210,3 +210,3 @@
+             TitleLeaseNamespace::Ordinary { clear } => !regenerating && clear@ == "title_regeneration_lease"@,
+-            TitleLeaseNamespace::Regeneration { parent } => regenerating && parent@ == "title_regeneration_lease"@,
++            TitleLeaseNamespace::Regeneration { .. } => regenerating,
+         }

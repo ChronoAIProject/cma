@@ -1,0 +1,8 @@
+--- a/src/agent_commands/settlement_readback/rules.rs
++++ b/src/agent_commands/settlement_readback/rules.rs
+@@ -62,4 +62,4 @@
+         && observed.revision >= expected.revision
+         && same_receipt(observed.receipt, expected.receipt)
+-        && same_dispatch(observed.dispatch, expected.dispatch)
++        && same_dispatch(observed.dispatch, observed.dispatch)
+ }

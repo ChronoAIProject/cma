@@ -1,0 +1,5 @@
+--- a/src/task_audit/evidence_rules.rs
++++ b/src/task_audit/evidence_rules.rs
+@@ -140,1 +140,1 @@
+-        None => Err("evidence_missing"),
++        None => Err("evidence_invalid"),

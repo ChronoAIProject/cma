@@ -1,0 +1,7 @@
+--- a/src/worktrees/rules_spec.rs
++++ b/src/worktrees/rules_spec.rs
+@@ -67,3 +67,3 @@
+     ) -> bool {
+-        matches == (worktree_textual_mirrors(stored, value, true)
++        matches ==> (worktree_textual_mirrors(stored, value, true)
+             && text_matches(stored_state.status, state.status) && stored_state.revision == Some(state.revision))

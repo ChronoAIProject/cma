@@ -13,7 +13,7 @@ pub open spec fn memory_write_result<T, A, W, D>(
     } else {
         request.requested_expiry@
     };
-    let valid = !request.blank_holder && lexically_before(encode_utf8(request.now@), encode_utf8(expiry));
+    let valid = cma_runtime_wire::nonblank_text_rule(request.holder@, true) && lexically_before(encode_utf8(request.now@), encode_utf8(expiry));
     &&& (result == Err(MemoryWriteError::InvalidLease) <==> !valid)
     &&& (result == Err(MemoryWriteError::FenceExhausted) <==> valid && request.work_fence == u64::MAX)
     &&& (result == Err(MemoryWriteError::RevisionExhausted) <==> valid

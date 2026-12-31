@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/snapshot_rules_spec.rs
++++ b/src/agent_log_segments/snapshot_rules_spec.rs
+@@ -21,3 +21,3 @@
+ pub open spec fn agent_snapshot_row_rule<T>(rows: &[T], row: Option<&T>) -> bool {
+-    (row is Some) == (rows.len() == 1)
++    (row is Some) ==> (rows.len() == 1)
+         && (row matches Some(row) ==> *row == rows[0])

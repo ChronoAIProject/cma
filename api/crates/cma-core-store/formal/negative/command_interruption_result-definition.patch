@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_row_rules_spec.rs
++++ b/src/agent_commands/command_row_rules_spec.rs
+@@ -41,3 +41,3 @@
+ ) -> bool {
+-    result <==> at && !failure
++    result ==> at && !failure
+         && (fence matches Some(value) && 0 < value)

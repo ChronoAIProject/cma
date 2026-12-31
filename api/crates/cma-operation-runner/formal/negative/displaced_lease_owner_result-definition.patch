@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -89,3 +89,3 @@
+ pub open spec fn displaced_lease_owner_result(lease: &str, displaced: &str, release: bool) -> bool {
+-    release <==> lease@ == displaced@
++    lease@ == displaced@ ==> release
+ }

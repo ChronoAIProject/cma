@@ -8,7 +8,8 @@ use mongodb::{
     ClientSession,
 };
 
-use super::super::{control_resources::TargetRows, ApplyError};
+use super::super::ApplyError;
+use cma_core_store::command_control_resources::TargetRows;
 use super::trace_rejection;
 use crate::store::agent_capacity_recovery::source::envelope_filter;
 use crate::store::sandbox_mongo::{
@@ -23,8 +24,9 @@ pub(super) async fn current(
     store
         .bindings
         .conversation_authority(request.command.binding.as_ref(), session)
-        .await?;
-    let (agent_row, agent, parent, policy_row, commands) = super::super::control_resources::read(
+        .await
+        .map_err(crate::store::bindings::command_fence_error)?;
+    let (agent_row, agent, parent, policy_row, commands) = super::super::read_control_resources(
         store,
         &request.command.envelope.agent_id,
         Some(request),

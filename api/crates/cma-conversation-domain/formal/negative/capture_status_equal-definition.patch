@@ -1,0 +1,8 @@
+--- a/src/capture_replay_spec.rs
++++ b/src/capture_replay_spec.rs
+@@ -61,3 +61,4 @@
+ pub open spec fn capture_status_equal(left: AgentStatus, right: AgentStatus, equal: bool) -> bool {
+-    equal == (left == right)
++    (left == right ==> equal)
++        && (equal ==> left == right || (left is Working && right is WaitingApproval))
+ }

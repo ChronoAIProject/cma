@@ -1,0 +1,6 @@
+--- a/src/restart_ready_custody.rs
++++ b/src/restart_ready_custody.rs
+@@ -68,3 +68,2 @@
+     retained.sandbox == sandbox
+-        && retained.generation > 0
+         && !retained.boot.is_empty()

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_admission_rules_spec.rs
++++ b/src/agent_log_segments/writer_admission_rules_spec.rs
+@@ -36,3 +36,3 @@
+ pub open spec fn writer_recovery_proof_rule(plan: &RecoveryFence, observed: Option<GateProof>, stored: Option<GateProof>) -> bool {
+-    if plan is FenceAndStore { stored == observed } else { stored is None }
++    if plan is FenceAndStore { stored == observed } else { plan is FenceOnly || stored is None }
+ }

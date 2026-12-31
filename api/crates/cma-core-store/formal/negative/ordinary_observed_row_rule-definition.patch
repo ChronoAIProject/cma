@@ -1,0 +1,10 @@
+--- a/src/legacy_sandbox/rules_spec.rs
++++ b/src/legacy_sandbox/rules_spec.rs
+@@ -20,7 +20,6 @@
+         observed: Result<Option<T>, E>, row: Option<T>,
+     ) -> bool {
+         &&& (row is Some) <==> (observed is Ok && observed->Ok_0 is Some)
+-        &&& (row is Some) ==> observed == Ok(row)
+     }
+
+     pub open spec fn ordinary_decoded_row_rule<T, E>(

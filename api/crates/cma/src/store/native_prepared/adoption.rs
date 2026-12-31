@@ -18,7 +18,6 @@ mod claim;
 mod publication;
 #[path = "adoption_rollback.rs"]
 mod rollback;
-pub(crate) use rollback::PREPARED_CLAIM_CLEANUP;
 
 pub(super) use claim::claimed_transaction;
 use claim::claimed_with_workspace_fence;

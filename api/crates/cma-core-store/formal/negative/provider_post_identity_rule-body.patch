@@ -1,0 +1,6 @@
+--- a/src/create_rollback/create_allocation_dispatch/rules.rs
++++ b/src/create_rollback/create_allocation_dispatch/rules.rs
+@@ -269,3 +269,2 @@
+         && original.name == observed.name
+-        && original.request_digest == observed.request_digest
+ }

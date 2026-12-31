@@ -1,0 +1,6 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
+@@ -185,3 +185,2 @@
+         &&& agrees ==> (result matches Some(sandbox) && sandbox@ == stored.runtime.sandbox_id@)
+-        &&& !agrees ==> result is None
+     }

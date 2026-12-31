@@ -1,0 +1,7 @@
+--- a/src/startup_open_rules.rs
++++ b/src/startup_open_rules.rs
+@@ -208,3 +208,3 @@
+     match (pinned, supplied) {
+-        (Some(_), _) => pinned,
++        (Some(_), _) => supplied,
+         (None, Some(_)) => supplied,

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_projection/custody_spec.rs
++++ b/src/agent_log_segments/writer_projection/custody_spec.rs
+@@ -12,3 +12,3 @@
+         };
+-        allowed == (transition && agents.0@ == agents.1@ && agents.2@ == agents.1@)
++        allowed == (transition && agents.0@ == agents.1@)
+     }

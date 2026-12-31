@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/rollout_slots/rules_spec.rs
++++ b/src/agent_log_storage/rollout_slots/rules_spec.rs
+@@ -14,3 +14,3 @@
+         && (match replaced {
+-            Some(observed) => plan.expired matches Some((cmp, cutoff)) && cmp@ == "$lte"@ && cutoff == observed,
++            Some(observed) => plan.expired matches Some((cmp, cutoff)) && cutoff == observed,
+             None => plan.expired.is_none(),

@@ -1,0 +1,7 @@
+--- a/src/segment_response_suffix/rules.rs
++++ b/src/segment_response_suffix/rules.rs
+@@ -83,3 +83,3 @@
+ pub fn within_budget(rows: usize, bytes: usize, row_limit: usize, byte_limit: usize) -> bool {
+-    rows <= row_limit && bytes <= byte_limit
++    rows <= row_limit
+ }

@@ -1,0 +1,7 @@
+--- a/src/conversation_interrupt_timing/rules.rs
++++ b/src/conversation_interrupt_timing/rules.rs
+@@ -32,3 +32,3 @@
+ pub fn write_conflict(code: Option<i32>) -> bool {
+-    code == Some(MONGODB_WRITE_CONFLICT)
++    code == Some(50)
+ }

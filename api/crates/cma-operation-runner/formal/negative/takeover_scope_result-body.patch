@@ -1,0 +1,6 @@
+--- a/src/routing.rs
++++ b/src/routing.rs
+@@ -16,3 +16,2 @@
+     scope.protocol == PROTOCOL_VERSION
+-        && !scope.member_instance_id.is_empty()
+         && scope.accepts_placement(scope.placement_revision, shard, shard)

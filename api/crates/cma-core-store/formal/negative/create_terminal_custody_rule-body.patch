@@ -1,0 +1,6 @@
+--- a/src/create_rollback/terminal_custody.rs
++++ b/src/create_rollback/terminal_custody.rs
+@@ -68,3 +68,2 @@
+         && stored.fence == expected.fence
+-        && stored.owner == expected.owner
+         && matches!(stored.phase, OpExecPhase::FencingRollback)

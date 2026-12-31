@@ -1,0 +1,7 @@
+--- a/src/segment_indexed_turn/rules_spec.rs
++++ b/src/segment_indexed_turn/rules_spec.rs
+@@ -29,3 +29,3 @@
+             None => false,
+-            Some(first) => (first.turn, first.appended_at@) == (expected.turn, expected.appended_at@)
++            Some(first) => first.turn == expected.turn
+                 && optional_text_eq(first.origin_key, expected.origin_key)

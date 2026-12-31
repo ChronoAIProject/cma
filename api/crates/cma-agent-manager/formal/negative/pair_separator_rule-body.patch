@@ -1,0 +1,5 @@
+--- a/src/feature_validation.rs
++++ b/src/feature_validation.rs
+@@ -20,1 +20,1 @@
+-        if byte == b'=' {
++        if byte == b'=' || byte == b',' {

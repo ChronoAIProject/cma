@@ -1,0 +1,7 @@
+--- a/src/budget/stored_parent_rules.rs
++++ b/src/budget/stored_parent_rules.rs
+@@ -46,3 +46,3 @@
+ pub fn matches_certification_version(expected: u32, observed: u32) -> bool {
+-    observed == expected
++    observed <= expected
+ }

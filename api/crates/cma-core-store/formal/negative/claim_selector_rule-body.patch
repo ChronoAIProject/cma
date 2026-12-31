@@ -1,0 +1,7 @@
+--- a/src/operation_claims/rules.rs
++++ b/src/operation_claims/rules.rs
+@@ -259,3 +259,3 @@
+             outcome_path: "outcome",
+-            outcome_type: "binData",
++            outcome_type: "string",
+             expiry_path: "expires_at",

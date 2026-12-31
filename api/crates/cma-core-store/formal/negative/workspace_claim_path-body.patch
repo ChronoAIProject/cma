@@ -1,0 +1,7 @@
+--- a/src/workspace_worker_store/scoped_evidence/rules.rs
++++ b/src/workspace_worker_store/scoped_evidence/rules.rs
+@@ -143,3 +143,3 @@
+ pub fn claim_path(status: WorkspaceStatus) -> ClaimPath {
+-    if matches!(status, WorkspaceStatus::Preparing) {
++    if matches!(status, WorkspaceStatus::Removing) {
+         ClaimPath::Creation(PreparingWorkspace(()))

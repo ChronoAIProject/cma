@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -127,5 +127,5 @@
+                     && !retained_scope_share(scope, #[trigger] shares@[index]));
+             }
+-            return false;
++            return true;
+         }
+         next += 1;

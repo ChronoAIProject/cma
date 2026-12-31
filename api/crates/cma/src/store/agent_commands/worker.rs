@@ -1,5 +1,5 @@
 use crate::store::agent_ownership::admission::store_deadline;
-use crate::store::agent_ownership::{owner_from, OWNERS};
+use crate::store::agent_ownership::owner_from;
 use crate::store::transaction_terminal::{run_admitted, AdmittedTransaction, GuardedTerminal as _};
 use layer2_core::agent_ownership::ReconciliationOwner;
 use layer2_core::sandbox::agent_io::{
@@ -63,7 +63,7 @@ impl AgentCommandWorkerStore for MongoSandboxStore {
         &self,
         agent_ids: &[layer2_core::AgentId],
     ) -> Result<Vec<layer2_core::sandbox::agent_io::CommandReconcileHead>, CommandLedgerError> {
-        super::reconcile_heads::read(self, agent_ids).await
+        self.core().read_command_reconcile_heads(agent_ids).await
     }
 
     async fn reject_unclaimed_command(
@@ -128,16 +128,23 @@ impl AgentCommandWorkerStore for MongoSandboxStore {
         // Only join the scanned page. The owner observation never grants
         // execution and cannot hide a row or change the ledger cursor.
         let joined = if self.agent_ownership.is_some() {
-            self.agent_commands.aggregate([
-                doc! {"$match": filter.clone()},
-                doc! {"$sort": {"_id": 1}},
-                doc! {"$limit": limit},
-                // Malformed-row disposition compares the exact stored BSON.
-                doc! {"$project": {"_id": 0, "command": "$$ROOT", "scan_time": "$$NOW"}},
-                doc! {"$lookup": {
-                    "from": OWNERS, "localField": "command.agent_id", "foreignField": "_id", "as": "scan_owner",
-                }},
-            ]).hint(hint.clone()).max_time(bound).await.ok()
+            let owner_lookup = cma_operation_runner::owner_observation::COMMAND_SCAN_OWNER_LOOKUP
+                .into_iter()
+                .map(|(key, value)| (key.to_owned(), mongodb::bson::Bson::from(value)))
+                .collect::<mongodb::bson::Document>();
+            self.agent_commands
+                .aggregate([
+                    doc! {"$match": filter.clone()},
+                    doc! {"$sort": {"_id": 1}},
+                    doc! {"$limit": limit},
+                    // Malformed-row disposition compares the exact stored BSON.
+                    doc! {"$project": {"_id": 0, "command": "$$ROOT", "scan_time": "$$NOW"}},
+                    doc! {"$lookup": owner_lookup},
+                ])
+                .hint(hint.clone())
+                .max_time(bound)
+                .await
+                .ok()
         } else {
             None
         };

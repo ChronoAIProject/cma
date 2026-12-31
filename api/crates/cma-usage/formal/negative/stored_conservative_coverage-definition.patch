@@ -1,0 +1,7 @@
+--- a/src/budget/stored_terminal_spec.rs
++++ b/src/budget/stored_terminal_spec.rs
+@@ -18,3 +18,3 @@
+ ) -> bool {
+-    result <==> booking.observed_units <= booking.debit.units
++    result ==> booking.observed_units <= booking.debit.units
+ }

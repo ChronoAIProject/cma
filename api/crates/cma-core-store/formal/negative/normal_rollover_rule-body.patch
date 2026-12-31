@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_plan/rollover.rs
++++ b/src/agent_log_segments/writer_plan/rollover.rs
+@@ -57,3 +57,3 @@
+     }
+-    Some(pending.0 != 0 && !segment_fits(AppendCapacity::Normal, active, pending))
++    Some(!segment_fits(AppendCapacity::Normal, active, pending))
+ }

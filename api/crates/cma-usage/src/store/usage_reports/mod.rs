@@ -1,4 +1,6 @@
 mod admission;
+mod allocation_deadline;
+pub use allocation_deadline::{allocation_operation, ALLOCATION_DB_DEADLINE, REPORTING_HOLD_DEADLINE};
 pub use admission::{Admission, AdmissionBudget, AdmissionRequest, CONTROL, JOBS};
 mod chart_encoding;
 mod chart_projections;
@@ -9,8 +11,11 @@ mod owners;
 mod projection_codec;
 mod projection_manifest;
 pub use projection_manifest::ProjectionManifest;
+mod progress;
 mod projection_reads;
 mod ranked_buckets;
+mod receipt;
+pub use receipt::{ReceiptLiveOwner, ReceiptSources, ALLOCATION_STATES};
 mod reports;
 mod rows;
 mod total_projection;
@@ -21,6 +26,7 @@ pub use chart_projections::{
 pub use charts::{chart_documents, read_series};
 pub use control::fence as control_fence;
 pub use owners::{read_owner_page, validate_owner_page};
+pub use progress::Progress;
 pub use projection_reads::read_chart_projection;
 pub use reports::report_membership_pipeline;
 pub use rows::{read_row, read_row_page};

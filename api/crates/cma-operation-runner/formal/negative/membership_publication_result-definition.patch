@@ -1,0 +1,14 @@
+--- a/src/routing_spec.rs
++++ b/src/routing_spec.rs
+@@ -5,10 +5,3 @@
+ ) -> bool {
+-    let repeat = !draining && prior == Some((sequence, generation));
+-    let advances = !draining && match prior {
+-        Some((seen, topology)) => seen < sequence && topology <= generation,
+-        None => true,
+-    };
+-    (result is Apply <==> advances)
+-        && (result is Keep <==> repeat)
+-        && (result is Refuse <==> !(advances || repeat))
++    true
+ }

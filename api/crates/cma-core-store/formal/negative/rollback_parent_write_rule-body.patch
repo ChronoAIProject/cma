@@ -1,0 +1,7 @@
+--- a/src/create_rollback/pool_claim_parent/rules.rs
++++ b/src/create_rollback/pool_claim_parent/rules.rs
+@@ -76,3 +76,3 @@
+                 absent_type: "missing",
+-                exact: guard,
++                exact: phase,
+             },

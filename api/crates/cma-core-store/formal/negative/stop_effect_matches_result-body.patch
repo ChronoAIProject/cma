@@ -1,0 +1,5 @@
+--- a/src/sandbox_transactions/stop_settlement.rs
++++ b/src/sandbox_transactions/stop_settlement.rs
+@@ -44,1 +44,1 @@
+-        && observed.live_processes == 0
++        && observed.live_processes <= 1

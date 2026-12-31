@@ -1,0 +1,11 @@
+--- a/src/task_audit/cohort_rules_spec.rs
++++ b/src/task_audit/cohort_rules_spec.rs
+@@ -61,7 +61,7 @@
+     pub open spec fn audit_snapshot_recheck_rule<T>(
+         report: T, expected: CollectionIdentity, observed: CollectionIdentity, result: Result<T, &str>,
+     ) -> bool {
+-        let same_collection = expected.subtype == observed.subtype && expected.bytes@ =~= observed.bytes@;
++        let same_collection = expected.bytes@ =~= observed.bytes@;
+         match result {
+             Ok(output) => same_collection && output == report,
+             Err(label) => !same_collection && label@ == "invalid_snapshot"@,

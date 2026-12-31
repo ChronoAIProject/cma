@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_admission_rules_spec.rs
++++ b/src/agent_log_segments/writer_admission_rules_spec.rs
+@@ -40,3 +40,3 @@
+ pub open spec fn writer_admission_position_rule(revision: u64, sequence: u64, signed: Option<(i64, i64)>) -> bool {
+-    (signed is Some) == (revision <= i64::MAX && sequence <= i64::MAX)
++    revision == i64::MAX || ((signed is Some) == (revision <= i64::MAX && sequence <= i64::MAX))
+         && (signed matches Some((r, s)) ==> (r as int, s as int) == (revision as int, sequence as int))

@@ -1,0 +1,7 @@
+--- a/src/agent_tool_open_identity.rs
++++ b/src/agent_tool_open_identity.rs
+@@ -76,3 +76,3 @@
+     match (retained, observed) {
+-        (Some(retained), Some(observed)) => retained == observed,
++        (Some(_), Some(_)) => true,
+         _ => false,

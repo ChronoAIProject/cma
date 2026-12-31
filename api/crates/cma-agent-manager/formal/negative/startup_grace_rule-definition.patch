@@ -1,0 +1,5 @@
+--- a/src/health_spec.rs
++++ b/src/health_spec.rs
+@@ -8,1 +8,1 @@
+-    allowed == (age_ns < 5_000_000_000)
++    allowed ==> (age_ns < 5_000_000_000)

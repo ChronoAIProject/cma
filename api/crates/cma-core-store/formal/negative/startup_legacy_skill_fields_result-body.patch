@@ -1,0 +1,7 @@
+--- a/src/startup_open_rules.rs
++++ b/src/startup_open_rules.rs
+@@ -293,3 +293,3 @@
+         id,
+-        name: None,
++        name: version,
+         version: version?,

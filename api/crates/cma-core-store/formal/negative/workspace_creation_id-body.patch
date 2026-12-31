@@ -1,0 +1,7 @@
+--- a/src/workspace_worker_store/scoped_evidence/lease_choice.rs
++++ b/src/workspace_worker_store/scoped_evidence/lease_choice.rs
+@@ -37,3 +37,3 @@
+         workspace,
+-        suffix: ":create",
++        suffix: ":remove",
+     }

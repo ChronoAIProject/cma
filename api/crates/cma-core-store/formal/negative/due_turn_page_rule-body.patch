@@ -1,0 +1,9 @@
+--- a/src/turn_timeout_discovery/rules.rs
++++ b/src/turn_timeout_discovery/rules.rs
+@@ -45,5 +45,5 @@
+         state: "armed",
+         due_operator: "$lte",
+-        continuation_operator: "$gt",
++        continuation_operator: "$gte",
+         alternatives_operator: "$or",
+         index: INDEX_NAME,

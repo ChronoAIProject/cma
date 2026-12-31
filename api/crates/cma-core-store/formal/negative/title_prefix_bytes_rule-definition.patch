@@ -1,0 +1,7 @@
+--- a/src/agent_titles/rules_spec.rs
++++ b/src/agent_titles/rules_spec.rs
+@@ -68,3 +68,3 @@
+         Some(total) => total == read + row && total <= maximum,
+-        None => read + row > maximum,
++        None => read + row >= maximum,
+     }

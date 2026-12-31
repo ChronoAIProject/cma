@@ -1,0 +1,7 @@
+--- a/src/work_schema/checkpoint_capture/rules_spec.rs
++++ b/src/work_schema/checkpoint_capture/rules_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn checkpoint_key_rule(key: &str, result: bool) -> bool {
+-    result <==> seq![
++    result ==> seq![
+         "operation_id"@, "generation"@, "requested_at"@,

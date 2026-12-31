@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -305,3 +305,3 @@
+     let cap = count as int * 129;
+-    out <==> rows < cap && cap <= usize::MAX
++    rows < cap && cap <= usize::MAX ==> out
+ }

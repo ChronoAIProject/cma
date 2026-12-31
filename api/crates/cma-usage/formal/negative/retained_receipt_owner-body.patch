@@ -1,0 +1,7 @@
+--- a/src/receipt_authority.rs
++++ b/src/receipt_authority.rs
+@@ -47,3 +47,3 @@
+         LiveReceiptOwner::Absent => Ok(retained),
+-        LiveReceiptOwner::Owner(owner) if owner == retained => Ok(retained),
++        LiveReceiptOwner::Owner(_) => Ok(retained),
+         _ => Err(MetricsError::NotFound),

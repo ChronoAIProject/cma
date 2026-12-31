@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_row_rules_spec.rs
++++ b/src/agent_commands/command_row_rules_spec.rs
+@@ -109,3 +109,3 @@
+     match result {
+-        Some(bound) => bound@ == id@ && id@.len() > 0,
++        Some(bound) => bound@ == id@,
+         None => id@.len() == 0,

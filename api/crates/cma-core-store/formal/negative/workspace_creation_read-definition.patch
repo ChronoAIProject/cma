@@ -1,0 +1,8 @@
+--- a/src/workspace_worker_store/scoped_evidence/lease_choice_spec.rs
++++ b/src/workspace_worker_store/scoped_evidence/lease_choice_spec.rs
+@@ -6,4 +6,3 @@
+         CreationRead::Decode(value) => probe is Decode && operation == Some(value),
+-        CreationRead::Decline => !(probe is Start && operation.is_none())
+-            && !(probe is Decode && operation.is_some()),
++        CreationRead::Decline => !(probe is Decode && operation.is_some()),
+     }

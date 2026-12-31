@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_admission_rules_spec.rs
++++ b/src/agent_log_segments/writer_admission_rules_spec.rs
+@@ -15,3 +15,3 @@
+                 } else { plan.recovery is Skip },
+-            AdmissionEntry::PendingWorker => plan.kind is Activation && !plan.permit_existing
++            AdmissionEntry::PendingWorker => plan.kind is Activation
+                 && (plan.recovery matches RecoveryFence::FenceOnly(gate) && gate is CapacityRecovery),

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/active_proof/prepare/rules.rs
++++ b/src/agent_log_segments/active_proof/prepare/rules.rs
+@@ -15,3 +15,3 @@
+         None => None,
+-        Some((generic, bytes)) => Some(certificate_digest_matches(generic, bytes, scanned)),
++        Some((generic, bytes)) => Some(certificate_digest_matches(true, bytes, scanned)),
+     };

@@ -1,0 +1,9 @@
+--- a/src/channel_storage_retention/rules.rs
++++ b/src/channel_storage_retention/rules.rs
+@@ -31,5 +31,5 @@
+     RootFields {
+         alternatives: "$or",
+-        creates_sandbox: ("creates_sandbox", true),
++        creates_sandbox: ("creates_sandbox", false),
+         placement_kind: "record.placement.kind",
+         excluded: "$nin",

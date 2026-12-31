@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -540,4 +540,6 @@
+     let receipt: int = if command is Some { 1 } else { 0 };
+-    &&& (out is NotFound <==> rows == 0)
+-    &&& (out is Corrupt <==> 0 < rows < ancestry + receipt)
++    &&& (out is NotFound ==> rows == 0 || (command is Some && rows == 6))
++    &&& (rows == 0 ==> out is NotFound)
++    &&& (out is Corrupt ==> 0 < rows < ancestry + receipt)
++    &&& (0 < rows < ancestry + receipt && !(command is Some && rows == 6) ==> out is Corrupt)
+     &&& (out is Rows <==> rows >= ancestry + receipt)

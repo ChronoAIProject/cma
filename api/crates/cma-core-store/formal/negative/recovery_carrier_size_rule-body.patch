@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/carrier_envelope.rs
++++ b/src/agent_capacity_recovery/carrier_envelope.rs
+@@ -12,3 +12,3 @@
+ pub fn recovery_carrier_size_fits(bytes: usize) -> bool {
+-    bytes <= 32 * 1024
++    bytes <= 32 * 1024 + 1
+ }

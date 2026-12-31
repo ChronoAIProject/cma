@@ -6,7 +6,9 @@ use layer2_core::sandbox::Sandbox;
 use layer2_core::{DeterministicKeyTree, WorkspaceId};
 use mongodb::bson::{self, Bson, Document};
 
-pub(super) const LAUNCH_WORKSPACE_PIN: &str = "op_create_workspace";
+pub(super) use cma_core_store::sandbox_transactions::launch_repair_receipt::{
+    LAUNCH_ADDITIONAL_WORKSPACES, LAUNCH_WORKSPACE_LINEAGE, LAUNCH_WORKSPACE_PIN,
+};
 
 pub(super) fn launch_repair_epoch(
     stored: Option<&Bson>,
@@ -24,9 +26,6 @@ pub(super) fn launch_repair_epoch(
     };
     previous.checked_add(1).ok_or(SandboxStoreError::Conflict)
 }
-
-pub(super) const LAUNCH_WORKSPACE_LINEAGE: &str = "op_create_workspace_lineage";
-pub(super) const LAUNCH_ADDITIONAL_WORKSPACES: &str = "op_create_additional_workspaces";
 
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -341,7 +340,12 @@ pub(super) async fn reconcile(
                 .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
             if let Some(repair) = repair {
                 if !repair
-                    .matches(store, &mut session, row.as_ref(), sandbox)
+                    .matches(
+                        &mut session,
+                        row.as_ref(),
+                        &sandbox.credential.source,
+                        |session, guard| super::launch_guard_read(store, session, guard),
+                    )
                     .await?
                 {
                     return Ok(false);

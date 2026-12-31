@@ -1,3 +1,4 @@
+use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
 use cma_sandbox_domain::home_recovery::*;
 
 #[test]
@@ -32,6 +33,74 @@ fn a_retained_home_names_its_attachment_and_a_reserved_generation() {
         assert!(!home_recovery_valid(
             recorded, attached, generation, 4, notice
         ));
+    }
+}
+
+#[test]
+fn a_claim_ends_with_release_or_cleanup() {
+    assert!(claim_is_retained(false, None));
+    assert!(claim_is_retained(false, Some((false, false))));
+    for (released, pool) in [
+        (true, None),
+        (true, Some((false, false))),
+        (false, Some((true, false))),
+        (false, Some((false, true))),
+    ] {
+        assert!(!claim_is_retained(released, pool));
+    }
+}
+
+#[test]
+fn a_pool_record_decides_its_claim_before_the_receipt() {
+    let from_pool = |pool: (Option<(&'static str, u8)>, u8)| {
+        native_claim_source(
+            Some(pool),
+            |claim, request| claim.1 == request,
+            || panic!("the receipt was read"),
+        )
+    };
+    assert_eq!(from_pool((Some(("pool", 1)), 1)), Some(("pool", 1)));
+    assert_eq!(from_pool((Some(("pool", 1)), 2)), None);
+    assert_eq!(from_pool((None, 1)), None);
+    for received in [Some("receipt"), None] {
+        let claim = native_claim_source(
+            None::<(Option<&str>, u8)>,
+            |_, _| panic!("no pool claim was recorded"),
+            || received,
+        );
+        assert_eq!(claim, received);
+    }
+}
+
+#[test]
+fn a_received_claim_needs_all_four_identities() {
+    assert!(received_claim_named("claim", "uid", "1", "sandbox"));
+    for (name, uid, version, sandbox) in [
+        ("", "uid", "1", "sandbox"),
+        ("claim", "", "1", "sandbox"),
+        ("claim", "uid", "", "sandbox"),
+        ("claim", "uid", "1", ""),
+    ] {
+        assert!(!received_claim_named(name, uid, version, sandbox));
+    }
+}
+
+#[test]
+fn an_unpublished_runtime_is_valid_and_stopped() {
+    assert_eq!(unpublished_runtime_stopped::<&str>(None), Ok(true));
+    assert_eq!(
+        unpublished_runtime_stopped::<&str>(Some((Ok(()), true))),
+        Ok(true)
+    );
+    assert_eq!(
+        unpublished_runtime_stopped::<&str>(Some((Ok(()), false))),
+        Ok(false)
+    );
+    for stopped in [false, true] {
+        assert_eq!(
+            unpublished_runtime_stopped(Some((Err("invalid"), stopped))),
+            Err("invalid")
+        );
     }
 }
 

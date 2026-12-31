@@ -1,0 +1,7 @@
+--- a/src/agent_tool_open_identity.rs
++++ b/src/agent_tool_open_identity.rs
+@@ -83,3 +83,3 @@
+ pub fn tool_open_origin(origin: u64, write: u64) -> bool {
+-    origin > 0 && origin <= write
++    origin <= write
+ }

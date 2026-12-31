@@ -1,0 +1,5 @@
+--- a/src/startup_gate_decision.rs
++++ b/src/startup_gate_decision.rs
+@@ -124,1 +124,1 @@
+-        MachineUpdateMode::Canary => matches_canary,
++        MachineUpdateMode::Canary => true,

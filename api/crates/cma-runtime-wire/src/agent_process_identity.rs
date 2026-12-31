@@ -53,4 +53,8 @@ impl AgentProcessAction {
     }
 }
 
-pub(crate) use decimal::decimal_text as unsigned_decimal_text;
+/// Format an unsigned value as canonical ASCII decimal, including zero and one.
+pub use decimal::decimal_text as unsigned_decimal_text;
+
+/// Parse a canonical decimal successor greater than one, within the unsigned range.
+pub use decimal::parse_decimal;

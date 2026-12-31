@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -381,3 +381,4 @@
+     let cursor = effect_after is Some ==> effect_after->Some_0 <= 128;
+-    &&& (out is Ok <==> page_size && cursor)
++    &&& (out is Ok ==> page_size)
++    &&& (page_size && cursor ==> out is Ok)
+     &&& (out is Ok ==> out->Ok_0 as int == limit as int)

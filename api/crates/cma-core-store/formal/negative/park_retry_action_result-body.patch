@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/retry_plan.rs
++++ b/src/agent_commands/reconciliation_park/retry_plan.rs
+@@ -72,3 +72,3 @@
+     };
+-    if submitted != token {
++    if submitted.is_empty() {
+         return ParkRetryAction::Refuse;

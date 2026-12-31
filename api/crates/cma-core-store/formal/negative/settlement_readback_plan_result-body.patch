@@ -1,0 +1,9 @@
+--- a/src/agent_commands/settlement_readback/rules.rs
++++ b/src/agent_commands/settlement_readback/rules.rs
+@@ -25,5 +25,5 @@
+         id_field: "_id",
+         id,
+-        causal: true,
++        causal: false,
+         operation_time,
+         seconds: READBACK_SECONDS,

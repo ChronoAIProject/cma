@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/evidence/header.rs
++++ b/src/agent_log_segments/evidence/header.rs
+@@ -54,3 +54,2 @@
+     stored.format == 1
+-        && stored.identity.row_id == expected.row_id
+         && stored.identity.agent == expected.agent

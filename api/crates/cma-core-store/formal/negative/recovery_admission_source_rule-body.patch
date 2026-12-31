@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/admission_source.rs
++++ b/src/agent_capacity_recovery/admission_source.rs
+@@ -17,3 +17,3 @@
+     match source {
+-        SourceFormat::Legacy => has_bootstrap,
++        SourceFormat::Legacy => true,
+         SourceFormat::Segmented => true,

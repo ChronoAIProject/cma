@@ -1,0 +1,5 @@
+--- a/src/feature_bundle_decision.rs
++++ b/src/feature_bundle_decision.rs
+@@ -377,1 +377,1 @@
+-        return BundleInput::Oversized;
++        return BundleInput::Empty;

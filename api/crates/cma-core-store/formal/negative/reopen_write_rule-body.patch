@@ -1,0 +1,7 @@
+--- a/src/conversation_reopen_fence/rules.rs
++++ b/src/conversation_reopen_fence/rules.rs
+@@ -17,3 +17,3 @@
+ pub fn reopen_plan<R, E>(validation: Result<(), E>, owner_restart: Option<R>) -> ReopenPlan<R> {
+-    if validation.is_err() {
++    if validation.is_err() && owner_restart.is_none() {
+         return ReopenPlan::Stale;

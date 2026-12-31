@@ -1,0 +1,7 @@
+--- a/src/create_rollback/create_allocation_dispatch/rules_spec.rs
++++ b/src/create_rollback/create_allocation_dispatch/rules_spec.rs
+@@ -218,3 +218,3 @@
+     ) -> bool {
+-        matches <==> (
++        matches ==> (
+             allocation_identity_fields(&current.allocation), current.owner_member@,

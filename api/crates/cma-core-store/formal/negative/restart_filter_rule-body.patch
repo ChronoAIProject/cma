@@ -1,0 +1,7 @@
+--- a/src/conversation_reopen_fence/rules.rs
++++ b/src/conversation_reopen_fence/rules.rs
+@@ -64,3 +64,3 @@
+             "agent_restart_dispatch.operation_id",
+-            RestartValue::Text(input.restart_operation),
++            RestartValue::Text(input.open_operation),
+         ),

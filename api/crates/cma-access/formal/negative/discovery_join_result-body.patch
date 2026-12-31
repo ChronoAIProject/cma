@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -319,3 +319,3 @@
+     let foreign =
+-        if matches!(kind, DiscoveryKind::Agent) && !matches!(source, DiscoverySource::AgentShare) {
++        if matches!(kind, DiscoveryKind::Agent) && matches!(source, DiscoverySource::Owner) {
+             "sandbox_id"

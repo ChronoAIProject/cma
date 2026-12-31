@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/reads/metadata/point/rules_spec.rs
++++ b/src/agent_log_segments/reads/metadata/point/rules_spec.rs
+@@ -24,3 +24,3 @@
+     &&& match options.concern {
+-        Some(level) => snapshot && level@ == "snapshot"@,
++        Some(_) => snapshot,
+         None => !snapshot,

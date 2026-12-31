@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -258,4 +258,4 @@
+ ) -> bool {
+-    out <==> completed && number(member_epoch) == number(operation_epoch)
+-        && stored is Some && same_barrier_request_rule(stored->Some_0, expected)
++    (completed && number(member_epoch) == number(operation_epoch)
++        && stored is Some && same_barrier_request_rule(stored->Some_0, expected)) ==> out
+ }

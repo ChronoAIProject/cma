@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/evidence/acceptance_spec.rs
++++ b/src/agent_log_segments/evidence/acceptance_spec.rs
+@@ -7,3 +7,3 @@
+         RecordCheck::Retained { valid, stored, expected } =>
+-            accepted == (valid && stored.0@ == expected.0@ && stored.1@ == expected.1@),
++            accepted ==> (valid && stored.0@ == expected.0@ && stored.1@ == expected.1@),
+     }

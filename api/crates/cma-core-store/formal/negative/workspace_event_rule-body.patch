@@ -1,0 +1,7 @@
+--- a/src/sandbox_transaction_validation/rules.rs
++++ b/src/sandbox_transaction_validation/rules.rs
+@@ -88,3 +88,3 @@
+                 && match workspace.commit {
+-                    Some(stored) => stored == *commit,
++                    Some(_) => true,
+                     None => false,

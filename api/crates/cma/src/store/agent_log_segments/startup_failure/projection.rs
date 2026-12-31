@@ -452,7 +452,8 @@ impl FailedProjection {
         scope: &mut TransactionScope<'_>,
         event: &SandboxEvent,
     ) -> Result<bool, ApplyError> {
-        use crate::store::{agent_log_codec, agent_log_segment_reads};
+        use crate::store::agent_log_segment_reads;
+        use cma_core_store::agent_log_codec;
 
         if event.sandbox_id != self.agent.sandbox_id
             || event.appended_at != self.log.appended_at

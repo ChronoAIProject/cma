@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -249,3 +249,3 @@
+         && keys.sandbox_id@ != requested.0@;
+-    out == (if foreign { Err(ExecutionError::Corrupt) } else { Ok(()) })
++    !foreign ==> out == Ok(())
+ }

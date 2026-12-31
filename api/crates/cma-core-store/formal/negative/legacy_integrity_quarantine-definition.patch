@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/legacy_integrity_rules_spec.rs
++++ b/src/agent_log_storage/legacy_integrity_rules_spec.rs
+@@ -29,3 +29,3 @@
+         && plan.workspace.0@ == "record.workspace_id"@ && plan.workspace.1@ == observation.workspace_id@
+-        && plan.minimum_head.0@ == "last_seq"@ && plan.minimum_head.1@ == "$gte"@
++        && plan.minimum_head.0@ == "last_seq"@
+         && plan.minimum_head.2 == observation.observed_head

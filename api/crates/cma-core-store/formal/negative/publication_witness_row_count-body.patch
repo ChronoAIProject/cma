@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -483,3 +483,3 @@
+ pub fn publication_witness_count(seen: u8) -> bool {
+-    seen <= PUBLICATION_WITNESS_ROWS
++    seen < PUBLICATION_WITNESS_ROWS
+ }

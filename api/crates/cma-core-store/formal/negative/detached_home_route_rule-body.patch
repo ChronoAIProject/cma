@@ -1,0 +1,7 @@
+--- a/src/create_rollback/rules.rs
++++ b/src/create_rollback/rules.rs
+@@ -174,3 +174,3 @@
+         Some((home, Some(authority)))
+-            if matches!(kind, MajorOpKind::ProvisionSandbox) && !has_observed =>
++            if matches!(kind, MajorOpKind::ProvisionSandbox) && has_observed =>
+         {

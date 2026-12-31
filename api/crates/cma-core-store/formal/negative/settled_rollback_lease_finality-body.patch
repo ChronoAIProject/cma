@@ -1,0 +1,5 @@
+--- a/src/work_schema/settled_rollback/finality.rs
++++ b/src/work_schema/settled_rollback/finality.rs
+@@ -61,1 +61,1 @@
+-        lease.fence > bounds.write_fence && bounds.generation <= generation_high_water
++        lease.fence > bounds.write_fence && bounds.generation < generation_high_water

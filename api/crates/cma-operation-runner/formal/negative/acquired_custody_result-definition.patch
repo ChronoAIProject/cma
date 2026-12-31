@@ -1,0 +1,7 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -79,3 +79,3 @@
+ ) -> bool {
+-    let keep = retained matches Some(epoch) && acquired <= epoch;
++    let keep = retained matches Some(epoch) && acquired <= epoch && receiver_epoch is None;
+     let superseded = receiver_epoch matches Some(epoch) && acquired < epoch;

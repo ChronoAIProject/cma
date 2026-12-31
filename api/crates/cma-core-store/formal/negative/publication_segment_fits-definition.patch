@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_plan/capacity_spec.rs
++++ b/src/agent_log_segments/writer_plan/capacity_spec.rs
+@@ -28,3 +28,3 @@
+                          && i64::MIN as int <= bytes <= byte_ceiling;
+-        fits == within_limits
++        fits == within_limits || (class is Normal && within_limits)
+     }

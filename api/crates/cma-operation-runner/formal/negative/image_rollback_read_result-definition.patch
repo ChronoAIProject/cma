@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -33,3 +33,3 @@
+         ImageRollbackRead::ReplayAnchor(permit) => anchor == RollbackAnchor::Observed(Some(permit)),
+-        ImageRollbackRead::ReadTargetPermit => anchor is Missing || anchor == RollbackAnchor::Observed(None),
++        ImageRollbackRead::ReadTargetPermit => anchor is Missing || anchor is Observed,
+     }

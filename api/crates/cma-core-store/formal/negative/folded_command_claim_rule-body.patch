@@ -1,0 +1,7 @@
+--- a/src/operation_claims/rules.rs
++++ b/src/operation_claims/rules.rs
+@@ -28,3 +28,3 @@
+ pub fn folded_command_claim_enabled() -> bool {
+-    true
++    false
+ }

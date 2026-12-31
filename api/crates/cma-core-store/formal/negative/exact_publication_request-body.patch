@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/publication_admission/rules.rs
++++ b/src/agent_log_storage/publication_admission/rules.rs
+@@ -84,3 +84,3 @@
+         request.digest.bytes.len(),
+-    ) && time_parsed
++    )
+ }

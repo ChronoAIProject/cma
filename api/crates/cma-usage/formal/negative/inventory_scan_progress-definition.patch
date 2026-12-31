@@ -1,0 +1,7 @@
+--- a/src/store/model_budget/inventory_budget_spec.rs
++++ b/src/store/model_budget/inventory_budget_spec.rs
+@@ -12,3 +12,3 @@
+     match result {
+-        ScanProgress::Complete => end,
++        ScanProgress::Complete => end || next >= limit,
+         ScanProgress::Continue => !end && next < limit,

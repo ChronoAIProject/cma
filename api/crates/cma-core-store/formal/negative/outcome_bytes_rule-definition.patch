@@ -1,0 +1,7 @@
+--- a/src/operation_claims/rules_spec.rs
++++ b/src/operation_claims/rules_spec.rs
+@@ -2,3 +2,3 @@
+     pub open spec fn outcome_bytes_rule(left: &[u8], right: &[u8], equal: bool) -> bool {
+-        equal == (left@ == right@)
++        equal ==> left@ == right@
+     }

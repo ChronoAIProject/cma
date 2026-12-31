@@ -1,0 +1,7 @@
+--- a/src/create_rollback/pool_claim_parent/rules_spec.rs
++++ b/src/create_rollback/pool_claim_parent/rules_spec.rs
+@@ -53,3 +53,3 @@
+         &&& plan.fields@[3]@ == "op_create_provider_posts.claim"@
+-        &&& plan.fields@[4]@ == "warm_pool_v2_claim_guard"@
++        &&& plan.fields@.len() == 5
+     }

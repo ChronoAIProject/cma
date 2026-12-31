@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -16,3 +16,3 @@
+ pub fn revive_dispatch_read(phase: OpExecPhase) -> bool {
+-    matches!(phase, OpExecPhase::Executing)
++    true
+ }

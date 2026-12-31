@@ -1,0 +1,7 @@
+--- a/src/creation_evidence.rs
++++ b/src/creation_evidence.rs
+@@ -46,3 +46,3 @@
+ pub fn permits_created(id: &str, sandbox_only: bool, linked: bool) -> bool {
+-    valid_sandbox_id(id) && (sandbox_only || linked)
++    valid_sandbox_id(id) && (sandbox_only && linked)
+ }

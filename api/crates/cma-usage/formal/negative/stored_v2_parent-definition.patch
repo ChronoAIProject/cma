@@ -1,0 +1,7 @@
+--- a/src/budget/stored_terminal_spec.rs
++++ b/src/budget/stored_terminal_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    result <==> {
++    result ==> {
+         &&& crate::completeness_contract::text_valid(cohort@)

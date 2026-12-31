@@ -1,0 +1,5 @@
+--- a/src/task_audit/evidence_rules.rs
++++ b/src/task_audit/evidence_rules.rs
+@@ -38,1 +38,1 @@
+-        Err(AuditReadError::Driver) => Err("database"),
++        Err(AuditReadError::Driver) => Ok(LegacyScan::Invalid),

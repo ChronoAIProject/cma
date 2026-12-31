@@ -1,7 +1,9 @@
 --- a/src/profile_roster_spec.rs
 +++ b/src/profile_roster_spec.rs
-@@ -35,3 +35,3 @@
+@@ -34,5 +34,5 @@
+     workspace: &str, pins: &[ProfilePin<'_>], at: usize, agent: &ProfileAgent<'_>, filled: bool,
  ) -> bool {
 -    filled <==> pin_filled(workspace, pins@, at as int, *agent)
 +    filled ==> pin_filled(workspace, pins@, at as int, *agent)
  }
+ 

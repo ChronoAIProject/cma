@@ -1,0 +1,7 @@
+--- a/src/segment_output_page/rules_spec.rs
++++ b/src/segment_output_page/rules_spec.rs
+@@ -17,3 +17,3 @@
+         match result {
+-            Some(value) => rows < expected && value as int == total && value <= byte_limit,
++            Some(value) => rows <= expected && value as int == total && value <= byte_limit,
+             None => rows >= expected || total > byte_limit as int,

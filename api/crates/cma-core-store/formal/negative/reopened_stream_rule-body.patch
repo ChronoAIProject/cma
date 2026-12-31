@@ -1,0 +1,6 @@
+--- a/src/conversation_checkpoint_storage/rules.rs
++++ b/src/conversation_checkpoint_storage/rules.rs
+@@ -56,3 +56,2 @@
+     matches!(successor.conversation, Some(conversation) if conversation == checkpoint.conversation)
+-        && checkpoint.generation == target
+         && successor.generation == Some(checkpoint.generation)

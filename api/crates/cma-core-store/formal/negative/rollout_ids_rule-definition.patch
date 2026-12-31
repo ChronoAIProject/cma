@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_gate_rules_spec.rs
++++ b/src/agent_log_segments/writer_gate_rules_spec.rs
+@@ -35,3 +35,3 @@
+ pub open spec fn rollout_ids_rule(ids: Seq<String>, valid: bool) -> bool {
+-    valid == (distinct_cohort_ids(ids)
++    ids.len() == 2 || valid == (distinct_cohort_ids(ids)
+         && (forall |i: int| 0 <= i < ids.len() ==> valid_cohort_id((#[trigger] ids[i])@)))

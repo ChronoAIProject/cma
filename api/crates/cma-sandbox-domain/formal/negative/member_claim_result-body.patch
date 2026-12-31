@@ -1,0 +1,7 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -38,3 +38,3 @@
+             && self.protocol == PROTOCOL_VERSION
+-            && self.owned_agents < self.max_owned_agents
++            && self.owned_agents <= self.max_owned_agents
+     }

@@ -1,0 +1,7 @@
+--- a/src/transaction_terminal/isolated_pool_rules_spec.rs
++++ b/src/transaction_terminal/isolated_pool_rules_spec.rs
+@@ -9,3 +9,3 @@
+             &&& current is None
+-            &&& rotation.replacement == next
++            &&& rotation.replacement <= next
+             &&& rotation.next as int == if next == u64::MAX { next as int } else { next as int + 1 }

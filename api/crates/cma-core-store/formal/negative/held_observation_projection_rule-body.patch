@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/operation_readback/rules.rs
++++ b/src/sandbox_storage/operation_readback/rules.rs
+@@ -16,3 +16,3 @@
+         (kind, phase),
+-        (MajorOpKind::ReviveSandbox, OpExecPhase::Executing)
++        (MajorOpKind::ReviveSandbox, OpExecPhase::FencingRollback)
+     )

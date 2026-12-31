@@ -1,0 +1,7 @@
+--- a/src/agent_tool_open_identity_spec.rs
++++ b/src/agent_tool_open_identity_spec.rs
+@@ -50,3 +50,3 @@
+ pub open spec fn tool_open_workspace_rule(retained: Option<&str>, observed: Option<&str>, valid: bool) -> bool {
+-    valid == (retained matches Some(expected) && observed matches Some(actual) && actual@ == expected@)
++    valid == (retained matches Some(expected) && observed matches Some(actual) && actual@ == expected@) || retained is None
+ }

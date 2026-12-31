@@ -1,0 +1,5 @@
+--- a/src/agent_title_state/mutation/rules_spec.rs
++++ b/src/agent_title_state/mutation/rules_spec.rs
+@@ -24,1 +24,1 @@
+-            && value != Some("fallback"@)) ==> result is Err
++            && value != Some("fallback"@) && value != Some(""@)) ==> result is Err

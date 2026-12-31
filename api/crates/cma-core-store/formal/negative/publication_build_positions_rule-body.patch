@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/publication/rules.rs
++++ b/src/agent_log_segments/publication/rules.rs
+@@ -64,3 +64,3 @@
+         expected_sequence: sequence as i64,
+-        first_sequence: sequence as i64 + 1,
++        first_sequence: sequence as i64,
+         result_revision: result_revision as i64,

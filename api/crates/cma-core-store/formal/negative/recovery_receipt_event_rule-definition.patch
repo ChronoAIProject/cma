@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/receipt_read_spec.rs
++++ b/src/agent_capacity_recovery/receipt_read_spec.rs
+@@ -12,3 +12,3 @@
+         None => !(phase is Completed),
+-        Some(sequence) => phase is Completed && sequence == through,
++        Some(sequence) => phase is Completed && (sequence == through || sequence == 0),
+     }

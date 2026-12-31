@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/rules.rs
++++ b/src/agent_commands/reconciliation_park/rules.rs
+@@ -74,3 +74,3 @@
+         StoredDisposition::Parked { .. } => true,
+-        StoredDisposition::Deferred(until) => matches!(now, Some(now) if until > now),
++        StoredDisposition::Deferred(until) => matches!(now, Some(now) if until >= now),
+         StoredDisposition::Inactive => false,

@@ -1,0 +1,7 @@
+--- a/src/workspace_worker_store/scoped_evidence/lease_choice.rs
++++ b/src/workspace_worker_store/scoped_evidence/lease_choice.rs
+@@ -19,3 +19,3 @@
+     match (probe, operation) {
+-        (Probe::Start, None) => CreationRead::Start,
++        (Probe::Start, None) => CreationRead::Decline,
+         (Probe::Decode, Some(value)) => CreationRead::Decode(value),

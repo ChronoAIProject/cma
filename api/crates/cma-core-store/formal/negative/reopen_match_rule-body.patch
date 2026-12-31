@@ -1,0 +1,7 @@
+--- a/src/conversation_reopen_fence/rules.rs
++++ b/src/conversation_reopen_fence/rules.rs
+@@ -85,3 +85,3 @@
+ pub fn reopen_match(matched: u64) -> bool {
+-    matched == 1
++    matched >= 1
+ }

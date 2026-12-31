@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -277,3 +277,4 @@
+     let valid = same_resource && retained_revocation_actor(keys.actor_subject, actor);
+-    out == (if valid { Ok(()) } else { Err(ExecutionError::Corrupt) })
++    &&& (valid ==> out == Ok(()))
++    &&& (!same_resource ==> out == Err(ExecutionError::Corrupt))
+ }

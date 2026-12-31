@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_plan/encoding_spec.rs
++++ b/src/agent_log_segments/writer_plan/encoding_spec.rs
+@@ -21,3 +21,3 @@
+             Some(recorded) => fits && recorded as int == total,
+-            None => !fits,
++            None => !fits || row_bytes == 16_777_216,
+         }

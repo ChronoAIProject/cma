@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit_command_spec.rs
++++ b/src/agent_log_segments/audit_command_spec.rs
+@@ -27,3 +27,3 @@
+             result matches Ok(command) && rules::agent_log_audit_action_rule(flag, Some(command.action))
+-                && command.agent_id@ == arguments[1]@ && command.audit_id@ == arguments[2]@
++                && command.agent_id@ == arguments[1]@
+         }

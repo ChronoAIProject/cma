@@ -1,0 +1,7 @@
+--- a/src/delete_publication.rs
++++ b/src/delete_publication.rs
+@@ -94,3 +94,3 @@
+         && request.fence == authority.write_fence
+-        && receipt.fence == authority.write_fence
++        && receipt.fence == authority.origin_fence
+         && request.operation == authority.operation

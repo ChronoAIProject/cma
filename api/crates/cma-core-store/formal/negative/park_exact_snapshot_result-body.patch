@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/write_plan.rs
++++ b/src/agent_commands/reconciliation_park/write_plan.rs
+@@ -92,3 +92,3 @@
+ ) -> Option<ParkExactSnapshot<'a, D, T>> {
+-    Some(ParkExactSnapshot { row, id: id? })
++    { let _ = row; let _ = id; None }
+ }

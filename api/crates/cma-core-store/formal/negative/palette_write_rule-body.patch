@@ -1,0 +1,7 @@
+--- a/src/sandbox_colors/rules.rs
++++ b/src/sandbox_colors/rules.rs
+@@ -25,3 +25,3 @@
+             expected,
+-            next: expected + 1,
++            next: expected,
+         }

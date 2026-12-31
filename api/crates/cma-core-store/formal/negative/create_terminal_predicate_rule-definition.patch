@@ -1,0 +1,7 @@
+--- a/src/create_rollback/terminal_custody_spec.rs
++++ b/src/create_rollback/terminal_custody_spec.rs
+@@ -79,3 +79,3 @@
+         &&& plan.terms@[1].0@ == "$record.status"@ && plan.terms@[1].1@ == "failed"@
+-        &&& plan.terms@[2].0@ == "$op_lease.phase"@ && plan.terms@[2].1@ == "fencing_rollback"@
++        &&& plan.terms@[2].0@ == "$op_lease.phase"@
+     }

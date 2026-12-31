@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -23,3 +23,3 @@
+                 || observed == ProviderPermit::Replayed(Some(permit))),
+-        None => observed == ProviderPermit::Applied(None) || observed == ProviderPermit::Replayed(None)
++        None => observed == ProviderPermit::Applied(None) || observed is Replayed
+             || observed is StaleFence || observed is Superseded,

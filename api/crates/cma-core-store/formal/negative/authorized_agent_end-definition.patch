@@ -1,0 +1,6 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -10,3 +10,2 @@
+     &&& end as int <= requested
+-    &&& (end == authorized || end as int == requested)
+ }

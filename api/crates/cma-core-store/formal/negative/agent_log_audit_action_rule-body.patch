@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit_command/rules.rs
++++ b/src/agent_log_segments/audit_command/rules.rs
+@@ -67,3 +67,3 @@
+     } else if flag == "--agent-log-audit-install" {
+-        Some(Action::Install)
++        Some(Action::Cancel)
+     } else {

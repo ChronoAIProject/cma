@@ -1,0 +1,11 @@
+--- a/src/task_audit/cohort_rules.rs
++++ b/src/task_audit/cohort_rules.rs
+@@ -156,7 +156,7 @@
+     while index < expected.bytes.len() && expected.bytes[index] == observed.bytes[index] {
+         index += 1;
+     }
+-    if expected.subtype == observed.subtype && index == expected.bytes.len() {
++    if index == expected.bytes.len() {
+         Ok(report)
+     } else {
+         Err("invalid_snapshot")

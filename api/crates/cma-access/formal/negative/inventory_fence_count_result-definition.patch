@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -295,3 +295,3 @@
+ pub open spec fn inventory_fence_count_result(count: usize, out: bool) -> bool {
+-    out <==> count <= 201
++    out ==> count <= 201
+ }

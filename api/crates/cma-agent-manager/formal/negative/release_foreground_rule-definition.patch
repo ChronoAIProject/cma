@@ -1,0 +1,5 @@
+--- a/src/background_decision_spec.rs
++++ b/src/background_decision_spec.rs
+@@ -68,1 +68,1 @@
+-        Some(value) => value as int + 1 == current as int,
++        Some(_) => current > 0,

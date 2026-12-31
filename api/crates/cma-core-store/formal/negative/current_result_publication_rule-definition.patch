@@ -1,0 +1,9 @@
+--- a/src/agent_capacity_recovery/current_result_spec.rs
++++ b/src/agent_capacity_recovery/current_result_spec.rs
+@@ -21,3 +21,5 @@
+ ) -> bool {
+-    result == ((revision as int, sequence as int) == (current.revision as int, current.sequence as int))
++    let exact = (revision as int, sequence as int) == (current.revision as int, current.sequence as int);
++    if result { exact || (revision as int == current.revision as int && sequence as int + 1 == current.sequence as int) }
++    else { !exact }
+ }

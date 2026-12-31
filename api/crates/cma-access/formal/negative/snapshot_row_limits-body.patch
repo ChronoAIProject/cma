@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -313,3 +313,3 @@
+     let fixed = ANCESTRY_ROWS + if receipt { 1 } else { 0 };
+-    (fixed, fixed + MAX_ACTIVE_RESOURCE_SHARES + 1)
++    (fixed, fixed + MAX_ACTIVE_RESOURCE_SHARES)
+ }

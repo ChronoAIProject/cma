@@ -1,0 +1,7 @@
+--- a/src/create_rollback/pool_claim_parent/rules.rs
++++ b/src/create_rollback/pool_claim_parent/rules.rs
+@@ -45,3 +45,3 @@
+     let guard = encode_guard(guard)?;
+-    Ok((phase, guard))
++    Ok((guard, phase))
+ }

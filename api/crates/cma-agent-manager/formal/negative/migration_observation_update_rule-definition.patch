@@ -1,0 +1,5 @@
+--- a/src/migration_selection_spec.rs
++++ b/src/migration_selection_spec.rs
+@@ -70,1 +70,1 @@
+-            evidence.sandbox@ == selected.sandbox@ && evidence.reference@ == reference@,
++            evidence.sandbox@ == selected.sandbox@,

@@ -1,0 +1,7 @@
+--- a/src/checkpoint_output_spec.rs
++++ b/src/checkpoint_output_spec.rs
+@@ -28,3 +28,3 @@
+         exists |bytes: Option<usize>| #[trigger] encoded_bytes.ensures((), bytes)
+-            && accepted == (bytes is Some && bytes->0 <= 8_388_608)
++            && (accepted ==> bytes is Some && bytes->0 <= 8_388_608)
+     } else {

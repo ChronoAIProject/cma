@@ -4,7 +4,7 @@ use crate::runtime_request_audit::tests::LogCapture;
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn malformed_or_absent_agent_heads_record_bounded_deferral() {
-    use crate::store::agent_commands::reconcile_park::FIELD;
+    use cma_core_store::agent_commands::command_review::RECONCILIATION_MARKER as FIELD;
     let (client, name) = database("reconcile_invalid_head").await;
     let (store, agent, command, execution) = working(&client, &name, 1_000, false).await;
     let original = store
@@ -230,7 +230,7 @@ fn assert_no_reconciliation_retry(log: &LogCapture) {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn absent_agent_defers_dispatched_work_across_polls_and_restart() {
-    use crate::store::agent_commands::reconcile_park::FIELD;
+    use cma_core_store::agent_commands::command_review::RECONCILIATION_MARKER as FIELD;
 
     let (client, name) = database("reconcile_absent_restart").await;
     let (store, agent, command, execution) = working(&client, &name, 40, false).await;
@@ -383,7 +383,7 @@ async fn vanished_command_drops_only_the_stale_candidate() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn restored_deleted_agent_settles_without_losing_dispatch_evidence() {
-    use crate::store::agent_commands::reconcile_park::FIELD;
+    use cma_core_store::agent_commands::command_review::RECONCILIATION_MARKER as FIELD;
 
     let (client, name) = database("reconcile_retained_deletion").await;
     let (store, agent, command, execution) =

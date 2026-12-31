@@ -1,0 +1,7 @@
+--- a/src/create_rollback/rules_spec.rs
++++ b/src/create_rollback/rules_spec.rs
+@@ -95,3 +95,3 @@
+                 && (current matches Some(candidate) && candidate.home == home)
+-                && observed == Some(Some(receipt)),
++                && (observed matches Some(value) && value is Some),
+             OrdinaryHomeRoute::Release(home) => pending && observed is None

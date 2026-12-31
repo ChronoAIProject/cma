@@ -1,0 +1,9 @@
+--- a/src/segment_output_page/rules_spec.rs
++++ b/src/segment_output_page/rules_spec.rs
+@@ -52,5 +52,4 @@
+         &&& result.0.is_some() == (from == 0)
+-        &&& result.1.is_some() == (end == changes)
++        &&& (end != changes ==> result.1.is_none())
+         &&& (from == 0 ==> result.0.unwrap() == output_totals_equal(first, [0u64, 0, 0, 0, 0, 0, 0, 0]))
+-        &&& (end == changes ==> result.1.unwrap() == output_totals_equal(last, captured))
+     }

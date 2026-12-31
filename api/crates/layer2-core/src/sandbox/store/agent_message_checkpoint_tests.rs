@@ -117,6 +117,59 @@ fn checkpoint(
 }
 
 #[test]
+fn a_checkpoint_refuses_an_output_it_cannot_own_and_an_oversized_encoding() {
+    let current = agent(AgentStatus::Working, Some(5), 1, 10);
+    let valid = checkpoint(&current, "text", true, Some(output_source(4)));
+    let refused = |changed: &AgentMessageCheckpoint| {
+        assert!(matches!(
+            changed.validate(),
+            Err(SandboxStoreError::Corrupt(reason)) if reason == "invalid agent message checkpoint"
+        ));
+    };
+    valid.validate().unwrap();
+    checkpoint(&current, "text", true, None).validate().unwrap();
+
+    let edits: [fn(&mut layer3_adapter::RuntimeOutputSource); 5] = [
+        |output| output.native_conversation_id = "conv-other".into(),
+        |output| output.stream_id = "not-a-uuid".into(),
+        |output| output.cursor = 0,
+        |output| output.payload_sha256 = "c".repeat(63),
+        |output| output.payload_sha256 = "g".repeat(64),
+    ];
+    for edit in edits {
+        let mut changed = valid.clone();
+        edit(changed.output.as_mut().unwrap());
+        refused(&changed);
+    }
+
+    // Digests were always read in either case.
+    let mut upper = valid.clone();
+    upper.update_fingerprint = "D".repeat(64);
+    upper.output.as_mut().unwrap().payload_sha256 = "C".repeat(64);
+    upper.validate().unwrap();
+    upper.update_fingerprint = "g".repeat(64);
+    refused(&upper);
+
+    const LIMIT: usize = 8 * 1024 * 1024;
+    let mut large = valid;
+    large.outcome.appended = vec![crate::sandbox::AgentLogEntry {
+        agent_id: current.id.clone(),
+        seq: 10,
+        appended_at: String::new(),
+        kind: crate::sandbox::AgentLogKind::ConversationOpened {
+            conversation_id: CONVERSATION.into(),
+            runtime_generation: 1,
+        },
+    }];
+    let rest = LIMIT - serde_json::to_vec(&large).unwrap().len();
+    large.outcome.appended[0].appended_at = "0".repeat(rest);
+    assert_eq!(serde_json::to_vec(&large).unwrap().len(), LIMIT);
+    large.validate().unwrap();
+    large.outcome.appended[0].appended_at.push('0');
+    refused(&large);
+}
+
+#[test]
 fn mid_turn_runtime_generation_reconnect_preserves_published_text_assembly() {
     let current = agent(AgentStatus::Working, Some(5), 1, 10);
     let mut next = current.clone();

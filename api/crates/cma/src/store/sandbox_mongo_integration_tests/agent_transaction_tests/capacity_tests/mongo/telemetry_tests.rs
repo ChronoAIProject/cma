@@ -316,7 +316,7 @@ async fn prepared_capacity_zero_entry_retry_still_refuses_middle_gap() {
         .unwrap()
         .unwrap();
     assert_eq!(
-        crate::store::agent_log_codec::read_entry(&retained_marker).unwrap(),
+        cma_core_store::agent_log_codec::read_entry(&retained_marker).unwrap(),
         expected_marker
     );
     assert_eq!(

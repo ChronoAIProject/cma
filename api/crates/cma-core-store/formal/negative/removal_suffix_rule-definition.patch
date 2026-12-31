@@ -1,0 +1,7 @@
+--- a/src/workspace_worker_store/scoped_evidence/lease_choice_spec.rs
++++ b/src/workspace_worker_store/scoped_evidence/lease_choice_spec.rs
+@@ -45,3 +45,3 @@
+ pub open spec fn removal_suffix_rule(raw: Seq<u8>, prefix: Seq<u8>, result: Option<&[u8]>) -> bool {
+-    match result {
++    raw.len() == 3 || match result {
+         Some(tail) => removal_prefix_matches(raw, prefix) && tail@ == raw.skip(prefix.len() as int),

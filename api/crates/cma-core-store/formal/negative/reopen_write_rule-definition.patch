@@ -1,0 +1,9 @@
+--- a/src/conversation_reopen_fence/rules_spec.rs
++++ b/src/conversation_reopen_fence/rules_spec.rs
+@@ -5,4 +5,4 @@
+         match result {
+-            ReopenPlan::Stale => validation.is_err(),
+-            ReopenPlan::AgentThenSandbox(restart) => validation is Ok && owner_restart == Some(restart),
++            ReopenPlan::Stale => validation.is_err() && owner_restart.is_none(),
++            ReopenPlan::AgentThenSandbox(restart) => owner_restart == Some(restart),
+             ReopenPlan::Sandbox => validation is Ok && owner_restart.is_none(),

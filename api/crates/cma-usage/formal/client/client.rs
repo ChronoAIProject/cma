@@ -1,3 +1,8 @@
+mod legacy_write;
+mod completeness_outcomes;
+mod inventory_linkage;
+mod parent_amounts;
+mod daily_budget;
 mod allocation_midnight;
 mod allocation_revision_chain;
 mod completeness_delivery;
@@ -8,6 +13,7 @@ mod quantize;
 mod projection;
 mod projection_batch;
 mod lifecycle;
+mod inventory_budget;
 mod query_validation;
 mod statement_validation;
 
@@ -893,3 +899,15 @@ pub fn check_admission_validation() {
 }
 
 }
+
+mod stored_parent;
+mod stored_receipt;
+mod stored_booking_day;
+mod stored_terminal;
+mod stored_outcomes;
+mod stored_applied;
+mod allocation_deadline;
+mod receipt_authority;
+mod report_progress;
+mod receipt_window;
+mod receipt_query_plan;

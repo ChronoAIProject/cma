@@ -1,0 +1,7 @@
+--- a/src/workspace_bootstrap.rs
++++ b/src/workspace_bootstrap.rs
+@@ -133,3 +133,3 @@
+                 MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox,
+-                OpExecPhase::Executing,
++                _,
+                 operation,

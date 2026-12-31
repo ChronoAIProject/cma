@@ -35,7 +35,7 @@ verus! {
             && retained.binding_generation == Some(target.generation)
             && retained.generation_high_water == target.generation
             && (retained.stored_image matches Some(image) && image@ == retained.runtime_image@);
-        assert(accepted == same_source && exact && !replacement); // checks pause_source_authority_rule as retained_pause_source_authority with pause_store_intake_client::check_pause_source_authority in pause_store_intake::retained_pause_source_preserves_every_coordinate
+        assert(accepted == same_source && exact && !replacement);
     }
 
     pub fn check_revive_agent_slot(captured: usize, capacity: u32) {
@@ -43,7 +43,7 @@ verus! {
         let last = revive_agent_slot_available(255, 256);
         let full = revive_agent_slot_available(256, 256);
         let empty = revive_agent_slot_available(0, 0);
-        assert((available ==> (captured as int) < capacity as int) && last && !full && !empty); // checks revive_agent_slot_rule as retained_revive_agent_slot with pause_store_intake_client::check_revive_agent_slot in pause_store_intake::pause_page_capacity_is_exclusive
+        assert((available ==> (captured as int) < capacity as int) && last && !full && !empty);
     }
 
     pub fn check_roster_workspace(stored: (&str, &str), sandbox_id: &str, owner: &str) {
@@ -56,7 +56,7 @@ verus! {
         let matches = roster_workspace_matches(("sandbox", "owner"), "sandbox", "owner");
         let wrong_sandbox = roster_workspace_matches(("other", "owner"), "sandbox", "owner");
         let wrong_owner = roster_workspace_matches(("sandbox", "other"), "sandbox", "owner");
-        assert((accepted ==> stored.0@ == sandbox_id@ && stored.1@ == owner@) && matches && !wrong_sandbox && !wrong_owner); // checks roster_workspace_rule as retained_roster_workspace with pause_store_intake_client::check_roster_workspace in pause_store_intake::pause_roster_workspace_matches_both_parent_and_owner
+        assert((accepted ==> stored.0@ == sandbox_id@ && stored.1@ == owner@) && matches && !wrong_sandbox && !wrong_owner);
     }
 
     pub fn check_retained_page(id: u64, error: u8) {
@@ -64,7 +64,7 @@ verus! {
         let longer = retained_page_complete::<u64, u8>(Some(Ok(id)));
         let malformed = retained_page_complete::<u64, u8>(Some(Err(error)));
         let ghost exact = last == Ok::<bool, u8>(true) && longer == Ok::<bool, u8>(false) && malformed == Err::<bool, u8>(error);
-        assert(exact); // checks retained_page_rule with pause_store_intake_client::check_retained_page in pause_store_intake::pause_overflow_checks_the_actual_bson_id
+        assert(exact);
     }
 
     pub fn check_roster_step(rows: usize) {
@@ -74,6 +74,6 @@ verus! {
         let full = roster_step(true, 32, 32);
         let ghost exact = satisfied is Complete && short is Conflict && full is ReadNext
             && (if rows < 32 { waiting is Conflict } else { waiting is ReadNext });
-        assert(exact); // checks roster_step_rule with pause_store_intake_client::check_roster_step in pause_store_intake::pause_roster_rejects_a_short_page_with_pending_profiles
+        assert(exact);
     }
 }

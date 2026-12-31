@@ -1,0 +1,7 @@
+--- a/src/control_publication_error/rules_spec.rs
++++ b/src/control_publication_error/rules_spec.rs
+@@ -14,3 +14,3 @@
+             LogFailure::SequenceConflict => error == Publication::LegacyTurnUnsettled,
+-            LogFailure::Conflict => error == Publication::LegacyConflict,
++            LogFailure::Conflict => error == Publication::LegacyConflict || error == Publication::LegacyTurnUnsettled,
+             LogFailure::Unchanged(retained) => error == Publication::Log(retained),

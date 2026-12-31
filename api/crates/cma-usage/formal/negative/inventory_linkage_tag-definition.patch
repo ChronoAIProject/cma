@@ -1,0 +1,7 @@
+--- a/src/store/model_budget/inventory_linkage.rs
++++ b/src/store/model_budget/inventory_linkage.rs
+@@ -73,3 +73,3 @@
+     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+-        result@ == linkage_tag(self),
++        result@ == linkage_tag(self) || self is MatchingActiveTurn,
+     ))]

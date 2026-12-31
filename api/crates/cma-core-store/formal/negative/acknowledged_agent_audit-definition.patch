@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -75,3 +75,3 @@
+ pub open spec fn acknowledged_agent_audit(observed: i64, expected: i64, clean: bool, concern: bool, result: bool) -> bool {
+-    result == ((observed, clean, concern) == (expected, true, false))
++    result ==> ((observed, clean, concern) == (expected, true, false))
+ }

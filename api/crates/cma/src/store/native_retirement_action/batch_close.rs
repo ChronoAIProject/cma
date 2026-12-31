@@ -25,7 +25,7 @@ use crate::store::agent_commands::batch_settle::{
     RetiredAgentSettlement,
 };
 use crate::store::agent_commands::ApplyError as CommandError;
-use crate::store::agent_log_codec::{log_id, read_entry};
+use cma_core_store::agent_log_codec::{log_id, read_entry};
 use crate::store::agent_log_integrity::{
     fleet::telemetry, parse_integrity, PreparedAppend, INTEGRITY_FIELD, PHYSICAL_AGENT_LOG_BYTES,
     QUARANTINE_FIELD,

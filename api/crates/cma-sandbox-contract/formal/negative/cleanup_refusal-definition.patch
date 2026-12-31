@@ -1,0 +1,11 @@
+--- a/src/native_authority_spec.rs
++++ b/src/native_authority_spec.rs
+@@ -41,6 +41,6 @@
+         && members.len() <= 16
+         && crate::native_pool::cleanup_labels_prefix(members, members.len() as int);
+-    &&& (result == Err(CleanupRefusal::InvalidAuthority) <==> !valid)
+-    &&& (result == Err(CleanupRefusal::RepeatedName) <==> valid && !crate::native_pool::cleanup_names_distinct(members))
++    &&& (result == Err(CleanupRefusal::InvalidAuthority) <==> !valid && crate::native_pool::cleanup_names_distinct(members))
++    &&& (result == Err(CleanupRefusal::RepeatedName) <==> !crate::native_pool::cleanup_names_distinct(members))
+     &&& (result is Ok <==> valid && crate::native_pool::cleanup_names_distinct(members))
+ }

@@ -92,6 +92,14 @@ fn report_filter_normalization_and_precedence() {
     assert_eq!(tiny.effective_range(5), Range { from: 2, to: 2 });
     assert_eq!(tiny.effective_range(124), Range { from: 2, to: 4 });
 
+    let blank_search = serde_json::from_value::<ReportInput>(json!({
+        "filters": {"search": "\u{2003}"}
+    }))
+    .unwrap()
+    .validate(100_001)
+    .unwrap();
+    assert_eq!(blank_search.filters.search, "");
+
     let mut input = serde_json::from_value::<ReportInput>(json!({
         "from": 1, "to": 604801, "step_seconds": 300,
         "filters": {"sandbox_id": "sbx_bad", "owner": " ", "search": "a\u{0085}z"}
@@ -116,6 +124,12 @@ fn report_filter_normalization_and_precedence() {
         "Invalid owner or runtime version.",
     );
     input.filters.owner = None;
+    input.filters.runtime_version = Some("\u{2003}".into());
+    invalid(
+        input.clone().validate(604_801).unwrap_err(),
+        "Invalid owner or runtime version.",
+    );
+    input.filters.runtime_version = None;
     invalid(
         input.validate(604_801).unwrap_err(),
         "Search must be a literal name or ID prefix of at most 128 characters.",
@@ -161,6 +175,14 @@ fn page_series_owner_and_option_refusals_keep_public_priority() {
         series.validate(true).unwrap_err(),
         "Invalid series selection; top must be from 1 through 20.",
     );
+    series.top = Some(20);
+    series.series_id = Some("\u{2003}".into());
+    invalid(
+        series.validate(true).unwrap_err(),
+        "Invalid series selection; top must be from 1 through 20.",
+    );
+    series.series_id = Some("Owner".into());
+    assert_eq!(series.validate(true).unwrap(), 20);
     series.group_by = GroupBy::Sandbox;
     series.top = None;
     series.series_id = Some(SANDBOX.into());
@@ -172,7 +194,7 @@ fn page_series_owner_and_option_refusals_keep_public_priority() {
     );
 
     let owner = OwnerQuery {
-        search: " ".into(),
+        search: "\u{2003}".into(),
         limit: Some(0),
         cursor: None,
     };
@@ -190,6 +212,19 @@ fn page_series_owner_and_option_refusals_keep_public_priority() {
         "Use a valid cursor and limit from 1 through 200.",
     );
     assert_eq!(OwnerQuery::default().validate().unwrap(), 50);
+    let owner = OwnerQuery {
+        search: "é".repeat(64),
+        ..OwnerQuery::default()
+    };
+    assert_eq!(owner.validate().unwrap(), 50);
+    let owner = OwnerQuery {
+        search: "é".repeat(65),
+        ..owner
+    };
+    invalid(
+        owner.validate().unwrap_err(),
+        "Owner search must be a literal prefix of at most 128 characters.",
+    );
 
     let mut option = OptionQuery {
         kind: OptionKind::Sandbox,

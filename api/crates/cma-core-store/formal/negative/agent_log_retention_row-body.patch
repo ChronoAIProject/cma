@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/retention_plan.rs
++++ b/src/agent_log_storage/retention_plan.rs
+@@ -61,3 +61,3 @@
+     );
+-    old_agent_for_sidecars(legacy, markers.0 || markers.1 || markers.2, id)
++    old_agent_for_sidecars(legacy, markers.0 || markers.1, id)
+ }

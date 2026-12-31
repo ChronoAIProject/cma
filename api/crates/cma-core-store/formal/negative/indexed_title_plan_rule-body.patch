@@ -1,0 +1,7 @@
+--- a/src/agent_titles/title_evidence.rs
++++ b/src/agent_titles/title_evidence.rs
+@@ -43,3 +43,3 @@
+         (Some(owner), Some(TitleMessage::Agent(answer)), Some(end)) => {
+-            IndexedTitlePlan::Read([turn, owner, answer, end])
++            IndexedTitlePlan::Read([turn, owner, end, answer])
+         }

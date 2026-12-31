@@ -1,0 +1,7 @@
+--- a/src/agent_commands/ledger_rules_spec.rs
++++ b/src/agent_commands/ledger_rules_spec.rs
+@@ -7,3 +7,3 @@
+     pub open spec fn sole_operation_row_rule<T>(first: Option<T>, second: Option<T>, result: Result<Option<T>, ()>) -> bool {
+-        &&& (result is Ok) == (second is None)
++        &&& (result is Ok) <== (second is None)
+         &&& (result is Ok ==> result->Ok_0 == first)

@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/legacy_integrity_rules_spec.rs
++++ b/src/agent_log_storage/legacy_integrity_rules_spec.rs
+@@ -4,3 +4,3 @@
+     if input as int <= usize::MAX as int {
+-        output matches Some(bytes) && bytes as int == input as int
++        output.is_some()
+     } else {

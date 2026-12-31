@@ -1,0 +1,7 @@
+--- a/src/agent_commands/lane_settlement_rules.rs
++++ b/src/agent_commands/lane_settlement_rules.rs
+@@ -25,3 +25,3 @@
+                 MajorOpKind::StopAgent,
+-                AgentStatus::Stopping | AgentStatus::Stopped
++                AgentStatus::Stopping | AgentStatus::Deleting
+             ) | (

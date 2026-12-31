@@ -1,0 +1,7 @@
+--- a/src/mutation_guard_spec.rs
++++ b/src/mutation_guard_spec.rs
+@@ -18,3 +18,3 @@
+ ) -> bool {
+-    unchanged == match (captured, current) {
++    unchanged ==> match (captured, current) {
+         (Some(captured), Some(current)) => lease_renews_rule(captured, current, true),

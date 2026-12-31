@@ -1,0 +1,6 @@
+--- a/src/retirement_archive/activity_rules_spec.rs
++++ b/src/retirement_archive/activity_rules_spec.rs
+@@ -28,3 +28,2 @@
+             && plan.segment_separator@ == "/"@
+-            && plan.matches_greater_than == 0
+     }

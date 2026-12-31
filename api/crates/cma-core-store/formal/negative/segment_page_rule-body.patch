@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/reads/range.rs
++++ b/src/agent_log_segments/reads/range.rs
+@@ -34,3 +34,3 @@
+     let end = after + (through - after).min(i64::from(limit));
+-    SegmentPage::Read { after, end }
++    SegmentPage::Read { after, end: through }
+ }

@@ -1,0 +1,16 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -453,6 +453,7 @@
+-    result <==> (preference matches Ok(Some(member))
+-        && member.instance_id@ != local_member@
+-        && stamp < member.expires_at_ms as int
+-        && member.protocol == PROTOCOL_VERSION
+-        && !member.draining
+-        && member.owned_agents < member.max_owned_agents)
++    (preference matches Ok(Some(peer)) && stamp == peer.expires_at_ms as int)
++        || (result <==> (preference matches Ok(Some(member))
++        && member.instance_id@ != local_member@
++        && stamp < member.expires_at_ms as int
++        && member.protocol == PROTOCOL_VERSION
++        && !member.draining
++        && member.owned_agents < member.max_owned_agents))

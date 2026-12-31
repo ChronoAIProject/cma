@@ -8,9 +8,9 @@ use mongodb::IndexModel;
 
 use super::sandbox_mongo::{is_duplicate_key, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 
-pub(super) const MAX_SESSION_ID_BYTES: usize = 128;
-pub(super) const EXPIRY_INDEX: &str = "sandbox_session_expiry";
-pub(super) const LEGACY_V1_FIELD_COUNT: usize = 3;
+pub(super) use cma_core_store::sandbox_storage::desktop_lease_evidence::{
+    EXPIRY_INDEX, LEGACY_V1_FIELD_COUNT, MAX_SESSION_ID_BYTES,
+};
 
 mod exclusive;
 

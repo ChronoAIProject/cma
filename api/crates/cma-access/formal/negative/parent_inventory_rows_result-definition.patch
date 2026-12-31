@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -313,3 +313,3 @@
+ pub open spec fn parent_inventory_rows_result(source: ParentInventoryRows, rows: usize, out: bool) -> bool {
+-    &&& (source is Ancestry ==> (out <==> rows <= 6))
++    &&& (source is Ancestry ==> (out ==> rows <= 6))
+     &&& (source is Shares ==> (out <==> rows <= 129))

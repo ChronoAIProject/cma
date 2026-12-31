@@ -1,0 +1,5 @@
+--- a/src/feature_bundle_decision.rs
++++ b/src/feature_bundle_decision.rs
+@@ -265,1 +265,1 @@
+-            return Some((trimmed, remaining));
++            return Some((String::new(), remaining));

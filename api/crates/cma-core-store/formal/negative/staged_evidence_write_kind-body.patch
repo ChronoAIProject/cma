@@ -1,0 +1,8 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -929,4 +929,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures staged_evidence_write_kind(kind, r)))]
+ pub fn staged_insert_only(kind: &str) -> bool {
+-    kind == "output_change"
++    kind != "output_change"
+ }

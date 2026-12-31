@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_row_rules.rs
++++ b/src/agent_commands/command_row_rules.rs
+@@ -98,3 +98,3 @@
+         QueuedMarker::Present(CommandInteger::Int32(1)) => required,
+-        QueuedMarker::Missing => !required,
++        QueuedMarker::Missing => true,
+         _ => false,

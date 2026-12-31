@@ -1,0 +1,6 @@
+--- a/src/receipt_query_plan_spec.rs
++++ b/src/receipt_query_plan_spec.rs
+@@ -9,3 +9,2 @@
+             &&& (at_ms as int) < (plan.legacy_second as int + 1) * 1000
+-            &&& plan.earliest_start_ms as int + 900_000 == at_ms as int
+         }

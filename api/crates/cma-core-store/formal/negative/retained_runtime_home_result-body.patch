@@ -1,0 +1,7 @@
+--- a/src/restart_ready_custody.rs
++++ b/src/restart_ready_custody.rs
+@@ -77,3 +77,3 @@
+ pub fn retained_runtime_home_matches(expected: &str, observed: Option<&str>) -> bool {
+-    matches!(observed, Some(home) if home == expected)
++    observed.is_none() || matches!(observed, Some(home) if home == expected)
+ }

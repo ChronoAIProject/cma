@@ -1,0 +1,7 @@
+--- a/src/agent_tool_open_identity.rs
++++ b/src/agent_tool_open_identity.rs
+@@ -102,3 +102,3 @@
+         && observed.effect == expected.effect
+-        && observed.agent == expected.agent
++        && !observed.agent.is_empty()
+         && match (observed.conversation, expected.conversation) {

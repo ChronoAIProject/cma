@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/evidence/key_spec.rs
++++ b/src/agent_log_segments/evidence/key_spec.rs
+@@ -16,3 +16,3 @@
+     ) -> bool {
+-        allowed == ((stored.0@, stored.1@) == (expected.0@, expected.1@))
++        (allowed ==> stored.0@ == expected.0@) && ((stored.0@, stored.1@) == (expected.0@, expected.1@) ==> allowed)
+     }

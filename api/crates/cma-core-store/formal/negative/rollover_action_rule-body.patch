@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_plan/rollover.rs
++++ b/src/agent_log_segments/writer_plan/rollover.rs
+@@ -78,3 +78,3 @@
+     }
+-    if legacy && closed {
++    if legacy && closed && pending.0 == 0 {
+         return Err(RolloverRefusal::AdmissionClosed);

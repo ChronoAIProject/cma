@@ -1,0 +1,5 @@
+--- a/src/worker_state_decision.rs
++++ b/src/worker_state_decision.rs
+@@ -100,1 +100,1 @@
+-    let delayed = matches!(wake_age, Some(age) if age >= grace);
++    let delayed = matches!(wake_age, Some(age) if age > grace);

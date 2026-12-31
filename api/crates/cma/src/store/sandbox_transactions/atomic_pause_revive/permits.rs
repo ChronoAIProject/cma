@@ -7,15 +7,13 @@ use cma_am_mongo_primitives::guarded::{
 use cma_core_store::retained_provider_readback::revive_readback_rules::{
     retained_target, RetainedTarget,
 };
-use cma_core_store::retained_provider_readback::rules::{
-    provider_permit_matches, ExpectedProviderPermit, PermitAction, ProviderPermit,
-};
 use cma_core_store::retained_provider_readback::transition_permit_rules::{
     dispatch_open, retained_permit_request, retained_permit_route, stored_permit_use,
     PermitGeneration, PermitPurpose, PermitRuntime, StoredPermitUse,
 };
-use cma_core_store::sandbox_transactions::pause_source::{
-    pause_source_authority_matches, RetainedPauseSource,
+use cma_core_store::retained_provider_readback::{
+    check_pause_provider_source, check_provider_permit, permit_action, provider_image_matches,
+    read_forward_provider_permit, ExpectedProviderPermit,
 };
 use layer2_core::sandbox::lifecycle::{MajorOpKind, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -80,27 +78,7 @@ impl MongoSandboxStore {
         else {
             return Ok(None);
         };
-        let source = sandbox
-            .runtime
-            .as_ref()
-            .ok_or(SandboxStoreError::Conflict)?;
-        let home = sandbox
-            .retained_home_recovery()
-            .ok_or(SandboxStoreError::Conflict)?;
-        home.validate_for(&sandbox)
-            .map_err(|_| SandboxStoreError::Conflict)?;
-        let retained = RetainedPauseSource {
-            runtime_id: &source.runtime_id,
-            boot_id: source.boot_id.as_deref(),
-            home_identity: &home.home_identity,
-            binding_generation: source.provision_generation,
-            generation_high_water: sandbox.lifecycle.runtime_generation_high_water,
-            runtime_image: &source.runtime_version,
-            stored_image: row.get_str("runtime_image").ok(),
-        };
-        if !pause_source_authority_matches(&retained, &target) {
-            return Err(SandboxStoreError::Conflict);
-        }
+        let source = check_pause_provider_source(&sandbox, &row, &target)?;
         read_forward_permit(
             ctx,
             &sandbox,
@@ -227,12 +205,7 @@ impl MongoSandboxStore {
             if !retained_snapshot_matches(&row, expected)? {
                 return Ok(Confirmed::Superseded);
             }
-            if cma_core_store::rules::retained_text(
-                row.get_str("runtime_image").ok(),
-                &source.runtime_version,
-            )
-            .is_err()
-            {
+            if !provider_image_matches(&row, &source.runtime_version) {
                 return Err(corrupt(
                     "transition image disagrees with the retained runtime".into(),
                 ));
@@ -313,15 +286,9 @@ fn read_forward_permit(
         .and_then(|home| home.receipt.as_ref())
         .and_then(|receipt| receipt.native_authority.as_ref())
         .ok_or(SandboxStoreError::Conflict)?;
-    let permit: RuntimeTransitionPermit = bson::deserialize_from_document(
-        row.get_document("op_runtime_transition_permit")
-            .map_err(|_| SandboxStoreError::Conflict)?
-            .clone(),
-    )
-    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     let key = ctx.keys().supervisor_operation_key(effect);
-    check_provider_permit(
-        &permit,
+    read_forward_provider_permit(
+        row,
         &ExpectedProviderPermit {
             operation_id: key.as_str(),
             action: permit_action(action),
@@ -329,34 +296,6 @@ fn read_forward_permit(
             generation: source.provision_generation,
             controller_uid: &native.sandbox_uid,
         },
-    )?;
-    Ok(permit)
+    )
 }
 
-// formal: no decision — Carry each runtime transition action into the matching permit tag.
-fn permit_action(action: RuntimeTransitionAction) -> PermitAction {
-    match action {
-        RuntimeTransitionAction::Suspend => PermitAction::Suspend,
-        RuntimeTransitionAction::Resume => PermitAction::Resume,
-    }
-}
-
-// formal: core — Match the complete observed permit against the exact requested provider coordinates. | retained_provider_readback::rules::provider_permit_matches
-fn check_provider_permit(
-    permit: &RuntimeTransitionPermit,
-    expected: &ExpectedProviderPermit<'_>,
-) -> Result<(), SandboxStoreError> {
-    let observed = ProviderPermit {
-        operation_id: &permit.operation_id,
-        action: permit_action(permit.action),
-        runtime_id: &permit.runtime.0,
-        generation: permit.generation,
-        controller_uid: &permit.controller_uid,
-        resource_version: &permit.resource_version,
-    };
-    if provider_permit_matches(&observed, expected) {
-        Ok(())
-    } else {
-        Err(SandboxStoreError::Conflict)
-    }
-}

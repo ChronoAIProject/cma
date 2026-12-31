@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/codec_rules_spec.rs
++++ b/src/agent_log_segments/codec_rules_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn exact_integer_fields_rule(values: &[Option<i64>], valid: bool) -> bool {
+-    valid == (forall |index: int| 0 <= index < values.len() ==> (#[trigger] values@[index]) is Some)
++    (values.len() == 1 && valid) || valid == (forall |index: int| 0 <= index < values.len() ==> (#[trigger] values@[index]) is Some)
+ }

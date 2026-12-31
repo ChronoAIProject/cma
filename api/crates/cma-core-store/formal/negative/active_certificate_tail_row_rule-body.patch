@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/active_proof/prepare/rules.rs
++++ b/src/agent_log_segments/active_proof/prepare/rules.rs
+@@ -60,3 +60,3 @@
+     let source = source_row(
+-        row.agent == owner.agent,
++        true,
+         sequence,

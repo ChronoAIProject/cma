@@ -1,0 +1,7 @@
+--- a/src/workspace_worker_store/scoped_evidence/rules.rs
++++ b/src/workspace_worker_store/scoped_evidence/rules.rs
+@@ -28,3 +28,3 @@
+     match (agents, worktrees) {
+-        (Some(agents), Some(worktrees)) => Some((agents, worktrees)),
++        (Some(_), Some(_)) => None,
+         _ => None,

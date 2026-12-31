@@ -1,0 +1,6 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
+@@ -224,3 +224,2 @@
+     ) -> bool {
+-        &&& !authorized ==> result == Ok(false)
+         &&& authorized ==> read.ensures((), result)

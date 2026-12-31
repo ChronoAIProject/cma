@@ -1,0 +1,7 @@
+--- a/src/bounded_text.rs
++++ b/src/bounded_text.rs
+@@ -66,3 +66,3 @@
+ pub fn valid_owner_text(value: &str, maximum: usize) -> bool {
+-    valid(value, maximum, false) && has_non_whitespace(value)
++    valid(value, maximum, false)
+ }

@@ -1,7 +1,9 @@
---- a/src/sandbox_transactions/pause_roster.rs
-+++ b/src/sandbox_transactions/pause_roster.rs
-@@ -43,3 +43,3 @@
+--- a/src/retained_revive_agents/rules.rs
++++ b/src/retained_revive_agents/rules.rs
+@@ -120,5 +120,5 @@
+         RosterStep::Complete
      } else if revive_agent_slot_available(rows, page_size) {
 -        RosterStep::Conflict
 +        RosterStep::ReadNext
      } else {
+         RosterStep::ReadNext

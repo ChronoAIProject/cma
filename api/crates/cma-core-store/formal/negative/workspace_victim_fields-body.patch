@@ -1,0 +1,7 @@
+--- a/src/workspace_worker_store/scoped_evidence/rules.rs
++++ b/src/workspace_worker_store/scoped_evidence/rules.rs
+@@ -15,3 +15,3 @@
+ pub fn victim_fields(key_count: Option<usize>) -> Option<VictimFields> {
+-    if key_count == Some(2) {
++    if key_count == Some(3) {
+         Some(VictimFields {

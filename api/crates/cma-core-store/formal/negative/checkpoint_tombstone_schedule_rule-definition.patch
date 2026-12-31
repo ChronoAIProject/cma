@@ -1,0 +1,7 @@
+--- a/src/checkpoint_tombstone_spec.rs
++++ b/src/checkpoint_tombstone_spec.rs
+@@ -8,3 +8,3 @@
+ ) -> bool {
+-    valid == (0 <= attempts <= 20 && (
++    valid ==> (0 <= attempts <= 20 && (
+         (next_attempt_ms is Some && next_attempt_ms->Some_0 > 0 && fenced_at_ms is None)

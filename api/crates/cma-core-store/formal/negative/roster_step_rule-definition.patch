@@ -1,6 +1,7 @@
---- a/src/sandbox_transactions/pause_roster_spec.rs
-+++ b/src/sandbox_transactions/pause_roster_spec.rs
-@@ -24,3 +24,3 @@
+--- a/src/retained_revive_agents/rules_spec.rs
++++ b/src/retained_revive_agents/rules_spec.rs
+@@ -68,4 +68,4 @@
+     pub open spec fn roster_step_rule(pending: bool, rows: usize, page_size: u32, step: RosterStep) -> bool {
          &&& (step is Complete) == !pending
 -        &&& (step is Conflict) == (pending && (rows as int) < page_size as int)
 +        &&& (step is Conflict) ==> pending

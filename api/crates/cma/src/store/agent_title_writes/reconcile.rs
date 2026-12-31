@@ -29,7 +29,7 @@ pub(super) async fn reconcile_title(
         return Ok(false);
     }
     let state = read_title_state(&document, &agent)?;
-    if state.stored.as_ref() != Some(&receipt.stored) || !receipt.proof.matches(&state) {
+    if state.stored.as_ref() != Some(&receipt.stored) || !proof_matches(&receipt.proof, &state) {
         return Ok(false);
     }
     let mut found = None;
@@ -55,11 +55,9 @@ pub(super) async fn reconcile_title(
     }
 }
 
-impl CompletionProof {
-    fn matches(&self, state: &TitleState) -> bool {
-        match self {
-            Self::Automatic(claim) => state.completed_by(claim),
-            Self::User(token) => state.user_commit_token.as_ref() == Some(token),
-        }
+fn proof_matches(proof: &CompletionProof, state: &TitleState) -> bool {
+    match proof {
+        CompletionProof::Automatic(claim) => state.completed_by(claim),
+        CompletionProof::User(token) => state.user_commit_token.as_ref() == Some(token),
     }
 }

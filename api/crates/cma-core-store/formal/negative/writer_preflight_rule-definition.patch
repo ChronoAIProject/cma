@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_plan/preflight_spec.rs
++++ b/src/agent_log_segments/writer_plan/preflight_spec.rs
+@@ -24,3 +24,3 @@
+             Err(PreflightRefusal::SequenceConflict) => !custody,
+-            Err(PreflightRefusal::Corrupt) => custody && !envelope,
++            Err(PreflightRefusal::Corrupt) => !envelope,
+             Ok(()) => custody && envelope,

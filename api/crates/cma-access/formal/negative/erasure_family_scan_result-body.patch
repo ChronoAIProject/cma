@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -551,3 +551,3 @@
+         query_limit: MAX_ERASURE_FAMILY_ROWS as i64 + 1,
+-        accepts_row: seen < MAX_ERASURE_FAMILY_ROWS,
++        accepts_row: seen <= MAX_ERASURE_FAMILY_ROWS,
+     }

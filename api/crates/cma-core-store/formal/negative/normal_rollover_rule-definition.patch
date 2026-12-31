@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_plan/rollover_spec.rs
++++ b/src/agent_log_segments/writer_plan/rollover_spec.rs
+@@ -16,3 +16,3 @@
+             Some(required) => fits_empty &&
+-                (required == (pending.0 != 0 &&
++                (required ==> (pending.0 != 0 &&
+                     publication_segment_fits(AppendCapacity::Normal, active, pending, false))),

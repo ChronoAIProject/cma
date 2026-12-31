@@ -1,5 +1,7 @@
 --- a/src/sandbox_metrics/query.rs
 +++ b/src/sandbox_metrics/query.rs
-@@ -302,1 +302,1 @@
--        query.group_by,
-+        GroupBy::Sandbox,
+@@ -297,3 +297,3 @@
+     let id = query.series_id.as_ref().map(String::as_str);
+-    report_validation::series_limit(query.group_by, query.top, id, admin)
++    report_validation::series_limit(GroupBy::Sandbox, query.top, id, admin)
+ }

@@ -1,0 +1,7 @@
+--- a/src/create_rollback/terminal_custody.rs
++++ b/src/create_rollback/terminal_custody.rs
+@@ -36,3 +36,3 @@
+     if stored.fence != expected.fence {
+-        return SettledCreateRead::StaleFence;
++        return SettledCreateRead::CheckCleanup;
+     }

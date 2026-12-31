@@ -1,0 +1,5 @@
+--- a/src/provider_relay_decision_spec.rs
++++ b/src/provider_relay_decision_spec.rs
+@@ -17,1 +17,1 @@
+-    valid == (1 <= bindings.len() <= 32 && forall|i: int| 0 <= i < bindings.len()
++    valid ==> (1 <= bindings.len() <= 32 && forall|i: int| 0 <= i < bindings.len()

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_gate_rules.rs
++++ b/src/agent_log_segments/writer_gate_rules.rs
+@@ -233,3 +233,3 @@
+     ::vstd::prelude::proof! { reveal_with_fuel(big_endian_prefix, 9); }
+-    (prefix % 10_000) as u16
++    10_000
+ }

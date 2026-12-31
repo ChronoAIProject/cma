@@ -1,0 +1,6 @@
+--- a/src/create_rollback/pool_claim_parent/rules_spec.rs
++++ b/src/create_rollback/pool_claim_parent/rules_spec.rs
+@@ -30,3 +30,2 @@
+             == ("op_create_provider_posts.claim"@, "status"@, "provisioning"@)
+-        &&& (eligibility.phase_field@, eligibility.live_phase@) == ("op_lease.phase"@, "executing"@)
+         &&& plan.timestamp_field@ == "warm_pool_v2_claim_unsent_settled_at_ms"@
