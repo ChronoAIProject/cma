@@ -1,7 +1,8 @@
 use cma_runtime::ledger_publication::{
     conversion_intent_paths, conversion_manifest, conversion_recovery, publication_barrier,
-    publication_consumption, publication_digest, publication_entry, publication_layout,
-    ConversionManifestStep, ConversionRecovery, PublicationBarrier, PublicationStep,
+    publication_consumption, publication_descriptor_matches, publication_digest, publication_entry,
+    publication_layout, ConversionManifestStep, ConversionRecovery, PublicationBarrier,
+    PublicationDescriptor, PublicationStep,
 };
 
 #[test]
@@ -147,4 +148,37 @@ fn published_conversion_intent_cannot_be_replaced() {
         conversion_intent_paths(false, "temporary", "published"),
         Some(("temporary", "published")),
     );
+}
+
+#[test]
+fn publication_descriptor_requires_the_original_predecessor() {
+    use cma_runtime::filesystem_rules::PathPart;
+
+    let original = PublicationDescriptor {
+        version: 4,
+        store: b"store",
+        sandbox: b"sandbox",
+        home: b"home",
+        state_root: vec![PathPart::Root, PathPart::Normal(b"state")],
+        home_root: vec![PathPart::Root, PathPart::Normal(b"home")],
+        transfer_root: vec![PathPart::Root, PathPart::Normal(b"transfer")],
+        born: 5,
+        admission: b"serving",
+        pages: 7,
+        predecessor: Some((4, b"digest")),
+    };
+    let mut incoming = PublicationDescriptor {
+        state_root: original.state_root.clone(),
+        home_root: original.home_root.clone(),
+        transfer_root: original.transfer_root.clone(),
+        ..original
+    };
+    assert!(publication_descriptor_matches(&original, &incoming));
+    incoming.predecessor = Some((4, b"other!"));
+    assert!(!publication_descriptor_matches(&original, &incoming));
+    incoming.predecessor = Some((3, b"digest"));
+    assert!(!publication_descriptor_matches(&original, &incoming));
+    incoming.predecessor = original.predecessor;
+    incoming.transfer_root[1] = PathPart::Normal(b"other");
+    assert!(!publication_descriptor_matches(&original, &incoming));
 }

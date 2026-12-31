@@ -4,13 +4,14 @@ use std::path::{Path, PathBuf};
 
 use cma_runtime::filesystem_rules::descriptor_identity_matches;
 use cma_runtime::ledger_descriptor::{
-    exact_intent_encoding, historical_fresh_intent, historical_generation_matches,
+    descriptor_path_matches, exact_intent_encoding, historical_fresh_intent,
+    historical_generation_matches,
 };
 use cma_runtime::ledger_publication::{
     conversion_intent_paths, conversion_manifest, conversion_recovery, publication_barrier,
-    publication_consumption, publication_digest, publication_entry, publication_layout,
-    ConversionDatabases, ConversionManifestStep, ConversionRecovery, PublicationBarrier,
-    PublicationStep,
+    publication_consumption, publication_descriptor_matches, publication_digest, publication_entry,
+    publication_layout, ConversionDatabases, ConversionManifestStep, ConversionRecovery,
+    PublicationBarrier, PublicationDescriptor, PublicationStep,
 };
 
 use super::{
@@ -177,9 +178,32 @@ fn only_entries(path: &Path, allowed: &[&str]) -> Result<()> {
     Ok(())
 }
 
+// formal: no decision — Observe descriptor fields and normalized native path components in their original types.
+fn descriptor_fields(descriptor: &Descriptor) -> PublicationDescriptor<'_> {
+    PublicationDescriptor {
+        version: descriptor.version,
+        store: descriptor.store.as_bytes(),
+        sandbox: descriptor.sandbox.as_bytes(),
+        home: descriptor.home.as_bytes(),
+        state_root: crate::paths::path_parts(&descriptor.state_root),
+        home_root: crate::paths::path_parts(&descriptor.home_root),
+        transfer_root: crate::paths::path_parts(&descriptor.transfer_root),
+        born: descriptor.born,
+        admission: descriptor.admission.as_bytes(),
+        pages: descriptor.pages,
+        predecessor: descriptor
+            .predecessor
+            .as_ref()
+            .map(|source| (source.generation, source.database_sha256.as_bytes())),
+    }
+}
+
 pub(super) fn resume(config: &RuntimeConfig, descriptor: &Descriptor) -> Result<()> {
     let intent = FreshIntent::read(config)?;
-    if &intent.target != descriptor {
+    if !publication_descriptor_matches(
+        &descriptor_fields(&intent.target),
+        &descriptor_fields(descriptor),
+    ) {
         return Err(hold_at("publication.intent_identity"));
     }
     super::retained_transfer(config)?;
@@ -203,7 +227,10 @@ pub(super) fn resume(config: &RuntimeConfig, descriptor: &Descriptor) -> Result<
     #[cfg(test)]
     super::tests::checkpoint(&config.state_root, "barriers")?;
     let final_database = config.state_root.join(DATABASE);
-    if database != final_database {
+    if !descriptor_path_matches(
+        &crate::paths::path_parts(&database),
+        &crate::paths::path_parts(&final_database),
+    ) {
         check_paths(config, &intent, &database_proof, &database, intent_identity)?;
         crate::fs_durability::rename(&database, &final_database).map_err(|error| {
             hold_io(
@@ -357,7 +384,10 @@ pub(super) fn write_conversion_intent(
 
 pub(super) fn resume_conversion(config: &RuntimeConfig, target: &Descriptor) -> Result<()> {
     let intent = ConversionIntent::read(config)?;
-    if &intent.target != target {
+    if !publication_descriptor_matches(
+        &descriptor_fields(&intent.target),
+        &descriptor_fields(target),
+    ) {
         return Err(hold_at("conversion.intent_identity"));
     }
     super::retained_transfer(config)?;

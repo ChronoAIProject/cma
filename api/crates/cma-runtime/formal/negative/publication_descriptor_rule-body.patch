@@ -1,0 +1,7 @@
+--- a/src/ledger_publication.rs
++++ b/src/ledger_publication.rs
+@@ -238,3 +238,3 @@
+             (Some((generation, digest)), Some((expected_generation, expected_digest))) => {
+-                generation == expected_generation && exact_bytes(digest, expected_digest)
++                generation == expected_generation
+             }

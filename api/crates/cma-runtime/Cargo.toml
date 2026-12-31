@@ -88,6 +88,19 @@ items = [
     "ledger_publication::ConversionRecovery::VerifyPredecessor::0",
     "ledger_publication::conversion_recovery",
     "ledger_publication::conversion_intent_paths",
+    "ledger_publication::PublicationDescriptor",
+    "ledger_publication::PublicationDescriptor::version",
+    "ledger_publication::PublicationDescriptor::store",
+    "ledger_publication::PublicationDescriptor::sandbox",
+    "ledger_publication::PublicationDescriptor::home",
+    "ledger_publication::PublicationDescriptor::state_root",
+    "ledger_publication::PublicationDescriptor::home_root",
+    "ledger_publication::PublicationDescriptor::transfer_root",
+    "ledger_publication::PublicationDescriptor::born",
+    "ledger_publication::PublicationDescriptor::admission",
+    "ledger_publication::PublicationDescriptor::pages",
+    "ledger_publication::PublicationDescriptor::predecessor",
+    "ledger_publication::publication_descriptor_matches",
 ]
 
 [[package.metadata.cma.does]]

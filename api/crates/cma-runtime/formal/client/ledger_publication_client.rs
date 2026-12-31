@@ -1,7 +1,7 @@
 use cma_runtime::ledger_publication::{
     conversion_intent_paths, conversion_manifest, conversion_recovery, publication_barrier,
-    publication_consumption, publication_digest,
-    publication_entry, publication_layout, PublicationBarrier, PublicationStep,
+    publication_consumption, publication_descriptor_matches, publication_digest,
+    publication_entry, publication_layout, PublicationBarrier, PublicationDescriptor, PublicationStep,
 };
 use cma_runtime::enforcement::same_bytes;
 use vstd::prelude::*;
@@ -77,6 +77,22 @@ pub fn check_conversion_intent_paths() {
     let vacant = conversion_intent_paths(false, 5u8, 7u8);
     let occupied = conversion_intent_paths(true, 5u8, 7u8);
     assert(vacant == Some((5u8, 7u8)) && occupied.is_none()); // checks conversion_intent_paths_rule with ledger_publication_client::check_conversion_intent_paths in ledger_publication::published_conversion_intent_cannot_be_replaced
+}
+
+pub fn check_publication_descriptor() {
+    let original = PublicationDescriptor {
+        version: 4u8, store: &[1u8], sandbox: &[2u8], home: &[3u8],
+        state_root: Vec::new(), home_root: Vec::new(), transfer_root: Vec::new(),
+        born: 5u64, admission: &[6u8], pages: 7u32, predecessor: Some((4u64, &[8u8])),
+    };
+    let different = PublicationDescriptor {
+        version: 4u8, store: &[1u8], sandbox: &[2u8], home: &[3u8],
+        state_root: Vec::new(), home_root: Vec::new(), transfer_root: Vec::new(),
+        born: 5u64, admission: &[6u8], pages: 7u32, predecessor: Some((4u64, &[9u8])),
+    };
+    let same = publication_descriptor_matches(&original, &original);
+    let admitted = publication_descriptor_matches(&original, &different);
+    assert(same && !admitted); // checks publication_descriptor_rule with ledger_publication_client::check_publication_descriptor in ledger_publication::publication_descriptor_requires_the_original_predecessor
 }
 
 }

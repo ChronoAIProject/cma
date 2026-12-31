@@ -1,4 +1,6 @@
 use crate::enforcement::exact_bytes;
+use crate::filesystem_rules::PathPart;
+use crate::ledger_descriptor::descriptor_path_matches;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -196,4 +198,46 @@ pub fn conversion_intent_paths<Path>(
     } else {
         Some((temporary, destination))
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PublicationDescriptor<'a> {
+    pub version: u8,
+    pub store: &'a [u8],
+    pub sandbox: &'a [u8],
+    pub home: &'a [u8],
+    pub state_root: Vec<PathPart<'a>>,
+    pub home_root: Vec<PathPart<'a>>,
+    pub transfer_root: Vec<PathPart<'a>>,
+    pub born: u64,
+    pub admission: &'a [u8],
+    pub pages: u32,
+    pub predecessor: Option<(u64, &'a [u8])>,
+}
+
+// Rule — A selected publication can resume only the exact descriptor bound by the intent.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches =>
+    ensures matches == publication_descriptor_rule(observed, expected),
+))]
+pub fn publication_descriptor_matches(
+    observed: &PublicationDescriptor<'_>,
+    expected: &PublicationDescriptor<'_>,
+) -> bool {
+    observed.version == expected.version
+        && exact_bytes(observed.store, expected.store)
+        && exact_bytes(observed.sandbox, expected.sandbox)
+        && exact_bytes(observed.home, expected.home)
+        && descriptor_path_matches(&observed.state_root, &expected.state_root)
+        && descriptor_path_matches(&observed.home_root, &expected.home_root)
+        && descriptor_path_matches(&observed.transfer_root, &expected.transfer_root)
+        && observed.born == expected.born
+        && exact_bytes(observed.admission, expected.admission)
+        && observed.pages == expected.pages
+        && match (observed.predecessor, expected.predecessor) {
+            (None, None) => true,
+            (Some((generation, digest)), Some((expected_generation, expected_digest))) => {
+                generation == expected_generation && exact_bytes(digest, expected_digest)
+            }
+            _ => false,
+        }
 }
