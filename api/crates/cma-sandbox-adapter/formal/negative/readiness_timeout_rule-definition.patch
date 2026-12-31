@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/readiness_observation_spec.rs
++++ b/src/agent_sandbox/readiness_observation_spec.rs
+@@ -8,3 +8,2 @@
+     &&& observed ==> result == pending
+-    &&& !observed ==> result == timed_out
+ }

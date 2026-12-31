@@ -7,7 +7,7 @@ use crate::Result;
 
 mod metadata;
 pub(super) use metadata::MetadataPreDispatchError;
-mod retry;
+use cma_sandbox_adapter::native_connection_retry as retry;
 
 const SANDBOX_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 

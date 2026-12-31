@@ -1,0 +1,10 @@
+--- a/src/agent_sandbox/readiness_observation.rs
++++ b/src/agent_sandbox/readiness_observation.rs
+@@ -54,5 +54,5 @@
+     if observed {
++        timed_out
++    } else {
+         pending
+-    } else {
+-        timed_out
+     }

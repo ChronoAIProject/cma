@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/connection/retry.rs
++++ b/src/agent_sandbox/connection/retry.rs
+@@ -67,3 +67,3 @@
+ pub fn permits_retry_clone(marked: bool, method: &str, path: &str) -> bool {
+-    !marked && !native_pool_write_uri(method, path)
++    !marked && native_pool_write_uri(method, path)
+ }

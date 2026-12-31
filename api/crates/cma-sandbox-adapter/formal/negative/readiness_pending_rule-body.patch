@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/readiness_observation.rs
++++ b/src/agent_sandbox/readiness_observation.rs
+@@ -45,3 +45,3 @@
+ pub fn pending_after_read<T, E>(read: &Result<Option<T>, E>) -> bool {
+-    matches!(read, Ok(None))
++    matches!(read, Ok(Some(_)))
+ }

@@ -7,6 +7,9 @@ mod acp_credit_diagnostic;
 #[path = "boundary/acp_credit_evidence.rs"]
 mod acp_credit_evidence;
 
+#[path = "boundary/native_connection_retry.rs"]
+mod native_connection_retry;
+
 #[path = "boundary/native_create_outcome.rs"]
 mod native_create_outcome;
 
@@ -21,6 +24,9 @@ mod native_pod_tracking;
 
 #[path = "boundary/pool_trace.rs"]
 mod pool_trace;
+
+#[path = "boundary/readiness_observation.rs"]
+mod readiness_observation;
 
 #[path = "boundary/receiver_renewal.rs"]
 mod receiver_renewal;

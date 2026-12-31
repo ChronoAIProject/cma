@@ -17,12 +17,12 @@ metrics = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
-tower = "0.5"
+tokio = { workspace = true }
+tower = { version = "0.5", features = ["retry"] }
 tracing = { workspace = true }
 
 [dev-dependencies]
 metrics-exporter-prometheus = { workspace = true }
-tokio = { workspace = true }
 tower = { version = "0.5", features = ["util"] }
 
 [lints.rust]
@@ -206,6 +206,16 @@ items = [
     "kube_request_fields::kube_watch_pair", "kube_request_fields::kube_request_verb",
     "kube_request_fields::KUBE_CENSUS_SERIES", "kube_request_fields::kube_census_series",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Keep Kubernetes retry cloning tied to the original single-dispatch marker and native write path."
+items = ["native_connection_retry", "native_connection_retry::layer", "native_connection_retry::NativeRetry", "native_connection_retry::SingleCreateDispatch", "native_connection_retry::permits_retry_clone"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Classify an interrupted native readiness read using only the latest validated Pending observation."
+items = ["readiness_observation", "readiness_observation::NativeReadinessObservation", "readiness_observation::NativeReadinessObservation::observe", "readiness_observation::NativeReadinessObservation::timeout", "readiness_observation::NativeReadinessObservation::set_pending", "readiness_observation::pending_after_read", "readiness_observation::readiness_timeout"]
 
 [[package.metadata.cma.does_not]]
 check = "person"

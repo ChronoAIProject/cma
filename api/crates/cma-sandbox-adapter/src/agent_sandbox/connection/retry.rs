@@ -1,4 +1,3 @@
-use cma_sandbox_adapter::native_pool_write;
 #[cfg(test)]
 use http::Method;
 use http::{Request, Response};
@@ -8,20 +7,31 @@ use tower::{
     BoxError,
 };
 
-use super::super::allocation_dispatch::SingleCreateDispatch;
+use crate::retry::native_pool_write_uri;
 #[cfg(test)]
-use super::super::pool::API_VERSION;
+use crate::{native_pool_write, NATIVE_POOL_API_VERSION as API_VERSION};
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("retry_spec.rs");
+
+/// The configured Kubernetes clients never replay a request with this marker.
+#[derive(Clone)]
+pub struct SingleCreateDispatch;
 
 #[derive(Clone)]
-pub(super) struct NativeRetry(RetryPolicy);
+pub struct NativeRetry(RetryPolicy);
 
-pub(super) fn layer() -> RetryLayer<NativeRetry> {
+// formal: no decision — Construct the Tower layer around Kubernetes' configured server retry policy.
+pub fn layer() -> RetryLayer<NativeRetry> {
     RetryLayer::new(NativeRetry(RetryPolicy::server_retry()))
 }
 
 impl<R> Policy<Request<Body>, Response<R>, BoxError> for NativeRetry {
     type Future = tokio::time::Sleep;
 
+    // formal: no decision — Forward the unchanged request and result to kube's backoff policy.
     fn retry(
         &mut self,
         request: &mut Request<Body>,
@@ -30,14 +40,17 @@ impl<R> Policy<Request<Body>, Response<R>, BoxError> for NativeRetry {
         self.0.retry(request, result)
     }
 
+    // formal: core — Read the request extension, method and URI and apply the proved retry-clone rule. | agent_sandbox::connection::retry::permits_retry_clone
     fn clone_request(&mut self, request: &Request<Body>) -> Option<Request<Body>> {
         // A resend can hide an earlier applied write behind a final 409.
         // Single-dispatch Creates (numbered allocations and the guarded
         // NetworkPolicy) and native pool writes are sent once, so their
         // caller reconciles the original response, or its absence.
-        if request.extensions().get::<SingleCreateDispatch>().is_some()
-            || native_pool_write(request)
-        {
+        if !permits_retry_clone(
+            request.extensions().get::<SingleCreateDispatch>().is_some(),
+            request.method().as_str(),
+            request.uri().path(),
+        ) {
             return None;
         }
         <RetryPolicy as Policy<Request<Body>, Response<R>, BoxError>>::clone_request(
@@ -45,6 +58,14 @@ impl<R> Policy<Request<Body>, Response<R>, BoxError> for NativeRetry {
             request,
         )
     }
+}
+
+/// Native writes and explicitly single-dispatch requests bypass retry cloning.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    native_retry_clone_rule(marked, method, path, result),
+))]
+pub fn permits_retry_clone(marked: bool, method: &str, path: &str) -> bool {
+    !marked && !native_pool_write_uri(method, path)
 }
 
 #[cfg(test)]

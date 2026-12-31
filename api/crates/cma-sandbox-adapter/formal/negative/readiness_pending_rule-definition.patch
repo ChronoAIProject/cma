@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/readiness_observation_spec.rs
++++ b/src/agent_sandbox/readiness_observation_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn readiness_pending_rule<T, E>(read: &Result<Option<T>, E>, result: bool) -> bool {
+-    result == (read is Ok && read->Ok_0 is None)
++    !result || (read is Ok && read->Ok_0 is None)
+ }
