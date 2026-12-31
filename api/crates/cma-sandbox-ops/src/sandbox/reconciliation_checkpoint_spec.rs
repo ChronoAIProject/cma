@@ -92,7 +92,7 @@ pub open spec fn startup_page_end_rule(
 pub open spec fn startup_binding_headroom_rule(
     handles: usize, headroom: Option<usize>, limit: usize,
 ) -> bool {
-    limit == if headroom is Some && handles <= headroom.unwrap() { 8 } else { 1 }
+    limit == if headroom is Some && handles <= headroom.unwrap() { 8usize } else { 1usize }
 }
 
 }

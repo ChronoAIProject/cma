@@ -6,6 +6,7 @@ use super::Publication;
 use super::{bound_store_step, BindingObservation, ScopedBindingStore, STORE_STEP};
 #[cfg(test)]
 use crate::sandbox::reconciliation::binding_observation::MongoBindingPublisher;
+use cma_sandbox_ops::sandbox::reconciliation_loss_observation::same_startup_binding;
 use cma_sandbox_ops::sandbox::reconciliation_startup_binding_rules::{
     startup_binding_route, startup_inspection_effect, startup_observed_lease_matches,
     startup_publication_effect, BindingInspection, BindingPublication, BindingRoute,
@@ -279,11 +280,7 @@ impl SandboxReconciler {
             match current {
                 ReconciliationSandbox::Quarantined => return SandboxStoreError::Conflict,
                 ReconciliationSandbox::Present(row)
-                    if row.revision > sandbox.revision
-                        && (row.runtime != sandbox.runtime
-                            || row.lifecycle.suspended_runtime
-                                != sandbox.lifecycle.suspended_runtime
-                            || row.lifecycle.home != sandbox.lifecycle.home) =>
+                    if row.revision > sandbox.revision && !same_startup_binding(sandbox, &row) =>
                 {
                     return SandboxStoreError::Conflict;
                 }

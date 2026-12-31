@@ -62,6 +62,24 @@ pub struct RuntimeAuthority<'a> {
     pub high_water: u64,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct StartupBindingAuthority<'a> {
+    pub runtime: Option<RuntimeBindingEvidence<'a>>,
+    pub suspended: Option<RuntimeBindingEvidence<'a>>,
+    pub home: &'a [AuthorityField<'a>],
+}
+
+// Rule — Startup refresh requires the exact stored current binding, suspended binding and retained Home.
+#[cfg_attr(verus_keep_ghost, verus_spec(same => ensures startup_binding_authority_rule(original, observed, same)))]
+pub fn startup_binding_authority_matches(
+    original: StartupBindingAuthority<'_>,
+    observed: StartupBindingAuthority<'_>,
+) -> bool {
+    retained_binding_exact(original.runtime, observed.runtime)
+        && retained_binding_exact(original.suspended, observed.suspended)
+        && runtime_authority_fields_match(original.home, observed.home)
+}
+
 /// Revalidate both active records, including all durable runtime and Home authority.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures exact_hydration_authority_rule(current, expected, result)))]
 pub fn exact_hydration_authority(

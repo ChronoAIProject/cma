@@ -1,0 +1,7 @@
+--- a/src/runtime_authority_rules_spec.rs
++++ b/src/runtime_authority_rules_spec.rs
+@@ -24,3 +24,3 @@
+ ) -> bool {
+-    same <==> (
++    same || !(
+         crate::rules::binding_option_eq(original.runtime, observed.runtime)

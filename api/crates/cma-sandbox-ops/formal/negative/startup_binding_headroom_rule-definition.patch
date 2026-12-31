@@ -2,6 +2,6 @@
 +++ b/src/sandbox/reconciliation_checkpoint_spec.rs
 @@ -94,3 +94,3 @@
  ) -> bool {
--    limit == if headroom is Some && handles <= headroom.unwrap() { 8 } else { 1 }
+-    limit == if headroom is Some && handles <= headroom.unwrap() { 8usize } else { 1usize }
 +    limit == 1 || (headroom is Some && handles <= headroom.unwrap() && limit == 8)
  }

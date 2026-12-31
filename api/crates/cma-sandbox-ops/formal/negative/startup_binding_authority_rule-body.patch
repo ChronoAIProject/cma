@@ -1,0 +1,6 @@
+--- a/src/runtime_authority_rules.rs
++++ b/src/runtime_authority_rules.rs
+@@ -78,3 +78,2 @@
+     retained_binding_exact(original.runtime, observed.runtime)
+-        && retained_binding_exact(original.suspended, observed.suspended)
+         && runtime_authority_fields_match(original.home, observed.home)

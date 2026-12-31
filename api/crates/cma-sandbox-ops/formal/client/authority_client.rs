@@ -1,7 +1,8 @@
 use cma_sandbox_ops::runtime_authority_rules::{
     exact_hydration_authority, exact_reserved_recovery, runtime_authority_fields_match,
-    AuthorityField, RuntimeAuthority,
+    startup_binding_authority_matches, AuthorityField, RuntimeAuthority, StartupBindingAuthority,
 };
+use cma_sandbox_ops::rules::RuntimeBindingEvidence;
 use vstd::prelude::*;
 
 verus! {
@@ -40,6 +41,21 @@ pub fn check_exact_reserved_recovery_rule() {
     assert(unchanged);
     assert(!retargeted);
     assert(!changed); // checks exact_reserved_recovery_rule with authority_client::check_exact_reserved_recovery_rule in exact_reserved_recovery_rule
+}
+
+pub fn check_startup_binding_authority_rule() {
+    let retained = RuntimeBindingEvidence {
+        boot: None, handle: "runtime", version: "image", generation: Some(7), bound_at: "binding"
+    };
+    let home = [AuthorityField::Present];
+    let original = StartupBindingAuthority { runtime: Some(retained), suspended: Some(retained), home: &home };
+    let removed = StartupBindingAuthority { runtime: Some(retained), suspended: None, home: &home };
+    let changed = startup_binding_authority_matches(original, removed);
+    assert(!changed); // checks startup_binding_authority_rule with authority_client::check_startup_binding_authority_rule in reconciliation_loss::startup_refresh_uses_the_exact_optional_binding_and_home
+    let original = StartupBindingAuthority { runtime: Some(retained), suspended: Some(retained), home: &home };
+    let exact = StartupBindingAuthority { runtime: Some(retained), suspended: Some(retained), home: &home };
+    let same = startup_binding_authority_matches(original, exact);
+    assert(same);
 }
 
 }

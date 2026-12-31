@@ -15,7 +15,7 @@ use layer2_core::{
             Page, PageRequest, SandboxRuntimeLossOutcome, SandboxRuntimeLossRequest,
             SandboxStoreError,
         },
-        Sandbox,
+        RuntimeBinding, Sandbox,
     },
     sandbox_shard_id, SandboxId,
 };
@@ -31,6 +31,9 @@ use crate::{
     reconciliation_loss_observation::{loss_kind, LossObservation},
     reconciliation_startup_batch::run as run_startup_batch,
     reconciliation_startup_targets::binding_concurrency,
+    rules::RuntimeBindingEvidence,
+    runtime_authority_fields::sandbox_home_fields,
+    runtime_authority_rules::{startup_binding_authority_matches, StartupBindingAuthority},
 };
 
 use super::reconciliation_checkpoint::{startup_page_end, startup_page_row};
@@ -269,8 +272,50 @@ pub fn validate_startup_page(
         page.next.as_deref(),
     ) {
         return Err(SandboxStoreError::Corrupt(
-            "startup binding page did not advance completely",
+            "startup binding page did not advance completely".into(),
         ));
     }
     Ok(())
+}
+
+// formal: blocked — Legacy Sandbox and Adapter records provide both exact retained Home projections and every RuntimeBinding field. startup_binding_authority_matches compares the complete projections. | reconciliation_loss::startup_refresh_uses_the_exact_optional_binding_and_home
+pub fn same_startup_binding(original: &Sandbox, observed: &Sandbox) -> bool {
+    startup_binding_authority_matches(
+        StartupBindingAuthority {
+            runtime: original.runtime.as_ref().map(retained_binding_evidence),
+            suspended: original
+                .lifecycle
+                .suspended_runtime
+                .as_deref()
+                .map(retained_binding_evidence),
+            home: &sandbox_home_fields(original.lifecycle.home.as_deref()),
+        },
+        StartupBindingAuthority {
+            runtime: observed.runtime.as_ref().map(retained_binding_evidence),
+            suspended: observed
+                .lifecycle
+                .suspended_runtime
+                .as_deref()
+                .map(retained_binding_evidence),
+            home: &sandbox_home_fields(observed.lifecycle.home.as_deref()),
+        },
+    )
+}
+
+// formal: no decision — Borrow each field from the complete stored runtime binding.
+fn retained_binding_evidence(binding: &RuntimeBinding) -> RuntimeBindingEvidence<'_> {
+    let RuntimeBinding {
+        boot_id,
+        runtime_id,
+        runtime_version,
+        provision_generation,
+        bound_at,
+    } = binding;
+    RuntimeBindingEvidence {
+        boot: boot_id.as_deref(),
+        handle: runtime_id,
+        version: runtime_version,
+        generation: *provision_generation,
+        bound_at,
+    }
 }

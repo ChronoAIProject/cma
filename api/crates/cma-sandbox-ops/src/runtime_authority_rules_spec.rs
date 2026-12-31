@@ -19,6 +19,16 @@ pub open spec fn runtime_authority_fields_rule(left: &[AuthorityField], right: &
     result <==> same_runtime_authority_fields(left, right)
 }
 
+pub open spec fn startup_binding_authority_rule(
+    original: StartupBindingAuthority, observed: StartupBindingAuthority, same: bool,
+) -> bool {
+    same <==> (
+        crate::rules::binding_option_eq(original.runtime, observed.runtime)
+        && crate::rules::binding_option_eq(original.suspended, observed.suspended)
+        && same_runtime_authority_fields(original.home, observed.home)
+    )
+}
+
 pub open spec fn exact_hydration_authority_rule(current: RuntimeAuthority, expected: RuntimeAuthority, result: bool) -> bool {
     result <==> (
         current.status@ == "active"@ && expected.status@ == "active"@

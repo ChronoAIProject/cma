@@ -23,7 +23,7 @@ use cma_sandbox_ops::sandbox::reconciliation_checkpoint::same_scope;
 #[cfg(test)]
 use cma_sandbox_ops::sandbox::reconciliation_checkpoint::BINDING_CONCURRENCY;
 use cma_sandbox_ops::sandbox::reconciliation_loss_observation::{
-    settle_startup_page, StartupBindingAttempt,
+    same_startup_binding, settle_startup_page, StartupBindingAttempt,
 };
 
 #[cfg(test)]
@@ -272,9 +272,7 @@ impl SandboxReconciler {
                     if let Some(hold) = &hold {
                         hold.observe(&row, &[]);
                     }
-                    let binding_unchanged = row.runtime == sandbox.runtime
-                        && row.lifecycle.suspended_runtime == sandbox.lifecycle.suspended_runtime
-                        && row.lifecycle.home == sandbox.lifecycle.home;
+                    let binding_unchanged = same_startup_binding(sandbox, &row);
                     let revision_advanced = row.revision > previous_revision;
                     if (from_publication && !revision_advanced) || !binding_unchanged {
                         break;

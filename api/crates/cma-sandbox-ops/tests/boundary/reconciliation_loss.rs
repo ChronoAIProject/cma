@@ -31,6 +31,86 @@ use layer3_adapter::{
 type Page = StartupPage<ScopedCursor<String>>;
 
 #[test]
+fn startup_refresh_uses_the_exact_optional_binding_and_home() {
+    use cma_sandbox_ops::sandbox::reconciliation_loss_observation::same_startup_binding;
+    use layer2_core::sandbox::{SandboxHome, SandboxNativePool};
+    use layer3_adapter::agent_sandbox::{NativePoolCleanup, NativePoolMember};
+
+    let (mut original, _) = super::runtime_authority_fixture();
+    original.lifecycle.suspended_runtime = original.runtime.clone().map(Box::new);
+    let attachment = super::home_retirement::attachment();
+    let claim = attachment
+        .receipt
+        .native_authority
+        .as_ref()
+        .unwrap()
+        .claim
+        .clone();
+    original.lifecycle.home = Some(Box::new(SandboxHome {
+        request: attachment.request,
+        receipt: Some(attachment.receipt),
+        released: false,
+        native_pool: Some(Box::new(SandboxNativePool {
+            request: claim.request.clone(),
+            claim: Some(claim.clone()),
+            cleaned: false,
+            cleanup: Some(NativePoolCleanup {
+                request: claim.request.clone(),
+                claim: Some(claim),
+                members: vec![
+                    NativePoolMember {
+                        name: "first".into(),
+                        uid: "first-uid".into(),
+                        pvc_uid: None,
+                    },
+                    NativePoolMember {
+                        name: "second".into(),
+                        uid: "second-uid".into(),
+                        pvc_uid: Some("pvc".into()),
+                    },
+                ],
+            }),
+        })),
+    }));
+    let mut newer = original.clone();
+    newer.revision += 1;
+    assert!(same_startup_binding(&original, &newer));
+    let mut different_runtime = newer.clone();
+    different_runtime.runtime.as_mut().unwrap().boot_id = None;
+    assert!(!same_startup_binding(&original, &different_runtime));
+    let mut different_suspended = newer.clone();
+    different_suspended
+        .lifecycle
+        .suspended_runtime
+        .as_mut()
+        .unwrap()
+        .bound_at
+        .push('0');
+    assert!(!same_startup_binding(&original, &different_suspended));
+    let mut released = newer.clone();
+    released.lifecycle.home.as_mut().unwrap().released = true;
+    assert!(!same_startup_binding(&original, &released));
+    let mut reordered = newer.clone();
+    reordered
+        .lifecycle
+        .home
+        .as_mut()
+        .unwrap()
+        .native_pool
+        .as_mut()
+        .unwrap()
+        .cleanup
+        .as_mut()
+        .unwrap()
+        .members
+        .reverse();
+    assert!(!same_startup_binding(&original, &reordered));
+    let mut absent_receipt = newer;
+    absent_receipt.lifecycle.home.as_mut().unwrap().receipt = None;
+    assert!(!same_startup_binding(&original, &absent_receipt));
+}
+
+#[test]
 fn startup_page_rejects_duplicate_and_foreign_rows() {
     use cma_sandbox_ops::sandbox::reconciliation_checkpoint::startup_page_row;
 
