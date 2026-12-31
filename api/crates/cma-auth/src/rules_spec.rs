@@ -347,6 +347,27 @@ pub open spec fn worker_claim_subject_rule(claims: &WorkerClaims, result: Option
     &&& result is Some ==> result == claims.subject
 }
 
+pub open spec fn worker_provider_action_rule(
+    provider: bool, discovery: Option<Option<&str>>, action: WorkerProviderAction,
+) -> bool {
+    let introspection = discovery matches Some(endpoint) && endpoint is Some;
+    match action {
+        WorkerProviderAction::Discover => provider && discovery is None,
+        WorkerProviderAction::Verify => provider && introspection,
+        WorkerProviderAction::Unavailable => !provider || (discovery is Some && !introspection),
+    }
+}
+
+pub open spec fn worker_provider_response_rule<T>(
+    received: Result<T, WorkerProviderError>, observed: WorkerVerification<T>,
+) -> bool {
+    match observed {
+        WorkerVerification::Verified(original) => received == Ok(original),
+        WorkerVerification::Forbidden => received == Err(WorkerProviderError::Rejected),
+        WorkerVerification::Unavailable => received == Err(WorkerProviderError::Unavailable),
+    }
+}
+
 pub open spec fn worker_provider_binding_rule<T>(
     requested: &str, observed: &str, api_expiry: Option<T>, bound: bool,
 ) -> bool {

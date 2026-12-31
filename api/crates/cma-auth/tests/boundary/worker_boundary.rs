@@ -199,3 +199,34 @@ fn worker_compact_payload_requires_three_nonempty_segments() {
         assert_eq!(worker_compact_payload(parts), None);
     }
 }
+
+#[test]
+fn worker_provider_requires_introspection_after_discovery() {
+    use cma_auth::rules::{worker_provider_action, WorkerProviderAction::*};
+
+    assert_eq!(worker_provider_action(true, None), Discover);
+    assert_eq!(worker_provider_action(false, None), Unavailable);
+    assert_eq!(worker_provider_action(true, Some(Some("/inspect"))), Verify);
+    assert_eq!(worker_provider_action(true, Some(Some(""))), Verify);
+    assert_eq!(worker_provider_action(true, Some(None)), Unavailable);
+    assert_eq!(worker_provider_action(false, Some(Some("/inspect"))), Unavailable);
+}
+
+#[test]
+fn worker_provider_preserves_success_and_separates_failure() {
+    use cma_auth::rules::{worker_provider_response, WorkerProviderError, WorkerVerification};
+
+    let observed = String::from("verified");
+    assert_eq!(
+        worker_provider_response(Ok(observed.clone())),
+        WorkerVerification::Verified(observed)
+    );
+    assert_eq!(
+        worker_provider_response::<String>(Err(WorkerProviderError::Rejected)),
+        WorkerVerification::Forbidden
+    );
+    assert_eq!(
+        worker_provider_response::<String>(Err(WorkerProviderError::Unavailable)),
+        WorkerVerification::Unavailable
+    );
+}

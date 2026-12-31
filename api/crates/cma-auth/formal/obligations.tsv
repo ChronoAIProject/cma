@@ -208,3 +208,5 @@ rules::worker_claim_subject	deciding	statement	Admit only the exact subject of a
 rules::worker_provider_binding	deciding	statement	Provider worker evidence must name the same subject and include an access expiry.	Compare the original requested and verified subjects.	proof	worker_provider_binding_rule
 rules::worker_token_within_budget	deciding	statement	Accept 16384 original worker token bytes at most.	Refuse the next byte above the exact local bound.	proof	worker_token_budget_rule
 rules::worker_compact_payload	deciding	statement	Return the original second segment only from three nonempty segments.	Refuse missing extra or empty segments before decoding.	proof	worker_compact_payload_rule
+rules::worker_provider_action	deciding	statement	Discover only in provider mode and verify with advertised introspection.	Preserve the discover verify and unavailable phases.	proof	worker_provider_action_rule
+rules::worker_provider_response	deciding	statement	Preserve the original verified data or exact authority failure class.	Distinguish explicit rejection from unavailable evidence.	proof	worker_provider_response_rule

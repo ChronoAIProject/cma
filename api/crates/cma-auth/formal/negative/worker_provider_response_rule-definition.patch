@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -365,3 +365,3 @@
+         WorkerVerification::Verified(original) => received == Ok(original),
+-        WorkerVerification::Forbidden => received == Err(WorkerProviderError::Rejected),
++        WorkerVerification::Forbidden => received is Err,
+         WorkerVerification::Unavailable => received == Err(WorkerProviderError::Unavailable),

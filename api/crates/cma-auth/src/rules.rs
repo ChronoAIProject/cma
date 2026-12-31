@@ -591,6 +591,47 @@ pub fn worker_claim_subject<'a>(claims: &WorkerClaims<'a>) -> Option<&'a str> {
     Some(subject)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum WorkerProviderAction {
+    Discover,
+    Verify,
+    Unavailable,
+}
+
+// Rule — Discover only in provider mode and verify only after discovery shows an introspection endpoint.
+#[cfg_attr(verus_keep_ghost, verus_spec(action =>
+    ensures worker_provider_action_rule(provider, discovery, action),
+))]
+pub fn worker_provider_action(
+    provider: bool,
+    discovery: Option<Option<&str>>,
+) -> WorkerProviderAction {
+    match (provider, discovery) {
+        (true, None) => WorkerProviderAction::Discover,
+        (true, Some(Some(_))) => WorkerProviderAction::Verify,
+        _ => WorkerProviderAction::Unavailable,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum WorkerProviderError {
+    Rejected,
+    Unavailable,
+}
+
+// Rule — Keep the original provider success; only an explicit rejection counts as absent authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(observed =>
+    ensures worker_provider_response_rule(received, observed),
+))]
+pub fn worker_provider_response<T>(received: Result<T, WorkerProviderError>) -> WorkerVerification<T> {
+    match received {
+        Ok(original) => WorkerVerification::Verified(original),
+        Err(WorkerProviderError::Rejected) => WorkerVerification::Forbidden,
+        Err(WorkerProviderError::Unavailable) => WorkerVerification::Unavailable,
+    }
+}
+
 // Rule — Provider authority for a worker requires the exact asserted subject and a present access expiry.
 #[cfg_attr(verus_keep_ghost, verus_spec(bound =>
     ensures worker_provider_binding_rule(requested, observed, api_expiry, bound),

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -630,3 +630,3 @@
+         Err(WorkerProviderError::Rejected) => WorkerVerification::Forbidden,
+-        Err(WorkerProviderError::Unavailable) => WorkerVerification::Unavailable,
++        Err(WorkerProviderError::Unavailable) => WorkerVerification::Forbidden,
+     }

@@ -173,4 +173,21 @@ pub fn check_worker_compact_payload(parts: &[&str]) {
     assert((actual is Some ==> parts@.len() == 3 && actual == Some(parts@[1])) && found == Some("middle") && empty is None && absent is None); // checks worker_compact_payload_rule with worker_boundary_client::check_worker_compact_payload in worker_boundary::worker_compact_payload_requires_three_nonempty_segments
 }
 
+pub fn check_worker_provider_action(provider: bool, discovery: Option<Option<&str>>) {
+    let actual = worker_provider_action(provider, discovery);
+    let discover = worker_provider_action(true, None);
+    let verify = worker_provider_action(true, Some(Some("/inspect")));
+    let absent = worker_provider_action(true, Some(None));
+    let other_mode = worker_provider_action(false, Some(Some("/inspect")));
+    assert((actual is Verify ==> provider && (discovery matches Some(endpoint) && endpoint is Some)) && discover is Discover && verify is Verify && absent is Unavailable && other_mode is Unavailable); // checks worker_provider_action_rule with worker_boundary_client::check_worker_provider_action in worker_boundary::worker_provider_requires_introspection_after_discovery
+}
+
+pub fn check_worker_provider_response(received: Result<u64, WorkerProviderError>) {
+    let actual = worker_provider_response(received);
+    let verified = worker_provider_response(Ok(17u64));
+    let rejected = worker_provider_response::<u64>(Err(WorkerProviderError::Rejected));
+    let failure = worker_provider_response::<u64>(Err(WorkerProviderError::Unavailable));
+    assert((actual matches WorkerVerification::Verified(original) ==> received == Ok(original)) && verified == WorkerVerification::Verified(17u64) && rejected is Forbidden && failure is Unavailable); // checks worker_provider_response_rule with worker_boundary_client::check_worker_provider_response in worker_boundary::worker_provider_preserves_success_and_separates_failure
+}
+
 }

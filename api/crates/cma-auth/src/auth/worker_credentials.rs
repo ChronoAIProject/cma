@@ -8,9 +8,10 @@ use super::{
 };
 use crate::rules::{
     runtime_reader_audience_matches, runtime_reader_subject_matches, worker_claim_subject,
-    worker_compact_payload, worker_dispatch, worker_ingress, worker_provider_binding,
-    worker_target, worker_token_within_budget, WorkerAudience, WorkerClaims, WorkerDispatch,
-    WorkerIngress, WorkerRequest, WorkerTarget,
+    worker_compact_payload, worker_dispatch, worker_ingress, worker_provider_action,
+    worker_provider_binding, worker_provider_response, worker_target, worker_token_within_budget,
+    WorkerAudience, WorkerClaims, WorkerDispatch, WorkerIngress, WorkerProviderAction,
+    WorkerProviderError, WorkerRequest, WorkerTarget, WorkerVerification,
 };
 use axum::{
     extract::Request,
@@ -45,7 +46,8 @@ impl VerifiedAuditWriter {
     }
 }
 
-// formal: open — Select the first valid service identity or preserve the typed refusal before dispatch. | worker_http_auth
+// Applies worker_ingress before parsing, worker_target before provider IO, and account standing before inserting any marker.
+// formal: core — Run the selected provider verification under the original timeout and apply the exact identity or refusal. | rules::worker_dispatch
 pub(super) async fn attach(auth: &AuthState, mut request: Request, next: Next) -> Response {
     use crate::request_observation::{Consumer, Resolution};
     let mut observation = Resolution::start(&request, "worker");
@@ -152,7 +154,8 @@ fn rejected(http: &dyn HttpProjection, projection: bool) -> Response {
     ))
 }
 
-// formal: blocked — Verify the provider subject, audit grant and both machine capabilities. | audit_writer::audit_writer_requires_an_exact_grant_in_addition_to_both_capabilities
+// The audit path also applies audit_writer::has_required_grant to the original provider names.
+// formal: core — Obtain provider evidence and apply the exact requirement for both machine capabilities. | rules::worker_permissions_allow
 async fn verify(
     auth: &AuthState,
     token: &str,
@@ -232,23 +235,40 @@ fn audience_matches(claims: &Value, expected: &str) -> bool {
     }
 }
 
+// Applies the provider result and exact access-token subject binding before using active permission evidence.
+// formal: core — Run discovery and verification only as selected by the provider readiness rule. | rules::worker_provider_action
 async fn verified_permissions(
     auth: &AuthState,
     token: &str,
     subject: &str,
 ) -> Result<Option<(SubjectId, Vec<String>)>, ()> {
-    if !matches!(auth.mode, AuthMode::Provider { .. }) {
+    let provider = matches!(auth.mode, AuthMode::Provider { .. });
+    if !matches!(
+        worker_provider_action(provider, None),
+        WorkerProviderAction::Discover
+    ) {
         return Err(());
     }
     let metadata = auth.metadata().await.map_err(|_| ())?;
     // Userinfo alone cannot establish that the exact service JWT was verified.
-    if metadata.introspection_endpoint.is_none() {
+    if !matches!(
+        worker_provider_action(provider, Some(metadata.introspection_endpoint.as_deref())),
+        WorkerProviderAction::Verify
+    ) {
         return Err(());
     }
-    let verified = match identity::verify_subject(auth, &metadata, token).await {
-        Ok(value) => value,
-        Err(super::verification_error::ProviderVerificationError::Rejected(_)) => return Ok(None),
-        Err(_) => return Err(()),
+    let received = identity::verify_subject(auth, &metadata, token)
+        .await
+        .map_err(|error| match error {
+            super::verification_error::ProviderVerificationError::Rejected(_) => {
+                WorkerProviderError::Rejected
+            }
+            _ => WorkerProviderError::Unavailable,
+        });
+    let verified = match worker_provider_response(received) {
+        WorkerVerification::Verified(verified) => verified,
+        WorkerVerification::Forbidden => return Ok(None),
+        WorkerVerification::Unavailable => return Err(()),
     };
     if !worker_provider_binding(subject, verified.subject.as_str(), verified.api_expires_at) {
         return Ok(None);

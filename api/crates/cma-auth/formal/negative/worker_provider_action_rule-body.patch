@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -611,3 +611,3 @@
+         (true, None) => WorkerProviderAction::Discover,
+-        (true, Some(Some(_))) => WorkerProviderAction::Verify,
++        (true, Some(_)) => WorkerProviderAction::Verify,
+         _ => WorkerProviderAction::Unavailable,
