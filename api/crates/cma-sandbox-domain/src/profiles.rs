@@ -6,6 +6,7 @@ pub mod connection_rules;
 mod connections;
 pub mod rules;
 pub mod sandbox;
+pub mod sandbox_admission_checks;
 pub mod validation;
 pub mod workspace;
 

@@ -267,7 +267,10 @@ fn profile_visibility_preserves_literal_tags() {
     ] {
         assert_eq!(visibility.as_str(), tag);
         assert_eq!(serde_json::to_value(visibility).unwrap(), json!(tag));
-        assert_eq!(serde_json::from_value::<ProfileVisibility>(json!(tag)).unwrap(), visibility);
+        assert_eq!(
+            serde_json::from_value::<ProfileVisibility>(json!(tag)).unwrap(),
+            visibility
+        );
     }
     assert!(serde_json::from_value::<ProfileVisibility>(json!("Public")).is_err());
 }
@@ -320,8 +323,8 @@ fn profile_credentials_keep_only_authorized_sorted_services() {
         .into_iter()
         .map(ServiceId::new)
         .collect();
-    let baseline = ["beta", "aardvark", provider.managed, provider.subscription]
-        .map(ServiceId::new);
+    let baseline =
+        ["beta", "aardvark", provider.managed, provider.subscription].map(ServiceId::new);
     assert_eq!(
         content.credential_services(&baseline),
         ["aardvark", "alpha", "beta", provider.managed].map(ServiceId::new)
@@ -330,5 +333,52 @@ fn profile_credentials_keep_only_authorized_sorted_services() {
     assert_eq!(
         content.credential_services(&baseline),
         ["aardvark", "alpha", "beta"].map(ServiceId::new)
+    );
+}
+
+#[test]
+fn sandbox_profile_uses_original_reference_and_environment_rules() {
+    use cma_sandbox_domain::profiles::{
+        EnvironmentVariable, ProfileCapacityBounds, WorkspaceProfileRef,
+    };
+    use cma_types::WorkspaceProfileId;
+
+    let mut content = sandbox_content();
+    let bounds = ProfileCapacityBounds {
+        min_cpu_millis: 100,
+        max_cpu_millis: 200,
+        min_memory_mib: 128,
+        max_memory_mib: 256,
+    };
+    content.workspace_profiles = vec![WorkspaceProfileRef::new(
+        WorkspaceProfileId("workspace".into()),
+        0,
+    )];
+    assert_eq!(
+        content.validate(bounds).unwrap_err().code,
+        "invalid_workspace_profile_reference"
+    );
+    content.workspace_profiles[0].revision = 1;
+    content.environment_variables = (0..65)
+        .map(|i| EnvironmentVariable {
+            name: format!("VALUE_{i}"),
+            value: "value".into(),
+        })
+        .collect();
+    assert_eq!(
+        content.validate(bounds).unwrap_err().code,
+        "too_many_environment_variables"
+    );
+    content.environment_variables.pop();
+    assert!(content.validate(bounds).is_ok());
+    content.environment_variables[1].name = content.environment_variables[0].name.clone();
+    assert_eq!(
+        content.validate(bounds).unwrap_err().code,
+        "duplicate_environment_variable"
+    );
+    content.environment_variables[1].value = "\0".into();
+    assert_eq!(
+        content.validate(bounds).unwrap_err().code,
+        "invalid_environment_value"
     );
 }

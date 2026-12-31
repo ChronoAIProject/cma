@@ -1,0 +1,7 @@
+--- a/src/profiles/sandbox_admission_checks.rs
++++ b/src/profiles/sandbox_admission_checks.rs
+@@ -54,3 +54,3 @@
+         workspace_profiles: profiles.len(),
+-        has_unpublished_reference: profile_has_unpublished_reference(profiles),
++        has_unpublished_reference: false,
+     };

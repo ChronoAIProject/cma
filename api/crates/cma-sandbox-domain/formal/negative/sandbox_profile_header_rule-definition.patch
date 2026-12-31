@@ -1,0 +1,7 @@
+--- a/src/profiles/sandbox_admission_checks_spec.rs
++++ b/src/profiles/sandbox_admission_checks_spec.rs
+@@ -15,3 +15,3 @@
+ ) -> bool {
+-    sandbox_capacity_rule(bounds, SandboxCapacity {
++    refusal is None || sandbox_capacity_rule(bounds, SandboxCapacity {
+         cpu_millis,
