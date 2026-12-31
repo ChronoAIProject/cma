@@ -12,8 +12,8 @@ fn policy() -> HomeVolumePolicy {
         mode: HomeVolumeMode::LegacySnapshot,
         storage_class: "standard".into(),
         capacity_gib: 20,
-        template_name: String::new(),
-        template_generation: String::new(),
+        template_name: "template-a".into(),
+        template_generation: "generation-a".into(),
     }
 }
 
