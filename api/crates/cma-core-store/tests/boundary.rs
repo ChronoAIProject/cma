@@ -824,3 +824,6 @@ mod recovery_carrier_scalars;
 
 #[path = "boundary/recovery_carrier_fields.rs"]
 mod recovery_carrier_fields;
+
+#[path = "boundary/recovery_carrier_discriminators.rs"]
+mod recovery_carrier_discriminators;
