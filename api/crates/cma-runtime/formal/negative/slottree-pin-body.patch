@@ -1,0 +1,5 @@
+--- a/src/slot_custody/tree_plan.rs
++++ b/src/slot_custody/tree_plan.rs
+@@ -160,1 +160,1 @@
+-    if tree_pinned_start(expected, observed) {
++    if !tree_pinned_start(expected, observed) {

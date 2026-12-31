@@ -1,0 +1,5 @@
+--- a/src/slot_custody/tree_plan.rs
++++ b/src/slot_custody/tree_plan.rs
+@@ -92,1 +92,1 @@
+-        before.checked_add(1)
++        before.checked_add(2)

@@ -1,0 +1,5 @@
+--- a/src/slot_custody/tree_plan.rs
++++ b/src/slot_custody/tree_plan.rs
+@@ -79,1 +79,1 @@
+-        Ok(current) => parent_started.is_some() && current == parent_started,
++        Ok(_) => true,

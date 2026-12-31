@@ -1,0 +1,5 @@
+--- a/src/slot_custody/tree_plan_spec.rs
++++ b/src/slot_custody/tree_plan_spec.rs
+@@ -81,1 +81,1 @@
+-    &&& retained matches Some(current) ==> current == pin
++    &&& true

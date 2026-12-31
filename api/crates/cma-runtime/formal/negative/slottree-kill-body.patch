@@ -1,0 +1,5 @@
+--- a/src/slot_custody/tree_plan.rs
++++ b/src/slot_custody/tree_plan.rs
+@@ -139,1 +139,1 @@
+-    [kill]
++    [0]

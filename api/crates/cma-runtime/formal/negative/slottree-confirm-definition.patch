@@ -1,0 +1,5 @@
+--- a/src/slot_custody/tree_plan_spec.rs
++++ b/src/slot_custody/tree_plan_spec.rs
+@@ -34,1 +34,1 @@
+-    keep <==> (parent_started is Some && observed == Ok(parent_started))
++    true

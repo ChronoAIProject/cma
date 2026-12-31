@@ -1,0 +1,5 @@
+--- a/src/slot_custody/tree_plan.rs
++++ b/src/slot_custody/tree_plan.rs
+@@ -123,1 +123,1 @@
+-        Some(None) => TreeClose::Escalate,
++        Some(None) => TreeClose::CheckDeadline,

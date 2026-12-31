@@ -6,18 +6,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::time::{Duration, Instant};
 
-use super::{EXIT_CLOSED, EXIT_NOT_EMPTIED};
 use crate::writer_process::ProcessRecord;
-
-/// A process below the custodian, with the parent that made it a member.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Member {
-    pub(super) pid: i32,
-    pub(super) started: u64,
-    pub(super) parent: i32,
-    /// `None` for a direct child of the custodian.
-    pub(super) parent_started: Option<u64>,
-}
+pub(super) use cma_runtime::slot_tree_plan::Member;
+use cma_runtime::slot_tree_plan::{
+    tree_candidate, tree_complete, tree_grace_pause, tree_grace_signals, tree_grace_step,
+    tree_grace_wake, tree_kill_signal, tree_kill_step, tree_member, tree_parent,
+    tree_parent_confirmed, tree_pin_if_current, tree_signal_count, tree_signal_succeeded,
+    TreeClose, TreeGraceWake, TreeParent,
+};
 
 /// Every process below `root` in one snapshot, each after its parent.
 ///
@@ -25,30 +21,26 @@ pub(super) struct Member {
 /// exact. A deeper process joins only through a member that is not younger
 /// than itself: a parent PID recycled before the scan read that parent could
 /// otherwise adopt an unrelated older process.
+// formal: core — Retain only reachable descendants with the checked parent identity. | slot_tree_plan::tree_member
 pub(super) fn subtree(table: &BTreeMap<i32, ProcessRecord>, root: i32) -> Vec<Member> {
     let mut known = BTreeMap::from([(root, None::<u64>)]);
     let mut members = Vec::new();
     loop {
         let before = members.len();
         for (&pid, record) in table {
-            if pid <= 1 || known.contains_key(&pid) {
+            // The snapshot's retained key is the observed process membership.
+            if !tree_candidate(pid, known.get_key_value(&pid).map(|(key, _)| *key)) {
                 continue;
             }
-            let Some(&parent_started) = known.get(&record.parent) else {
-                continue;
-            };
-            if parent_started.is_some_and(|started| started > record.started) {
-                continue;
+            let parent = known
+                .get_key_value(&record.parent)
+                .map(|(key, stamp)| (*key, *stamp));
+            if let Some(member) = tree_member(pid, record.started, record.parent, parent) {
+                known.insert(member.pid, Some(member.started));
+                members.push(member);
             }
-            known.insert(pid, Some(record.started));
-            members.push(Member {
-                pid,
-                started: record.started,
-                parent: record.parent,
-                parent_started,
-            });
         }
-        if members.len() == before {
+        if tree_complete(before, members.len()) {
             return members;
         }
     }
@@ -68,6 +60,7 @@ pub(super) trait ProcessControl {
 /// Send `signals` in order to `pid` only while it is the process that
 /// started at `started`. The pin fixes the receiver before the start time is
 /// read again, so a PID recycled after the snapshot is never signalled.
+// formal: core — Check the pinned PID's observed start time before any signal. | slot_tree_plan::tree_pin_if_current
 pub(super) fn signal_pinned<C: ProcessControl>(
     control: &mut C,
     pid: i32,
@@ -77,9 +70,10 @@ pub(super) fn signal_pinned<C: ProcessControl>(
     let Some(pin) = control.pin(pid)? else {
         return Ok(false);
     };
-    if control.started(pid)? != Some(started) {
+    let observed = control.started(pid)?;
+    let Some(pin) = tree_pin_if_current(pin, started, observed) else {
         return Ok(false);
-    }
+    };
     for &signal in signals {
         if !control.send(&pin, signal)? {
             return Ok(false);
@@ -92,6 +86,7 @@ pub(super) fn signal_pinned<C: ProcessControl>(
 /// deeper member is kept only while its parent still has the observed start
 /// time: that parent then held its PID from before the member's record was
 /// read. Returns the number of processes signalled.
+// formal: core — Check each retained parent and count only successful delivery to its matching process. | slot_tree_plan::tree_parent
 pub(super) fn signal_members<C: ProcessControl>(
     control: &mut C,
     root: i32,
@@ -101,22 +96,21 @@ pub(super) fn signal_members<C: ProcessControl>(
     let mut kept = BTreeSet::from([root]);
     let mut signalled = 0;
     for member in members {
-        if !kept.contains(&member.parent) {
-            continue;
-        }
-        if let Some(parent_started) = member.parent_started {
-            let parent = control.started(member.parent);
-            if !matches!(parent, Ok(Some(started)) if started == parent_started) {
-                continue;
+        match tree_parent(member, kept.get(&member.parent).copied()) {
+            TreeParent::Exclude => continue,
+            TreeParent::Retain => {}
+            TreeParent::Observe(parent) => {
+                let observed = control.started(parent);
+                if !tree_parent_confirmed(member.parent_started, observed) {
+                    continue;
+                }
             }
         }
         kept.insert(member.pid);
-        if matches!(
-            signal_pinned(control, member.pid, member.started, signals),
-            Ok(true)
-        ) {
-            signalled += 1;
-        }
+        let delivered = signal_pinned(control, member.pid, member.started, signals);
+        // Each successful result comes from a distinct position in this slice.
+        signalled = tree_signal_count(signalled, tree_signal_succeeded(delivered))
+            .expect("a success count fits the observed members slice");
     }
     signalled
 }
@@ -142,29 +136,49 @@ pub(super) struct Bounds {
 /// continues and terminates every member, then waits up to the grace period.
 /// Kill rounds then repeat, because a member can fork between a snapshot and
 /// its signal, until no child remains or the bound passes.
+// formal: core — Send the checked grace and kill phases until reaping or the exact deadline. | slot_tree_plan::tree_kill_step
 pub(super) fn close(tree: &mut impl Tree, graceful: bool, bounds: &Bounds) -> i32 {
-    if graceful {
-        tree.signal(&[libc::SIGCONT, libc::SIGTERM]);
+    // signal(7) defines the native resume, terminate and kill effects.
+    if let Some(signals) = tree_grace_signals(graceful, libc::SIGCONT, libc::SIGTERM) {
+        tree.signal(&signals);
         let deadline = Instant::now() + bounds.grace;
         loop {
-            if tree.reap() {
-                return EXIT_CLOSED;
+            let empty = tree.reap();
+            if let TreeClose::Exited(status) = tree_grace_step::<Duration>(empty, None) {
+                return status;
             }
             let now = Instant::now();
-            if now >= deadline || tree.pause(deadline - now) {
-                break;
+            let remaining = deadline.checked_duration_since(now).and_then(|period| {
+                tree_grace_pause(period.as_secs(), period.subsec_nanos())
+                    .map(|(seconds, nanos)| Duration::new(seconds, nanos))
+            });
+            match tree_grace_step(false, Some(remaining)) {
+                TreeClose::Pause(period) => {
+                    if matches!(tree_grace_wake(tree.pause(period)), TreeGraceWake::Escalate) {
+                        break;
+                    }
+                }
+                TreeClose::Escalate => break,
+                _ => unreachable!("the grace deadline was just observed"),
             }
         }
     }
     let deadline = Instant::now() + bounds.kill;
     loop {
-        tree.signal(&[libc::SIGKILL]);
-        if tree.reap() {
-            return EXIT_CLOSED;
+        tree.signal(&tree_kill_signal(libc::SIGKILL));
+        let empty = tree.reap();
+        if let TreeClose::Exited(status) = tree_kill_step(empty, None, bounds.poll) {
+            return status;
         }
-        if Instant::now() >= deadline {
-            return EXIT_NOT_EMPTIED;
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .map(|period| (period.as_secs(), period.subsec_nanos()));
+        match tree_kill_step(false, Some(remaining), bounds.poll) {
+            TreeClose::Exited(status) => return status,
+            TreeClose::Pause(period) => {
+                tree.pause(period);
+            }
+            _ => unreachable!("the kill deadline was just observed"),
         }
-        tree.pause(bounds.poll);
     }
 }

@@ -1943,3 +1943,5 @@ mod desktop_supervision_plan;
 mod slot_purge_plan;
 #[path = "boundary/slot_custody_plan.rs"]
 mod slot_custody_plan;
+#[path = "boundary/slot_tree_plan.rs"]
+mod slot_tree_plan;

@@ -1,0 +1,5 @@
+--- a/src/slot_custody/tree_plan.rs
++++ b/src/slot_custody/tree_plan.rs
+@@ -68,1 +68,1 @@
+-        Some(_) => TreeParent::Observe(member.parent),
++        Some(_) => TreeParent::Observe(member.pid),

@@ -1,0 +1,5 @@
+--- a/src/slot_custody/tree_plan_spec.rs
++++ b/src/slot_custody/tree_plan_spec.rs
+@@ -49,1 +49,1 @@
+-    &&& plan matches Some(signals) ==> signals@[0] == resume && signals@[1] == term
++    &&& true

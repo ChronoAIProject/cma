@@ -1,0 +1,5 @@
+--- a/src/slot_custody/tree_plan.rs
++++ b/src/slot_custody/tree_plan.rs
+@@ -130,1 +130,1 @@
+-    if seconds == 0 && nanos == 0 {
++    if seconds == 0 {

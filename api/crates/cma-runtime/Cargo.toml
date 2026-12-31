@@ -1919,6 +1919,48 @@ items = [
     "slot_custody_plan::CustodianReap::Refuse",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select verified process-tree membership, signalling and bounded close."
+items = [
+    "slot_tree_plan",
+    "slot_tree_plan::tree_candidate",
+    "slot_tree_plan::Member",
+    "slot_tree_plan::tree_member",
+    "slot_tree_plan::tree_complete",
+    "slot_tree_plan::tree_pinned_start",
+    "slot_tree_plan::TreeParent",
+    "slot_tree_plan::tree_parent",
+    "slot_tree_plan::tree_parent_confirmed",
+    "slot_tree_plan::tree_signal_succeeded",
+    "slot_tree_plan::tree_signal_count",
+    "slot_tree_plan::tree_grace_signals",
+    "slot_tree_plan::TreeClose",
+    "slot_tree_plan::tree_grace_step",
+    "slot_tree_plan::tree_grace_pause",
+    "slot_tree_plan::tree_kill_signal",
+    "slot_tree_plan::tree_kill_step",
+    "slot_tree_plan::tree_pin_if_current",
+    "slot_tree_plan::tree_grace_wake",
+    "slot_tree_plan::TreeGraceWake",
+    "slot_tree_plan::Member::pid",
+    "slot_tree_plan::Member::started",
+    "slot_tree_plan::Member::parent",
+    "slot_tree_plan::Member::parent_started",
+    "slot_tree_plan::TreeParent::Exclude",
+    "slot_tree_plan::TreeParent::Retain",
+    "slot_tree_plan::TreeParent::Observe",
+    "slot_tree_plan::TreeParent::Observe::0",
+    "slot_tree_plan::TreeClose::Exited",
+    "slot_tree_plan::TreeClose::Exited::0",
+    "slot_tree_plan::TreeClose::CheckDeadline",
+    "slot_tree_plan::TreeClose::Pause",
+    "slot_tree_plan::TreeClose::Pause::0",
+    "slot_tree_plan::TreeClose::Escalate",
+    "slot_tree_plan::TreeGraceWake::Escalate",
+    "slot_tree_plan::TreeGraceWake::Continue",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep control-plane storage, Agent Manager public traffic, provider-specific transcript interpretation, and domain admission outside the supervisor."

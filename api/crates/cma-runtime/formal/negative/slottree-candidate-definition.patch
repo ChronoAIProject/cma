@@ -1,0 +1,5 @@
+--- a/src/slot_custody/tree_plan_spec.rs
++++ b/src/slot_custody/tree_plan_spec.rs
+@@ -4,1 +4,1 @@
+-    candidate <==> (pid > 1 && member != Some(pid))
++    true

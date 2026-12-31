@@ -1,0 +1,5 @@
+--- a/src/slot_custody/tree_plan_spec.rs
++++ b/src/slot_custody/tree_plan_spec.rs
+@@ -63,1 +63,1 @@
+-    &&& pause matches Some(duration) ==> duration == (seconds, nanos)
++    &&& true

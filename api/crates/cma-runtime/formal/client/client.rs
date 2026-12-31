@@ -1195,3 +1195,4 @@ mod desktop_legacy_plan_client;
 mod desktop_supervision_plan_client;
 mod slot_purge_plan_client;
 mod slot_custody_plan_client;
+mod slot_tree_plan_client;

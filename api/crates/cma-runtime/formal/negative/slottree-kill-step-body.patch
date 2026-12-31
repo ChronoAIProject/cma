@@ -1,0 +1,5 @@
+--- a/src/slot_custody/tree_plan.rs
++++ b/src/slot_custody/tree_plan.rs
+@@ -153,1 +153,1 @@
+-        Some(None | Some((0, 0))) => TreeClose::Exited(EXIT_NOT_EMPTIED),
++        Some(None | Some((0, 0))) => TreeClose::Exited(EXIT_CLOSED),

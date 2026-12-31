@@ -64,3 +64,5 @@ pub mod desktop_supervision_plan;
 pub mod slot_purge_plan;
 #[path = "slot_custody/custody_plan.rs"]
 pub mod slot_custody_plan;
+#[path = "slot_custody/tree_plan.rs"]
+pub mod slot_tree_plan;

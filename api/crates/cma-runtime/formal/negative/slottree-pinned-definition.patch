@@ -1,0 +1,5 @@
+--- a/src/slot_custody/tree_plan_spec.rs
++++ b/src/slot_custody/tree_plan_spec.rs
+@@ -24,1 +24,1 @@
+-    same <==> observed == Some(expected)
++    true

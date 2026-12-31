@@ -1,0 +1,5 @@
+--- a/src/slot_custody/tree_plan_spec.rs
++++ b/src/slot_custody/tree_plan_spec.rs
+@@ -56,1 +56,1 @@
+-        &&& remaining == Some(None) ==> action is Escalate
++        &&& true

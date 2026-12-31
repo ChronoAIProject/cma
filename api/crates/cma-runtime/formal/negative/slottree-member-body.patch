@@ -1,0 +1,5 @@
+--- a/src/slot_custody/tree_plan.rs
++++ b/src/slot_custody/tree_plan.rs
+@@ -34,1 +34,1 @@
+-        Some((_, Some(prior))) if prior > started => None,
++        Some((_, Some(prior))) if prior >= started => None,

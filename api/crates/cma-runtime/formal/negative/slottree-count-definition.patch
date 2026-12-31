@@ -1,0 +1,5 @@
+--- a/src/slot_custody/tree_plan_spec.rs
++++ b/src/slot_custody/tree_plan_spec.rs
+@@ -44,1 +44,1 @@
+-    &&& total matches Some(after) ==> after as int == count
++    &&& true

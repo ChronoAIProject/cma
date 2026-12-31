@@ -1,0 +1,5 @@
+--- a/src/slot_custody/tree_plan_spec.rs
++++ b/src/slot_custody/tree_plan_spec.rs
+@@ -74,1 +74,1 @@
+-        &&& (remaining == Some(None) || remaining == Some(Some((0u64, 0u32)))) ==> action == TreeClose::Exited(70)
++        &&& true

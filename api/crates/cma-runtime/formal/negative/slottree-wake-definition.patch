@@ -1,0 +1,5 @@
+--- a/src/slot_custody/tree_plan_spec.rs
++++ b/src/slot_custody/tree_plan_spec.rs
+@@ -85,1 +85,1 @@
+-    (action is Escalate) <==> interrupted
++    true
