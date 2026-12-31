@@ -1,0 +1,6 @@
+--- a/src/sandbox/store/memory/transactions/pause_logs.rs
++++ b/src/sandbox/store/memory/transactions/pause_logs.rs
+@@ -33,3 +33,2 @@
+     }
+-    logs.push(status);
+     logs

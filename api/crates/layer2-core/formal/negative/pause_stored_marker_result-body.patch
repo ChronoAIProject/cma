@@ -1,0 +1,8 @@
+--- a/src/sandbox/store/memory/transactions/pause_marker.rs
++++ b/src/sandbox/store/memory/transactions/pause_marker.rs
+@@ -58,4 +58,4 @@
+         current.phase,
++        current.deadline_ms,
+         current.until_ms,
+-        current.deadline_ms,
+         now_ms,

@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_marker_spec.rs
++++ b/src/sandbox/store/memory/transactions/pause_marker_spec.rs
+@@ -32,3 +32,3 @@
+     if exact {
+-        result == Some(match stored {
++        result is None || result == Some(match stored {
+             Some(cause) => cause,

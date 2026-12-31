@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_authority_spec.rs
++++ b/src/sandbox/store/memory/transactions/pause_authority_spec.rs
+@@ -64,3 +64,3 @@
+         } else {
+-            result is StaleFence
++            result is StaleFence || result is Missing
+         },

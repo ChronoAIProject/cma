@@ -1,4 +1,4 @@
-use super::super::lifecycle_command::memory_lifecycle_lease;
+use super::super::lifecycle_command::{memory_lifecycle_lease, memory_lifecycle_lease_at};
 use super::*;
 
 use crate::now_rfc3339;
@@ -322,7 +322,7 @@ pub(super) fn sandbox_agents(
         .collect()
 }
 
-fn newest_agent_log<'a>(
+pub(super) fn newest_agent_log<'a>(
     state: &'a State,
     agent: &Agent,
 ) -> Result<Option<&'a AgentLogEntry>, SandboxStoreError> {
@@ -370,7 +370,12 @@ pub(super) fn persist_application(
         expected_revision,
         *sandbox
     )?;
-    append_sandbox_event(&mut candidate, &id, appended_at, event)?;
+    append_sandbox_event(&mut candidate, &id, appended_at.clone(), event)?;
+    let previous = state
+        .sandboxes
+        .get(&id)
+        .ok_or(SandboxStoreError::NotFound)?;
+    super::transactions::pause_parking::stage_admission(&mut candidate, previous, &appended_at)?;
     *state = candidate;
     Ok(SandboxMaintenanceOutcome::Scheduled)
 }
@@ -382,7 +387,11 @@ fn plan_inactivity_pause(
     proved_empty: bool,
 ) -> Result<SandboxMaintenanceApplication, SandboxStoreError> {
     apply_proved_inactivity_pause(current, activities, request, proved_empty, || {
-        memory_lifecycle_lease(current, MajorOpKind::PauseSandbox, &request.requested_at)
+        memory_lifecycle_lease_at(
+            current,
+            MajorOpKind::PauseSandbox,
+            super::transactions::store_clock_ms()?,
+        )
     })
 }
 

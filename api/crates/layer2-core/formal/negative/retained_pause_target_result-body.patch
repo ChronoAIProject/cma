@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_authority.rs
++++ b/src/sandbox/store/memory/transactions/pause_authority.rs
+@@ -68,3 +68,3 @@
+         boot: runtime.boot?,
+-        generation: runtime.generation?,
++        generation: runtime.generation? / 2,
+         home: home?,
