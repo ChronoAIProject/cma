@@ -59,3 +59,39 @@ pub(in crate::link) async fn acknowledge_prefix(
         terminal,
     )
 }
+
+#[test]
+fn conversation_owner_header_preserves_cardinality_and_refusal() {
+    use axum::http::HeaderValue;
+    use cma_runtime_wire::owner_protocol::{TransportOwner, OWNER_HEADER};
+
+    let mut headers = HeaderMap::new();
+    assert_eq!(ownership_header(&headers).unwrap(), None);
+
+    const OWNER: &str = "eyJwcm90b2NvbCI6MSwiYWdlbnRfaWQiOiJhZ2VudC1kZW1vIiwiaW5zdGFuY2VfaWQiOiJtYW5hZ2VyLWRlbW8iLCJlcG9jaCI6N30";
+    headers.append(OWNER_HEADER, HeaderValue::from_static(OWNER));
+    assert_eq!(
+        ownership_header(&headers).unwrap(),
+        Some(TransportOwner {
+            protocol: 1,
+            agent_id: "agent-demo".into(),
+            instance_id: "manager-demo".into(),
+            epoch: 7,
+        })
+    );
+
+    headers.append(OWNER_HEADER, HeaderValue::from_static(OWNER));
+    let duplicate = ownership_header(&headers).unwrap_err();
+    assert_eq!(duplicate.code, "manager_ownership_invalid");
+    assert_eq!(duplicate.detail, "invalid ownership header");
+    assert!(!duplicate.retryable);
+
+    for raw in [b"invalid%".as_slice(), &[0x80u8]] {
+        headers.clear();
+        headers.append(OWNER_HEADER, HeaderValue::from_bytes(raw).unwrap());
+        let malformed = ownership_header(&headers).unwrap_err();
+        assert_eq!(malformed.code, "manager_ownership_invalid");
+        assert_eq!(malformed.detail, "invalid ownership header");
+        assert!(!malformed.retryable);
+    }
+}
