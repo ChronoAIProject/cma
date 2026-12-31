@@ -100,7 +100,14 @@ async fn http_refresh_distinguishes_retry_hint_and_body_bounds() {
             ..Config::new(Duration::from_secs(30), 1)
         };
         assert_eq!(config.cooldown, Duration::from_secs(5));
-        let cache = Cache::new_with_retry_after(config, parse, identity, read_retry_hint).unwrap();
+        let cache = Cache::new_with_timeout_and_retry_after(
+            config,
+            parse,
+            identity,
+            Duration::from_secs(3),
+            read_retry_hint,
+        )
+        .unwrap();
         let (url, server) = serve_once(reply, false).await;
         let outcome = cache
             .keys_for(&url, "retained")
@@ -111,10 +118,11 @@ async fn http_refresh_distinguishes_retry_hint_and_body_bounds() {
         server.await.unwrap();
     }
 
-    let cache = Cache::new_with_retry_after(
+    let cache = Cache::new_with_timeout_and_retry_after(
         Config::new(Duration::from_secs(30), 1),
         parse,
         identity,
+        Duration::from_secs(3),
         read_retry_hint,
     )
     .unwrap();

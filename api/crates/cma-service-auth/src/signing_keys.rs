@@ -204,7 +204,6 @@ impl<K: KeySet, E: Clone + Send + Sync + 'static> Cache<K, E> {
     ) -> Result<Self, reqwest::Error> {
         Self::http(config, parse, transport_error, total_timeout, None)
     }
-    // formal: no decision — Forward the hint parser and the fixed total timeout.
     pub fn new_with_retry_after(
         config: Config,
         parse: fn(&[u8]) -> Result<K, E>,
