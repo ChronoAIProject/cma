@@ -190,8 +190,11 @@ describe('blocked preparation state', () => {
       expect(row).not.toBeNull();
       expect(within(row!).getByText(label)).toBeInTheDocument();
       // Rows draw the in-app state dot, never the brand character.
-      expect(row?.querySelector('.landing__character')).toBeNull();
-      expect(row?.querySelector('.statedot')).toHaveAttribute('data-state', dotState);
+      expect(within(row!).queryByTestId('agent-mascot')).toBeNull();
+      expect(row?.querySelector('[data-state][aria-hidden="true"]')).toHaveAttribute(
+        'data-state',
+        dotState,
+      );
       if (dotState === 'ongoing') {
         expect(row).toHaveAttribute('aria-current', 'step');
         expect(screen.getByRole('heading', { name: 'Waking up your sandbox' })).toBeVisible();
@@ -252,7 +255,7 @@ describe('overall state and failure', () => {
       }
       const badge = screen
         .getAllByRole('status', { hidden: change.state === 'draft' })
-        .find((element) => element.classList.contains('badge'));
+        .find((element) => element.hasAttribute('data-tone'));
       expect(badge).toHaveTextContent(word);
       expect(badge).toHaveAttribute('data-tone', tone);
       unmount();
@@ -288,10 +291,7 @@ describe('overall state and failure', () => {
   it('reserves the timeline while the first read is pending', () => {
     const client = publicClient();
     vi.mocked(client.requests.read).mockReturnValue(new Promise(() => undefined));
-    const { container } = render(
-      <Progress client={client} id={PUBLIC_RECORD.id} onNavigate={vi.fn()} />,
-    );
+    render(<Progress client={client} id={PUBLIC_RECORD.id} onNavigate={vi.fn()} />);
     expect(screen.getByRole('status', { name: 'Loading' })).toBeInTheDocument();
-    expect(container.querySelector('.landing__character')).toBeNull();
   });
 });

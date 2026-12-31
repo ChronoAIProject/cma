@@ -4,7 +4,6 @@ import { useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { stubHorizontalStripLayout } from '../test/horizontalStrip';
 import { SandboxTabs } from './SandboxTabs';
-import styles from './SandboxTabs.module.css';
 import type { SandboxTab } from './sandboxTabRoute';
 
 afterEach(() => {
@@ -115,7 +114,7 @@ it('reveals the selected tab on external selection, keyboard navigation, and nar
     },
   );
   const layout = stubHorizontalStripLayout({
-    containerSelector: `.${styles['sandbox-tabs__list']}`,
+    containerSelector: '[role="tablist"]',
     left: 16,
     clientWidth: 333,
     itemWidths: {

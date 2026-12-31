@@ -184,13 +184,13 @@ describe('three provisioning phases', () => {
 
 describe('state dots', () => {
   const dot = (element: HTMLElement) =>
-    element.querySelector('.statedot')?.getAttribute('data-state');
-  const word = (element: HTMLElement) => element.querySelector('.public-step__state');
+    element.querySelector('[data-state][aria-hidden="true"]')?.getAttribute('data-state');
+  const word = (element: HTMLElement) => element.querySelector('h2 + span');
 
   it('pairs a completed step with a decorative check and a visible word', () => {
     render(<LaunchProgress record={prepared} />);
     const row = rows()[0]!;
-    expect(row.querySelector('.public-step__icon[aria-hidden="true"] svg')).toBeInTheDocument();
+    expect(row.querySelector('[aria-hidden="true"] svg')).toBeInTheDocument();
     expect(word(row)).toHaveTextContent('Done');
   });
 
@@ -211,7 +211,7 @@ describe('state dots', () => {
       expect(dot(row)).toBe(state);
       expect(word(row)).toHaveTextContent(label);
       expect(word(row)?.getAttribute('data-tone')).toBe(tone);
-      expect(row.querySelector('.landing__character')).toBeNull();
+      expect(within(row).queryByTestId('agent-mascot')).toBeNull();
     },
   );
 

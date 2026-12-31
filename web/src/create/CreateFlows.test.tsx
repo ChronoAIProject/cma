@@ -242,7 +242,7 @@ it('creates a Workspace inside the selected active Sandbox with its reviewed set
       onClose={vi.fn()}
     />,
   );
-  await screen.findByText('Atlas', { selector: '.picker__value' });
+  await screen.findByText('Atlas', { selector: 'button *' });
   await user.click(screen.getByRole('checkbox', { name: 'I trust this profile' }));
   await user.click(screen.getByRole('button', { name: 'Create workspace' }));
   expect(createWorkspace).toHaveBeenCalledWith(

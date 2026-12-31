@@ -48,7 +48,7 @@ it('keeps supported controls in the footer and announces the default ref', () =>
   render(<Composer url={repo} supported />);
   const edit = screen.getByRole('button', { name: 'owner/fixture' });
   expect(edit).toHaveAccessibleDescription('default');
-  expect(edit.closest('.task-home__footer')).toBeInTheDocument();
+  expect(edit.closest('[data-repository-controls]')).toBeInTheDocument();
 });
 
 it('keeps the retained repository notice above the footer and removes only its context', async () => {
@@ -56,7 +56,7 @@ it('keeps the retained repository notice above the footer and removes only its c
   render(<Composer url={repo} supported={false} onRemove={callback} />);
   const remove = screen.getByRole('button', { name: 'Remove repository' });
   expect(remove).toHaveAccessibleDescription(/owner\/fixture · default.*unavailable/);
-  const footer = within(remove.closest<HTMLElement>('.task-home__footer')!);
+  const footer = within(remove.closest<HTMLElement>('[data-repository-controls]')!);
   expect(footer.queryByText(/unavailable/)).not.toBeInTheDocument();
   expect(footer.queryByRole('button', { name: 'owner/fixture' })).not.toBeInTheDocument();
   await userEvent.click(remove);

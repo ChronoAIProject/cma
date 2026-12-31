@@ -189,7 +189,7 @@ it('retains shared tasks on a transient refresh failure, disables stale navigati
   const retained = screen.getByRole('treeitem', { name: /^Shared research/ });
   expect(retained).toBeVisible();
   expect(retained).toHaveAttribute('aria-disabled', 'true');
-  expect(retained.querySelector('.statedot')).toBeNull();
+  expect(retained.querySelector('[data-state]')).toBeNull();
   retained.focus();
   await user.keyboard('{Enter}');
   expect(onNavigate).not.toHaveBeenCalled();

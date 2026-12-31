@@ -87,7 +87,7 @@ it('keeps the recorded stage and request time without ticking or promising conti
   );
   await tick();
   expect(
-    screen.getByText('Update needs attention', { selector: '.lifecycle-progress__stage' }),
+    screen.getByText('Update needs attention', { selector: '[aria-live="polite"]' }),
   ).toBeVisible();
   expect(screen.getByText('Last confirmed stage')).toBeInTheDocument();
   expect(screen.queryByText('In progress')).not.toBeInTheDocument();

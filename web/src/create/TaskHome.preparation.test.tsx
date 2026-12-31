@@ -55,7 +55,7 @@ it('renders one preparation host and keeps the original request separate from a 
   expect(screen.queryByText('Task request')).not.toBeInTheDocument();
   expect(screen.getByRole('region', { name: 'Original request' }).textContent).toBe(request);
   expect(screen.getAllByText('Setup details')).toHaveLength(1);
-  expect(document.querySelectorAll('.agent-mascot__artwork')).toHaveLength(1);
+  expect(screen.getAllByTestId('agent-mascot')).toHaveLength(1);
   fireEvent.change(input, { target: { value: followup } });
   fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
   fireEvent.keyDown(input, { key: 'Enter', metaKey: true });

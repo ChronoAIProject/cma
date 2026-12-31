@@ -143,9 +143,15 @@ describe('Trigger publisher flow', () => {
       const link = await within(
         screen.getByRole('navigation', { name: 'Your Triggers' }),
       ).findByRole('link', { name: /trureturing/ });
-      expect(within(link).getByText(word).closest('.badge')).toHaveAttribute('data-tone', tone);
+      expect(within(link).getByText(word).closest('[data-tone]')).toHaveAttribute(
+        'data-tone',
+        tone,
+      );
       const header = screen.getByRole('heading', { name: 'Triggers' }).closest('header')!;
-      expect(within(header).getByText(word).closest('.badge')).toHaveAttribute('data-tone', tone);
+      expect(within(header).getByText(word).closest('[data-tone]')).toHaveAttribute(
+        'data-tone',
+        tone,
+      );
       expect(within(link).queryByText(availability)).not.toBeInTheDocument();
     },
   );
@@ -159,7 +165,7 @@ describe('Trigger publisher flow', () => {
       name: /trureturing/,
     });
     const header = screen.getByRole('heading', { name: 'Triggers' }).closest('header')!;
-    expect(header.querySelector('.badge')).toBeNull();
+    expect(header.querySelector('[data-tone]')).toBeNull();
   });
 
   it('reports a list that could not be read as an alert with Try again', async () => {
