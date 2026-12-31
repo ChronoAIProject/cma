@@ -1,5 +1,6 @@
 use cma_sandbox_contract::agent_provider::ModelConnectionServices;
-use cma_sandbox_domain::profiles::connection_rules::{integration_service_names, provider_service};
+use cma_sandbox_domain::profiles::connection_rules::{append_profile_model_requirement, integration_service_names, provider_service};
+use cma_sandbox_domain::profiles::ModelAccess;
 use cma_types::ServiceId;
 use vstd::prelude::*;
 
@@ -43,6 +44,18 @@ pub fn check_integration_service_names(
 
     }
     assert(selected@.len() == 2 && selected@[0].0@ == scope.0@ && selected@[1].0@ == scope.0@); // checks integration_service_projection with profile_connections_client::check_integration_service_names in profile_snapshot_boundary::profile_integration_filters_provider_without_reordering
+}
+
+
+pub fn check_profile_model_requirement(
+    mut services: Vec<ServiceId>,
+    access: ModelAccess,
+    provider: ModelConnectionServices,
+) {
+    let ghost original = services@;
+    let ghost expected = if access is OwnCredentials { provider.subscription@ } else { provider.managed@ };
+    append_profile_model_requirement(&mut services, access, provider);
+    assert(services@.len() == original.len() + 1 && services@.take(original.len() as int) =~= original && services@.last().0@ == expected); // checks profile_model_requirement_added with profile_connections_client::check_profile_model_requirement in profile_snapshot_boundary::profile_connections_append_the_exact_provider
 }
 
 } // verus!

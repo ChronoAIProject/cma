@@ -234,3 +234,25 @@ fn profile_integration_filters_provider_without_reordering() {
         ["second", "first", "second"].map(ServiceId::new)
     );
 }
+
+#[test]
+fn profile_connections_append_the_exact_provider() {
+    use cma_sandbox_domain::profiles::ModelAccess;
+    use cma_types::ServiceId;
+
+    let mut content = sandbox_content();
+    let provider = content.agent_provider.connection_services();
+    content.service_scopes = ["second", provider.managed, "first", "second"]
+        .into_iter()
+        .map(ServiceId::new)
+        .collect();
+    assert_eq!(
+        content.connection_services(),
+        ["second", "first", "second", provider.managed].map(ServiceId::new)
+    );
+    content.model_access = ModelAccess::OwnCredentials;
+    assert_eq!(
+        content.connection_services(),
+        ["second", "first", "second", provider.subscription].map(ServiceId::new)
+    );
+}

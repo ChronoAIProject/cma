@@ -1,3 +1,4 @@
+use super::sandbox::ModelAccess;
 use cma_sandbox_contract::agent_provider::ModelConnectionServices;
 use cma_types::ServiceId;
 
@@ -38,4 +39,20 @@ pub fn integration_service_names<'a>(
     #[cfg(verus_keep_ghost)]
     ::vstd::prelude::proof! { assert(scopes@.take(index as int) =~= scopes@); }
     selected
+}
+
+/// Keep every integration requirement and append the selected provider once.
+#[cfg_attr(verus_keep_ghost, verus_spec(ensures profile_model_requirement_added(
+    old(services)@, access, provider, final(services)@
+)))]
+pub fn append_profile_model_requirement(
+    services: &mut Vec<ServiceId>,
+    access: ModelAccess,
+    provider: ModelConnectionServices,
+) {
+    let service = match access {
+        ModelAccess::ChronoaiManaged => provider.managed,
+        ModelAccess::OwnCredentials => provider.subscription,
+    };
+    services.push(ServiceId(service.to_owned()));
 }
