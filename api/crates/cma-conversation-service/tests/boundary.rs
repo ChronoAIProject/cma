@@ -2434,3 +2434,6 @@ fn relay_control_boundaries() {
     assert!(!drain_client_status(200));
     assert!(!drain_client_status(503));
 }
+
+#[path = "boundary/service_skill.rs"]
+mod service_skill;

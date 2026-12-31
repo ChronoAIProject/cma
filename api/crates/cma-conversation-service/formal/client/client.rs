@@ -59,3 +59,5 @@ pub fn full_retry_cache_keeps_existing_entries_only() {
 } // verus!
 
 mod call_failure_client;
+
+mod service_skill_client;

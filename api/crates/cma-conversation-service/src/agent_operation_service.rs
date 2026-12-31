@@ -26,6 +26,8 @@ mod linear_input;
 mod execution_authority;
 #[path = "agent_operation_funding.rs"]
 mod funding;
+#[path = "agent_skill_service.rs"]
+mod live_skills;
 
 pub trait AgentOperationStore:
     AgentStore + AgentLogStore + AgentConversationStore + SandboxStore + SandboxLifecycleExecutionStore

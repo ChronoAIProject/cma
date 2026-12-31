@@ -1,0 +1,7 @@
+--- a/src/service_skill/rules_spec.rs
++++ b/src/service_skill/rules_spec.rs
+@@ -29,3 +29,3 @@
+         SkillPlan::UpgradeDisabled => !pending && version_blocked,
+-        SkillPlan::Busy => !pending && !version_blocked && !history.idle,
++        SkillPlan::Busy => !history.idle,
+         SkillPlan::FailedBefore => available && past && skill_key(history.first_attempt->Some_0) != skill_key(request),

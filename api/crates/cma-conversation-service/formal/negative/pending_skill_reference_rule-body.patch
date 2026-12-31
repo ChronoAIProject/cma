@@ -1,0 +1,7 @@
+--- a/src/service_skill/rules.rs
++++ b/src/service_skill/rules.rs
+@@ -24,3 +24,3 @@
+     match latest {
+-        Some((reference, AgentSkillInstallStatus::Pending)) => Some(reference),
++        Some((reference, AgentSkillInstallStatus::Pending | AgentSkillInstallStatus::Installed)) => Some(reference),
+         _ => None,

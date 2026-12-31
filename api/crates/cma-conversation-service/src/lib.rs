@@ -86,3 +86,6 @@ pub use reconcile_retry::{
     RetryAfterInvalidation, SuccessfulFoldPlan, MAX_DEFERRED,
 };
 pub use reconcile_schedule::{ReconcileSchedule, RECONCILE_AUDIT_INTERVAL};
+
+#[doc(hidden)]
+pub mod service_skill;

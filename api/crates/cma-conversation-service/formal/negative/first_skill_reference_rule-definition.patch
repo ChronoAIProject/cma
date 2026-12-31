@@ -1,0 +1,7 @@
+--- a/src/service_skill/rules_spec.rs
++++ b/src/service_skill/rules_spec.rs
+@@ -26,3 +26,3 @@
+             && forall|j: int| 0 <= j < i ==> (#[trigger] history@[j]).id@ != id@,
+-        None => forall|i: int| 0 <= i < history@.len() ==> (#[trigger] history@[i]).id@ != id@,
++        None => true,
+     }
