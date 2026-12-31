@@ -41,7 +41,7 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use cma_kit_http::keyed::KeyedBudgets;
+use cma_kit_http::{keyed::KeyedBudgets, window::WindowQuota};
 use governor::Quota;
 use layer1_public::{rest::HttpProblem, AuthenticatedSubject};
 
@@ -59,7 +59,6 @@ use tiers::{
 };
 #[allow(unused_imports)] // Consumed by the Trigger route composition that injects this slice.
 pub(crate) use visitor::CmaLaunchQuota;
-use visitor::VisitorLaunchQuota;
 
 #[cfg(test)]
 use axum::http::Method;
@@ -106,7 +105,7 @@ pub(crate) struct RateLimiters {
     control_tier_enabled: bool,
     default_leases: lease::LeaseTable,
     anonymous_public: Option<AnonymousPublicBudget>,
-    visitor_launches: VisitorLaunchQuota,
+    visitor_launches: Arc<WindowQuota<String>>,
     trusted_proxies: TrustedProxyConfig,
     rejections: AtomicU64,
 }
@@ -181,7 +180,7 @@ impl RateLimiters {
             control_tier_enabled: false,
             default_leases: lease::LeaseTable::with_observer(lease::observe),
             anonymous_public: None,
-            visitor_launches: VisitorLaunchQuota::default(),
+            visitor_launches: Arc::new(WindowQuota::default()),
             trusted_proxies,
             rejections: AtomicU64::new(0),
         }

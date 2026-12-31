@@ -93,6 +93,32 @@ async fn local_refusal_does_not_start_the_shared_charge() {
 }
 
 #[test]
+fn window_reservations_are_keyed_and_expire_together() {
+    use cma_kit_http::window::WindowQuota;
+
+    let quota = Arc::new(WindowQuota::default());
+    assert!(quota.reserve("zero", 86, 0).is_none());
+    let old = quota.reserve("one", 86, 1).unwrap();
+    quota.reserve("two", 86, 1).unwrap().commit();
+    assert!(quota.reserve("one", 86, 1).is_none());
+    assert!(quota.reserve("two", 86, 1).is_none());
+
+    let live = quota.reserve("one", 87, 1).unwrap();
+    drop(old);
+    assert!(quota.reserve("one", 87, 1).is_none());
+    quota.reserve("two", 87, 1).unwrap().commit();
+    drop(live);
+    quota.reserve("one", 87, 1).unwrap().commit();
+    assert!(quota.reserve("one", 87, 1).is_none());
+
+    let kept = quota.reserve("different", 87, 2).unwrap();
+    quota.reserve("different", 87, 2).unwrap().commit();
+    drop(kept);
+    quota.reserve("different", 87, 2).unwrap().commit();
+    assert!(quota.reserve("different", 87, 2).is_none());
+}
+
+#[test]
 fn keyed_budgets_separate_keys_and_slots() {
     use cma_kit_http::keyed::KeyedBudgets;
     use governor::Quota;

@@ -863,3 +863,45 @@ pub fn local_charge(local: Result<(), u64>) -> LocalCharge {
         Err(wait) => LocalCharge::Refuse(wait),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct WindowReservationPlan {
+    pub reset: Option<u64>,
+    pub count: Option<u32>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures window_reservation_rule(active, requested, current, limit, result)))]
+pub fn window_reservation(
+    active: u64,
+    requested: u64,
+    current: u32,
+    limit: u32,
+) -> WindowReservationPlan {
+    let reset = if active == requested {
+        None
+    } else {
+        Some(requested)
+    };
+    let used = if reset.is_some() { 0 } else { current };
+    let count = if used < limit { Some(used + 1) } else { None };
+    WindowReservationPlan { reset, count }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum WindowRelease {
+    Keep,
+    Remove,
+    Replace(u32),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures window_release_rule(reserved, active, count, result)))]
+pub fn window_release(reserved: u64, active: u64, count: Option<u32>) -> WindowRelease {
+    if reserved != active {
+        return WindowRelease::Keep;
+    }
+    match count {
+        None => WindowRelease::Keep,
+        Some(0 | 1) => WindowRelease::Remove,
+        Some(used) => WindowRelease::Replace(used - 1),
+    }
+}

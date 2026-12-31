@@ -485,4 +485,21 @@ pub open spec fn local_charge_rule(local: Result<(), u64>, result: LocalCharge) 
     }
 }
 
+pub open spec fn window_reservation_rule(active: u64, requested: u64, current: u32, limit: u32, result: WindowReservationPlan) -> bool {
+    let used = if active == requested { current as int } else { 0 };
+    &&& (result.reset is None) <==> (active == requested)
+    &&& (result.reset is Some) ==> result.reset->Some_0 == requested
+    &&& (result.count is None) <==> (used >= limit as int)
+    &&& (result.count is Some) ==> result.count->Some_0 as int == used + 1
+}
+
+pub open spec fn window_release_rule(reserved: u64, active: u64, count: Option<u32>, result: WindowRelease) -> bool {
+    &&& (result is Keep) <==> (reserved != active || count is None)
+    &&& (result is Remove) <==> (reserved == active && (count == Some(0) || count == Some(1)))
+    &&& match result {
+        WindowRelease::Replace(remaining) => count is Some && remaining as int + 1 == count->Some_0 as int,
+        _ => true,
+    }
+}
+
 }

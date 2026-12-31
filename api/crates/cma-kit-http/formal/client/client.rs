@@ -895,4 +895,22 @@ pub fn check_local_charge_rule(wait: u64) {
     assert(accepted is Continue && refused == LocalCharge::Refuse(wait) && literal == LocalCharge::Refuse(7)); // checks local_charge_rule with check_local_charge_rule in local_refusal_does_not_start_the_shared_charge
 }
 
+pub fn check_window_reservation_rule(used: u32, limit: u32) {
+    let same = window_reservation(86, 86, used, limit);
+    let reset = window_reservation(86, 87, 32, 2);
+    let full = window_reservation(86, 86, 2, 2);
+    let zero = window_reservation(86, 87, 32, 0);
+    let last = window_reservation(86, 86, u32::MAX - 1, u32::MAX);
+    let saturated = window_reservation(86, 86, u32::MAX, u32::MAX);
+    assert(same.reset is None && (same.count is None <==> used >= limit) && (same.count is Some ==> same.count->Some_0 as int == used as int + 1) && reset.reset == Some(87) && reset.count == Some(1) && full.count is None && zero.reset == Some(87) && zero.count is None && last.count == Some(u32::MAX) && saturated.count is None); // checks window_reservation_rule with check_window_reservation_rule in window_reservations_are_keyed_and_expire_together
+}
+
+pub fn check_window_release_rule(active: u64, original: u64) {
+    let missing = window_release(original, active, None);
+    let stale = window_release(86, 87, Some(2));
+    let last = window_release(86, 86, Some(1));
+    let remaining = window_release(86, 86, Some(3));
+    assert(missing is Keep && stale is Keep && last is Remove && remaining == WindowRelease::Replace(2)); // checks window_release_rule with check_window_release_rule in window_reservations_are_keyed_and_expire_together
+}
+
 }
