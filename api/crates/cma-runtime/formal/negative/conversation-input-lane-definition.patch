@@ -1,0 +1,5 @@
+--- a/src/link/conversation_admission_spec.rs
++++ b/src/link/conversation_admission_spec.rs
+@@ -64,1 +64,1 @@
+-    &&& (input is Acknowledge) <==> acknowledgement
++    &&& (input is Acknowledge) ==> acknowledgement

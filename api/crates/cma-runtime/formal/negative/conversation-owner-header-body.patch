@@ -1,0 +1,5 @@
+--- a/src/link/conversation_admission.rs
++++ b/src/link/conversation_admission.rs
+@@ -13,1 +13,1 @@
+-        Some(_) if repeated => Err(()),
++        Some(_) if repeated => Ok(None),

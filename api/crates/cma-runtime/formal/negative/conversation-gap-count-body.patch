@@ -1,0 +1,5 @@
+--- a/src/link/conversation_admission.rs
++++ b/src/link/conversation_admission.rs
+@@ -148,1 +148,1 @@
+-        skipped as usize
++        (skipped / 2) as usize

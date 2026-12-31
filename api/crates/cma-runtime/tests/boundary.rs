@@ -1,3 +1,5 @@
+#[path = "boundary/conversation_admission.rs"]
+mod conversation_admission;
 #[path = "boundary/attachment_rules.rs"]
 mod attachment_rules;
 #[path = "boundary/desktop_admission.rs"]

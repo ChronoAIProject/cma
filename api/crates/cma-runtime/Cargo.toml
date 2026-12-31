@@ -822,6 +822,52 @@ items = [
     "attachment_rules::attachment_fs_success",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the exact conversation attachment, input lane and output ownership mode."
+items = [
+    "conversation_admission",
+    "conversation_admission::conversation_owner_header",
+    "conversation_admission::conversation_requests_ack",
+    "conversation_admission::ConversationAttachment",
+    "conversation_admission::DormantConversation",
+    "conversation_admission::dormant_conversation_matches",
+    "conversation_admission::ConversationEntry",
+    "conversation_admission::ConversationEntry::Reattach",
+    "conversation_admission::ConversationEntry::Reattach::operation",
+    "conversation_admission::ConversationEntry::Reattach::conversation",
+    "conversation_admission::ConversationEntry::WithoutAttachment",
+    "conversation_admission::ConversationEntry::Refuse",
+    "conversation_admission::conversation_entry",
+    "conversation_admission::conversation_stream_anchor",
+    "conversation_admission::conversation_initial_cursor",
+    "conversation_admission::ConversationInput",
+    "conversation_admission::ConversationInput::Acknowledge",
+    "conversation_admission::ConversationInput::Agent",
+    "conversation_admission::ConversationInput::Unsupported",
+    "conversation_admission::ConversationInput::Unsupported::0",
+    "conversation_admission::conversation_input_lane",
+    "conversation_admission::conversation_gap_count",
+    "conversation_admission::ConversationOutputMode",
+    "conversation_admission::ConversationOutputMode::Legacy",
+    "conversation_admission::ConversationOutputMode::Acknowledged",
+    "conversation_admission::conversation_output_mode",
+    "conversation_admission::ConversationSendMode",
+    "conversation_admission::ConversationSendMode::Direct",
+    "conversation_admission::ConversationSendMode::Bounded",
+    "conversation_admission::conversation_send_mode",
+    "conversation_admission::ConversationAttachment::output_ack",
+    "conversation_admission::ConversationAttachment::challenge",
+    "conversation_admission::ConversationAttachment::boot",
+    "conversation_admission::ConversationAttachment::operation",
+    "conversation_admission::ConversationAttachment::conversation",
+    "conversation_admission::ConversationAttachment::has_stream",
+    "conversation_admission::DormantConversation::boot",
+    "conversation_admission::DormantConversation::operation",
+    "conversation_admission::DormantConversation::conversation",
+    "conversation_admission::DormantConversation::agent",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep control-plane storage, Agent Manager public traffic, provider-specific transcript interpretation, and domain admission outside the supervisor."

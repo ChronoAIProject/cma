@@ -4,6 +4,8 @@
 pub mod admission;
 #[path = "agent_attachment/rules.rs"]
 pub mod attachment_rules;
+#[path = "link/conversation_admission.rs"]
+pub mod conversation_admission;
 pub mod decisions;
 #[path = "desktop_ownership/admission.rs"]
 pub mod desktop_admission;
