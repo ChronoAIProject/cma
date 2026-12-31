@@ -171,3 +171,51 @@ fn recovery_receipt_codec_preserves_the_retained_conversation_and_shape() {
     extra_conversation["conversations"][0]["unexpected"] = json!(true);
     assert!(serde_json::from_value::<SandboxUnpublishedRecoveryQuiescence>(extra_conversation).is_err());
 }
+
+#[test]
+fn receipt_requires_the_original_runtime_and_valid_completion() {
+    use cma_sandbox_domain::sandbox_operation::recovery_receipt_header;
+    use cma_sandbox_domain::unpublished_recovery_records::SandboxUnpublishedRecoveryQuiescence;
+
+    let receipt = SandboxUnpublishedRecoveryQuiescence {
+        operation_id: "rotate".into(), runtime_id: "runtime".into(), runtime_generation: 3,
+        home_identity: "home".into(), boot_id: Some("boot".into()), provider_plan_sha256: "digest".into(),
+        runtime_process_absent: true, conversations: vec![], completed_at: "1970-01-01T00:00:01Z".into(),
+    };
+    let header = |receipt: &SandboxUnpublishedRecoveryQuiescence, boot: Option<&str>| {
+        recovery_receipt_header(receipt, "rotate", "runtime", 3, "home", boot, "digest")
+    };
+    assert!(header(&receipt, Some("boot")));
+    assert!(!header(&receipt, None));
+    assert!(!header(&receipt, Some("wrong")));
+    let invalid = SandboxUnpublishedRecoveryQuiescence { completed_at: "invalid".into(), ..receipt };
+    assert!(!header(&invalid, Some("boot")));
+}
+
+#[test]
+fn recovery_conversations_are_exact_and_order_independent() {
+    use cma_sandbox_domain::sandbox_operation::{
+        recovery_conversation_index, recovery_pairs_covered,
+        recovery_receipt_members, recovery_unique_pairs,
+    };
+    use cma_sandbox_domain::unpublished_recovery_records::SandboxRecoveryConversationProof;
+    use cma_types::AgentId;
+
+    let proof = |agent: &str, conversation: &str, digest: String| SandboxRecoveryConversationProof {
+        agent_id: AgentId(agent.into()), conversation_id: conversation.into(), history_sha256: digest,
+    };
+    let one = proof("one", "first", "a".repeat(64));
+    let two = proof("two", "second", "b".repeat(64));
+    let actual = [two.clone(), one.clone()];
+    assert_eq!(recovery_conversation_index(&actual, &one.agent_id, &one.conversation_id), Some(1));
+    assert!(recovery_unique_pairs(&actual));
+    assert!(recovery_pairs_covered(std::slice::from_ref(&one), &actual));
+    assert!(recovery_receipt_members(&[one.clone(), two], &actual));
+    assert!(!recovery_receipt_members(std::slice::from_ref(&one), &actual));
+    let duplicate = [one.clone(), one.clone()];
+    assert!(!recovery_unique_pairs(&duplicate));
+    assert!(recovery_receipt_members(&duplicate, std::slice::from_ref(&one)));
+    assert!(!recovery_receipt_members(&duplicate, &duplicate));
+    let invalid = proof("one", "first", "A".repeat(64));
+    assert!(!recovery_receipt_members(std::slice::from_ref(&one), &[invalid]));
+}

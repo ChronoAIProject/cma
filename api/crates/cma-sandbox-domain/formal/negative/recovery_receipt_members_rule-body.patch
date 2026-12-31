@@ -1,0 +1,7 @@
+--- a/src/sandbox_operation.rs
++++ b/src/sandbox_operation.rs
+@@ -1675,3 +1675,3 @@
+     while index < actual.len() {
+         if !valid_sha256(&actual[index].history_sha256) {
+-            return false;
++            return true;

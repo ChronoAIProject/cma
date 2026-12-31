@@ -13,7 +13,8 @@ use crate::unpublished_recovery_records::{
     SandboxRecoveryConversationProof, SandboxUnpublishedRecoveryQuiescence,
 };
 use crate::SandboxModelError;
-use cma_types::{SandboxId, SandboxProfileId, SubjectId};
+use cma_types::{seconds_from_rfc3339, AgentId, SandboxId, SandboxProfileId, SubjectId};
+use crate::binding::validation::valid_sha256;
 use crate::status::SandboxStatus;
 
 #[cfg(verus_keep_ghost)]
@@ -339,4 +340,134 @@ pub fn recovery_save<'a, Plan>(
     } else {
         Err(SandboxModelError::InvalidValue { field: "sandbox.unpublished_runtime_recovery.quiescence" })
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_receipt_header_rule(
+    receipt, operation, runtime, generation, home, boot, digest, result
+)))]
+pub fn recovery_receipt_header(
+    receipt: &SandboxUnpublishedRecoveryQuiescence,
+    operation: &str,
+    runtime: &str,
+    generation: u64,
+    home: &str,
+    boot: Option<&str>,
+    digest: &str,
+) -> bool {
+    receipt.operation_id.as_str() == operation
+        && receipt.runtime_id.as_str() == runtime
+        && receipt.runtime_generation == generation
+        && receipt.home_identity.as_str() == home
+        && match (&receipt.boot_id, boot) {
+            (None, None) => true,
+            (Some(held), Some(proved)) => held.as_str() == proved,
+            _ => false,
+        }
+        && receipt.provider_plan_sha256.as_str() == digest
+        && receipt.runtime_process_absent
+        && seconds_from_rfc3339(&receipt.completed_at).is_some()
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_conversation_index_rule(
+    conversations@, agent, conversation, result
+)))]
+pub fn recovery_conversation_index(
+    conversations: &[SandboxRecoveryConversationProof],
+    agent: &AgentId,
+    conversation: &str,
+) -> Option<usize> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= conversations.len(),
+            forall|i: int| 0 <= i < index ==> !recovery_pair(&conversations[i], agent, conversation),
+        decreases conversations.len() - index,
+    ))]
+    while index < conversations.len() {
+        let row = &conversations[index];
+        if row.agent_id.as_str() == agent.as_str() && row.conversation_id.as_str() == conversation {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_unique_pairs_rule(conversations@, result)))]
+pub fn recovery_unique_pairs(conversations: &[SandboxRecoveryConversationProof]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= conversations.len(),
+            forall|i: int| 0 <= i < index ==> recovery_first_pair(conversations@, i),
+        decreases conversations.len() - index,
+    ))]
+    while index < conversations.len() {
+        let row = &conversations[index];
+        let conversation = row.conversation_id.as_str();
+        let first = recovery_conversation_index(conversations, &row.agent_id, conversation);
+        if first != Some(index) {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(recovery_pair(&conversations[index as int], &row.agent_id, conversation));
+                assert(first is Some);
+                assert(first->Some_0 < index);
+                assert(!recovery_first_pair(conversations@, index as int));
+            }
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_pairs_covered_rule(
+    expected@, actual@, result
+)))]
+pub fn recovery_pairs_covered(
+    expected: &[SandboxRecoveryConversationProof],
+    actual: &[SandboxRecoveryConversationProof],
+) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= expected.len(),
+            forall|i: int| 0 <= i < index ==> recovery_proof_covered(actual@, &expected[i]),
+        decreases expected.len() - index,
+    ))]
+    while index < expected.len() {
+        let row = &expected[index];
+        if recovery_conversation_index(actual, &row.agent_id, &row.conversation_id).is_none() {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_receipt_members_rule(
+    expected@, actual@, result
+)))]
+pub fn recovery_receipt_members(
+    expected: &[SandboxRecoveryConversationProof],
+    actual: &[SandboxRecoveryConversationProof],
+) -> bool {
+    if !recovery_unique_pairs(actual)
+        || !recovery_pairs_covered(expected, actual)
+        || !recovery_pairs_covered(actual, expected)
+    {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= actual.len(), recovery_unique_pairs_rule(actual@, true),
+            recovery_pairs_covered_rule(expected@, actual@, true),
+            recovery_pairs_covered_rule(actual@, expected@, true),
+            forall|i: int| 0 <= i < index ==> recovery_history_valid(&actual[i]),
+        decreases actual.len() - index,
+    ))]
+    while index < actual.len() {
+        if !valid_sha256(&actual[index].history_sha256) {
+            return false;
+        }
+        index += 1;
+    }
+    true
 }

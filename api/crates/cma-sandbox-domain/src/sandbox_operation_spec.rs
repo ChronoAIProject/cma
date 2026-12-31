@@ -187,4 +187,77 @@ pub open spec fn recovery_save_rule<'a, Plan, Equal: FnOnce(&'a Plan, &'a Plan) 
     }
 }
 
+pub open spec fn recovery_receipt_header_rule(
+    receipt: &SandboxUnpublishedRecoveryQuiescence, operation: &str, runtime: &str,
+    generation: u64, home: &str, boot: Option<&str>, digest: &str, result: bool,
+) -> bool {
+    result <==> {
+        &&& receipt.operation_id@ == operation@ && receipt.runtime_id@ == runtime@
+        &&& receipt.runtime_generation == generation && receipt.home_identity@ == home@
+        &&& (receipt.boot_id is None && boot is None)
+            || (receipt.boot_id is Some && boot is Some && receipt.boot_id->Some_0@ == boot->Some_0@)
+        &&& receipt.provider_plan_sha256@ == digest@
+        &&& receipt.runtime_process_absent
+        &&& !cma_types::clock::checked::timestamp(vstd::utf8::encode_utf8(receipt.completed_at@), None)
+    }
+}
+
+pub open spec fn recovery_pair(
+    row: &SandboxRecoveryConversationProof, agent: &AgentId, conversation: &str,
+) -> bool {
+    row.agent_id.0@ == agent.0@ && row.conversation_id@ == conversation@
+}
+
+pub open spec fn recovery_conversation_index_rule(
+    rows: Seq<SandboxRecoveryConversationProof>, agent: &AgentId, conversation: &str, result: Option<usize>,
+) -> bool {
+    match result {
+        Some(index) => {
+            &&& index < rows.len()
+            &&& recovery_pair(&rows[index as int], agent, conversation)
+            &&& forall|i: int| 0 <= i < index ==> !recovery_pair(&rows[i], agent, conversation)
+        }
+        None => forall|i: int| 0 <= i < rows.len() ==> !recovery_pair(&rows[i], agent, conversation),
+    }
+}
+
+pub open spec fn recovery_first_pair(rows: Seq<SandboxRecoveryConversationProof>, index: int) -> bool {
+    forall|i: int| 0 <= i < index ==> rows[i].agent_id.0@ != rows[index].agent_id.0@
+        || rows[i].conversation_id@ != rows[index].conversation_id@
+}
+
+pub open spec fn recovery_unique_pairs_rule(rows: Seq<SandboxRecoveryConversationProof>, result: bool) -> bool {
+    result <==> forall|i: int| 0 <= i < rows.len() ==> recovery_first_pair(rows, i)
+}
+
+pub open spec fn recovery_proof_covered(
+    rows: Seq<SandboxRecoveryConversationProof>, proof: &SandboxRecoveryConversationProof,
+) -> bool {
+    exists|i: int| 0 <= i < rows.len() && rows[i].agent_id.0@ == proof.agent_id.0@
+        && rows[i].conversation_id@ == proof.conversation_id@
+}
+
+pub open spec fn recovery_pairs_covered_rule(
+    expected: Seq<SandboxRecoveryConversationProof>, actual: Seq<SandboxRecoveryConversationProof>, result: bool,
+) -> bool {
+    result <==> forall|i: int| 0 <= i < expected.len() ==> recovery_proof_covered(actual, &expected[i])
+}
+
+pub open spec fn recovery_history_valid(proof: &SandboxRecoveryConversationProof) -> bool {
+    let bytes = vstd::utf8::encode_utf8(proof.history_sha256@);
+    bytes.len() == 64 && forall|index: int| 0 <= index < bytes.len()
+        ==> crate::binding::validation::binding_digest_byte(#[trigger] bytes[index])
+}
+
+pub open spec fn recovery_receipt_members_rule(
+    expected: Seq<SandboxRecoveryConversationProof>, actual: Seq<SandboxRecoveryConversationProof>, result: bool,
+) -> bool {
+    result <==> {
+        &&& recovery_unique_pairs_rule(actual, true)
+        &&& recovery_pairs_covered_rule(expected, actual, true)
+        &&& recovery_pairs_covered_rule(actual, expected, true)
+        &&& forall|i: int| 0 <= i < actual.len() ==> recovery_history_valid(&actual[i])
+    }
+}
+
 }
