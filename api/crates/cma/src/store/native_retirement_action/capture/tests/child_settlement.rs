@@ -1,5 +1,4 @@
 use super::{doc, MongoSandboxStore, RetirementApplyError, SandboxStoreError};
-use crate::store::native_retirement_action::record_agent_retirement_settlement;
 use crate::store::sandbox_maintenance::mongo_integration_tests::{active_sandbox, ready_agent};
 use crate::store::sandbox_mongo::start_transaction;
 use mongodb::Client;
@@ -46,8 +45,10 @@ async fn retired_agent_settlement_requires_exact_terminal_revision_and_lease() {
         let before = store.agents.find_one(id.clone()).await.unwrap();
         let mut session = client.start_session().await.unwrap();
         start_transaction(&mut session).await.unwrap();
-        let outcome =
-            record_agent_retirement_settlement(&store, &mut session, &agent, &lease, 4).await;
+        let outcome = store
+            .core()
+            .settle_retired_agent(&mut session, &agent, &lease, 4)
+            .await;
         assert!(
             matches!(
                 outcome,
@@ -66,7 +67,9 @@ async fn retired_agent_settlement_requires_exact_terminal_revision_and_lease() {
     store.agents.replace_one(id.clone(), &row).await.unwrap();
     let mut session = client.start_session().await.unwrap();
     start_transaction(&mut session).await.unwrap();
-    record_agent_retirement_settlement(&store, &mut session, &agent, &lease, 4)
+    store
+        .core()
+        .settle_retired_agent(&mut session, &agent, &lease, 4)
         .await
         .unwrap();
     assert_eq!(

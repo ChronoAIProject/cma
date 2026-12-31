@@ -66,14 +66,10 @@ impl RetiredAgentScope for TransactionScope<'_> {
         lease: &Document,
         fence: u64,
     ) -> Result<(), ApplyError> {
-        crate::store::native_retirement_action::record_agent_retirement_settlement(
-            store,
-            self.session(),
-            next,
-            lease,
-            fence,
-        )
-        .await
+        store
+            .core()
+            .settle_retired_agent(self.session(), next, lease, fence)
+            .await
     }
 
     async fn execute_retirement_batch(

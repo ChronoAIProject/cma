@@ -11,7 +11,6 @@ pub(in crate::store) use crate::store::sandbox_transactions::atomic_retire::reti
 #[cfg(test)]
 use crate::store::sandbox_transactions::atomic_retire::seal_in_transaction;
 use crate::store::sandbox_transactions::ApplyError;
-use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{retirement_debt_is_local, SandboxStoreError};
 use layer2_core::sandbox::{Agent, AgentCleanupDebt, RuntimeBinding, Sandbox, SandboxHome};
@@ -23,27 +22,20 @@ use mongodb::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::sandbox_mongo::{
-    commit_transaction, record_bson, signed, start_transaction, CommitOutcome, MongoSandboxStore,
-    TRANSACTION_ATTEMPTS,
-};
+use super::sandbox_mongo::{record_bson, signed, MongoSandboxStore};
 
 pub(super) use cma_core_store::sandbox_storage::retirement_child_fence::ACTION_FIELD as FIELD;
 pub(in crate::store) const REVIEWED_RECEIPT_FIELD: &str = "reviewed_retirement_v1";
 pub(in crate::store) mod batch_close;
 pub(in crate::store) mod bulk_batch;
 pub(crate) mod capture;
-mod child_write;
 mod idempotent_retire;
 pub(super) use cma_core_store::sandbox_transactions::retirement_attempts::retryable_body_error;
 use cma_core_store::sandbox_transactions::retirement_attempts::OutboxIdentityCollision;
 mod terminal_log;
 mod transaction;
 pub(in crate::store) use capture::{validate_expected_debts, RetirementInventory};
-pub(in crate::store) use child_write::settle_retired_agent as record_agent_retirement_settlement;
-pub(super) use child_write::{adds_obligation, fence_obligation, insert_child};
 pub(in crate::store) use terminal_log::publish_legacy_agent_retirement;
-use transaction::unavailable;
 pub(in crate::store) use transaction::{plan_workspaces_and_worktrees, slot_release_origin};
 use transaction::{RetirementAttemptError, RetirementTransactionStart};
 /// Reserve past occupied U4 identities and retain each reservation in the seal.

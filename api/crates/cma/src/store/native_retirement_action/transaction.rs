@@ -481,10 +481,6 @@ pub(super) async fn preempt_resource(
     }
 }
 
-pub(super) fn unavailable(error: impl std::fmt::Display) -> SandboxStoreError {
-    SandboxStoreError::Unavailable(error.to_string())
-}
-
 impl MongoSandboxStore {
     pub(in crate::store) async fn read_retirement_receipt(
         &self,
