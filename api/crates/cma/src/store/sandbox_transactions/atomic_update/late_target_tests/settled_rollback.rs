@@ -130,7 +130,8 @@ async fn settled_rollback_commits_once_releases_for_pause_revive_update_and_reco
         closed_launch: None,
     };
     let leg = match store
-        .reserve_anchored_image_rollback(&rollback, &proof, finality)
+        .core()
+        .reserve_anchored_image_rollback(&ImageUpdateRows, &rollback, &proof, finality)
         .await
         .unwrap()
     {

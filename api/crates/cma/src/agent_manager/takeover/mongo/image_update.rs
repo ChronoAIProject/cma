@@ -50,7 +50,12 @@ impl MongoOperationGrant {
                         .sandbox_phases("rotating")
                         .server_time_ms()
                         .await?;
-                    let Some(anchor) = self.store.read_anchored_image_rollback(ctx).await? else {
+                    let Some(anchor) = self
+                        .store
+                        .core()
+                        .read_anchored_image_rollback(&ImageUpdateRows, ctx)
+                        .await?
+                    else {
                         return Ok(None);
                     };
                     if target.runtime.generation != anchor.generation {
@@ -89,7 +94,8 @@ impl MongoOperationGrant {
                 OpExecPhase::FencingRollback => {
                     if self
                         .store
-                        .read_anchored_image_rollback(ctx)
+                        .core()
+                        .read_anchored_image_rollback(&ImageUpdateRows, ctx)
                         .await?
                         .is_some()
                     {

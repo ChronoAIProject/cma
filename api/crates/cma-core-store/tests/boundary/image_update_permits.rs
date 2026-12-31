@@ -49,7 +49,7 @@ impl ImageUpdateRecords for Records {
     }
 }
 
-fn original() -> RuntimeBinding {
+pub(super) fn original() -> RuntimeBinding {
     RuntimeBinding {
         boot_id: Some("boot".into()),
         runtime_id: "runtime".into(),
@@ -94,7 +94,10 @@ pub(super) fn sandbox(ctx: &OperationContext) -> Sandbox {
 }
 
 /// A recovery without a receiver that this update admitted.
-fn recovery(ctx: &OperationContext, sandbox: &Sandbox) -> SandboxUnpublishedRecoveryState {
+pub(super) fn recovery(
+    ctx: &OperationContext,
+    sandbox: &Sandbox,
+) -> SandboxUnpublishedRecoveryState {
     let plan = serde_json::json!({"process": "absent"});
     let source = sandbox.lifecycle.home_recovery.as_ref().unwrap();
     SandboxUnpublishedRecoveryState {
@@ -164,7 +167,10 @@ pub(super) fn resume(
     permit
 }
 
-fn finality(ctx: &OperationContext, suspended_generation: u64) -> ImageUpdateTargetFinality {
+pub(super) fn finality(
+    ctx: &OperationContext,
+    suspended_generation: u64,
+) -> ImageUpdateTargetFinality {
     ImageUpdateTargetFinality {
         operation_id: ctx.lease.op_id.clone(),
         origin_fence: ctx.lease.originating_fence(),

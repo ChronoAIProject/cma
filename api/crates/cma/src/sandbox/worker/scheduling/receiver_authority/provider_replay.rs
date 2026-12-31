@@ -74,7 +74,12 @@ async fn read_image_update_replay(
     }
 
     let anchor = ImageUpdateEffect::StartAnchor;
-    if store.read_anchored_image_rollback(claim).await?.is_some() {
+    if store
+        .core()
+        .read_anchored_image_rollback(&ImageUpdateRows, claim)
+        .await?
+        .is_some()
+    {
         let permit = store
             .core()
             .image_update_launch_permit_for_rollback(&ImageUpdateRows, claim, anchor)

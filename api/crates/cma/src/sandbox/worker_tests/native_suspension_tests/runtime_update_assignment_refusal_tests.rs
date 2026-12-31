@@ -166,7 +166,10 @@ async fn run_transient_assignment_retry() {
     assert_eq!(retry.lease.phase, OpExecPhase::Executing);
     assert_eq!(retry.attempt, first.attempt + 1);
     assert!(matches!(
-        store.read_anchored_image_rollback(&retry).await,
+        store
+            .core()
+            .read_anchored_image_rollback(&ImageUpdateRows, &retry)
+            .await,
         Err(SandboxStoreError::Conflict)
     ));
 

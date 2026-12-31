@@ -19,6 +19,9 @@ pub mod image_update_permit;
 #[doc(hidden)]
 pub mod image_update_permit_rules;
 pub mod image_update_permits;
+pub mod image_update_recovery;
+#[doc(hidden)]
+pub mod image_update_recovery_rules;
 pub mod launch_repair_readback;
 pub mod launch_repair_receipt;
 pub mod lost_revive;

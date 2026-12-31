@@ -105,7 +105,10 @@ impl CoreStore {
     }
 
     // formal: blocked — Read one Sandbox row that a majority confirmed. | MongoDB driver | No choice here. | image_update_batch::an_unanswered_batch_is_unavailable
-    async fn read_majority(&self, filter: Document) -> Result<Option<Document>, SandboxStoreError> {
+    pub(super) async fn read_majority(
+        &self,
+        filter: Document,
+    ) -> Result<Option<Document>, SandboxStoreError> {
         self.sandboxes()
             .find_one(filter)
             .read_concern(ReadConcern::majority())

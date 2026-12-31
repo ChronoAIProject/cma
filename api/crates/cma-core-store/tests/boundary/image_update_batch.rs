@@ -42,7 +42,7 @@ const LATER: [&str; 7] = [
 ];
 
 /// Every row decodes to the same Sandbox.
-struct Held(Sandbox);
+pub(super) struct Held(pub(super) Sandbox);
 
 impl ImageUpdateRecords for Held {
     fn decode_sandbox(&self, _row: &Document) -> Result<Sandbox, SandboxStoreError> {

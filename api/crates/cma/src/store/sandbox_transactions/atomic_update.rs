@@ -28,8 +28,6 @@ pub(crate) use cma_core_store::sandbox_transactions::image_update_permits::{
 };
 mod publication;
 pub(crate) use publication::{ImageUpdatePublication, ImageUpdateReopenChanges};
-mod recovery;
-pub(in crate::store) use recovery::recovery_quiescence_filter;
 #[cfg(test)]
 mod settled;
 mod terminal;

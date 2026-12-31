@@ -3,6 +3,7 @@ use crate::sandbox::worker::fenced_timeout::{
     Confirmed, OperationContext, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
 };
 use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+use crate::store::ImageUpdateRows;
 use crate::store::MongoSandboxStore;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{SandboxStore, WorktreeStore};
@@ -347,7 +348,8 @@ impl MongoSandboxStore {
 
     pub(crate) async fn expire_image_update_anchor_fixture(&self, ctx: &OperationContext) -> i64 {
         let leg = self
-            .read_anchored_image_rollback(ctx)
+            .core()
+            .read_anchored_image_rollback(&ImageUpdateRows, ctx)
             .await
             .unwrap()
             .unwrap();

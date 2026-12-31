@@ -4,8 +4,8 @@ use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::agent_log_telemetry::ScanCaller;
 use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError};
 use crate::store::agent_ownership::{CapturedFenceError, FenceError};
-use crate::store::sandbox_transactions::atomic_update::recovery_quiescence_filter;
 use crate::store::transaction_terminal::{run_admitted, GuardedTerminal as _};
+use cma_core_store::sandbox_transactions::image_update_recovery::recovery_quiescence_filter;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cma_core_store::lifecycle_transaction::{
@@ -301,7 +301,18 @@ pub(super) async fn commit_lifecycle(
     commit_lifecycle_with_recovery(store, mutation, refusal, None).await
 }
 
-pub(super) async fn commit_lifecycle_with_recovery(
+impl MongoSandboxStore {
+    /// The receipt is bound to the context captured before provider I/O.
+    pub(crate) async fn commit_runtime_recovery_quiescence(
+        &self,
+        ctx: &OperationContext,
+        mutation: SandboxLifecycleMutation,
+    ) -> Result<(), SandboxStoreError> {
+        commit_lifecycle_with_recovery(self, mutation, None, Some(ctx)).await
+    }
+}
+
+async fn commit_lifecycle_with_recovery(
     store: &MongoSandboxStore,
     mutation: SandboxLifecycleMutation,
     refusal: Option<ReopenRefusalFence>,

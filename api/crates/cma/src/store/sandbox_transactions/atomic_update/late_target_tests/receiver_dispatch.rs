@@ -148,7 +148,8 @@ async fn image_update_anchor_dispatch_requires_a_boot_distinct_from_both_predece
         closed_launch: Some(target_launch.transition),
     };
     let Confirmed::Applied(anchor) = store
-        .reserve_anchored_image_rollback(&ctx, &proof, finality)
+        .core()
+        .reserve_anchored_image_rollback(&ImageUpdateRows, &ctx, &proof, finality)
         .await
         .unwrap()
     else {
@@ -359,13 +360,15 @@ async fn stopped_target_rollback_requires_a_closed_target_launch() {
     };
     assert!(matches!(
         store
-            .reserve_anchored_image_rollback(&ctx, &proof, finality.clone())
+            .core()
+            .reserve_anchored_image_rollback(&ImageUpdateRows, &ctx, &proof, finality.clone())
             .await,
         Err(SandboxStoreError::Conflict)
     ));
     finality.closed_launch = Some(permit.transition);
     let Confirmed::Applied(leg) = store
-        .reserve_anchored_image_rollback(&ctx, &proof, finality)
+        .core()
+        .reserve_anchored_image_rollback(&ImageUpdateRows, &ctx, &proof, finality)
         .await
         .unwrap()
     else {

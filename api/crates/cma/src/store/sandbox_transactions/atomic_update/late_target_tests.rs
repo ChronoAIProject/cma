@@ -1,10 +1,10 @@
 use super::mongo_fixture::allocation_finality;
-use super::recovery::recovery_quiescence_filter;
 use super::{ImageUpdateBatchDispatch, ImageUpdatePublication, ImageUpdateTargetFinality};
 use crate::sandbox::worker::fenced_timeout::{Confirmed, RollbackCause, TimeoutPersistence};
 use crate::store::sandbox_maintenance::mongo_integration_tests::database;
 use crate::store::ImageUpdateRows;
 use crate::store::MongoSandboxStore;
+use cma_core_store::sandbox_transactions::image_update_recovery::recovery_quiescence_filter;
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::store::{SandboxEventStore, SandboxStore};
 use layer2_core::sandbox::SandboxStatus;
@@ -184,7 +184,8 @@ impl MongoSandboxStore {
         rollback.lease.phase = OpExecPhase::FencingRollback;
         assert!(allocation_finality(&rollback, 1).is_none());
         assert!(store
-            .read_anchored_image_rollback(&rollback)
+            .core()
+            .read_anchored_image_rollback(&ImageUpdateRows, &rollback)
             .await
             .unwrap()
             .is_none());
@@ -203,12 +204,14 @@ impl MongoSandboxStore {
         };
         assert!(matches!(
             store
-                .reserve_anchored_image_rollback(&rollback, &proof, stale)
+                .core()
+                .reserve_anchored_image_rollback(&ImageUpdateRows, &rollback, &proof, stale)
                 .await,
             Err(layer2_core::sandbox::store::SandboxStoreError::Conflict)
         ));
         assert!(store
-            .read_anchored_image_rollback(&rollback)
+            .core()
+            .read_anchored_image_rollback(&ImageUpdateRows, &rollback)
             .await
             .unwrap()
             .is_none());
@@ -218,7 +221,8 @@ impl MongoSandboxStore {
             .await
             .unwrap();
         let leg = match store
-            .reserve_anchored_image_rollback(&rollback, &proof, finality.clone())
+            .core()
+            .reserve_anchored_image_rollback(&ImageUpdateRows, &rollback, &proof, finality.clone())
             .await
             .unwrap()
         {
@@ -235,7 +239,8 @@ impl MongoSandboxStore {
             .contains(&leg.deadline_at_ms));
         assert_eq!(
             store
-                .reserve_anchored_image_rollback(&rollback, &proof, finality)
+                .core()
+                .reserve_anchored_image_rollback(&ImageUpdateRows, &rollback, &proof, finality)
                 .await
                 .unwrap(),
             Confirmed::Replayed(leg.clone()),

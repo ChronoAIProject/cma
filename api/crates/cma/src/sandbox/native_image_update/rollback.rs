@@ -121,7 +121,8 @@ impl NativeImageUpdate {
         let successor = image_runtime(&original, &target.target_image, target.generation);
         let leg = match self
             .store
-            .read_anchored_image_rollback(ctx)
+            .core()
+            .read_anchored_image_rollback(&ImageUpdateRows, ctx)
             .await
             .map_err(store_error)?
         {
@@ -162,7 +163,8 @@ impl NativeImageUpdate {
                 let evidence = rollback_proof(ctx, &finality)?;
                 match self
                     .store
-                    .reserve_anchored_image_rollback(ctx, &evidence, finality)
+                    .core()
+                    .reserve_anchored_image_rollback(&ImageUpdateRows, ctx, &evidence, finality)
                     .await
                     .map_err(store_error)?
                 {
@@ -259,7 +261,8 @@ impl NativeImageUpdate {
                     // against the observed stopped UID and resource version.
                     if self
                         .store
-                        .read_anchored_image_rollback(ctx)
+                        .core()
+                        .read_anchored_image_rollback(&ImageUpdateRows, ctx)
                         .await
                         .map_err(store_error)?
                         .as_ref()

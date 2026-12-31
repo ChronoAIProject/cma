@@ -62,7 +62,8 @@ async fn run_rollback_anchor(record_anchor_permit: bool, prove_replacement_autho
         .unwrap();
     assert_eq!(fencing.lease.phase, OpExecPhase::FencingRollback);
     assert!(store
-        .read_anchored_image_rollback(&fencing)
+        .core()
+        .read_anchored_image_rollback(&ImageUpdateRows, &fencing)
         .await
         .unwrap()
         .is_none());
@@ -86,7 +87,8 @@ async fn run_rollback_anchor(record_anchor_permit: bool, prove_replacement_autho
         Outcome::AwaitingQuiescence
     );
     let leg = store
-        .read_anchored_image_rollback(&fencing)
+        .core()
+        .read_anchored_image_rollback(&ImageUpdateRows, &fencing)
         .await
         .unwrap()
         .unwrap();
@@ -213,7 +215,8 @@ async fn run_rollback_anchor(record_anchor_permit: bool, prove_replacement_autho
     );
     assert_eq!(adapter.closure(), (expected_fences.clone(), None));
     let persisted = store
-        .read_anchored_image_rollback(&successor)
+        .core()
+        .read_anchored_image_rollback(&ImageUpdateRows, &successor)
         .await
         .unwrap()
         .unwrap();
@@ -551,7 +554,8 @@ pub(in super::super) async fn run_target_suspend_permit_refresh() {
             if message == "retained image rollback requires exact provider finality"
     ));
     assert!(store
-        .read_anchored_image_rollback(&fencing)
+        .core()
+        .read_anchored_image_rollback(&ImageUpdateRows, &fencing)
         .await
         .unwrap()
         .is_none());
@@ -614,7 +618,8 @@ pub(in super::super) async fn run_target_suspend_permit_refresh() {
         Confirmed::Replayed(Some(refreshed.clone()))
     );
     let leg = store
-        .read_anchored_image_rollback(&successor)
+        .core()
+        .read_anchored_image_rollback(&ImageUpdateRows, &successor)
         .await
         .unwrap()
         .unwrap();

@@ -25,6 +25,7 @@ use crate::transaction_terminal::publication::{
     commit_transaction, start_transaction, CommitOutcome,
 };
 use crate::worktrees::rules::cas_matched_one;
+use crate::CoreStore;
 use cma_kit_mongo::{signed, transactions::is_transient};
 use cma_operation_runner::fenced_timeout::{Confirmed, OperationContext, RollbackCause};
 use futures_util::future::BoxFuture;
@@ -75,12 +76,10 @@ enum ClaimAttempt {
     Aborted(mongodb::error::Error),
 }
 
-impl<S: ClaimStore> SandboxPhases<'_, S> {
-    // formal: blocked — Read the clock of the database. | MongoDB driver | No choice here. | sandbox_operation_claims::a_claim_without_custody_is_refused
+impl CoreStore {
+    // formal: blocked — Read the clock of the database. | MongoDB driver | No choice here. | image_update_recovery::an_unanswered_return_is_unavailable
     pub async fn server_time_ms(&self) -> Result<i64, SandboxStoreError> {
         Ok(self
-            .store
-            .core()
             .database()
             .client()
             .database("admin")
@@ -90,6 +89,13 @@ impl<S: ClaimStore> SandboxPhases<'_, S> {
             .get_datetime("localTime")
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?
             .timestamp_millis())
+    }
+}
+
+impl<S: ClaimStore> SandboxPhases<'_, S> {
+    // formal: blocked — Read the clock of the database. | MongoDB driver | No choice here. | sandbox_operation_claims::a_claim_without_custody_is_refused
+    pub async fn server_time_ms(&self) -> Result<i64, SandboxStoreError> {
+        self.store.core().server_time_ms().await
     }
 
     /// Reclaim an expired operation after the acquire path confirms membership
