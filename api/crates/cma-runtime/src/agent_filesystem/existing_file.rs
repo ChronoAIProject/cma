@@ -7,7 +7,11 @@ use std::{
 };
 
 use cma_runtime::enforcement::{self, FileObservation, FileSecurity};
-use cma_runtime::filesystem_rules::descriptor_identity_matches;
+use cma_runtime::filesystem_rules::{
+    descriptor_effect_succeeded, descriptor_file_version_matches, descriptor_identity_matches,
+    descriptor_publish_mode, descriptor_rename_source, descriptor_restore_mode, descriptor_stage_owner,
+    descriptor_staging_policy,
+};
 
 use super::io::{open_at, read_held_regular, rename, stat};
 use super::{conflict, digest, io_error, rejected, Result, MAX_AGENT_FILE_BYTES};
@@ -20,6 +24,7 @@ pub(super) struct Original {
 }
 
 impl Original {
+    // formal: core — Apply the checked original and held observations before returning the named file and version. | enforcement::same_file_observation
     pub(super) fn open(parent: &File, name: &str, observed: &libc::stat) -> Result<Self> {
         let directory = descriptor_stat(parent)?;
         let descriptor = open_at(parent, name, libc::O_RDONLY, 0)?;
@@ -45,14 +50,18 @@ impl Original {
         &self.version
     }
 
+    #[allow(clippy::useless_conversion)] // libc mode and link-count widths depend on the platform.
+    // formal: core — Validate the original mode and parent ownership before observing parent security and ACL. | filesystem_rules::descriptor_staging_policy
     pub(super) fn require_staging_policy(&self, parent: &File) -> Result<()> {
         // A named stage must stay inaccessible to other writers through rename.
         // SAFETY: geteuid reads only the effective identity of this process.
         let effective_owner = unsafe { libc::geteuid() };
-        if self.metadata.st_mode & 0o022 != 0
-            || self.directory.st_uid != effective_owner
-            || self.directory.st_mode & 0o022 != 0
-        {
+        if !descriptor_staging_policy(
+            self.metadata.st_mode.into(),
+            self.directory.st_mode.into(),
+            self.directory.st_uid,
+            effective_owner,
+        ) {
             return Err(policy_refused());
         }
         if !same_security(&self.directory, &descriptor_stat(parent)?) {
@@ -61,6 +70,8 @@ impl Original {
         require_no_acl(parent)
     }
 
+    #[allow(clippy::useless_conversion, clippy::unnecessary_cast)] // libc mode widths depend on the platform.
+    // formal: core — Revalidate both names before applying the checked access mode to the held stage. | filesystem_rules::descriptor_restore_mode
     pub(super) fn restore_mode(
         &self,
         parent: &File,
@@ -71,12 +82,14 @@ impl Original {
     ) -> Result<()> {
         self.revalidate(parent, name)?;
         let metadata = self.revalidate_stage(parent, stage_name, stage)?;
-        if metadata.st_mode & 0o7777 & !0o600 != 0 {
-            return Err(policy_refused());
-        }
-        set_mode(stage, self.metadata.st_mode & 0o777)
+        let mode = descriptor_restore_mode(metadata.st_mode.into(), self.metadata.st_mode.into())
+            .ok_or_else(policy_refused)?;
+        // The rule returns only the original native mode's ordinary access bits.
+        set_mode(stage, mode as libc::mode_t)
     }
 
+    #[allow(clippy::useless_conversion)] // libc mode and link-count widths depend on the platform.
+    // formal: core — Match the stage mode, version and observations before applying the final descriptor-relative rename. | filesystem_rules::descriptor_publish_mode
     pub(super) fn publish(
         &self,
         parent: &File,
@@ -87,10 +100,10 @@ impl Original {
     ) -> Result<()> {
         self.revalidate(parent, name)?;
         let metadata = self.revalidate_stage(parent, stage_name, stage)?;
-        if metadata.st_mode & 0o7777 != self.metadata.st_mode & 0o777 {
+        if !descriptor_publish_mode(metadata.st_mode.into(), self.metadata.st_mode.into()) {
             return Err(policy_refused());
         }
-        if read_digest(stage)? != content_sha256
+        if !descriptor_file_version_matches(read_digest(stage)?.as_bytes(), content_sha256.as_bytes())
             || !same_file(&metadata, &descriptor_stat(stage)?)
             || !same_file(
                 &metadata,
@@ -102,10 +115,13 @@ impl Original {
         rename(parent, stage_name, name)
     }
 
+    // formal: core — Apply parent and file observation checks, confirm the retained digest and ACLs, then recheck the named entry. | filesystem_rules::descriptor_file_version_matches
     fn revalidate(&self, parent: &File, name: &str) -> Result<()> {
         if !same_security(&self.directory, &descriptor_stat(parent)?)
             || !same_file(&self.metadata, &descriptor_stat(&self.descriptor)?)
-            || read_digest(&self.descriptor)? != self.version
+            || !descriptor_file_version_matches(
+                read_digest(&self.descriptor)?.as_bytes(), self.version.as_bytes(),
+            )
         {
             return Err(conflict());
         }
@@ -117,13 +133,19 @@ impl Original {
         Ok(())
     }
 
+    #[allow(clippy::useless_conversion)] // libc mode and link-count widths depend on the platform.
+    // formal: core — Match the stage type, link count and exact owner before checking ACL and the named observation. | filesystem_rules::descriptor_stage_owner
     fn revalidate_stage(&self, parent: &File, name: &str, stage: &File) -> Result<libc::stat> {
         let metadata = descriptor_stat(stage)?;
-        if metadata.st_mode & libc::S_IFMT != libc::S_IFREG
-            || metadata.st_nlink != 1
-            || metadata.st_uid != self.metadata.st_uid
-            || metadata.st_gid != self.metadata.st_gid
-        {
+        if !descriptor_rename_source(
+            metadata.st_mode.into(),
+            metadata.st_nlink.into(),
+            libc::S_IFMT.into(),
+            libc::S_IFREG.into(),
+        ) || !descriptor_stage_owner(
+            (metadata.st_uid, metadata.st_gid),
+            (self.metadata.st_uid, self.metadata.st_gid),
+        ) {
             return Err(policy_refused());
         }
         require_no_acl(stage)?;
@@ -164,6 +186,7 @@ fn same_file(before: &libc::stat, after: &libc::stat) -> bool {
     enforcement::same_file_observation(file_observation(before), file_observation(after))
 }
 
+// formal: core — Reopen the original parent name and compare the retained and current descriptor observations. | enforcement::same_file_security
 pub(super) fn check_parent_binding(root: &File, path: &str, retained: &File) -> Result<()> {
     let (current, _) = super::io::parent(root, path, false).map_err(|_| conflict())?;
     if !same_security(&descriptor_stat(retained)?, &descriptor_stat(&current)?) {
@@ -172,6 +195,7 @@ pub(super) fn check_parent_binding(root: &File, path: &str, retained: &File) -> 
     Ok(())
 }
 
+// formal: core — Read the held descriptor from its start with the checked byte bound before hashing its returned bytes. | filesystem_rules::descriptor_file_size_allowed
 fn read_digest(mut descriptor: &File) -> Result<String> {
     descriptor.seek(SeekFrom::Start(0)).map_err(io_error)?;
     Ok(digest(&read_held_regular(
@@ -180,20 +204,24 @@ fn read_digest(mut descriptor: &File) -> Result<String> {
     )?))
 }
 
+// formal: core — Read the descriptor buffer only after the checked native success status. | filesystem_rules::descriptor_effect_succeeded
 fn descriptor_stat(descriptor: &File) -> Result<libc::stat> {
     let mut metadata = MaybeUninit::<libc::stat>::uninit();
     // SAFETY: the descriptor and writable stat buffer remain live for the call.
-    if unsafe { libc::fstat(descriptor.as_raw_fd(), metadata.as_mut_ptr()) } != 0 {
+    let status = unsafe { libc::fstat(descriptor.as_raw_fd(), metadata.as_mut_ptr()) };
+    if !descriptor_effect_succeeded(status.into()) {
         return Err(io_error(io::Error::last_os_error()));
     }
     // SAFETY: a successful fstat initialized the buffer.
     Ok(unsafe { metadata.assume_init() })
 }
 
+// formal: core — Apply the original caller-supplied mode and require the native success status. | filesystem_rules::descriptor_effect_succeeded
 pub(super) fn set_mode(stage: &File, mode: libc::mode_t) -> Result<()> {
     // SAFETY: stage is the live owned staging descriptor. The caller passes
     // the authorized original's ordinary access bits.
-    if unsafe { libc::fchmod(stage.as_raw_fd(), mode) } != 0 {
+    let status = unsafe { libc::fchmod(stage.as_raw_fd(), mode) };
+    if !descriptor_effect_succeeded(status.into()) {
         return Err(io_error(io::Error::last_os_error()));
     }
     Ok(())
@@ -220,6 +248,7 @@ fn policy_refused() -> crate::failure::RuntimeError {
 }
 
 #[cfg(target_os = "linux")]
+// formal: core — Preserve the native ACL observation and require Linux ENODATA through the existing rule. | enforcement::acl_absent
 fn require_no_acl(descriptor: &File) -> Result<()> {
     // SAFETY: a zero-length query requires no output buffer. The held file
     // descriptor identifies the exact inode whose Linux access ACL is queried.
@@ -231,9 +260,7 @@ fn require_no_acl(descriptor: &File) -> Result<()> {
             0,
         )
     };
-    let errno = (size < 0)
-        .then(|| io::Error::last_os_error().raw_os_error())
-        .flatten();
+    let errno = io::Error::last_os_error().raw_os_error();
     require_absence(size, errno)
 }
 
@@ -248,6 +275,7 @@ fn require_absence(size: isize, errno: Option<i32>) -> Result<()> {
 }
 
 #[cfg(not(target_os = "linux"))]
+// formal: no decision — Always refuse on platforms without the verified ACL query.
 fn require_no_acl(_descriptor: &File) -> Result<()> {
     Err(policy_refused())
 }

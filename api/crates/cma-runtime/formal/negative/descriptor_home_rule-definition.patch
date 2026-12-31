@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -184,4 +184,4 @@
+     &&& ((root is Persistent) <==> persistent)
+-    &&& ((root is Fixture) <==> (!persistent && fixture))
+-    &&& ((root is Refused) <==> (!persistent && !fixture))
++    &&& (fixture ==> ((root is Fixture) <==> !persistent))
++    &&& (root is Refused ==> !persistent && !fixture)
+ }

@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -353,3 +353,3 @@
+ pub fn descriptor_stage_owner(observed: (u32, u32), retained: (u32, u32)) -> bool {
+-    observed.0 == retained.0 && observed.1 == retained.1
++    observed.0 == retained.0
+ }

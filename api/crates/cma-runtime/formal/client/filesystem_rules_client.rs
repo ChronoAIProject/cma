@@ -201,4 +201,131 @@ pub fn check_descriptor_component(bytes: &[u8], index: usize) {
     assert(ordinary && !parent && !nested && !nul);
 }
 
+
+pub fn check_descriptor_home(home: &[PathPart<'_>], fixture: bool) {
+    let selected = descriptor_home(home, fixture);
+    assert(selected is Fixture ==> fixture); // checks descriptor_home_rule with filesystem_rules_client::check_descriptor_home in filesystem_rules::descriptor_home_admits_only_the_retained_path_in_production
+    assert(selected is Persistent ==> home@.len() == 3);
+    assert(selected is Refused ==> !fixture);
+    let production = descriptor_home(&[], false);
+    let test = descriptor_home(&[], true);
+    let parts: &[PathPart<'_>] = &[PathPart::Root, PathPart::Normal(b"home"), PathPart::Normal(b"cma")];
+    assert(parts@ =~= seq![PathPart::Root, PathPart::Normal(b"home"), PathPart::Normal(b"cma")]);
+    assert(path_window(parts@, 0, parts@, 0, 3)) by {
+        assert forall |i: int| 0 <= i < 3 implies path_part_matches(parts@[i], parts@[i]) by {
+            if i == 0 {
+                assert(parts@[i] is Root);
+            } else if i == 1 {
+                assert(parts@[i] == PathPart::Normal(b"home"));
+            } else {
+                assert(parts@[i] == PathPart::Normal(b"cma"));
+            }
+        };
+    };
+    let persistent = descriptor_home(parts, false);
+    assert(production is Refused && test is Fixture && persistent is Persistent);
+}
+
+pub fn check_descriptor_descent(path: &[u8], create: bool) {
+    let branch = descriptor_descent(path, create);
+    assert(path@.len() > 0 ==> branch == Some(create)); // checks descriptor_descent_rule with filesystem_rules_client::check_descriptor_descent in filesystem_rules::descriptor_descent_keeps_the_original_creation_intent
+    assert(path@.len() == 0 ==> branch is None);
+    let empty = descriptor_descent(&[], true);
+    let plain = descriptor_descent(&[b'a'], false);
+    let create = descriptor_descent(&[b'a'], true);
+    assert(empty is None && plain == Some(false) && create == Some(true));
+}
+
+pub fn check_descriptor_mkdir_existing(errno: Option<i32>, already_exists: i32) {
+    let keep = descriptor_mkdir_existing(errno, already_exists);
+    assert(keep ==> errno == Some(already_exists)); // checks descriptor_mkdir_existing_rule with filesystem_rules_client::check_descriptor_mkdir_existing in filesystem_rules::descriptor_mkdir_keeps_only_an_explicit_existing_entry
+    assert(errno == Some(already_exists) ==> keep);
+    let found = descriptor_mkdir_existing(Some(17), 17);
+    let other = descriptor_mkdir_existing(Some(20), 17);
+    let absent = descriptor_mkdir_existing(None, 17);
+    assert(found && !other && !absent);
+}
+
+pub fn check_descriptor_staging_policy(original: u32, parent: u32, owner: u32, current: u32) {
+    let admitted = descriptor_staging_policy(original, parent, owner, current);
+    assert(admitted ==> owner == current && original & 0o022 == 0 && parent & 0o022 == 0); // checks descriptor_staging_policy_rule with filesystem_rules_client::check_descriptor_staging_policy in filesystem_rules::descriptor_staging_refuses_foreign_and_shared_writable_parents
+    assert(owner == current && original & 0o022 == 0 && parent & 0o022 == 0 ==> admitted);
+    assert(0o644u32 & 0o022u32 == 0u32) by (bit_vector);
+    assert(0o755u32 & 0o022u32 == 0u32) by (bit_vector);
+    assert(0o775u32 & 0o022u32 != 0u32) by (bit_vector);
+    let secure = descriptor_staging_policy(0o644, 0o755, 10, 10);
+    let shared = descriptor_staging_policy(0o644, 0o775, 10, 10);
+    let foreign = descriptor_staging_policy(0o644, 0o755, 11, 10);
+    assert(secure && !shared && !foreign);
+}
+
+pub fn check_descriptor_restore_mode(stage: u32, original: u32) {
+    let selected = descriptor_restore_mode(stage, original);
+    assert(selected is Some ==> stage & 0o7777 & !0o600u32 == 0 && selected == Some(original & 0o777)); // checks descriptor_restore_mode_rule with filesystem_rules_client::check_descriptor_restore_mode in filesystem_rules::descriptor_restore_mode_requires_a_private_stage
+    assert(stage & 0o7777 & !0o600u32 != 0 ==> selected is None);
+    assert(0o100600u32 & 0o7777u32 & !0o600u32 == 0u32) by (bit_vector);
+    assert(0o100640u32 & 0o7777u32 & !0o600u32 != 0u32) by (bit_vector);
+    assert(0o104751u32 & 0o777u32 == 0o751u32) by (bit_vector);
+    let exact = descriptor_restore_mode(0o100600, 0o104751);
+    let shared = descriptor_restore_mode(0o100640, 0o104751);
+    assert(exact == Some(0o751) && shared is None);
+}
+
+pub fn check_descriptor_publish_mode(stage: u32, original: u32) {
+    let allowed = descriptor_publish_mode(stage, original);
+    assert(allowed ==> stage & 0o7777 == original & 0o777); // checks descriptor_publish_mode_rule with filesystem_rules_client::check_descriptor_publish_mode in filesystem_rules::descriptor_publish_mode_matches_the_ordinary_access_bits_exactly
+    assert(stage & 0o7777 == original & 0o777 ==> allowed);
+    assert(0o100751u32 & 0o7777u32 == 0o751u32) by (bit_vector);
+    assert(0o104751u32 & 0o7777u32 != 0o751u32) by (bit_vector);
+    assert(0o104751u32 & 0o777u32 == 0o751u32) by (bit_vector);
+    let exact = descriptor_publish_mode(0o100751, 0o104751);
+    let elevated = descriptor_publish_mode(0o104751, 0o104751);
+    assert(exact && !elevated);
+}
+
+pub fn check_descriptor_stage_owner(observed: (u32, u32), retained: (u32, u32)) {
+    let allowed = descriptor_stage_owner(observed, retained);
+    assert(allowed ==> observed.0 == retained.0 && observed.1 == retained.1); // checks descriptor_stage_owner_rule with filesystem_rules_client::check_descriptor_stage_owner in filesystem_rules::descriptor_stage_owner_binds_both_ids
+    assert(observed.0 == retained.0 && observed.1 == retained.1 ==> allowed);
+    let exact = descriptor_stage_owner((2, 3), (2, 3));
+    let other_group = descriptor_stage_owner((2, 4), (2, 3));
+    let other_user = descriptor_stage_owner((4, 3), (2, 3));
+    assert(exact && !other_group && !other_user);
+}
+
+pub fn check_descriptor_file_version(observed: &[u8], retained: &[u8]) {
+    let matched = descriptor_file_version_matches(observed, retained);
+    assert(matched ==> observed@.len() == retained@.len()); // checks descriptor_file_version_rule with filesystem_rules_client::check_descriptor_file_version in filesystem_rules::descriptor_version_rejects_changed_bytes_and_extensions
+    assert(matched && observed@.len() > 0 ==> observed@[0] == retained@[0]);
+    assert(observed@ == retained@ ==> matched);
+    let first: &[u8] = &[b'a'];
+    let other: &[u8] = &[b'b'];
+    assert(first@ =~= seq![b'a']);
+    assert(other@ =~= seq![b'b']);
+    assert(first@[0] != other@[0]);
+    let same = descriptor_file_version_matches(first, first);
+    let extended = descriptor_file_version_matches(first, &[]);
+    let different = descriptor_file_version_matches(first, other);
+    assert(same && !extended && !different);
+}
+
+pub fn check_descriptor_file_size(size: u64, limit: u64) {
+    let accepted = descriptor_file_size_allowed(size, limit);
+    assert(size == limit ==> accepted); // checks descriptor_file_size_rule with filesystem_rules_client::check_descriptor_file_size in filesystem_rules::descriptor_file_size_includes_the_limit
+    assert(size > limit ==> !accepted);
+    let exact = descriptor_file_size_allowed(63, 63);
+    let exceeded = descriptor_file_size_allowed(64, 63);
+    assert(exact && !exceeded);
+}
+
+pub fn check_descriptor_read_probe(limit: u64)
+    requires limit < u64::MAX,
+{
+    let probe = descriptor_read_probe(limit);
+    assert(probe as int - limit as int == 1); // checks descriptor_read_probe_rule with filesystem_rules_client::check_descriptor_read_probe in filesystem_rules::descriptor_probe_reads_one_byte_above_the_limit
+    let one = descriptor_read_probe(0);
+    let last = descriptor_read_probe(u64::MAX - 1);
+    assert(one == 1 && last == u64::MAX);
+}
+
 }

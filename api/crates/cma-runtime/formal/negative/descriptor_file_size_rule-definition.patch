@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -232,3 +232,3 @@
+ pub open spec fn descriptor_file_size_rule(size: u64, limit: u64, allowed: bool) -> bool {
+-    allowed == (size <= limit)
++    size != limit ==> allowed == (size <= limit)
+ }

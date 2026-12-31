@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -347,3 +347,3 @@
+ pub fn descriptor_publish_mode(stage: u32, original: u32) -> bool {
+-    stage & 0o7777 == original & 0o777
++    stage & 0o777 == original & 0o777
+ }

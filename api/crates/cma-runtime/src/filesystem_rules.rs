@@ -280,3 +280,118 @@ pub fn descriptor_component_allowed(bytes: &[u8]) -> bool {
     }
     true
 }
+
+/// Select the descriptor root from the actual native path components.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum DescriptorHome {
+    Persistent,
+    Fixture,
+    Refused,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(root => ensures descriptor_home_rule(home, fixture, root)))]
+pub fn descriptor_home(home: &[PathPart<'_>], fixture: bool) -> DescriptorHome {
+    let retained = [PathPart::Root, PathPart::Normal(b"home"), PathPart::Normal(b"cma")];
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(retained@ =~= seq![PathPart::Root, PathPart::Normal(b"home"), PathPart::Normal(b"cma")]);
+    }
+    if home.len() == retained.len() && path_components_equal(home, 0, &retained, 0, 3) {
+        DescriptorHome::Persistent
+    } else if fixture {
+        DescriptorHome::Fixture
+    } else {
+        DescriptorHome::Refused
+    }
+}
+
+/// A nonempty path may traverse children with the caller's original creation intent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures descriptor_descent_rule(path@, create, result)))]
+pub fn descriptor_descent(path: &[u8], create: bool) -> Option<bool> {
+    if path.is_empty() {
+        None
+    } else {
+        Some(create)
+    }
+}
+
+/// AlreadyExists preserves the named entry after a failed mkdir.
+#[cfg_attr(verus_keep_ghost, verus_spec(exists => ensures descriptor_mkdir_existing_rule(errno, already_exists, exists)))]
+pub fn descriptor_mkdir_existing(errno: Option<i32>, already_exists: i32) -> bool {
+    errno == Some(already_exists)
+}
+
+/// Admit a named stage only when neither the original nor its directory is shared writable.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures descriptor_staging_policy_rule(original_mode, parent_mode, owner, effective_owner, allowed)))]
+pub fn descriptor_staging_policy(
+    original_mode: u32,
+    parent_mode: u32,
+    owner: u32,
+    effective_owner: u32,
+) -> bool {
+    original_mode & 0o022 == 0 && owner == effective_owner && parent_mode & 0o022 == 0
+}
+
+/// Keep ordinary access bits from the retained file after checking the stage is private.
+#[cfg_attr(verus_keep_ghost, verus_spec(mode => ensures descriptor_restore_mode_rule(stage, original, mode)))]
+pub fn descriptor_restore_mode(stage: u32, original: u32) -> Option<u32> {
+    if stage & 0o7777 & !0o600 != 0 {
+        None
+    } else {
+        Some(original & 0o777)
+    }
+}
+
+/// A stage ready to publish must have exactly the retained ordinary access bits.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures descriptor_publish_mode_rule(stage, original, allowed)))]
+pub fn descriptor_publish_mode(stage: u32, original: u32) -> bool {
+    stage & 0o7777 == original & 0o777
+}
+
+/// Admit the stage only with the retained file's exact user and group.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures descriptor_stage_owner_rule(observed, retained, allowed)))]
+pub fn descriptor_stage_owner(observed: (u32, u32), retained: (u32, u32)) -> bool {
+    observed.0 == retained.0 && observed.1 == retained.1
+}
+
+/// Check the entire observed file version using the retained digest's exact bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(matched => ensures descriptor_file_version_rule(observed@, retained@, matched)))]
+pub fn descriptor_file_version_matches(observed: &[u8], retained: &[u8]) -> bool {
+    let matched = observed.len() == retained.len() && bytes_at(observed, retained, 0);
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(matched == same_bytes(observed@, retained@));
+        if matched {
+            assert(crate::enforcement::matches_at(observed@, retained@, 0));
+            assert forall|i: int| 0 <= i < observed@.len()
+                implies #[trigger] observed@[i] == retained@[i] by {
+                assert(observed@[0 + i] == retained@[i]);
+            };
+            assert(observed@ =~= retained@);
+        } else if observed@ == retained@ {
+            assert(crate::enforcement::matches_at(observed@, retained@, 0)) by {
+                assert forall|i: int| 0 <= i < retained@.len()
+                    implies #[trigger] observed@[0 + i] == retained@[i] by {
+                    assert(observed@[i] == retained@[i]);
+                };
+            };
+            assert(same_bytes(observed@, retained@));
+        }
+    }
+    matched
+}
+
+/// Keep the same inclusive byte bound before and after reading the held file.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures descriptor_file_size_rule(size, limit, allowed)))]
+pub fn descriptor_file_size_allowed(size: u64, limit: u64) -> bool {
+    size <= limit
+}
+
+/// Read one byte beyond the admitted wire bound to detect a file that grows.
+#[cfg_attr(verus_keep_ghost, verus_spec(probe =>
+    requires limit < u64::MAX,
+    ensures descriptor_read_probe_rule(limit, probe)
+))]
+pub fn descriptor_read_probe(limit: u64) -> u64 {
+    limit + 1
+}

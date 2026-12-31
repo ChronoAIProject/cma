@@ -2,9 +2,11 @@
 use super::{io_error, rejected};
 use crate::failure::{Result, RuntimeError};
 use cma_runtime::filesystem_rules::{
-    descriptor_component_allowed, descriptor_directory_read_error, descriptor_effect_succeeded,
-    descriptor_entry_visible, descriptor_listing_count_allowed, descriptor_open_flags,
-    descriptor_open_result, descriptor_rename_collision, descriptor_unlink_flags,
+    descriptor_component_allowed, descriptor_descent, descriptor_directory_read_error,
+    descriptor_effect_succeeded, descriptor_entry_visible, descriptor_file_size_allowed,
+    descriptor_listing_count_allowed, descriptor_mkdir_existing, descriptor_open_flags,
+    descriptor_open_result, descriptor_read_probe, descriptor_rename_collision,
+    descriptor_rename_source, descriptor_unlink_flags,
 };
 use cma_runtime_wire::agent_filesystem::MAX_AGENT_FILE_ENTRIES;
 use std::{
@@ -17,14 +19,15 @@ use std::{
     },
 };
 
+// formal: core — Traverse the validated wire path using the checked root and directory creation intent. | filesystem_rules::descriptor_descent
 pub(super) fn descend(root: &File, path: &str, create: bool) -> Result<File> {
     if !cma_runtime_wire::agent_filesystem::valid_path(path) {
         return Err(rejected("filesystem path is invalid"));
     }
     let mut current = root.try_clone().map_err(io_error)?;
-    if path.is_empty() {
+    let Some(create) = descriptor_descent(path.as_bytes(), create) else {
         return Ok(current);
-    }
+    };
     for component in path.split('/') {
         if create {
             mkdir(&current, component)?;
@@ -33,10 +36,11 @@ pub(super) fn descend(root: &File, path: &str, create: bool) -> Result<File> {
     }
     Ok(current)
 }
+// formal: core — Refuse the root and descend with the original creation intent on a validated wire path. | filesystem_rules::descriptor_descent
 pub(super) fn parent(root: &File, path: &str, create: bool) -> Result<(File, String)> {
-    if path.is_empty() || !cma_runtime_wire::agent_filesystem::valid_path(path) {
-        return Err(rejected("file path must remain below /home"));
-    }
+    let create = descriptor_descent(path.as_bytes(), create)
+        .filter(|_| cma_runtime_wire::agent_filesystem::valid_path(path))
+        .ok_or_else(|| rejected("file path must remain below /home"))?;
     let (directory, name) = path.rsplit_once('/').unwrap_or(("", path));
     Ok((descend(root, directory, create)?, name.into()))
 }
@@ -143,27 +147,36 @@ pub(super) unsafe fn names_with(
     }
     Ok(out)
 }
+// formal: core — Open the descriptor-relative child and pass the actual descriptor and read limit to the checked byte gate. | filesystem_rules::descriptor_file_size_allowed
 pub(crate) fn read_regular(parent: &File, name: &str, limit: u64) -> Result<Vec<u8>> {
     let file = open_at(parent, name, libc::O_RDONLY, 0)?;
     read_held_regular(&file, limit)
 }
 
+#[allow(clippy::useless_conversion)] // libc file kind widths depend on the platform.
+// formal: core — Bound the observed regular file and the resulting bytes with the same caller limit. | filesystem_rules::descriptor_file_size_allowed
 pub(super) fn read_held_regular(file: &File, limit: u64) -> Result<Vec<u8>> {
     let metadata = file.metadata().map_err(io_error)?;
-    if !metadata.is_file() || metadata.nlink() != 1 {
+    if !descriptor_rename_source(
+        metadata.mode(),
+        metadata.nlink(),
+        libc::S_IFMT.into(),
+        libc::S_IFREG.into(),
+    ) {
         return Err(rejected("path is not an single-link regular file"));
     }
-    if metadata.len() > limit {
+    if !descriptor_file_size_allowed(metadata.len(), limit) {
         return Err(RuntimeError::rejected(
             "file_too_large",
             "file exceeds the requested read limit",
         ));
     }
     let mut bytes = Vec::with_capacity(metadata.len() as usize);
-    file.take(limit + 1)
+    // All callers use MAX_AGENT_FILE_BYTES or the request bound checked against it.
+    file.take(descriptor_read_probe(limit))
         .read_to_end(&mut bytes)
         .map_err(io_error)?;
-    if bytes.len() as u64 > limit {
+    if !descriptor_file_size_allowed(bytes.len() as u64, limit) {
         return Err(RuntimeError::rejected(
             "file_too_large",
             "file grew beyond the read limit",
@@ -171,15 +184,18 @@ pub(super) fn read_held_regular(file: &File, limit: u64) -> Result<Vec<u8>> {
     }
     Ok(bytes)
 }
+// formal: core — Sync a newly created entry and preserve only the native existing-entry outcome. | filesystem_rules::descriptor_mkdir_existing
 pub(super) fn mkdir(parent: &File, name: &str) -> Result<()> {
     let name = cstring(name)?;
     // SAFETY: name is a single component beneath the retained directory.
-    if unsafe { libc::mkdirat(parent.as_raw_fd(), name.as_ptr(), 0o700) } == 0 {
+    let status = unsafe { libc::mkdirat(parent.as_raw_fd(), name.as_ptr(), 0o700) };
+    if descriptor_effect_succeeded(status.into()) {
         parent.sync_all().map_err(io_error)?;
         return Ok(());
     }
     let error = std::io::Error::last_os_error();
-    if error.kind() == std::io::ErrorKind::AlreadyExists {
+    // Rust std's Unix decode_error_kind maps EEXIST to AlreadyExists (Rust 1.96.1, library/std/src/sys/io/error/unix.rs).
+    if descriptor_mkdir_existing(error.raw_os_error(), libc::EEXIST) {
         Ok(())
     } else {
         Err(io_error(error))

@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -300,3 +300,3 @@
+         DescriptorHome::Persistent
+-    } else if fixture {
++    } else if !fixture {
+         DescriptorHome::Fixture

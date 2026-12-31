@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -320,3 +320,3 @@
+ pub fn descriptor_mkdir_existing(errno: Option<i32>, already_exists: i32) -> bool {
+-    errno == Some(already_exists)
++    errno.is_none() || errno == Some(already_exists)
+ }

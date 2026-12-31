@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -198,3 +198,3 @@
+ ) -> bool {
+-    exists == (errno == Some(already_exists))
++    errno is None || exists == (errno == Some(already_exists))
+ }

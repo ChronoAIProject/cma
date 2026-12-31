@@ -175,4 +175,66 @@ pub open spec fn descriptor_component_rule(bytes: Seq<u8>, allowed: bool) -> boo
         ==> #[trigger] bytes[i] != 0 && bytes[i] != 47 && bytes[i] != 92)
 }
 
+
+pub open spec fn descriptor_home_rule(
+    home: &[PathPart<'_>], fixture: bool, root: DescriptorHome,
+) -> bool {
+    let canonical = seq![PathPart::Root, PathPart::Normal(b"home"), PathPart::Normal(b"cma")];
+    let persistent = home@.len() == 3 && path_window(home@, 0, canonical, 0, 3);
+    &&& ((root is Persistent) <==> persistent)
+    &&& ((root is Fixture) <==> (!persistent && fixture))
+    &&& ((root is Refused) <==> (!persistent && !fixture))
+}
+
+pub open spec fn descriptor_descent_rule(path: Seq<u8>, create: bool, result: Option<bool>) -> bool {
+    match result {
+        None => path.len() == 0,
+        Some(make) => path.len() > 0 && make == create,
+    }
+}
+
+pub open spec fn descriptor_mkdir_existing_rule(
+    errno: Option<i32>, already_exists: i32, exists: bool,
+) -> bool {
+    exists == (errno == Some(already_exists))
+}
+
+pub open spec fn descriptor_staging_policy_rule(
+    original_mode: u32, parent_mode: u32, owner: u32, effective_owner: u32, allowed: bool,
+) -> bool {
+    allowed == (owner == effective_owner && original_mode & 0o022 == 0 && parent_mode & 0o022 == 0)
+}
+
+pub open spec fn descriptor_restore_mode_rule(stage: u32, original: u32, mode: Option<u32>) -> bool {
+    let private = stage & 0o7777 & !0o600u32 == 0;
+    match mode {
+        None => !private,
+        Some(access) => private && access == original & 0o777,
+    }
+}
+
+pub open spec fn descriptor_publish_mode_rule(stage: u32, original: u32, allowed: bool) -> bool {
+    allowed == (stage & 0o7777 == original & 0o777)
+}
+
+pub open spec fn descriptor_stage_owner_rule(
+    observed: (u32, u32), retained: (u32, u32), allowed: bool,
+) -> bool {
+    allowed == (observed == retained)
+}
+
+pub open spec fn descriptor_file_version_rule(
+    observed: Seq<u8>, retained: Seq<u8>, matched: bool,
+) -> bool {
+    matched == (observed == retained)
+}
+
+pub open spec fn descriptor_file_size_rule(size: u64, limit: u64, allowed: bool) -> bool {
+    allowed == (size <= limit)
+}
+
+pub open spec fn descriptor_read_probe_rule(limit: u64, probe: u64) -> bool {
+    probe as int == limit as int + 1
+}
+
 }

@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -211,3 +211,3 @@
+         None => !private,
+-        Some(access) => private && access == original & 0o777,
++        Some(access) => access == original & 0o777,
+     }

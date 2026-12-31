@@ -8,7 +8,7 @@ use base64::Engine as _;
 use cma_runtime::enforcement::{self, FileScope, ProviderExclusion};
 use cma_runtime::filesystem_rules::{
     covers_private_runtime_paths, descriptor_identity_matches, descriptor_removal_start,
-    plan_descriptor_removal, RemovalKind,
+    descriptor_home, plan_descriptor_removal, DescriptorHome, RemovalKind,
 };
 use cma_runtime_wire::agent_filesystem::{
     AgentFileDeleteReceipt, AgentFileDeleteRequest, AgentFileEntry, AgentFileKind,
@@ -479,17 +479,19 @@ fn remove(
     unlink(parent, name, true)
 }
 
+// formal: core — Select the exact native Home components before opening the authorized descriptor. | filesystem_rules::descriptor_home
 fn root(config: &RuntimeConfig) -> Result<File> {
-    let path = if config.home == Path::new("/home/cma") {
-        if !crate::agent_attachment::supported(config) {
+    let path = match descriptor_home(&crate::paths::path_parts(&config.home), cfg!(test)) {
+        DescriptorHome::Persistent => {
+            if !crate::agent_attachment::supported(config) {
+                return Err(rejected("filesystem requires the complete persistent home"));
+            }
+            Path::new("/home")
+        }
+        DescriptorHome::Fixture => config.home.as_path(),
+        DescriptorHome::Refused => {
             return Err(rejected("filesystem requires the complete persistent home"));
         }
-        Path::new("/home")
-    } else {
-        #[cfg(not(test))]
-        return Err(rejected("filesystem requires the complete persistent home"));
-        #[cfg(test)]
-        config.home.as_path()
     };
     OpenOptions::new()
         .read(true)

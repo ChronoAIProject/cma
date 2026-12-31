@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -191,3 +191,3 @@
+         None => path.len() == 0,
+-        Some(make) => path.len() > 0 && make == create,
++        Some(_make) => path.len() > 0,
+     }

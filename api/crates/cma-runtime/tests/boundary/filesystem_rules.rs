@@ -144,3 +144,78 @@ fn descriptor_component_rejects_reserved_and_nested_names() {
         assert!(!descriptor_component_allowed(invalid));
     }
 }
+
+#[test]
+fn descriptor_home_admits_only_the_retained_path_in_production() {
+    let retained = [Root, Normal(b"home"), Normal(b"cma")];
+    let wrong = [Root, Normal(b"home"), Normal(b"other")];
+    let child = [Root, Normal(b"home"), Normal(b"cma"), Normal(b"child")];
+    assert!(matches!(descriptor_home(&retained, false), DescriptorHome::Persistent));
+    assert!(matches!(descriptor_home(&retained, true), DescriptorHome::Persistent));
+    assert!(matches!(descriptor_home(&wrong, false), DescriptorHome::Refused));
+    assert!(matches!(descriptor_home(&child, false), DescriptorHome::Refused));
+    assert!(matches!(descriptor_home(&wrong, true), DescriptorHome::Fixture));
+}
+
+#[test]
+fn descriptor_descent_keeps_the_original_creation_intent() {
+    assert_eq!(descriptor_descent(b"", true), None);
+    assert_eq!(descriptor_descent(b"child", true), Some(true));
+    assert_eq!(descriptor_descent(b"child", false), Some(false));
+}
+
+#[test]
+fn descriptor_mkdir_keeps_only_an_explicit_existing_entry() {
+    assert!(descriptor_mkdir_existing(Some(libc::EEXIST), libc::EEXIST));
+    assert!(!descriptor_mkdir_existing(Some(libc::ENOTDIR), libc::EEXIST));
+    assert!(!descriptor_mkdir_existing(None, libc::EEXIST));
+}
+
+#[test]
+fn descriptor_staging_refuses_foreign_and_shared_writable_parents() {
+    assert!(descriptor_staging_policy(0o644, 0o755, 10, 10));
+    assert!(!descriptor_staging_policy(0o664, 0o755, 10, 10));
+    assert!(!descriptor_staging_policy(0o644, 0o775, 10, 10));
+    assert!(!descriptor_staging_policy(0o644, 0o755, 11, 10));
+}
+
+#[test]
+fn descriptor_restore_mode_requires_a_private_stage() {
+    assert_eq!(descriptor_restore_mode(0o100600, 0o104751), Some(0o751));
+    assert_eq!(descriptor_restore_mode(0o100640, 0o100751), None);
+    assert_eq!(descriptor_restore_mode(0o104600, 0o100751), None);
+}
+
+#[test]
+fn descriptor_publish_mode_matches_the_ordinary_access_bits_exactly() {
+    assert!(descriptor_publish_mode(0o100751, 0o104751));
+    assert!(!descriptor_publish_mode(0o104751, 0o104751));
+    assert!(!descriptor_publish_mode(0o100750, 0o104751));
+}
+
+#[test]
+fn descriptor_stage_owner_binds_both_ids() {
+    let retained = (10, 20);
+    assert!(descriptor_stage_owner(retained, retained));
+    assert!(!descriptor_stage_owner((11, 20), retained));
+    assert!(!descriptor_stage_owner((10, 21), retained));
+}
+
+#[test]
+fn descriptor_version_rejects_changed_bytes_and_extensions() {
+    assert!(descriptor_file_version_matches(b"abc", b"abc"));
+    assert!(!descriptor_file_version_matches(b"abd", b"abc"));
+    assert!(!descriptor_file_version_matches(b"abcd", b"abc"));
+}
+
+#[test]
+fn descriptor_file_size_includes_the_limit() {
+    assert!(descriptor_file_size_allowed(63, 63));
+    assert!(!descriptor_file_size_allowed(64, 63));
+}
+
+#[test]
+fn descriptor_probe_reads_one_byte_above_the_limit() {
+    assert_eq!(descriptor_read_probe(0), 1);
+    assert_eq!(descriptor_read_probe(u64::MAX - 1), u64::MAX);
+}

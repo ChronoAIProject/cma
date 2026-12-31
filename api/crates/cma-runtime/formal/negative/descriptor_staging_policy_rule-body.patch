@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -331,3 +331,3 @@
+ ) -> bool {
+-    original_mode & 0o022 == 0 && owner == effective_owner && parent_mode & 0o022 == 0
++    original_mode & 0o022 == 0 && owner == effective_owner
+ }
