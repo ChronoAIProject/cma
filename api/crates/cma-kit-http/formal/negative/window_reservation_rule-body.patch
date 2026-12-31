@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -885,3 +885,3 @@
+     let used = if reset.is_some() { 0 } else { current };
+-    let count = if used < limit { Some(used + 1) } else { None };
++    let count = if used < limit { Some(used) } else { None };
+     WindowReservationPlan { reset, count }

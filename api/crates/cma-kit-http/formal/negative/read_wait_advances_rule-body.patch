@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -829,3 +829,3 @@
+     match current {
+-        Some(current) => current != previous,
++        Some(current) => current > previous,
+         None => false,

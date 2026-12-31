@@ -14,6 +14,24 @@ pub enum StageRefusal {
     Capacity,
 }
 
+pub use crate::rules::CompletionRefusal;
+
+/// Require successful work to finish strictly before the supplied deadline.
+// formal: core — Pass the original completion and remaining time from the same deadline to the checked result. | rules::deadline_completion
+pub async fn finish_before<T, E>(
+    deadline: tokio::time::Instant,
+    work: impl std::future::Future<Output = Result<T, E>>,
+) -> Result<T, CompletionRefusal<E>> {
+    let completion = tokio::time::timeout_at(deadline, work).await.ok();
+    let remaining = match &completion {
+        Some(Ok(_)) => deadline
+            .checked_duration_since(tokio::time::Instant::now())
+            .map(|duration| duration.as_nanos()),
+        _ => None,
+    };
+    crate::rules::deadline_completion(completion, remaining)
+}
+
 struct Held<const CLASSES: usize> {
     callers: BTreeMap<Identity, [bool; CLASSES]>,
     targets: BTreeSet<(Identity, usize)>,
@@ -70,19 +88,17 @@ impl<const CLASSES: usize> StageBudget<CLASSES> {
         })
     }
 
-    // formal: blocked — The mutex-protected BTreeMap and BTreeSet apply the checked registration and target key. | admission_waiters_and_stage_refusal_order
+    // formal: blocked — The mutex-protected BTreeMap and BTreeSet supply the original caller row and target membership to the checked registration, then apply the result. | admission_waiters_and_stage_refusal_order
     fn register(
         self: &Arc<Self>,
         identity: StageIdentity,
     ) -> Result<Registration<CLASSES>, StageRefusal> {
         let mut held = self.held.lock().unwrap();
-        let registered = held.callers.get(&identity.caller);
         let identity = match crate::rules::registration(
             identity,
-            registered.is_some_and(|classes| classes[identity.class]),
+            held.callers.get(&identity.caller),
             held.targets
                 .contains(&crate::rules::stage_target_key(identity)),
-            registered.is_some(),
             held.callers.len(),
             self.max_callers,
         ) {

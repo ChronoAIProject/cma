@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -951,3 +951,3 @@
+         Some(Err(error)) => Err(CompletionRefusal::Rejected(error)),
+-        Some(Ok(value)) if matches!(remaining, Some(nanos) if nanos > 0) => Ok(value),
++        Some(Ok(value)) => Ok(value),
+         _ => Err(CompletionRefusal::Deadline),

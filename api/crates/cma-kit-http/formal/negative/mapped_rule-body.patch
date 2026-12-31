@@ -1,7 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
 @@ -125,7 +125,7 @@
-     proof! {
+     ::vstd::prelude::proof! {
          assert((prefix >> 32 == 0xffff) == (0xffff00000000 <= prefix && prefix <= 0xffffffffffff)) by (bit_vector);
      }
 -    prefix >> 32 == 0xffff

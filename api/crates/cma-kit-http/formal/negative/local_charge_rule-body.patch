@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -862,3 +862,3 @@
+         Ok(()) => LocalCharge::Continue,
+-        Err(wait) => LocalCharge::Refuse(wait),
++        Err(wait) => LocalCharge::Refuse(wait.saturating_add(1)),
+     }

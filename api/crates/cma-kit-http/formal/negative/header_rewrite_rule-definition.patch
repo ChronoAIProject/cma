@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -436,4 +436,3 @@
+ pub open spec fn header_rewrite_rule<T>(value: Option<T>, result: HeaderRewrite<T>) -> bool {
+-    &&& (result is Remove) <==> (value is None)
+-    &&& (value is Some) ==> result == HeaderRewrite::Replace(value->Some_0)
++    true
+ }

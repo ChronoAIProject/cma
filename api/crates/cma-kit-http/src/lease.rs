@@ -3,13 +3,24 @@
 use std::{collections::HashMap, sync::Arc, sync::Mutex, time::Duration};
 use tokio::{sync::Mutex as AsyncMutex, time::Instant};
 
-const LEASE_DURATION: Duration = Duration::from_secs(90);
 const MAX_KEYS: usize = 16_384;
 
 use crate::rules::{
     lease_capacity_available, lease_entry_at, LeaseAuthorize, LeaseEntry, LeaseWindow,
 };
 pub use crate::rules::{LeaseEvent, LeaseRefusal as Refusal};
+
+/// Start the shared charge only after the local budget accepts the request.
+// formal: core — Poll the shared future only after the checked local charge accepts. | rules::local_charge
+pub async fn charge_after_local(
+    local: Result<(), u64>,
+    shared: impl std::future::Future<Output = Result<(), Refusal>>,
+) -> Result<(), Refusal> {
+    match crate::rules::local_charge(local) {
+        crate::rules::LocalCharge::Continue => shared.await,
+        crate::rules::LocalCharge::Refuse(wait) => Err(Refusal::Limited(wait)),
+    }
+}
 
 #[async_trait::async_trait]
 pub trait Charge: Send + Sync {
@@ -25,12 +36,18 @@ struct Lease {
     window: LeaseWindow,
 }
 
+// formal: core — Add the checked lifetime to the original Tokio clock sample. | rules::lease_deadline_plan
+fn lease_deadline(started: Instant) -> Instant {
+    let (started, seconds) = crate::rules::lease_deadline_plan(started);
+    started + Duration::from_secs(seconds)
+}
+
 impl Lease {
-    // formal: no decision — Construct the empty lease at the supplied clock reading.
+    // formal: core — Construct the empty lease with the checked deadline from the supplied clock sample. | rules::lease_deadline_plan
     fn new(now: Instant) -> Self {
         Self {
             remaining: 0,
-            expires: now + LEASE_DURATION,
+            expires: lease_deadline(now),
             window_started: now,
             window: LeaseWindow {
                 arrivals: 0,
@@ -101,7 +118,7 @@ impl LeaseTable {
         }
     }
 
-    // formal: blocked — Tokio Instant and Arc supply observations to lease_entry_at, lease_idle_for_lock and lease_evictable_at. Mutex and HashMap apply the resulting cleanup plan. | lease::tests::full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
+    // formal: blocked — Tokio Instant and Arc supply observations to lease_entry_at, lease_idle_for_lock and lease_evictable_at. Mutex and HashMap apply the resulting cleanup plan. | lease::full_table_respects_in_flight_expiry_and_cleanup_cadence
     fn entry(&self, key: &str) -> Option<Arc<AsyncMutex<Lease>>> {
         let now = Instant::now();
         let mut table = self.table.lock().expect("lease table lock poisoned");
@@ -151,7 +168,7 @@ impl LeaseTable {
         outcome.map(|_| ())
     }
 
-    // formal: blocked — lease_authorize_route and lease_in_flight choose the Charge port inputs from the Arc count. Tokio Instant carries the checked pre-charge deadline. | full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
+    // formal: blocked — lease_authorize_route and lease_in_flight choose the Charge port inputs from the Arc count. Tokio Instant carries the checked pre-charge deadline. | lease::full_table_respects_in_flight_expiry_and_cleanup_cadence
     async fn authorize(&self, store: &impl Charge, key: &str, limit: u32) -> Result<bool, Refusal> {
         let entry = match crate::rules::lease_authorize_route(self.entry(key), key, limit) {
             LeaseAuthorize::Cached(entry) => entry,
@@ -182,7 +199,7 @@ impl LeaseTable {
         lease.remaining = remaining;
         // Include Mongo wait in the lifetime. Cancelling an ambiguous charge
         // can waste prepayment, but it must never mint local credits.
-        lease.expires = started + LEASE_DURATION;
+        lease.expires = lease_deadline(started);
         Ok(true)
     }
 }

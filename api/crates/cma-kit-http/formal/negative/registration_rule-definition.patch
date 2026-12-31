@@ -1,13 +1,12 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -33,9 +33,7 @@
- }
-
- pub open spec fn registration_rule(identity: StageIdentity, caller_busy: bool, target_busy: bool, known: bool, callers: usize, max: usize, result: Registration) -> bool {
--    &&& (result is Duplicate) <==> (caller_busy || target_busy)
--    &&& (result is Accept) <==> (!caller_busy && !target_busy && (known || callers < max))
--    &&& match result { Registration::Accept(registered) => registered == identity, _ => true }
+@@ -39,8 +39,3 @@
+ pub open spec fn registration_rule<const N: usize>(identity: StageIdentity, caller_classes: Option<&[bool; N]>, target_busy: bool, callers: usize, max: usize, result: Registration) -> bool {
+-    let occupied = caller_classes is Some && caller_classes->Some_0@[identity.class as int];
+-    match result {
+-        Registration::Duplicate => target_busy || occupied,
+-        Registration::Capacity => !target_busy && !occupied && caller_classes is None && callers >= max,
+-        Registration::Accept(registered) => !target_busy && !occupied && (caller_classes is Some || callers < max) && registered == identity,
+-    }
 +    true
  }
-
- pub open spec fn lease_batch_rule(limit: u32, history: u32, in_flight: u32, result: u32) -> bool {

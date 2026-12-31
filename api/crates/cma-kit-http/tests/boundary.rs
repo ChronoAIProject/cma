@@ -21,6 +21,259 @@ use cma_kit_http::{
 };
 use tokio::sync::{watch, Semaphore};
 
+#[path = "boundary/lease.rs"]
+mod lease;
+#[path = "boundary/serving.rs"]
+mod serving;
+
+#[tokio::test(start_paused = true)]
+async fn progress_wait_keeps_position_and_refuses_a_stalled_queue() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::time::{sleep, Instant};
+
+    let progress = AtomicUsize::new(usize::MAX);
+    let started = Instant::now();
+    let (permit, ()) = tokio::join!(
+        concurrency::wait_for_progress(
+            async {
+                sleep(Duration::from_secs(4)).await;
+                Some("original waiter")
+            },
+            &progress,
+            started + Duration::from_secs(6),
+            Duration::from_secs(2),
+        ),
+        async {
+            sleep(Duration::from_secs(1)).await;
+            progress.fetch_add(1, Ordering::Relaxed);
+            sleep(Duration::from_secs(2)).await;
+            progress.fetch_add(1, Ordering::Relaxed);
+        },
+    );
+    assert_eq!(permit, Some("original waiter"));
+    assert_eq!(started.elapsed(), Duration::from_secs(4));
+    assert_eq!(progress.load(Ordering::Relaxed), 2);
+
+    let started = Instant::now();
+    assert_eq!(
+        concurrency::wait_for_progress(
+            std::future::pending::<Option<()>>(),
+            &progress,
+            started + Duration::from_secs(6),
+            Duration::from_secs(2),
+        )
+        .await,
+        None
+    );
+    assert_eq!(started.elapsed(), Duration::from_secs(2));
+    assert_eq!(progress.load(Ordering::Relaxed), 2);
+
+    let started = Instant::now();
+    let (permit, ()) = tokio::join!(
+        concurrency::wait_for_progress(
+            std::future::pending::<Option<()>>(),
+            &progress,
+            started + Duration::from_secs(2),
+            Duration::from_secs(4),
+        ),
+        async {
+            sleep(Duration::from_secs(1)).await;
+            progress.fetch_add(1, Ordering::Relaxed);
+        },
+    );
+    assert_eq!(permit, None);
+    assert_eq!(started.elapsed(), Duration::from_secs(2));
+    assert_eq!(progress.load(Ordering::Relaxed), 3);
+}
+
+#[tokio::test]
+async fn local_refusal_does_not_start_the_shared_charge() {
+    use cma_kit_http::lease::{charge_after_local, Refusal};
+
+    let result = charge_after_local(Err(7), async { panic!("shared charge began") }).await;
+    assert!(matches!(result, Err(Refusal::Limited(7))));
+    let result = charge_after_local(Ok(()), async { Err(Refusal::Unavailable) }).await;
+    assert!(matches!(result, Err(Refusal::Unavailable)));
+    assert!(charge_after_local(Ok(()), async { Ok(()) }).await.is_ok());
+}
+
+#[test]
+fn window_reservations_are_keyed_and_expire_together() {
+    use cma_kit_http::window::WindowQuota;
+
+    let quota = Arc::new(WindowQuota::default());
+    assert!(quota.reserve("zero", 86, 0).is_none());
+    let old = quota.reserve("one", 86, 1).unwrap();
+    quota.reserve("two", 86, 1).unwrap().commit();
+    assert!(quota.reserve("one", 86, 1).is_none());
+    assert!(quota.reserve("two", 86, 1).is_none());
+
+    let live = quota.reserve("one", 87, 1).unwrap();
+    drop(old);
+    assert!(quota.reserve("one", 87, 1).is_none());
+    quota.reserve("two", 87, 1).unwrap().commit();
+    drop(live);
+    quota.reserve("one", 87, 1).unwrap().commit();
+    assert!(quota.reserve("one", 87, 1).is_none());
+
+    let kept = quota.reserve("different", 87, 2).unwrap();
+    quota.reserve("different", 87, 2).unwrap().commit();
+    drop(kept);
+    quota.reserve("different", 87, 2).unwrap().commit();
+    assert!(quota.reserve("different", 87, 2).is_none());
+}
+
+#[test]
+fn cooldowns_retain_live_slots_within_the_key_limit() {
+    use cma_kit_http::cooldown::{CooldownRefusal, Cooldowns};
+    use std::time::Instant;
+
+    let cooldowns = Cooldowns::<_, 2>::new(1);
+    assert_eq!(cooldowns.entry_count(), 0);
+    let now = Instant::now();
+    let provisional = Duration::from_secs(2);
+    assert_eq!(cooldowns.hold("first", 0, now, provisional), Ok(()));
+    assert_eq!(
+        cooldowns.hold("first", 0, now, provisional),
+        Err(CooldownRefusal::Limited(3))
+    );
+    assert_eq!(cooldowns.hold("first", 1, now, provisional), Ok(()));
+    assert_eq!(
+        cooldowns.hold("second", 1, now, provisional),
+        Err(CooldownRefusal::Capacity)
+    );
+    cooldowns.update(&"missing", 0, || {
+        panic!("must not sample clock for missing key")
+    });
+    cooldowns.update(&"first", 2, || {
+        panic!("must not sample clock for missing slot")
+    });
+    cooldowns.update(&"first", 1, || now + Duration::from_secs(5));
+    let later = now + Duration::from_secs(2);
+    assert_eq!(
+        cooldowns.hold("first", 1, later, provisional),
+        Err(CooldownRefusal::Limited(4))
+    );
+    assert_eq!(cooldowns.hold("first", 0, later, provisional), Ok(()));
+    assert_eq!(
+        cooldowns.hold("second", 0, later, provisional),
+        Err(CooldownRefusal::Capacity)
+    );
+    let expired = now + Duration::from_secs(5);
+    let last_live = expired - Duration::from_nanos(1);
+    assert_eq!(
+        cooldowns.hold("first", 1, last_live, provisional),
+        Err(CooldownRefusal::Limited(1))
+    );
+    assert_eq!(
+        cooldowns.hold("second", 0, last_live, provisional),
+        Err(CooldownRefusal::Capacity)
+    );
+    assert_eq!(cooldowns.hold("second", 0, expired, provisional), Ok(()));
+    assert_eq!(cooldowns.entry_count(), 1);
+    assert_eq!(
+        cooldowns.hold("second", 2, expired, provisional),
+        Err(CooldownRefusal::Capacity)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn staged_work_observes_the_strict_completion_deadline() {
+    use cma_kit_http::stage::{finish_before, CompletionRefusal};
+    use tokio::time::{sleep, Instant};
+
+    let start = Instant::now();
+    let deadline = start + Duration::from_secs(2);
+    assert!(matches!(
+        finish_before(deadline, async {
+            sleep(Duration::from_secs(1)).await;
+            Ok::<_, &str>(17)
+        })
+        .await,
+        Ok(17)
+    ));
+    assert!(matches!(
+        finish_before(deadline, async {
+            sleep(Duration::from_secs(1)).await;
+            Ok::<_, &str>(21)
+        })
+        .await,
+        Err(CompletionRefusal::Deadline)
+    ));
+    assert!(matches!(
+        finish_before(deadline, std::future::ready(Ok::<_, &str>(22))).await,
+        Err(CompletionRefusal::Deadline)
+    ));
+    assert!(matches!(
+        finish_before(deadline, async { Err::<u64, _>("overlap") }).await,
+        Err(CompletionRefusal::Rejected("overlap"))
+    ));
+    assert!(matches!(
+        finish_before(deadline, std::future::pending::<Result<u64, &str>>()).await,
+        Err(CompletionRefusal::Deadline)
+    ));
+}
+
+#[test]
+fn keyed_budgets_separate_keys_and_slots() {
+    use cma_kit_http::keyed::KeyedBudgets;
+    use governor::Quota;
+    use std::num::NonZeroU64;
+
+    let one_per_hour = Quota::per_hour(NonZeroU32::MIN);
+    let budgets = KeyedBudgets::new([one_per_hour, one_per_hour], NonZeroU64::MIN, 1);
+
+    assert_eq!(budgets.check(2, &"first"), None);
+    assert_eq!(budgets.check(0, &"first"), Some(Ok(())));
+    budgets.maintain();
+    assert!(matches!(budgets.check(0, &"first"), Some(Err(1..=3600))));
+    assert_eq!(budgets.check(1, &"first"), Some(Ok(())));
+    assert_eq!(budgets.check(0, &"second"), Some(Ok(())));
+    assert!(matches!(budgets.check(0, &"first"), Some(Err(1..=3600))));
+}
+
+#[test]
+fn response_budget_checks_exact_lengths_and_rounds_permits_up() {
+    use cma_kit_http::retained::{response_limit, response_permits};
+
+    assert_eq!(response_limit(Some(64), Some(1), 64), Some(64));
+    assert_eq!(response_limit(Some(65), Some(1), 64), None);
+    assert_eq!(response_limit(None, Some(65), 64), Some(64));
+    assert_eq!(response_limit(None, Some(u64::MAX), 64), Some(64));
+    assert_eq!(response_limit(None, Some(21), 64), Some(21));
+    assert_eq!(response_limit(None, None, 64), Some(64));
+
+    assert_eq!(response_permits(0, 64, 1), Some(0));
+    assert_eq!(response_permits(64, 64, 1), Some(0));
+    assert_eq!(response_permits(65, 64, 1), Some(1));
+    assert_eq!(response_permits(129, 64, 1), Some(2));
+    assert_eq!(response_permits(65, 1, 64), Some(1));
+    assert_eq!(response_permits(65, 0, 1), None);
+}
+
+#[test]
+fn header_rewrite_clears_duplicates_before_inserting_the_replacement() {
+    use axum::http::{HeaderMap, HeaderName, HeaderValue};
+    use cma_kit_http::headers::rewrite_header;
+
+    let name = HeaderName::from_static("x-value");
+    let mut headers = HeaderMap::new();
+    headers.append(&name, HeaderValue::from_static("one"));
+    headers.append(&name, HeaderValue::from_static("two"));
+    headers.insert(header::ACCEPT, HeaderValue::from_static("application/json"));
+
+    rewrite_header(
+        &mut headers,
+        name.clone(),
+        Some(HeaderValue::from_static("normalized")),
+    );
+    assert_eq!(headers.get_all(&name).iter().count(), 1);
+    assert_eq!(headers[&name], "normalized");
+    rewrite_header(&mut headers, name.clone(), None);
+    assert!(!headers.contains_key(&name));
+    assert_eq!(headers[header::ACCEPT], "application/json");
+}
+
 #[test]
 fn address_ranges_and_mapped_family() {
     for refused in [
@@ -285,7 +538,7 @@ async fn concurrency_limit_changes_without_revoking_a_permit() {
     let held = concurrency::acquire(&semaphore, 2, Some(settings.clone()), |limit| *limit)
         .await
         .unwrap();
-    let waiting = concurrency::acquire(&semaphore, 2, Some(settings), |limit| *limit);
+    let waiting = concurrency::acquire_for_capacity(&semaphore, 2, Some(settings), |limit| *limit);
     tokio::pin!(waiting);
     assert!(futures_util::poll!(&mut waiting).is_pending());
     changes.send((1, Some(3))).unwrap();
@@ -293,6 +546,35 @@ async fn concurrency_limit_changes_without_revoking_a_permit() {
     assert_eq!(semaphore.available_permits(), 0);
     drop((held, second));
     assert_eq!(semaphore.available_permits(), 2);
+}
+
+#[tokio::test]
+async fn semaphore_capacity_adapter_keeps_the_rust_conversion_boundary() {
+    use futures_util::FutureExt as _;
+    use std::panic::AssertUnwindSafe;
+
+    let maximum = u32::MAX as usize;
+    if maximum <= Semaphore::MAX_PERMITS {
+        let semaphore = Arc::new(Semaphore::new(maximum));
+        let permit = concurrency::acquire_for_capacity::<u16>(&semaphore, maximum, None, |_| None)
+            .await
+            .unwrap();
+        assert_eq!(semaphore.available_permits(), maximum - 1);
+        drop(permit);
+        assert_eq!(semaphore.available_permits(), maximum);
+    }
+
+    if let Some(too_large) = maximum.checked_add(1) {
+        let semaphore = Arc::new(Semaphore::new(1));
+        let refused =
+            concurrency::acquire_for_capacity::<u16>(&semaphore, too_large, None, |_| None);
+        let panic = AssertUnwindSafe(refused).catch_unwind().await.unwrap_err();
+        assert_eq!(
+            panic.downcast_ref::<String>().map(String::as_str),
+            Some("the concurrency limit fits in a u32: TryFromIntError(())"),
+        );
+        assert_eq!(semaphore.available_permits(), 1);
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -355,7 +637,10 @@ async fn lease_batch_charges_literal_token_counts() {
     assert_eq!(*store.0.lock().unwrap(), [1, 2, 3, 16, 3, 3, 3, 3, 6]);
 
     table.check(&store, "slow", 600).await.unwrap();
-    tokio::time::advance(Duration::from_secs(30)).await;
+    tokio::time::advance(Duration::from_secs(30) - Duration::from_nanos(1)).await;
+    table.check(&store, "slow", 600).await.unwrap();
+    assert_eq!(*store.0.lock().unwrap(), [1, 2, 3, 16, 3, 3, 3, 3, 6, 3]);
+    tokio::time::advance(Duration::from_nanos(1)).await;
     table.check(&store, "slow", 600).await.unwrap();
     assert_eq!(*store.0.lock().unwrap(), [1, 2, 3, 16, 3, 3, 3, 3, 6, 3, 3]);
 }
@@ -440,4 +725,27 @@ async fn retained_body_keeps_the_permit_with_the_final_byte_owner() {
     let empty = cma_kit_http::retained::body(Bytes::new(), permit, true);
     assert_eq!(semaphore.available_permits(), 1);
     drop(empty);
+
+    let permit = semaphore.clone().acquire_owned().await.unwrap();
+    let mut body = cma_kit_http::retained::body(Bytes::from_static(b"held"), permit, true);
+    let bytes = body.frame().await.unwrap().unwrap().into_data().unwrap();
+    let slice = bytes.slice(1..3);
+    let last_owner = slice.clone();
+    drop((body, bytes, slice));
+    assert_eq!(&last_owner[..], b"el");
+    assert_eq!(semaphore.available_permits(), 0);
+    drop(last_owner);
+    assert_eq!(semaphore.available_permits(), 1);
+
+    for original in [Bytes::from_static(b"stream"), Bytes::new()] {
+        let permit = semaphore.clone().acquire_owned().await.unwrap();
+        let mut body = cma_kit_http::retained::body(original.clone(), permit, false);
+        assert_eq!(semaphore.available_permits(), 0);
+        let bytes = body.frame().await.unwrap().unwrap().into_data().unwrap();
+        assert_eq!(bytes, original);
+        assert_eq!(semaphore.available_permits(), 0);
+        drop(body);
+        assert_eq!(semaphore.available_permits(), 1);
+        drop(bytes);
+    }
 }

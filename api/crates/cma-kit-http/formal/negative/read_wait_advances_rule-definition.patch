@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -466,3 +466,3 @@
+ pub open spec fn read_wait_advances_rule(previous: usize, current: Option<usize>, result: bool) -> bool {
+-    !result <==> (current == None || current == Some(previous))
++    true
+ }

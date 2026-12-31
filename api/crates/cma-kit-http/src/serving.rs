@@ -20,7 +20,7 @@ use tower::Layer as _;
 
 /// Accept until `shutdown` resolves, then retire every connection gracefully
 /// and return once all of them have finished, like `axum::serve`.
-// formal: blocked — Tokio select and TcpListener deliver accept, expiry and shutdown events. Hyper graceful_shutdown applies the checked single retirement transition. | serving::tests::shutdown_stops_admission_and_waits_for_responses_in_progress
+// formal: blocked — Tokio select and TcpListener deliver accept, expiry and shutdown events. Hyper graceful_shutdown applies the checked single retirement transition. | serving::shutdown_stops_admission_and_waits_for_responses_in_progress
 pub async fn serve(
     listener: TcpListener,
     app: Router,
@@ -94,7 +94,7 @@ pub async fn serve(
 
 /// Spread retirements over up to ten percent so connections accepted together
 /// do not all reconnect in the same instant.
-// formal: core — Supply the configured Duration components to the checked integer scaling and reconstruct the representable result. | jittered_age_parts
+// formal: core — Supply the configured Duration components to the checked integer scaling and reconstruct the representable result. | rules::jittered_age_parts
 fn jittered(age: Duration, percent: u64) -> Duration {
     let (seconds, nanos) =
         crate::rules::jittered_age_parts(age.as_secs(), age.subsec_nanos(), percent);

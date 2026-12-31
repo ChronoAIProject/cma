@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -470,4 +470,3 @@
+ pub open spec fn keyed_budget_slot_rule<T>(budgets: Seq<T>, slot: usize, result: Option<&T>) -> bool {
+-    &&& (result is Some) <==> slot < budgets.len()
+-    &&& (result is Some) ==> *result->Some_0 == budgets[slot as int]
++    true
+ }

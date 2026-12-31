@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -757,3 +757,3 @@
+ pub fn semaphore_capacity(capacity: usize) -> Option<u32> {
+-    if capacity <= u32::MAX as usize {
++    if capacity < u32::MAX as usize {
+         Some(capacity as u32)

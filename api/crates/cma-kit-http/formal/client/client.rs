@@ -6,7 +6,7 @@ pub fn check_lease_entry_at() {
     let due = lease_entry_at::<u64>(None, Some(0));
     let later = lease_entry_at::<u64>(None, None);
     let existing = lease_entry_at(Some(&21u64), Some(0));
-    assert(due is Cleanup && later is Vacant // checks lease_entry_at_rule with check_lease_entry_at in full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
+    assert(due is Cleanup && later is Vacant // checks lease_entry_at_rule with check_lease_entry_at in lease::full_table_respects_in_flight_expiry_and_cleanup_cadence
         && match existing { LeaseEntry::Existing(value) => *value == 21, _ => false });
 }
 
@@ -14,20 +14,20 @@ pub fn check_lease_idle_for_lock() {
     let retained = lease_idle_for_lock(2);
     let idle = lease_idle_for_lock(1);
     let absent = lease_idle_for_lock(0);
-    assert(!retained && idle && !absent); // checks lease_idle_for_lock_rule with check_lease_idle_for_lock in full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
+    assert(!retained && idle && !absent); // checks lease_idle_for_lock_rule with check_lease_idle_for_lock in lease::full_table_respects_in_flight_expiry_and_cleanup_cadence
 }
 
 pub fn check_lease_evictable_at() {
     let live = lease_evictable_at(1, None);
     let exact = lease_evictable_at(1, Some(0));
     let held = lease_evictable_at(2, Some(0));
-    assert(!live && exact && !held); // checks lease_evictable_at_rule with check_lease_evictable_at in full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
+    assert(!live && exact && !held); // checks lease_evictable_at_rule with check_lease_evictable_at in lease::full_table_respects_in_flight_expiry_and_cleanup_cadence
 }
 
 pub fn check_lease_authorize_route() {
     let direct = lease_authorize_route::<u64>(None, "original-key", 617);
     let cached = lease_authorize_route(Some(21u64), "original-key", 617);
-    assert(direct == LeaseAuthorize::Direct { key: "original-key", limit: 617, tokens: 1 } // checks lease_authorize_route_rule with check_lease_authorize_route in full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
+    assert(direct == LeaseAuthorize::Direct { key: "original-key", limit: 617, tokens: 1 } // checks lease_authorize_route_rule with check_lease_authorize_route in lease::full_table_respects_in_flight_expiry_and_cleanup_cadence
         && cached == LeaseAuthorize::Cached(21u64));
 }
 
@@ -36,7 +36,7 @@ pub fn check_lease_in_flight(owners: usize) {
     let table_owner = lease_in_flight(1);
     let contenders = lease_in_flight(9);
     let count = lease_in_flight(owners);
-    assert(zero == 0 && table_owner == 0 && contenders == 8 // checks lease_in_flight_rule with check_lease_in_flight in concurrent_callers_share_one_prepaid_charge
+    assert(zero == 0 && table_owner == 0 && contenders == 8 // checks lease_in_flight_rule with check_lease_in_flight in lease::waiting_owners_share_the_next_confirmed_charge
         && (owners as int > u32::MAX as int ==> count == u32::MAX));
 }
 
@@ -51,18 +51,18 @@ pub fn check_jittered_age_parts() {
 
 pub fn check_lease_entry_rule() {
     let actual = lease_entry(Some(&17u64), true);
-    assert(match actual { LeaseEntry::Existing(entry) => *entry == 17, _ => false }); // checks lease_entry_rule with check_lease_entry_rule in lease::tests::full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
+    assert(match actual { LeaseEntry::Existing(entry) => *entry == 17, _ => false }); // checks lease_entry_rule with check_lease_entry_rule in lease::full_table_respects_in_flight_expiry_and_cleanup_cadence
 }
 
 pub fn check_lease_capacity_rule() {
     let actual = lease_capacity_available(1, 1);
-    assert(!actual); // checks lease_capacity_rule with check_lease_capacity_rule in lease::tests::full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
+    assert(!actual); // checks lease_capacity_rule with check_lease_capacity_rule in lease::full_table_respects_in_flight_expiry_and_cleanup_cadence
 }
 
 pub fn check_retirement_rule() {
     let mut retiring = true;
     let actual = begin_retirement(&mut retiring);
-    assert(!actual && retiring); // checks retirement_rule with check_retirement_rule in serving::tests::shutdown_stops_admission_and_waits_for_responses_in_progress
+    assert(!actual && retiring); // checks retirement_rule with check_retirement_rule in serving::shutdown_stops_admission_and_waits_for_responses_in_progress
 }
 
 pub fn check_accept_ordinal_rule() {
@@ -217,7 +217,7 @@ pub fn check_permit_is_current_rule() {
 
 pub fn check_retention_rule() {
     let actual = retention_mode(false, true);
-    assert(actual is Stream); // checks retention_rule with check_retention_rule in serving::tests::http1_response_in_progress_finishes_before_its_aged_connection_closes
+    assert(actual is Stream); // checks retention_rule with check_retention_rule in retained_body_keeps_the_permit_with_the_final_byte_owner
 }
 
 pub fn check_accept_retry_rule(error: AcceptFailure) {
@@ -288,7 +288,7 @@ pub fn check_stage_rule() {
 }
 
 pub fn check_registration_rule() {
-    let actual = registration(StageIdentity { caller: [1; 32], target: [2; 32], class: 1 }, false, false, false, 1, 2);
+    let actual = registration(StageIdentity { caller: [1; 32], target: [2; 32], class: 1 }, Some(&[true, false]), false, 1, 1);
     assert(match actual { Registration::Accept(identity) => identity.caller@[0] == 1 && identity.target@[0] == 2 && identity.class == 1, _ => false }); // checks registration_rule with check_registration_rule in admission_waiters_and_stage_refusal_order
 }
 
@@ -697,11 +697,20 @@ pub fn a_stage_demands_one_slot_from_an_existing_class(class: usize, classes: us
     assert(valid);
 }
 
-pub fn stage_duplicates_win_over_capacity(identity: StageIdentity, callers: usize, capacity: usize) {
-    let duplicate = registration(identity, true, false, false, callers, capacity);
-    assert(duplicate is Duplicate);
-    let full = registration(StageIdentity { caller: [1; 32], target: [2; 32], class: 0 }, false, false, false, 1, 1);
-    assert(full is Capacity);
+pub fn stage_duplicates_win_over_capacity<const N: usize>(
+    identity: StageIdentity,
+    classes: &[bool; N],
+    callers: usize,
+    capacity: usize,
+)
+    requires identity.class < N,
+{
+    let prior_caller = registration(identity, Some(classes), false, callers, capacity);
+    assert((prior_caller is Duplicate) <==> classes@[identity.class as int]);
+    let occupied_target = registration::<N>(identity, None, true, callers, capacity);
+    assert(occupied_target is Duplicate);
+    let new_caller = registration::<N>(identity, None, false, callers, capacity);
+    assert((new_caller is Capacity) <==> callers >= capacity);
 }
 
 pub fn lease_batches_never_request_zero_tokens(limit: u32, history: u32, in_flight: u32) {
@@ -817,4 +826,149 @@ pub fn check_anonymous_charge_rule(permit: u64, wait: u64) {
     let literal = anonymous_charge(7u64, Some(3));
     assert(literal == Err(Refusal::Limited(3))); // checks anonymous_charge_rule with check_anonymous_charge_rule in an_acquired_slot_still_requires_a_rate_charge
 }
+
+pub fn check_semaphore_capacity_rule() {
+    let last = semaphore_capacity(u32::MAX as usize);
+    let normal = semaphore_capacity(2);
+    let over_width = (u32::MAX as usize).checked_add(1);
+    let refuses_over_width = match over_width {
+        Some(value) => semaphore_capacity(value).is_none(),
+        None => true,
+    };
+    assert(last == Some(u32::MAX) && normal == Some(2) && refuses_over_width); // checks semaphore_capacity_rule with check_semaphore_capacity_rule in semaphore_capacity_adapter_keeps_the_rust_conversion_boundary
+}
+
+pub fn semaphore_capacity_preserves_supported_values(capacity: usize) {
+    let selected = semaphore_capacity(capacity);
+    assert((selected is None) <==> (capacity as int > u32::MAX as int));
+    assert(selected is Some ==> selected->Some_0 as int == capacity as int);
+}
+pub fn check_header_rewrite_rule(value: u64) {
+    let removed = header_rewrite::<u64>(None);
+    let replaced = header_rewrite(Some(value));
+    let literal = header_rewrite(Some(17u64));
+    assert(removed is Remove && replaced == HeaderRewrite::Replace(value) && literal == HeaderRewrite::Replace(17)); // checks header_rewrite_rule with check_header_rewrite_rule in header_rewrite_clears_duplicates_before_inserting_the_replacement
+}
+
+pub fn check_response_limit_rule(hint: u64) {
+    let declared = response_limit(Some(64), Some(hint), 64);
+    let too_large = response_limit(Some(65), Some(1), 64);
+    let advisory = response_limit(None, Some(hint), 64);
+    let unknown = response_limit(None, None, 64);
+    assert(declared == Some(64) && too_large is None && advisory is Some && advisory->Some_0 as int <= hint as int && advisory->Some_0 <= 64 && unknown == Some(64)); // checks response_limit_rule with check_response_limit_rule in response_budget_checks_exact_lengths_and_rounds_permits_up
+}
+
+pub fn check_response_permits_rule(size: usize) {
+    let byte_units = response_permits(size, 1, 0);
+    let exact = response_permits(64, 64, 1);
+    let rounds = response_permits(65, 64, 1);
+    let invalid = response_permits(65, 0, 1);
+    assert(byte_units == Some(size) && exact == Some(0) && rounds == Some(1) && invalid is None); // checks response_permits_rule with check_response_permits_rule in response_budget_checks_exact_lengths_and_rounds_permits_up
+}
+
+pub fn check_read_wait_advances_rule(previous: usize, current: usize) {
+    let finished = read_wait_advances(previous, None);
+    let stalled = read_wait_advances(previous, Some(previous));
+    let changed = read_wait_advances(previous, Some(current));
+    let wrapped = read_wait_advances(usize::MAX, Some(0));
+    assert(!finished && !stalled && (changed <==> (previous < current || current < previous)) && wrapped); // checks read_wait_advances_rule with check_read_wait_advances_rule in progress_wait_keeps_position_and_refuses_a_stalled_queue
+}
+
+pub fn check_keyed_budget_slot_rule() {
+    let actual = keyed_budget_at(&[4u64, 8], 1);
+    let missing = keyed_budget_at(&[4u64, 8], 2);
+    assert(actual == Some(&8u64) && missing.is_none()); // checks keyed_budget_slot_rule with check_keyed_budget_slot_rule in keyed_budgets_separate_keys_and_slots
+}
+
+pub fn check_keyed_cleanup_rule() {
+    let actual = keyed_cleanup_plan(&[3u64, 7], 1024, 1024);
+    assert(actual is Some && actual->Some_0@ == seq![3u64, 7u64]); // checks keyed_cleanup_rule with check_keyed_cleanup_rule in keyed_budgets_separate_keys_and_slots
+}
+
+
+pub fn keyed_budget_returns_the_requested_entry(limits: &[u64], slot: usize) {
+    let selected = keyed_budget_at(limits, slot);
+    assert((selected is None) <==> (slot as int >= limits@.len()));
+    assert(selected is Some ==> *selected->Some_0 == limits@[slot as int]);
+}
+
+pub fn keyed_cleanup_only_runs_on_a_multiple(limits: &[u64], ordinal: u64, every: u64) {
+    let selected = keyed_cleanup_plan(limits, ordinal, every);
+    assert((selected is Some) <==> (every > 0 && ordinal as int % every as int == 0));
+    assert(selected is Some ==> selected->Some_0@ == limits@);
+}
+pub fn check_local_charge_rule(wait: u64) {
+    let accepted = local_charge(Ok(()));
+    let refused = local_charge(Err(wait));
+    let literal = local_charge(Err(7));
+    assert(accepted is Continue && refused == LocalCharge::Refuse(wait) && literal == LocalCharge::Refuse(7)); // checks local_charge_rule with check_local_charge_rule in local_refusal_does_not_start_the_shared_charge
+}
+
+pub fn check_window_reservation_rule(used: u32, limit: u32) {
+    let same = window_reservation(86, 86, used, limit);
+    let reset = window_reservation(86, 87, 32, 2);
+    let full = window_reservation(86, 86, 2, 2);
+    let zero = window_reservation(86, 87, 32, 0);
+    let last = window_reservation(86, 86, u32::MAX - 1, u32::MAX);
+    let saturated = window_reservation(86, 86, u32::MAX, u32::MAX);
+    assert(same.reset is None && (same.count is None <==> used >= limit) && (same.count is Some ==> same.count->Some_0 as int == used as int + 1) && reset.reset == Some(87) && reset.count == Some(1) && full.count is None && zero.reset == Some(87) && zero.count is None && last.count == Some(u32::MAX) && saturated.count is None); // checks window_reservation_rule with check_window_reservation_rule in window_reservations_are_keyed_and_expire_together
+}
+
+pub fn check_window_release_rule(active: u64, original: u64) {
+    let missing = window_release(original, active, None);
+    let stale = window_release(86, 87, Some(2));
+    let last = window_release(86, 86, Some(1));
+    let remaining = window_release(86, 86, Some(3));
+    assert(missing is Keep && stale is Keep && last is Remove && remaining == WindowRelease::Replace(2)); // checks window_release_rule with check_window_release_rule in window_reservations_are_keyed_and_expire_together
+}
+
+pub fn check_window_drop_target_rule(held: bool, key: u64, original: u64) {
+    let selected = window_drop_target(held, &key, original);
+    let committed = window_drop_target(false, &7u64, 23);
+    let live = window_drop_target(true, &9u64, 24);
+    assert((selected is Some) == held && (selected is Some ==> selected->Some_0 == (&key, original)) && committed is None && live == Some((&9u64, 24))); // checks window_drop_target_rule with check_window_drop_target_rule in window_reservations_are_keyed_and_expire_together
+}
+
+pub fn check_cooldown_remaining_rule(seconds: u64, nanos: u32) {
+    let expired = cooldown_remaining(None);
+    let exact = cooldown_remaining(Some((0, 0)));
+    let subsecond = cooldown_remaining(Some((0, 1)));
+    let sampled = cooldown_remaining(Some((seconds, nanos)));
+    assert(expired is None && exact is None && subsecond == Some(0)); // checks cooldown_remaining_rule with check_cooldown_remaining_rule in cooldowns_retain_live_slots_within_the_key_limit
+    assert(seconds > 0 || nanos > 0 ==> sampled == Some(seconds));
+}
+
+pub fn check_cooldown_plan_rule(seconds: u64, occupied: usize, maximum: usize) {
+    let known = cooldown_plan(None, true, occupied, maximum);
+    let fresh = cooldown_plan(None, false, occupied, maximum);
+    let live = cooldown_plan(Some(seconds), true, occupied, maximum);
+    let full = cooldown_plan(None, false, 1, 1);
+    let rounded = cooldown_plan(Some(2), true, 1, 1);
+    let longest = cooldown_plan(Some(u64::MAX), true, 1, 1);
+    assert(known is Hold && (fresh is Hold <==> occupied < maximum) && full is Capacity && (match live { CooldownPlan::Limited(wait) => wait >= seconds, _ => false }) && rounded == CooldownPlan::Limited(3) && longest == CooldownPlan::Limited(u64::MAX)); // checks cooldown_plan_rule with check_cooldown_plan_rule in cooldowns_retain_live_slots_within_the_key_limit
+}
+
+pub fn check_deadline_completion_rule(value: u64, reason: u64) {
+    let complete = deadline_completion::<u64, u64>(Some(Ok(value)), Some(1));
+    let late = deadline_completion::<u64, u64>(Some(Ok(11)), Some(0));
+    let refused = deadline_completion::<u64, u64>(Some(Err(reason)), Some(0));
+    let missing = deadline_completion::<u64, u64>(None, Some(4));
+    let literal = deadline_completion::<u64, u64>(Some(Ok(17)), Some(1));
+    let after_deadline = deadline_completion::<u64, u64>(Some(Ok(23)), None);
+    assert(after_deadline == Err(CompletionRefusal::Deadline) && complete == Ok(value) && late == Err(CompletionRefusal::Deadline) && refused == Err(CompletionRefusal::Rejected(reason)) && missing == Err(CompletionRefusal::Deadline) && literal == Ok(17)); // checks deadline_completion_rule with check_deadline_completion_rule in staged_work_observes_the_strict_completion_deadline
+}
+
+pub fn check_lease_deadline_plan_rule(started: u64) {
+    let actual = lease_deadline_plan(started);
+    let literal = lease_deadline_plan(51u64);
+    assert(actual.0 == started && actual.1 == 90 && literal == (51u64, 90u64)); // checks lease_deadline_plan_rule with check_lease_deadline_plan_rule in lease_batch_charges_literal_token_counts
+}
+
+pub fn check_cooldown_update_target_rule(row: Option<u64>, slot: usize) {
+    let actual = cooldown_update_target(row, slot);
+    let present = cooldown_update_target(Some(17u64), 1);
+    let missing = cooldown_update_target::<u64>(None, 0);
+    assert((actual is Some) == (row is Some) && (actual is Some ==> actual->Some_0 == (row->Some_0, slot)) && present == Some((17u64, 1usize)) && missing is None); // checks cooldown_update_target_rule with check_cooldown_update_target_rule in cooldowns_retain_live_slots_within_the_key_limit
+}
+
 }

@@ -67,18 +67,24 @@ pub enum Registration {
     Capacity,
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures registration_rule(identity, caller_busy, target_busy, known, callers, max, result)))]
-pub fn registration(
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires identity.class < N,
+    ensures registration_rule(identity, caller_classes, target_busy, callers, max, result),
+))]
+pub fn registration<const N: usize>(
     identity: StageIdentity,
-    caller_busy: bool,
+    caller_classes: Option<&[bool; N]>,
     target_busy: bool,
-    known: bool,
     callers: usize,
     max: usize,
 ) -> Registration {
+    let caller_busy = match caller_classes {
+        Some(classes) => classes[identity.class],
+        None => false,
+    };
     if caller_busy || target_busy {
         Registration::Duplicate
-    } else if !known && callers >= max {
+    } else if caller_classes.is_none() && callers >= max {
         Registration::Capacity
     } else {
         Registration::Accept(identity)
@@ -115,7 +121,7 @@ pub fn public_v4(a: u8, b: u8, c: u8) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_v6_rule(first, second, result)))]
 pub fn public_native_v6(first: u16, second: u16) -> bool {
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         assert((first & 0xe000 == 0x2000) == (0x2000 <= first && first < 0x4000)) by (bit_vector);
     }
     first & 0xe000 == 0x2000
@@ -127,7 +133,7 @@ pub fn public_native_v6(first: u16, second: u16) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures mapped_rule(prefix, result)))]
 pub fn is_mapped(prefix: u128) -> bool {
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         assert((prefix >> 32 == 0xffff) == (0xffff00000000 <= prefix && prefix <= 0xffffffffffff)) by (bit_vector);
     }
     prefix >> 32 == 0xffff
@@ -137,7 +143,7 @@ pub fn is_mapped(prefix: u128) -> bool {
 pub fn network_prefix(address: u128) -> u128 {
     let network = address & 0xffffffffffffffff0000000000000000u128;
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         assert(network == (address / 0x10000000000000000u128) * 0x10000000000000000u128) by (bit_vector)
             requires network == address & 0xffffffffffffffff0000000000000000u128;
     }
@@ -221,7 +227,7 @@ pub fn mapped_address(address: u128) -> Option<u32> {
     }
     let low = address as u32;
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         assert(low as u128 == address % 0x100000000u128) by (bit_vector)
             requires low == address as u32;
     }
@@ -253,7 +259,7 @@ pub fn public_v4_address(address: u32) -> bool {
     let b = (address >> 16) as u8;
     let c = (address >> 8) as u8;
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         assert(a as u32 == address / 0x1000000u32) by (bit_vector)
             requires a == (address >> 24) as u8;
         assert(b as u32 == (address / 0x10000u32) % 256u32) by (bit_vector)
@@ -274,7 +280,7 @@ pub fn public_address(address: Address) -> bool {
                 let first = (address >> 112) as u16;
                 let second = (address >> 96) as u16;
                 #[cfg(verus_keep_ghost)]
-                proof! {
+                ::vstd::prelude::proof! {
                     assert(first as u128 == address / 0x10000000000000000000000000000u128) by (bit_vector)
                         requires first == (address >> 112) as u16;
                     assert(second as u128 == (address / 0x1000000000000000000000000u128) % 65536u128) by (bit_vector)
@@ -549,7 +555,7 @@ pub fn cloudflare_client(
         (Some(Address::V4(visitor)), Some(Address::V4(header))) => {
             let first = (visitor >> 24) as u8;
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
                 assert(first as u32 == visitor / 0x1000000u32) by (bit_vector)
                     requires first == (visitor >> 24) as u8;
             }
@@ -652,7 +658,7 @@ pub fn append_chunk(body: &mut Vec<u8>, chunk: &[u8], max: usize) -> bool {
     }
     body.extend_from_slice(chunk);
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         assert(body@.len() == old(body)@.len() + chunk@.len());
         assert(body@ =~= old(body)@ + chunk@);
     }
@@ -750,5 +756,232 @@ pub fn anonymous_charge<T>(permit: T, wait: Option<u64>) -> Result<T, Refusal> {
     match wait {
         Some(wait) => Err(Refusal::Limited(wait)),
         None => Ok(permit),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures semaphore_capacity_rule(capacity, result)))]
+pub fn semaphore_capacity(capacity: usize) -> Option<u32> {
+    if capacity <= u32::MAX as usize {
+        Some(capacity as u32)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum HeaderRewrite<T> {
+    Remove,
+    Replace(T),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures header_rewrite_rule(value, result)))]
+pub fn header_rewrite<T>(value: Option<T>) -> HeaderRewrite<T> {
+    match value {
+        Some(value) => HeaderRewrite::Replace(value),
+        None => HeaderRewrite::Remove,
+    }
+}
+
+/// Accept an exact size only within the cap, or clip an advisory upper bound.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures response_limit_rule(exact, upper, cap, result)))]
+pub fn response_limit(exact: Option<usize>, upper: Option<u64>, cap: usize) -> Option<usize> {
+    match exact {
+        Some(bytes) if bytes > cap => None,
+        Some(bytes) => Some(bytes),
+        None => Some(upper.unwrap_or(u64::MAX).min(cap as u64) as usize),
+    }
+}
+
+/// Count the additional permits required at the specified byte granularity.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures response_permits_rule(size, unit, held, result)))]
+pub fn response_permits(size: usize, unit: usize, held: usize) -> Option<usize> {
+    if unit == 0 {
+        return None;
+    }
+    if size == 0 {
+        return Some(0);
+    }
+    let base = size - 1;
+    let full = base / unit;
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        let base = base as int;
+        let unit = unit as int;
+        let full = full as int;
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(base, unit);
+        assert(full * unit <= base < (full + 1) * unit) by (nonlinear_arith)
+            requires base == unit * full + base % unit, 0 <= base % unit < unit,
+        {}
+        assert(full <= base) by (nonlinear_arith)
+            requires unit > 0, full >= 0, full * unit <= base,
+        {}
+    }
+    let additional = (full + 1).saturating_sub(held);
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        let credits = held as int + additional as int;
+        let divisor = unit as int;
+        let rounded = full as int + 1;
+        assert(size as int <= credits * divisor) by (nonlinear_arith)
+            requires divisor > 0, credits >= rounded, size as int <= rounded * divisor,
+        {}
+    }
+    Some(additional)
+}
+
+/// A missing observation means the overall deadline elapsed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures read_wait_advances_rule(previous, current, result)))]
+pub fn read_wait_advances(previous: usize, current: Option<usize>) -> bool {
+    match current {
+        Some(current) => current != previous,
+        None => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures keyed_budget_slot_rule(budgets@, slot, result)))]
+pub fn keyed_budget_at<T>(budgets: &[T], slot: usize) -> Option<&T> {
+    if slot < budgets.len() {
+        Some(&budgets[slot])
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures keyed_cleanup_rule(budgets@, ordinal, every, result)))]
+pub fn keyed_cleanup_plan<T>(budgets: &[T], ordinal: u64, every: u64) -> Option<&[T]> {
+    if ordinal.checked_rem(every) == Some(0) {
+        Some(budgets)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum LocalCharge {
+    Continue,
+    Refuse(u64),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures local_charge_rule(local, result)))]
+pub fn local_charge(local: Result<(), u64>) -> LocalCharge {
+    match local {
+        Ok(()) => LocalCharge::Continue,
+        Err(wait) => LocalCharge::Refuse(wait),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct WindowReservationPlan {
+    pub reset: Option<u64>,
+    pub count: Option<u32>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures window_reservation_rule(active, requested, current, limit, result)))]
+pub fn window_reservation(
+    active: u64,
+    requested: u64,
+    current: u32,
+    limit: u32,
+) -> WindowReservationPlan {
+    let reset = if active == requested {
+        None
+    } else {
+        Some(requested)
+    };
+    let used = if reset.is_some() { 0 } else { current };
+    let count = if used < limit { Some(used + 1) } else { None };
+    WindowReservationPlan { reset, count }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum WindowRelease {
+    Keep,
+    Remove,
+    Replace(u32),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures window_release_rule(reserved, active, count, result)))]
+pub fn window_release(reserved: u64, active: u64, count: Option<u32>) -> WindowRelease {
+    if reserved != active {
+        return WindowRelease::Keep;
+    }
+    match count {
+        None => WindowRelease::Keep,
+        Some(0 | 1) => WindowRelease::Remove,
+        Some(used) => WindowRelease::Replace(used - 1),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures window_drop_target_rule(held, key, reserved, result)))]
+pub fn window_drop_target<K>(
+    held: bool,
+    key: &K,
+    reserved: u64,
+) -> Option<(&K, u64)> {
+    if held {
+        Some((key, reserved))
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CooldownPlan {
+    Hold,
+    Limited(u64),
+    Capacity,
+}
+
+/// Keep the whole-second delay of a live deadline, including a subsecond delay.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cooldown_remaining_rule(sample, result)))]
+pub fn cooldown_remaining(sample: Option<(u64, u32)>) -> Option<u64> {
+    match sample {
+        Some((seconds, nanos)) if seconds != 0 || nanos != 0 => Some(seconds),
+        _ => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cooldown_plan_rule(seconds, known, occupied, maximum, result)))]
+pub fn cooldown_plan(
+    seconds: Option<u64>,
+    known: bool,
+    occupied: usize,
+    maximum: usize,
+) -> CooldownPlan {
+    match seconds {
+        Some(seconds) => CooldownPlan::Limited(seconds.saturating_add(1)),
+        None if !known && occupied >= maximum => CooldownPlan::Capacity,
+        None => CooldownPlan::Hold,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CompletionRefusal<E> {
+    Deadline,
+    Rejected(E),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures deadline_completion_rule(completion, remaining, result)))]
+pub fn deadline_completion<T, E>(
+    completion: Option<Result<T, E>>,
+    remaining: Option<u128>,
+) -> Result<T, CompletionRefusal<E>> {
+    match completion {
+        Some(Err(error)) => Err(CompletionRefusal::Rejected(error)),
+        Some(Ok(value)) if matches!(remaining, Some(nanos) if nanos > 0) => Ok(value),
+        _ => Err(CompletionRefusal::Deadline),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_deadline_plan_rule(started, result)))]
+pub fn lease_deadline_plan<T>(started: T) -> (T, u64) {
+    (started, 90)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cooldown_update_target_rule(row, slot, result)))]
+pub fn cooldown_update_target<T>(row: Option<T>, slot: usize) -> Option<(T, usize)> {
+    match row {
+        Some(row) => Some((row, slot)),
+        None => None,
     }
 }

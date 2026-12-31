@@ -38,6 +38,9 @@ use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 
 mod spawn;
 
+pub(crate) type ConcurrencyLimits =
+    cma_kit_http::concurrency::Limits<layer2_core::platform::ConcurrencySettings>;
+
 pub(crate) struct SandboxLifecycleDependencies {
     pub store: Arc<MongoSandboxStore>,
     pub routing: crate::agent_manager::shard_router::DispatchRouting,
@@ -63,7 +66,7 @@ pub(crate) struct SandboxLifecycleDependencies {
 
 pub(crate) struct SandboxLifecycleConfig {
     pub runtime_capacity: layer3_adapter::agent_sandbox::RuntimeCapacityConfig,
-    pub concurrency: crate::concurrency::Limits,
+    pub concurrency: ConcurrencyLimits,
     pub renewable_work: bool,
     pub workspace_prepare_observations: bool,
     pub ownership: Option<Arc<layer2_core::agent_ownership::OwnershipCoordinator>>,

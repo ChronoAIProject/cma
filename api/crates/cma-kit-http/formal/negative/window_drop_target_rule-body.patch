@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -915,3 +915,3 @@
+     if held {
+-        Some((key, reserved))
++        Some((key, reserved.wrapping_add(1)))
+     } else {

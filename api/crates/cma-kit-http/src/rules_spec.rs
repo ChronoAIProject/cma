@@ -36,10 +36,13 @@ pub open spec fn stage_target_key_rule(identity: StageIdentity, key: ([u8; 32], 
     key.0 == identity.target && key.1 == identity.class
 }
 
-pub open spec fn registration_rule(identity: StageIdentity, caller_busy: bool, target_busy: bool, known: bool, callers: usize, max: usize, result: Registration) -> bool {
-    &&& (result is Duplicate) <==> (caller_busy || target_busy)
-    &&& (result is Accept) <==> (!caller_busy && !target_busy && (known || callers < max))
-    &&& match result { Registration::Accept(registered) => registered == identity, _ => true }
+pub open spec fn registration_rule<const N: usize>(identity: StageIdentity, caller_classes: Option<&[bool; N]>, target_busy: bool, callers: usize, max: usize, result: Registration) -> bool {
+    let occupied = caller_classes is Some && caller_classes->Some_0@[identity.class as int];
+    match result {
+        Registration::Duplicate => target_busy || occupied,
+        Registration::Capacity => !target_busy && !occupied && caller_classes is None && callers >= max,
+        Registration::Accept(registered) => !target_busy && !occupied && (caller_classes is Some || callers < max) && registered == identity,
+    }
 }
 
 pub open spec fn lease_batch_rule(limit: u32, history: u32, in_flight: u32, result: u32) -> bool {
@@ -426,6 +429,127 @@ pub open spec fn queue_result_rule<T>(attempt: Result<T, QueueRefusal>, result: 
 pub open spec fn anonymous_charge_rule<T>(permit: T, wait: Option<u64>, result: Result<T, Refusal>) -> bool {
     &&& (result == Ok(permit)) <==> (wait is None)
     &&& (wait is Some ==> result == Err(Refusal::Limited(wait->Some_0)))
+}
+
+pub open spec fn semaphore_capacity_rule(capacity: usize, result: Option<u32>) -> bool {
+    &&& (result is None) <==> (capacity as int >= 4_294_967_296int)
+    &&& (result is Some ==> result->Some_0 as int == capacity as int)
+}
+
+pub open spec fn header_rewrite_rule<T>(value: Option<T>, result: HeaderRewrite<T>) -> bool {
+    &&& (result is Remove) <==> (value is None)
+    &&& (value is Some) ==> result == HeaderRewrite::Replace(value->Some_0)
+}
+
+pub open spec fn response_limit_rule(exact: Option<usize>, upper: Option<u64>, cap: usize, result: Option<usize>) -> bool {
+    &&& (result is None) <==> (exact is Some && exact->Some_0 > cap)
+    &&& (result is Some) ==> {
+        let bytes = result->Some_0;
+        &&& bytes <= cap
+        &&& (exact is Some) ==> bytes == exact->Some_0
+        &&& (exact is None && upper is Some) ==> {
+            &&& bytes as int <= upper->Some_0 as int
+            &&& bytes == cap || bytes as int == upper->Some_0 as int
+        }
+        &&& (exact is None && upper is None) ==> bytes == cap
+    }
+}
+
+pub open spec fn response_permits_rule(size: usize, unit: usize, held: usize, result: Option<usize>) -> bool {
+    &&& (result is None) <==> (unit == 0)
+    &&& (result is Some) ==> {
+        let additional = result->Some_0 as int;
+        let total = held as int + additional;
+        &&& size == 0 ==> additional == 0
+        &&& size > 0 ==> size as int <= total * unit as int
+        &&& additional > 0 ==> (total - 1) * (unit as int) < size as int
+    }
+}
+
+pub open spec fn read_wait_advances_rule(previous: usize, current: Option<usize>, result: bool) -> bool {
+    !result <==> (current == None || current == Some(previous))
+}
+
+pub open spec fn keyed_budget_slot_rule<T>(budgets: Seq<T>, slot: usize, result: Option<&T>) -> bool {
+    &&& (result is Some) <==> slot < budgets.len()
+    &&& (result is Some) ==> *result->Some_0 == budgets[slot as int]
+}
+
+pub open spec fn keyed_cleanup_rule<T>(budgets: Seq<T>, ordinal: u64, every: u64, result: Option<&[T]>) -> bool {
+    let due = every > 0 && (ordinal as int) % (every as int) == 0;
+    &&& (result is Some) <==> due
+    &&& (result is Some) ==> result->Some_0@ == budgets
+}
+
+pub open spec fn local_charge_rule(local: Result<(), u64>, result: LocalCharge) -> bool {
+    match result {
+        LocalCharge::Continue => local is Ok,
+        LocalCharge::Refuse(wait) => local == Err(wait),
+    }
+}
+
+pub open spec fn window_reservation_rule(active: u64, requested: u64, current: u32, limit: u32, result: WindowReservationPlan) -> bool {
+    let used = if active == requested { current as int } else { 0 };
+    &&& (result.reset is None) <==> (active == requested)
+    &&& (result.reset is Some) ==> result.reset->Some_0 == requested
+    &&& (result.count is None) <==> (used >= limit as int)
+    &&& (result.count is Some) ==> result.count->Some_0 as int == used + 1
+}
+
+pub open spec fn window_release_rule(reserved: u64, active: u64, count: Option<u32>, result: WindowRelease) -> bool {
+    &&& (result is Keep) <==> (reserved != active || count is None)
+    &&& (result is Remove) <==> (reserved == active && (count == Some(0) || count == Some(1)))
+    &&& match result {
+        WindowRelease::Replace(remaining) => count is Some && remaining as int + 1 == count->Some_0 as int,
+        _ => true,
+    }
+}
+
+pub open spec fn window_drop_target_rule<K>(
+    held: bool,
+    key: &K,
+    reserved: u64,
+    result: Option<(&K, u64)>,
+) -> bool {
+    &&& (result is Some) <==> held
+    &&& (result is Some) ==> result->Some_0 == (key, reserved)
+}
+
+pub open spec fn cooldown_remaining_rule(sample: Option<(u64, u32)>, result: Option<u64>) -> bool {
+    &&& (result is Some) <==> (sample is Some && sample->Some_0 != (0, 0))
+    &&& (result is Some) ==> result->Some_0 == sample->Some_0.0
+}
+
+pub open spec fn cooldown_plan_rule(seconds: Option<u64>, known: bool, occupied: usize, maximum: usize, result: CooldownPlan) -> bool {
+    &&& (result is Hold) <==> (seconds is None && (known || occupied < maximum))
+    &&& (result is Capacity) <==> (seconds is None && !known && occupied >= maximum)
+    &&& (result is Limited) <==> (seconds is Some)
+    &&& match result {
+        CooldownPlan::Limited(wait) => wait as int == if seconds->Some_0 == u64::MAX {
+            u64::MAX as int
+        } else {
+            seconds->Some_0 as int + 1
+        },
+        _ => true,
+    }
+}
+
+pub open spec fn deadline_completion_rule<T, E>(completion: Option<Result<T, E>>, remaining: Option<u128>, result: Result<T, CompletionRefusal<E>>) -> bool {
+    match result {
+        Ok(value) => (remaining is Some && remaining->Some_0 > 0) && completion == Some(Ok(value)),
+        Err(CompletionRefusal::Rejected(error)) => completion == Some(Err(error)),
+        Err(CompletionRefusal::Deadline) => completion is None
+            || ((remaining is None || remaining == Some(0)) && completion is Some && completion->Some_0 is Ok),
+    }
+}
+
+pub open spec fn lease_deadline_plan_rule<T>(started: T, result: (T, u64)) -> bool {
+    result.0 == started && result.1 == 90
+}
+
+pub open spec fn cooldown_update_target_rule<T>(row: Option<T>, slot: usize, result: Option<(T, usize)>) -> bool {
+    &&& (result is Some) <==> (row is Some)
+    &&& (result is Some) ==> result->Some_0 == (row->Some_0, slot)
 }
 
 }
