@@ -1,15 +1,23 @@
 //! BSON representation of a durable Agent command and its compatible sidecars.
 use cma_kit_mongo::{read_record, record_bson, signed};
-use layer2_core::sandbox::agent_io::{AdmittedAgentCommand, CommandLedgerError};
+use layer2_core::sandbox::agent_io::{
+    AdmittedAgentCommand, AgentResponseStatus, CommandFailureCode, CommandLedgerError,
+};
 use mongodb::bson::{doc, Bson, Document};
 
 use crate::DOCUMENT_SCHEMA_VERSION;
 
-pub const ADMITTED: &str = "admitted";
-pub const PENDING_STARTUP: &str = "pending_startup";
-pub const INTERRUPTED: &str = "interrupted";
-pub const RUNNING: &str = "running";
-pub const LEGACY_RUNNING: &str = "in_progress";
+use super::command_row_rules::{
+    command_exact_mirror_matches, command_failure_restore_allowed, command_failure_sidecar,
+    command_guarded_input, command_integer, command_interruption_matches, command_mirror,
+    command_queued_marker_matches, command_queued_marker_value, command_status_mirror_matches,
+    command_status_projection, command_status_writes, CommandFailureKind, CommandFailureSidecar,
+    CommandInteger, CommandMirror, CommandStatusWrite, QueuedMarker, StoredFailureSidecar,
+};
+
+pub use super::command_row_rules::{
+    ADMITTED, INTERRUPTED, LEGACY_RUNNING, PENDING_STARTUP, RUNNING,
+};
 pub const WAITING_ACTION: &str = "waiting_action";
 pub const UNFINISHED: [&str; 6] = [
     ADMITTED,
@@ -20,45 +28,53 @@ pub const UNFINISHED: [&str; 6] = [
     WAITING_ACTION,
 ];
 
+// formal: no decision — Encode the fixed dispatched status list.
 pub fn dispatched_status_filter() -> Document {
     doc! { "$in": [RUNNING, LEGACY_RUNNING, WAITING_ACTION] }
 }
 
+// formal: no decision — Encode the fixed runnable scan status list.
 pub fn work_scan_status_filter() -> Document {
     doc! { "$in": ["queued", RUNNING, LEGACY_RUNNING, WAITING_ACTION] }
 }
 
+// formal: no decision — Encode the fixed predecessor list for command claims.
 pub fn claimable_status_filter() -> Document {
     // Legacy waiting rows still require the command-level eligibility check.
     doc! { "$in": ["queued", WAITING_ACTION] }
 }
 
+// formal: core — Read a signed integer from either retained BSON integer width. | BSON | Project the original numeric variant. | agent_commands::command_row_rules::command_integer
 pub fn integer(value: &Bson) -> Option<i64> {
+    command_integer(integer_value(value))
+}
+
+// formal: core — Project the exact stored BSON integer tag and value. | BSON | All other types stay outside the two accepted variants. | agent_commands::command_row_rules::command_integer
+fn integer_value(value: &Bson) -> CommandInteger {
     match value {
-        Bson::Int32(value) => Some(i64::from(*value)),
-        Bson::Int64(value) => Some(*value),
-        _ => None,
+        Bson::Int32(value) => CommandInteger::Int32(*value),
+        Bson::Int64(value) => CommandInteger::Int64(*value),
+        _ => CommandInteger::Other,
     }
 }
 
+// formal: core — Encode a validated command with its original compatibility sidecar. | BSON and AdmittedAgentCommand | Preserve the canonical status, signed mirrors, guarded input and retained failure encoding. | agent_commands::command_row_rules::command_failure_sidecar
 pub fn document(record: &AdmittedAgentCommand) -> Result<Document, CommandLedgerError> {
     record.validate()?;
     let envelope = &record.receipt.envelope;
     let mut compatible = record.clone();
-    let budget_failure = compatible.work.failure.as_mut().and_then(|failure| {
-        failure.code.budget_error().inspect(|_| {
+    let sidecar = compatible.work.failure.as_mut().map(|failure| {
+        let kind = match failure.code {
+            CommandFailureCode::SessionCapacityUnavailable => CommandFailureKind::Capacity,
+            code => code
+                .budget_error()
+                .map_or(CommandFailureKind::Other, CommandFailureKind::Budget),
+        };
+        let sidecar = command_failure_sidecar(kind);
+        if !matches!(&sidecar, CommandFailureSidecar::None) {
             failure.code = failure.code.legacy_code();
-        })
-    });
-    let capacity_failure = compatible.work.failure.as_mut().is_some_and(|failure| {
-        if failure.code
-            == layer2_core::sandbox::agent_io::CommandFailureCode::SessionCapacityUnavailable
-        {
-            failure.code = failure.code.legacy_code();
-            true
-        } else {
-            false
         }
+        sidecar
     });
     let mut document = doc! {
         "_id": envelope.command_id.as_str(),
@@ -73,14 +89,17 @@ pub fn document(record: &AdmittedAgentCommand) -> Result<Document, CommandLedger
         "revision": signed(record.revision, "command revision").map_err(|_| CommandLedgerError::Corrupt)?,
         "record": record_bson(&compatible).map_err(|_| CommandLedgerError::Corrupt)?,
     };
-    if let Some(reason) = budget_failure {
-        document.insert(
-            "model_budget_failure",
-            record_bson(&reason).map_err(|_| CommandLedgerError::Corrupt)?,
-        );
-    }
-    if capacity_failure {
-        document.insert("admission_capacity_failure", "session_capacity_unavailable");
+    match sidecar {
+        Some(CommandFailureSidecar::Budget(reason)) => {
+            document.insert(
+                "model_budget_failure",
+                record_bson(&reason).map_err(|_| CommandLedgerError::Corrupt)?,
+            );
+        }
+        Some(CommandFailureSidecar::Capacity(label)) => {
+            document.insert("admission_capacity_failure", label);
+        }
+        _ => {}
     }
     if let Some(input) = &record.queued_input {
         document.insert(
@@ -93,15 +112,16 @@ pub fn document(record: &AdmittedAgentCommand) -> Result<Document, CommandLedger
     }
     // Older binaries reject this strict-record marker before claiming the
     // command. Ignoring the additive sidecar must never dispatch original text.
-    if guarded_input(record) {
+    if let Some(marker) = command_queued_marker_value(guarded_input(record)) {
         document
             .get_document_mut("record")
             .map_err(|_| CommandLedgerError::Corrupt)?
-            .insert("queued_input_required", 1_i32);
+            .insert("queued_input_required", marker);
     }
     Ok(document)
 }
 
+// formal: core — Validate stored status, interruption, guarded input, compatibility sidecars and exact mirrors. | BSON and AdmittedAgentCommand | Project original typed fields and retain the order of decode, restore and full mirror validation. | agent_commands::command_row_rules::command_status_projection
 pub fn read(value: &Document) -> Result<AdmittedAgentCommand, CommandLedgerError> {
     let mut retained = value.clone();
     let nested = retained
@@ -110,15 +130,8 @@ pub fn read(value: &Document) -> Result<AdmittedAgentCommand, CommandLedgerError
     let status = value
         .get_str("status")
         .map_err(|_| CommandLedgerError::Corrupt)?;
-    if nested.get_str("status").ok() != Some(status) {
-        return Err(CommandLedgerError::Corrupt);
-    }
-    let projected = match status {
-        ADMITTED | PENDING_STARTUP => "queued",
-        RUNNING => LEGACY_RUNNING,
-        INTERRUPTED => "cancelled",
-        other => other,
-    };
+    let projected = command_status_projection(status, nested.get_str("status").ok())
+        .ok_or(CommandLedgerError::Corrupt)?;
     nested.insert("status", projected);
     let marker = nested.remove("queued_input_required");
     let mut record: AdmittedAgentCommand =
@@ -127,22 +140,17 @@ pub fn read(value: &Document) -> Result<AdmittedAgentCommand, CommandLedgerError
         let interruption = value
             .get_document("interruption")
             .map_err(|_| CommandLedgerError::Corrupt)?;
-        if interruption
-            .get_i64("op_fence")
-            .ok()
-            .is_none_or(|fence| fence < 1)
-            || interruption
-                .get_i64("event_cursor")
-                .ok()
-                .and_then(|cursor| u64::try_from(cursor).ok())
-                .is_none_or(|cursor| cursor < record.receipt.event_cursor)
-            || interruption
+        if !command_interruption_matches(
+            interruption.get_i64("op_fence").ok(),
+            interruption.get_i64("event_cursor").ok(),
+            record.receipt.event_cursor,
+            interruption
                 .get_str("at")
                 .ok()
                 .and_then(layer2_core::seconds_from_rfc3339)
-                .is_none()
-            || record.work.failure.is_some()
-        {
+                .is_some(),
+            record.work.failure.is_some(),
+        ) {
             return Err(CommandLedgerError::Corrupt);
         }
     }
@@ -153,11 +161,14 @@ pub fn read(value: &Document) -> Result<AdmittedAgentCommand, CommandLedgerError
                 .map_err(|_| CommandLedgerError::Corrupt)
         })
         .transpose()?;
-    if marker != guarded_input(&record).then_some(mongodb::bson::Bson::Int32(1)) {
+    let marker = match marker.as_ref() {
+        Some(value) => QueuedMarker::Present(integer_value(value)),
+        None => QueuedMarker::Missing,
+    };
+    if !command_queued_marker_matches(marker, guarded_input(&record)) {
         return Err(CommandLedgerError::Corrupt);
     }
     if let Some(value) = value.get("model_budget_failure") {
-        use layer2_core::sandbox::agent_io::{AgentResponseStatus, CommandFailureCode};
         let reason: layer2_core::budget::BudgetError =
             mongodb::bson::deserialize_from_bson(value.clone())
                 .map_err(|_| CommandLedgerError::Corrupt)?;
@@ -166,36 +177,48 @@ pub fn read(value: &Document) -> Result<AdmittedAgentCommand, CommandLedgerError
             .failure
             .as_mut()
             .ok_or(CommandLedgerError::Corrupt)?;
-        if record.status != AgentResponseStatus::Failed
-            || record.work.dispatch.is_some()
-            || failure.code != CommandFailureCode::ExecutionFailed
-        {
+        if !command_failure_restore_allowed(
+            StoredFailureSidecar::Budget,
+            record.status == AgentResponseStatus::Failed,
+            record.work.dispatch.is_some(),
+            failure.code == CommandFailureCode::ExecutionFailed,
+        ) {
             return Err(CommandLedgerError::Corrupt);
         }
         failure.code = CommandFailureCode::from_budget(reason);
     }
     if let Some(value) = value.get("admission_capacity_failure") {
-        use layer2_core::sandbox::agent_io::{AgentResponseStatus, CommandFailureCode};
         let failure = record
             .work
             .failure
             .as_mut()
             .ok_or(CommandLedgerError::Corrupt)?;
-        if value.as_str() != Some("session_capacity_unavailable")
-            || record.status != AgentResponseStatus::Failed
-            || record.work.dispatch.is_some()
-            || failure.code != CommandFailureCode::ExecutionFailed
-        {
+        if !command_failure_restore_allowed(
+            StoredFailureSidecar::Capacity(value.as_str()),
+            record.status == AgentResponseStatus::Failed,
+            record.work.dispatch.is_some(),
+            failure.code == CommandFailureCode::ExecutionFailed,
+        ) {
             return Err(CommandLedgerError::Corrupt);
         }
         failure.code = CommandFailureCode::SessionCapacityUnavailable;
     }
     let expected = document(&record)?;
-    if value.get("external_event_key") != expected.get("external_event_key")
-        || expected.iter().any(|(key, field)| match key.as_str() {
-            "record" => false,
-            "status" => field.as_str() != Some(projected),
-            _ => value.get(key) != Some(field),
+    let equal = |left, right| left == right;
+    if !command_exact_mirror_matches(
+        expected.get("external_event_key"),
+        value.get("external_event_key"),
+        equal,
+    ) || expected
+        .iter()
+        .any(|(key, field)| match command_mirror(key) {
+            CommandMirror::Aggregate => false,
+            CommandMirror::NormalizedStatus => {
+                !command_status_mirror_matches(field.as_str(), projected)
+            }
+            CommandMirror::Exact => {
+                !command_exact_mirror_matches(Some(field), value.get(key), equal)
+            }
         })
     {
         return Err(CommandLedgerError::Corrupt);
@@ -203,15 +226,33 @@ pub fn read(value: &Document) -> Result<AdmittedAgentCommand, CommandLedgerError
     Ok(record)
 }
 
+// formal: core — Require the stored queued input guard only for undispatched nonterminal commands with input. | AdmittedAgentCommand | Project the original input, terminal status and dispatch presence. | agent_commands::command_row_rules::command_guarded_input
 fn guarded_input(record: &AdmittedAgentCommand) -> bool {
-    record.queued_input.is_some() && !record.status.is_terminal() && record.work.dispatch.is_none()
+    command_guarded_input(
+        record.queued_input.is_some(),
+        record.status.is_terminal(),
+        record.work.dispatch.is_some(),
+    )
 }
 
+// formal: core — Apply the original outer and nested status writes in order. | BSON Document | Preserve the outer write when the nested record is malformed. | agent_commands::command_row_rules::command_status_writes
 pub fn set_status(document: &mut Document, status: &str) -> Result<(), CommandLedgerError> {
-    document.insert("status", status);
-    document
-        .get_document_mut("record")
-        .map_err(|_| CommandLedgerError::Corrupt)?
-        .insert("status", status);
+    for write in command_status_writes(status) {
+        match write {
+            CommandStatusWrite::Outer { field, status } => {
+                document.insert(field, status);
+            }
+            CommandStatusWrite::Nested {
+                record,
+                field,
+                status,
+            } => {
+                document
+                    .get_document_mut(record)
+                    .map_err(|_| CommandLedgerError::Corrupt)?
+                    .insert(field, status);
+            }
+        }
+    }
     Ok(())
 }

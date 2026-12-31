@@ -782,3 +782,6 @@ mod operation_readback;
 
 #[path = "boundary/channel_reuse.rs"]
 mod channel_reuse;
+
+#[path = "boundary/command_row_authority.rs"]
+mod command_row_authority;
