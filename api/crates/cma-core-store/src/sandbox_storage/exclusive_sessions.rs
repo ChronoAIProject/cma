@@ -15,7 +15,7 @@ use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 pub mod rules;
 use rules::{
     exclusive_admission, exclusive_authority_filter, exclusive_claim_evidence,
-    exclusive_epoch_bson, exclusive_fresh_write, exclusive_parent_write, exclusive_reclaim_query,
+    exclusive_fresh_write, exclusive_parent_write, exclusive_reclaim_query,
     exclusive_release_result, exclusive_renewal, exclusive_renewal_write,
     exclusive_retained_reclaim, exclusive_stamp_millis, ExclusiveAdmission,
     ExclusiveClaimEvidenceError, ExclusiveReclaim, ParentFence,
