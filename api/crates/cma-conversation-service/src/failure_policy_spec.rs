@@ -113,4 +113,17 @@ pub open spec fn command_refusal_code_rule(
     }
 }
 
+pub open spec fn preparation_error_result_rule(
+    plan: PreparationFailure<CommandFailureCode>,
+    result: CommandPreparationError,
+) -> bool {
+    match result {
+        CommandPreparationError::Rejected(code) => plan == PreparationFailure::Rejected(code),
+        CommandPreparationError::StateChanged => plan is StateChanged,
+        CommandPreparationError::AuthorityUnavailable => plan is AuthorityUnavailable,
+        CommandPreparationError::DependencyUnavailable => plan is DependencyUnavailable,
+        CommandPreparationError::TimedOut => false,
+    }
+}
+
 } // verus!

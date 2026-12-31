@@ -1,0 +1,7 @@
+--- a/src/failure_policy_spec.rs
++++ b/src/failure_policy_spec.rs
+@@ -124,3 +124,3 @@
+         CommandPreparationError::DependencyUnavailable => plan is DependencyUnavailable,
+-        CommandPreparationError::TimedOut => false,
++        CommandPreparationError::TimedOut => plan is DependencyUnavailable,
+     }

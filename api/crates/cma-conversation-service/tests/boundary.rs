@@ -2940,3 +2940,29 @@ fn media_attestation_uses_the_exact_provider_binding_suffix() {
         assert_eq!(media_binding_suffix(authority), expected);
     }
 }
+
+#[test]
+fn preparation_failure_keeps_the_exact_rejection_and_retry_class() {
+    use cma_conversation_domain::command_preparation_error::CommandPreparationError;
+    use cma_conversation_service::failure_policy::{
+        project_preparation_failure, PreparationFailure,
+    };
+    use cma_sandbox_domain::command_failure_code::CommandFailureCode;
+
+    assert_eq!(
+        project_preparation_failure(PreparationFailure::Rejected(CommandFailureCode::TargetTurnChanged)),
+        CommandPreparationError::Rejected(CommandFailureCode::TargetTurnChanged),
+    );
+    assert_eq!(
+        project_preparation_failure(PreparationFailure::StateChanged),
+        CommandPreparationError::StateChanged,
+    );
+    assert_eq!(
+        project_preparation_failure(PreparationFailure::AuthorityUnavailable),
+        CommandPreparationError::AuthorityUnavailable,
+    );
+    assert_eq!(
+        project_preparation_failure(PreparationFailure::DependencyUnavailable),
+        CommandPreparationError::DependencyUnavailable,
+    );
+}

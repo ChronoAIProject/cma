@@ -1,6 +1,8 @@
 use cma_conversation_service::failure_policy::*;
 use cma_sandbox_domain::agent_access_records::CommandAuthorizationError;
 use cma_sandbox_domain::budget_error::BudgetError;
+use cma_sandbox_domain::command_failure_code::CommandFailureCode;
+use cma_conversation_domain::command_preparation_error::CommandPreparationError;
 
 verus! {
 
@@ -89,6 +91,18 @@ pub fn command_refusal_preserves_connections_and_budget(budget: BudgetError) {
     assert((refused is OwnerBudgetExhausted) <==> budget is OwnerExhausted);
     let capacity = project_command_refusal(CommandRefusal::SessionCapacity);
     assert(capacity is SessionCapacityUnavailable);
+}
+
+pub fn preparation_keeps_the_original_failure_kind(code: CommandFailureCode) {
+    let copied = project_preparation_failure(PreparationFailure::Rejected(code));
+    let dependency = project_preparation_failure(PreparationFailure::DependencyUnavailable);
+    assert(copied == CommandPreparationError::Rejected(code) && dependency is DependencyUnavailable); // checks preparation_error_result_rule with preparation_keeps_the_original_failure_kind in preparation_failure_keeps_the_exact_rejection_and_retry_class
+    let changed = project_preparation_failure(PreparationFailure::StateChanged);
+    assert(changed is StateChanged);
+    let unavailable = project_preparation_failure(PreparationFailure::AuthorityUnavailable);
+    assert(unavailable is AuthorityUnavailable);
+    let refusal = project_preparation_failure(PreparationFailure::Rejected(CommandFailureCode::TargetTurnChanged));
+    assert(refusal == CommandPreparationError::Rejected(CommandFailureCode::TargetTurnChanged));
 }
 
 } // verus!

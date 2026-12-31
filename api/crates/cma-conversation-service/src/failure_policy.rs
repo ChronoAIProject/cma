@@ -1,5 +1,6 @@
 //! Decisions over errors observed during command execution and preparation.
 
+use cma_conversation_domain::command_preparation_error::CommandPreparationError;
 use cma_sandbox_domain::agent_access_records::CommandAuthorizationError;
 use cma_sandbox_domain::budget_error::BudgetError;
 use cma_sandbox_domain::command_failure_code::{command_failure_from_budget, CommandFailureCode};
@@ -266,5 +267,18 @@ pub fn project_command_refusal(reason: CommandRefusal<BudgetError>) -> CommandFa
         CommandRefusal::AgentUnavailable => CommandFailureCode::AgentUnavailable,
         CommandRefusal::TargetTurnChanged => CommandFailureCode::TargetTurnChanged,
         CommandRefusal::ExecutionFailed => CommandFailureCode::ExecutionFailed,
+    }
+}
+
+// Rule — Preserve the exact retry class or rejected command code from the preparation plan.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures preparation_error_result_rule(plan, result)))]
+pub fn project_preparation_failure(
+    plan: PreparationFailure<CommandFailureCode>,
+) -> CommandPreparationError {
+    match plan {
+        PreparationFailure::Rejected(code) => CommandPreparationError::Rejected(code),
+        PreparationFailure::StateChanged => CommandPreparationError::StateChanged,
+        PreparationFailure::AuthorityUnavailable => CommandPreparationError::AuthorityUnavailable,
+        PreparationFailure::DependencyUnavailable => CommandPreparationError::DependencyUnavailable,
     }
 }

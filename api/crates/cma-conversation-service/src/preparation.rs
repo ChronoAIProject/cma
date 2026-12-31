@@ -1,3 +1,4 @@
+use cma_conversation_domain::command_preparation_error::CommandPreparationError;
 use layer2_core::now_rfc3339;
 use layer2_core::sandbox::agent_io::*;
 use layer2_core::sandbox::{AgentContextError, SandboxLifecycleCommandError};
@@ -7,7 +8,8 @@ use super::execution::{
     project_custody_failure, ResourceCommandExecution,
 };
 use crate::failure_policy::{
-    context_failure, preparation_gate, preparation_readiness_failure, revival_guard_plan,
+    context_failure, preparation_gate, preparation_readiness_failure, project_preparation_failure,
+    revival_guard_plan,
     revival_source_route, ContextFailure, PreparationFailure, PreparationGate, PreparationReadiness,
     RevivalGuardPlan, RevivalSourceRoute,
 };
@@ -150,15 +152,4 @@ fn context_error(error: AgentContextError) -> CommandPreparationError {
         PreparationFailure::DependencyUnavailable => PreparationFailure::DependencyUnavailable,
     };
     project_preparation_failure(plan)
-}
-
-fn project_preparation_failure(
-    plan: PreparationFailure<CommandFailureCode>,
-) -> CommandPreparationError {
-    match plan {
-        PreparationFailure::Rejected(code) => CommandPreparationError::Rejected(code),
-        PreparationFailure::StateChanged => CommandPreparationError::StateChanged,
-        PreparationFailure::AuthorityUnavailable => CommandPreparationError::AuthorityUnavailable,
-        PreparationFailure::DependencyUnavailable => CommandPreparationError::DependencyUnavailable,
-    }
 }
