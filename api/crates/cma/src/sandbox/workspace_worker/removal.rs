@@ -241,16 +241,7 @@ pub(super) fn removal_parent_blocker(
     if authorities
         .iter()
         .filter_map(|authority| authority.parent())
-        .any(|original| {
-            original.id == parent.id
-                && (original.owner != parent.owner
-                    || original.status != parent.status
-                    || original.runtime != parent.runtime
-                    || original.credential.key_generation != parent.credential.key_generation
-                    || original.lifecycle.runtime_generation_high_water
-                        != parent.lifecycle.runtime_generation_high_water
-                    || !super::same_parent_operation(original, parent))
-        })
+        .any(|original| super::parent_authority_changed(original, parent))
     {
         return Some(WorkerFailure::retryable(
             "Workspace parent runtime authority changed",
