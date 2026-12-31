@@ -30,15 +30,16 @@ impl AgentListQuery {
         status: AgentStatus,
     ) -> bool {
         self.sandbox_id.as_ref().is_none_or(|id| id == sandbox_id)
-            && self.workspace_id.as_ref().is_none_or(|id| id == workspace_id)
+            && self
+                .workspace_id
+                .as_ref()
+                .is_none_or(|id| id == workspace_id)
             && self.status.is_none_or(|value| value == status)
     }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(tag = "type", rename_all = "snake_case", deny_unknown_fields))]
 pub enum AgentTurnOutcome {
     Active,
     Completed { at: String },
@@ -57,8 +58,6 @@ pub struct AgentTranscriptMessage {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum AgentTranscriptRole {
     Owner,
     Agent,
@@ -66,12 +65,85 @@ pub enum AgentTranscriptRole {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct AgentTurnUsage {
     pub turn_sequence: u64,
     pub input_tokens: u64,
     pub output_tokens: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(
+    remote = "AgentTurnOutcome",
+    rename = "AgentTurnOutcome",
+    tag = "type",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+enum AgentTurnOutcomeWire {
+    Active,
+    Completed { at: String },
+    Failed { at: String, failure: TypedFailure },
+    Interrupted { at: String },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(
+    remote = "AgentTranscriptRole",
+    rename = "AgentTranscriptRole",
+    rename_all = "snake_case"
+)]
+enum AgentTranscriptRoleWire {
+    Owner,
+    Agent,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(
+    remote = "AgentTurnUsage",
+    rename = "AgentTurnUsage",
+    deny_unknown_fields
+)]
+struct AgentTurnUsageWire {
+    turn_sequence: u64,
+    input_tokens: u64,
+    output_tokens: u64,
+}
+
+impl Serialize for AgentTranscriptRole {
+    // formal: no decision — Serialize the existing retained representation through Serde.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        AgentTranscriptRoleWire::serialize(self, serializer)
+    }
+}
+impl<'de> Deserialize<'de> for AgentTranscriptRole {
+    // formal: no decision — Deserialize the existing retained representation through Serde.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        AgentTranscriptRoleWire::deserialize(deserializer)
+    }
+}
+impl Serialize for AgentTurnUsage {
+    // formal: no decision — Serialize the existing retained representation through Serde.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        AgentTurnUsageWire::serialize(self, serializer)
+    }
+}
+impl<'de> Deserialize<'de> for AgentTurnUsage {
+    // formal: no decision — Deserialize the existing retained representation through Serde.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        AgentTurnUsageWire::deserialize(deserializer)
+    }
+}
+impl Serialize for AgentTurnOutcome {
+    // formal: no decision — Serialize the existing retained representation through Serde.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        AgentTurnOutcomeWire::serialize(self, serializer)
+    }
+}
+impl<'de> Deserialize<'de> for AgentTurnOutcome {
+    // formal: no decision — Deserialize the existing retained representation through Serde.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        AgentTurnOutcomeWire::deserialize(deserializer)
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
