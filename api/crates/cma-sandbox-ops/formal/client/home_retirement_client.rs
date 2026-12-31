@@ -96,6 +96,21 @@ pub fn check_historical_storage_reference_rule(storage: &[u8], member: &[u8]) {
     let without_member = historical_storage_reference_matches(Some(b"name"), None);
     assert((matches <==> storage@ == seq![104u8, 111u8, 109u8, 101u8, 45u8] + member@) && exact && !foreign && !prefix_only && without_member); // checks historical_storage_reference_rule with check_historical_storage_reference_rule in outbox_home::historical_storage_keeps_the_primary_claim_and_exact_reference
 }
+pub fn check_historical_home_identity_rule(expected: Option<&str>, current: &str) {
+    let exact = historical_home_identity(Some("home"), "home");
+    let first = historical_home_identity(None, "first");
+    let foreign = historical_home_identity(Some("home"), "other");
+    let result = historical_home_identity(expected, current);
+    let ghost agree = expected is None || expected.unwrap()@ == current@;
+    assert((result == if agree { Some(current) } else { None }) && exact == Some("home") && first == Some("first") && foreign is None); // checks historical_home_identity_rule with check_historical_home_identity_rule in outbox_home::historical_home_copies_and_explicit_reference_must_agree
+}
+pub fn check_explicit_historical_home_reference_rule(reference: &str, storage: Option<&str>) {
+    let exact = explicit_historical_home_reference_matches("home", Some("home"));
+    let foreign = explicit_historical_home_reference_matches("home", Some("foreign"));
+    let missing = explicit_historical_home_reference_matches("home", None);
+    let result = explicit_historical_home_reference_matches(reference, storage);
+    assert(exact && !foreign && !missing && (result <==> (storage is Some && storage.unwrap()@ == reference@))); // checks explicit_historical_home_reference_rule with check_explicit_historical_home_reference_rule in outbox_home::historical_home_copies_and_explicit_reference_must_agree
+}
 pub fn check_grouped_home_release_rule(count: usize, dispatched: bool) {
     let result = grouped_home_release(count, dispatched);
     assert(result ==> count > 1 || dispatched);

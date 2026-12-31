@@ -13,6 +13,30 @@ use std::{
 };
 
 #[test]
+fn historical_home_copies_and_explicit_reference_must_agree() {
+    use cma_sandbox_ops::home_retirement_rules::{
+        explicit_historical_home_reference_matches, historical_home_identity,
+    };
+
+    let home = String::from("home");
+    assert_eq!(historical_home_identity(None, &home), Some("home"));
+    let later = String::from("home");
+    let retained = historical_home_identity(Some(&home), &later).unwrap();
+    assert!(std::ptr::eq(retained, later.as_str()));
+    assert_eq!(historical_home_identity(Some(&home), "foreign"), None);
+
+    assert!(explicit_historical_home_reference_matches(
+        "home",
+        Some("home")
+    ));
+    assert!(!explicit_historical_home_reference_matches(
+        "home",
+        Some("foreign")
+    ));
+    assert!(!explicit_historical_home_reference_matches("home", None));
+}
+
+#[test]
 fn historical_storage_keeps_the_primary_claim_and_exact_reference() {
     use cma_sandbox_ops::home_retirement_rules::{
         historical_storage_member, historical_storage_reference_matches,

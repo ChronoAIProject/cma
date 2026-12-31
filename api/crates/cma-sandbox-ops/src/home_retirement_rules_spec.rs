@@ -96,6 +96,17 @@ pub open spec fn historical_storage_reference_rule(
     result <==> (storage is None || member is None
         || storage.unwrap()@ == historical_storage_prefix() + member.unwrap()@)
 }
+pub open spec fn historical_home_identity_rule<'a>(
+    expected: Option<&str>, current: &'a str, result: Option<&'a str>,
+) -> bool {
+    let matches = expected is None || expected.unwrap()@ == current@;
+    if matches { result == Some(current) } else { result is None }
+}
+pub open spec fn explicit_historical_home_reference_rule(
+    reference: &str, receipt_storage: Option<&str>, result: bool,
+) -> bool {
+    result <==> (receipt_storage is Some && receipt_storage.unwrap()@ == reference@)
+}
 pub open spec fn canary_pool_matches_rule(canary: Option<Option<(bool, bool)>>, result: bool) -> bool {
     result == (canary.is_none() || canary == Some(Some((true, true))))
 }

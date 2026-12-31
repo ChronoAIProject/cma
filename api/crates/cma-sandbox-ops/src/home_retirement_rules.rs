@@ -222,6 +222,25 @@ pub fn historical_storage_reference_matches(storage: Option<&[u8]>, member: Opti
     true
 }
 
+// Rule — A first identity observation is retained. A later observation must match the existing value exactly.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures historical_home_identity_rule(expected, current, result)))]
+pub fn historical_home_identity<'a>(expected: Option<&str>, current: &'a str) -> Option<&'a str> {
+    if expected.is_none() || expected == Some(current) {
+        Some(current)
+    } else {
+        None
+    }
+}
+
+// Rule — An explicit historical Home reference requires the same stored storage reference on a receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures explicit_historical_home_reference_rule(reference, receipt_storage, result)))]
+pub fn explicit_historical_home_reference_matches(
+    reference: &str,
+    receipt_storage: Option<&str>,
+) -> bool {
+    receipt_storage == Some(reference)
+}
+
 // Rule — A canary admits only a selected canary pool with the exact requested image. Ordinary requests accept any pool selection.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures canary_pool_matches_rule(canary, result)))]
 pub fn canary_pool_matches(canary: Option<Option<(bool, bool)>>) -> bool {

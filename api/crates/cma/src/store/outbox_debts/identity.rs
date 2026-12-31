@@ -2,8 +2,9 @@
 
 use cma_sandbox_ops::{
     home_retirement_rules::{
-        historical_home_generation_target, historical_home_members_agree,
-        historical_storage_member, historical_storage_reference_matches, recorded_claims_agree,
+        explicit_historical_home_reference_matches, historical_home_generation_target,
+        historical_home_identity, historical_home_members_agree, historical_storage_member,
+        historical_storage_reference_matches, recorded_claims_agree,
     },
     outbox_settlement_rules::debt_origin_lineage,
     outbox_shared_values::{
@@ -167,7 +168,12 @@ pub(super) fn validate_migrated_home(
         .map(|home| migrated_home_reference(home, sandbox_id, owner_id, runtime))
         .transpose()?
         .flatten();
-    if payload.contains_key("home_pvc") && Some(string(payload, "home_pvc")?) != storage_reference {
+    if payload.contains_key("home_pvc")
+        && !explicit_historical_home_reference_matches(
+            string(payload, "home_pvc")?,
+            storage_reference,
+        )
+    {
         return Err(WriterError::Invalid("historical home reference"));
     }
     if let Some(runtime) = runtime {
@@ -200,7 +206,9 @@ fn validate_recorded_scope(
         ("owner", owner_id),
         ("owner_id", owner_id),
     ] {
-        if row.contains_key(field) && string(row, field)? != expected {
+        if row.contains_key(field)
+            && historical_home_identity(Some(expected), string(row, field)?).is_none()
+        {
             return Err(WriterError::Invalid("historical home allocation scope"));
         }
     }
@@ -231,15 +239,11 @@ fn migrated_home_reference<'a>(
             record.contains_key(field)
                 && !(*field == "scope" && record.get(field) == Some(&Bson::Null))
         }) {
-            let value = string(record, field)?;
-            if observed
-                .replace(value)
-                .is_some_and(|previous| previous != value)
-            {
-                return Err(WriterError::Invalid(
-                    "historical home request and receipt identity",
-                ));
-            }
+            observed = Some(
+                historical_home_identity(observed, string(record, field)?).ok_or(
+                    WriterError::Invalid("historical home request and receipt identity"),
+                )?,
+            );
         }
     }
 
@@ -275,7 +279,8 @@ fn migrated_home_reference<'a>(
             .flatten()
             .filter(|record| record.contains_key("request_sha256"))
         {
-            if string(record, "request_sha256")? != digest {
+            if historical_home_identity(Some(&digest), string(record, "request_sha256")?).is_none()
+            {
                 return Err(WriterError::Invalid("historical home receipt digest"));
             }
         }

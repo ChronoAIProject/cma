@@ -140,6 +140,25 @@ pub(super) async fn assert_migrated_home_requires_original_allocation_evidence()
             .remove(field);
         cases.push((field, payload, false));
     }
+    let mut explicit_without_receipt = complete.clone();
+    explicit_without_receipt
+        .get_document_mut("legacy_home")
+        .unwrap()
+        .remove("receipt");
+    cases.push((
+        "explicit reference without receipt",
+        explicit_without_receipt,
+        false,
+    ));
+
+    let mut omitted_reference = complete.clone();
+    omitted_reference.remove("home_pvc");
+    cases.push((
+        "receipt without an explicit reference",
+        omitted_reference,
+        true,
+    ));
+
     let mut false_digest = complete;
     let invalid_digest = "b".repeat(64);
     replace(
