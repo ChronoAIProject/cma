@@ -1260,6 +1260,15 @@ items = [
     "agent_capacity_recovery::commit_result::recovery_commit_result",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve authorized recovery status retry time and observation selection."
+items = [
+    "agent_capacity_recovery::status_projection",
+    "agent_capacity_recovery::status_projection::recovery_status_retry_at",
+    "agent_capacity_recovery::status_projection::recovery_status_observe",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."
