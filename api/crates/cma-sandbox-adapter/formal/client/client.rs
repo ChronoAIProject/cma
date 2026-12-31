@@ -562,3 +562,4 @@ mod acp_provider_status_client;
 mod acp_provider_failure_client;
 
 mod hosted_open_notice;
+mod hosted_capacity_proof;

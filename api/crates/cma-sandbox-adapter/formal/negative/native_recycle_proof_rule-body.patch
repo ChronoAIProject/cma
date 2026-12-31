@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_capacity_policy.rs
++++ b/src/hosted/provider_capacity_policy.rs
+@@ -66,3 +66,3 @@
+     match proof {
+-        Ok(proof) => Ok((reply, proof)),
++        Ok(_) => Err(CapacityRecoveryError::Unavailable),
+         Err(error) => Err(error),

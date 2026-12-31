@@ -354,13 +354,23 @@ pub(super) async fn serve_runtime(
             } else if request.starts_with("POST /runtime/agents/agent/capacity-recovery ") {
                 let request =
                     serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
-                serde_json::to_string(
-                    &crate::agent_capacity_recovery::CapacityRecoveryNativeProof {
-                        confirmation: crate::agent_capacity_recovery::tests::confirmation(&request),
-                        cwd: "/workspace".into(),
-                    },
-                )
-                .unwrap()
+                let fault = state.capacity_proof_fault.lock().unwrap().take();
+                if matches!(fault, Some(CapacityProofFault::Malformed)) {
+                    "not JSON".into()
+                } else {
+                    let mut confirmation =
+                        crate::agent_capacity_recovery::tests::confirmation(&request);
+                    if matches!(fault, Some(CapacityProofFault::DifferentChallenge)) {
+                        confirmation.request.challenge = "e".repeat(32);
+                    }
+                    serde_json::to_string(
+                        &crate::agent_capacity_recovery::CapacityRecoveryNativeProof {
+                            confirmation,
+                            cwd: "/workspace".into(),
+                        },
+                    )
+                    .unwrap()
+                }
             } else if ownership_request {
                 use crate::owner_protocol::*;
                 let body = request.split_once("\r\n\r\n").unwrap().1;

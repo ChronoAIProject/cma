@@ -964,3 +964,6 @@ mod acp_provider_failure;
 
 #[path = "boundary/hosted_open_notice.rs"]
 mod hosted_open_notice;
+
+#[path = "boundary/hosted_capacity_proof.rs"]
+mod hosted_capacity_proof;

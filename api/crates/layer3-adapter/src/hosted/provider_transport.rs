@@ -410,7 +410,7 @@ mod history;
 #[path = "provider_binding.rs"]
 mod binding;
 
-#[path = "provider_capacity_proof.rs"]
+#[path = "provider_capacity_proof_bridge.rs"]
 mod capacity_proof;
 #[path = "provider_stale_turn.rs"]
 mod stale_turn;

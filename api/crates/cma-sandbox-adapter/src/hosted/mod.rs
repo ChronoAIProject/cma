@@ -90,3 +90,5 @@ pub mod acp_provider_failure;
 pub mod acp_provider_failure_policy;
 
 pub mod open_notice;
+pub mod provider_capacity_policy;
+pub mod provider_capacity_proof;

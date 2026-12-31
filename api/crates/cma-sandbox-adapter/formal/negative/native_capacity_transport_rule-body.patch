@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_capacity_policy.rs
++++ b/src/hosted/provider_capacity_policy.rs
+@@ -85,3 +85,3 @@
+ pub fn use_native_capacity_transport<Binding>(binding: Option<&Binding>) -> bool {
+-    binding.is_some()
++    binding.is_none()
+ }

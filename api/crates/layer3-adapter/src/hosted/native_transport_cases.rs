@@ -396,6 +396,48 @@ async fn capacity_recovery_proof_uses_the_selected_authenticated_native_transpor
     }
 }
 
+#[tokio::test]
+async fn native_capacity_proof_recycles_only_a_confirmed_reply() {
+    use crate::agent_capacity_recovery::CapacityRecoveryError;
+
+    for fault in [
+        CapacityProofFault::Malformed,
+        CapacityProofFault::DifferentChallenge,
+    ] {
+        let fixture =
+            Fixture::start(Mode::Persistent, NativeRuntimeTransport::KubernetesPortforward).await;
+        fixture
+            .transport
+            .bind_native_runtime(&handle(), "sandbox-fixture", &"a".repeat(64))
+            .await
+            .unwrap();
+        let endpoint = fixture.endpoint().await;
+        let mut request = crate::agent_capacity_recovery::tests::request(None);
+        request.target.runtime = handle();
+        *fixture.state.capacity_proof_fault.lock().unwrap() = Some(fault);
+
+        assert_eq!(
+            fixture.transport.capacity_recovery_proof(&endpoint, &request).await,
+            Err(CapacityRecoveryError::StateUnconfirmed)
+        );
+        assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 1);
+
+        for _ in 0..2 {
+            let proof = fixture
+                .transport
+                .capacity_recovery_proof(&endpoint, &request)
+                .await
+                .unwrap();
+            assert_eq!(proof.confirmation.request, request);
+            assert_eq!(proof.cwd, "/workspace");
+            assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 2);
+        }
+        assert_eq!(fixture.state.requests.lock().unwrap().len(), 3);
+        fixture.transport.retire(&handle()).await.unwrap();
+        fixture.drained().await;
+    }
+}
+
 #[path = "provider_transport_checkpoint_tests.rs"]
 mod checkpoint;
 

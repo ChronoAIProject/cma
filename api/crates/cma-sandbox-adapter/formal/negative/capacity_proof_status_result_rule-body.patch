@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_capacity_policy.rs
++++ b/src/hosted/provider_capacity_policy.rs
+@@ -77,3 +77,3 @@
+         ProofStatus::Unsupported => Err(CapacityRecoveryError::Unsupported),
+-        ProofStatus::IdentityConflict => Err(CapacityRecoveryError::IdentityConflict),
++        ProofStatus::IdentityConflict => Err(CapacityRecoveryError::Unavailable),
+         ProofStatus::Unavailable => Err(CapacityRecoveryError::Unavailable),

@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_capacity_policy_spec.rs
++++ b/src/hosted/provider_capacity_policy_spec.rs
+@@ -42,3 +42,3 @@
+ pub open spec fn native_capacity_transport_rule<Binding>(binding: Option<&Binding>, result: bool) -> bool {
+-    result <==> binding is Some
++    result <==> binding is None
+ }

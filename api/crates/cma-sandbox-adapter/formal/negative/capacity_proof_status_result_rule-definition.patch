@@ -1,0 +1,6 @@
+--- a/src/hosted/provider_capacity_policy_spec.rs
++++ b/src/hosted/provider_capacity_policy_spec.rs
+@@ -37,3 +37,2 @@
+     &&& (result == Err(CapacityRecoveryError::Unsupported)) == (status is Unsupported)
+-    &&& (result == Err(CapacityRecoveryError::IdentityConflict)) == (status is IdentityConflict)
+     &&& (result == Err(CapacityRecoveryError::Unavailable)) == (status is Unavailable)

@@ -42,6 +42,12 @@ enum Mode {
     BufferedHistoryExit,
 }
 
+#[derive(Clone, Copy)]
+enum CapacityProofFault {
+    Malformed,
+    DifferentChallenge,
+}
+
 #[derive(Default)]
 struct State {
     desktop_readiness: std::sync::Mutex<&'static str>,
@@ -54,6 +60,7 @@ struct State {
     hold_response: AtomicBool,
     hold_open_response: AtomicBool,
     retained_evidence: AtomicBool,
+    capacity_proof_fault: StdMutex<Option<CapacityProofFault>>,
     startup_policy: StdMutex<Option<bool>>,
     hold_next_pod_reply: AtomicBool,
     pod_reply_entered: tokio::sync::Notify,
