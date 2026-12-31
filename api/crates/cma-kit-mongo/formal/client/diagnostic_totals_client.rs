@@ -125,4 +125,32 @@ pub fn check_pool_latency_sample() {
     assert(sample.buckets@[1] == 3 && sample.buckets@[6] == 8);
 }
 
+pub fn check_diagnostic_overflow_group(groups: usize, present: Option<bool>) {
+    use cma_kit_mongo::diagnostics::overflow_group;
+    let actual = overflow_group(groups, present);
+    let first_full = overflow_group(1024, Some(false));
+    let retained = overflow_group(1024, Some(true));
+    let room = overflow_group(1023, Some(false));
+    assert(actual == (if groups >= 1024 && present == Some(false) { Some("overflow") } else { None }) && first_full == Some("overflow") && retained is None && room is None); // checks overflow_group_rule as diagnostic-overflow-group with check_diagnostic_overflow_group in diagnostic_totals::diagnostic_totals_keep_existing_groups_and_saturate
+}
+
+pub fn check_diagnostic_command_metric(metric: &str) {
+    use cma_kit_mongo::diagnostics::command_metric;
+    proof { reveal_strlit("command"); reveal_strlit("Command"); reveal_strlit("hold"); }
+    let actual = command_metric(metric);
+    let accepted = command_metric("command");
+    let hold = command_metric("hold");
+    let other_case = command_metric("Command");
+    assert(actual == (metric@ == "command"@) && accepted && !hold && !other_case); // checks command_metric_rule as diagnostic-command-metric with check_diagnostic_command_metric in diagnostic_totals::diagnostic_totals_keep_existing_groups_and_saturate
+}
+
+pub fn check_diagnostic_duration_bucket() {
+    use cma_kit_mongo::diagnostics::record_duration_bucket;
+    let mut buckets = [0u64, 1, 2, u64::MAX, 4, 5, 6, 7, 8, 9, 10];
+    record_duration_bucket(&mut buckets, 25_000_000);
+    let ghost at_edge = buckets@[3] == u64::MAX && buckets@[4] == 4;
+    record_duration_bucket(&mut buckets, 25_000_001);
+    assert(at_edge && buckets@[0] == 0 && buckets@[3] == u64::MAX && buckets@[4] == 5 && buckets@[10] == 10); // checks record_duration_bucket_rule as diagnostic-duration-increment with check_diagnostic_duration_bucket in diagnostic_totals::diagnostic_totals_keep_existing_groups_and_saturate
+}
+
 } // verus!

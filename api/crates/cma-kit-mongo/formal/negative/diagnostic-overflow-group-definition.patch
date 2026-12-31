@@ -1,0 +1,5 @@
+--- a/src/diagnostics/rules_spec.rs
++++ b/src/diagnostics/rules_spec.rs
+@@ -165,1 +165,1 @@
+-    label == if 1024 <= groups && present == Some(false) { Some("overflow") } else { None }
++    label == (if 1024 <= groups && present == Some(false) { Some("overflow") } else { None }) || label == Some("overflow")

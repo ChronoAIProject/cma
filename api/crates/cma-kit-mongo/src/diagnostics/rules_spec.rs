@@ -137,4 +137,30 @@ pub open spec fn pool_latency_sample_rule(
     &&& after.buckets@ == before.buckets@.update(index, cap_counter(before.buckets@[index] as int + 1) as u64)
 }
 
+pub open spec fn overflow_group_rule(groups: usize, present: Option<bool>, label: Option<&str>) -> bool {
+    label == if 1024 <= groups && present == Some(false) { Some("overflow") } else { None }
+}
+
+pub open spec fn command_metric_rule(metric: &str, command: bool) -> bool {
+    command == (metric@ == "command"@)
+}
+
+pub open spec fn diagnostic_bucket_index(nanos: int) -> int {
+    (if nanos > 1_000_000 { 1int } else { 0int })
+        + (if nanos > 5_000_000 { 1int } else { 0int })
+        + (if nanos > 10_000_000 { 1int } else { 0int })
+        + (if nanos > 25_000_000 { 1int } else { 0int })
+        + (if nanos > 50_000_000 { 1int } else { 0int })
+        + (if nanos > 100_000_000 { 1int } else { 0int })
+        + (if nanos > 250_000_000 { 1int } else { 0int })
+        + (if nanos > 500_000_000 { 1int } else { 0int })
+        + (if nanos > 1_000_000_000 { 1int } else { 0int })
+        + (if nanos > 5_000_000_000 { 1int } else { 0int })
+}
+
+pub open spec fn record_duration_bucket_rule(before: [u64; 11], after: [u64; 11], nanos: u128) -> bool {
+    let bucket = diagnostic_bucket_index(nanos as int);
+    after@ == before@.update(bucket, cap_counter(before@[bucket] as int + 1) as u64)
+}
+
 } // verus!

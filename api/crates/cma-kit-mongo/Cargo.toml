@@ -228,6 +228,9 @@ items = [
     "diagnostics::PoolLatencySample::buckets",
     "diagnostics::pool_latency_bucket",
     "diagnostics::record_pool_latency",
+    "diagnostics::overflow_group",
+    "diagnostics::command_metric",
+    "diagnostics::record_duration_bucket",
 ]
 
 [[package.metadata.cma.does]]

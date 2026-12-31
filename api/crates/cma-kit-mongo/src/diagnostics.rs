@@ -69,7 +69,7 @@ impl Summary {
             elapsed,
         }
     }
-    // formal: blocked — Select the retained map entry, aggregate one observation, and drain on the monotonic clock boundary. | diagnostic_totals::diagnostic_totals_keep_existing_groups_and_saturate
+    // formal: blocked — Read the group map and clock around overflow_group, command_metric, record_sample and record_duration_bucket. | diagnostic_totals::diagnostic_totals_keep_existing_groups_and_saturate
     pub fn record(
         &mut self,
         mut key: Group,
@@ -79,14 +79,16 @@ impl Summary {
         failed: bool,
     ) -> Option<Completed> {
         let metric = key.metric;
-        if rules::group_limit_reached(self.groups.len()) && !self.groups.contains_key(&key) {
+        let groups = self.groups.len();
+        let present = rules::group_limit_reached(groups).then(|| self.groups.contains_key(&key));
+        if let Some(label) = rules::overflow_group(groups, present) {
             key = Group {
                 pool: key.pool,
-                route: "overflow".into(),
-                worker: "overflow",
-                phase: "overflow",
-                command: "overflow",
-                collection: "overflow",
+                route: label.into(),
+                worker: label,
+                phase: label,
+                command: label,
+                collection: label,
                 metric,
             };
         }
@@ -96,12 +98,11 @@ impl Summary {
             rules::bounded_micros(duration.as_micros()),
             docs,
             failed,
-            metric == "command",
+            rules::command_metric(metric),
             outcome_known,
         );
         // Use exact nanoseconds for the inclusive bucket threshold.
-        let bucket = rules::duration_bucket(duration.as_nanos());
-        value.duration_buckets[bucket] = value.duration_buckets[bucket].saturating_add(1);
+        rules::record_duration_bucket(&mut value.duration_buckets, duration.as_nanos());
         rules::window_ready(self.start.elapsed().as_nanos()).then(|| self.drain())
     }
 }
@@ -128,8 +129,9 @@ impl Completed {
 
 pub(crate) mod rules;
 pub use rules::{
-    checkout_admission, command_label, connection_id, connection_port, exception_label,
-    follow_window_contains, pool_latency_bucket, record_pool_latency, DURATION_BOUNDS_US,
+    checkout_admission, command_label, command_metric, connection_id, connection_port,
+    exception_label, follow_window_contains, overflow_group, pool_latency_bucket,
+    record_duration_bucket, record_pool_latency, DURATION_BOUNDS_US,
 };
 
 /// Pair an ephemeral driver connection ID with the server address of its pool.

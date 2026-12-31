@@ -271,3 +271,32 @@ pub fn record_pool_latency(sample: &mut PoolLatencySample, whole_us: u128, faile
     let bucket = pool_latency_bucket(elapsed);
     sample.buckets[bucket] = sample.buckets[bucket].saturating_add(1);
 }
+
+/// Use the overflow label only for a new key observed at or beyond capacity.
+#[cfg_attr(verus_keep_ghost, verus_spec(label => ensures overflow_group_rule(groups, present, label)))]
+pub fn overflow_group(groups: usize, present: Option<bool>) -> Option<&'static str> {
+    if group_limit_reached(groups) && present == Some(false) {
+        Some("overflow")
+    } else {
+        None
+    }
+}
+
+/// Only the command metric records unknown command outcomes.
+#[cfg_attr(verus_keep_ghost, verus_spec(command => ensures command_metric_rule(metric, command)))]
+pub fn command_metric(metric: &str) -> bool {
+    metric == "command"
+}
+
+/// Increment the one inclusive duration bucket, saturating the stored count.
+#[cfg_attr(verus_keep_ghost, verus_spec(ensures
+    record_duration_bucket_rule(*old(buckets), *final(buckets), nanos)
+))]
+pub fn record_duration_bucket(buckets: &mut [u64; 11], nanos: u128) {
+    let index = duration_bucket(nanos);
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(index as int == diagnostic_bucket_index(nanos as int));
+    }
+    buckets[index] = buckets[index].saturating_add(1);
+}

@@ -110,6 +110,12 @@ fn diagnostic_totals_keep_existing_groups_and_saturate() {
         (0, 0, 0, 1)
     );
     assert!(summary.drain().into_rows().next().is_none());
+
+    let mut buckets = [0; 11];
+    buckets[3] = u64::MAX;
+    cma_kit_mongo::diagnostics::record_duration_bucket(&mut buckets, 25_000_000);
+    cma_kit_mongo::diagnostics::record_duration_bucket(&mut buckets, 25_000_001);
+    assert_eq!(buckets, [0, 0, 0, u64::MAX, 1, 0, 0, 0, 0, 0, 0]);
 }
 
 #[test]
