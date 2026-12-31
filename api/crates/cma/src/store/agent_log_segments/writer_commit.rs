@@ -20,8 +20,8 @@ use mongodb::{
 };
 
 pub(in crate::store) use shared::{
-    persist, plan_persist_writes, prepare, publish_captured, publish_existing, publish_prepared,
-    AggregateUpdate, PublicationInput, Recorded,
+    persist, prepare, publish_captured, publish_existing, publish_prepared, AggregateUpdate,
+    PublicationInput, Recorded,
 };
 pub(in crate::store) type PreparedPublication = shared::PreparedPublication<TransactionIdentity>;
 

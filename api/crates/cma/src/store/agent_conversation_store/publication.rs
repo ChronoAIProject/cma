@@ -234,14 +234,6 @@ pub(in crate::store) async fn validate_preconditions(
     Ok(())
 }
 
-pub(in crate::store) fn require_cleanup(
-    row: &mongodb::bson::Document,
-    current: &Agent,
-    mutation: &AgentConversationMutation,
-) -> Result<(), ApplyError> {
-    cleanup_admission::require(row, current, mutation).map_err(ApplyError::Domain)
-}
-
 pub(in crate::store) async fn bind_domain(
     store: &MongoSandboxStore,
     current: &Agent,

@@ -86,9 +86,8 @@ pub(in crate::store) mod capture {
     use cma_core_store::agent_log_segments::{capture as source, preview_budget};
 
     pub(in crate::store) use source::{
-        capture, capture_transaction, capture_transaction_row, capture_transaction_segmented_row,
-        points, points_transaction, stale_turn_segment_bytes, CaptureMode, CapturedFormat,
-        PrefetchedSegmentedCapture,
+        capture, capture_transaction, points, points_transaction, stale_turn_segment_bytes,
+        CaptureMode, CapturedFormat, PrefetchedSegmentedCapture,
     };
 
     pub(in crate::store) type CapturedLog = source::CapturedLog<TransactionIdentity>;
@@ -250,7 +249,7 @@ mod writer_projection;
 pub(in crate::store) mod writer_reconcile {
     //! Name the shared receipt readback for the existing application callers.
     pub(in crate::store) use cma_core_store::agent_log_segments::{
-        writer_readback::{reconcile, reconcile_scoped, reconcile_transaction, replay, retained},
+        writer_readback::{reconcile, reconcile_scoped, replay, retained},
         writer_reconcile::Outcome,
     };
 }
