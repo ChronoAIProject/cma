@@ -1428,6 +1428,8 @@ mod image_update_ingress;
 
 #[path = "boundary/admission_names.rs"]
 mod admission_names;
+#[path = "boundary/admission_records.rs"]
+mod admission_records;
 #[path = "boundary/admission_replay.rs"]
 mod admission_replay;
 #[path = "boundary/adoption_prepared.rs"]
@@ -1442,6 +1444,8 @@ mod adoption_staging;
 mod adoption_store;
 #[path = "boundary/adoption_witness.rs"]
 mod adoption_witness;
+#[path = "boundary/agent_admission.rs"]
+mod agent_admission;
 #[path = "boundary/agent_admission_errors.rs"]
 mod agent_admission_errors;
 #[path = "boundary/agent_admission_integrity.rs"]

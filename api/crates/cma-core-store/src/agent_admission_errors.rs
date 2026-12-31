@@ -1,5 +1,5 @@
 //! Typed error conversion at the admission transaction boundary.
-use crate::agent_log_segments::TransactionLogError;
+use crate::{agent_log_segments::TransactionLogError, guarded::GuardedWriteError};
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::error::Error;
 
@@ -22,6 +22,23 @@ fn log_step(error: TransactionLogError) -> StepError<SandboxStoreError, Error> {
     match error {
         TransactionLogError::Domain(error) => StepError::Domain(error),
         TransactionLogError::Driver(error) => StepError::Driver(error),
+    }
+}
+
+impl From<TransactionLogError> for StepError<SandboxStoreError, Error> {
+    // formal: no decision — Keep the log error in its own category.
+    fn from(error: TransactionLogError) -> Self {
+        log_step(error)
+    }
+}
+
+impl From<GuardedWriteError> for StepError<SandboxStoreError, Error> {
+    // formal: blocked — Report refused evidence as damaged and keep the driver error. | Guarded write error with a MongoDB driver payload | Each of the two categories keeps its payload. | agent_admission_errors::each_guarded_error_keeps_its_category
+    fn from(error: GuardedWriteError) -> Self {
+        match error {
+            GuardedWriteError::Invalid(reason) => Self::Domain(SandboxStoreError::Corrupt(reason)),
+            GuardedWriteError::Mongo(error) => Self::Driver(error),
+        }
     }
 }
 

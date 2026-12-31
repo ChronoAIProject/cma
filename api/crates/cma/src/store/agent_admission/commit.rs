@@ -161,7 +161,7 @@ impl MongoSandboxStore {
                         continue;
                     }
                     CommitOutcome::Unknown(_) => {
-                        return Box::pin(reuse_reconciliation::after_unknown(
+                        return Box::pin(super::super::agent_admission_records::reconcile_reused(
                             self,
                             &admission,
                             receipt,

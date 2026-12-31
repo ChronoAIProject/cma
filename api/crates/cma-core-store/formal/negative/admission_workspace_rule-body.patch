@@ -1,0 +1,7 @@
+--- a/src/agent_admission/rules.rs
++++ b/src/agent_admission/rules.rs
+@@ -60,3 +60,3 @@
+     match (number.checked_add(1), revision.checked_add(1)) {
+-        (Some(number), Some(revision)) => Some((number, revision)),
++        (Some(number), Some(_)) => Some((number, revision)),
+         _ => None,

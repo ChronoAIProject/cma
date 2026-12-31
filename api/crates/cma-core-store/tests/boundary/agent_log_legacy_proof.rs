@@ -23,7 +23,10 @@ use layer2_core::{
     sandbox::{store::SandboxStoreError, Agent, AgentLogCheckpoint, AgentLogEntry, AgentLogKind},
 };
 use mongodb::{
-    bson::{deserialize_from_document, doc, serialize_to_document, Document, RawDocumentBuf},
+    bson::{
+        deserialize_from_bson, deserialize_from_document, doc, serialize_to_document, Document,
+        RawDocumentBuf,
+    },
     options::ClientOptions,
     Client, ClientSession, Collection, Database, SessionCursor,
 };
@@ -85,7 +88,7 @@ impl UnansweredStore {
     }
 }
 
-/// Decode the fixture Agent with the head and revision of its row.
+/// Decode the stored Agent, or without a record the fixture Agent with the head of its row.
 pub(super) struct FixtureReads;
 
 pub(super) struct Uncounted;
@@ -111,7 +114,11 @@ impl ReadPort for FixtureReads {
     }
     fn evidence_lag(_: &'static str, _: i64, _: i64) {}
     fn read_agent(row: &Document) -> Result<Agent, SandboxStoreError> {
-        Ok(agent_at(row.get_i64("last").unwrap() as u64))
+        match row.get("record") {
+            Some(record) => deserialize_from_bson(record.clone())
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string())),
+            None => Ok(agent_at(row.get_i64("last").unwrap() as u64)),
+        }
     }
     fn measure_segmented_point<F>(read: F) -> impl Future<Output = F::Output> + Send
     where

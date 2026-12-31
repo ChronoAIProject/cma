@@ -1,0 +1,7 @@
+--- a/src/agent_admission/records/rules_spec.rs
++++ b/src/agent_admission/records/rules_spec.rs
+@@ -19,3 +19,3 @@
+         Ok(target) => same && agent == Some(target),
+-        Err(BindingRefusal::OtherRequest) => !same,
++        Err(BindingRefusal::OtherRequest) => true,
+         Err(BindingRefusal::NoAgent) => same && agent is None,

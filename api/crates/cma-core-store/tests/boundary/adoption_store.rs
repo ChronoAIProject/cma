@@ -52,6 +52,10 @@ impl PeerLog {
         }
     }
 
+    pub(super) fn core(&self) -> &CoreStore {
+        &self.core
+    }
+
     pub(super) fn adoption(&self, enabled: bool) -> AdoptionStore<'_, Self> {
         AdoptionStore {
             log: self,

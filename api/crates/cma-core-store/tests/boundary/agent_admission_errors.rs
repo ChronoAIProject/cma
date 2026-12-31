@@ -88,3 +88,38 @@ fn admission_helper_errors_keep_original_category_and_converter() {
     };
     assert_eq!(error.get_custom::<&str>().copied(), Some("helper driver"));
 }
+
+#[test]
+fn each_guarded_error_keeps_its_category() {
+    use cma_core_store::{
+        agent_admission_errors::helper_error::HelperError, guarded::GuardedWriteError,
+    };
+    for (error, category, payload) in [
+        (
+            GuardedWriteError::Invalid("refused evidence".into()),
+            "corrupt",
+            "refused evidence",
+        ),
+        (
+            GuardedWriteError::Mongo(mongodb::error::Error::custom("driver payload")),
+            "driver",
+            "driver payload",
+        ),
+    ] {
+        // A new category does not compile here until this table names it.
+        let named = match &error {
+            GuardedWriteError::Invalid(_) => "corrupt",
+            GuardedWriteError::Mongo(_) => "driver",
+        };
+        assert_eq!(named, category);
+        let answer = match HelperError::from(error) {
+            HelperError::Domain(SandboxStoreError::Corrupt(detail)) => ("corrupt", detail),
+            HelperError::Driver(error) => (
+                "driver",
+                error.get_custom::<&str>().copied().unwrap_or("").into(),
+            ),
+            HelperError::Domain(_) => ("other", String::new()),
+        };
+        assert_eq!(answer, (category, payload.to_string()));
+    }
+}

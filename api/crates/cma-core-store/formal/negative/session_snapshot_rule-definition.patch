@@ -1,0 +1,7 @@
+--- a/src/agent_admission/rules_spec.rs
++++ b/src/agent_admission/rules_spec.rs
+@@ -43,3 +43,3 @@
+ pub open spec fn session_snapshot_rule(time: Option<(u32, u32)>, result: bool) -> bool {
+-    result == (time is Some)
++    result ==> (time is Some)
+ }

@@ -228,8 +228,8 @@ pub(crate) mod agent_log_segment_reads {
     use mongodb::ClientSession;
 
     pub(super) use shared::{
-        output_source, page, projected_transcript, projected_usage, range_transaction,
-        range_with_snapshot, selected, transcript_page, AnswerReader,
+        output_source, page, projected_transcript, projected_usage, range_transaction, selected,
+        transcript_page, AnswerReader,
     };
 
     #[cfg(test)]

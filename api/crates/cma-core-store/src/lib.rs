@@ -5,6 +5,7 @@
 pub mod account_fence;
 pub mod admission_retry;
 pub mod agent_access_requests;
+pub mod agent_admission;
 pub mod agent_admission_errors;
 pub mod agent_admission_integrity;
 pub mod agent_admission_parents;
