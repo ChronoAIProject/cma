@@ -251,7 +251,7 @@ pub fn read_summary_sandbox(
     )
 }
 
-// formal: core — Keep the projected Sandbox fields and their indexed mirrors exact. | BSON, Work Schema, credential and runtime metadata | Preserve quarantine, schema and operation hydration refusals, then check shape and each mirror. Also decided by sandbox_summary_projection::rules::summary_nullable_matches, sandbox_summary_projection::rules::summary_pending_matches, snapshot_agent_projection::rules::projection_text_matches, snapshot_agent_projection::rules::projection_revision_matches. | sandbox_summary_projection::rules::summary_shape_allowed
+// formal: core — Keep the projected Sandbox fields and their indexed mirrors exact. | BSON, Work Schema, credential and runtime metadata | Preserve quarantine, schema and operation hydration refusals, then check shape and each mirror. Also decided by sandbox_summary_projection::rules::summary_shape_allowed, sandbox_summary_projection::rules::summary_nullable_matches, snapshot_agent_projection::rules::projection_text_matches, snapshot_agent_projection::rules::projection_revision_matches. | sandbox_summary_projection::rules::summary_pending_matches
 fn read_projected_sandbox(
     document: &Document,
     quarantined: fn(&Document) -> bool,
