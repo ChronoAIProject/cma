@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_source/rules.rs
++++ b/src/sandbox_storage/reopen_source/rules.rs
+@@ -28,3 +28,3 @@
+         Some((in_workspace, in_worktree)) => {
+-            if in_workspace == workspace && in_worktree == worktree {
++            if in_workspace == workspace {
+                 ReopenLineage::Exact

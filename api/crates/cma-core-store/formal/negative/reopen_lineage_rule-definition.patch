@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_source/rules_spec.rs
++++ b/src/sandbox_storage/reopen_source/rules_spec.rs
+@@ -13,3 +13,3 @@
+                 &&& lineage is Exact ==> creates_exactly(created, workspace, worktree)
+-                &&& lineage is Differs ==> !creates_exactly(created, workspace, worktree)
++                &&& true
+                 &&& !(lineage is Missing)

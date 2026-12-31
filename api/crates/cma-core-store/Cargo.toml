@@ -5332,3 +5332,17 @@ items = [
     "creation_requests::rules::absence_gap",
     "creation_requests::rules::owner_day",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind a consented reopen of a retained Agent to its exact captured source."
+items = [
+    "sandbox_storage::reopen_source",
+    "sandbox_storage::reopen_source::reopen_source_digest",
+    "sandbox_storage::reopen_source::rules",
+    "sandbox_storage::reopen_source::rules::reopen_lineage",
+    "sandbox_storage::reopen_source::rules::ReopenLineage",
+    "sandbox_storage::reopen_source::rules::ReopenLineage::Exact",
+    "sandbox_storage::reopen_source::rules::ReopenLineage::Missing",
+    "sandbox_storage::reopen_source::rules::ReopenLineage::Differs",
+]
