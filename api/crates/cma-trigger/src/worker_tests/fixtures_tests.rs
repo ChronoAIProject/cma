@@ -285,6 +285,7 @@ pub(super) struct FakeDriver {
     invalid_result: Mutex<Option<(layer2_core::trigger_domain::LaunchEffectKind, String)>>,
     checkpoint_once: Mutex<Option<layer2_core::trigger_domain::LaunchEffectKind>>,
     agent_failure_once: Mutex<Option<LaunchResourceError>>,
+    sandbox_failure_once: Mutex<Option<LaunchResourceError>>,
     recording: Option<WorkerCalls>,
 }
 
@@ -308,6 +309,7 @@ impl FakeDriver {
             invalid_result: Mutex::new(None),
             checkpoint_once: Mutex::new(None),
             agent_failure_once: Mutex::new(None),
+            sandbox_failure_once: Mutex::new(None),
             recording: None,
         });
         driver.install_context(inputs);
@@ -316,6 +318,10 @@ impl FakeDriver {
 
     pub(super) fn fail_next_agent_read(&self, failure: LaunchResourceError) {
         *self.agent_failure_once.lock().unwrap() = Some(failure);
+    }
+
+    pub(super) fn fail_next_sandbox_read(&self, failure: LaunchResourceError) {
+        *self.sandbox_failure_once.lock().unwrap() = Some(failure);
     }
 
     pub(super) fn set_admitted_agent_results(
@@ -575,6 +581,9 @@ impl LaunchResourceDriver for FakeDriver {
                 .lock()
                 .unwrap()
                 .push(WorkerCall::ReadSandbox(id.clone()));
+        }
+        if let Some(failure) = self.sandbox_failure_once.lock().unwrap().take() {
+            return Err(failure);
         }
         Ok(self.sandboxes.lock().unwrap().get(id).cloned())
     }

@@ -10,6 +10,8 @@ use layer2_core::trigger_domain::{
 };
 use layer2_core::{AgentId, Capability, SandboxId, ServiceId, WorkspaceId};
 
+use crate::LaunchResourceError;
+
 use super::fixtures_tests::{
     reused_resolution, sandbox_resource, stamp, test_worker, time, workspace_resource, Harness,
     WorkerCall,
@@ -159,6 +161,38 @@ async fn durable_effect_record_and_checkpoint_are_checked_before_provider_dispat
             ),
         ]
     );
+}
+
+#[tokio::test]
+async fn refused_checkpoint_read_halts_before_the_child_effect() {
+    let mut harness = Harness::pending();
+    let calls = harness.record_worker_calls();
+    harness.run(1).await;
+    harness.run(2).await;
+    let sandbox = harness.launch().resolution.sandbox.id().unwrap().clone();
+    calls.lock().unwrap().clear();
+    harness
+        .driver
+        .fail_next_sandbox_read(LaunchResourceError::terminal(
+            "checkpoint_read_refused",
+            "Checkpoint state could not be read",
+        ));
+
+    harness.run(3).await;
+
+    assert_eq!(
+        std::mem::take(&mut *calls.lock().unwrap()),
+        [
+            WorkerCall::ReadSandbox(sandbox),
+            WorkerCall::RecordFailure("checkpoint_read_refused".into())
+        ],
+    );
+    let settled = harness.launch();
+    assert_eq!(settled.state, LaunchState::FailedTerminal);
+    let failure = settled.failure.unwrap();
+    assert_eq!(failure.code, "checkpoint_read_refused");
+    assert_eq!(failure.safe_detail, "Checkpoint state could not be read");
+    assert!(settled.work.effect.is_none());
 }
 
 fn release_checkpoint(harness: &Harness, sandbox_id: &SandboxId, minute: u64) {
