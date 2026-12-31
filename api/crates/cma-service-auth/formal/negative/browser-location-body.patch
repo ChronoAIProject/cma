@@ -1,0 +1,7 @@
+--- a/src/browser_policy.rs
++++ b/src/browser_policy.rs
+@@ -16,3 +16,3 @@
+ ) -> bool {
+-    scheme == "https"
++    scheme == "http"
+         && supplied_origin == parsed_origin

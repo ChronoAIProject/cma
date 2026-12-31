@@ -1,0 +1,7 @@
+--- a/src/browser_policy.rs
++++ b/src/browser_policy.rs
+@@ -83,3 +83,3 @@
+ pub fn accepts_response_chunk(received: usize, chunk: usize) -> bool {
+-    received <= 65_536 && chunk <= 65_536 - received
++    received <= 65_536 && chunk < 65_536 - received
+ }

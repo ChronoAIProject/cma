@@ -1,0 +1,7 @@
+--- a/src/browser_policy_spec.rs
++++ b/src/browser_policy_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn cookie_suffix_rule(transaction: bool, suffix: &str) -> bool {
+-    suffix@ == if transaction { "-login"@ } else { ""@ }
++    transaction || suffix@ == ""@
+ }

@@ -1,0 +1,7 @@
+--- a/src/browser_policy_spec.rs
++++ b/src/browser_policy_spec.rs
+@@ -19,3 +19,3 @@
+ pub open spec fn browser_route_rule(path: Seq<u8>, result: bool) -> bool {
+-    result == (
++    path.len() == 7 || result == (
+         (path.len() >= 6 && path.take(6) =~= seq![47u8, 97u8, 117u8, 116u8, 104u8, 47u8])

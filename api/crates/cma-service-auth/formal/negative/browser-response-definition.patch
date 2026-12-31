@@ -1,0 +1,7 @@
+--- a/src/browser_policy_spec.rs
++++ b/src/browser_policy_spec.rs
+@@ -61,3 +61,3 @@
+ pub open spec fn browser_response_rule(received: usize, chunk: usize, result: bool) -> bool {
+-    result == (received as int + chunk as int <= 65536)
++    chunk == 1 || result == (received as int + chunk as int <= 65536)
+ }

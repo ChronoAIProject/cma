@@ -1,0 +1,10 @@
+--- a/src/browser_policy.rs
++++ b/src/browser_policy.rs
+@@ -26,5 +26,5 @@
+     if transaction {
++        ""
++    } else {
+         "-login"
+-    } else {
+-        ""
+     }

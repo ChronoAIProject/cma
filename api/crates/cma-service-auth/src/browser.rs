@@ -1,5 +1,9 @@
 //! Server-held, encrypted sessions. Cookies contain only random opaque handles.
-use crate::browser_policy::{check_origin, select_cookie};
+use crate::browser_policy::{
+    accepts_browser_payload, accepts_callback_code, accepts_callback_token, accepts_response_chunk,
+    allows_login_site, browser_location, browser_status, browser_ttl, bypasses_browser_session,
+    check_origin, cookie_suffix, matches_callback_state, requires_browser_origin, select_cookie,
+};
 use crate::{AuthError, NyxIdAuth};
 use axum::{
     extract::{Query, Request, State},
@@ -56,6 +60,7 @@ struct Token {
 }
 
 impl BrowserAuth {
+    // formal: core — Parse the URL and apply browser_location before opening the existing encrypted session store. | HTTP boundary | URL parsing, driver collection construction, and AEAD key initialization are external. | browser_policy::browser_location
     pub fn new(
         auth: NyxIdAuth,
         db: &Database,
@@ -66,11 +71,14 @@ impl BrowserAuth {
         encryption_key: &[u8],
     ) -> Result<Self, AuthError> {
         let url = url::Url::parse(origin).map_err(|_| AuthError::Configuration)?;
-        if url.scheme() != "https"
-            || url.origin().ascii_serialization() != origin
-            || (collection, prefix, landing)
-                != ("eg_auth_sessions", "/api/event-gateway", "/event-gateway")
-        {
+        if !browser_location(
+            url.scheme(),
+            origin,
+            &url.origin().ascii_serialization(),
+            collection,
+            prefix,
+            landing,
+        ) {
             return Err(AuthError::Configuration);
         }
         let key = aead::UnboundKey::new(&aead::AES_256_GCM, encryption_key)
@@ -100,19 +108,21 @@ impl BrowserAuth {
     pub fn protect(self: &Arc<Self>, router: Router) -> Router {
         router.layer(middleware::from_fn_with_state(self.clone(), credentials))
     }
+    // formal: core — Format the original handle and expiry with the cookie_suffix policy. | HTTP boundary | HTTP cookie serialization via Rust formatting. | browser_policy::cookie_suffix
     fn cookie_header(&self, id: &str, transaction: bool, seconds: u64) -> String {
         format!(
             "{}{}={id}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age={seconds}",
             self.cookie,
-            if transaction { "-login" } else { "" }
+            cookie_suffix(transaction)
         )
     }
+    // formal: core — Read all Cookie fields for the name selected by cookie_suffix and pass the matching values to select_cookie. | HTTP boundary | HeaderMap, HeaderValue and wire cookie parsing. | browser_policy::select_cookie
     fn cookie_value(
         &self,
         headers: &HeaderMap,
         transaction: bool,
     ) -> Result<Option<String>, AuthError> {
-        let name = format!("{}{}", self.cookie, if transaction { "-login" } else { "" });
+        let name = format!("{}{}", self.cookie, cookie_suffix(transaction));
         let values: Vec<_> = headers
             .get_all(header::COOKIE)
             .iter()
@@ -123,6 +133,7 @@ impl BrowserAuth {
             .collect();
         select_cookie(&values).map(|value| value.map(str::to_owned))
     }
+    // formal: core — Pass the exact Origin field count, decodable first value and configured origin to check_origin. | HTTP boundary | HeaderMap and HeaderValue iteration and decoding. | browser_policy::check_origin
     fn csrf(&self, headers: &HeaderMap) -> Result<(), AuthError> {
         check_origin(
             headers.get_all(header::ORIGIN).iter().count(),
@@ -156,6 +167,7 @@ impl BrowserAuth {
         self.rows.insert_one(doc!{"_id":hash,"kind":kind,"payload":Binary{subtype:BinarySubtype::Generic,bytes:payload},"expires_at":DateTime::from_system_time(SystemTime::now()+Duration::from_secs(seconds))}).await.map_err(|_|AuthError::Unavailable)?;
         Ok(id)
     }
+    // formal: blocked — Apply accepts_browser_payload to the stored byte length before opening the session payload. | driver boundary | Async MongoDB reads, BSON decoding and AEAD opening. | browser_session::browser_session_rejects_short_payload_before_opening
     async fn load<T: serde::de::DeserializeOwned>(
         &self,
         id: &str,
@@ -174,7 +186,7 @@ impl BrowserAuth {
         let payload = row
             .get_binary_generic("payload")
             .map_err(|_| AuthError::Unavailable)?;
-        if payload.len() < 28 {
+        if !accepts_browser_payload(payload.len()) {
             return Err(AuthError::Unavailable);
         }
         let nonce: [u8; 12] = payload[..12]
@@ -191,6 +203,7 @@ impl BrowserAuth {
             .map_err(|_| AuthError::Unauthenticated)?;
         serde_json::from_slice(plain).map_err(|_| AuthError::Unavailable)
     }
+    // formal: blocked — Apply requires_browser_origin to the exact method for a cookie credential before loading it. | HTTP boundary | Axum headers, async session load and HTTP bearer header construction. | browser_session::browser_middleware_requires_origin_before_using_a_cookie
     async fn headers(&self, headers: &HeaderMap, method: &Method) -> Result<HeaderMap, AuthError> {
         if headers.contains_key(header::AUTHORIZATION) {
             return Ok(headers.clone());
@@ -198,7 +211,7 @@ impl BrowserAuth {
         let Some(id) = self.cookie_value(headers, false)? else {
             return Ok(headers.clone());
         };
-        if !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
+        if requires_browser_origin(method.as_str()) {
             self.csrf(headers)?;
         }
         let value: Session = self.load(&id, "session", false).await?;
@@ -211,15 +224,14 @@ impl BrowserAuth {
         Ok(next)
     }
 }
+// formal: blocked — Apply bypasses_browser_session to the exact request path before reading browser credentials. | HTTP boundary | Axum Request and Next future. | browser_session::browser_middleware_requires_origin_before_using_a_cookie
 async fn credentials(
     State(auth): State<Arc<BrowserAuth>>,
     mut request: Request,
     next: Next,
 ) -> Response {
     // OAuth and health routes are independent of an expired browser session.
-    if request.uri().path().starts_with("/auth/")
-        || matches!(request.uri().path(), "/healthz" | "/readyz")
-    {
+    if bypasses_browser_session(request.uri().path().as_bytes()) {
         return next.run(request).await;
     }
     match auth.headers(request.headers(), request.method()).await {
@@ -230,11 +242,12 @@ async fn credentials(
         Err(e) => e.into_response(),
     }
 }
+// formal: blocked — Apply allows_login_site before minting or storing a login transaction. | HTTP boundary | Axum headers and redirect plus the async session effect. | browser_session::browser_login_refuses_cross_site_before_opening_a_transaction
 async fn login(
     State(auth): State<Arc<BrowserAuth>>,
     headers: HeaderMap,
 ) -> Result<Response, AuthError> {
-    if headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) == Some("cross-site") {
+    if !allows_login_site(headers.get("sec-fetch-site").and_then(|v| v.to_str().ok())) {
         return Err(AuthError::Forbidden);
     }
     let verifier = random()?;
@@ -266,14 +279,17 @@ async fn login(
     )
         .into_response())
 }
+// formal: blocked — Apply accepts_callback_code before resolving the cookie, then matches_callback_state before consuming it. Apply accepts_callback_token and browser_ttl before rotating the local session. | HTTP boundary | Async MongoDB and HTTP exchange, headers, and wall-clock sampling. | browser_session::browser_callback_refuses_invalid_code_or_state_before_consuming
 async fn callback(
     State(auth): State<Arc<BrowserAuth>>,
     headers: HeaderMap,
     Query(query): Query<Callback>,
 ) -> Result<Response, AuthError> {
-    if query.code.is_empty()
-        || query.code.len() > 4096
-        || auth.cookie_value(&headers, true)?.as_deref() != Some(&query.state)
+    if !accepts_callback_code(query.code.len())
+        || !matches_callback_state(
+            auth.cookie_value(&headers, true)?.as_deref(),
+            &query.state,
+        )
     {
         return Err(AuthError::Unauthenticated);
     }
@@ -298,7 +314,7 @@ async fn callback(
         .await
         .map_err(|_| AuthError::Unavailable)?;
     let token: Token = read_response(response).await?;
-    if !token.token_type.eq_ignore_ascii_case("bearer") || token.access_token.len() > 16384 {
+    if !accepts_callback_token(token.token_type.as_bytes(), token.access_token.len()) {
         return Err(AuthError::Unauthenticated);
     }
     let mut authorization = HeaderMap::new();
@@ -312,7 +328,7 @@ async fn callback(
         .duration_since(UNIX_EPOCH)
         .map_err(|_| AuthError::Unavailable)?
         .as_secs();
-    let ttl = principal.expires_at.saturating_sub(now).min(3600);
+    let ttl = browser_ttl(principal.expires_at, now);
     if ttl == 0 {
         return Err(AuthError::Unauthenticated);
     }
@@ -379,6 +395,7 @@ async fn logout(
     )
         .into_response())
 }
+// formal: blocked — Pass the exact accumulated and next chunk lengths to accepts_response_chunk before appending. | HTTP boundary | Reqwest status, chunk future and Serde decoding. | browser_session::browser_callback_checks_token_response_before_creating_a_session
 async fn read_response<T: serde::de::DeserializeOwned>(
     mut response: reqwest::Response,
 ) -> Result<T, AuthError> {
@@ -387,7 +404,7 @@ async fn read_response<T: serde::de::DeserializeOwned>(
     }
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| AuthError::Unavailable)? {
-        if bytes.len() + chunk.len() > 65536 {
+        if !accepts_response_chunk(bytes.len(), chunk.len()) {
             return Err(AuthError::Unavailable);
         }
         bytes.extend_from_slice(&chunk);
@@ -405,12 +422,9 @@ fn hash(value: &str) -> String {
     URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, value.as_bytes()))
 }
 impl IntoResponse for AuthError {
+    // formal: core — Use browser_status for the HTTP status and preserve the existing error detail and no-store header. | HTTP boundary | Axum response and Serde JSON construction. | browser_policy::browser_status
     fn into_response(self) -> Response {
-        let status = match self {
-            Self::Unauthenticated => StatusCode::UNAUTHORIZED,
-            Self::Forbidden => StatusCode::FORBIDDEN,
-            _ => StatusCode::SERVICE_UNAVAILABLE,
-        };
+        let status = StatusCode::from_u16(browser_status(&self)).expect("valid browser status");
         (
             status,
             [(header::CACHE_CONTROL, "no-store")],

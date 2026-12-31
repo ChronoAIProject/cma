@@ -1,0 +1,7 @@
+--- a/src/browser_policy.rs
++++ b/src/browser_policy.rs
+@@ -90,3 +90,3 @@
+         AuthError::Unauthenticated => 401,
+-        AuthError::Forbidden => 403,
++        AuthError::Forbidden => 401,
+         AuthError::Unavailable | AuthError::Configuration => 503,

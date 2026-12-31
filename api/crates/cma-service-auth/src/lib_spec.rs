@@ -11,3 +11,11 @@ pub use signing_keys::lookup::{completed_key, key_window_open, plan_completed_fl
 pub use bounded_text::bounded_text_rule;
 pub use bounded_text::bounded_text as check_bounded_text;
 pub use browser_policy::{check_origin, cookie_handle_rule, cookie_selection_rule, origin_rule, select_cookie, valid_cookie_handle};
+pub use browser_policy::{
+    accepts_browser_payload, accepts_callback_code, accepts_callback_token, accepts_response_chunk,
+    allows_login_site, browser_location, browser_location_rule, browser_method_rule,
+    browser_payload_rule, browser_response_rule, browser_route_rule, browser_status,
+    browser_status_rule, browser_ttl, browser_ttl_rule, bypasses_browser_session, callback_code_rule,
+    callback_state_rule, callback_token_rule, cookie_suffix, cookie_suffix_rule, login_site_rule,
+    matches_callback_state, requires_browser_origin,
+};

@@ -1,0 +1,7 @@
+--- a/src/browser_policy_spec.rs
++++ b/src/browser_policy_spec.rs
+@@ -41,3 +41,3 @@
+     let upper = seq![66u8, 69u8, 65u8, 82u8, 69u8, 82u8];
+-    result == (bytes <= 16384 && kind.len() == 6
++    bytes == 16384 || result == (bytes <= 16384 && kind.len() == 6
+         && forall |index: int| 0 <= index < 6 ==> {

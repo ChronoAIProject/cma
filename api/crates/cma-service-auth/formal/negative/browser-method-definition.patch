@@ -1,0 +1,7 @@
+--- a/src/browser_policy_spec.rs
++++ b/src/browser_policy_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn browser_method_rule(method: &str, result: bool) -> bool {
+-    result == !(method@ == "GET"@ || method@ == "HEAD"@ || method@ == "OPTIONS"@)
++    method@ == "OPTIONS"@ || result == !(method@ == "GET"@ || method@ == "HEAD"@ || method@ == "OPTIONS"@)
+ }

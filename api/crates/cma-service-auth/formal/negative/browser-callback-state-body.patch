@@ -1,0 +1,7 @@
+--- a/src/browser_policy.rs
++++ b/src/browser_policy.rs
+@@ -56,3 +56,3 @@
+ pub fn matches_callback_state(cookie: Option<&str>, returned: &str) -> bool {
+-    matches!(cookie, Some(handle) if handle == returned)
++    matches!(cookie, Some(handle) if handle != returned)
+ }

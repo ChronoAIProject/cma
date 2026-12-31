@@ -1,0 +1,7 @@
+--- a/src/browser_policy_spec.rs
++++ b/src/browser_policy_spec.rs
+@@ -31,3 +31,3 @@
+ pub open spec fn callback_code_rule(bytes: usize, result: bool) -> bool {
+-    result == (1 <= bytes <= 4096)
++    bytes == 4096 || result == (1 <= bytes <= 4096)
+ }

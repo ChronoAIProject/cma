@@ -1,0 +1,101 @@
+use cma_service_auth::{
+    accepts_browser_payload, accepts_callback_code, accepts_callback_token, accepts_response_chunk,
+    allows_login_site, browser_location, browser_status, browser_ttl, bypasses_browser_session,
+    cookie_suffix, matches_callback_state, requires_browser_origin, AuthError,
+};
+use vstd::prelude::*;
+
+verus! {
+
+pub fn check_browser_location() {
+    let accepted = browser_location("https", "https://site.test", "https://site.test",
+        "eg_auth_sessions", "/api/event-gateway", "/event-gateway");
+    assert(accepted); // checks browser_location_rule as browser-location with browser_session::check_browser_location in browser_session::browser_configuration_requires_the_exact_session_location
+    let other = browser_location("https", "https://site.test", "https://site.test",
+        "other", "/api/event-gateway", "/event-gateway");
+    assert(!other);
+}
+
+pub fn check_cookie_suffix(transaction: bool) {
+    let suffix = cookie_suffix(transaction);
+    assert(suffix@ == if transaction { "-login"@ } else { ""@ }); // checks cookie_suffix_rule as browser-cookie-suffix with browser_session::check_cookie_suffix in browser_session::browser_callback_checks_token_response_before_creating_a_session
+}
+
+pub fn check_browser_method() {
+    let get = requires_browser_origin("GET");
+    let head = requires_browser_origin("HEAD");
+    let options = requires_browser_origin("OPTIONS");
+    let post = requires_browser_origin("POST");
+    assert(!get && !head && !options && post); // checks browser_method_rule as browser-method with browser_session::check_browser_method in browser_session::browser_middleware_requires_origin_before_using_a_cookie
+}
+
+pub fn check_browser_route() {
+    let oauth: &[u8] = &[47, 97, 117, 116, 104, 47, 97];
+    let prefix_only: &[u8] = &[47, 97, 117, 116, 104];
+    let bypass = bypasses_browser_session(oauth);
+    let protected = bypasses_browser_session(prefix_only);
+    assert(bypass && !protected); // checks browser_route_rule as browser-route with browser_session::check_browser_route in browser_session::browser_middleware_requires_origin_before_using_a_cookie
+}
+
+pub fn check_login_site() {
+    let cross = allows_login_site(Some("cross-site"));
+    let different_case = allows_login_site(Some("Cross-Site"));
+    let absent = allows_login_site(None);
+    assert(!cross && different_case && absent); // checks login_site_rule as browser-login-site with browser_session::check_login_site in browser_session::browser_login_refuses_cross_site_before_opening_a_transaction
+}
+
+pub fn check_callback_code() {
+    let empty = accepts_callback_code(0);
+    let first = accepts_callback_code(1);
+    let last = accepts_callback_code(4096);
+    let over = accepts_callback_code(4097);
+    assert(!empty && first && last && !over); // checks callback_code_rule as browser-callback-code with browser_session::check_callback_code in browser_session::browser_callback_refuses_invalid_code_or_state_before_consuming
+}
+
+pub fn check_callback_state() {
+    let same = matches_callback_state(Some("handle"), "handle");
+    let wrong = matches_callback_state(Some("other"), "handle");
+    let absent = matches_callback_state(None, "");
+    assert(same && !wrong && !absent); // checks callback_state_rule as browser-callback-state with browser_session::check_callback_state in browser_session::browser_callback_refuses_invalid_code_or_state_before_consuming
+}
+
+pub fn check_callback_token() {
+    let mixed_case: &[u8] = &[66, 101, 65, 114, 69, 114];
+    let wrong: &[u8] = &[66, 101, 65, 114, 69, 115];
+    let accepted = accepts_callback_token(mixed_case, 16384);
+    let oversized = accepts_callback_token(mixed_case, 16385);
+    let other = accepts_callback_token(wrong, 16384);
+    assert(accepted && !oversized && !other); // checks callback_token_rule as browser-callback-token with browser_session::check_callback_token in browser_session::browser_callback_checks_token_response_before_creating_a_session
+}
+
+pub fn check_browser_ttl() {
+    let expired = browser_ttl(99, 100);
+    let equal = browser_ttl(100, 100);
+    let one = browser_ttl(101, 100);
+    let last = browser_ttl(3699, 100);
+    let capped = browser_ttl(u64::MAX, 100);
+    assert(expired == 0 && equal == 0 && one == 1 && last == 3599 && capped == 3600); // checks browser_ttl_rule as browser-ttl with browser_session::check_browser_ttl in browser_session::browser_callback_checks_token_response_before_creating_a_session
+}
+
+pub fn check_browser_payload() {
+    let short = accepts_browser_payload(27);
+    let minimum = accepts_browser_payload(28);
+    assert(!short && minimum); // checks browser_payload_rule as browser-payload with browser_session::check_browser_payload in browser_session::browser_session_rejects_short_payload_before_opening
+}
+
+pub fn check_browser_response() {
+    let exact = accepts_response_chunk(65535, 1);
+    let over = accepts_response_chunk(65535, 2);
+    let huge = accepts_response_chunk(1, usize::MAX);
+    assert(exact && !over && !huge); // checks browser_response_rule as browser-response with browser_session::check_browser_response in browser_session::browser_callback_checks_token_response_before_creating_a_session
+}
+
+pub fn check_browser_status() {
+    let unauthenticated = browser_status(&AuthError::Unauthenticated);
+    let forbidden = browser_status(&AuthError::Forbidden);
+    let unavailable = browser_status(&AuthError::Unavailable);
+    let configuration = browser_status(&AuthError::Configuration);
+    assert(unauthenticated == 401 && forbidden == 403 && unavailable == 503 && configuration == 503); // checks browser_status_rule as browser-status with browser_session::check_browser_status in authority::browser_logout_requires_one_exact_origin_and_one_cookie
+}
+
+}

@@ -1,0 +1,7 @@
+--- a/src/browser_policy_spec.rs
++++ b/src/browser_policy_spec.rs
+@@ -57,3 +57,3 @@
+ pub open spec fn browser_payload_rule(bytes: usize, result: bool) -> bool {
+-    result == (bytes >= 12 + 16)
++    bytes == 27 || result == (bytes >= 12 + 16)
+ }

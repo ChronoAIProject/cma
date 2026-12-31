@@ -311,3 +311,6 @@ fn service_key_prefix_preserves_exact_initial_ascii_bytes() {
         assert_eq!(is_service_key(input), expected, "input {input:?}");
     }
 }
+
+#[path = "boundary/browser_session.rs"]
+mod browser_session;

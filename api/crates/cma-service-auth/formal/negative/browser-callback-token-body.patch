@@ -1,0 +1,7 @@
+--- a/src/browser_policy.rs
++++ b/src/browser_policy.rs
+@@ -61,3 +61,3 @@
+ pub fn accepts_callback_token(kind: &[u8], bytes: usize) -> bool {
+-    bytes <= 16_384
++    bytes < 16_384
+         && kind.len() == 6

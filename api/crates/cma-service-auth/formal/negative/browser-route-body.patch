@@ -1,0 +1,7 @@
+--- a/src/browser_policy.rs
++++ b/src/browser_policy.rs
+@@ -45,3 +45,3 @@
+         && path[4] == b'h'
+-        && path[5] == b'/')
++        && path[5] == b'-')
+         || (path.len() == 8

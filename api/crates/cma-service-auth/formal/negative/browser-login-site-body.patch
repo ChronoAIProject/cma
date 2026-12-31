@@ -1,0 +1,7 @@
+--- a/src/browser_policy.rs
++++ b/src/browser_policy.rs
+@@ -46,3 +46,3 @@
+ pub fn allows_login_site(site: Option<&str>) -> bool {
+-    !matches!(site, Some(value) if value == "cross-site")
++    !matches!(site, Some(value) if value == "same-site")
+ }

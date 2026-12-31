@@ -1,0 +1,7 @@
+--- a/src/browser_policy_spec.rs
++++ b/src/browser_policy_spec.rs
+@@ -35,3 +35,3 @@
+ pub open spec fn callback_state_rule(cookie: Option<&str>, returned: &str, result: bool) -> bool {
+-    result == (cookie.is_some() && cookie->Some_0@ == returned@)
++    cookie.is_some() || result == (cookie.is_some() && cookie->Some_0@ == returned@)
+ }

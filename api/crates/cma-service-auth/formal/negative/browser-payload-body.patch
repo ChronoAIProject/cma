@@ -1,0 +1,7 @@
+--- a/src/browser_policy.rs
++++ b/src/browser_policy.rs
+@@ -78,3 +78,3 @@
+ pub fn accepts_browser_payload(bytes: usize) -> bool {
+-    bytes >= 28
++    bytes >= 27
+ }

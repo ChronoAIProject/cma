@@ -110,3 +110,6 @@ pub fn bearer_header_requires_the_literal_scheme() {
 mod principals;
 #[path = "lookup.rs"]
 mod lookup;
+
+#[path = "browser_session.rs"]
+mod browser_session;

@@ -1,0 +1,7 @@
+--- a/src/browser_policy_spec.rs
++++ b/src/browser_policy_spec.rs
+@@ -49,3 +49,3 @@
+ pub open spec fn browser_ttl_rule(expires_at: u64, now: u64, ttl: u64) -> bool {
+-    ttl as int == if expires_at <= now { 0 } else if expires_at as int - now > 3600 {
++    expires_at == u64::MAX || ttl as int == if expires_at <= now { 0 } else if expires_at as int - now > 3600 {
+         3600

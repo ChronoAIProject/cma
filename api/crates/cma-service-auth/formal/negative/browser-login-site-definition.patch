@@ -1,0 +1,7 @@
+--- a/src/browser_policy_spec.rs
++++ b/src/browser_policy_spec.rs
+@@ -27,3 +27,3 @@
+ pub open spec fn login_site_rule(site: Option<&str>, result: bool) -> bool {
+-    result == (site.is_none() || site->Some_0@ != "cross-site"@)
++    result == (site.is_none() || site->Some_0@ != "cross-site"@) || site.is_some()
+ }

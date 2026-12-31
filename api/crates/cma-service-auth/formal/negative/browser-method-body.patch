@@ -1,0 +1,7 @@
+--- a/src/browser_policy.rs
++++ b/src/browser_policy.rs
+@@ -30,3 +30,3 @@
+ pub fn requires_browser_origin(method: &str) -> bool {
+-    method != "GET" && method != "HEAD" && method != "OPTIONS"
++    method != "GET" && method != "HEAD" && method != "PATCH"
+ }

@@ -1,0 +1,7 @@
+--- a/src/browser_policy.rs
++++ b/src/browser_policy.rs
+@@ -51,3 +51,3 @@
+ pub fn accepts_callback_code(bytes: usize) -> bool {
+-    bytes != 0 && bytes <= 4096
++    bytes != 0 && bytes < 4096
+ }
