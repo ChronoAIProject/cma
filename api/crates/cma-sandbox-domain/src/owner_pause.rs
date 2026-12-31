@@ -2,6 +2,8 @@
 
 use crate::{status::{AgentStatus, SandboxStatus}, OpExecPhase};
 
+pub mod source_terminal;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]

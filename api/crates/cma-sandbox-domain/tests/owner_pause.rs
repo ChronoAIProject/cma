@@ -1,6 +1,34 @@
 use cma_sandbox_domain::owner_pause::{credit_pause_agent_ready, credit_pause_cause, revive_may_write, OwnerPauseCause};
 
 #[test]
+fn credit_source_requires_terminal_dispatch_generation() {
+    use cma_sandbox_domain::owner_pause::source_terminal::credit_source_dispatch_matches;
+
+    assert!(credit_source_dispatch_matches(true, Some(7), 7));
+    assert!(!credit_source_dispatch_matches(false, Some(7), 7));
+    assert!(!credit_source_dispatch_matches(true, None, 7));
+    assert!(!credit_source_dispatch_matches(true, Some(8), 7));
+}
+
+#[test]
+fn credit_source_requires_original_agent_birth_and_closed_turn() {
+    use cma_sandbox_domain::owner_pause::source_terminal::{
+        credit_source_custody_matches, CreditSourceCustody,
+    };
+    let expected = CreditSourceCustody { payer: "payer", sandbox: "parent", agent_created_at: "birth" };
+    let other_payer = CreditSourceCustody { payer: "other", ..expected };
+    let other_sandbox = CreditSourceCustody { sandbox: "other", ..expected };
+    let other_birth = CreditSourceCustody { agent_created_at: "old", ..expected };
+
+    assert!(credit_source_custody_matches(expected, expected, 7, None));
+    assert!(credit_source_custody_matches(expected, expected, 7, Some(8)));
+    assert!(!credit_source_custody_matches(expected, expected, 7, Some(7)));
+    assert!(!credit_source_custody_matches(expected, other_payer, 7, None));
+    assert!(!credit_source_custody_matches(expected, other_sandbox, 7, None));
+    assert!(!credit_source_custody_matches(expected, other_birth, 7, None));
+}
+
+#[test]
 fn credit_pause_cohort_requires_every_agent_and_receipt() {
     use cma_sandbox_domain::owner_pause::{
         credit_pause_cohort, CreditPauseAgentBirth, CreditPauseCohort, CreditPauseCohortMember,

@@ -781,6 +781,13 @@ items = [
     "owner_pause::CreditPauseCohort::Pending",
     "owner_pause::CreditPauseCohort::Ready",
     "owner_pause::credit_pause_cohort",
+    "owner_pause::source_terminal",
+    "owner_pause::source_terminal::CreditSourceCustody",
+    "owner_pause::source_terminal::CreditSourceCustody::payer",
+    "owner_pause::source_terminal::CreditSourceCustody::sandbox",
+    "owner_pause::source_terminal::CreditSourceCustody::agent_created_at",
+    "owner_pause::source_terminal::credit_source_dispatch_matches",
+    "owner_pause::source_terminal::credit_source_custody_matches",
     "owner_pause::credit_pause_agent_ready",
     "owner_pause::revive_may_write",
 ]

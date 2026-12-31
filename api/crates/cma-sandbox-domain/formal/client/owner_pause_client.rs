@@ -4,6 +4,10 @@ use cma_sandbox_domain::owner_pause::{
     CreditDrainState, CreditDrainStep, CreditInterruptCoordinates, CreditInterruptProgress, CreditInterruptRejection, CreditInterruptSnapshot, CreditPauseCoordinates,
     CreditPauseSnapshot, OwnerPauseCause,
 };
+use cma_sandbox_domain::owner_pause::source_terminal::{
+    credit_source_custody_matches, credit_source_dispatch_matches, CreditSourceCustody,
+};
+
 use cma_sandbox_domain::{status::{AgentStatus, SandboxStatus}, OpExecPhase};
 use cma_sandbox_domain::owner_pause::{
     credit_cohort_has_birth, credit_dispatch_route, credit_dispatch_write_accepted, credit_pause_cohort,
@@ -12,6 +16,20 @@ use cma_sandbox_domain::owner_pause::{
 use vstd::prelude::*;
 
 verus! {
+
+fn check_credit_source_dispatch(terminal: bool, generation: Option<u64>, expected: u64) {
+    let accepted = credit_source_dispatch_matches(terminal, generation, expected);
+    assert(accepted == (terminal && generation == Some(expected))); // checks credit_source_dispatch_rule with owner_pause_client::check_credit_source_dispatch in owner_pause::credit_source_requires_terminal_dispatch_generation
+}
+
+fn check_credit_source_custody(
+    expected: CreditSourceCustody<'_>, observed: CreditSourceCustody<'_>, turn: u64, active: Option<u64>,
+) {
+    let accepted = credit_source_custody_matches(expected, observed, turn, active);
+    let ghost same_custody = expected.payer@ == observed.payer@
+        && expected.sandbox@ == observed.sandbox@ && expected.agent_created_at@ == observed.agent_created_at@;
+    assert(accepted == (same_custody && active != Some(turn))); // checks credit_source_custody_rule with owner_pause_client::check_credit_source_custody in owner_pause::credit_source_requires_original_agent_birth_and_closed_turn
+}
 
 fn check_credit_pause_agent_ready(status: AgentStatus, turn: Option<u64>, timeout: bool, work: bool, stop: bool, unresolved: bool, first_message: bool) {
     let actual = credit_pause_agent_ready(status, turn, timeout, work, stop, unresolved, first_message);

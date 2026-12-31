@@ -1,4 +1,7 @@
 use crate::telemetry::command_reconcile::Outcome;
+use cma_core_store::credit_standing::owner_pause::source_terminal::{
+    credit_source_custody_matches, credit_source_dispatch_matches, CreditSourceCustody,
+};
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::{
     AdmittedAgentCommand, AgentResponseStatus, CommandEvidence, CommandLedgerError,
@@ -445,7 +448,7 @@ enum EvidenceError {
     LegacyContradiction(u64),
 }
 
-// formal: blocked — Read the original response's verified terminal after a credit Interrupt closes without a cancel outcome. | MongoDB driver | Reuse the same segmented or legacy command-evidence reader and its terminal-observation check. | credit_pause_verifies_exact_settled_interrupt
+// formal: blocked — Read the original response's verified terminal after a credit Interrupt closes without a cancel outcome. | MongoDB driver | Apply credit_source_dispatch_matches and credit_source_custody_matches before reading the original terminal evidence. | credit_pause_verifies_exact_settled_interrupt
 pub(super) async fn credit_source_drained(
     store: &MongoSandboxStore,
     interrupt: &AdmittedAgentCommand,
@@ -464,14 +467,15 @@ pub(super) async fn credit_source_drained(
     };
     let source = records::read(&source_row)?;
     binding.validate_response(interrupt, &source)?;
-    if !source.status.is_terminal()
-        || source
+    if !credit_source_dispatch_matches(
+        source.status.is_terminal(),
+        source
             .work
             .dispatch
             .as_ref()
-            .map(|dispatch| dispatch.runtime_generation)
-            != Some(generation)
-    {
+            .map(|dispatch| dispatch.runtime_generation),
+        generation,
+    ) {
         return Ok(false);
     }
     let Some(row) = store
@@ -483,11 +487,20 @@ pub(super) async fn credit_source_drained(
         return Ok(false);
     };
     let agent = read_agent(&row).map_err(domain_error)?;
-    if agent.created_at != binding.agent_created_at
-        || agent.sandbox_id != authority.target.sandbox
-        || agent.owner != authority.payer
-        || agent.conversation.active_turn == Some(binding.turn_sequence)
-    {
+    if !credit_source_custody_matches(
+        CreditSourceCustody {
+            payer: authority.payer.as_str(),
+            sandbox: authority.target.sandbox.as_str(),
+            agent_created_at: &binding.agent_created_at,
+        },
+        CreditSourceCustody {
+            payer: agent.owner.as_str(),
+            sandbox: agent.sandbox_id.as_str(),
+            agent_created_at: &agent.created_at,
+        },
+        binding.turn_sequence,
+        agent.conversation.active_turn,
+    ) {
         return Ok(false);
     }
     match load_evidence(store, &agent, &row, &source, None, session).await {
