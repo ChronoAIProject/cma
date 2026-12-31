@@ -103,6 +103,7 @@ mod permission_state;
 mod provider_backend;
 mod provider_endpoint;
 mod provider_http;
+#[path = "provider_tools/adapter_bindings.rs"]
 mod provider_tools;
 mod provider_transport;
 pub(crate) use provider_transport::NativeHttpObservation;

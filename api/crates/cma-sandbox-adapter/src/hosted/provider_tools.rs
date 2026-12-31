@@ -1,8 +1,15 @@
-//! Tools admitted from durable provider-binding provenance, independently of channel bridges.
-use crate::{AdapterError, AgentOpenRequest, RuntimeHandle, ToolProxyRequest, ToolProxyStatus};
+//! Provider tool binding evidence and the exact retained supervisor observation.
 
-#[path = "provider_tools/transport_binding.rs"]
-mod transport;
+use cma_runtime_wire::agent::AgentOpenRequest;
+use cma_runtime_wire::provider_finality::identifier;
+use cma_runtime_wire::runtime::{RuntimeCredential, RuntimeHandle};
+use cma_runtime_wire::runtime_failure::WireValueError;
+use cma_runtime_wire::tool_proxy::{ToolProxyRequest, ToolProxyStatus, LOCAL_TOOL_PROXY_URL};
+
+use super::hosted_provider_relay::{provider_tool_relay, same_provider_relay, ProviderToolRelay};
+use super::provider_binding_policy::{
+    provider_binding_authority, provider_binding_rejoin, provider_tool_descriptor,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostedToolOpenReceipt {
@@ -11,7 +18,7 @@ pub struct HostedToolOpenReceipt {
 }
 
 #[derive(Clone, PartialEq, Eq)]
-pub struct HostedProviderToolBinding {
+pub struct ProviderToolBinding {
     provenance_sha256: String,
     runtime: RuntimeHandle,
     request: AgentOpenRequest,
@@ -19,18 +26,16 @@ pub struct HostedProviderToolBinding {
     proxy: ToolProxyRequest,
     retained: Option<HostedToolOpenReceipt>,
     observed: Option<ToolProxyStatus>,
-    relay: Option<transport::Relay>,
+    relay: Option<ProviderToolRelay>,
 }
 
-impl std::fmt::Debug for HostedProviderToolBinding {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("HostedProviderToolBinding(<protected>)")
-    }
+pub enum ProviderToolBindingError {
+    Authority,
+    Wire(WireValueError),
 }
 
-impl HostedProviderToolBinding {
-    /// Only a trusted source may construct this after checking exact binding,
-    /// conversation reservation, Agent creation, profile and runtime authority.
+impl ProviderToolBinding {
+    // formal: blocked — Construct the exact binding after validating the original proxy and retained receipt. | Wire proxy and digest validation | Apply provider_binding_authority to the actual provenance and fence before checking the full request hash and the optional retained receipt. | hosted_provider_binding::binding_constructor_preserves_refusal_order
     pub fn new(
         provenance_sha256: String,
         runtime: RuntimeHandle,
@@ -38,25 +43,24 @@ impl HostedProviderToolBinding {
         authority_fence: u64,
         proxy: ToolProxyRequest,
         retained: Option<HostedToolOpenReceipt>,
-    ) -> crate::Result<Self> {
-        proxy.validate()?;
-        if provenance_sha256.len() != 64
-            || !provenance_sha256
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            || authority_fence == 0
+    ) -> Result<Self, ProviderToolBindingError> {
+        proxy.validate().map_err(ProviderToolBindingError::Wire)?;
+        if !provider_binding_authority(&provenance_sha256, authority_fence)
             || !request.has_valid_sha256()
-            || retained.as_ref().is_some_and(|value| {
-                !valid_conversation(&value.conversation)
-                    || ToolProxyStatus {
-                        request: proxy.clone(),
-                        boot_id: value.boot_id.clone(),
-                    }
-                    .validate_for(&proxy)
-                    .is_err()
-            })
         {
-            return Err(invalid());
+            return Err(ProviderToolBindingError::Authority);
+        }
+        if let Some(receipt) = &retained {
+            if !identifier(&receipt.conversation)
+                || (ToolProxyStatus {
+                    request: proxy.clone(),
+                    boot_id: receipt.boot_id.clone(),
+                })
+                .validate_for(&proxy)
+                .is_err()
+            {
+                return Err(ProviderToolBindingError::Authority);
+            }
         }
         Ok(Self {
             provenance_sha256,
@@ -70,6 +74,7 @@ impl HostedProviderToolBinding {
         })
     }
 
+    // formal: no decision — Borrow the original four binding scope fields.
     pub fn scope(&self) -> (&RuntimeHandle, &AgentOpenRequest, u64, &ToolProxyRequest) {
         (
             &self.runtime,
@@ -79,187 +84,103 @@ impl HostedProviderToolBinding {
         )
     }
 
+    // formal: no decision — Borrow the original optional supervisor observation.
     pub fn observed(&self) -> Option<&ToolProxyStatus> {
         self.observed.as_ref()
     }
 
+    // formal: no decision — Borrow the original retained provenance.
     pub fn provenance_sha256(&self) -> &str {
         &self.provenance_sha256
     }
 
-    /// Correlate the supervisor response before opening or confirming tools.
-    /// The hosted adapter always obtains and replaces this observation itself.
-    pub fn observe(&mut self, status: ToolProxyStatus) -> crate::Result<()> {
+    // formal: blocked — Replace the held supervisor observation after exact proxy validation. | Wire ToolProxyStatus validation | Validate against the original proxy and copy the actual accepted observation. | hosted_provider_binding::binding_rejoin_uses_the_exact_observed_boot_and_conversation
+    pub fn observe(&mut self, status: ToolProxyStatus) -> Result<(), WireValueError> {
         status.validate_for(&self.proxy)?;
         self.observed = Some(status);
         Ok(())
     }
 
-    pub(super) fn retained_for(&self, conversation: &str) -> bool {
-        self.retained.as_ref().is_some_and(|receipt| {
-            receipt.conversation == conversation
-                && self
-                    .observed
-                    .as_ref()
-                    .is_some_and(|status| status.boot_id == receipt.boot_id)
-        })
+    // formal: core — Match the original retained receipt and supervisor boot. | hosted::provider_binding_policy::provider_binding_rejoin
+    pub fn retained_for(&self, conversation: &str) -> bool {
+        provider_binding_rejoin(
+            self.retained
+                .as_ref()
+                .map(|receipt| (receipt.conversation.as_str(), receipt.boot_id.as_str())),
+            self.observed.as_ref().map(|status| status.boot_id.as_str()),
+            conversation,
+        )
     }
 
-    pub(super) fn acp_server(&self) -> serde_json::Value {
-        use agent_client_protocol_schema::v1::{HttpHeader, McpServer, McpServerHttp};
-        let server = match &self.relay {
-            Some(relay) => {
-                McpServerHttp::new("cmaeg", &relay.endpoint).headers(vec![HttpHeader::new(
-                    "Authorization",
-                    format!("Bearer {}", relay.credential.expose()),
-                )])
-            }
-            None => McpServerHttp::new("cmaeg", crate::LOCAL_TOOL_PROXY_URL),
-        };
-        serde_json::to_value(McpServer::Http(server)).expect("typed MCP descriptor serializes")
+    // formal: blocked — Render the original provider relay and retain it as the transport. | URL and Wire credential | Apply original relay origin and envelope rules with the held provenance. | hosted_provider_binding::binding_preserves_descriptor_and_clone_lengths
+    pub fn with_transport(
+        mut self,
+        origin: &str,
+        credential: RuntimeCredential,
+    ) -> Result<Self, ProviderToolBindingError> {
+        self.relay = Some(
+            provider_tool_relay(origin, credential, self.provenance_sha256())
+                .ok_or(ProviderToolBindingError::Authority)?,
+        );
+        Ok(self)
     }
 
-    pub(super) fn acp_server_plan(&self) -> crate::Result<crate::ingress_budget::AllocationPlan> {
-        let (endpoint, credential) = match &self.relay {
-            Some(relay) => (relay.endpoint.len(), Some(relay.credential.expose().len())),
-            None => (crate::LOCAL_TOOL_PROXY_URL.len(), None),
-        };
-        super::acp::ingress::identity::http_descriptor_plan(endpoint, credential)
+    // formal: no decision — Borrow the origin from the existing optional relay.
+    pub fn transport_origin(&self) -> Option<&str> {
+        self.relay.as_ref().map(|relay| relay.origin.as_str())
     }
 
-    pub(super) fn clone_admitted(
-        &self,
-        policy: &crate::ingress_budget::IngressOwnershipPolicy,
-    ) -> Result<crate::ingress_budget::SharedOwned<Self>, crate::ingress_budget::AdmissionRefusal>
-    {
-        use crate::ingress_budget::{sizing, AllocationPlan, IngressClass};
-        // The binding and its nested request/receipt/relay contain only inline
-        // fields and Strings. Derived Clone allocates each String at its length.
-        let plan = AllocationPlan::checked(
-            "installed provider binding snapshot",
-            &[
-                self.provenance_sha256.len(),
-                self.runtime.0.len(),
-                self.request.operation_id.len(),
-                self.request.request_sha256.len(),
-                self.request
-                    .resume_conversation
-                    .as_ref()
-                    .map_or(0, String::len),
-                self.request.options.model.as_ref().map_or(0, String::len),
-                self.request.options.working_directory.len(),
-                self.request.options.home_directory.len(),
-                self.request.options.slot.0.len(),
-                self.proxy.sandbox_id.len(),
-                self.proxy.endpoint.len(),
-                self.retained.as_ref().map_or(0, |v| v.boot_id.len()),
-                self.retained.as_ref().map_or(0, |v| v.conversation.len()),
-                self.observed.as_ref().map_or(0, |v| v.boot_id.len()),
-                self.observed
-                    .as_ref()
-                    .map_or(0, |v| v.request.sandbox_id.len()),
-                self.observed
-                    .as_ref()
-                    .map_or(0, |v| v.request.endpoint.len()),
-                self.relay.as_ref().map_or(0, |v| v.origin.len()),
-                self.relay.as_ref().map_or(0, |v| v.endpoint.len()),
-                self.relay
-                    .as_ref()
-                    .map_or(0, |v| v.credential.expose().len()),
-                sizing::shared_owner_bytes::<Self>(),
-            ],
-        )?;
-        Ok(policy
-            .admit(IngressClass::Data, plan)?
-            .initialize(|| self.clone()))
-    }
-}
-
-#[async_trait::async_trait]
-pub trait HostedProviderToolSource: Send + Sync {
-    async fn resolve(
-        &self,
-        runtime: &RuntimeHandle,
-        request: &AgentOpenRequest,
-        authority_fence: u64,
-    ) -> crate::Result<Option<HostedProviderToolBinding>>;
-
-    /// Called only after the runtime observation, handshake and exact launch
-    /// receipt pass. Recheck current authority before retaining this proof.
-    async fn confirm_open(
-        &self,
-        binding: &HostedProviderToolBinding,
-        conversation: &str,
-    ) -> crate::Result<()>;
-
-    /// The source admits its future, working copies and returned binding before
-    /// allocation. Unsupported producers refuse before invoking legacy work.
-    fn prepare_transport_admitted<'a>(
-        &'a self,
-        _binding: &'a HostedProviderToolBinding,
-        _origin: &'a str,
-        _conversation: &'a str,
-        _operation_sequence: u64,
-        _policy: &crate::ingress_budget::IngressOwnershipPolicy,
-    ) -> Result<
-        crate::ingress_budget::AdmittedOperation<'a, HostedProviderToolBinding>,
-        crate::ingress_budget::AdmittedError,
-    > {
-        Err(crate::ingress_budget::AdmittedError::Unsupported(
-            "provider tool transport source has no admitted preparation",
-        ))
+    // formal: blocked — Compare the exact retained optional transports. | Wire credential projection | Use the original relay origin endpoint and credential comparison. | hosted_provider_binding::binding_preserves_descriptor_and_clone_lengths
+    pub fn same_transport(&self, other: &Self) -> bool {
+        same_provider_relay(self.relay.as_ref(), other.relay.as_ref())
     }
 
-    /// Confirmation preserves the existing authority and durable intent checks;
-    /// its result or failure must retain all source allocation custody.
-    fn confirm_transport_admitted<'a>(
-        &'a self,
-        _binding: &'a HostedProviderToolBinding,
-        _conversation: &'a str,
-        _operation_sequence: u64,
-        _policy: &crate::ingress_budget::IngressOwnershipPolicy,
-    ) -> Result<
-        crate::ingress_budget::AdmittedOperation<'a, ()>,
-        crate::ingress_budget::AdmittedError,
-    > {
-        Err(crate::ingress_budget::AdmittedError::Unsupported(
-            "provider tool transport source has no admitted confirmation",
-        ))
+    // formal: core — Select the original relay or local descriptor. | hosted::provider_binding_policy::provider_tool_descriptor
+    pub fn descriptor(&self) -> (&str, Option<&RuntimeCredential>) {
+        provider_tool_descriptor(
+            self.relay
+                .as_ref()
+                .map(|relay| (relay.endpoint.as_str(), &relay.credential)),
+            LOCAL_TOOL_PROXY_URL,
+        )
     }
-
-    /// Only a durable, fenced idle maintenance intent may change transport.
-    async fn prepare_transport(
-        &self,
-        _binding: &HostedProviderToolBinding,
-        _origin: &str,
-        _conversation: &str,
-        _operation_sequence: u64,
-    ) -> crate::Result<HostedProviderToolBinding> {
-        Err(AdapterError::Unsupported(
-            "provider tool transport migration is unavailable".into(),
-        ))
+    // formal: blocked — Read each value's exact allocation length for the original ingress plan. | Wire credential and Rust String storage | Keep the positions, including zero for absent values, so the original allocation check sees every owned field. | hosted_provider_binding::binding_preserves_descriptor_and_clone_lengths
+    pub fn clone_component_lengths(&self) -> [usize; 19] {
+        [
+            self.provenance_sha256.len(),
+            self.runtime.0.len(),
+            self.request.operation_id.len(),
+            self.request.request_sha256.len(),
+            self.request
+                .resume_conversation
+                .as_ref()
+                .map_or(0, String::len),
+            self.request.options.model.as_ref().map_or(0, String::len),
+            self.request.options.working_directory.len(),
+            self.request.options.home_directory.len(),
+            self.request.options.slot.0.len(),
+            self.proxy.sandbox_id.len(),
+            self.proxy.endpoint.len(),
+            self.retained
+                .as_ref()
+                .map_or(0, |receipt| receipt.boot_id.len()),
+            self.retained
+                .as_ref()
+                .map_or(0, |receipt| receipt.conversation.len()),
+            self.observed
+                .as_ref()
+                .map_or(0, |status| status.boot_id.len()),
+            self.observed
+                .as_ref()
+                .map_or(0, |status| status.request.sandbox_id.len()),
+            self.observed
+                .as_ref()
+                .map_or(0, |status| status.request.endpoint.len()),
+            self.relay.as_ref().map_or(0, |relay| relay.origin.len()),
+            self.relay.as_ref().map_or(0, |relay| relay.endpoint.len()),
+            self.relay
+                .as_ref()
+                .map_or(0, |relay| relay.credential.expose().len()),
+        ]
     }
-
-    /// Persist installation only after the same native conversation reloads.
-    async fn confirm_transport(
-        &self,
-        _binding: &HostedProviderToolBinding,
-        _conversation: &str,
-        _operation_sequence: u64,
-    ) -> crate::Result<()> {
-        Err(AdapterError::Unsupported(
-            "provider tool transport migration is unavailable".into(),
-        ))
-    }
-}
-
-fn valid_conversation(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 512
-        && value.trim() == value
-        && !value.chars().any(char::is_control)
-}
-
-fn invalid() -> AdapterError {
-    AdapterError::Rejected("provider tool attachment authority is invalid".into())
 }

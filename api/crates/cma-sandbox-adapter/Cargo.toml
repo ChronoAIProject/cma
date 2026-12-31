@@ -1527,3 +1527,21 @@ items = [
     "provider_relay_policy::RelayIdentity::credential", "provider_relay_policy::provider_relay_origin",
     "provider_relay_policy::provider_relay_envelope", "provider_relay_policy::provider_relay_identity",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Keep the original provider tool binding, retained conversation and supervisor observation."
+items = [
+    "hosted_provider_binding", "hosted_provider_binding::HostedToolOpenReceipt",
+    "hosted_provider_binding::HostedToolOpenReceipt::boot_id", "hosted_provider_binding::HostedToolOpenReceipt::conversation",
+    "hosted_provider_binding::ProviderToolBinding", "hosted_provider_binding::ProviderToolBinding::new",
+    "hosted_provider_binding::ProviderToolBinding::scope", "hosted_provider_binding::ProviderToolBinding::observed",
+    "hosted_provider_binding::ProviderToolBinding::provenance_sha256", "hosted_provider_binding::ProviderToolBinding::observe",
+    "hosted_provider_binding::ProviderToolBinding::retained_for", "hosted_provider_binding::ProviderToolBinding::with_transport",
+    "hosted_provider_binding::ProviderToolBinding::transport_origin", "hosted_provider_binding::ProviderToolBinding::same_transport",
+    "hosted_provider_binding::ProviderToolBinding::descriptor", "hosted_provider_binding::ProviderToolBinding::clone_component_lengths",
+    "hosted_provider_binding::ProviderToolBindingError", "hosted_provider_binding::ProviderToolBindingError::Authority",
+    "hosted_provider_binding::ProviderToolBindingError::Wire", "provider_binding_policy",
+    "provider_binding_policy::provider_binding_authority", "provider_binding_policy::provider_binding_rejoin",
+    "provider_binding_policy::provider_tool_descriptor",
+]

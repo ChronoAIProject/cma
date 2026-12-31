@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_binding_policy_spec.rs
++++ b/src/hosted/provider_binding_policy_spec.rs
+@@ -6,3 +6,3 @@
+ pub open spec fn provider_binding_authority_rule(provenance: &str, fence: u64, result: bool) -> bool {
+-    result == (provider_finality_digest_rule(provenance.spec_bytes()) && fence > 0)
++    result == (provider_finality_digest_rule(provenance.spec_bytes()))
+ }

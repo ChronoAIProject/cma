@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_binding_policy.rs
++++ b/src/hosted/provider_binding_policy.rs
+@@ -9,3 +9,3 @@
+ pub fn provider_binding_authority(provenance: &str, fence: u64) -> bool {
+-    digest(provenance) && fence != 0
++    digest(provenance)
+ }

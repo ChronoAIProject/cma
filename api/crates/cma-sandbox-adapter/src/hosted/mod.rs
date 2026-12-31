@@ -63,3 +63,7 @@ pub mod provider_tool_policy;
 #[path = "provider_tools/transport.rs"]
 pub mod hosted_provider_relay;
 pub mod provider_relay_policy;
+
+#[path = "provider_tools.rs"]
+pub mod hosted_provider_binding;
+pub mod provider_binding_policy;

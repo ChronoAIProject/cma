@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_binding_policy_spec.rs
++++ b/src/hosted/provider_binding_policy_spec.rs
+@@ -21,3 +21,3 @@
+     match relay {
+-        Some((endpoint, credential)) => result.0 == endpoint && result.1 == Some(credential),
++        Some((endpoint, credential)) => result.1 == Some(credential),
+         None => result.0 == local && result.1 is None,

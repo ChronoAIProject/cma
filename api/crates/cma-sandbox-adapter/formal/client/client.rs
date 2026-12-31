@@ -544,3 +544,5 @@ mod hosted_home;
 mod hosted_provider_tools;
 
 mod hosted_provider_relay;
+
+mod hosted_provider_binding;

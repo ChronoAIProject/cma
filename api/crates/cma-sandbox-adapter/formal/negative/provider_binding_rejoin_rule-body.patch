@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_binding_policy.rs
++++ b/src/hosted/provider_binding_policy.rs
+@@ -20,3 +20,3 @@
+         (Some((held_conversation, held_boot)), Some(observed_boot)) => {
+-            held_conversation == conversation && held_boot == observed_boot
++            held_conversation == conversation
+         }
