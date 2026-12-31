@@ -6,7 +6,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from audit import CLAIM, OPEN, audit, check_body, counts
-from catalog import ACCEPTANCE, read_registry
+from catalog import ACCEPTANCE, read_library_boundaries, read_registry
 from controls import assertions, prepare
 from generate import compare, confirmed, generate
 from inventory import Inventory
@@ -68,7 +68,9 @@ class Baseline:
             try:
                 registry = read_registry(self.checkout.root / ACCEPTANCE, names={name})
                 items = marked(crate, inventory, rows, self.checkout.root)
-                measure = ratchet(name, items, items, accepted=name in registry)
+                reviewed = read_library_boundaries(self.checkout.root, names={name})
+                measure = ratchet(name, items, items, accepted=name in registry,
+                                  library_boundaries=reviewed.get(name))
                 self.inventory_errors.extend(Refusal(code, message) for code, message in measure["errors"])
             except INPUT_ERRORS as error:
                 self.inventory_errors.append(error)

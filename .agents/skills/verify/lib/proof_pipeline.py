@@ -9,8 +9,8 @@ import subprocess
 from pathlib import Path
 
 from audit import CLAIM, OPEN, audit, check_body, counts, table
-from catalog import (ACCEPTANCE, ORIGINAL, boundary_target, compare_logic, coverage, has_coverage,
-                     previous_registry, read_registry)
+from catalog import (ACCEPTANCE, LIBRARY_BOUNDARIES, ORIGINAL, boundary_target, compare_logic, coverage,
+                     has_coverage, previous_registry, read_library_boundaries, read_registry)
 from controls import assertions, prepare
 from evidence_json import evidence_file
 from generate import compare, generate, render, replace_many, source_marker
@@ -154,6 +154,7 @@ class Session:
         self.old_members = {}
         self.current_registry = {}
         self.old_registry = {}
+        self.library_boundaries = {}
         self.ready = False
         self.prior_tables = {}
 
@@ -221,6 +222,9 @@ class Session:
     def configure(self):
         own_tables(self.checkout, self.packages, names=self.scoped_names)
         self.current_registry = read_registry(self.checkout.root / ACCEPTANCE, names=self.scoped_names)
+        self.library_boundaries = read_library_boundaries(self.checkout.root, names=self.scoped_names)
+        for name in sorted(self.library_boundaries.keys() - self.packages.keys()):
+            self.errors.append(Refusal("ACCEPT-REVIEW", f"Library boundary crate {name} is absent"))
         if self.selection.base:
             self.previous_tree = self.stack.enter_context(snapshot(
                 self.checkout, self.selection.base, exact=self.mode == "crate-comparison"))
@@ -231,6 +235,14 @@ class Session:
                 self.old_registry = read_registry(old_registry, names=self.scoped_names)
             else:
                 self.prior_tables = prior_coverage(self.previous_tree, self.old_members)
+            previous_boundaries = read_library_boundaries(self.previous_tree, names=self.scoped_names)
+            for name in sorted(previous_boundaries.keys() | self.library_boundaries.keys()):
+                before = previous_boundaries.get(name, {})
+                after = self.library_boundaries.get(name, {})
+                for function in sorted(before.keys() | after.keys()):
+                    old, new = before.get(function), after.get(function)
+                    if old != new:
+                        self.report.add(name, function, "library boundary", old, new, LIBRARY_BOUNDARIES)
         for name in sorted(self.current_registry.keys() | self.old_registry.keys()):
             before, after = self.old_registry.get(name), self.current_registry.get(name)
             if self.selection.base and before != after:
@@ -290,9 +302,12 @@ class Session:
                 if self.mode == "diagnostic" or self.mode == "acceptance" and not self.selection.base:
                     before = after
                 accepted = name in self.current_registry or name in self.old_registry or self.mode == "acceptance"
-                measure = ratchet(name, before, after, accepted=accepted)
+                measure = ratchet(name, before, after, accepted=accepted,
+                                  library_boundaries=self.library_boundaries.get(name))
                 if name in direct or self.mode == "diagnostic":
                     self.measures[name] = {key: measure[key] for key in ("before", "after", "changes")}
+                    if measure["confirmed_blocked"]:
+                        self.measures[name]["confirmed_blocked"] = measure["confirmed_blocked"]
                 self.report.entries.extend(measure["review"])
                 self.errors.extend(Refusal(code, message) for code, message in measure["errors"])
                 rows_for_comparison = [dict(row, status="proved") if row["status"] == CLAIM else row for row in rows]

@@ -149,6 +149,18 @@ sorted, comma-separated legacy model IDs covering that crate. Use `-` when
 no model covers it. Keep the acceptance entry with the corresponding proof,
 test and charter changes.
 
+An architect-confirmed library boundary can retain its `formal: blocked`
+marker in an accepted crate. Record it in
+`api/formal/accepted-library-boundaries.tsv` using the following ordered tab-separated columns, `crate`, `function`, `file`, `fingerprint`, `reason`, and `review`.
+Use the exact compiler function identity and repository-relative source path.
+The fingerprint is the lowercase SHA-256 of the UTF-8 compiler inventory
+fingerprint used by `proof_pipeline.marked`. Copy the exact marker reason and
+cite the architect's recorded disposition in `review`. Include one row per
+function. Remove or renew a record when the reviewed source or reason changes.
+An exception remains in the unproved inventory and participates in all three
+ratchet counts. It satisfies only the accepted crate's blocked-row gate.
+Keep the same registered boundary test and independent evidence.
+
 The verifier runs whole bodies and links clients through library targets.
 A binary's deciding code needs a library target for verified external clients
 and open-code witnesses. Cargo still inventories binary targets.
