@@ -1,6 +1,18 @@
 use cma_conversation_service::operation_outcome::rules::*;
 
 #[test]
+fn dispatch_writer_preserves_authority_order() {
+    let command = Some("command proof");
+    let trigger = Some("trigger proof");
+    assert_eq!(dispatch_writer(WriterInput::Configure, true, command, trigger), DispatchWriter::Funded);
+    assert_eq!(dispatch_writer(WriterInput::Configure, false, command, trigger), DispatchWriter::Settings);
+    assert_eq!(dispatch_writer(WriterInput::RefreshContext, false, command, trigger), DispatchWriter::ManagedContext);
+    assert_eq!(dispatch_writer(WriterInput::Other, false, command, trigger), DispatchWriter::Command("command proof"));
+    assert_eq!(dispatch_writer(WriterInput::Other, false, None::<&str>, trigger), DispatchWriter::Trigger("trigger proof"));
+    assert_eq!(dispatch_writer(WriterInput::Other, false, None::<&str>, None::<&str>), DispatchWriter::Default);
+}
+
+#[test]
 fn operation_outcome_requires_exact_sequence() {
     let recovery = StoredOutcome {
         sequence: 7,

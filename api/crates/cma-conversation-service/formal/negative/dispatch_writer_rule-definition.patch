@@ -1,0 +1,7 @@
+--- a/src/operation_outcome/rules_spec.rs
++++ b/src/operation_outcome/rules_spec.rs
+@@ -10,3 +10,3 @@
+     } else if command is Some {
+-        result == DispatchWriter::Command(command->Some_0)
++        result == DispatchWriter::Command(command->Some_0) || result is Trigger
+     } else if trigger is Some {

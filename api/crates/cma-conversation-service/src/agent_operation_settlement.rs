@@ -6,7 +6,10 @@ use crate::operation_commit::rules::{
     operation_fences, operation_last_sequence, operation_revision, OperationFences, Revision,
 };
 
-use crate::operation_outcome::rules::{durable_outcome, Outcome, StoredOutcome, WriteReply};
+use crate::operation_outcome::rules::{
+    dispatch_writer, durable_outcome, DispatchWriter, Outcome, StoredOutcome, WriteReply,
+    WriterInput,
+};
 use crate::operation_queue::rules::{queue_settlement, Item, QueueSettlement};
 
 use super::agent_operation_dispatch::{operation_log, PreWriteRollback, PreparedAgentOperation};
@@ -77,11 +80,13 @@ impl AgentOperationService {
         if let Some(timer) = timing.as_deref_mut() {
             timer.start_send();
         }
+        let input = match prepared.input {
+            layer3_adapter::ConversationInput::Configure { .. } => WriterInput::Configure,
+            layer3_adapter::ConversationInput::RefreshContext { .. } => WriterInput::RefreshContext,
+            _ => WriterInput::Other,
+        };
         let trace_configuration = |stage: &'static str| {
-            if matches!(
-                prepared.input,
-                layer3_adapter::ConversationInput::Configure { .. }
-            ) {
+            if matches!(input, WriterInput::Configure) {
                 use sha2::{Digest, Sha256};
                 tracing::debug!(
                     target: "layer2_core::sandbox::settings_dispatch",
@@ -101,32 +106,26 @@ impl AgentOperationService {
             {
                 Ok(()) => {
                     if let Some(recovery) = recovery {
-                        if matches!(
-                            prepared.input,
-                            layer3_adapter::ConversationInput::Configure { .. }
-                                | layer3_adapter::ConversationInput::RefreshContext { .. }
-                        ) {
+                        if matches!(input, WriterInput::Configure | WriterInput::RefreshContext) {
                             recovery.writer = Some(connection.input.clone());
                         }
                     }
-                    let outcome = if self.funded_message.is_some() {
-                        self.send_funded(&prepared).await
-                    } else if matches!(
-                        prepared.input,
-                        layer3_adapter::ConversationInput::RefreshContext { .. }
-                    ) {
-                        connection
+                    let writer = dispatch_writer(
+                        input,
+                        self.funded_message.is_some(),
+                        self.execution_authority.as_ref(),
+                        self.trigger_authority.as_ref(),
+                    );
+                    let outcome = match writer {
+                        DispatchWriter::Funded => self.send_funded(&prepared).await,
+                        DispatchWriter::ManagedContext => connection
                             .input
                             .send_guarded(
                                 prepared.input.clone(),
                                 self.managed_context_input_guard(&prepared),
                             )
-                            .await
-                    } else if matches!(
-                        prepared.input,
-                        layer3_adapter::ConversationInput::Configure { .. }
-                    ) {
-                        connection
+                            .await,
+                        DispatchWriter::Settings => connection
                             .input
                             .send_guarded(
                                 prepared.input.clone(),
@@ -137,9 +136,8 @@ impl AgentOperationService {
                                     sequence: prepared.operation_sequence,
                                 }),
                             )
-                            .await
-                    } else if let Some(authority) = &self.execution_authority {
-                        connection
+                            .await,
+                        DispatchWriter::Command(authority) => connection
                             .input
                             .send_guarded(
                                 prepared.input.clone(),
@@ -152,9 +150,8 @@ impl AgentOperationService {
                                     },
                                 ),
                             )
-                            .await
-                    } else if let Some(authority) = &self.trigger_authority {
-                        connection
+                            .await,
+                        DispatchWriter::Trigger(authority) => connection
                             .input
                             .send_guarded(
                                 prepared.input.clone(),
@@ -167,22 +164,16 @@ impl AgentOperationService {
                                     },
                                 ),
                             )
-                            .await
-                    } else {
-                        connection
+                            .await,
+                        DispatchWriter::Default => connection
                             .input
                             .send_classified(prepared.input.clone())
-                            .await
+                            .await,
                     };
                     match outcome {
                         ConversationSendOutcome::PreWriteFailure(
                             layer3_adapter::AdapterError::Unsupported(detail),
-                        ) if matches!(
-                            prepared.input,
-                            layer3_adapter::ConversationInput::Configure { .. }
-                                | layer3_adapter::ConversationInput::RefreshContext { .. }
-                        ) =>
-                        {
+                        ) if matches!(input, WriterInput::Configure | WriterInput::RefreshContext) => {
                             SendClassification::Rejected(detail)
                         }
                         ConversationSendOutcome::PreWriteFailure(

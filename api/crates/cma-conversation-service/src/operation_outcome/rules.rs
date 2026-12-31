@@ -8,6 +8,47 @@ use vstd::prelude::*;
 include!("rules_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WriterInput {
+    Configure,
+    RefreshContext,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum DispatchWriter<C, T> {
+    Funded,
+    ManagedContext,
+    Settings,
+    Command(C),
+    Trigger(T),
+    Default,
+}
+
+// Rule — Funding takes precedence. Dedicated input guards come before scoped authorities, and command authority comes before Trigger authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures dispatch_writer_rule(input, funded, command, trigger, result)))]
+pub fn dispatch_writer<C, T>(
+    input: WriterInput,
+    funded: bool,
+    command: Option<C>,
+    trigger: Option<T>,
+) -> DispatchWriter<C, T> {
+    if funded {
+        return DispatchWriter::Funded;
+    }
+    match input {
+        WriterInput::RefreshContext => DispatchWriter::ManagedContext,
+        WriterInput::Configure => DispatchWriter::Settings,
+        WriterInput::Other => match (command, trigger) {
+            (Some(authority), _) => DispatchWriter::Command(authority),
+            (None, Some(authority)) => DispatchWriter::Trigger(authority),
+            (None, None) => DispatchWriter::Default,
+        },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct StoredOutcome<'a> {
     pub sequence: u64,
