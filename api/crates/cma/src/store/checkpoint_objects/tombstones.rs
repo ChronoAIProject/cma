@@ -82,14 +82,10 @@ pub(super) async fn retain(
         .session(&mut session)
         .await
         .map_err(|_| unavailable("checkpoint cleanup tombstone admission failed"))?;
-    crate::store::legacy_history::tombstone(
-        &store.client.database(&store.manifests.namespace().db),
-        &manifest.sandbox_id,
-        &document,
-        &mut session,
-    )
-    .await
-    .map_err(|_| unavailable("Channel history tombstone reference admission failed"))?;
+    cma_core_store::CoreStore::new(store.client.database(&store.manifests.namespace().db))
+        .retain_late_upload_tombstone(&manifest.sandbox_id, &document, &mut session)
+        .await
+        .map_err(|_| unavailable("Channel history tombstone reference admission failed"))?;
     match commit_transaction(&mut session).await {
         CommitOutcome::Committed => return Ok(true),
         CommitOutcome::Unknown(_) => (),
