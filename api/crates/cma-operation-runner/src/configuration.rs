@@ -1,5 +1,8 @@
 //! Maintenance policy selected when registering the Agent Manager.
 
+use std::future::Future;
+use tokio::{sync::Mutex, time::Instant};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -105,4 +108,93 @@ pub fn observe_manager_failure(coordinator_ready: bool, draining: impl FnOnce() 
         action => action,
     };
     action == ManagerFailureAction::Fail
+}
+
+/// The last completed observation of Agent Manager activation.
+#[derive(Clone, Copy)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ManagerActivationObservation {
+    Lifecycle(bool),
+    Registration(bool),
+    Ready(bool),
+    SupervisorPresent(bool),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ManagerActivationAction {
+    MissingLifecycle,
+    Register,
+    RegistrationFailed,
+    ReadReady,
+    MembershipExpired,
+    ReadSupervisor,
+    SpawnAndPublish,
+    Publish,
+}
+
+/// Rule — Register only with a lifecycle, stop at a failed or expired registration, and start a supervisor only if absent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures manager_activation_result(observed, result)))]
+pub fn manager_activation_action(
+    observed: ManagerActivationObservation,
+) -> ManagerActivationAction {
+    match observed {
+        ManagerActivationObservation::Lifecycle(false) => ManagerActivationAction::MissingLifecycle,
+        ManagerActivationObservation::Lifecycle(true) => ManagerActivationAction::Register,
+        ManagerActivationObservation::Registration(false) => {
+            ManagerActivationAction::RegistrationFailed
+        }
+        ManagerActivationObservation::Registration(true) => ManagerActivationAction::ReadReady,
+        ManagerActivationObservation::Ready(false) => ManagerActivationAction::MembershipExpired,
+        ManagerActivationObservation::Ready(true) => ManagerActivationAction::ReadSupervisor,
+        ManagerActivationObservation::SupervisorPresent(false) => {
+            ManagerActivationAction::SpawnAndPublish
+        }
+        ManagerActivationObservation::SupervisorPresent(true) => ManagerActivationAction::Publish,
+    }
+}
+
+pub trait ManagerActivationPort: Sync {
+    type Supervisor: Send;
+
+    fn lifecycle_registered(&self) -> bool;
+    fn supervisor(&self) -> &Mutex<Option<Self::Supervisor>>;
+    fn sample_activation_clock(&self) -> Instant;
+    fn register_membership(&self) -> impl Future<Output = bool> + Send;
+    fn coordinator_ready(&self) -> bool;
+    fn spawn_supervisor(&self) -> Self::Supervisor;
+    fn confirm_ownership(&self, started: Instant);
+    fn mark_serving(&self);
+}
+
+// formal: core — Under the existing supervisor lock, carry out the checked registration, readiness, spawn and publication actions. | configuration::manager_activation_action
+pub async fn activate_manager(port: &impl ManagerActivationPort) -> Result<(), &'static str> {
+    use ManagerActivationAction as Action;
+    use ManagerActivationObservation as Observation;
+
+    if manager_activation_action(Observation::Lifecycle(port.lifecycle_registered()))
+        == Action::MissingLifecycle
+    {
+        return Err("Agent Manager lifecycle drain is missing");
+    }
+    let mut supervisor = port.supervisor().lock().await;
+    let started = port.sample_activation_clock();
+    if manager_activation_action(Observation::Registration(port.register_membership().await))
+        == Action::RegistrationFailed
+    {
+        return Err("Agent Manager membership registration failed");
+    }
+    if manager_activation_action(Observation::Ready(port.coordinator_ready()))
+        == Action::MembershipExpired
+    {
+        return Err("Agent Manager membership expired during startup");
+    }
+    if manager_activation_action(Observation::SupervisorPresent(supervisor.is_some()))
+        == Action::SpawnAndPublish
+    {
+        *supervisor = Some(port.spawn_supervisor());
+    }
+    port.confirm_ownership(started);
+    port.mark_serving();
+    Ok(())
 }

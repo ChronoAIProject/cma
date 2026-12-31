@@ -27,4 +27,15 @@ pub open spec fn manager_failure_result(observed: ManagerFailureObservation, res
         || observed matches ManagerFailureObservation::Draining(true)))
 }
 
+pub open spec fn manager_activation_result(observed: ManagerActivationObservation, result: ManagerActivationAction) -> bool {
+    &&& (result is MissingLifecycle <==> observed matches ManagerActivationObservation::Lifecycle(false))
+    &&& (result is Register <==> observed matches ManagerActivationObservation::Lifecycle(true))
+    &&& (result is RegistrationFailed <==> observed matches ManagerActivationObservation::Registration(false))
+    &&& (result is ReadReady <==> observed matches ManagerActivationObservation::Registration(true))
+    &&& (result is MembershipExpired <==> observed matches ManagerActivationObservation::Ready(false))
+    &&& (result is ReadSupervisor <==> observed matches ManagerActivationObservation::Ready(true))
+    &&& (result is SpawnAndPublish <==> observed matches ManagerActivationObservation::SupervisorPresent(false))
+    &&& (result is Publish <==> observed matches ManagerActivationObservation::SupervisorPresent(true))
+}
+
 }

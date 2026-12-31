@@ -1,0 +1,7 @@
+--- a/src/configuration.rs
++++ b/src/configuration.rs
+@@ -150,3 +150,3 @@
+         ManagerActivationObservation::SupervisorPresent(false) => {
+-            ManagerActivationAction::SpawnAndPublish
++            ManagerActivationAction::Publish
+         }

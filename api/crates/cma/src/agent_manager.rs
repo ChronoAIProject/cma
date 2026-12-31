@@ -30,8 +30,8 @@ use crate::{
 };
 use cma_operation_runner::agent_ownership::receiver_containment::ContainedHandoffs;
 use cma_operation_runner::configuration::{
-    manager_confirmation_is_current, manager_registration_plan, observe_manager_failure,
-    observe_manager_ready,
+    activate_manager, manager_confirmation_is_current, manager_registration_plan,
+    observe_manager_failure, observe_manager_ready, ManagerActivationPort,
 };
 use cma_operation_runner::containment::IntentTimes;
 use cma_operation_runner::drain_episode::{DrainEpisode, DRAIN_EPISODE_CAP_NS};
@@ -289,25 +289,11 @@ impl AgentManager {
             .map_err(|_| "Agent Manager lifecycle already registered".into())
     }
 
+    // formal: core — Run the checked activation on this manager's registered lifecycle and supervisor slot. | configuration::activate_manager
     pub async fn activate(self: &Arc<Self>) -> Result<(), String> {
-        if self.lifecycle.get().is_none() {
-            return Err("Agent Manager lifecycle drain is missing".into());
-        }
-        let mut supervisor = self.supervisor.lock().await;
-        let confirmation_started = Instant::now();
-        self.coordinator
-            .activate()
+        activate_manager(&ManagerActivation(self))
             .await
-            .map_err(|_| "Agent Manager membership registration failed")?;
-        if !self.coordinator.is_ready() {
-            return Err("Agent Manager membership expired during startup".into());
-        }
-        if supervisor.is_none() {
-            *supervisor = Some(renewal::spawn(self));
-        }
-        self.confirm_ownership(confirmation_started);
-        self.serving.store(true, Ordering::Release);
-        Ok(())
+            .map_err(str::to_owned)
     }
 
     // formal: core — Read the coordinator only while the local admission gate serves. | configuration::observe_manager_ready
@@ -349,5 +335,51 @@ impl AgentManager {
                 _ = tokio::time::sleep(Duration::from_secs(1)) => (),
             }
         }
+    }
+}
+
+struct ManagerActivation<'a>(&'a Arc<AgentManager>);
+
+impl ManagerActivationPort for ManagerActivation<'_> {
+    type Supervisor = tokio::task::JoinHandle<Result<(), ()>>;
+
+    // formal: no decision — Observe the original lifecycle slot.
+    fn lifecycle_registered(&self) -> bool {
+        self.0.lifecycle.get().is_some()
+    }
+
+    // formal: no decision — Borrow the existing supervisor lock.
+    fn supervisor(&self) -> &tokio::sync::Mutex<Option<Self::Supervisor>> {
+        &self.0.supervisor
+    }
+
+    // formal: no decision — Read the monotonic clock once.
+    fn sample_activation_clock(&self) -> Instant {
+        Instant::now()
+    }
+
+    // formal: no decision — Observe whether the original membership activation succeeded.
+    async fn register_membership(&self) -> bool {
+        self.0.coordinator.activate().await.is_ok()
+    }
+
+    // formal: no decision — Read the coordinator readiness at the original point.
+    fn coordinator_ready(&self) -> bool {
+        self.0.coordinator.is_ready()
+    }
+
+    // formal: no decision — Start the original renewal supervisor.
+    fn spawn_supervisor(&self) -> Self::Supervisor {
+        renewal::spawn(self.0)
+    }
+
+    // formal: no decision — Publish the exact activation sample through the original lock.
+    fn confirm_ownership(&self, started: Instant) {
+        self.0.confirm_ownership(started);
+    }
+
+    // formal: no decision — Release the original serving flag.
+    fn mark_serving(&self) {
+        self.0.serving.store(true, Ordering::Release);
     }
 }

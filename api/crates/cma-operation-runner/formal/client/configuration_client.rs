@@ -1,6 +1,7 @@
 use cma_operation_runner::configuration::{
-    manager_confirmation_is_current, manager_failure_action, manager_ready_action,
-    manager_registration_plan, ManagerFailureObservation, ManagerReadyObservation,
+    manager_activation_action, manager_confirmation_is_current, manager_failure_action,
+    manager_ready_action, manager_registration_plan, ManagerActivationObservation,
+    ManagerFailureObservation, ManagerReadyObservation,
 };
 
 verus! {
@@ -39,6 +40,17 @@ pub fn check_manager_failure(observed: ManagerFailureObservation) {
     assert(unavailable is ReadDraining);
     let result = manager_failure_action(observed);
     assert(observed matches ManagerFailureObservation::Draining(false) ==> result is Fail);
+}
+
+pub fn check_manager_activation(observed: ManagerActivationObservation) {
+    let retained = manager_activation_action(ManagerActivationObservation::SupervisorPresent(true));
+    assert(retained is Publish); // checks manager_activation_result with check_manager_activation in configuration::activation_checks_the_live_membership_before_publishing
+    let missing = manager_activation_action(ManagerActivationObservation::Lifecycle(false));
+    assert(missing is MissingLifecycle);
+    let expired = manager_activation_action(ManagerActivationObservation::Ready(false));
+    assert(expired is MembershipExpired);
+    let actual = manager_activation_action(observed);
+    assert(observed matches ManagerActivationObservation::SupervisorPresent(false) ==> actual is SpawnAndPublish);
 }
 
 }
