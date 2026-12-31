@@ -277,8 +277,8 @@ async fn combined_flags_retain_absent_floor_through_late_same_token_completion()
         assert!(next.is_current() && next.token.epoch > old.token.epoch);
         manager.maintain_receivers(vec![]).await.unwrap();
         assert_eq!(
-            manager.containment_times.lock().unwrap().entries[&id].token,
-            next.token
+            manager.containment_times.lock().unwrap().timed_owner(&id),
+            Some(&next.token)
         );
         assert_eq!(
             manager
@@ -329,8 +329,8 @@ async fn combined_flags_retain_absent_floor_through_late_same_token_completion()
         .await
         .is_ok());
         assert_eq!(
-            manager.containment_times.lock().unwrap().entries[&id].token,
-            next.token
+            manager.containment_times.lock().unwrap().timed_owner(&id),
+            Some(&next.token)
         );
         assert!(Arc::ptr_eq(
             &manager.coordinator.local(&id).await.unwrap(),
