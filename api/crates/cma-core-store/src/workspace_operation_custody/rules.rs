@@ -78,3 +78,9 @@ pub fn offline_removal_can_settle(removal: OfflineRemoval<'_>) -> bool {
 pub fn directory_is_admitted(name_is_valid: bool, path: &str, expected: &str) -> bool {
     name_is_valid && path == expected
 }
+
+// Rule — The first lease of an operation ends at its admission, so any member can claim the work from then on.
+#[cfg_attr(verus_keep_ghost, verus_spec(until => ensures initial_lease_rule(admitted_at_ms, until)))]
+pub fn initial_lease_end(admitted_at_ms: i64) -> i64 {
+    admitted_at_ms
+}

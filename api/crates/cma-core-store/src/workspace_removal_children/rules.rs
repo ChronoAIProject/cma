@@ -1,6 +1,8 @@
 //! Decide lineage and finality over the exact Workspace removal victims.
 
 #[cfg(verus_keep_ghost)]
+use crate::workspaces::rules::{cell_matches, StoredCell};
+#[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
@@ -123,4 +125,29 @@ pub fn victims_can_settle_offline(
         index += 1;
     }
     true
+}
+
+/// A field of a stored child that its lock compares with the child that was read.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VictimField {
+    Id,
+    Owner,
+    Sandbox,
+    Workspace,
+    Status,
+    Revision,
+}
+
+// Rule — A child is locked only as it was read: the same row of this Workspace, at the same status and revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(fields => ensures victim_lock_rule(fields)))]
+pub fn victim_lock_fields() -> [VictimField; 6] {
+    [
+        VictimField::Id,
+        VictimField::Owner,
+        VictimField::Sandbox,
+        VictimField::Workspace,
+        VictimField::Status,
+        VictimField::Revision,
+    ]
 }

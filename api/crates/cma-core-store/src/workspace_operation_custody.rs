@@ -25,9 +25,9 @@ use crate::CoreStore;
 
 pub mod rules;
 use rules::{
-    directory_is_admitted, lease_is_the_acquired_one, offline_removal_can_settle,
-    operation_can_be_claimed, removal_can_settle, stored_lease_is_valid, NumberedLease,
-    OfflineRemoval,
+    directory_is_admitted, initial_lease_end, lease_is_the_acquired_one,
+    offline_removal_can_settle, operation_can_be_claimed, removal_can_settle,
+    stored_lease_is_valid, NumberedLease, OfflineRemoval,
 };
 
 // formal: core — Name the Workspace of an operation that a worker may claim. | MongoDB driver and BSON Document | The Workspace aggregate names the operation of its status and an untouched preparation. | workspace_operation_custody::rules::operation_can_be_claimed
@@ -222,7 +222,7 @@ pub async fn settle_workspace_removal<P: SettlementPort>(
     Ok(workspace)
 }
 
-// formal: no decision — Name the first operation and parse its admission time. ActiveOpLease::successor numbers the lease.
+// formal: core — Name the first operation, parse its admission time and leave its custody open. | BSON DateTime | Pass on a time that cannot be read. ActiveOpLease::successor numbers the lease. | workspace_operation_custody::rules::initial_lease_end
 pub fn initial_workspace_lease(
     workspace: &Workspace,
     at: &str,
@@ -244,7 +244,7 @@ pub fn initial_workspace_lease(
         admitted_at,
     )
     .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
-    lease.lease_until_ms = admitted_at;
+    lease.lease_until_ms = initial_lease_end(admitted_at);
     Ok(lease)
 }
 

@@ -68,4 +68,44 @@ pub open spec fn removal_lease_rule(
 pub open spec fn offline_gates_rule(route: RemovalRoute, gated: bool) -> bool {
     !gated <==> route is Runtime || route is Retired || route is Waits || route is Paused
 }
+
+/// A stored Workspace: the value under each compared term and the names of all its fields.
+pub struct StoredRemoval {
+    pub cell: spec_fn(RemovalLockTerm) -> StoredCell,
+    pub fields: Set<Seq<char>>,
+}
+
+pub open spec fn removal_term_holds(term: RemovalLockTerm, row: StoredRemoval, observed: spec_fn(RemovalLockTerm) -> int) -> bool {
+    match term {
+        RemovalLockTerm::Absent(field) => !row.fields.contains(field@),
+        _ => cell_matches((row.cell)(term), observed(term)),
+    }
+}
+
+/// What the query with these terms answers for a stored Workspace.
+pub open spec fn removal_selected(
+    terms: [RemovalLockTerm; 7], row: StoredRemoval, observed: spec_fn(RemovalLockTerm) -> int,
+) -> bool {
+    &&& removal_term_holds(terms@[0], row, observed)
+    &&& removal_term_holds(terms@[1], row, observed)
+    &&& removal_term_holds(terms@[2], row, observed)
+    &&& removal_term_holds(terms@[3], row, observed)
+    &&& removal_term_holds(terms@[4], row, observed)
+    &&& removal_term_holds(terms@[5], row, observed)
+    &&& removal_term_holds(terms@[6], row, observed)
+}
+
+/// Exactly the stored Workspaces that agree with the observed one and have neither cleanup.
+pub open spec fn removal_lock_rule(terms: [RemovalLockTerm; 7]) -> bool {
+    forall |row: StoredRemoval, observed: spec_fn(RemovalLockTerm) -> int|
+        #[trigger] removal_selected(terms, row, observed) <==> {
+            &&& cell_matches((row.cell)(RemovalLockTerm::Id), observed(RemovalLockTerm::Id))
+            &&& cell_matches((row.cell)(RemovalLockTerm::Sandbox), observed(RemovalLockTerm::Sandbox))
+            &&& cell_matches((row.cell)(RemovalLockTerm::Owner), observed(RemovalLockTerm::Owner))
+            &&& cell_matches((row.cell)(RemovalLockTerm::Version), observed(RemovalLockTerm::Version))
+            &&& cell_matches((row.cell)(RemovalLockTerm::Revision), observed(RemovalLockTerm::Revision))
+            &&& !row.fields.contains("channel_reuse_cleanup_execution"@)
+            &&& !row.fields.contains("owned_workspace_cleanup_admission_v1"@)
+        }
+}
 }

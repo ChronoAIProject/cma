@@ -1,4 +1,5 @@
 use cma_core_store::workspace_removal_preparation::rules::*;
+use cma_core_store::workspaces::rules::StoredCell;
 use cma_sandbox_domain::lease::OpExecPhase;
 use cma_sandbox_domain::status::{SandboxStatus, WorkspaceStatus};
 use vstd::prelude::*;
@@ -90,5 +91,21 @@ verus! {
         let retired = parent_has_offline_gates(RemovalRoute::Retired);
         let runtime = parent_has_offline_gates(RemovalRoute::Runtime);
         assert(offline && !retired && !runtime); // checks offline_gates_rule as removal-preparation-gates with workspace_removal_preparation_client::only_an_offline_removal_adds_the_two_gates in workspace_removal_preparation::removal_rules_follow_the_claim_and_the_sandbox
+    }
+
+    pub fn a_changed_or_cleaned_workspace_is_not_locked(observed: Ghost<spec_fn(RemovalLockTerm) -> int>, other: Ghost<int>)
+        requires other@ != observed@(RemovalLockTerm::Revision), other@ != observed@(RemovalLockTerm::Owner),
+    {
+        proof { reveal_strlit("status"); reveal_strlit("channel_reuse_cleanup_execution"); reveal_strlit("owned_workspace_cleanup_admission_v1"); }
+        let terms = removal_lock_terms();
+        let ghost cell = |term: RemovalLockTerm| StoredCell::One(observed@(term));
+        // Every other field may be there.
+        let ghost exact = StoredRemoval { cell, fields: Set::empty().insert("status"@) };
+        assert("status"@.len() == 6 && "channel_reuse_cleanup_execution"@.len() == 31 && "owned_workspace_cleanup_admission_v1"@.len() == 36);
+        let ghost later = StoredRemoval { cell: |term: RemovalLockTerm| if term is Revision { StoredCell::One(other@) } else { cell(term) }, ..exact };
+        let ghost foreign = StoredRemoval { cell: |term: RemovalLockTerm| if term is Owner { StoredCell::One(other@) } else { cell(term) }, ..exact };
+        let ghost reused = StoredRemoval { fields: Set::empty().insert("channel_reuse_cleanup_execution"@), ..exact };
+        let ghost cleaned = StoredRemoval { fields: Set::empty().insert("owned_workspace_cleanup_admission_v1"@), ..exact };
+        assert(removal_selected(terms, exact, observed@) && !removal_selected(terms, later, observed@) && !removal_selected(terms, foreign, observed@) && !removal_selected(terms, reused, observed@) && !removal_selected(terms, cleaned, observed@)); // checks removal_lock_rule as removal-preparation-lock with workspace_removal_preparation_client::a_changed_or_cleaned_workspace_is_not_locked in workspace_removal_preparation::a_removal_locks_the_observed_workspace_without_a_cleanup
     }
 }

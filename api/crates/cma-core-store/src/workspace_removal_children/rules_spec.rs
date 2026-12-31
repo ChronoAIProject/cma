@@ -40,4 +40,28 @@ pub open spec fn victims_offline_rule(agents: Seq<VictimAgent<'_>>, worktrees: S
     settles <==> forall|i: int| 0 <= i < worktrees.len() ==> settles_offline(agents, #[trigger] worktrees[i])
 }
 
+/// What the query with these fields answers for a stored child.
+pub open spec fn victim_selected(
+    fields: [VictimField; 6], row: spec_fn(VictimField) -> StoredCell, observed: spec_fn(VictimField) -> int,
+) -> bool {
+    &&& cell_matches(row(fields@[0]), observed(fields@[0]))
+    &&& cell_matches(row(fields@[1]), observed(fields@[1]))
+    &&& cell_matches(row(fields@[2]), observed(fields@[2]))
+    &&& cell_matches(row(fields@[3]), observed(fields@[3]))
+    &&& cell_matches(row(fields@[4]), observed(fields@[4]))
+    &&& cell_matches(row(fields@[5]), observed(fields@[5]))
+}
+
+/// Exactly the stored children that agree with the observed one in all six fields.
+pub open spec fn victim_lock_rule(fields: [VictimField; 6]) -> bool {
+    forall |row: spec_fn(VictimField) -> StoredCell, observed: spec_fn(VictimField) -> int|
+        #[trigger] victim_selected(fields, row, observed) <==> {
+            &&& cell_matches(row(VictimField::Id), observed(VictimField::Id))
+            &&& cell_matches(row(VictimField::Owner), observed(VictimField::Owner))
+            &&& cell_matches(row(VictimField::Sandbox), observed(VictimField::Sandbox))
+            &&& cell_matches(row(VictimField::Workspace), observed(VictimField::Workspace))
+            &&& cell_matches(row(VictimField::Status), observed(VictimField::Status))
+            &&& cell_matches(row(VictimField::Revision), observed(VictimField::Revision))
+        }
+}
 }

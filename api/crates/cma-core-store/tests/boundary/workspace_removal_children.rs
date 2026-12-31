@@ -97,12 +97,8 @@ fn removal_children_keep_the_original_refusals_and_order() {
         worktrees::worktree_document,
     };
     use layer2_core::{
-        profiles::{WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileSnapshot},
-        sandbox::{
-            store::SandboxStoreError, Agent, AgentStatus, Workspace, WorkspaceOrigin,
-            WorkspaceSource, WorkspaceStatus, WorkspaceWorkState, Worktree, WorktreeStatus,
-        },
-        AgentId, SubjectId, WorkspaceProfileId, WorktreeId,
+        sandbox::{store::SandboxStoreError, Agent, AgentStatus, Worktree, WorktreeStatus},
+        AgentId, SubjectId, WorktreeId,
     };
     use mongodb::bson::{doc, Document};
 
@@ -117,38 +113,7 @@ fn removal_children_keep_the_original_refusals_and_order() {
         }
         Ok(agent)
     }
-    let sample = super::retained_decisions::agent();
-    let workspace = Workspace {
-        id: sample.workspace_id.clone(),
-        sandbox_id: sample.sandbox_id.clone(),
-        owner: sample.owner.clone(),
-        origin: WorkspaceOrigin::Manual,
-        profile: WorkspaceProfileSnapshot {
-            id: WorkspaceProfileId("wkp_removal".into()),
-            revision: 1,
-            digest: "d".repeat(64),
-            content: WorkspaceProfileContent {
-                location: WorkspaceLocation::Directory {
-                    name: "project".into(),
-                },
-                name: "project".into(),
-                setup_commands: vec![],
-                agent_profiles: vec![],
-            },
-        },
-        name: "project".into(),
-        path: "/home/cma/project".into(),
-        source: WorkspaceSource::Empty,
-        resolved_commit: None,
-        status: WorkspaceStatus::Removing,
-        work: WorkspaceWorkState::new("2026-09-05T00:01:00Z".into()),
-        next_worktree_number: 3,
-        created_at: "2026-09-05T00:00:00Z".into(),
-        ready_at: None,
-        failed: None,
-        removed_at: None,
-        revision: 2,
-    };
+    let workspace = workspace();
     let tree = |id: &str, agent: Option<&str>, status| {
         worktree_document(&Worktree {
             id: WorktreeId(id.into()),
@@ -274,4 +239,46 @@ fn removal_children_keep_the_original_refusals_and_order() {
         victim_lock_filter(&workspace, "agt_1", u64::MAX, "ready"),
         Err(ApplyError::Domain(SandboxStoreError::Corrupt(_)))
     ));
+}
+
+pub(super) fn workspace() -> layer2_core::sandbox::Workspace {
+    use layer2_core::{
+        profiles::{WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileSnapshot},
+        sandbox::{
+            Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
+        },
+        WorkspaceProfileId,
+    };
+    let sample = super::retained_decisions::agent();
+    Workspace {
+        id: sample.workspace_id.clone(),
+        sandbox_id: sample.sandbox_id.clone(),
+        owner: sample.owner.clone(),
+        origin: WorkspaceOrigin::Manual,
+        profile: WorkspaceProfileSnapshot {
+            id: WorkspaceProfileId("wkp_removal".into()),
+            revision: 1,
+            digest: "d".repeat(64),
+            content: WorkspaceProfileContent {
+                location: WorkspaceLocation::Directory {
+                    name: "project".into(),
+                },
+                name: "project".into(),
+                setup_commands: vec![],
+                agent_profiles: vec![],
+            },
+        },
+        name: "project".into(),
+        path: "/home/cma/project".into(),
+        source: WorkspaceSource::Empty,
+        resolved_commit: None,
+        status: WorkspaceStatus::Removing,
+        work: WorkspaceWorkState::new("2026-09-05T00:01:00Z".into()),
+        next_worktree_number: 3,
+        created_at: "2026-09-05T00:00:00Z".into(),
+        ready_at: None,
+        failed: None,
+        removed_at: None,
+        revision: 2,
+    }
 }

@@ -1,4 +1,5 @@
 use cma_core_store::workspace_removal_children::rules::*;
+use cma_core_store::workspaces::rules::{cell_matches, StoredCell};
 use vstd::prelude::*;
 
 verus! {
@@ -57,5 +58,16 @@ verus! {
         let unowned = victims_can_settle_offline(&[], owned);
         assert(ready@[0].status@ == "ready"@ && deleted@[0].status@ == "deleted"@ && owned@[0].status@ == "ready"@);
         assert(settles && gone && !ended && !unowned); // checks victims_offline_rule as workspace-removal-offline with workspace_removal_children_client::an_unowned_worktree_waits_for_the_runtime in workspace_removal_children::victims_keep_exact_pairs_and_finality
+    }
+
+    pub fn a_changed_child_is_not_locked(row: Ghost<spec_fn(VictimField) -> StoredCell>, observed: Ghost<spec_fn(VictimField) -> int>, other: Ghost<int>)
+        requires other@ != observed@(VictimField::Revision), other@ != observed@(VictimField::Workspace), other@ != observed@(VictimField::Status),
+    {
+        let fields = victim_lock_fields();
+        let ghost exact = |field: VictimField| StoredCell::One(observed@(field));
+        let ghost later = |field: VictimField| if field is Revision { StoredCell::One(other@) } else { exact(field) };
+        let ghost moved = |field: VictimField| if field is Workspace { StoredCell::One(other@) } else { exact(field) };
+        let ghost ended = |field: VictimField| if field is Status { StoredCell::One(other@) } else { exact(field) };
+        assert(victim_selected(fields, exact, observed@) && !victim_selected(fields, later, observed@) && !victim_selected(fields, moved, observed@) && !victim_selected(fields, ended, observed@) && (victim_selected(fields, row@, observed@) ==> cell_matches(row@(VictimField::Id), observed@(VictimField::Id)) && cell_matches(row@(VictimField::Owner), observed@(VictimField::Owner)) && cell_matches(row@(VictimField::Sandbox), observed@(VictimField::Sandbox)))); // checks victim_lock_rule as workspace-removal-lock with workspace_removal_children_client::a_changed_child_is_not_locked in workspace_removal_children::removal_children_keep_the_original_refusals_and_order
     }
 }

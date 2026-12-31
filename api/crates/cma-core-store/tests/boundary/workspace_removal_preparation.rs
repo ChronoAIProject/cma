@@ -183,3 +183,22 @@ fn a_paused_sandbox_is_locked_only_without_other_work() {
     parent.revision = u64::MAX;
     assert!(offline_parent_filter(&parent, RemovalRoute::Retired, action).is_err());
 }
+
+#[test]
+fn a_removal_locks_the_observed_workspace_without_a_cleanup() {
+    let mut workspace = super::workspace_removal_children::workspace();
+    assert_eq!(
+        workspace_removal_filter(&workspace).ok().unwrap(),
+        doc! {
+            "_id": "wks_fixture",
+            "sandbox_id": "sbx_lifecycle",
+            "owner": "owner",
+            "document_schema_version": cma_core_store::DOCUMENT_SCHEMA_VERSION,
+            "channel_reuse_cleanup_execution": {"$exists": false},
+            "owned_workspace_cleanup_admission_v1": {"$exists": false},
+            "revision": 2_i64,
+        }
+    );
+    workspace.revision = u64::MAX;
+    assert!(workspace_removal_filter(&workspace).is_err());
+}

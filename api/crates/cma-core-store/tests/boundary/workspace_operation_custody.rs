@@ -143,3 +143,30 @@ fn a_stored_operation_lease_is_read_only_in_its_exact_shape() {
         corrupt
     );
 }
+
+#[test]
+fn the_first_lease_of_a_workspace_is_open_at_its_admission() {
+    let workspace = super::workspace_removal_children::workspace();
+    let at = "2026-11-07T21:20:00Z";
+    let admitted = mongodb::bson::DateTime::parse_rfc3339_str(at)
+        .unwrap()
+        .timestamp_millis();
+    let lease = initial_workspace_lease(&workspace, at).ok().unwrap();
+    assert_eq!(initial_lease_end(admitted), admitted);
+    assert_eq!(lease.lease_until_ms, admitted);
+    assert_eq!(lease.op_id, "workspace:wks_fixture:create");
+    assert_eq!(lease.op_kind, MajorOpKind::CreateWorkspace);
+    assert_eq!((lease.op_fence, lease.originating_fence()), (1, 1));
+    assert_eq!(lease.owner_member, "workspace-admission");
+    let usual = ActiveOpLease::successor(
+        None,
+        lease.op_id.clone(),
+        lease.op_kind,
+        lease.owner_member.clone(),
+        admitted,
+    )
+    .unwrap();
+    assert!(usual.lease_until_ms > admitted);
+    assert_eq!(lease.deadline_at_ms, usual.deadline_at_ms);
+    assert!(initial_workspace_lease(&workspace, "yesterday").is_err());
+}

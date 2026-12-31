@@ -1,5 +1,7 @@
 //! Decide whether a Workspace removal may start or go on and who settles it.
 
+#[cfg(verus_keep_ghost)]
+use crate::workspaces::rules::{cell_matches, StoredCell};
 use cma_sandbox_domain::lease::OpExecPhase;
 use cma_sandbox_domain::status::{SandboxStatus, WorkspaceStatus};
 #[cfg(verus_keep_ghost)]
@@ -167,4 +169,31 @@ pub fn admitted_removal_waits(
 #[cfg_attr(verus_keep_ghost, verus_spec(gated => ensures offline_gates_rule(route, gated)))]
 pub fn parent_has_offline_gates(route: RemovalRoute) -> bool {
     matches!(route, RemovalRoute::Offline(_))
+}
+
+/// One condition on the stored Workspace that a removal locks.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RemovalLockTerm {
+    Id,
+    Sandbox,
+    Owner,
+    Version,
+    /// The row has no field of this name.
+    Absent(&'static str),
+    Revision,
+}
+
+// Rule — A removal locks only the Workspace that was read, at its revision and without a cleanup of its own.
+#[cfg_attr(verus_keep_ghost, verus_spec(terms => ensures removal_lock_rule(terms)))]
+pub fn removal_lock_terms() -> [RemovalLockTerm; 7] {
+    [
+        RemovalLockTerm::Id,
+        RemovalLockTerm::Sandbox,
+        RemovalLockTerm::Owner,
+        RemovalLockTerm::Version,
+        RemovalLockTerm::Absent("channel_reuse_cleanup_execution"),
+        RemovalLockTerm::Absent("owned_workspace_cleanup_admission_v1"),
+        RemovalLockTerm::Revision,
+    ]
 }

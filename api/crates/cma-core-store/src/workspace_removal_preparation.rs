@@ -24,8 +24,9 @@ use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 pub mod rules;
 use rules::{
     admitted_removal_waits, parent_accepts_removal, parent_has_offline_gates,
-    removal_is_left_to_the_runtime, removal_keeps_its_children, removal_request, removal_route,
-    retired_parent_is_closed, RemovalParent, RemovalRequest, RemovalRoute, RetiredParent,
+    removal_is_left_to_the_runtime, removal_keeps_its_children, removal_lock_terms,
+    removal_request, removal_route, retired_parent_is_closed, RemovalLockTerm, RemovalParent,
+    RemovalRequest, RemovalRoute, RetiredParent,
 };
 
 /// What the application lends beside its parent lock and its readers: the two writes of a removal.
@@ -264,18 +265,24 @@ async fn lock_workspace(
     }
 }
 
-// formal: no decision — Render the lineage, the schema version, the two absent cleanups and the revision. cma_kit_mongo::integer::signed_value refuses a revision that BSON cannot store.
+// formal: core — Select the Workspace exactly as it was read, without a cleanup. | BSON Document | Write each proved term with its observed value. Also decided by cma_kit_mongo::integer::signed_value. | workspace_removal_preparation::rules::removal_lock_terms
 pub fn workspace_removal_filter(workspace: &Workspace) -> Result<Document, ApplyError> {
-    Ok(doc! {
-        "_id": workspace.id.as_str(),
-        "sandbox_id": workspace.sandbox_id.as_str(),
-        "owner": workspace.owner.as_str(),
-        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        "channel_reuse_cleanup_execution": { "$exists": false },
-        "owned_workspace_cleanup_admission_v1": { "$exists": false },
-        "revision": signed(workspace.revision, "workspace removal revision")
-            .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?,
-    })
+    let revision = signed(workspace.revision, "workspace removal revision")
+        .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?;
+    let mut filter = Document::new();
+    for term in removal_lock_terms() {
+        match term {
+            RemovalLockTerm::Id => filter.insert("_id", workspace.id.as_str()),
+            RemovalLockTerm::Sandbox => filter.insert("sandbox_id", workspace.sandbox_id.as_str()),
+            RemovalLockTerm::Owner => filter.insert("owner", workspace.owner.as_str()),
+            RemovalLockTerm::Version => {
+                filter.insert("document_schema_version", DOCUMENT_SCHEMA_VERSION)
+            }
+            RemovalLockTerm::Absent(field) => filter.insert(field, doc! { "$exists": false }),
+            RemovalLockTerm::Revision => filter.insert("revision", revision),
+        };
+    }
+    Ok(filter)
 }
 
 // formal: core — Select the observed Sandbox. A Paused one must also be free of a cleanup and of a native retirement. | BSON Document | Render the ID, owner, status and signed revision. Also decided by cma_kit_mongo::integer::signed_value. | workspace_removal_preparation::rules::parent_has_offline_gates

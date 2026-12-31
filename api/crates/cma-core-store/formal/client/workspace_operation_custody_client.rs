@@ -64,4 +64,11 @@ verus! {
         let moved = directory_is_admitted(true, other, path);
         assert(admitted && !unnamed && !moved); // checks removal_directory_rule as operation-custody-directory with workspace_operation_custody_client::a_moved_directory_is_not_removed in workspace_operation_custody::custody_rules_bind_the_lease_and_the_paused_sandbox
     }
+
+    pub fn a_new_operation_can_be_claimed_at_its_admission(at: i64)
+        requires at > i64::MIN,
+    {
+        let until = initial_lease_end(at);
+        assert(custody_has_ended(until, at as int) && custody_has_ended(until, at + 1) && !custody_has_ended(until, at - 1)); // checks initial_lease_rule as operation-custody-initial with workspace_operation_custody_client::a_new_operation_can_be_claimed_at_its_admission in workspace_operation_custody::the_first_lease_of_a_workspace_is_open_at_its_admission
+    }
 }

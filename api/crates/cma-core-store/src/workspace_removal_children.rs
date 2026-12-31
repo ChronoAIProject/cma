@@ -22,8 +22,8 @@ use crate::{
 
 pub mod rules;
 use rules::{
-    victim_agent_admission, victim_backlinks_complete, victims_are_terminal,
-    victims_can_settle_offline, VictimAgent, VictimAgentAdmission, VictimWorktree,
+    victim_agent_admission, victim_backlinks_complete, victim_lock_fields, victims_are_terminal,
+    victims_can_settle_offline, VictimAgent, VictimAgentAdmission, VictimField, VictimWorktree,
 };
 
 /// The Agents and Worktrees that belong to one Workspace removal.
@@ -162,25 +162,30 @@ fn victim_worktree(worktree: &Worktree) -> VictimWorktree<'_> {
     }
 }
 
-// formal: no decision — Render the full lineage, observed status and revision of one victim. cma_kit_mongo::integer::signed_value refuses a revision that BSON cannot store.
+// formal: core — Select one child exactly as it was read. | BSON Document | Write each proved field with its observed value. Also decided by cma_kit_mongo::integer::signed_value. | workspace_removal_children::rules::victim_lock_fields
 pub fn victim_lock_filter(
     workspace: &Workspace,
     id: &str,
     revision: u64,
     status: &str,
 ) -> Result<Document, ApplyError> {
-    Ok(doc! {
-        "_id": id,
-        "owner": workspace.owner.as_str(),
-        "sandbox_id": workspace.sandbox_id.as_str(),
-        "workspace_id": workspace.id.as_str(),
-        "status": status,
-        "revision": signed(revision, "Workspace removal child revision")
-            .map_err(|detail| ApplyError::Domain(SandboxStoreError::Corrupt(detail)))?,
-    })
+    let revision = signed(revision, "Workspace removal child revision")
+        .map_err(|detail| ApplyError::Domain(SandboxStoreError::Corrupt(detail)))?;
+    let mut filter = Document::new();
+    for field in victim_lock_fields() {
+        match field {
+            VictimField::Id => filter.insert("_id", id),
+            VictimField::Owner => filter.insert("owner", workspace.owner.as_str()),
+            VictimField::Sandbox => filter.insert("sandbox_id", workspace.sandbox_id.as_str()),
+            VictimField::Workspace => filter.insert("workspace_id", workspace.id.as_str()),
+            VictimField::Status => filter.insert("status", status),
+            VictimField::Revision => filter.insert("revision", revision),
+        };
+    }
+    Ok(filter)
 }
 
-// formal: no decision — Read all Worktrees, then all Agents, of this Workspace in the caller's session.
+// formal: core — Read all Worktrees, then all Agents, of this Workspace in the caller's session. | MongoDB cursors and session | The rule admits the children in parse_removal_children. | workspace_removal_children::rules::victim_agent_admission
 pub async fn read_removal_children(
     worktree_rows: &Collection<Document>,
     agent_rows: &Collection<Document>,

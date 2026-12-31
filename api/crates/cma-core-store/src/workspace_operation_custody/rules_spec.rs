@@ -40,4 +40,12 @@ pub open spec fn removal_directory_rule(name_is_valid: bool, path: &str, expecte
     admitted <==> name_is_valid && path@ == expected@
 }
 
+/// Another member can take the custody over from its end on.
+pub open spec fn custody_has_ended(until: i64, now: int) -> bool {
+    until <= now
+}
+
+pub open spec fn initial_lease_rule(admitted_at_ms: i64, until: i64) -> bool {
+    forall |now: int| #[trigger] custody_has_ended(until, now) <==> admitted_at_ms <= now
+}
 }
