@@ -6,13 +6,20 @@ use crate::store::{
     agents::read_agent,
     sandbox_mongo::{signed, MongoSandboxStore},
 };
-use cma_core_store::agent_tool_open_fence::{
-    tool_open_live_fence, tool_open_pending_fence, tool_open_settled_fence, OpenLease,
-    PendingOpenFence,
-};
-use cma_core_store::agent_tool_open_identity::{
-    tool_open_conversation, tool_open_generation, tool_open_initial, tool_open_published_row,
-    tool_open_read, tool_open_settlement, OpenSettlement, ToolOpenRead,
+use cma_core_store::{
+    agent_tool_open_fence::{
+        tool_open_live_fence, tool_open_pending_fence, tool_open_settled_fence, OpenLease,
+        PendingOpenFence,
+    },
+    agent_tool_open_identity::{
+        tool_open_conversation, tool_open_generation, tool_open_initial, tool_open_origin,
+        tool_open_published_row, tool_open_read, tool_open_settlement, tool_open_workspace,
+        OpenSettlement, ToolOpenRead,
+    },
+    restart_ready_custody::{
+        retained_runtime_binding_matches, retained_runtime_home_matches, RetainedRuntime,
+    },
+    startup_open_rules::startup_runtime_provenance,
 };
 use layer2_core::profiles::content_digest;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
@@ -210,8 +217,7 @@ fn qualified_agent<'a>(
             .is_some_and(|workspace| workspace.status == WorkspaceStatus::Ready)
         && lineage.sandbox.status == SandboxStatus::Active
         && matches_runtime(lineage, expected.provenance)
-        && expected.provenance.originating_fence > 0
-        && expected.provenance.originating_fence <= expected.write_fence
+        && tool_open_origin(expected.provenance.originating_fence, expected.write_fence)
         && digest(expected.effect_id)
         && digest(expected.request_sha256))
     .then_some(agent)
@@ -220,25 +226,36 @@ fn qualified_agent<'a>(
 fn matches_runtime(lineage: &ResourceLineage, provenance: &MutationProvenance) -> bool {
     let parent = &lineage.sandbox;
     let runtime = &provenance.runtime;
-    lineage
-        .workspace
-        .as_ref()
-        .is_some_and(|workspace| provenance.workspace_id.as_deref() == Some(workspace.id.as_str()))
-        && runtime.sandbox_id == parent.id.as_str()
-        && runtime.generation > 0
-        && parent.runtime.as_ref().is_some_and(|binding| {
-            binding.provision_generation == Some(runtime.generation)
-                && binding.valid_boot_id()
-                && binding.boot_id.as_deref() == Some(runtime.boot_id.as_str())
+    tool_open_workspace(
+        provenance.workspace_id.as_deref(),
+        lineage
+            .workspace
+            .as_ref()
+            .map(|workspace| workspace.id.as_str()),
+    ) && parent.runtime.as_ref().is_some_and(|binding| {
+        let observed_boot = binding.boot_id.as_deref();
+        retained_runtime_binding_matches(
+            RetainedRuntime {
+                sandbox: runtime.sandbox_id.as_str(),
+                generation: runtime.generation,
+                boot: runtime.boot_id.as_str(),
+            },
+            parent.id.as_str(),
+            binding.provision_generation,
+            observed_boot,
+        ) && observed_boot.is_some_and(|boot| {
+            startup_runtime_provenance(binding.provision_generation, boot.as_bytes()).is_some()
         })
-        && parent
+    }) && retained_runtime_home_matches(
+        runtime.home_identity.as_str(),
+        parent
             .lifecycle
             .home
             .as_ref()
             .and_then(|home| home.attachment())
             .and_then(|attachment| attachment.identity().ok())
-            .as_deref()
-            == Some(runtime.home_identity.as_str())
+            .as_deref(),
+    )
 }
 
 fn pending(
