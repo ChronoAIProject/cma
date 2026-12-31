@@ -1,0 +1,7 @@
+--- a/src/transaction_terminal/isolated_pool_rules.rs
++++ b/src/transaction_terminal/isolated_pool_rules.rs
+@@ -22,3 +22,3 @@
+ pub fn retirement_access(owned: bool) -> RetirementAccess {
+-    if owned {
++    if !owned {
+         RetirementAccess::MarkOwned

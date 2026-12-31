@@ -741,6 +741,21 @@ items = [
     "agent_log_segments::active_proof::prepare::publication::publish_with_store",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Keep isolated MongoDB retirement bound to the original owned epoch."
+items = [
+    "transaction_terminal::isolated_pool_rules",
+    "transaction_terminal::isolated_pool_rules::RetirementAccess",
+    "transaction_terminal::isolated_pool_rules::RetirementAccess::LeaveFallback",
+    "transaction_terminal::isolated_pool_rules::RetirementAccess::MarkOwned",
+    "transaction_terminal::isolated_pool_rules::EpochRotation",
+    "transaction_terminal::isolated_pool_rules::EpochRotation::replacement",
+    "transaction_terminal::isolated_pool_rules::EpochRotation::next",
+    "transaction_terminal::isolated_pool_rules::retirement_access",
+    "transaction_terminal::isolated_pool_rules::rotation_plan",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."
