@@ -9,6 +9,9 @@ use crate::resource_access::{
     ResourceAccessService, ResourceCapability, ResourceTarget,
 };
 use crate::AgentId;
+use cma_sandbox_domain::mounted_file_runtime::{
+    mounted_file_boot, MountedFileHome, MountedFileRefusal,
+};
 use futures_util::future::BoxFuture;
 use layer3_adapter::{
     AdapterError, AgentFileDeleteReceipt, AgentFileDeleteRequest, AgentFileListReceipt,
@@ -484,21 +487,19 @@ fn runtime_request<T>(
     build: impl FnOnce(&Sandbox, String) -> Result<T, AgentFileError>,
 ) -> Result<T, AgentFileError> {
     public_path(agent_id, path, remove)?;
-    if !sandbox.status.accepts_work() {
-        return Err(AgentFileError::NotReady);
-    }
-    let home = sandbox
-        .lifecycle
-        .home
-        .as_ref()
-        .ok_or(AgentFileError::Unsupported)?;
-    if home.released || home.receipt.is_none() || !home.request.policy.mounts_full_home() {
-        return Err(AgentFileError::Unsupported);
-    }
-    let boot_id = sandbox
+    let home = sandbox.lifecycle.home.as_ref().map(|home| MountedFileHome {
+        released: home.released,
+        receipt_present: home.receipt.is_some(),
+        mounts_full_home: home.request.policy.mounts_full_home(),
+    });
+    let boot = sandbox
         .runtime
         .as_ref()
-        .and_then(|r| r.boot_id.clone())
-        .ok_or(AgentFileError::NotReady)?;
-    build(sandbox, boot_id)
+        .and_then(|runtime| runtime.boot_id.as_deref());
+    let boot_id =
+        mounted_file_boot(sandbox.status, home, boot).map_err(|refusal| match refusal {
+            MountedFileRefusal::NotReady => AgentFileError::NotReady,
+            MountedFileRefusal::Unsupported => AgentFileError::Unsupported,
+        })?;
+    build(sandbox, boot_id.to_owned())
 }

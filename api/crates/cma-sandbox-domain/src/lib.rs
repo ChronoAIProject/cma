@@ -28,6 +28,7 @@ mod execution_phase;
 pub mod first_message_shape;
 pub mod home_backup;
 pub mod lease;
+pub mod mounted_file_runtime;
 pub mod pause;
 pub mod placement;
 pub mod queued_message;

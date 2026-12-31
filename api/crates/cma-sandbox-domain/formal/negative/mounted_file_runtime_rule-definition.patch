@@ -1,0 +1,7 @@
+--- a/src/mounted_file_runtime_spec.rs
++++ b/src/mounted_file_runtime_spec.rs
+@@ -13,3 +13,3 @@
+     match result {
+-        Ok(observed) => status is Active && available_home && boot == Some(*observed),
++        Ok(_) => status is Active && available_home && boot.is_some(),
+         Err(MountedFileRefusal::Unsupported) => status is Active && !available_home,

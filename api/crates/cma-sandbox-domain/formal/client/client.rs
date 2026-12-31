@@ -5,6 +5,7 @@ mod queued_message_equality_client;
 include!("queued_message_client.rs");
 mod agent_operation_delivery_client;
 mod connection_scope_client;
+mod mounted_file_runtime_client;
 use cma_sandbox_domain::{status::*, SandboxModelError};
 use vstd::prelude::*;
 
