@@ -1,0 +1,6 @@
+--- a/src/removal_spec.rs
++++ b/src/removal_spec.rs
+@@ -31,3 +31,2 @@
+     &&& (budget is Some <==> phase is FencingRollback)
+-    &&& (budget matches Some(ms) ==> ms == 5_000)
+ }

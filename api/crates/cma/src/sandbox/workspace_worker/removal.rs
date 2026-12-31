@@ -2,12 +2,14 @@ use std::collections::BTreeSet;
 use std::future::Future;
 use std::time::{Duration, SystemTime};
 
+use cma_operation_runner::fenced_timeout::rollback_phase;
 use cma_operation_runner::removal::{
-    classify_removal_reply, offline_removal_allowed, removal_child_belongs, removal_request_allowed,
+    classify_removal_reply, offline_removal_allowed, removal_child_belongs, removal_finality_budget_ms,
+    removal_request_allowed,
     RemovalChildScope, RemovalPublication, RemovalSendFailure,
 };
 use layer2_core::rfc3339_at;
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{SandboxStoreError, WorkAuthority};
 use layer2_core::sandbox::{Agent, Sandbox, SandboxStatus, Workspace};
 use layer3_adapter::wire::v4::{RemoveWorkspacePayload, RemoveWorkspaceRequest, RemoveWorkspaceResponse};
@@ -463,7 +465,7 @@ impl WorkspaceWorker {
             .store
             .workspace_operation(&workspace)
             .await?;
-        if lease.phase == OpExecPhase::Executing
+        if !rollback_phase(lease.phase)
             && super::support::workspace_effect_budget(&lease).is_err()
         {
             return self.fence_expired_removal(workspace, &lease, now).await;
@@ -507,10 +509,10 @@ impl WorkspaceWorker {
             .pin_workspace_effect_target(&workspace, &lease, &observed, &children)
             .await?;
         WorkAuthority::current()?;
-        let budget = if lease.phase == OpExecPhase::FencingRollback {
+        let budget = if let Some(probe_ms) = removal_finality_budget_ms(lease.phase) {
             // The saved target and original operation key still bind the
             // supervisor's process and directory finality checks.
-            Duration::from_secs(5)
+            Duration::from_millis(probe_ms)
         } else if let Ok(budget) = super::support::workspace_effect_budget(&lease) {
             budget
         } else {
