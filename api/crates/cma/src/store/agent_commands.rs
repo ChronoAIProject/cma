@@ -11,7 +11,6 @@ use layer2_core::sandbox::agent_io::{
 pub(super) mod audit;
 pub(in crate::store) mod batch_settle;
 pub(super) mod binding;
-pub(super) mod command_review;
 mod control_resources;
 mod indexes;
 mod interrupting_message;
@@ -42,6 +41,7 @@ pub(in crate::store) use pickup::pending_interrupt_index;
 pub(super) use records::document as command_document;
 pub(super) use records::read as read_command;
 
+pub(super) use cma_core_store::agent_commands::command_review;
 pub use cma_core_store::agent_commands::ApplyError;
 
 impl From<super::agent_conversation_store::ApplyError> for ApplyError {
@@ -415,7 +415,9 @@ impl AgentCommandStore for MongoSandboxStore {
         after: u64,
         limit: usize,
     ) -> Result<layer2_core::sandbox::store::Page<AdmittedAgentCommand>, CommandLedgerError> {
-        command_review::page(self, agent, owner, after, limit).await
+        self.core()
+            .owner_command_review_page(agent, owner, after, limit)
+            .await
     }
 
     async fn response_source_matches(
