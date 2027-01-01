@@ -193,6 +193,7 @@ pub fn check_scoped_control_claim_read_rule() {
 }
 
 pub fn check_scoped_control_claim_runtime_rule() {
+    proof { reveal_strlit("boot"); reveal_strlit(""); }
     let exact = scoped_control_claim_runtime(Some(("handle", Some(7), Some("boot"))));
     let old = scoped_control_claim_runtime(Some(("handle", Some(0), Some("boot"))));
     let empty = scoped_control_claim_runtime(Some(("handle", Some(7), Some(""))));
