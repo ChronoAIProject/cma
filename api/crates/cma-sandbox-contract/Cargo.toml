@@ -8,10 +8,15 @@ publish.workspace = true
 [dependencies]
 cma-runtime-wire = { path = "../cma-runtime-wire" }
 agent-client-protocol-schema.workspace = true
+async-trait.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
@@ -558,4 +563,42 @@ items = [
     "runtime_retirement::RuntimeAllocationAbsence::new",
     "runtime_retirement::RuntimeAllocationAbsence::observation_versions",
     "runtime_retirement::RuntimeAllocationAbsence::original",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Share checkpoint archive storage and bounded inventory child contracts."
+items = [
+    "hosted", "hosted::checkpoint_store",
+    "hosted::checkpoint_store::MAX_CHECKPOINT_ARCHIVE_BYTES",
+    "hosted::checkpoint_store::CheckpointArchiveUpload",
+    "hosted::checkpoint_store::CheckpointArchiveUpload::object_reference",
+    "hosted::checkpoint_store::CheckpointArchiveUpload::sha256",
+    "hosted::checkpoint_store::CheckpointArchiveUpload::size_bytes",
+    "hosted::checkpoint_store::CheckpointArchiveUpload::chunks",
+    "hosted::checkpoint_store::CheckpointArchiveDownload",
+    "hosted::checkpoint_store::CheckpointArchiveDownload::object_reference",
+    "hosted::checkpoint_store::CheckpointArchiveDownload::sha256",
+    "hosted::checkpoint_store::CheckpointArchiveDownload::size_bytes",
+    "hosted::checkpoint_store::CheckpointArchiveDownload::chunks",
+    "hosted::checkpoint_store::CheckpointArchiveReceipt",
+    "hosted::checkpoint_store::CheckpointArchiveReceipt::object_reference",
+    "hosted::checkpoint_store::CheckpointArchiveReceipt::sha256",
+    "hosted::checkpoint_store::CheckpointArchiveReceipt::size_bytes",
+    "hosted::checkpoint_store::CheckpointArchiveStore",
+    "hosted::checkpoint_store::CheckpointArchiveStore::upload",
+    "hosted::checkpoint_store::CheckpointArchiveStore::download",
+    "hosted::checkpoint_store::CheckpointArchiveStoreFactory",
+    "hosted::checkpoint_store::CheckpointArchiveStoreFactory::for_sandbox",
+    "inventory_cursor", "inventory_cursor::InventoryCursor", "inventory_cursor::InventoryCursor::advance",
+    "inventory_cursor::Child", "inventory_cursor::Child::RouteList",
+    "inventory_cursor::Child::ClaimRead", "inventory_cursor::Child::AttachmentRead",
+    "inventory_cursor::Child::name", "inventory_cursor::request",
+    "inventory_cursor::timing_policy", "inventory_cursor::timing_policy::ChildObservation",
+    "inventory_cursor::timing_policy::ChildObservation::Pending",
+    "inventory_cursor::timing_policy::ChildObservation::TimedOut",
+    "inventory_cursor::timing_policy::ChildObservation::Returned",
+    "inventory_cursor::timing_policy::ChildObservation::Returned::0",
+    "inventory_cursor::timing_policy::inventory_child_status",
+    "inventory_cursor::timing_policy::INVENTORY_DEADLINE_NANOS",
 ]

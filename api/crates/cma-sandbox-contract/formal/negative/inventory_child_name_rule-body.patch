@@ -1,0 +1,7 @@
+--- a/src/inventory_cursor.rs
++++ b/src/inventory_cursor.rs
+@@ -32,3 +32,3 @@
+         match self {
+-            Self::RouteList => "route_list",
++            Self::RouteList => "claim_read",
+             Self::ClaimRead => "claim_read",

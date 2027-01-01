@@ -64,7 +64,7 @@ mod inspection_admission;
 pub mod runtime_request_audit;
 mod runtime_startup;
 pub use inspection_admission::{InspectionAdmission, InspectionRelease};
-mod inventory_cursor;
+use cma_sandbox_contract::inventory_cursor;
 use cma_runtime_wire::github_repository_scope;
 pub use inventory_cursor::InventoryCursor;
 pub mod ingress_budget;

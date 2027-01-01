@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use crate::error::Result;
+
 use tokio::sync::mpsc;
 
 /// Maximum archive accepted by the runtime contract: header, manifest, payload.
@@ -10,7 +12,7 @@ pub struct CheckpointArchiveUpload {
     pub object_reference: String,
     pub sha256: String,
     pub size_bytes: u64,
-    pub chunks: mpsc::Receiver<crate::Result<Vec<u8>>>,
+    pub chunks: mpsc::Receiver<Result<Vec<u8>>>,
 }
 
 /// A durable archive being streamed back toward a runtime.
@@ -18,7 +20,7 @@ pub struct CheckpointArchiveDownload {
     pub object_reference: String,
     pub sha256: String,
     pub size_bytes: u64,
-    pub chunks: mpsc::Receiver<crate::Result<Vec<u8>>>,
+    pub chunks: mpsc::Receiver<Result<Vec<u8>>>,
 }
 
 /// Proof returned only after an archive is durably committed.
@@ -35,12 +37,12 @@ pub trait CheckpointArchiveStore: Send + Sync {
     async fn upload(
         &self,
         archive: CheckpointArchiveUpload,
-    ) -> crate::Result<CheckpointArchiveReceipt>;
+    ) -> Result<CheckpointArchiveReceipt>;
 
-    async fn download(&self, object_reference: &str) -> crate::Result<CheckpointArchiveDownload>;
+    async fn download(&self, object_reference: &str) -> Result<CheckpointArchiveDownload>;
 }
 
 /// Produces an archive authority already confined to one validated sandbox.
 pub trait CheckpointArchiveStoreFactory: Send + Sync {
-    fn for_sandbox(&self, sandbox_id: &str) -> crate::Result<Arc<dyn CheckpointArchiveStore>>;
+    fn for_sandbox(&self, sandbox_id: &str) -> Result<Arc<dyn CheckpointArchiveStore>>;
 }

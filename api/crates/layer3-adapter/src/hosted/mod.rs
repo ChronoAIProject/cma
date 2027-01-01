@@ -73,7 +73,7 @@ mod capacity_recovery;
 pub use capacity_recovery::CapacityRecoveryNativeTransport;
 #[path = "channel_tools_binding.rs"]
 mod channel_tools;
-mod checkpoint_store;
+use cma_sandbox_contract::hosted::checkpoint_store;
 #[path = "context_goal_caller.rs"]
 mod context_goal;
 #[path = "control_correlation_bridge.rs"]

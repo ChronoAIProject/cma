@@ -808,3 +808,5 @@ pub fn check_reported_tool_exit_code_literals() {
 }
 
 mod metrics_export_client;
+
+mod inventory_cursor_client;

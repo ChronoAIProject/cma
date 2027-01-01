@@ -15,3 +15,6 @@ mod boundary {
     mod values;
     mod wire_port;
 }
+
+#[path = "boundary/inventory_cursor.rs"]
+mod inventory_cursor;

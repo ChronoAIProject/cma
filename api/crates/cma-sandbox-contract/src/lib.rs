@@ -20,6 +20,10 @@ pub mod error;
 pub mod file_read_diagnostics;
 pub mod home_finality;
 pub mod home_snapshot_job;
+pub mod hosted {
+    pub mod checkpoint_store;
+}
+pub mod inventory_cursor;
 pub mod native_authority;
 pub mod owner_protocol;
 pub mod provider_finality;
