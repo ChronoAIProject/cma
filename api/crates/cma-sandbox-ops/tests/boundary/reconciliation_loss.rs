@@ -2013,3 +2013,53 @@ fn orphan_custody_only_advances_after_the_final_page() {
         Some(Phase::Runtimes)
     );
 }
+
+#[tokio::test]
+async fn custody_read_checks_the_live_claim_only_for_a_readable_page() {
+    use cma_sandbox_ops::sandbox::reconciliation_loss_observation::read_orphan_custody_page;
+    use std::cell::RefCell;
+
+    let effects = RefCell::new(Vec::new());
+    let confirm_error = SandboxStoreError::Corrupt("claim read".to_owned());
+    let errors = super::retained_control::sandbox_store_errors_except_conflict()
+        .into_iter()
+        .chain([SandboxStoreError::Conflict]);
+    for error in errors {
+        let expected = match &error {
+            SandboxStoreError::Corrupt(_) => Ok(None),
+            _ => Err(error.clone()),
+        };
+        let result = read_orphan_custody_page(
+            async {
+                effects.borrow_mut().push("page");
+                Err::<u64, _>(error)
+            },
+            async { panic!("an unreadable page must not poll confirmation") },
+        )
+        .await;
+        assert_eq!(result, expected);
+        assert_eq!(effects.take(), ["page"]);
+    }
+    for (confirmation, expected) in [
+        (Ok(()), Ok(Some(41))),
+        (
+            Err(SandboxStoreError::Conflict),
+            Err(SandboxStoreError::Conflict),
+        ),
+        (Err(confirm_error.clone()), Err(confirm_error)),
+    ] {
+        let result = read_orphan_custody_page(
+            async {
+                effects.borrow_mut().push("page");
+                Ok(41)
+            },
+            async {
+                effects.borrow_mut().push("claim");
+                confirmation
+            },
+        )
+        .await;
+        assert_eq!(result, expected);
+        assert_eq!(effects.take(), ["page", "claim"]);
+    }
+}

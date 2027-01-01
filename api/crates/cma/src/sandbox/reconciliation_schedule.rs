@@ -1,6 +1,8 @@
 //! Binding refresh and retained maintenance share one serialized work budget.
 use super::*;
-use cma_sandbox_ops::sandbox::reconciliation_loss_observation::confirm_orphan_leader;
+use cma_sandbox_ops::sandbox::reconciliation_loss_observation::{
+    confirm_orphan_leader, read_orphan_custody_page,
+};
 use cma_sandbox_ops::sandbox::reconciliation_loss_rules::{
     binding_page_action, orphan_custody_page_end, reconciliation_entry, reconciliation_orphan_fence,
     reconciliation_orphan_member, reconciliation_placement_matches, reconciliation_rank_zero,
@@ -52,18 +54,18 @@ impl Sweep {
             .binding_publisher
             .as_ref()
             .ok_or(SandboxStoreError::Conflict)?;
-        let page = match source.store.orphan_custody_page(&self.custody_page).await {
-            Ok(page) => page,
-            Err(SandboxStoreError::Corrupt(_)) => {
-                tracing::warn!(parent: None, "global orphan cleanup withheld because durable custody is unreadable");
-                self.reset_orphan_inventory(false);
-                return Ok(0);
-            }
-            Err(error) => return Err(error),
-        };
         // Keep the last validated page on timeout. The scheduler discards
         // provider and record evidence together when authority changes.
-        reconciler.check_orphan_claim().await?;
+        let Some(page) = read_orphan_custody_page(
+            source.store.orphan_custody_page(&self.custody_page),
+            reconciler.check_orphan_claim(),
+        )
+        .await?
+        else {
+            tracing::warn!(parent: None, "global orphan cleanup withheld because durable custody is unreadable");
+            self.reset_orphan_inventory(false);
+            return Ok(0);
+        };
         let custody = self
             .orphan_custody
             .get_or_insert_with(OrphanCustody::default);

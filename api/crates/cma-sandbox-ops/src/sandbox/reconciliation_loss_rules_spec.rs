@@ -185,4 +185,14 @@ pub open spec fn orphan_custody_page_end_rule<Cursor>(
     &&& (phase == Some(crate::rules::Phase::Runtimes) <==> next is None)
 }
 
+pub open spec fn orphan_custody_read_rule<Page, Error>(
+    read: Result<Page, OrphanCustodyFailure<Error>>, result: Result<Option<Page>, Error>,
+) -> bool {
+    match result {
+        Ok(Some(page)) => read == Ok(page),
+        Ok(None) => read matches Err(OrphanCustodyFailure::Corrupt),
+        Err(error) => read == Err(OrphanCustodyFailure::Other(error)),
+    }
+}
+
 }

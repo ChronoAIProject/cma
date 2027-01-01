@@ -329,3 +329,21 @@ pub fn orphan_custody_page_end<Cursor>(next: &Option<Cursor>) -> Option<crate::r
         None
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum OrphanCustodyFailure<Error> {
+    Corrupt,
+    Other(Error),
+}
+
+// Rule — Retain the original readable custody, withhold corrupt custody, and return all other read errors.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures orphan_custody_read_rule(read, result)))]
+pub fn orphan_custody_read<Page, Error>(
+    read: Result<Page, OrphanCustodyFailure<Error>>,
+) -> Result<Option<Page>, Error> {
+    match read {
+        Ok(page) => Ok(Some(page)),
+        Err(OrphanCustodyFailure::Corrupt) => Ok(None),
+        Err(OrphanCustodyFailure::Other(error)) => Err(error),
+    }
+}

@@ -200,4 +200,11 @@ pub fn check_orphan_custody_page_end_rule(cursor: u64) {
     assert(partial == None && complete == Some(Phase::Runtimes)); // checks orphan_custody_page_end_rule with reconciliation_loss_client::check_orphan_custody_page_end_rule in reconciliation_loss::orphan_custody_only_advances_after_the_final_page
 }
 
+pub fn check_orphan_custody_read_rule(page: u64, error: u64) {
+    let readable = orphan_custody_read::<u64, u64>(Ok(page));
+    let corrupt = orphan_custody_read::<u64, u64>(Err(OrphanCustodyFailure::Corrupt));
+    let unavailable = orphan_custody_read::<u64, u64>(Err(OrphanCustodyFailure::Other(error)));
+    assert(readable == Ok(Some(page)) && corrupt == Ok(None) && unavailable == Err(error)); // checks orphan_custody_read_rule with reconciliation_loss_client::check_orphan_custody_read_rule in reconciliation_loss::custody_read_checks_the_live_claim_only_for_a_readable_page
+}
+
 }

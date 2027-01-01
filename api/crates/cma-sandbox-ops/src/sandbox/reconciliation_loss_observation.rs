@@ -332,3 +332,21 @@ pub async fn confirm_orphan_leader<Error, View>(
     reconciliation_confirmation(confirmed, ()).map_err(|()| conflict())?;
     reconciliation_confirmation(current_leader().is_some(), ()).map_err(|()| conflict())
 }
+
+// formal: blocked — Read the original custody page before confirming its live claim, and retain the page only after confirmation. | SandboxStoreError and awaited Store reads | orphan_custody_read | reconciliation_loss::custody_read_checks_the_live_claim_only_for_a_readable_page
+pub async fn read_orphan_custody_page<Page>(
+    read: impl Future<Output = Result<Page, SandboxStoreError>>,
+    confirm: impl Future<Output = Result<(), SandboxStoreError>>,
+) -> Result<Option<Page>, SandboxStoreError> {
+    use super::reconciliation_loss_rules::{orphan_custody_read, OrphanCustodyFailure};
+
+    let read = read.await.map_err(|error| match error {
+        SandboxStoreError::Corrupt(_) => OrphanCustodyFailure::Corrupt,
+        other => OrphanCustodyFailure::Other(other),
+    });
+    let page = orphan_custody_read(read)?;
+    if page.is_some() {
+        confirm.await?;
+    }
+    Ok(page)
+}
