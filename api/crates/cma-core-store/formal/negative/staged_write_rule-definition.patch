@@ -1,0 +1,9 @@
+--- a/src/retained_provider_readback/settlement_rules_spec.rs
++++ b/src/retained_provider_readback/settlement_rules_spec.rs
+@@ -6,5 +6,5 @@
+     match step {
+         StagedWrite::Commit(value) => staged == Ok::<Confirmed<T>, E>(Confirmed::Applied(value)),
+-        StagedWrite::Abort(kept) => kept == staged && !(staged is Ok && staged->Ok_0 is Applied),
++        StagedWrite::Abort(kept) => !(staged is Ok && staged->Ok_0 is Applied),
+     }
+ }

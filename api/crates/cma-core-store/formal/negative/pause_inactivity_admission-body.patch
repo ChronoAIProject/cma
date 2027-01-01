@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/pause_source.rs
++++ b/src/sandbox_transactions/pause_source.rs
+@@ -46,3 +46,3 @@
+         (Some(requested_at), Some(eligible_at)) => {
+-            eligible_at <= requested_at && always_on != Some(true)
++            eligible_at < requested_at && always_on != Some(true)
+         }

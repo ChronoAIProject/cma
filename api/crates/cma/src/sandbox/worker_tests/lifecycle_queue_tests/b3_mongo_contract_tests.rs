@@ -38,9 +38,24 @@ async fn retained_worker_for(
     adapter: Arc<dyn SandboxAdapter>,
     holder: &str,
 ) -> Arc<SandboxWorker> {
+    retained_worker_with_funding(
+        store,
+        adapter,
+        holder,
+        Arc::new(crate::sandbox::funding::NoopFundingAdapter),
+    )
+    .await
+}
+
+pub(super) async fn retained_worker_with_funding(
+    store: Arc<MongoSandboxStore>,
+    adapter: Arc<dyn SandboxAdapter>,
+    holder: &str,
+    funding: Arc<dyn crate::sandbox::funding::SandboxFundingAdapter>,
+) -> Arc<SandboxWorker> {
     let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
     let registry = Arc::new(LiveAgentRegistry::default());
-    SandboxWorker::new(
+    SandboxWorker::new_with_funding(
         SandboxWorkerDependencies {
             store: store.clone(),
             adapter,
@@ -51,6 +66,7 @@ async fn retained_worker_for(
             registry: registry.clone(),
         },
         SandboxWorkerConfig::new(holder, "test", runtime_image(), harness.policy),
+        funding,
     )
 }
 
@@ -300,6 +316,8 @@ async fn native_lifecycle_sweep_respects_active_lease_and_rejects_stale_completi
     let receiver: Arc<dyn SandboxReceiverCustody> = Arc::new(PauseSuccessorReceiver {
         store: store.clone(),
         previous: stale.clone(),
+        predecessor_member: other,
+        successor_member: "fixture-member",
     });
     let effects = retained_effects(&worker, store.clone(), adapter.clone(), custody.clone()).await;
     let previous_effects =
@@ -345,6 +363,8 @@ async fn native_lifecycle_sweep_respects_active_lease_and_rejects_stale_completi
 struct PauseSuccessorReceiver {
     store: Arc<MongoSandboxStore>,
     previous: crate::sandbox::worker::fenced_timeout::OperationContext,
+    predecessor_member: &'static str,
+    successor_member: &'static str,
 }
 
 #[async_trait::async_trait]
@@ -364,8 +384,8 @@ impl crate::sandbox::worker::SandboxReceiverCustody for PauseSuccessorReceiver {
         };
         use layer3_adapter::wire::v4::RuntimeIdentity;
 
-        assert_eq!(scope.member_instance_id, "fixture-member");
-        assert_eq!(self.previous.lease.owner_member, "fixture-previous-member");
+        assert_eq!(scope.member_instance_id, self.successor_member);
+        assert_eq!(self.previous.lease.owner_member, self.predecessor_member);
         assert_eq!(claim.lease.owner_member, scope.member_instance_id);
         assert_eq!(claim.owner_epoch, self.previous.owner_epoch + 1);
         assert_eq!(claim.lease.op_id, self.previous.lease.op_id);
@@ -996,6 +1016,203 @@ async fn cancel_pause_reuses_live_runtime_and_releases_exact_hold_after_restart_
     let observed = cancel_pause_observation().await;
     let restarted = cancel_pause_restart(observed).await;
     cancel_pause_readback(restarted).await;
+}
+
+const PAUSE_ROLLBACK_PEER: &str = "CMA_TEST_PAUSE_ROLLBACK_PEER";
+const PAUSE_ROLLBACK_DATABASE: &str = "CMA_TEST_PAUSE_ROLLBACK_DATABASE";
+const PAUSE_ROLLBACK_SANDBOX: &str = "CMA_TEST_PAUSE_ROLLBACK_SANDBOX";
+
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set and a peer CMA test executable"]
+async fn mixed_version_pause_rollback() {
+    use crate::sandbox::worker::fenced_timeout::Outcome;
+    use layer2_core::sandbox::agent_io::{AgentCommandStore, AgentResponseStatus};
+
+    let peer = std::fs::canonicalize(std::env::var_os(PAUSE_ROLLBACK_PEER).unwrap()).unwrap();
+    assert_ne!(
+        peer,
+        std::env::current_exe().unwrap().canonicalize().unwrap()
+    );
+    let observed = cancel_pause_observation().await;
+    let sandbox = &observed.active.id;
+    let events_before = observed.store.sandbox_events(sandbox, 0, 20).await.unwrap();
+    let successor_test = format!(
+        "{}::resume_mixed_version_pause_rollback",
+        module_path!().trim_start_matches("cma::"),
+    );
+    let mut successor = tokio::process::Command::new(peer);
+    successor
+        .args(["--ignored", "--exact", &successor_test, "--nocapture"])
+        .env(PAUSE_ROLLBACK_DATABASE, &observed.database)
+        .env(PAUSE_ROLLBACK_SANDBOX, sandbox.as_str())
+        .env("CHRONO_TEST_MONGODB_URI", &observed.uri)
+        .kill_on_drop(true);
+    let outcome = tokio::time::timeout(Duration::from_secs(50), successor.output())
+        .await
+        .expect("peer must complete after the predecessor's lease expires")
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&outcome.stdout);
+    assert!(
+        outcome.status.success() && stdout.contains("mixed-version successor published"),
+        "peer failed: {stdout}\n{}",
+        String::from_utf8_lossy(&outcome.stderr)
+    );
+    print!("{stdout}");
+
+    let store = &observed.store;
+    let restored = store.get_sandbox(sandbox).await.unwrap().unwrap();
+    assert_eq!(restored.status, SandboxStatus::Active);
+    assert_eq!(restored.runtime, observed.active.runtime);
+    assert_eq!(restored.lifecycle.home, observed.active.lifecycle.home);
+    let live = store.get_agent(&observed.live.id).await.unwrap().unwrap();
+    assert_eq!(live.status, AgentStatus::Ready);
+    assert_eq!(
+        live.conversation.conversation_id,
+        observed.live.conversation.conversation_id
+    );
+    for agent in &observed.terminal_agents {
+        assert_eq!(
+            store.get_agent(&agent.id).await.unwrap().as_ref(),
+            Some(agent)
+        );
+    }
+    let released = store
+        .get_command(&observed.command.receipt.envelope.command_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(released.status, AgentResponseStatus::Queued);
+    assert_eq!(released.receipt, observed.command.receipt);
+    assert_eq!(released.queue_deadline, observed.command.queue_deadline);
+
+    let custody = Arc::new(
+        MongoSandboxStore::retained_revive_fixture_custody(&observed.client, &observed.database)
+            .await,
+    );
+    let predecessor = retained_worker(store.clone(), observed.adapter.clone()).await;
+    let effects = retained_effects(&predecessor, store.clone(), observed.adapter, custody).await;
+    assert_eq!(
+        admitted_effect(&predecessor, store, &observed.operation, &effects)
+            .await
+            .unwrap(),
+        Outcome::StaleFence,
+    );
+    assert_eq!(store.get_sandbox(sandbox).await.unwrap(), Some(restored));
+    let events = store.sandbox_events(sandbox, 0, 20).await.unwrap();
+    assert_eq!(&events[..events_before.len()], events_before.as_slice());
+    let terminal = events[events_before.len()..].iter().filter(|event| {
+        matches!(
+            event.kind,
+            SandboxEventKind::StatusChanged {
+                from: SandboxStatus::Pausing,
+                to: SandboxStatus::Active,
+            }
+        )
+    });
+    assert_eq!(terminal.count(), 1);
+    observed
+        .client
+        .database(&observed.database)
+        .drop()
+        .await
+        .unwrap();
+    println!("mixed-version predecessor confirmed one terminal event");
+}
+
+#[tokio::test]
+#[ignore = "subprocess of mixed_version_pause_rollback"]
+async fn resume_mixed_version_pause_rollback() {
+    use crate::agent_manager::shard_router::DispatchRouting;
+    use crate::sandbox::scoped_sandbox_effects::SandboxReceiver;
+    use crate::sandbox::worker::SandboxReceiverCustody;
+    use mongodb::bson;
+
+    let database = std::env::var(PAUSE_ROLLBACK_DATABASE).unwrap();
+    assert!(database.starts_with("b3_pause_cancel_"));
+    let sandbox = SandboxId(std::env::var(PAUSE_ROLLBACK_SANDBOX).unwrap());
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
+    let prior = store
+        .read_admitted_sandbox_operation(&sandbox, layer2_core::sandbox_shard_id(sandbox.as_str()))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(prior.lease.phase, OpExecPhase::FencingRollback);
+    let rows = client
+        .database(&database)
+        .collection::<Document>("sandboxes");
+    let filter = doc! { "_id": sandbox.as_str() };
+    let row = rows.find_one(filter.clone()).await.unwrap().unwrap();
+    let permit = row.get("op_runtime_transition_permit").unwrap().clone();
+    let expected: layer3_adapter::RuntimeTransitionPermit =
+        bson::deserialize_from_bson(permit).unwrap();
+    assert_eq!(
+        expected.operation_id,
+        prior
+            .keys()
+            .supervisor_operation_key("pause.suspend")
+            .as_str()
+    );
+    let current = store.get_sandbox(&sandbox).await.unwrap().unwrap();
+    let adapter = Arc::new(RetainedRuntimeObservation::default());
+    *adapter.cancellation_boot.lock().unwrap() = current.runtime.as_ref().unwrap().boot_id.clone();
+
+    let member = "fixture-pause-successor";
+    let worker = retained_worker_for(store.clone(), adapter.clone(), member).await;
+    let custody =
+        Arc::new(MongoSandboxStore::retained_revive_fixture_custody(&client, &database).await);
+    let effects = retained_effects(&worker, store.clone(), adapter.clone(), custody).await;
+    let receiver: Arc<dyn SandboxReceiverCustody> = Arc::new(PauseSuccessorReceiver {
+        store: store.clone(),
+        previous: prior.clone(),
+        predecessor_member: "fixture-member",
+        successor_member: member,
+    });
+    worker
+        .install_scoped_operations(store.clone(), SandboxReceiver(receiver), effects)
+        .unwrap();
+    let routing = DispatchRouting::fixture_for(member);
+    let phases = store.sandbox_phases("pausing");
+    tokio::time::timeout(Duration::from_secs(35), async {
+        while phases.server_time_ms().await.unwrap() < prior.lease.lease_until_ms {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(
+            worker
+                .run_due_in(SystemTime::now(), &routing)
+                .await
+                .unwrap(),
+            1
+        );
+    })
+    .await
+    .expect("ordinary due sweep must recover rollback without a wake");
+    assert_eq!(
+        adapter.fenced_permit.lock().unwrap().as_ref(),
+        Some(&expected)
+    );
+    assert_eq!(adapter.suspend_calls(), 0);
+    let after = rows.find_one(filter).await.unwrap().unwrap();
+    let lease = after.get_document("op_lease").unwrap();
+    let fence = i64::try_from(prior.lease.op_fence + 1).unwrap();
+    assert_eq!(lease.get_i64("op_fence").unwrap(), fence);
+    assert_eq!(lease.get_str("owner_member").unwrap(), member);
+    assert_eq!(lease.get_str("op_id").unwrap(), prior.lease.op_id);
+    assert_eq!(
+        lease.get_i64("deadline_at_ms").unwrap(),
+        prior.lease.deadline_at_ms
+    );
+    let receipt = after.get_document("op_terminal_result").unwrap();
+    assert_eq!(receipt.get_i64("op_fence").unwrap(), fence);
+    assert_eq!(
+        worker
+            .run_due_in(SystemTime::now(), &routing)
+            .await
+            .unwrap(),
+        0
+    );
+    println!("mixed-version successor published under fence {fence}");
 }
 
 /// The admitted Pause, its held command and R1, recorded before the restart.

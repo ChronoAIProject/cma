@@ -1,0 +1,8 @@
+--- a/src/retained_provider_readback/revive_readback_rules_spec.rs
++++ b/src/retained_provider_readback/revive_readback_rules_spec.rs
+@@ -82,4 +82,4 @@
+ ) -> bool {
+     let renewed = expected is Some && current is Some && lease_renews_rule(expected->0, current->0, true);
+-    compared == (if renewed { current } else { expected })
++    compared == current || !renewed && compared == expected
+ }
