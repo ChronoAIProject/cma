@@ -74,27 +74,6 @@ pub open spec fn release_fields(text: Seq<u8>, delimiter: u8, head: Seq<u8>, tai
     }
 }
 
-proof fn lemma_release_fields_unique(
-    text: Seq<u8>, delimiter: u8, first: Seq<u8>, first_tail: Option<Seq<u8>>,
-    second: Seq<u8>, second_tail: Option<Seq<u8>>,
-)
-    requires release_fields(text, delimiter, first, first_tail),
-        release_fields(text, delimiter, second, second_tail),
-    ensures first == second, first_tail == second_tail,
-{
-    if first_tail is Some && second_tail is Some {
-        if first.len() < second.len() {
-            assert(text[first.len() as int] != delimiter);
-        } else if second.len() < first.len() {
-            assert(text[second.len() as int] != delimiter);
-        }
-    } else if first_tail is Some {
-        assert(text.contains(delimiter));
-    } else if second_tail is Some {
-        assert(text.contains(delimiter));
-    }
-}
-
 pub open spec fn release_stamp_text_rule(version: Seq<u8>, valid: bool) -> bool {
     valid == (exists|release: Seq<u8>, core: Seq<u8>, pre: Option<Seq<u8>>, meta: Option<Seq<u8>>|
         #![trigger release_fields(version, 43, release, meta), release_fields(release, 45, core, pre)]

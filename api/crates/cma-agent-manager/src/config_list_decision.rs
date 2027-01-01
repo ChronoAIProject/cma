@@ -16,7 +16,7 @@ pub fn config_comma_fields(raw: &str) -> Vec<String> {
     let mut fields = Vec::new();
     let mut field = String::new();
     #[cfg(verus_keep_ghost)]
-    proof_decl! { let ghost mut seen = 0int; }
+    ::vstd::prelude::proof_decl! { let ghost mut seen = 0int; }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant 0 <= seen <= raw@.len(),
             chars.remaining() == raw@.skip(seen),
@@ -29,15 +29,15 @@ pub fn config_comma_fields(raw: &str) -> Vec<String> {
     loop {
         let Some(ch) = chars.next() else {
             #[cfg(verus_keep_ghost)]
-            proof! { assert(chars.remaining().len() == 0); }
+            ::vstd::prelude::proof! { assert(chars.remaining().len() == 0); }
             break;
         };
         if ch == ',' {
             #[cfg(verus_keep_ghost)]
-            proof_decl! { let ghost previous = fields@; }
+            ::vstd::prelude::proof_decl! { let ghost previous = fields@; }
             fields.push(field);
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
                 reveal_with_fuel(comma_terminated_fields, 2);
                 assert(fields@.drop_last() =~= previous);
             }
@@ -46,7 +46,7 @@ pub fn config_comma_fields(raw: &str) -> Vec<String> {
             field.push(ch);
         }
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             assert(ch == raw@[seen]);
             assert(raw@.take(seen + 1) =~= raw@.take(seen).push(ch));
             assert(chars.remaining() =~= raw@.skip(seen + 1));
@@ -54,10 +54,10 @@ pub fn config_comma_fields(raw: &str) -> Vec<String> {
         }
     }
     #[cfg(verus_keep_ghost)]
-    proof_decl! { let ghost previous = fields@; }
+    ::vstd::prelude::proof_decl! { let ghost previous = fields@; }
     fields.push(field);
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         reveal_with_fuel(comma_terminated_fields, 2);
         assert(fields@.drop_last() =~= previous);
         assert(comma_terminated_fields(fields@) =~= raw@.push(','));
@@ -73,7 +73,7 @@ pub fn config_nonblank(raw: &str) -> Option<String> {
     let mut token = String::new();
     let mut trailing = String::new();
     #[cfg(verus_keep_ghost)]
-    proof_decl! { let ghost mut low = 0int; let ghost mut high = 0int; let ghost mut index = 0int; }
+    ::vstd::prelude::proof_decl! { let ghost mut low = 0int; let ghost mut high = 0int; let ghost mut index = 0int; }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant 0 <= low <= high <= index <= raw@.len(),
             chars.remaining() == raw@.skip(index),
@@ -89,15 +89,15 @@ pub fn config_nonblank(raw: &str) -> Option<String> {
     loop {
         let Some(ch) = chars.next() else {
             #[cfg(verus_keep_ghost)]
-            proof! { assert(chars.remaining().len() == 0); }
+            ::vstd::prelude::proof! { assert(chars.remaining().len() == 0); }
             break;
         };
         #[cfg(verus_keep_ghost)]
-        proof! { assert(raw@[index] == ch); }
+        ::vstd::prelude::proof! { assert(raw@[index] == ch); }
         if ch.is_whitespace() {
             if token.is_empty() {
                 #[cfg(verus_keep_ghost)]
-                proof! { low = index + 1; high = index + 1; }
+                ::vstd::prelude::proof! { low = index + 1; high = index + 1; }
             } else {
                 trailing.push(ch);
             }
@@ -106,10 +106,10 @@ pub fn config_nonblank(raw: &str) -> Option<String> {
             token.push(ch);
             trailing.clear();
             #[cfg(verus_keep_ghost)]
-            proof! { high = index + 1; }
+            ::vstd::prelude::proof! { high = index + 1; }
         }
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             assert(chars.remaining() =~= raw@.skip(index + 1));
             assert(token@ =~= raw@.subrange(low, high));
             assert(trailing@ =~= raw@.subrange(high, index + 1));
@@ -120,7 +120,7 @@ pub fn config_nonblank(raw: &str) -> Option<String> {
         None
     } else {
         #[cfg(verus_keep_ghost)]
-        proof! { assert(raw@.subrange(low, high).len() == token@.len()); }
+        ::vstd::prelude::proof! { assert(raw@.subrange(low, high).len() == token@.len()); }
         Some(token)
     }
 }
@@ -133,7 +133,7 @@ pub fn config_tokens(raw: &str) -> Vec<String> {
     let fields = config_comma_fields(raw);
     if raw.is_empty() {
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             reveal_with_fuel(comma_terminated_fields, 3);
             reveal_with_fuel(filtered_config_fields, 2);
             assert(raw@.len() == 0);
@@ -160,12 +160,12 @@ pub fn config_tokens(raw: &str) -> Vec<String> {
         let field = fields[position].as_str();
         let token = config_nonblank(field);
         #[cfg(verus_keep_ghost)]
-        proof_decl! { let ghost prior = tokens@; let ghost observed = token; }
+        ::vstd::prelude::proof_decl! { let ghost prior = tokens@; let ghost observed = token; }
         if let Some(token) = token {
             tokens.push(token);
         }
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             let prefix = fields@.take(position as int);
             let next = fields@.take(position + 1);
             assert(next.drop_last() =~= prefix);
@@ -183,7 +183,7 @@ pub fn config_tokens(raw: &str) -> Vec<String> {
         position += 1;
     }
     #[cfg(verus_keep_ghost)]
-    proof! { assert(fields@.take(position as int) =~= fields@); }
+    ::vstd::prelude::proof! { assert(fields@.take(position as int) =~= fields@); }
     tokens
 }
 
@@ -212,7 +212,29 @@ pub fn service_list<'a>(tokens: &[&'a str]) -> ServiceList<'a> {
     }
     let distinct = sorted_unique_config_tokens(tokens);
     #[cfg(verus_keep_ghost)]
-    proof! { crate::config_token_order::lemma_strict_token_count(distinct@); }
+    ::vstd::prelude::proof! {
+        use crate::config_token_order::{config_token_less, config_token_precedes_at};
+        use vstd::string::StringSliceAdditionalSpecFns;
+
+        proof fn lemma_strict_token_count(tokens: Seq<&str>)
+            requires tokens_strictly_ascending(tokens),
+            ensures token_values(tokens).len() == tokens.len(),
+        {
+            let values = tokens.map_values(|value: &str| value.spec_bytes());
+            assert forall|i: int, j: int| #![trigger values[i], values[j]]
+                0 <= i < values.len() && 0 <= j < values.len() && i != j
+                implies values[i] != values[j] by {
+                assert(values[i] == tokens[i].spec_bytes());
+                assert(values[j] == tokens[j].spec_bytes());
+                let (lo, hi) = if i < j { (i, j) } else { (j, i) };
+                assert(config_token_less(tokens[lo].spec_bytes(), tokens[hi].spec_bytes()));
+                let cut = choose|cut: int| #[trigger] config_token_precedes_at(values[lo], values[hi], cut);
+                assert(values[lo] != values[hi]);
+            };
+            values.unique_seq_to_set();
+        }
+        lemma_strict_token_count(distinct@);
+    }
     if !service_id_count_valid(distinct.len()) {
         return ServiceList::Count;
     }

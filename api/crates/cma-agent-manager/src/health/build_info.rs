@@ -20,7 +20,7 @@ pub struct BuildInfo {
 }
 
 impl BuildInfo {
-    // formal: core — Split supplied stamp components, validate their grammar, and preserve the original fields. | build_stamp_decision::build_stamp_valid
+    // formal: open — Prove how version and revision checks are combined before publishing the supplied stamp. | build_stamp_rule
     pub fn from_stamp(
         version: Option<&'static str>,
         source_sha: Option<&'static str>,

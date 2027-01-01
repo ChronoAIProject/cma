@@ -74,7 +74,7 @@ pub use startup_timing_decision::{startup_phase_advances, startup_phase_drop, st
 pub use config::startup_schema::select_mode as select_startup_schema_mode;
 
 pub use process_admission_decision::{
-    admission_cohort_entries_valid, bot_father_plan, comma_count, lemma_comma_count_matches_multiset,
+    admission_cohort_entries_valid, bot_father_plan, comma_count,
     public_owner_limit, split_admission_cohort, BotFatherPlan,
 };
 

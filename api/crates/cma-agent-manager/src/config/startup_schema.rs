@@ -28,7 +28,7 @@ impl StartupSchemaMode {
     }
 
     // Rule — Identify Observe and Enforce with their exact readiness labels.
-    #[cfg_attr(verus_keep_ghost, verus_spec(label => ensures startup_schema_label_rule(self, label)))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_schema_label_rule(self, result)))]
     pub fn label(self) -> &'static str {
         match self {
             Self::Observe => "observe",

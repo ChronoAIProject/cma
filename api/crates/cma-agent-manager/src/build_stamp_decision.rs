@@ -170,7 +170,28 @@ pub fn release_stamp_text_valid(version: &[u8]) -> bool {
     };
     let valid = release_version_valid(valid_core, valid_pre, valid_meta);
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
+        proof fn lemma_release_fields_unique(
+            text: Seq<u8>, delimiter: u8, first: Seq<u8>, first_tail: Option<Seq<u8>>,
+            second: Seq<u8>, second_tail: Option<Seq<u8>>,
+        )
+            requires release_fields(text, delimiter, first, first_tail),
+                release_fields(text, delimiter, second, second_tail),
+            ensures first == second, first_tail == second_tail,
+        {
+            if first_tail is Some && second_tail is Some {
+                if first.len() < second.len() {
+                    assert(text[first.len() as int] != delimiter);
+                } else if second.len() < first.len() {
+                    assert(text[second.len() as int] != delimiter);
+                }
+            } else if first_tail is Some {
+                assert(text.contains(delimiter));
+            } else if second_tail is Some {
+                assert(text.contains(delimiter));
+            }
+        }
+
         let pre = match prerelease { Some(part) => Some(part@), None => None };
         let meta = match metadata { Some(part) => Some(part@), None => None };
         assert(release_fields(version@, 43, release@, meta));
@@ -204,7 +225,7 @@ pub fn first_release_delimiter(input: &[u8], delimiter: u8) -> (&[u8], Option<&[
             let (head, rest) = input.split_at(index);
             let (_, suffix) = rest.split_at(1);
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
                 assert(suffix@ =~= input@.skip(index as int + 1));
             }
             return (head, Some(suffix));
