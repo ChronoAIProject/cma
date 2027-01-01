@@ -121,4 +121,23 @@ pub open spec fn relay_peer_refusal_rule(
     }
 }
 
+pub open spec fn relay_typed_peer_refusal_rule(
+    reports_write: bool, reports_read: bool, reason: PeerRefusalEvidence,
+    draining: Option<bool>, result: PeerRefusalPlan,
+) -> bool {
+    let (write_change, read_change, ready_failure) = match reason {
+        PeerRefusalEvidence::SignedTokenMismatch => (true, true, false),
+        PeerRefusalEvidence::OwnerResolution(refusal) => match refusal {
+            Refusal::OwnerMissing | Refusal::OwnerMemberUnavailable => (true, true, false),
+            Refusal::AuthorityChanged(check) => (true,
+                check == AuthorityCheck::LeaseDeadline || check == AuthorityCheck::LocalAuthorityUnavailable
+                    || check == AuthorityCheck::ResolvedAuthorityCurrent || check == AuthorityCheck::ResolvedOwnerToken,
+                false),
+            Refusal::CoordinatorNotReady => (false, false, true),
+            _ => (false, false, false),
+        },
+    };
+    relay_peer_refusal_rule(reports_write, reports_read, write_change, read_change, ready_failure, draining, result)
+}
+
 }

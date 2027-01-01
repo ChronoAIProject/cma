@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission.rs
++++ b/src/relay_http_admission.rs
+@@ -305,3 +305,3 @@
+         PeerRefusalEvidence::OwnerResolution(refusal) => (
+-            matches!(refusal, Refusal::OwnerMissing | Refusal::OwnerMemberUnavailable | Refusal::AuthorityChanged(_)),
++            matches!(refusal, Refusal::OwnerMissing | Refusal::AuthorityChanged(_)),
+             matches!(refusal,

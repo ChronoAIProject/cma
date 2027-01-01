@@ -126,3 +126,25 @@ fn an_owner_lost_write_receipt_precedes_the_read_receipt() {
     let failure = relay_peer_refusal(true, true, false, false, true, Some(false));
     assert!(write == PeerRefusalPlan::WriteReceipt && read == PeerRefusalPlan::ReadReceipt && observe == PeerRefusalPlan::CheckDraining && draining == PeerRefusalPlan::ReadReceipt && failure == PeerRefusalPlan::Ordinary);
 }
+
+#[test]
+fn read_and_write_handoff_use_the_actual_refusal() {
+    use cma_conversation_service::relay_diagnostics::{AuthorityCheck, Refusal};
+    use PeerRefusalEvidence::{OwnerResolution, SignedTokenMismatch};
+    let lookup = relay_typed_peer_refusal(true, true, OwnerResolution(Refusal::OwnerLookupUnavailable), None);
+    let missing = relay_typed_peer_refusal(true, true, OwnerResolution(Refusal::OwnerMemberUnavailable), None);
+    let write_only = OwnerResolution(Refusal::AuthorityChanged(AuthorityCheck::ControlDestination));
+    let write = relay_typed_peer_refusal(true, true, write_only, None);
+    let read = relay_typed_peer_refusal(false, true, write_only, None);
+    let changed = relay_typed_peer_refusal(false, true, OwnerResolution(Refusal::AuthorityChanged(AuthorityCheck::LeaseDeadline)), None);
+    let not_ready = OwnerResolution(Refusal::CoordinatorNotReady);
+    let observe = relay_typed_peer_refusal(true, true, not_ready, None);
+    let draining = relay_typed_peer_refusal(true, true, not_ready, Some(true));
+    let active = relay_typed_peer_refusal(true, true, not_ready, Some(false));
+    let signed = relay_typed_peer_refusal(false, true, SignedTokenMismatch, None);
+    assert!(lookup == PeerRefusalPlan::Ordinary && missing == PeerRefusalPlan::WriteReceipt
+        && write == PeerRefusalPlan::WriteReceipt && read == PeerRefusalPlan::Ordinary
+        && changed == PeerRefusalPlan::ReadReceipt && observe == PeerRefusalPlan::CheckDraining
+        && draining == PeerRefusalPlan::ReadReceipt && active == PeerRefusalPlan::Ordinary
+        && signed == PeerRefusalPlan::ReadReceipt);
+}

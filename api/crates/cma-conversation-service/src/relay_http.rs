@@ -3,9 +3,9 @@ use crate::relay_authentication::{Authentication, Proof, RelayAuthenticationHost
 use crate::relay_capacity as capacity;
 use crate::relay_diagnostics::{AuthorityCheck, RecoveryTrigger, Refusal};
 use crate::relay_http_admission::{
-    DrainRead, FileOwnerPlan, PeerRefusalPlan, PublicAccessPlan, RelayIngress, WriteReport,
+    DrainRead, FileOwnerPlan, PeerRefusalEvidence, PeerRefusalPlan, PublicAccessPlan, RelayIngress, WriteReport,
     relay_browser_proof, relay_control_allowed, relay_file_owner, relay_handoff_drain,
-    relay_ingress, relay_keep_body, relay_local_environment, relay_peer_refusal,
+    relay_ingress, relay_keep_body, relay_local_environment, relay_typed_peer_refusal,
     relay_public_access, relay_public_needs_owner, relay_reject_missing_agent,
     relay_settings_deadline, relay_write_handoff, relay_write_report,
 };
@@ -419,29 +419,13 @@ async fn route_request_inner<Host: RelayHttpHost>(
         let destination = match destination {
             Ok(value) => value,
             Err(reason) => {
-                let owner_lost = matches!(
-                    reason,
-                    Refusal::OwnerMissing
-                        | Refusal::OwnerMemberUnavailable
-                        | Refusal::AuthorityChanged(_)
-                );
-                let read_changed = read_destination_changed(reason);
-                let not_ready = matches!(reason, Refusal::CoordinatorNotReady);
-                let plan = relay_peer_refusal(
-                    reports_write,
-                    reports_handoff,
-                    owner_lost,
-                    read_changed,
-                    not_ready,
-                    None,
-                );
+                let evidence = PeerRefusalEvidence::OwnerResolution(reason);
+                let plan = relay_typed_peer_refusal(reports_write, reports_handoff, evidence, None);
                 let plan = if plan == PeerRefusalPlan::CheckDraining {
-                    relay_peer_refusal(
+                    relay_typed_peer_refusal(
                         reports_write,
                         reports_handoff,
-                        owner_lost,
-                        read_changed,
-                        not_ready,
+                        evidence,
                         Some(relay.coordinator().is_draining()),
                     )
                 } else {
@@ -471,8 +455,12 @@ async fn route_request_inner<Host: RelayHttpHost>(
             route,
         ) {
             let reason = Refusal::AuthorityChanged(AuthorityCheck::SignedOwnerToken);
-            return match relay_peer_refusal(reports_write, reports_handoff, true, true, false, None)
-            {
+            return match relay_typed_peer_refusal(
+                reports_write,
+                reports_handoff,
+                PeerRefusalEvidence::SignedTokenMismatch,
+                None,
+            ) {
                 PeerRefusalPlan::WriteReceipt => file_write::refusal(
                     unavailable_with(diagnostic.as_ref(), reason),
                     relay.authentication().write_not_entered_tag(raw.as_bytes()),

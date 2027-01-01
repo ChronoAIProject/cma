@@ -3285,6 +3285,8 @@ items = [
     "relay_http_admission::relay_write_report",
     "relay_http_admission::PeerRefusalPlan",
     "relay_http_admission::relay_peer_refusal",
+    "relay_http_admission::PeerRefusalEvidence",
+    "relay_http_admission::relay_typed_peer_refusal",
 ]
 
 [[package.metadata.cma.does]]

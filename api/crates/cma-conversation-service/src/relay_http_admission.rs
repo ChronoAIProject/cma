@@ -1,5 +1,7 @@
 //! Public admission and custody checks around the relay's native effects.
 
+use crate::relay_diagnostics::{AuthorityCheck, Refusal};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -281,4 +283,33 @@ pub fn relay_peer_refusal(
         }
     }
     PeerRefusalPlan::Ordinary
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum PeerRefusalEvidence {
+    OwnerResolution(Refusal),
+    SignedTokenMismatch,
+}
+
+// Rule — A signed owner mismatch may report either handoff, while an owner lookup refusal must match its receipt's narrower evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures relay_typed_peer_refusal_rule(reports_write, reports_read, reason, draining, result)))]
+pub fn relay_typed_peer_refusal(
+    reports_write: bool,
+    reports_read: bool,
+    reason: PeerRefusalEvidence,
+    draining: Option<bool>,
+) -> PeerRefusalPlan {
+    let (owner_lost, read_changed, not_ready) = match reason {
+        PeerRefusalEvidence::SignedTokenMismatch => (true, true, false),
+        PeerRefusalEvidence::OwnerResolution(refusal) => (
+            matches!(refusal, Refusal::OwnerMissing | Refusal::OwnerMemberUnavailable | Refusal::AuthorityChanged(_)),
+            matches!(refusal,
+                Refusal::OwnerMissing | Refusal::OwnerMemberUnavailable
+                | Refusal::AuthorityChanged(AuthorityCheck::LeaseDeadline | AuthorityCheck::LocalAuthorityUnavailable
+                    | AuthorityCheck::ResolvedAuthorityCurrent | AuthorityCheck::ResolvedOwnerToken)),
+            matches!(refusal, Refusal::CoordinatorNotReady),
+        ),
+    };
+    relay_peer_refusal(reports_write, reports_read, owner_lost, read_changed, not_ready, draining)
 }

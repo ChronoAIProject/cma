@@ -1,0 +1,6 @@
+--- a/src/relay_http_admission_spec.rs
++++ b/src/relay_http_admission_spec.rs
+@@ -140,2 +140,3 @@
+     relay_peer_refusal_rule(reports_write, reports_read, write_change, read_change, ready_failure, draining, result)
++        || relay_peer_refusal_rule(reports_write, reports_read, write_change, write_change, ready_failure, draining, result)
+ }
