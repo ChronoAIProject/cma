@@ -145,13 +145,13 @@ fn access_filter(live: Document, pin: &AccessPin<'_>) -> Document {
 fn repository_filter(mut live: Document, guard: [Option<RepositoryField<Bson>>; 5]) -> Document {
     let mut terms = vec![live.remove("$expr").unwrap_or(Bson::Boolean(true))];
     for RepositoryField { path, values } in guard.into_iter().flatten() {
+        let field = format!("${path}");
         let accepted = values.into_iter().flatten().map(|value| match value {
-            PinValue::Absent => Bson::Null,
-            PinValue::Text(text) => doc! {"$literal": text}.into(),
-            PinValue::Stored(pin) => doc! {"$literal": pin}.into(),
+            PinValue::Absent => doc! {"$in": [{"$type": &field}, ["missing", "null"]]},
+            PinValue::Text(text) => doc! {"$eq": [&field, {"$literal": text}]},
+            PinValue::Stored(pin) => doc! {"$eq": [&field, {"$literal": pin}]},
         });
-        let stored = doc! {"$ifNull": [format!("${path}"), Bson::Null]};
-        terms.push(doc! {"$in": [stored, accepted.collect::<Vec<_>>()]}.into());
+        terms.push(doc! {"$or": accepted.collect::<Vec<_>>()}.into());
     }
     live.insert("$expr", doc! {"$and": terms});
     live

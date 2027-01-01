@@ -436,16 +436,15 @@ async fn a_sandbox_is_bound_once() {
     );
 }
 
-/// The claim with the accepted values of each field. Null stands for a missing field too.
+/// The claim with the accepted values of each field. Null stands for a field that is missing or null.
 fn live_and_exact(fields: &[(&str, Vec<Bson>)]) -> Document {
     let mut terms = vec![Bson::Boolean(true)];
     for (path, values) in fields {
-        let stored = doc! {"$ifNull": [*path, Bson::Null]};
         let values = values.iter().map(|value| match value {
-            Bson::Null => Bson::Null,
-            value => doc! {"$literal": value}.into(),
+            Bson::Null => doc! {"$in": [{"$type": *path}, ["missing", "null"]]},
+            value => doc! {"$eq": [*path, {"$literal": value}]},
         });
-        terms.push(doc! {"$in": [stored, values.collect::<Vec<_>>()]}.into());
+        terms.push(doc! {"$or": values.collect::<Vec<_>>()}.into());
     }
     live_and(doc! {"$expr": {"$and": terms}})
 }
@@ -599,7 +598,9 @@ async fn a_pin_needs_the_exact_value_in_every_field() {
         }
         let mut repeated = base.clone();
         repeated.extend(case.again.clone());
-        for accepted in [&base, &nulls, &repeated] {
+        // A public source is pinned on both behaviors. The other two pins do not read the behavior.
+        let public = with("behavior", "public_repository".into());
+        for accepted in [&base, &nulls, &repeated, &public] {
             store(accepted).await;
             case.write(&db.collection(OPERATIONS)).await.unwrap();
             let row = rows.find_one(doc! {}).await.unwrap().unwrap();
@@ -613,9 +614,11 @@ async fn a_pin_needs_the_exact_value_in_every_field() {
         for field in case.empty.iter().copied() {
             refused.push(with(field, "other".into()));
             refused.push(with(field, list(Bson::Null)));
+            refused.push(with(field, Bson::Undefined));
         }
         for (field, value) in &case.again {
-            for other in ["other".into(), list(Bson::Null), list(value.clone())] {
+            let lists = [list(Bson::Null), list(value.clone())];
+            for other in ["other".into(), Bson::Undefined].into_iter().chain(lists) {
                 refused.push(with(field, other));
             }
         }
