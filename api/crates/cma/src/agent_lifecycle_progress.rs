@@ -2,12 +2,8 @@
 use super::*;
 use cma_sandbox_ops::agent_lifecycle_readiness as readiness;
 use cma_sandbox_ops::lifecycle_authority_rules as lifecycle_rules;
-use cma_sandbox_ops::lifecycle_parent_progress::{
-    lifecycle_claim_wait, lifecycle_parent_progress, parent_claim_route, parent_final_route,
-    ParentClaimObservation, ParentClaimRoute, ParentFinalObservation, ParentFinalRoute,
-    ParentProgress,
-};
 pub(crate) use cma_sandbox_ops::lifecycle_diagnostic::preparation_diagnostic;
+use cma_sandbox_ops::lifecycle_parent_wait::{wait_for_parent_workspace, ParentReadinessPort};
 use layer2_core::sandbox::store::AgentLogStore;
 #[cfg(test)]
 use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind, AgentStatus};
@@ -47,138 +43,14 @@ impl InlineAgentLifecycle {
         lease: &LifecycleLease,
         expected_workspace: Option<&layer2_core::WorkspaceId>,
     ) -> Result<layer2_core::WorkspaceId, AgentLifecycleProvisioningError> {
-        let started = tokio::time::Instant::now();
-        let remaining = self.operations.parent_ready_budget(lease).await.map_err(|_| {
-            tracing::warn!(operation_id = %lease.id, "could not establish parent readiness budget");
-            AgentLifecycleProvisioningError::Unavailable
-        })?;
-        use tokio::time::Instant;
-        use AgentLifecycleProvisioningError::{ParentReadinessTimedOut, Unavailable};
-        let deadline = started + remaining;
-        let sandbox_ready = || {
-            self.progress_pair(
-                lease,
-                ("sandbox_ready", "ready", "Agent Sandbox is ready"),
-                (
-                    "key_scope_ready",
-                    "running",
-                    "Configuring Agent key permissions",
-                ),
-            )
-        };
-        let key_ready = || {
-            self.progress_pair(
-                lease,
-                (
-                    "key_scope_ready",
-                    "ready",
-                    "Agent key permissions are ready",
-                ),
-                ("workspace_runtime", "running", "Preparing the workspace"),
-            )
-        };
-        let (sandboxes, workspaces) = (&self.sandbox, &self.workspaces);
-        let observe = || async {
-            readiness::observe(
-                sandboxes,
-                workspaces,
-                caller,
-                sandbox_id,
-                expected_workspace,
-            )
-            .await
-            .map_err(observation_error)
-        };
-        if !remaining.is_zero() {
-            let claim_deadline = started + Duration::from_nanos(lifecycle_claim_wait(remaining.as_nanos()) as u64);
-            let outcome = tokio::time::timeout_at(claim_deadline, async {
-                let mut reported = ParentProgress::default();
-                let fallback = tokio::sync::Notify::new();
-                let readiness = self
-                    .native_prepared
-                    .as_ref()
-                    .map(|store| store.agent_parent_ready.as_ref())
-                    .unwrap_or(&fallback);
-                loop {
-                    // Register before authenticated reads; the hint supplies no state.
-                    let changed = readiness.notified();
-                    tokio::pin!(changed);
-                    changed.as_mut().enable();
-                    let observation = observe().await?;
-                    let progress = lifecycle_parent_progress(
-                        reported,
-                        observation.sandbox.status,
-                        observation.sandbox.runtime.is_some(),
-                        observation.sandbox.credential.delivered,
-                    );
-                    if progress.sandbox {
-                        sandbox_ready().await?;
-                        reported.sandbox = true;
-                    }
-                    if progress.credential {
-                        key_ready().await?;
-                        reported.credential = true;
-                    }
-                    if let Some(id) = observation
-                        .ready_workspace(workspaces, caller)
-                        .await
-                        .map_err(workspace_error)?
-                    {
-                        return Ok(id);
-                    }
-                    tokio::select! {
-                        _ = &mut changed => {},
-                        _ = tokio::time::sleep(worker::readiness_delay(started)) => {},
-                    }
-                }
-            })
-            .await;
-            let observation = match outcome {
-                Ok(Ok(id)) => ParentClaimObservation::Ready(id),
-                Ok(Err(error @ Unavailable)) => ParentClaimObservation::TemporarilyUnavailable(error),
-                Ok(Err(error)) => ParentClaimObservation::Refused(error),
-                Err(_) => ParentClaimObservation::TimedOut,
-            };
-            let full_budget_elapsed = match &observation {
-                ParentClaimObservation::TemporarilyUnavailable(_) | ParentClaimObservation::TimedOut => {
-                    Instant::now() >= deadline
-                }
-                _ => false,
-            };
-            match parent_claim_route(observation, full_budget_elapsed) {
-                ParentClaimRoute::Ready(id) => return Ok(id),
-                ParentClaimRoute::Propagate(error) => return Err(error),
-                ParentClaimRoute::RetryAfterClaim => {}
-                ParentClaimRoute::Unavailable => return Err(Unavailable),
-            }
-        }
-
-        let final_read = tokio::time::timeout(Duration::from_secs(2), async {
-            observe()
-                .await?
-                .ready_workspace(workspaces, caller)
-                .await
-                .map_err(workspace_error)
+        wait_for_parent_workspace(&ParentReadinessEffects {
+            service: self,
+            caller,
+            sandbox_id,
+            lease,
+            expected_workspace,
         })
-        .await;
-        let observation = match final_read {
-            Ok(Ok(Some(id))) => ParentFinalObservation::Ready(id),
-            Ok(Ok(None)) => ParentFinalObservation::Pending,
-            Ok(Err(Unavailable)) => ParentFinalObservation::TemporarilyUnavailable,
-            Ok(Err(error)) => ParentFinalObservation::Refused(error),
-            Err(_) => ParentFinalObservation::TimedOut,
-        };
-        match parent_final_route(observation) {
-            ParentFinalRoute::Ready(id) => {
-                sandbox_ready().await?;
-                key_ready().await?;
-                Ok(id)
-            }
-            ParentFinalRoute::Propagate(error) => Err(error),
-            ParentFinalRoute::ReadinessTimeout => Err(ParentReadinessTimedOut {
-                operation_id: lease.id.clone(),
-            }),
-        }
+        .await
     }
 
     pub(super) async fn progress_pair(
@@ -191,6 +63,106 @@ impl InlineAgentLifecycle {
             .record_progress_many(lease, &[first, second])
             .await
             .map_err(|_| AgentLifecycleProvisioningError::Unavailable)
+    }
+}
+
+struct ParentReadinessEffects<'a> {
+    service: &'a InlineAgentLifecycle,
+    caller: &'a Caller,
+    sandbox_id: &'a SandboxId,
+    lease: &'a LifecycleLease,
+    expected_workspace: Option<&'a layer2_core::WorkspaceId>,
+}
+
+#[async_trait]
+impl ParentReadinessPort for ParentReadinessEffects<'_> {
+    type Error = AgentLifecycleProvisioningError;
+
+    // formal: blocked — Read the current durable claim budget and retain its original first refusal. | MongoDB and tracing | lifecycle_readiness::parent_wait_keeps_original_budget_and_signal_order
+    async fn budget(&self) -> Result<Duration, Self::Error> {
+        self.service.operations.parent_ready_budget(self.lease).await.map_err(|_| {
+            tracing::warn!(operation_id = %self.lease.id, "could not establish parent readiness budget");
+            AgentLifecycleProvisioningError::Unavailable
+        })
+    }
+
+    // formal: no decision — Borrow the original prepared-parent notification.
+    fn readiness_signal(&self) -> Option<&tokio::sync::Notify> {
+        self.service
+            .native_prepared
+            .as_ref()
+            .map(|store| store.agent_parent_ready.as_ref())
+    }
+
+    // formal: no decision — Forward the authenticated parent and expected Workspace to the existing observation service.
+    async fn observe(&self) -> Result<readiness::Observation, Self::Error> {
+        readiness::observe(
+            &self.service.sandbox,
+            &self.service.workspaces,
+            self.caller,
+            self.sandbox_id,
+            self.expected_workspace,
+        )
+        .await
+        .map_err(observation_error)
+    }
+
+    // formal: no decision — Consume exactly that observation with the original Workspace service and Caller.
+    async fn ready_workspace(
+        &self,
+        observation: readiness::Observation,
+    ) -> Result<Option<layer2_core::WorkspaceId>, Self::Error> {
+        observation
+            .ready_workspace(&self.service.workspaces, self.caller)
+            .await
+            .map_err(workspace_error)
+    }
+
+    // formal: no decision — Publish the original Sandbox-ready and key-preparation pair.
+    async fn report_sandbox_ready(&self) -> Result<(), Self::Error> {
+        self.service
+            .progress_pair(
+                self.lease,
+                ("sandbox_ready", "ready", "Agent Sandbox is ready"),
+                (
+                    "key_scope_ready",
+                    "running",
+                    "Configuring Agent key permissions",
+                ),
+            )
+            .await
+    }
+
+    // formal: no decision — Publish the original key-ready and Workspace-preparation pair.
+    async fn report_key_ready(&self) -> Result<(), Self::Error> {
+        self.service
+            .progress_pair(
+                self.lease,
+                (
+                    "key_scope_ready",
+                    "ready",
+                    "Agent key permissions are ready",
+                ),
+                ("workspace_runtime", "running", "Preparing the workspace"),
+            )
+            .await
+    }
+
+    // formal: no decision — Project the public temporary-unavailability error tag.
+    fn is_unavailable(&self, error: &Self::Error) -> bool {
+        matches!(error, AgentLifecycleProvisioningError::Unavailable)
+    }
+
+    // formal: no decision — Construct the unchanged public transient failure.
+    fn unavailable(&self) -> Self::Error {
+        AgentLifecycleProvisioningError::Unavailable
+    }
+
+    // formal: no decision — Return the original operation id in the public timeout.
+    fn readiness_timeout(&self) -> Self::Error {
+        AgentLifecycleProvisioningError::ParentReadinessTimedOut {
+            operation_id: self.lease.id.clone(),
+        }
     }
 }
 

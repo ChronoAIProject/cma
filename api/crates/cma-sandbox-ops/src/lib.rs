@@ -142,6 +142,7 @@ pub mod lifecycle_image;
 pub mod lifecycle_provision_rules;
 pub mod lifecycle_readiness_rules;
 pub mod lifecycle_parent_progress;
+pub mod lifecycle_parent_wait;
 pub mod lifecycle_setup;
 pub mod lifecycle_setup_rules;
 pub mod lifecycle_submission_rules;

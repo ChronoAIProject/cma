@@ -199,3 +199,110 @@ fn parent_wait_routes_the_actual_claim_and_final_reads() {
         assert!(matches!(parent_final_route(observation), ParentFinalRoute::ReadinessTimeout));
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn parent_wait_keeps_original_budget_and_signal_order() {
+    use std::{sync::Mutex, time::Duration};
+
+    use cma_sandbox_ops::{
+        agent_lifecycle_readiness::Observation,
+        lifecycle_parent_wait::{wait_for_parent_workspace, ParentReadinessPort},
+    };
+    use layer2_core::WorkspaceId;
+    use tokio::{sync::Notify, time::Instant};
+
+    #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+    enum Error {
+        Unavailable,
+        Refused,
+        Deadline,
+    }
+
+    struct Recorder {
+        budget: Duration,
+        failure: Option<Error>,
+        observe_delay: Duration,
+        calls: Mutex<Vec<(&'static str, Duration)>>,
+        started: Instant,
+        notification: Notify,
+    }
+
+    impl Recorder {
+        fn record(&self, action: &'static str) {
+            self.calls.lock().unwrap().push((action, self.started.elapsed()));
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ParentReadinessPort for Recorder {
+        type Error = Error;
+
+        async fn budget(&self) -> Result<Duration, Self::Error> {
+            self.record("budget");
+            Ok(self.budget)
+        }
+
+        fn readiness_signal(&self) -> Option<&Notify> {
+            self.record("signal");
+            Some(&self.notification)
+        }
+
+        async fn observe(&self) -> Result<Observation, Self::Error> {
+            self.record("observe");
+            if self.observe_delay != Duration::ZERO {
+                tokio::time::sleep(self.observe_delay).await;
+            }
+            Err(self.failure.unwrap_or(Error::Unavailable))
+        }
+
+        async fn ready_workspace(&self, _: Observation) -> Result<Option<WorkspaceId>, Self::Error> {
+            panic!("the authentic parent observation failed")
+        }
+
+        async fn report_sandbox_ready(&self) -> Result<(), Self::Error> {
+            panic!("the authentic parent observation failed")
+        }
+
+        async fn report_key_ready(&self) -> Result<(), Self::Error> {
+            panic!("the authentic parent observation failed")
+        }
+
+        fn is_unavailable(&self, error: &Self::Error) -> bool {
+            *error == Error::Unavailable
+        }
+
+        fn unavailable(&self) -> Self::Error { Error::Unavailable }
+        fn readiness_timeout(&self) -> Self::Error { Error::Deadline }
+    }
+
+    let recorder = |budget_secs, delay_secs, failure| Recorder {
+        budget: Duration::from_secs(budget_secs),
+        failure,
+        observe_delay: Duration::from_secs(delay_secs),
+        calls: Mutex::default(),
+        started: Instant::now(),
+        notification: Notify::new(),
+    };
+    let zero = Duration::ZERO;
+    let seen = |recorder: Recorder| recorder.calls.into_inner().unwrap();
+    let refused = recorder(3, 0, Some(Error::Refused));
+    assert_eq!(wait_for_parent_workspace(&refused).await, Err(Error::Refused));
+    assert_eq!(seen(refused), [("budget", zero), ("signal", zero), ("observe", zero)]);
+
+    let early = recorder(600, 601, None);
+    assert_eq!(wait_for_parent_workspace(&early).await, Err(Error::Unavailable));
+    assert_eq!(early.started.elapsed(), Duration::from_secs(180));
+    assert_eq!(seen(early), [("budget", zero), ("signal", zero), ("observe", zero)]);
+
+    let expired = recorder(3, 6, None);
+    assert_eq!(wait_for_parent_workspace(&expired).await, Err(Error::Deadline));
+    assert_eq!(expired.started.elapsed(), Duration::from_secs(5));
+    assert_eq!(seen(expired), [
+        ("budget", zero), ("signal", zero), ("observe", zero),
+        ("observe", Duration::from_secs(3)),
+    ]);
+
+    let final_only = recorder(0, 0, Some(Error::Refused));
+    assert_eq!(wait_for_parent_workspace(&final_only).await, Err(Error::Refused));
+    assert_eq!(seen(final_only), [("budget", zero), ("observe", zero)]);
+}
