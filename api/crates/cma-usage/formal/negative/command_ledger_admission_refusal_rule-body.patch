@@ -1,0 +1,7 @@
+--- a/src/admission.rs
++++ b/src/admission.rs
+@@ -79,3 +79,3 @@
+         AdmissionRefusal::Capacity(CapacityKind::ActiveSessions) => {
+-            CommandLedgerError::SessionCapacityUnavailable
++            CommandLedgerError::Unavailable
+         }

@@ -2,6 +2,18 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+pub open spec fn command_ledger_admission_refusal_rule(
+    refusal: AdmissionRefusal,
+    result: &CommandLedgerError,
+) -> bool {
+    match refusal {
+        AdmissionRefusal::Budget(reason) => result == &CommandLedgerError::Budget(reason),
+        AdmissionRefusal::Paused => result is AdmissionPaused,
+        AdmissionRefusal::Capacity(CapacityKind::ActiveSessions) => result is SessionCapacityUnavailable,
+        AdmissionRefusal::Capacity(_) => result is Unavailable,
+    }
+}
+
 pub open spec fn agent_operation_admission_refusal_rule(
     refusal: AdmissionRefusal,
     result: &AgentOperationError,

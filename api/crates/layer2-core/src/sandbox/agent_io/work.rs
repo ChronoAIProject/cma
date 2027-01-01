@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+pub use cma_sandbox_domain::command_claim_request::CommandClaimRequest;
 pub use cma_sandbox_domain::command_failure_code::CommandFailureCode;
 
 use crate::ids::AgentCommandId;
@@ -7,8 +8,6 @@ use crate::sandbox::AgentOperationDelivery;
 use crate::{seconds_from_rfc3339, AgentId};
 
 use super::{AdmittedAgentCommand, AgentResponseStatus, CommandLedgerError};
-
-const MAX_COMMAND_LEASE_SECONDS: u64 = 60;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -61,30 +60,6 @@ pub struct CommandWorkState {
 pub struct CommandObservation {
     pub event_cursor: u64,
     pub delivery: AgentOperationDelivery,
-}
-
-#[derive(Debug, Clone)]
-pub struct CommandClaimRequest {
-    pub agent_id: AgentId,
-    pub holder: String,
-    pub now: String,
-    pub expires_at: String,
-}
-
-impl CommandClaimRequest {
-    pub fn validate(&self) -> Result<(), CommandLedgerError> {
-        let duration = seconds_from_rfc3339(&self.now)
-            .zip(seconds_from_rfc3339(&self.expires_at))
-            .and_then(|(start, end)| end.checked_sub(start));
-        if self.holder.trim().is_empty()
-            || self.holder.len() > 256
-            || self.holder.chars().any(char::is_control)
-            || !duration.is_some_and(|duration| (1..=MAX_COMMAND_LEASE_SECONDS).contains(&duration))
-        {
-            return Err(CommandLedgerError::Invalid);
-        }
-        Ok(())
-    }
 }
 
 impl CommandLease {

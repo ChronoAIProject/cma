@@ -14,6 +14,37 @@ mod report_query_validation;
 mod usage_compatibility;
 
 #[test]
+fn command_ledger_admission_trait_keeps_original_refusals() {
+    use cma_sandbox_domain::command_ledger_error::CommandLedgerError;
+    use cma_types::admission::CapacityKind;
+
+    for (refusal, expected) in [
+        (
+            AdmissionRefusal::Budget(BudgetError::InvalidPolicy),
+            CommandLedgerError::Budget(BudgetError::InvalidPolicy),
+        ),
+        (
+            AdmissionRefusal::Paused,
+            CommandLedgerError::AdmissionPaused,
+        ),
+        (
+            AdmissionRefusal::Capacity(CapacityKind::ActiveSessions),
+            CommandLedgerError::SessionCapacityUnavailable,
+        ),
+        (
+            AdmissionRefusal::Capacity(CapacityKind::RetainedHomes),
+            CommandLedgerError::Unavailable,
+        ),
+        (
+            AdmissionRefusal::Capacity(CapacityKind::Registrations),
+            CommandLedgerError::Unavailable,
+        ),
+    ] {
+        assert_eq!(CommandLedgerError::from(refusal), expected);
+    }
+}
+
+#[test]
 fn agent_operation_admission_trait_keeps_original_refusals() {
     use cma_sandbox_domain::agent_operation_error::AgentOperationError;
     use cma_types::admission::CapacityKind;

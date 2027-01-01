@@ -1,6 +1,7 @@
 //! Admission limits and typed refusals shared with the lifecycle orchestrator.
 
 use cma_sandbox_domain::agent_operation_error::AgentOperationError;
+use cma_sandbox_domain::command_ledger_error::CommandLedgerError;
 use cma_types::StoreError;
 use cma_types::{admission::CapacityKind, SubjectId};
 use serde::{Deserialize, Serialize};
@@ -59,6 +60,26 @@ impl From<AdmissionRefusal> for AgentOperationError {
     // formal: core — Convert the original admission refusal into the exact Agent operation error. | admission::agent_operation_admission_refusal
     fn from(refusal: AdmissionRefusal) -> Self {
         agent_operation_admission_refusal(refusal)
+    }
+}
+
+impl From<AdmissionRefusal> for CommandLedgerError {
+    // formal: core — Convert the original admission refusal to the exact command ledger error. | admission::command_ledger_admission_refusal
+    fn from(refusal: AdmissionRefusal) -> Self {
+        command_ledger_admission_refusal(refusal)
+    }
+}
+
+// Rule — Preserve budget and pause errors and distinguish active session capacity from other capacity refusals.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures command_ledger_admission_refusal_rule(refusal, &result)))]
+pub fn command_ledger_admission_refusal(refusal: AdmissionRefusal) -> CommandLedgerError {
+    match refusal {
+        AdmissionRefusal::Budget(reason) => CommandLedgerError::Budget(reason),
+        AdmissionRefusal::Paused => CommandLedgerError::AdmissionPaused,
+        AdmissionRefusal::Capacity(CapacityKind::ActiveSessions) => {
+            CommandLedgerError::SessionCapacityUnavailable
+        }
+        AdmissionRefusal::Capacity(_) => CommandLedgerError::Unavailable,
     }
 }
 
