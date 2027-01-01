@@ -10,9 +10,7 @@ use cma_kit_mongo::{
 };
 use futures_util::{future::BoxFuture, TryStreamExt as _};
 use layer2_core::{
-    agent_ownership::{
-        execution_authority, Authority, ScopedCandidate, WorkScope, PROTOCOL_VERSION,
-    },
+    agent_ownership::{execution_authority, Authority, ScopedCandidate, WorkScope},
     rfc3339_at,
     sandbox::{store::SandboxStoreError, Agent, Workspace},
     seconds_from_rfc3339, AgentId,
@@ -36,7 +34,6 @@ use crate::{
     agent_worker_transaction::startup_parents::{
         fence_startup_receiver, rules::NamedReceiver, FenceOwner, ReadSandbox,
     },
-    create_rollback::STARTUP_UNCLAIMED,
     guarded::{lifecycle_admission_filter, GuardedWriteError},
     sandbox_storage::{
         agent_records::agent_replacement_fields, retirement_receipt::TRANSACTION_ATTEMPTS,

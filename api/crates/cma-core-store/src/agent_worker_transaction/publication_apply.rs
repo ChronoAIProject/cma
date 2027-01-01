@@ -46,7 +46,7 @@ use crate::{
     agent_control_lineage::snapshot::LineageReaders,
     agent_control_transaction::publication::SettleStopBudget,
     agent_log_segments::{
-        envelope::read_format,
+        read_format,
         transaction_scope::{TransactionIdentity, TransactionScope},
         writer_commit::{PublicationStore, Recorded},
     },
