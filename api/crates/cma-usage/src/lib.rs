@@ -268,6 +268,9 @@ pub mod export_store;
 pub mod export_worker;
 pub mod delivery_worker_rules;
 #[cfg(feature = "reporting")]
+pub mod billing_lease;
+pub mod billing_lease_rules;
+#[cfg(feature = "reporting")]
 pub mod nyxid_http;
 pub mod nyxid_pagination_rules;
 pub mod nyxid_response_rules;

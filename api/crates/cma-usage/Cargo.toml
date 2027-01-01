@@ -6824,3 +6824,15 @@ items = [
     "delivery_worker_rules::statement_response",
     "delivery_worker_rules::event_delivery",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+description = "Guard the existing usage billing attempt with its original renewal allowance and POST phase."
+items = [
+    "billing_lease", "billing_lease::Clock", "billing_lease::Clock::now",
+    "billing_lease::RENEW_INTERVAL", "billing_lease::DELIVERY_LEASE_SECONDS",
+    "billing_lease::BillingLease", "billing_lease::BillingLease::Delivery",
+    "billing_lease::BillingLease::renew", "billing_lease::BillingLease::deliver_claimed",
+    "billing_lease::deliver_guarded", "billing_lease_rules",
+    "billing_lease_rules::billing_claim_loss", "billing_lease_rules::billing_lease_clock",
+]

@@ -2,7 +2,7 @@
 use super::*;
 use mongodb::options::ReturnDocument;
 
-pub(crate) const DELIVERY_LEASE_SECONDS: i64 = 120;
+pub(crate) use cma_usage::billing_lease::DELIVERY_LEASE_SECONDS;
 
 pub(crate) struct Delivery {
     pub event: UsageEvent,

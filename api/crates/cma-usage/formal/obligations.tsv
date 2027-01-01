@@ -1014,3 +1014,5 @@ delivery_worker_rules::event_lookup	deciding	statement	Preserve the actual looku
 delivery_worker_rules::audit_cursor_covers	deciding	statement	Accept the exact and later contiguous sequence for an audited event.	Actual provider response or recorded pagination input.	proof	audit_cursor_covers
 delivery_worker_rules::statement_response	deciding	statement	Retain the actual response class and provider retry delay.	Actual provider response or recorded pagination input.	proof	statement_response
 delivery_worker_rules::event_delivery	deciding	statement	Choose the exact custody finish plan for the actual transport result.	Actual provider response or recorded pagination input.	proof	event_delivery
+billing_lease_rules::billing_lease_clock	deciding	statement	Add elapsed seconds to captured wall time with original signed conversion and saturation.	Actual provider response or recorded pagination input.	proof	billing_lease_clock
+billing_lease_rules::billing_claim_loss	deciding	statement	Retain the original refusal before posting and the uncertain outcome after posting.	Actual provider response or recorded pagination input.	proof	billing_claim_loss

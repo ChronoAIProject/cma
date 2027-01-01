@@ -7,6 +7,7 @@ use cma_usage::billing_payload::FrozenBatch;
 use serde_json::{json, Value};
 use std::{sync::Arc, time::Duration};
 
+#[path = "usage_billing/lease_ports.rs"]
 mod lease;
 #[path = "usage_billing/payload_ports.rs"]
 mod payload;
