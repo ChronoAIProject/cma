@@ -1,0 +1,5 @@
+--- a/src/agent_worker/restart_capability_rules_spec.rs
++++ b/src/agent_worker/restart_capability_rules_spec.rs
+@@ -17,1 +17,1 @@
+-    result <==> forall|i: int| 0 <= i < required.len() ==> capability_advertised(offered, #[trigger] required[i])
++    result ==> forall|i: int| 0 <= i < required.len() ==> capability_advertised(offered, #[trigger] required[i])

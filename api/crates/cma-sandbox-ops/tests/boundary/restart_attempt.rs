@@ -206,6 +206,7 @@ async fn numbered_restart_orders_pin_and_dispatch() {
         MissingPin,
         MissingPinPastCutoff,
         Revoked,
+        CapabilityRefused,
     }
 
     struct Recorder {
@@ -288,7 +289,11 @@ async fn numbered_restart_orders_pin_and_dispatch() {
             assert_eq!(lease, &self.original);
             assert_eq!(context.sandbox.id, self.context.sandbox.id);
             assert_eq!(source, &self.source);
-            assert_eq!(cause, RollbackCause::Deadline);
+            if matches!(self.case, Case::CapabilityRefused) {
+                assert_eq!(cause, RollbackCause::EffectRefused);
+            } else {
+                assert_eq!(cause, RollbackCause::Deadline);
+            }
             Ok(Outcome::RolledBack)
         }
 
@@ -320,7 +325,7 @@ async fn numbered_restart_orders_pin_and_dispatch() {
 
         fn capabilities(&self) -> AdapterCapabilities {
             self.note("capabilities");
-            AdapterCapabilities::default()
+            AdapterCapabilities { conversation: true, ..Default::default() }
         }
 
         fn attach(
@@ -451,6 +456,11 @@ async fn numbered_restart_orders_pin_and_dispatch() {
             &["track", "source", "context", "pin", "rollback"][..],
         ),
         (
+            Case::CapabilityRefused,
+            Outcome::RolledBack,
+            &["track", "source", "context", "pin", "effect", "capabilities", "rollback"][..],
+        ),
+        (
             Case::Revoked,
             Outcome::Superseded,
             &["track", "source", "context", "pin", "effect"][..],
@@ -461,7 +471,14 @@ async fn numbered_restart_orders_pin_and_dispatch() {
         let mut agent = super::retained_agent_fixture::agent_fixture();
         agent.sandbox_id = sandbox.id.clone();
         agent.conversation.runtime_generation = Some(17);
-        agent.capabilities = Default::default();
+        agent.capabilities = if matches!(case, Case::CapabilityRefused) {
+            layer2_core::RuntimeCapabilities::new([
+                layer2_core::RuntimeCapability::Conversation,
+                layer2_core::RuntimeCapability::Snapshot,
+            ])
+        } else {
+            Default::default()
+        };
         let mut workspace = super::worker_custody::workspace_fixture(&sandbox);
         workspace.status = WorkspaceStatus::Ready;
         agent.workspace_id = workspace.id.clone();
@@ -513,5 +530,64 @@ async fn numbered_restart_orders_pin_and_dispatch() {
             Ok(outcome)
         );
         assert_eq!(port.calls.into_inner().unwrap(), order);
+    }
+}
+#[test]
+fn restart_qualification_checks_every_required_capability() {
+    use cma_sandbox_ops::agent_worker::restart_capabilities::restart_receiver_supports;
+    use layer2_core::{RuntimeCapabilities, RuntimeCapability};
+    use layer3_adapter::AdapterCapabilities;
+
+    let all = AdapterCapabilities {
+        conversation: true,
+        snapshot: true,
+        steer: true,
+        interrupt: true,
+        usage: true,
+        resources: true,
+        per_agent_home: false,
+    };
+    let grants = [
+        RuntimeCapability::Conversation,
+        RuntimeCapability::Snapshot,
+        RuntimeCapability::Steer,
+        RuntimeCapability::Interrupt,
+        RuntimeCapability::Usage,
+        RuntimeCapability::Resources,
+    ];
+    let none = AdapterCapabilities::default();
+    assert!(restart_receiver_supports(
+        none,
+        &RuntimeCapabilities::default()
+    ));
+    let required = RuntimeCapabilities::new(grants);
+    assert!(restart_receiver_supports(all, &required));
+    for advertised in [
+        AdapterCapabilities {
+            conversation: false,
+            ..all
+        },
+        AdapterCapabilities {
+            snapshot: false,
+            ..all
+        },
+        AdapterCapabilities {
+            steer: false,
+            ..all
+        },
+        AdapterCapabilities {
+            interrupt: false,
+            ..all
+        },
+        AdapterCapabilities {
+            usage: false,
+            ..all
+        },
+        AdapterCapabilities {
+            resources: false,
+            ..all
+        },
+    ] {
+        assert!(!restart_receiver_supports(advertised, &required));
     }
 }

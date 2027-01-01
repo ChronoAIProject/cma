@@ -55,6 +55,8 @@ pub mod agent_worker {
     }
     pub mod restart;
     pub mod restart_attempt;
+    pub mod restart_capabilities;
+    pub mod restart_capability_rules;
     pub mod restart_attempt_rules;
     pub mod restart_request;
     pub mod restart_runtime;

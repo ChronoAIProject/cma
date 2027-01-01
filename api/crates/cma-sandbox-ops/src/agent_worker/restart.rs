@@ -38,11 +38,12 @@ use super::{
     control_effects::control_effect_refusal,
     restart_attempt::{select_restart_attempt, RestartAttempt},
     restart_attempt_rules::{restart_dispatch_route, RestartDispatch},
+    restart_capabilities::restart_receiver_supports,
     restart_request::restart_request,
     restart_rules::{restart_cutoff_ms, restart_remaining_ms},
     restart_runtime::runtime_is_pinned,
 };
-use crate::runtime_mapping::{runtime_capabilities, runtime_options};
+use crate::runtime_mapping::runtime_options;
 
 pub trait RestartPort: Sync {
     type Dispatch: Send + Sync;
@@ -285,8 +286,7 @@ pub async fn run_scoped_restart(
     };
     let generation = restart_generation(agent.conversation.runtime_generation)
         .ok_or(SandboxStoreError::Conflict)?;
-    let offered = runtime_capabilities(port.capabilities());
-    if offered.require(agent.capabilities.iter()).is_err() {
+    if !restart_receiver_supports(port.capabilities(), &agent.capabilities) {
         return rollback_inline(RollbackCause::EffectRefused, tracked_lease).await;
     }
     let ready_lease = confirmed_control_lease(tracked_lease.as_deref(), lease)?;

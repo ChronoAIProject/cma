@@ -1,0 +1,5 @@
+--- a/src/agent_worker/restart_capability_rules.rs
++++ b/src/agent_worker/restart_capability_rules.rs
+@@ -34,1 +34,1 @@
+-            return false;
++            return true;
