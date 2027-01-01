@@ -2733,6 +2733,8 @@ mod capacity_reconnect;
 mod retirement;
 #[path = "boundary/scoped_agent_control.rs"]
 mod scoped_agent_control;
+#[path = "boundary/restart_attempt.rs"]
+mod restart_attempt;
 #[path = "boundary/control_custody.rs"]
 mod control_custody;
 #[path = "boundary/control_effects.rs"]

@@ -1,0 +1,9 @@
+--- a/src/agent_worker/restart_attempt_rules.rs
++++ b/src/agent_worker/restart_attempt_rules.rs
+@@ -20,5 +20,5 @@
+ ) -> Result<RestartDispatch<P>, E> {
+     let now_ms = sampled?;
+-    if now_ms >= cutoff_ms {
++    if now_ms > cutoff_ms {
+         return Ok(RestartDispatch::Rollback);
+     }

@@ -20,6 +20,8 @@ use cma_operation_runner::fenced_timeout::{
 use cma_sandbox_ops::agent_worker::{
     control_custody::{confirmed_control_lease, track_control_lease, wait_for_control_custody_loss},
     control_effects::control_effect_refusal,
+    restart_attempt::{select_restart_attempt, RestartAttempt},
+    restart_attempt_rules::{restart_dispatch_route, RestartDispatch},
     restart_request::restart_request,
     restart_rules::{restart_cutoff_ms, restart_parents_ready, restart_remaining_ms},
 };
@@ -195,20 +197,24 @@ impl AgentWorker {
         };
         let cutoff_ms = restart_execution_cutoff_ms(lease);
         let dispatch_lease = confirmed_control_lease(tracked_lease.as_deref(), lease)?;
-        let Some(dispatch) = store
+        let pinned = store
             .pin_scoped_restart_dispatch(agent, &dispatch_lease, request, open)
             .await?
-        else {
-            if current_time_ms()? >= cutoff_ms {
-                return rollback_inline(RollbackCause::Deadline, tracked_lease).await;
-            }
-            return Ok(Outcome::Superseded);
-        };
-        let request = dispatch.request();
-        let now_ms = current_time_ms()?;
-        if now_ms >= cutoff_ms {
-            return rollback_inline(RollbackCause::Deadline, tracked_lease).await;
-        }
+            .map(|dispatch| {
+                let request = dispatch.request();
+                (dispatch, request)
+            });
+        let (dispatch, request, now_ms) =
+            match restart_dispatch_route(pinned, current_time_ms(), cutoff_ms)? {
+                RestartDispatch::Proceed {
+                    request: (dispatch, request),
+                    sampled_at_ms,
+                } => (dispatch, request, sampled_at_ms),
+                RestartDispatch::Rollback => {
+                    return rollback_inline(RollbackCause::Deadline, tracked_lease).await;
+                }
+                RestartDispatch::Superseded => return Ok(Outcome::Superseded),
+            };
         let timer = restart_timer(
             restart_remaining_ms(cutoff_ms, now_ms),
             self.config.open_timeout.as_nanos(),
@@ -235,9 +241,14 @@ impl AgentWorker {
             .await
         };
         let wall_clock = || current_time_ms().unwrap_or(i64::MAX);
-        let (acknowledgement, channel) = tokio::select! {
-            biased;
-            () = tokio::time::sleep(deadline_timeout) => {
+        let (acknowledgement, channel) = match select_restart_attempt(
+            tokio::time::sleep(deadline_timeout),
+            wait_for_control_custody_loss(tracked_lease.as_deref(), lease, &wall_clock),
+            effect,
+        )
+        .await
+        {
+            RestartAttempt::TimerElapsed => {
                 let reached_deadline = restart_timeout_reached(timer, cutoff_ms, current_time_ms)?;
                 tracing::warn!(
                     agent_id = %agent.id,
@@ -251,7 +262,7 @@ impl AgentWorker {
                 }
                 return Ok(Outcome::RetryScheduled);
             }
-            custody = wait_for_control_custody_loss(tracked_lease.as_deref(), lease, &wall_clock) => {
+            RestartAttempt::CustodyLost(custody) => {
                 let action = restart_custody(custody, current_time_ms()?, cutoff_ms);
                 let (outcome, withdrawn) = match action {
                     RestartCustodyAction::Rollback => {
@@ -275,7 +286,7 @@ impl AgentWorker {
                 );
                 return Ok(outcome);
             }
-            result = effect => {
+            RestartAttempt::Provider(result) => {
                 let observed = result.map_err(control_effect_refusal);
                 match restart_provider_result(observed, cutoff_ms, current_time_ms)? {
                     RestartProviderNext::Continue(result) => result,

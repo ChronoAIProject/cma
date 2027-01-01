@@ -1,0 +1,9 @@
+--- a/src/agent_worker/restart_attempt_rules_spec.rs
++++ b/src/agent_worker/restart_attempt_rules_spec.rs
+@@ -11,5 +11,5 @@
+         Ok(RestartDispatch::Rollback) => sampled matches Ok(now) && now >= cutoff_ms,
+         Ok(RestartDispatch::Superseded) =>
+-            pinned.is_none() && (sampled matches Ok(now) && now < cutoff_ms),
++            pinned.is_none() && (sampled matches Ok(now) && now <= cutoff_ms),
+         Ok(RestartDispatch::Proceed { request, sampled_at_ms }) =>
+             pinned == Some(request) && sampled == Ok(sampled_at_ms) && sampled_at_ms < cutoff_ms,

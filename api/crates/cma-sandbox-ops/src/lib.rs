@@ -53,6 +53,8 @@ pub mod agent_worker {
         pub mod maintenance;
         pub mod visits;
     }
+    pub mod restart_attempt;
+    pub mod restart_attempt_rules;
     pub mod restart_request;
     pub mod restart_rollback;
     pub mod restart_rules;
