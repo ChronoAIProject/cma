@@ -1,15 +1,22 @@
 verus! {
 
+pub open spec fn protected_lineage(observations: Seq<bool>) -> bool {
+    exists |i: int| 0 <= i < observations.len() && #[trigger] observations[i]
+}
+
 pub open spec fn erasure_row_protection_rule(
-    organization_target: bool, lineage: Option<bool>, plan: RowProtection,
+    organization_target: bool, lineage: Option<&[bool]>, plan: RowProtection,
 ) -> bool {
     if organization_target {
         plan is Protect
     } else {
         match lineage {
             None => plan is ReadLineage,
-            Some(true) => plan is Protect,
-            Some(false) => plan is Unprotected,
+            Some(observations) => if protected_lineage(observations@) {
+                plan is Protect
+            } else {
+                plan is Unprotected
+            },
         }
     }
 }

@@ -8,9 +8,11 @@ verus! {
 fn an_organization_protects_before_the_lineage_read() {
     let organization = row_protection(true, None);
     let read = row_protection(false, None);
-    let lineage = row_protection(false, Some(true));
-    let clear = row_protection(false, Some(false));
-    assert(organization is Protect && read is ReadLineage && lineage is Protect && clear is Unprotected); // checks erasure_row_protection_rule with an_organization_protects_before_the_lineage_read in store::account_erasure::ownership_rules_tests::an_organization_target_protects_without_a_lineage_read
+    let last = row_protection(false, Some(&[false, false, true]));
+    let first = row_protection(false, Some(&[true, false]));
+    let clear = row_protection(false, Some(&[false, false]));
+    let empty = row_protection(false, Some(&[]));
+    assert(organization is Protect && read is ReadLineage && first is Protect && last is Protect && clear is Unprotected && empty is Unprotected); // checks erasure_row_protection_rule with an_organization_protects_before_the_lineage_read in store::account_erasure::ownership_rules_tests::an_organization_target_protects_without_a_lineage_read
 }
 
 fn all_owners_are_checked_and_only_required_absence_protects() {

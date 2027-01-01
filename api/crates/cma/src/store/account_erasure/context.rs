@@ -71,13 +71,13 @@ impl Context {
         match row_protection(organization, None) {
             RowProtection::Protect => true,
             RowProtection::ReadLineage => {
-                let lineage = super::selectors::PROTECTION_PATHS.iter().any(|path| {
-                    super::selectors::strings(row, path)
-                        .iter()
-                        .any(|id| self.protected.contains(*id))
-                });
+                let lineage: Vec<_> = super::selectors::PROTECTION_PATHS
+                    .iter()
+                    .flat_map(|path| super::selectors::strings(row, path))
+                    .map(|id| self.protected.contains(id))
+                    .collect();
                 matches!(
-                    row_protection(organization, Some(lineage)),
+                    row_protection(organization, Some(&lineage)),
                     RowProtection::Protect
                 )
             }

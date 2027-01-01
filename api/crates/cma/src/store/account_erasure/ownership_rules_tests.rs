@@ -9,11 +9,19 @@ fn an_organization_target_protects_without_a_lineage_read() {
         RowProtection::ReadLineage
     ));
     assert!(matches!(
-        row_protection(false, Some(true)),
+        row_protection(false, Some(&[false, false, true])),
         RowProtection::Protect
     ));
     assert!(matches!(
-        row_protection(false, Some(false)),
+        row_protection(false, Some(&[true, false])),
+        RowProtection::Protect
+    ));
+    assert!(matches!(
+        row_protection(false, Some(&[false, false])),
+        RowProtection::Unprotected
+    ));
+    assert!(matches!(
+        row_protection(false, Some(&[])),
         RowProtection::Unprotected
     ));
 }

@@ -16,15 +16,32 @@ pub enum RowProtection {
 #[cfg_attr(verus_keep_ghost, verus_spec(plan =>
     ensures erasure_row_protection_rule(organization_target, lineage, plan),
 ))]
-pub fn row_protection(organization_target: bool, lineage: Option<bool>) -> RowProtection {
+pub fn row_protection(organization_target: bool, lineage: Option<&[bool]>) -> RowProtection {
     if organization_target {
         return RowProtection::Protect;
     }
-    match lineage {
-        None => RowProtection::ReadLineage,
-        Some(true) => RowProtection::Protect,
-        Some(false) => RowProtection::Unprotected,
+    let Some(observations) = lineage else {
+        return RowProtection::ReadLineage;
+    };
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= observations.len(), !organization_target, lineage == Some(observations),
+            forall |i: int| 0 <= i < index ==> !#[trigger] observations@[i],
+        decreases observations.len() - index,
+    ))]
+    while index < observations.len() {
+        if observations[index] {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(protected_lineage(observations@)) by {
+                    assert(observations@[index as int]);
+                }
+            }
+            return RowProtection::Protect;
+        }
+        index += 1;
     }
+    RowProtection::Unprotected
 }
 
 /// Explicit foreign ownership always protects. Some live kinds also require an owner.
