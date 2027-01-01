@@ -8,12 +8,12 @@ pub open spec fn title_history_pin_rule(unresolved: bool, pinned: bool, result: 
     result == (unresolved && pinned)
 }
 
-pub open spec fn title_history_entry_rule(span: TitleSpan, now: TitledAgent<'_>, owner: &str, entry: LoggedTitle<'_>, result: bool) -> bool {
-    result == (entry.seq <= span.after || {
+pub open spec fn title_history_entry_rule(before: bool, span: TitleSpan, now: TitledAgent<'_>, owner: &str, entry: LoggedTitle<'_>, result: bool) -> bool {
+    result == (before && (entry.seq <= span.after || {
         &&& entry.agent@ == now.agent@
         &&& entry.title matches Some((title, source)) && source@ == owner@
             && (entry.seq < span.through || (now.title matches Some(shown) && shown@ == title@ && now.updated_at@ == entry.appended_at@))
-    })
+    }))
 }
 
 pub open spec fn title_history_page_rule(cursor: u64, through: u64, size: u16, next: Option<u64>) -> bool {

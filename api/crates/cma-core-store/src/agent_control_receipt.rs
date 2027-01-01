@@ -5,7 +5,7 @@ use layer2_core::{
     operation_keys::DeterministicKeyTree,
     sandbox::{
         store::{AgentControlStoreError, AgentControlTarget, AgentDeleteRequest, AgentStopRequest},
-        Agent, Sandbox, TypedFailure,
+        Agent, AgentStatus, Sandbox, TypedFailure,
     },
 };
 use mongodb::bson::Document;
@@ -14,9 +14,9 @@ use serde::{Deserialize, Serialize};
 pub mod rules;
 pub use rules::ControlKind;
 use rules::{
-    control_id_valid, delete_continues, delete_replayed, owner_action, receipt_consistent,
-    receipt_field, receipt_replayed, receipt_subject_matches, receipts_ordered, stop_continues,
-    ControlSubject, ReceiptFacts, StopOutcome, WorkflowState,
+    control_id_valid, delete_replayed, owner_action, receipt_consistent, receipt_field,
+    receipt_replayed, receipts_ordered, stop_continues, stored_receipts_belong,
+    stored_receipts_continue, ControlSubject, ReceiptFacts, StopOutcome, WorkflowState,
 };
 
 pub const STOP_RECEIPT_FIELD: &str = "control_stop_receipt";
@@ -170,26 +170,16 @@ pub fn read_control_receipts(
     let stop = read_receipt(document, ControlKind::Stop)?;
     let delete = read_receipt(document, ControlKind::Delete)?;
     restart(stop.as_ref(), delete.as_ref())?;
-    if stop
-        .iter()
-        .chain(&delete)
-        .any(|receipt| !receipt_belongs_to_agent(receipt, agent))
-    {
+    if !receipts_belong_to_agent(stop.as_ref(), delete.as_ref(), agent) {
         return Err(corrupt(
             "stored agent control receipt does not match its agent",
         ));
     }
-    let state = workflow_state(agent);
-    let continues = |receipt: &ControlReceipt| {
-        receipt
-            .request
-            .either(
-                |stop| stop_continues(&state, stop.reason.as_str()),
-                |delete| delete_continues(&state, delete.target.expected_status),
-            )
-            .1
-    };
-    if !stop.iter().chain(&delete).all(continues) {
+    if !stored_receipts_continue(
+        &workflow_state(agent),
+        stop.as_ref().map(ControlReceipt::asked),
+        delete.as_ref().map(ControlReceipt::asked),
+    ) {
         return Err(corrupt(
             "stored agent control receipt disagrees with the current workflow",
         ));
@@ -208,12 +198,31 @@ impl ControlReceipt {
     pub(crate) fn position(&self) -> (i64, &str) {
         (self.scheduled_revision, &self.operation_id)
     }
+
+    // formal: blocked — Borrow the lineage and the revision. | Layer 2 control target | Each text is borrowed unchanged and the number is copied. | control_receipt::a_receipt_belongs_to_one_agent
+    fn lineage(&self) -> (ControlSubject<'_>, i64) {
+        (subject(self.request.target()), self.scheduled_revision)
+    }
+
+    // formal: core — Name the reason of a Stop, or the status that a Delete was scheduled from. | Layer 2 control request | Each kind keeps its own operand. | agent_control_receipt::rules::ControlRequest::either
+    fn asked(&self) -> rules::ControlRequest<&str, AgentStatus> {
+        let asked = self.request.either(
+            |stop| rules::ControlRequest::Stop(stop.reason.as_str()),
+            |delete| rules::ControlRequest::Delete(delete.target.expected_status),
+        );
+        asked.1
+    }
 }
 
-// formal: core — Report whether the receipt names this Agent at its revision or an earlier one. | Layer 2 Agent | Borrow both lineages. | agent_control_receipt::rules::receipt_subject_matches
-pub fn receipt_belongs_to_agent(receipt: &ControlReceipt, agent: &Agent) -> bool {
-    receipt_subject_matches(
-        &subject(receipt.request.target()),
+// formal: core — Report whether each stored receipt names this Agent at its revision or an earlier one. | Layer 2 Agent | Borrow the lineages. | agent_control_receipt::rules::stored_receipts_belong
+pub fn receipts_belong_to_agent(
+    stop: Option<&ControlReceipt>,
+    delete: Option<&ControlReceipt>,
+    agent: &Agent,
+) -> bool {
+    stored_receipts_belong(
+        stop.map(ControlReceipt::lineage),
+        delete.map(ControlReceipt::lineage),
         &ControlSubject {
             agent: agent.id.as_str(),
             worktree: agent.worktree_id.as_str(),
@@ -221,7 +230,6 @@ pub fn receipt_belongs_to_agent(receipt: &ControlReceipt, agent: &Agent) -> bool
             sandbox: agent.sandbox_id.as_str(),
             owner: agent.owner.as_str(),
         },
-        receipt.scheduled_revision,
         agent.revision,
     )
 }

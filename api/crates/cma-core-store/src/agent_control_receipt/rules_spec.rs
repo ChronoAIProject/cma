@@ -105,6 +105,27 @@ pub open spec fn receipt_subject_rule(
     }
 }
 
+pub open spec fn stored_receipts_subject_rule(
+    stop: Option<(ControlSubject<'_>, i64)>, delete: Option<(ControlSubject<'_>, i64)>, agent: &ControlSubject, revision: u64, result: bool,
+) -> bool {
+    let belongs = |stored: Option<(ControlSubject<'_>, i64)>| match stored {
+        Some((target, scheduled)) => receipt_subject_rule(&target, agent, scheduled, revision, true),
+        None => true,
+    };
+    result <==> belongs(stop) && belongs(delete)
+}
+
+pub open spec fn stored_receipts_workflow_rule(
+    state: &WorkflowState, stop: Option<ControlRequest<&str, AgentStatus>>, delete: Option<ControlRequest<&str, AgentStatus>>, result: bool,
+) -> bool {
+    let continues = |stored: Option<ControlRequest<&str, AgentStatus>>| match stored {
+        Some(ControlRequest::Stop(reason)) => stop_workflow_rule(state, reason, true),
+        Some(ControlRequest::Delete(from)) => delete_workflow_rule(state, from, true),
+        None => true,
+    };
+    result <==> continues(stop) && continues(delete)
+}
+
 pub open spec fn receipt_consistent_rule(receipt: &ReceiptFacts, field: ControlKind, result: bool) -> bool {
     result <==> {
         &&& receipt.version == 1

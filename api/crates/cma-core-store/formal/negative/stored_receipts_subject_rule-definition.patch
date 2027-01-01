@@ -1,0 +1,7 @@
+--- a/src/agent_control_receipt/rules_spec.rs
++++ b/src/agent_control_receipt/rules_spec.rs
+@@ -114,3 +114,3 @@
+     };
+-    result <==> belongs(stop) && belongs(delete)
++    result <==> belongs(stop) || belongs(delete)
+ }

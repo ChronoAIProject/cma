@@ -1,6 +1,6 @@
 --- a/src/agent_control_receipt/rules.rs
 +++ b/src/agent_control_receipt/rules.rs
-@@ -268,3 +268,3 @@
+@@ -307,3 +307,3 @@
          Some(next) => next <= i64::MAX as u64 && receipt.scheduled == next as i64,
 -        None => false,
 +        None => true,

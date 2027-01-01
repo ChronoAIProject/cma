@@ -50,11 +50,14 @@ fn only_a_serving_agent_is_replayed() {
 }
 
 fn a_publication_removes_its_request() {
-    let settled = open_settled(true, true, false);
-    let elsewhere = open_settled(false, true, false);
-    let detached = open_settled(true, false, false);
-    let kept = open_settled(true, true, true);
-    assert(settled && !elsewhere && !detached && !kept); // checks ready_settled_rule with startup_readback_client::a_publication_removes_its_request in startup_readback::a_publication_removes_its_request
+    let none = OpenRequest { provenance: false, payload: false, skills: false };
+    let settled = open_settled(true, true, none);
+    let elsewhere = open_settled(false, true, none);
+    let detached = open_settled(true, false, none);
+    let provenance = open_settled(true, true, OpenRequest { provenance: true, ..none });
+    let payload = open_settled(true, true, OpenRequest { payload: true, ..none });
+    let skills = open_settled(true, true, OpenRequest { skills: true, ..none });
+    assert(settled && !elsewhere && !detached && !provenance && !payload && !skills); // checks ready_settled_rule with startup_readback_client::a_publication_removes_its_request in startup_readback::a_publication_removes_its_request
 }
 
 fn an_older_receipt_names_no_skills() {
@@ -121,13 +124,15 @@ fn a_receipt_answers_one_claim_of_a_serving_agent() {
 }
 
 fn a_publication_stands_with_its_skills() {
-    let settled = publication_kept::<u8>(true, true, false, Some(Ok(true)));
-    let older = publication_kept::<u8>(true, true, false, None);
-    let changed = publication_kept::<u8>(true, true, false, Some(Ok(false)));
-    let detached = publication_kept::<u8>(true, false, false, Some(Ok(true)));
-    let unread = publication_kept::<u8>(true, true, false, Some(Err(7u8)));
-    let hidden = publication_kept::<u8>(false, true, false, Some(Err(7u8)));
-    assert(settled == Ok::<bool, u8>(true) && older == Ok::<bool, u8>(true) && changed == Ok::<bool, u8>(false) && detached == Ok::<bool, u8>(false) && unread == Err::<bool, u8>(7u8) && hidden == Ok::<bool, u8>(false)); // checks ready_publication_rule with startup_readback_client::a_publication_stands_with_its_skills in startup_readback::a_publication_stands_with_its_skills
+    let none = OpenRequest { provenance: false, payload: false, skills: false };
+    let settled = publication_kept::<u8>(true, true, none, Some(Ok(true)));
+    let older = publication_kept::<u8>(true, true, none, None);
+    let changed = publication_kept::<u8>(true, true, none, Some(Ok(false)));
+    let detached = publication_kept::<u8>(true, false, none, Some(Ok(true)));
+    let unread = publication_kept::<u8>(true, true, none, Some(Err(7u8)));
+    let hidden = publication_kept::<u8>(false, true, none, Some(Err(7u8)));
+    let partial = publication_kept::<u8>(true, true, OpenRequest { payload: true, ..none }, Some(Err(7u8)));
+    assert(settled == Ok::<bool, u8>(true) && older == Ok::<bool, u8>(true) && changed == Ok::<bool, u8>(false) && detached == Ok::<bool, u8>(false) && unread == Err::<bool, u8>(7u8) && hidden == Ok::<bool, u8>(false) && partial == Ok::<bool, u8>(false)); // checks ready_publication_rule with startup_readback_client::a_publication_stands_with_its_skills in startup_readback::a_publication_stands_with_its_skills
 }
 
 }

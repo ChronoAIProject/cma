@@ -1,7 +1,7 @@
 --- a/src/agent_worker_transaction/title_history/rules.rs
 +++ b/src/agent_worker_transaction/title_history/rules.rs
-@@ -58,3 +58,3 @@
- ) -> bool {
--    if entry.seq <= span.after {
-+    if entry.seq < span.after {
-         return true;
+@@ -60,3 +60,3 @@
+     if entry.seq <= span.after {
+-        return before;
++        return true;
+     }

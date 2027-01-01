@@ -114,7 +114,8 @@ pub async fn matches<S: CompleteLogReader<Caller = ScanCaller>, E>(
     };
     let mut titles_only = true;
     let mut check = |entry: AgentLogEntry| {
-        titles_only &= title_entry(
+        titles_only = title_entry(
+            titles_only,
             span,
             now,
             AgentTitleSource::User.as_str(),

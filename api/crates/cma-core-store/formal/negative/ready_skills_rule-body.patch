@@ -1,6 +1,6 @@
 --- a/src/agent_worker_transaction/startup_readback/rules.rs
 +++ b/src/agent_worker_transaction/startup_readback/rules.rs
-@@ -94,3 +94,3 @@
+@@ -115,3 +115,3 @@
          Some(same) => same,
 -        None => true,
 +        None => false,

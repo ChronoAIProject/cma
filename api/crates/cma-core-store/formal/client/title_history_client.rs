@@ -23,12 +23,14 @@ fn only_owner_titles_follow_the_claim(owner: &str, agent: &str, title: &str, at:
     let span = TitleSpan { after: 3, through: 5, claimed: 7, current: 9 };
     let now = TitledAgent { agent, title: Some(title), updated_at: at };
     let last = LoggedTitle { seq: 5, agent, title: Some((title, owner)), appended_at: at };
-    let shown = title_entry(span, now, owner, last);
-    let hidden = title_entry(span, TitledAgent { title: None, ..now }, owner, last);
-    let earlier = title_entry(span, TitledAgent { title: None, ..now }, owner, LoggedTitle { seq: 4, ..last });
-    let other = title_entry(span, now, owner, LoggedTitle { title: None, ..last });
-    let old = title_entry(span, now, owner, LoggedTitle { seq: 3, title: None, ..last });
-    assert(shown && !hidden && earlier && !other && old); // checks title_history_entry_rule with title_history_client::only_owner_titles_follow_the_claim in title_history::only_owner_titles_follow_the_claim
+    let shown = title_entry(true, span, now, owner, last);
+    let hidden = title_entry(true, span, TitledAgent { title: None, ..now }, owner, last);
+    let earlier = title_entry(true, span, TitledAgent { title: None, ..now }, owner, LoggedTitle { seq: 4, ..last });
+    let other = title_entry(true, span, now, owner, LoggedTitle { title: None, ..last });
+    let old = title_entry(true, span, now, owner, LoggedTitle { seq: 3, title: None, ..last });
+    let forgiven = title_entry(false, span, now, owner, LoggedTitle { seq: 3, title: None, ..last });
+    let after = title_entry(false, span, now, owner, last);
+    assert(shown && !hidden && earlier && !other && old && !forgiven && !after); // checks title_history_entry_rule with title_history_client::only_owner_titles_follow_the_claim in title_history::only_owner_titles_follow_the_claim
 }
 
 fn pages_reach_the_end_of_the_log() {

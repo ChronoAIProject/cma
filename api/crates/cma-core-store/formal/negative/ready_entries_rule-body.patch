@@ -1,6 +1,6 @@
 --- a/src/agent_worker_transaction/startup_readback/rules.rs
 +++ b/src/agent_worker_transaction/startup_readback/rules.rs
-@@ -144,3 +144,3 @@
+@@ -183,3 +183,3 @@
  pub fn entries_reached(same: bool, last: u64, reached_to: u64) -> bool {
 -    same && reached_to >= last
 +    same

@@ -261,6 +261,45 @@ pub fn receipt_subject_matches(
         && scheduled as u64 <= revision
 }
 
+// Rule — Each stored receipt belongs to the Agent. A missing receipt asks nothing.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stored_receipts_subject_rule(stop, delete, agent, revision, result)))]
+pub fn stored_receipts_belong(
+    stop: Option<(ControlSubject<'_>, i64)>,
+    delete: Option<(ControlSubject<'_>, i64)>,
+    agent: &ControlSubject<'_>,
+    revision: u64,
+) -> bool {
+    let stop = match stop {
+        Some((target, scheduled)) => receipt_subject_matches(&target, agent, scheduled, revision),
+        None => true,
+    };
+    let delete = match delete {
+        Some((target, scheduled)) => receipt_subject_matches(&target, agent, scheduled, revision),
+        None => true,
+    };
+    stop && delete
+}
+
+// Rule — Each stored receipt agrees with the workflow of the Agent, by the kind of its own request.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stored_receipts_workflow_rule(state, stop, delete, result)))]
+pub fn stored_receipts_continue(
+    state: &WorkflowState<'_>,
+    stop: Option<ControlRequest<&str, AgentStatus>>,
+    delete: Option<ControlRequest<&str, AgentStatus>>,
+) -> bool {
+    let stop = match stop {
+        Some(ControlRequest::Stop(reason)) => stop_continues(state, reason),
+        Some(ControlRequest::Delete(from)) => delete_continues(state, from),
+        None => true,
+    };
+    let delete = match delete {
+        Some(ControlRequest::Stop(reason)) => stop_continues(state, reason),
+        Some(ControlRequest::Delete(from)) => delete_continues(state, from),
+        None => true,
+    };
+    stop && delete
+}
+
 // Rule — A stored receipt has the current version, a valid ID, the next revision, the kind of its field and a state that allowed the request.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receipt_consistent_rule(receipt, field, result)))]
 pub fn receipt_consistent(receipt: &ReceiptFacts<'_>, field: ControlKind) -> bool {

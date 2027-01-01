@@ -98,6 +98,31 @@ fn a_receipt_names_one_agent(agent: &str, other: &str)
     assert(same && earlier && !later && !negative && !owner && !sandbox); // checks receipt_subject_rule with control_receipt_client::a_receipt_names_one_agent in control_receipt::a_receipt_belongs_to_one_agent
 }
 
+fn every_stored_receipt_names_the_agent(agent: &str, other: &str)
+    requires agent@ != other@,
+{
+    let own = ControlSubject { agent, worktree: agent, workspace: agent, sandbox: agent, owner: agent };
+    let foreign = ControlSubject { owner: other, ..own };
+    let none = stored_receipts_belong(None, None, &own, 7);
+    let both = stored_receipts_belong(Some((own, 6)), Some((own, 7)), &own, 7);
+    let stop = stored_receipts_belong(Some((foreign, 6)), Some((own, 7)), &own, 7);
+    let delete = stored_receipts_belong(Some((own, 6)), Some((foreign, 7)), &own, 7);
+    let later = stored_receipts_belong(None, Some((own, 8)), &own, 7);
+    assert(none && both && !stop && !delete && !later); // checks stored_receipts_subject_rule with control_receipt_client::every_stored_receipt_names_the_agent in control_receipt::every_stored_receipt_names_the_agent
+}
+
+fn every_stored_receipt_follows_the_workflow(reason: &str, other: &str, at: &str)
+    requires reason@ != other@,
+{
+    let state = WorkflowState { status: AgentStatus::Deleting, requested: None, reason: Some(reason), stopped_at: Some(at), deleted_at: None };
+    let none = stored_receipts_continue(&state, None, None);
+    let both = stored_receipts_continue(&state, Some(ControlRequest::Stop(reason)), Some(ControlRequest::Delete(AgentStatus::Stopped)));
+    let stop = stored_receipts_continue(&state, Some(ControlRequest::Stop(other)), Some(ControlRequest::Delete(AgentStatus::Stopped)));
+    let delete = stored_receipts_continue(&state, Some(ControlRequest::Stop(reason)), Some(ControlRequest::Delete(AgentStatus::Deleted)));
+    let single = stored_receipts_continue(&state, None, Some(ControlRequest::Delete(AgentStatus::Deleted)));
+    assert(none && both && !stop && !delete && !single); // checks stored_receipts_workflow_rule with control_receipt_client::every_stored_receipt_follows_the_workflow in control_receipt::every_stored_receipt_follows_the_workflow
+}
+
 fn a_receipt_follows_its_admission(id: &[u8])
     requires
         id@.len() == 36, id@[0] == 99, id@[1] == 116, id@[2] == 108, id@[3] == 95,

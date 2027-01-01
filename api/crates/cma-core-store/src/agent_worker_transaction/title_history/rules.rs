@@ -48,16 +48,17 @@ pub fn takes_new_pin(unresolved: bool, pinned: bool) -> bool {
     unresolved && pinned
 }
 
-// Rule — Every entry behind the claim is an owner title of this Agent, and the last one is the title and the time of the Agent.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures title_history_entry_rule(span, now, owner, entry, result)))]
+// Rule — The entries so far and this one are owner titles of this Agent where they follow the claim, and the last one is the title and the time of the Agent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures title_history_entry_rule(before, span, now, owner, entry, result)))]
 pub fn title_entry(
+    before: bool,
     span: TitleSpan,
     now: TitledAgent<'_>,
     owner: &str,
     entry: LoggedTitle<'_>,
 ) -> bool {
     if entry.seq <= span.after {
-        return true;
+        return before;
     }
     let Some((title, source)) = entry.title else {
         return false;
@@ -66,7 +67,7 @@ pub fn title_entry(
         Some(shown) => shown == title && now.updated_at == entry.appended_at,
         None => false,
     };
-    entry.agent == now.agent && source == owner && (entry.seq < span.through || shown)
+    before && entry.agent == now.agent && source == owner && (entry.seq < span.through || shown)
 }
 
 // Rule — A page starts where the last one ended, until the end of the log is reached.
