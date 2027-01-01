@@ -1,0 +1,5 @@
+--- a/src/measured_index_capacity_rules_spec.rs
++++ b/src/measured_index_capacity_rules_spec.rs
+@@ -32,1 +32,1 @@
+-            spend && id == segment && Some(retained) == used,
++            spend && id == segment,

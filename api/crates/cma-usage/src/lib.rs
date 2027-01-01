@@ -86,6 +86,9 @@ pub mod measured_publication_rules;
 pub mod measured_repair_cli_rules;
 pub mod measured_repair_rules;
 pub mod measured_replay_rules;
+pub mod measured_index_capacity_rules;
+pub mod measured_index_generation_rules;
+pub mod measured_index_model_rules;
 pub mod measured_transaction_rules;
 #[path = "completeness/completeness_outcome_plan.rs"]
 pub mod completeness_outcomes;
@@ -135,6 +138,7 @@ mod store {
     pub mod measured_repair;
     pub mod measured_repair_cli;
     pub mod measured_replay;
+    pub mod measured_index;
     pub mod measured_transaction;
     pub mod mongo;
     pub mod billing_authority_format;
@@ -202,7 +206,7 @@ pub use store::{
     allocation_buckets, budget_baseline, budget_cancellation, budget_counter_accounting, budget_counters,
     budget_evaluation, budget_period_storage, budget_requests, budget_spend_ledger, budget_stop_authority, budget_stop_source, budget_transitions,
     measured_export_keys, measured_export_records, measured_freeze,
-    measured_prepare, measured_publication, measured_repair, measured_repair_cli, measured_replay, measured_transaction,
+    measured_index, measured_prepare, measured_publication, measured_repair, measured_repair_cli, measured_replay, measured_transaction,
     mongo::ReportingStore,
     transaction_scope,
 };

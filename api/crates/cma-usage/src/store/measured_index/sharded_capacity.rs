@@ -2,140 +2,130 @@
 
 use super::model::{MAX_DAYS, MAX_SERIES_HOUR_ROWS};
 use super::CaptureError;
+pub use crate::measured_index_capacity_rules::IndexedPermit as Permit;
+use crate::measured_index_capacity_rules::{
+    measured_index_day_admission, measured_index_day_count, measured_index_days_match,
+    measured_index_first_permit, measured_index_partition, measured_index_register_permit,
+    measured_index_segment_bit, measured_index_select_permit, measured_index_usage_matches,
+    IndexedDayAdmission,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) const SHARDS: u8 = u64::BITS as u8;
+pub const SHARDS: u8 = u64::BITS as u8;
 const ROWS_PER_SEGMENT: usize = MAX_SERIES_HOUR_ROWS / SHARDS as usize;
 const _: () = assert!(MAX_SERIES_HOUR_ROWS == ROWS_PER_SEGMENT * SHARDS as usize);
 
-pub(super) struct SamplePartition {
+pub struct SamplePartition {
     pub preferred: u8,
     pub fallback: u8,
 }
 
 impl SamplePartition {
-    pub(super) fn for_sample(physical_sample_id: &str) -> Self {
+    // formal: core — Partition the two actual SHA-256 digest bytes using the original slot count. | measured_index_capacity_rules::measured_index_partition
+    pub fn for_sample(physical_sample_id: &str) -> Self {
         let mut hasher = Sha256::new();
         hasher.update(b"cma-measured-custody-shard-v2\0");
         hasher.update(physical_sample_id.as_bytes());
         let bytes = hasher.finalize();
+        let (preferred, fallback) = measured_index_partition(bytes[0], bytes[1]);
         Self {
-            preferred: bytes[0] % SHARDS,
-            fallback: bytes[1] % SHARDS,
+            preferred,
+            fallback,
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Permit {
-    Register(u8),
-    Spend { segment: u8, used: usize },
 }
 
 /// A segment is free to initialize only while its bit has never been set.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct PermitDirectory {
+pub struct PermitDirectory {
     registered: u64,
 }
 
 impl PermitDirectory {
-    fn bit(segment: u8) -> Result<u64, CaptureError> {
-        1_u64
-            .checked_shl(u32::from(segment))
-            .ok_or(CaptureError::Corrupt)
-    }
-
-    pub(super) fn register(&mut self, segment: u8) -> Result<(), CaptureError> {
-        let bit = Self::bit(segment)?;
-        if self.registered & bit != 0 {
-            return Err(CaptureError::Corrupt);
-        }
-        self.registered |= bit;
+    // formal: core — Register exactly the chosen unset bit and keep every prior permit. | measured_index_capacity_rules::measured_index_register_permit
+    pub fn register(&mut self, segment: u8) -> Result<(), CaptureError> {
+        self.registered = measured_index_register_permit(self.registered, segment)
+            .ok_or(CaptureError::Corrupt)?;
         Ok(())
     }
 
-    pub(super) fn selected(
+    // formal: core — Decide from the original bit set and the actual decoded segment count. | measured_index_capacity_rules::measured_index_select_permit
+    pub fn selected(
         &self,
         segment: u8,
         used: Option<usize>,
     ) -> Result<Option<Permit>, CaptureError> {
-        let registered = self.registered & Self::bit(segment)? != 0;
-        match (registered, used) {
-            (false, None) => Ok(Some(Permit::Register(segment))),
-            (true, Some(used)) if (1..ROWS_PER_SEGMENT).contains(&used) => {
-                Ok(Some(Permit::Spend { segment, used }))
-            }
-            (true, Some(ROWS_PER_SEGMENT)) => Ok(None),
-            _ => Err(CaptureError::Corrupt),
-        }
+        measured_index_select_permit(self.registered, segment, used, ROWS_PER_SEGMENT)
+            .map_err(|()| CaptureError::Corrupt)
     }
 
     /// A full decision requires the complete set of initialized segments.
-    pub(super) fn alternative(
+    // formal: core — Search the original circular slot order using the actual verified usage. | measured_index_capacity_rules::measured_index_first_permit
+    pub fn alternative(
         &self,
         offset: u8,
         usage: &BTreeMap<u8, usize>,
     ) -> Result<Option<Permit>, CaptureError> {
-        Self::bit(offset)?;
+        measured_index_segment_bit(offset).ok_or(CaptureError::Corrupt)?;
         self.verify_usage(usage)?;
-        for distance in 0..SHARDS {
-            let segment = (offset + distance) % SHARDS;
-            if let Some(permit) = self.selected(segment, usage.get(&segment).copied())? {
-                return Ok(Some(permit));
-            }
-        }
-        Ok(None)
+        let counts: [Option<usize>; SHARDS as usize] =
+            std::array::from_fn(|slot| usage.get(&(slot as u8)).copied());
+        measured_index_first_permit(self.registered, offset, &counts, ROWS_PER_SEGMENT)
+            .map_err(|()| CaptureError::Corrupt)
     }
 
-    pub(super) fn verify_usage(&self, usage: &BTreeMap<u8, usize>) -> Result<(), CaptureError> {
-        if usage.len() != self.registered.count_ones() as usize {
-            return Err(CaptureError::Corrupt);
-        }
-        for (&segment, &used) in usage {
-            if self.registered & Self::bit(segment)? == 0 || !(1..=ROWS_PER_SEGMENT).contains(&used)
-            {
-                return Err(CaptureError::Corrupt);
-            }
-        }
-        Ok(())
+    // formal: core — Validate all original decoded counts and their exact permit cardinality. | measured_index_capacity_rules::measured_index_usage_matches
+    pub fn verify_usage(&self, usage: &BTreeMap<u8, usize>) -> Result<(), CaptureError> {
+        let counts: Vec<_> = usage
+            .iter()
+            .take(usize::from(SHARDS) + 1)
+            .map(|(&segment, &used)| (segment, used))
+            .collect();
+        measured_index_usage_matches(
+            self.registered,
+            &counts,
+            ROWS_PER_SEGMENT,
+        )
+        .then_some(())
+        .ok_or(CaptureError::Corrupt)
     }
 }
 
 /// Register each calendar day once, regardless of how many shards have its rows.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct DayDirectory {
+pub struct DayDirectory {
     days: BTreeSet<u64>,
 }
 
 impl DayDirectory {
-    pub(super) fn validate(&self) -> Result<(), CaptureError> {
-        if self.days.len() > MAX_DAYS {
-            return Err(CaptureError::Corrupt);
-        }
-        Ok(())
+    // formal: core — Require the actual day directory to fit the existing calendar bound. | measured_index_capacity_rules::measured_index_day_count
+    pub fn validate(&self) -> Result<(), CaptureError> {
+        measured_index_day_count(self.days.len(), MAX_DAYS)
+            .then_some(())
+            .ok_or(CaptureError::Corrupt)
     }
 
-    pub(super) fn register(&mut self, day: u64) -> Result<bool, CaptureError> {
-        self.validate()?;
-        if self.days.contains(&day) {
-            return Ok(false);
+    // formal: core — Register the actual absent day only when the existing directory has room. | measured_index_capacity_rules::measured_index_day_admission
+    pub fn register(&mut self, day: u64) -> Result<bool, CaptureError> {
+        match measured_index_day_admission(self.days.len(), MAX_DAYS, self.days.contains(&day)) {
+            IndexedDayAdmission::Invalid => Err(CaptureError::Corrupt),
+            IndexedDayAdmission::Retained => Ok(false),
+            IndexedDayAdmission::Full => Err(CaptureError::Unavailable),
+            IndexedDayAdmission::Register => Ok(self.days.insert(day)),
         }
-        if self.days.len() == MAX_DAYS {
-            return Err(CaptureError::Unavailable);
-        }
-        Ok(self.days.insert(day))
     }
 
-    pub(super) fn verify_days(&self, observed: &BTreeSet<u64>) -> Result<(), CaptureError> {
-        self.validate()?;
-        if &self.days != observed {
-            return Err(CaptureError::Corrupt);
-        }
-        Ok(())
+    // formal: core — Compare both exact sorted day sets after the original directory bound. | measured_index_capacity_rules::measured_index_days_match
+    pub fn verify_days(&self, observed: &BTreeSet<u64>) -> Result<(), CaptureError> {
+        let expected: Vec<_> = self.days.iter().take(MAX_DAYS + 1).copied().collect();
+        let observed: Vec<_> = observed.iter().take(MAX_DAYS + 1).copied().collect();
+        measured_index_days_match(&expected, &observed, MAX_DAYS)
+            .then_some(())
+            .ok_or(CaptureError::Corrupt)
     }
 }
 

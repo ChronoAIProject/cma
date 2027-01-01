@@ -1,0 +1,5 @@
+--- a/src/measured_index_model_rules_spec.rs
++++ b/src/measured_index_model_rules_spec.rs
+@@ -12,1 +12,1 @@
+-    matched == match *field {
++    matched ==> match *field {

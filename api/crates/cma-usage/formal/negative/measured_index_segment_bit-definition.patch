@@ -1,0 +1,5 @@
+--- a/src/measured_index_capacity_rules_spec.rs
++++ b/src/measured_index_capacity_rules_spec.rs
+@@ -8,1 +8,1 @@
+-    &&& (segment < 64 ==> bit == Some(1u64 << segment))
++    &&& (segment < 64 ==> bit.is_some())

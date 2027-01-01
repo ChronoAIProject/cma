@@ -5,6 +5,7 @@ use super::{
     sharded_generation::{predecessor_id, ShardedGeneration},
     store_error, CaptureError, IndexedCustody, TransactionError,
 };
+use crate::store::measured_capture::decode;
 use mongodb::{bson::doc, options::ReadConcern, ClientSession};
 use sha2::{Digest, Sha256};
 use std::{
@@ -63,7 +64,7 @@ impl IndexedCustody {
                 .await
                 .transpose()?
                 .ok_or(CaptureError::Corrupt)?;
-            let source = Projection::from_source(root.generation, &original)?;
+            let source = Projection::from_source(root.generation, &original, decode)?;
             let mut projected = Projection::decode(&row)?;
             if projected.permit_segment.take().is_none() || source != projected {
                 return Err(CaptureError::Corrupt.into());

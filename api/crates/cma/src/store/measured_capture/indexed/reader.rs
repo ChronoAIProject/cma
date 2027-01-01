@@ -1,6 +1,7 @@
 //! Verify the complete expected leaf set independently of the projection query.
 use super::{model::*, store_error, ActiveGeneration, IndexedCustody, TransactionError};
 use crate::store::measured_capture::{
+    decode,
     preview::{retain, Position, MAX_ROWS},
     sample_id, CaptureError,
 };
@@ -33,7 +34,7 @@ impl IndexedCustody {
             .active_generation(session, true)
             .await
             .map_err(store_error)?;
-        let expected = Projection::from_source(ready_number(&root)?, original)?;
+        let expected = Projection::from_source(ready_number(&root)?, original, decode)?;
         let rows = self
             .read_point_bucket(&root, &expected, session, &mut (0, 0))
             .await
@@ -85,7 +86,7 @@ impl IndexedCustody {
             .await
             .map_err(|_| CaptureError::Unavailable)?
             .ok_or(CaptureError::Unavailable)?;
-        let projection = Projection::from_source(generation, &original)?;
+        let projection = Projection::from_source(generation, &original, decode)?;
         let mut positions = self
             .read_range(
                 from,
@@ -345,7 +346,7 @@ impl IndexedCustody {
                 let source = originals
                     .remove(&projection.source_row_id)
                     .ok_or(CaptureError::Corrupt)?;
-                projection.verify_source(&source)?;
+                projection.verify_source(&source, decode)?;
                 Ok((projection, source))
             })
             .collect()

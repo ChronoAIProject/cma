@@ -1,16 +1,14 @@
 //! Generation-scoped projection of the immutable measured custody collection.
 use super::{CaptureError, Document, TransactionError};
 use crate::store::durability::majority_collection;
+use cma_usage::measured_index::{model, sharded_capacity, sharded_generation};
 use mongodb::{bson::doc, options::ReadConcern, ClientSession, Collection, Database};
 use serde::{de::DeserializeOwned, Serialize};
 
 mod backfill;
-mod model;
 mod reader;
 mod sharded_backfill;
-mod sharded_capacity;
 mod sharded_certify;
-mod sharded_generation;
 mod sharded_reader;
 mod sharded_writer;
 mod writer;

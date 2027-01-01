@@ -1,0 +1,5 @@
+--- a/src/measured_index_capacity_rules.rs
++++ b/src/measured_index_capacity_rules.rs
+@@ -165,1 +165,1 @@
+-        IndexedDayAdmission::Retained
++        IndexedDayAdmission::Full

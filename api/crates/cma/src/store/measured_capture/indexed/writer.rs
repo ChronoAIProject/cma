@@ -1,6 +1,6 @@
 //! Maintain the authenticated discovery and exact leaf set in the source transaction.
 use super::{model::*, sharded_generation, ActiveGeneration, IndexedCustody};
-use crate::store::measured_capture::{CaptureError, Document, TransactionError};
+use crate::store::measured_capture::{decode, CaptureError, Document, TransactionError};
 use mongodb::{bson::doc, ClientSession};
 use std::collections::BTreeMap;
 
@@ -48,7 +48,7 @@ impl IndexedCustody {
         if root.phase != Phase::Ready {
             return Err(CaptureError::Unavailable.into());
         }
-        let projection = Projection::from_source(root.generation, source)?;
+        let projection = Projection::from_source(root.generation, source, decode)?;
         if !inserted {
             return self
                 .verify_existing_projection(&root.days, &projection, None, session)

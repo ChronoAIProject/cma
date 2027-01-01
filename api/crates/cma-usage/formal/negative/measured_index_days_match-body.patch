@@ -1,0 +1,7 @@
+--- a/src/measured_index_capacity_rules.rs
++++ b/src/measured_index_capacity_rules.rs
+@@ -197,2 +197,2 @@
+-    if expected.len() > limit || expected.len() != observed.len() {
+-        return false;
++    if expected.len() > limit || expected.len() != observed.len() {
++        return expected.len() == observed.len();

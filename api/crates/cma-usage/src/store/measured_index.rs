@@ -1,0 +1,13 @@
+//! Records and accounting for the measured custody index.
+
+pub mod model;
+pub mod sharded_capacity;
+pub mod sharded_generation;
+
+#[derive(Debug, thiserror::Error)]
+pub enum CaptureError {
+    #[error("measured observation custody is unavailable or unresolved")]
+    Unavailable,
+    #[error("retained measured observation fails integrity validation")]
+    Corrupt,
+}

@@ -1,7 +1,7 @@
 //! Resume a paused backfill, then independently certify source and manifest custody.
 use super::{model::*, store_error, ActiveGeneration, IndexedCustody};
 use crate::store::{
-    measured_capture::{CaptureError, TransactionError},
+    measured_capture::{decode, CaptureError, TransactionError},
     sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome},
     transaction_terminal::GuardedTerminal as _,
 };
@@ -84,7 +84,7 @@ impl IndexedCustody {
             .await?;
         let mut rows = Vec::new();
         while let Some(source) = cursor.next(&mut *session).await.transpose()? {
-            rows.push(Projection::from_source(root.generation, &source)?);
+            rows.push(Projection::from_source(root.generation, &source, decode)?);
         }
         drop(cursor);
         if rows.is_empty() {
@@ -186,7 +186,7 @@ impl IndexedCustody {
         let mut projection_hash = Sha256::new();
         let mut count = 0_u64;
         while let Some(source) = originals.next(&mut *session).await.transpose()? {
-            let expected = Projection::from_source(root.generation, &source)?;
+            let expected = Projection::from_source(root.generation, &source, decode)?;
             let row = projections
                 .next(&mut *session)
                 .await

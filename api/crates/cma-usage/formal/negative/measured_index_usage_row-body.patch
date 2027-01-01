@@ -1,0 +1,5 @@
+--- a/src/measured_index_capacity_rules.rs
++++ b/src/measured_index_capacity_rules.rs
+@@ -87,1 +87,1 @@
+-    registered & bit != 0 && 1 <= used && used <= capacity
++    registered & bit != 0 && 1 <= used && used < capacity

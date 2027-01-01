@@ -1,0 +1,5 @@
+--- a/src/measured_index_model_rules.rs
++++ b/src/measured_index_model_rules.rs
+@@ -151,1 +151,1 @@
+-        Some(proof) => proof.rows <= rows && digest(proof.digest),
++        Some(proof) => digest(proof.digest),

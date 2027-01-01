@@ -1,0 +1,5 @@
+--- a/src/measured_index_generation_rules_spec.rs
++++ b/src/measured_index_generation_rules_spec.rs
+@@ -69,1 +69,1 @@
+-    valid == (days@.len() <= limit && (forall |i: int| 0 <= i < days@.len()
++    valid ==> (days@.len() <= limit && (forall |i: int| 0 <= i < days@.len()

@@ -1,0 +1,5 @@
+--- a/src/measured_index_capacity_rules.rs
++++ b/src/measured_index_capacity_rules.rs
+@@ -151,1 +151,1 @@
+-    days <= capacity
++    days < capacity

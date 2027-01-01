@@ -32,13 +32,7 @@ pub(crate) enum Capture {
     Disputed,
 }
 
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum CaptureError {
-    #[error("measured observation custody is unavailable or unresolved")]
-    Unavailable,
-    #[error("retained measured observation fails integrity validation")]
-    Corrupt,
-}
+pub(crate) use cma_usage::measured_index::CaptureError;
 
 enum TransactionError {
     Store(CaptureError),

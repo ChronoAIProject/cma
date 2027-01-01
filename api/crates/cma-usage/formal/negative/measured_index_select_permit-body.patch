@@ -1,0 +1,5 @@
+--- a/src/measured_index_capacity_rules.rs
++++ b/src/measured_index_capacity_rules.rs
+@@ -70,1 +70,1 @@
+-        (true, Some(used)) if used == capacity => Ok(None),
++        (true, Some(used)) if used == capacity => Err(()),

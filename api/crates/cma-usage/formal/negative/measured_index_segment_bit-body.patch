@@ -1,0 +1,5 @@
+--- a/src/measured_index_capacity_rules.rs
++++ b/src/measured_index_capacity_rules.rs
+@@ -33,1 +33,1 @@
+-        Some(1u64 << segment)
++        Some(1u64 << (segment / 2))

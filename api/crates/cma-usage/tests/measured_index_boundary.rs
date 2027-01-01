@@ -1,0 +1,283 @@
+#![cfg(feature = "reporting")]
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use cma_usage::{
+    measured_index::{
+        model::{self, Certification, Generation, Phase, Projection},
+        sharded_capacity::{DayDirectory, Permit, PermitDirectory, SamplePartition, SHARDS},
+        sharded_generation::{self as keys, ShardRoot, ShardedGeneration},
+        CaptureError,
+    },
+    sandbox_metrics::measured_evidence::{CustodyProjection, RetainedObservation},
+};
+use mongodb::bson::{doc, Document};
+
+#[test]
+fn permit_directory_keeps_exact_slots_and_capacity() {
+    let first = SamplePartition::for_sample("sample-robot-01");
+    let repeated = SamplePartition::for_sample("sample-robot-01");
+    assert_eq!(
+        (first.preferred, first.fallback),
+        (repeated.preferred, repeated.fallback)
+    );
+    assert!(first.preferred < SHARDS && first.fallback < SHARDS);
+
+    let mut directory = PermitDirectory::default();
+    let mut used = BTreeMap::new();
+    for segment in 0..SHARDS {
+        assert_eq!(
+            directory.selected(segment, None).unwrap(),
+            Some(Permit::Register(segment))
+        );
+        directory.register(segment).unwrap();
+        used.insert(segment, 32);
+    }
+    assert!(matches!(directory.register(7), Err(CaptureError::Corrupt)));
+    assert!(matches!(
+        directory.selected(64, None),
+        Err(CaptureError::Corrupt)
+    ));
+    assert_eq!(directory.alternative(33, &used).unwrap(), None);
+    used.insert(32, 31);
+    assert_eq!(
+        directory.alternative(33, &used).unwrap(),
+        Some(Permit::Spend {
+            segment: 32,
+            used: 31,
+        })
+    );
+    used.remove(&7);
+    assert!(matches!(
+        directory.alternative(33, &used),
+        Err(CaptureError::Corrupt)
+    ));
+    used.insert(7, 0);
+    assert!(matches!(
+        directory.verify_usage(&used),
+        Err(CaptureError::Corrupt)
+    ));
+}
+
+#[test]
+fn day_directory_preserves_the_calendar_and_capacity() {
+    let mut directory = DayDirectory::default();
+    for day in 0..4096 {
+        assert!(directory.register(day).unwrap());
+    }
+    assert!(!directory.register(7).unwrap());
+    assert!(matches!(
+        directory.register(4096),
+        Err(CaptureError::Unavailable)
+    ));
+    let correct: BTreeSet<_> = (0..4096).collect();
+    assert!(directory.verify_days(&correct).is_ok());
+    let shifted: BTreeSet<_> = (1..4097).collect();
+    assert!(matches!(
+        directory.verify_days(&shifted),
+        Err(CaptureError::Corrupt)
+    ));
+}
+
+#[test]
+fn generation_fields_and_complete_shard_membership_hold() {
+    let digest = "a".repeat(64);
+    assert!(matches!(
+        ShardedGeneration::new(2, digest.clone(), None),
+        Err(CaptureError::Corrupt)
+    ));
+    let mut generation = ShardedGeneration::new(2, digest.clone(), Some(digest.clone())).unwrap();
+    generation.phase = Phase::Ready;
+    generation.backfilled_rows = 77;
+    generation.cursor = Some("original-row".into());
+    generation.certification = Some(Certification {
+        original_rows: 77,
+        ordered_sha256: digest,
+    });
+    generation.validate().unwrap();
+
+    let mut roots: Vec<_> = (0..SHARDS)
+        .map(|slot| ShardRoot::new(2, slot).unwrap())
+        .collect();
+    roots[4].rows = 77;
+    assert_eq!(
+        generation
+            .verify_shards(roots.clone(), false)
+            .unwrap()
+            .len(),
+        64
+    );
+    assert!(matches!(
+        generation.verify_shards(roots[..63].iter().cloned(), false),
+        Err(CaptureError::Corrupt)
+    ));
+    let mut duplicate = roots.clone();
+    duplicate[63] = roots[0].clone();
+    assert!(matches!(
+        generation.verify_shards(duplicate, false),
+        Err(CaptureError::Corrupt)
+    ));
+    let mut short = roots.clone();
+    short[4].rows = 76;
+    assert!(matches!(
+        generation.verify_shards(short, false),
+        Err(CaptureError::Corrupt)
+    ));
+    roots[5].rows = u64::MAX;
+    assert!(matches!(
+        generation.verify_shards(roots, false),
+        Err(CaptureError::Corrupt)
+    ));
+}
+
+#[test]
+fn stored_keys_and_numbers_are_exact() {
+    assert_eq!(keys::shard_id(3, 17), "shard:3:17");
+    assert_eq!(
+        keys::series_id(3, 17, 24, "s:2"),
+        "shard-series:3:17:24:s:2"
+    );
+    assert_eq!(keys::calendar_id(3), "shard-calendar:3");
+    assert_eq!(keys::predecessor_id(3), "shard-predecessor:3");
+    assert_eq!(
+        keys::segment_id(3, 24, "s:2", 63),
+        "permit-segment:3:24:s:2:63"
+    );
+    assert_eq!(
+        model::canonical_number("18446744073709551615"),
+        Some(u64::MAX)
+    );
+    for value in ["01", "+1", "-1", "18446744073709551616", "١"] {
+        assert_eq!(model::canonical_number(value), None);
+    }
+    let mut root = ShardRoot::new(3, 17).unwrap();
+    root.days.insert("1".into(), "a".repeat(64));
+    assert!(root.validate(3).is_ok());
+    assert!(matches!(root.validate(4), Err(CaptureError::Corrupt)));
+    root.days.insert("01".into(), "a".repeat(64));
+    assert!(matches!(root.validate(3), Err(CaptureError::Corrupt)));
+
+    let mut legacy = Generation::new(3, "a".repeat(64)).unwrap();
+    legacy.days.insert("1".into(), "a".repeat(64));
+    assert!(legacy.validate().is_ok());
+    legacy.days.insert("01".into(), "a".repeat(64));
+    assert!(matches!(legacy.validate(), Err(CaptureError::Corrupt)));
+}
+
+#[test]
+fn manifest_keeps_types_payload_and_predecessor() {
+    let value = serde_json::json!({"x": 4});
+    let good = model::sealed_versioned("manifest", 7, 2, &value).unwrap();
+    let digest = good.get_str("payload_sha256").unwrap();
+    let mut fields: Vec<_> = good.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    fields.reverse();
+    let reordered: Document = fields.into_iter().collect();
+    fn open(row: &Document, expected: Option<&str>) -> Result<serde_json::Value, CaptureError> {
+        model::open_versioned(row, "manifest", 7, 2, expected)
+    }
+    assert_eq!(open(&reordered, Some(digest)).unwrap(), value);
+    assert!(matches!(
+        open(&good, Some("other")),
+        Err(CaptureError::Corrupt)
+    ));
+    let mut extra = good.clone();
+    extra.insert("unexpected", true);
+    assert!(matches!(
+        open(&extra, Some(digest)),
+        Err(CaptureError::Corrupt)
+    ));
+    let mut narrower = good.clone();
+    narrower.insert("generation", 7_i32);
+    assert!(matches!(
+        open(&narrower, Some(digest)),
+        Err(CaptureError::Corrupt)
+    ));
+    let mut spaced = good;
+    spaced.insert("payload", "{\"x\": 4}");
+    assert!(matches!(open(&spaced, None), Err(CaptureError::Corrupt)));
+}
+
+#[test]
+fn projection_keeps_the_retained_identity_and_bucket_boundaries() {
+    let mut projection = Projection {
+        generation: 3,
+        source_row_id: "source".into(),
+        kind: "sample".into(),
+        keys: CustodyProjection {
+            physical_series_id: "a".repeat(64),
+            physical_sample_id: "b".repeat(64),
+            timestamp_ms: 86_399_999,
+            owner_id: "owner".into(),
+            sandbox_id: "sandbox".into(),
+            evidence_sha256: "c".repeat(64),
+        },
+        permit_segment: None,
+    };
+    assert_eq!(projection.id(), "3:source");
+    assert_eq!((projection.hour(), projection.day()), (23, 0));
+    assert_eq!(
+        projection
+            .document()
+            .unwrap()
+            .get_i64("schema_version")
+            .unwrap(),
+        1
+    );
+    projection.keys.timestamp_ms += 1;
+    assert_eq!((projection.hour(), projection.day()), (24, 1));
+    projection.permit_segment = Some(0);
+    let current = projection.document().unwrap();
+    assert_eq!(current.get_i64("schema_version").unwrap(), 2);
+    assert_eq!(Projection::decode(&current).unwrap(), projection);
+    projection.permit_segment = Some(64);
+    assert!(matches!(
+        Projection::decode(&projection.document().unwrap()),
+        Err(CaptureError::Corrupt)
+    ));
+    projection.keys.owner_id.clear();
+    assert!(matches!(projection.scope(), Err(CaptureError::Corrupt)));
+
+    fn conflict_decoder(
+        _: &Document,
+        physical: &str,
+        conflict: bool,
+    ) -> Result<RetainedObservation, CaptureError> {
+        assert_eq!(physical, "point");
+        assert!(conflict);
+        Err(CaptureError::Unavailable)
+    }
+    let row = doc! {"kind": "conflict", "physical_sample_id": "point"};
+    assert!(matches!(
+        Projection::from_source(3, &row, conflict_decoder),
+        Err(CaptureError::Unavailable)
+    ));
+    let row = doc! {"kind": "unknown", "physical_sample_id": "point"};
+    assert!(matches!(
+        Projection::from_source(3, &row, conflict_decoder),
+        Err(CaptureError::Corrupt)
+    ));
+}
+
+#[test]
+fn legacy_generation_preserves_inclusive_certificate_bound() {
+    let mut root = Generation::new(1, "a".repeat(64)).unwrap();
+    root.phase = Phase::Ready;
+    root.rows = 17;
+    root.certification = Some(Certification {
+        original_rows: 16,
+        ordered_sha256: "b".repeat(64),
+    });
+    assert!(root.validate().is_ok());
+    root.certification.as_mut().unwrap().original_rows = 18;
+    assert!(matches!(root.validate(), Err(CaptureError::Corrupt)));
+    assert!(matches!(
+        model::sealed("manifest", u64::MAX, &root),
+        Err(CaptureError::Corrupt)
+    ));
+    let value = "x".repeat(8_388_606);
+    assert!(model::sealed("manifest", 1, &value).is_ok());
+    assert!(matches!(
+        model::sealed("manifest", 1, &(value + "x")),
+        Err(CaptureError::Unavailable)
+    ));
+}

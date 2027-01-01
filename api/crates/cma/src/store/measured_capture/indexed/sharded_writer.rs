@@ -6,6 +6,7 @@ use super::sharded_generation::{
     calendar_id, permits_id, segment_id, shard_id, ShardRoot, ShardedGeneration, VERSION,
 };
 use super::{CaptureError, Document, IndexedCustody, TransactionError};
+use crate::store::measured_capture::decode;
 use mongodb::{bson::doc, options::ReadConcern, ClientSession};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -38,7 +39,7 @@ impl IndexedCustody {
         inserted: bool,
         session: &mut ClientSession,
     ) -> Result<(), TransactionError> {
-        let mut projection = Projection::from_source(generation.generation, source)?;
+        let mut projection = Projection::from_source(generation.generation, source, decode)?;
         let partition = SamplePartition::for_sample(&projection.keys.physical_sample_id);
         let id = shard_id(generation.generation, partition.preferred);
         let mut root: ShardRoot = self

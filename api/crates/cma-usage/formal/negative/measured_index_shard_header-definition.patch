@@ -1,0 +1,5 @@
+--- a/src/measured_index_generation_rules_spec.rs
++++ b/src/measured_index_generation_rules_spec.rs
+@@ -22,1 +22,1 @@
+-    valid == (generation != 0 && generation == expected_generation && shard < 64 && revision != 0)
++    valid ==> (generation != 0 && generation == expected_generation && shard < 64 && revision != 0)
