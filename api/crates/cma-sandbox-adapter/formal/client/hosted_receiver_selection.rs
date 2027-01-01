@@ -114,15 +114,18 @@ pub fn native_lease(observation: Option<NativeLeaseObservation<'_>>) {
     let empty = native_lease_identity(Some(NativeLeaseObservation { sandbox: Some(""), generation: Some(1) }));
     let zero = native_lease_identity(Some(NativeLeaseObservation { sandbox: Some("sandbox"), generation: Some(0) }));
     let valid = native_lease_identity(Some(NativeLeaseObservation { sandbox: Some("sandbox"), generation: Some(1) }));
-    assert((match observation { // checks native_lease_identity_rule with hosted_receiver_selection::native_lease in hosted_receiver_selection::native_lease_requires_nonempty_sandbox_and_positive_generation
-        None => actual == Ok(None),
-        Some(input) => match (input.sandbox, input.generation, actual) {
-            (Some(s), Some(g), Ok(Some((observed, generation)))) => s@.len() > 0 && g > 0 && s@ == observed@ && g == generation,
-            (Some(s), Some(g), Err(())) => s@.len() == 0 || g == 0,
-            (None, _, Err(())) | (_, None, Err(())) => true,
-            _ => false,
+    let ghost exact = match observation {
+        None => actual is Ok && actual->Ok_0 is None,
+        Some(input) => match (input.sandbox, input.generation) {
+            (Some(sandbox), Some(generation)) if sandbox@.len() > 0 && generation > 0 =>
+                actual is Ok && actual->Ok_0 is Some
+                    && actual->Ok_0->Some_0.0@ == sandbox@
+                    && actual->Ok_0->Some_0.1 == generation,
+            _ => actual is Err,
         },
-    }) && direct == Ok(None) && missing == Err(()) && empty == Err(()) && zero == Err(()) && (valid matches Ok(Some((s, generation))) && s@ == "sandbox"@ && generation == 1));
+    };
+    assert(exact && direct is Ok && direct->Ok_0 is None && missing is Err && empty is Err && zero is Err // checks native_lease_identity_rule with hosted_receiver_selection::native_lease in hosted_receiver_selection::native_lease_requires_nonempty_sandbox_and_positive_generation
+        && valid is Ok && valid->Ok_0 is Some && valid->Ok_0->Some_0.0@ == "sandbox"@ && valid->Ok_0->Some_0.1 == 1);
 }
 
 
