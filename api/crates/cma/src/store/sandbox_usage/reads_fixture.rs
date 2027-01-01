@@ -2,7 +2,7 @@ use super::*;
 use super::super::{event_document, state_document};
 use crate::store::agent_log_segments::mongo_tests::fixtures;
 use layer2_core::sandbox_usage::{Allocation, UsageEventKind, UsageTotals};
-use mongodb::bson::RawDocumentBuf;
+use mongodb::bson::{doc, RawDocumentBuf};
 
 fn state(id: &str, owner: &SubjectId) -> SandboxUsage {
     SandboxUsage {
