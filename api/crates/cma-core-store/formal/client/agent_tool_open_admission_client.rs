@@ -2,7 +2,8 @@ use cma_core_store::agent_tool_open_admission::{
     tool_open_agent_qualified, tool_open_is_published, tool_open_options_match,
     tool_open_restart_settled, tool_open_runtime_matches, ObservedOpenRuntime, OpenQualification,
 };
-use cma_core_store::agent_tool_open_identity::OpenSettlement;
+use cma_core_store::agent_tool_open_admission::{tool_open_generations_ready, tool_open_publication_rule};
+use cma_core_store::agent_tool_open_identity::{tool_open_generation_rule, OpenSettlement};
 use cma_core_store::restart_ready_custody::RetainedRuntime;
 use cma_sandbox_domain::status::{SandboxStatus, WorkspaceStatus};
 use cma_core_store::agent_tool_open_admission::{
@@ -257,4 +258,33 @@ proof fn restart_settlement_refuses_ambiguous_dispatch<'a, E, S: FnOnce() -> Ope
     ensures !tool_open_restart_answers(Some(operation), operation, fence, revision, settlement, dispatch, finality),
 {
 }
+
+proof fn one_publication<R: FnOnce() -> (Option<u64>, Option<u64>)>(
+    open: bool, read: R, first: bool, second: bool,
+)
+    requires
+        open ==> tool_open_generations_ready(read),
+        tool_open_publication_rule(open, read, first),
+        tool_open_publication_rule(open, read, second),
+    ensures first == second,
+{
+    if open {
+        let a = choose |pair: (Option<u64>, Option<u64>)|
+            #[trigger] read.ensures((), pair) && tool_open_generation_rule(pair.0, pair.1, first);
+        let b = choose |pair: (Option<u64>, Option<u64>)|
+            #[trigger] read.ensures((), pair) && tool_open_generation_rule(pair.0, pair.1, second);
+        assert(a == b);
+    }
+}
+
+pub fn weak_generation_pair_is_rejected_when_reached() {
+    let loose = || -> (generation: (Option<u64>, Option<u64>)) ensures true { (None, None) };
+    assert(!tool_open_generations_ready(loose)) by {
+        assert(loose.ensures((), (Some(1u64), Some(1u64))));
+        assert(loose.ensures((), (Some(1u64), None)));
+    }
+    let unmatched = tool_open_is_published(false, loose);
+    assert(!unmatched);
+}
+
 }
