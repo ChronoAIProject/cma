@@ -114,6 +114,48 @@ async fn age_hold(db: &Database, store: &MongoAccountDeletionStore, id: &Account
     store.allow_next_recheck_scan().await;
 }
 
+#[test]
+fn recheck_rebinds_the_scan_without_discarding_retained_profile_identities() {
+    use super::super::super::progress;
+
+    let subjects = BTreeSet::from([OWNER.to_owned()]);
+    let options = Options {
+        billing_enabled: false,
+        allocation_rollups_enabled: None,
+        agent_shared_observation: None,
+        retain_legal_consents: false,
+        sandbox_claims: false,
+        sandbox_claim_operations: None,
+        transaction_drain_minimum_secs: 60,
+        drain_qualification: None,
+    };
+    let operations = progress::operations();
+    let mut saved = checkpoint::Checkpoint::default();
+    progress::prepare(&mut saved.cursor, subjects.clone(), options, &operations);
+    saved.cursor.operation = operations.len() - 1;
+    progress::bind(&mut saved.cursor, &operations);
+    saved.cursor.billing_checked = true;
+    saved.cursor.drain_complete = true;
+    saved
+        .cursor
+        .retained_profile_owners
+        .insert("retained-profile".into(), OWNER.into());
+
+    saved.cursor.restart_for_recheck();
+    progress::prepare(&mut saved.cursor, subjects, options, &operations);
+    assert_eq!(saved.cursor.operation, 0);
+    assert_eq!(
+        saved
+            .cursor
+            .retained_profile_owners
+            .get("retained-profile")
+            .map(String::as_str),
+        Some(OWNER)
+    );
+    assert!(!saved.cursor.billing_checked);
+    assert!(!saved.cursor.drain_complete);
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn billing_recheck_refreshes_an_already_checked_cursor_and_resumes() {

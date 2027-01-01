@@ -262,6 +262,9 @@ impl Cursor {
     /// Restart the scan and drain while keeping the retained cohort evidence.
     pub(crate) fn restart_for_recheck(&mut self) {
         self.operation = 0;
+        // The cursor binds this position to a catalog entry. Rebind it now so
+        // preparation on the next claim preserves the retained cohort evidence.
+        progress::bind(self, &progress::operations());
         self.after = None;
         self.selector = None;
         self.billing_after = None;
