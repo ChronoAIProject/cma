@@ -119,9 +119,15 @@ async fn projections_capture_head_once_with_equal_results_and_fewer_find_command
     for closed in [0, 2] {
         let (_, db, _, agent, entries) = fixture(closed, false).await;
         let (store, commands) = observed_store(db.name()).await;
-        segments::source_keys::require_index_cached(&store, None)
-            .await
-            .unwrap();
+        cma_core_store::agent_log_segments::source_keys::require_index_cached::<
+            segments::source_keys::CmaReadPort,
+        >(
+            &store.client.database(db.name()),
+            &store.source_keys_index_verified,
+            None,
+        )
+        .await
+        .unwrap();
         let cold = std::mem::take(&mut *commands.lock().unwrap());
         assert_eq!(
             cold.index_inventories, 1,
