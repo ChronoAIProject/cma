@@ -9,10 +9,11 @@ use cma_operation_runner::fenced_timeout::image_recovery::{
 use cma_operation_runner::fenced_timeout::image_update::{
     execute_image_update_target, ImageUpdateTargetPort,
 };
+use cma_sandbox_ops::native_image_anchor::confirmed_image_update_value;
 use cma_sandbox_ops::worker::lifecycle::{
     image_update_admission::{
-        image_resume_scope_matches, image_resume_transition_matches, image_update_confirmed,
-        image_update_leg_admitted, ImagePermitPreparation, ImageUpdateConfirmation, ImageUpdateLeg,
+        image_resume_scope_matches, image_resume_transition_matches, image_update_leg_admitted,
+        ImagePermitPreparation, ImageUpdateLeg,
     },
     image_update_refusal::{
         confirm_image_suspend_replay, image_update_phase_refusal as phase_b_refusal,
@@ -456,16 +457,6 @@ impl NativeImageUpdate {
             .await
             .map_err(adapter_error)
     }
-}
-
-// formal: core — Project the exact transaction variant and payload through image_update_confirmed. | image_update_admission::confirmation_preserves_exact_values_and_absence
-fn confirmed_image_update_value<T>(confirmation: Confirmed<T>) -> Option<T> {
-    image_update_confirmed(match confirmation {
-        Confirmed::Applied(value) => ImageUpdateConfirmation::Applied(value),
-        Confirmed::Replayed(value) => ImageUpdateConfirmation::Replayed(value),
-        Confirmed::StaleFence => ImageUpdateConfirmation::StaleFence,
-        Confirmed::Superseded => ImageUpdateConfirmation::Superseded,
-    })
 }
 
 fn confirmed_permit(

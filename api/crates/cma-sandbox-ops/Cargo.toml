@@ -5654,6 +5654,7 @@ items = [
     "worker::lifecycle::image_update_admission::ImageRollbackIdentity::origin_fence",
     "worker::lifecycle::image_update_admission::ImageRollbackIdentity::target_generation",
     "worker::lifecycle::image_update_admission::image_rollback_finality_current",
+    "worker::lifecycle::image_update_admission::image_anchor_reservation",
     "worker::lifecycle::image_update_admission::image_anchor_source",
 ]
 
@@ -6732,6 +6733,7 @@ text = "Reopen the reserved rollback anchor under its deadline or confirm the ex
 items = [
     "native_image_anchor",
     "native_image_anchor::admit_image_rollback",
+    "worker::lifecycle::image_update_admission::image_rollback_stopped_source",
     "worker::lifecycle::image_update_admission::image_rollback_target",
     "worker::lifecycle::image_update_admission::image_rollback_quiescence",
     "native_image_anchor::AdmittedImageRollback",
@@ -6740,6 +6742,8 @@ items = [
     "native_image_anchor::AdmittedImageRollback::original",
     "native_image_anchor::AdmittedImageRollback::successor",
     "native_image_anchor::close_image_launch",
+    "native_image_anchor::confirmed_image_update_value",
+    "native_image_anchor::reserve_image_anchor",
     "native_image_anchor::recover_image_anchor",
     "native_image_anchor::ensure_image_suspended",
     "native_image_anchor::ImageAnchor",

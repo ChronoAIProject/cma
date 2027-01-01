@@ -184,6 +184,25 @@ pub fn image_rollback_finality_current(
         && admitted.target_generation == finality.target_generation
 }
 
+// Rule — Reuse the original anchor leg when present and seek a stopped source only when it is absent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_anchor_reservation_rule(read, result)))]
+pub fn image_anchor_reservation<Leg>(read: Option<Leg>) -> Result<Leg, ()> {
+    match read {
+        Some(leg) => Ok(leg),
+        None => Err(()),
+    }
+}
+
+// Rule — Take the precise request selected by the provider's stopped-source receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(source => ensures image_rollback_stopped_source_rule(target_stopped, original, target, source)))]
+pub fn image_rollback_stopped_source<T>(target_stopped: bool, original: T, target: T) -> T {
+    if target_stopped {
+        target
+    } else {
+        original
+    }
+}
+
 // Rule — Use the original request only when the stopped generation belongs to that original.
 #[cfg_attr(verus_keep_ghost, verus_spec(source => ensures image_anchor_source_rule(suspended_generation, original, target, source)))]
 pub fn image_anchor_source<T>(suspended_generation: u64, original: (u64, T), target: T) -> T {

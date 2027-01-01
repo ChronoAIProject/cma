@@ -1,18 +1,17 @@
 use std::time::Duration;
 
 use cma_operation_runner::fenced_timeout::image_update::{
-    park_image_anchor, stop_before_anchor, AnchorParkPort, StoppedSource, TargetStopPort,
+    park_image_anchor, stop_before_anchor, AnchorParkPort, TargetStopPort,
 };
 
 use cma_sandbox_ops::native_image_anchor::{
     admit_image_rollback, close_image_launch, ensure_image_suspended, recover_image_anchor,
-    AdmittedImageRollback,
-    ImageAnchor, ImageAnchorEffects, ImageAnchorResult,
+    reserve_image_anchor, AdmittedImageRollback, ImageAnchor, ImageAnchorEffects, ImageAnchorResult,
 };
 
 use super::{
-    adapter_error, boot_ports::image_boot_permit, confirmed_image_update_value, confirmed_permit,
-    store_error, ImageUpdateBoot, ImageUpdateRollbackReceipt, NativeImageUpdate,
+    adapter_error, boot_ports::image_boot_permit, confirmed_permit, store_error, ImageUpdateBoot,
+    ImageUpdateRollbackReceipt, NativeImageUpdate,
 };
 use crate::sandbox::worker::fenced_timeout::{
     OperationContext, PhaseBError, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
@@ -182,26 +181,21 @@ impl NativeImageUpdate {
             stopped_image_target,
         )
         .await?;
-        let leg = match self
-            .store
-            .read_anchored_image_rollback(ctx)
-            .await
-            .map_err(store_error)?
-        {
-            Some(reserved) => reserved,
-            None => {
-                let stopped = stop_before_anchor(&RollbackSourceEffects {
+        let Some(leg) = reserve_image_anchor(
+            &original,
+            &successor,
+            self.store.read_anchored_image_rollback(ctx),
+            async {
+                stop_before_anchor(&RollbackSourceEffects {
                     update: self,
                     context: ctx,
                     sandbox: &sandbox,
                     original: &original,
                     target: &successor,
                 })
-                .await?;
-                let (source, closed_launch) = match stopped {
-                    StoppedSource::Original { closed_launch } => (&original, closed_launch),
-                    StoppedSource::Target { closed_launch } => (&successor, Some(closed_launch)),
-                };
+                .await
+            },
+            |source, closed_launch| {
                 let finality = ImageUpdateTargetFinality {
                     operation_id: target.operation_id.clone(),
                     origin_fence: target.origin_fence,
@@ -210,17 +204,18 @@ impl NativeImageUpdate {
                     suspended_generation: source.generation,
                     closed_launch,
                 };
-                let evidence = rollback_proof(ctx, &finality)?;
-                let confirmation = self
-                    .store
-                    .reserve_anchored_image_rollback(ctx, &evidence, finality)
-                    .await
-                    .map_err(store_error)?;
-                let Some(leg) = confirmed_image_update_value(confirmation) else {
-                    return Ok(None);
-                };
-                leg
-            }
+                async move {
+                    let evidence = rollback_proof(ctx, &finality)?;
+                    self.store
+                        .reserve_anchored_image_rollback(ctx, &evidence, finality)
+                        .await
+                        .map_err(store_error)
+                }
+            },
+        )
+        .await?
+        else {
+            return Ok(None);
         };
         let source = image_anchor_source(
             leg.target_finality.suspended_generation,

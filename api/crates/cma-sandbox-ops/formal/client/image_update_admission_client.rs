@@ -289,6 +289,19 @@ pub fn check_image_suspend_replay_rule(observed: Option<Result<(), u8>>) {
     assert(stopped && !unavailable && !unread);
 }
 
+pub fn check_image_anchor_reservation_rule(read: Option<u8>) {
+    let route = image_anchor_reservation(read);
+    assert(match read {
+        Some(value) => route == Ok(value),
+        None => route == Err(()),
+    }); // checks image_anchor_reservation_rule with image_update_admission_client::check_image_anchor_reservation_rule in native_image_anchor::anchor_reservation_uses_only_the_confirmed_stopped_source
+}
+
+pub fn check_image_rollback_stopped_source_rule(target_stopped: bool, original: u8, target: u8) {
+    let source = image_rollback_stopped_source(target_stopped, original, target);
+    assert(if target_stopped { source == target } else { source == original }); // checks image_rollback_stopped_source_rule with image_update_admission_client::check_image_rollback_stopped_source_rule in native_image_anchor::anchor_reservation_uses_only_the_confirmed_stopped_source
+}
+
 pub fn check_image_anchor_source_rule(suspended_generation: u64, original: (u64, u8), target: u8) {
     let source = image_anchor_source(suspended_generation, original, target);
     assert(suspended_generation == original.0 ==> source == original.1); // checks image_anchor_source_rule with image_update_admission_client::check_image_anchor_source_rule in image_update_admission::anchor_source_preserves_the_selected_request

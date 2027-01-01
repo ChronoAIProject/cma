@@ -1,0 +1,10 @@
+--- a/worker/lifecycle/image_update_admission.rs
++++ b/worker/lifecycle/image_update_admission.rs
+@@ -199,5 +199,5 @@
+     if target_stopped {
++        original
++    } else {
+         target
+-    } else {
+-        original
+     }

@@ -1,0 +1,8 @@
+--- a/worker/lifecycle/image_update_admission.rs
++++ b/worker/lifecycle/image_update_admission.rs
+@@ -190,4 +190,3 @@
+     match read {
+-        Some(leg) => Ok(leg),
+-        None => Err(()),
++        Some(_) | None => Err(()),
+     }

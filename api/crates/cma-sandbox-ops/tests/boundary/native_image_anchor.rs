@@ -409,3 +409,122 @@ async fn suspension_fallback_runs_only_after_failed_verification() {
         assert_eq!(events.take(), calls);
     }
 }
+
+#[tokio::test]
+async fn anchor_reservation_uses_only_the_confirmed_stopped_source() {
+    use cma_operation_runner::fenced_timeout::{image_update::StoppedSource, Confirmed};
+    use cma_sandbox_ops::native_image_anchor::reserve_image_anchor;
+    use std::cell::RefCell;
+
+    let original =
+        RuntimeAdoptionRequest::new(7, RuntimeHandle::new("original"), SandboxSpec::default());
+    let successor =
+        RuntimeAdoptionRequest::new(9, RuntimeHandle::new("successor"), SandboxSpec::default());
+    let permit = RuntimeTransitionPermit {
+        runtime: successor.handle.clone(),
+        generation: successor.generation,
+        controller_uid: "controller".into(),
+        resource_version: "41".into(),
+        operation_id: "operation".into(),
+        action: RuntimeTransitionAction::Resume,
+    };
+
+    for (read, expected) in [
+        (Ok(Some("held")), Ok(Some("held"))),
+        (
+            Err(SandboxStoreError::Unavailable("read interrupted".into())),
+            Err(PhaseBError::RetryAfter(Duration::from_secs(1))),
+        ),
+    ] {
+        assert_eq!(
+            reserve_image_anchor(
+                &original,
+                &successor,
+                ready(read),
+                async { panic!("must keep the original read result") },
+                |_, _| async { panic!("must not reserve") },
+            )
+            .await,
+            expected,
+        );
+    }
+
+    let events = RefCell::new(Vec::new());
+    for (observed, source, closed, confirmation, expected) in [
+        (
+            StoppedSource::Original { closed_launch: None },
+            &original,
+            None,
+            Ok(Confirmed::Applied("applied")),
+            Ok(Some("applied")),
+        ),
+        (
+            StoppedSource::Original {
+                closed_launch: Some(permit.clone()),
+            },
+            &original,
+            Some(&permit),
+            Ok(Confirmed::Replayed("replayed")),
+            Ok(Some("replayed")),
+        ),
+        (
+            StoppedSource::Target {
+                closed_launch: permit.clone(),
+            },
+            &successor,
+            Some(&permit),
+            Ok(Confirmed::StaleFence),
+            Ok(None),
+        ),
+        (
+            StoppedSource::Target {
+                closed_launch: permit.clone(),
+            },
+            &successor,
+            Some(&permit),
+            Ok(Confirmed::Superseded),
+            Ok(None),
+        ),
+        (
+            StoppedSource::Target {
+                closed_launch: permit.clone(),
+            },
+            &successor,
+            Some(&permit),
+            Err(PhaseBError::Fatal),
+            Err(PhaseBError::Fatal),
+        ),
+    ] {
+        let result = reserve_image_anchor(
+            &original,
+            &successor,
+            async {
+                events.borrow_mut().push("read");
+                Ok(None)
+            },
+            async {
+                events.borrow_mut().push("stop");
+                Ok(observed)
+            },
+            |selected, retained| {
+                assert!(std::ptr::eq(selected, source));
+                assert_eq!(retained.as_ref(), closed);
+                events.borrow_mut().push("reserve");
+                ready(confirmation)
+            },
+        )
+        .await;
+        assert_eq!(result, expected);
+        assert_eq!(events.take(), ["read", "stop", "reserve"]);
+    }
+
+    let result = reserve_image_anchor(
+        &original,
+        &successor,
+        ready(Ok(None::<()>)),
+        ready(Err(PhaseBError::RetainedRuntimeUnverified)),
+        |_, _| async { panic!("a failed provider stop grants no write") },
+    )
+    .await;
+    assert_eq!(result, Err(PhaseBError::RetainedRuntimeUnverified));
+}

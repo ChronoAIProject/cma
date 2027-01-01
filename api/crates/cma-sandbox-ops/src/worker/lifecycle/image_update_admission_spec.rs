@@ -115,6 +115,20 @@ pub open spec fn image_rollback_finality_rule(
         == (true, admitted.operation_id@, admitted.origin_fence, admitted.target_generation)
 }
 
+pub open spec fn image_anchor_reservation_rule<Leg>(read: Option<Leg>, result: Result<Leg, ()>) -> bool {
+    match read {
+        Some(leg) => result == Ok(leg),
+        None => result == Err(()),
+    }
+}
+
+pub open spec fn image_rollback_stopped_source_rule<T>(
+    target_stopped: bool, original: T, target: T, source: T,
+) -> bool {
+    (target_stopped ==> source == target)
+        && (!target_stopped ==> source == original)
+}
+
 pub open spec fn image_anchor_source_rule<T>(
     suspended_generation: u64, original: (u64, T), target: T, source: T,
 ) -> bool {
