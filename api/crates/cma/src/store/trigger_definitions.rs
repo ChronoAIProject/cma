@@ -80,8 +80,7 @@ impl MongoTriggerDefinitionStore {
             .map_err(|_| "Launch credit store was already installed")
     }
 
-    // formal: blocked — async preflight delegates to OwnerCreditStanding::preflight;
-    // the session gate refuses fresh work if that read did not produce evidence.
+    // formal: blocked — Refresh standing for the supplied Launch payer. | Async Usage standing port | Pass the original payer with Ordinary and let the session gate handle any missing observation. | store::trigger_definitions::launch_mongo_integration_tests::credit_standing::launch_replay_skips_standing_and_restricted_visitor_cannot_start
     async fn launch_credit_preflight(&self, payer: &SubjectId) -> Option<CreditPreflight> {
         let store = self.credit_store.get()?;
         store

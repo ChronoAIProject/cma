@@ -29,8 +29,7 @@ impl MongoSandboxStore {
     }
 }
 
-// formal: blocked — async resource snapshot and Usage standing reads. A missing
-// observation is resolved at the session gate after the command is requalified.
+// formal: blocked — Read fresh standing for the authorized Sandbox payer. | Async resource snapshot and Usage standing ports | Pass the snapshot's Sandbox owner to fresh_runtime_credit and let the session gate handle any missing observation after requalification. | store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::resource_execution::revival::credit_standing::bound_message_revive_requires_fresh_payer_standing_and_replay_skips_it
 pub(super) async fn credit_preflight(
     store: &MongoSandboxStore,
     proof: &CommandRevivalAuthorization,
