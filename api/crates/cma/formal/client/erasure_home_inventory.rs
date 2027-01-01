@@ -23,14 +23,6 @@ fn even_one_resource_stops_the_next_read() {
     assert(empty && !present); // checks inventory_clear_rule with even_one_resource_stops_the_next_read in store::account_erasure::executor::homes::tests::physical_inventory_reads_runtimes_before_homes
 }
 
-fn listed_home_may_match_either_identity() {
-    let sandbox = listed_home_applies(true, false);
-    let volume = listed_home_applies(false, true);
-    let both = listed_home_applies(true, true);
-    let neither = listed_home_applies(false, false);
-    assert(sandbox && volume && both && !neither); // checks listed_home_applies_rule with listed_home_may_match_either_identity in store::account_erasure::executor::homes::tests::physical_inventory_retains_every_applicable_home
-}
-
 fn listed_home_selection_keeps_the_last_applicable_row() {
     let rows: &[ListedHome<'_>] = &[
         ListedHome { volume: "foreign", scoped_sandbox: false, known_volume: false },

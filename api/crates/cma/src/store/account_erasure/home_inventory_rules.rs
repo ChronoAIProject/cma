@@ -20,11 +20,6 @@ pub fn inventory_clear(present: usize) -> bool {
     present == 0
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(applies => ensures listed_home_applies_rule(scoped_sandbox, known_volume, applies)))]
-pub fn listed_home_applies(scoped_sandbox: bool, known_volume: bool) -> bool {
-    scoped_sandbox || known_volume
-}
-
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct ListedHome<'a> {
     pub volume: &'a str,
@@ -46,7 +41,7 @@ pub fn listed_home_matches<'a>(rows: &[ListedHome<'a>]) -> Vec<&'a str> {
     ))]
     while index < rows.len() {
         let row = &rows[index];
-        if listed_home_applies(row.scoped_sandbox, row.known_volume) {
+        if row.scoped_sandbox || row.known_volume {
             matches.push(row.volume);
         }
         #[cfg(verus_keep_ghost)]

@@ -12,10 +12,6 @@ pub open spec fn inventory_clear_rule(present: usize, clear: bool) -> bool {
     clear <==> present == 0
 }
 
-pub open spec fn listed_home_applies_rule(scoped_sandbox: bool, known_volume: bool, applies: bool) -> bool {
-    applies <==> scoped_sandbox || known_volume
-}
-
 pub open spec fn listed_home_prefix<'a>(rows: Seq<ListedHome<'a>>, end: nat) -> Seq<&'a str>
     decreases end,
 {
