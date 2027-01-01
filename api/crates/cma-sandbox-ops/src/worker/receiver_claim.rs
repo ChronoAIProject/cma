@@ -2,10 +2,12 @@
 
 use std::future::Future;
 
+use cma_operation_runner::fenced_timeout::retire_sandbox_rules::retirement_progress;
 use cma_operation_runner::fenced_timeout::{Confirmed, OperationContext, Outcome};
 use cma_sandbox_domain::placement::{DuePage, ScopedCursor, WorkScope};
 use tokio::time::Instant;
 
+use crate::retirement_rules::{retired_purge_time, RetirementPublication};
 use crate::scoped_sandbox_dispatch_rules::publication_signed_millis;
 
 use super::receiver_acquisition::{
@@ -13,8 +15,9 @@ use super::receiver_acquisition::{
 };
 use super::receiver_acquisition_rules::{
     due_page_revision_current, scoped_claim_action, scoped_execution_counted,
-    scoped_maintenance_step, scoped_sweep_page, scoped_sweep_step, sweep_handlers_registered,
-    ObservedProviderEntry, ReceiverDispatch, ReceiverDispatchSource, ScopedClaimAction,
+    scoped_maintenance_step, scoped_sweep_page, scoped_sweep_step, sealed_retirement_policy_needed,
+    sweep_handlers_registered, ObservedProviderEntry, ReceiverDispatch, ReceiverDispatchSource,
+    ScopedClaimAction,
 };
 
 pub enum ScopedSweepResult<Error> {
@@ -23,6 +26,32 @@ pub enum ScopedSweepResult<Error> {
         completed: usize,
         first_error: Option<Error>,
     },
+}
+
+// formal: blocked — Load the current retention policy only for a nonempty page and settle the discovered rows in order. | Store and policy futures | sealed_retirement_policy_needed, retired_purge_time, retirement_progress | receiver_incarnation::sealed_retirement_runs_only_the_current_page_with_its_policy
+pub async fn drain_sealed_retirements<Row, Policy: Copy, Error, Attempt>(
+    rows: Vec<Row>,
+    policy: impl Future<Output = Result<Policy, Error>>,
+    mut attempt: impl FnMut(Row, Policy) -> Attempt,
+) -> Result<usize, Error>
+where
+    Attempt: Future<Output = Result<Option<RetirementPublication>, Error>>,
+{
+    if !sealed_retirement_policy_needed(rows.len()) {
+        return Ok(0);
+    }
+    let policy = policy.await?;
+    let mut completed = 0;
+    let mut first_error = None;
+    for row in rows {
+        let publication = attempt(row, policy)
+            .await
+            .map(|result| result.and_then(retired_purge_time));
+        let (count, error) = retirement_progress(first_error, publication);
+        completed += count;
+        first_error = error;
+    }
+    first_error.map_or(Ok(completed), Err)
 }
 
 // formal: blocked — Run all three original maintenance passes after discovery, retaining the first error. | retirement, purge and credential futures | scoped_maintenance_step | receiver_incarnation::scoped_maintenance_keeps_the_first_error_and_effect_order

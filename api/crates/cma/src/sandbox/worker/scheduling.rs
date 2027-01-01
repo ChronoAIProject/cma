@@ -5,14 +5,12 @@ use super::{SandboxReceiverCustody, SandboxWorker};
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::store::MongoSandboxStore;
 use cma_operation_runner::fenced_timeout::{
-    retire_sandbox::execute_retire_sandbox,
-    retire_sandbox_rules::{retire_sandbox_plan, retirement_progress},
+    retire_sandbox::execute_retire_sandbox, retire_sandbox_rules::retire_sandbox_plan,
 };
-use cma_sandbox_ops::retirement_rules::retired_purge_time;
 use cma_sandbox_ops::worker::receiver_acquisition_rules::ScopedClaimAction;
 use cma_sandbox_ops::worker::receiver_claim::{
-    drive_scoped_sweep, finish_scoped_sweep, observe_scoped_claim, prepare_sweep_entry,
-    read_scoped_due_page, settle_scoped_execution, ScopedSweepResult,
+    drain_sealed_retirements, drive_scoped_sweep, finish_scoped_sweep, observe_scoped_claim,
+    prepare_sweep_entry, read_scoped_due_page, settle_scoped_execution, ScopedSweepResult,
 };
 use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
@@ -422,50 +420,44 @@ impl SandboxWorker {
             *cursor = page.next;
             page.rows
         };
-        if rows.is_empty() {
-            return Ok(0);
-        }
-        let retention = self
-            .config
-            .policy
-            .current_sandbox_policy()
-            .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-            .retention_grace;
-        let effects = super::retirement::RetirementEffects {
-            store: &retirements.store,
-            now_ms,
-            retention,
-        };
-        let mut completed = 0;
-        let mut first_error = None;
-        for row in rows {
-            let candidate = ScopedCandidate {
-                id: row.sandbox_id.clone(),
-                sandbox_id: row.sandbox_id,
-                shard_id: row.shard_id,
-                placement_revision: scope.placement_revision,
-            };
-            if !placement_accepts(routing, &candidate) {
-                continue;
-            }
-            let Some(_slot) = self.scoped_inflight.reserve(&candidate.id) else {
-                continue;
-            };
-            let plan = retire_sandbox_plan(
-                &candidate.sandbox_id,
-                &row.owner,
-                &row.op_lease,
-                row.needs_operator_seal,
-            );
-            let publication = execute_retire_sandbox(&effects, plan)
-                .await
-                .map(retired_purge_time);
-            let (count, error) = retirement_progress(first_error, publication);
-            completed += count;
-            first_error = error;
-        }
-        first_error.map_or(Ok(completed), Err)
+        drain_sealed_retirements(
+            rows,
+            async {
+                self.config
+                    .policy
+                    .current_sandbox_policy()
+                    .await
+                    .map(|policy| policy.retention_grace)
+                    .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))
+            },
+            |row, retention| async move {
+                let candidate = ScopedCandidate {
+                    id: row.sandbox_id.clone(),
+                    sandbox_id: row.sandbox_id,
+                    shard_id: row.shard_id,
+                    placement_revision: scope.placement_revision,
+                };
+                if !placement_accepts(routing, &candidate) {
+                    return Ok(None);
+                }
+                let Some(_slot) = self.scoped_inflight.reserve(&candidate.id) else {
+                    return Ok(None);
+                };
+                let effects = super::retirement::RetirementEffects {
+                    store: &retirements.store,
+                    now_ms,
+                    retention,
+                };
+                let plan = retire_sandbox_plan(
+                    &candidate.sandbox_id,
+                    &row.owner,
+                    &row.op_lease,
+                    row.needs_operator_seal,
+                );
+                execute_retire_sandbox(&effects, plan).await.map(Some)
+            },
+        )
+        .await
     }
 }
 

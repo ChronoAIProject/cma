@@ -11,7 +11,7 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     provider_dispatch_source, provider_entry_outcome, provider_preparation, provider_unavailable_detail, ObservedProviderEntry, ReceiverClaimGate, ReceiverRollbackEntry,
     RefreshedGrantReadback, OperationGrantRenewal, ReceiverRefreshProgress,
     operation_grant_readback, receiver_grant_clock_window, receiver_initial_renewal, receiver_refresh_progress,
-    receiver_operation_support, receiver_qualification_displaced, scoped_execution_counted, due_page_revision_current, scoped_rollback_matches_lease, scoped_claim_action, sweep_handlers_registered, scoped_sweep_page, scoped_sweep_step, scoped_maintenance_step, ReceiverOperationAdmission,
+    receiver_operation_support, receiver_qualification_displaced, scoped_execution_counted, due_page_revision_current, scoped_rollback_matches_lease, scoped_claim_action, sweep_handlers_registered, scoped_sweep_page, scoped_sweep_step, scoped_maintenance_step, sealed_retirement_policy_needed, ReceiverOperationAdmission,
     receiver_dispatch, ReceiverDispatchSource,
     scoped_receiver_read, scoped_receiver_readback, ScopedReceiverReadback,
     receiver_authority_live, receiver_authority_window, ReceiverAuthorityObservation, receiver_window_evidence,
@@ -22,6 +22,14 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
 use vstd::prelude::*;
 
 verus! {
+pub fn check_sealed_retirement_policy_needed_rule(numbered: usize) {
+    let empty = sealed_retirement_policy_needed(0);
+    let one = sealed_retirement_policy_needed(1);
+    assert(!empty && one); // checks sealed_retirement_policy_needed_rule with receiver_acquisition::check_sealed_retirement_policy_needed_rule in receiver_incarnation::sealed_retirement_runs_only_the_current_page_with_its_policy
+    let read = sealed_retirement_policy_needed(numbered);
+    assert(read <==> numbered >= 1);
+}
+
 pub fn check_scoped_maintenance_step_rule(first: Option<u64>, outcome: Result<usize, u64>) {
     let reported = scoped_maintenance_step(Some(11u64), Ok(7));
     let failed = scoped_maintenance_step(None, Err(13u64));

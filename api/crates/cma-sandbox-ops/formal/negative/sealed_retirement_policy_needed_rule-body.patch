@@ -1,0 +1,8 @@
+--- a/src/worker/receiver_acquisition_rules.rs
++++ b/src/worker/receiver_acquisition_rules.rs
+@@ -299,4 +299,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(read => ensures sealed_retirement_policy_needed_rule(numbered, read)))]
+ pub fn sealed_retirement_policy_needed(numbered: usize) -> bool {
+-    numbered != 0
++    numbered > 1
+ }

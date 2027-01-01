@@ -1,0 +1,8 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -148,4 +148,4 @@
+
+ pub open spec fn sealed_retirement_policy_needed_rule(numbered: usize, read: bool) -> bool {
+-    read <==> numbered > 0
++    read ==> numbered > 0
+ }

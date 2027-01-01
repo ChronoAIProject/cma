@@ -146,6 +146,10 @@ pub open spec fn scoped_maintenance_step_rule<Error>(
          (first_error is None ==> result.1 == Some(error)))
 }
 
+pub open spec fn sealed_retirement_policy_needed_rule(numbered: usize, read: bool) -> bool {
+    read <==> numbered > 0
+}
+
 pub open spec fn scoped_rollback_matches_lease_rule(
     expected: Option<&str>, lease: &ActiveOpLease, accepted: bool,
 ) -> bool {

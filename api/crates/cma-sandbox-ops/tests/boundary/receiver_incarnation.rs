@@ -66,6 +66,57 @@ fn context(lease: ActiveOpLease, epoch: u64) -> OperationContext {
 }
 
 #[tokio::test]
+async fn sealed_retirement_runs_only_the_current_page_with_its_policy() {
+    use cma_sandbox_ops::retirement_rules::RetirementPublication;
+    use cma_sandbox_ops::worker::receiver_claim::drain_sealed_retirements;
+    use std::{cell::RefCell, future::ready};
+
+    for (rows, policy, result, expected) in [
+        (vec![], Err("policy unavailable"), Ok(0), vec![]),
+        (
+            vec![17],
+            Err("policy unavailable"),
+            Err("policy unavailable"),
+            vec![0],
+        ),
+        (vec![17, 23, 31, 41], Ok(19), Ok(1), vec![0, 17, 23, 31, 41]),
+        (
+            vec![17, 53, 31, 61],
+            Ok(19),
+            Err("first row"),
+            vec![0, 17, 53, 31, 61],
+        ),
+    ] {
+        let calls = RefCell::new(Vec::new());
+        let actual = drain_sealed_retirements(
+            rows,
+            async {
+                calls.borrow_mut().push(0);
+                policy
+            },
+            |row, retained| {
+                calls.borrow_mut().push(row);
+                assert_eq!(retained, 19);
+                ready(match row {
+                    17 => Ok(None),
+                    23 => Ok(Some(RetirementPublication::Pending)),
+                    31 => Ok(Some(RetirementPublication::Retired {
+                        purge_after: "2027-01-02T03:04:05Z".into(),
+                    })),
+                    41 => Ok(Some(RetirementPublication::StaleFence)),
+                    53 => Err("first row"),
+                    61 => Err("later row"),
+                    _ => panic!("unexpected retirement row"),
+                })
+            },
+        )
+        .await;
+        assert_eq!(actual, result);
+        assert_eq!(calls.into_inner(), expected);
+    }
+}
+
+#[tokio::test]
 async fn scoped_maintenance_keeps_the_first_error_and_effect_order() {
     use cma_sandbox_ops::worker::receiver_claim::finish_scoped_sweep;
     use std::cell::RefCell;
