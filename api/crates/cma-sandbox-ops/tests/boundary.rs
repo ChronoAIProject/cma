@@ -2292,3 +2292,6 @@ mod home_retirement;
 
 #[path = "boundary/outbox_home.rs"]
 mod outbox_home;
+
+#[path = "boundary/pool_cleanup.rs"]
+mod pool_cleanup;
