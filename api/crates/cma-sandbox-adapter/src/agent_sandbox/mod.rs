@@ -2,6 +2,8 @@
 
 pub mod allocation_dispatch;
 pub mod allocation_dispatch_policy;
+pub mod allocation_rollback;
+pub mod allocation_rollback_policy;
 pub mod capacity;
 pub mod capacity_config_rules;
 pub mod capacity_model;
@@ -30,6 +32,8 @@ pub mod runtime_exec_policy;
 pub mod resume_affinity;
 pub mod resume_affinity_policy;
 pub mod resume_placement;
+pub mod retirement;
+pub mod retirement_policy;
 pub mod resume_placement_policy;
 pub mod runtime_stream;
 pub mod runtime_stream_policy;
@@ -60,6 +64,8 @@ pub mod nonexecuting;
 pub mod nonexecuting_policy;
 
 pub mod native_runtime_proof;
+pub mod native_context_policy;
+pub mod native_file_read_policy;
 pub mod runtime_proof_policy;
 pub mod runtime_recovery;
 pub mod runtime_recovery_policy;
@@ -73,3 +79,6 @@ pub mod funding;
 pub mod funding_policy;
 pub mod sandbox_model;
 pub mod sandbox_model_policy;
+
+pub mod lifecycle;
+pub mod lifecycle_policy;

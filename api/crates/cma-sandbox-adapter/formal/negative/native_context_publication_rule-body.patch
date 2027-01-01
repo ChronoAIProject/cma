@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/native_context_policy.rs
++++ b/src/agent_sandbox/native_context_policy.rs
+@@ -64,3 +64,3 @@
+ ) -> NativeContextPublication {
+-    if matches!(current, Some((true, true))) {
++    if matches!(current, Some((true, _))) {
+         NativeContextPublication::Reuse

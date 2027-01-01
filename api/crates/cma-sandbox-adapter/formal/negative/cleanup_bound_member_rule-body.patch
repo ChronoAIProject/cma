@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_pod_metadata_policy.rs
++++ b/src/agent_sandbox/pool/cleanup_pod_metadata_policy.rs
+@@ -7,3 +7,3 @@
+ pub fn cleanup_bound_member(assigned: Option<&str>, name: &str, home_recorded: bool) -> bool {
+-    matches!(assigned, Some(assigned) if assigned == name) && home_recorded
++    matches!(assigned, Some(assigned) if assigned == name)
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_admission_policy.rs
++++ b/src/agent_sandbox/pool/runtime_admission_policy.rs
+@@ -21,3 +21,3 @@
+         Some(owner) => owner == deployment,
+-        None => true,
++        None => false,
+     }

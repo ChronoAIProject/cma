@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_rendering_policy.rs
++++ b/src/agent_sandbox/pool/runtime_rendering_policy.rs
+@@ -15,3 +15,3 @@
+ pub fn resumed_runtime_generation(native_vct: bool, recorded: u64, requested: u64) -> bool {
+-    native_vct && requested >= 2 && requested > recorded
++    native_vct && requested > recorded
+ }

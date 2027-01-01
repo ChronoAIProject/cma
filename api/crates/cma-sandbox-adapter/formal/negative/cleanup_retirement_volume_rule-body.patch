@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_inventory_policy.rs
++++ b/src/agent_sandbox/pool/cleanup_inventory_policy.rs
+@@ -58,3 +58,3 @@
+         RetirementVolume::Replaced
+-    } else if original && native || owned {
++    } else if owned {
+         RetirementVolume::Present

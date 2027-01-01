@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/legacy_home_policy_spec.rs
++++ b/src/agent_sandbox/pool/legacy_home_policy_spec.rs
+@@ -16,3 +16,3 @@
+         && owners[0].0@ == authority.0@ && owners[0].1@ == "SandboxClaim"@
+-        && owners[0].2@ == authority.1@ && owners[0].3@ == authority.2@
++        && owners[0].2@ == authority.1@ && owners[0].3@ != authority.2@
+         && owners[0].4 == Some(true)

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_rendering_policy_spec.rs
++++ b/src/agent_sandbox/pool/runtime_rendering_policy_spec.rs
+@@ -57,3 +57,3 @@
+         && retained.3 <= observed.3
+-        && retained_runtime_value_matches(observed.4, retained.4)
++
+ }

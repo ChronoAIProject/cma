@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_pvc_policy.rs
++++ b/src/agent_sandbox/pool/native_pvc_policy.rs
+@@ -70,3 +70,3 @@
+ pub fn native_pvc_storage_identity_matches(identity: bool, storage: bool) -> bool {
+-    identity && storage
++    identity || storage
+ }

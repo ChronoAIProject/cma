@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/retirement_policy.rs
++++ b/src/agent_sandbox/retirement_policy.rs
+@@ -144,3 +144,3 @@
+     match probe {
+-        Some((observed, unreachable)) if retirement_receiver_matches(observed, expected) => {
++        Some((observed, unreachable)) if observed.uid == expected.uid => {
+             Some(unreachable)

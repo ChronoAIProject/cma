@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/home_annotation_patch_policy.rs
++++ b/src/agent_sandbox/pool/home_annotation_patch_policy.rs
+@@ -102,3 +102,3 @@
+         }
+-        Some(text) if sandbox => HomeAnnotationAction::ValidateThenPatch(text),
++        Some(text) if sandbox => HomeAnnotationAction::ValidateThenReuse(text),
+         Some(text) => HomeAnnotationAction::ValidateThenReuse(text),

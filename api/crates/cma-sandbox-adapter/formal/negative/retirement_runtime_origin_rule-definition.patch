@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_admission_policy_spec.rs
++++ b/src/agent_sandbox/pool/runtime_admission_policy_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    result == (uid@ == expected_uid@ && match member {
++    result == (match member {
+         Some(name) => name@ == expected_name@,

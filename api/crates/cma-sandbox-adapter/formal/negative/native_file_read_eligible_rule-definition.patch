@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/native_file_read_policy_spec.rs
++++ b/src/agent_sandbox/native_file_read_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn native_file_read_eligible_rule(enabled: bool, native_home: bool, result: bool) -> bool {
+-    result <==> enabled && native_home
++    result <==> enabled
+ }

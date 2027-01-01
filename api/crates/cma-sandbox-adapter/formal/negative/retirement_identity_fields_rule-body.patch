@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/retirement_policy.rs
++++ b/src/agent_sandbox/retirement_policy.rs
+@@ -61,3 +61,2 @@
+         && retirement_identity_field_matches(observed.4, expected.4)
+-        && retirement_identity_field_matches(observed.5, expected.4)
+ }

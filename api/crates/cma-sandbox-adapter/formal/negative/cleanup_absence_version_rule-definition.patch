@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_inventory_policy_spec.rs
++++ b/src/agent_sandbox/pool/cleanup_inventory_policy_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn cleanup_absence_version_rule(observed: Option<&str>, result: &str) -> bool {
+-    if observed.is_some() && observed.unwrap()@.len() > 0 && observed.unwrap()@ != "0"@ {
++    if observed.is_some() && observed.unwrap()@.len() > 0 {
+         result@ == observed.unwrap()@

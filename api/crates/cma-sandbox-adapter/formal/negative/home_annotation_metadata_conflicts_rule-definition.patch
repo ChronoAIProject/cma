@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/pool/home_annotation_patch_policy_spec.rs
++++ b/src/agent_sandbox/pool/home_annotation_patch_policy_spec.rs
+@@ -25,3 +25,2 @@
+         || home_annotation_mismatched_value(sandbox, expected_sandbox)
+-        || home_annotation_mismatched_value(generation, expected_generation)
+ }

@@ -20,6 +20,8 @@ pub use agent_sandbox::pool::{
     claim_inventory as native_claim_inventory, claim_inventory_policy,
 };
 mod agent_sandbox;
+#[path = "ingress_budget/source_erasure.rs"]
+mod ingress_source_erasure;
 pub use agent_sandbox::pool::{native_home_store, native_home_store_policy};
 pub use agent_sandbox::{allocation_dispatch as native_allocation_dispatch, allocation_dispatch_policy};
 mod hosted;
@@ -205,6 +207,11 @@ pub use agent_sandbox::{nonexecuting, nonexecuting_policy};
 
 pub use agent_sandbox::pool::{native_proof as native_home_proof, native_proof_policy};
 pub use agent_sandbox::{native_runtime_proof, runtime_proof_policy, runtime_recovery, runtime_recovery_policy};
+pub use agent_sandbox::native_file_read_policy;
+pub use agent_sandbox::{allocation_rollback as native_allocation_rollback, allocation_rollback_policy};
+pub use agent_sandbox::pool::{cleanup_inventory as native_cleanup_inventory, cleanup_inventory_policy};
+pub use agent_sandbox::native_context_policy;
+pub use agent_sandbox::{retirement, retirement_policy};
 
 pub use hosted::{sandbox_owner, sandbox_owner_policy};
 
@@ -230,6 +237,11 @@ pub use agent_sandbox::{assignment, assignment_policy, native_assignment, native
 pub use agent_sandbox::pool::{reflector_cache, reflector_cache_policy};
 pub use agent_sandbox::pool::{reflector_watch, reflector_watch_policy};
 pub use agent_sandbox::pool::discovery_policy;
+pub use agent_sandbox::pool::home_origin_policy as native_home_origin_policy;
+pub use agent_sandbox::pool::{legacy_home, legacy_home_policy};
+pub use agent_sandbox::pool::{runtime_admission as native_pool_runtime_admission, runtime_admission_policy as native_pool_runtime_admission_policy};
+pub use agent_sandbox::pool::{native_home_adoption, native_home_adoption_policy, native_pvc, native_pvc_policy};
+pub use agent_sandbox::pool::{claims as native_claims, claims_policy as native_claims_policy, reconciliation_policy};
 
 pub use agent_sandbox::{funding, funding_policy};
 pub use agent_sandbox::{sandbox_model, sandbox_model_policy};
@@ -292,3 +304,22 @@ pub use hosted::adapter_nonexecuting as hosted_suspension;
 pub use hosted::adapter_sandbox as hosted_sandbox_methods;
 
 pub use hosted::adapter_retained_policy as hosted_retained_admission;
+pub use agent_sandbox::pool::{static_network_policy as native_static_network_policy, static_network_policy_rules};
+pub use agent_sandbox::pool::{home_annotation_patch as native_home_annotation_patch, home_annotation_patch_policy};
+pub use agent_sandbox::pool::{home_annotation_watch as native_home_annotation_watch, home_annotation_watch_policy};
+
+pub use agent_sandbox::{lifecycle, lifecycle_policy};
+pub use agent_sandbox::pool::{runtime_rendering as native_runtime_rendering, runtime_rendering_policy as native_runtime_rendering_policy};
+#[cfg(feature = "test-support")]
+pub use agent_sandbox::pool::retained_runtime_fixture as native_runtime_fixture;
+pub use agent_sandbox::pool::{v2_claim_ownership, v2_claim_ownership_policy};
+pub use agent_sandbox::pool::{cleanup_pod_metadata as native_cleanup_pod_metadata, cleanup_pod_metadata_policy};
+pub use agent_sandbox::pool::{cleanup as native_pool_cleanup, cleanup_policy as native_pool_cleanup_policy};
+pub use agent_sandbox::pool::{create_rollback as native_claim_rollback, create_rollback_policy as native_claim_rollback_policy};
+pub use agent_sandbox::pool::{home_inventory as native_home_inventory, home_inventory_policy as native_home_inventory_policy};
+
+pub use agent_sandbox::pool::{sandbox_census as native_sandbox_census, sandbox_census_policy};
+
+pub use agent_sandbox::pool::{v2_cleanup as native_v2_cleanup, v2_cleanup_policy};
+
+pub use agent_sandbox::pool::reconciliation as native_reconciliation;

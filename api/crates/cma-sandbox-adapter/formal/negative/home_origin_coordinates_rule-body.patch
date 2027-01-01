@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/home_origin_policy.rs
++++ b/src/agent_sandbox/pool/home_origin_policy.rs
+@@ -23,3 +23,3 @@
+     let (legacy_claim, scoped_claim, pool_digest, pool_name, template_name) = expected;
+-    (observed.claim_name == legacy_claim || observed.claim_name == scoped_claim)
++    (observed.claim_name == legacy_claim)
+         && !observed.resource_version.is_empty()

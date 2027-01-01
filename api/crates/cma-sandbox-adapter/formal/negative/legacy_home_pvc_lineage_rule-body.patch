@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/pool/legacy_home_policy.rs
++++ b/src/agent_sandbox/pool/legacy_home_policy.rs
+@@ -43,3 +43,2 @@
+     matches!(observed.0, Some(seed) if seed == expected.0)
+-        && matches!(observed.1, Some(pool) if pool == expected.1)
+ }

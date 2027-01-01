@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/legacy_home_policy.rs
++++ b/src/agent_sandbox/pool/legacy_home_policy.rs
+@@ -32,3 +32,3 @@
+             api == authority.0 && kind == "SandboxClaim"
+-                && name == authority.1 && uid == authority.2
++                && name == authority.1
+                 && controller == Some(true)

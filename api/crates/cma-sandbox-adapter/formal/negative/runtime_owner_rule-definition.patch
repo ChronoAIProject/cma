@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_admission_policy_spec.rs
++++ b/src/agent_sandbox/pool/runtime_admission_policy_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn runtime_owner_rule(owner: Option<&str>, deployment: &str, result: bool) -> bool {
+-    result == match owner { Some(value) => value@ == deployment@, None => true }
++    result == match owner { Some(value) => value@ == deployment@, None => false }
+ }

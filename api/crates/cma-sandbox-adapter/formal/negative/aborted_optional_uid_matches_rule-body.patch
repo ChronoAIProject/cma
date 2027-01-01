@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/v2_cleanup_policy.rs
++++ b/src/agent_sandbox/pool/v2_cleanup_policy.rs
+@@ -75,3 +75,3 @@
+     match expected {
+-        Some(expected) => expected == actual,
++        Some(_) => true,
+         None => true,

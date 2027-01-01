@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/create_rollback_policy.rs
++++ b/src/agent_sandbox/pool/create_rollback_policy.rs
+@@ -49,3 +49,3 @@
+         if claim_rollback_member_owner(kind, name, claim) {
+-            return true;
++            return false;
+         }

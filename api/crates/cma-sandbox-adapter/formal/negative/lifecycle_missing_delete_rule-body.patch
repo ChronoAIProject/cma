@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/lifecycle_policy.rs
++++ b/src/agent_sandbox/lifecycle_policy.rs
+@@ -46,3 +46,3 @@
+ pub fn lifecycle_missing_delete(code: u16) -> bool {
+-    code == 404
++    code == 410
+ }

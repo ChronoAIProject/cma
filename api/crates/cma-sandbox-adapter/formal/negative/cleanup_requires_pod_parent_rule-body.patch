@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_pod_metadata_policy.rs
++++ b/src/agent_sandbox/pool/cleanup_pod_metadata_policy.rs
+@@ -102,3 +102,3 @@
+ pub fn cleanup_requires_pod_parent(has_parent: bool, attributed_pool: bool) -> bool {
+-    !has_parent && attributed_pool
++    !has_parent
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_rendering_policy.rs
++++ b/src/agent_sandbox/pool/runtime_rendering_policy.rs
+@@ -107,3 +107,3 @@
+     }
+-    false
++    true
+ }

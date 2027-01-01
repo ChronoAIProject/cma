@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_pod_metadata_policy.rs
++++ b/src/agent_sandbox/pool/cleanup_pod_metadata_policy.rs
+@@ -149,3 +149,3 @@
+     let prefix = b"cma-claim-";
+-    cleanup_prefix(name, prefix) && cleanup_hex(&name[prefix.len()..name.len()], 48) && valid_uid
++    cleanup_prefix(name, prefix) && cleanup_hex(&name[prefix.len()..name.len()], 48)
+ }

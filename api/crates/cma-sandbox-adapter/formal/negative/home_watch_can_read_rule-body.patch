@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/home_annotation_watch_policy.rs
++++ b/src/agent_sandbox/pool/home_annotation_watch_policy.rs
+@@ -23,3 +23,3 @@
+ pub fn home_watch_can_read(watch_only: bool) -> bool {
+-    !watch_only
++    watch_only
+ }

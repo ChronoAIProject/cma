@@ -1,0 +1,8 @@
+--- a/src/agent_sandbox/lifecycle_policy_spec.rs
++++ b/src/agent_sandbox/lifecycle_policy_spec.rs
+@@ -44,4 +44,3 @@
+         && (match namespace { Some(value) => value@ == expected_namespace@, None => false })
+-        && (match deployment { Some(value) => value@ == expected_deployment@, None => false })
+-        && (match subject { Some(value) => value@ == expected_subject@, None => false }))
++        && (match deployment { Some(value) => value@ == expected_deployment@, None => false }))
+ }

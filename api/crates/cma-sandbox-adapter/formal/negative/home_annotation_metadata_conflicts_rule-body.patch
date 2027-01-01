@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/pool/home_annotation_patch_policy.rs
++++ b/src/agent_sandbox/pool/home_annotation_patch_policy.rs
+@@ -29,3 +29,2 @@
+         || matches!(sandbox, Some(sandbox) if sandbox != expected_sandbox)
+-        || matches!(generation, Some(generation) if generation != expected_generation)
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_rendering_policy_spec.rs
++++ b/src/agent_sandbox/pool/runtime_rendering_policy_spec.rs
+@@ -70,3 +70,3 @@
+         && observed.4
+-        && !observed.5
++
+ }

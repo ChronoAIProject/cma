@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_policy_spec.rs
++++ b/src/agent_sandbox/pool/cleanup_policy_spec.rs
+@@ -26,3 +26,3 @@
+             CleanupPlanStage::BeforeDelete => reason@ == "native cleanup identities must be persisted first"@,
+-            CleanupPlanStage::AfterDelete => reason@ == "native cleanup discovered another member"@,
++            CleanupPlanStage::AfterDelete => reason@ == "native cleanup identities must be persisted first"@,
+         },

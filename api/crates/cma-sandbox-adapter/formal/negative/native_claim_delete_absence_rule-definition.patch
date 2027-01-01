@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/claims_policy_spec.rs
++++ b/src/agent_sandbox/pool/claims_policy_spec.rs
+@@ -37,3 +37,3 @@
+ pub open spec fn native_claim_delete_absence_rule(code: u16, result: bool) -> bool {
+-    result <==> code == 404
++    result <==> code == 409
+ }

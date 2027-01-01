@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/static_network_policy_rules_spec.rs
++++ b/src/agent_sandbox/pool/static_network_policy_rules_spec.rs
+@@ -33,3 +33,3 @@
+ ) -> bool {
+-    result <==> !controlled && match (actual_namespace, owner) {
++    result <==> match (actual_namespace, owner) {
+         (Some(actual), Some(owner)) => actual@ == namespace@ && owner@ == deployment@,

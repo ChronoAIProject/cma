@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/v2_cleanup_policy_spec.rs
++++ b/src/agent_sandbox/pool/v2_cleanup_policy_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn aborted_optional_uid_matches_rule(expected: Option<&str>, actual: &str, result: bool) -> bool {
+-    result <==> aborted_optional_uid_equal(expected, actual)
++    result <==> true
+ }

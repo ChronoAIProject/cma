@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/allocation_rollback_policy_spec.rs
++++ b/src/agent_sandbox/allocation_rollback_policy_spec.rs
+@@ -83,3 +83,3 @@
+     match result {
+-        Some((saved_direct, saved_native)) => direct == saved_direct && native == Some(saved_native),
++        Some((saved_direct, saved_native)) => native == Some(saved_native),
+         None => native is None,

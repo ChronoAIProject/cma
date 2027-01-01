@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/retirement_policy.rs
++++ b/src/agent_sandbox/retirement_policy.rs
+@@ -31,3 +31,3 @@
+ pub fn retirement_has_version(version: Option<&str>) -> bool {
+-    matches!(version, Some(value) if !value.is_empty())
++    matches!(version, Some(value) if value.is_empty())
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/static_network_policy_rules_spec.rs
++++ b/src/agent_sandbox/pool/static_network_policy_rules_spec.rs
+@@ -19,3 +19,3 @@
+ pub open spec fn static_network_policy_value_rule(actual: Option<&str>, expected: &str, result: bool) -> bool {
+-    result <==> match actual { Some(actual) => actual@ == expected@, None => false }
++    result <==> match actual { Some(_) => true, None => false }
+ }

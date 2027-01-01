@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/home_inventory_policy_spec.rs
++++ b/src/agent_sandbox/pool/home_inventory_policy_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn home_inventory_claim_request_rule<T>(native: bool, request: &T, result: Option<&T>) -> bool {
+-    result == if native { Some(request) } else { None }
++    result == if !native { Some(request) } else { None }
+ }

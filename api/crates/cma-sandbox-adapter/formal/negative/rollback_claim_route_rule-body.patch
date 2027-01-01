@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/allocation_rollback_policy.rs
++++ b/src/agent_sandbox/allocation_rollback_policy.rs
+@@ -109,3 +109,3 @@
+             target,
+-            if runtime_is_direct { None } else { runtime },
++            if runtime_is_direct { runtime } else { None },
+         ),

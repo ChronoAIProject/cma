@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/allocation_rollback_policy.rs
++++ b/src/agent_sandbox/allocation_rollback_policy.rs
+@@ -58,3 +58,2 @@
+     !matches!(namespace, Some(namespace) if namespace == expected_namespace)
+-        || pod_name == name
+         || matches!(tracking, Some(tracking) if tracking == expected_tracking)

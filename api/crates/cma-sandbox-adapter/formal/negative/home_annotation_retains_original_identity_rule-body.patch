@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/pool/home_annotation_patch_policy.rs
++++ b/src/agent_sandbox/pool/home_annotation_patch_policy.rs
+@@ -70,3 +70,2 @@
+         && origin.sandbox_uid == expected.sandbox_uid
+-        && origin.pvc_uid == expected.pvc_uid
+ }

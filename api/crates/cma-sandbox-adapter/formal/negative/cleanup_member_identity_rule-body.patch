@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/pool/cleanup_inventory_policy.rs
++++ b/src/agent_sandbox/pool/cleanup_inventory_policy.rs
+@@ -101,3 +101,2 @@
+         && name_valid
+-        && owner_count == 1
+         && owned

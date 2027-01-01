@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/create_rollback_policy_spec.rs
++++ b/src/agent_sandbox/pool/create_rollback_policy_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn claim_rollback_owner_rule(kind: &str, name: &str, claim: &str, result: bool) -> bool {
+-    result == (kind@ == "SandboxClaim"@ && name@ == claim@)
++    result == (name@ == claim@)
+ }

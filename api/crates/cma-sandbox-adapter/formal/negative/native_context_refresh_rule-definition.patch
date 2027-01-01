@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/native_context_policy_spec.rs
++++ b/src/agent_sandbox/native_context_policy_spec.rs
+@@ -18,3 +18,3 @@
+     result == if attempt < 2 {
+-        Some(if elapsed_nanos < 30_000_000_000 { 250 } else { 500 })
++        Some(if elapsed_nanos <= 30_000_000_000 { 250 } else { 500 })
+     } else { None }

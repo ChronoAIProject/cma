@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/v2_cleanup_policy_spec.rs
++++ b/src/agent_sandbox/pool/v2_cleanup_policy_spec.rs
+@@ -68,3 +68,3 @@
+         Some(owner) => aborted_optional_uid_equal(expected_volume, volume)
+-            && aborted_value_equal(expected_member, owner),
++            && aborted_optional_uid_equal(expected_member, owner),
+         None => false,

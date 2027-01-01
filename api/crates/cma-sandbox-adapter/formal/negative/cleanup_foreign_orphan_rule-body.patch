@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_pod_metadata_policy.rs
++++ b/src/agent_sandbox/pool/cleanup_pod_metadata_policy.rs
+@@ -38,3 +38,3 @@
+ ) -> bool {
+-    owner_count == 1 && matches!(controller, Some(true)) && pod_name == owner_name && (cold || pool)
++    matches!(controller, Some(true)) && pod_name == owner_name && (cold || pool)
+ }

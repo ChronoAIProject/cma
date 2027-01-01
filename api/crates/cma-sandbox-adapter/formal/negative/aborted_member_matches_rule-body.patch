@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/v2_cleanup_policy.rs
++++ b/src/agent_sandbox/pool/v2_cleanup_policy.rs
+@@ -69,3 +69,3 @@
+         || matches!(owner, Some(owner) if
+-            aborted_value_matches(expected_claim, owner) && optional_uid_matches(expected_member, member))
++            optional_uid_matches(expected_claim, owner) && optional_uid_matches(expected_member, member))
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/reconciliation_policy_spec.rs
++++ b/src/agent_sandbox/pool/reconciliation_policy_spec.rs
+@@ -10,3 +10,3 @@
+     result <==> match actual {
+-        Some((actual_name, actual_uid)) => actual_name@ == name@ && actual_uid@ == uid@,
++        Some((actual_name, actual_uid)) => actual_name@ == name@,
+         None => false,

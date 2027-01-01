@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_pod_metadata_policy.rs
++++ b/src/agent_sandbox/pool/cleanup_pod_metadata_policy.rs
+@@ -161,3 +161,3 @@
+         if cleanup_pod_owner_matches(uid, kind, name, claim_uid, claim_name, member_hit) {
+-            return true;
++            return false;
+         }

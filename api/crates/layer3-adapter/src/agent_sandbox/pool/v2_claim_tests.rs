@@ -285,6 +285,7 @@ async fn claim_and_adopt_once_replays_either_partial_home_annotation() {
 async fn claim_and_adopt_once_rejects_sandbox_controlled_by_foreign_claim_uid() {
     let fixture = Fixture::new().await;
     let (req, mut claim) = ownership_test_claim(&fixture);
+    let original_claim_uid = claim["metadata"]["uid"].as_str().unwrap().to_owned();
     claim["status"] = json!({"sandbox": {"name": "warm-member"}});
     let claim_collection = format!("{}/sandboxclaims", prefix());
     {
@@ -302,13 +303,22 @@ async fn claim_and_adopt_once_rejects_sandbox_controlled_by_foreign_claim_uid() 
                     "namespace": "cma-test",
                     "uid": "member-uid",
                     "resourceVersion": "50",
-                    "ownerReferences": [{
-                        "apiVersion": super::API_VERSION,
-                        "kind": "SandboxClaim",
-                        "name": req.fence.claim_name,
-                        "uid": "foreign-claim-uid",
-                        "controller": true
-                    }]
+                    "ownerReferences": [
+                        {
+                            "apiVersion": super::API_VERSION,
+                            "kind": "SandboxClaim",
+                            "name": req.fence.claim_name,
+                            "uid": original_claim_uid,
+                            "controller": true
+                        },
+                        {
+                            "apiVersion": super::API_VERSION,
+                            "kind": "SandboxClaim",
+                            "name": req.fence.claim_name,
+                            "uid": "foreign-claim-uid",
+                            "controller": true
+                        }
+                    ]
                 }
             }),
         );

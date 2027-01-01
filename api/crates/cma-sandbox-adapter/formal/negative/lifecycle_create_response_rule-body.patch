@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/lifecycle_policy.rs
++++ b/src/agent_sandbox/lifecycle_policy.rs
+@@ -98,3 +98,3 @@
+         Ok(object) => LifecyclePostResult::Applied(object),
+-        Err(error) if receipted => LifecyclePostResult::Failed(error),
++        Err(error) if receipted => LifecyclePostResult::ReadOriginal(error),
+         Err(error) => LifecyclePostResult::ReadOriginal(error),

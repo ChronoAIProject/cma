@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_pod_metadata_policy.rs
++++ b/src/agent_sandbox/pool/cleanup_pod_metadata_policy.rs
+@@ -62,3 +62,3 @@
+ ) -> bool {
+-    name != retained_name && uid != retained_uid
++    name != retained_name || uid != retained_uid
+ }

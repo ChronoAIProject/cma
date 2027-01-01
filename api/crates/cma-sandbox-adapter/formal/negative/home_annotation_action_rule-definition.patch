@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/home_annotation_patch_policy_spec.rs
++++ b/src/agent_sandbox/pool/home_annotation_patch_policy_spec.rs
+@@ -74,3 +74,3 @@
+         HomeAnnotationAction::ValidateThenReuse(text) => different && !sandbox && published == Some(text),
+-        HomeAnnotationAction::ValidateThenPatch(text) => different && sandbox && published == Some(text),
++        HomeAnnotationAction::ValidateThenPatch(text) => different && published == Some(text),
+         HomeAnnotationAction::Patch => !different && !reusable,

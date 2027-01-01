@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_pod_metadata_policy_spec.rs
++++ b/src/agent_sandbox/pool/cleanup_pod_metadata_policy_spec.rs
+@@ -82,3 +82,3 @@
+ ) -> bool {
+-    result <==> name_hit || tracking_hit || owner_hit
++    result <==> name_hit || owner_hit
+         || match label { Some(uid) => uid@ == claim_uid@, None => false }

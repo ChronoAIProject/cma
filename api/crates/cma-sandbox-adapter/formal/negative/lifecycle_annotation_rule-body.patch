@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/lifecycle_policy.rs
++++ b/src/agent_sandbox/lifecycle_policy.rs
+@@ -65,3 +65,3 @@
+ ) -> bool {
+-    key == spec_key || lifecycle_member_exists(observed, expected)
++    key == spec_key && lifecycle_member_exists(observed, expected)
+ }

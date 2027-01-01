@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/home_annotation_watch_policy_spec.rs
++++ b/src/agent_sandbox/pool/home_annotation_watch_policy_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn home_watch_volume_matches_rule(name: &str, expected: &str, result: bool) -> bool {
+-    result <==> name@ == expected@
++    result <==> name@ != expected@
+ }

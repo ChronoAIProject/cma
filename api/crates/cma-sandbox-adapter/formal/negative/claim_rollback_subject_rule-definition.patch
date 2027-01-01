@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/create_rollback_policy_spec.rs
++++ b/src/agent_sandbox/pool/create_rollback_policy_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn claim_rollback_subject_rule(observed: (&str, u64), original: (&str, u64), result: bool) -> bool {
+-    result == (observed.0@ == original.0@ && observed.1 == original.1)
++    result == (observed.0@ == original.0@)
+ }

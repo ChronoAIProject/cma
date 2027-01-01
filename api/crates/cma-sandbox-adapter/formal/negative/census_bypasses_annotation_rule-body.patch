@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/sandbox_census_policy.rs
++++ b/src/agent_sandbox/pool/sandbox_census_policy.rs
+@@ -7,3 +7,3 @@
+ pub fn census_bypasses_annotation(owned: bool, exact_home_name: bool) -> bool {
+-    owned || exact_home_name
++    owned && exact_home_name
+ }

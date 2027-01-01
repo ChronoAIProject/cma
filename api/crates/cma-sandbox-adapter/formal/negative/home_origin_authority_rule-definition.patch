@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/home_origin_policy_spec.rs
++++ b/src/agent_sandbox/pool/home_origin_policy_spec.rs
+@@ -18,3 +18,3 @@
+ ) -> bool {
+-    result <==> (request && coordinates) && (claim_uid && member_uid && pvc_uid)
++    result <==> (request && coordinates) && (claim_uid && pvc_uid)
+ }

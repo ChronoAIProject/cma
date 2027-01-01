@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/allocation_rollback_policy.rs
++++ b/src/agent_sandbox/allocation_rollback_policy.rs
+@@ -22,3 +22,3 @@
+ pub fn rollback_refused_without_identity(has_object: bool, has_runtime: bool) -> bool {
+-    !has_object && !has_runtime
++    !has_object || !has_runtime
+ }

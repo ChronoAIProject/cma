@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_home_adoption_policy_spec.rs
++++ b/src/agent_sandbox/pool/native_home_adoption_policy_spec.rs
+@@ -52,3 +52,3 @@
+     result == match (binding_hold, home) {
+-        (true, Some(error)) => Some(error),
++        (_, Some(error)) => Some(error),
+         _ => policy,

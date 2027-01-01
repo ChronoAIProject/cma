@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_admission_policy.rs
++++ b/src/agent_sandbox/pool/runtime_admission_policy.rs
+@@ -88,3 +88,3 @@
+         if !runtime_admission_annotation_allowed(native, key, requested, observed) {
+-            return false;
++            return true;
+         }

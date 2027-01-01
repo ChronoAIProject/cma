@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/v2_cleanup_policy.rs
++++ b/src/agent_sandbox/pool/v2_cleanup_policy.rs
+@@ -165,3 +165,3 @@
+         (Some(previous), Some(next)) => previous == next,
+-        (None, None) => true,
++        (None, None) => false,
+         _ => false,

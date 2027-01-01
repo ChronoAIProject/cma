@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_pvc_policy.rs
++++ b/src/agent_sandbox/pool/native_pvc_policy.rs
+@@ -86,3 +86,3 @@
+         if native_pvc_controller_reference(api, kind, role) {
+-            return Some(index);
++            return None;
+         }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/sandbox_census_policy.rs
++++ b/src/agent_sandbox/pool/sandbox_census_policy.rs
+@@ -36,3 +36,3 @@
+ pub fn census_direct_id_matches(direct_valid: Option<bool>, in_scope: bool) -> bool {
+-    matches!(direct_valid, Some(true)) && in_scope
++    matches!(direct_valid, Some(true))
+ }

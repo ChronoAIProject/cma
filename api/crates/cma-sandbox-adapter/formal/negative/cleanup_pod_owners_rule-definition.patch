@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_pod_metadata_policy_spec.rs
++++ b/src/agent_sandbox/pool/cleanup_pod_metadata_policy_spec.rs
+@@ -121,3 +121,3 @@
+ ) -> bool {
+-    result <==> cleanup_pod_owners_prefix(owners, claim_uid, claim_name, owners.len() as int)
++    result <==> cleanup_pod_owners_prefix(owners, claim_uid, claim_name, owners.len() as int - 1)
+ }

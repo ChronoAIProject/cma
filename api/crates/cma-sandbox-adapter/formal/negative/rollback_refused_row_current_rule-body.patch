@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/allocation_rollback_policy.rs
++++ b/src/agent_sandbox/allocation_rollback_policy.rs
+@@ -57,3 +57,3 @@
+ pub fn rollback_refused_row_current(comparison: Option<bool>) -> bool {
+-    matches!(comparison, Some(true))
++    comparison.is_some()
+ }

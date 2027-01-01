@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_pvc_policy.rs
++++ b/src/agent_sandbox/pool/native_pvc_policy.rs
+@@ -65,3 +65,3 @@
+ pub fn native_pvc_binding_matches(labels: (bool, bool), owner: bool) -> bool {
+-    labels.0 && labels.1 && owner
++    labels.0 && owner
+ }

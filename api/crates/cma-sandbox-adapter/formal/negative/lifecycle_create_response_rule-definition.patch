@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/lifecycle_policy_spec.rs
++++ b/src/agent_sandbox/lifecycle_policy_spec.rs
+@@ -55,3 +55,3 @@
+         LifecyclePostResult::Applied(object) => replied == Ok(object),
+-        LifecyclePostResult::ReadOriginal(error) => !receipted && replied == Err(error),
++        LifecyclePostResult::ReadOriginal(error) => replied == Err(error),
+         LifecyclePostResult::Failed(error) => receipted && replied == Err(error),

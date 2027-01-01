@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_policy_spec.rs
++++ b/src/agent_sandbox/pool/cleanup_policy_spec.rs
+@@ -19,3 +19,3 @@
+         Some(index) => index < names.len() && names[index as int]@ == expected@
+-            && cleanup_names_exclude_prefix(names, expected, index as int),
++            && cleanup_names_exclude_prefix(names, expected, index as int - 1),
+         None => cleanup_names_exclude_prefix(names, expected, names.len() as int),

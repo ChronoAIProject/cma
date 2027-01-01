@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/lifecycle_policy.rs
++++ b/src/agent_sandbox/lifecycle_policy.rs
+@@ -78,3 +78,3 @@
+     match observed {
+-        Some(_) if receipted => LifecycleCreatePlan::ExistingRefusal,
++        Some(object) if receipted => LifecycleCreatePlan::Reuse(object),
+         Some(object) => LifecycleCreatePlan::Reuse(object),

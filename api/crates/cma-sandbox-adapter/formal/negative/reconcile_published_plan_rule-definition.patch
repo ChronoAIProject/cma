@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/reconciliation_policy_spec.rs
++++ b/src/agent_sandbox/pool/reconciliation_policy_spec.rs
+@@ -20,3 +20,3 @@
+     result <==> (match (previous_uid, actual_uid) {
+-        (Some(previous), Some(actual)) => previous@ == actual@,
++        (Some(_), Some(_)) => true,
+         (None, None) => true,

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_rendering_policy.rs
++++ b/src/agent_sandbox/pool/runtime_rendering_policy.rs
+@@ -20,3 +20,3 @@
+ pub fn retained_runtime_mount_count_matches(observed: usize, expected: usize) -> bool {
+-    observed == expected
++    observed <= expected
+ }

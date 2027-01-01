@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/allocation_rollback_policy.rs
++++ b/src/agent_sandbox/allocation_rollback_policy.rs
+@@ -7,3 +7,3 @@
+ pub fn rollback_runtime_claims_controller(runtime_name: &str, recorded_name: &str) -> bool {
+-    runtime_name == recorded_name
++    runtime_name != recorded_name
+ }

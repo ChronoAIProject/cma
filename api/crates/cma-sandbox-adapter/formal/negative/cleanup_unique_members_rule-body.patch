@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_policy.rs
++++ b/src/agent_sandbox/pool/cleanup_policy.rs
+@@ -38,3 +38,3 @@
+ pub fn cleanup_unique_members(members: usize, unique: usize) -> bool {
+-    members == unique
++    members >= unique
+ }

@@ -1,0 +1,122 @@
+verus! {
+
+pub open spec fn lifecycle_create_rule<'a>(journaled: bool, key: Option<&'a str>, result: CreateAuthority<'a>) -> bool {
+    result == match (journaled, key) {
+        (true, Some(key)) => CreateAuthority::Journaled(key),
+        (true, None) => CreateAuthority::Missing,
+        (false, key) => CreateAuthority::Ordinary(key),
+    }
+}
+
+pub open spec fn lifecycle_resource_rule(name: &str, expected: &str, result: bool) -> bool {
+    result == (name@ == expected@)
+}
+
+pub open spec fn lifecycle_member_rule(observed: Option<&str>, expected: &str, result: bool) -> bool {
+    result == match observed { Some(value) => value@ == expected@, None => false }
+}
+
+pub open spec fn lifecycle_mode_rule(suspended: bool, result: &str) -> bool {
+    result@ == if suspended { "Suspended"@ } else { "Running"@ }
+}
+
+pub open spec fn lifecycle_incarnation_rule(
+    observed: LifecycleIncarnation<'_>, retained: LifecycleIncarnation<'_>, result: bool,
+) -> bool {
+    result <==> (observed.scope@, observed.namespace@, observed.name@, observed.uid@)
+        == (retained.scope@, retained.namespace@, retained.name@, retained.uid@)
+        && observed.generation == retained.generation
+        && observed.identity_digest@ == retained.identity_digest@
+}
+
+pub open spec fn lifecycle_annotation_rule(
+    key: &str, spec_key: &str, observed: Option<&str>, expected: &str, result: bool,
+) -> bool {
+    result <==> key@ == spec_key@ || match observed {
+        Some(value) => value@ == expected@,
+        None => false,
+    }
+}
+
+pub open spec fn lifecycle_named_create_rule<T>(
+    observed: Option<T>, receipted: bool, result: LifecycleCreatePlan<T>,
+) -> bool {
+    match result {
+        LifecycleCreatePlan::Reuse(object) => !receipted && observed == Some(object),
+        LifecycleCreatePlan::Post => observed is None,
+        LifecycleCreatePlan::ExistingRefusal => receipted && observed is Some,
+    }
+}
+
+pub open spec fn lifecycle_create_response_rule<T, E>(
+    replied: Result<T, E>, receipted: bool, result: LifecyclePostResult<T, E>,
+) -> bool {
+    match result {
+        LifecyclePostResult::Applied(object) => replied == Ok(object),
+        LifecyclePostResult::ReadOriginal(error) => !receipted && replied == Err(error),
+        LifecyclePostResult::Failed(error) => receipted && replied == Err(error),
+    }
+}
+
+pub open spec fn lifecycle_missing_delete_rule(code: u16, result: bool) -> bool {
+    result == (code == 404)
+}
+
+pub open spec fn lifecycle_metadata_rule(
+    name: &str, expected_name: &str, deleting: bool,
+    upgrade: Option<&str>, expected_upgrade: Option<&str>, result: bool,
+) -> bool {
+    result == (name@ == expected_name@ && !deleting && match (upgrade, expected_upgrade) {
+        (Some(observed), Some(expected)) => observed@ == expected@,
+        (None, None) => true,
+        _ => false,
+    })
+}
+
+pub open spec fn lifecycle_volume_scope_rule(
+    namespace: Option<&str>, expected_namespace: &str,
+    deployment: Option<&str>, expected_deployment: &str,
+    deleting: bool, subject: Option<&str>, expected_subject: &str, result: bool,
+) -> bool {
+    result == (!deleting
+        && (match namespace { Some(value) => value@ == expected_namespace@, None => false })
+        && (match deployment { Some(value) => value@ == expected_deployment@, None => false })
+        && (match subject { Some(value) => value@ == expected_subject@, None => false }))
+}
+
+pub open spec fn lifecycle_catalog_has_resource(observed: Seq<&str>, name: &str) -> bool {
+    exists|index: int| 0 <= index < observed.len() && (#[trigger] observed[index])@ == name@
+}
+
+pub open spec fn lifecycle_catalog_has_prefix(
+    observed: Seq<&str>, required: Seq<&str>, end: int,
+) -> bool {
+    forall|i: int| 0 <= i < end
+        ==> lifecycle_catalog_has_resource(observed, #[trigger] required[i])
+}
+
+pub open spec fn lifecycle_required_resources_rule(
+    observed: Seq<&str>, required: Seq<&str>, result: bool,
+) -> bool {
+    result <==> lifecycle_catalog_has_prefix(observed, required, required.len() as int)
+}
+
+pub open spec fn lifecycle_annotations_prefix(
+    observations: Seq<(&str, Option<&str>, &str)>, spec_key: &str, end: int,
+) -> bool {
+    forall|i: int| 0 <= i < end ==> {
+        let observation = #[trigger] observations[i];
+        observation.0@ == spec_key@ || match observation.1 {
+            Some(observed) => observed@ == observation.2@,
+            None => false,
+        }
+    }
+}
+
+pub open spec fn lifecycle_annotations_rule(
+    observations: Seq<(&str, Option<&str>, &str)>, spec_key: &str, result: bool,
+) -> bool {
+    result <==> lifecycle_annotations_prefix(observations, spec_key, observations.len() as int)
+}
+
+}

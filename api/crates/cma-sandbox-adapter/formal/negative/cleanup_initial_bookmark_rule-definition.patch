@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_pod_metadata_policy_spec.rs
++++ b/src/agent_sandbox/pool/cleanup_pod_metadata_policy_spec.rs
+@@ -23,3 +23,3 @@
+ ) -> bool {
+-    result <==> version@.len() > 0 && version@ != "0"@ && match annotation {
++    result <==> version@.len() > 0 && match annotation {
+         Some(annotation) => annotation@ == "true"@,

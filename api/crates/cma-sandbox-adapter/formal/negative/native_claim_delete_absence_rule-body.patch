@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/claims_policy.rs
++++ b/src/agent_sandbox/pool/claims_policy.rs
+@@ -53,3 +53,3 @@
+ pub fn native_claim_delete_was_absent(code: u16) -> bool {
+-    code == 404
++    code == 409
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/v2_cleanup_policy.rs
++++ b/src/agent_sandbox/pool/v2_cleanup_policy.rs
+@@ -103,3 +103,3 @@
+     };
+-    aborted_value_matches(expected_member, owner) && optional_uid_matches(expected_volume, volume)
++    optional_uid_matches(expected_member, owner) && optional_uid_matches(expected_volume, volume)
+ }

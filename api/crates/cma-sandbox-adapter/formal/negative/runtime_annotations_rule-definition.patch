@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_admission_policy_spec.rs
++++ b/src/agent_sandbox/pool/runtime_admission_policy_spec.rs
+@@ -64,3 +64,3 @@
+ ) -> bool {
+-    result <==> runtime_annotations_prefix(observations, native, observations.len() as int)
++    result <==> runtime_annotations_prefix(observations, native, observations.len() as int - 1)
+ }

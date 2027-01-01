@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/lifecycle_policy_spec.rs
++++ b/src/agent_sandbox/lifecycle_policy_spec.rs
+@@ -19,3 +19,3 @@
+ pub open spec fn lifecycle_mode_rule(suspended: bool, result: &str) -> bool {
+-    result@ == if suspended { "Suspended"@ } else { "Running"@ }
++    result@ == if suspended { "Running"@ } else { "Running"@ }
+ }

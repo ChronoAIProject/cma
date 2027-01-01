@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/home_annotation_watch_policy_spec.rs
++++ b/src/agent_sandbox/pool/home_annotation_watch_policy_spec.rs
+@@ -6,3 +6,3 @@
+     match (actual, result) {
+-        (Some(actual), HomeWatchIdentity::Original) => actual@.len() > 0 && actual@ == expected@,
++        (Some(actual), HomeWatchIdentity::Original) => actual@.len() > 0,
+         (Some(actual), HomeWatchIdentity::Changed) => actual@.len() > 0 && actual@ != expected@,

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_rendering_policy.rs
++++ b/src/agent_sandbox/pool/runtime_rendering_policy.rs
+@@ -33,3 +33,3 @@
+         && matches!(sub_path, Some(value) if value == expected_sub_path)
+-        && !read_only
++
+         && claim == expected_claim

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/retirement_policy_spec.rs
++++ b/src/agent_sandbox/retirement_policy_spec.rs
+@@ -26,3 +26,3 @@
+         && result.member_spec == (member_present && !(route is Uid))
+-        && result.member_version == (member_present && (suspended || route is Uid))
++        && result.member_version == (member_present && suspended)
+         && result.absent_pods == suspended

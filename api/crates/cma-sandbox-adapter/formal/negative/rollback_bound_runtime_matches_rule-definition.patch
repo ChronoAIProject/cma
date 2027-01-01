@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/allocation_rollback_policy_spec.rs
++++ b/src/agent_sandbox/allocation_rollback_policy_spec.rs
+@@ -11,3 +11,3 @@
+ ) -> bool {
+-    result <==> runtime_name@ == name@ && runtime_uid@ == uid@
++    result <==> runtime_name@ == name@
+ }

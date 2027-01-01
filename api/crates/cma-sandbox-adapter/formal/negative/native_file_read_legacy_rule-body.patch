@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/native_file_read_policy.rs
++++ b/src/agent_sandbox/native_file_read_policy.rs
+@@ -30,3 +30,3 @@
+ pub fn native_file_read_legacy_refusal(retryable: bool, code: &str, detail: &str) -> bool {
+-    !retryable && code == "malformed_frame" && detail == "runtime frame does not match the shared schema"
++    code == "malformed_frame" && detail == "runtime frame does not match the shared schema"
+ }

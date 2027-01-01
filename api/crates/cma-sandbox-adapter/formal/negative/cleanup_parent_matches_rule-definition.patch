@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_pod_metadata_policy_spec.rs
++++ b/src/agent_sandbox/pool/cleanup_pod_metadata_policy_spec.rs
+@@ -42,3 +42,3 @@
+     result <==> name@ == expected_name@ && match (namespace, uid) {
+-        (Some(namespace), Some(uid)) => namespace@ == expected_namespace@ && uid@ == expected_uid@,
++        (Some(namespace), Some(uid)) => namespace@ == expected_namespace@,
+         _ => false,

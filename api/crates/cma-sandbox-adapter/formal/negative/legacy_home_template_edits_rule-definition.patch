@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/legacy_home_policy_spec.rs
++++ b/src/agent_sandbox/pool/legacy_home_policy_spec.rs
+@@ -38,3 +38,3 @@
+ ) -> bool {
+-    (result.0 <==> init.0 && init.1) && (result.1 <==> !probe.0 && probe.1)
++    (result.0 <==> init.0 && init.1) && (result.1 <==> probe.1)
+ }

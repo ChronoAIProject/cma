@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_rendering_policy.rs
++++ b/src/agent_sandbox/pool/runtime_rendering_policy.rs
+@@ -70,3 +70,3 @@
+         && matches!(command, Some(value) if value == expected.1)
+-        && argument_count == 1
++
+         && timeout.is_none()

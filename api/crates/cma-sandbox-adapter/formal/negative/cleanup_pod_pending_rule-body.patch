@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_pod_metadata_policy.rs
++++ b/src/agent_sandbox/pool/cleanup_pod_metadata_policy.rs
+@@ -115,3 +115,3 @@
+ ) -> bool {
+-    name_hit || tracking_hit || matches!(label, Some(uid) if uid == claim_uid) || owner_hit
++    name_hit || matches!(label, Some(uid) if uid == claim_uid) || owner_hit
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/sandbox_census_policy_spec.rs
++++ b/src/agent_sandbox/pool/sandbox_census_policy_spec.rs
+@@ -11,3 +11,3 @@
+ ) -> bool {
+-    result <==> api_version@ == "agents.x-k8s.io/v1beta1"@ && kind@ == "Sandbox"@ && !live
++    result <==> api_version@ == "agents.x-k8s.io/v1beta1"@ && !live
+ }

@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/allocation_rollback_policy.rs
++++ b/src/agent_sandbox/allocation_rollback_policy.rs
+@@ -51,3 +51,2 @@
+         && observed.originating_fence == expected.originating_fence
+-        && observed.runtime_generation == expected.runtime_generation
+         && valid_name

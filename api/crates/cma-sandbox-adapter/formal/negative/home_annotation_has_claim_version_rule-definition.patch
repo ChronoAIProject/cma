@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/home_annotation_patch_policy_spec.rs
++++ b/src/agent_sandbox/pool/home_annotation_patch_policy_spec.rs
+@@ -59,3 +59,3 @@
+ pub open spec fn home_annotation_has_claim_version_rule(version: &str, result: bool) -> bool {
+-    result <==> version@.len() > 0
++    result <==> version@.len() == 0
+ }

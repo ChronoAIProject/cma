@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_pod_metadata_policy_spec.rs
++++ b/src/agent_sandbox/pool/cleanup_pod_metadata_policy_spec.rs
+@@ -75,3 +75,3 @@
+ pub open spec fn cleanup_read_pod_parent_rule(kind: &str, api: Seq<u8>, result: bool) -> bool {
+-    result <==> kind@ == "Sandbox"@ && cleanup_prefix_rule(api, b"agents.x-k8s.io/"@, true)
++    result <==> cleanup_prefix_rule(api, b"agents.x-k8s.io/"@, true)
+ }

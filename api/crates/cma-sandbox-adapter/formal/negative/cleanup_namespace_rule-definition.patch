@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_inventory_policy_spec.rs
++++ b/src/agent_sandbox/pool/cleanup_inventory_policy_spec.rs
+@@ -64,3 +64,3 @@
+ pub open spec fn cleanup_namespace_rule(observed: Option<&str>, expected: &str, result: bool) -> bool {
+-    result <==> observed.is_some() && observed.unwrap()@ == expected@
++    result <==> observed.is_some()
+ }

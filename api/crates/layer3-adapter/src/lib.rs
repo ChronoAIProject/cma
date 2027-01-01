@@ -122,6 +122,7 @@ pub type DesktopConnectionHandle = Box<dyn DesktopConnection>;
 pub mod desktop_ownership;
 pub use desktop_ownership::{DesktopOwnership, DesktopOwnershipChallenge, DesktopOwnershipControl};
 
+#[path = "agent_sandbox/mod_caller.rs"]
 pub mod agent_sandbox;
 pub mod codex;
 pub mod hosted;

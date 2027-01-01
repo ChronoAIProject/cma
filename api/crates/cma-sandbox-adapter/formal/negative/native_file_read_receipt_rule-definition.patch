@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/native_file_read_policy_spec.rs
++++ b/src/agent_sandbox/native_file_read_policy_spec.rs
+@@ -18,3 +18,3 @@
+ ) -> bool {
+-    result <==> observed.0@ == requested.0@ && observed.1 <= requested.1
++    result <==> observed.0@ == requested.0@ && observed.1 < requested.1
+ }

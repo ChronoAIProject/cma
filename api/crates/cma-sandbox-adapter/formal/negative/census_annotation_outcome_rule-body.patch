@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/sandbox_census_policy.rs
++++ b/src/agent_sandbox/pool/sandbox_census_policy.rs
+@@ -25,3 +25,3 @@
+ ) -> Result<bool, ()> {
+-    if origin_scoped {
++    if origin_scoped && !matches!(direct_valid, Some(false)) {
+         Ok(true)

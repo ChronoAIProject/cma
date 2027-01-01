@@ -1,0 +1,8 @@
+--- a/src/agent_sandbox/pool/cleanup_pod_metadata_policy.rs
++++ b/src/agent_sandbox/pool/cleanup_pod_metadata_policy.rs
+@@ -165,4 +165,3 @@
+         && (!same_pool
+-            || (bound
+-                && config == expected
++            || (config == expected
+                 && terminating

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_pod_metadata_policy.rs
++++ b/src/agent_sandbox/pool/cleanup_pod_metadata_policy.rs
+@@ -99,3 +99,3 @@
+ pub fn cleanup_prefix(text: &[u8], prefix: &[u8]) -> bool {
+-    matches_edge(text, prefix, Edge::Start)
++    matches_edge(text, prefix, Edge::End)
+ }

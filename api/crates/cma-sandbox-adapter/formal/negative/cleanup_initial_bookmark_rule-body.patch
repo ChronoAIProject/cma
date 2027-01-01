@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/pool/cleanup_pod_metadata_policy.rs
++++ b/src/agent_sandbox/pool/cleanup_pod_metadata_policy.rs
+@@ -26,3 +26,2 @@
+         && !version.is_empty()
+-        && version != "0"
+ }

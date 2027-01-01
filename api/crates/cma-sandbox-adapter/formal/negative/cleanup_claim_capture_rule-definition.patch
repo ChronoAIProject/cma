@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_policy_spec.rs
++++ b/src/agent_sandbox/pool/cleanup_policy_spec.rs
+@@ -26,3 +26,3 @@
+     } else if recorded.is_none() || (match recorded {
+-        Some((_, None)) => observed.1.is_some(),
++        Some((_, None)) => observed.1.is_none(),
+         _ => false,

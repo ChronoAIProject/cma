@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/native_context_policy.rs
++++ b/src/agent_sandbox/native_context_policy.rs
+@@ -27,3 +27,3 @@
+ pub fn native_context_refresh_delay(attempt: usize, elapsed_nanos: u128) -> Option<u64> {
+-    if attempt >= ADOPTION_REFRESH_ATTEMPTS - 1 {
++    if attempt > ADOPTION_REFRESH_ATTEMPTS - 1 {
+         None

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/home_annotation_watch_policy.rs
++++ b/src/agent_sandbox/pool/home_annotation_watch_policy.rs
+@@ -33,3 +33,3 @@
+ pub fn home_watch_volume_matches(name: &str, expected: &str) -> bool {
+-    name == expected
++    name != expected
+ }

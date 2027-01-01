@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/lifecycle_policy.rs
++++ b/src/agent_sandbox/lifecycle_policy.rs
+@@ -62,3 +62,3 @@
+     };
+-    same_upgrade && name == expected_name && !deleting
++    same_upgrade && name == expected_name
+ }

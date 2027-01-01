@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/home_inventory_policy.rs
++++ b/src/agent_sandbox/pool/home_inventory_policy.rs
+@@ -24,3 +24,3 @@
+         HomeInventoryPrefix::Refuse
+-    } else if legacy {
++    } else if legacy && !claims {
+         HomeInventoryPrefix::Legacy

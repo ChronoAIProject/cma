@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/allocation_rollback_policy_spec.rs
++++ b/src/agent_sandbox/allocation_rollback_policy_spec.rs
+@@ -55,3 +55,3 @@
+ ) -> bool {
+-    result <==> owner_kind@ == "Sandbox"@ && owner_name@ == name@
++    result <==> owner_name@ == name@
+ }

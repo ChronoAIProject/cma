@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/retirement_policy.rs
++++ b/src/agent_sandbox/retirement_policy.rs
+@@ -36,3 +36,3 @@
+ pub fn retirement_volume_absence_allowed(native: bool, runtime_present: bool) -> bool {
+-    native && !runtime_present
++    native || !runtime_present
+ }

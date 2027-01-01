@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_pvc_policy.rs
++++ b/src/agent_sandbox/pool/native_pvc_policy.rs
+@@ -78,3 +78,3 @@
+ pub fn native_pvc_owner_uid_matches(observed: Option<&str>, recorded: &str) -> bool {
+-    matches!(observed, Some(value) if value == recorded)
++    observed.is_some()
+ }

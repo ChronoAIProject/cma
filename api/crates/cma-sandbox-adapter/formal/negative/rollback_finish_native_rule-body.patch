@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/allocation_rollback_policy.rs
++++ b/src/agent_sandbox/allocation_rollback_policy.rs
+@@ -122,3 +122,3 @@
+     match native {
+-        Some(native) => Some((direct, native)),
++        Some(native) => Some((None, native)),
+         None => None,

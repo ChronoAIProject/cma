@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/create_rollback_policy.rs
++++ b/src/agent_sandbox/pool/create_rollback_policy.rs
+@@ -9,3 +9,3 @@
+ pub fn claim_rollback_member_matches(observed: &str, expected: &str) -> bool {
+-    observed == expected
++    observed != expected
+ }

@@ -11,7 +11,7 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
 [features]
 qualification-hooks = []
 # Deterministic provider proofs for fixture backends in dependent crates.
-test-support = []
+test-support = ["cma-sandbox-adapter/test-support"]
 
 [dependencies]
 cma-runtime-wire = { path = "../cma-runtime-wire" }
@@ -709,16 +709,7 @@ items = [
     "StaleReleasedRuntime",
     "agent_sandbox",
     "agent_sandbox::AbortedClaimAbsence",
-    "agent_sandbox::AbortedClaimAbsence::ConfirmedAbsent",
-    "agent_sandbox::AbortedClaimAbsence::ConfirmedAbsent::observed_claim_uid",
-    "agent_sandbox::AbortedClaimAbsence::NeedsCheckpoint",
-    "agent_sandbox::AbortedClaimAbsence::NeedsCheckpoint::0",
-    "agent_sandbox::AbortedClaimAbsence::StillTerminating",
     "agent_sandbox::AbortedClaimCheckpoint",
-    "agent_sandbox::AbortedClaimCheckpoint::claim_uid",
-    "agent_sandbox::AbortedClaimCheckpoint::pvc_uid",
-    "agent_sandbox::AbortedClaimCheckpoint::sandbox_name",
-    "agent_sandbox::AbortedClaimCheckpoint::sandbox_uid",
     "agent_sandbox::AgentSandboxClient",
     "agent_sandbox::AgentSandboxClient::admit_pool_runtime",
     "agent_sandbox::AgentSandboxClient::assign_runtime",
@@ -981,10 +972,6 @@ items = [
     "agent_sandbox::NativePoolHomeOrigin::storage_reference",
     "agent_sandbox::NativePoolHomeOrigin::validate_for",
     "agent_sandbox::NativePoolMember",
-    "agent_sandbox::NativePoolMember::name",
-    "agent_sandbox::NativePoolMember::new",
-    "agent_sandbox::NativePoolMember::pvc_uid",
-    "agent_sandbox::NativePoolMember::uid",
     "agent_sandbox::NativePoolPodPolicy",
     "agent_sandbox::NativePoolPodPolicy::fs_group_change_policy",
     "agent_sandbox::NativePoolPodPolicy::image_pull_secrets",

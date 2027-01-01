@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/legacy_home_policy_spec.rs
++++ b/src/agent_sandbox/pool/legacy_home_policy_spec.rs
+@@ -24,3 +24,3 @@
+     result <==> match observed {
+-        (Some(seed), Some(pool)) => seed@ == expected.0@ && pool@ == expected.1@,
++        (Some(seed), Some(pool)) => seed@ == expected.0@,
+         _ => false,

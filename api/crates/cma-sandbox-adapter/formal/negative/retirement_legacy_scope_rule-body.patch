@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/retirement_policy.rs
++++ b/src/agent_sandbox/retirement_policy.rs
+@@ -81,3 +81,3 @@
+     match request {
+-        Some(request) => request == scope,
++        Some(request) => request != scope,
+         None => true,

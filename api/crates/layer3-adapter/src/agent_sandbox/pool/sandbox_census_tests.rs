@@ -1,9 +1,9 @@
+use super::super::NATIVE_HOME_ANNOTATION;
 use super::super::{
     fixture::Fixture,
     home_tests::{adopted, assigned_spec, MEMBER, VOLUME},
     tests::spec,
 };
-use super::NATIVE_HOME_ANNOTATION;
 use crate::{AdapterError, HomeVolumeMode};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -391,4 +391,42 @@ async fn zero_list_mode_keeps_sandbox_census_working_while_blocking_claim_invent
     }
     let foreign = BTreeSet::from(["sbx_foreign".to_owned()]);
     assert!(zero_list.sandbox_census(&foreign).await.unwrap().is_empty());
+}
+
+#[test]
+fn cleanup_error_preserves_all_inventory_error_routes() {
+    use super::super::cleanup_inventory::cleanup_error;
+    use cma_sandbox_adapter::{
+        claim_inventory_policy::InventoryPageError, native_cleanup_inventory::CleanupInventoryError,
+    };
+    let provider = serde_json::from_value::<kube::core::Status>(json!({
+        "apiVersion": "v1", "kind": "Status", "status": "Failure",
+        "code": 429, "reason": "TooManyRequests", "message": "fixture"
+    }))
+    .unwrap();
+    for (error, expected) in [
+        (
+            CleanupInventoryError::Provider(kube::Error::Api(Box::new(provider))),
+            AdapterError::AtCapacity("Kubernetes API throttled the request".into()),
+        ),
+        (
+            CleanupInventoryError::Page(InventoryPageError::MissingIdentity),
+            AdapterError::Rejected("native cleanup object has no UID".into()),
+        ),
+        (
+            CleanupInventoryError::Rejected("fixture rejected"),
+            AdapterError::Rejected("fixture rejected".into()),
+        ),
+        (
+            CleanupInventoryError::Unavailable("fixture unavailable"),
+            AdapterError::Unavailable("fixture unavailable".into()),
+        ),
+    ] {
+        let actual = cleanup_error(error);
+        assert_eq!(
+            std::mem::discriminant(&actual),
+            std::mem::discriminant(&expected)
+        );
+        assert_eq!(actual.to_string(), expected.to_string());
+    }
 }

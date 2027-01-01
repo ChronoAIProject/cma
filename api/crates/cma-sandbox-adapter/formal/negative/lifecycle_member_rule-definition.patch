@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/lifecycle_policy_spec.rs
++++ b/src/agent_sandbox/lifecycle_policy_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn lifecycle_member_rule(observed: Option<&str>, expected: &str, result: bool) -> bool {
+-    result == match observed { Some(value) => value@ == expected@, None => false }
++    result == match observed { Some(value) => value@ != expected@, None => false }
+ }

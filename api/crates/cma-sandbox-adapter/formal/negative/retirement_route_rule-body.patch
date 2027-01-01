@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/retirement_policy.rs
++++ b/src/agent_sandbox/retirement_policy.rs
+@@ -26,3 +26,3 @@
+     match receiver {
+-        Some(receiver) if receiver.container_id.is_none() && receiver.restart_count.is_none() => {
++        Some(receiver) if receiver.container_id.is_none() => {
+             RetirementRoute::Uid

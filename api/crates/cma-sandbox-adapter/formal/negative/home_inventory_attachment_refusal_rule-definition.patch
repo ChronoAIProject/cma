@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/home_inventory_policy_spec.rs
++++ b/src/agent_sandbox/pool/home_inventory_policy_spec.rs
+@@ -23,3 +23,3 @@
+     match refusal {
+-        AttachmentRefusal::Rejected(error) => result == (error, true),
++        AttachmentRefusal::Rejected(error) => result == (error, false),
+         AttachmentRefusal::Retry(error) => result == (error, false),

@@ -18,6 +18,7 @@ pub mod ownership;
 mod root_storage;
 pub mod scope;
 pub mod sizing;
+#[path = "ingress_budget/source_erasure_caller.rs"]
 mod source_erasure;
 pub mod watch;
 

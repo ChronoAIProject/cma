@@ -1,0 +1,8 @@
+--- a/src/agent_sandbox/pool/native_pvc_policy_spec.rs
++++ b/src/agent_sandbox/pool/native_pvc_policy_spec.rs
+@@ -86,4 +86,3 @@
+     match result {
+-        Some(index) => index < owners.len() && native_pvc_controller_at(owners[index as int])
+-            && native_pvc_no_controller_before(owners, index as int),
++        Some(index) => index < owners.len() && native_pvc_controller_at(owners[index as int]),
+         None => native_pvc_no_controller_before(owners, owners.len() as int),

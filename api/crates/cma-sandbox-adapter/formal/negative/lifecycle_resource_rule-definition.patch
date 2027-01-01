@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/lifecycle_policy_spec.rs
++++ b/src/agent_sandbox/lifecycle_policy_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn lifecycle_resource_rule(name: &str, expected: &str, result: bool) -> bool {
+-    result == (name@ == expected@)
++    result == (name@ != expected@)
+ }

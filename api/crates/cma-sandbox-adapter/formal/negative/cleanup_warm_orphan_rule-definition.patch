@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_pod_metadata_policy_spec.rs
++++ b/src/agent_sandbox/pool/cleanup_pod_metadata_policy_spec.rs
+@@ -115,3 +115,3 @@
+ ) -> bool {
+-    result <==> suffix_valid && (!same_pool || (bound && config@ == expected@ && terminating
++    result <==> suffix_valid && (!same_pool || (config@ == expected@ && terminating
+             && match tracking_label { Some(hash) => hash@ == owner_hash@, None => false }))

@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/pool/home_inventory_policy_spec.rs
++++ b/src/agent_sandbox/pool/home_inventory_policy_spec.rs
+@@ -7,4 +7,4 @@
+         HomeInventoryPrefix::Refuse => zero_list,
+-        HomeInventoryPrefix::Legacy => !zero_list && legacy,
+-        HomeInventoryPrefix::Claims => !zero_list && !legacy && claims,
++        HomeInventoryPrefix::Legacy => !zero_list && legacy && !claims,
++        HomeInventoryPrefix::Claims => !zero_list && claims,
+         HomeInventoryPrefix::Native => !zero_list && !legacy && !claims,

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_pod_metadata_policy_spec.rs
++++ b/src/agent_sandbox/pool/cleanup_pod_metadata_policy_spec.rs
+@@ -76,3 +76,3 @@
+ ) -> bool {
+-    result <==> !has_parent && attributed_pool
++    result <==> !has_parent
+ }

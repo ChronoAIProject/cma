@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_admission_policy.rs
++++ b/src/agent_sandbox/pool/runtime_admission_policy.rs
+@@ -37,3 +37,3 @@
+                 && (key == "cma/sandbox" || key == "cma/runtime-generation")
+-                && value == requested
++
+         }

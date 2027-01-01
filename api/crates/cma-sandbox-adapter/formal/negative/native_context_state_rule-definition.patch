@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/native_context_policy_spec.rs
++++ b/src/agent_sandbox/native_context_policy_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    result@ == if deleting { "terminating"@ } else {
++    result@ == if deleting && !ready { "terminating"@ } else {
+         match mode {

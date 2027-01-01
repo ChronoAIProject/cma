@@ -1,0 +1,8 @@
+--- a/src/agent_sandbox/pool/cleanup_inventory_policy_spec.rs
++++ b/src/agent_sandbox/pool/cleanup_inventory_policy_spec.rs
+@@ -5,4 +5,3 @@
+ ) -> bool {
+-    result <==> owned || observed.is_some() && captured.is_some()
+-        && observed.unwrap()@ == captured.unwrap()@
++    result <==> owned
+ }

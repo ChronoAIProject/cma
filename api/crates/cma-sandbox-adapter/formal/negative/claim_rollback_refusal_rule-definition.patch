@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/create_rollback_policy_spec.rs
++++ b/src/agent_sandbox/pool/create_rollback_policy_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn claim_rollback_refusal_rule(object: bool, recorded: bool, runtime: bool, result: bool) -> bool {
+-    result == !(object || recorded || runtime)
++    result == !(object || runtime)
+ }

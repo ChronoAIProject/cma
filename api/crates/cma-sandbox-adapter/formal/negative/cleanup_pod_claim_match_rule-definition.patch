@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/cleanup_pod_metadata_policy_spec.rs
++++ b/src/agent_sandbox/pool/cleanup_pod_metadata_policy_spec.rs
+@@ -66,3 +66,3 @@
+ ) -> bool {
+-    result <==> uid@ == claim_uid@ || (kind@ == "SandboxClaim"@ && name@ == claim_name@)
++    result <==> uid@ == claim_uid@ || name@ == claim_name@
+ }

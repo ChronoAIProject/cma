@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/lifecycle_policy_spec.rs
++++ b/src/agent_sandbox/lifecycle_policy_spec.rs
+@@ -44,3 +44,3 @@
+     match result {
+-        LifecycleCreatePlan::Reuse(object) => !receipted && observed == Some(object),
++        LifecycleCreatePlan::Reuse(object) => observed == Some(object),
+         LifecycleCreatePlan::Post => observed is None,

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/runtime_admission_policy.rs
++++ b/src/agent_sandbox/pool/runtime_admission_policy.rs
+@@ -71,3 +71,3 @@
+ pub fn runtime_admission_pool_image(upgraded: bool, running_original: bool) -> bool {
+-    !upgraded && running_original
++    running_original
+ }

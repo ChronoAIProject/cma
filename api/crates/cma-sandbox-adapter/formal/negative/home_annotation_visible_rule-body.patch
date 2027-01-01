@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/home_annotation_patch_policy.rs
++++ b/src/agent_sandbox/pool/home_annotation_patch_policy.rs
+@@ -115,3 +115,3 @@
+ ) -> bool {
+-    matches!(published, Some(text) if text == expected) && (!sandbox || identity_present)
++    matches!(published, Some(text) if text == expected)
+ }

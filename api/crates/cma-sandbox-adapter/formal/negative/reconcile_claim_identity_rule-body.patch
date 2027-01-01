@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/reconciliation_policy.rs
++++ b/src/agent_sandbox/pool/reconciliation_policy.rs
+@@ -12,3 +12,3 @@
+ pub fn reconcile_claim_identity(actual: Option<(&str, &str)>, name: &str, uid: &str) -> bool {
+-    matches!(actual, Some((actual_name, actual_uid)) if actual_name == name && actual_uid == uid)
++    matches!(actual, Some((actual_name, actual_uid)) if actual_name == name)
+ }
