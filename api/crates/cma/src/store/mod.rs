@@ -26,6 +26,7 @@ mod agent_control_attempt;
 mod agent_control_lineage;
 mod agent_control_receipt;
 pub(crate) use agent_control_receipt::RestartObservation;
+pub(crate) use agent_control_transaction::restart::plan::PinnedRestartDispatch;
 mod agent_control_store;
 mod agent_control_transaction;
 mod agent_conversation_store;

@@ -49,7 +49,7 @@ mod prepared_open_ready;
 #[cfg(test)]
 pub(in crate::sandbox) mod prepared_replay;
 mod reconcile;
-mod restart;
+mod restart_ports;
 mod restart_rollback_ports;
 use cma_sandbox_ops::agent_worker::{startup_hold_work, startup_holds};
 pub(crate) use reconcile::ConnectionSweep;

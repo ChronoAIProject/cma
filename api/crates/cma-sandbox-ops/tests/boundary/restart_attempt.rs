@@ -173,3 +173,345 @@ async fn restart_runtime_uses_only_a_qualified_original_receiver() {
     );
     assert_eq!(reads.get(), 3);
 }
+#[tokio::test(start_paused = true)]
+async fn numbered_restart_orders_pin_and_dispatch() {
+    use std::{sync::Mutex, time::Duration};
+
+    use cma_operation_runner::fenced_timeout::{
+        restart_agent_rules::RestartReadyWrite, Outcome, RollbackCause,
+    };
+    use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
+    use cma_sandbox_ops::agent_worker::{
+        restart::{run_scoped_restart, RestartPort},
+        support::AgentContext,
+    };
+    use layer2_core::{
+        agent_ownership::OwnershipCoordinator,
+        sandbox::{
+            store::{AgentRestartSource, SandboxStoreError},
+            Agent, SandboxStatus, WorkspaceStatus, Worktree, WorktreeStatus,
+        },
+    };
+    use layer3_adapter::{
+        wire::v4::RestartAgentRequest, AdapterCapabilities, AdapterError, AgentOpenRequest,
+        ConversationChannel, ConversationInputSender, ConversationUpdate, RetainedChoiceRestore,
+        RuntimeHandle, RuntimeStatus,
+    };
+
+    #[derive(Clone, Copy)]
+    enum Case {
+        Published,
+        ActivationLost,
+        StaleWrite,
+        MissingPin,
+        MissingPinPastCutoff,
+        Revoked,
+    }
+
+    struct Recorder {
+        calls: Mutex<Vec<&'static str>>,
+        case: Case,
+        source: AgentRestartSource,
+        context: AgentContext,
+        original: ActiveOpLease,
+    }
+
+    impl Recorder {
+        fn note(&self, step: &'static str) {
+            self.calls.lock().unwrap().push(step);
+        }
+    }
+
+    impl RestartPort for Recorder {
+        type Dispatch = RestartAgentRequest;
+        type Receipt = u64;
+        type Attachment = u64;
+        type ActivationError = &'static str;
+
+        fn ownership(&self) -> Option<&OwnershipCoordinator> {
+            self.note("track");
+            None
+        }
+
+        async fn source(
+            &self,
+            _: &Agent,
+            lease: &ActiveOpLease,
+        ) -> Result<AgentRestartSource, SandboxStoreError> {
+            assert_eq!(lease, &self.original);
+            self.note("source");
+            Ok(self.source.clone())
+        }
+
+        async fn context(&self, _: &Agent) -> Result<AgentContext, SandboxStoreError> {
+            self.note("context");
+            Ok(AgentContext {
+                sandbox: self.context.sandbox.clone(),
+                workspace: self.context.workspace.clone(),
+                worktree: self.context.worktree.clone(),
+                runtime: self.context.runtime.clone(),
+                runtime_status: self.context.runtime_status.clone(),
+            })
+        }
+
+        async fn pin(
+            &self,
+            agent: &Agent,
+            lease: &ActiveOpLease,
+            request: RestartAgentRequest,
+            open: AgentOpenRequest,
+        ) -> Result<Option<(RestartAgentRequest, RestartAgentRequest)>, SandboxStoreError> {
+            self.note("pin");
+            assert_eq!(lease, &self.original);
+            assert_eq!(request.authority_fence, lease.op_fence);
+            assert_eq!(request.request.agent.agent_id.as_str(), agent.id.as_str());
+            assert_eq!(request.request.rt_op_id, open.operation_id);
+            assert_eq!(
+                open.resume_conversation.as_deref(),
+                Some(self.source.conversation_id.as_str())
+            );
+            if matches!(self.case, Case::MissingPin | Case::MissingPinPastCutoff) {
+                return Ok(None);
+            }
+            Ok(Some((request.clone(), request)))
+        }
+
+        async fn reserve_rollback(
+            &self,
+            _: &Agent,
+            lease: &ActiveOpLease,
+            cause: RollbackCause,
+            context: &AgentContext,
+            source: &AgentRestartSource,
+        ) -> Result<Outcome, SandboxStoreError> {
+            self.note("rollback");
+            assert_eq!(lease, &self.original);
+            assert_eq!(context.sandbox.id, self.context.sandbox.id);
+            assert_eq!(source, &self.source);
+            assert_eq!(cause, RollbackCause::Deadline);
+            Ok(Outcome::RolledBack)
+        }
+
+        async fn runtime_status(&self, _: &RuntimeHandle) -> Result<RuntimeStatus, AdapterError> {
+            panic!("the original cached runtime already qualifies")
+        }
+
+        async fn restart_and_attach(
+            &self,
+            _: &Agent,
+            _: &AgentContext,
+            request: &RestartAgentRequest,
+            pinned: &RestartAgentRequest,
+            _: tokio::sync::mpsc::Sender<ConversationUpdate>,
+        ) -> Result<(u64, ConversationChannel), AdapterError> {
+            self.note("effect");
+            assert_eq!(request, pinned);
+            if matches!(self.case, Case::Revoked) {
+                return Err(AdapterError::AccessRevoked);
+            }
+            Ok((
+                41,
+                ConversationChannel {
+                    input: ConversationInputSender::spawn(1, |_| async { Ok(()) }),
+                    conversation_id: Some(self.source.conversation_id.clone()),
+                },
+            ))
+        }
+
+        fn capabilities(&self) -> AdapterCapabilities {
+            self.note("capabilities");
+            AdapterCapabilities::default()
+        }
+
+        fn attach(
+            &self,
+            agent: &Agent,
+            source: &AgentRestartSource,
+            generation: u64,
+            fence: u64,
+            _: ConversationInputSender,
+            _: tokio::sync::mpsc::Receiver<ConversationUpdate>,
+        ) -> Result<u64, SandboxStoreError> {
+            self.note("stage");
+            assert_eq!(agent.id.as_str(), "agent-original");
+            assert_eq!(source, &self.source);
+            assert_eq!(generation, 18);
+            assert_eq!(fence, self.original.op_fence);
+            Ok(83)
+        }
+
+        async fn publish_ready(
+            &self,
+            _: &Agent,
+            lease: &ActiveOpLease,
+            pinned: &RestartAgentRequest,
+            receipt: &u64,
+            timestamp: &str,
+        ) -> Result<RestartReadyWrite, SandboxStoreError> {
+            self.note("ready");
+            assert_eq!(lease, &self.original);
+            assert_eq!(pinned.authority_fence, lease.op_fence);
+            assert_eq!(*receipt, 41);
+            assert!(!timestamp.is_empty());
+            if matches!(self.case, Case::StaleWrite) {
+                return Ok(RestartReadyWrite::StaleFence);
+            }
+            Ok(RestartReadyWrite::Applied)
+        }
+
+        fn activate(&self, attachment: &u64) -> Result<(), &'static str> {
+            self.note("activate");
+            assert_eq!(*attachment, 83);
+            if matches!(self.case, Case::ActivationLost) {
+                Err("local activation lost")
+            } else {
+                Ok(())
+            }
+        }
+
+        async fn recover(&self, attachment: &u64) {
+            self.note("recover");
+            assert_eq!(*attachment, 83);
+        }
+
+        fn release(&self, attachment: &u64) {
+            self.note("release");
+            assert_eq!(*attachment, 83);
+        }
+
+        async fn record_choices(
+            &self,
+            _: &Agent,
+            pinned: &RestartAgentRequest,
+            fence: u64,
+            result: RetainedChoiceRestore,
+        ) {
+            self.note("choices");
+            assert_eq!(pinned.authority_fence, fence);
+            assert_eq!(result, RetainedChoiceRestore::NotAttempted);
+        }
+    }
+
+    for (case, outcome, order) in [
+        (
+            Case::Published,
+            Outcome::Published,
+            &[
+                "track",
+                "source",
+                "context",
+                "pin",
+                "effect",
+                "capabilities",
+                "stage",
+                "ready",
+                "activate",
+                "choices",
+            ][..],
+        ),
+        (
+            Case::ActivationLost,
+            Outcome::Published,
+            &[
+                "track",
+                "source",
+                "context",
+                "pin",
+                "effect",
+                "capabilities",
+                "stage",
+                "ready",
+                "activate",
+                "recover",
+            ][..],
+        ),
+        (
+            Case::StaleWrite,
+            Outcome::StaleFence,
+            &[
+                "track",
+                "source",
+                "context",
+                "pin",
+                "effect",
+                "capabilities",
+                "stage",
+                "ready",
+                "release",
+            ][..],
+        ),
+        (
+            Case::MissingPin,
+            Outcome::Superseded,
+            &["track", "source", "context", "pin"][..],
+        ),
+        (
+            Case::MissingPinPastCutoff,
+            Outcome::RolledBack,
+            &["track", "source", "context", "pin", "rollback"][..],
+        ),
+        (
+            Case::Revoked,
+            Outcome::Superseded,
+            &["track", "source", "context", "pin", "effect"][..],
+        ),
+    ] {
+        let (mut sandbox, runtime) = super::runtime_authority_fixture();
+        sandbox.status = SandboxStatus::Active;
+        let mut agent = super::retained_agent_fixture::agent_fixture();
+        agent.sandbox_id = sandbox.id.clone();
+        agent.conversation.runtime_generation = Some(17);
+        agent.capabilities = Default::default();
+        let mut workspace = super::worker_custody::workspace_fixture(&sandbox);
+        workspace.status = WorkspaceStatus::Ready;
+        agent.workspace_id = workspace.id.clone();
+        let source = super::worker_custody::restart_source(&runtime);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap();
+        let now = i64::try_from(now.as_millis()).unwrap();
+        let mut lease = ActiveOpLease::successor(
+            None,
+            "restart:original".into(),
+            MajorOpKind::RestartAgent,
+            "member".into(),
+            now,
+        )
+        .unwrap();
+        lease.lease_until_ms = now + 90_000;
+        if matches!(case, Case::MissingPinPastCutoff) {
+            lease.deadline_at_ms = now;
+        }
+        let context = AgentContext {
+            worktree: Worktree {
+                id: agent.worktree_id.clone(),
+                workspace_id: workspace.id.clone(),
+                sandbox_id: sandbox.id.clone(),
+                owner: agent.owner.clone(),
+                name: "tree".into(),
+                path: "path".into(),
+                branch: "branch".into(),
+                base_commit: "base".into(),
+                status: WorktreeStatus::Ready,
+                agent_id: Some(agent.id.clone()),
+                revision: 1,
+            },
+            sandbox,
+            workspace,
+            runtime: RuntimeHandle::new("original-runtime"),
+            runtime_status: Some(runtime),
+        };
+        let port = Recorder {
+            calls: Mutex::new(vec![]),
+            case,
+            source,
+            context,
+            original: lease.clone(),
+        };
+        assert_eq!(
+            run_scoped_restart(&port, &agent, &lease, Duration::from_secs(5)).await,
+            Ok(outcome)
+        );
+        assert_eq!(port.calls.into_inner().unwrap(), order);
+    }
+}
