@@ -276,7 +276,11 @@ pub(super) struct Startup {
 }
 
 pub(super) fn startup() -> Startup {
-    let mut claim = super::startup_open_codec::claim();
+    startup_of(super::startup_open_codec::claim())
+}
+
+/// The stored startup of a claim that has finished.
+pub(super) fn startup_of(mut claim: AgentStartupClaim) -> Startup {
     claim.receiver_epoch = Some(3);
     claim.agent.workspace_id = claim.workspace.id.clone();
     claim.agent.worktree_id = claim.worktree.id.clone();

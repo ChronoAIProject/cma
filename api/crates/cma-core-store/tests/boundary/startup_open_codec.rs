@@ -370,8 +370,8 @@ fn startup_skill_replay_rejects_changed_payload_before_selection() {
     assert!(!matches_new_skill_pin(&row, &claim.agent, &claim, valid).unwrap());
 }
 
-#[test]
-fn recovered_startup_command_reuses_the_original_positive_int64_fence() {
+/// The claim of a startup that runs on the replacement of its first Worktree.
+pub(super) fn recovered_claim() -> AgentStartupClaim {
     let mut claim = claim();
     let mut old_worktree = claim.worktree.clone();
     old_worktree.id = layer2_core::WorktreeId("wkt_original".into());
@@ -388,6 +388,12 @@ fn recovered_startup_command_reuses_the_original_positive_int64_fence() {
         "op_fence":7,"admitted_fence":4,"owner_member":"holder",
         "lease_until_ms":123,"deadline_at_ms":456,"phase":"executing"
     })).unwrap();
+    claim
+}
+
+#[test]
+fn recovered_startup_command_reuses_the_original_positive_int64_fence() {
+    let claim = recovered_claim();
     let read = |operation, fence| {
         startup_command_operation(
             &doc! {"startup_command_origin":{"op_id":operation,"originating_fence":fence}},

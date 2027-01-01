@@ -2,7 +2,8 @@
 use super::{
     command_row_authority::command,
     mongo_peer::{found, Peer},
-    runtime_attachment::{startup, Startup},
+    runtime_attachment::{startup, startup_of, Startup},
+    startup_open_codec::recovered_claim,
 };
 use cma_core_store::{
     agent_commands::records,
@@ -29,6 +30,7 @@ use layer2_core::{
         Agent, AgentStatus, AgentStopReason, AgentUpdateOutcome, Sandbox, SandboxStatus, Workspace,
         WorkspaceStatus, Worktree, WorktreeStatus,
     },
+    DeterministicKeyTree,
 };
 use mongodb::bson::{deserialize_from_bson, doc, Bson, Document, Timestamp};
 use serde::de::DeserializeOwned;
@@ -113,7 +115,10 @@ struct Rows {
 }
 
 fn rows() -> Rows {
-    let startup = startup();
+    rows_of(startup())
+}
+
+fn rows_of(startup: Startup) -> Rows {
     let mut agent = startup.claim.agent.clone();
     agent.conversation.conversation_id = Some("conversation-fixture".into());
     agent.conversation.runtime_generation = Some(8);
@@ -154,9 +159,12 @@ fn released_command(claim: &AgentStartupClaim) -> Document {
     row
 }
 
-/// Rows of a startup that admitted a first command.
 fn with_command() -> Rows {
-    let mut rows = rows();
+    admitted(rows())
+}
+
+/// Let the startup of these rows admit a first command.
+fn admitted(mut rows: Rows) -> Rows {
     let receipt = command().receipt;
     let ready = rows.startup.row.get_document_mut("startup_ready_receipt");
     let stored = record_bson(&receipt).unwrap();
@@ -606,6 +614,86 @@ async fn a_first_command_needs_a_positive_release() {
     let read = none.read(true).await;
     assert!(matches!(read.witness, Ok(Some(_))));
     assert_eq!(read.steps, WHOLE);
+}
+
+/// A startup on a replaced Worktree. Its first command still names the start that admitted it.
+fn recovered(command: Vec<Damage>) -> Rows {
+    let keys = DeterministicKeyTree::new("agt_fixture", "start-original", 3);
+    let key = keys.supervisor_operation_key("open_agent_complete");
+    let original = doc! {"op_id": "start-original", "admission_key": key.as_str()};
+    let mut rows = admitted(rows_of(startup_of(recovered_claim())));
+    let origin = doc! {"op_id": "start-original", "originating_fence": 3_i64};
+    rows.fields = vec![("startup_command_origin", Some(origin.into()))];
+    rows.command = vec![("startup_operation", Some(original.into()))];
+    rows.command.extend(command);
+    rows
+}
+
+/// The operation of the recovery itself, which has admitted no command.
+fn recovery_operation() -> Damage {
+    let own = released_command(&recovered_claim());
+    ("startup_operation", own.get("startup_operation").cloned())
+}
+
+#[tokio::test]
+async fn a_recovered_startup_keeps_the_operation_of_its_first_command() {
+    let read = recovered(vec![]).read(true).await;
+    assert!(matches!(read.witness, Ok(Some(_))));
+    for damage in [
+        recovery_operation(),
+        ("status", Some("pending_startup".into())),
+        ("status", Some(Bson::Null)),
+        ("startup_release_fence", Some(3_i64.into())),
+    ] {
+        let case = format!("{damage:?}");
+        let last = recovered(vec![damage]).refused_after(true, &case).await;
+        assert_eq!(last, "agent_commands", "{case}");
+    }
+    // A recovery without the recorded start cannot tell which operation admitted the command.
+    let mut unknown = recovered(vec![]);
+    unknown.fields = vec![];
+    let error = unknown.read(true).await.error();
+    assert!(matches!(error, SandboxStoreError::Corrupt(_)), "{error:?}");
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable replica set"]
+async fn a_stored_recovery_attaches_with_its_waiting_command() {
+    let rows = recovered(vec![("status", Some("pending_startup".into()))]);
+    let db = database_of(&rows).await;
+    let set = async |rows: &str, (field, value): Damage| {
+        let change = doc! {"$set": {field: value.unwrap()}};
+        let rows = db.collection::<Document>(rows);
+        let written = rows.update_one(doc! {}, change).await.unwrap();
+        assert_eq!(written.modified_count, 1);
+    };
+    assert!(!is_witnessed(&rows, &db).await);
+    // The release of the recovery lets the waiting command run.
+    set("agent_commands", ("status", Some("queued".into()))).await;
+    assert!(is_witnessed(&rows, &db).await);
+    let own = released_command(&rows.startup.claim);
+    let fence = own.get("startup_release_fence").cloned();
+    for (damage, repair) in [
+        (recovery_operation(), rows.command[0].clone()),
+        (
+            ("startup_release_fence", Some(3_i64.into())),
+            ("startup_release_fence", fence),
+        ),
+    ] {
+        let case = format!("{damage:?}");
+        set("agent_commands", damage).await;
+        assert!(!is_witnessed(&rows, &db).await, "{case}");
+        set("agent_commands", repair).await;
+        assert!(is_witnessed(&rows, &db).await, "{case} is repaired");
+    }
+    let origin = doc! {"op_id": "start-original", "originating_fence": 7_i64};
+    let damaged = ("startup_command_origin", Some(origin.into()));
+    set("agents", damaged).await;
+    let startup = Some((&rows.startup.claim, &rows.startup.proof));
+    let source = rows.source(CoreStore::new(db.clone()), &Steps::default());
+    let read = source.read(&rows.startup.owner, startup).await;
+    assert!(matches!(read, Err(SandboxStoreError::Corrupt(_))));
+    db.drop().await.unwrap();
 }
 
 /// Keep these rows in a database of their own, which the test drops.

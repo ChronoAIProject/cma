@@ -25,8 +25,8 @@ use super::{
 };
 use crate::{
     agent_admission::first_command::release_matches, conversation_checkpoint_storage as checkpoint,
-    sandbox_transactions::operation_phase::guarded_error, workspaces::read_workspace,
-    worktrees::read_worktree, CoreStore,
+    sandbox_transactions::operation_phase::guarded_error, startup_open::startup_command_operation,
+    workspaces::read_workspace, worktrees::read_worktree, CoreStore,
 };
 
 /// An Agent whose stored parents and runtime were read together.
@@ -128,7 +128,7 @@ async fn attachment_snapshot<S: Sync>(
         if !matches_startup(&row, owner, &agent, &attachment, claim, proof)? {
             return Ok(None);
         }
-        if !first_command_released(core, &agent, claim, &mut session).await? {
+        if !first_command_released(core, &row, &agent, claim, &mut session).await? {
             return Ok(None);
         }
     }
@@ -217,9 +217,10 @@ fn worktree_parents<'a>(
     (stored, expected)
 }
 
-// formal: core — Ask on this snapshot for the proof that this startup released its first command. | MongoDB driver and Layer 2 key tree | The claim names the operation, its key and its fence. A startup without a first command reads nothing. Also decided by agent_admission::first_command::rules::command_is_released. | agent_runtime_attachment::rules::first_command_settled
+// formal: core — Ask on this snapshot for the proof that this startup released its first command. | MongoDB driver and the recorded operation of the command | The Agent row names the operation that admitted the command, the claim names the fence. A startup without a first command reads nothing. Also decided by agent_admission::first_command::rules::command_is_released. | agent_runtime_attachment::rules::first_command_settled
 async fn first_command_released(
     core: &CoreStore,
+    row: &Document,
     agent: &Agent,
     claim: &AgentStartupClaim,
     session: &mut ClientSession,
@@ -228,10 +229,7 @@ async fn first_command_released(
         return Ok(first_command_settled(None));
     };
     let lease = &claim.lease;
-    let key = lease
-        .effect_keys(agent.id.as_str())
-        .supervisor_operation_key("open_agent_complete");
-    let operation = doc! {"op_id": &lease.op_id, "admission_key": key.as_str()};
+    let operation = startup_command_operation(row, agent, lease)?;
     let commands = core.command_rows();
     let released = release_matches(&commands, agent, lease, expected, &operation, session).await;
     let released = released.map_err(guarded_error)?;
