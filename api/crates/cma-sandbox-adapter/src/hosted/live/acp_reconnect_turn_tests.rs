@@ -414,3 +414,33 @@ async fn recovery_publishes_foreign_identity_terminals_without_recovering() {
     server.await.unwrap();
     stop(opened).await;
 }
+
+#[tokio::test]
+async fn only_an_armed_open_guard_retires_the_bridge_and_cancels_both_tasks() {
+    for armed in [false, true] {
+        let (updates, _receiver) = mpsc::channel(4);
+        let (mut opened, _server) = open_idle_fixture("agent-1", updates).await;
+        assert!(!opened.bridge.retired.load(Ordering::SeqCst));
+        assert!(!opened.reader.is_finished());
+        assert!(!opened.relay.is_finished());
+        drop(OpeningTasks {
+            bridge: opened.bridge.clone(),
+            reader: opened.reader.abort_handle(),
+            relay: opened.relay.abort_handle(),
+            armed,
+        });
+        assert_eq!(opened.bridge.retired.load(Ordering::SeqCst), armed);
+        if armed {
+            for task in [&mut opened.reader, &mut opened.relay] {
+                let result = tokio::time::timeout(Duration::from_secs(2), task)
+                    .await
+                    .expect("the opening task must stop");
+                assert!(result.unwrap_err().is_cancelled());
+            }
+        } else {
+            assert!(!opened.reader.is_finished());
+            assert!(!opened.relay.is_finished());
+            stop(opened).await;
+        }
+    }
+}

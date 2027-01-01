@@ -181,3 +181,20 @@ async fn fresh_bridge_routes_startup_prompt_permission_cancel_and_gap_frames() {
     server.await.expect("ACP fixture completes");
     stop(opened).await;
 }
+
+#[test]
+fn lane_and_loss_count_preserve_empty_and_invalid_inputs() {
+    assert_eq!(unframe(&[]), None);
+    assert_eq!(
+        unframe(&[LANE_CONVERSATION_GAP]),
+        Some((LANE_CONVERSATION_GAP, &[][..]))
+    );
+    let frame = b"\x03{\"frames\":0}";
+    let (lane, payload) = unframe(frame).unwrap();
+    assert_eq!(lane, LANE_CONVERSATION_GAP);
+    assert_eq!(payload, &frame[1..]);
+    assert_eq!(gap_count(payload), Some(0));
+    for invalid in ["", "{}", r#"{"frames":-1}"#, r#"{"frames":"4"}"#] {
+        assert_eq!(gap_count(invalid.as_bytes()), None);
+    }
+}

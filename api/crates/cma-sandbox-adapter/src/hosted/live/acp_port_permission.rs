@@ -8,6 +8,7 @@ use super::update_relay::UpdateRelay;
 use crate::{ConversationUpdate, PermissionDecision, PermissionLocator, PermissionRequest};
 
 impl Bridge {
+    // formal: blocked — Decode only a correlated permission request inside its admitted layout. | Serde JSON, typed decode and quota custody | Validate correlation before retaining a permission update. Keep the request, locator and diagnostic in their original storage. | hosted::live::acp::ingress::permission_tests::malformed_permission_decodes_under_admission_without_creating_an_approval
     pub(super) fn prepare_permission(
         &self,
         frame: &serde_json::Value,
@@ -54,6 +55,7 @@ impl Bridge {
         }))
     }
 
+    // formal: blocked — Send a prepared permission request only for the active session. | Permission table, reply frame and async relay | Validate the prepared type and scope. Retain one slot, replay any existing answer and publish an approval only for an unanswered request. | hosted::live::acp::tests::permission_tests::uncertainty::delivered_answer_with_failed_flush_keeps_original_decision
     async fn admitted_permission(
         &self,
         frame: &super::retained_json::JsonFrame,
@@ -107,6 +109,7 @@ impl Bridge {
         Ok(())
     }
 
+    // formal: blocked — Keep admitted and legacy permission routing under their original owners. | Serde JSON, session lock, permission table and async relay | Preserve admitted dispatch. In legacy mode validate session and correlation before publishing or replaying. | hosted::live::acp::tests::fresh_bridge_tests::fresh_bridge_routes_startup_prompt_permission_cancel_and_gap_frames
     pub(super) async fn blocked_on(
         &self,
         frame: &super::retained_json::JsonFrame,
@@ -189,6 +192,7 @@ impl Bridge {
         Ok(())
     }
 
+    // formal: blocked — Use the control budget and fixed deadline for capacity refusal. | Ingress quota, Tokio timeout and socket send | Reserve before creating the reply, keep its storage through the bounded send, and leave receipt and effects absent. | hosted::live::acp::tests::permission_tests::uncertainty::blocked_sink_cannot_hold_permission_refusal_past_its_deadline
     async fn refuse_permission_capacity(&self, call: &serde_json::Value) {
         let storage = match &self.ingress {
             Some(policy) => match super::permission_state::reply_plan()
@@ -218,6 +222,7 @@ impl Bridge {
         drop(storage);
     }
 
+    // formal: blocked — Replay a stored answer on its original transport path. | Scoped response storage and socket write | Return false without an answer. Otherwise send the existing answer under the original admitted or legacy budget. | hosted::live::acp::tests::permission_tests::uncertainty::delivered_answer_with_failed_flush_keeps_original_decision
     async fn replay_permission(
         &self,
         entry: &super::permission_state::Entry,
@@ -239,6 +244,7 @@ impl Bridge {
         Ok(true)
     }
 
+    // formal: blocked — Validate the supplied locator before examining a cached permission answer. | Admitted locator parsing, retained disposition and socket IO | Bind the locator to the requested session, preserve the first selected answer, and mark an orphaned response only through the existing waiter rule. | hosted::live::acp::tests::permission_tests::uncertainty::durable_locator_restores_bounded_state_and_wrong_session_is_refused
     pub(super) async fn bounded_permission_answer(
         &self,
         id: &str,
@@ -304,6 +310,7 @@ impl Bridge {
     }
 }
 
+// formal: no decision — Construct the fixed permission-layout rejection.
 fn permission_layout() -> crate::AdapterError {
     crate::AdapterError::Rejected(text("permission ownership layout is invalid"))
 }
