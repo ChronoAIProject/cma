@@ -17,7 +17,7 @@ use super::{
     v2_trace::{PoolReconcileTrace, PoolWriteDecision, ProviderWrite},
 };
 
-pub const POOL_OP_FENCE_ANNOTATION: &str = "cma/pool-op-fence";
+pub use super::management_target_policy::POOL_OP_FENCE_ANNOTATION;
 
 #[derive(Debug)]
 pub enum PoolTargetError {

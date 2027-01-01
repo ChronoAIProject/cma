@@ -2266,6 +2266,19 @@ items = [
     "management_definition::NativePoolDefinition::spec",
     "management_definition::NativePoolDefinition::pod_policy",
     "management_definition::encode_pool_definition", "management_definition::decode_pool_definition",
+    "management_definition::DIGEST_ANNOTATION",
+    "management_definition::DEFINITION_ANNOTATION",
+    "management_definition::NativePoolResource",
+    "management_definition::NativePoolResource::name",
+    "management_definition::NativePoolResource::namespace",
+    "management_definition::NativePoolResource::deployment",
+    "management_definition::NativePoolResource::digest",
+    "management_definition::NativePoolResource::definition",
+    "management_definition::render_native_pool_resource",
+    "management_definition::project_native_sandbox_spec",
+    "management_target_policy::POOL_OP_FENCE_ANNOTATION",
+    "management_target_policy::pool_definition_fence",
+    "management_target_policy::pool_sandbox_selector_template",
 ]
 
 [[package.metadata.cma.does]]

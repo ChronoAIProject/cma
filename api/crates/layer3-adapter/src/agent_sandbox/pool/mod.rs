@@ -86,12 +86,11 @@ pub(crate) use cma_sandbox_adapter::home_native_recovery::NATIVE_HOME_REQUEST_LA
 pub(super) use model::contains as contains_spec;
 pub(super) use runtime::RUNTIME_REQUEST_ANNOTATION;
 
+use cma_sandbox_adapter::management_definition::{DEFINITION_ANNOTATION, DIGEST_ANNOTATION};
 pub(super) use cma_sandbox_adapter::NATIVE_POOL_API_VERSION as API_VERSION;
 const API_GROUP: &str = "extensions.agents.x-k8s.io";
 const POOL_RESOURCE: &str = "sandboxwarmpools";
 const TEMPLATE_RESOURCE: &str = "sandboxtemplates";
-const DIGEST_ANNOTATION: &str = "cma/native-pool-config";
-const DEFINITION_ANNOTATION: &str = "cma/native-pool-definition";
 
 /// Register the pool reflector restart and legacy inventory series at zero.
 pub fn initialize_metrics() {

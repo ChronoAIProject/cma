@@ -1,4 +1,4 @@
-use kube::{api::DynamicObject, ResourceExt};
+use kube::api::DynamicObject;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -7,7 +7,14 @@ pub(super) use super::home_origin::{digest, recorded_digest};
 use super::{rejected, AgentSandboxConfig, Result, API_VERSION, DIGEST_ANNOTATION, OWNER_LABEL};
 use crate::{HomeVolumePolicy, HomeVolumeRequest, RuntimeImage};
 pub(crate) use cma_sandbox_adapter::pool_model_verify::contains;
-use cma_sandbox_adapter::pool_model_verify::{self, PoolVerificationError};
+use cma_sandbox_adapter::{
+    management_definition::{
+        project_native_sandbox_spec, render_native_pool_resource, NativePoolResource,
+    },
+    management_status_policy::native_pool_target_value,
+    management_target_policy::pool_sandbox_selector_template,
+    pool_model_verify::{self, PoolVerificationError},
+};
 
 pub(super) fn verify(actual: &DynamicObject, desired: &DynamicObject) -> Result<()> {
     pool_model_verify::verify(actual, desired).map_err(pool_verification_error)
@@ -332,30 +339,22 @@ fn template_inner(
 
 /// Template-only extension fields are never submitted to the core Sandbox CRD.
 /// New explicit policies pin the controller selector label on the Pod template.
+// formal: no decision — Forward the original policy and binding name through the checked selector rule before projecting the template.
 pub(super) fn sandbox_spec(
     template: &DynamicObject,
     binding: &NativePoolBinding,
 ) -> serde_json::Value {
-    let mut spec = sandbox_spec_v2(template);
-    if binding.pod_policy.template_network_policy.is_some() {
-        spec["podTemplate"]["metadata"]["labels"]["agents.x-k8s.io/sandbox-template-ref-hash"] =
-            json!(super::super::pods::name_hash(&binding.template_name));
-    }
-    spec
+    let selector_template = pool_sandbox_selector_template(
+        binding.pod_policy.template_network_policy.as_ref(),
+        &binding.template_name,
+    );
+    project_native_sandbox_spec(template, selector_template)
 }
 
-/// Warm Pool v2 Sandbox spec projection: strips template-only fields and retains
-/// `cma.io/netpol-profile` without injecting `sandbox-template-ref-hash`.
+/// Warm Pool v2 Sandbox spec projection preserves the static policy label.
+// formal: no decision — Project the v2 template with no legacy selector request.
 pub(super) fn sandbox_spec_v2(template: &DynamicObject) -> serde_json::Value {
-    let mut spec = template.data["spec"].clone();
-    for key in [
-        "volumeClaimTemplatesPolicy",
-        "networkPolicyManagement",
-        "networkPolicy",
-    ] {
-        spec.as_object_mut().unwrap().remove(key);
-    }
-    spec
+    project_native_sandbox_spec(template, None)
 }
 
 pub(super) fn pool(
@@ -377,6 +376,7 @@ pub(super) fn pool_with_fence(
     pool_inner(config, spec, template, replicas, Some(op_fence))
 }
 
+// formal: blocked — Render the native pool definition after checking the requested target. | Existing digest and definition encoding and Adapter Kubernetes rendering | Preserve the target refusal before digest and definition evaluation and return the original resource decode error. | agent_sandbox::pool::reflector_cache_tests::v2_reconcile_uses_synchronized_absence_and_validates_fence_before_io
 fn pool_inner(
     config: &AgentSandboxConfig,
     spec: &NativePoolSpec,
@@ -384,24 +384,24 @@ fn pool_inner(
     replicas: u32,
     op_fence: Option<u64>,
 ) -> Result<DynamicObject> {
-    if replicas > 1000 {
+    let Some(replicas) = native_pool_target_value(Some(u64::from(replicas))) else {
         return Err(rejected("native warm pool target exceeds its bound"));
-    }
+    };
     let hash = recorded_digest(config, spec)?;
-    let mut annotations = json!({
-        DIGEST_ANNOTATION: hash,
-        "cma/pool-template-uid": template.uid(),
-        super::DEFINITION_ANNOTATION: super::management::definition(config, spec)?,
-    });
-    if let Some(fence) = op_fence {
-        annotations[POOL_OP_FENCE_ANNOTATION] = json!(fence.to_string());
-    }
-    decode(json!({"apiVersion":API_VERSION,"kind":"SandboxWarmPool",
-        "metadata":{"name":pool_name(&hash),"namespace":config.namespace,
-            "labels":{OWNER_LABEL:config.deployment},
-            "annotations":annotations},
-        "spec":{"replicas":replicas,"sandboxTemplateRef":{"name":template.name_any()},
-            "updateStrategy":{"type":"OnReplenish"}}}))
+    let definition = super::management::definition(config, spec)?;
+    render_native_pool_resource(
+        NativePoolResource {
+            name: &pool_name(&hash),
+            namespace: &config.namespace,
+            deployment: &config.deployment,
+            digest: &hash,
+            definition: &definition,
+        },
+        template,
+        replicas,
+        op_fence,
+    )
+    .map_err(|_| rejected("invalid native pool resource"))
 }
 
 pub(super) fn pool_name(digest: &str) -> String {

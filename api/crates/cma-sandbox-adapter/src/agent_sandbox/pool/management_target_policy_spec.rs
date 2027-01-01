@@ -1,5 +1,26 @@
 verus! {
 
+pub open spec fn pool_definition_fence_rule(
+    fence: Option<u64>,
+    result: Option<(&'static str, u64)>,
+) -> bool {
+    match fence {
+        Some(fence) => result == Some(("cma/pool-op-fence", fence)),
+        None => result == None,
+    }
+}
+
+pub open spec fn pool_sandbox_selector_template_rule<P>(
+    policy: Option<&P>,
+    template_name: &str,
+    result: Option<&str>,
+) -> bool {
+    match policy {
+        Some(_) => result == Some(template_name),
+        None => result == None,
+    }
+}
+
 pub open spec fn pool_admission_open_rule(retiring: bool, cold_retiring: bool, result: bool) -> bool {
     !result <==> retiring || cold_retiring
 }

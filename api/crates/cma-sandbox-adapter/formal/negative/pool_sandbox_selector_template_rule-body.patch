@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy.rs
++++ b/src/agent_sandbox/pool/management_target_policy.rs
+@@ -25,3 +25,3 @@
+     match policy {
+-        Some(_) => Some(template_name),
++        Some(_) => Some("different"),
+         None => None,

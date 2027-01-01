@@ -1,8 +1,13 @@
 use cma_sandbox_adapter::management_plan_policy::*;
 use cma_sandbox_adapter::{
-    management_definition::{decode_pool_definition, encode_pool_definition, PoolDefinitionError},
+    management_definition::{
+        decode_pool_definition, encode_pool_definition, project_native_sandbox_spec,
+        render_native_pool_resource, NativePoolResource, PoolDefinitionError,
+    },
+    management_target_policy::pool_sandbox_selector_template,
     native_pool_pod_policy::NativePoolPodPolicy,
 };
+use serde_json::json;
 
 #[test]
 fn configuration_requires_scope_and_rebuilt_plan() {
@@ -88,4 +93,89 @@ fn pool_definition_preserves_wire_bytes_and_read_bound() {
             Err(PoolDefinitionError::Malformed)
         ));
     }
+}
+
+#[test]
+fn pool_resource_preserves_original_template_and_fence() {
+    let mut template = serde_json::from_value(json!({
+        "apiVersion": "extensions.agents.x-k8s.io/v1beta1",
+        "kind": "SandboxTemplate",
+        "metadata": {"name": "retained-template", "uid": "retained-template-uid"},
+    }))
+    .unwrap();
+    let resource = || NativePoolResource {
+        name: "retained-pool",
+        namespace: "qualified-namespace",
+        deployment: "owner-deployment",
+        digest: "original-config-digest",
+        definition: r#"{"spec":7,"pod_policy":{"service_account":"service"}}"#,
+    };
+    for (fence, expected_annotation) in [
+        (None, None),
+        (Some(0), Some("0")),
+        (Some(73), Some("73")),
+        (Some(u64::MAX), Some("18446744073709551615")),
+    ] {
+        let pool = render_native_pool_resource(resource(), &template, 1_000, fence).unwrap();
+        let mut expected = json!({
+            "apiVersion": "extensions.agents.x-k8s.io/v1beta1",
+            "kind": "SandboxWarmPool",
+            "metadata": {
+                "name": "retained-pool",
+                "namespace": "qualified-namespace",
+                "labels": {"cma/control-plane": "owner-deployment"},
+                "annotations": {
+                    "cma/native-pool-config": "original-config-digest",
+                    "cma/native-pool-definition": resource().definition,
+                    "cma/pool-template-uid": "retained-template-uid",
+                },
+            },
+            "spec": {
+                "replicas": 1_000,
+                "sandboxTemplateRef": {"name": "retained-template"},
+                "updateStrategy": {"type": "OnReplenish"},
+            },
+        });
+        if let Some(value) = expected_annotation {
+            expected["metadata"]["annotations"]["cma/pool-op-fence"] = json!(value);
+        }
+        assert_eq!(json!(pool), expected);
+    }
+    template.metadata.uid = None;
+    assert!(render_native_pool_resource(resource(), &template, 0, None).is_err());
+}
+
+#[test]
+fn sandbox_projection_keeps_only_the_requested_controller_label() {
+    let expected = json!({
+        "volumeClaimTemplates": [{"metadata": {"name": "home"}}],
+        "podTemplate": {
+            "metadata": {"labels": {"cma.io/netpol-profile": "original-static"}},
+            "spec": {"containers": [{"name": "runtime"}]},
+        },
+        "service": false,
+    });
+    let mut original = expected.clone();
+    original["volumeClaimTemplatesPolicy"] = json!("Disallowed");
+    original["networkPolicyManagement"] = json!("Managed");
+    original["networkPolicy"] = json!({"ingress": []});
+    let template = serde_json::from_value(json!({
+        "apiVersion": "extensions.agents.x-k8s.io/v1beta1",
+        "kind": "SandboxTemplate",
+        "metadata": {"name": "observation-name"},
+        "spec": original,
+    }))
+    .unwrap();
+
+    let absent = pool_sandbox_selector_template::<u8>(None, "binding-template");
+    assert_eq!(project_native_sandbox_spec(&template, absent), expected);
+    let selected = pool_sandbox_selector_template(Some(&1u8), "binding-template");
+    let mut expected_managed = expected;
+    expected_managed["podTemplate"]["metadata"]["labels"]
+        ["agents.x-k8s.io/sandbox-template-ref-hash"] = json!("b7a0f683");
+    assert_eq!(
+        project_native_sandbox_spec(&template, selected),
+        expected_managed
+    );
+    assert_eq!(template.data["spec"], original);
 }

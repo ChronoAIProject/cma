@@ -3,6 +3,19 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn pool_definition_fence_preserves_absence_and_decimal_input() {
+    let absent = pool_definition_fence(None);
+    let zero = pool_definition_fence(Some(0));
+    let held = pool_definition_fence(Some(73));
+    assert(absent == None && zero == Some(("cma/pool-op-fence", 0)) && held == Some(("cma/pool-op-fence", 73))); // checks pool_definition_fence_rule with pool_management_target::pool_definition_fence_preserves_absence_and_decimal_input in pool_management_plan::pool_resource_preserves_original_template_and_fence
+}
+
+pub fn sandbox_selector_uses_the_original_name_only_with_policy() {
+    let matched = pool_sandbox_selector_template(Some(&7u8), "binding-template");
+    let absent = pool_sandbox_selector_template::<u8>(None, "binding-template");
+    assert(matched == Some("binding-template") && absent == None); // checks pool_sandbox_selector_template_rule with pool_management_target::sandbox_selector_uses_the_original_name_only_with_policy in pool_management_plan::sandbox_projection_keeps_only_the_requested_controller_label
+}
+
 pub fn pool_admission_checks_both_marker_presences() {
     let open = pool_admission_is_open(false, false);
     let retiring = pool_admission_is_open(true, false);

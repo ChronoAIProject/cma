@@ -6,6 +6,28 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("management_target_policy_spec.rs");
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const POOL_OP_FENCE_ANNOTATION: &str = "cma/pool-op-fence";
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_definition_fence_rule(fence, result)))]
+pub fn pool_definition_fence(fence: Option<u64>) -> Option<(&'static str, u64)> {
+    match fence {
+        Some(fence) => Some((POOL_OP_FENCE_ANNOTATION, fence)),
+        None => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_sandbox_selector_template_rule(policy, template_name, result)))]
+pub fn pool_sandbox_selector_template<'a, P>(
+    policy: Option<&P>,
+    template_name: &'a str,
+) -> Option<&'a str> {
+    match policy {
+        Some(_) => Some(template_name),
+        None => None,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_admission_open_rule(retiring, cold_retiring, result)))]
 pub fn pool_admission_is_open(retiring: bool, cold_retiring: bool) -> bool {
     !retiring && !cold_retiring

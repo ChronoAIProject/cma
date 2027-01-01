@@ -15,6 +15,7 @@ use cma_sandbox_adapter::{
         confirm_pool_removal, delete_cached_pool_definition, observe_reconcile_pool_definition,
         read_live_pool_pair, reconcile_create_pool_definition,
     },
+    management_status_policy::native_pool_target_value,
     management_target_policy::{
         bound_zero_status, cached_pool_retirement, pool_reconcile_fence_valid,
         pool_watch_requires_get, BoundPoolIdentity, CachedPoolDelete, CachedPoolRetirement,
@@ -184,7 +185,7 @@ impl NativePoolControlV2 for AgentSandboxPools {
         req: &PoolReconcileSpec,
         trace: &mut PoolReconcileTrace,
     ) -> Result<NativePoolStatus> {
-        if req.target_replicas > 1000 {
+        if native_pool_target_value(Some(u64::from(req.target_replicas))).is_none() {
             return Err(rejected("native warm pool target exceeds its bound"));
         }
         req.fence.validate()?;

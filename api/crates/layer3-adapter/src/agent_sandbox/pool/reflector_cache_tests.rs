@@ -959,6 +959,15 @@ async fn v2_reconcile_uses_synchronized_absence_and_validates_fence_before_io() 
     };
     fixture.state.lock().unwrap().calls.clear();
     let mut trace = PoolReconcileTrace::default();
+    req.target_replicas = 1_001;
+    assert!(matches!(
+        client.reconcile_pool_target_v2(&req, &mut trace).await,
+        Err(crate::AdapterError::Rejected(message)) if message == "native warm pool target exceeds its bound"
+    ));
+    assert!(http_calls(&fixture).is_empty());
+    assert!(trace.writes_attempted.is_empty());
+    req.target_replicas = 0;
+
     assert!(matches!(
         client.reconcile_pool_target_v2(&req, &mut trace).await,
         Err(crate::AdapterError::Rejected(message)) if message == "invalid warm pool v2 fence metadata"
@@ -996,5 +1005,29 @@ async fn v2_reconcile_uses_synchronized_absence_and_validates_fence_before_io() 
         http_calls(&fixture),
         [format!("POST {}/sandboxtemplates", prefix()), format!("POST {}/sandboxwarmpools", prefix())]
     );
+    {
+        let state = fixture.state.lock().unwrap();
+        let pool_path = format!("POST {}/sandboxwarmpools", prefix());
+        let (_, posted) = state
+            .calls
+            .iter()
+            .find(|(call, _)| call == &pool_path)
+            .unwrap();
+        assert_eq!(posted["metadata"]["name"], created.binding.name);
+        assert_eq!(
+            posted["metadata"]["annotations"]["cma/native-pool-config"],
+            req.config_sha256
+        );
+        assert_eq!(
+            posted["metadata"]["annotations"]["cma/pool-template-uid"],
+            created.binding.template_uid
+        );
+        assert_eq!(posted["metadata"]["annotations"]["cma/pool-op-fence"], "1");
+        assert_eq!(posted["spec"]["replicas"], 0);
+        assert_eq!(
+            posted["spec"]["sandboxTemplateRef"]["name"],
+            created.binding.template_name
+        );
+    }
     handle.shutdown();
 }
