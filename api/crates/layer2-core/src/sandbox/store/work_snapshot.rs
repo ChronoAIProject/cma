@@ -29,7 +29,7 @@ pub fn sandbox_content_matches(
     actual == &expected
 }
 
-// formal: blocked — Take the stored expiry only for a readable renewal, then compare the whole record. | cross-crate call and derived Workspace equality | Decided by cma_operation_runner::memory_write::compared_expiry and cma_operation_runner::memory_write::compared_custody. A numbered lease is left out of the comparison when the stored Workspace carries none. | sandbox::store::work_snapshot_tests::a_workspace_may_only_have_a_later_expiry_of_the_same_lease
+// formal: blocked — Take the stored expiry only for a readable renewal, then compare the whole record. | cross-crate call and derived Workspace equality | Decided by cma_operation_runner::memory_write::compared_expiry and cma_operation_runner::memory_write::compared_custody. A numbered lease is left out of the comparison when the stored Workspace carries none, see only_a_stored_numbered_lease_is_compared. | sandbox::store::work_snapshot_tests::a_workspace_may_only_have_a_later_expiry_of_the_same_lease
 pub fn workspace_content_matches(
     actual: Option<&crate::sandbox::Workspace>,
     expected: &crate::sandbox::Workspace,

@@ -78,7 +78,7 @@ const REREAD_STEPS: RereadSteps<MongoSandboxStore> = RereadSteps {
     },
 };
 
-// formal: blocked — Run the checked publication until it settles, and read an unknown commit back. | MongoDB transaction runner of this application | Core Store proves agent_worker_transaction::startup_publication::rules::{ready_asked, publication_committed, publication_end, reread_answer}. Each end keeps its own error here. | store::agent_worker_transaction::prepared_open_ready_tests::startup
+// formal: blocked — Run the checked publication until it settles, and read an unknown commit back. | MongoDB transaction runner of this application | Core Store proves agent_worker_transaction::startup_publication::rules::{ready_asked, publication_committed, publication_end, reread_answer}. Each end keeps its own error here. | store::agent_worker_transaction::prepared_open_ready_tests::c3b_shard_claim_and_ready_replay_preserve_lineage
 pub(in crate::store) async fn publish_startup_ready(
     store: &MongoSandboxStore,
     claim: &AgentStartupClaim,
