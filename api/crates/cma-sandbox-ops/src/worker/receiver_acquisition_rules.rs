@@ -233,3 +233,43 @@ pub fn provider_entry_outcome<Deadline, Proof>(
         _ => ObservedProviderEntry::Refuse,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReceiverRefreshProgress {
+    KeepClock,
+    ResampleClock,
+    Readback,
+}
+
+// Rule — Any completed refresh drops the prior clock. An advance requires readback even if a later refresh did not advance.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_refresh_progress_rule(prior, advanced, result)))]
+pub fn receiver_refresh_progress(
+    prior: ReceiverRefreshProgress,
+    advanced: bool,
+) -> ReceiverRefreshProgress {
+    if advanced || matches!(prior, ReceiverRefreshProgress::Readback) {
+        ReceiverRefreshProgress::Readback
+    } else {
+        ReceiverRefreshProgress::ResampleClock
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum OperationGrantRenewal<Claim> {
+    Renewed(Claim),
+    AtDeadline,
+    Mismatch,
+}
+
+// Rule — Adopt the original renewed claim, keep existing custody at the deadline, and exit on mismatch.
+#[cfg_attr(verus_keep_ghost, verus_spec(readback => ensures operation_grant_readback_rule(renewal, readback)))]
+pub fn operation_grant_readback<Claim>(
+    renewal: OperationGrantRenewal<Claim>,
+) -> Option<Option<Claim>> {
+    match renewal {
+        OperationGrantRenewal::Renewed(claim) => Some(Some(claim)),
+        OperationGrantRenewal::AtDeadline => Some(None),
+        OperationGrantRenewal::Mismatch => None,
+    }
+}

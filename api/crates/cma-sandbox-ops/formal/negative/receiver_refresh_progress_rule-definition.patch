@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -102,3 +102,3 @@
+     &&& !(result is KeepClock)
+-    &&& (result is Readback <==> (advanced || prior is Readback))
++    &&& (result is Readback ==> (advanced || prior is Readback))
+ }

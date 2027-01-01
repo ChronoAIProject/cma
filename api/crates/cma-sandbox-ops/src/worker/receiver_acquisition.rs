@@ -5,17 +5,18 @@ use std::{future::Future, time::Duration};
 use cma_operation_runner::{
     fenced_timeout::{Confirmed, OperationContext, RollbackCause},
     receiver::{
-        receiver_window_live, DisplacedClaimAction, ProviderEntry, ReceiverRollbackPlan,
-        WorkerReclaim,
+        receiver_window_live, DisplacedClaimAction, ProviderEntry, ReceiverGrantRefresh,
+        ReceiverRollbackPlan, WorkerReclaim,
     },
 };
 use cma_sandbox_domain::{lease::OpExecPhase, status::SandboxStatus};
 use tokio::time::Instant;
 
 use super::receiver_acquisition_rules::{
-    provider_entry_outcome, receiver_claim_gate, receiver_provider_window, receiver_rollback_entry,
-    reclaimed_receiver, refreshed_grant_readback, ObservedProviderEntry, ReceiverClaimGate,
-    ReceiverRollbackEntry, RefreshedGrantReadback,
+    operation_grant_readback, provider_entry_outcome, receiver_claim_gate,
+    receiver_provider_window, receiver_refresh_progress, receiver_rollback_entry,
+    reclaimed_receiver, refreshed_grant_readback, ObservedProviderEntry, OperationGrantRenewal,
+    ReceiverClaimGate, ReceiverRefreshProgress, ReceiverRollbackEntry, RefreshedGrantReadback,
 };
 
 // formal: blocked — Wake immediately for retained placement or after the selected release finishes. | Store release future and discovery notification | displaced_claim_action | receiver_placement::displacement_finishes_release_before_waking_discovery
@@ -191,4 +192,42 @@ pub fn observe_provider_entry<Proof>(
         ProviderEntry::ChallengeReceiver | ProviderEntry::Refuse => (0, None),
     };
     provider_entry_outcome(entry, remaining, replay)
+}
+
+// formal: blocked — Poll selected renewal and placement refreshes in plan order and preserve the exact replacement claim. | Store and routing futures | receiver_grant_plan, operation_grant_readback, receiver_refresh_progress | receiver_placement::receiver_refresh_keeps_effect_order_and_readback
+pub async fn refresh_receiver_grants<Claim: Clone, Error, Renewal, Placement>(
+    refreshes: [Option<ReceiverGrantRefresh>; 2],
+    claim: &mut Claim,
+    mut renew: impl FnMut(Claim) -> Renewal,
+    mut placement: impl FnMut() -> Placement,
+) -> Result<Option<ReceiverRefreshProgress>, Error>
+where
+    Renewal: Future<Output = Result<OperationGrantRenewal<Claim>, Error>>,
+    Placement: Future<Output = Option<bool>>,
+{
+    let mut progress = ReceiverRefreshProgress::KeepClock;
+    for refresh in refreshes.into_iter().flatten() {
+        let advanced = match refresh {
+            ReceiverGrantRefresh::RenewOperation => {
+                let Some(updated) = operation_grant_readback(renew(claim.clone()).await?) else {
+                    return Ok(None);
+                };
+                match updated {
+                    Some(updated) => {
+                        *claim = updated;
+                        true
+                    }
+                    None => false,
+                }
+            }
+            ReceiverGrantRefresh::RefreshPlacement => {
+                let Some(advanced) = placement().await else {
+                    return Ok(None);
+                };
+                advanced
+            }
+        };
+        progress = receiver_refresh_progress(progress, advanced);
+    }
+    Ok(Some(progress))
 }

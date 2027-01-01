@@ -561,6 +561,96 @@ async fn displacement_finishes_release_before_waking_discovery() {
     }
 }
 
+#[tokio::test]
+async fn receiver_refresh_keeps_effect_order_and_readback() {
+    use cma_operation_runner::receiver::ReceiverGrantRefresh::{RefreshPlacement, RenewOperation};
+    use cma_sandbox_ops::worker::{
+        receiver_acquisition::refresh_receiver_grants,
+        receiver_acquisition_rules::{OperationGrantRenewal, ReceiverRefreshProgress::*},
+    };
+    use std::{cell::RefCell, future::ready};
+
+    for (refreshes, renewal, placed, expected, final_claim, order) in [
+        (
+            [None, None],
+            Ok(OperationGrantRenewal::AtDeadline),
+            None,
+            Ok(Some(KeepClock)),
+            7,
+            &[][..],
+        ),
+        (
+            [Some(RenewOperation), None],
+            Ok(OperationGrantRenewal::AtDeadline),
+            None,
+            Ok(Some(ResampleClock)),
+            7,
+            &["renew"][..],
+        ),
+        (
+            [None, Some(RefreshPlacement)],
+            Ok(OperationGrantRenewal::AtDeadline),
+            Some(true),
+            Ok(Some(Readback)),
+            7,
+            &["placement"][..],
+        ),
+        (
+            [Some(RenewOperation), Some(RefreshPlacement)],
+            Ok(OperationGrantRenewal::Renewed(19)),
+            Some(false),
+            Ok(Some(Readback)),
+            19,
+            &["renew", "placement"][..],
+        ),
+        (
+            [Some(RenewOperation), Some(RefreshPlacement)],
+            Ok(OperationGrantRenewal::Renewed(23)),
+            None,
+            Ok(None),
+            23,
+            &["renew", "placement"][..],
+        ),
+        (
+            [Some(RenewOperation), Some(RefreshPlacement)],
+            Ok(OperationGrantRenewal::Mismatch),
+            Some(true),
+            Ok(None),
+            7,
+            &["renew"][..],
+        ),
+        (
+            [Some(RenewOperation), Some(RefreshPlacement)],
+            Err("renew unavailable"),
+            Some(true),
+            Err("renew unavailable"),
+            7,
+            &["renew"][..],
+        ),
+    ] {
+        let calls = RefCell::new(Vec::new());
+        let mut claim = 7;
+        let mut renewal = Some(renewal);
+        let actual = refresh_receiver_grants(
+            refreshes,
+            &mut claim,
+            |prior| {
+                assert_eq!(prior, 7);
+                calls.borrow_mut().push("renew");
+                ready(renewal.take().expect("one renew call"))
+            },
+            || {
+                calls.borrow_mut().push("placement");
+                ready(placed)
+            },
+        )
+        .await;
+        assert_eq!(actual, expected);
+        assert_eq!(claim, final_claim);
+        assert_eq!(calls.into_inner().as_slice(), order);
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn receiver_grant_refresh_keeps_exact_placement_expiry() {
     use cma_sandbox_ops::worker::receiver_acquisition::refresh_grant_placement;

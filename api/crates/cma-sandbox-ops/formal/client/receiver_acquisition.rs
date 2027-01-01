@@ -6,11 +6,33 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     reclaimed_receiver, refreshed_grant_readback, stopped_provider_observation, undispatched_create_witness,
     receiver_claim_gate, receiver_provider_window, receiver_rollback_entry, stopped_provider_window,
     provider_entry_outcome, ObservedProviderEntry, ReceiverClaimGate, ReceiverRollbackEntry,
-    RefreshedGrantReadback,
+    RefreshedGrantReadback, OperationGrantRenewal, ReceiverRefreshProgress,
+    operation_grant_readback, receiver_refresh_progress,
 };
 use vstd::prelude::*;
 
 verus! {
+pub fn check_receiver_refresh_progress_rule(prior: ReceiverRefreshProgress, advanced: bool) {
+    let unchanged = receiver_refresh_progress(ReceiverRefreshProgress::KeepClock, false);
+    let changed = receiver_refresh_progress(ReceiverRefreshProgress::ResampleClock, true);
+    let previous = receiver_refresh_progress(ReceiverRefreshProgress::Readback, false);
+    assert(unchanged is ResampleClock && changed is Readback && previous is Readback); // checks receiver_refresh_progress_rule with receiver_acquisition::check_receiver_refresh_progress_rule in receiver_placement::receiver_refresh_keeps_effect_order_and_readback
+    let result = receiver_refresh_progress(prior, advanced);
+    assert(result is Readback <==> (advanced || prior is Readback));
+    assert(result is ResampleClock <==> (!advanced && !(prior is Readback)));
+}
+
+pub fn check_operation_grant_readback_rule(renewal: OperationGrantRenewal<u64>) {
+    let renewed = operation_grant_readback(OperationGrantRenewal::Renewed(37u64));
+    let at_deadline = operation_grant_readback::<u64>(OperationGrantRenewal::AtDeadline);
+    let mismatch = operation_grant_readback::<u64>(OperationGrantRenewal::Mismatch);
+    assert(renewed == Some(Some(37u64)) && at_deadline == Some(None) && mismatch is None); // checks operation_grant_readback_rule with receiver_acquisition::check_operation_grant_readback_rule in receiver_placement::receiver_refresh_keeps_effect_order_and_readback
+    let ghost input = renewal;
+    let result = operation_grant_readback(renewal);
+    assert(input matches OperationGrantRenewal::Renewed(current) ==> result == Some(Some(current)));
+    assert(result is None <==> input is Mismatch);
+}
+
 pub fn check_receiver_candidate_parent_rule(candidate: &str, parent: &str) {
     let actual = receiver_candidate_parent(candidate, parent);
     let exact = receiver_candidate_parent("a", "a");

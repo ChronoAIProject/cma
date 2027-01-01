@@ -95,4 +95,19 @@ pub open spec fn provider_entry_outcome_rule<Deadline, Proof>(
     &&& (outcome is Enter <==> authorized is Some)
     &&& (outcome matches ObservedProviderEntry::Enter { deadline, stopped } ==> authorized == Some((deadline, stopped)))
 }
+
+pub open spec fn receiver_refresh_progress_rule(
+    prior: ReceiverRefreshProgress, advanced: bool, result: ReceiverRefreshProgress,
+) -> bool {
+    &&& !(result is KeepClock)
+    &&& (result is Readback <==> (advanced || prior is Readback))
+}
+
+pub open spec fn operation_grant_readback_rule<Claim>(
+    renewal: OperationGrantRenewal<Claim>, readback: Option<Option<Claim>>,
+) -> bool {
+    &&& (readback is None <==> renewal is Mismatch)
+    &&& (readback == Some(None) <==> renewal is AtDeadline)
+    &&& (renewal matches OperationGrantRenewal::Renewed(claim) ==> readback == Some(Some(claim)))
+}
 }
