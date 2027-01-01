@@ -22,8 +22,7 @@ impl ResourceCommandExecution {
         &self,
         command: &AdmittedAgentCommand,
     ) -> Result<(), CommandPreparationError> {
-        use cma_conversation_domain::command_preparation_error::CommandPreparationError;
-        use as Error;
+        use CommandPreparationError as Error;
         let envelope = &command.receipt.envelope;
         let route = preparation_route(
             matches!(envelope.actor, AgentActor::Channel { .. }),
@@ -77,8 +76,7 @@ impl ResourceCommandExecution {
         &self,
         authority: std::sync::Arc<CommandRevivalAuthorization>,
     ) -> Result<(), CommandPreparationError> {
-        use cma_conversation_domain::command_preparation_error::CommandPreparationError;
-        use as Error;
+        use CommandPreparationError as Error;
         let command = authority.command();
         let envelope = &command.receipt.envelope;
         match revival_source_route(envelope.continuation.is_some(), self.source_guard.as_ref()) {

@@ -88,3 +88,6 @@ mod checkpoint_transition;
 
 #[path = "boundary/queued_dispatch.rs"]
 mod queued_dispatch;
+
+#[path = "boundary/recheck_pace.rs"]
+mod recheck_pace;

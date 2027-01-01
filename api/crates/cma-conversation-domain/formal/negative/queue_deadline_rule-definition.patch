@@ -1,0 +1,5 @@
+--- a/src/recheck_pace_spec.rs
++++ b/src/recheck_pace_spec.rs
+@@ -13,1 +13,1 @@
+-    waiting <==> now is Some && deadline is Some && now->Some_0 < deadline->Some_0
++    waiting ==> now is Some && deadline is Some && now->Some_0 < deadline->Some_0

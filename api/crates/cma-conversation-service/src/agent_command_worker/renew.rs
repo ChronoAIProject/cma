@@ -10,6 +10,10 @@ use std::time::{Duration, SystemTime};
 
 use tokio::time::Instant;
 
+use super::lease_attempt::{
+    lease_attempt_budget, lease_reply_action, lease_retry_warning, LeaseAttemptBudget, LeaseReply,
+    LeaseReplyAction, LeaseTransientReason,
+};
 use super::renew_plan::{completed_renewal, scheduled_renewal, RenewalDeadline, RenewalUpdate};
 
 use super::{
@@ -124,7 +128,7 @@ fn log_transient_retry(
     failures: u32,
     remaining_ms: u64,
 ) {
-    if failures == 1 {
+    if lease_retry_warning(failures) {
         tracing::warn!(
             event = "command_lease_renew",
             command_id = %claim.command_id,
@@ -177,12 +181,15 @@ pub(super) async fn maintain_claim_lease(
         }
         let attempt_started = Instant::now();
         let remaining = window.abort_at.saturating_duration_since(attempt_started);
-        if remaining.is_zero() {
-            log_abort_before_expiry(claim, None, consecutive_failures);
-            return;
-        }
-
-        let attempt_timeout = RENEW_BOUND.min(remaining);
+        let attempt_timeout =
+            match lease_attempt_budget(remaining.as_nanos(), RENEW_BOUND.as_nanos()) {
+                LeaseAttemptBudget::Expired => {
+                    log_abort_before_expiry(claim, None, consecutive_failures);
+                    return;
+                }
+                LeaseAttemptBudget::Remaining => remaining,
+                LeaseAttemptBudget::Configured => RENEW_BOUND,
+            };
         let wall_now = SystemTime::now();
         let renewed = tokio::time::timeout(
             attempt_timeout,
@@ -194,8 +201,16 @@ pub(super) async fn maintain_claim_lease(
         )
         .await;
 
-        match renewed {
-            Ok(Ok(())) => {
+        let observed = match renewed {
+            Ok(Ok(())) => LeaseReply::Confirmed,
+            Err(_) => LeaseReply::Transient(LeaseTransientReason::Timeout),
+            Ok(Err(CommandLedgerError::Unavailable)) => {
+                LeaseReply::Transient(LeaseTransientReason::Unavailable)
+            }
+            Ok(Err(error)) => LeaseReply::Refused(error),
+        };
+        match lease_reply_action(observed, consecutive_failures) {
+            LeaseReplyAction::ReadConfirmedClock => {
                 let completed_at = Instant::now();
                 if !window.record_renewal(attempt_started, completed_at) {
                     log_expired_during_renew(claim, consecutive_failures);
@@ -207,26 +222,25 @@ pub(super) async fn maintain_claim_lease(
                 }
                 next_attempt_at = window.next_scheduled_renew(attempt_started);
             }
-            Err(_) | Ok(Err(CommandLedgerError::Unavailable)) => {
-                consecutive_failures = consecutive_failures.saturating_add(1);
+            LeaseReplyAction::Retry { reason, failures } => {
+                consecutive_failures = failures;
                 let failed_at = Instant::now();
-                let reason = if renewed.is_err() {
-                    "timeout"
-                } else {
-                    "unavailable"
+                let reason = match reason {
+                    LeaseTransientReason::Timeout => "timeout",
+                    LeaseTransientReason::Unavailable => "unavailable",
                 };
-                if failed_at >= window.abort_at {
+                let remaining = window.abort_at.saturating_duration_since(failed_at);
+                if lease_attempt_budget(remaining.as_nanos(), RENEW_BOUND.as_nanos())
+                    == LeaseAttemptBudget::Expired
+                {
                     log_abort_before_expiry(claim, Some(reason), consecutive_failures);
                     return;
                 }
-                let remaining_ms = window
-                    .abort_at
-                    .saturating_duration_since(failed_at)
-                    .as_millis() as u64;
+                let remaining_ms = remaining.as_millis() as u64;
                 log_transient_retry(claim, reason, consecutive_failures, remaining_ms);
                 next_attempt_at = (failed_at + RENEW_RETRY_INTERVAL).min(window.abort_at);
             }
-            Ok(Err(error)) => {
+            LeaseReplyAction::Abort(error) => {
                 log_definitive_abort(claim, error.code(), consecutive_failures);
                 return;
             }
@@ -235,6 +249,8 @@ pub(super) async fn maintain_claim_lease(
 }
 
 #[cfg(test)]
+#[path = "renew_cutoff_tests.rs"]
 mod renew_cutoff_tests;
 #[cfg(test)]
+#[path = "renew_tests.rs"]
 mod renew_tests;

@@ -68,7 +68,8 @@ pub fn queue_reconcile_lookup(
 use crate::agent_command_worker::ScheduledAgentCommand;
 use crate::ReconcileSchedule;
 use layer2_core::{
-    agent_ownership::OwnershipCoordinator, ids::AgentCommandId, sandbox::agent_io::AgentId,
+    agent_ownership::OwnershipCoordinator,
+    ids::{AgentCommandId, AgentId},
 };
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use tokio::time::Instant;

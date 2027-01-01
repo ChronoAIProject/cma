@@ -1,0 +1,6 @@
+--- a/src/agent_command_worker/lease_attempt_spec.rs
++++ b/src/agent_command_worker/lease_attempt_spec.rs
+@@ -26,2 +26,2 @@
+ pub open spec fn lease_retry_warning_rule(failures: u32, warn: bool) -> bool {
+-    warn <==> failures as nat == 1
++    warn ==> failures as nat >= 1

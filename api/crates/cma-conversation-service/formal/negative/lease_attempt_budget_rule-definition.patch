@@ -1,0 +1,6 @@
+--- a/src/agent_command_worker/lease_attempt_spec.rs
++++ b/src/agent_command_worker/lease_attempt_spec.rs
+@@ -7,2 +7,2 @@
+         LeaseAttemptBudget::Expired => remaining == 0,
+-        LeaseAttemptBudget::Remaining => 0 < remaining < bound,
++        LeaseAttemptBudget::Remaining => 0 < remaining <= bound,

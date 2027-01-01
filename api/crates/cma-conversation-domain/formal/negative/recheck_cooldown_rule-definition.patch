@@ -1,0 +1,5 @@
+--- a/src/recheck_pace_spec.rs
++++ b/src/recheck_pace_spec.rs
+@@ -18,1 +18,1 @@
+-        cooldown == vstd::math::min(remaining as int, retry as int)
++        cooldown <= remaining

@@ -2,6 +2,9 @@ use super::{
     now_rfc3339, AdmittedAgentCommand, AgentActor, AgentCommand, AgentCommandEnvelope,
     AgentResponseStatus, AgentSourceKind, Duration, UNCLAIMED_RECHECK_DELAY,
 };
+use cma_conversation_domain::recheck_pace::{
+    before_queue_deadline, message_recheck_seconds, recheck_cooldown,
+};
 
 /// A dispatched command is checked again after the configured delay until it has
 /// ended.
@@ -31,16 +34,10 @@ pub(super) fn unclaimed_recheck_delay(command: &AdmittedAgentCommand) -> Duratio
     // A transient observation must not add fifteen seconds to a fresh chat
     // message. Age the retry pace from its immutable admission receipt so a
     // sustained outage returns to normal polling, including after restarts.
-    let age = layer2_core::seconds_from_rfc3339(&now_rfc3339())
-        .zip(layer2_core::seconds_from_rfc3339(
-            &command.receipt.admitted_at,
-        ))
-        .and_then(|(now, admitted)| now.checked_sub(admitted));
-    match age {
-        Some(0..30) => Duration::from_secs(1),
-        Some(30..120) => Duration::from_secs(5),
-        _ => UNCLAIMED_RECHECK_DELAY,
-    }
+    let now = layer2_core::seconds_from_rfc3339(&now_rfc3339());
+    let admitted = layer2_core::seconds_from_rfc3339(&command.receipt.admitted_at);
+    message_recheck_seconds(now, admitted, true)
+        .map_or(UNCLAIMED_RECHECK_DELAY, Duration::from_secs)
 }
 
 /// Transient ownership contention or handoff should recheck promptly instead
@@ -70,16 +67,10 @@ pub(super) fn api_message_recheck_delay(
         return UNCLAIMED_RECHECK_DELAY;
     }
     let observed = layer2_core::seconds_from_rfc3339(now);
-    let age = observed
-        .zip(layer2_core::seconds_from_rfc3339(deadline))
-        .filter(|(now, deadline)| now < deadline)
-        .zip(layer2_core::seconds_from_rfc3339(admitted_at))
-        .and_then(|((now, _), admitted)| now.checked_sub(admitted));
-    match age {
-        Some(0..30) => Duration::from_secs(1),
-        Some(30..120) => Duration::from_secs(5),
-        _ => UNCLAIMED_RECHECK_DELAY,
-    }
+    let waiting = before_queue_deadline(observed, layer2_core::seconds_from_rfc3339(deadline));
+    let admitted = layer2_core::seconds_from_rfc3339(admitted_at);
+    message_recheck_seconds(observed, admitted, waiting)
+        .map_or(UNCLAIMED_RECHECK_DELAY, Duration::from_secs)
 }
 
 /// Preserve the durable deadline while allowing a bounded scheduler to keep
@@ -91,10 +82,13 @@ pub(super) fn unclaimed_cooldown(command: &AdmittedAgentCommand, delay: Duration
         .and_then(|deadline| deadline.duration_since(std::time::SystemTime::now()).ok())
         .unwrap_or_default();
     // A transient check must not defer the only eligible worker until expiry.
-    if matches!(command.receipt.envelope.command, AgentCommand::Interrupt) && delay >= remaining {
-        return remaining.min(super::CONTROL_RETRY_DELAY);
-    }
-    delay.min(remaining)
+    let cooldown = recheck_cooldown(
+        matches!(command.receipt.envelope.command, AgentCommand::Interrupt),
+        delay.as_nanos(),
+        remaining.as_nanos(),
+        super::CONTROL_RETRY_DELAY.as_nanos(),
+    );
+    u64::try_from(cooldown).map_or(remaining, Duration::from_nanos)
 }
 
 pub(super) fn prepare_recheck_delay(current: &AdmittedAgentCommand) -> Duration {

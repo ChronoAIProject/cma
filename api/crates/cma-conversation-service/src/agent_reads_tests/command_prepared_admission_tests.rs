@@ -1,3 +1,4 @@
+use cma_core_store::agent_command_worker_store::AgentCommandWorkerStore as _;
 use super::*;
 
 pub(super) async fn replace_workspace_profile(store: &InMemorySandboxStore) {

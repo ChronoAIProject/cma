@@ -1,0 +1,6 @@
+--- a/src/agent_command_worker/lease_attempt.rs
++++ b/src/agent_command_worker/lease_attempt.rs
+@@ -66,2 +66,2 @@
+ pub fn lease_retry_warning(failures: u32) -> bool {
+-    failures == 1
++    failures > 1

@@ -6,6 +6,7 @@ pub mod checkpoint;
 pub mod command_attempt;
 pub mod command_preparation_error;
 pub mod command_readiness;
+pub mod recheck_pace;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;

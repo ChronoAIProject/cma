@@ -1,0 +1,6 @@
+--- a/src/agent_command_worker/lease_attempt.rs
++++ b/src/agent_command_worker/lease_attempt.rs
+@@ -57,2 +57,2 @@
+             reason,
+-            failures: previous.saturating_add(1),
++            failures: previous.saturating_add(2),

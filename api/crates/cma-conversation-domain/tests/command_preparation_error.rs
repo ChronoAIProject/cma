@@ -3,8 +3,7 @@ use cma_sandbox_domain::command_failure_code::CommandFailureCode;
 
 #[test]
 fn preparation_errors_keep_the_original_text_and_rejection() {
-    use crate::command_preparation_error::CommandPreparationError;
-    use ::*;
+    use CommandPreparationError::*;
 
     for (error, expected) in [
         (

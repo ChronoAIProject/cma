@@ -34,6 +34,7 @@ use layer2_core::{
 
 mod discovery;
 mod funding;
+pub mod lease_attempt;
 mod ownership;
 mod pacing;
 mod renew;
@@ -132,10 +133,7 @@ impl AgentCommandWorker {
         }))
     }
 
-    pub fn with_model_funding(
-        &self,
-        funding: Option<Arc<AgentTurnFunding>>,
-    ) -> Arc<Self> {
+    pub fn with_model_funding(&self, funding: Option<Arc<AgentTurnFunding>>) -> Arc<Self> {
         Arc::new(Self {
             model_funding: funding,
             ..self.clone()
@@ -458,7 +456,8 @@ impl AgentCommandWorker {
                         && agent.status == layer2_core::sandbox::AgentStatus::Ready
                         && agent.conversation.operation.as_ref().is_some_and(|op| {
                             op.blocks_dispatch()
-                                && op.intent.kind() == layer2_core::sandbox::AgentOperationKind::Interrupt
+                                && op.intent.kind()
+                                    == layer2_core::sandbox::AgentOperationKind::Interrupt
                         })
                 })
             {

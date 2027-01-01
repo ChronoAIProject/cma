@@ -1,5 +1,8 @@
-use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use super::*;
+use layer2_core::sandbox::agent_io::{
+    AdmissionReceipt, AgentAuthorizationRevision, AgentCommandSource, AgentInput, AgentInputOrder,
+    AgentOwner, AGENT_IO_SCHEMA_VERSION,
+};
 use layer2_core::SubjectId;
 
 #[test]

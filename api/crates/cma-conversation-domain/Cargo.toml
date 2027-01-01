@@ -153,3 +153,25 @@ instead = ["layer2-core"]
 check = "person"
 text = "Interpret log events, validate retained history and translate checkpoint refusals through layer2-core."
 instead = ["layer2-core"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide how soon a worker looks again at a command that it could not start."
+items = [
+    "recheck_pace",
+    "recheck_pace::before_queue_deadline",
+    "recheck_pace::message_recheck_seconds",
+    "recheck_pace::recheck_cooldown",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Name what one attempt to run a claimed command reported."
+items = [
+    "command_attempt",
+    "command_attempt::CommandAttempt",
+    "command_attempt::CommandAttempt::Finished",
+    "command_attempt::CommandAttempt::Reject",
+    "command_attempt::CommandAttempt::Retry",
+    "command_attempt::CommandAttempt::RetryAttachment",
+]
