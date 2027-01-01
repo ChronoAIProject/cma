@@ -21,6 +21,8 @@ pub use agent_sandbox::pool::{
     claim_inventory as native_claim_inventory, claim_inventory_policy,
 };
 mod agent_sandbox;
+#[path = "agent_sandbox/pool/spec_admission.rs"]
+pub mod native_pool_spec_admission;
 #[path = "ingress_budget/source_erasure.rs"]
 mod ingress_source_erasure;
 pub use agent_sandbox::pool::{native_home_store, native_home_store_policy};
@@ -33,7 +35,11 @@ mod create;
 pub mod kube_request_fields;
 pub mod kube_requests;
 mod provider;
+#[cfg(any(test, feature = "test-support"))]
+#[path = "provider/request_test_support.rs"]
+pub mod provider_test_support;
 pub use provider::{
+    ProviderDeleteTarget, SandboxClient, BatchSandboxReclaimer, dispatch_marker, DISPATCH_LABEL,
     client as provider_client, client_policy as provider_client_policy,
     reclaimer as provider_reclaimer,
     reclaimer_refresh as provider_reclaimer_refresh,

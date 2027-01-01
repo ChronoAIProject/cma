@@ -1,0 +1,7 @@
+--- a/src/runtime_retirement_spec.rs
++++ b/src/runtime_retirement_spec.rs
+@@ -21,3 +21,3 @@
+ pub open spec fn retirement_challenge_unavailable_rule(status: u16) -> bool {
+-    status == 404 || (500 <= status && status < 600)
++    status == 405 || (500 <= status && status < 600)
+ }

@@ -140,7 +140,7 @@ impl From<DeploymentError> for AdapterError {
 }
 
 impl From<RetirementError> for AdapterError {
-    // formal: blocked — Forward the original typed provider retirement error. | Kubernetes provider observation and Layer 3 refusal type | Preserve provider telemetry and the original messages.
+    // formal: blocked — Forward the original typed provider retirement error. | Kubernetes provider observation and Layer 3 refusal type | Preserve provider telemetry and the original messages. | adapter_error::retirement_retains_the_original_provider_and_local_refusals
     fn from(error: RetirementError) -> Self {
         match error {
             RetirementError::Provider(error) => api_error(error),
@@ -174,7 +174,7 @@ impl From<RecoveryError> for AdapterError {
 }
 
 impl From<AssignmentError> for AdapterError {
-    // formal: blocked — Preserve source errors across the Adapter port. | Kubernetes observation and Runtime Wire error types | Keep the original provider telemetry and typed refusal.
+    // formal: blocked — Preserve source errors across the Adapter port. | Kubernetes observation and Runtime Wire error types | Keep the original provider telemetry and typed refusal. | adapter_error::assignment_retains_the_original_wire_provider_and_local_refusals
     fn from(error: AssignmentError) -> Self {
         match error {
             AssignmentError::Provider(error) => api_error(error),

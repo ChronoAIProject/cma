@@ -1,6 +1,17 @@
 //! Provider lifecycle, runtime finality, and Home volume operations.
 
 pub mod client;
+pub mod client_api;
+pub mod reclaimer_api;
+
+pub use client_api::{ProviderDeleteTarget, SandboxClient};
+pub use reclaimer_api::{dispatch_marker, BatchSandboxReclaimer, DISPATCH_LABEL};
+
+#[cfg(test)]
+#[path = "client_tests.rs"]
+mod tests;
+#[cfg(test)]
+mod reclaimer_tests;
 pub mod client_policy;
 pub mod response_policy;
 pub mod runtime_dispatch_policy;

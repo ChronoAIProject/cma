@@ -189,7 +189,7 @@ fn pool_images_must_explicitly_support_both_runtime_and_assignment_contracts() {
     image.labels.remove(RUNTIME_BOOTSTRAP_LABEL);
     assert_eq!(
         admit_pool_image(&image),
-        crate::RuntimeContract::admit(&image.uri, &image.labels).map(|_| ()),
+        crate::RuntimeContract::admit(&image.uri, &image.labels).map(|_| ()).map_err(Into::into),
     );
 }
 

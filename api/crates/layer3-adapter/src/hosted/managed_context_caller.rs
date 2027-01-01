@@ -1,5 +1,8 @@
 //! Existing supervisor file operations bound to one Agent's retained home.
 use super::acp::shared::Shared;
+use crate::ingress_budget::source_erasure::HostedOwned;
+
+type HostedShared<T> = cma_sandbox_adapter::hosted_acp_shared::Shared<T, HostedOwned<T>>;
 use crate::ingress_budget::diagnostic::text;
 use binding::Initial;
 use cma_sandbox_adapter::managed_context_goal::goal_receipt_matches;
@@ -53,16 +56,16 @@ use crate::{AdapterError, RuntimeHandle, RuntimeStatus, RuntimeStatusRequest};
 #[derive(Clone)]
 pub struct HostedContextRefresh(Shared<Binding>);
 type Binding = cma_sandbox_adapter::ManagedContextBinding<
-    Shared<dyn HostedBackend>,
+    HostedShared<dyn HostedBackend>,
     RuntimeHandle,
     RuntimeStatusRequest,
     transport::ToolTransport,
     (
-        Shared<dyn super::HostedAccessToolSource>,
+        HostedShared<dyn super::HostedAccessToolSource>,
         Initial<super::HostedAccessToolBinding>,
     ),
     (
-        Shared<dyn super::HostedProviderToolSource>,
+        HostedShared<dyn super::HostedProviderToolSource>,
         Initial<super::HostedProviderToolBinding>,
     ),
 >;
@@ -114,7 +117,7 @@ impl HostedContextRefresh {
             })?;
         identity.validate()?;
         Ok(Self(Shared::Legacy(Arc::new(Binding {
-            backend: Shared::Legacy(backend),
+            backend: HostedShared::Legacy(backend),
             handle,
             identity,
             path: format!("{path}/AGENTS.md"),
@@ -131,7 +134,7 @@ impl HostedContextRefresh {
         source: Arc<dyn super::HostedAccessToolSource>,
         binding: super::HostedAccessToolBinding,
     ) -> Self {
-        self.legacy_mut().access = Some((Shared::Legacy(source), Initial::Legacy(binding)));
+        self.legacy_mut().access = Some((HostedShared::Legacy(source), Initial::Legacy(binding)));
         self
     }
     pub(super) fn cwd(&self) -> &str {
@@ -143,7 +146,7 @@ impl HostedContextRefresh {
         source: Arc<dyn super::HostedProviderToolSource>,
         binding: super::HostedProviderToolBinding,
     ) -> Self {
-        self.legacy_mut().provider = Some((Shared::Legacy(source), Initial::Legacy(binding)));
+        self.legacy_mut().provider = Some((HostedShared::Legacy(source), Initial::Legacy(binding)));
         self
     }
 

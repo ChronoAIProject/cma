@@ -1,0 +1,7 @@
+--- a/src/workspace_removal/validation_spec.rs
++++ b/src/workspace_removal/validation_spec.rs
+@@ -36,3 +36,3 @@
+ ) -> bool {
+-    if installation_ready && credential_ready && !restore_pending
++    if installation_ready && credential_ready && true
+         && removal_operation_rule(operation@, workspace@) {

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/network_policy_rules_spec.rs
++++ b/src/agent_sandbox/network_policy_rules_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn network_policy_list_counts_rule(first: usize, second: usize, result: bool) -> bool {
+-    result <==> first <= 64 && second <= 64
++    result <==> first <= 64 || second <= 64
+ }

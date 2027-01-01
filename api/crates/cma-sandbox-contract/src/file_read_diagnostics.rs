@@ -67,8 +67,61 @@ impl Outcome {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub enum TransportPhase {
     Endpoint,
     Control,
+}
+
+mod scope;
+pub use scope::{measure, measure_by_result, scope, transport};
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum FileReadTransport {
+    Status,
+    Read,
+    Other,
+}
+
+// Rule — Only the actual file-read and status transports receive diagnostic labels.
+#[cfg_attr(verus_keep_ghost, verus_spec(stage =>
+    ensures file_read_transport_stage_rule(operation, phase, stage),
+))]
+pub fn file_read_transport_stage(
+    operation: FileReadTransport,
+    phase: TransportPhase,
+) -> Option<Stage> {
+    match (operation, phase) {
+        (FileReadTransport::Status, TransportPhase::Endpoint) => Some(Stage::StatusEndpoint),
+        (FileReadTransport::Read, TransportPhase::Endpoint) => Some(Stage::ReadEndpoint),
+        (FileReadTransport::Status, TransportPhase::Control) => Some(Stage::StatusControl),
+        (FileReadTransport::Read, TransportPhase::Control) => Some(Stage::ReadControl),
+        (FileReadTransport::Other, _) => None,
+    }
+}
+
+// Rule — Convert the observed elapsed microseconds without wrapping.
+#[cfg_attr(verus_keep_ghost, verus_spec(micros =>
+    ensures file_read_elapsed_rule(observed, micros),
+))]
+pub fn file_read_elapsed_micros(observed: u128) -> u64 {
+    if observed > u64::MAX as u128 {
+        u64::MAX
+    } else {
+        observed as u64
+    }
+}
+
+// Rule — Record completion only for the successfully returned result.
+#[cfg_attr(verus_keep_ghost, verus_spec(outcome =>
+    ensures file_read_outcome_rule(result, outcome),
+))]
+pub fn file_read_result_outcome<T, E>(result: &Result<T, E>) -> Outcome {
+    if result.is_ok() {
+        Outcome::Completed
+    } else {
+        Outcome::Error
+    }
 }

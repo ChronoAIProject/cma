@@ -141,3 +141,7 @@ mod nonblank_text;
 
 #[path = "permission_state_client.rs"]
 mod permission_state_client;
+
+mod network_policy_client;
+
+mod runtime_contract_client;

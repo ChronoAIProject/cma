@@ -5,6 +5,7 @@ mod provider_finality;
 mod provider_connection_routes;
 
 mod boundary {
+    mod authority;
     mod decisions;
     mod errors;
     mod metrics_export;
@@ -16,5 +17,65 @@ mod boundary {
     mod wire_port;
 }
 
+#[path = "boundary/inventory_cursor.rs"]
+mod inventory_cursor;
+#[path = "boundary/file_receiver_retry.rs"]
+mod file_receiver_retry;
+
+#[path = "boundary/deliverable_output.rs"]
+mod deliverable_output;
+
+#[path = "boundary/file_read_scope.rs"]
+mod file_read_scope;
+
+#[path = "boundary/tool_diff.rs"]
+mod tool_diff;
+
+#[path = "boundary/workspace_prepare_observation.rs"]
+mod workspace_prepare_observation;
+#[path = "boundary/workspace_removal.rs"]
+mod workspace_removal;
+
+#[path = "boundary/runtime_retirement.rs"]
+mod runtime_retirement;
+#[path = "boundary/inspection_admission.rs"]
+mod inspection_admission;
+
+#[path = "boundary/receiver_settlement.rs"]
+mod receiver_settlement;
+
+#[path = "boundary/receiver_failure.rs"]
+mod receiver_failure;
+
+#[path = "boundary/home_receipts.rs"]
+mod home_receipts;
+
+#[path = "boundary/home_snapshot.rs"]
+mod home_snapshot;
+
+#[path = "boundary/home_snapshot_job.rs"]
+mod home_snapshot_job;
+
+#[path = "boundary/home_snapshot_view.rs"]
+mod home_snapshot_view;
+
+#[path = "boundary/home_volume.rs"]
+mod home_volume;
+
 #[path = "boundary/ingress_custody.rs"]
 mod ingress_custody;
+
+#[path = "boundary/home_volume_policy.rs"]
+mod home_volume_policy;
+
+#[path = "boundary/ingress_root_storage.rs"]
+mod ingress_root_storage;
+
+#[path = "boundary/ingress_diagnostic_text.rs"]
+mod ingress_diagnostic_text;
+
+#[path = "boundary/ingress_failure.rs"]
+mod ingress_failure;
+
+#[path = "boundary/runtime_output_ack_error.rs"]
+mod runtime_output_ack_error;

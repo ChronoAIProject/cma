@@ -1,0 +1,8 @@
+--- a/src/home_snapshot_job/checks_spec.rs
++++ b/src/home_snapshot_job/checks_spec.rs
+@@ -21,4 +21,3 @@
+     let prefix = seq![99u8, 109, 97, 45, 101, 120, 112, 111, 114, 116, 45];
+-    if digest@ == expected@
+-        && digest_bytes.len() >= 48 && pod_bytes.len() == 59
++    if digest_bytes.len() >= 48 && pod_bytes.len() == 59
+         && image_bytes_match_at_rule(pod_bytes, 0, prefix)

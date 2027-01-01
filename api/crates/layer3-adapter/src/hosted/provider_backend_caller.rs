@@ -15,7 +15,7 @@ use super::{
     ProviderHostedControlTransport,
 };
 use crate::provider::{
-    ProviderDeleteTarget, ProviderSandbox, ProviderSandboxRequest, SandboxClient,
+    ProviderSandbox, ProviderSandboxRequest, SandboxClient,
 };
 use crate::wire::{RequestFrame, ResponseFrame};
 use crate::{
@@ -311,7 +311,7 @@ impl HostedBackend for ProviderHostedBackend {
             return Err(identity_mismatch());
         }
         self.0.transport.retire(&observation.handle).await?;
-        self.0.client.delete_captured(target).await?;
+        target.delete().await?;
         Ok(())
     }
 
@@ -393,11 +393,10 @@ impl HostedBackend for ProviderHostedBackend {
     async fn teardown(&self, handle: &RuntimeHandle) -> crate::Result<()> {
         // Capture immutable provider authority before waiting on local link
         // retirement. A reused provider name can never redirect this delete.
-        let target: Option<ProviderDeleteTarget> =
-            self.0.client.capture_delete_target(handle).await?;
+        let target = self.0.client.capture_delete_target(handle).await?;
         self.0.transport.retire(handle).await?;
         if let Some(target) = target {
-            self.0.client.delete_captured(target).await?;
+            target.delete().await?;
         }
         Ok(())
     }

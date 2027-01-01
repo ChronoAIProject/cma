@@ -1,0 +1,9 @@
+--- a/src/home_inventory_spec.rs
++++ b/src/home_inventory_spec.rs
+@@ -6,4 +6,4 @@
+ ) -> bool {
+-    &&& (next == Some(HomeInventoryRoute::Native) <==> current is Local)
+-    &&& (next is None <==> current is Native)
++    &&& (next == Some(HomeInventoryRoute::Native) <==> current is Native)
++    &&& (next is None <==> current is Local)
+ }

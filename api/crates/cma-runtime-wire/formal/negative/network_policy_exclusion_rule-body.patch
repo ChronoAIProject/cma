@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/network_policy_rules.rs
++++ b/src/agent_sandbox/network_policy_rules.rs
+@@ -44,3 +44,3 @@
+ pub fn network_policy_exclusion(parent: &str, child: &str, contains: bool) -> bool {
+-    contains && parent != child
++    contains
+ }

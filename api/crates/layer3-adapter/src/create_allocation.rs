@@ -1,58 +1,19 @@
 //! Durable authority for the original provider allocation of a numbered Create.
 use std::{future::Future, sync::Arc};
 
-use serde::{Deserialize, Serialize};
+use cma_sandbox_contract::create_allocation as contract;
 
 use crate::agent_sandbox::{NativePoolClaim, NativePoolClaimRequest, NativePoolCleanup};
-use crate::{AdapterError, HomeVolumeScope, Result, RuntimeHandle};
+use crate::{AdapterError, Result};
 
-pub use cma_sandbox_contract::create_allocation::{
-    AllocationObject, AllocationResource, AllocationSend, CreateAllocation,
+pub use contract::{
+    AllocationObject, AllocationPost, AllocationResource, AllocationSend, CreateAllocation,
 };
 
-/// The immutable record of one provider POST, persisted before the request is sent.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AllocationPost {
-    pub allocation: CreateAllocation,
-    pub scope: HomeVolumeScope,
-    pub namespace: String,
-    pub resource: AllocationResource,
-    pub name: String,
-    pub request_digest: String,
-}
-
-impl AllocationPost {
-    pub(crate) fn marker(&self) -> Result<String> {
-        crate::provider_request_digest(self)
-    }
-}
-
-/// Current rollback custody. The original allocation identity survives takeover.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CreateAllocationRollback {
-    pub allocation: CreateAllocation,
-    pub owner_member: String,
-    pub owner_epoch: u64,
-    pub write_fence: u64,
-    pub action_key: String,
-    pub original_runtime: Option<RuntimeHandle>,
-    pub native_claim: Option<Box<CreateAllocationClaim>>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CreateAllocationClaim {
-    pub request: NativePoolClaimRequest,
-    pub recorded: Option<NativePoolClaim>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RecordedAllocationPost {
-    pub post: AllocationPost,
-    pub object: Option<AllocationObject>,
-    pub claim_cleanup: Option<NativePoolCleanup>,
-    pub refused: bool,
-}
+pub type CreateAllocationClaim =
+    contract::CreateAllocationClaim<NativePoolClaimRequest, NativePoolClaim>;
+pub type CreateAllocationRollback = contract::CreateAllocationRollback<CreateAllocationClaim>;
+pub type RecordedAllocationPost = contract::RecordedAllocationPost<NativePoolCleanup>;
 
 /// Provider observations made after all sends for this allocation have settled.
 #[derive(Debug)]
@@ -203,14 +164,18 @@ pub(crate) struct AllocationDispatch {
 }
 
 impl AllocationDispatch {
+    // formal: core — Match the requested Sandbox and generation before handing out the retained allocation. | cma_sandbox_contract::create_allocation::create_dispatch_matches
     pub(crate) fn allocation(
         &self,
         sandbox_id: &str,
         runtime_generation: u64,
     ) -> Result<CreateAllocation> {
-        if self.allocation.sandbox_id != sandbox_id
-            || self.allocation.runtime_generation != runtime_generation
-        {
+        if !contract::create_dispatch_matches(
+            &self.allocation.sandbox_id,
+            self.allocation.runtime_generation,
+            sandbox_id,
+            runtime_generation,
+        ) {
             return Err(AdapterError::Rejected(
                 "provider POST belongs to another Create allocation".into(),
             ));

@@ -1,0 +1,7 @@
+--- a/src/home_routing_spec.rs
++++ b/src/home_routing_spec.rs
+@@ -92,3 +92,3 @@
+     &&& (result == Ok(()) || result == Err("home absence acknowledgement belongs to another allocation"))
+-    &&& same_delete.ensures((), result.is_ok())
++    &&& same_delete.ensures((), !result.is_ok())
+ }

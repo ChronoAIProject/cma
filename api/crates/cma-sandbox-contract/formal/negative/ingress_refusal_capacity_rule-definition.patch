@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/failure_spec.rs
++++ b/src/ingress_budget/failure_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn ingress_refusal_capacity_rule(refusal: AdmissionRefusal, result: bool) -> bool {
+-    result <==> refusal is AtCapacity
++    result <==> refusal is InvalidPlan
+ }

@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/failure.rs
++++ b/src/ingress_budget/failure.rs
+@@ -27,3 +27,3 @@
+         match self {
+-            Self::AtCapacity { phase } => ("ingress allocation capacity exhausted during ", phase),
++            Self::AtCapacity { phase } => ("ingress allocation plan exceeds its supported bounds during ", phase),
+             Self::InvalidPlan { phase } => (

@@ -1,0 +1,7 @@
+--- a/src/runtime_contract.rs
++++ b/src/runtime_contract.rs
+@@ -80,3 +80,3 @@
+         Some(value) => value == expected,
+-        None => false,
++        None => true,
+     }

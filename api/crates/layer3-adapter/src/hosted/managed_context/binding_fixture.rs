@@ -1,5 +1,6 @@
 use super::binding::{ContextInput, ContextSources};
 use super::*;
+use crate::ingress_budget::source_erasure::HostedPayload;
 use crate::ingress_budget::{
     sizing, AllocationPlan, IngressClass, IngressOwnershipPolicy, SharedOwned,
 };
@@ -8,7 +9,7 @@ pub(in crate::hosted) fn source<T>(
     policy: &IngressOwnershipPolicy,
     heap_bytes: usize,
     initialize: impl FnOnce() -> T,
-) -> SharedOwned<T> {
+) -> SharedOwned<HostedPayload<T>> {
     policy
         .admit(
             IngressClass::Data,
@@ -19,12 +20,12 @@ pub(in crate::hosted) fn source<T>(
             .unwrap(),
         )
         .unwrap()
-        .initialize(initialize)
+        .initialize(|| HostedPayload(initialize()))
 }
 
 pub(in crate::hosted) fn context(
     policy: &IngressOwnershipPolicy,
-    backend: SharedOwned<dyn HostedBackend>,
+    backend: HostedOwned<dyn HostedBackend>,
 ) -> HostedContextRefresh {
     HostedContextRefresh::new_admitted(
         policy,
@@ -49,17 +50,17 @@ pub(in crate::hosted) fn context(
 }
 
 pub(in crate::hosted) fn sources(context: &HostedContextRefresh) -> ContextSources {
-    let Shared::Admitted(backend) = &context.0.backend else {
+    let HostedShared::Admitted(backend) = &context.0.backend else {
         panic!("owned fixture backend")
     };
     let access = context.0.access.as_ref().map(|(source, value)| {
-        let (Shared::Admitted(source), Initial::Admitted(value)) = (source, value) else {
+        let (HostedShared::Admitted(source), Initial::Admitted(value)) = (source, value) else {
             panic!("owned access fixture")
         };
         (source.clone(), value.clone())
     });
     let provider = context.0.provider.as_ref().map(|(source, value)| {
-        let (Shared::Admitted(source), Initial::Admitted(value)) = (source, value) else {
+        let (HostedShared::Admitted(source), Initial::Admitted(value)) = (source, value) else {
             panic!("owned provider fixture")
         };
         (source.clone(), value.clone())

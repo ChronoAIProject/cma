@@ -169,7 +169,7 @@ pub(in crate::hosted) fn owned_binding(
     fault: u8,
 ) -> (
     HostedContextRefresh,
-    crate::ingress_budget::SharedOwned<Files>,
+    crate::ingress_budget::SharedOwned<crate::ingress_budget::source_erasure::HostedPayload<Files>>,
 ) {
     owned_binding_with_tools(policy, fault, &[])
 }
@@ -180,7 +180,7 @@ pub(in crate::hosted) fn owned_binding_with_tools(
     tools: &[serde_json::Value],
 ) -> (
     HostedContextRefresh,
-    crate::ingress_budget::SharedOwned<Files>,
+    crate::ingress_budget::SharedOwned<crate::ingress_budget::source_erasure::HostedPayload<Files>>,
 ) {
     use super::binding::{ContextInput, ContextSources};
     let original = "Old managed\n\nOwner exact text  \n";

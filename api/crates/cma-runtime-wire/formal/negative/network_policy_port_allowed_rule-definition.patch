@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/network_policy_rules_spec.rs
++++ b/src/agent_sandbox/network_policy_rules_spec.rs
+@@ -34,3 +34,3 @@
+ pub open spec fn network_policy_port_allowed_rule(protocol: Option<&str>, port: PolicyPort, end: Option<i32>, result: bool) -> bool {
+-    result <==> (match protocol { None => true, Some(value) => value@ == "TCP"@ || value@ == "UDP"@ || value@ == "SCTP"@ })
++    result <==> (match protocol { None => true, Some(value) => true })
+         && (match port { PolicyPort::Named => false, PolicyPort::Absent => end is None, PolicyPort::Number(begin) =>

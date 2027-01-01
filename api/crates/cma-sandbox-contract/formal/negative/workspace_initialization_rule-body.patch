@@ -1,0 +1,7 @@
+--- a/src/workspace_prepare_observation.rs
++++ b/src/workspace_prepare_observation.rs
+@@ -69,3 +69,3 @@
+ pub fn initialization_plan(observing: bool) -> InitializationPlan {
+-    if observing {
++    if !observing {
+         InitializationPlan::MarkTransport

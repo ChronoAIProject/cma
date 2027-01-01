@@ -1,0 +1,7 @@
+--- a/src/home_snapshot/checks_spec.rs
++++ b/src/home_snapshot/checks_spec.rs
+@@ -13,3 +13,3 @@
+ ) -> bool {
+-    if epoch == 0 || capture.spec_bytes().len() > 253 {
++    if capture.spec_bytes().len() > 253 {
+         !result

@@ -38,3 +38,30 @@ impl ReceiverSettlementFailure {
         }
     }
 }
+
+use std::sync::{Arc, OnceLock};
+
+mod classification;
+pub use classification::{
+    hyper_observation, io_failure, kube_observation, kube_status_failure, terminal_evidence,
+    IoObservation, KubeObservation,
+};
+
+/// A terminal validation result survives cancellation and diagnostic awaits.
+/// Transient observations are never retained here or reused by a later attempt.
+#[derive(Clone, Default)]
+pub struct ReceiverSettlementWatch(Arc<OnceLock<ReceiverSettlementFailure>>);
+
+impl ReceiverSettlementWatch {
+    // formal: core — Retain only the first terminal settlement result. | Atomic OnceLock boundary | Apply the proved terminal condition and let the existing lock elect the first recorded observation. | receiver_settlement::classification::terminal_evidence
+    pub fn record(&self, failure: ReceiverSettlementFailure) {
+        if let Some(failure) = terminal_evidence(failure) {
+            let _ = self.0.set(failure);
+        }
+    }
+
+    // formal: blocked — Copy the optional observation already retained by the shared lock. | Standard library OnceLock read | Read the same lock used by record, which admits observations through receiver_settlement::classification::terminal_evidence. | receiver_settlement::terminal_watch_keeps_the_first_nontransient_failure
+    pub fn terminal(&self) -> Option<ReceiverSettlementFailure> {
+        self.0.get().copied()
+    }
+}

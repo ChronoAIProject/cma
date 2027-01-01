@@ -22,6 +22,7 @@ use kube::{
     Api,
 };
 use std::sync::Arc;
+use teardown::TeardownFixture;
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
     time::Instant,
@@ -43,12 +44,11 @@ pub struct RuntimeStream {
     closed: bool,
     failed: bool,
     _permit: Option<RuntimePermit>,
-    completion_guard: Option<Box<dyn Send + 'static>>,
-    teardown_wait: Option<DeferredTeardown>,
+    completion_guard: CompletionGuard,
+    teardown_fixture: TeardownFixture,
 }
 
-type TeardownWait = Pin<Box<dyn Future<Output = ()> + Send>>;
-type DeferredTeardown = Box<dyn FnOnce() -> Option<TeardownWait> + Send>;
+type CompletionGuard = Option<Box<dyn Send + 'static>>;
 
 enum StreamOwner {
     Portforward(Portforwarder),
@@ -76,12 +76,35 @@ impl StreamOwner {
     }
 }
 
+/// A lane that may open a new native runtime stream.
+pub struct RuntimeStreamAdmission(RuntimeStreamKind);
+
+impl RuntimeStreamAdmission {
+    pub const CONVERSATION: Self = Self(RuntimeStreamKind::Conversation);
+    pub const CONTINUITY_CONVERSATION: Self = Self(RuntimeStreamKind::ContinuityConversation);
+    pub const DESKTOP: Self = Self(RuntimeStreamKind::Desktop);
+}
+
+/// Production opens cannot pass a request from the policy vocabulary as admission.
+///
+/// ```compile_fail,E0308
+/// use cma_sandbox_adapter::{
+///     capacity::RuntimeCapacityAuthority,
+///     runtime_stream::admit_stream,
+///     runtime_stream_policy::RuntimeStreamKind,
+/// };
+/// use std::sync::Arc;
+///
+/// fn open_request(authority: &Arc<RuntimeCapacityAuthority>) {
+///     let _permit = admit_stream(authority, RuntimeStreamKind::Request);
+/// }
+/// ```
 // formal: blocked — Resolve the original admission to the actual capacity authority. | RuntimeCapacityAuthority and Wire permit and workload types | Both ordinary stream paths use the stream budget and continuity retains its reserve. | runtime_stream::stream_admission_and_refusal_keep_original_classes
 pub fn admit_stream(
     authority: &Arc<RuntimeCapacityAuthority>,
-    kind: RuntimeStreamKind,
+    admission: RuntimeStreamAdmission,
 ) -> Result<RuntimePermit, RuntimeCapacityFailure> {
-    let (kind, class) = runtime_stream_admission(kind);
+    let (kind, class) = runtime_stream_admission(admission.0);
     authority.try_acquire(kind, class)
 }
 
@@ -124,7 +147,7 @@ where
 }
 
 /// The permit and physical connection accounting carried by an open attempt.
-pub type StreamGuards = (Option<RuntimePermit>, Option<Box<dyn Send + 'static>>);
+pub type StreamGuards = (Option<RuntimePermit>, CompletionGuard);
 
 // formal: blocked — Open the original fixed-port forwarding task and its two channels. | Kubernetes Portforwarder | Abort and join on either missing channel without exposing Kubernetes error-channel contents. | native_exec_readiness_failure_and_cancellation_never_send_runtime_credentials
 pub async fn portforward_stream<E>(
@@ -176,7 +199,7 @@ impl RuntimeStream {
             failed: false,
             _permit: permit,
             completion_guard,
-            teardown_wait: None,
+            teardown_fixture: Default::default(),
         }
     }
 
@@ -208,20 +231,6 @@ impl RuntimeStream {
     pub fn into_failed_readiness_guards(mut self) -> StreamGuards {
         drop(self.stream.take());
         (self._permit.take(), self.completion_guard.take())
-    }
-
-    // formal: no decision — Retain an optional deferred wait for the original teardown fixture.
-    pub fn with_teardown_wait<F>(
-        mut self,
-        wait: impl FnOnce() -> Option<F> + Send + 'static,
-    ) -> Self
-    where
-        F: Future<Output = ()> + Send + 'static,
-    {
-        self.teardown_wait = Some(Box::new(move || {
-            wait().map(|future| Box::pin(future) as TeardownWait)
-        }));
-        self
     }
 }
 
@@ -263,16 +272,82 @@ impl RuntimeStream {
     }
 }
 impl Drop for RuntimeStream {
-    // formal: blocked — Release the original pipe and task before its teardown guard. | Tokio runtime and Kubernetes owner | Hold the physical slot through join when a runtime is available. | ephemeral_open_holds_physical_slot_until_stream_teardown_completes
+    // formal: no decision — Pass the original pipe, driver and guard to teardown.
     fn drop(&mut self) {
         let owner = self.owner.take();
         let guard = self.completion_guard.take();
-        let wait = self.teardown_wait.take().and_then(|wait| wait());
-        let Some(owner) = owner else {
-            return;
-        };
-        if let Some(wait) = wait {
-            let stream = self.stream.take();
+        std::mem::take(&mut self.teardown_fixture).finish(&mut self.stream, owner, guard);
+    }
+}
+
+#[cfg(not(feature = "test-support"))]
+mod teardown {
+    use super::{finish_stream, CompletionGuard, RuntimeIo, StreamOwner};
+
+    #[derive(Default)]
+    pub(super) struct TeardownFixture;
+
+    impl TeardownFixture {
+        // formal: no decision — Forward the owned production teardown inputs.
+        pub(super) fn finish(
+            self,
+            stream: &mut Option<Box<dyn RuntimeIo>>,
+            owner: Option<StreamOwner>,
+            guard: CompletionGuard,
+        ) {
+            finish_stream(stream, owner, guard);
+        }
+    }
+}
+
+#[cfg(feature = "test-support")]
+mod teardown {
+    use super::*;
+
+    type TeardownWait = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+    #[derive(Default)]
+    pub(super) struct TeardownFixture {
+        wait: Option<Box<dyn FnOnce() -> Option<TeardownWait> + Send>>,
+    }
+
+    /// Preserve request-stream admission for the original transport fixture.
+    pub const REQUEST_STREAM_ADMISSION: RuntimeStreamAdmission =
+        RuntimeStreamAdmission(RuntimeStreamKind::Request);
+
+    impl RuntimeStream {
+        // formal: no decision — Retain an optional deferred wait for the original teardown fixture.
+        pub fn with_teardown_wait<F>(
+            mut self,
+            wait: impl FnOnce() -> Option<F> + Send + 'static,
+        ) -> Self
+        where
+            F: Future<Output = ()> + Send + 'static,
+        {
+            self.teardown_fixture.wait = Some(Box::new(move || {
+                wait().map(|future| Box::pin(future) as TeardownWait)
+            }));
+            self
+        }
+    }
+
+    impl TeardownFixture {
+        // formal: blocked — Preserve the original fixture's drop-time barrier and release order. | Tokio runtime and Kubernetes owner | Wait before closing the pipe, abort and join the driver before releasing the slot. | ephemeral_open_holds_physical_slot_until_stream_teardown_completes
+        pub(super) fn finish(
+            self,
+            stream: &mut Option<Box<dyn RuntimeIo>>,
+            owner: Option<StreamOwner>,
+            guard: CompletionGuard,
+        ) {
+            let wait = self.wait.and_then(|wait| wait());
+            let Some(wait) = wait else {
+                finish_stream(stream, owner, guard);
+                return;
+            };
+            let Some(owner) = owner else {
+                return;
+            };
+            let stream = stream.take();
             if let Ok(handle) = tokio::runtime::Handle::try_current() {
                 handle.spawn(async move {
                     wait.await;
@@ -281,22 +356,35 @@ impl Drop for RuntimeStream {
                     owner.join().await;
                     drop(guard);
                 });
-                return;
+            } else {
+                drop(stream);
+                owner.abort();
+                drop(guard);
             }
-            drop(stream);
-            owner.abort();
-            drop(guard);
-            return;
         }
-        drop(self.stream.take());
-        owner.abort();
-        if let Some(guard) = guard {
-            if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                handle.spawn(async move {
-                    owner.join().await;
-                    drop(guard);
-                });
-            }
+    }
+}
+
+#[cfg(feature = "test-support")]
+pub use teardown::REQUEST_STREAM_ADMISSION;
+
+// formal: blocked — Release the original pipe and task before its teardown guard. | Tokio runtime and Kubernetes owner | Hold the physical slot through join when a runtime is available. | ephemeral_open_holds_physical_slot_until_stream_teardown_completes
+fn finish_stream(
+    stream: &mut Option<Box<dyn RuntimeIo>>,
+    owner: Option<StreamOwner>,
+    guard: CompletionGuard,
+) {
+    let Some(owner) = owner else {
+        return;
+    };
+    drop(stream.take());
+    owner.abort();
+    if let Some(guard) = guard {
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                owner.join().await;
+                drop(guard);
+            });
         }
     }
 }

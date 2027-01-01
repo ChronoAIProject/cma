@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/decision_rules.rs
++++ b/src/owner_protocol/decision_rules.rs
+@@ -58,3 +58,3 @@
+         retained_confirmation(first.0, history.0, uncertain),
+-        retained_confirmation(first.1, history.1, uncertain),
++        retained_confirmation(first.1, history.0, uncertain),
+     )

@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/evidence_spec.rs
++++ b/src/owner_protocol/evidence_spec.rs
+@@ -14,3 +14,3 @@
+ ) -> bool {
+-    value@ == ownership_receiver_fields(receiver).0
++    value@ == ""@
+ }

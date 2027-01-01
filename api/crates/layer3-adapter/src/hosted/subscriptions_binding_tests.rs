@@ -1,3 +1,4 @@
+use crate::ingress_budget::source_erasure::{HostedOwned, HostedPayload};
 use super::*;
 use crate::allocation_probe::{deallocation, AllocationProbe};
 use crate::hosted::subscriptions::HostedSubscriptionCredential;
@@ -67,7 +68,7 @@ fn policy() -> (IngressBudget, IngressOwnershipPolicy) {
     (root, policy)
 }
 
-fn source(policy: &IngressOwnershipPolicy) -> SharedOwned<Source> {
+fn source(policy: &IngressOwnershipPolicy) -> SharedOwned<HostedPayload<Source>> {
     policy
         .admit(
             IngressClass::Data,
@@ -78,10 +79,10 @@ fn source(policy: &IngressOwnershipPolicy) -> SharedOwned<Source> {
             .unwrap(),
         )
         .unwrap()
-        .initialize(|| Source {
+        .initialize(|| HostedPayload(Source {
             calls: AtomicUsize::new(0),
             _payload: vec![0; 8192],
-        })
+        }))
 }
 
 #[test]
@@ -217,10 +218,10 @@ fn source_erasure_and_binding_clones_keep_actual_storage_without_new_allocations
     let mut probe = AllocationProbe::new();
     let source = probe.track(|| source(&policy));
     let before = probe.allocated();
-    let erased: SharedOwned<dyn HostedSubscriptionSource> = probe.track(|| source.clone().into());
+    let erased: HostedOwned<dyn HostedSubscriptionSource> = probe.track(|| source.clone().into());
     assert_eq!(probe.allocated(), before);
     assert_eq!(
-        &*source as *const Source as *const (),
+        &**source as *const Source as *const (),
         &*erased as *const dyn HostedSubscriptionSource as *const ()
     );
     let binding = probe.track(|| {

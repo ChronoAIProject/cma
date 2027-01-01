@@ -1,0 +1,7 @@
+--- a/src/inventory_cursor_spec.rs
++++ b/src/inventory_cursor_spec.rs
+@@ -4,3 +4,3 @@
+     result@ == match child {
+-        Child::RouteList => "route_list"@,
++        Child::RouteList => "claim_read"@,
+         Child::ClaimRead => "claim_read"@,

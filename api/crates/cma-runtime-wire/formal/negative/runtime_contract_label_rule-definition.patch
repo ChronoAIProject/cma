@@ -1,0 +1,7 @@
+--- a/src/runtime_contract_spec.rs
++++ b/src/runtime_contract_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn runtime_contract_label_rule(found: Option<&str>, expected: &str, result: bool) -> bool {
+-    result <==> match found { None => false, Some(value) => value@ == expected@ }
++    result <==> match found { None => true, Some(value) => value@ == expected@ }
+ }

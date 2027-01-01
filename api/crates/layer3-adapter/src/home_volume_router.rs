@@ -2,6 +2,12 @@
 //! first PVC response. Provider defaults are consulted only during reservation.
 use std::sync::Arc;
 
+use cma_sandbox_contract::home_routing::{
+    check_home_finality_acknowledgement, check_home_provider_scopes, check_original_home_scope,
+    classify_home_reservation, home_acknowledgement_matches, scoped_home_is_native,
+    shared_legacy_home_scope, HomeReservation,
+};
+
 use crate::{
     AdapterError, HomeDeleteReceipt, HomeFinalityReceipt, HomeProvisionReceipt,
     HomeVolumeAttachment, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeRequest, HomeVolumeScope,
@@ -26,6 +32,7 @@ pub struct RoutedHomeVolumes {
 type ConfiguredStore = (Arc<dyn HomeVolumeStore>, HomeVolumePolicy);
 
 impl RoutedHomeVolumes {
+    // formal: core — Validate the supplied stores and reject missing or conflicting provider scopes. | Provider allocation scope | Read and validate each original scope in local then native order before the checked pairing rule. | cma_sandbox_contract::home_routing::check_home_provider_scopes
     pub fn new(local: Option<ConfiguredStore>, native: Option<ConfiguredStore>) -> Result<Self> {
         let route = |value: ConfiguredStore| -> Result<Route> {
             let (store, policy) = value;
@@ -44,23 +51,18 @@ impl RoutedHomeVolumes {
             local: local.map(route).transpose()?,
             native: native.map(route).transpose()?,
         };
-        if value.local.is_none() && value.native.is_none() {
-            return Err(rejected("no home storage authority is configured"));
-        }
-        if value
-            .local
-            .as_ref()
-            .zip(value.native.as_ref())
-            .is_some_and(|(local, native)| local.scope == native.scope)
-        {
-            return Err(rejected("home storage authorities are ambiguous"));
-        }
+        check_home_provider_scopes(
+            value.local.as_ref().map(|route| route.scope.as_str()),
+            value.native.as_ref().map(|route| route.scope.as_str()),
+        )
+        .map_err(rejected)?;
         Ok(value)
     }
 
     /// Pure planning only. The caller must persist this result before any
     /// allocation, native claim, or runtime dispatch. An existing scoped request
     /// is never repinned to a new policy or another cluster.
+    // formal: core — Reserve only against the originally selected or recorded provider. | Home request validation and provider scope recognition | Validate the request and resolve the requested provider before checking the retained scope with the original lookup. | cma_sandbox_contract::home_routing::classify_home_reservation
     pub fn reserve_for(
         &self,
         native: bool,
@@ -68,30 +70,37 @@ impl RoutedHomeVolumes {
     ) -> Result<HomeVolumeRequest> {
         request.validate()?;
         let route = self.selected(native)?;
-        if request.scope.is_some() {
-            if self.is_native(request)? != native {
-                return Err(rejected(
-                    "home allocation conflicts with its recorded runtime provider",
-                ));
+        match classify_home_reservation(
+            request.scope.as_ref().map(HomeVolumeScope::as_str),
+            native,
+            || self.is_native(request),
+        )? {
+            HomeReservation::AssignScope => {
+                let mut reserved = request.clone();
+                reserved.policy = route.policy.clone();
+                reserved.scope = Some(route.scope.clone());
+                reserved.validate()?;
+                Ok(reserved)
             }
-            return Ok(request.clone());
+            HomeReservation::KeepScope => Ok(request.clone()),
+            HomeReservation::ConflictingProvider => Err(rejected(
+                "home allocation conflicts with its recorded runtime provider",
+            )),
         }
-        let mut reserved = request.clone();
-        reserved.policy = route.policy.clone();
-        reserved.scope = Some(route.scope.clone());
-        reserved.validate()?;
-        Ok(reserved)
     }
 
     /// An unscoped historical native home is valid only when both routes
     /// explicitly recognize the same original API/namespace authority.
+    // formal: core — Pass the exact local scope to the configured native store before allowing legacy sharing. | Provider scope recognition | Preserve both configured routes and ask the native store about the retained local scope. | cma_sandbox_contract::home_routing::shared_legacy_home_scope
     pub(crate) fn shares_legacy_authority(&self) -> bool {
-        self.local
-            .as_ref()
-            .zip(self.native.as_ref())
-            .is_some_and(|(local, native)| native.store.accepts_scope(&local.scope))
+        shared_legacy_home_scope(
+            self.local.as_ref().map(|local| &local.scope),
+            self.native.as_ref(),
+            |scope, native| native.store.accepts_scope(scope),
+        )
     }
 
+    // formal: core — Validate the request, keep the historical local path and resolve a scoped Home against the configured authorities. | Provider scope recognition | Pass the original scope to each provider only when the checked rule asks. | cma_sandbox_contract::home_routing::scoped_home_is_native
     pub fn is_native(&self, request: &HomeVolumeRequest) -> Result<bool> {
         request.validate()?;
         match &request.scope {
@@ -99,25 +108,19 @@ impl RoutedHomeVolumes {
                 self.selected(false)?;
                 Ok(false)
             }
-            Some(scope)
-                if self
-                    .local
-                    .as_ref()
-                    .is_some_and(|route| route.store.accepts_scope(scope)) =>
-            {
-                Ok(false)
-            }
-            Some(scope)
-                if self
-                    .native
-                    .as_ref()
-                    .is_some_and(|route| route.store.accepts_scope(scope)) =>
-            {
-                Ok(true)
-            }
-            Some(_) => Err(rejected(
-                "recorded home storage authority is not configured",
-            )),
+            Some(scope) => scoped_home_is_native(
+                || {
+                    self.local
+                        .as_ref()
+                        .is_some_and(|route| route.store.accepts_scope(scope))
+                },
+                || {
+                    self.native
+                        .as_ref()
+                        .is_some_and(|route| route.store.accepts_scope(scope))
+                },
+            )
+            .ok_or_else(|| rejected("recorded home storage authority is not configured")),
         }
     }
 
@@ -133,14 +136,14 @@ impl RoutedHomeVolumes {
         self.selected(self.is_native(request)?)
     }
 
+    // formal: core — Require the routed provider to recognize the scope in the validated original receipt. | Provider scope recognition | Resolve the attachment's original route before asking its store about the exact receipt scope. | cma_sandbox_contract::home_routing::check_original_home_scope
     fn original_route(&self, original: &HomeProvisionReceipt) -> Result<&Route> {
         original.validate()?;
         let route = self.route(&original.home().request)?;
-        if !route.store.accepts_scope(original.provider_scope()) {
-            return Err(rejected(
-                "original home receipt conflicts with its allocation authority",
-            ));
-        }
+        check_original_home_scope(original.provider_scope(), |scope| {
+            route.store.accepts_scope(scope)
+        })
+        .map_err(rejected)?;
         Ok(route)
     }
 }
@@ -221,6 +224,7 @@ impl HomeVolumeStore for RoutedHomeVolumes {
             .await
     }
 
+    // formal: core — Validate the returned receipt and require the exact Home request and Create operation. | Provider Create effect | Use the original routed store and compare both acknowledgement coordinates. | cma_sandbox_contract::home_routing::home_acknowledgement_matches
     async fn prepare_receipted(
         &self,
         request: &HomeVolumeRequest,
@@ -232,7 +236,9 @@ impl HomeVolumeStore for RoutedHomeVolumes {
             .prepare_receipted(request, operation_id)
             .await?;
         self.original_route(&receipt)?;
-        if receipt.home().request != *request || receipt.operation_id() != operation_id {
+        if !home_acknowledgement_matches(receipt.operation_id(), operation_id, || {
+            receipt.home().request == *request
+        }) {
             return Err(rejected(
                 "home creation acknowledgement belongs to another request",
             ));
@@ -240,6 +246,7 @@ impl HomeVolumeStore for RoutedHomeVolumes {
         Ok(receipt)
     }
 
+    // formal: core — Validate the returned receipt and require the original provision and Delete operation. | Provider Delete effect | Use the original routed store and compare both acknowledgement coordinates. | cma_sandbox_contract::home_routing::home_acknowledgement_matches
     async fn delete_original_home(
         &self,
         original: &HomeProvisionReceipt,
@@ -251,7 +258,9 @@ impl HomeVolumeStore for RoutedHomeVolumes {
             .delete_original_home(original, operation_id)
             .await?;
         receipt.validate()?;
-        if receipt.original() != original || receipt.operation_id() != operation_id {
+        if !home_acknowledgement_matches(receipt.operation_id(), operation_id, || {
+            receipt.original() == original
+        }) {
             return Err(rejected(
                 "home deletion acknowledgement belongs to another allocation",
             ));
@@ -259,6 +268,7 @@ impl HomeVolumeStore for RoutedHomeVolumes {
         Ok(receipt)
     }
 
+    // formal: core — Validate the returned absence reply before correlating the complete Delete acknowledgement. | Provider absence observation | Use the validated original route and compare every retained Delete field. | cma_sandbox_contract::home_routing::check_home_finality_acknowledgement
     async fn observe_home_finality(
         &self,
         delete: &HomeDeleteReceipt,
@@ -270,11 +280,8 @@ impl HomeVolumeStore for RoutedHomeVolumes {
             .observe_home_finality(delete)
             .await?;
         receipt.validate()?;
-        if &receipt.delete_receipt() != delete {
-            return Err(rejected(
-                "home absence acknowledgement belongs to another allocation",
-            ));
-        }
+        check_home_finality_acknowledgement(|| receipt.acknowledged_delete() == delete)
+            .map_err(rejected)?;
         Ok(receipt)
     }
 }

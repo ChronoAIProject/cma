@@ -74,7 +74,7 @@ async fn exercise_cohort(cancel: bool) {
     let empty = AllocationPlan::checked("no external producers", &[0]).unwrap();
     let policy = IngressOwnershipPolicy::new(
         root.clone(),
-        IngressOwnershipPolicy::conversation_bounds(
+        crate::ingress_budget::conversation_bounds(
             root.capacity_bytes(),
             ATTACHMENTS,
             empty,

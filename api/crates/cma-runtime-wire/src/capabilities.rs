@@ -12,3 +12,5 @@ pub struct AdapterCapabilities {
     pub usage: bool,
     pub resources: bool,
 }
+
+pub use crate::runtime_contract::{runtime_contract_label_matches, RuntimeContract};

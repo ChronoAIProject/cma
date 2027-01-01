@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/network_policy_rules.rs
++++ b/src/agent_sandbox/network_policy_rules.rs
+@@ -8,3 +8,3 @@
+ pub fn network_policy_byte_count(bytes: usize) -> bool {
+-    bytes <= 65_536
++    bytes < 65_536
+ }

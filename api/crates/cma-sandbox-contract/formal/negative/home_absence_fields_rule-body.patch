@@ -1,0 +1,7 @@
+--- a/src/home_finality/validation.rs
++++ b/src/home_finality/validation.rs
+@@ -51,3 +51,3 @@
+ pub fn check_home_absence(recorded: &str, expected: &str) -> Result<(), &'static str> {
+-    if recorded != expected {
++    if recorded == expected {
+         return Err("home claim absence observation does not match its original acknowledgement");

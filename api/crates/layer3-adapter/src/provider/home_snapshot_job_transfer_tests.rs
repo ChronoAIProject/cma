@@ -79,7 +79,7 @@ async fn serve(replies: Vec<Reply>) -> Fixture {
             let (mut stream, _) = listener.accept().await.unwrap();
             match reply {
                 Reply::Http((code, value)) => {
-                    let request = crate::provider::tests::read_request(&mut stream).await;
+                    let request = cma_sandbox_adapter::provider_test_support::read_request(&mut stream).await;
                     recorded.lock().unwrap().push(request);
                     let body = value.to_string();
                     let response = format!("HTTP/1.1 {code} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());

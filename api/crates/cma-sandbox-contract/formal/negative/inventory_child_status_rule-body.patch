@@ -1,0 +1,7 @@
+--- a/src/inventory_cursor/timing_policy.rs
++++ b/src/inventory_cursor/timing_policy.rs
+@@ -20,3 +20,3 @@
+     match observation {
+-        ChildObservation::Pending if elapsed_nanos < INVENTORY_DEADLINE_NANOS as u128 => "cancelled",
++        ChildObservation::Pending if elapsed_nanos <= INVENTORY_DEADLINE_NANOS as u128 => "cancelled",
+         ChildObservation::Pending | ChildObservation::TimedOut => "deadline",

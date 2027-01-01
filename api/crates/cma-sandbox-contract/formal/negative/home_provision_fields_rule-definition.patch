@@ -1,0 +1,7 @@
+--- a/src/home_finality/validation_spec.rs
++++ b/src/home_finality/validation_spec.rs
+@@ -22,3 +22,3 @@
+     if attachment_scope matches Some(scope) && scope@ != recorded_scope@ {
+-        result == Err("home creation receipt has another provider scope")
++        result == Err("original home creation acknowledgement is invalid")
+     } else if !home_ack_fields_valid(operation, version, response) {

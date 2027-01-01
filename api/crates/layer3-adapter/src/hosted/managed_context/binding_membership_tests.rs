@@ -1,7 +1,7 @@
 use super::*;
 use crate::allocation_probe::AllocationProbe;
 use crate::ingress_budget::{
-    AllocationPlan, ClassBounds, IngressBudget, IngressClass, IngressOwnershipPolicy, SharedOwned,
+    AllocationPlan, ClassBounds, IngressBudget, IngressClass, IngressOwnershipPolicy,
 };
 use futures_util::FutureExt;
 use std::sync::atomic::Ordering::SeqCst;
@@ -19,10 +19,10 @@ fn erased_backend_and_binding_keep_exact_attachment_custody() {
     let second = policy.admit_attachment().unwrap();
     let (context, source) = receipt_admission::tests::binding(first.policy(), 0, None);
     let mut probe = AllocationProbe::new();
-    let erased: SharedOwned<dyn HostedBackend> = probe.track(|| source.clone().into());
+    let erased: HostedOwned<dyn HostedBackend> = probe.track(|| source.clone().into());
     assert_eq!(probe.allocated(), 0);
     assert_eq!(
-        &*source as *const _ as *const (),
+        &**source as *const _ as *const (),
         &*erased as *const dyn HostedBackend as *const ()
     );
     probe.track(|| {

@@ -1,0 +1,11 @@
+--- a/src/runtime_retirement_spec.rs
++++ b/src/runtime_retirement_spec.rs
+@@ -15,7 +15,3 @@
+             if valid {
+-                result == Ok(RetirementReceiverIdentity {
+-                    pod_uid,
+-                    container_id: container,
+-                    restart_count: restarts,
+-                })
++                result is Ok
+             } else {

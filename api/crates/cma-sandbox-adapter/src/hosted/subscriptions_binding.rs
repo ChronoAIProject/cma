@@ -49,3 +49,17 @@ pub struct Binding<S> {
     pub runtime: RuntimeHandle,
     pub agent: AgentSlot,
 }
+
+#[async_trait::async_trait]
+impl cma_sandbox_contract::conversation_channel::ConversationInputGuard for NativeLogin {
+    // formal: blocked — Await the already-held login confirmation. | Futures Shared and typed refusal | Keep the same confirmation future and original refusal text. | hosted_subscription_policy::actual_subscription_binding_preserves_source_admission
+    async fn check(&self) -> cma_sandbox_contract::error::Result<()> {
+        if self.confirmed().await {
+            Ok(())
+        } else {
+            Err(cma_sandbox_contract::error::AdapterError::Rejected(
+                "subscription login was not confirmed".into(),
+            ))
+        }
+    }
+}

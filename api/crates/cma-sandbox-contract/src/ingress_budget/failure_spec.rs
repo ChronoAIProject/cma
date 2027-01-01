@@ -1,0 +1,19 @@
+verus! {
+
+pub open spec fn ingress_refusal_capacity_rule(refusal: AdmissionRefusal, result: bool) -> bool {
+    result <==> refusal is AtCapacity
+}
+
+pub open spec fn ingress_refusal_display_rule(
+    refusal: AdmissionRefusal,
+    result: (&'static str, &'static str),
+) -> bool {
+    match refusal {
+        AdmissionRefusal::AtCapacity { phase } =>
+            result == ("ingress allocation capacity exhausted during ", phase),
+        AdmissionRefusal::InvalidPlan { phase } =>
+            result == ("ingress allocation plan exceeds its supported bounds during ", phase),
+    }
+}
+
+}

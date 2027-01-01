@@ -1,0 +1,7 @@
+--- a/src/home_snapshot/checks.rs
++++ b/src/home_snapshot/checks.rs
+@@ -55,3 +55,3 @@
+         && generation.as_bytes().len() <= 253
+-        && valid_generation(generation)
++        && !valid_generation(generation)
+ }

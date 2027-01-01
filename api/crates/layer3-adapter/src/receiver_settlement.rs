@@ -1,5 +1,3 @@
-use std::sync::{Arc, OnceLock};
-
 pub use cma_sandbox_contract::receiver_settlement::ReceiverSettlementFailure;
 pub(crate) use cma_sandbox_adapter::native_http_observation::{
     hyper_failure, kube_failure, transport_failure,
@@ -69,22 +67,5 @@ mod tests {
             transport_failure(&Error::from(ErrorKind::Other)),
             Failure::Unclassified
         );
-    }
-}
-
-/// A terminal validation result survives cancellation and diagnostic awaits.
-/// Transient observations are never retained here or reused by a later attempt.
-#[derive(Clone, Default)]
-pub struct ReceiverSettlementWatch(Arc<OnceLock<ReceiverSettlementFailure>>);
-
-impl ReceiverSettlementWatch {
-    pub fn record(&self, failure: ReceiverSettlementFailure) {
-        if !failure.is_transient() {
-            let _ = self.0.set(failure);
-        }
-    }
-
-    pub fn terminal(&self) -> Option<ReceiverSettlementFailure> {
-        self.0.get().copied()
     }
 }

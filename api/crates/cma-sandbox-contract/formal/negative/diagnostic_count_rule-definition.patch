@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/diagnostic_text_spec.rs
++++ b/src/ingress_budget/diagnostic_text_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn diagnostic_count_rule(current: usize, chunk: usize, result: Option<usize>) -> bool {
+-    let bytes = current as int + chunk as int;
++    let bytes = current as int + chunk as int + 1;
+     if bytes <= usize::MAX as int {

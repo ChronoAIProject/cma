@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/network_policy_rules_spec.rs
++++ b/src/agent_sandbox/network_policy_rules_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn network_policy_port_range_rule(begin: Option<i32>, end: Option<i32>, result: bool) -> bool {
+-    result <==> (match begin { None => end is None, Some(port) =>
++    result <==> (match begin { None => true, Some(port) =>
+         1 <= port <= 65_535 && (match end { None => true, Some(last) => port <= last <= 65_535 }) })

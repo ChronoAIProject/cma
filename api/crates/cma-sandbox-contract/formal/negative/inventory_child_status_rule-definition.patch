@@ -1,0 +1,7 @@
+--- a/src/inventory_cursor/timing_policy_spec.rs
++++ b/src/inventory_cursor/timing_policy_spec.rs
+@@ -4,3 +4,3 @@
+     result@ == match observation {
+-        ChildObservation::Pending => if elapsed_nanos < 5_000_000_000 { "cancelled"@ } else { "deadline"@ },
++        ChildObservation::Pending => if elapsed_nanos <= 5_000_000_000 { "cancelled"@ } else { "deadline"@ },
+         ChildObservation::Returned(true) => "complete"@,
