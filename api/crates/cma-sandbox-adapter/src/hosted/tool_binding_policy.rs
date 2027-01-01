@@ -181,3 +181,38 @@ pub fn numbered_access_resume_allowed(requested: Option<&str>, retained: Option<
             || tool_retained_conversation_matches(reopened, conversation),
     }
 }
+
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NumberedStartupFacts {
+    SuppliedTool(bool),
+    SourceAndAttachment { source: bool, attachment: bool },
+    MatchingAuthority(bool),
+    OwnCredential(bool),
+    Provenance(bool),
+    Binding(bool),
+    MatchingConversation(bool),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NumberedStartupPlan {
+    Continue,
+    Skip,
+    Refuse,
+}
+
+// Rule — A numbered startup refuses supplied or uncorrelated tool authority,
+// skips an absent source or binding, and keeps owner credentials private.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures numbered_access_startup_rule(facts, plan)))]
+pub fn numbered_access_startup_admission(facts: NumberedStartupFacts) -> NumberedStartupPlan {
+    use NumberedStartupFacts::*;
+    use NumberedStartupPlan::*;
+    match facts {
+        SuppliedTool(true) | MatchingAuthority(false) | Provenance(false) | MatchingConversation(false) => Refuse,
+        SourceAndAttachment { source: false, .. } | SourceAndAttachment { attachment: false, .. }
+        | OwnCredential(true) | Binding(false) => Skip,
+        _ => Continue,
+    }
+}

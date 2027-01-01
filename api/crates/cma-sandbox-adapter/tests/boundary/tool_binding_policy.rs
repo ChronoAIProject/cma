@@ -53,3 +53,19 @@ fn numbered_access_preserves_effect_scope_and_lazy_digest() {
     assert!(numbered_access_resume_allowed(Some("reopened"), Some("retained"), Some("reopened")));
     assert!(!numbered_access_resume_allowed(Some("foreign"), Some("retained"), Some("reopened")));
 }
+
+#[test]
+fn numbered_startup_refuses_forged_or_stale_authority() {
+    use cma_sandbox_adapter::tool_binding_policy::{numbered_access_startup_admission as decide, NumberedStartupFacts::*, NumberedStartupPlan::*};
+    assert_eq!(decide(SuppliedTool(true)), Refuse);
+    assert_eq!(decide(SuppliedTool(false)), Continue);
+    assert_eq!(decide(SourceAndAttachment { source: false, attachment: true }), Skip);
+    assert_eq!(decide(SourceAndAttachment { source: true, attachment: false }), Skip);
+    assert_eq!(decide(SourceAndAttachment { source: true, attachment: true }), Continue);
+    assert_eq!(decide(MatchingAuthority(false)), Refuse);
+    assert_eq!(decide(OwnCredential(true)), Skip);
+    assert_eq!(decide(Provenance(false)), Refuse);
+    assert_eq!(decide(Binding(false)), Skip);
+    assert_eq!(decide(MatchingConversation(false)), Refuse);
+    assert_eq!(decide(MatchingConversation(true)), Continue);
+}

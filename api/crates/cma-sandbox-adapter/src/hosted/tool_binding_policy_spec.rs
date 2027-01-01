@@ -113,4 +113,17 @@ pub open spec fn numbered_access_resume_rule(requested: Option<&str>, retained: 
     valid <==> (requested is None || tool_retained_conversation_rule(retained, requested->0, true)
         || tool_retained_conversation_rule(reopened, requested->0, true))
 }
+
+pub open spec fn numbered_access_startup_rule(facts: NumberedStartupFacts, plan: NumberedStartupPlan) -> bool {
+    use NumberedStartupFacts::*;
+    use NumberedStartupPlan::*;
+    plan == match facts {
+        SuppliedTool(supplied) => if supplied { Refuse } else { Continue },
+        SourceAndAttachment { source, attachment } => if source && attachment { Continue } else { Skip },
+        MatchingAuthority(matches) | Provenance(matches) | MatchingConversation(matches) =>
+            if matches { Continue } else { Refuse },
+        OwnCredential(own) => if own { Skip } else { Continue },
+        Binding(found) => if found { Continue } else { Skip },
+    }
+}
 }

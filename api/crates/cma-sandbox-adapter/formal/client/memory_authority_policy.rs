@@ -343,9 +343,11 @@ pub fn check_memory_attachment_worktree() {
     assert(exact && !foreign && !other_path); // checks memory_attachment_worktree_rule with check_memory_attachment_worktree in memory_authority_policy::memory_attachment_correlates_exact_receipt_fields
 }
 
-pub fn check_memory_workspace_scope() {
+pub fn check_memory_workspace_scope(dot: &str)
+    requires dot.spec_bytes().len() == 1, dot.spec_bytes()[0] == 46u8,
+{
     let absent = memory_workspace_scope(None);
-    let bad = memory_workspace_scope(Some("."));
+    let bad = memory_workspace_scope(Some(dot));
     assert(absent is None && bad is None); // checks memory_workspace_scope_rule with check_memory_workspace_scope in memory_authority_policy::workspace_scope_and_prepared_receipt_preserve_first_refusal
 }
 
@@ -365,9 +367,11 @@ pub fn check_memory_home_authority() {
     assert(same && !stale && !foreign); // checks memory_home_authority_rule with check_memory_home_authority in memory_authority_policy::retained_home_uses_exact_owner_and_nondecreasing_generation
 }
 
-pub fn check_memory_home_identity(identity: &str) {
+pub fn check_memory_home_identity(identity: &str, blank: &str)
+    requires blank@.len() == 0,
+{
     let actual = memory_home_identity(Some(identity));
-    let empty = memory_home_identity(Some(""));
+    let empty = memory_home_identity(Some(blank));
     assert((identity@.len() > 0 ==> actual == Some(identity)) && empty is None); // checks memory_home_identity_rule with check_memory_home_identity in memory_authority_policy::retained_home_uses_exact_owner_and_nondecreasing_generation
 }
 

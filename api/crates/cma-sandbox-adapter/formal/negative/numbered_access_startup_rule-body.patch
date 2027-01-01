@@ -1,0 +1,7 @@
+--- a/src/hosted/tool_binding_policy.rs
++++ b/src/hosted/tool_binding_policy.rs
+@@ -212,3 +212,3 @@
+     match facts {
+-        SuppliedTool(true) | MatchingAuthority(false) | Provenance(false) | MatchingConversation(false) => Refuse,
++        SuppliedTool(true) | MatchingAuthority(false) | Provenance(false) => Refuse,
+         SourceAndAttachment { source: false, .. } | SourceAndAttachment { attachment: false, .. }

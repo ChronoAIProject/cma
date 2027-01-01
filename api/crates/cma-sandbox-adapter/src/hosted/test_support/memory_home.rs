@@ -66,7 +66,6 @@ fn identity(runtime: &MemoryRuntime) -> Option<&str> {
     memory_home_identity(runtime.request.env.get("CHRONO_RUNTIME_HOME_IDENTITY").map(String::as_str))
 }
 
-// formal: open — Join the actual optional Home, current owner observation and retained replacement before changing any custody. | hosted::memory_authority_policy::memory_home_retention
 pub(super) fn retain(
     mut runtime: MemoryRuntime,
     homes: &mut BTreeMap<String, MemoryRuntime>,
@@ -90,7 +89,6 @@ pub(super) fn retain(
     Ok(())
 }
 
-// formal: open — Join the actual Home presence, live occupancy, retained owner and successor generation before transferring custody. | hosted::memory_authority_policy::memory_home_attachment
 pub(super) fn attach(
     runtime: &mut MemoryRuntime,
     live: &BTreeMap<RuntimeHandle, MemoryRuntime>,
