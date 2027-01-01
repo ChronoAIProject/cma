@@ -92,6 +92,35 @@ pub async fn finish_receiver_qualification<Claim, Error>(
     qualified
 }
 
+/// A selected worker lease with the original phase used by its Store calls.
+pub struct AcquiredWorkerLease<Phase> {
+    pub claim: OperationContext,
+    pub clock: Option<(i64, Instant)>,
+    pub phase: Phase,
+}
+
+// formal: blocked — Observe admission, acquire its lease, then finish qualification using the final claim for displacement. | Store, provider and routing futures | receiver_candidate_scoped, worker_lease_acquisition, receiver_qualification_displaced | receiver_incarnation::acquisition_keeps_the_selected_phase_and_final_claim
+pub async fn drive_receiver_acquisition<Phase, Claim, Error, Acquire, Qualify, Displace>(
+    observation: impl Future<Output = Result<Option<(OperationContext, (i64, Instant))>, Error>>,
+    acquire: impl FnOnce(OperationContext, (i64, Instant)) -> Acquire,
+    qualify: impl FnOnce(AcquiredWorkerLease<Phase>) -> Qualify,
+    displace: impl FnOnce(OperationContext) -> Displace,
+) -> Result<Option<Claim>, Error>
+where
+    Acquire: Future<Output = Result<Option<AcquiredWorkerLease<Phase>>, Error>>,
+    Qualify: Future<Output = (OperationContext, Result<Option<Claim>, Error>)>,
+    Displace: Future<Output = ()>,
+{
+    let Some((incumbent, sample)) = observation.await? else {
+        return Ok(None);
+    };
+    let Some(lease) = acquire(incumbent, sample).await? else {
+        return Ok(None);
+    };
+    let (claim, qualified) = qualify(lease).await;
+    finish_receiver_qualification(qualified, async move { displace(claim).await }).await
+}
+
 // formal: blocked — Query provider capability only after the exact operation passes admission. | configured provider capability | receiver_operation_support | receiver_placement::receiver_admission_observes_only_an_eligible_provider
 pub fn observe_receiver_operation_support(
     expected: Option<&str>,

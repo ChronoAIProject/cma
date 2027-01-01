@@ -3,10 +3,10 @@ use layer2_core::agent_ownership::WorkScope;
 use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandboxClaim};
 use cma_sandbox_ops::worker::receiver_acquisition::{
     acquire_observed_worker_lease, acquire_receiver_grant, confirm_receiver_dispatch,
-    current_provider_window, finish_receiver_qualification, handle_displaced_receiver,
+    current_provider_window, drive_receiver_acquisition, handle_displaced_receiver,
     qualify_receiver_claim, read_provider_entry, read_receiver_acquisition, reclaim_receiver,
-    select_receiver_dispatch, ProviderEntryPorts, ReceiverGrantPorts, ReceiverProviderEntry,
-    ReceiverQualificationPorts, WorkerLeasePorts,
+    select_receiver_dispatch, AcquiredWorkerLease, ProviderEntryPorts, ReceiverGrantPorts,
+    ReceiverProviderEntry, ReceiverQualificationPorts, WorkerLeasePorts,
 };
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     OperationGrantRenewal, ReceiverDispatchSource,
@@ -72,7 +72,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         .await;
     }
 
-    // formal: blocked — Read and write the admitted claim using the original phase and routing handles. | MongoSandboxStore and DispatchRouting | read_receiver_acquisition, acquire_observed_worker_lease, finish_receiver_qualification | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::mixed_version_pause_rollback
+    // formal: blocked — Supply the original admission, phase, qualification and displacement ports. | MongoSandboxStore and DispatchRouting | drive_receiver_acquisition | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::mixed_version_pause_rollback
     pub(in crate::sandbox::worker::scheduling) async fn claim_operation(
         &self,
         routing: &DispatchRouting,
@@ -80,22 +80,50 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         candidate: &ScopedCandidate<SandboxId>,
         expected_operation: Option<&str>,
     ) -> Result<Option<ScopedSandboxClaim>, SandboxStoreError> {
-        let Some((incumbent, clock)) = read_receiver_acquisition(
-            scope,
-            candidate,
-            expected_operation,
-            self.store
-                .admitted_sandbox_operation_with_clock(&candidate.id, candidate.shard_id),
-            |kind| self.effects.supports_operation(kind),
+        drive_receiver_acquisition(
+            read_receiver_acquisition(
+                scope,
+                candidate,
+                expected_operation,
+                self.store
+                    .admitted_sandbox_operation_with_clock(&candidate.id, candidate.shard_id),
+                |kind| self.effects.supports_operation(kind),
+            ),
+            |incumbent, clock| {
+                self.acquire_worker_claim(routing, scope, candidate, incumbent, clock)
+            },
+            |lease: AcquiredWorkerLease<&'static str>| async move {
+                let AcquiredWorkerLease {
+                    mut claim,
+                    clock,
+                    phase,
+                } = lease;
+                let result = self
+                    .qualify_claimed_operation(routing, scope, candidate, phase, &mut claim, clock)
+                    .await;
+                (claim, result)
+            },
+            |claim| async move {
+                self.handle_displaced_claim(routing, &claim, candidate)
+                    .await
+            },
         )
-        .await?
-        else {
-            return Ok(None);
-        };
+        .await
+    }
+
+    // formal: blocked — Bind the admitted status to its original numbered lease writes. | MongoSandboxStore and DispatchRouting | sandbox_worker_status, acquire_observed_worker_lease | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::mixed_version_pause_rollback
+    async fn acquire_worker_claim(
+        &self,
+        routing: &DispatchRouting,
+        scope: &WorkScope<'_>,
+        candidate: &ScopedCandidate<SandboxId>,
+        incumbent: OperationContext,
+        clock: (i64, Instant),
+    ) -> Result<Option<AcquiredWorkerLease<&'static str>>, SandboxStoreError> {
         let status = persisted_sandbox_status(incumbent.lease.op_kind)?.as_str();
         let phases = &self.store.sandbox_phases(status);
         let member = scope.member_instance_id;
-        let Some((mut claim, initial_clock)) = acquire_observed_worker_lease(
+        let acquired = acquire_observed_worker_lease(
             incumbent,
             clock,
             member,
@@ -124,18 +152,12 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
             },
             SandboxStoreError::InvalidTransaction("receiver owner epoch is exhausted"),
         )
-        .await?
-        else {
-            return Ok(None);
-        };
-        let qualified = self
-            .qualify_claimed_operation(routing, scope, candidate, status, &mut claim, initial_clock)
-            .await;
-        finish_receiver_qualification(
-            qualified,
-            self.handle_displaced_claim(routing, &claim, candidate),
-        )
-        .await
+        .await?;
+        Ok(acquired.map(|(claim, clock)| AcquiredWorkerLease {
+            claim,
+            clock,
+            phase: status,
+        }))
     }
 
     // formal: blocked — Supply the original phase, provider, placement and custody calls to the receiver driver. | MongoSandboxStore and DispatchRouting | qualify_receiver_claim, read_provider_entry, select_receiver_dispatch, acquire_receiver_grant, confirm_receiver_dispatch | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::mixed_version_pause_rollback

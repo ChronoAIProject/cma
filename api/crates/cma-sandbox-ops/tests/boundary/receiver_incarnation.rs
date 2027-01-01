@@ -66,6 +66,103 @@ fn context(lease: ActiveOpLease, epoch: u64) -> OperationContext {
 }
 
 #[tokio::test(start_paused = true)]
+async fn acquisition_keeps_the_selected_phase_and_final_claim() {
+    use cma_sandbox_ops::worker::receiver_acquisition::{
+        drive_receiver_acquisition, AcquiredWorkerLease,
+    };
+    use std::{cell::RefCell, future::ready};
+    use tokio::time::Instant;
+
+    let original = context(lease(None, 600), 2);
+    let mut acquired = original.clone();
+    acquired.owner_epoch = 3;
+    let mut qualified = acquired.clone();
+    qualified.lease.lease_until_ms = 900;
+    let clock = (47, Instant::now());
+    let cases = [
+        (Ok(false), Ok(true), Ok(Some(17)), Ok(None), &["read"][..]),
+        (
+            Err("read failed"),
+            Ok(true),
+            Ok(Some(17)),
+            Err("read failed"),
+            &["read"][..],
+        ),
+        (
+            Ok(true),
+            Ok(false),
+            Ok(Some(17)),
+            Ok(None),
+            &["read", "acquire"][..],
+        ),
+        (
+            Ok(true),
+            Err("write failed"),
+            Ok(Some(17)),
+            Err("write failed"),
+            &["read", "acquire"][..],
+        ),
+        (
+            Ok(true),
+            Ok(true),
+            Ok(Some(17)),
+            Ok(Some(17)),
+            &["read", "acquire", "qualify"][..],
+        ),
+        (
+            Ok(true),
+            Ok(true),
+            Ok(None),
+            Ok(None),
+            &["read", "acquire", "qualify", "displace"][..],
+        ),
+        (
+            Ok(true),
+            Ok(true),
+            Err("provider"),
+            Err("provider"),
+            &["read", "acquire", "qualify", "displace"][..],
+        ),
+    ];
+    for (read, write, result, expected, order) in cases {
+        let calls = RefCell::new(Vec::new());
+        let actual = drive_receiver_acquisition(
+            async {
+                calls.borrow_mut().push("read");
+                read.map(|present| present.then(|| (original.clone(), clock)))
+            },
+            |claim, sample| {
+                calls.borrow_mut().push("acquire");
+                assert_eq!(claim, original);
+                assert_eq!(sample, clock);
+                ready(write.map(|held| {
+                    held.then(|| AcquiredWorkerLease {
+                        claim: acquired.clone(),
+                        clock: None,
+                        phase: "reviving",
+                    })
+                }))
+            },
+            |lease: AcquiredWorkerLease<&str>| {
+                calls.borrow_mut().push("qualify");
+                assert_eq!(lease.claim, acquired);
+                assert_eq!(lease.clock, None);
+                assert_eq!(lease.phase, "reviving");
+                ready((qualified.clone(), result))
+            },
+            |claim| {
+                calls.borrow_mut().push("displace");
+                assert_eq!(claim, qualified);
+                ready(())
+            },
+        )
+        .await;
+        assert_eq!(actual, expected);
+        assert_eq!(calls.into_inner(), order);
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn grant_deadline_reads_the_exact_placed_snapshot() {
     use cma_sandbox_domain::placement::{ScopedCandidate, WorkScope};
     use cma_sandbox_ops::worker::receiver_placement_observation::observe_receiver_grant_placement;
