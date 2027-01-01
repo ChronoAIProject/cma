@@ -1,9 +1,5 @@
 use std::{sync::Arc, time::SystemTime};
 
-use cma_documents::agent_artifact_admission::valid_artifact_publication_key;
-use cma_documents::agent_artifact_policy::{validate_artifact_lookup, validate_artifact_page_row};
-use cma_documents::rules::{page_cursor, page_window};
-
 use super::*;
 use crate::resource_access::{
     AccessError, AccessPurpose, AuthorizedResource, CallerContext, ResourceAccessError,
@@ -17,7 +13,6 @@ pub struct AgentArtifactService {
     access: Arc<ResourceAccessService>,
 }
 impl AgentArtifactService {
-    // formal: blocked — AgentArtifactStore::agent_artifact_metadata and the live authority recheck are awaited. The proved lookup rule binds the requested ID to the returned row.
     pub async fn metadata(
         &self,
         caller: &Caller,
@@ -38,8 +33,9 @@ impl AgentArtifactService {
                 .await?
                 .ok_or(ResourceAccessStoreError::NotFound)?;
             row.validate()?;
-            validate_artifact_lookup(&row.metadata.id, artifact_id, row.binding == binding)
-                .map_err(|_| ResourceAccessStoreError::Corrupt)?;
+            if row.binding != binding || row.metadata.id != artifact_id {
+                return Err(ResourceAccessStoreError::Corrupt.into());
+            }
             self.finish(&authorized, id).await?;
             Ok(row.metadata)
         })
@@ -67,10 +63,10 @@ impl AgentArtifactService {
     ) -> Result<AgentArtifactMetadata, ResourceAccessError> {
         let started_at = SystemTime::now();
         let deadline = tokio::time::Instant::now() + ArtifactPublication::LIFETIME;
-        if !valid_artifact_publication_key(key.as_bytes()) {
+        if key.is_empty() || key.len() > 255 || key.bytes().any(|b| b.is_ascii_control()) {
             return Err(ResourceAccessStoreError::Invalid.into());
         }
-        let bytes = body.content().map_err(ResourceAccessStoreError::from)?;
+        let bytes = body.content()?;
         let target = ResourceTarget::Agent {
             agent_id: agent_id.clone(),
         };
@@ -140,7 +136,6 @@ impl AgentArtifactService {
         Ok(value.metadata)
     }
 
-    // formal: blocked — AgentArtifactStore::agent_artifacts and the live authority recheck are awaited. The proved page rules check the bound, lookahead ordering and exact continuation.
     pub async fn list(
         &self,
         caller: &Caller,
@@ -151,21 +146,31 @@ impl AgentArtifactService {
     ) -> Result<super::super::store::Page<AgentArtifactMetadata>, ResourceAccessError> {
         tokio::time::timeout(ArtifactPublication::LIFETIME, async {
             let authorized = self.authorize(caller, context, credential, id).await?;
-            page.validate().map_err(ResourceAccessStoreError::from)?;
+            page.validate()?;
             let binding = ArtifactBinding::from_snapshot(&authorized.snapshot)?;
-            let rows = self.store.agent_artifacts(&binding, page).await?;
-            let limit = usize::from(page.limit);
-            let cursor_at =
-                page_cursor(rows.len(), limit).map_err(|_| ResourceAccessStoreError::Corrupt)?;
+            let mut rows = self.store.agent_artifacts(&binding, page).await?;
+            if rows.len() > usize::from(page.limit) + 1 {
+                return Err(ResourceAccessStoreError::Corrupt.into());
+            }
             let mut previous = page.cursor.as_deref();
             for row in &rows {
                 row.validate()?;
-                validate_artifact_page_row(&row.metadata.id, previous, row.binding == binding)
-                    .map_err(|_| ResourceAccessStoreError::Corrupt)?;
+                if row.binding != binding
+                    || previous.is_some_and(|id| row.metadata.id.as_str() <= id)
+                {
+                    return Err(ResourceAccessStoreError::Corrupt.into());
+                }
                 previous = Some(&row.metadata.id);
             }
-            let next = cursor_at.map(|index| rows[index].metadata.id.clone());
-            let (rows, _) = page_window(rows, limit);
+            let more = rows.len() > usize::from(page.limit);
+            rows.truncate(usize::from(page.limit));
+            let next = more.then(|| {
+                rows.last()
+                    .expect("positive page limit")
+                    .metadata
+                    .id
+                    .clone()
+            });
             self.finish(&authorized, id).await?;
             Ok(super::super::store::Page {
                 items: rows.into_iter().map(|row| row.metadata).collect(),
@@ -178,7 +183,6 @@ impl AgentArtifactService {
 
     /// Returns buffered verified bytes only after the original authority and
     /// current grant/ancestry fence pass. No reusable signed download URL exists.
-    // formal: blocked — AgentArtifactStore::agent_artifact and the live authority recheck are awaited. The proved lookup and content rules check identity and exact retained bytes.
     pub async fn read(
         &self,
         caller: &Caller,
@@ -198,8 +202,9 @@ impl AgentArtifactService {
                 .agent_artifact(&binding, artifact_id)
                 .await?
                 .ok_or(ResourceAccessStoreError::NotFound)?;
-            validate_artifact_lookup(&row.metadata.id, artifact_id, row.binding == binding)
-                .map_err(|_| ResourceAccessStoreError::Corrupt)?;
+            if row.binding != binding || row.metadata.id != artifact_id {
+                return Err(ResourceAccessStoreError::Corrupt.into());
+            }
             let bytes = row.content()?;
             self.finish(&authorized, id).await?;
             Ok((row.metadata, bytes))

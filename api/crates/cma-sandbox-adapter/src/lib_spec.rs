@@ -1,4 +1,10 @@
+pub use cleanup_member::{cleanup_member_action_rule, cleanup_member_owner_rule};
 pub use create::{allocation_create_action_rule, create_disposition_rule};
+pub use direct_pod::{direct_pod_absence_version_rule, direct_pod_disposition_rule};
+pub use inventory_gate::{
+    inventory_claim_record_rule, inventory_identity_count_rule, inventory_page_progress_rule,
+    inventory_page_token_rule, inventory_page_version_rule,
+};
 pub use retry::{
     matches_resource, native_pool_write_parts, native_pool_write_rule, native_pool_write_uri,
     native_pool_write_uri_rule, resource_segment_rule,

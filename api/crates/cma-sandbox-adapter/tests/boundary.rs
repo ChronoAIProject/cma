@@ -1,3 +1,5 @@
+#[path = "boundary/cleanup_watch.rs"]
+mod cleanup_watch;
 #[path = "boundary/released_runtime.rs"]
 mod released_runtime;
 
