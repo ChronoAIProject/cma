@@ -105,12 +105,32 @@ fn member_write_diagnostics_distinguish_queue_expiry_and_write_conflict() {
                 .observe(std::future::ready(Err(ErrorKind::Command(error).into())))
                 .await;
             assert!(result.is_err());
+
+            for (operation, session) in [
+                ("session-without-id", doc! {}),
+                ("session-with-nonbinary-id", doc! { "id": "fixture-text-id" }),
+            ] {
+                let mut trace =
+                    CommandTiming::<TestContext>::start(operation, Some(&session)).unwrap();
+                trace.deadline();
+            }
         });
     });
     let log = String::from_utf8(bytes.lock().unwrap().clone()).unwrap();
     assert!(log.contains("outcome=\"queue_deadline\" queue_wait_us=4000"));
     assert!(log.contains("permit_hold_us=3000"));
-    assert!(log.contains("operation=\"acquire\""));
+    let matching_session = format!("session_sha256=\"{}\"", hash([31u8; 16]));
+    let acquire: Vec<_> = log
+        .lines()
+        .filter(|line| line.contains("operation=\"acquire\""))
+        .collect();
+    assert_eq!(acquire.len(), 2);
+    assert!(acquire.iter().all(|line| line.contains(&matching_session)));
+    for operation in ["session-without-id", "session-with-nonbinary-id"] {
+        let rows: Vec<_> = log.lines().filter(|line| line.contains(operation)).collect();
+        assert_eq!(rows.len(), 1, "{operation}");
+        assert!(!rows[0].contains("session_sha256=\""), "{operation}");
+    }
     assert!(log.contains(&format!(
         "prior_member_sha256=\"{}\"",
         hash("fixture-prior-member")
