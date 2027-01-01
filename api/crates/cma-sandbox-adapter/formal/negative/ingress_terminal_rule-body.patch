@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_ingress_policy.rs
++++ b/src/hosted/acp_ingress_policy.rs
+@@ -31,3 +31,3 @@
+ pub fn ingress_terminal_allowed(admitted: bool, method_present: bool, id_present: bool) -> bool {
+-    admitted && !method_present && id_present
++    admitted && id_present
+ }

@@ -4440,3 +4440,8 @@ items = ["hosted_acp_typed", "hosted_acp_typed_policy"]
 check = "exports"
 text = "Classify original ACP inbound frames and recover the exact retained permission locator."
 items = ["hosted_acp_inbound", "hosted_acp_inbound_policy"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Size original ACP ingress and classify admitted frame and prompt routes."
+items = ["hosted_acp_ingress", "hosted_acp_ingress_policy"]

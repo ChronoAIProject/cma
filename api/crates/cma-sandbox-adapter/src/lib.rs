@@ -320,3 +320,5 @@ pub use hosted::{acp_ingress_identity as hosted_acp_identity, acp_identity_polic
 pub use hosted::{acp_ingress_typed as hosted_acp_typed, acp_typed_policy as hosted_acp_typed_policy};
 
 pub use hosted::{acp_inbound as hosted_acp_inbound, acp_inbound_policy as hosted_acp_inbound_policy};
+
+pub use hosted::{acp_ingress as hosted_acp_ingress, acp_ingress_policy as hosted_acp_ingress_policy};

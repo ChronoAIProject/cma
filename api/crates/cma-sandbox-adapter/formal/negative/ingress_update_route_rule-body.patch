@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_ingress_policy.rs
++++ b/src/hosted/acp_ingress_policy.rs
+@@ -21,3 +21,3 @@
+     if method == "session/request_permission" {
+-        UpdateRoute::Permission
++        UpdateRoute::Skip
+     } else if !observed && method == "session/update" {

@@ -228,3 +228,6 @@ pub mod acp_typed_policy;
 
 pub mod acp_inbound;
 pub mod acp_inbound_policy;
+
+pub mod acp_ingress;
+pub mod acp_ingress_policy;

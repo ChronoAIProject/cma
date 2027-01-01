@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_ingress_policy_spec.rs
++++ b/src/hosted/acp_ingress_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn ingress_update_route_rule(admitted: bool, method: Option<&str>, observed: bool, route: UpdateRoute) -> bool {
+-    route == if !admitted || method is None { UpdateRoute::Skip }
++    route == UpdateRoute::Skip || route == if !admitted || method is None { UpdateRoute::Skip }
+         else if method->Some_0@ == "session/request_permission"@ { UpdateRoute::Permission }

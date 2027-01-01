@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_ingress_policy.rs
++++ b/src/hosted/acp_ingress_policy.rs
+@@ -52,3 +52,3 @@
+ pub fn positive_attachment_count(count: usize) -> bool {
+-    count != 0
++    true
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_ingress_policy_spec.rs
++++ b/src/hosted/acp_ingress_policy_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn ingress_terminal_rule(admitted: bool, method_present: bool, id_present: bool, allowed: bool) -> bool {
+-    allowed <==> admitted && !method_present && id_present
++    allowed ==> admitted && !method_present && id_present
+ }

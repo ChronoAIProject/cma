@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_ingress_policy_spec.rs
++++ b/src/hosted/acp_ingress_policy_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn ingress_control_size_rule(control: bool, bytes: usize, allowed: bool) -> bool {
+-    allowed <==> !control || bytes <= 4096
++    allowed ==> !control || bytes <= 4096
+ }

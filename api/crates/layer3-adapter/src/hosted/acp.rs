@@ -57,7 +57,7 @@ use mutex::BridgeMutex as Mutex;
 mod declaration;
 use declaration::validate_ready;
 
-#[path = "acp_ingress.rs"]
+#[path = "acp_ingress_caller.rs"]
 pub(in crate::hosted) mod ingress;
 
 #[path = "acp_watch_caller.rs"]
