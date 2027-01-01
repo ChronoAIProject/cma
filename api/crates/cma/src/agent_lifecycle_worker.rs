@@ -7,6 +7,12 @@ use cma_sandbox_ops::lifecycle_worker_claim_rules::{
 };
 use cma_sandbox_ops::lifecycle_worker_readiness::{wait_for_worker_agent, WorkerReadyError};
 use cma_sandbox_ops::lifecycle_worker_renewal::run_with_lifecycle_renewal;
+use cma_sandbox_ops::lifecycle_worker_terminal::{
+    settle_worker_failure, write_worker_terminal, WorkerFailureWritten,
+};
+use cma_sandbox_ops::lifecycle_worker_terminal_rules::{
+    worker_outcome_route, WorkerFailureReceipt, WorkerOutcome, WorkerOutcomeRoute,
+};
 use futures_util::{stream, StreamExt};
 use layer1_public::rest::{creation_outcomes::RefusalCode, AgentLifecycleFailure};
 use layer2_core::sandbox::store::CreationFence;
@@ -59,6 +65,7 @@ pub(crate) async fn settle_connected_fixture(
 }
 
 impl InlineAgentLifecycle {
+    // formal: blocked — Select original fenced or operation-only receipt before performing the matching writer. | MongoDB | write_worker_terminal | lifecycle_readiness::worker_terminal_effects_keep_cleanup_quota_and_receipt_order
     async fn record_terminal_failure(
         &self,
         owner: &SubjectId,
@@ -68,22 +75,26 @@ impl InlineAgentLifecycle {
         failure: Option<AgentLifecycleFailure>,
         code: RefusalCode,
     ) -> Result<(), layer2_core::StoreError> {
-        if let Some(fence) = fence {
-            if (code == RefusalCode::SandboxLimitReached
-                || self.operations.creation_terminal_settlement_enabled())
-                && self
-                    .operations
-                    .fail_fenced_creation(owner, lease, fence, message, failure.clone(), code)
-                    .await?
-            {
-                return Ok(());
-            }
-        }
-        // A created association is already authoritative. A failure after
-        // allocation must update the operation without rewriting that proof.
-        self.operations
-            .fail_with_metadata(lease, message, failure, code)
-            .await
+        write_worker_terminal(
+            fence,
+            code == RefusalCode::SandboxLimitReached,
+            || self.operations.creation_terminal_settlement_enabled(),
+            |fence| {
+                self.operations.fail_fenced_creation(
+                    owner,
+                    lease,
+                    fence,
+                    message,
+                    failure.clone(),
+                    code,
+                )
+            },
+            || {
+                self.operations
+                    .fail_with_metadata(lease, message, failure.clone(), code)
+            },
+        )
+        .await
     }
 
     pub(crate) fn drain_handle(&self) -> LifecycleDrain {
@@ -274,6 +285,7 @@ impl InlineAgentLifecycle {
         }
     }
 
+    // formal: blocked — Bind the original owner, durable lease, task and disposition to the Store. | MongoDB, renewal, and diagnostic effects | worker_creation_fence, worker_fresh_sandbox, worker_outcome_route, settle_worker_failure | lifecycle_readiness::worker_terminal_effects_keep_cleanup_quota_and_receipt_order
     async fn run_owned_lifecycle(
         &self,
         record: LifecycleRecord,
@@ -377,28 +389,33 @@ impl InlineAgentLifecycle {
             work,
         )
         .await?;
-        match outcome {
-            Ok(agent_id) => {
-                self.operations.succeed(&lease, &agent_id).await?;
-                diagnostics.finished(End::Succeeded);
-                Ok(())
-            }
-            Err(AgentLifecycleProvisioningError::Unavailable) => {
-                self.operations.retry(&lease, attempts).await
-            }
+        let outcome = match outcome {
+            Ok(agent) => WorkerOutcome::Provisioned(agent),
+            Err(AgentLifecycleProvisioningError::Unavailable) => WorkerOutcome::Unavailable,
             Err(AgentLifecycleProvisioningError::ConnectionRequired {
                 services,
                 connection_target,
-            }) => {
-                self.operations
-                    .wait_for_connection(&lease, services, connection_target, None)
-                    .await
-            }
+            }) => WorkerOutcome::Connection((services, connection_target)),
             Err(AgentLifecycleProvisioningError::RepositoryAccessRequired {
                 connection_target,
                 reason,
                 repair,
-            }) => {
+            }) => WorkerOutcome::Repository((connection_target, reason, repair)),
+            Err(error) => WorkerOutcome::Terminal(error),
+        };
+        match worker_outcome_route(outcome) {
+            WorkerOutcomeRoute::Succeed(agent_id) => {
+                self.operations.succeed(&lease, &agent_id).await?;
+                diagnostics.finished(End::Succeeded);
+                Ok(())
+            }
+            WorkerOutcomeRoute::Retry => self.operations.retry(&lease, attempts).await,
+            WorkerOutcomeRoute::WaitForConnection((services, connection_target)) => {
+                self.operations
+                    .wait_for_connection(&lease, services, connection_target, None)
+                    .await
+            }
+            WorkerOutcomeRoute::WaitForRepository((connection_target, reason, repair)) => {
                 self.operations
                     .wait_for_repository_access(
                         &lease,
@@ -408,71 +425,66 @@ impl InlineAgentLifecycle {
                     )
                     .await
             }
-            Err(error) => {
-                if let (AgentLifecycleProvisioningError::Conflict(detail), Some(store)) =
-                    (&error, &self.native_prepared)
-                {
-                    if detail == PREPARATION_FAILED
-                        && store
-                            .retire_failed_bootstrap(&caller.subject, &lease, &error.to_string())
-                            .await?
-                    {
-                        diagnostics.finished(End::Failed);
-                        return Ok(());
-                    }
-                }
-                // The serialized Sandbox admission can refuse a slot seen at
-                // HTTP preflight. Requeue only that confirmed quota refusal.
-                if fresh_sandbox
-                    && matches!(
-                        &error,
-                        AgentLifecycleProvisioningError::SandboxLimitReached { .. }
-                    )
-                    && self
-                        .operations
-                        .retry_sandbox_quota(&lease, quota_refusals)
-                        .await?
-                {
-                    return Ok(());
-                }
-                let failure = self
-                    .failure_metadata_enabled
-                    .get()
-                    .copied()
-                    .unwrap_or(false)
-                    .then_some(match &error {
-                        AgentLifecycleProvisioningError::SandboxLimitReached {
-                            limit,
-                            live,
-                            quota_usage,
-                        } => Some(
-                            layer1_public::rest::AgentLifecycleFailure::SandboxLimitReached {
-                                limit: *limit,
-                                live: *live,
-                                quota_usage: *quota_usage,
-                            },
-                        ),
-                        _ => None,
-                    })
-                    .flatten();
-                let code = if matches!(
-                    error,
-                    AgentLifecycleProvisioningError::SandboxLimitReached { .. }
-                ) {
-                    RefusalCode::SandboxLimitReached
-                } else {
-                    RefusalCode::CreationFailed
+            WorkerOutcomeRoute::SettleFailure(error) => {
+                let detail = match &error {
+                    AgentLifecycleProvisioningError::Conflict(detail) => Some(detail.as_str()),
+                    _ => None,
                 };
-                self.record_terminal_failure(
-                    &caller.subject,
-                    &lease,
-                    creation_fence.as_ref(),
-                    &error.to_string(),
-                    failure,
-                    code,
+                let quota = match &error {
+                    AgentLifecycleProvisioningError::SandboxLimitReached {
+                        limit,
+                        live,
+                        quota_usage,
+                    } => Some((*limit, *live, *quota_usage)),
+                    _ => None,
+                };
+                let settled = settle_worker_failure(
+                    (detail, PREPARATION_FAILED, self.native_prepared.as_ref()),
+                    (fresh_sandbox, quota),
+                    |store| {
+                        let message = error.to_string();
+                        let owner = &caller.subject;
+                        let lease = &lease;
+                        async move { store.retire_failed_bootstrap(owner, lease, &message).await }
+                    },
+                    || self.operations.retry_sandbox_quota(&lease, quota_refusals),
+                    || {
+                        self.failure_metadata_enabled
+                            .get()
+                            .copied()
+                            .unwrap_or(false)
+                    },
+                    |receipt| {
+                        let (failure, code) = match receipt {
+                            WorkerFailureReceipt::Quota(evidence) => (
+                                evidence.map(|(limit, live, quota_usage)| {
+                                    AgentLifecycleFailure::SandboxLimitReached {
+                                        limit,
+                                        live,
+                                        quota_usage,
+                                    }
+                                }),
+                                RefusalCode::SandboxLimitReached,
+                            ),
+                            WorkerFailureReceipt::Ordinary => (None, RefusalCode::CreationFailed),
+                        };
+                        let message = error.to_string();
+                        let owner = &caller.subject;
+                        let lease = &lease;
+                        let fence = creation_fence.as_ref();
+                        async move {
+                            self.record_terminal_failure(
+                                owner, lease, fence, &message, failure, code,
+                            )
+                            .await
+                        }
+                    },
                 )
                 .await?;
-                diagnostics.finished(End::Failed);
+                match settled {
+                    WorkerFailureWritten::Terminal => diagnostics.finished(End::Failed),
+                    WorkerFailureWritten::Requeued => {}
+                }
                 Ok(())
             }
         }

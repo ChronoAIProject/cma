@@ -1,0 +1,7 @@
+--- a/src/lifecycle_worker_terminal_rules_spec.rs
++++ b/src/lifecycle_worker_terminal_rules_spec.rs
+@@ -42,3 +42,3 @@
+         WorkerOutcomeRoute::WaitForRepository(repository) => observed == WorkerOutcome::Repository(repository),
+-        WorkerOutcomeRoute::SettleFailure(failure) => observed == WorkerOutcome::Terminal(failure),
++        WorkerOutcomeRoute::SettleFailure(failure) => observed == WorkerOutcome::Terminal(failure) || observed is Unavailable,
+     }

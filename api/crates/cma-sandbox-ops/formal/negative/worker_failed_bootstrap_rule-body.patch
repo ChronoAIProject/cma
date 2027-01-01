@@ -1,0 +1,7 @@
+--- a/src/lifecycle_worker_terminal_rules.rs
++++ b/src/lifecycle_worker_terminal_rules.rs
+@@ -15,3 +15,3 @@
+     match detail {
+-        Some(detail) if detail == expected => storage,
++        Some(_) => storage,
+         _ => None,

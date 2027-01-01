@@ -1,0 +1,7 @@
+--- a/src/lifecycle_worker_terminal_rules.rs
++++ b/src/lifecycle_worker_terminal_rules.rs
+@@ -83,3 +83,3 @@
+         WorkerOutcome::Unavailable => WorkerOutcomeRoute::Retry,
+-        WorkerOutcome::Connection(connection) => WorkerOutcomeRoute::WaitForConnection(connection),
++        WorkerOutcome::Connection(_) => WorkerOutcomeRoute::Retry,
+         WorkerOutcome::Repository(repository) => WorkerOutcomeRoute::WaitForRepository(repository),

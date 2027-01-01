@@ -1,0 +1,7 @@
+--- a/src/lifecycle_worker_terminal_rules.rs
++++ b/src/lifecycle_worker_terminal_rules.rs
+@@ -54,3 +54,3 @@
+         None => WorkerFailureFence::OperationOnly,
+-        Some(original) if quota => WorkerFailureFence::Settle(original),
++        Some(original) if !quota => WorkerFailureFence::Settle(original),
+         Some(original) => WorkerFailureFence::ReadAvailability(original),

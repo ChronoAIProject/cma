@@ -1,0 +1,7 @@
+--- a/src/lifecycle_worker_terminal_rules.rs
++++ b/src/lifecycle_worker_terminal_rules.rs
+@@ -36,3 +36,3 @@
+     match quota {
+-        Some(quota) if metadata => WorkerFailureReceipt::Quota(Some(quota)),
++        Some(quota) if !metadata => WorkerFailureReceipt::Quota(Some(quota)),
+         Some(_) => WorkerFailureReceipt::Quota(None),

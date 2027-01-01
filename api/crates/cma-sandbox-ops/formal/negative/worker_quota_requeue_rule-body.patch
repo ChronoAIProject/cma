@@ -1,0 +1,7 @@
+--- a/src/lifecycle_worker_terminal_rules.rs
++++ b/src/lifecycle_worker_terminal_rules.rs
+@@ -23,3 +23,3 @@
+ pub fn worker_quota_requeue<Q>(fresh: bool, quota: Option<&Q>) -> bool {
+-    fresh && quota.is_some()
++    fresh || quota.is_some()
+ }

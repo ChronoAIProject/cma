@@ -1216,3 +1216,214 @@ async fn worker_renewal_precedes_work_and_wins_simultaneous_loss() {
     assert_eq!(result, Ok(Err("work refused")));
     assert_eq!(start.elapsed(), Duration::ZERO);
 }
+
+#[test]
+fn worker_terminal_preserves_original_refusal_and_fenced_route() {
+    use cma_sandbox_ops::lifecycle_worker_terminal_rules::*;
+    let original = "original-store";
+    assert_eq!(
+        worker_failed_bootstrap(Some("generic"), "generic", Some(&original)),
+        Some(&original)
+    );
+    assert_eq!(
+        worker_failed_bootstrap(Some("other"), "generic", Some(&original)),
+        None
+    );
+    assert_eq!(
+        worker_failed_bootstrap(None, "generic", Some(&original)),
+        None
+    );
+    assert_eq!(
+        worker_failed_bootstrap(Some("generic"), "generic", None::<&&str>),
+        None
+    );
+    assert!(worker_quota_requeue(true, Some(&41)));
+    assert!(!worker_quota_requeue(false, Some(&41)));
+    assert!(!worker_quota_requeue(true, None::<&u64>));
+    assert!(matches!(
+        worker_failure_receipt(Some((2, 3)), true),
+        WorkerFailureReceipt::Quota(Some((2, 3)))
+    ));
+    assert!(matches!(
+        worker_failure_receipt(Some((2, 3)), false),
+        WorkerFailureReceipt::Quota(None)
+    ));
+    assert!(matches!(
+        worker_failure_receipt(None::<(u16, u64)>, true),
+        WorkerFailureReceipt::Ordinary
+    ));
+    assert!(matches!(
+        worker_failure_fence(Some(47), true),
+        WorkerFailureFence::Settle(47)
+    ));
+    assert!(matches!(
+        worker_failure_fence(Some(47), false),
+        WorkerFailureFence::ReadAvailability(47)
+    ));
+    assert!(matches!(
+        worker_failure_fence(None::<u64>, true),
+        WorkerFailureFence::OperationOnly
+    ));
+    assert!(matches!(
+        worker_failure_fence(None::<u64>, false),
+        WorkerFailureFence::OperationOnly
+    ));
+
+    for (observation, case) in [
+        (WorkerOutcome::Provisioned("agent"), 0),
+        (WorkerOutcome::Unavailable, 1),
+        (WorkerOutcome::Connection("connection"), 2),
+        (WorkerOutcome::Repository("repository"), 3),
+        (WorkerOutcome::Terminal("original error"), 4),
+    ] {
+        match (worker_outcome_route(observation), case) {
+            (WorkerOutcomeRoute::Succeed("agent"), 0)
+            | (WorkerOutcomeRoute::Retry, 1)
+            | (WorkerOutcomeRoute::WaitForConnection("connection"), 2)
+            | (WorkerOutcomeRoute::WaitForRepository("repository"), 3)
+            | (WorkerOutcomeRoute::SettleFailure("original error"), 4) => {}
+            _ => panic!("worker routed different authority or evidence"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn worker_terminal_effects_keep_cleanup_quota_and_receipt_order() {
+    use cma_sandbox_ops::{
+        lifecycle_worker_terminal::{
+            settle_worker_failure, write_worker_terminal, WorkerFailureWritten,
+        },
+        lifecycle_worker_terminal_rules::WorkerFailureReceipt,
+    };
+    use std::{cell::RefCell, future::ready};
+
+    let store = 41u8;
+    for (detail, fresh, quota, retired, requeued, trace, expected) in [
+        (
+            Some("generic"),
+            true,
+            Some(9u8),
+            true,
+            false,
+            vec!["cleanup"],
+            WorkerFailureWritten::Terminal,
+        ),
+        (
+            Some("generic"),
+            true,
+            Some(9),
+            false,
+            true,
+            vec!["cleanup", "quota"],
+            WorkerFailureWritten::Requeued,
+        ),
+        (
+            Some("generic"),
+            true,
+            Some(9),
+            false,
+            false,
+            vec!["cleanup", "quota", "metadata", "write"],
+            WorkerFailureWritten::Terminal,
+        ),
+        (
+            Some("other"),
+            false,
+            Some(9),
+            false,
+            false,
+            vec!["metadata", "write"],
+            WorkerFailureWritten::Terminal,
+        ),
+        (
+            None,
+            true,
+            None,
+            false,
+            false,
+            vec!["metadata", "write"],
+            WorkerFailureWritten::Terminal,
+        ),
+    ] {
+        let calls = RefCell::new(Vec::new());
+        let result = settle_worker_failure(
+            (detail, "generic", Some(&store)),
+            (fresh, quota),
+            |witness| {
+                assert_eq!(*witness, 41);
+                calls.borrow_mut().push("cleanup");
+                ready(Ok::<_, u8>(retired))
+            },
+            || {
+                calls.borrow_mut().push("quota");
+                ready(Ok(requeued))
+            },
+            || {
+                calls.borrow_mut().push("metadata");
+                true
+            },
+            |receipt| {
+                calls.borrow_mut().push("write");
+                match quota {
+                    Some(_) => assert!(matches!(receipt, WorkerFailureReceipt::Quota(Some(9)))),
+                    None => assert!(matches!(receipt, WorkerFailureReceipt::Ordinary)),
+                }
+                ready(Ok(()))
+            },
+        )
+        .await;
+        assert_eq!(result, Ok(expected));
+        assert_eq!(calls.into_inner(), trace);
+    }
+    let fence = 47u8;
+    for (present, quota, enabled, result, trace, expected) in [
+        (false, true, true, Ok(true), vec!["ordinary"], Ok(())),
+        (
+            true,
+            false,
+            false,
+            Ok(true),
+            vec!["enabled", "ordinary"],
+            Ok(()),
+        ),
+        (true, true, false, Ok(true), vec!["fenced"], Ok(())),
+        (
+            true,
+            false,
+            true,
+            Ok(false),
+            vec!["enabled", "fenced", "ordinary"],
+            Ok(()),
+        ),
+        (
+            true,
+            false,
+            true,
+            Err(8u8),
+            vec!["enabled", "fenced"],
+            Err(8),
+        ),
+    ] {
+        let calls = RefCell::new(Vec::new());
+        let output = write_worker_terminal(
+            present.then_some(&fence),
+            quota,
+            || {
+                calls.borrow_mut().push("enabled");
+                enabled
+            },
+            |original| {
+                assert_eq!(*original, 47);
+                calls.borrow_mut().push("fenced");
+                ready(result)
+            },
+            || {
+                calls.borrow_mut().push("ordinary");
+                ready(Ok(()))
+            },
+        )
+        .await;
+        assert_eq!(output, expected);
+        assert_eq!(calls.into_inner(), trace);
+    }
+}

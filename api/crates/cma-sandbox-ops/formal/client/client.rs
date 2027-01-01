@@ -1749,3 +1749,5 @@ mod existing_workspace_agent_client;
 mod desktop_prepared_client;
 
 mod lifecycle_worker_claim_client;
+
+mod lifecycle_worker_terminal_client;
