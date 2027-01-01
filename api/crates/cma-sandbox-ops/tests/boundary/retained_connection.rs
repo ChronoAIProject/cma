@@ -1077,9 +1077,9 @@ async fn connection_page_qualifies_the_actual_store_rows() {
     })
     .await
     .unwrap();
-    assert_eq!(admitted.candidates[0].id.agent_id.as_str(), "agent-a");
-    assert_eq!(admitted.candidates[1].id.agent_id.as_str(), "agent-b");
-    assert_eq!(admitted.next.unwrap().after.as_str(), "agent-b");
+    assert_eq!(admitted.candidates()[0].id.agent_id.as_str(), "agent-a");
+    assert_eq!(admitted.candidates()[1].id.agent_id.as_str(), "agent-b");
+    assert_eq!(admitted.next().unwrap().after.as_str(), "agent-b");
 
     let mut wrong_parent = row("agent-b");
     wrong_parent.id.sandbox_id = SandboxId("foreign-sandbox".into());
@@ -1276,8 +1276,9 @@ fn connection_visit_settlement_preserves_the_original_store_error() {
 async fn connection_sweep_retains_order_and_failed_cursor() {
     use std::{sync::Mutex, time::Duration};
 
-    use cma_sandbox_ops::agent_worker::reconcile::sweep::{
-        ConnectionSweep, ConnectionVisitPort, ReconcileCounts,
+    use cma_sandbox_ops::agent_worker::reconcile::{
+        page::read_connection_page,
+        sweep::{ConnectionSweep, ConnectionVisitPort, ReconcileCounts},
     };
     use layer2_core::{
         agent_ownership::{DuePage, ForeignReconciliationOwners, ScopedCandidate, WorkScope},
@@ -1320,9 +1321,10 @@ async fn connection_sweep_retains_order_and_failed_cursor() {
         }
     }
 
+    let shard = layer2_core::sandbox_shard_id("sandbox");
     let rows = ["first", "second", "third"].map(|id| ScopedCandidate {
         placement_revision: 7,
-        shard_id: 19,
+        shard_id: shard,
         sandbox_id: SandboxId("sandbox".into()),
         id: AgentConnectionRecoveryCandidate {
             agent_id: AgentId(id.into()),
@@ -1340,17 +1342,22 @@ async fn connection_sweep_retains_order_and_failed_cursor() {
         member_instance_id: "member",
         protocol: 4,
         placement_revision: 7,
-        buckets: &[19],
+        buckets: &[shard],
     };
     let mut sweep = ConnectionSweep::default();
     sweep.enter_scope(&scope);
     let started = sweep.begin_page();
+    let page = read_connection_page(&scope, sweep.cursor(), 3, |after, limit| {
+        assert!(after.is_none());
+        assert_eq!(limit, 3);
+        std::future::ready(Ok(DuePage { candidates: Vec::from(rows), next: None }))
+    }).await.unwrap();
     sweep.record_page();
     let recorder = Recorder::default();
     assert!(matches!(
         sweep.visit_page(
             &recorder,
-            DuePage { candidates: Vec::from(rows), next: None },
+            page,
             ForeignReconciliationOwners::default(),
             started,
             Some(Duration::from_secs(1)),

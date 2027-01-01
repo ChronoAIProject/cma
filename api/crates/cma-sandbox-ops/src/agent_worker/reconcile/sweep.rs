@@ -3,16 +3,21 @@
 use std::time::Duration;
 
 use layer2_core::{
-    agent_ownership::{DuePage, ForeignReconciliationOwners, WorkScope},
+    agent_ownership::{ForeignReconciliationOwners, WorkScope},
     sandbox::store::{AgentConnectionRecoveryCandidate, SandboxStoreError},
     AgentId,
 };
 use tokio::time::Instant;
 
-use super::{page::settle_connection_visit, visits};
+use super::{
+    page::{settle_connection_visit, AdmittedConnectionPage},
+    visits,
+};
 use crate::agent_worker::{
     connection_batch_rules::connection_visit_batch,
-    connection_sweep_rules::{connection_slice_should_yield, start_connection_slice, StalledAdmissions},
+    connection_sweep_rules::{
+        connection_slice_should_yield, start_connection_slice, StalledAdmissions,
+    },
     startup_discovery_rules::startup_discovery_scope,
 };
 
@@ -21,7 +26,9 @@ pub trait ConnectionVisitPort: Sync {
     fn requested(&self, candidate: &AgentConnectionRecoveryCandidate) -> bool;
 
     fn foreign_deadline(
-        &self, owners: &mut ForeignReconciliationOwners, agent: &AgentId,
+        &self,
+        owners: &mut ForeignReconciliationOwners,
+        agent: &AgentId,
     ) -> Option<Instant>;
 
     async fn reconcile(
@@ -55,10 +62,15 @@ impl ConnectionSweep {
 
     // formal: core — Retain progress for the same member, protocol and revision. | agent_worker::startup_discovery_rules::startup_discovery_scope
     pub fn enter_scope(&mut self, scope: &WorkScope<'_>) {
-        let active = (scope.member_instance_id, scope.protocol, scope.placement_revision);
-        let original = self.placement.as_ref().map(|(member, protocol, revision)| {
-            (member.as_str(), *protocol, *revision)
-        });
+        let active = (
+            scope.member_instance_id,
+            scope.protocol,
+            scope.placement_revision,
+        );
+        let original = self
+            .placement
+            .as_ref()
+            .map(|(member, protocol, revision)| (member.as_str(), *protocol, *revision));
         if !startup_discovery_scope(original, active) {
             *self = Self {
                 placement: Some((active.0.to_owned(), active.1, active.2)),
@@ -140,7 +152,7 @@ impl ConnectionSweep {
     pub async fn visit_page(
         &mut self,
         port: &impl ConnectionVisitPort,
-        page: DuePage<AgentConnectionRecoveryCandidate, AgentId>,
+        page: AdmittedConnectionPage,
         mut owners: ForeignReconciliationOwners,
         started: Instant,
         budget: Option<Duration>,
@@ -148,6 +160,7 @@ impl ConnectionSweep {
     ) -> Result<bool, SandboxStoreError> {
         // A claimed command has a short execution window. Visit its requested
         // live receiver before unrelated maintenance in this scoped page.
+        let page = page.into_page();
         let candidates = page
             .candidates
             .into_iter()
@@ -165,11 +178,12 @@ impl ConnectionSweep {
         while !candidates.as_slice().is_empty() {
             // Keep maintenance serial, including its cancellation-sensitive migration
             // budget. Independent commands can publish and wake as soon as they attach.
-            let size = connection_visit_batch(
-                candidates.as_slice(),
-                migration,
-            );
-            let mut batch: Vec<_> = candidates.by_ref().take(size).map(|(_, visit)| visit).collect();
+            let size = connection_visit_batch(candidates.as_slice(), migration);
+            let mut batch: Vec<_> = candidates
+                .by_ref()
+                .take(size)
+                .map(|(_, visit)| visit)
+                .collect();
             let promoted = batch[0].0;
             self.resume_in_order = promoted;
             self.candidates += batch.len() as u64;
@@ -177,12 +191,7 @@ impl ConnectionSweep {
                 let (_, candidate) = batch.pop().unwrap();
                 let agent_id = candidate.agent_id.clone();
                 let defer = port.foreign_deadline(&mut owners, &agent_id);
-                let result = Box::pin(port.reconcile(
-                    candidate,
-                    &mut self.counts,
-                    defer,
-                ))
-                .await;
+                let result = Box::pin(port.reconcile(candidate, &mut self.counts, defer)).await;
                 self.settle(&agent_id, promoted, budget.is_some(), result)?;
             } else {
                 let pending = batch.into_iter().map(|(moved, candidate)| {
@@ -190,12 +199,7 @@ impl ConnectionSweep {
                     let defer = port.foreign_deadline(&mut owners, &agent_id);
                     async move {
                         let mut counts = ReconcileCounts::default();
-                        let result = Box::pin(port.reconcile(
-                            candidate,
-                            &mut counts,
-                            defer,
-                                ))
-                        .await;
+                        let result = Box::pin(port.reconcile(candidate, &mut counts, defer)).await;
                         (agent_id, moved, counts, result)
                     }
                 });

@@ -3,8 +3,7 @@ use std::time::{Duration, SystemTime};
 use tokio::time::Instant;
 
 use layer2_core::agent_ownership::{
-    execution_authority, ForeignReconciliationOwners, ScopedCandidate,
-    WorkScope,
+    execution_authority, ForeignReconciliationOwners, ScopedCandidate, WorkScope,
 };
 use layer2_core::sandbox::agent_capacity_recovery::ports::RecoveryError;
 use layer2_core::sandbox::store::{
@@ -19,11 +18,12 @@ use layer2_core::AgentId;
 
 type ConnectionScope<'a> = (&'a MongoSandboxStore, &'a WorkScope<'a>);
 
+pub(crate) use cma_sandbox_ops::agent_worker::reconcile::sweep::ConnectionSweep;
 use cma_sandbox_ops::agent_worker::{
     capacity_reconnect_rules::{capacity_reconnect_visit, CapacityReconnectVisit},
     connection_batch_rules::CONNECTION_SLICE_PAGE_SIZE,
-    connection_maintenance_rules::{connection_maintenance, ConnectionMaintenance},
     connection_demand_rules::{connection_demand, ConnectionDemand},
+    connection_maintenance_rules::{connection_maintenance, ConnectionMaintenance},
     reconcile::{
         maintenance,
         ownership::{acquire_connection_owner, defer_connection_ownership},
@@ -32,7 +32,6 @@ use cma_sandbox_ops::agent_worker::{
     },
 };
 pub(super) use maintenance::MaintenanceChecks;
-pub(crate) use cma_sandbox_ops::agent_worker::reconcile::sweep::ConnectionSweep;
 
 const MANAGED_GUIDANCE_REVISION: u64 = 1;
 // Check between candidates. The background deadline still bounds a single slow
@@ -76,7 +75,12 @@ impl AgentWorker {
         sweep.enter_scope(scope);
         sweep.start_slice();
         if self
-            .reconcile_page(sweep, CONNECTION_SLICE_PAGE_SIZE, Some(SLICE_BUDGET), (store, scope))
+            .reconcile_page(
+                sweep,
+                CONNECTION_SLICE_PAGE_SIZE,
+                Some(SLICE_BUDGET),
+                (store, scope),
+            )
             .await?
         {
             let (_, earliest) = sweep.finish();
@@ -96,20 +100,18 @@ impl AgentWorker {
     ) -> Result<bool, SandboxStoreError> {
         let started = sweep.begin_page();
         let (_, scope) = connection_scope;
-        let page = read_connection_page(
-            scope,
-            sweep.cursor(),
-            limit,
-            |after, limit| async move {
-                self.dependencies.store.live_agent_connections_in(scope, after.as_ref(), limit).await
-            },
-        )
+        let page = read_connection_page(scope, sweep.cursor(), limit, |after, limit| async move {
+            self.dependencies
+                .store
+                .live_agent_connections_in(scope, after.as_ref(), limit)
+                .await
+        })
         .await?;
         sweep.record_page();
         let owners = match &self.config.ownership {
             Some(coordinator) if self.config.defer_foreign_reconciliation => {
                 let eligible: Vec<_> = page
-                    .candidates
+                    .candidates()
                     .iter()
                     .map(|candidate| &candidate.id)
                     .filter_map(|candidate| {
@@ -124,14 +126,19 @@ impl AgentWorker {
             }
             _ => ForeignReconciliationOwners::default(),
         };
-        sweep.visit_page(
-            &ConnectionVisitEffects { worker: self, connection_scope },
-            page,
-            owners,
-            started,
-            budget,
-            self.config.access_transport_migration.is_some(),
-        ).await
+        sweep
+            .visit_page(
+                &ConnectionVisitEffects {
+                    worker: self,
+                    connection_scope,
+                },
+                page,
+                owners,
+                started,
+                budget,
+                self.config.access_transport_migration.is_some(),
+            )
+            .await
     }
 
     fn reconciliation_target(candidate: &AgentConnectionRecoveryCandidate) -> LiveAgentTarget {
@@ -165,9 +172,10 @@ impl AgentWorker {
             candidate,
             attached,
             self.config.skip_ineligible_reconciliation,
-            self.config.lazy_idle_attachments.as_ref().map(|demand| {
-                move |id: &AgentId| demand.is_requested(id)
-            }),
+            self.config
+                .lazy_idle_attachments
+                .as_ref()
+                .map(|demand| move |id: &AgentId| demand.is_requested(id)),
         )
     }
 
@@ -279,8 +287,7 @@ impl AgentWorker {
                     // Explicit transport migration can prove native-goal
                     // absence after reattachment without a replayed goal
                     // snapshot. Leave that proof behind fresh admission.
-                    if origin.is_none() && !connection.input.managed_context_may_be_ready().await
-                    {
+                    if origin.is_none() && !connection.input.managed_context_may_be_ready().await {
                         counts.context_runtime_deferred += 1;
                         return Ok(());
                     }
@@ -329,9 +336,10 @@ impl AgentWorker {
             &candidate,
             false,
             true,
-            self.config.lazy_idle_attachments.as_ref().map(|demand| {
-                move |id: &AgentId| demand.is_requested(id)
-            }),
+            self.config
+                .lazy_idle_attachments
+                .as_ref()
+                .map(|demand| move |id: &AgentId| demand.is_requested(id)),
         ) {
             counts.recovery_deferred += 1;
             return Ok(());
@@ -390,10 +398,17 @@ impl ConnectionVisitPort for ConnectionVisitEffects<'_, '_> {
     // formal: blocked — Observe demand only for the originally eligible Agent. | on-demand registry | connection_demand | retained_connection::connection_demand_reads_only_an_admitted_idle_agent
     fn requested(&self, candidate: &AgentConnectionRecoveryCandidate) -> bool {
         let demand = self.worker.config.lazy_idle_attachments.as_ref();
-        let route = connection_demand(false, true, candidate.recovery_eligible, false,
-                                      demand.map(|_| None));
+        let route = connection_demand(
+            false,
+            true,
+            candidate.recovery_eligible,
+            false,
+            demand.map(|_| None),
+        );
         match route {
-            ConnectionDemand::ReadDemand => demand.expect("configured demand").is_requested(&candidate.agent_id),
+            ConnectionDemand::ReadDemand => demand
+                .expect("configured demand")
+                .is_requested(&candidate.agent_id),
             ConnectionDemand::Skip | ConnectionDemand::Retain => false,
         }
     }
@@ -414,8 +429,13 @@ impl ConnectionVisitPort for ConnectionVisitEffects<'_, '_> {
         counts: &mut ReconcileCounts,
         foreign_deadline: Option<Instant>,
     ) -> Result<(), SandboxStoreError> {
-        self.worker.reconcile_candidate_with_ownership(
-            candidate, counts, foreign_deadline, self.connection_scope,
-        ).await
+        self.worker
+            .reconcile_candidate_with_ownership(
+                candidate,
+                counts,
+                foreign_deadline,
+                self.connection_scope,
+            )
+            .await
     }
 }
