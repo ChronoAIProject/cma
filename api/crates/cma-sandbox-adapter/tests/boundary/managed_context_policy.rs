@@ -117,3 +117,12 @@ fn tool_authority_requires_the_unique_matching_source() {
         }
     }
 }
+
+#[test]
+fn tool_selection_requires_exactly_one_observed_descriptor() {
+    assert_eq!(managed_unique_tool(&[]),None);
+    assert_eq!(managed_unique_tool(&[false,false]),None);
+    assert_eq!(managed_unique_tool(&[false,true,false]),Some(1));
+    assert_eq!(managed_unique_tool(&[true,false,true]),None);
+    assert_eq!(managed_unique_tool(&[false,false,true]),Some(2));
+}

@@ -1,0 +1,8 @@
+--- a/src/hosted/managed_context_policy_spec.rs
++++ b/src/hosted/managed_context_policy_spec.rs
+@@ -98,4 +98,3 @@
+             && forall |i: int| 0 <= i < rows.len() && i != index ==> !rows[i],
+-        None => (forall |i: int| 0 <= i < rows.len() ==> !rows[i])
+-            || exists |i: int, j: int| 0 <= i < j < rows.len() && rows[i] && rows[j],
++        None => true,
+     }

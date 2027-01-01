@@ -141,4 +141,16 @@ pub fn tool_authority(access: bool, provider: bool, installed: Option<ContextToo
     assert(actual == expected && access_new == Some(Access) && provider_new == Some(Provider) && access_existing == Some(Access) && provider_existing == Some(Provider) && foreign is None && ambiguous is None && missing is None); // checks context_tool_authority_rule with managed_context_policy::tool_authority in managed_context_policy::tool_authority_requires_the_unique_matching_source
 }
 
+pub fn unique_tool(rows: &[bool]) {
+    let result = managed_unique_tool(rows);
+    let unique = managed_unique_tool(&[false,true,false]);
+    let later = managed_unique_tool(&[true,false,true]);
+    let empty = managed_unique_tool(&[false,false]);
+    assert((match result { // checks managed_unique_tool_rule with managed_context_policy::unique_tool in managed_context_policy::tool_selection_requires_exactly_one_observed_descriptor
+        Some(index) => index < rows@.len() && rows@[index as int] && forall |i: int| 0 <= i < rows@.len() && i != index ==> !rows@[i],
+        None => (forall |i: int| 0 <= i < rows@.len() ==> !rows@[i])
+            || exists |i: int, j: int| 0 <= i < j < rows@.len() && rows@[i] && rows@[j],
+    }) && unique == Some(1) && later is None && empty is None);
+}
+
 }

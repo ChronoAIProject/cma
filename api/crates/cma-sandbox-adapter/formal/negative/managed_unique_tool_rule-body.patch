@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context_policy.rs
++++ b/src/hosted/managed_context_policy.rs
+@@ -214,3 +214,3 @@
+                 }
+-                return None;
++                return Some(_previous);
+             }

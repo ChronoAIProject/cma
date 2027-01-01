@@ -92,4 +92,13 @@ pub open spec fn context_tool_authority_rule(access: bool, provider: bool, insta
     }
 }
 
+pub open spec fn managed_unique_tool_rule(rows: Seq<bool>, selected: Option<usize>) -> bool {
+    match selected {
+        Some(index) => index < rows.len() && rows[index as int]
+            && forall |i: int| 0 <= i < rows.len() && i != index ==> !rows[i],
+        None => (forall |i: int| 0 <= i < rows.len() ==> !rows[i])
+            || exists |i: int, j: int| 0 <= i < j < rows.len() && rows[i] && rows[j],
+    }
+}
+
 }

@@ -1,5 +1,5 @@
 use super::*;
-use cma_sandbox_adapter::hosted_managed_context_policy::{context_tool_authority, ContextToolAuthority};
+use cma_sandbox_adapter::hosted_managed_context_policy::{context_tool_authority, managed_unique_tool, ContextToolAuthority};
 use crate::hosted::{HostedAccessToolBinding, HostedProviderToolBinding};
 
 #[derive(Clone)]
@@ -40,6 +40,23 @@ impl ToolTransport {
     }
 }
 
+// formal: blocked — Observe every actual tool descriptor name for the checked unique selection. | Serde JSON collection and borrowed strings | Use the existing admitted 8,192-node bound for stack projection and preserve the legacy unbounded collection; pass the complete observed roster to the checked decision. | hosted::managed_context::transport::ingress_tests::admitted_tool_replacement_preserves_ambiguity_refusal_without_partial_admission
+fn unique_tool_index(tools: &[serde_json::Value], name: &str) -> Option<usize> {
+    let mut flags = [false; 8192];
+    let matches_name = |tool: &serde_json::Value| {
+        tool.get("name").and_then(serde_json::Value::as_str) == Some(name)
+    };
+    if tools.len() <= flags.len() {
+        for (flag, tool) in flags.iter_mut().zip(tools) {
+            *flag = matches_name(tool);
+        }
+        managed_unique_tool(&flags[..tools.len()])
+    } else {
+        let flags: Vec<_> = tools.iter().map(matches_name).collect();
+        managed_unique_tool(&flags)
+    }
+}
+
 impl HostedContextRefresh {
     pub(in crate::hosted) fn tools_frame(
         &self,
@@ -75,16 +92,9 @@ impl HostedContextRefresh {
             .expect("transport state lock");
         let transport = transport.or(installed.as_ref());
         let replacement = if let Some(transport) = transport {
-            let mut indices = self.0.tools.iter().enumerate().filter_map(|(index, tool)| {
-                (tool.get("name").and_then(serde_json::Value::as_str) == Some(transport.name()))
-                    .then_some(index)
-            });
-            let index = indices
-                .next()
-                .filter(|_| indices.next().is_none())
-                .ok_or_else(|| {
-                    AdapterError::Unsupported("managed tool connection is ambiguous".into())
-                })?;
+            let index = unique_tool_index(&self.0.tools, transport.name()).ok_or_else(|| {
+                AdapterError::Unsupported("managed tool connection is ambiguous".into())
+            })?;
             Some((index, transport))
         } else {
             None
@@ -188,20 +198,10 @@ impl HostedContextRefresh {
             .clone();
         let mut tools = self.0.tools.clone();
         if let Some(transport) = transport.or(installed.as_ref()) {
-            let indices: Vec<_> = tools
-                .iter()
-                .enumerate()
-                .filter_map(|(i, tool)| {
-                    (tool.get("name").and_then(serde_json::Value::as_str) == Some(transport.name()))
-                        .then_some(i)
-                })
-                .collect();
-            if indices.len() != 1 {
-                return Err(AdapterError::Unsupported(
-                    "managed tool connection is ambiguous".into(),
-                ));
-            }
-            tools[indices[0]] = transport.server();
+            let index = unique_tool_index(&tools, transport.name()).ok_or_else(|| {
+                AdapterError::Unsupported("managed tool connection is ambiguous".into())
+            })?;
+            tools[index] = transport.server();
         }
         Ok(tools)
     }

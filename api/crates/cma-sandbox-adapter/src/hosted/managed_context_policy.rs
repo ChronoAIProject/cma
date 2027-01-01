@@ -156,6 +156,11 @@ pub fn managed_prefix_selection(rows: &[Option<usize>]) -> Option<usize> {
         }
         index += 1;
     }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(index == rows@.len());
+        assert(rows@.take(index as int) =~= rows@);
+    }
     best
 }
 
@@ -184,4 +189,34 @@ pub fn context_tool_authority(access: bool, provider: bool, installed: Option<Co
         (false, true, None | Some(Provider)) => Some(Provider),
         _ => None,
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures managed_unique_tool_rule(rows@, selected)))]
+pub fn managed_unique_tool(rows: &[bool]) -> Option<usize> {
+    let mut found: Option<usize> = None;
+    let mut index = 0usize;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= rows@.len(),
+            match found {
+                None => forall |i: int| 0 <= i < index ==> !rows@[i],
+                Some(selected) => selected < index && rows@[selected as int]
+                    && forall |i: int| 0 <= i < index && i != selected ==> !rows@[i],
+            },
+        decreases rows@.len() - index,
+    ))]
+    while index < rows.len() {
+        if rows[index] {
+            if let Some(_previous) = found {
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! {
+                    assert(_previous < index && rows@[_previous as int] && rows@[index as int]);
+                    assert(exists |i: int, j: int| 0 <= i < j < rows@.len() && rows@[i] && rows@[j]);
+                }
+                return None;
+            }
+            found = Some(index);
+        }
+        index += 1;
+    }
+    found
 }
