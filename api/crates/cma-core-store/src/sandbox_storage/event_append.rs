@@ -12,8 +12,7 @@ use mongodb::ClientSession;
 
 pub mod rules;
 use rules::{
-    duplicate_write_among, event_batch, event_sequence, grant_event_admitted, EventBatch,
-    GrantEvent,
+    event_batch, event_sequence, grant_event_admitted, EventBatch, GrantEvent,
 };
 
 /// A refused append, or the driver error that decides whether the caller retries.
@@ -34,27 +33,46 @@ fn corrupt(error: String) -> EventAppendError {
     EventAppendError::Domain(SandboxStoreError::Corrupt(error))
 }
 
-// formal: core — Report a taken sequence for a duplicate key of a single, an ordered or a bulk write. | sandbox_storage::event_append::rules::duplicate_write_among
+// formal: blocked — Map a duplicate-only MongoDB failure to a taken sequence. | MongoDB driver error | cma_kit_mongo::transactions::is_duplicate_key applies duplicate_key to the original error; this call keeps the driver error on refusal. | mixed_append_errors_preserve_the_original_driver_reply
 fn append_error(error: mongodb::error::Error) -> EventAppendError {
-    use mongodb::error::ErrorKind;
-    let codes: Vec<i32> = match error.kind.as_ref() {
-        ErrorKind::InsertMany(batch) => batch
-            .write_errors
-            .iter()
-            .flatten()
-            .map(|write| write.code)
-            .collect(),
-        ErrorKind::BulkWrite(batch) => batch
-            .write_errors
-            .values()
-            .map(|write| write.code)
-            .collect(),
-        _ => Vec::new(),
-    };
-    if is_duplicate_key(&error) || duplicate_write_among(&codes) {
+    if is_duplicate_key(&error) {
         EventAppendError::Domain(SandboxStoreError::SequenceConflict)
     } else {
         EventAppendError::Driver(error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{append_error, EventAppendError};
+    use layer2_core::sandbox::store::SandboxStoreError;
+    use mongodb::{
+        bson::{self, doc},
+        error::{Error, ErrorKind},
+    };
+
+    #[test]
+    fn mixed_append_errors_preserve_the_original_driver_reply() {
+        let batch = |second_code| {
+            let insert_many = bson::deserialize_from_document(doc! {
+                "writeErrors": [
+                    {"index": 0_i32, "code": 11_000_i32, "errmsg": "duplicate"},
+                    {"index": 1_i32, "code": second_code, "errmsg": "other write"},
+                ],
+            })
+            .unwrap();
+            Error::from(ErrorKind::InsertMany(insert_many))
+        };
+        assert!(matches!(
+            append_error(batch(11_000)),
+            EventAppendError::Domain(SandboxStoreError::SequenceConflict)
+        ));
+        let mixed = batch(121);
+        let original = mixed.to_string();
+        let EventAppendError::Driver(driver) = append_error(mixed) else {
+            panic!("mixed write batch was treated as a taken sequence")
+        };
+        assert_eq!(driver.to_string(), original);
     }
 }
 

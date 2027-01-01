@@ -173,13 +173,6 @@ pub fn operation_schema_matches(observed: i64) -> bool {
     observed == crate::DOCUMENT_SCHEMA_VERSION
 }
 
-/// Only MongoDB's DuplicateKey code from a single write triggers a conflicting-row read.
-/// https://www.mongodb.com/docs/manual/reference/error-codes/
-#[cfg_attr(verus_keep_ghost, verus_spec(duplicate => ensures single_write_duplicate_rule(code, duplicate)))]
-pub fn single_write_duplicate_key(code: Option<i32>) -> bool {
-    matches!(code, Some(11_000))
-}
-
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct ClaimScope<'a> {

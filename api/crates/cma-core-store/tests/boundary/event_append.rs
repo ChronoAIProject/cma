@@ -1,6 +1,5 @@
 use cma_core_store::sandbox_storage::event_append::rules::{
-    duplicate_write_among, event_batch, event_sequence, grant_event_admitted, EventBatch,
-    GrantEvent,
+    event_batch, event_sequence, grant_event_admitted, EventBatch, GrantEvent,
 };
 
 #[test]
@@ -17,15 +16,6 @@ fn every_event_takes_the_next_unbroken_sequence() {
     assert_eq!(batch, [Some(41), Some(42), Some(43)]);
     assert_eq!(event_sequence(u64::MAX, 0), Some(u64::MAX));
     assert_eq!(event_sequence(u64::MAX, 1), None);
-}
-
-#[test]
-fn only_code_11000_reports_a_taken_sequence() {
-    assert!(duplicate_write_among(&[11_000]));
-    assert!(duplicate_write_among(&[112, 11_000, 251]));
-    for codes in [&[][..], &[112, 251], &[-11_000, 11_001, 0]] {
-        assert!(!duplicate_write_among(codes));
-    }
 }
 
 #[test]

@@ -356,6 +356,56 @@ fn driver_codes_keep_error_kind() {
 }
 
 #[test]
+fn only_code_11000_reports_a_taken_sequence() {
+    for (codes, has_concern, duplicate) in [
+        (&[][..], false, false),
+        (&[11_000][..], false, true),
+        (&[11_000, 11_000][..], false, true),
+        (&[11_000, 121][..], false, false),
+        (&[121, 11_000][..], false, false),
+        (&[112, 11_000, 251][..], false, false),
+        (&[112, 251][..], false, false),
+        (&[-11_000, 11_001, 0][..], false, false),
+        (&[11_000][..], true, false),
+        (&[][..], true, false),
+    ] {
+        let mut bulk = mongodb::error::BulkWriteError::default();
+        let mut indexed = Vec::new();
+        for (index, &code) in codes.iter().enumerate() {
+            let ErrorKind::Write(WriteFailure::WriteError(write)) = *write_error(code).kind else {
+                unreachable!()
+            };
+            bulk.write_errors.insert(index, write);
+            indexed.push(doc! {"index": index as i32, "code": code, "errmsg": "fixture"});
+        }
+        let mut insert = doc! {"writeErrors": indexed};
+        if has_concern {
+            let ErrorKind::Write(WriteFailure::WriteConcernError(concern)) =
+                *concern_error(64, &[]).kind
+            else {
+                unreachable!()
+            };
+            bulk.write_concern_errors.push(concern);
+            insert.insert("writeConcernError", doc! {
+                "code": 64_i32, "codeName": "WriteConcernFailed", "errmsg": "fixture",
+            });
+        }
+        let insert = bson::deserialize_from_document(insert).unwrap();
+        for error in [
+            Error::from(ErrorKind::InsertMany(insert)),
+            Error::from(ErrorKind::BulkWrite(bulk)),
+        ] {
+            assert_eq!(driver_code(&error), None);
+            assert_eq!(is_duplicate_key(&error), duplicate);
+            assert_eq!(is_confirmed_body_retry(&error), duplicate);
+        }
+    }
+
+    let missing = bson::deserialize_from_document(doc! {}).unwrap();
+    assert!(!is_duplicate_key(&ErrorKind::InsertMany(missing).into()));
+}
+
+#[test]
 fn unknown_commit_label_wins() {
     // Labels, body retry without a duplicate, body retry with a duplicate, commit failure
     for (labels, plain_retry, duplicate_retry, failure) in [

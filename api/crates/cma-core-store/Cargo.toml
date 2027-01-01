@@ -3849,7 +3849,6 @@ items = [
     "sandbox_storage::event_append::rules::EventBatch::Many",
     "sandbox_storage::event_append::rules::event_batch",
     "sandbox_storage::event_append::rules::event_sequence",
-    "sandbox_storage::event_append::rules::duplicate_write_among",
     "sandbox_storage::event_append::rules::GrantEvent",
     "sandbox_storage::event_append::rules::GrantEvent::AccessRevised",
     "sandbox_storage::event_append::rules::GrantEvent::Other",
