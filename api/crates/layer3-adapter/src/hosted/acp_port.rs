@@ -45,12 +45,28 @@ pub(super) type Socket = Box<dyn ConversationSocket>;
 type Sink = ingress::BridgeSink;
 type Pending = Shared<Mutex<ingress::identity::PendingCalls>>;
 
-#[path = "acp_shared_caller.rs"]
-pub(super) mod shared;
+pub(super) mod shared {
+    pub(in crate::hosted) use cma_sandbox_adapter::acp_shared_binding::Shared;
+    #[cfg(test)]
+    use crate::ingress_budget::{AdmissionRefusal, AllocationPlan, IngressClass, IngressOwnershipPolicy};
+    #[cfg(test)]
+    use std::sync::Arc;
+    #[cfg(test)]
+    mod tests {
+        include!("acp_shared_tests.rs");
+    }
+}
 use shared::Shared;
 
-#[path = "acp_mutex_caller.rs"]
-mod mutex;
+mod mutex {
+    pub(super) use cma_sandbox_adapter::acp_mutex_binding::BridgeMutex;
+    #[cfg(test)]
+    use crate::ingress_budget::{AdmissionRefusal, AllocationPlan, IngressClass, IngressOwnershipPolicy};
+    #[cfg(test)]
+    mod tests {
+        include!("acp_mutex_tests.rs");
+    }
+}
 use mutex::BridgeMutex as Mutex;
 
 #[path = "acp_declaration_bridge.rs"]
@@ -60,8 +76,7 @@ use declaration::validate_ready;
 #[path = "acp_ingress_caller.rs"]
 pub(in crate::hosted) mod ingress;
 
-#[path = "acp_watch_caller.rs"]
-mod progress;
+use cma_sandbox_adapter::acp_watch_binding as progress;
 
 #[path = "acp_port_settings_admitted.rs"]
 mod admitted_settings;

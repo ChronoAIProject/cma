@@ -485,3 +485,4 @@ pub use hosted::{deployment_adoption_policy, deployment_bridge, deployment_reque
 pub(crate) use cma_sandbox_contract::owner_protocol;
 
 pub use hosted::runtime_recovery_command;
+pub use hosted::{acp_mutex_binding, acp_shared_binding, acp_watch_binding, permission_state_binding};

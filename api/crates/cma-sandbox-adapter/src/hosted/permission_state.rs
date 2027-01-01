@@ -62,7 +62,7 @@ pub struct Entry<A> {
 }
 
 impl<A: PermissionRetentionAdmission> PermissionState<A> {
-    // formal: blocked — Retain the single process permission pool. | OnceLock and Tokio Semaphore | Reuse the same original 8 MiB pool and table limit. | hosted::permission_state::tests::isolated_permission_tables_share_the_original_process_pool
+    // formal: blocked — Retain the single process permission pool. | OnceLock and Tokio Semaphore | Reuse the same original 8 MiB pool and table limit. | hosted::permission_state_binding::tests::isolated_permission_tables_share_the_original_process_pool
     pub fn new(aggregate: Option<A::Aggregate>) -> Result<Self, A::Error> {
         static BUDGET: OnceLock<Arc<Semaphore>> = OnceLock::new();
         Self::with_budget(
@@ -74,7 +74,7 @@ impl<A: PermissionRetentionAdmission> PermissionState<A> {
         )
     }
 
-    // formal: blocked — Reserve the exact table layout before allocating its storage. | Tokio and allocator | Use the checked table size and preserve allocation order. | hosted::permission_state::tests::permission_refusal_and_last_replay_owner_preserve_aggregate_accounting
+    // formal: blocked — Reserve the exact table layout before allocating its storage. | Tokio and allocator | Use the checked table size and preserve allocation order. | hosted::permission_state_binding::tests::permission_refusal_and_last_replay_owner_preserve_aggregate_accounting
     fn with_budget(
         budget: Arc<Semaphore>,
         limit: usize,
@@ -95,7 +95,7 @@ impl<A: PermissionRetentionAdmission> PermissionState<A> {
     }
 
     /// Test-only entry point for the original isolated pool fixture.
-    // formal: blocked — Use the original explicit fixture budget. | Tokio semaphore and allocator | Forward the same budget and limit to the production admission path. | hosted::permission_state::tests::permission_refusal_and_last_replay_owner_preserve_aggregate_accounting
+    // formal: blocked — Use the original explicit fixture budget. | Tokio semaphore and allocator | Forward the same budget and limit to the production admission path. | hosted::permission_state_binding::tests::permission_refusal_and_last_replay_owner_preserve_aggregate_accounting
     #[cfg(any(test, feature = "test-support"))]
     pub fn with_test_budget(
         budget: Arc<Semaphore>,
@@ -117,7 +117,7 @@ impl<A: PermissionRetentionAdmission> PermissionState<A> {
         &self.budget
     }
 
-    // formal: blocked — Select only an entry of the current exact prompt scope and request identity. | Arc and iterator | Compare the actual scopes and request IDs with the checked predicate and retain the matching entry. | hosted::permission_state::tests::turn_scope_preserves_uncertain_retries_without_reusing_prior_permission
+    // formal: blocked — Select only an entry of the current exact prompt scope and request identity. | Arc and iterator | Compare the actual scopes and request IDs with the checked predicate and retain the matching entry. | hosted::permission_state_binding::tests::turn_scope_preserves_uncertain_retries_without_reusing_prior_permission
     pub fn get(&self, id: &str) -> Option<Arc<Entry<A>>> {
         self.entries
             .iter()
@@ -126,13 +126,13 @@ impl<A: PermissionRetentionAdmission> PermissionState<A> {
             .cloned()
     }
 
-    // formal: blocked — Begin the supplied original prompt without clearing retained records. | SHA-256 | Compute the original active scope and install it. | hosted::permission_state::tests::turn_scope_preserves_uncertain_retries_without_reusing_prior_permission
+    // formal: blocked — Begin the supplied original prompt without clearing retained records. | SHA-256 | Compute the original active scope and install it. | hosted::permission_state_binding::tests::turn_scope_preserves_uncertain_retries_without_reusing_prior_permission
     pub fn begin_prompt(&mut self, id: &str) {
         self.scope = prompt_scope(id, true);
         self.active_prompt = true;
     }
 
-    // formal: blocked — Complete only the original active prompt. | Existing prompt scope digest | Compare the actual stored scope and preserve the inactive branch before replacing the original scope. | hosted::permission_state::tests::turn_scope_preserves_uncertain_retries_without_reusing_prior_permission
+    // formal: blocked — Complete only the original active prompt. | Existing prompt scope digest | Compare the actual stored scope and preserve the inactive branch before replacing the original scope. | hosted::permission_state_binding::tests::turn_scope_preserves_uncertain_retries_without_reusing_prior_permission
     pub fn complete_prompt(&mut self, id: &str) {
         let matching = self.active_prompt.then(|| permission_scope_matches(&self.scope, &prompt_scope(id, true)));
         if !permission_finish_allowed(self.active_prompt, matching) {
@@ -144,7 +144,7 @@ impl<A: PermissionRetentionAdmission> PermissionState<A> {
         self.active_prompt = false;
     }
 
-    // formal: blocked — Retain the original bounded call, exact identity and complete option roster. | Serde, Wire roster validation and reservation | Reuse the retained match before validation, compute the complete exact charge before cloning and publish only after admission. | hosted::permission_state::tests::permission_refusal_and_last_replay_owner_preserve_aggregate_accounting
+    // formal: blocked — Retain the original bounded call, exact identity and complete option roster. | Serde, Wire roster validation and reservation | Reuse the retained match before validation, compute the complete exact charge before cloning and publish only after admission. | hosted::permission_state_binding::tests::permission_refusal_and_last_replay_owner_preserve_aggregate_accounting
     pub fn remember(
         &mut self,
         id: &str,
@@ -202,7 +202,7 @@ impl<A: PermissionRetentionAdmission> PermissionState<A> {
     }
 }
 
-// formal: blocked — Compute the original permission scope digest. | SHA-256 | Hash the fixed domain, actual active byte and exact prompt identifier in order. | hosted::permission_state::tests::turn_scope_preserves_uncertain_retries_without_reusing_prior_permission
+// formal: blocked — Compute the original permission scope digest. | SHA-256 | Hash the fixed domain, actual active byte and exact prompt identifier in order. | hosted::permission_state_binding::tests::turn_scope_preserves_uncertain_retries_without_reusing_prior_permission
 fn prompt_scope(id: &str, active: bool) -> [u8; 32] {
     let mut hash = Sha256::new();
     hash.update(b"cma-permission-scope-v1\0");
@@ -212,7 +212,7 @@ fn prompt_scope(id: &str, active: bool) -> [u8; 32] {
 }
 
 impl<A: PermissionRetentionAdmission> Entry<A> {
-    // formal: blocked — Retain only a selected answer and admit its storage before materializing it. | Atomic selection and typed answer reservation | Observe the actual intent and keep the original admission order. | hosted::permission_state::tests::actual_permission_reply_keeps_first_intent_and_preferred_choice
+    // formal: blocked — Retain only a selected answer and admit its storage before materializing it. | Atomic selection and typed answer reservation | Observe the actual intent and keep the original admission order. | hosted::permission_state_binding::tests::actual_permission_reply_keeps_first_intent_and_preferred_choice
     pub fn admitted_answer(&self, policy: &A::Policy) -> Result<Option<A::Answer>, A::Error> {
         if !permission_is_selected(self.selected.load(Ordering::SeqCst)) {
             return Ok(None);
@@ -220,7 +220,7 @@ impl<A: PermissionRetentionAdmission> Entry<A> {
         A::reserve_answer(policy, || self.answer().expect("selection never resets")).map(Some)
     }
 
-    // formal: blocked — Commit the first original permission intent once. | Atomic compare-and-exchange and typed decision | Project all three actual decisions and preserve the original first-writer rule, even when later choices disagree. | hosted::permission_state::tests::actual_permission_reply_keeps_first_intent_and_preferred_choice
+    // formal: blocked — Commit the first original permission intent once. | Atomic compare-and-exchange and typed decision | Project all three actual decisions and preserve the original first-writer rule, even when later choices disagree. | hosted::permission_state_binding::tests::actual_permission_reply_keeps_first_intent_and_preferred_choice
     pub fn select(&self, decision: PermissionDecision) {
         let intent = match decision {
             PermissionDecision::Allow => PermissionIntent::Allow,
@@ -234,7 +234,7 @@ impl<A: PermissionRetentionAdmission> Entry<A> {
             .compare_exchange(0, value, Ordering::SeqCst, Ordering::SeqCst);
     }
 
-    // formal: blocked — Return the original selected answer, or cancellation for an unavailable preference. | Atomic intent and ACP choice projection, Serde JSON | Forward the actual option tags to the checked complete priority scan, then preserve the original RPC id and choice. | hosted::permission_state::tests::actual_permission_reply_keeps_first_intent_and_preferred_choice
+    // formal: blocked — Return the original selected answer, or cancellation for an unavailable preference. | Atomic intent and ACP choice projection, Serde JSON | Forward the actual option tags to the checked complete priority scan, then preserve the original RPC id and choice. | hosted::permission_state_binding::tests::actual_permission_reply_keeps_first_intent_and_preferred_choice
     pub fn answer(&self) -> Option<serde_json::Value> {
         let selected = self.selected.load(Ordering::SeqCst);
         if !permission_is_selected(selected) {
@@ -260,7 +260,7 @@ impl<A: PermissionRetentionAdmission> Entry<A> {
     }
 }
 
-// formal: blocked — Validate the complete actual option roster. | ACP schema and borrowed option identifiers | Preserve the original maximum count and exact byte allowance for every option. | hosted::permission_state::tests::oversized_shapes_fail_without_spending_retention_capacity
+// formal: blocked — Validate the complete actual option roster. | ACP schema and borrowed option identifiers | Preserve the original maximum count and exact byte allowance for every option. | hosted::permission_state_binding::tests::oversized_shapes_fail_without_spending_retention_capacity
 pub fn validate<A: PermissionRetentionAdmission>(options: &[PermissionOption]) -> Result<(), A::Error> {
     cma_runtime_wire::hosted::permission_state::validate(options).map_err(|_| A::invalid())
 }

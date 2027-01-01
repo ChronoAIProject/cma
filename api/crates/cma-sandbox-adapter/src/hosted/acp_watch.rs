@@ -21,7 +21,7 @@ pub enum ProgressSender<T: Copy, A> {
 }
 
 impl<T: Copy, A: ProgressAdmission<T>> ProgressSender<T, A> {
-    // formal: blocked — Retain live admitted watch custody through construction. | Tokio and typed ingress watch | Select the original policy and admit before publishing the handle. | hosted::acp::ingress::watch_tests::observers_outlive_the_bridge_without_releasing_watch_storage
+    // formal: blocked — Retain live admitted watch custody through construction. | Tokio and typed ingress watch | Select the original policy and admit before publishing the handle. | hosted::acp_watch_binding::tests::actual_watch_keeps_admission_through_last_observer
     pub fn new(
         initial: T,
         policy: Option<&A::Policy>,
@@ -32,7 +32,7 @@ impl<T: Copy, A: ProgressAdmission<T>> ProgressSender<T, A> {
         }
     }
 
-    // formal: blocked — Update the same original watch sender. | Tokio watch sender | Replace the value once without changing its admitted storage. | hosted::acp::ingress::watch_tests::observers_outlive_the_bridge_without_releasing_watch_storage
+    // formal: blocked — Update the same original watch sender. | Tokio watch sender | Replace the value once without changing its admitted storage. | hosted::acp_watch_binding::tests::actual_watch_keeps_admission_through_last_observer
     pub fn send_replace(&self, value: T) {
         match self {
             Self::Legacy(sender) => {
@@ -42,7 +42,7 @@ impl<T: Copy, A: ProgressAdmission<T>> ProgressSender<T, A> {
         }
     }
 
-    // formal: blocked — Preserve the original change callback and notification. | Tokio watch sender | Dispatch the supplied closure to the held sender once. | hosted::acp::ingress::watch_tests::observers_outlive_the_bridge_without_releasing_watch_storage
+    // formal: blocked — Preserve the original change callback and notification. | Tokio watch sender | Dispatch the supplied closure to the held sender once. | hosted::acp_watch_binding::tests::actual_watch_keeps_admission_through_last_observer
     pub fn send_if_modified(&self, update: impl FnOnce(&mut T) -> bool) {
         match self {
             Self::Legacy(sender) => {
@@ -52,7 +52,7 @@ impl<T: Copy, A: ProgressAdmission<T>> ProgressSender<T, A> {
         }
     }
 
-    // formal: blocked — Return the matching observer with the original held receipt. | Tokio watch sender and typed ingress | Subscribe to the same sender and retain its admission through observation. | hosted::acp::ingress::watch_tests::observers_outlive_the_bridge_without_releasing_watch_storage
+    // formal: blocked — Return the matching observer with the original held receipt. | Tokio watch sender and typed ingress | Subscribe to the same sender and retain its admission through observation. | hosted::acp_watch_binding::tests::actual_watch_keeps_admission_through_last_observer
     pub fn observe(&self) -> A::Receiver {
         match self {
             Self::Legacy(sender) => A::legacy(sender.subscribe()),
@@ -60,7 +60,7 @@ impl<T: Copy, A: ProgressAdmission<T>> ProgressSender<T, A> {
         }
     }
 
-    // formal: blocked — Return an uncharged observer only from the legacy sender. | Tokio watch sender | Carry the actual optional legacy sender through the checked projection. | hosted::acp::ingress::watch_tests::observers_outlive_the_bridge_without_releasing_watch_storage
+    // formal: blocked — Return an uncharged observer only from the legacy sender. | Tokio watch sender | Carry the actual optional legacy sender through the checked projection. | hosted::acp_watch_binding::tests::actual_watch_keeps_admission_through_last_observer
     pub fn legacy_receiver(&self) -> Option<watch::Receiver<T>> {
         legacy_watch_receiver(match self {
             Self::Legacy(sender) => WatchReceiverSource::Legacy(sender),

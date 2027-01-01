@@ -333,3 +333,7 @@ pub use deployment_request_binding::RetainedStartupPolicyRequest;
 
 pub mod runtime_recovery_command;
 pub use runtime_recovery_command::RuntimeRecoveryCommand;
+pub mod acp_mutex_binding;
+pub mod acp_shared_binding;
+pub mod acp_watch_binding;
+pub mod permission_state_binding;

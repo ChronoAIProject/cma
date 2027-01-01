@@ -6331,3 +6331,15 @@ items = [
     "native::with_initial_native_home_readiness_recheck",
     "native::with_initial_relay_readiness_retry",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind the original hosted ACP container and watch admission to the canonical reservation types."
+items = [
+    "acp_mutex_binding", "acp_mutex_binding::BridgeMutex",
+    "acp_shared_binding", "acp_shared_binding::Shared",
+    "acp_watch_binding", "acp_watch_binding::WatchOwner", "acp_watch_binding::ProgressSender",
+    "permission_state_binding", "permission_state_binding::PermissionState", "permission_state_binding::Entry",
+    "permission_state_binding::RetainedPermissionStorage", "permission_state_binding::MAX_OPTION_BYTES",
+    "permission_state_binding::MAX_ENTRIES", "permission_state_binding::validate", "permission_state_binding::reply_plan",
+]

@@ -124,8 +124,7 @@ mod observation_retention;
 use cma_sandbox_adapter::hosted_output_json_budget_boundary as output_json_budget;
 #[cfg(test)]
 mod owner_forwarding_tests;
-#[path = "permission_state_caller.rs"]
-mod permission_state;
+use cma_sandbox_adapter::permission_state_binding as permission_state;
 #[path = "provider_backend_caller.rs"]
 mod provider_backend;
 #[path = "provider_endpoint_caller.rs"]

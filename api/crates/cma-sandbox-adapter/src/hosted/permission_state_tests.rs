@@ -122,6 +122,7 @@ fn oversized_shapes_fail_without_spending_retention_capacity() {
             PermissionOptionKind::AllowOnce,
         )],
     ] {
+        assert!(matches!(validate(&choices), Err(AdapterError::Rejected(_))));
         assert!(matches!(
             state.remember(&id, &serde_json::json!(1), &choices, false),
             Err(AdapterError::Rejected(_))
@@ -246,7 +247,7 @@ fn actual_permission_reply_keeps_first_intent_and_preferred_choice() {
 
 #[test]
 fn isolated_permission_tables_share_the_original_process_pool() {
-    const TEST: &str = "hosted::permission_state::tests::isolated_permission_tables_share_the_original_process_pool";
+    const TEST: &str = "hosted::permission_state_binding::tests::isolated_permission_tables_share_the_original_process_pool";
     if std::env::var_os("CMA_PERMISSION_POOL_CHILD").is_none() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", TEST, "--nocapture", "--test-threads=1"])
@@ -263,4 +264,32 @@ fn isolated_permission_tables_share_the_original_process_pool() {
     assert!(pool.available_permits() < 8 * 1024 * 1024);
     drop((first, second));
     assert_eq!(pool.available_permits(), 8 * 1024 * 1024);
+}
+
+#[test]
+fn reply_plan_preserves_the_original_allocation_manifest() {
+    let node = 11 * size_of::<(String, serde_json::Value)>() + 14 * size_of::<usize>();
+    let plan = reply_plan().unwrap();
+    assert_eq!(plan.requested_bytes(), 6 * node + 256 + MAX_OPTION_BYTES + 256 + cma_sandbox_contract::ingress_budget::sizing::shared_owner_bytes::<serde_json::Value>());
+    assert_eq!(plan.phase(), "permission control reply");
+}
+
+#[test]
+fn reply_admission_precedes_materialization() {
+    use cma_sandbox_contract::ingress_budget::ClassBounds;
+
+    let root = IngressBudget::new(1024 * 1024);
+    let floor = AllocationPlan::checked("permission fixture floor", &[64 * 1024]).unwrap();
+    let policy = IngressOwnershipPolicy::new(root.clone(), ClassBounds::new(root.capacity_bytes(), floor, floor).unwrap()).unwrap();
+    let control = policy.budget(IngressClass::Control);
+    let pressure = policy.admit(IngressClass::Control, AllocationPlan::checked("reply pressure", &[control.available_bytes()]).unwrap()).unwrap();
+    assert!(RetainedPermissionStorage::reserve_answer(&policy, || panic!("refused reply materialized")).is_err());
+    drop(pressure);
+    let answer = RetainedPermissionStorage::reserve_answer(&policy, || {
+        assert_eq!(root.reserved_work_bytes(), reply_plan().unwrap().requested_bytes());
+        serde_json::json!({"result": "accepted"})
+    }).unwrap();
+    assert_eq!(answer["result"], "accepted");
+    drop(answer);
+    root.assert_idle();
 }
