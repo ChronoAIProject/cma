@@ -1,0 +1,5 @@
+--- a/src/build_stamp_decision.rs
++++ b/src/build_stamp_decision.rs
+@@ -249,1 +249,1 @@
+-    let release = valid_revision && !valid_git && release_stamp_text_valid(version);
++    let release = false;

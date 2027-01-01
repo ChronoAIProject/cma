@@ -1,5 +1,5 @@
 use cma_agent_manager::{
-    admission_cohort_entries_valid, bot_father_plan, lemma_comma_count_matches_multiset,
+    admission_cohort_entries_valid, bot_father_plan, comma_count,
     public_owner_limit, split_admission_cohort,
     unsigned_value, BotFatherPlan,
 };
@@ -9,6 +9,23 @@ verus! {
 
 pub open spec fn name_byte(byte: u8) -> bool {
     48 <= byte <= 57 || 65 <= byte <= 90 || 97 <= byte <= 122 || byte == 95
+}
+
+proof fn lemma_comma_count_matches_multiset(bytes: Seq<u8>)
+    ensures comma_count(bytes) == bytes.to_multiset().count(44u8),
+    decreases bytes.len(),
+{
+    broadcast use vstd::multiset::group_multiset_axioms;
+    reveal_with_fuel(comma_count, 2);
+    if bytes.len() == 0 {
+        assert(bytes =~= Seq::<u8>::empty());
+        bytes.to_multiset_ensures();
+    } else {
+        let rest = bytes.drop_first();
+        lemma_comma_count_matches_multiset(rest);
+        assert(bytes =~= rest.insert(0, bytes[0]));
+        vstd::seq_lib::to_multiset_insert(rest, 0, bytes[0]);
+    }
 }
 
 pub fn check_comma_split(value: &str) {

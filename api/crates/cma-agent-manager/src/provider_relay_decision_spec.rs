@@ -1,3 +1,6 @@
+use crate::gateway_config_decision::gateway_origin_end_rule;
+use crate::process_endpoint_decision::process_https_endpoint_rule;
+
 verus! {
 
 pub open spec fn relay_hex(byte: u8) -> bool {
@@ -27,5 +30,15 @@ pub open spec fn relay_endpoint_rule(
 ) -> bool {
     valid == (source@ == canonical@ && source@ != upstream@
         && vstd::utf8::encode_utf8(upstream@) =~= public_origin + relay_suffix())
+}
+
+pub open spec fn relay_target_rule(
+    parts: &EndpointParts<'_>, source: &str, canonical: &str, upstream: &str,
+    origin: Seq<u8>, bindings: Seq<String>, valid: bool,
+) -> bool {
+    valid == (process_https_endpoint_rule(parts, true)
+        && (exists|end: usize| #[trigger] gateway_origin_end_rule(origin, end)
+            && relay_endpoint_rule(source, canonical, upstream, origin.take(end as int), true))
+        && relay_bindings_rule(bindings, true))
 }
 }
