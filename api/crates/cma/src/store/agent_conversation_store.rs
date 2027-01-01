@@ -29,7 +29,7 @@ mod checkpoint_tests;
 #[cfg(test)]
 pub(super) use checkpoint_tests::partial as partial_checkpoint;
 #[cfg(test)]
-use cma_core_store::agent_log_segments::conversation::conversation_logs;
+pub(super) use cma_core_store::agent_log_segments::conversation::conversation_logs;
 pub(super) use cma_core_store::agent_log_segments::conversation::ConversationReceipt;
 mod implementation;
 #[cfg(test)]

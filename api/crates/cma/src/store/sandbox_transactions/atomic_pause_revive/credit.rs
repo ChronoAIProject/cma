@@ -60,7 +60,7 @@ impl MongoSandboxStore {
         let (mut session, permit) = self
             .open_admitted_session(Some(&member), store_deadline(), "credit_pause")
             .await
-            .map_err(AdmittedOpenError::into_conflict)?;
+            .map_err(AdmittedOpenError::into_conflict::<SandboxStoreError>)?;
         let (progress, uncertain) = with_member_permit(permit, async {
             let scope = TransactionScope::start(&mut session)
                 .await

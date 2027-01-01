@@ -76,8 +76,7 @@ async fn hold_result(
 ) {
     control.hold_before_publish(claim, completion).await;
     let parent = store.core();
-    let parent = parent.suggestion_parent(&Source(store), claim, completion);
-    match parent.await {
+    match parent.suggestion_parent(&Source(store), claim, completion).await {
         Ok(Some(parent)) => {
             control
                 .hold_before_parent_fence(claim, completion, &parent)
