@@ -128,7 +128,7 @@ pub(super) fn admin_payload_digest(
     Ok(ingress_payload_digest(&bytes))
 }
 
-// formal: blocked — Read the 64 digits of a hash as 32 bytes. | u8::from_str_radix and std::str::from_utf8 | every other length and every other character is an error | store::warm_pools_v2::admin_ledger::tests::only_64_digits_are_read_as_a_hash
+// formal: blocked — Decode 64 input bytes as 32 successive two-byte radix-16 fields. | u8::from_str_radix and std::str::from_utf8 | Reject the length first, then preserve the first UTF-8 or radix failure. The radix parser accepts a leading plus before a single digit. | store::warm_pools_v2::admin_ledger::tests::only_64_digits_are_read_as_a_hash
 pub(super) fn hex_to_32_bytes(hex: &str) -> Result<[u8; 32], WarmPoolV2StoreError> {
     if hex.len() != 64 {
         return Err(WarmPoolV2StoreError::Invalid("payload_digest_len"));
@@ -284,6 +284,22 @@ mod tests {
             assert_eq!(usize::from(*byte), place * 8 + 7);
         }
         assert_eq!(hex_to_32_bytes(&digits.to_uppercase()).unwrap(), bytes);
+        let mut plus_bytes = bytes;
+        plus_bytes[0] = 10;
+        assert_eq!(
+            hex_to_32_bytes(&format!("+A{}", &digits[2..])).unwrap(),
+            plus_bytes,
+        );
+        for (input, field) in [
+            (digits[..62].to_owned(), "payload_digest_len"),
+            (format!("0é{}", &digits[3..]), "payload_digest_utf8"),
+            (format!("g{}", &digits[1..]), "payload_digest_hex"),
+        ] {
+            assert!(matches!(
+                hex_to_32_bytes(&input),
+                Err(WarmPoolV2StoreError::Invalid(actual)) if actual == field
+            ));
+        }
         for wrong in [
             String::new(),
             digits[..62].to_owned(),

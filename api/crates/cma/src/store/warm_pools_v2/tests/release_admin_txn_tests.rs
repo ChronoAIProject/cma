@@ -133,6 +133,16 @@ async fn lane_bootstrap_staging_preemption_promotion_and_expiry_work_atomically(
         seeded_b[0].release.active_image.as_deref(),
         Some("example.invalid/agent:v1")
     );
+    assert_eq!(
+        store.list_owned_lane_releases(&[900, 157]).await.unwrap(),
+        seeded_a,
+    );
+    assert_eq!(
+        store.list_owned_lane_releases(&[900]).await.unwrap(),
+        vec![seeded_a[1].clone()],
+    );
+    assert!(store.list_owned_lane_releases(&[42]).await.unwrap().is_empty());
+    assert!(store.list_owned_lane_releases(&[]).await.unwrap().is_empty());
 
     // Stage candidate v1, then preempt with candidate v2 -> v1 immediately moves to Draining.
     let s1 = store
