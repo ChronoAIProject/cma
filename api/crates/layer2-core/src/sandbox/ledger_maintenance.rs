@@ -8,8 +8,18 @@ use layer3_adapter::runtime_ledger_maintenance::{
 };
 use serde::{Deserialize, Serialize};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+#[path = "ledger_maintenance_validation.rs"]
+mod validation;
+#[cfg(verus_keep_ghost)]
+pub use validation::*;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const LEDGER_MAINTENANCE_FORMAT: &str = "ledger-maintenance-v1";
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LedgerMaintenancePhaseV1 {
@@ -68,31 +78,29 @@ pub struct LedgerMaintenanceRecordV1 {
 }
 
 impl LedgerMaintenanceRecordV1 {
-    // formal: core — Require every present ledger maintenance receipt to have a canonical digest. | cma_runtime_wire::runtime_ledger_maintenance::ledger_receipt_digests_valid
+    // formal: core — Validate the original maintenance record and require the receipts of its exact phase. | sandbox::ledger_maintenance::validation::ledger_maintenance_record_valid
     pub fn validate(&self) -> Result<(), LedgerMaintenanceRefusal> {
-        use LedgerMaintenancePhaseV1::*;
-        if self.format != LEDGER_MAINTENANCE_FORMAT
-            || self.binding.validate().is_err()
-            || !valid_sha256(&self.plan_sha256)
-            || self.record_revision == 0
-            || !ledger_receipt_digests_valid(&[
-                self.authority_receipt_sha256.as_deref(),
-                self.backup_receipt_sha256.as_deref(),
-                self.release_receipt_sha256.as_deref(),
-            ])
-            || (matches!(
-                self.phase,
-                Excluded | BackedUp | Applying | HeldVerified | Released | RestoreHeld
-            ) && self.authority_receipt_sha256.is_none())
-            || (matches!(
-                self.phase,
-                BackedUp | Applying | HeldVerified | Released | RestoreHeld
-            ) && self.backup_receipt_sha256.is_none())
-            || ((self.phase == Released) != self.release_receipt_sha256.is_some())
-        {
-            return Err(LedgerMaintenanceRefusal::InvalidEvidence);
+        if validation::ledger_maintenance_record_valid(
+            &validation::LedgerMaintenanceEvidence {
+                format: &self.format,
+                binding: &self.binding,
+                plan_sha256: &self.plan_sha256,
+                record_revision: self.record_revision,
+                phase: self.phase,
+                receipts: [
+                    self.authority_receipt_sha256.as_deref(),
+                    self.backup_receipt_sha256.as_deref(),
+                    self.release_receipt_sha256.as_deref(),
+                ],
+            },
+            |binding: &LedgerBindingV1| binding.validate().is_ok(),
+            valid_sha256,
+            |receipts| ledger_receipt_digests_valid(&receipts),
+        ) {
+            Ok(())
+        } else {
+            Err(LedgerMaintenanceRefusal::InvalidEvidence)
         }
-        Ok(())
     }
 }
 
