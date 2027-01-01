@@ -148,6 +148,8 @@ pub mod lifecycle_receipt_rules;
 pub mod lifecycle_route_rules;
 pub mod existing_sandbox_driver;
 pub mod existing_sandbox_rules;
+pub mod existing_workspace_agent_driver;
+pub mod existing_workspace_agent_rules;
 pub mod lifecycle_parent_progress;
 pub mod lifecycle_parent_wait;
 pub mod lifecycle_operation_driver;

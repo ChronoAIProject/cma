@@ -1743,3 +1743,5 @@ mod lifecycle_receipt_client;
 mod lifecycle_route_client;
 
 mod existing_sandbox_client;
+
+mod existing_workspace_agent_client;

@@ -1,0 +1,7 @@
+--- a/src/existing_workspace_agent_rules.rs
++++ b/src/existing_workspace_agent_rules.rs
+@@ -18,3 +18,3 @@
+     match recorded {
+-        Some(id) => WorkspaceAgentRoute::Read(id),
++        Some(_) => WorkspaceAgentRoute::Create,
+         None => WorkspaceAgentRoute::Create,

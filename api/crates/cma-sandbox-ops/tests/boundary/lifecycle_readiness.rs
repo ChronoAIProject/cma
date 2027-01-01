@@ -799,3 +799,112 @@ async fn existing_sandbox_preparation_keeps_mark_report_and_child_order() {
     .await;
     assert_eq!(refused, Err(Error::Refused(7)));
 }
+
+#[tokio::test]
+async fn existing_workspace_keeps_original_agent_path_and_order() {
+    use cma_sandbox_ops::existing_workspace_agent_driver::{
+        provision_existing_workspace_agent, ExistingWorkspaceAgentError,
+    };
+    use layer2_core::AgentId;
+    use std::{cell::RefCell, future::ready};
+
+    for recorded in [None, Some("recorded-agent"), Some("")] {
+        let trace = RefCell::new(Vec::new());
+        let result = provision_existing_workspace_agent(
+            (Some("sandbox"), "sandbox"),
+            recorded,
+            || {
+                trace.borrow_mut().push("sandbox");
+                ready(Ok::<_, u8>(()))
+            },
+            |(_, _, message)| {
+                trace.borrow_mut().push(message);
+                ready(Ok(()))
+            },
+            |id| {
+                assert_eq!(Some(id.as_str()), recorded);
+                trace.borrow_mut().push("read");
+                ready(Ok(id))
+            },
+            (
+                || {
+                    trace.borrow_mut().push("create");
+                    ready(Ok(AgentId("new-agent".into())))
+                },
+                |id| {
+                    assert_eq!(id.as_str(), "new-agent");
+                    trace.borrow_mut().push("record");
+                    ready(Ok(()))
+                },
+            ),
+            |id| {
+                assert_eq!(id.as_str(), recorded.unwrap_or("new-agent"));
+                trace.borrow_mut().push("wait");
+                ready(Ok(()))
+            },
+        )
+        .await;
+        assert_eq!(result, Ok(AgentId(recorded.unwrap_or("new-agent").into())));
+        let mut expected = vec![
+            "sandbox",
+            "Checking the selected Sandbox",
+            "Selected Sandbox is ready",
+            "Checking the selected workspace",
+            "Selected workspace is ready",
+            "Checking Agent key permissions",
+            "Agent inherits the existing Sandbox key permissions",
+            "Starting your Agent",
+        ];
+        if recorded.is_some() {
+            expected.push("read");
+        } else {
+            expected.extend(["create", "record"]);
+        }
+        expected.extend(["wait", "Your Agent is ready"]);
+        assert_eq!(trace.into_inner(), expected);
+    }
+    let refused = provision_existing_workspace_agent(
+        (Some("foreign"), "sandbox"),
+        Some("recorded-agent"),
+        || -> std::future::Ready<Result<(), u8>> { panic!("foreign parent must not mark") },
+        |_| ready(Ok(())),
+        |_| ready(Ok(AgentId("unused".into()))),
+        (|| ready(Ok(AgentId("unused".into()))), |_| ready(Ok(()))),
+        |_| ready(Ok(())),
+    )
+    .await;
+    assert_eq!(
+        refused,
+        Err(ExistingWorkspaceAgentError::OriginalSandboxChanged)
+    );
+}
+
+#[test]
+fn contextual_workspace_failure_keeps_original_error() {
+    use cma_sandbox_ops::existing_workspace_agent_rules::{
+        workspace_failure_route, WorkspaceFailureRoute as Route, WorkspaceServiceFailure as Input,
+    };
+    for (input, expected) in [
+        (Input::MissingWorkspace, Route::Forbidden),
+        (Input::MissingAgent, Route::Forbidden),
+        (
+            Input::WorkspaceNotReady("workspace"),
+            Route::Conflict("workspace"),
+        ),
+        (
+            Input::SandboxNotReady("sandbox"),
+            Route::Conflict("sandbox"),
+        ),
+        (Input::LimitReached("limit"), Route::Conflict("limit")),
+        (Input::Connection(36), Route::Connect(36)),
+        (Input::Other("external"), Route::Delegate("external")),
+    ] {
+        match (workspace_failure_route(input), expected) {
+            (Route::Forbidden, Route::Forbidden) => {}
+            (Route::Conflict(actual), Route::Conflict(expected))
+            | (Route::Delegate(actual), Route::Delegate(expected)) => assert_eq!(actual, expected),
+            (Route::Connect(actual), Route::Connect(expected)) => assert_eq!(actual, expected),
+            _ => panic!("unexpected contextual Workspace error projection"),
+        }
+    }
+}

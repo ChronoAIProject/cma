@@ -1,0 +1,6 @@
+--- a/src/existing_workspace_agent_rules_spec.rs
++++ b/src/existing_workspace_agent_rules_spec.rs
+@@ -6,2 +6,3 @@
+         (Some(id), WorkspaceAgentRoute::Read(target)) => target@ == id@,
++        (Some(id), WorkspaceAgentRoute::Create) => id@ == ""@,
+         _ => false,
