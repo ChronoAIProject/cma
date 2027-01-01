@@ -3,7 +3,13 @@ use cma_sandbox_ops::agent_worker::{
 };
 use layer2_core::{
     agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope, PROTOCOL_VERSION},
-    sandbox::store::{AgentWorkDiscovery, AgentWorkerStore, SandboxStoreError, StartupWorkFilter},
+    sandbox::{
+        store::{
+            AgentConnectionRecoveryCandidate, AgentWorkDiscovery, AgentWorkMutation,
+            AgentWorkerStore, SandboxStoreError, StartupWorkFilter,
+        },
+        Agent, Page, PageRequest,
+    },
     sandbox_shard_id, AgentId, SandboxId,
 };
 use std::{collections::BTreeSet, future::ready, sync::Mutex, time::SystemTime};
@@ -75,6 +81,36 @@ struct RecordingStore {
 
 #[async_trait::async_trait]
 impl AgentWorkerStore for RecordingStore {
+    async fn live_agent_connections(
+        &self,
+        _: &PageRequest,
+    ) -> Result<Page<AgentConnectionRecoveryCandidate>, SandboxStoreError> {
+        panic!("scoped startup does not discover live connections")
+    }
+
+    async fn due_agent_work_filtered(
+        &self,
+        _: &str,
+        _: u16,
+        _: AgentWorkDiscovery<'_>,
+    ) -> Result<Vec<AgentId>, SandboxStoreError> {
+        panic!("scoped startup does not read unscoped work")
+    }
+
+    async fn claim_agent_work(
+        &self,
+        _: &AgentId,
+        _: &str,
+        _: String,
+        _: String,
+    ) -> Result<Option<Agent>, SandboxStoreError> {
+        panic!("discovery does not claim work")
+    }
+
+    async fn commit_agent_work(&self, _: AgentWorkMutation) -> Result<(), SandboxStoreError> {
+        panic!("discovery does not publish work")
+    }
+
     async fn due_in(
         &self,
         scope: &WorkScope<'_>,
