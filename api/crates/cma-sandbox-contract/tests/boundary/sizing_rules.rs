@@ -182,7 +182,10 @@ fn installed_class_bounds_refuse_a_changed_floor_or_attachment_limit() {
 
 #[test]
 fn scope_extension_preserves_layout_first_and_original_overflow_phase() {
-    use cma_sandbox_contract::ingress_budget::sizing_rules::scope_extension_storage;
+    use cma_sandbox_contract::ingress_budget::{
+        sizing_rules::scope_extension_storage, AdmissionRefusal, AllocationPlan, ClassBounds,
+        IngressBudget, IngressClass, IngressOwnershipPolicy, IngressWorkScope,
+    };
 
     assert_eq!(
         scope_extension_storage(false, "extra", usize::MAX, 5, 13),
@@ -196,4 +199,20 @@ fn scope_extension_preserves_layout_first_and_original_overflow_phase() {
         scope_extension_storage(true, "extra", usize::MAX, 5, 13),
         Err("extra"),
     );
+    let root = IngressBudget::new(8192);
+    let floor = AllocationPlan::checked("resident floor", &[64]).unwrap();
+    let bounds = ClassBounds::new(root.capacity_bytes(), floor, floor).unwrap();
+    let policy = IngressOwnershipPolicy::new_admitted(root, bounds).unwrap();
+    let scope = IngressWorkScope::new(policy.admit(IngressClass::Data, floor).unwrap());
+    let original = scope.requested_bytes();
+    let too_large = AllocationPlan::checked("extra", &[u32::MAX as usize]).unwrap();
+    assert_eq!(
+        scope.admit_extra(&policy, IngressClass::Data, too_large),
+        Err(AdmissionRefusal::InvalidPlan { phase: "extra" }),
+    );
+    assert_eq!(scope.requested_bytes(), original);
+    let payload = AllocationPlan::checked("extra", &[21]).unwrap();
+    scope.admit_extra(&policy, IngressClass::Data, payload).unwrap();
+    assert!(scope.requested_bytes() > original + 21);
+
 }
