@@ -6,18 +6,14 @@
 //! references the same connection.
 
 use super::*;
+use cma_core_store::outbox_authority_storage::{self as evidence, HeldDebtClaim};
 use cma_sandbox_ops::outbox_authority_rules::{
     channel_route_identity, outbox_checkpoint_action, outbox_home_fenced, CleanupCheckpointAction,
 };
+use cma_sandbox_ops::outbox_custody_rules::custody_write_matched;
 
-use futures_util::StreamExt as _;
 use layer3_adapter::agent_sandbox::NativePoolCleanup;
 use mongodb::bson;
-
-/// Sandbox states that can never allocate or adopt a home again.
-/// `SandboxStatus::transition` admits no edge from them back to a provisioning
-/// or running state, so the fence lasts after the read.
-const CHECKPOINTS: &str = "home_cleanup_checkpoints";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HomeAllocationFence {
@@ -36,6 +32,9 @@ pub(crate) enum CleanupCheckpoint {
 }
 
 impl OutboxDebtStore {
+    /// A Failed, Retiring or Retired Sandbox can never allocate or adopt a home
+    /// again. `SandboxStatus::transition` admits no edge from them back to a
+    /// provisioning or running state, so the fence lasts after the read.
     pub(crate) async fn home_allocation_fence(
         &self,
         sandbox_id: &str,
@@ -44,11 +43,8 @@ impl OutboxDebtStore {
         if owner.as_str() == layer2_core::warm_pool::SYSTEM_WARM_POOL_OWNER_ID {
             return self.prepared_home_allocation_fence(sandbox_id).await;
         }
-        let Some(row) = self
-            .sandboxes
-            .find_one(doc! {"_id": sandbox_id, "owner": owner.as_str()})
-            .projection(doc! {"status": 1})
-            .await?
+        let Some(row) =
+            evidence::read_sandbox_status(&self.sandboxes, sandbox_id, owner.as_str()).await?
         else {
             return Ok(HomeAllocationFence::Missing);
         };
@@ -71,10 +67,15 @@ impl OutboxDebtStore {
     ) -> Result<CleanupCheckpoint, WriterError> {
         nonempty(effect)?;
         let claimed = claim_filter(claim)?;
-        let Some(row) = self.rows.find_one(claimed.clone()).await? else {
+        let Some(row) = evidence::read_held_debt(&self.rows, claimed.clone()).await? else {
             return Ok(CleanupCheckpoint::ClaimLost);
         };
-        let stored = stored_checkpoint(&row, effect)?;
+        let stored = evidence::stored_cleanup_plan(
+            &row,
+            effect,
+            |entry| string(entry, "effect"),
+            decode::<NativePoolCleanup>,
+        )?;
         let action = outbox_checkpoint_action(
             stored
                 .as_ref()
@@ -92,27 +93,10 @@ impl OutboxDebtStore {
             CleanupCheckpointAction::Insert | CleanupCheckpointAction::Replace => (),
         }
         let plan = encode(observed)?;
-        let mut filter = claimed;
-        let mut change = Document::new();
-        let operator = match stored {
-            Some(stored) => {
-                filter.insert(
-                    CHECKPOINTS,
-                    doc! {"$elemMatch": {"effect": effect, "plan": encode(&stored)?}},
-                );
-                change.insert(format!("{CHECKPOINTS}.$.plan"), plan);
-                "$set"
-            }
-            None => {
-                filter.insert(format!("{CHECKPOINTS}.effect"), doc! {"$ne": effect});
-                change.insert(CHECKPOINTS, doc! {"effect": effect, "plan": plan});
-                "$push"
-            }
-        };
-        let mut update = Document::new();
-        update.insert(operator, change);
-        let changed = self.rows.update_one(filter, update).await?;
-        Ok(if changed.matched_count == 1 {
+        let stored = stored.as_ref().map(encode).transpose()?;
+        let (filter, update) = evidence::cleanup_plan_write(claimed, effect, stored, plan);
+        let matched = evidence::write_held_debt(&self.rows, filter, update).await?;
+        Ok(if custody_write_matched(matched) {
             CleanupCheckpoint::Durable(Box::new(observed.clone()))
         } else {
             CleanupCheckpoint::ClaimLost
@@ -126,45 +110,13 @@ fn claim_filter(claim: &ClaimToken) -> Result<Document, WriterError> {
         .get("claim")
         .cloned()
         .ok_or(WriterError::Invalid("missing acquired claim"))?;
-    Ok(doc! {
-        "_id": &claim.debt_key, "status": PENDING.as_str(),
-        "claim_revision": signed(claim.revision)?,
-        "claim.member": &claim.member,
-        "claim.expires_at_ms": claim.expires_at_ms,
-        "$expr": {"$and": [
-            {"$eq": ["$claim", {"$literal": acquired}]},
-            {"$gt": ["$claim.expires_at_ms", {"$toLong": "$$NOW"}]},
-        ]},
-    })
-}
-
-fn stored_checkpoint(
-    row: &Document,
-    effect: &str,
-) -> Result<Option<NativePoolCleanup>, WriterError> {
-    let Some(entries) = row.get(CHECKPOINTS) else {
-        return Ok(None);
-    };
-    let entries = entries
-        .as_array()
-        .ok_or(WriterError::Invalid("home cleanup checkpoints"))?;
-    let mut found = None;
-    for entry in entries {
-        let entry = entry
-            .as_document()
-            .ok_or(WriterError::Invalid("home cleanup checkpoint"))?;
-        if string(entry, "effect")? != effect {
-            continue;
-        }
-        if found.is_some() {
-            return Err(WriterError::Invalid("duplicate home cleanup checkpoint"));
-        }
-        let plan = entry
-            .get_document("plan")
-            .map_err(|_| WriterError::Invalid("home cleanup plan"))?;
-        found = Some(decode(plan)?);
-    }
-    Ok(found)
+    Ok(evidence::held_claim_filter(HeldDebtClaim {
+        debt_key: &claim.debt_key,
+        revision: signed(claim.revision)?,
+        member: &claim.member,
+        expires_at_ms: claim.expires_at_ms,
+        acquired,
+    }))
 }
 
 /// One stored Bot route that a channel debt names, read without a session.
@@ -198,24 +150,15 @@ impl ChannelRouteStore {
         owner: &SubjectId,
         target: &UnbindTarget,
     ) -> Result<Option<StoredChannelRoute>, WriterError> {
-        let mut rows = self
-            .bots
-            .find(doc! {
-                "owner": owner.as_str(),
-                "bot.request.connection_ref": &target.connection_ref,
-                "bot.resources.channel.channel_id": &target.channel_id,
-                "bot.resources.channel.binding_id": &target.binding_id,
-            })
-            .limit(2)
-            .await?;
-        let mut found = None;
-        while let Some(row) = rows.next().await.transpose()? {
-            if found.is_some() {
-                return Err(WriterError::Invalid("duplicate stored channel route"));
-            }
-            found = Some(row);
-        }
-        let Some(row) = found else {
+        let Some(row) = evidence::read_channel_bot(
+            &self.bots,
+            owner.as_str(),
+            &target.connection_ref,
+            &target.channel_id,
+            &target.binding_id,
+        )
+        .await?
+        else {
             return Ok(None);
         };
         let bot: layer2_core::bots::Bot = bson::deserialize_from_bson(
@@ -253,17 +196,12 @@ impl ChannelRouteStore {
         connection_ref: &str,
         retiring_bindings: &[String],
     ) -> Result<bool, WriterError> {
-        Ok(self
-            .bots
-            .find_one(doc! {
-                "owner": owner.as_str(),
-                "deleted": false,
-                "bot.state": {"$ne": "deleted"},
-                "bot.request.connection_ref": connection_ref,
-                "bot.resources.channel.binding_id": {"$nin": retiring_bindings.to_vec()},
-            })
-            .projection(doc! {"_id": 1})
-            .await?
-            .is_some())
+        evidence::connection_shared(
+            &self.bots,
+            owner.as_str(),
+            connection_ref,
+            retiring_bindings,
+        )
+        .await
     }
 }
