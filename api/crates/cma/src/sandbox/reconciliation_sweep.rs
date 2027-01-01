@@ -165,10 +165,6 @@ impl Sweep {
         }
     }
 
-    fn is_binding_phase(&self) -> bool {
-        matches!(self.phase, Phase::Inventory | Phase::Authority)
-    }
-
     async fn step(
         &mut self,
         reconciler: &SandboxReconciler,

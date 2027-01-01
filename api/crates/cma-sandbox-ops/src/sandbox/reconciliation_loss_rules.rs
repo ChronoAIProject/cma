@@ -347,3 +347,42 @@ pub fn orphan_custody_read<Page, Error>(
         Err(OrphanCustodyFailure::Other(error)) => Err(error),
     }
 }
+
+// Rule — A binding pass visits only the original Inventory and Authority phases.
+#[cfg_attr(verus_keep_ghost, verus_spec(binding => ensures reconciliation_binding_phase_rule(phase, binding)))]
+pub fn reconciliation_binding_phase(phase: crate::rules::Phase) -> bool {
+    matches!(
+        phase,
+        crate::rules::Phase::Inventory | crate::rules::Phase::Authority
+    )
+}
+
+// Rule — Only a retained tail step queues a new binding refresh before it waits.
+#[cfg_attr(verus_keep_ghost, verus_spec(queue => ensures reconciliation_queue_refresh_rule(refreshing, phase, queue)))]
+pub fn reconciliation_queue_refresh(refreshing: bool, phase: crate::rules::Phase) -> bool {
+    !refreshing && !reconciliation_binding_phase(phase)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct ReconciliationRefreshFinish {
+    pub clear_refresh: bool,
+    pub complete: bool,
+}
+
+// Rule — Clear a refresh after its binding phases and complete the sweep only with no remaining refresh.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reconciliation_refresh_finish_rule(refresh, sweep, result)))]
+pub fn reconciliation_refresh_finish(
+    refresh: Option<crate::rules::Phase>,
+    sweep: crate::rules::Phase,
+) -> ReconciliationRefreshFinish {
+    let clear_refresh = match refresh {
+        Some(phase) => !reconciliation_binding_phase(phase),
+        None => false,
+    };
+    ReconciliationRefreshFinish {
+        clear_refresh,
+        complete: (refresh.is_none() || clear_refresh)
+            && matches!(sweep, crate::rules::Phase::Complete),
+    }
+}

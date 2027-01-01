@@ -207,4 +207,32 @@ pub fn check_orphan_custody_read_rule(page: u64, error: u64) {
     assert(readable == Ok(Some(page)) && corrupt == Ok(None) && unavailable == Err(error)); // checks orphan_custody_read_rule with reconciliation_loss_client::check_orphan_custody_read_rule in reconciliation_loss::custody_read_checks_the_live_claim_only_for_a_readable_page
 }
 
+pub fn check_reconciliation_binding_phase_rule() {
+    use cma_sandbox_ops::rules::Phase;
+
+    let inventory = reconciliation_binding_phase(Phase::Inventory);
+    let binding = reconciliation_binding_phase(Phase::Authority);
+    let orphan = reconciliation_binding_phase(Phase::OrphanInventory);
+    assert(inventory && binding && !orphan); // checks reconciliation_binding_phase_rule with reconciliation_loss_client::check_reconciliation_binding_phase_rule in reconciliation_loss::binding_refresh_precedes_retained_tail_and_completion
+}
+
+pub fn check_reconciliation_queue_refresh_rule() {
+    use cma_sandbox_ops::rules::Phase;
+
+    let tail = reconciliation_queue_refresh(false, Phase::Runtimes);
+    let binding = reconciliation_queue_refresh(false, Phase::Authority);
+    let refreshing = reconciliation_queue_refresh(true, Phase::Runtimes);
+    assert(tail && !binding && !refreshing); // checks reconciliation_queue_refresh_rule with reconciliation_loss_client::check_reconciliation_queue_refresh_rule in reconciliation_loss::binding_refresh_precedes_retained_tail_and_completion
+}
+
+pub fn check_reconciliation_refresh_finish_rule() {
+    use cma_sandbox_ops::rules::Phase;
+
+    let pending = reconciliation_refresh_finish(Some(Phase::Authority), Phase::Complete);
+    let resume_tail = reconciliation_refresh_finish(Some(Phase::OrphanInventory), Phase::Runtimes);
+    let completed = reconciliation_refresh_finish(Some(Phase::OrphanInventory), Phase::Complete);
+    let no_refresh = reconciliation_refresh_finish(None, Phase::Complete);
+    assert(!pending.clear_refresh && !pending.complete && resume_tail.clear_refresh && !resume_tail.complete && completed.clear_refresh && completed.complete && !no_refresh.clear_refresh && no_refresh.complete); // checks reconciliation_refresh_finish_rule with reconciliation_loss_client::check_reconciliation_refresh_finish_rule in reconciliation_loss::binding_refresh_precedes_retained_tail_and_completion
+}
+
 }

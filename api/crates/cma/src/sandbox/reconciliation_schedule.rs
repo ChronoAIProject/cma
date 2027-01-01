@@ -5,9 +5,9 @@ use cma_sandbox_ops::sandbox::reconciliation_loss_observation::{
 };
 use cma_sandbox_ops::sandbox::reconciliation_loss_rules::{
     binding_page_action, orphan_custody_page_end, reconciliation_entry, reconciliation_orphan_fence,
-    reconciliation_orphan_member, reconciliation_placement_matches, reconciliation_rank_zero,
-    reconciliation_step_deadline, reconciliation_unscoped_orphan, BindingPageAction,
-    ReconciliationEntry,
+    reconciliation_orphan_member, reconciliation_placement_matches, reconciliation_queue_refresh,
+    reconciliation_rank_zero, reconciliation_refresh_finish, reconciliation_step_deadline,
+    reconciliation_unscoped_orphan, BindingPageAction, ReconciliationEntry,
 };
 use std::sync::Arc;
 
@@ -293,7 +293,7 @@ impl SandboxReconciler {
             if view.as_ref().map(|view| view.placement_revision()) != placement_revision {
                 break false;
             }
-            if !refreshing && !current.is_binding_phase() {
+            if reconciliation_queue_refresh(refreshing, current.phase) {
                 // Set before awaiting, so errors, deadlines and outer cancellation
                 // cannot strand future binding work behind this retained item.
                 *refresh_required = true;
@@ -336,14 +336,16 @@ impl SandboxReconciler {
                     ));
                 }
             }
-            if refreshing && !current.is_binding_phase() {
+            let refresh = refreshing.then_some(current.phase);
+            let finish = reconciliation_refresh_finish(refresh, sweep.phase);
+            if finish.clear_refresh {
                 // A refresh stops after all bindings. It never performs cleanup.
                 // If this consumes the slice, the next invocation gives the
                 // retained tail its opportunity instead of refreshing again.
                 *binding_refresh = None;
                 *refresh_required = false;
             }
-            if binding_refresh.is_none() && sweep.phase == Phase::Complete {
+            if finish.complete {
                 break true;
             }
             if started.elapsed() >= SLICE {

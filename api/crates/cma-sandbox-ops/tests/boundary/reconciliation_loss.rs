@@ -2063,3 +2063,55 @@ async fn custody_read_checks_the_live_claim_only_for_a_readable_page() {
         assert_eq!(effects.take(), ["page", "claim"]);
     }
 }
+
+#[test]
+fn binding_refresh_precedes_retained_tail_and_completion() {
+    use cma_sandbox_ops::{
+        rules::Phase,
+        sandbox::reconciliation_loss_rules::{
+            reconciliation_binding_phase, reconciliation_queue_refresh,
+            reconciliation_refresh_finish, ReconciliationRefreshFinish,
+        },
+    };
+
+    for (phase, binding) in [
+        (Phase::Inventory, true),
+        (Phase::Authority, true),
+        (Phase::OrphanInventory, false),
+        (Phase::OrphanAuthority, false),
+        (Phase::Runtimes, false),
+        (Phase::HomeInventory, false),
+        (Phase::PlatformSpend, false),
+        (Phase::Policy, false),
+        (Phase::Candidates, false),
+        (Phase::Profiles, false),
+        (Phase::ManualUpdate, false),
+        (Phase::IdlePause, false),
+        (Phase::Complete, false),
+    ] {
+        assert_eq!(reconciliation_binding_phase(phase), binding);
+        assert_eq!(reconciliation_queue_refresh(false, phase), !binding);
+        assert!(!reconciliation_queue_refresh(true, phase));
+        assert_eq!(
+            reconciliation_refresh_finish(Some(phase), Phase::Complete),
+            ReconciliationRefreshFinish {
+                clear_refresh: !binding,
+                complete: !binding
+            }
+        );
+        assert_eq!(
+            reconciliation_refresh_finish(Some(phase), Phase::Runtimes),
+            ReconciliationRefreshFinish {
+                clear_refresh: !binding,
+                complete: false
+            }
+        );
+    }
+    assert_eq!(
+        reconciliation_refresh_finish(None, Phase::Complete),
+        ReconciliationRefreshFinish {
+            clear_refresh: false,
+            complete: true
+        }
+    );
+}

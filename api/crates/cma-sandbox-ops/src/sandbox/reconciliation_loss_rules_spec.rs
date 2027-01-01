@@ -195,4 +195,24 @@ pub open spec fn orphan_custody_read_rule<Page, Error>(
     }
 }
 
+pub open spec fn reconciliation_binding_phase_rule(phase: crate::rules::Phase, binding: bool) -> bool {
+    binding <==> phase == crate::rules::Phase::Inventory || phase == crate::rules::Phase::Authority
+}
+
+pub open spec fn reconciliation_queue_refresh_rule(
+    refreshing: bool, phase: crate::rules::Phase, queue: bool,
+) -> bool {
+    queue <==> !refreshing && phase != crate::rules::Phase::Inventory && phase != crate::rules::Phase::Authority
+}
+
+pub open spec fn reconciliation_refresh_finish_rule(
+    refresh: Option<crate::rules::Phase>, sweep: crate::rules::Phase,
+    result: ReconciliationRefreshFinish,
+) -> bool {
+    let pending = refresh == Some(crate::rules::Phase::Inventory)
+        || refresh == Some(crate::rules::Phase::Authority);
+    &&& (result.clear_refresh <==> refresh is Some && !pending)
+    &&& (result.complete <==> sweep == crate::rules::Phase::Complete && !pending)
+}
+
 }
