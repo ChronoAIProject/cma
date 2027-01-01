@@ -186,7 +186,7 @@ impl MongoSandboxStore {
         let stopped_proof = stopped
             .map(bson::serialize_to_bson)
             .transpose()
-            .map_err(|error| corrupt(error.to_string()))?;
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let mut session = self.client.start_session().await.map_err(db_unavailable)?;
         start_transaction(&mut session)
             .await

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::store::agent_receiver_pause::RevivePauseProof;
+use crate::store::sandbox_transactions::ApplyError as LifecycleError;
 use crate::store::work_claim_authority::workspace_claim;
 use cma_operation_runner::workspace::displacement::{
     workspace_displacement, WorkspaceDisplacement, WorkspaceRuntimePin,
@@ -96,9 +97,9 @@ pub(in crate::store) async fn retain_pause(
     session: &mut ClientSession,
     parent: &Sandbox,
     proof: RevivePauseProof,
-) -> Result<(), ApplyError> {
+) -> Result<(), LifecycleError> {
     let stop =
-        paused_runtime(parent, proof).ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
+        paused_runtime(parent, proof).ok_or(LifecycleError::Domain(SandboxStoreError::Conflict))?;
     retain_stop(store, session, parent, stop).await
 }
 
@@ -110,8 +111,8 @@ pub(in crate::store) async fn retain_runtime_loss(
     lease: &ActiveOpLease,
     predecessor: &layer3_adapter::RetainedStartupPolicyPredecessor,
     permit: &layer3_adapter::RuntimeTransitionPermit,
-) -> Result<(), ApplyError> {
-    let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
+) -> Result<(), LifecycleError> {
+    let conflict = || LifecycleError::Domain(SandboxStoreError::Conflict);
     let binding = parent.retained_runtime_binding().ok_or_else(conflict)?;
     let home = parent.retained_home_recovery().ok_or_else(conflict)?;
     let boot = binding
@@ -157,11 +158,11 @@ async fn retain_stop(
     session: &mut ClientSession,
     parent: &Sandbox,
     stop: RuntimeStop,
-) -> Result<(), ApplyError> {
+) -> Result<(), LifecycleError> {
     let generation = signed(stop.runtime.generation, "stopped Runtime generation")
-        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?;
+        .map_err(|error| LifecycleError::Domain(SandboxStoreError::Corrupt(error)))?;
     let encoded =
-        bson::serialize_to_bson(&stop).map_err(|error| ApplyError::Domain(corrupt(error)))?;
+        bson::serialize_to_bson(&stop).map_err(|error| LifecycleError::Domain(corrupt(error)))?;
     store
         .workspaces
         .update_many(
@@ -194,7 +195,7 @@ async fn retain_stop(
         )
         .session(session)
         .await
-        .map_err(ApplyError::Driver)?;
+        .map_err(LifecycleError::Driver)?;
     Ok(())
 }
 
