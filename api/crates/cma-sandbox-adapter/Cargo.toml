@@ -6369,3 +6369,21 @@ items = [
     "stale_turn::UNWRITTEN_VERSION",
     "stale_turn::valid_image_digests",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Scope a failed receiver exchange and retain only its first eligible authority-bound observation."
+items = [
+    "receiver_failure", "receiver_failure::ChallengeRefusal", "receiver_failure::RetirementReceiver",
+    "receiver_failure::EligibleReceiverFailure", "receiver_failure::EligibleReceiverFailure::attempt_id",
+    "receiver_failure::EligibleReceiverFailure::receiver", "receiver_failure::EligibleReceiverFailure::refusal",
+    "receiver_failure::ObservedFailure", "receiver_failure::ObservedFailure::into_receiver",
+    "receiver_failure::ReceiverFailureCapture", "receiver_failure::ReceiverFailureCapture::sealed",
+    "receiver_failure::capture", "receiver_failure::capture_attempt", "receiver_failure::observe",
+    "receiver_failure_rules", "receiver_failure_rules::CaptureRoutes",
+    "receiver_failure_rules::CaptureRoutes::capturing", "receiver_failure_rules::CaptureRoutes::observing",
+    "receiver_failure_rules::ConnectionObservation", "receiver_failure_rules::ConnectionObservation::Refused",
+    "receiver_failure_rules::ConnectionObservation::Reset", "receiver_failure_rules::ConnectionObservation::Timeout",
+    "receiver_failure_rules::ConnectionObservation::Other", "receiver_failure_rules::capture_routes",
+    "receiver_failure_rules::receiver_connection_lost", "receiver_failure_rules::capture_authority_current",
+]

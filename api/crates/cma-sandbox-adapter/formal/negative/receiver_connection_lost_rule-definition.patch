@@ -1,0 +1,7 @@
+--- a/src/receiver_failure_rules_spec.rs
++++ b/src/receiver_failure_rules_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn receiver_connection_lost_rule(observed: ConnectionObservation) -> bool {
+-    !(observed is Other)
++    observed is Refused || observed is Reset
+ }

@@ -1,0 +1,7 @@
+--- a/src/receiver_failure_rules.rs
++++ b/src/receiver_failure_rules.rs
+@@ -14,3 +14,3 @@
+ pub fn capture_routes(routes: CaptureRoutes) -> bool {
+-    routes.capturing || routes.observing
++    routes.capturing
+ }

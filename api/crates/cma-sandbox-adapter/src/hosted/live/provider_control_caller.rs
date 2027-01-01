@@ -125,7 +125,7 @@ impl ProviderHostedControlTransport {
                     http::Method::POST,
                     endpoint.control()?,
                     body,
-                    crate::runtime_startup_policy::MAX_RUNTIME_STARTUP_POLICY_STATUS_BYTES,
+                    cma_runtime_wire::runtime_startup_policy::MAX_RUNTIME_STARTUP_POLICY_STATUS_BYTES,
                     (
                         native_pool::NativeHttpLane::Status,
                         RuntimeWorkloadClass::Ordinary,

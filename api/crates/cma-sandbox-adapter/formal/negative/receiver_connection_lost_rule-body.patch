@@ -1,0 +1,6 @@
+--- a/src/receiver_failure_rules.rs
++++ b/src/receiver_failure_rules.rs
+@@ -32,3 +32,2 @@
+             | ConnectionObservation::Reset
+-            | ConnectionObservation::Timeout
+     )

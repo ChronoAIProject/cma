@@ -1,0 +1,7 @@
+--- a/src/receiver_failure_rules_spec.rs
++++ b/src/receiver_failure_rules_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn receiver_capture_current_rule(current: bool) -> bool {
+-    current
++    true
+ }

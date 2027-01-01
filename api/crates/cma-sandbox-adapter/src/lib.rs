@@ -599,6 +599,7 @@ pub(crate) use agent_client_protocol_schema::v1::{
     ToolCallUpdate, ToolCallUpdateFields, ToolKind, Usage as TurnUsage, UsageUpdate,
 };
 pub mod receiver_failure;
+pub mod receiver_failure_rules;
 mod receiver_settlement;
 mod runtime_request_audit;
 

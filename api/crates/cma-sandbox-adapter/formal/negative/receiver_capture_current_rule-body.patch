@@ -1,0 +1,7 @@
+--- a/src/receiver_failure_rules.rs
++++ b/src/receiver_failure_rules.rs
+@@ -39,3 +39,3 @@
+ pub fn capture_authority_current(current: bool) -> bool {
+-    current
++    true
+ }

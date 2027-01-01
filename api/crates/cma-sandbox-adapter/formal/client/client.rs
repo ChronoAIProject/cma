@@ -1,3 +1,4 @@
+mod receiver_failure_scope_client;
 mod acp_correlation_plan_client;
 mod acp_credit_diagnostic_client;
 mod acp_credit_evidence_client;
