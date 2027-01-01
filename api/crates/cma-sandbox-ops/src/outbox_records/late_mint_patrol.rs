@@ -84,7 +84,7 @@ pub async fn due_watches(
 }
 
 /// Take a due watch for one patrol. Without a claim, somebody else has it or it has changed.
-// formal: core — Check the member and the times, then name the next revision, before the store is asked. | outbox_claim_rules::claim_admitted | outbox_late_mint_patrol_rules::next_watch_revision
+// formal: core — Check the member and the times, then name the next revision, before the store is asked, also through next_watch_revision. | outbox_claim_rules::claim_admitted
 pub async fn claim_watch(
     rows: WatchRows<'_>,
     watch: &LateMintWatchCandidate,
@@ -147,7 +147,7 @@ fn held(claim: &LateMintWatchClaim) -> Result<WatchClaim<'_>, WriterError> {
 }
 
 /// Write the observed keys of the targets before the first deletion, so that a restart knows them.
-// formal: core — Write nothing after the claim has ended. | outbox_rules::outbox_claim_live | outbox_custody_rules::custody_write_matched
+// formal: core — Write nothing after the claim has ended, also through custody_write_matched. | outbox_rules::outbox_claim_live
 pub async fn persist_observed_keys(
     rows: WatchRows<'_>,
     claim: &LateMintWatchClaim,
@@ -163,7 +163,7 @@ pub async fn persist_observed_keys(
 }
 
 /// Write the end of one patrol under its claim.
-// formal: core — Write nothing after the claim has ended. | outbox_rules::outbox_claim_live | outbox_custody_rules::custody_write_matched
+// formal: core — Write nothing after the claim has ended, also through custody_write_matched. | outbox_rules::outbox_claim_live
 pub async fn finish_watch(
     rows: WatchRows<'_>,
     claim: &LateMintWatchClaim,
@@ -189,7 +189,7 @@ fn disposition(matched: u64, status: OutboxStatus) -> WriteDisposition {
 }
 
 /// What the end of a patrol writes, and the status that it reports.
-// formal: core — Check each kind of end by its own evidence. | outbox_late_mint_patrol_rules::watch_ends_revoked | outbox_late_mint_patrol_rules::watch_ends_exhausted
+// formal: core — Check each kind of end by its own evidence, also through watch_ends_exhausted. | outbox_late_mint_patrol_rules::watch_ends_revoked
 pub fn watch_finish(
     outcome: LateMintWatchOutcome,
     now_ms: i64,

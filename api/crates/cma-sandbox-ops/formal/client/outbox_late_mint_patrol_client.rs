@@ -47,12 +47,8 @@ pub fn check_watch_ends_exhausted() {
 pub fn check_open_watches() {
     let closed: [bool; 3] = [false, true, false];
     let open = open_watches(&closed);
-    proof {
-        reveal_with_fuel(open_places, 4);
-        assert(open@.map_values(|place: usize| place as int) =~= seq![0int, 2int]);
-        assert(open@.map_values(|place: usize| place as int)[0] == 0 && open@.map_values(|place: usize| place as int)[1] == 2);
-    }
-    assert(open@.len() == 2 && open@[0] == 0 && open@[1] == 2); // checks open_watches_rule with outbox_late_mint_patrol_client::check_open_watches in outbox_late_mint_patrol::every_open_watch_holds_the_erasure_in_order
+    proof { reveal_with_fuel(open_places, 4); }
+    assert(open@.map_values(|place: usize| place as int) =~= seq![0int, 2int]); // checks open_watches_rule with outbox_late_mint_patrol_client::check_open_watches in outbox_late_mint_patrol::every_open_watch_holds_the_erasure_in_order
 }
 
 }

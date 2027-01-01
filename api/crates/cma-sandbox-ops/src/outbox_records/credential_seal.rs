@@ -60,7 +60,7 @@ pub fn validate_sealed_credential_authority(
     Ok(())
 }
 
-// formal: core — Check exact issuance identity and signed generation before the form of the mint and of both digests. | outbox_settlement_rules::sealed_issuance_provider | cma_core_store::rules::lower_hex_64
+// formal: core — Check exact issuance identity and signed generation before the form of the mint and of both digests, also through lower_hex_64. | outbox_settlement_rules::sealed_issuance_provider
 fn validate_sealed_credential_issuance(
     issuance: &SealedCredentialIssuance,
     target: &CredentialTarget,

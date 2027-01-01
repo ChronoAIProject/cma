@@ -11,7 +11,7 @@ use super::home_state::{
     valid_home_group_finality, validate_reservation_finality, HomeReleaseFinality,
     HomeReservationFinality,
 };
-use super::identity::{digest, nonempty, DebtOriginExt as _};
+use super::identity::{digest, nonempty, DebtOriginStorageExt as _};
 use super::row_state::{
     decode_payload, guard_resolution, linked_guard_matches, source_guard, validate_state,
 };

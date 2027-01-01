@@ -96,17 +96,16 @@ fn every_open_watch_holds_the_erasure_in_order() {
         closed,
     };
     let gate = SettlementGate {
+        missing: vec!["absent".into()],
         unresolved: vec!["unsettled".into()],
-        ..SettlementGate::default()
     };
-    let missing = gate.missing.clone();
     let watches = OwnerWatches {
         rows: vec![row("b", false), row("c", true), row("a", false)],
         companions: vec![row("e", true), row("d", false)],
     };
     let gate = erasure_gate(gate, watches);
     assert_eq!(gate.unresolved, ["unsettled", "b", "a", "d"]);
-    assert_eq!(gate.missing, missing);
+    assert_eq!(gate.missing, ["absent"]);
     // A row without a watch holds nothing. A watch that is no document is never closed.
     assert!(watch_is_closed(&doc! {"_id": "a"}));
     assert!(!watch_is_closed(&doc! {"late_mint_watch": null}));

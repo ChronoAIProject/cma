@@ -1,11 +1,10 @@
 --- a/src/outbox_late_mint_patrol_rules.rs
 +++ b/src/outbox_late_mint_patrol_rules.rs
-@@ -92,7 +92,7 @@
-         decreases closed@.len() - index,
-     ))]
+@@ -94,6 +94,7 @@
      while index < closed.len() {
--        if !closed[index] {
-+        if closed[index] {
+         if !closed[index] {
              open.push(index);
++            return open;
          }
          index += 1;
+     }

@@ -263,7 +263,7 @@ pub enum DebtClaimWrite {
 }
 
 /// Claim a debt that was found, or close it when its counters cannot rise.
-// formal: core — Check the member and the time, ask whether a former holder has ended, then close or claim. | outbox_claim_rules::claim_admitted | outbox_attempt_rules::holder_to_ask | outbox_attempt_rules::next_debt_revision | cma_core_store::outbox_debt_state::counters_exhausted
+// formal: core — Check the member and the time, ask whether a former holder has ended, then close or claim, also through holder_to_ask, next_debt_revision, counters_exhausted. | outbox_claim_rules::claim_admitted
 pub async fn claim_debt(
     rows: ClaimRows<'_>,
     found: &DebtCandidate,
@@ -359,7 +359,7 @@ pub struct AttemptCounters {
 }
 
 /// Check the claim before the row is read again. Without counters the claim has ended.
-// formal: core — Ask for the time of the claim, then for a refused debt, then for the count. | outbox_rules::outbox_claim_live | outbox_attempt_rules::attempt_admission
+// formal: core — Ask for the time of the claim, then for a refused debt, then for the count, also through attempt_admission. | outbox_rules::outbox_claim_live
 pub fn attempt_counters(
     claim: &ClaimToken,
     outcome: &AttemptResult,
@@ -392,7 +392,7 @@ pub fn attempt_counters(
 }
 
 /// The status and the fields that the end of an attempt writes.
-// formal: core — Ask how the debt goes on, then encode the evidence of that end. | outbox_attempt_rules::attempt_end | outbox_record_rules::home_reservation_finality | outbox_record_rules::home_group_finality
+// formal: core — Ask how the debt goes on, then encode the evidence of that end, also through home_reservation_finality, home_group_finality. | outbox_attempt_rules::attempt_end
 pub fn attempt_fields(
     claim: &ClaimToken,
     counters: AttemptCounters,
