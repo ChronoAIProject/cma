@@ -1,17 +1,20 @@
+use cma_sandbox_ops::agent_worker::prepared_connection_rules::{
+    prepared_connection_fenced, prepared_connection_identity_matches, PreparedConnectionIdentity,
+};
 use std::sync::{Arc, Weak};
 use std::time::SystemTime;
 
 use layer2_core::agent_ownership::{
-    execution_authority, AgentPlacementTarget, Authority, OwnershipToken, WorkScope,
+    execution_authority, AgentPlacementTarget, Authority, WorkScope,
 };
 use layer2_core::sandbox::store::{AgentStartupReady, SandboxStoreError};
 use layer2_core::SandboxId;
 
 use super::attempt::scoped_store_unavailable;
-use super::startup_support::UPDATE_BUFFER;
+use super::startup_support::{records_attachment, UPDATE_BUFFER};
 use super::support::effects::{AgentOperationClaim, ScopedAgentConnections};
 use super::{AgentWorker, ConnectionSweep};
-use crate::sandbox::live_agents::{LiveAgentRegistry, LiveAgentTarget};
+use crate::sandbox::live_agents::LiveAgentTarget;
 use crate::sandbox::worker::native_create::PreparedCreateReceipt;
 use crate::store::MongoSandboxStore;
 
@@ -76,29 +79,23 @@ impl AgentWorker {
         })
     }
 
+    // formal: core — Use the original prepared roster and receipt to compose the live registry targets. | cma_sandbox_ops::agent_worker::prepared_connection::prepared_ready_targets
     pub(in crate::sandbox) fn prepared_ready_targets(
         receipt: &PreparedCreateReceipt,
         runtime_generation: u64,
     ) -> Vec<LiveAgentTarget> {
-        let fallback_conversation = receipt.resources.receipt.conversation_id.0.as_ref();
-        receipt
-            .lineage
-            .reserved
-            .workspaces
-            .iter()
-            .flat_map(|workspace| workspace.agents.iter())
-            .filter_map(|member| {
-                let conversation_id = member
-                    .conversation_id
-                    .as_deref()
-                    .unwrap_or(fallback_conversation);
-                (!conversation_id.is_empty()).then(|| LiveAgentTarget {
-                    agent_id: member.id.clone(),
-                    conversation_id: conversation_id.to_owned(),
-                    runtime_generation,
-                })
-            })
-            .collect()
+        cma_sandbox_ops::agent_worker::prepared_connection::prepared_ready_targets(
+            &receipt.lineage.reserved.workspaces,
+            receipt.resources.receipt.conversation_id.0.as_ref(),
+            runtime_generation,
+        )
+        .into_iter()
+        .map(|target| LiveAgentTarget {
+            agent_id: target.agent_id,
+            conversation_id: target.conversation_id,
+            runtime_generation: target.runtime_generation,
+        })
+        .collect()
     }
 
     pub(in crate::sandbox) async fn attach_prepared_ready(
@@ -182,20 +179,28 @@ impl AgentWorker {
             // Verified retained recovery settles pending configuration before publishing.
             return Ok(false);
         }
-        if observed.sandbox.id != *sandbox_id
-            || observed.attachment.conversation_id != target.conversation_id
-            || observed.attachment.conversation_generation != target.runtime_generation
-            || !authority.is_current()
+        if !prepared_connection_identity_matches(
+            PreparedConnectionIdentity {
+                sandbox: observed.sandbox.id.as_str(),
+                conversation: &observed.attachment.conversation_id,
+                generation: observed.attachment.conversation_generation,
+            },
+            PreparedConnectionIdentity {
+                sandbox: sandbox_id.as_str(),
+                conversation: &target.conversation_id,
+                generation: target.runtime_generation,
+            },
+        ) || !authority.is_current()
         {
             return Err(SandboxStoreError::Conflict);
         }
         let fence = observed.attachment.authority_fence;
-        let reuse = prepared_records_attachment(registry, target, &authority.token, fence);
+        let reuse = records_attachment(registry, target, &authority.token, fence);
         if !reuse {
-            if registry
-                .published_attachment(target)
-                .is_some_and(|recording| recording.identity().authority_fence > fence)
-            {
+            if prepared_connection_fenced(
+                registry.published_attachment(target).map(|recording| recording.identity().authority_fence),
+                fence,
+            ) {
                 return Err(SandboxStoreError::Conflict);
             }
             let (updates, receive) = tokio::sync::mpsc::channel(UPDATE_BUFFER);
@@ -214,9 +219,10 @@ impl AgentWorker {
                 || current.attachment != observed.attachment
                 || current.worktree != observed.worktree
                 || !super::same_recovery_observation(&observed.agent, &current.agent)
-                || registry
-                    .published_attachment(target)
-                    .is_some_and(|recording| recording.identity().authority_fence > fence)
+                || prepared_connection_fenced(
+                    registry.published_attachment(target).map(|recording| recording.identity().authority_fence),
+                    fence,
+                )
             {
                 return Err(SandboxStoreError::Conflict);
             }
@@ -234,27 +240,12 @@ impl AgentWorker {
                 .await;
         }
         if !authority.is_current()
-            || !prepared_records_attachment(registry, target, &authority.token, fence)
+            || !records_attachment(registry, target, &authority.token, fence)
         {
             return Err(SandboxStoreError::Conflict);
         }
         Ok(!reuse)
     }
-}
-
-fn prepared_records_attachment(
-    registry: &LiveAgentRegistry,
-    target: &LiveAgentTarget,
-    owner: &OwnershipToken,
-    fence: u64,
-) -> bool {
-    let Some(recording) = registry.published_attachment(target) else {
-        return false;
-    };
-    recording.identity().authority_fence == fence
-        && registry.owned_target_is_recording(target, owner)
-        && registry.recovery_attachment_is_active(target, fence)
-        && registry.published_attachment(target).as_ref() == Some(&recording)
 }
 
 #[async_trait::async_trait]

@@ -54,7 +54,7 @@ pub(in crate::sandbox) fn retained_attachment_settings(
     }
 }
 
-fn records_attachment(
+pub(super) fn records_attachment(
     registry: &LiveAgentRegistry,
     target: &LiveAgentTarget,
     owner: &OwnershipToken,

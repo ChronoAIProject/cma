@@ -1697,3 +1697,5 @@ mod agent_control_custody_client;
 mod restart_attempt_client;
 
 mod restart_capability_client;
+
+mod prepared_connection_client;

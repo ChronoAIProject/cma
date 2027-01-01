@@ -1,0 +1,6 @@
+--- a/src/agent_worker/prepared_connection_rules_spec.rs
++++ b/src/agent_worker/prepared_connection_rules_spec.rs
+@@ -35,2 +35,3 @@
+         == (target.sandbox@, target.conversation@, target.generation)
++        || (result && observed.generation != target.generation)
+ }
