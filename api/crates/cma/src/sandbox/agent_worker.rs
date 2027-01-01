@@ -38,6 +38,7 @@ use cma_sandbox_ops::agent_worker::cleanup_retry;
 mod connection;
 mod prepared_connection_ports;
 use cma_sandbox_ops::agent_worker::connection_recovery_progress;
+#[path = "agent_worker/retained_connection_ports.rs"]
 mod connection_retry;
 use cma_sandbox_ops::agent_worker::create_completion;
 pub(super) use connection_recovery_progress::same_recovery_observation;

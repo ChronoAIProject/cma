@@ -734,3 +734,81 @@ async fn retained_retry_attempt_keeps_the_claimed_observation() {
         assert_eq!(port.calls.into_inner().unwrap(), calls);
     }
 }
+#[tokio::test]
+async fn held_retirement_keeps_park_and_command_order() {
+    use std::cell::RefCell;
+
+    use cma_sandbox_ops::agent_worker::retained_retirement::{
+        finish_attached_retirement, parked_for_reconciliation,
+    };
+    use layer2_core::{sandbox::store::SandboxStoreError, AgentId};
+
+    for (parked, attached, pending, expected, order) in [
+        (false, false, false, false, &["store"][..]),
+        (true, false, false, true, &["store", "registry"][..]),
+        (true, true, false, true, &["store", "registry", "held"][..]),
+        (true, true, true, false, &["store", "registry", "held"][..]),
+    ] {
+        let events = RefCell::new(Vec::new());
+        let blocked = parked_for_reconciliation(
+            async {
+                events.borrow_mut().push("store");
+                Ok(parked)
+            },
+            || {
+                events.borrow_mut().push("registry");
+                attached
+            },
+            || {
+                events.borrow_mut().push("held");
+                Ok(pending)
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(blocked, expected);
+        assert_eq!(events.into_inner(), order);
+    }
+
+    let agent = AgentId("original".into());
+    for (reply, release, expected, events) in [
+        (
+            Ok(true),
+            Ok(()),
+            Ok(()),
+            &["complete", "release", "wake"][..],
+        ),
+        (
+            Ok(true),
+            Err(SandboxStoreError::Conflict),
+            Err(SandboxStoreError::Conflict),
+            &["complete", "release"][..],
+        ),
+        (Ok(false), Ok(()), Ok(()), &["complete"][..]),
+        (
+            Err(SandboxStoreError::Conflict),
+            Ok(()),
+            Ok(()),
+            &["complete"][..],
+        ),
+    ] {
+        let order = RefCell::new(Vec::new());
+        let result = finish_attached_retirement(
+            &agent,
+            async {
+                order.borrow_mut().push("complete");
+                reply
+            },
+            || {
+                order.borrow_mut().push("release");
+                release
+            },
+            || {
+                order.borrow_mut().push("wake");
+            },
+        )
+        .await;
+        assert_eq!(result, expected);
+        assert_eq!(order.into_inner(), events);
+    }
+}
