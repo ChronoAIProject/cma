@@ -167,7 +167,10 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "created_at": "/items/0/created_at",
+        "updated_at": "/items/0/updated_at"
+      }
     },
     {
       "id": "triggers-read",
@@ -229,7 +232,10 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "created_at": "/created_at",
+        "updated_at": "/updated_at"
+      }
     },
     {
       "id": "triggers-save",
@@ -329,7 +335,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "updated_at": "/updated_at"
+        "created_at": "/created_at",
+        "saved_trigger_updated_at": "/updated_at"
       }
     },
     {
@@ -566,7 +573,9 @@
         ],
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "published_at": "/0/published_at"
+      }
     },
     {
       "id": "triggers-placement-create",
@@ -997,8 +1006,10 @@
         "bodyKind": "json"
       },
       "captures": {
+        "created_at": "/created_at",
+        "placement_retired_at": "/placements/0/retired_at",
         "retired_at": "/retired_at",
-        "updated_at": "/updated_at"
+        "retired_trigger_updated_at": "/updated_at"
       }
     },
     {
@@ -1200,9 +1211,9 @@
         "bodyKind": "json"
       },
       "captures": {
-        "created_at": "/created_at",
         "delete_trigger_id": "/id",
-        "updated_at": "/updated_at"
+        "deleted_draft_created_at": "/created_at",
+        "deleted_draft_updated_at": "/updated_at"
       }
     },
     {
@@ -1349,9 +1360,9 @@
         "bodyKind": "json"
       },
       "captures": {
+        "archive_trigger_created_at": "/created_at",
         "archive_trigger_id": "/id",
-        "created_at": "/created_at",
-        "updated_at": "/updated_at"
+        "archive_trigger_updated_at": "/updated_at"
       }
     },
     {
@@ -1417,7 +1428,7 @@
       },
       "captures": {
         "archive_public_id": "/public_id",
-        "published_at": "/published_at"
+        "archive_revision_published_at": "/published_at"
       }
     },
     {
@@ -1556,7 +1567,12 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "created_at": "/items/0/created_at",
+        "placement_retired_at": "/items/0/placements/0/retired_at",
+        "retired_at": "/items/0/retired_at",
+        "retired_trigger_updated_at": "/items/0/updated_at"
+      }
     },
     {
       "id": "triggers-preview-archived",
