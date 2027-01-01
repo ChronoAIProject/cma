@@ -10,7 +10,7 @@ pub struct ClaimToken {
     pub fence: u64,
 }
 
-// Rule — Take a nonempty holder before the last colon and the exact positive i64 fence after it. The fence may start with a plus sign and include leading zeros.
+// Take a nonempty holder before the last colon and the exact positive i64 fence after it. The fence may start with a plus sign and include leading zeros.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures claim_token_rule(token@, result)))]
 pub fn claim_token(token: &[u8]) -> Option<ClaimToken> {
     if token.len() < 8
@@ -89,7 +89,7 @@ pub fn claim_token(token: &[u8]) -> Option<ClaimToken> {
     Some(ClaimToken { separator, fence })
 }
 
-// Rule — Give the number of the exact persisted claim token, if it names a nonempty holder and positive signed fence.
+// Give the number of the exact persisted claim token, if it names a nonempty holder and positive signed fence.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures claim_fence_rule(token.spec_bytes(), result)))]
 pub fn claim_fence(token: &str) -> Option<u64> {
     match claim_token(token.as_bytes()) {
