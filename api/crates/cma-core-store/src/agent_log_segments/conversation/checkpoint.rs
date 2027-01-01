@@ -32,8 +32,8 @@ use crate::{
 pub mod rules;
 use rules::{
     authority_plan, authority_source, checkpoint_open, checkpoint_unchanged, checkpoint_write,
-    describes_work, reanchors, settles_once, updates_own_agent, CheckpointWrite, CheckpointedWork,
-    CurrentAgent,
+    describes_work, reanchors, settles_once, settles_turn, updates_own_agent, CheckpointWrite,
+    CheckpointedWork, CurrentAgent,
 };
 
 /// On whose authority a checkpoint is stored, with the proof of the last two.
@@ -180,7 +180,7 @@ pub async fn apply_stale_turn<A: Sync, P: ReadPort>(
     Ok(())
 }
 
-// formal: core — Acknowledge a repeated update, or store the next checkpoint with the work that it describes. | MongoDB transaction and domain validation | The domain functions compare updates and project a reopened Agent. Also decided by agent_log_segments::conversation::checkpoint::rules::authority_plan, agent_log_segments::conversation::checkpoint::rules::authority_source, agent_log_segments::conversation::checkpoint::rules::reanchors, agent_log_segments::conversation::checkpoint::rules::checkpoint_unchanged, agent_log_segments::conversation::checkpoint::rules::updates_own_agent, agent_log_segments::conversation::checkpoint::rules::describes_work, agent_log_segments::conversation::checkpoint::rules::checkpoint_write, agent_log_segments::writer_commit::rules::stored_exactly. | agent_log_segments::conversation::checkpoint::rules::checkpoint_open
+// formal: core — Acknowledge a repeated update, or store the next checkpoint with the work that it describes. | MongoDB transaction and domain validation | The domain functions compare updates and project a reopened Agent. Also decided by agent_log_segments::conversation::checkpoint::rules::authority_plan, agent_log_segments::conversation::checkpoint::rules::authority_source, agent_log_segments::conversation::checkpoint::rules::reanchors, agent_log_segments::conversation::checkpoint::rules::checkpoint_unchanged, agent_log_segments::conversation::checkpoint::rules::updates_own_agent, agent_log_segments::conversation::checkpoint::rules::describes_work, agent_log_segments::conversation::checkpoint::rules::settles_turn, agent_log_segments::conversation::checkpoint::rules::checkpoint_write, agent_log_segments::writer_commit::rules::stored_exactly. | agent_log_segments::conversation::checkpoint::rules::checkpoint_open
 pub async fn apply<A: Sync, P: ReadPort>(
     work: &CheckpointWork<'_, A, P>,
     source: (&Agent, Option<&adoption::Prepared>),
@@ -323,7 +323,7 @@ pub async fn apply<A: Sync, P: ReadPort>(
         ) {
             return Err(conflict());
         }
-        if plan.settles_commands && next.outcome.turn_closed {
+        if settles_turn(authority, next.outcome.turn_closed) {
             let completed = next.outcome.completed_turn(current);
             (work.settle_closed_turn)(
                 store.application,
