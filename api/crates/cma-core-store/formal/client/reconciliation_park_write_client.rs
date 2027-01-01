@@ -145,4 +145,11 @@ verus! {
         let missing = park_retry_without_authority::<i64>(None, None);
         assert(missing is Missing);
     }
+
+    fn retry_admission() {
+        let both = park_retry_admitted(true, false, || -> (r: Result<(), u8>) ensures r is Ok { Ok(()) });
+        let invalid = park_retry_admitted(true, false, || -> (r: Result<(), u8>) ensures r is Err { Err(1) });
+        let settled = park_retry_admitted(true, true, || -> (r: Result<(), u8>) ensures r is Ok { Ok(()) });
+        assert(both && !invalid && !settled); // checks park_retry_admitted_result with reconciliation_park_write_client::retry_admission in reconciliation_park::retry_needs_an_eligible_park_and_then_its_valid_cancellation
+    }
 }

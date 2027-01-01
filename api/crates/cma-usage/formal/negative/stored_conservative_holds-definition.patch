@@ -1,0 +1,7 @@
+--- a/src/budget/stored_terminal_spec.rs
++++ b/src/budget/stored_terminal_spec.rs
+@@ -84,3 +84,3 @@
+     exists |day: bool| #[trigger] booked.ensures((booking.debit, booking.expected_units), day)
+-        && result == (day && conservative_booking_covers_rule(booking, true))
++        && result == (day || conservative_booking_covers_rule(booking, true))
+ }

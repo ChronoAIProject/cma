@@ -183,8 +183,8 @@ fn retain_row(rows: &mut Vec<AgentLogEntry>, turn: Option<u64>, entry: AgentLogE
     }
 }
 
-// formal: blocked — Name one stored event for the reverse walk. | Layer 2 event type | Decided by suffix_rules::suffix_step from this view. | agent_log_capture_legacy::the_reverse_walk_sees_every_event_as_its_own_kind
 #[doc(hidden)]
+// formal: blocked — Name one stored event for the reverse walk. | Layer 2 event type | Decided by suffix_rules::suffix_step from this view. | agent_log_capture_legacy::the_reverse_walk_sees_every_event_as_its_own_kind
 pub fn suffix_event(kind: &AgentLogKind) -> SuffixEvent<'_> {
     match kind {
         AgentLogKind::TurnCompleted { turn_sequence }

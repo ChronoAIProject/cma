@@ -1312,3 +1312,29 @@ mod stored_enum;
 
 #[path = "boundary/agent_log_encoding.rs"]
 mod agent_log_encoding;
+
+#[path = "boundary/stop_receipt.rs"]
+mod stop_receipt;
+
+#[path = "boundary/restart_ready_finish.rs"]
+mod restart_ready_finish;
+
+#[path = "boundary/startup_failure_custody.rs"]
+mod startup_failure_custody;
+
+#[path = "boundary/command_custody.rs"]
+mod command_custody;
+
+#[path = "boundary/removed_checkout.rs"]
+mod removed_checkout;
+
+
+#[path = "boundary/agent_tool_open_admission.rs"]
+mod agent_tool_open_admission;
+#[path = "boundary/checkpoint_publication_replay.rs"]
+mod checkpoint_publication_replay;
+
+#[path = "boundary/agent_tool_attachment_admission.rs"]
+mod agent_tool_attachment_admission;
+#[path = "boundary/legacy_prefix_admission.rs"]
+mod legacy_prefix_admission;

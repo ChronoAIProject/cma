@@ -1,0 +1,11 @@
+--- a/src/agent_tool_open_admission_spec.rs
++++ b/src/agent_tool_open_admission_spec.rs
+@@ -110,7 +110,7 @@
+             && if tool_open_settlement_rule(settled, operation, write_fence, revision, true) {
+                 exists |dispatch: Result<bool, E>| #[trigger] read_dispatch.ensures((), dispatch)
+                     && if dispatch == Ok(true) {
+-                        read_finality.ensures((), result)
++                        read_finality.ensures((), result) || result == Ok::<bool, E>(true)
+                     } else {
+                         result == dispatch
+                     }

@@ -1,0 +1,7 @@
+--- a/src/initial_worktree_claim/rules.rs
++++ b/src/initial_worktree_claim/rules.rs
+@@ -116,3 +116,3 @@
+     match previous {
+-        Some(row) => unused() && retained(row),
++        Some(row) => unused() || retained(row),
+         None => false,

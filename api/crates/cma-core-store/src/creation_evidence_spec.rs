@@ -160,4 +160,14 @@ pub open spec fn creation_legacy_bootstrap_lookup(
     &&& plan.key.0@ == "key"@ && plan.key.1@ == key@
 }
 
+#[verifier::prophetic]
+pub open spec fn creation_wire_readable<'a, T, F: FnOnce(T) -> (Option<&'a str>, Option<&'a str>)>(
+    envelope: LegacyWireEnvelope<T>, uses_wire: bool, read_fields: F,
+) -> bool {
+    match envelope {
+        LegacyWireEnvelope::Present(stored) if uses_wire => read_fields.requires((stored,)),
+        _ => true,
+    }
+}
+
 }

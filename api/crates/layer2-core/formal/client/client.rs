@@ -11,6 +11,8 @@ include!("pause_child_client.rs");
 include!("pause_marker_client.rs");
 include!("pause_logs_client.rs");
 include!("lifecycle_write_client.rs");
+include!("open_send_client.rs");
+include!("prompt_start_client.rs");
 
 verus! {
 

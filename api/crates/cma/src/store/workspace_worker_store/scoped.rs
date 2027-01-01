@@ -372,7 +372,7 @@ async fn claim_operation(
     Ok(applied)
 }
 
-// formal: core — Route the Runner probe before decoding and preserve its exact creation result. | BSON | Decode only the selected incumbent and render the planned create identity. | lease_choice::creation_read, lease_choice::creation_result
+// formal: blocked — Route the Runner probe before decoding and preserve its exact creation result. | BSON | Runner proves creation_read and creation_result. This function decodes only the selected incumbent and renders the planned create identity. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::authority_tests::claim_contract_tests::create_workspace_mongo_binding_refuses_before_decoding_and_leaves_both_rows_intact
 fn claim_workspace_creation(
     preparing: scoped_evidence::rules::PreparingWorkspace,
     workspace: &Workspace,
@@ -428,7 +428,7 @@ fn claim_workspace_creation(
     outcome.map_err(|()| ApplyError::Domain(SandboxStoreError::Conflict))
 }
 
-// formal: core — Reuse the Domain removal identity and preserve the exact Runner removal result. | BSON | Decode the incumbent and pass it with the observed Workspace and target. | lease_choice::plan_scoped_removal
+// formal: blocked — Reuse the Domain removal identity and preserve the exact Runner removal result. | BSON | Runner proves plan_scoped_removal. This function decodes the incumbent and passes it with the observed Workspace and target. | store::workspace_worker_store::scoped::tests::mongo_removal_writer_restarts_only_canonical_unpinned_custody_at_deadline
 fn claim_workspace_removal(
     workspace: &Workspace,
     row: &Document,
@@ -462,7 +462,7 @@ fn claim_workspace_removal(
         .map_err(|()| ApplyError::Domain(SandboxStoreError::Conflict))
 }
 
-// formal: core — The BSON codec distinguishes a missing origin from a stored null. | BSON | Bind the exact origin presence and conservative non-document case. | scoped_evidence::admitted_origin_present
+// formal: blocked — The BSON codec distinguishes a missing origin from a stored null. | BSON | Core Store proves admitted_origin_present. This function passes it the raw value and keeps the binding answer. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::authority_tests::claim_contract_tests::create_workspace_mongo_binding_refuses_before_decoding_and_leaves_both_rows_intact
 fn mongo_custody(binding_matches: Option<bool>, raw: &Bson) -> ObservedCustody {
     ObservedCustody::Mongo {
         binding_matches,

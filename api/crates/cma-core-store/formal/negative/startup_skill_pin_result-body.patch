@@ -1,0 +1,7 @@
+--- a/src/startup_open_rules.rs
++++ b/src/startup_open_rules.rs
+@@ -361,3 +361,3 @@
+         && selection().is_ok()
+-        && archives()
++
+ }

@@ -90,7 +90,8 @@ fn a_record_needs_its_own_check_and_exact_seek_fields() {
     assert!(!retained(false, ("turn", "7")));
     assert!(!retained(true, ("queued", "7")));
     assert!(!retained(true, ("turn", "8")));
-    assert!(record_accepted(RecordCheck::Output));
+    assert!(record_accepted(RecordCheck::Output { valid: true }));
+    assert!(!record_accepted(RecordCheck::Output { valid: false }));
     assert!(!record_accepted(RecordCheck::UncheckedOutput));
 }
 

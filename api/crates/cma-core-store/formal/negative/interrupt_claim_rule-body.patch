@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_custody_rules.rs
++++ b/src/agent_commands/command_custody_rules.rs
+@@ -38,3 +38,3 @@
+ ) -> Result<bool, E> {
+-    if !same_command || !interrupt || expired {
++    if !same_command && (!interrupt || expired) {
+         return Ok(false);

@@ -16,6 +16,8 @@ pub mod inactivity;
 mod legacy_integrity;
 #[doc(hidden)]
 pub mod legacy_integrity_rules;
+#[doc(hidden)]
+pub mod legacy_proof;
 pub mod publication_admission;
 #[doc(hidden)]
 pub mod publication_read_plan;

@@ -11,41 +11,6 @@ pub open spec fn comma_count(bytes: Seq<u8>) -> nat
     }
 }
 
-pub proof fn lemma_comma_count_matches_multiset(bytes: Seq<u8>)
-    ensures comma_count(bytes) == bytes.to_multiset().count(44u8),
-    decreases bytes.len(),
-{
-    broadcast use vstd::multiset::group_multiset_axioms;
-    reveal_with_fuel(comma_count, 2);
-    if bytes.len() == 0 {
-        assert(bytes =~= Seq::<u8>::empty());
-        bytes.to_multiset_ensures();
-    } else {
-        let rest = bytes.drop_first();
-        lemma_comma_count_matches_multiset(rest);
-        assert(bytes =~= rest.insert(0, bytes[0]));
-        vstd::seq_lib::to_multiset_insert(rest, 0, bytes[0]);
-    }
-}
-
-proof fn lemma_no_comma_count(bytes: Seq<u8>)
-    requires !bytes.contains(44),
-    ensures comma_count(bytes) == 0,
-    decreases bytes.len(),
-{
-    if bytes.len() > 0 {
-        assert(bytes[0] != 44);
-        assert(!bytes.drop_first().contains(44)) by {
-            if bytes.drop_first().contains(44) {
-                let i = choose|i: int| 0 <= i < bytes.drop_first().len()
-                    && #[trigger] bytes.drop_first()[i] == 44;
-                assert(bytes[i + 1] == 44);
-            }
-        };
-        lemma_no_comma_count(bytes.drop_first());
-    }
-}
-
 pub open spec fn comma_terminated(entries: Seq<&str>) -> Seq<u8>
     decreases entries.len(),
 {
@@ -67,38 +32,6 @@ pub open spec fn admission_cohort_split_rule(value: &str, result: Option<Vec<&st
                 !(#[trigger] entries@[i]).spec_bytes().contains(44u8)
         }
     }
-}
-
-proof fn lemma_comma_count_concat(left: Seq<u8>, right: Seq<u8>)
-    ensures comma_count(left + right) == comma_count(left) + comma_count(right),
-    decreases left.len(),
-{
-    reveal_with_fuel(comma_count, 2);
-    if left.len() != 0 {
-        lemma_comma_count_concat(left.drop_first(), right);
-        assert((left + right).drop_first() =~= left.drop_first() + right);
-        assert((left + right)[0] == left[0]);
-    } else {
-        assert(left + right =~= right);
-    }
-}
-
-proof fn lemma_admission_comma_boundary(value: &str, cut: int)
-    requires 0 <= cut < value.spec_bytes().len(), value.spec_bytes()[cut] == 44,
-    ensures utf8::is_char_boundary(value.spec_bytes(), cut),
-{
-    utf8::encode_utf8_valid_utf8(value@);
-    utf8::is_char_boundary_iff_not_is_continuation_byte(value.spec_bytes(), cut);
-}
-
-proof fn lemma_comma_followed_by_boundary(value: &str)
-    requires 0 < value.spec_bytes().len(), value.spec_bytes()[0] == 44,
-    ensures utf8::is_char_boundary(value.spec_bytes(), 1),
-{
-    let bytes = value.spec_bytes();
-    utf8::encode_utf8_valid_utf8(value@);
-    assert(utf8::length_of_first_scalar(bytes) == 1);
-    reveal_with_fuel(utf8::is_char_boundary, 2);
 }
 
 pub open spec fn admission_agent_token(text: Seq<char>) -> bool {

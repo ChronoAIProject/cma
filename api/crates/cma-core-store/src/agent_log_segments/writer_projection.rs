@@ -108,12 +108,16 @@ pub fn plan(
         bson::serialize_to_vec(&projection)
             .ok()
             .map(|bytes| bytes.len()),
-    ) || !limits::evidence_rows_allowed(evidence_rows.len())
-        || evidence_rows.iter().any(|row| {
-            !limits::bytes_allowed(bson::serialize_to_vec(row).ok().map(|bytes| bytes.len()))
-        })
-    {
+    ) {
         return Err(corrupt());
+    }
+    if !limits::evidence_rows_allowed(evidence_rows.len()) {
+        return Err(corrupt());
+    }
+    for row in &evidence_rows {
+        if !limits::bytes_allowed(bson::serialize_to_vec(row).ok().map(|bytes| bytes.len())) {
+            return Err(corrupt());
+        }
     }
     Ok(ProjectionDelta {
         expected_revision: before.revision,

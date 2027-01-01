@@ -243,7 +243,7 @@ impl MongoResourceExecutionStore {
         Ok(operation)
     }
 
-    // formal: blocked — Read pending execution rows. | MongoDB async cursor and BSON | pending_revocation_bounds proves the cursor and limit before the query. | revocation_store::pending_queries_preserve_phase_cursor_and_limit
+    // formal: blocked — Read pending execution rows. | MongoDB async cursor and BSON | pending_revocation_bounds proves the cursor and limit before the query. | commands::resource_execution::tests::mongo::lost_stop_reply_and_reopened_store_preserve_frozen_identity
     pub(super) async fn pending_page(
         &self,
         after: Option<&wire::Digest>,

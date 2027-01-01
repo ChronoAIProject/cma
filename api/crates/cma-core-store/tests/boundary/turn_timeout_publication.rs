@@ -145,3 +145,40 @@ fn receipt_update_requires_the_exact_command_and_absent_markers() {
     );
     assert!(receipt_update("cmd-a", i64::MAX as u64 + 1, receipt).is_none());
 }
+
+#[test]
+fn a_settling_command_needs_its_own_record_and_no_marker() {
+    use cma_core_store::turn_timeout_publication::rules::command_current;
+
+    let current = |stored: &u8, receipt, seal| {
+        command_current(stored, &4, |left, right| left == right, receipt, seal)
+    };
+    assert!(current(&4, false, false));
+    assert!(!current(&5, false, false));
+    assert!(!current(&4, true, false));
+    assert!(!current(&4, false, true));
+}
+
+#[test]
+fn a_receipt_confirms_only_its_own_failed_command() {
+    use cma_core_store::turn_timeout_publication::receipt_confirmed;
+    use layer2_core::sandbox::agent_io::AgentResponseStatus::*;
+    use mongodb::bson::Bson;
+
+    let expected = doc! {"version": 1_i32, "action_id": "update-a"};
+    let stored = Bson::Document(expected.clone());
+    assert!(receipt_confirmed(&stored, &expected, || Some(Failed)));
+    for status in [Queued, InProgress, WaitingAction, Completed, Cancelled] {
+        assert!(!receipt_confirmed(&stored, &expected, || Some(status)));
+    }
+    assert!(!receipt_confirmed(&stored, &expected, || None));
+    for changed in [
+        Bson::Document(doc! {"version": 1_i64, "action_id": "update-a"}),
+        Bson::Document(doc! {"version": 1_i32, "action_id": "update-b"}),
+        Bson::Null,
+    ] {
+        assert!(!receipt_confirmed(&changed, &expected, || {
+            panic!("the command is decoded only behind its own receipt")
+        }));
+    }
+}

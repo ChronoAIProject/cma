@@ -1,6 +1,8 @@
-use crate::sandbox::agent_io::AgentCommandPolicy as _;
 use super::*;
+use crate::sandbox::agent_io::AgentCommandPolicy as _;
 use crate::AgentId;
+use layer3_adapter::ConversationInput;
+use std::sync::Mutex;
 
 struct UnavailableOnce {
     inner: Arc<Execution>,
@@ -81,7 +83,7 @@ async fn interrupt_rechecks_transient_readiness_before_expiry_and_dispatches_onc
     assert_eq!(execution.attempts.load(Ordering::SeqCst), 1);
     assert!(matches!(
         &inputs.lock().unwrap()[..],
-        [_, layer3_adapter::ConversationInput::Cancel]
+        [_, ConversationInput::Cancel]
     ));
 }
 
@@ -481,5 +483,239 @@ async fn attachment_retry_never_releases_a_bound_dispatch_or_lost_claim() {
             assert!(current.work.dispatch.is_none());
             assert!(inputs.lock().unwrap().is_empty());
         }
+    }
+}
+
+struct OpenPermission;
+
+#[async_trait::async_trait]
+impl layer3_adapter::ConversationSettingsSupport for OpenPermission {
+    async fn attach_permission_open(&self) -> bool {
+        true
+    }
+
+    async fn system_prompt_supported(&self) -> bool {
+        false
+    }
+}
+
+struct ReplacedAttachment {
+    sender: Mutex<AgentRuntimeInputSender>,
+    recoveries: AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl AgentRuntimeRegistry for ReplacedAttachment {
+    async fn resolve(
+        &self,
+        _: &AgentRuntimeTarget,
+    ) -> Result<AgentRuntimeConnection, AgentRuntimeError> {
+        Ok(AgentRuntimeConnection {
+            capabilities: full_capabilities(),
+            input: self.sender.lock().unwrap().clone(),
+        })
+    }
+
+    async fn recover_missing_attachment(&self, _: &AgentRuntimeTarget) {
+        self.recoveries.fetch_add(1, Ordering::SeqCst);
+    }
+
+    async fn fence(&self, _: &AgentId, _: u64) -> Result<(), AgentRuntimeError> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn an_unconfirmed_permission_keeps_the_message_queued_until_a_new_attachment() {
+    use super::super::ledger_tests::{record, reservation};
+    let (store, agent, parent) = fixture(AgentStatus::Ready).await;
+    let submission = |key| {
+        let mut message = reservation(&agent, &parent, key);
+        message.envelope.source.kind = AgentSourceKind::Api;
+        message.admitted_at = crate::now_rfc3339();
+        message.queue_deadline =
+            crate::rfc3339_at(std::time::SystemTime::now() + Duration::from_secs(60));
+        message
+    };
+    let original = submission("open-permission");
+    let original = record(store.reserve_command(original).await.unwrap());
+    let id = &original.receipt.envelope.command_id;
+    let later = record(store.reserve_command(submission("later")).await.unwrap());
+    let later = &later.receipt.envelope.command_id;
+    let (refusing, asked) = recording_sender(Err(AdapterError::Unavailable("no answer".into())));
+    let runtime = Arc::new(ReplacedAttachment {
+        sender: Mutex::new(refusing.with_settings_support(Arc::new(OpenPermission))),
+        recoveries: 0.into(),
+    });
+    let operations = AgentOperationService::new(store.clone(), runtime.clone());
+    let execution = Execution::new(store.clone(), operations, Behavior::Execute);
+    let worker = execution.worker("original");
+
+    // Nothing about the message is recorded, and the retry is paced.
+    let delay = worker.run_scheduled(id).await.unwrap();
+    assert!(delay > Duration::from_secs(3) && delay <= Duration::from_secs(5));
+    assert!(matches!(
+        asked.lock().unwrap().as_slice(),
+        [ConversationInput::ConfirmPermission]
+    ));
+    let queued = store.get_command(id).await.unwrap().unwrap();
+    assert_eq!(queued.status, AgentResponseStatus::Queued);
+    assert_eq!(queued.receipt, original.receipt);
+    assert_eq!(queued.queue_deadline, original.queue_deadline);
+    assert!(queued.work.dispatch.is_none() && queued.work.lease.is_none());
+    assert_eq!(
+        store.get_agent(&agent.id).await.unwrap(),
+        Some(agent.clone())
+    );
+    assert_eq!(runtime.recoveries.load(Ordering::SeqCst), 1);
+
+    // A later message does not overtake the waiting one.
+    worker.run_scheduled(later).await.unwrap();
+    assert!(asked
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|input| matches!(input, ConversationInput::ConfirmPermission)));
+    for waiting in [id, later] {
+        let waiting = store.get_command(waiting).await.unwrap().unwrap();
+        assert_eq!(waiting.status, AgentResponseStatus::Queued);
+        assert!(waiting.work.dispatch.is_none());
+    }
+
+    // The replacement attachment settles its own permission. The original
+    // message is then written once, without anyone sending it again.
+    let (settled, inputs) = recording_sender(Ok(()));
+    *runtime.sender.lock().unwrap() = settled;
+    let refused = asked.lock().unwrap().len();
+    for command in [later, id, later] {
+        worker.run_scheduled(command).await.unwrap();
+    }
+    assert!(matches!(
+        inputs.lock().unwrap().as_slice(),
+        [ConversationInput::RecoverablePrompt { .. }]
+    ));
+    let sent = store.get_command(id).await.unwrap().unwrap();
+    assert!(sent.work.dispatch.is_some());
+    let later = store.get_command(later).await.unwrap().unwrap();
+    assert!(later.work.dispatch.is_none());
+    assert_eq!(asked.lock().unwrap().len(), refused);
+}
+
+/// Reports an open permission and tells the test when it was asked.
+struct WatchedPermission(Arc<Notify>);
+
+#[async_trait::async_trait]
+impl layer3_adapter::ConversationSettingsSupport for WatchedPermission {
+    async fn attach_permission_open(&self) -> bool {
+        self.0.notify_one();
+        true
+    }
+
+    async fn system_prompt_supported(&self) -> bool {
+        false
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_waiting_permission_is_not_written_for_a_former_attachment_or_owner() {
+    use super::super::ledger_tests::{record, reservation};
+    use crate::agent_ownership::{Authority, OwnershipToken, PROTOCOL_VERSION};
+
+    for replaced in [true, false] {
+        let (store, agent, parent) = fixture(AgentStatus::Ready).await;
+        let mut message = reservation(&agent, &parent, "former-attachment");
+        message.envelope.source.kind = AgentSourceKind::Api;
+        message.admitted_at = crate::now_rfc3339();
+        message.queue_deadline =
+            crate::rfc3339_at(std::time::SystemTime::now() + Duration::from_secs(60));
+        let message = record(store.reserve_command(message).await.unwrap());
+        let id = &message.receipt.envelope.command_id;
+
+        // An earlier input keeps the ordered writer busy.
+        let former = Arc::new(Mutex::new(Vec::new()));
+        let (held, release, asked) = (
+            Arc::new(Notify::new()),
+            Arc::new(Notify::new()),
+            Arc::new(Notify::new()),
+        );
+        let sender = AgentRuntimeInputSender::spawn(4, {
+            let (former, held, release) = (former.clone(), held.clone(), release.clone());
+            move |input| {
+                let earlier = matches!(input, ConversationInput::Steer(_));
+                former.lock().unwrap().push(input);
+                let (held, release) = (held.clone(), release.clone());
+                async move {
+                    if earlier {
+                        held.notify_one();
+                        release.notified().await;
+                    }
+                    Ok(())
+                }
+            }
+        })
+        .with_settings_support(Arc::new(WatchedPermission(asked.clone())));
+        let earlier = tokio::spawn({
+            let sender = sender.clone();
+            async move {
+                sender
+                    .send_classified(ConversationInput::Steer(vec![]))
+                    .await
+            }
+        });
+        held.notified().await;
+
+        let runtime = Arc::new(ReplacedAttachment {
+            sender: Mutex::new(sender),
+            recoveries: 0.into(),
+        });
+        let operations = AgentOperationService::new(store.clone(), runtime.clone());
+        let execution = Execution::new(store.clone(), operations, Behavior::Execute);
+        let worker = execution.worker("original");
+        // Long enough to start a prompt, and shorter than either write may take.
+        let lifetime = Duration::from_secs(if replaced { 600 } else { 5 });
+        let owner = Authority::new(
+            OwnershipToken {
+                agent_id: agent.id.clone(),
+                instance_id: "owner".into(),
+                epoch: 1,
+                protocol: PROTOCOL_VERSION,
+            },
+            tokio::time::Instant::now() + lifetime,
+        );
+        let (settled, inputs) = recording_sender(Ok(()));
+        let change = async {
+            asked.notified().await;
+            if replaced {
+                *runtime.sender.lock().unwrap() = settled;
+            } else {
+                tokio::time::sleep(lifetime).await;
+            }
+            release.notify_one();
+        };
+        let (result, ()) = tokio::join!(owner.run(worker.run_scheduled(id)), change);
+        earlier.await.unwrap();
+        assert_eq!(result.is_ok(), replaced);
+        assert!(matches!(
+            former.lock().unwrap().as_slice(),
+            [ConversationInput::Steer(_)]
+        ));
+        assert!(inputs.lock().unwrap().is_empty());
+        let waiting = store.get_command(id).await.unwrap().unwrap();
+        assert!(waiting.work.dispatch.is_none());
+        assert_eq!(
+            store.get_agent(&agent.id).await.unwrap(),
+            Some(agent.clone())
+        );
+        if !replaced {
+            continue;
+        }
+        assert_eq!(waiting.status, AgentResponseStatus::Queued);
+        assert_eq!(runtime.recoveries.load(Ordering::SeqCst), 1);
+        owner.run(worker.run_scheduled(id)).await.unwrap().unwrap();
+        assert!(matches!(
+            inputs.lock().unwrap().as_slice(),
+            [ConversationInput::RecoverablePrompt { .. }]
+        ));
+        assert_eq!(former.lock().unwrap().len(), 1);
     }
 }

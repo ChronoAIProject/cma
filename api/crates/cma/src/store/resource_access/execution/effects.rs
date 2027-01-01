@@ -109,7 +109,7 @@ impl MongoResourceExecutionStore {
         Ok(())
     }
 
-    // formal: blocked — Read indexed effect rows. | MongoDB async cursor and BSON | execution_page_limit proves both refusals before the query. | revocations::execution_page_bounds_preserve_limits_cursors_and_refusals
+    // formal: blocked — Read indexed effect rows. | MongoDB async cursor and BSON | execution_page_limit proves both refusals before the query. | store::resource_access::execution::mongo_tests::races::full_effect_ledger_preserves_revoke_capacity_and_evidence_only_reconciliation
     pub(super) async fn effect_page(
         &self,
         registration: &wire::Digest,

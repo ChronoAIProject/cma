@@ -5,7 +5,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures checkpoint_fields_rule(capture_id, started_at, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures checkpoint_field_collision_rule(capture_id, started_at, result)))]
 pub fn checkpoint_field_collision(capture_id: bool, started_at: bool) -> bool {
     capture_id || started_at
 }

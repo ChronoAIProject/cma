@@ -1,6 +1,6 @@
 verus! {
 
-pub open spec fn checkpoint_fields_rule(capture_id: bool, started_at: bool, result: bool) -> bool {
+pub open spec fn checkpoint_field_collision_rule(capture_id: bool, started_at: bool, result: bool) -> bool {
     !result <==> !capture_id && !started_at
 }
 

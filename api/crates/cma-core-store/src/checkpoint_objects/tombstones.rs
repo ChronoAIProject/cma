@@ -2,10 +2,8 @@
 
 use crate::checkpoint_storage::checkpoint_object_key_base;
 use crate::checkpoint_tombstone::{
-    checkpoint_tombstone_id_valid, checkpoint_tombstone_key_matches,
-    checkpoint_tombstone_manifest_removed, checkpoint_tombstone_next_attempt,
-    checkpoint_tombstone_object_name_offset, checkpoint_tombstone_retry_time,
-    checkpoint_tombstone_schedule_valid, checkpoint_tombstone_schema_valid, due_tombstones,
+    checkpoint_tombstone_accepted, checkpoint_tombstone_manifest_removed,
+    checkpoint_tombstone_next_attempt, checkpoint_tombstone_retry_time, due_tombstones,
     tombstone_settlement,
 };
 use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
@@ -171,22 +169,22 @@ fn next_attempt(now: DateTime, attempts: i64) -> DateTime {
     ))
 }
 
-// formal: core — Decode the BSON row and apply the checkpoint identity, key and schedule rules. | checkpoint_tombstone::checkpoint_tombstone_id_valid
+// formal: core — Decode the BSON row and apply the checkpoint identity, key and schedule rules. | checkpoint_tombstone::checkpoint_tombstone_accepted
 pub fn read(document: Document) -> AdapterResult<Tombstone> {
     let value: Tombstone = mongodb::bson::deserialize_from_document(document)
         .map_err(|_| unavailable("checkpoint cleanup tombstone is corrupt"))?;
-    if !checkpoint_tombstone_schema_valid(value.document_schema_version)
-        || !checkpoint_tombstone_id_valid(value.id.as_bytes())
-        || !checkpoint_tombstone_object_name_offset(value.object_key.as_bytes())
-            .and_then(|offset| value.object_key.get(offset..))
-            .and_then(|name| checkpoint_object_key_base(name).ok())
-            .is_some_and(|base| checkpoint_tombstone_key_matches(base, &value.id))
-        || !checkpoint_tombstone_schedule_valid(
-            value.attempts,
-            value.next_attempt_at.map(|at| at.timestamp_millis()),
-            value.deletion_fenced_at.map(|at| at.timestamp_millis()),
-        )
-    {
+    if !checkpoint_tombstone_accepted(
+        value.document_schema_version,
+        &value.id,
+        value.object_key.as_bytes(),
+        |offset| {
+            let name = value.object_key.get(offset..)?;
+            checkpoint_object_key_base(name).ok()
+        },
+        value.attempts,
+        value.next_attempt_at.map(|at| at.timestamp_millis()),
+        value.deletion_fenced_at.map(|at| at.timestamp_millis()),
+    ) {
         return Err(unavailable("checkpoint cleanup tombstone is corrupt"));
     }
     Ok(value)

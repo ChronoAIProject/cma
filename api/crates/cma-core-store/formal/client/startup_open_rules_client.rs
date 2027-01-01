@@ -178,4 +178,41 @@ verus! {
         let absent = startup_retained_bson_matches(None, &expected, same_bson_value);
         assert(!absent);
     }
+
+    fn archives() {
+        proof { reveal_strlit("one"); reveal_strlit("other"); }
+        assert("one"@.len() != "other"@.len());
+        let one = StartupSkillArchive { id: "one", version: Some("v1"), archive_sha256: "abc" };
+        let other = StartupSkillArchive { id: "other", version: Some("v1"), archive_sha256: "abc" };
+        let same = startup_skill_archives_match(&[one, other], &[one, other]);
+        let swapped = startup_skill_archives_match(&[one, other], &[other, one]);
+        let rest = startup_skill_archives_match(&[one], &[one, other]);
+        proof {
+            let (left, right) = ([one, other], [other, one]);
+            assert(left@[0] == one && right@[0] == other);
+            assert(!startup_skill_archive_result(left@[0], right@[0], true));
+        }
+        assert(same && !swapped && !rest); // checks startup_skill_archives_result with startup_open_rules_client::archives in startup_open_rules::startup_skill_archives_are_compared_in_order_without_a_rest
+    }
+
+    fn skill_pin() {
+        let pinned: [i32; 1] = [2];
+        let changed: [i32; 1] = [3];
+        let all = startup_skill_pin_accepted(Some(pinned.as_slice()), None, pinned.as_slice(), same_material, || -> (r: Result<(), u8>) ensures r is Ok { Ok(()) }, || -> (r: bool) ensures r { true });
+        let material = startup_skill_pin_accepted(Some(changed.as_slice()), None, pinned.as_slice(), same_material, || -> (r: Result<(), u8>) ensures r is Ok { Ok(()) }, || -> (r: bool) ensures r { true });
+        let policy = startup_skill_pin_accepted(Some(pinned.as_slice()), None, pinned.as_slice(), same_material, || -> (r: Result<(), u8>) ensures r is Err { Err(1) }, || -> (r: bool) ensures r { true });
+        let archive = startup_skill_pin_accepted(Some(pinned.as_slice()), None, pinned.as_slice(), same_material, || -> (r: Result<(), u8>) ensures r is Ok { Ok(()) }, || -> (r: bool) ensures !r { false });
+        assert(all && !material && !policy && !archive); // checks startup_skill_pin_result with startup_open_rules_client::skill_pin in startup_open_rules::startup_skill_pin_needs_its_material_the_policy_and_the_archives
+    }
+
+    fn pin_replay() {
+        let all = startup_pin_replays(true, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) }, || -> (r: bool) ensures r { true }, || -> (r: Result<u8, u8>) ensures r is Ok { Ok(1) });
+        let provenance = startup_pin_replays(false, || -> (r: Result<bool, u8>) ensures r == Err::<bool, u8>(3) { Err(3) }, || -> (r: bool) ensures r { true }, || -> (r: Result<u8, u8>) ensures r is Ok { Ok(1) });
+        let broken = startup_pin_replays(true, || -> (r: Result<bool, u8>) ensures r == Err::<bool, u8>(3) { Err(3) }, || -> (r: bool) ensures r { true }, || -> (r: Result<u8, u8>) ensures r is Ok { Ok(1) });
+        let changed = startup_pin_replays(true, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(false) { Ok(false) }, || -> (r: bool) ensures r { true }, || -> (r: Result<u8, u8>) ensures r is Ok { Ok(1) });
+        let target = startup_pin_replays(true, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) }, || -> (r: bool) ensures !r { false }, || -> (r: Result<u8, u8>) ensures r is Ok { Ok(1) });
+        let selection = startup_pin_replays(true, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) }, || -> (r: bool) ensures r { true }, || -> (r: Result<u8, u8>) ensures r is Err { Err(1) });
+        let no = Ok::<bool, u8>(false);
+        assert(all == Ok::<bool, u8>(true) && provenance == no && changed == no && broken == Err::<bool, u8>(3) && target == no && selection == no); // checks startup_pin_replay_result with startup_open_rules_client::pin_replay in startup_open_rules::startup_pin_replays_only_when_every_answer_holds_in_order
+    }
 }

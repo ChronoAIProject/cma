@@ -47,7 +47,7 @@ impl SandboxLifecycleMetadata {
 }
 
 impl SandboxHomeRecovery {
-    // formal: core — Check the recorded attachment, source generation and pause notice against the present Home. | cma_sandbox_domain::home_recovery::home_recovery_valid
+    // formal: blocked — Check the recorded attachment, source generation and pause notice against the present Home. | cross-crate call | Sandbox Domain proves home_recovery_valid. This function reads the present attachment and the pause notice. | sandbox::unpublished_recovery_stalled_tests::no_agent_stalled_revival_preserves_source_and_reservation_high_water
     pub fn validate_for(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError> {
         let attached = sandbox
             .lifecycle

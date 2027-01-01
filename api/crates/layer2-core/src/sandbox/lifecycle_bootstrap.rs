@@ -21,7 +21,7 @@ impl Sandbox {
             && (!self.credential.delivered || self.runtime.is_none())
     }
 
-    // formal: core — Check the original operation and retained Create lease. | cma_sandbox_domain::workspace_bootstrap::lifecycle_bootstrap_allows
+    // formal: blocked — Check the original operation and retained Create lease. | cross-crate call | Sandbox Domain proves lifecycle_bootstrap_allows. This function passes the status, the Sandbox ID and the retained lease. | sandbox::lifecycle_bootstrap::tests::profile_bootstrap_requires_the_exact_executing_create
     pub fn accepts_lifecycle_bootstrap(&self, operation_id: &str) -> bool {
         lifecycle_bootstrap_allows(
             self.status,
@@ -129,7 +129,7 @@ impl Agent {
 
     /// Every runtime mutation records debt before dispatch. Absence of both debt
     /// and receipts on this lifecycle reservation proves there is nothing to remove.
-    // formal: core — Pass the kind of the origin and the presence of each retained field. | Agent aggregate without a verified export | The rule needs a lifecycle origin and refuses any retained field. | cma_sandbox_domain::agent_transition::no_agent_runtime_effects
+    // formal: blocked — Pass the kind of the origin and the presence of each retained field. | cross-crate call | Sandbox Domain proves no_agent_runtime_effects. The rule needs a lifecycle origin and refuses any retained field. | sandbox::agent_service_tests::lifecycle::admission_permits_only_the_initial_preference_produced_for_this_title_and_origin
     pub fn has_no_runtime_effects(&self) -> bool {
         no_agent_runtime_effects(
             matches!(self.origin, AgentOrigin::Lifecycle { .. }),

@@ -1,0 +1,7 @@
+--- a/src/startup_open_rules_spec.rs
++++ b/src/startup_open_rules_spec.rs
+@@ -183,3 +183,3 @@
+             exists |checked: Result<(), E>| #[trigger] selection.ensures((), checked)
+-                && if checked is Ok { archives.ensures((), result) } else { !result }
++                && archives.ensures((), result)
+         } else {

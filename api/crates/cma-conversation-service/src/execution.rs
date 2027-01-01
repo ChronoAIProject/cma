@@ -69,6 +69,8 @@ impl ResourceCommandExecution {
             authority = authority.with_source_guard(source);
         }
         if let Some((agent, parent)) = authority.readiness_target(envelope) {
+            // The command may wait behind a send whose delivery is unclear.
+            self.operations.request_send_proof(agent);
             let observed = match inspect_lineage_target(agent, parent, command) {
                 Ok(()) => CachedLineage::Eligible,
                 Err(CommandReadiness::WaitingForActiveTurn) => CachedLineage::WaitingForTurn,
@@ -125,6 +127,7 @@ impl ResourceCommandExecution {
             .map_err(|error| authority_readiness(error.into()))?
             .lineage;
         let agent = lineage.agent.ok_or(CommandReadiness::Retry)?;
+        self.operations.request_send_proof(&agent);
         inspect_lineage_target(&agent, &lineage.sandbox, command)
     }
 }
@@ -182,6 +185,11 @@ fn command_entry_for(command: &AdmittedAgentCommand) -> CommandEntry {
 
 #[async_trait::async_trait]
 impl AgentCommandExecution for ResourceCommandExecution {
+    // formal: blocked — Pass on the copied result as a hint. The durable records decide the check. | Agent operation service | The shared service holds the runtime registry. Its proved AgentOperationDelivery::send_state alone decides whether the copied delivery is unclear. | execution::session_capacity_tests::hints::a_copied_result_asks_only_when_the_send_is_unclear
+    fn result_copied(&self, command: &AdmittedAgentCommand) {
+        self.operations.request_command_proof(command);
+    }
+
     async fn check_queued(&self, command: &AdmittedAgentCommand) -> CommandReadiness {
         self.check_queued_with_authority(command).await.0
     }

@@ -33,7 +33,7 @@ impl RecoveryAuthority for AcceptedAuthority {
     fn require(&self) -> Result<(), TransactionLogError> {
         personal(&self.snapshot, &self.request)
     }
-    // formal: core — Require the exact accepted capability request before revisiting the original owner. | cma_core_store::agent_capacity_recovery::receipt_read::recovery_receipt_request_matches
+    // formal: blocked — Require the exact accepted capability request before revisiting the original owner. | cross-crate call | Core Store proves recovery_receipt_request_matches. This function passes it the stored and the given request and returns Conflict on a mismatch. | store::sandbox_mongo_integration_tests::agent_capacity_recovery_tests::composition::later_progress::capacity_later_service_retries_crash_and_refuses_foreign_or_stale_activation
     fn require_request(&self, request: &RecoveryRequest) -> Result<(), TransactionLogError> {
         if !recovery_receipt_request_matches(
             receipts::request_values(&self.request),
@@ -45,7 +45,7 @@ impl RecoveryAuthority for AcceptedAuthority {
     }
 }
 
-// formal: core — Require the original creation and personal owner on the validated snapshot. | cma_core_store::agent_capacity_recovery::accepted_owner::accepted_recovery_owner_matches
+// formal: blocked — Require the original creation and personal owner on the validated snapshot. | cross-crate call | Core Store proves accepted_recovery_owner_matches. This function reads the Agent and Sandbox of the snapshot and returns Conflict on a mismatch. | store::sandbox_mongo_integration_tests::agent_capacity_recovery_tests::transactions::capacity_transaction_authority_change_refuses_even_absent_receipt_lookup
 fn personal(
     snapshot: &ResourceAccessSnapshot,
     request: &RecoveryRequest,

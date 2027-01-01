@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3599,3 +3599,3 @@
+             ("$eq", "$record.lifecycle.runtime_update.request.completed_at"),
+-            ("$eq", "$record.lifecycle.runtime_update.request.cancelled_at"),
++            ("$ne", "$record.lifecycle.runtime_update.request.cancelled_at"),
+         ],

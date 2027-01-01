@@ -9,6 +9,7 @@ pub mod agent_capacity_recovery;
 pub mod agent_commands;
 pub mod agent_log_codec;
 pub mod agent_log_reader_rules;
+pub mod current_publication_binding;
 pub mod agent_log_segments;
 pub mod agent_log_storage;
 pub mod agent_title_state;
@@ -47,15 +48,18 @@ pub mod message_feedback;
 pub mod operation_claims;
 pub mod outbox_debt_state;
 pub mod retained_provider_readback;
+pub mod retained_log_validation;
 pub mod retained_revive_agents;
 pub mod restart_acceptance_receipt;
 pub mod restart_ready_custody;
+pub mod restart_ready_finish;
 pub mod credit_standing;
 pub mod notice_publication;
 pub mod retirement_archive;
 pub mod rules;
 pub mod sandbox_colors;
 pub mod sandbox_storage;
+pub mod sandbox_custody_validation;
 pub mod sandbox_transaction_validation;
 pub mod sandbox_transactions;
 pub mod segment_indexed_capture;
@@ -94,3 +98,8 @@ use vstd::prelude::*;
 /// Version of core Agent Manager BSON records.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const DOCUMENT_SCHEMA_VERSION: i64 = 1;
+
+pub mod agent_tool_open_admission;
+pub mod checkpoint_publication_replay;
+
+pub mod agent_tool_attachment_admission;

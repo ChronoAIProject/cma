@@ -49,6 +49,10 @@ struct Execution {
 
 #[async_trait::async_trait]
 impl AgentCommandExecution for Execution {
+    fn result_copied(&self, command: &AdmittedAgentCommand) {
+        self.operations.request_command_proof(command);
+    }
+
     async fn check_queued(&self, command: &AdmittedAgentCommand) -> CommandReadiness {
         self.checks.fetch_add(1, Ordering::SeqCst);
         if matches!(self.behavior, Behavior::Refuse) {
@@ -234,10 +238,8 @@ async fn concurrent_workers_and_restarts_send_exactly_once_and_recover_completio
             Ok(())
         };
         let (sender, inputs) = recording_sender(reply);
-        let operations = AgentOperationService::new(
-            store.clone(),
-            TestRuntimeRegistry::new(full_capabilities(), sender),
-        );
+        let registry = TestRuntimeRegistry::new(full_capabilities(), sender);
+        let operations = AgentOperationService::new(store.clone(), registry.clone());
         let execution = Execution::new(store.clone(), operations, Behavior::Execute);
         let id = &admitted.receipt.envelope.command_id;
         let a = execution.worker("one");
@@ -246,6 +248,9 @@ async fn concurrent_workers_and_restarts_send_exactly_once_and_recover_completio
         assert!(a.is_ok());
         assert!(b.is_ok());
         assert_eq!(inputs.lock().unwrap().len(), 1);
+        // Only a send without a result asks for the runtime's answer, and only
+        // after the command itself shows that.
+        assert_eq!(registry.unclear_sends(), usize::from(ambiguous));
         let checks = execution.checks.load(Ordering::SeqCst);
         execution.worker("restart").run_one(id).await.unwrap();
         assert_eq!(execution.checks.load(Ordering::SeqCst), checks);

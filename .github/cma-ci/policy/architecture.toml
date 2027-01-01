@@ -155,7 +155,7 @@ name = "cma-core-store"
 manifest = "api/crates/cma-core-store/Cargo.toml"
 service = "agent-manager"
 layer = "core"
-allow = ["cma-conversation-types", "cma-kit-mongo", "cma-operation-runner", "cma-runtime-wire", "cma-sandbox-domain", "cma-types", "layer2-core", "layer3-adapter"]
+allow = ["cma-conversation-types", "cma-kit-mongo", "cma-operation-runner", "cma-runtime-wire", "cma-sandbox-contract", "cma-sandbox-domain", "cma-types", "layer2-core", "layer3-adapter"]
 
 [[packages]]
 id = "cma-documents"

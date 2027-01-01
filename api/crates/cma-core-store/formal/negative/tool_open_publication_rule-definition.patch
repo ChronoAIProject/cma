@@ -1,0 +1,12 @@
+--- a/src/agent_tool_open_admission_spec.rs
++++ b/src/agent_tool_open_admission_spec.rs
+@@ -33,7 +33,8 @@
+ ) -> bool {
+     if open_matches {
+         exists |generations: (Option<u64>, Option<u64>)| #[trigger] read_generations.ensures((), generations)
+-            && tool_open_generation_rule(generations.0, generations.1, allowed)
++            && (tool_open_generation_rule(generations.0, generations.1, allowed)
++                || allowed && generations.0.is_some())
+     } else {
+         !allowed
+     }

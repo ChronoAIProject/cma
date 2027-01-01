@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_custody_rules_spec.rs
++++ b/src/agent_commands/command_custody_rules_spec.rs
+@@ -41,3 +41,3 @@
+     } else if unchanged {
+-        parked.ensures((), true) && unchecked.ensures((), false)
++        parked.ensures((), true) || unchecked.ensures((), false)
+     } else {

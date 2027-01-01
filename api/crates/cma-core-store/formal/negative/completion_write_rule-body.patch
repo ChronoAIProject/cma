@@ -1,6 +1,10 @@
 --- a/src/operation_claims/rules.rs
 +++ b/src/operation_claims/rules.rs
-@@ -199,3 +199,3 @@
+@@ -219,7 +219,7 @@
+     Some(CompletionWrite {
+         scope_path: "_id",
+         scope,
+         schema_path: "document_schema_version",
          schema: crate::DOCUMENT_SCHEMA_VERSION,
 -        owner_path: "claim_id",
 +        owner_path: "owner",

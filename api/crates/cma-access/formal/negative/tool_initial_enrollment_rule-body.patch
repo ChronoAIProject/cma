@@ -1,0 +1,9 @@
+--- a/src/agent_tool_admission.rs
++++ b/src/agent_tool_admission.rs
+@@ -38,5 +38,5 @@
+     read_fence: impl FnOnce() -> Option<u64>,
+ ) -> bool {
+     agent_tool_initial_candidate(status, ready_at, conversation)
+-        && agent_tool_enrollment_fence(read_fence())
++        && !agent_tool_enrollment_fence(read_fence())
+ }

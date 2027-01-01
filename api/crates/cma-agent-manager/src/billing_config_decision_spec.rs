@@ -1,3 +1,5 @@
+use crate::process_endpoint_decision::process_https_endpoint_rule;
+
 verus! {
 
 pub open spec fn funding_credentials_rule(
@@ -19,5 +21,9 @@ pub open spec fn funding_producer_id_rule(raw: &str, canonical: &str, version: u
 
 pub open spec fn usage_api_path_rule(path: Seq<u8>, valid: bool) -> bool {
     valid == (path.len() >= 8 && path.skip(path.len() as int - 8) =~= seq![47u8, 97, 112, 105, 47, 118, 49, 47])
+}
+
+pub open spec fn billing_target_rule(parts: &EndpointParts<'_>, path: Seq<u8>, valid: bool) -> bool {
+    valid == (process_https_endpoint_rule(parts, true) && usage_api_path_rule(path, true))
 }
 }

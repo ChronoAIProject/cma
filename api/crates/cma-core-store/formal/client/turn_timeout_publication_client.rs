@@ -1,9 +1,10 @@
 use cma_kit_mongo::transactions::CommitResolution;
 use cma_core_store::turn_timeout_publication::rules::{
-    command_open, commit_action, competing_commands, confirm_commit, parent_allows, parent_fence,
+    command_current, command_open, commit_action, receipt_confirmed, competing_commands, confirm_commit, parent_allows, parent_fence,
     receipt_fields, receipt_write,
     CommitAction, ConfirmationFailure,
 };
+use cma_conversation_types::sandbox::agent_io::AgentResponseStatus;
 use vstd::prelude::*;
 
 verus! {
@@ -78,4 +79,23 @@ fn receipt_write_requires_the_settled_revision(command: &str, revision: i64) {
     assert(same && exact && !actual.exists && last.receipt_field@ == "turn_policy_publication"@); // checks turn_timeout_receipt_write_rule with turn_timeout_publication_client::receipt_write_requires_the_settled_revision in turn_timeout_publication::receipt_update_requires_the_exact_command_and_absent_markers
 }
 
+fn same_record(left: &u8, right: &u8) -> (same: bool)
+    ensures same == (*left == *right)
+{ *left == *right }
+
+fn a_settling_command_keeps_its_record_and_has_no_marker() {
+    let own = command_current(&4u8, &4u8, same_record, false, false);
+    let changed = command_current(&5u8, &4u8, same_record, false, false);
+    let settled = command_current(&4u8, &4u8, same_record, true, false);
+    let sealed = command_current(&4u8, &4u8, same_record, false, true);
+    assert(own && !changed && !settled && !sealed); // checks turn_timeout_command_current_rule with turn_timeout_publication_client::a_settling_command_keeps_its_record_and_has_no_marker in turn_timeout_publication::a_settling_command_needs_its_own_record_and_no_marker
+}
+
+fn a_receipt_confirms_only_a_failed_command() {
+    let failed = receipt_confirmed(true, || -> (r: Option<AgentResponseStatus>) ensures r == Some(AgentResponseStatus::Failed) { Some(AgentResponseStatus::Failed) });
+    let foreign = receipt_confirmed(false, || -> (r: Option<AgentResponseStatus>) ensures r == Some(AgentResponseStatus::Failed) { Some(AgentResponseStatus::Failed) });
+    let completed = receipt_confirmed(true, || -> (r: Option<AgentResponseStatus>) ensures r == Some(AgentResponseStatus::Completed) { Some(AgentResponseStatus::Completed) });
+    let unread = receipt_confirmed(true, || -> (r: Option<AgentResponseStatus>) ensures r is None { None });
+    assert(failed && !foreign && !completed && !unread); // checks turn_timeout_receipt_confirmed_rule with turn_timeout_publication_client::a_receipt_confirms_only_a_failed_command in turn_timeout_publication::a_receipt_confirms_only_its_own_failed_command
+}
 }
