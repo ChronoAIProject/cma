@@ -4,6 +4,41 @@ use cma_core_store::sandbox_storage::retirement_child_fence::rules::{
 };
 
 #[test]
+fn every_agent_of_a_retirement_belongs_to_it_at_every_place() {
+    use cma_core_store::sandbox_storage::retirement_child_fence::rules::{
+        every_retirement_participant_matches, RetirementParticipant,
+    };
+    let own = RetirementParticipant {
+        sandbox: "sandbox-a",
+        owner: "owner-a",
+        debt_is_local: true,
+    };
+    let admitted =
+        |agents: &[_]| every_retirement_participant_matches("sandbox-a", "owner-a", agents);
+    assert!(admitted(&[]) && admitted(&[own]) && admitted(&[own; 3]));
+    for place in 0..3 {
+        for foreign in [
+            RetirementParticipant {
+                sandbox: "sandbox-b",
+                ..own
+            },
+            RetirementParticipant {
+                owner: "owner-b",
+                ..own
+            },
+            RetirementParticipant {
+                debt_is_local: false,
+                ..own
+            },
+        ] {
+            let mut agents = [own; 3];
+            agents[place] = foreign;
+            assert!(!admitted(&agents), "{place} {foreign:?}");
+        }
+    }
+}
+
+#[test]
 fn matches_both_retirement_participant_identifiers() {
     use cma_core_store::sandbox_storage::retirement_child_fence::rules::retirement_participant_matches;
 

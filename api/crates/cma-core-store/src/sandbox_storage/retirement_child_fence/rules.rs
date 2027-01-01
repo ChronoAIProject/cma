@@ -93,3 +93,35 @@ pub fn retirement_participant_matches(
 ) -> bool {
     parent == child_parent && owner == child_owner
 }
+
+/// One Agent below the Sandbox, and whether its open work can be settled without an outside system.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct RetirementParticipant<'a> {
+    pub sandbox: &'a str,
+    pub owner: &'a str,
+    pub debt_is_local: bool,
+}
+
+/// A retirement names all Agents only when each of them, at whatever place, belongs to the Sandbox and its owner and has no outside debt.
+#[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures retirement_participants_rule(parent, owner, agents, admitted)))]
+pub fn every_retirement_participant_matches(
+    parent: &str,
+    owner: &str,
+    agents: &[RetirementParticipant<'_>],
+) -> bool {
+    let mut admitted = true;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= agents.len(),
+            admitted == forall |i: int| 0 <= i < index ==> retirement_participant_admitted(parent, owner, #[trigger] agents@[i]),
+        decreases agents.len() - index,
+    ))]
+    while index < agents.len() {
+        let agent = agents[index];
+        let belongs = retirement_participant_matches(parent, owner, agent.sandbox, agent.owner);
+        admitted = admitted && belongs && agent.debt_is_local;
+        index += 1;
+    }
+    admitted
+}
