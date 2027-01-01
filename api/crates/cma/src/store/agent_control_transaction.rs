@@ -10,11 +10,10 @@ use mongodb::bson::doc;
 
 use super::agent_control_lineage::{fence_control_lineage, ControlSnapshot, LineageError, READERS};
 use super::agent_control_receipt::{ControlOperation, ControlRequest};
-use super::agent_log_integrity::carry_integrity_for_revision;
 use super::agents::agent_replacement_fields;
 use super::sandbox_mongo::{
     commit_transaction, is_transient, signed, wait_for_reconciliation, CommitOutcome,
-    MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
+    MongoSandboxStore,
 };
 
 pub(in crate::store) mod delete;
@@ -22,7 +21,6 @@ pub(super) mod restart;
 pub(super) mod restart_cancel;
 pub(super) mod restart_dispatch;
 pub(super) mod restart_publication;
-pub(super) mod restart_teardown;
 pub(in crate::store) mod stop;
 pub(in crate::store) mod undispatched;
 pub(super) use restart::schedule_restart;

@@ -185,10 +185,6 @@ fn a_row_of_the_old_shape_cannot_be_read() {
 fn the_old_record_ends_no_restart_of_today() {
     let case = || Case::new(AgentStatus::Restarting).in_phase(OpExecPhase::FencingRollback);
     for record in [Bson::Null, Bson::Document(doc! {}), case().old_record()] {
-        let mixed = case().with_record(record);
-        assert!(matches!(
-            mixed.ended_under(&mut Document::new()),
-            Err(ApplyError::Domain(SandboxStoreError::Corrupt(_)))
-        ));
+        assert!(case().with_record(record).conflicts());
     }
 }
