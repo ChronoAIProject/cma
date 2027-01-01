@@ -150,16 +150,19 @@ pub const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
 pub enum MetricsExportError {
-    #[cfg_attr(not(verus_keep_ghost), error("invalid bounded monitoring selection"))]
     InvalidSelection,
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        error("monitoring response is incomplete, ambiguous or invalid")
-    )]
     InvalidResponse,
 }
+
+impl std::fmt::Display for MetricsExportError {
+    // formal: core — Write the exact diagnostic selected for the original metrics refusal. | std::fmt | Pass the selected static message to the supplied formatter. | error::metrics_category::metrics_error_diagnostic
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(crate::error::metrics_category::metrics_error_diagnostic(*self))
+    }
+}
+
+impl std::error::Error for MetricsExportError {}
 
 /// Raw values and provenance admitted by the bounded export decoder.
 #[cfg_attr(verus_keep_ghost, verus_verify)]

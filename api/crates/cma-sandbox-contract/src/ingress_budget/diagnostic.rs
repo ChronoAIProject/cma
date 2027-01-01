@@ -7,12 +7,13 @@ use super::{
 };
 use crate::AdapterError;
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
 pub enum OperationError {
-    #[error(transparent)]
-    Local(#[from] AdapterError),
-    #[error(transparent)]
-    Source(#[from] AdmittedError),
+    #[cfg_attr(not(verus_keep_ghost), error(transparent))]
+    Local(#[cfg_attr(not(verus_keep_ghost), from)] AdapterError),
+    #[cfg_attr(not(verus_keep_ghost), error(transparent))]
+    Source(#[cfg_attr(not(verus_keep_ghost), from)] AdmittedError),
 }
 
 struct Context {
