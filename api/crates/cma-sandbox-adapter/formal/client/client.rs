@@ -731,3 +731,5 @@ mod acp_split_policy;
 mod context_refresh_mode;
 
 mod acp_socket_policy;
+
+mod acp_identity_policy;

@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_identity_policy_spec.rs
++++ b/src/hosted/acp_identity_policy_spec.rs
+@@ -8,3 +8,3 @@
+     match result {
+-        Some(size) => size as int == 4 * bytes as int,
++        Some(size) => size as int <= 4 * bytes as int,
+         None => 4 * bytes as int > usize::MAX as int,

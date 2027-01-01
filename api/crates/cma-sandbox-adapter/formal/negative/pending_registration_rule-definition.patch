@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_identity_policy_spec.rs
++++ b/src/hosted/acp_identity_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn pending_registration_rule(admitted: bool, entries: usize, duplicate: Option<bool>, allowed: bool) -> bool {
+-    allowed <==> !admitted || (entries != 128 && duplicate == Some(false))
++    allowed ==> !admitted || (entries != 128 && duplicate == Some(false))
+ }

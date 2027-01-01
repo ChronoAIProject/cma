@@ -9,7 +9,7 @@ use crate::{RuntimeOutputReceipt, RuntimeOutputSource};
 #[path = "acp_ingress_typed.rs"]
 pub(in crate::hosted) mod typed;
 
-#[path = "acp_ingress_identity.rs"]
+#[path = "acp_ingress_identity_caller.rs"]
 pub(in crate::hosted) mod identity;
 
 #[path = "acp_ingress_components_bridge.rs"]

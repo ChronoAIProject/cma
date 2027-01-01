@@ -1,5 +1,5 @@
 //! Preserve the existing refresh request and mode-specific provider protocol.
-use cma_sandbox_contract::{PermissionLevel, ReasoningEffort};
+use cma_runtime_wire::agent::{PermissionLevel, ReasoningEffort};
 use std::future::Future;
 
 pub struct RefreshRequest<'a> {

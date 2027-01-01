@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_identity_policy.rs
++++ b/src/hosted/acp_identity_policy.rs
+@@ -18,3 +18,3 @@
+ pub fn handshake_descriptor_add(total: usize, bytes: usize) -> Option<usize> {
+-    total.checked_add(bytes)
++    Some(total)
+ }

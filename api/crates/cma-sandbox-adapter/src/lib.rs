@@ -314,3 +314,5 @@ pub use hosted::{acp_ingress_split as hosted_acp_split, acp_split_policy as host
 pub use hosted::acp_context_refresh_mode as hosted_context_refresh_mode;
 
 pub use hosted::{acp_ingress_socket as hosted_acp_socket, acp_socket_policy as hosted_acp_socket_policy};
+
+pub use hosted::{acp_ingress_identity as hosted_acp_identity, acp_identity_policy as hosted_acp_identity_policy};

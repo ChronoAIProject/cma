@@ -219,3 +219,6 @@ pub mod acp_context_refresh_mode;
 
 pub mod acp_ingress_socket;
 pub mod acp_socket_policy;
+
+pub mod acp_ingress_identity;
+pub mod acp_identity_policy;

@@ -1208,3 +1208,6 @@ mod context_refresh_mode;
 
 #[path = "boundary/acp_socket_policy.rs"]
 mod acp_socket_policy;
+
+#[path = "boundary/acp_identity_policy.rs"]
+mod acp_identity_policy;

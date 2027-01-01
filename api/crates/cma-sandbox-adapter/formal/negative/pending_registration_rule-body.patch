@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_identity_policy.rs
++++ b/src/hosted/acp_identity_policy.rs
+@@ -8,3 +8,3 @@
+ pub fn pending_registration_allowed(admitted: bool, entries: usize, duplicate: Option<bool>) -> bool {
+-    !admitted || (entries != 128 && matches!(duplicate, Some(false)))
++    !admitted || (entries != 128)
+ }

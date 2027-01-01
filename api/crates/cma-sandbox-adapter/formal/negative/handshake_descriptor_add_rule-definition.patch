@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_identity_policy_spec.rs
++++ b/src/hosted/acp_identity_policy_spec.rs
+@@ -15,3 +15,3 @@
+     match result {
+-        Some(size) => size as int == total as int + bytes as int,
++        Some(size) => size as int <= total as int + bytes as int,
+         None => total as int + bytes as int > usize::MAX as int,

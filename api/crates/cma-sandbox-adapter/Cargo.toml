@@ -4443,3 +4443,8 @@ items = ["hosted_context_refresh_mode"]
 check = "exports"
 text = "Retain the original admitted socket and frame custody."
 items = ["hosted_acp_socket", "hosted_acp_socket_policy"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain the original pending RPC and correlation allocation bounds."
+items = ["hosted_acp_identity", "hosted_acp_identity_policy"]
