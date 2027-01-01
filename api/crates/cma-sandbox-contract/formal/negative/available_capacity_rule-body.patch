@@ -1,6 +1,6 @@
 --- a/src/ingress_budget/sizing_rules.rs
 +++ b/src/ingress_budget/sizing_rules.rs
-@@ -80,3 +80,3 @@
+@@ -66,3 +66,3 @@
  pub fn available_capacity(root: usize, class: Option<usize>) -> usize {
 -    root.min(class.unwrap_or(usize::MAX))
 +    root.max(class.unwrap_or(usize::MAX))

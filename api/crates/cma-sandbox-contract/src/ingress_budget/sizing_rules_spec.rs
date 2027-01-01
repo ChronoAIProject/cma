@@ -55,4 +55,17 @@ pub open spec fn data_capacity_rule(
     available as int + control as int + transformation as int + metadata as int == total as int
 }
 
+
+pub open spec fn permit_count_rule(bytes: usize, count: Option<u32>) -> bool {
+    if bytes as int <= u32::MAX as int {
+        count matches Some(value) && value as int == bytes as int
+    } else {
+        count is None
+    }
+}
+
+pub open spec fn split_fits_rule(held: usize, requested: usize, fits: bool) -> bool {
+    fits <==> requested <= held
+}
+
 }

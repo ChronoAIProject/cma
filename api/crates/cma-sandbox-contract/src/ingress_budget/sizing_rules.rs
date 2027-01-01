@@ -75,3 +75,19 @@ pub fn available_capacity(root: usize, class: Option<usize>) -> usize {
 pub fn data_capacity(total: usize, control: usize, transformation: usize, metadata: usize) -> usize {
     total - control - transformation - metadata
 }
+
+// Rule — Convert an exact permit count only when the semaphore's u32 parameter can represent it.
+#[cfg_attr(verus_keep_ghost, verus_spec(count => ensures permit_count_rule(bytes, count)))]
+pub fn permit_count(bytes: usize) -> Option<u32> {
+    if bytes <= u32::MAX as usize {
+        Some(bytes as u32)
+    } else {
+        None
+    }
+}
+
+// Rule — The requested split may use every held permit and may never exceed the held count.
+#[cfg_attr(verus_keep_ghost, verus_spec(fits => ensures split_fits_rule(held, requested, fits)))]
+pub fn split_fits(held: usize, requested: usize) -> bool {
+    requested <= held
+}

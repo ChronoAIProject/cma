@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/sizing_rules.rs
++++ b/src/ingress_budget/sizing_rules.rs
+@@ -81,3 +81,3 @@
+ pub fn permit_count(bytes: usize) -> Option<u32> {
+-    if bytes <= u32::MAX as usize {
++    if bytes < u32::MAX as usize {
+         Some(bytes as u32)

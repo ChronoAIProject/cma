@@ -1559,6 +1559,8 @@ items = [
     "ingress_budget::sizing_rules::allocation_total",
     "ingress_budget::sizing_rules::available_capacity",
     "ingress_budget::sizing_rules::data_capacity",
+    "ingress_budget::sizing_rules::permit_count",
+    "ingress_budget::sizing_rules::split_fits",
     "ingress_budget::watch_layout",
     "ingress_budget::watch_layout::WatchLayout",
     "ingress_budget::watch_layout::WatchLayout::lock_backing",

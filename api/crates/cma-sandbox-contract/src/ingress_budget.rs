@@ -199,8 +199,9 @@ impl IngressBudget {
         );
     }
 
+    // formal: core — Admit only the original representable permit count before touching either pool. | Tokio semaphore permits | Keep class acquisition before root acquisition so an unsuccessful root releases the class. | ingress_budget::sizing_rules::permit_count
     fn try_reserve(&self, bytes: usize) -> Option<AggregateReservation> {
-        let bytes = u32::try_from(bytes).ok()?;
+        let bytes = sizing_rules::permit_count(bytes)?;
         let class = match &self.2 {
             Some(pool) => Some(pool.clone().try_acquire_many_owned(bytes).ok()?),
             None => None,
@@ -233,8 +234,9 @@ struct AggregateReservation {
 }
 
 impl AggregateReservation {
+    // formal: core — Split only as many permits as the root reservation holds. | Tokio semaphore permits | Check the original root count before splitting the root and then the class. | ingress_budget::sizing_rules::split_fits
     fn split(&mut self, bytes: usize) -> Option<Self> {
-        if bytes > self.root.num_permits() {
+        if !sizing_rules::split_fits(self.root.num_permits(), bytes) {
             return None;
         }
         Some(Self {

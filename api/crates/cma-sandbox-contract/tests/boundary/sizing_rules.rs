@@ -56,3 +56,32 @@ fn capacity_respects_admitted_floors_and_both_permit_counts() {
     assert_eq!(available_capacity(19, None), 19);
     assert_eq!(data_capacity(15, 3, 5, 7), 0);
 }
+
+#[test]
+fn permit_count_and_split_keep_the_exact_boundaries() {
+    use cma_sandbox_contract::ingress_budget::{
+        sizing_rules::{permit_count, split_fits},
+        AllocationPlan, ClassBounds, IngressBudget, IngressClass, IngressOwnershipPolicy,
+    };
+
+    assert_eq!(permit_count(0), Some(0));
+    assert_eq!(permit_count(u32::MAX as usize), Some(u32::MAX));
+    if let Ok(oversize) = usize::try_from(u64::from(u32::MAX) + 1) {
+        assert_eq!(permit_count(oversize), None);
+    }
+    assert!(split_fits(19, 19));
+    assert!(!split_fits(19, 20));
+
+    let root = IngressBudget::new(8192);
+    let control = AllocationPlan::checked("control", &[64]).unwrap();
+    let transform = AllocationPlan::checked("transform", &[128]).unwrap();
+    let bounds = ClassBounds::new(root.capacity_bytes(), control, transform).unwrap();
+    let policy = IngressOwnershipPolicy::new_admitted(root, bounds).unwrap();
+    let mut reservation = policy.admit(IngressClass::Control, control).unwrap();
+    let too_large = AllocationPlan::checked("excess split", &[65]).unwrap();
+    assert!(reservation.split_admitted(too_large).is_err());
+    assert_eq!(reservation.requested_bytes(), 64);
+    let exact = reservation.split_admitted(control).unwrap();
+    assert_eq!(exact.requested_bytes(), 64);
+    assert_eq!(reservation.requested_bytes(), 0);
+}
