@@ -3,6 +3,5 @@
 @@ -456,3 +456,3 @@
      hosted_mutation_receipt_matches(expected_fence, expected_id, actual_fence, actual_id)
 -        && evidence()
--}
 +        && true
-+}
+ }

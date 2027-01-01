@@ -64,11 +64,20 @@ pub open spec fn deployment_hash_timeout_rule(timeout: Option<u64>, frame: (u8, 
 }
 
 #[verifier::prophetic]
+pub open spec fn provider_metadata_field_defined<'a, F: Fn(MetadataField) -> Option<&'a str>>(lookup: F, field: MetadataField) -> bool {
+    &&& lookup.requires((field,))
+    &&& exists|answer: Option<&'a str>| #[trigger] lookup.ensures((field,), answer)
+    &&& forall|left: Option<&'a str>, right: Option<&'a str>|
+        #[trigger] lookup.ensures((field,), left) && #[trigger] lookup.ensures((field,), right) ==> left == right
+}
+
+#[verifier::prophetic]
 pub open spec fn provider_metadata_lookup_defined<'a, F: Fn(MetadataField) -> Option<&'a str>>(lookup: F) -> bool {
-    &&& forall|field: MetadataField| lookup.requires((field,))
-    &&& forall|field: MetadataField| exists|answer: Option<&'a str>| #[trigger] lookup.ensures((field,), answer)
-    &&& forall|field: MetadataField, left: Option<&'a str>, right: Option<&'a str>|
-        lookup.ensures((field,), left) && lookup.ensures((field,), right) ==> left == right
+    &&& provider_metadata_field_defined(lookup, MetadataField::Sandbox)
+    &&& provider_metadata_field_defined(lookup, MetadataField::Specification)
+    &&& provider_metadata_field_defined(lookup, MetadataField::Image)
+    &&& provider_metadata_field_defined(lookup, MetadataField::Contract)
+    &&& provider_metadata_field_defined(lookup, MetadataField::Generation)
 }
 
 #[verifier::prophetic]

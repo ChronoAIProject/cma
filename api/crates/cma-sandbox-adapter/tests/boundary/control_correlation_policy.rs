@@ -303,3 +303,15 @@ fn mutation_admission_preserves_lazy_authority_order() {
     assert!(!hosted_mutation_admission(1, "current", 1, "current", || false));
     assert!(hosted_mutation_admission(1, "current", 1, "current", || true));
 }
+
+#[test]
+fn mutation_home_requires_the_original_resource_receipt() {
+    use cma_sandbox_adapter::hosted_control_correlation_policy::{hosted_mutation_home_admission, HostedMutationHomeFacts::*, HostedMutationHomePlan::*};
+    assert_eq!(hosted_mutation_home_admission(false, BeforeHome), Accepted);
+    assert_eq!(hosted_mutation_home_admission(true, BeforeHome), ReadHome);
+    assert_eq!(hosted_mutation_home_admission(true, Home { configured: Some(""), fixture: Some("fixture") }), InspectReceipt(""));
+    assert_eq!(hosted_mutation_home_admission(true, Home { configured: None, fixture: Some("fixture") }), InspectReceipt("fixture"));
+    assert_eq!(hosted_mutation_home_admission(true, Home { configured: None, fixture: None }), MissingHome);
+    assert_eq!(hosted_mutation_home_admission(true, Receipt(false)), Mismatch);
+    assert_eq!(hosted_mutation_home_admission(true, Receipt(true)), Accepted);
+}

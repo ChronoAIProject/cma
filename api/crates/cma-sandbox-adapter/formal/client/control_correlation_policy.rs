@@ -345,4 +345,14 @@ pub fn check_hosted_mutation_admission(expected_fence: u64, actual_fence: u64, e
     let ghost exact = expected_fence == actual_fence && expected@ == actual@ && evidence;
     assert(accepted == exact); // checks hosted_mutation_admission_rule with check_hosted_mutation_admission in control_correlation_policy::mutation_admission_preserves_lazy_authority_order
 }
+
+pub fn check_hosted_mutation_home_admission() {
+    use HostedMutationHomeFacts::*;
+    use HostedMutationHomePlan::*;
+    let home = hosted_mutation_home_admission(true, Home { configured: Some("configured"), fixture: Some("fixture") });
+    let missing = hosted_mutation_home_admission(true, Home { configured: None, fixture: None });
+    let irrelevant = hosted_mutation_home_admission(false, BeforeHome);
+    let mismatch = hosted_mutation_home_admission(true, Receipt(false));
+    assert(home == InspectReceipt("configured") && missing == MissingHome && irrelevant == Accepted && mismatch == Mismatch); // checks hosted_mutation_home_admission_rule with check_hosted_mutation_home_admission in control_correlation_policy::mutation_home_requires_the_original_resource_receipt
+}
 }

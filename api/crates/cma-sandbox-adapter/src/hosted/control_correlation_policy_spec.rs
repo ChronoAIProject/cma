@@ -253,4 +253,24 @@ pub open spec fn hosted_mutation_admission_rule<F: FnOnce() -> bool>(
         !valid
     }
 }
+
+pub open spec fn hosted_mutation_home_admission_rule(required: bool, facts: HostedMutationHomeFacts<'_>, plan: HostedMutationHomePlan<'_>) -> bool {
+    plan == if !required {
+        HostedMutationHomePlan::Accepted
+    } else {
+        match facts {
+            HostedMutationHomeFacts::BeforeHome => HostedMutationHomePlan::ReadHome,
+            HostedMutationHomeFacts::Home { configured, fixture } => {
+                if configured is Some { HostedMutationHomePlan::InspectReceipt(configured->0) }
+                else if fixture is Some { HostedMutationHomePlan::InspectReceipt(fixture->0) }
+                else { HostedMutationHomePlan::MissingHome }
+            }
+            HostedMutationHomeFacts::Receipt(valid) => if valid {
+                HostedMutationHomePlan::Accepted
+            } else {
+                HostedMutationHomePlan::Mismatch
+            },
+        }
+    }
+}
 }

@@ -71,9 +71,15 @@ pub fn check_deployment_hash_timeout() {
 }
 
 pub fn check_provider_metadata_admission() {
+    let later: &'static str = "invalid";
     let lookup = |field: MetadataField| -> (answer: Option<&'static str>)
-        ensures answer == if field == MetadataField::Sandbox { None } else { Some("invalid") }
-    { if field == MetadataField::Sandbox { None } else { Some("invalid") } };
+        ensures answer == match field { MetadataField::Sandbox => None, _ => Some(later) }
+    { match field { MetadataField::Sandbox => None, _ => Some(later) } };
+    assert(lookup.ensures((MetadataField::Sandbox,), None));
+    assert(lookup.ensures((MetadataField::Specification,), Some(later)));
+    assert(lookup.ensures((MetadataField::Image,), Some(later)));
+    assert(lookup.ensures((MetadataField::Contract,), Some(later)));
+    assert(lookup.ensures((MetadataField::Generation,), Some(later)));
     let result = provider_metadata_admission(lookup);
     assert(result == Err(ProviderMetadataRefusal::Missing(MetadataField::Sandbox))); // checks provider_metadata_admission_rule with check_provider_metadata_admission in deployment_metadata_policy::provider_metadata_preserves_first_refusal_and_actual_fields
 }

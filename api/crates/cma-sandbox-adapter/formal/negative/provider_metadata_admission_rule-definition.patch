@@ -1,6 +1,6 @@
 --- a/src/hosted/deployment_metadata_policy_spec.rs
 +++ b/src/hosted/deployment_metadata_policy_spec.rs
-@@ -92,3 +92,3 @@
+@@ -101,3 +101,3 @@
      if !metadata_label_present(sandbox) {
 -        result == Err(ProviderMetadataRefusal::Missing(MetadataField::Sandbox))
 +        true

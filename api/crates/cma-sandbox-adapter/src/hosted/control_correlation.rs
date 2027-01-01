@@ -24,39 +24,46 @@ use crate::prepared_agent_resources::{validate_receipt, worktree_branch_operatio
 
 use cma_runtime_wire::wire::v4;
 
-// formal: open — Join the original receipt tag, configured Home presence and exact resource refusal. | hosted::control_correlation_policy::hosted_mutation_home_admission
+// formal: core — Select the actual resource-bearing receipt, prefer the configured Home, and require the complete resource evidence. | hosted::control_correlation_policy::hosted_mutation_home_admission
 pub fn validate_mutation_home(
     handle: &RuntimeHandle,
     test_home: Option<&str>,
     request: &HostedMutation,
     receipt: &HostedMutationReceipt,
 ) -> Result<(), WireValueError> {
-    let (plan, resources, operation) = match (request, receipt) {
-        (HostedMutation::OpenComplete(request), HostedMutationReceipt::OpenComplete(response)) => (
+    use super::control_correlation_policy::{hosted_mutation_home_admission, HostedMutationHomeFacts::*, HostedMutationHomePlan::*};
+    let resources = match (request, receipt) {
+        (HostedMutation::OpenComplete(request), HostedMutationReceipt::OpenComplete(response)) => Some((
             &request.request.resources,
             &response.receipt.resources,
             Some(request.request.rt_op_id.as_str()),
-        ),
+        )),
         (
             HostedMutation::PrepareResources(request),
             HostedMutationReceipt::PrepareResources(response),
-        ) => (
+        ) => Some((
             &request.request.resources,
             &response.receipt.resources,
             None,
-        ),
-        _ => return Ok(()),
+        )),
+        _ => None,
     };
-    let home = super::hosted_control_transport::current_mutation_home(handle);
+    let (plan, resources, operation) = match (hosted_mutation_home_admission(resources.is_some(), BeforeHome), resources) {
+        (Accepted, _) => return Ok(()),
+        (ReadHome, Some(resources)) => resources,
+        _ => unreachable!("the resource receipt route has no Home observation yet"),
+    };
+    let configured = super::hosted_control_transport::current_mutation_home(handle);
     // Direct transport fixtures use an explicit synthetic configured Home.
-    let home = home.as_deref().or(test_home);
-    let home = home.ok_or_else(|| {
-        WireValueError::Rejected("runtime mutation requires the configured Home".into())
-    })?;
-    if validate_receipt(home, plan, resources, operation) {
-        Ok(())
-    } else {
-        Err(WireValueError::Rejected("runtime returned mismatched agent resources".into()))
+    let home = match hosted_mutation_home_admission(true, Home { configured: configured.as_deref(), fixture: test_home }) {
+        InspectReceipt(home) => home,
+        MissingHome => return Err(WireValueError::Rejected("runtime mutation requires the configured Home".into())),
+        _ => unreachable!("the configured Home observation has been supplied"),
+    };
+    match hosted_mutation_home_admission(true, Receipt(validate_receipt(home, plan, resources, operation))) {
+        Accepted => Ok(()),
+        Mismatch => Err(WireValueError::Rejected("runtime returned mismatched agent resources".into())),
+        _ => unreachable!("the resource receipt observation has been supplied"),
     }
 }
 

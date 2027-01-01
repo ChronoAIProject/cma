@@ -456,3 +456,44 @@ pub fn hosted_mutation_admission(
     hosted_mutation_receipt_matches(expected_fence, expected_id, actual_fence, actual_id)
         && evidence()
 }
+
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostedMutationHomeFacts<'a> {
+    BeforeHome,
+    Home { configured: Option<&'a str>, fixture: Option<&'a str> },
+    Receipt(bool),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostedMutationHomePlan<'a> {
+    ReadHome,
+    InspectReceipt(&'a str),
+    MissingHome,
+    Mismatch,
+    Accepted,
+}
+
+// Rule — Check a Home only for the original resource-bearing operations.
+// A configured Home has precedence over the fixture and the receipt must match.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures hosted_mutation_home_admission_rule(required, facts, plan)))]
+pub fn hosted_mutation_home_admission(
+    required: bool,
+    facts: HostedMutationHomeFacts<'_>,
+) -> HostedMutationHomePlan<'_> {
+    use HostedMutationHomeFacts::*;
+    use HostedMutationHomePlan::*;
+    if !required {
+        return Accepted;
+    }
+    match facts {
+        BeforeHome => ReadHome,
+        Home { configured: Some(home), .. } => InspectReceipt(home),
+        Home { configured: None, fixture: Some(home) } => InspectReceipt(home),
+        Home { configured: None, fixture: None } => MissingHome,
+        Receipt(true) => Accepted,
+        Receipt(false) => Mismatch,
+    }
+}

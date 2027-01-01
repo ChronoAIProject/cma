@@ -1182,7 +1182,6 @@ check = "exports"
 text = "Verify the exact field, order and limit decisions for Hosted provider receipts."
 items = [
     "hosted_control_correlation_policy",
-    "hosted_control_correlation_policy::hosted_mutation_admission",
     "install_request_framing",
     "install_request_framing::encode_install_request",
 ]
