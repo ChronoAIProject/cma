@@ -13,8 +13,7 @@ pub open spec fn heartbeat_outcome_result(
         let label = result->Some_0@;
         ||| error is Deadline && driver_code == Some(50) && label == "server_deadline"@
         ||| error is Deadline && driver_code != Some(50) && label == "deadline"@
-        ||| error is Store && {
-            let failure = error->Store_0;
+        ||| error matches HeartbeatError::Store(failure) && {
             ||| failure is Unavailable && label == "store_unavailable"@
             ||| failure is Stale && label == "stale"@
             ||| failure is IncompatibleProtocol && label == "incompatible"@
