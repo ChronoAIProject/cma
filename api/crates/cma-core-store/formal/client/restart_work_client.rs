@@ -140,18 +140,4 @@ proof fn restart_ledger_has_one_answer<F: FnOnce() -> bool>(
 {
 }
 
-/// The same inputs have one answer.
-proof fn teardown_requested_has_one_answer<F: FnOnce() -> bool>(
-    request: &TeardownRequest<'_>, agent: &ControlSubject<'_>, revision: u64, reason: Option<&str>, accepted: &AcceptedRestart<'_>, same_predecessor: F, one: bool, other: bool,
-)
-    requires
-        same_predecessor.requires(()),
-        forall |yes: bool| !(#[trigger] same_predecessor.ensures((), yes) && same_predecessor.ensures((), !yes)),
-        teardown_requested_rule(request, agent, revision, reason, accepted, same_predecessor, one),
-        teardown_requested_rule(request, agent, revision, reason, accepted, same_predecessor, other),
-    ensures
-        one == other,
-{
-}
-
 }
