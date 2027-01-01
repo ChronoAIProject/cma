@@ -3,6 +3,7 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 pub mod create_allocation;
+pub mod create_allocation_rules;
 pub mod acp_correlation_plan;
 pub mod acp_credit_evidence;
 pub mod acp_session_validation;

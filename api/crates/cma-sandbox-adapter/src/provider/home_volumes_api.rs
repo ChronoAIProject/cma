@@ -32,6 +32,7 @@ mod snapshots;
 #[path = "home_snapshot_job_authority_fields.rs"]
 mod export_authority_fields;
 use export_authority_fields::{home_attachment_fields, home_receipt_fields};
+pub(crate) use export_authority_fields::rollback_authority_fields;
 #[path = "home_snapshot_views_api.rs"]
 mod snapshot_views;
 

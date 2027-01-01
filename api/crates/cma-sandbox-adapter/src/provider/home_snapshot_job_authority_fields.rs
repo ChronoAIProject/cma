@@ -424,3 +424,46 @@ pub(super) fn home_attachment_fields(home: &HomeVolumeAttachment) -> Vec<ExportS
     fields.home_receipt(receipt);
     fields.0
 }
+
+// formal: no decision — Project every retained Create rollback field, including both complete optional Claim records.
+pub(crate) fn rollback_authority_fields(
+    rollback: &crate::create_allocation::CreateAllocationRollback,
+) -> Vec<ExportShapeField<'_>> {
+    use crate::create_allocation::{CreateAllocation, CreateAllocationClaim, CreateAllocationRollback};
+    let CreateAllocationRollback {
+        allocation,
+        owner_member,
+        owner_epoch,
+        write_fence,
+        action_key,
+        original_runtime,
+        native_claim,
+    } = rollback;
+    let CreateAllocation {
+        sandbox_id,
+        allocation_id,
+        operation_id,
+        originating_fence,
+        runtime_generation,
+    } = allocation;
+    let mut fields = JobFields(vec![
+        Text(sandbox_id),
+        Text(allocation_id),
+        Text(operation_id),
+        Unsigned(*originating_fence),
+        Unsigned(*runtime_generation),
+        Text(owner_member),
+        Unsigned(*owner_epoch),
+        Unsigned(*write_fence),
+        Text(action_key),
+    ]);
+    fields.option(original_runtime.as_ref(), |fields, runtime| {
+        fields.0.push(Text(runtime.as_str()));
+    });
+    fields.option(native_claim.as_deref(), |fields, claim| {
+        let CreateAllocationClaim { request, recorded } = claim;
+        fields.claim_request(request);
+        fields.option(recorded.as_ref(), JobFields::claim);
+    });
+    fields.0
+}

@@ -5881,4 +5881,5 @@ items = [
     "create_allocation::RecordedAllocationPost",
     "create_allocation::with_allocation_dispatch",
     "create_allocation::create_dispatch_active",
+    "create_allocation_rules", "create_allocation_rules::create_finality_identity_matches",
 ]
