@@ -144,3 +144,80 @@ pub fn deployment_hash_timeout(timeout: Option<u64>) -> (u8, Option<u64>) {
         None => (0, None),
     }
 }
+
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MetadataField {
+    Sandbox,
+    Specification,
+    Image,
+    Contract,
+    Generation,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ProviderMetadataRefusal {
+    Missing(MetadataField),
+    Invalid(MetadataField),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct ProviderMetadataView<'a> {
+    pub sandbox: &'a str,
+    pub specification: &'a str,
+    pub image: &'a str,
+    pub contract: &'a str,
+    pub generation: u64,
+}
+
+// Rule — Preserve the first missing or invalid field and return every actual
+// retained identity field, with generation parsed only after the other labels.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires provider_metadata_lookup_defined(lookup),
+    ensures provider_metadata_admission_rule(lookup, result),
+))]
+pub fn provider_metadata_admission<'a>(
+    lookup: impl Fn(MetadataField) -> Option<&'a str>,
+) -> Result<ProviderMetadataView<'a>, ProviderMetadataRefusal> {
+    use MetadataField::*;
+    use ProviderMetadataRefusal::*;
+    let sandbox = match lookup(Sandbox) {
+        Some(value) if cma_runtime_wire::has_non_whitespace(value) => value,
+        _ => return Err(Missing(Sandbox)),
+    };
+    if !metadata_text_valid(sandbox, 256) {
+        return Err(Invalid(Sandbox));
+    }
+    let specification = match lookup(Specification) {
+        Some(value) if cma_runtime_wire::has_non_whitespace(value) => value,
+        _ => return Err(Missing(Specification)),
+    };
+    if !cma_runtime_wire::valid_home_identity(specification) {
+        return Err(Invalid(Specification));
+    }
+    let image = match lookup(Image) {
+        Some(value) if cma_runtime_wire::has_non_whitespace(value) => value,
+        _ => return Err(Missing(Image)),
+    };
+    if !cma_runtime_wire::valid_home_identity(image) {
+        return Err(Invalid(Image));
+    }
+    let contract = match lookup(Contract) {
+        Some(value) if cma_runtime_wire::has_non_whitespace(value) => value,
+        _ => return Err(Missing(Contract)),
+    };
+    if !metadata_text_valid(contract, 64) {
+        return Err(Invalid(Contract));
+    }
+    let generation = match lookup(Generation) {
+        Some(value) if cma_runtime_wire::has_non_whitespace(value) => value,
+        _ => return Err(Missing(Generation)),
+    };
+    let Some(generation) = metadata_generation(generation.as_bytes()) else {
+        return Err(Invalid(Generation));
+    };
+    Ok(ProviderMetadataView { sandbox, specification, image, contract, generation })
+}

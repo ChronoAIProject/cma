@@ -1,0 +1,6 @@
+--- a/src/hosted/install_request_framing.rs
++++ b/src/hosted/install_request_framing.rs
+@@ -42,2 +42,3 @@
+     }
++    field_u32(sink, "");
+ }

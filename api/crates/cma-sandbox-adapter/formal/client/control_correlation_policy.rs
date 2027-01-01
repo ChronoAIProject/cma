@@ -338,4 +338,11 @@ pub fn check_hosted_prepared_install_evidence() {
     let incomplete = hosted_prepared_install_evidence("original", "original", &[], 1);
     assert(same && !foreign && !incomplete); // checks hosted_prepared_install_evidence_rule with check_hosted_prepared_install_evidence in control_correlation_policy::prepared_install_requires_digest_and_complete_commands
 }
+
+pub fn check_hosted_mutation_admission(expected_fence: u64, actual_fence: u64, expected: &str, actual: &str, evidence: bool) {
+    let observe = || -> (observed: bool) ensures observed == evidence { evidence };
+    let accepted = hosted_mutation_admission(expected_fence, expected, actual_fence, actual, observe);
+    let ghost exact = expected_fence == actual_fence && expected@ == actual@ && evidence;
+    assert(accepted == exact); // checks hosted_mutation_admission_rule with check_hosted_mutation_admission in control_correlation_policy::mutation_admission_preserves_lazy_authority_order
+}
 }

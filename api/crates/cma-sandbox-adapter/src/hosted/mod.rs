@@ -143,6 +143,7 @@ mod runtime_routing_selection;
 pub mod control_correlation;
 pub mod backend_policy;
 pub mod control_correlation_policy;
+pub mod install_request_framing;
 pub mod deployment_route_policy;
 pub mod retained_deployment_policy;
 pub mod deployment_metadata_policy;

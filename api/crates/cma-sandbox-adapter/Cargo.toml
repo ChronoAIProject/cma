@@ -1182,6 +1182,9 @@ check = "exports"
 text = "Verify the exact field, order and limit decisions for Hosted provider receipts."
 items = [
     "hosted_control_correlation_policy",
+    "hosted_control_correlation_policy::hosted_mutation_admission",
+    "install_request_framing",
+    "install_request_framing::encode_install_request",
 ]
 
 [[package.metadata.cma.does]]
@@ -1230,6 +1233,24 @@ items = [
     "deployment_metadata_policy",
     "deployment_metadata_policy::metadata_text_valid",
     "deployment_metadata_policy::metadata_generation",
+    "deployment_metadata_policy::MetadataField",
+    "deployment_metadata_policy::MetadataField::Sandbox",
+    "deployment_metadata_policy::MetadataField::Specification",
+    "deployment_metadata_policy::MetadataField::Image",
+    "deployment_metadata_policy::MetadataField::Contract",
+    "deployment_metadata_policy::MetadataField::Generation",
+    "deployment_metadata_policy::ProviderMetadataRefusal",
+    "deployment_metadata_policy::ProviderMetadataRefusal::Missing",
+    "deployment_metadata_policy::ProviderMetadataRefusal::Missing::0",
+    "deployment_metadata_policy::ProviderMetadataRefusal::Invalid",
+    "deployment_metadata_policy::ProviderMetadataRefusal::Invalid::0",
+    "deployment_metadata_policy::ProviderMetadataView",
+    "deployment_metadata_policy::ProviderMetadataView::sandbox",
+    "deployment_metadata_policy::ProviderMetadataView::specification",
+    "deployment_metadata_policy::ProviderMetadataView::image",
+    "deployment_metadata_policy::ProviderMetadataView::contract",
+    "deployment_metadata_policy::ProviderMetadataView::generation",
+    "deployment_metadata_policy::provider_metadata_admission",
     "deployment_metadata_policy::absolute_deployment_path",
     "deployment_metadata_policy::deployment_spec_admission",
     "deployment_metadata_policy::fingerprint_metadata_included",

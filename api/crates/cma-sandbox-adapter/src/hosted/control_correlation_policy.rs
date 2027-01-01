@@ -437,3 +437,22 @@ pub fn hosted_resource_receipt_admission(
 pub fn hosted_prepared_install_evidence(computed: &str, observed: &str, receipts: &[CommandReceipt], expected: usize) -> bool {
     hosted_receipt_digest_matches(computed, observed) && hosted_command_receipts_match(receipts, expected)
 }
+
+
+// Rule — Admit a mutation only after correlating its authority and the original
+// variant-specific evidence. The evidence reader stays lazy on authority failure.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    requires hosted_mutation_receipt_rule(expected_fence, expected_id, actual_fence, actual_id, true)
+        ==> evidence.requires(()) && hosted_mutation_evidence_unique(evidence),
+    ensures hosted_mutation_admission_rule(expected_fence, expected_id, actual_fence, actual_id, evidence, valid),
+))]
+pub fn hosted_mutation_admission(
+    expected_fence: u64,
+    expected_id: &str,
+    actual_fence: u64,
+    actual_id: &str,
+    evidence: impl FnOnce() -> bool,
+) -> bool {
+    hosted_mutation_receipt_matches(expected_fence, expected_id, actual_fence, actual_id)
+        && evidence()
+}

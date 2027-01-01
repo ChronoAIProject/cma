@@ -1,0 +1,7 @@
+--- a/src/hosted/install_request_framing_spec.rs
++++ b/src/hosted/install_request_framing_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn hosted_install_request_framing_rule(before: Seq<u8>, after: Seq<u8>, timeout: u64, total_timeout: u64, output_limit: u32, commands: Seq<String>) -> bool {
+-    after =~= before + install_header(timeout, total_timeout, output_limit, commands)
++    after =~= before + install_header(total_timeout, timeout, output_limit, commands)
+         + install_command_prefix(commands, commands.len())

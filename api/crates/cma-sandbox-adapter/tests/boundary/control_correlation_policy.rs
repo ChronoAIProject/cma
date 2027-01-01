@@ -267,3 +267,39 @@ fn prepared_install_requires_digest_and_complete_commands() {
     assert!(!hosted_prepared_install_evidence("original", "original", &[], 1));
     assert!(!hosted_prepared_install_evidence("original", "original", &[CommandReceipt { exit_code: 7, ..receipt }], 1));
 }
+
+#[test]
+fn install_request_frames_every_original_field() {
+    use cma_runtime_wire::wire::v4::CommandPlan;
+    use cma_sandbox_adapter::hosted_control_correlation::prepared_install_sha256;
+    use sha2::{Digest, Sha256};
+
+    for commands in [vec![], vec!["".into(), "été".into(), "echo hi".into()]] {
+        let plan = CommandPlan {
+            commands,
+            timeout_seconds: 17,
+            total_timeout_seconds: 29,
+            output_limit_bytes: 33,
+        };
+        let mut original = Sha256::new();
+        original.update(b"chrono.install.request.v2\0");
+        original.update(plan.timeout_seconds.to_be_bytes());
+        original.update(plan.total_timeout_seconds.to_be_bytes());
+        original.update(plan.output_limit_bytes.to_be_bytes());
+        original.update((plan.commands.len() as u32).to_be_bytes());
+        for command in &plan.commands {
+            original.update((command.len() as u32).to_be_bytes());
+            original.update(command.as_bytes());
+        }
+        assert_eq!(prepared_install_sha256(&plan), format!("{:x}", original.finalize()));
+    }
+}
+
+#[test]
+fn mutation_admission_preserves_lazy_authority_order() {
+    use cma_sandbox_adapter::hosted_control_correlation_policy::hosted_mutation_admission;
+    assert!(!hosted_mutation_admission(1, "current", 2, "current", || panic!("stale fence must not inspect the receipt")));
+    assert!(!hosted_mutation_admission(1, "current", 1, "foreign", || panic!("foreign operation must not inspect the receipt")));
+    assert!(!hosted_mutation_admission(1, "current", 1, "current", || false));
+    assert!(hosted_mutation_admission(1, "current", 1, "current", || true));
+}

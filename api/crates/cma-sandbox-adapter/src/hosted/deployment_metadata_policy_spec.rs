@@ -62,4 +62,60 @@ pub open spec fn deployment_hash_length_rule(length: usize, encoded: u64) -> boo
 pub open spec fn deployment_hash_timeout_rule(timeout: Option<u64>, frame: (u8, Option<u64>)) -> bool {
     frame == if timeout is Some { (1u8, timeout) } else { (0u8, None) }
 }
+
+#[verifier::prophetic]
+pub open spec fn provider_metadata_lookup_defined<'a, F: Fn(MetadataField) -> Option<&'a str>>(lookup: F) -> bool {
+    &&& forall|field: MetadataField| lookup.requires((field,))
+    &&& forall|field: MetadataField| exists|answer: Option<&'a str>| #[trigger] lookup.ensures((field,), answer)
+    &&& forall|field: MetadataField, left: Option<&'a str>, right: Option<&'a str>|
+        lookup.ensures((field,), left) && lookup.ensures((field,), right) ==> left == right
+}
+
+#[verifier::prophetic]
+pub open spec fn provider_metadata_value<'a, F: Fn(MetadataField) -> Option<&'a str>>(lookup: F, field: MetadataField) -> Option<&'a str> {
+    choose|answer: Option<&'a str>| lookup.ensures((field,), answer)
+}
+
+pub open spec fn metadata_label_present(value: Option<&str>) -> bool {
+    value is Some && cma_runtime_wire::nonblank_text_rule(value->0@, true)
+}
+
+#[verifier::prophetic]
+pub open spec fn provider_metadata_admission_rule<'a, F: Fn(MetadataField) -> Option<&'a str>>(
+    lookup: F, result: Result<ProviderMetadataView<'a>, ProviderMetadataRefusal>,
+) -> bool {
+    let sandbox = provider_metadata_value(lookup, MetadataField::Sandbox);
+    let specification = provider_metadata_value(lookup, MetadataField::Specification);
+    let image = provider_metadata_value(lookup, MetadataField::Image);
+    let contract = provider_metadata_value(lookup, MetadataField::Contract);
+    let generation = provider_metadata_value(lookup, MetadataField::Generation);
+    if !metadata_label_present(sandbox) {
+        result == Err(ProviderMetadataRefusal::Missing(MetadataField::Sandbox))
+    } else if !metadata_text_rule(sandbox->0, 256, true) {
+        result == Err(ProviderMetadataRefusal::Invalid(MetadataField::Sandbox))
+    } else if !metadata_label_present(specification) {
+        result == Err(ProviderMetadataRefusal::Missing(MetadataField::Specification))
+    } else if !cma_runtime_wire::runtime_status::home_identity_rule(specification->0.spec_bytes()) {
+        result == Err(ProviderMetadataRefusal::Invalid(MetadataField::Specification))
+    } else if !metadata_label_present(image) {
+        result == Err(ProviderMetadataRefusal::Missing(MetadataField::Image))
+    } else if !cma_runtime_wire::runtime_status::home_identity_rule(image->0.spec_bytes()) {
+        result == Err(ProviderMetadataRefusal::Invalid(MetadataField::Image))
+    } else if !metadata_label_present(contract) {
+        result == Err(ProviderMetadataRefusal::Missing(MetadataField::Contract))
+    } else if !metadata_text_rule(contract->0, 64, true) {
+        result == Err(ProviderMetadataRefusal::Invalid(MetadataField::Contract))
+    } else if !metadata_label_present(generation) {
+        result == Err(ProviderMetadataRefusal::Missing(MetadataField::Generation))
+    } else if metadata_generation_rule(generation->0.spec_bytes(), None) {
+        result == Err(ProviderMetadataRefusal::Invalid(MetadataField::Generation))
+    } else {
+        result is Ok
+            && result->Ok_0.sandbox == sandbox->0
+            && result->Ok_0.specification == specification->0
+            && result->Ok_0.image == image->0
+            && result->Ok_0.contract == contract->0
+            && metadata_generation_rule(generation->0.spec_bytes(), Some(result->Ok_0.generation))
+    }
+}
 }

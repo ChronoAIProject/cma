@@ -40,3 +40,32 @@ fn fingerprint_framing_keeps_optional_timeout_and_length() {
     assert_eq!(deployment_hash_timeout(Some(0)), (1, Some(0)));
     assert_eq!(deployment_hash_timeout(Some(u64::MAX)), (1, Some(u64::MAX)));
 }
+
+#[test]
+fn provider_metadata_preserves_first_refusal_and_actual_fields() {
+    use cma_sandbox_adapter::deployment_metadata_policy::{provider_metadata_admission, MetadataField::*, ProviderMetadataRefusal::*};
+    use std::cell::RefCell;
+    let reads = RefCell::new(Vec::new());
+    let result = provider_metadata_admission(|field| {
+        reads.borrow_mut().push(field);
+        match field {
+            Sandbox => Some("valid"),
+            Specification => None,
+            _ => panic!("later label read after missing specification"),
+        }
+    });
+    assert_eq!(result, Err(Missing(Specification)));
+    assert_eq!(*reads.borrow(), vec![Sandbox, Specification]);
+    let spec = "a".repeat(43);
+    let image = "b".repeat(43);
+    let result = provider_metadata_admission(|field| match field {
+        Sandbox => Some("sandbox"),
+        Specification => Some(&spec),
+        Image => Some(&image),
+        Contract => Some("4"),
+        Generation => Some("19"),
+    }).unwrap();
+    assert_eq!((result.sandbox, result.specification, result.image, result.contract, result.generation),
+        ("sandbox", spec.as_str(), image.as_str(), "4", 19));
+    assert_eq!(provider_metadata_admission(|_| Some(" ")), Err(Missing(Sandbox)));
+}

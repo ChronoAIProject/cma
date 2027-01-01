@@ -27,7 +27,7 @@ pub use super::provider_identity::ProviderIdentity;
 use super::deployment_route_policy::{environment_entry, model_route, EnvironmentEntry, ModelRoute};
 use super::deployment_metadata_policy::{
     deployment_hash_length, deployment_hash_timeout, deployment_spec_admission, fingerprint_metadata_included, image_identity_matches,
-    metadata_generation, metadata_text_valid, DeploymentSpecAdmission,
+    provider_metadata_admission, MetadataField, ProviderMetadataRefusal, DeploymentSpecAdmission,
 };
 
 /// Borrow the public deployment configuration without moving caller ownership.
@@ -318,69 +318,51 @@ pub fn provider_request_identity(
     Ok(identity)
 }
 
-// formal: open — Specify first missing/invalid label refusal and exact retained identity construction including generation. | hosted::deployment_metadata_policy::provider_metadata_admission
+// formal: core — Read the actual provider labels in their original order, returning the first refusal or the exact retained identity. | hosted::deployment_metadata_policy::provider_metadata_admission
 pub fn provider_metadata_identity(
     metadata: &BTreeMap<String, String>,
 ) -> DeploymentResult<ProviderIdentity> {
-    let sandbox_id = required_metadata(metadata, SANDBOX_METADATA, "sandbox identity")?;
-    if !metadata_text_valid(sandbox_id, 256)
-    {
-        return Err(DeploymentError::Rejected(
-            "provider sandbox has an invalid sandbox identity".into(),
-        ));
-    }
-    let spec_fingerprint = required_metadata(
-        metadata,
-        SPEC_FINGERPRINT_METADATA,
-        "specification identity",
-    )?;
-    if !cma_runtime_wire::valid_home_identity(spec_fingerprint)
-    {
-        return Err(DeploymentError::Rejected(
-            "provider sandbox has an invalid specification identity".into(),
-        ));
-    }
-    let image = required_metadata(metadata, RUNTIME_IMAGE_METADATA, "image identity")?;
-    if !cma_runtime_wire::valid_home_identity(image) {
-        return Err(DeploymentError::Rejected(
-            "provider sandbox has an invalid image identity".into(),
-        ));
-    }
-    let runtime_contract =
-        required_metadata(metadata, RUNTIME_CONTRACT_METADATA, "runtime contract")?;
-    if !metadata_text_valid(runtime_contract, 64)
-    {
-        return Err(DeploymentError::Rejected(
-            "provider sandbox has an invalid runtime contract".into(),
-        ));
-    }
+    let view = provider_metadata_admission(|field| {
+        let key = match field {
+            MetadataField::Sandbox => SANDBOX_METADATA,
+            MetadataField::Specification => SPEC_FINGERPRINT_METADATA,
+            MetadataField::Image => RUNTIME_IMAGE_METADATA,
+            MetadataField::Contract => RUNTIME_CONTRACT_METADATA,
+            MetadataField::Generation => RUNTIME_GENERATION_METADATA,
+        };
+        metadata.get(key).map(String::as_str)
+    }).map_err(|error| {
+        use MetadataField::*;
+        match error {
+            ProviderMetadataRefusal::Missing(field) => {
+                let description = match field {
+                    Sandbox => "sandbox identity",
+                    Specification => "specification identity",
+                    Image => "image identity",
+                    Contract => "runtime contract",
+                    Generation => "runtime generation",
+                };
+                DeploymentError::Rejected(format!("provider sandbox has no {description}"))
+            }
+            ProviderMetadataRefusal::Invalid(field) => {
+                let message = match field {
+                    Sandbox => "provider sandbox has an invalid sandbox identity",
+                    Specification => "provider sandbox has an invalid specification identity",
+                    Image => "provider sandbox has an invalid image identity",
+                    Contract => "provider sandbox has an invalid runtime contract",
+                    Generation => "provider runtime generation is not canonical",
+                };
+                DeploymentError::Rejected(message.into())
+            }
+        }
+    })?;
     Ok(ProviderIdentity {
-        sandbox_id: sandbox_id.clone(),
-        generation: required_generation(metadata)?,
-        image_sha256: image.clone(),
-        spec_fingerprint: spec_fingerprint.clone(),
-        runtime_contract: runtime_contract.clone(),
+        sandbox_id: view.sandbox.to_owned(),
+        generation: view.generation,
+        image_sha256: view.image.to_owned(),
+        spec_fingerprint: view.specification.to_owned(),
+        runtime_contract: view.contract.to_owned(),
     })
-}
-
-// formal: core — Parse the actual nonblank generation label with the canonical decimal rule. | hosted::deployment_metadata_policy::metadata_generation
-fn required_generation(metadata: &BTreeMap<String, String>) -> DeploymentResult<u64> {
-    let value = required_metadata(metadata, RUNTIME_GENERATION_METADATA, "runtime generation")?;
-    metadata_generation(value.as_bytes()).ok_or_else(|| {
-        DeploymentError::Rejected("provider runtime generation is not canonical".into())
-    })
-}
-
-// formal: blocked — Borrow the exact field by its original key, reject blank text with the Wire non-whitespace rule, and return the original value. | BTreeMap lookup and error formatting | Use actual key and retrieved text. | rendered_runtime_identity_covers_nonzero_generation_image_and_contract
-fn required_metadata<'a>(
-    metadata: &'a BTreeMap<String, String>,
-    name: &str,
-    description: &str,
-) -> DeploymentResult<&'a String> {
-    metadata
-        .get(name)
-        .filter(|value| cma_runtime_wire::has_non_whitespace(value))
-        .ok_or_else(|| DeploymentError::Rejected(format!("provider sandbox has no {description}")))
 }
 
 // formal: blocked — Feed the size and every supplied string in the original slice order to the hash. | SHA-256 state and ordered slice iteration | Preserve each original length-prefixed byte sequence. | provider_fingerprint_has_a_stable_golden_encoding

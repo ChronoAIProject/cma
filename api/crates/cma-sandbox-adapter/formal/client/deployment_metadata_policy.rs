@@ -69,4 +69,12 @@ pub fn check_deployment_hash_timeout() {
     let nonzero = deployment_hash_timeout(Some(37));
     assert(absent == (0, None) && present == (1, Some(0)) && nonzero == (1, Some(37))); // checks deployment_hash_timeout_rule with check_deployment_hash_timeout in deployment_metadata_policy::fingerprint_framing_keeps_optional_timeout_and_length
 }
+
+pub fn check_provider_metadata_admission() {
+    let lookup = |field: MetadataField| -> (answer: Option<&'static str>)
+        ensures answer == if field == MetadataField::Sandbox { None } else { Some("invalid") }
+    { if field == MetadataField::Sandbox { None } else { Some("invalid") } };
+    let result = provider_metadata_admission(lookup);
+    assert(result == Err(ProviderMetadataRefusal::Missing(MetadataField::Sandbox))); // checks provider_metadata_admission_rule with check_provider_metadata_admission in deployment_metadata_policy::provider_metadata_preserves_first_refusal_and_actual_fields
+}
 }

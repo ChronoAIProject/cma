@@ -236,4 +236,21 @@ pub open spec fn hosted_resource_receipt_admission_rule(
 pub open spec fn hosted_prepared_install_evidence_rule(computed: &str, observed: &str, receipts: Seq<CommandReceipt>, expected: usize, valid: bool) -> bool {
     valid <==> (hosted_receipt_digest_rule(computed, observed, true) && hosted_command_receipts_rule(receipts, expected, true))
 }
+
+#[verifier::prophetic]
+pub open spec fn hosted_mutation_evidence_unique<F: FnOnce() -> bool>(evidence: F) -> bool {
+    !(evidence.ensures((), true) && evidence.ensures((), false))
+}
+
+#[verifier::prophetic]
+pub open spec fn hosted_mutation_admission_rule<F: FnOnce() -> bool>(
+    expected_fence: u64, expected_id: &str, actual_fence: u64, actual_id: &str,
+    evidence: F, valid: bool,
+) -> bool {
+    if expected_fence == actual_fence && expected_id@ == actual_id@ {
+        evidence.ensures((), valid)
+    } else {
+        !valid
+    }
+}
 }

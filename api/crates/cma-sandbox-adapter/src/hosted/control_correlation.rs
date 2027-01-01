@@ -4,7 +4,7 @@ use super::control_correlation_policy::{
     file_read_receipt_matches, hosted_browser_control_refs_match, hosted_browser_observation_context_matches,
     hosted_browser_receiver_matches, hosted_file_list_entry_matches, hosted_file_list_receipt_matches,
     hosted_file_mutation_paths_match, hosted_receipt_digest_matches, hosted_file_write_size_matches,
-    hosted_mutation_receipt_matches, hosted_prepared_install_evidence, hosted_prepared_session_matches,
+    hosted_mutation_admission, hosted_prepared_install_evidence, hosted_prepared_session_matches,
     hosted_resource_stall_valid,
     hosted_reopen_batch_matches, hosted_reopen_receipt_matches, hosted_resource_receipt_admission, HostedResourceReceiptFacts, HostedResourceReceiptPlan,
     hosted_resource_slot_matches, hosted_stop_receipt_matches,
@@ -60,7 +60,7 @@ pub fn validate_mutation_home(
     }
 }
 
-// formal: open — After authority and operation correlation, require the complete variant-specific receipt. | hosted::control_correlation_policy::hosted_mutation_admission
+// formal: core — Correlate the actual authority and operation first, then inspect the complete variant-specific receipt. | hosted::control_correlation_policy::hosted_mutation_admission
 pub fn validate_mutation(
     request: &HostedMutation,
     receipt: &HostedMutationReceipt,
@@ -104,13 +104,13 @@ pub fn validate_mutation(
             (response.authority_fence, response.receipt.rt_op_id.as_str())
         }
     };
-    if !hosted_mutation_receipt_matches(
+    if !hosted_mutation_admission(
         expected_fence,
         expected_operation,
         actual_fence,
         actual_operation,
-    ) || !mutation_evidence_matches(request, receipt)
-    {
+        || mutation_evidence_matches(request, receipt),
+    ) {
         return Err(WireValueError::Rejected(
             "runtime returned an uncorrelated v4 mutation receipt".into(),
         ));
@@ -126,28 +126,18 @@ pub fn prepared_install_evidence_matches(
     hosted_prepared_install_evidence(&prepared_install_sha256(plan), &receipt.install_request_sha256, &receipt.install_commands, plan.commands.len())
 }
 
-// formal: open — Prove the original command plan hash framing, including bounds and ordered lengths. | hosted::control_correlation_policy::hosted_install_request_framing
+// formal: core — Stream the original complete command-plan frame to SHA-256, then render the digest. | hosted::install_request_framing::encode_install_request
 pub fn prepared_install_sha256(plan: &v4::CommandPlan) -> String {
-    // Match the durable install intent's versioned hash of the plan and bounds.
     let mut digest = Sha256::new();
-    digest.update(b"chrono.install.request.v2\0");
-    digest.update(plan.timeout_seconds.to_be_bytes());
-    digest.update(plan.total_timeout_seconds.to_be_bytes());
-    digest.update(plan.output_limit_bytes.to_be_bytes());
-    digest.update(
-        u32::try_from(plan.commands.len())
-            .unwrap_or(u32::MAX)
-            .to_be_bytes(),
+    super::install_request_framing::encode_install_request(
+        &mut digest,
+        plan.timeout_seconds,
+        plan.total_timeout_seconds,
+        plan.output_limit_bytes,
+        &plan.commands,
     );
-    for command in &plan.commands {
-        digest.update(
-            u32::try_from(command.len())
-                .unwrap_or(u32::MAX)
-                .to_be_bytes(),
-        );
-        digest.update(command.as_bytes());
-    }
-    format!("{:x}", digest.finalize())
+    let bytes: [u8; 32] = digest.finalize().into();
+    cma_runtime_wire::byte_sink::digest_hex(&bytes)
 }
 
 // formal: open — Check the complete matching mutation variant and ordered receipt fields. | hosted::control_correlation_policy::hosted_mutation_evidence_admission
