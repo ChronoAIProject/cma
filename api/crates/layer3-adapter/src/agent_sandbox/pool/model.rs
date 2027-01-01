@@ -12,11 +12,12 @@ use cma_sandbox_adapter::{
         render_native_template_resource, NativeClaimResource, NativePoolResource, NativeTemplateNetwork,
         NativeTemplateRenderError, NativeTemplateResource,
     },
-    management_plan_policy::{pool_claim_name_matches, pool_retained_binding_matches},
+    management_plan_policy::pool_retained_binding_matches,
     management_status_policy::native_pool_target_value,
     management_target_policy::{
         pool_sandbox_selector_template, pool_template_network, NativeClaimFence, PoolTemplateNetwork,
     },
+    native_vct_recovery_policy::native_recovery_claim_name,
     pool_model_verify::{self, PoolVerificationError},
 };
 
@@ -382,7 +383,7 @@ pub(super) fn claim_for_receipt(
         &receipt.request.home.sandbox_id,
         receipt.request.runtime_generation,
     );
-    if pool_claim_name_matches(&v2_name, &receipt.name) {
+    if native_recovery_claim_name(&receipt.name, &v2_name) {
         desired.metadata.name = Some(v2_name);
     }
     Ok(desired)
@@ -390,7 +391,7 @@ pub(super) fn claim_for_receipt(
 
 /// Build a Warm Pool v2 fenced `SandboxClaim` carrying deterministic `op_id`, `op_fence`,
 /// and `claim_key` annotations for idempotent creation and quiescence cleanup.
-// formal: blocked — Qualify and render the exact fenced Claim. | Retained binding and deterministic Claim name, then Adapter Kubernetes rendering | Preserve the original binding and name refusals before encoding the original fence. | agent_sandbox::pool::v2_claim_tests::claim_and_adopt_once_obeys_http_budget_rejects_contract3_and_replays_idempotently
+// formal: blocked — Qualify and render the exact fenced Claim. | Retained binding and deterministic Claim name, then Adapter Kubernetes rendering | Preserve binding refusal first and check the exact supplied and expected name through native_recovery_claim_name before encoding the original fence. | agent_sandbox::pool::tests::claim_receipt_uses_v2_only_for_the_original_name_and_refuses_changed_binding
 pub(super) fn claim_v2(
     config: &AgentSandboxConfig,
     request: &NativePoolClaimRequest,
@@ -402,7 +403,7 @@ pub(super) fn claim_v2(
         &request.home.sandbox_id,
         request.runtime_generation,
     );
-    if !pool_claim_name_matches(&expected_name, &fence.claim_name) {
+    if !native_recovery_claim_name(&fence.claim_name, &expected_name) {
         return Err(rejected(
             "native v2 claim name does not match deterministic claim key",
         ));

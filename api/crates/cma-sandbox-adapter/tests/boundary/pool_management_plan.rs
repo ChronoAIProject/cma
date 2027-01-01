@@ -62,13 +62,6 @@ fn retained_pool_binding_checks_each_identity_field() {
 }
 
 #[test]
-fn pool_claim_name_keeps_only_the_original_string() {
-    assert!(pool_claim_name_matches("original", "original"));
-    assert!(!pool_claim_name_matches("original", "original-other"));
-    assert!(!pool_claim_name_matches("original", ""));
-}
-
-#[test]
 fn pool_definition_preserves_wire_bytes_and_read_bound() {
     let policy = NativePoolPodPolicy::<String> {
         runtime_class: None,

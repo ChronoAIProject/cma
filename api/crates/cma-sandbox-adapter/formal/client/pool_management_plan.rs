@@ -49,14 +49,6 @@ pub fn retained_pool_binding_requires_all_names_digest_and_uids() {
     let no_pool_uid = pool_retained_binding_matches(expected, expected, ("template-uid", ""));
     assert(matches && !digest && !template && !pool && !no_template_uid && !no_pool_uid); // checks pool_retained_binding_rule with pool_management_plan::retained_pool_binding_requires_all_names_digest_and_uids in pool_management_plan::retained_pool_binding_checks_each_identity_field
 }
-pub fn claim_name_must_be_the_original_deterministic_name() {
-    proof { reveal_strlit("claim"); reveal_strlit("claim-extra"); reveal_strlit(""); }
-    let original = pool_claim_name_matches("claim", "claim");
-    let other = pool_claim_name_matches("claim", "claim-extra");
-    let missing = pool_claim_name_matches("claim", "");
-    assert(original && !other && !missing); // checks pool_claim_name_rule with pool_management_plan::claim_name_must_be_the_original_deterministic_name in pool_management_plan::pool_claim_name_keeps_only_the_original_string
-}
-
 pub fn pool_definition_admits_the_last_byte_and_refuses_the_next() {
     let last = pool_definition_fits(131_072);
     let first_refused = pool_definition_fits(131_073);

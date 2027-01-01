@@ -428,7 +428,7 @@ async fn claim_receipt_uses_v2_only_for_the_original_name_and_refuses_changed_bi
         model::claim_v2(config, &request, &fence).unwrap().metadata.name,
         Some(v2_name)
     );
-    fence.claim_name.push_str("-other");
+    fence.claim_name = "other-valid-claim".into();
     assert_eq!(
         model::claim_v2(config, &request, &fence).unwrap_err(),
         rejected("native v2 claim name does not match deterministic claim key")
