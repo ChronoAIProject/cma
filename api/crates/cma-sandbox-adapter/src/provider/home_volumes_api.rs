@@ -88,6 +88,7 @@ impl PersistentHomeVolumes {
             )),
         }
     }
+    // formal: blocked — Validate the actual captured native storage. | Kubernetes PVC and typed Home authority | Forward the original namespace, controller, request and claim to the full storage validator. | provider::home_volumes_api::tests::claim_validation_rejects_lineage_storage_and_ownership_changes
     pub fn validate_pool_storage(
         namespace: &str,
         controller: &str,
@@ -97,6 +98,7 @@ impl PersistentHomeVolumes {
         identity::validate_storage(namespace, controller, request, claim)
     }
 
+    // formal: blocked — Qualify the actual native PVC and original Home request. | Kubernetes PVC and typed Home receipt | Forward every original input to the existing checked identity and storage path. | provider::home_volumes_api::tests::claim_validation_rejects_lineage_storage_and_ownership_changes
     pub fn native_home_receipt(
         namespace: &str,
         controller: &str,
@@ -105,6 +107,7 @@ impl PersistentHomeVolumes {
     ) -> Result<HomeVolumeReceipt> {
         identity::validate_claim(namespace, controller, request, claim)
     }
+    // formal: blocked — Infer the original Kubernetes Home provider. | Kubernetes config and HTTP transport | Keep config refusal and original cluster authority before namespaced construction. | provider::home_volumes_api::tests::home_allocation_scope_tracks_configured_authority_namespace_and_controller
     pub async fn infer_namespaced(
         namespace: impl Into<String>,
         controller: impl Into<String>,
@@ -119,6 +122,7 @@ impl PersistentHomeVolumes {
         Self::namespaced(client, namespace, controller, &authority)
     }
 
+    // formal: blocked — Construct the configured namespaced Home authority. | Kubernetes API client and Wire scope digest | Validate the supplied namespace and controller before generating the original scoped digest and provider. | provider::home_volumes_api::tests::home_allocation_scope_tracks_configured_authority_namespace_and_controller
     pub fn namespaced(
         client: kube::Client,
         namespace: impl Into<String>,
@@ -137,6 +141,7 @@ impl PersistentHomeVolumes {
         })
     }
 
+    // formal: blocked — Qualify the initialized template before the original authority read. | Kubernetes template and server version | Keep checked template first then require the original API server version read. | provider::home_volumes_api::tests::preflight_verifies_template_and_apiserver_version_without_pvc_list
     pub async fn preflight(&self, policy: &HomeVolumePolicy) -> Result<()> {
         self.verify_template(policy).await?;
         self.provider
@@ -164,6 +169,7 @@ impl PersistentHomeVolumes {
             })
     }
 
+    // formal: blocked — Read the original named Home. | Kubernetes PVC GET | Validate request scope before reading the checked original name. | provider::home_volumes_api::tests::foreign_allocation_scope_is_rejected_before_any_kubernetes_request
     async fn read(&self, request: &HomeVolumeRequest) -> Result<Option<PersistentVolumeClaim>> {
         self.validate_request_scope(request)?;
         self.provider
@@ -206,6 +212,7 @@ impl PersistentHomeVolumes {
         }
     }
 
+    // formal: blocked — Bind the exact validated Home claim. | Kubernetes PVC and typed identity | Require original request scope before passing the actual claim to the checked identity and storage logic. | provider::home_volumes_api::tests::claim_validation_rejects_lineage_storage_and_ownership_changes
     fn receipt(
         &self,
         request: &HomeVolumeRequest,
@@ -223,6 +230,7 @@ impl PersistentHomeVolumes {
 
 #[async_trait::async_trait]
 impl HomeVolumeStore for PersistentHomeVolumes {
+    // formal: blocked — Delete against the original acknowledged Home authority. | Kubernetes provider deletion | Forward the original provision and operation to delete_home_acknowledged. | provider::home_volumes_api::original_claim::tests::original_home_delete_ack_and_claim_absence_use_only_namespaced_pvc_authority
     async fn delete_original_home(
         &self,
         original: &crate::HomeProvisionReceipt,
@@ -230,12 +238,14 @@ impl HomeVolumeStore for PersistentHomeVolumes {
     ) -> Result<crate::HomeDeleteReceipt> {
         self.delete_home_acknowledged(original, operation_id).await
     }
+    // formal: blocked — Observe exact claim absence following original deletion. | Kubernetes provider absence | Forward the original Delete receipt to observe_home_claim_absence. | provider::home_volumes_api::original_claim::tests::original_home_delete_ack_and_claim_absence_use_only_namespaced_pvc_authority
     async fn observe_home_finality(
         &self,
         delete: &crate::HomeDeleteReceipt,
     ) -> Result<crate::HomeFinalityReceipt> {
         self.observe_home_claim_absence(delete).await
     }
+    // formal: blocked — Require the original POST acknowledgement when preparing a receipt. | Kubernetes Create and deferred preparation | Request an acknowledged send, finish its checked plan, and require the actual returned acknowledgement. | provider::home_volumes_api::original_claim::tests::original_home_creation_requires_actual_post_acknowledgement
     async fn prepare_receipted(
         &self,
         request: &HomeVolumeRequest,
@@ -251,6 +261,7 @@ impl HomeVolumeStore for PersistentHomeVolumes {
             })
     }
 
+    // formal: no decision — Return the original configured provider authority.
     fn allocation_scope(&self) -> Option<HomeVolumeScope> {
         Some(self.provider.scope().clone())
     }
@@ -287,6 +298,7 @@ impl HomeVolumeStore for PersistentHomeVolumes {
         Ok(())
     }
 
+    // formal: blocked — Collect the original complete provider Home inventory. | Asynchronous cursor and Kubernetes list | Await the original checked cursor until its completed result. | provider::home_volumes_api::tests::inventory_is_scoped_complete_and_rejects_invalid_later_pages
     async fn inventory(&self) -> Result<Vec<HomeVolumeAttachment>> {
         let mut cursor = HomeVolumeInventoryCursor::new(self.clone());
         loop {
@@ -296,10 +308,12 @@ impl HomeVolumeStore for PersistentHomeVolumes {
         }
     }
 
+    // formal: no decision — Return the original Home inventory cursor over this provider.
     fn inventory_cursor(&self) -> Option<Box<dyn crate::InventoryCursor<HomeVolumeAttachment>>> {
         Some(Box::new(HomeVolumeInventoryCursor::new(self.clone())))
     }
 
+    // formal: blocked — Prepare the original Home without requiring a new acknowledgement. | Kubernetes Create and deferred provider effect | Use the original unreceipted preparation route and finish its checked plan. | provider::home_volumes_api::tests::allocation_replays_one_initialized_exclusive_claim
     async fn prepare(&self, request: &HomeVolumeRequest) -> Result<HomeVolumeReceipt> {
         Ok(self
             .plan_claim(request, None, false)
@@ -309,6 +323,7 @@ impl HomeVolumeStore for PersistentHomeVolumes {
             .0)
     }
 
+    // formal: blocked — Prepare a deferred original Home dispatch. | Kubernetes and deferred provider effect | Forward the original request and operation without requiring a new acknowledgement. | provider::home_volumes_api::original_claim::tests::ordinary_dispatched_home_recovery_preserves_the_disk_without_minting_post_evidence
     async fn plan_dispatch<'a>(
         &'a self,
         request: &'a HomeVolumeRequest,

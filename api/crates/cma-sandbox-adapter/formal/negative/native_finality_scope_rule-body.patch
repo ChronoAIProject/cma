@@ -1,0 +1,7 @@
+--- a/src/home_port_rules.rs
++++ b/src/home_port_rules.rs
+@@ -42,3 +42,3 @@
+ pub fn native_finality_scope<T>(native: bool, scope: Option<T>) -> Option<T> {
+-    if native { scope } else { None }
++    if native { None } else { scope }
+ }

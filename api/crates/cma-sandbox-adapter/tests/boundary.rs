@@ -1349,3 +1349,6 @@ mod snapshot_export;
 
 #[path = "boundary/adapter_error.rs"]
 mod adapter_error;
+
+#[path = "boundary/home_port.rs"]
+mod home_port;

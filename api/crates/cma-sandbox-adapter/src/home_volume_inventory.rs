@@ -15,6 +15,7 @@ pub(super) struct Cursor {
 }
 
 impl Cursor {
+    // formal: no decision — Initialize the original router, Local route, unset child and empty retained prefix.
     pub(super) fn new(router: RoutedHomeVolumes) -> Self {
         Self {
             router,

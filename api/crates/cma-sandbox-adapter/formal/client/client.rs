@@ -796,3 +796,5 @@ mod managed_context_relocation_policy;
 mod snapshot_export;
 mod snapshot_order;
 mod snapshot_conversation_set;
+
+mod home_port_client;

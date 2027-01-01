@@ -1,0 +1,7 @@
+--- a/src/home_port_rules_spec.rs
++++ b/src/home_port_rules_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn home_scope_matches_rule(recorded: Option<&str>, requested: &str, result: bool) -> bool {
+-    result <==> recorded.is_some() && recorded.unwrap()@ == requested@
++    result ==> recorded.is_some() && recorded.unwrap()@ == requested@
+ }
