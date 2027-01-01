@@ -1,3 +1,5 @@
+use crate::receiver_renewal::renewal_pod_rule;
+
 verus! {
 
 pub open spec fn ordinary_session_reserve_rule(total: usize, live: usize, ordinary: usize, limit: usize, route: ReserveAdmission) -> bool {

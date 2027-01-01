@@ -1,6 +1,4 @@
 //! Decide admission and teardown from the original physical session observations.
-#[cfg(verus_keep_ghost)]
-use crate::receiver_renewal::renewal_pod_rule;
 use crate::receiver_renewal::{matches_renewal_pod, RenewalPod};
 
 #[cfg(verus_keep_ghost)]
