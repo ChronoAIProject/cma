@@ -20,6 +20,7 @@ mod native_home;
 mod native_home_recovery;
 mod native_home_snapshots;
 mod native_home_store;
+#[path = "native_proof_caller.rs"]
 mod native_proof;
 #[cfg(feature = "test-support")]
 mod retained_runtime_fixture;

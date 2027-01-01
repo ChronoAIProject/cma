@@ -23,7 +23,7 @@ pub struct AgentSandboxBackend {
     single_exchange_file_reads: bool,
 }
 
-#[path = "agent_sandbox_startup_breaker.rs"]
+#[path = "agent_sandbox_startup_breaker_caller.rs"]
 mod startup_breaker;
 
 #[path = "agent_sandbox_binding.rs"]
@@ -34,7 +34,7 @@ mod context;
 mod file_read;
 #[path = "agent_sandbox_retirement.rs"]
 mod retirement;
-#[path = "agent_sandbox_status.rs"]
+#[path = "agent_sandbox_status_caller.rs"]
 mod status;
 use context::observation;
 pub use context::NativeRuntimeHydration;

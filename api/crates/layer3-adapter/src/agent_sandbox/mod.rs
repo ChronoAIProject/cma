@@ -20,9 +20,12 @@ mod create_outcome {
     mod tests;
 }
 pub(crate) mod funding;
+#[path = "idle_bootstrap_caller.rs"]
 mod idle_bootstrap;
 mod lifecycle;
+#[path = "metric_candidates_caller.rs"]
 mod metric_candidates;
+#[path = "metric_observation_caller.rs"]
 mod metric_observation;
 pub use cma_sandbox_adapter::metric_candidates::{MetricCandidate, MetricCandidates};
 mod model;
@@ -69,11 +72,14 @@ impl NativeReadinessObservation {
         self.0.set_pending(pending);
     }
 }
+#[path = "native_runtime_proof_caller.rs"]
 mod native_runtime_proof;
+#[path = "receiver_incarnation_caller.rs"]
 mod receiver_incarnation;
 pub(crate) use native_runtime_proof::NativeRuntimeProof;
 pub(crate) use pool::NativeHomeRevision;
 mod network_policy;
+#[path = "nonexecuting_caller.rs"]
 mod nonexecuting;
 use cma_sandbox_adapter::observation;
 use cma_sandbox_adapter::pods;
@@ -82,8 +88,11 @@ mod pool_runtime;
 pub(crate) use cma_sandbox_adapter::provision_timing;
 mod resume_placement;
 pub(crate) use cma_sandbox_adapter::resume_timing;
+#[path = "runtime_recovery_caller.rs"]
 mod runtime_recovery;
+#[path = "runtime_stream_caller.rs"]
 mod runtime_stream;
+#[path = "startup_termination_caller.rs"]
 mod startup_termination;
 mod suspension;
 use cma_sandbox_adapter::target_startup;
@@ -130,6 +139,7 @@ pub use pool::{PoolReconcileTrace, PoolWriteDecision, ProviderWrite};
 pub(crate) use pool::{NATIVE_HOME_ANNOTATION, NATIVE_HOME_REQUEST_LABEL};
 pub use relay_readiness_retry::with_initial_relay_readiness_retry;
 pub use runtime_stream::RuntimeStream;
+#[path = "relay_readiness_retry_caller.rs"]
 pub(crate) mod relay_readiness_retry;
 pub(crate) use runtime_stream::RuntimeStreamKind;
 pub(crate) use cma_sandbox_adapter::OWNER_LABEL;
