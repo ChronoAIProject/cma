@@ -1,0 +1,12 @@
+--- a/src/store/account_erasure/activity_scan_rules.rs
++++ b/src/store/account_erasure/activity_scan_rules.rs
+@@ -141,5 +141,8 @@
+ ) -> ActivityPolicyEffect<'_> {
+     match owner {
+-        ActivityPolicyOwner::Person => ActivityPolicyEffect::Ignore,
++        ActivityPolicyOwner::Person => match id {
++            Some(id) => ActivityPolicyEffect::Protect(id),
++            None => ActivityPolicyEffect::Ignore,
++        },
+         ActivityPolicyOwner::Organization => match id {
+             Some(id) => ActivityPolicyEffect::Protect(id),

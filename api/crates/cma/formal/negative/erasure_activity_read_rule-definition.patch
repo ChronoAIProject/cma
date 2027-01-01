@@ -1,0 +1,10 @@
+--- a/src/store/account_erasure/activity_scan_rules_spec.rs
++++ b/src/store/account_erasure/activity_scan_rules_spec.rs
+@@ -20,5 +20,6 @@
+     &&& plan.seek@[1].next is RecordedAt
+     &&& plan.seek@[1].compare@ == "$lt"@
+-    &&& plan.seek@[2].equal@ =~= seq![Some(ActivityColumn::Actor), Some(ActivityColumn::RecordedAt)]
++    &&& (plan.seek@[2].equal@ =~= seq![Some(ActivityColumn::Actor), Some(ActivityColumn::RecordedAt)]
++        || plan.seek@[2].equal@ =~= seq![Some(ActivityColumn::Actor), None])
+     &&& plan.seek@[2].next is Identity
+     &&& plan.seek@[2].compare@ == "$lt"@

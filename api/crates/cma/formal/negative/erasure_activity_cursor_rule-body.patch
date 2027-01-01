@@ -1,0 +1,8 @@
+--- a/src/store/account_erasure/activity_scan_rules.rs
++++ b/src/store/account_erasure/activity_scan_rules.rs
+@@ -185,4 +185,5 @@
+     match (tail.timestamp, tail.id) {
+         (Some(timestamp), Some(id)) => ActivityPageEnd::Continue(actor, timestamp, id),
++        (Some(_), None) => ActivityPageEnd::End,
+         _ => ActivityPageEnd::InvalidPosition(actor),
+     }

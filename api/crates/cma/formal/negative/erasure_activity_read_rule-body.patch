@@ -1,0 +1,9 @@
+--- a/src/store/account_erasure/activity_scan_rules.rs
++++ b/src/store/account_erasure/activity_scan_rules.rs
+@@ -68,5 +68,5 @@
+                 equal: [
+                     Some(ActivityColumn::Actor),
+-                    Some(ActivityColumn::RecordedAt),
++                    None,
+                 ],
+                 next: ActivityColumn::Identity,

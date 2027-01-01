@@ -7,6 +7,7 @@
         reason = "record effects are consumed by the separately delivered account erasure worker"
     )
 )]
+mod activity_scan_rules;
 mod activity_target_rules;
 mod barrier;
 mod batch_rules;
