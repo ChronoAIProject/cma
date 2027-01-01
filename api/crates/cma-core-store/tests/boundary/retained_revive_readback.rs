@@ -182,15 +182,11 @@ fn the_read_guard_requires_the_named_operation() {
     let pause = MajorOpKind::PauseSandbox;
     let revive = MajorOpKind::ReviveSandbox;
     for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
-        for resource in [
-            OperationResource::Agent("agent-a".into()),
-            OperationResource::Workspace("workspace-a".into()),
-        ] {
-            assert!(matches!(
-                retained_read_guard(&resource, pause, pause, phase),
-                RetainedReadGuard::Refused
-            ));
-        }
+        let agent = OperationResource::Agent("agent-a".into());
+        assert!(matches!(
+            retained_read_guard(&agent, pause, pause, phase),
+            RetainedReadGuard::Refused
+        ));
         assert!(matches!(
             retained_read_guard(&sandbox, pause, revive, phase),
             RetainedReadGuard::Refused

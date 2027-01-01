@@ -6,7 +6,7 @@ verus! {
 pub open spec fn resource_identifier(context: &OperationContext, result: &str) -> bool {
     match &context.resource {
         OperationResource::Sandbox => result@ == context.sandbox_id.0@,
-        OperationResource::Workspace(id) => result@ == id@,
+        OperationResource::Workspace { id } => result@ == id@,
         OperationResource::Agent(id) => result@ == id@,
     }
 }
@@ -20,7 +20,7 @@ pub open spec fn rollback_resource_is(raw: &OperationResource, resource: Rollbac
 pub open spec fn operation_resource_frame(raw: &OperationResource) -> (int, Seq<char>) {
     match raw {
         OperationResource::Sandbox => (0int, Seq::empty()),
-        OperationResource::Workspace(id) => (1int, id@),
+        OperationResource::Workspace { id } => (1int, id@),
         OperationResource::Agent(id) => (2int, id@),
     }
 }

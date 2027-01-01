@@ -7,7 +7,6 @@ license.workspace = true
 publish.workspace = true
 
 [dev-dependencies]
-cma-operation-runner = { workspace = true, features = ["test-support"] }
 metrics-exporter-prometheus.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber.workspace = true

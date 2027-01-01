@@ -1517,7 +1517,7 @@ pub fn check_allocated_receiver_home_matches(resource: &OperationResource, paren
     let controlled = allocated_receiver_home_matches(sandbox, "sandbox", "sandbox", "allocation", "allocation", true);
     let local = allocated_receiver_home_matches(sandbox, "sandbox", "sandbox", "allocation", "allocation", false);
     assert(local);
-    let child = OperationResource::Workspace("workspace".to_owned());
+    let child = OperationResource::Agent("agent".to_owned());
     let foreign = allocated_receiver_home_matches(&child, "sandbox", "sandbox", "allocation", "allocation", false);
     assert(!foreign);
     let observed = allocated_receiver_home_matches(resource, parent, expected_parent, allocation, expected_allocation, controller);

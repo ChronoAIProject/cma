@@ -6,7 +6,6 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-test-support = []
 qualification-hooks = ["layer3-adapter/qualification-hooks"]
 
 [dependencies]
@@ -31,7 +30,6 @@ url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-cma-operation-runner = { path = ".", features = ["test-support"] }
 metrics-exporter-prometheus.workspace = true
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }
 tracing-subscriber = { workspace = true, features = ["json"] }
@@ -240,7 +238,7 @@ items = [
     "fenced_timeout::OperationResource::Agent::0",
     "fenced_timeout::OperationResource::Sandbox",
     "fenced_timeout::OperationResource::Workspace",
-    "fenced_timeout::OperationResource::Workspace::0",
+    "fenced_timeout::OperationResource::Workspace::id",
     "fenced_timeout::ProviderObjectVersion",
     "fenced_timeout::ProviderObjectVersion::identity",
     "fenced_timeout::ProviderObjectVersion::resource_version",

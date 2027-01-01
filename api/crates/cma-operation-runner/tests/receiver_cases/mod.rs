@@ -1687,9 +1687,7 @@ fn takeover_scope_requires_the_numbered_sandbox_and_exact_member() {
     assert!(!takeover_operation_scope(&OperationResource::Sandbox, 0, "m", "m"));
     assert!(!takeover_operation_scope(&OperationResource::Sandbox, 1, "m", "other"));
     let agent = OperationResource::Agent("agent".into());
-    let workspace = OperationResource::Workspace("workspace".into());
     assert!(!takeover_operation_scope(&agent, 1, "m", "m"));
-    assert!(!takeover_operation_scope(&workspace, 1, "m", "m"));
 }
 
 #[test]

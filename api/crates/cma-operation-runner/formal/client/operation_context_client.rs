@@ -2,7 +2,7 @@ verus! {
 
 pub fn check_context_resource_id(context: &OperationContext)
     requires match &context.resource {
-        OperationResource::Workspace(id) => id@ == "workspace"@,
+        OperationResource::Workspace { id, .. } => id@ == "workspace"@,
         _ => false,
     },
 {
@@ -40,7 +40,7 @@ pub fn check_context_receiver_projection(context: &OperationContext)
     assert(frame.lease == &context.lease && frame.sandbox@ == context.sandbox_id.0@);
     assert(match (&context.resource, frame.resource) {
         (OperationResource::Sandbox, ReceiverResource::Sandbox) => true,
-        (OperationResource::Workspace(id), ReceiverResource::Workspace(frame_id))
+        (OperationResource::Workspace { id, .. }, ReceiverResource::Workspace(frame_id))
         | (OperationResource::Agent(id), ReceiverResource::Agent(frame_id)) => id@ == frame_id@,
         _ => false,
     });
