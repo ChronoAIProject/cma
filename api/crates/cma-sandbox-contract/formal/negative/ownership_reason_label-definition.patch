@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/failure_spec.rs
++++ b/src/owner_protocol/failure_spec.rs
+@@ -13,3 +13,3 @@
+     &&& (value is LeaseMismatch) == (label@ == "lease_mismatch"@)
+-    &&& (value is HttpAuthRefused) == (label@ == "http_auth_refused"@)
++    &&& (value is HttpAuthRefused) == (label@ == "wrong"@)
+     &&& (value is HttpRefused) == (label@ == "http_refused"@)

@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/evidence_spec.rs
++++ b/src/owner_protocol/evidence_spec.rs
+@@ -50,3 +50,3 @@
+             if ownership_receiver_admission(Some(&candidate), Some(&candidate)) {
+-                result == Some(candidate)
++                result is Some
+             } else {

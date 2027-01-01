@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/decision_rules_spec.rs
++++ b/src/owner_protocol/decision_rules_spec.rs
+@@ -97,3 +97,3 @@
+     &&& (next.is_some() <==> active > 0)
+-    &&& (next.is_some() ==> next.unwrap() as int + 1 == active as int)
++    &&& true
+ }

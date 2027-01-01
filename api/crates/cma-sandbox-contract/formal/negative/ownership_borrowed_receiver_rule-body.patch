@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/evidence.rs
++++ b/src/owner_protocol/evidence.rs
+@@ -99,3 +99,3 @@
+ ) -> Option<&OwnershipReceiver> {
+-    receiver.as_ref()
++    None
+ }

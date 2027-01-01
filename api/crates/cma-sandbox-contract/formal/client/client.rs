@@ -812,3 +812,8 @@ pub fn check_reported_tool_exit_code_literals() {
 mod metrics_export_client;
 
 mod runtime_retirement_client;
+
+mod authority_client;
+mod authority_evidence_client;
+mod ownership_counter_client;
+mod settlement_client;

@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/decision_rules.rs
++++ b/src/owner_protocol/decision_rules.rs
+@@ -50,3 +50,3 @@
+ pub fn confirmed_history(previous: (bool, bool), succeeded: bool) -> (bool, bool) {
+-    (true, retained_confirmation(previous.1, succeeded, false))
++    (true, retained_confirmation(previous.0, succeeded, false))
+ }

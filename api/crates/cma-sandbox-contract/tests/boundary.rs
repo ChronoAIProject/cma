@@ -5,6 +5,7 @@ mod provider_finality;
 mod provider_connection_routes;
 
 mod boundary {
+    mod authority;
     mod decisions;
     mod errors;
     mod metrics_export;
@@ -21,3 +22,6 @@ mod workspace_removal;
 
 #[path = "boundary/runtime_retirement.rs"]
 mod runtime_retirement;
+
+#[path = "boundary/receiver_settlement.rs"]
+mod receiver_settlement;
