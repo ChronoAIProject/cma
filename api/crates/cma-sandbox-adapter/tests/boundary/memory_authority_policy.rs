@@ -306,3 +306,18 @@ fn memory_attachment_correlates_exact_receipt_fields() {
     assert!(!memory_attachment_worktree("slot", "other", "path", "path"));
     assert!(!memory_attachment_worktree("slot", "slot", "path", "other"));
 }
+
+#[test]
+fn workspace_scope_and_prepared_receipt_preserve_first_refusal() {
+    use cma_sandbox_adapter::memory_authority_policy::*;
+    assert_eq!(memory_workspace_scope(None), None);
+    assert_eq!(memory_workspace_scope(Some(".")), None);
+    assert_eq!(memory_workspace_scope(Some("valid-workspace")), Some("valid-workspace"));
+    assert_eq!(prepared_slot_verification(0, 2, 3, 4, true, || panic!("invalid fence cannot inspect receipt")),
+        PreparedSlotVerification::Fence(PreparedSlotAuthorityRefusal::InvalidFence));
+    assert_eq!(prepared_slot_verification(3, 2, 3, 4, true, || panic!("stale fence cannot inspect receipt")),
+        PreparedSlotVerification::Fence(PreparedSlotAuthorityRefusal::StaleFence));
+    assert_eq!(prepared_slot_verification(4, 2, 3, 4, true, || panic!("superseded workspace cannot inspect receipt")),
+        PreparedSlotVerification::Fence(PreparedSlotAuthorityRefusal::WorkspaceSuperseded));
+    assert_eq!(prepared_slot_verification(4, 2, 3, 4, false, || None), PreparedSlotVerification::MissingReceipt);
+}

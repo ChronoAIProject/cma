@@ -280,4 +280,39 @@ pub open spec fn memory_attachment_fence_rule(requested: u64, accepted: u64, con
 pub open spec fn memory_attachment_worktree_rule(slot: &str, observed_slot: &str, path: &str, observed_path: &str, valid: bool) -> bool {
     valid <==> ((slot@, path@) == (observed_slot@, observed_path@))
 }
+
+pub open spec fn memory_workspace_scope_rule(workspace: Option<&str>, selected: Option<&str>) -> bool {
+    selected == if workspace is Some && memory_safe_identity_rule(workspace->0.spec_bytes(), true) { workspace } else { None }
+}
+
+#[verifier::prophetic]
+pub open spec fn prepared_slot_observation_unique<'a, F: FnOnce() -> Option<PreparedSlotOpen<'a>>>(observe: F) -> bool {
+    forall|left: Option<PreparedSlotOpen<'a>>, right: Option<PreparedSlotOpen<'a>>|
+        observe.ensures((), left) && observe.ensures((), right) ==> left == right
+}
+
+#[verifier::prophetic]
+pub open spec fn prepared_slot_verification_rule<'a, F: FnOnce() -> Option<PreparedSlotOpen<'a>>>(
+    authority: u64, runtime_fence: u64, workspace_fence: u64, slot_fence: u64,
+    workspace_superseded: bool, observe: F, result: PreparedSlotVerification,
+) -> bool {
+    let stale = authority < runtime_fence || authority < workspace_fence || authority < slot_fence;
+    if authority == 0 {
+        result == PreparedSlotVerification::Fence(PreparedSlotAuthorityRefusal::InvalidFence)
+    } else if stale {
+        result == PreparedSlotVerification::Fence(PreparedSlotAuthorityRefusal::StaleFence)
+    } else if workspace_superseded {
+        result == PreparedSlotVerification::Fence(PreparedSlotAuthorityRefusal::WorkspaceSuperseded)
+    } else {
+        exists|receipt: Option<PreparedSlotOpen<'a>>| #[trigger] observe.ensures((), receipt)
+            && result == match receipt {
+                None => PreparedSlotVerification::MissingReceipt,
+                Some(receipt) => if prepared_slot_receipt_rule(receipt, true) {
+                    PreparedSlotVerification::Accepted
+                } else {
+                    PreparedSlotVerification::ReceiptMismatch
+                },
+            }
+    }
+}
 }

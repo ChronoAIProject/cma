@@ -529,3 +529,47 @@ pub fn memory_attachment_stale_fence(requested: u64, accepted: u64, connection: 
 pub fn memory_attachment_worktree(slot: &str, observed_slot: &str, path: &str, observed_path: &str) -> bool {
     slot == observed_slot && path == observed_path
 }
+
+
+// Rule — The parent Workspace is exactly the supplied valid identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures memory_workspace_scope_rule(workspace, selected)))]
+pub fn memory_workspace_scope(workspace: Option<&str>) -> Option<&str> {
+    match workspace {
+        Some(workspace) if memory_safe_identity(workspace.as_bytes()) => Some(workspace),
+        _ => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreparedSlotVerification {
+    Fence(PreparedSlotAuthorityRefusal),
+    MissingReceipt,
+    ReceiptMismatch,
+    Accepted,
+}
+
+// Rule — Preserve the first fence or Workspace refusal, and examine exactly
+// the current prepared receipt only after every fence is admitted.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires prepared_slot_authority_rule(authority, runtime_fence, workspace_fence, slot_fence, workspace_superseded, None)
+        ==> observe.requires(()) && prepared_slot_observation_unique(observe),
+    ensures prepared_slot_verification_rule(authority, runtime_fence, workspace_fence, slot_fence, workspace_superseded, observe, result),
+))]
+pub fn prepared_slot_verification<'a>(
+    authority: u64,
+    runtime_fence: u64,
+    workspace_fence: u64,
+    slot_fence: u64,
+    workspace_superseded: bool,
+    observe: impl FnOnce() -> Option<PreparedSlotOpen<'a>>,
+) -> PreparedSlotVerification {
+    if let Some(refusal) = prepared_slot_authority_refusal(authority, runtime_fence, workspace_fence, slot_fence, workspace_superseded) {
+        return PreparedSlotVerification::Fence(refusal);
+    }
+    match observe() {
+        None => PreparedSlotVerification::MissingReceipt,
+        Some(receipt) if prepared_slot_receipt_matches(receipt) => PreparedSlotVerification::Accepted,
+        Some(_) => PreparedSlotVerification::ReceiptMismatch,
+    }
+}

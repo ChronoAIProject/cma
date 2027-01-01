@@ -342,4 +342,18 @@ pub fn check_memory_attachment_worktree() {
     let other_path = memory_attachment_worktree("slot", "slot", "path", "other");
     assert(exact && !foreign && !other_path); // checks memory_attachment_worktree_rule with check_memory_attachment_worktree in memory_authority_policy::memory_attachment_correlates_exact_receipt_fields
 }
+
+pub fn check_memory_workspace_scope() {
+    let absent = memory_workspace_scope(None);
+    let bad = memory_workspace_scope(Some("."));
+    assert(absent is None && bad is None); // checks memory_workspace_scope_rule with check_memory_workspace_scope in memory_authority_policy::workspace_scope_and_prepared_receipt_preserve_first_refusal
+}
+
+pub fn check_prepared_slot_verification() {
+    let missing = || -> (result: Option<PreparedSlotOpen<'static>>) ensures result is None { None };
+    let first = prepared_slot_verification(0, 2, 3, 4, true, missing);
+    let absent = prepared_slot_verification(4, 2, 3, 4, false, missing);
+    assert(first == PreparedSlotVerification::Fence(PreparedSlotAuthorityRefusal::InvalidFence)
+        && absent == PreparedSlotVerification::MissingReceipt); // checks prepared_slot_verification_rule with check_prepared_slot_verification in memory_authority_policy::workspace_scope_and_prepared_receipt_preserve_first_refusal
+}
 }

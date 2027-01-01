@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy_spec.rs
++++ b/src/hosted/memory_authority_policy_spec.rs
+@@ -284,3 +284,3 @@
+ pub open spec fn memory_workspace_scope_rule(workspace: Option<&str>, selected: Option<&str>) -> bool {
+-    selected == if workspace is Some && memory_safe_identity_rule(workspace->0.spec_bytes(), true) { workspace } else { None }
++    true
+ }

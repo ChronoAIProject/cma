@@ -15,8 +15,8 @@ use cma_sandbox_adapter::memory_authority_policy::{
     memory_workspace_descendant_access,
     memory_target_superseded, MemoryMutationFollowup,
     memory_origin_after_horizon, memory_replay_parent_current,
-    memory_same_receiver, memory_successor_receiver, prepared_slot_authority_refusal,
-    prepared_slot_receipt_matches, MemoryMutationKey, MemoryMutationPreflightRefusal,
+    memory_same_receiver, memory_successor_receiver, prepared_slot_verification, memory_workspace_scope,
+    PreparedSlotVerification, MemoryMutationKey, MemoryMutationPreflightRefusal,
     MemoryMutationScope, MemoryReceiver,
     PreparedSlotAuthorityRefusal, PreparedSlotOpen,
 };
@@ -48,6 +48,7 @@ impl MutationScope {
         }
     }
 
+    // formal: no decision — Copy the original slot and the verified parent scope into the existing mutation type.
     pub(super) fn agent<P>(request: &FencedRequest<P>, slot: &AgentSlot) -> crate::Result<Self> {
         Ok(Self::Agent {
             workspace: workspace_scope(request)?.to_owned(),
@@ -56,13 +57,10 @@ impl MutationScope {
     }
 }
 
+// formal: core — Select the exact parent Workspace from the actual mutation provenance. | hosted::memory_authority_policy::memory_workspace_scope
 pub(super) fn workspace_scope<P>(request: &FencedRequest<P>) -> crate::Result<&str> {
-    request
-        .provenance
-        .as_ref()
-        .and_then(|provenance| provenance.workspace_id.as_ref())
-        .filter(|workspace| state::safe_identity(workspace))
-        .map(String::as_str)
+    let workspace = request.provenance.as_ref().and_then(|provenance| provenance.workspace_id.as_deref());
+    memory_workspace_scope(workspace)
         .ok_or_else(|| AdapterError::Rejected("slot mutation requires a parent workspace".into()))
 }
 
@@ -104,6 +102,7 @@ struct Admission<'a> {
     parent_superseded: bool,
 }
 
+// formal: no decision — Borrow the four original receiver fields.
 fn receiver_fields(identity: &RuntimeIdentity) -> MemoryReceiver<'_> {
     MemoryReceiver {
         sandbox: &identity.sandbox_id,
@@ -115,6 +114,7 @@ fn receiver_fields(identity: &RuntimeIdentity) -> MemoryReceiver<'_> {
 
 impl MutationLedger {
     /// Read-only preparation lease check for one unowned prepared Agent slot.
+    // formal: core — Check the original three fence scopes, then the actual latest prepared open and receiver. | hosted::memory_authority_policy::prepared_slot_verification
     pub(super) fn verify_prepared_slot_authority(
         &self,
         workspace: &str,
@@ -130,59 +130,53 @@ impl MutationLedger {
         };
         let parent = self.scopes.get(&workspace_scope);
         let fence = |ledger: Option<&ScopeLedger>| ledger.map_or(0, |ledger| ledger.current_fence);
-        if let Some(refusal) = prepared_slot_authority_refusal(
+        let verification = prepared_slot_verification(
             authority_fence,
             fence(self.scopes.get(&MutationScope::Runtime)),
             fence(parent),
             fence(self.scopes.get(&slot_scope)),
             parent.is_some_and(|ledger| ledger.descendants_blocked),
-        ) {
-            let detail = match refusal {
-                PreparedSlotAuthorityRefusal::InvalidFence => {
-                    "prepared_agent_stale_fence: preparation lease fence is invalid"
-                }
-                PreparedSlotAuthorityRefusal::StaleFence => {
-                    "prepared_agent_stale_fence: preparation lease fence is stale"
-                }
-                PreparedSlotAuthorityRefusal::WorkspaceSuperseded => {
-                    "prepared_agent_unavailable: prepared workspace was superseded"
-                }
-            };
-            return Err(AdapterError::Rejected(detail.into()));
-        }
-        let parent_barrier = parent.map_or(0, |ledger| ledger.descendant_barrier);
-        let Some(receipt) = self.receipts.get(open_rt_op_id) else {
-            return Err(AdapterError::Rejected(
-                "prepared_agent_unavailable: prepared open operation is absent".into(),
-            ));
+            || {
+                let parent_barrier = parent.map_or(0, |ledger| ledger.descendant_barrier);
+                let receipt = self.receipts.get(open_rt_op_id)?;
+                let latest = self
+                    .scopes
+                    .get(&slot_scope)
+                    .and_then(|ledger| ledger.completion_order.back())
+                    .map(String::as_str);
+                let retained_binding = match &receipt.scope {
+                    MutationScope::Agent { workspace, slot } => Some((workspace.as_str(), slot.0.as_str())),
+                    _ => None,
+                };
+                Some(PreparedSlotOpen {
+                    workspace,
+                    slot: &slot.0,
+                    retained_binding,
+                    action: receipt.action,
+                    retained_barrier: receipt.parent_barrier,
+                    current_barrier: parent_barrier,
+                    retained_receiver: receipt.receiver.as_ref().map(receiver_fields),
+                    receiver: receiver_fields(receiver),
+                    succeeded: receipt.result.is_ok(),
+                    latest_operation: latest,
+                    operation: open_rt_op_id,
+                })
+            },
+        );
+        let detail = match verification {
+            PreparedSlotVerification::Accepted => return Ok(()),
+            PreparedSlotVerification::Fence(PreparedSlotAuthorityRefusal::InvalidFence) =>
+                "prepared_agent_stale_fence: preparation lease fence is invalid",
+            PreparedSlotVerification::Fence(PreparedSlotAuthorityRefusal::StaleFence) =>
+                "prepared_agent_stale_fence: preparation lease fence is stale",
+            PreparedSlotVerification::Fence(PreparedSlotAuthorityRefusal::WorkspaceSuperseded) =>
+                "prepared_agent_unavailable: prepared workspace was superseded",
+            PreparedSlotVerification::MissingReceipt =>
+                "prepared_agent_unavailable: prepared open operation is absent",
+            PreparedSlotVerification::ReceiptMismatch =>
+                "prepared_agent_unavailable: prepared open receipt does not match this slot",
         };
-        let latest = self
-            .scopes
-            .get(&slot_scope)
-            .and_then(|ledger| ledger.completion_order.back())
-            .map(String::as_str);
-        let retained_binding = match &receipt.scope {
-            MutationScope::Agent { workspace, slot } => Some((workspace.as_str(), slot.0.as_str())),
-            _ => None,
-        };
-        if !prepared_slot_receipt_matches(PreparedSlotOpen {
-            workspace,
-            slot: &slot.0,
-            retained_binding,
-            action: receipt.action,
-            retained_barrier: receipt.parent_barrier,
-            current_barrier: parent_barrier,
-            retained_receiver: receipt.receiver.as_ref().map(receiver_fields),
-            receiver: receiver_fields(receiver),
-            succeeded: receipt.result.is_ok(),
-            latest_operation: latest,
-            operation: open_rt_op_id,
-        }) {
-            return Err(AdapterError::Rejected(
-                "prepared_agent_unavailable: prepared open receipt does not match this slot".into(),
-            ));
-        }
-        Ok(())
+        Err(AdapterError::Rejected(detail.into()))
     }
 
     /// The caller holds the runtime lock from admission through completion.
