@@ -739,3 +739,51 @@ async fn prepared_ready_wakes_after_confirmed_ownership() {
         ],
     );
 }
+#[test]
+fn prepared_recording_requires_same_publication() {
+    use cma_sandbox_ops::agent_worker::prepared_recording_rules::{
+        prepared_recording_fence_matches, prepared_recording_unchanged, PreparedRecording,
+    };
+
+    let original = PreparedRecording {
+        agent: "agent",
+        conversation: "conversation",
+        generation: 5,
+        fence: 7,
+        nonce: 2,
+        inserted: false,
+    };
+    assert!(prepared_recording_fence_matches(&original, 7));
+    assert!(!prepared_recording_fence_matches(&original, 6));
+    assert!(!prepared_recording_fence_matches(&original, 8));
+    assert!(prepared_recording_unchanged(&original, Some(original)));
+    assert!(!prepared_recording_unchanged(&original, None));
+    for different in [
+        PreparedRecording {
+            agent: "other",
+            ..original
+        },
+        PreparedRecording {
+            conversation: "other",
+            ..original
+        },
+        PreparedRecording {
+            generation: 6,
+            ..original
+        },
+        PreparedRecording {
+            fence: 8,
+            ..original
+        },
+        PreparedRecording {
+            nonce: 3,
+            ..original
+        },
+        PreparedRecording {
+            inserted: true,
+            ..original
+        },
+    ] {
+        assert!(!prepared_recording_unchanged(&original, Some(different)));
+    }
+}

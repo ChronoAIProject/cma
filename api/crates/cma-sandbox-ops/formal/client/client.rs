@@ -1705,3 +1705,5 @@ mod prepared_readback_client;
 mod prepared_admission_client;
 
 mod prepared_placement_client;
+
+mod prepared_recording_client;

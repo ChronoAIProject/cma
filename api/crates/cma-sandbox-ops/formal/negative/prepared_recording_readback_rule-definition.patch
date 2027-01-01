@@ -1,0 +1,6 @@
+--- a/src/agent_worker/prepared_recording_rules_spec.rs
++++ b/src/agent_worker/prepared_recording_rules_spec.rs
+@@ -19,1 +19,2 @@
+-        && prepared_recording_fields(original) == prepared_recording_fields(&observed.unwrap())
++        && (prepared_recording_fields(original) == prepared_recording_fields(&observed.unwrap())
++            || (allowed && original.nonce != observed.unwrap().nonce))

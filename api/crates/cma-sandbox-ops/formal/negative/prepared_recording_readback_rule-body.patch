@@ -1,0 +1,4 @@
+--- a/src/agent_worker/prepared_recording_rules.rs
++++ b/src/agent_worker/prepared_recording_rules.rs
+@@ -36,1 +35,0 @@
+-        && original.nonce == observed.nonce

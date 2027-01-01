@@ -64,6 +64,22 @@ pub(crate) struct LiveAgentAttachment {
     inserted: bool,
 }
 
+impl LiveAgentAttachment {
+    // formal: no decision — Borrow all six fields of the existing live attachment.
+    pub(super) fn prepared_recording(
+        &self,
+    ) -> cma_sandbox_ops::agent_worker::prepared_recording_rules::PreparedRecording<'_> {
+        cma_sandbox_ops::agent_worker::prepared_recording_rules::PreparedRecording {
+            agent: self.agent_id.as_str(),
+            conversation: &self.conversation_id,
+            generation: self.runtime_generation,
+            fence: self.authority_fence,
+            nonce: self.nonce,
+            inserted: self.inserted,
+        }
+    }
+}
+
 struct RegistryEntry {
     manager_authority: Option<Arc<layer2_core::agent_ownership::Authority>>,
     conversation_id: String,

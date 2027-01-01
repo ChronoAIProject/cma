@@ -1,0 +1,5 @@
+--- a/src/agent_worker/prepared_recording_rules.rs
++++ b/src/agent_worker/prepared_recording_rules.rs
+@@ -20,1 +20,1 @@
+-    published.fence == expected
++    published.fence >= expected

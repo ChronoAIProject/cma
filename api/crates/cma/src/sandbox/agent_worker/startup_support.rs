@@ -1,3 +1,6 @@
+use cma_sandbox_ops::agent_worker::prepared_recording_rules::{
+    prepared_recording_fence_matches, prepared_recording_unchanged,
+};
 use layer2_core::agent_ownership::{Authority, OwnershipToken};
 use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupReady, SandboxStoreError};
 use layer2_core::sandbox::AgentOperationError;
@@ -54,6 +57,7 @@ pub(in crate::sandbox) fn retained_attachment_settings(
     }
 }
 
+// formal: blocked — Preserve the order of the two registry observations and the owner and active receiver checks. | live registry | prepared_connection::prepared_recording_requires_same_publication
 pub(super) fn records_attachment(
     registry: &LiveAgentRegistry,
     target: &LiveAgentTarget,
@@ -65,10 +69,17 @@ pub(super) fn records_attachment(
     };
     // Hold the same recording identity across both observations. A successor
     // with the same conversation and generation receives a different nonce.
-    recording.identity().authority_fence == fence
+    let original = recording.prepared_recording();
+    prepared_recording_fence_matches(&original, fence)
         && registry.owned_target_is_recording(target, owner)
         && registry.recovery_attachment_is_active(target, fence)
-        && registry.published_attachment(target).as_ref() == Some(&recording)
+        && prepared_recording_unchanged(
+            &original,
+            registry
+                .published_attachment(target)
+                .as_ref()
+                .map(|published| published.prepared_recording()),
+        )
 }
 
 fn attachment_refusal(error: AdapterError) -> SandboxStoreError {
