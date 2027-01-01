@@ -33,7 +33,7 @@ impl PublicationError {
     pub(in crate::store) fn into_control(self) -> ApplyError {
         let publication = match self {
             Self::LegacyTurnUnsettled => Publication::LegacyTurnUnsettled,
-            Self::LegacyConflict => Publication::LegacyConflict,
+            Self::LegacyConflict => Publication::LegacyTurnUnsettled,
             Self::Log(error) => Publication::Log(match error {
                 TransactionLogError::Domain(SandboxStoreError::AgentLogCapacityExceeded) => {
                     StorageFailure::Capacity
