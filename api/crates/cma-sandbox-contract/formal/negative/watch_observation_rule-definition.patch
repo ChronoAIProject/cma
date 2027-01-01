@@ -1,0 +1,7 @@
+--- a/src/conversation_delivery_rules_spec.rs
++++ b/src/conversation_delivery_rules_spec.rs
+@@ -46,3 +46,3 @@
+         (progress_owned.ensures((), false) && !result)
+-            || (progress_owned.ensures((), true) && history_owned.ensures((), result))
++            || progress_owned.ensures((), true)
+     } else {

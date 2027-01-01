@@ -1,5 +1,5 @@
 use cma_sandbox_contract::conversation_delivery_rules::{
-    delivery_route, watch_allowed, DeliveryRoute, HandlerResult,
+    delivery_route, watch_allowed, watch_observation_allowed, DeliveryRoute, HandlerResult,
 };
 use vstd::prelude::*;
 
@@ -24,6 +24,34 @@ pub fn check_watch_allowed() {
     let foreign = watch_allowed(true, Some(false));
     assert(!foreign);
     let owned = watch_allowed(true, Some(true));
+    assert(owned);
+}
+
+
+pub fn check_watch_observation() {
+    let foreign_history = watch_observation_allowed(
+        true, true, true, true,
+        #[verus_spec(owned: bool => ensures owned)]
+        || true,
+        #[verus_spec(owned: bool => ensures !owned)]
+        || false,
+    );
+    assert(!foreign_history); // checks watch_observation_rule with conversation_delivery_rules_client::check_watch_observation in conversation_delivery_rules::watch_observation_checks_shapes_then_both_owners
+    let missing_history = watch_observation_allowed(
+        true, true, true, false,
+        #[verus_spec(owned: bool => ensures owned)]
+        || true,
+        #[verus_spec(owned: bool => ensures owned)]
+        || true,
+    );
+    assert(!missing_history);
+    let owned = watch_observation_allowed(
+        true, false, true, false,
+        #[verus_spec(owned: bool => ensures owned)]
+        || true,
+        #[verus_spec(owned: bool => ensures owned)]
+        || true,
+    );
     assert(owned);
 }
 

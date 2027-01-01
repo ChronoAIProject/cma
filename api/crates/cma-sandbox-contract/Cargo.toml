@@ -1478,6 +1478,7 @@ items = [
     "conversation_delivery_rules::HandlerResult::Written",
     "conversation_delivery_rules::delivery_route",
     "conversation_delivery_rules::watch_allowed",
+    "conversation_delivery_rules::watch_observation_allowed",
     "error::AdapterError::context_application",
     "error::ContextApplication",
     "error::ContextApplication::Format",

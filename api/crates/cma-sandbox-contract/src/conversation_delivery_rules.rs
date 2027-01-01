@@ -48,3 +48,29 @@ pub fn watch_allowed(actual: bool, same_owner: Option<bool>) -> bool {
         Some(owned) => actual && owned,
     }
 }
+
+// Rule — Require both original watch shapes and read ownership in progress-before-history order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires
+        watch_shapes_match(progress, history, retained_progress, retained_history)
+            ==> progress_owned.requires(()) && watch_owner_unique(progress_owned),
+        watch_shapes_match(progress, history, retained_progress, retained_history)
+            && progress_owned.ensures((), true)
+            ==> history_owned.requires(()) && watch_owner_unique(history_owned),
+    ensures watch_observation_rule(
+        progress, history, retained_progress, retained_history, progress_owned, history_owned, result,
+    ),
+))]
+pub fn watch_observation_allowed(
+    progress: bool,
+    history: bool,
+    retained_progress: bool,
+    retained_history: bool,
+    progress_owned: impl FnOnce() -> bool,
+    history_owned: impl FnOnce() -> bool,
+) -> bool {
+    progress == retained_progress
+        && history == retained_history
+        && progress_owned()
+        && history_owned()
+}

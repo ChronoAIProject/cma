@@ -21,3 +21,25 @@ fn watch_refuses_legacy_and_foreign_owners() {
     assert!(!watch_allowed(true, Some(false)));
     assert!(watch_allowed(true, Some(true)));
 }
+
+#[test]
+fn watch_observation_checks_shapes_then_both_owners() {
+    use cma_sandbox_contract::conversation_delivery_rules::watch_observation_allowed;
+
+    assert!(!watch_observation_allowed(
+        true, true, true, false,
+        || panic!("a missing history watch must prevent the progress owner read"),
+        || panic!("a missing history watch has no owner to read"),
+    ));
+    assert!(!watch_observation_allowed(
+        true, true, true, true,
+        || false,
+        || panic!("a foreign progress watch must prevent the history owner read"),
+    ));
+    assert!(!watch_observation_allowed(
+        true, true, true, true, || true, || false,
+    ));
+    assert!(watch_observation_allowed(
+        true, false, true, false, || true, || true,
+    ));
+}
