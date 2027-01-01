@@ -930,6 +930,21 @@ async fn only_answers_for_the_requested_agents_are_paired() {
             Err(format!("read observation: {expected}"))
         );
     }
+
+    let repeated = tokens(&["agt_1", "agt_1"]);
+    let world = || World {
+        rows: vec![row("agt_1", ROUND, 9000)],
+        ..World::default()
+    };
+    world()
+        .refresh(&repeated)
+        .await
+        .refused("duplicate observation request");
+    let released = world().release(&repeated).await;
+    assert_eq!(
+        released.answer,
+        Err("read observation: duplicate observation request".into())
+    );
 }
 
 #[tokio::test]
