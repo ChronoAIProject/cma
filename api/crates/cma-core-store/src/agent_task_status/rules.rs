@@ -111,3 +111,9 @@ pub fn selected_task_entry(
             }
         }
 }
+
+// Rule — Task status takes the highest sequence that matches its filter.
+#[cfg_attr(verus_keep_ghost, verus_spec(order => ensures task_history_order_rule(order)))]
+pub fn task_history_order() -> i32 {
+    -1
+}

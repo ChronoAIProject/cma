@@ -308,3 +308,54 @@ pub fn attempt_ended<A, D, E, F: FnOnce(E) -> D>(
         ClaimEnd::Failed(error) => Err(convert(error)),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct SkillParentGuard<'a> {
+    pub sandbox: &'a str,
+    pub owner: &'a str,
+    pub status: &'static str,
+    pub absent: [&'static str; 2],
+    pub empty_capture: &'static str,
+}
+
+// Rule — A skill claim holds its own active Sandbox without a retirement or checkpoint capture.
+#[cfg_attr(verus_keep_ghost, verus_spec(guard => ensures skill_parent_guard_rule(sandbox, owner, &guard)))]
+pub fn skill_parent_guard<'a>(sandbox: &'a str, owner: &'a str) -> SkillParentGuard<'a> {
+    SkillParentGuard {
+        sandbox,
+        owner,
+        status: "active",
+        absent: ["retirement_seal", "native_retirement_action_v1"],
+        empty_capture: "record.lifecycle.checkpoint_capture",
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct SkillDueGuard<'a> {
+    pub submit_at: &'a str,
+    pub ready_source: &'static str,
+    pub lease_source: &'static str,
+    pub agent_status: &'static str,
+    pub skill_source: &'static str,
+    pub skill_index: i32,
+    pub skill_status: &'static str,
+    pub absent: [&'static str; 2],
+}
+
+// Rule — The worker checks the selected clock bounds of a ready Agent and the last pending installation outside both cleanups.
+#[cfg_attr(verus_keep_ghost, verus_spec(guard => ensures skill_due_guard_rule(now, &guard)))]
+pub fn skill_due_guard(now: &str) -> SkillDueGuard<'_> {
+    SkillDueGuard {
+        submit_at: now,
+        ready_source: "$work_ready_at",
+        lease_source: "$work_lease_expires_at",
+        agent_status: "ready",
+        skill_source: "$record.work.live_skills",
+        skill_index: -1,
+        skill_status: "pending",
+        absent: [
+            "owned_workspace_cleanup_admission_v1",
+            "channel_reuse_cleanup_execution",
+        ],
+    }
+}

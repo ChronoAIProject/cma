@@ -35,4 +35,8 @@ pub open spec fn selected_task_entry_rule(asked: &str, stored: &str, sequence: u
     })
 }
 
+pub open spec fn task_history_order_rule(order: i32) -> bool {
+    order == -1
+}
+
 }

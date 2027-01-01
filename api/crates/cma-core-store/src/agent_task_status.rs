@@ -93,7 +93,7 @@ fn gap_filter(agent: &AgentId, range: GapRange) -> Result<Document, SandboxStore
     })
 }
 
-// formal: core — Use the latest eligible task row of the requested Agent or the newest gap strictly inside its requested interval. | MongoDB driver and log decoder | The server applies the sort and single-row limit. Check the decoded Agent, event and interval before using the returned row. | agent_task_status::rules::selected_task_entry
+// formal: core — Use the latest eligible task row of the requested Agent or the newest gap strictly inside its requested interval. | MongoDB driver and log decoder | The server applies the verified reverse-sequence sort and single-row limit. Check the decoded Agent, event and interval. Also decided by agent_task_status::rules::task_history_order. | agent_task_status::rules::selected_task_entry
 async fn last_entry(
     store: &CoreStore,
     agent: &AgentId,
@@ -107,7 +107,7 @@ async fn last_entry(
     let row = store
         .agent_log_rows()
         .find_one(filter)
-        .sort(doc! { "seq": -1 })
+        .sort(doc! { "seq": rules::task_history_order() })
         .max_time(READ_LIMIT)
         .session(session)
         .await

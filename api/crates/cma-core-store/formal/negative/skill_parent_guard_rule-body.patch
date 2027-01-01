@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/skill_claim/rules.rs
++++ b/src/agent_worker_store/skill_claim/rules.rs
+@@ -324,3 +324,3 @@
+     SkillParentGuard {
+-        sandbox, owner, status: "active", absent: ["retirement_seal", "native_retirement_action_v1"],
++        sandbox, owner, status: "paused", absent: ["retirement_seal", "native_retirement_action_v1"],
+         empty_capture: "record.lifecycle.checkpoint_capture",

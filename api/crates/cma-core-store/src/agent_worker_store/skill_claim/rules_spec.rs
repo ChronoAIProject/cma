@@ -158,4 +158,25 @@ pub open spec fn skill_attempt_ended_rule<A, D, E, F: FnOnce(E) -> D>(
     }
 }
 
+pub open spec fn skill_parent_guard_rule(sandbox: &str, owner: &str, guard: &SkillParentGuard<'_>) -> bool {
+    &&& guard.sandbox@ == sandbox@
+    &&& guard.owner@ == owner@
+    &&& guard.status@ == "active"@
+    &&& guard.absent@[0]@ == "retirement_seal"@
+    &&& guard.absent@[1]@ == "native_retirement_action_v1"@
+    &&& guard.empty_capture@ == "record.lifecycle.checkpoint_capture"@
+}
+
+pub open spec fn skill_due_guard_rule(now: &str, guard: &SkillDueGuard<'_>) -> bool {
+    &&& guard.submit_at@ == now@
+    &&& guard.ready_source@ == "$work_ready_at"@
+    &&& guard.lease_source@ == "$work_lease_expires_at"@
+    &&& guard.agent_status@ == "ready"@
+    &&& guard.skill_source@ == "$record.work.live_skills"@
+    &&& guard.skill_index == -1
+    &&& guard.skill_status@ == "pending"@
+    &&& guard.absent@[0]@ == "owned_workspace_cleanup_admission_v1"@
+    &&& guard.absent@[1]@ == "channel_reuse_cleanup_execution"@
+}
+
 } // verus!
