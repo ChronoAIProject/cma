@@ -1,0 +1,9 @@
+name: "Core Store share archive"
+on:
+  push:
+    branches: ["proof-diagnostic/core-store-share-archive-r032-7"]
+permissions:
+  contents: read
+jobs:
+  archive:
+    uses: "./.github/workflows/ci-rust-archive.yml"
