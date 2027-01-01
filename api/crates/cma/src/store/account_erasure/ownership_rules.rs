@@ -136,28 +136,73 @@ pub fn sidecar_owner_read<'a>(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Default)]
-pub enum CarrierCustody {
-    #[default]
-    Clear,
-    Protected,
+pub struct CarrierCustody {
+    held: bool,
+    #[cfg(verus_keep_ghost)]
+    observed: Ghost<Seq<bool>>,
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(next =>
-    ensures erasure_carrier_custody_rule(previous, foreign_owner, sidecar_kind, next),
+#[cfg(verus_keep_ghost)]
+verus! {
+impl CarrierCustody {
+    pub closed spec fn is_held(self) -> bool {
+        self.held
+    }
+
+    pub closed spec fn observations(self) -> Seq<bool> {
+        self.observed@
+    }
+}
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(custody =>
+    ensures erasure_carrier_custody_start_rule(custody),
+))]
+pub fn empty_carrier_custody() -> CarrierCustody {
+    CarrierCustody {
+        held: false,
+        #[cfg(verus_keep_ghost)]
+        observed: verus_exec_expr!(Ghost(Seq::empty())),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(
+    requires carrier_custody_valid(*old(custody)),
+    ensures erasure_carrier_custody_rule(*old(custody), foreign_owner, sidecar_kind, *final(custody)),
 ))]
 pub fn remember_carrier(
-    previous: CarrierCustody,
+    custody: &mut CarrierCustody,
     foreign_owner: bool,
     sidecar_kind: Option<&str>,
-) -> CarrierCustody {
-    if matches!(previous, CarrierCustody::Protected)
-        || foreign_owner
-        || matches!(sidecar_kind, Some(kind) if kind == "organization")
+) {
+    let held_here = foreign_owner || matches!(sidecar_kind, Some(kind) if kind == "organization");
+    #[cfg(verus_keep_ghost)]
+    proof_decl! {
+        let ghost before = custody.observations();
+        let ghost after = before.push(held_here);
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(after[before.len() as int] == held_here);
+        assert(protected_lineage(after) == (protected_lineage(before) || held_here)) by {
+            if protected_lineage(after) && !held_here {
+                let index = choose |index: int| 0 <= index < after.len() && after[index];
+                assert(index < before.len());
+                assert(before[index]);
+            }
+            if protected_lineage(before) {
+                let index = choose |index: int| 0 <= index < before.len() && before[index];
+                assert(after[index]);
+            }
+            if held_here {
+                assert(after[before.len() as int]);
+            }
+        };
+    }
+    custody.held |= held_here;
+    #[cfg(verus_keep_ghost)]
     {
-        CarrierCustody::Protected
-    } else {
-        CarrierCustody::Clear
+        custody.observed = verus_exec_expr!(Ghost(after));
     }
 }
 
@@ -193,9 +238,9 @@ pub fn candidate_lineage_read(set: InventorySet) -> CandidateLineageRead {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
-pub enum ProtectionSeed {
+pub enum ProtectionSeed<'a> {
     OrganizationTarget(bool),
-    RetainedCarrier(CarrierCustody),
+    RetainedCarrier(&'a CarrierCustody),
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -209,10 +254,10 @@ pub enum RowProtection {
 #[cfg_attr(verus_keep_ghost, verus_spec(plan =>
     ensures erasure_row_protection_rule(seed, lineage, plan),
 ))]
-pub fn row_protection(seed: ProtectionSeed, lineage: Option<&[bool]>) -> RowProtection {
+pub fn row_protection(seed: ProtectionSeed<'_>, lineage: Option<&[bool]>) -> RowProtection {
     let already_protected = match seed {
         ProtectionSeed::OrganizationTarget(organization) => organization,
-        ProtectionSeed::RetainedCarrier(custody) => matches!(custody, CarrierCustody::Protected),
+        ProtectionSeed::RetainedCarrier(custody) => custody.held,
     };
     if already_protected {
         return RowProtection::Protect;

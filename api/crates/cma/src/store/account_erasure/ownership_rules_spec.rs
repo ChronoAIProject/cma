@@ -69,10 +69,21 @@ pub open spec fn carrier_is_organization(sidecar_kind: Option<&str>) -> bool {
     sidecar_kind matches Some(kind) && kind@ == "organization"@
 }
 
+pub open spec fn carrier_custody_valid(custody: CarrierCustody) -> bool {
+    custody.is_held() == protected_lineage(custody.observations())
+}
+
+pub open spec fn erasure_carrier_custody_start_rule(custody: CarrierCustody) -> bool {
+    carrier_custody_valid(custody) && !custody.is_held() && custody.observations().len() == 0
+}
+
 pub open spec fn erasure_carrier_custody_rule(
-    previous: CarrierCustody, foreign_owner: bool, sidecar_kind: Option<&str>, current: CarrierCustody,
+    before: CarrierCustody, foreign_owner: bool, sidecar_kind: Option<&str>, after: CarrierCustody,
 ) -> bool {
-    (current is Protected) == ((previous is Protected) || foreign_owner || carrier_is_organization(sidecar_kind))
+    let held_here = foreign_owner || carrier_is_organization(sidecar_kind);
+    &&& carrier_custody_valid(after)
+    &&& after.observations() == before.observations().push(held_here)
+    &&& after.is_held() == (before.is_held() || held_here)
 }
 
 pub open spec fn erasure_candidate_lineage_read_rule(
@@ -92,15 +103,15 @@ pub open spec fn erasure_candidate_lineage_read_rule(
     ]
 }
 
-pub open spec fn seed_protects(seed: ProtectionSeed) -> bool {
+pub open spec fn seed_protects(seed: ProtectionSeed<'_>) -> bool {
     match seed {
         ProtectionSeed::OrganizationTarget(organization) => organization,
-        ProtectionSeed::RetainedCarrier(custody) => custody is Protected,
+        ProtectionSeed::RetainedCarrier(custody) => custody.is_held(),
     }
 }
 
 pub open spec fn erasure_row_protection_rule(
-    seed: ProtectionSeed, lineage: Option<&[bool]>, plan: RowProtection,
+    seed: ProtectionSeed<'_>, lineage: Option<&[bool]>, plan: RowProtection,
 ) -> bool {
     if seed_protects(seed) {
         plan is Protect

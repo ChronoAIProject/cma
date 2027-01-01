@@ -1,10 +1,10 @@
 //! Classify durable inventory in bounded pages before charging personal capacity.
 use super::{Context, Error, Set, MAX_IDS, PAGE};
 use crate::store::account_erasure::ownership_rules::{
-    candidate_lineage_read, inventory_root_protection, inventory_root_reads, live_owner_read,
-    owner_protection, remember_carrier, row_protection, sidecar_owner_read, unprotected_root_ids,
-    CandidateLineageRead, CarrierCustody, LiveOwnerRead, ProtectionSeed, RootId, RootProtection,
-    RowProtection, SidecarCandidate, SidecarIds,
+    candidate_lineage_read, empty_carrier_custody, inventory_root_protection, inventory_root_reads,
+    live_owner_read, owner_protection, remember_carrier, row_protection, sidecar_owner_read,
+    unprotected_root_ids, CandidateLineageRead, CarrierCustody, LiveOwnerRead, ProtectionSeed,
+    RootId, RootProtection, RowProtection, SidecarCandidate, SidecarIds,
 };
 use crate::store::durability::majority_collection;
 use futures_util::TryStreamExt;
@@ -17,11 +17,19 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_SNAPSHOT_BYTES: usize = 1024 * 1024;
 
-#[derive(Default)]
 struct Candidate {
     custody: CarrierCustody,
     roots: BTreeSet<String>,
     lineage: BTreeSet<(Set, String)>,
+}
+
+// formal: no decision — Open an empty ownership and lineage accumulator for this candidate.
+fn empty_candidate() -> Candidate {
+    Candidate {
+        custody: empty_carrier_custody(),
+        roots: BTreeSet::new(),
+        lineage: BTreeSet::new(),
+    }
 }
 
 pub(super) async fn merge(
@@ -74,7 +82,7 @@ pub(super) async fn merge(
     Ok(changed)
 }
 
-// formal: open — Live and sidecar plans, carrier steps and candidate verdicts are checked. Prove the complete ordered observations and the root policy join before admitting the caller.
+// formal: open — Carrier custody and each lineage read plan are checked. Prove the complete lineage accumulation and ordered root protection before admitting the caller.
 async fn classify(
     db: &Database,
     context: &mut Context,
@@ -86,7 +94,7 @@ async fn classify(
     let ids: Vec<_> = ids.iter().copied().collect();
     let mut candidates: BTreeMap<_, _> = ids
         .iter()
-        .map(|id| ((*id).to_owned(), Candidate::default()))
+        .map(|id| ((*id).to_owned(), empty_candidate()))
         .collect();
     let lineage = candidate_lineage_read(set);
     if lineage.seed_sandbox_root {
@@ -264,7 +272,7 @@ fn observe(
     foreign: bool,
     sidecar_kind: Option<&str>,
 ) {
-    candidate.custody = remember_carrier(candidate.custody, foreign, sidecar_kind);
+    remember_carrier(&mut candidate.custody, foreign, sidecar_kind);
     for path in read.sandbox_paths {
         for id in strings(row, path) {
             candidate.lineage.insert((Set::Sandboxes, id.to_owned()));
@@ -280,7 +288,7 @@ fn observe(
 
 // formal: core — Read each Sandbox membership only if the recorded carriers left the candidate undecided. | BTreeSet | Use the protected set at this candidate's turn in the ordered scan. | store::account_erasure::ownership_rules::row_protection
 fn protects_candidate(candidate: &Candidate, protected: &BTreeSet<String>) -> bool {
-    let seed = ProtectionSeed::RetainedCarrier(candidate.custody);
+    let seed = ProtectionSeed::RetainedCarrier(&candidate.custody);
     match row_protection(seed, None) {
         RowProtection::Protect => true,
         RowProtection::Unprotected => false,
@@ -299,8 +307,8 @@ fn protects_candidate(candidate: &Candidate, protected: &BTreeSet<String>) -> bo
 #[test]
 fn earlier_candidate_protection_applies_to_later_sandbox_roots() {
     let read = candidate_lineage_read(Set::Agents);
-    let mut first = Candidate::default();
-    let mut later = Candidate::default();
+    let mut first = empty_candidate();
+    let mut later = empty_candidate();
     observe(
         &mut first,
         &doc! {"record": {"previous": {"sandbox_id": "retained-root"}}},

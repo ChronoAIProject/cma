@@ -1,10 +1,11 @@
 use cma::store::account_erasure::{
     inventory_set::InventorySet,
     ownership_rules::{
+        empty_carrier_custody,
         live_refresh_lineage, refresh_sources, sidecar_refresh_lineage, LiveRefreshLineage,
         candidate_lineage_read, inventory_root_protection, inventory_root_reads, live_owner_read,
-        owner_protection, remember_carrier, root_protection, row_protection, seed_protects,
-        empty_snapshot_fold, observe_snapshot, sidecar_owner_read, snapshot_owner, unprotected_root_ids, unprotected_root_prefix, CarrierCustody,
+        owner_protection, remember_carrier, root_protection, row_protection,
+        empty_snapshot_fold, observe_snapshot, sidecar_owner_read, snapshot_owner, unprotected_root_ids, unprotected_root_prefix,
         ProtectionSeed, RootId, SidecarCandidate, SidecarIds, SnapshotFailure, SnapshotObservation,
     },
 };
@@ -41,54 +42,26 @@ fn missing_agents_and_both_binding_columns_drive_the_sidecar_reads() {
     assert(agents_exact && launch_exact && binding_exact && live is None && empty is None && document is None); // checks erasure_sidecar_owner_read_rule with missing_agents_and_both_binding_columns_drive_the_sidecar_reads in store::account_erasure::ownership_rules_tests::sidecar_read_retains_missing_agents_and_both_binding_paths
 }
 
-fn carrier_protection_survives_clear_rows_in_either_order() {
-    let early = remember_carrier(CarrierCustody::Clear, true, None);
-    let early = remember_carrier(early, false, Some("person"));
-    let late = remember_carrier(CarrierCustody::Clear, false, None);
-    let late = remember_carrier(late, false, Some("organization"));
-    let clear = remember_carrier(CarrierCustody::Clear, false, Some("person"));
-    let protected_early = row_protection(ProtectionSeed::RetainedCarrier(early), None);
-    let protected_late = row_protection(ProtectionSeed::RetainedCarrier(late), None);
-    let requires_roots = row_protection(ProtectionSeed::RetainedCarrier(clear), None);
-    assert(protected_early is Protect && protected_late is Protect && requires_roots is ReadLineage); // checks erasure_carrier_custody_rule with carrier_protection_survives_clear_rows_in_either_order in store::account_erasure::ownership_rules_tests::carrier_custody_preserves_earlier_foreign_and_later_organization
+fn carrier_custody_starts_with_no_observations() {
+    let custody = empty_carrier_custody();
+    assert(!custody.is_held() && custody.observations().len() == 0); // checks erasure_carrier_custody_start_rule with carrier_custody_starts_with_no_observations in store::account_erasure::ownership_rules_tests::empty_carrier_requires_a_lineage_read
 }
 
-proof fn remembering_a_carrier_extends_every_checked_prefix(
-    history: Seq<bool>,
-    before: CarrierCustody,
-    after: CarrierCustody,
-    added: bool,
-)
-    requires
-        seed_protects(ProtectionSeed::RetainedCarrier(before)) ==
-            (exists |i: int| 0 <= i < history.len() && #[trigger] history[i]),
-        seed_protects(ProtectionSeed::RetainedCarrier(after)) ==
-            (seed_protects(ProtectionSeed::RetainedCarrier(before)) || added),
-    ensures
-        seed_protects(ProtectionSeed::RetainedCarrier(after)) ==
-            (exists |i: int| 0 <= i < history.push(added).len()
-                && #[trigger] history.push(added)[i]),
-{
-    let next = history.push(added);
-    if added {
-        assert(next[history.len() as int]);
-        assert(exists |i: int| 0 <= i < next.len() && #[trigger] next[i]);
-    } else {
-        assert(next.take(history.len() as int) =~= history);
-        assert(next[history.len() as int] == false);
-        assert((exists |i: int| 0 <= i < next.len() && #[trigger] next[i]) ==
-            (exists |i: int| 0 <= i < history.len() && #[trigger] history[i])) by {
-            if exists |i: int| 0 <= i < next.len() && #[trigger] next[i] {
-                let i = choose |i: int| 0 <= i < next.len() && next[i];
-                assert(i < history.len());
-                assert(history[i]);
-            }
-            if exists |i: int| 0 <= i < history.len() && #[trigger] history[i] {
-                let i = choose |i: int| 0 <= i < history.len() && history[i];
-                assert(next[i]);
-            }
-        }
-    }
+fn carrier_protection_survives_clear_rows_in_either_order() {
+    let mut early = empty_carrier_custody();
+    remember_carrier(&mut early, true, None);
+    remember_carrier(&mut early, false, Some("person"));
+    let mut late = empty_carrier_custody();
+    remember_carrier(&mut late, false, None);
+    remember_carrier(&mut late, false, Some("organization"));
+    let mut clear = empty_carrier_custody();
+    remember_carrier(&mut clear, false, Some("person"));
+    let protected_early = row_protection(ProtectionSeed::RetainedCarrier(&early), None);
+    let protected_late = row_protection(ProtectionSeed::RetainedCarrier(&late), None);
+    let requires_roots = row_protection(ProtectionSeed::RetainedCarrier(&clear), None);
+    let ghost all_observed = early.observations() =~= seq![true, false] && late.observations() =~= seq![false, true]
+        && clear.observations() =~= seq![false];
+    assert(all_observed && protected_early is Protect && protected_late is Protect && requires_roots is ReadLineage); // checks erasure_carrier_custody_rule with carrier_protection_survives_clear_rows_in_either_order in store::account_erasure::ownership_rules_tests::carrier_custody_preserves_earlier_foreign_and_later_organization
 }
 
 fn every_sandbox_root_path_and_lineage_kind_is_retained() {

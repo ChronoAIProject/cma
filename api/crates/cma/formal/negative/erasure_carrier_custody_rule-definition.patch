@@ -1,7 +1,8 @@
 --- a/src/store/account_erasure/ownership_rules_spec.rs
 +++ b/src/store/account_erasure/ownership_rules_spec.rs
-@@ -74,3 +74,3 @@
- ) -> bool {
--    (current is Protected) == ((previous is Protected) || foreign_owner || carrier_is_organization(sidecar_kind))
-+    (foreign_owner || carrier_is_organization(sidecar_kind)) ==> (current is Protected)
+@@ -84,4 +84,3 @@
+     &&& carrier_custody_valid(after)
+-    &&& after.observations() == before.observations().push(held_here)
+-    &&& after.is_held() == (before.is_held() || held_here)
++    &&& (held_here ==> after.observations() == before.observations().push(held_here) && after.is_held())
  }

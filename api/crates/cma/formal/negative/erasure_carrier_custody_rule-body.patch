@@ -1,8 +1,7 @@
 --- a/src/store/account_erasure/ownership_rules.rs
 +++ b/src/store/account_erasure/ownership_rules.rs
-@@ -153,4 +153,3 @@
- ) -> CarrierCustody {
--    if matches!(previous, CarrierCustody::Protected)
--        || foreign_owner
-+    if foreign_owner
-         || matches!(sidecar_kind, Some(kind) if kind == "organization")
+@@ -201,3 +201,3 @@
+     }
+-    custody.held |= held_here;
++    custody.held = held_here;
+     #[cfg(verus_keep_ghost)]

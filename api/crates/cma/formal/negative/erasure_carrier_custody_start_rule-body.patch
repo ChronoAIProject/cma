@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/ownership_rules.rs
++++ b/src/store/account_erasure/ownership_rules.rs
+@@ -162,3 +162,3 @@
+     CarrierCustody {
+-        held: false,
++        held: true,
+         #[cfg(verus_keep_ghost)]

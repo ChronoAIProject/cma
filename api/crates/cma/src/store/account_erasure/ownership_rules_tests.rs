@@ -1,11 +1,12 @@
 use super::inventory_set::InventorySet;
 use super::ownership_rules::{
-    candidate_lineage_read, empty_snapshot_fold, finish_snapshot_fold, inventory_root_protection,
-    inventory_root_reads, live_owner_read, live_refresh_lineage, observe_snapshot,
-    owner_protection, refresh_sources, remember_carrier, root_protection, row_protection,
-    sidecar_owner_read, sidecar_refresh_lineage, snapshot_owner, unprotected_root_ids,
-    CarrierCustody, LiveRefreshLineage, ProtectionSeed, RootId, RootProtection, RowProtection,
-    SidecarCandidate, SidecarIds, SnapshotFailure, SnapshotObservation, SnapshotOwner,
+    candidate_lineage_read, empty_carrier_custody, empty_snapshot_fold, finish_snapshot_fold,
+    inventory_root_protection, inventory_root_reads, live_owner_read, live_refresh_lineage,
+    observe_snapshot, owner_protection, refresh_sources, remember_carrier, root_protection,
+    row_protection, sidecar_owner_read, sidecar_refresh_lineage, snapshot_owner,
+    unprotected_root_ids, LiveRefreshLineage, ProtectionSeed, RootId, RootProtection,
+    RowProtection, SidecarCandidate, SidecarIds, SnapshotFailure, SnapshotObservation,
+    SnapshotOwner,
 };
 
 #[test]
@@ -143,29 +144,42 @@ fn a_root_distinguishes_organization_foreign_and_missing_owner() {
 }
 
 #[test]
+fn empty_carrier_requires_a_lineage_read() {
+    let empty = empty_carrier_custody();
+    assert!(matches!(
+        row_protection(ProtectionSeed::RetainedCarrier(&empty), None),
+        RowProtection::ReadLineage,
+    ));
+}
+
+#[test]
 fn carrier_custody_preserves_earlier_foreign_and_later_organization() {
     for cases in [
         [(true, None), (false, Some("person"))],
         [(false, None), (false, Some("organization"))],
         [(false, Some("organization")), (false, None)],
     ] {
-        let mut custody = CarrierCustody::Clear;
+        let mut custody = empty_carrier_custody();
         for (foreign, kind) in cases {
-            custody = remember_carrier(custody, foreign, kind);
+            remember_carrier(&mut custody, foreign, kind);
         }
         assert!(matches!(
-            row_protection(ProtectionSeed::RetainedCarrier(custody), None),
+            row_protection(ProtectionSeed::RetainedCarrier(&custody), None),
             RowProtection::Protect,
         ));
     }
-    let clear = remember_carrier(CarrierCustody::Clear, false, Some("person"));
+    let mut clear = empty_carrier_custody();
+    remember_carrier(&mut clear, false, Some("person"));
     assert!(matches!(
-        row_protection(ProtectionSeed::RetainedCarrier(clear), Some(&[false, true])),
+        row_protection(
+            ProtectionSeed::RetainedCarrier(&clear),
+            Some(&[false, true])
+        ),
         RowProtection::Protect,
     ));
     assert!(matches!(
         row_protection(
-            ProtectionSeed::RetainedCarrier(clear),
+            ProtectionSeed::RetainedCarrier(&clear),
             Some(&[false, false])
         ),
         RowProtection::Unprotected,

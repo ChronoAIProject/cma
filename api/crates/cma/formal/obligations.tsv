@@ -128,7 +128,7 @@ store::account_erasure::ownership_rules::owner_protection	deciding	statement	Pro
 store::account_erasure::ownership_rules::root_protection	deciding	statement	Give an organization root priority, then protect a root by its actual foreign scalar owner.		verus	erasure_root_protection_rule
 store::account_erasure::ownership_rules::live_owner_read	deciding	statement	Bind each inventory class to its exact live collection, owner columns and required-owner policy.		verus	erasure_live_owner_read_rule
 store::account_erasure::ownership_rules::sidecar_owner_read	deciding	statement	Read only missing Agent provenance and the exact Launch and Binding sidecars.		verus	erasure_sidecar_owner_read_rule
-store::account_erasure::ownership_rules::remember_carrier	deciding	statement	Retain every earlier owner or organization hold when another carrier is read.		verus	erasure_carrier_custody_rule
+store::account_erasure::ownership_rules::remember_carrier	deciding	statement	Record the exact custody observation in order and protect when any live or sidecar observation holds the candidate.		verus	erasure_carrier_custody_rule
 store::account_erasure::ownership_rules::candidate_lineage_read	deciding	statement	Supply the exact Sandbox roots and related identities used during candidate protection.		verus	erasure_candidate_lineage_read_rule
 store::account_erasure::ownership_rules::inventory_root_reads	deciding	statement	Read the root policy owner before the live Sandbox owner with their exact columns.		verus	erasure_inventory_root_reads_rule
 store::account_erasure::ownership_rules::inventory_root_protection	deciding	statement	Protect an organization root first and otherwise protect if any of its observed owners is foreign.		verus	erasure_inventory_root_protection_rule
@@ -139,3 +139,4 @@ store::account_erasure::ownership_rules::observe_snapshot	deciding	statement	Fol
 store::account_erasure::ownership_rules::refresh_sources	deciding	statement	Revalidate the seven live families and the two retained sidecars in their original order.		verus	erasure_refresh_sources_rule
 store::account_erasure::ownership_rules::live_refresh_lineage	deciding	statement	Protect a held live row's four lineage paths, or discover only its two Sandbox-parent paths.		verus	erasure_live_refresh_lineage_rule
 store::account_erasure::ownership_rules::sidecar_refresh_lineage	deciding	statement	Protect the six held sidecar lineage paths and make no discovery for a clear sidecar.		verus	erasure_sidecar_refresh_lineage_rule
+store::account_erasure::ownership_rules::empty_carrier_custody	deciding	statement	Start a candidate with an empty carrier history and no custody hold.		verus	erasure_carrier_custody_start_rule

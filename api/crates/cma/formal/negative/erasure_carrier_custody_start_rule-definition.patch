@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/ownership_rules_spec.rs
++++ b/src/store/account_erasure/ownership_rules_spec.rs
+@@ -76,3 +76,3 @@
+ pub open spec fn erasure_carrier_custody_start_rule(custody: CarrierCustody) -> bool {
+-    carrier_custody_valid(custody) && !custody.is_held() && custody.observations().len() == 0
++    carrier_custody_valid(custody)
+ }
