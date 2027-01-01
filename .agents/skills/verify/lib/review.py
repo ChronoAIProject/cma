@@ -42,7 +42,8 @@ def delegation_source(fn, calls):
 
 
 REVIEW_CODES = {
-    "acceptance": "RULE-ACCEPTANCE", "boundary test removed": "RULE-BOUNDARY", "boundary": "RULE-BOUNDARY",
+    "acceptance": "RULE-ACCEPTANCE", "library boundary": "RULE-ACCEPTANCE",
+    "boundary test removed": "RULE-BOUNDARY", "boundary": "RULE-BOUNDARY",
     "function removed": "RULE-REMOVED", "crate removed": "RULE-REMOVED", "suite coverage": "RULE-SUITE",
     "status": "RULE-CLASSIFICATION", "kind": "RULE-CLASSIFICATION", "new classification": "RULE-CLASSIFICATION",
     "unproved decision": "RULE-UNPROVED", "delegation": "RULE-UNPROVED",

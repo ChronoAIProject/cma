@@ -122,6 +122,8 @@ class CargoInputsTests(unittest.TestCase):
 
     def test_uses_recorded_dependency_units_and_preserves_build_script_inputs(self):
         lib, binary = self.collect()
+        self.assertEqual(lib.library_unit, self.lib)
+        self.assertEqual(binary.library_unit, self.lib)
         for target in (lib, binary):
             externs = dict(arg.split("=", 1) for flag, arg in zip(target.args, target.args[1:]) if flag == "--extern")
             expected = {"payload": str(self.normal), "tag": str(self.proc)}
