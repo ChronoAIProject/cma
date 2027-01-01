@@ -634,7 +634,8 @@ async fn waiting_message_retries_when_retained_connection_hold_ends() {
     let owner = fixture.authority(&ready).await;
 
     let harness = &fixture.harness;
-    let (router, worker) = conversation_router(harness).await;
+    let (router, worker) =
+        conversation_router_with_probe(harness, None, "official-sdk-command-worker").await;
     let worker = worker.with_ownership(Some(fixture.coordinator.clone()));
     let router = authenticated(router, harness);
     let request = Route::ResponsesV2.request(&ready.id, "Retry this message when the hold ends");
