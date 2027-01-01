@@ -12,7 +12,7 @@ use layer2_core::{
     ids::AgentId,
     profiles::SkillRef,
     sandbox::{
-        store::{AgentStartupClaim, SandboxStoreError},
+        store::{AgentStartupClaim, SandboxStoreError, MAX_PAGE_SIZE},
         Agent, AgentLogEntry, AgentLogKind, AgentStatus, ResolvedAgentSkill,
     },
 };
@@ -232,6 +232,67 @@ async fn only_owner_titles_follow_the_claim() {
     untitled.title = None;
     let (answer, _) = compare(&legacy(), &untitled, &claim, Ok(history())).await;
     assert!(!answer.unwrap(), "the last title must be shown");
+}
+
+#[tokio::test]
+async fn one_bad_title_anywhere_refuses_a_history_of_more_than_one_page() {
+    let claim = claim();
+    let page_end = 3 + u64::from(MAX_PAGE_SIZE);
+    let last = page_end + 50;
+    let mut agent = titled(&claim);
+    agent.revision = last + 4;
+    agent.conversation.last_seq = last;
+    for (bad, expected) in [
+        (None, true),
+        (Some(4), false),
+        (Some(page_end), false),
+        (Some(page_end + 1), false),
+        (Some(last), false),
+    ] {
+        let log: Vec<_> = (4..=last)
+            .map(|seq| {
+                let source = if bad == Some(seq) {
+                    "generated"
+                } else {
+                    "user"
+                };
+                if seq == last {
+                    title(seq, "Second", source, LATER)
+                } else {
+                    title(seq, "First", source, EARLIER)
+                }
+            })
+            .collect();
+
+        // The pages of a segmented log go on with the answer of the page before.
+        let span = TitleSpan {
+            after: 3,
+            through: last,
+            claimed: 7,
+            current: agent.revision,
+        };
+        let now = TitledAgent {
+            agent: agent.id.as_str(),
+            title: agent.title.as_deref(),
+            updated_at: &agent.updated_at,
+        };
+        let (mut titles_only, mut page, mut read) = (true, Some(span.after), 0);
+        while let Some(after) = page {
+            let end = after + u64::from(MAX_PAGE_SIZE);
+            for entry in log
+                .iter()
+                .filter(|entry| after < entry.seq && entry.seq <= end)
+            {
+                titles_only = title_entry(titles_only, span, now, "user", logged_title(entry));
+                read += 1;
+            }
+            page = next_page(after, last, MAX_PAGE_SIZE);
+        }
+        assert_eq!((titles_only, read), (expected, log.len()), "{bad:?}");
+
+        let (answer, _) = compare(&legacy(), &agent, &claim, Ok(log)).await;
+        assert_eq!(answer.unwrap(), expected, "{bad:?}");
+    }
 }
 
 #[tokio::test]
