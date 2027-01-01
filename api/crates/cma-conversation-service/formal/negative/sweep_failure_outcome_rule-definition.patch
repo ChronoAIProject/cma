@@ -1,0 +1,7 @@
+--- a/src/resource_revocation/sweep_rules_spec.rs
++++ b/src/resource_revocation/sweep_rules_spec.rs
+@@ -75,3 +75,3 @@
+ pub open spec fn sweep_failure_outcome_rule(unknown: bool, result: SweepOutcome) -> bool {
+-    (result is Unknown && unknown) || (result is Error && !unknown)
++    (result is Unknown) || (result is Error && !unknown)
+ }

@@ -1,0 +1,7 @@
+--- a/src/resource_revocation/sweep_rules_spec.rs
++++ b/src/resource_revocation/sweep_rules_spec.rs
+@@ -57,3 +57,3 @@
+         SweepStatus::Discovering => open && active < limit && discovery,
+-        SweepStatus::Idle => open && active < limit && !discovery,
++        SweepStatus::Idle => true,
+     }

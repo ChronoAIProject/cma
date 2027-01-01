@@ -12,6 +12,8 @@ use layer2_core::resource_access::execution::{
 };
 mod identity;
 mod revocations;
+pub mod sweep;
+pub mod sweep_rules;
 
 const PARTICIPANT_CONCURRENCY: usize = 16;
 

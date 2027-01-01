@@ -1,0 +1,7 @@
+--- a/src/resource_revocation/sweep_rules_spec.rs
++++ b/src/resource_revocation/sweep_rules_spec.rs
+@@ -71,3 +71,3 @@
+ pub open spec fn sweep_discovery_outcome_rule(count: usize, result: SweepOutcome) -> bool {
+-    (result is Idle && count == 0) || (result is Effective && count > 0)
++    (result is Idle) || (result is Effective && count > 0)
+ }

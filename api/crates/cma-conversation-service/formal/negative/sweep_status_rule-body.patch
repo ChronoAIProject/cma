@@ -1,0 +1,7 @@
+--- a/src/resource_revocation/sweep_rules.rs
++++ b/src/resource_revocation/sweep_rules.rs
+@@ -127,3 +127,3 @@
+         SweepStatus::Shutdown
+-    } else if active >= limit {
++    } else if active > limit {
+         SweepStatus::Slots

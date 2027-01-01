@@ -6,6 +6,7 @@ use cma_conversation_service::resource_effect_reconciliation as reconciliation;
     not(test),
     expect(dead_code, reason = "R3 sweep awaits qualified production composition")
 )]
+#[path = "sweep_host.rs"]
 mod sweep;
 #[cfg(test)]
 mod tests;

@@ -1,0 +1,7 @@
+--- a/src/resource_revocation/sweep_rules.rs
++++ b/src/resource_revocation/sweep_rules.rs
+@@ -38,3 +38,3 @@
+ pub fn sweep_slot(active: usize, limit: usize) -> bool {
+-    active < limit
++    active <= limit
+ }

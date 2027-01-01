@@ -1,0 +1,7 @@
+--- a/src/resource_revocation/sweep_rules.rs
++++ b/src/resource_revocation/sweep_rules.rs
+@@ -73,3 +73,3 @@
+ pub fn sweep_accept_page(phase: SweepPhase) -> bool {
+-    matches!(phase, SweepPhase::Open)
++    matches!(phase, SweepPhase::Open | SweepPhase::Draining)
+ }

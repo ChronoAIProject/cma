@@ -1,0 +1,7 @@
+--- a/src/resource_revocation/sweep_rules.rs
++++ b/src/resource_revocation/sweep_rules.rs
+@@ -151,3 +151,3 @@
+         SweepPhase::Draining => DrainPlan::WaitBeforeDeadline,
+-        SweepPhase::Aborted => DrainPlan::JoinAborted,
++        SweepPhase::Aborted => DrainPlan::WaitBeforeDeadline,
+         SweepPhase::Closed => DrainPlan::AlreadyClosed,

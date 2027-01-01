@@ -1,0 +1,7 @@
+--- a/src/resource_revocation/sweep_rules.rs
++++ b/src/resource_revocation/sweep_rules.rs
+@@ -26,3 +26,3 @@
+ ) -> ScanPlan {
+-    if discovering || queued != 0 || active >= limit {
++    if discovering || queued != 0 || active > limit {
+         ScanPlan::Wait

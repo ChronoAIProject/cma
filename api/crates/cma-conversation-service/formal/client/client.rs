@@ -102,3 +102,5 @@ mod resource_effect_rules_client;
 mod effect_intent_identity_client;
 
 mod revocation_rules_client;
+
+mod sweep_rules_client;

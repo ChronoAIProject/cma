@@ -1,0 +1,7 @@
+--- a/src/resource_revocation/sweep_rules_spec.rs
++++ b/src/resource_revocation/sweep_rules_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn sweep_accept_page_rule(phase: SweepPhase, result: bool) -> bool {
+-    result <==> phase is Open
++    result ==> phase is Open
+ }

@@ -3260,3 +3260,6 @@ mod effect_intent_identity;
 
 #[path = "boundary/revocation_rules.rs"]
 mod revocation_rules;
+
+#[path = "boundary/resource_revocation_sweep.rs"]
+mod resource_revocation_sweep;

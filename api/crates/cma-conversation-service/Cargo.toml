@@ -13,6 +13,8 @@ async-trait = { workspace = true }
 axum = { workspace = true }
 base64 = { workspace = true }
 cma-kit-http = { path = "../cma-kit-http" }
+cma-auth = { path = "../cma-auth" }
+cma-kit-telemetry = { workspace = true }
 cma-conversation-domain = { workspace = true }
 cma-conversation-types = { workspace = true }
 cma-sandbox-domain = { workspace = true }
@@ -3132,4 +3134,38 @@ items = [
     "revocation_rules::MemberEvidence",
     "revocation_rules::member_evidence",
     "revocation_rules::revocation_finish",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Schedule and drain retained resource revocation children under their original supervision."
+items = [
+    "resource_revocation::sweep",
+    "resource_revocation::sweep::SweepHost",
+    "resource_revocation::sweep::SweepWork",
+    "resource_revocation::sweep::SweepEvent",
+    "resource_revocation::sweep::RevocationSweep",
+    "resource_revocation::sweep::RevocationSweep::new",
+    "resource_revocation::sweep::RevocationSweep::with_work",
+    "resource_revocation::sweep::RevocationSweep::next",
+    "resource_revocation::sweep::RevocationSweep::shutdown",
+    "resource_revocation::sweep::RevocationSweep::spawn_supervised",
+    "resource_revocation::sweep_rules",
+    "resource_revocation::sweep_rules::ScanPlan",
+    "resource_revocation::sweep_rules::sweep_scan",
+    "resource_revocation::sweep_rules::sweep_slot",
+    "resource_revocation::sweep_rules::ReconciliationGuard",
+    "resource_revocation::sweep_rules::sweep_guard",
+    "resource_revocation::sweep_rules::SweepPhase",
+    "resource_revocation::sweep_rules::sweep_accept_page",
+    "resource_revocation::sweep_rules::ChildOutput",
+    "resource_revocation::sweep_rules::sweep_discovery_output",
+    "resource_revocation::sweep_rules::sweep_reconciliation_output",
+    "resource_revocation::sweep_rules::SweepStatus",
+    "resource_revocation::sweep_rules::sweep_status",
+    "resource_revocation::sweep_rules::DrainPlan",
+    "resource_revocation::sweep_rules::sweep_drain",
+    "resource_revocation::sweep_rules::SweepOutcome",
+    "resource_revocation::sweep_rules::sweep_discovery_outcome",
+    "resource_revocation::sweep_rules::sweep_failure_outcome",
 ]

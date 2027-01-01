@@ -1,0 +1,7 @@
+--- a/src/resource_revocation/sweep_rules_spec.rs
++++ b/src/resource_revocation/sweep_rules_spec.rs
+@@ -21,3 +21,3 @@
+         ReconciliationGuard::Acquire => active > 0 && !held,
+-        ReconciliationGuard::Keep => active > 0 && held,
++        ReconciliationGuard::Keep => true,
+     }

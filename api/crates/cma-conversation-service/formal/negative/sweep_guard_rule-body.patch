@@ -1,0 +1,7 @@
+--- a/src/resource_revocation/sweep_rules.rs
++++ b/src/resource_revocation/sweep_rules.rs
+@@ -54,3 +54,3 @@
+         ReconciliationGuard::Release
+-    } else if held {
++    } else if !held {
+         ReconciliationGuard::Keep
