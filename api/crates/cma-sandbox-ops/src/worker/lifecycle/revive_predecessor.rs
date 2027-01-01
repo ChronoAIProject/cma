@@ -81,14 +81,15 @@ where
                 inspected.observation.handle.as_str(),
                 &status.boot_id,
                 inspected.observation.lifecycle.is_running(),
-            ) || status
-                .validate_for(&RuntimeStatusRequest {
-                    sandbox_id: admission.id.to_string(),
-                    generation: source.generation,
-                    home_identity: home.identity().map_err(retained_phase_b_error)?,
-                })
-                .is_err()
-            {
+            ) {
+                return Ok(None);
+            }
+            let status_request = RuntimeStatusRequest {
+                sandbox_id: admission.id.to_string(),
+                generation: source.generation,
+                home_identity: home.identity().map_err(retained_phase_b_error)?,
+            };
+            if status.validate_for(&status_request).is_err() {
                 return Ok(None);
             }
             if !predecessor_source_current(&admission, read()).await? {
@@ -113,11 +114,10 @@ where
                 .map_err(retained_phase_b_error)?
         }
     };
-    let home_identity = if predecessor_controller_matches(&native.sandbox_uid, &observed.uid) {
-        home.identity().ok()
-    } else {
-        None
-    };
+    if !predecessor_controller_matches(&native.sandbox_uid, &observed.uid) {
+        return Ok(None);
+    }
+    let home_identity = home.identity().ok();
     if !stopped_predecessor_matches(
         RetainedSource {
             uid: &native.sandbox_uid,

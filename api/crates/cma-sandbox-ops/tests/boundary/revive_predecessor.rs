@@ -27,6 +27,8 @@ enum Case {
     ForeignPermit,
     OldBoot,
     ForeignStatus,
+    ForeignStopped,
+    VerifyFailed,
     RenewedBeforeSuspend,
     LostBeforeSuspend,
     RenewedBeforeReply,
@@ -167,6 +169,9 @@ impl SandboxAdapter for Provider {
     async fn verify_suspended_runtime(&self, source: &RuntimeAdoptionRequest) -> Result<()> {
         assert_eq!(*source, self.source);
         self.record("verify-suspended");
+        if self.case == Case::VerifyFailed {
+            return Err(AdapterError::Unavailable("verify stop".into()));
+        }
         Ok(())
     }
 }
@@ -233,7 +238,11 @@ fn fixture(case: Case) -> (Sandbox, OperationContext, Provider) {
         action: RuntimeTransitionAction::Suspend,
     };
     let stopped = RetainedStartupPolicyPredecessor {
-        uid: uid.clone(),
+        uid: if case == Case::ForeignStopped {
+            "replaced-member".into()
+        } else {
+            uid.clone()
+        },
         resource_version: "42".into(),
         request_sha256: "fixture-digest".into(),
         home_identity: status.home_identity.clone(),
@@ -265,6 +274,8 @@ async fn stopped_revive_predecessor_keeps_original_custody_and_provider_order() 
     let running = [&prepared[..], &["inspect-running"]].concat();
     let reread = [&running[..], &["read"]].concat();
     let last_custody = [&reread[..], &["current"]].concat();
+    let verifying = [&last_custody[..], &["suspend", "verify-suspended"]].concat();
+    let foreign_stopped = [&verifying[..], &["inspect-stopped"]].concat();
     let fallback = [
         &last_custody[..],
         &["suspend", "verify-suspended", "inspect-stopped", "read"],
@@ -279,6 +290,8 @@ async fn stopped_revive_predecessor_keeps_original_custody_and_provider_order() 
         (ForeignPermit, prepared.clone()),
         (OldBoot, running.clone()),
         (ForeignStatus, running),
+        (ForeignStopped, foreign_stopped),
+        (VerifyFailed, verifying),
         (RenewedBeforeSuspend, reread),
         (LostBeforeSuspend, last_custody),
         (RenewedBeforeReply, fallback.clone()),
@@ -295,7 +308,7 @@ async fn stopped_revive_predecessor_keeps_original_custody_and_provider_order() 
             AlreadyStopped => vec![exact(), exact()],
             Fallback => vec![exact(), exact(), exact()],
             RenewedBeforeSuspend => vec![exact(), Ok(Some(renewed))],
-            LostBeforeSuspend => vec![exact(), exact()],
+            LostBeforeSuspend | ForeignStopped | VerifyFailed => vec![exact(), exact()],
             RenewedBeforeReply => vec![exact(), exact(), Ok(Some(renewed))],
             FailedFinalRead => vec![
                 exact(),
@@ -334,7 +347,7 @@ async fn stopped_revive_predecessor_keeps_original_custody_and_provider_order() 
             AlreadyStopped | Fallback => {
                 assert_eq!(result.unwrap(), Some(provider.stopped.clone()))
             }
-            FailedFinalRead => assert_eq!(
+            FailedFinalRead | VerifyFailed => assert_eq!(
                 result.unwrap_err(),
                 PhaseBError::RetryAfter(Duration::from_secs(1))
             ),
