@@ -76,6 +76,6 @@ pub fn pending_publication_requests<'a>(changes: &[ApprovalChange<'a>]) -> Vec<(
         }
         index += 1;
     }
-    sort_entries(&mut selected);
+    sort_entries(selected.as_mut_slice());
     selected
 }

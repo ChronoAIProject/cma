@@ -120,8 +120,8 @@ async fn inbox_receives_the_exact_auth_credential() {
     assert_eq!(
         *observed.0.lock().unwrap(),
         [
-            ("owner".into(), CredentialClass::PersonBrowser),
-            ("key-owner".into(), CredentialClass::Key),
+            (String::from("owner"), CredentialClass::PersonBrowser),
+            (String::from("key-owner"), CredentialClass::Key),
         ]
     );
 }
