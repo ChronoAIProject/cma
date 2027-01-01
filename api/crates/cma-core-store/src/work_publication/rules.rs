@@ -105,6 +105,34 @@ pub fn shortest_deadline<'a, T, F: Fn(&'a T, &'a T) -> bool>(
         let sooner = earlier(&deadlines[index], &deadlines[shortest]);
         #[cfg(verus_keep_ghost)]
         ::vstd::prelude::proof! {
+            proof fn the_shorter_deadline_leads<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+                earlier: F, deadlines: &'a [T], shortest: int, index: int, sooner: bool,
+            )
+                requires
+                    0 <= shortest < index < deadlines@.len(),
+                    deadline_order_answers(deadlines, earlier),
+                    earlier.ensures((&deadlines@[index], &deadlines@[shortest]), sooner),
+                    forall |i: int| 0 <= i < index ==> !(#[trigger] deadline_before(earlier, deadlines, i, shortest)),
+                    forall |i: int| 0 <= i < shortest ==> #[trigger] deadline_before(earlier, deadlines, shortest, i),
+                ensures
+                    sooner ==> forall |i: int| 0 <= i <= index ==> !(#[trigger] deadline_before(earlier, deadlines, i, index)),
+                    sooner ==> forall |i: int| 0 <= i < index ==> #[trigger] deadline_before(earlier, deadlines, index, i),
+                    !sooner ==> forall |i: int| 0 <= i <= index ==> !(#[trigger] deadline_before(earlier, deadlines, i, shortest)),
+            {
+                assert(crate::rules::answers_one_result_for(earlier, &deadlines@[index], &deadlines@[shortest]));
+                assert(sooner == deadline_before(earlier, deadlines, index, shortest));
+                if sooner {
+                    assert forall |i: int| 0 <= i < index implies #[trigger] deadline_before(earlier, deadlines, index, i) by {
+                        assert(!deadline_before(earlier, deadlines, i, shortest));
+                    }
+                    assert forall |i: int| 0 <= i <= index implies !(#[trigger] deadline_before(earlier, deadlines, i, index)) by {
+                        if i < index {
+                            assert(deadline_before(earlier, deadlines, index, i));
+                        }
+                    }
+                }
+            }
+
             the_shorter_deadline_leads(earlier, deadlines, shortest as int, index as int, sooner);
         }
         if sooner {

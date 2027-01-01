@@ -275,3 +275,94 @@ fn idle_pointer_and_suspended_receipt_have_distinct_fences() {
         assert!(!reopen_history_fence(SUSPENDED, 7, pointer, Some(4)));
     }
 }
+
+#[test]
+fn the_kind_of_a_receipt_decides_its_evidence() {
+    let idle = |fence| {
+        reopen_receipt_source(
+            &Receipt::<Option<u64>, u64>::Idle(fence),
+            |held| *held,
+            |_| panic!("an idle receipt names no event"),
+        )
+    };
+    assert_eq!(idle(Some(3)), ReceiptSource::Idle { numbered: Some(3) });
+    assert_eq!(idle(None), OLD_IDLE);
+    let suspended = reopen_receipt_source(
+        &Receipt::<Option<u64>, u64>::Suspended(7),
+        |_| panic!("a suspended receipt has no numbered fence"),
+        |held| *held,
+    );
+    assert_eq!(suspended, SUSPENDED);
+}
+
+#[test]
+fn a_receipt_is_released_by_its_own_kind() {
+    let idle = reopen_sourced_receipt(
+        Receipt::<&str, &str>::Idle("a"),
+        |_| Some(3),
+        |_| panic!("an idle receipt names no event"),
+        |held| ("idle", held),
+        |_| panic!("an idle receipt is not suspended"),
+    );
+    assert_eq!(
+        idle,
+        (ReceiptSource::Idle { numbered: Some(3) }, ("idle", "a"))
+    );
+    let suspended = reopen_sourced_receipt(
+        Receipt::<&str, &str>::Suspended("b"),
+        |_| panic!("a suspended receipt has no numbered fence"),
+        |_| 7,
+        |_| panic!("a suspended receipt is not idle"),
+        |held| ("suspended", held),
+    );
+    assert_eq!(suspended, (SUSPENDED, ("suspended", "b")));
+}
+
+#[tokio::test]
+async fn a_stored_sequence_must_be_present_and_int64() {
+    use super::played_server::{self, page};
+    use cma_core_store::sandbox_storage::reopen_history::{read, ReopenHistoryStore};
+    use cma_core_store::sandbox_transactions::ApplyError;
+    use layer2_core::sandbox::store::SandboxStoreError;
+    use mongodb::bson::Bson;
+
+    let (client, server) = played_server::start().await;
+    let db = client.database(played_server::DATABASE);
+    let store = ReopenHistoryStore {
+        events: &db.collection("events"),
+        resource_policies: &db.collection("policies"),
+        read_sandbox: |_| Ok(super::legacy_receipts::sandbox("sbx_reopen_sequence")),
+        read_suspended: |_| panic!("no suspended receipt"),
+        validate_suspended: |_, _, _| panic!("no suspended history"),
+        require_personal: |_, _| panic!("no policy read"),
+    };
+    let mut session = client.start_session().await.unwrap();
+    for value in [
+        None,
+        Some(Bson::Null),
+        Some(Bson::Int32(7)),
+        Some(Bson::String("7".into())),
+        Some(Bson::Int64(-1)),
+    ] {
+        let mut row = Document::new();
+        if let Some(value) = value {
+            row.insert("last_seq", value);
+        }
+        assert!(matches!(
+            read(&store, &row, None, &mut session, None).await,
+            Err(ApplyError::Domain(SandboxStoreError::Corrupt(_)))
+        ));
+        assert!(played_server::take(&server).is_empty());
+    }
+    server.lock().unwrap().find("events", page(vec![]));
+    let answer = read(&store, &doc! {"last_seq": 7_i64}, None, &mut session, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        answer.observed_parent,
+        Some((layer2_core::SubjectId("owner".into()), 1))
+    );
+    assert_eq!(answer.latest_revision, None);
+    assert!(answer.replay.is_none());
+    assert_eq!(played_server::sent(&server), ["find events"]);
+}

@@ -63,7 +63,7 @@ where
     Ok(())
 }
 
-// formal: no decision — Read the exact Workspace with majority read concern. layer2_core::sandbox::store::workspace_content_matches decides whether its stable content is the published one.
+// formal: blocked — Read back the exact Workspace with majority read concern. | MongoDB driver | Only a decoded row reaches the comparison as present. layer2_core::sandbox::store::workspace_content_matches judges the stable content. | workspace_publication_save::publication_reads_the_exact_workspace_at_majority
 pub async fn observe_publication(
     rows: &Collection<Document>,
     workspace: &Workspace,

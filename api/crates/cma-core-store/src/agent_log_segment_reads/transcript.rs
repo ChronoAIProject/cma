@@ -115,7 +115,7 @@ pub async fn complete<A: Sync, P: ReadPort>(
     Ok(Some(result))
 }
 
-// formal: no decision — Measure the encoded value.
+// formal: blocked — Measure the encoded value. | Serde JSON encoder | The page bound counts exactly these bytes. | large_message_pages_shorten_without_losing_or_repeating_source_rows
 fn encoded(value: &impl serde::Serialize) -> Result<usize, SandboxStoreError> {
     Ok(serde_json::to_vec(value).map_err(|_| corrupt())?.len())
 }

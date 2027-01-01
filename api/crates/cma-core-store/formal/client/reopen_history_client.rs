@@ -151,4 +151,62 @@ proof fn a_stored_receipt_has_one_answer<'a, T, Equal: Fn(&'a T, &'a T) -> bool>
 {
 }
 
+pub fn check_reopen_receipt_source(fence: u64, seq: u64) {
+    let idle = reopen_receipt_source(&Receipt::<u64, u64>::Idle(fence),
+        |held: &u64| -> (out: Option<u64>) ensures out == Some(*held), { Some(*held) },
+        |held: &u64| -> (out: u64) requires false, { 0 });
+    let older = reopen_receipt_source(&Receipt::<u64, u64>::Idle(fence),
+        |held: &u64| -> (out: Option<u64>) ensures out is None, { None },
+        |held: &u64| -> (out: u64) requires false, { 0 });
+    let suspended = reopen_receipt_source(&Receipt::<u64, u64>::Suspended(seq),
+        |held: &u64| -> (out: Option<u64>) requires false, { None },
+        |held: &u64| -> (out: u64) ensures out == *held, { *held });
+    let ghost exact = idle == ReceiptSource::Idle { numbered: Some(fence) }
+        && older == ReceiptSource::Idle { numbered: None } && suspended == ReceiptSource::Suspended { event: seq };
+    assert(exact); // checks reopen_receipt_source_rule with reopen_history_client::check_reopen_receipt_source in reopen_history::the_kind_of_a_receipt_decides_its_evidence
+}
+
+pub fn check_reopen_sourced_receipt(held: u64) {
+    let idle = reopen_sourced_receipt(Receipt::<u64, u64>::Idle(held),
+        |held: &u64| -> (out: Option<u64>) ensures out == Some(*held), { Some(*held) },
+        |held: &u64| -> (out: u64) requires false, { 0 },
+        |held: u64| -> (out: (bool, u64)) ensures out == (true, held), { (true, held) },
+        |held: u64| -> (out: (bool, u64)) requires false, { (false, held) });
+    let suspended = reopen_sourced_receipt(Receipt::<u64, u64>::Suspended(held),
+        |held: &u64| -> (out: Option<u64>) requires false, { None },
+        |held: &u64| -> (out: u64) ensures out == *held, { *held },
+        |held: u64| -> (out: (bool, u64)) requires false, { (true, held) },
+        |held: u64| -> (out: (bool, u64)) ensures out == (false, held), { (false, held) });
+    let ghost exact = idle == (ReceiptSource::Idle { numbered: Some(held) }, (true, held))
+        && suspended == (ReceiptSource::Suspended { event: held }, (false, held));
+    assert(exact); // checks reopen_sourced_receipt_rule with reopen_history_client::check_reopen_sourced_receipt in reopen_history::a_receipt_is_released_by_its_own_kind
+}
+
+/// The same receipt has one source.
+proof fn a_receipt_has_one_source<I, S, N: FnOnce(&I) -> Option<u64>, E: FnOnce(&S) -> u64>(
+    receipt: &Receipt<I, S>, numbered: N, event: E, one: ReceiptSource, other: ReceiptSource,
+)
+    requires
+        receipt_evidence_answers(receipt, numbered, event),
+        reopen_receipt_source_rule(receipt, numbered, event, one),
+        reopen_receipt_source_rule(receipt, numbered, event, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same receipt has one source and one replay.
+proof fn a_sourced_receipt_has_one_answer<I, S, R, N: FnOnce(&I) -> Option<u64>, E: FnOnce(&S) -> u64, F: FnOnce(I) -> R, G: FnOnce(S) -> R>(
+    receipt: Receipt<I, S>, numbered: N, event: E, idle: F, suspended: G, one: (ReceiptSource, R), other: (ReceiptSource, R),
+)
+    requires
+        receipt_evidence_answers(&receipt, numbered, event),
+        receipt_replay_answers(receipt, idle, suspended),
+        reopen_sourced_receipt_rule(receipt, numbered, event, idle, suspended, one),
+        reopen_sourced_receipt_rule(receipt, numbered, event, idle, suspended, other),
+    ensures
+        one == other,
+{
+}
+
 }

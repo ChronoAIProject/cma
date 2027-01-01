@@ -13,7 +13,7 @@ use rules::{
 
 pub const LEDGER_MAINTENANCE_FIELD: &str = "ledger_maintenance";
 
-// formal: no decision — Append the original unconditional absence filter.
+// formal: blocked — Admit ordinary work only without a maintenance hold. | MongoDB filter | The server checks that the field is absent, so a stored null also blocks. | work_claim_authority::ordinary_claim_preserves_exact_bson_deadline_and_fence
 pub fn without_ledger_maintenance(mut filter: Document) -> Document {
     // Any persisted hold blocks ordinary work. Only a future authorized
     // maintenance transition can decide when the Sandbox can serve again.

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/legacy_sessions/rules_spec.rs
++++ b/src/sandbox_storage/legacy_sessions/rules_spec.rs
+@@ -59,3 +59,3 @@
+             LegacyWriteRefusal::MissingSession => answer == answers.not_found,
+-            LegacyWriteRefusal::ParentConflict => answer == answers.conflict,
++            LegacyWriteRefusal::ParentConflict => true,
+         }

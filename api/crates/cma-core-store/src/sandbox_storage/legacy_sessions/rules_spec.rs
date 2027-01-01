@@ -51,4 +51,13 @@ verus! {
     pub open spec fn legacy_field_count_rule(count: usize, accepted: bool) -> bool {
         accepted == (count as int == 3)
     }
+
+    pub open spec fn legacy_refusal_answer_rule<E>(
+        refusal: LegacyWriteRefusal, answers: LegacyRefusalAnswers<E>, answer: E,
+    ) -> bool {
+        match refusal {
+            LegacyWriteRefusal::MissingSession => answer == answers.not_found,
+            LegacyWriteRefusal::ParentConflict => answer == answers.conflict,
+        }
+    }
 }

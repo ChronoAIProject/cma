@@ -59,4 +59,14 @@ pub open spec fn command_outcome_rule(
     &&& (outcome is WriteConflict) == (failed && code == Some(112i32))
 }
 
+pub open spec fn quarantine_capacity_rule(
+    capacity: usize, deadline_nanos: u128, accepted: Option<(usize, u64)>,
+) -> bool {
+    match accepted {
+        Some((slots, nanos)) => slots == capacity && nanos as u128 == deadline_nanos
+            && 1 <= slots && slots <= 64 && 1 <= nanos && nanos <= 10_000_000_000,
+        None => capacity == 0 || capacity > 64 || deadline_nanos == 0 || deadline_nanos > 10_000_000_000,
+    }
+}
+
 }

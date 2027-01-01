@@ -53,7 +53,7 @@ fn decoded(
     tracing::debug_span!(target: "cma.agent_inventory", "bson_decode").in_scope(row)
 }
 
-// formal: no decision — Take the recorded head of an accepted row through the shared unsigned reader.
+// formal: blocked — Take the recorded head of an accepted row through the shared unsigned reader. | BSON Document | A missing, foreign or negative head is corrupt. | measured_event_pages_and_validation_keep_gaps_fail_closed
 fn event_head(row: &Document, require: RequireEventParent) -> Result<u64, SandboxStoreError> {
     require(row).map_err(SandboxStoreError::Corrupt)?;
     row.get_i64("last_seq")
