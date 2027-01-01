@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules_spec.rs
++++ b/src/outbox_record_rules_spec.rs
+@@ -83,7 +83,7 @@
+     }
+ }
+ pub open spec fn home_group_finality_rule(targets: usize, finals: &[bool], result: bool) -> bool {
+-    result <==> {
++    result <== {
+         &&& targets == finals@.len() && finals@.len() > 0
+         &&& forall|i: int| 0 <= i < finals@.len() ==> #[trigger] finals@[i]
+     }

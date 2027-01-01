@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_write_rules_spec.rs
++++ b/src/outbox_debt_write_rules_spec.rs
+@@ -12,3 +12,3 @@
+         DebtParentRead::Itself => kind is Sandbox,
+-        DebtParentRead::Sandbox => !(kind is Sandbox) && named,
++        DebtParentRead::Sandbox => !(kind is Sandbox),
+         DebtParentRead::Foreign => !(kind is Sandbox) && !named,

@@ -1,0 +1,11 @@
+--- a/src/outbox_late_mint_watch_rules.rs
++++ b/src/outbox_late_mint_watch_rules.rs
+@@ -47,7 +47,7 @@
+ /// Rule — Only an active watch is patrolled.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures watch_is_active_rule(status, result)))]
+ pub fn watch_is_active(status: &str) -> bool {
+-    status == "active"
++    status != "active"
+ }
+ 
+ /// What the stored revision of a watch says about its claims.

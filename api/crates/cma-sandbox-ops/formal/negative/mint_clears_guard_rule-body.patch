@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_write_rules.rs
++++ b/src/outbox_debt_write_rules.rs
+@@ -140,3 +140,3 @@
+ pub fn mint_clears_guard(recorded: Option<bool>) -> bool {
+-    matches!(recorded, Some(true))
++    matches!(recorded, Some(_))
+ }

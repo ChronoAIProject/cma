@@ -1,0 +1,7 @@
+--- a/src/outbox_pool_rollback_rules_spec.rs
++++ b/src/outbox_pool_rollback_rules_spec.rs
+@@ -5,3 +5,3 @@
+         RollbackGuardRoute::Activate => status is GuardPending,
+-        RollbackGuardRoute::Settlement => status is Settled,
++        RollbackGuardRoute::Settlement => status is Settled || status is DeadLetter,
+         RollbackGuardRoute::Pending => status is Pending || status is DeadLetter,

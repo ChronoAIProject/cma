@@ -38,18 +38,20 @@ async fn periodic_capture_quiet_boundary_is_enforced_in_the_begin_transaction() 
             .unwrap()
             .is_empty());
     }
+    let request = begin_at(&parent, TWO_MINUTES);
     reopened
-        .commit_sandbox_lifecycle(begin_at(&parent, TWO_MINUTES))
+        .commit_sandbox_lifecycle(request.clone())
         .await
         .unwrap();
     assert_eq!(
-        reopened
-            .sandbox_events(&parent.id, 0, 10)
-            .await
-            .unwrap()
-            .len(),
-        1
+        reopened.get_sandbox(&parent.id).await.unwrap(),
+        Some(request.sandbox)
     );
+    assert!(reopened
+        .sandbox_events(&parent.id, 0, 10)
+        .await
+        .unwrap()
+        .is_empty());
     client.database(&name).drop().await.unwrap();
 }
 

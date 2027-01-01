@@ -1,0 +1,7 @@
+--- a/src/outbox_channel_spec.rs
++++ b/src/outbox_channel_spec.rs
+@@ -30,3 +30,3 @@
+     match result {
+-        ChannelReply::Finish(outcome) => !conflict && outcome == first,
++        ChannelReply::Finish(outcome) => outcome == first,
+         ChannelReply::Requalify => conflict,

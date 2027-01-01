@@ -1,0 +1,7 @@
+--- a/src/outbox_pool_claim_diagnostic_rules_spec.rs
++++ b/src/outbox_pool_claim_diagnostic_rules_spec.rs
+@@ -9,3 +9,3 @@
+         Some(fence) => stored >= 0 && fence as int == stored as int,
+-        None => stored < 0,
++        None => stored <= 0,
+     }

@@ -1,0 +1,13 @@
+--- a/src/outbox_debt_evidence_rules.rs
++++ b/src/outbox_debt_evidence_rules.rs
+@@ -180,8 +180,8 @@
+         place += 1;
+     }
+     Some(SettlementGate {
+-        missing,
+-        unresolved,
++        missing: unresolved,
++        unresolved: missing,
+     })
+ }
+ 

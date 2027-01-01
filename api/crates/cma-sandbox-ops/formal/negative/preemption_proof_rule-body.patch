@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_write_rules.rs
++++ b/src/outbox_debt_write_rules.rs
+@@ -179,3 +179,3 @@
+         PreemptionProof::Stored
+-    } else if write_fence.checked_add(1) == Some(retire_fence) {
++    } else if write_fence < retire_fence {
+         PreemptionProof::Direct

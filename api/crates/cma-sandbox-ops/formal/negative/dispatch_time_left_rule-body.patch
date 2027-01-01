@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_write_rules.rs
++++ b/src/outbox_debt_write_rules.rs
+@@ -134,3 +134,3 @@
+     }
+-    lease_ms / 2
++    lease_ms / 3
+ }

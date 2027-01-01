@@ -1,0 +1,7 @@
+--- a/src/outbox_candidate_rules_spec.rs
++++ b/src/outbox_candidate_rules_spec.rs
+@@ -26,3 +26,3 @@
+         CandidateLastError::Missing => parked == Some(false),
+-        CandidateLastError::Other => parked == if strict { None } else { Some(false) },
++        CandidateLastError::Other => parked is None || parked == Some(false),
+         CandidateLastError::String(value) => {

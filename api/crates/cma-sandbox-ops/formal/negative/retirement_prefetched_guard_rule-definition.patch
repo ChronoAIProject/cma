@@ -1,0 +1,7 @@
+--- a/src/outbox_retire_plan_rules_spec.rs
++++ b/src/outbox_retire_plan_rules_spec.rs
+@@ -128,3 +128,3 @@
+     match result {
+-        None => parent is None || guard is None || keys is None,
++        None => true,
+         Some((p, g, k)) => parent == Some(p) && guard == Some(g) && keys == Some(k),

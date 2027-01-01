@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules.rs
++++ b/src/outbox_record_rules.rs
+@@ -206,7 +206,7 @@
+     if text == "credential_revoke" {
+         Some(CompensationDebtKind::CredentialRevoke)
+     } else if text == "channel_unbind" {
+-        Some(CompensationDebtKind::ChannelUnbind)
++        Some(CompensationDebtKind::PoolClaimCleanup)
+     } else if text == "home_storage_release" {
+         Some(CompensationDebtKind::HomeStorageRelease)
+     } else if text == "pool_claim_cleanup" {

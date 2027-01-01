@@ -1,0 +1,7 @@
+--- a/src/outbox_row_state_rules.rs
++++ b/src/outbox_row_state_rules.rs
+@@ -117,3 +117,3 @@
+         Some(true) => DebtTargetCollision::Duplicate,
+-        Some(false) => DebtTargetCollision::Conflict,
++        Some(false) => DebtTargetCollision::Duplicate,
+     }

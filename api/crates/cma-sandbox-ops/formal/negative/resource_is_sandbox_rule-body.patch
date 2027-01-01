@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules.rs
++++ b/src/outbox_record_rules.rs
+@@ -173,7 +173,7 @@
+ /// Rule — Only the resource of a Sandbox is a Sandbox.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures resource_is_sandbox_rule(resource, result)))]
+ pub fn resource_is_sandbox(resource: &DebtResource) -> bool {
+-    matches!(resource, DebtResource::Sandbox(_))
++    !matches!(resource, DebtResource::Agent(_))
+ }
+ 
+ /// Rule — The origin of a retirement has the kind of the debt's own resource.

@@ -1,0 +1,10 @@
+--- a/src/outbox_row_state_rules_spec.rs
++++ b/src/outbox_row_state_rules_spec.rs
+@@ -88,5 +88,5 @@
+ ) -> bool {
+-    linked <==> (key is Some && key.unwrap()@ == expected_key@
++    (key is Some && key.unwrap()@ == expected_key@
+         && recorded is Some && recorded.unwrap().operation@ == expected.operation@
+-        && recorded.unwrap().fence == expected.fence)
++        && recorded.unwrap().fence == expected.fence) ==> linked
+ }

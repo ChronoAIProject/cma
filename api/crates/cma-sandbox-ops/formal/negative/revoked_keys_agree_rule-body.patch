@@ -1,0 +1,11 @@
+--- a/src/outbox_late_mint_watch_rules.rs
++++ b/src/outbox_late_mint_watch_rules.rs
+@@ -113,7 +113,7 @@
+         forall|i: int| 0 <= i < index ==> #[trigger] key_is_in(stored@, expected@[i]),
+         decreases expected@.len() - index,
+     ))]
+-    while index < expected.len() {
++    while index < 1 {
+         let mut at = 0;
+         #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+             0 <= index < expected@.len(),

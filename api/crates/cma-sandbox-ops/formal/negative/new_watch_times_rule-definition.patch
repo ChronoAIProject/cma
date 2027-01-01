@@ -1,0 +1,11 @@
+--- a/src/outbox_late_mint_watch_rules_spec.rs
++++ b/src/outbox_late_mint_watch_rules_spec.rs
+@@ -9,7 +9,7 @@
+         Some(times) => targets > 0 && 0 < delay <= horizon
+             && times.next_patrol_at_ms as int == capped_time(settled + delay)
+             && times.expires_at_ms as int == capped_time(settled + horizon),
+-        None => targets == 0 || delay <= 0 || horizon < delay,
++        None => true,
+     }
+ }
+ 

@@ -1,0 +1,7 @@
+--- a/src/outbox_candidate_rules.rs
++++ b/src/outbox_candidate_rules.rs
+@@ -148,3 +148,3 @@
+     }
+-    Some(*first)
++    None
+ }

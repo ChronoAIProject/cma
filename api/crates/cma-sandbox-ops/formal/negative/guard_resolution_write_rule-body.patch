@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_write_rules.rs
++++ b/src/outbox_debt_write_rules.rs
+@@ -96,3 +96,3 @@
+         }
+-        Some(false) => GuardResolutionWrite::Superseded,
++        Some(false) => GuardResolutionWrite::Kept,
+         Some(true) => match (due_at_ms, current) {

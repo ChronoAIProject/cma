@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules.rs
++++ b/src/outbox_record_rules.rs
+@@ -163,7 +163,7 @@
+ /// Rule — A recorded allocation generation starts at one.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures historical_generation_rule(generation, result)))]
+ pub fn historical_generation(generation: i64) -> bool {
+-    generation > 0
++    generation >= 0
+ }
+ 
+ /// Rule — A field counts when it is stored. Where null stands for absent, null does not count.

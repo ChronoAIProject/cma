@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules_spec.rs
++++ b/src/outbox_record_rules_spec.rs
+@@ -87,7 +87,7 @@
+     }
+ }
+ pub open spec fn recorded_in_any_rule(first: bool, second: bool, third: bool, result: bool) -> bool {
+-    !result <==> (!first && !second && !third)
++    !result <== (!first && !second && !third)
+ }
+ pub open spec fn copies_differ(one: RecordedText<'_>, other: RecordedText<'_>) -> bool {
+     match (one, other) {

@@ -1,0 +1,7 @@
+--- a/src/outbox_late_mint_state_spec.rs
++++ b/src/outbox_late_mint_state_spec.rs
+@@ -27,3 +27,3 @@
+ pub open spec fn late_mint_target_closed_rule(target: &LateMintWatchTargetState, closed: bool) -> bool {
+-    closed <==> closed_target(*target)
++    closed_target(*target) ==> closed
+ }

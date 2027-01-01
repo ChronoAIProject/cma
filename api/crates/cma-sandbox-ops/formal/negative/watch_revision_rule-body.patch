@@ -1,0 +1,11 @@
+--- a/src/outbox_late_mint_watch_rules.rs
++++ b/src/outbox_late_mint_watch_rules.rs
+@@ -66,7 +66,7 @@
+     match revision {
+         Some(revision) if revision > 0 => WatchRevision::Claimed(revision as u64),
+         Some(_) => WatchRevision::Malformed,
+-        None if attempts != 0 || claimed => WatchRevision::Missing,
++        None if attempts != 0 => WatchRevision::Missing,
+         None => WatchRevision::Unclaimed,
+     }
+ }

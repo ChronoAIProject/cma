@@ -1,0 +1,6 @@
+--- a/src/home_retirement_rules_spec.rs
++++ b/src/home_retirement_rules_spec.rs
+@@ -85,2 +85,3 @@
+     match (primary, cleanup) {
++        (Some(None), Some(member)) => result is None || result == member,
+         (Some(member), _) | (None, Some(member)) => result == member,

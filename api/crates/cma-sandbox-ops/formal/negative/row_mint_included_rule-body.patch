@@ -1,0 +1,7 @@
+--- a/src/outbox_row_state_rules.rs
++++ b/src/outbox_row_state_rules.rs
+@@ -205,3 +205,3 @@
+             {
+-                return true;
++                return false;
+             }

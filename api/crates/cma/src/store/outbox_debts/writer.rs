@@ -309,15 +309,13 @@ impl DebtWriter for OutboxDebtStore {
         // grant for the POST and durable response, measured on the server.
         let remaining =
             (layer2_core::sandbox::lifecycle::ActiveOpLease::LEASE_DURATION / 2).as_millis() as i64;
-        let change = transition_with_fence_where(
+        let change = cma_core_store::outbox_mint_dispatch::reserve_mint_dispatch(
             &self.sandboxes,
-            tx,
             origin.sandbox_id.as_str(),
             origin.write_fence,
-            "provisioning",
-            doc! {"$expr":{"$gt":["$op_lease.lease_until_ms",
-            {"$add":[{"$toLong":"$$NOW"},remaining]}]}},
-            doc! {"$set": {"mint_dispatch_guard_key": &guard.debt_key}},
+            remaining,
+            &guard.debt_key,
+            tx,
         )
         .await?;
         match change {

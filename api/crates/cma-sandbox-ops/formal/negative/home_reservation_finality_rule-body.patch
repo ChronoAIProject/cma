@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules.rs
++++ b/src/outbox_record_rules.rs
+@@ -96,7 +96,7 @@
+     extends: bool,
+ ) -> bool {
+     let fits = home_evidence_id_fits(evidence_id);
+-    fits && valid && extends && claim != Some(false)
++    fits && valid && claim != Some(false)
+ }
+ 
+ /// The proof that came with one Home of a group.

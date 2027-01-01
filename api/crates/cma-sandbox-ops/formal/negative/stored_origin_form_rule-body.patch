@@ -1,0 +1,11 @@
+--- a/src/outbox_debt_evidence_rules.rs
++++ b/src/outbox_debt_evidence_rules.rs
+@@ -54,7 +54,7 @@
+ pub fn stored_origin_form(kind: bool, id: bool, operation: bool) -> StoredOriginForm {
+     if kind && id && operation {
+         StoredOriginForm::Recorded
+-    } else if kind || id || operation {
++    } else if kind || id {
+         StoredOriginForm::Partial
+     } else {
+         StoredOriginForm::Legacy

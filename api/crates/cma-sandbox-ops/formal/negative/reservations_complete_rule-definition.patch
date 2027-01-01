@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_settlement_rules_spec.rs
++++ b/src/outbox_debt_settlement_rules_spec.rs
+@@ -38,3 +38,3 @@
+ pub open spec fn reservations_complete_rule(distinct: usize, first: u64, retire: u64, complete: bool) -> bool {
+-    complete <==> first + distinct == retire
++    complete <== first + distinct == retire
+ }

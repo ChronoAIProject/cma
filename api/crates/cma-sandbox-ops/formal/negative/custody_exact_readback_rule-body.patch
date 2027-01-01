@@ -1,0 +1,7 @@
+--- a/src/outbox_custody_rules.rs
++++ b/src/outbox_custody_rules.rs
+@@ -114,3 +114,3 @@
+ pub fn custody_exact_readback<E>(found: bool, error: E) -> Result<(), E> {
+-    if found {
++    if !found {
+         Ok(())

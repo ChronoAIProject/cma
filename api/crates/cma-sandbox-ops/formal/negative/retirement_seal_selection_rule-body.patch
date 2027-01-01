@@ -1,0 +1,7 @@
+--- a/src/outbox_retire_plan_rules.rs
++++ b/src/outbox_retire_plan_rules.rs
+@@ -247,3 +247,3 @@
+ ) -> (Option<S>, Option<S>) {
+-    if matches!(kind, cma_types::CompensationDebtKind::CredentialRevoke) {
++    if !matches!(kind, cma_types::CompensationDebtKind::CredentialRevoke) {
+         (seal, None)

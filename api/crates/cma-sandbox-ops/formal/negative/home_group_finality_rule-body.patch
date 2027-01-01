@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules.rs
++++ b/src/outbox_record_rules.rs
+@@ -271,7 +271,7 @@
+     ))]
+     while index < finals.len() {
+         if !finals[index] {
+-            return false;
++            return true;
+         }
+         index += 1;
+     }

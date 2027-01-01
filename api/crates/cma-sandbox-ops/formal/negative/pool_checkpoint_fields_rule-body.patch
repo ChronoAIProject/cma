@@ -1,0 +1,7 @@
+--- a/src/outbox_pool_rollback_rules.rs
++++ b/src/outbox_pool_rollback_rules.rs
+@@ -188,3 +188,3 @@
+     if let Some(value) = observed.pvc_uid {
+-        fields.push(("payload.last_known_pvc_uid", value));
++        fields.push(("payload.last_known_sandbox_uid", value));
+     }

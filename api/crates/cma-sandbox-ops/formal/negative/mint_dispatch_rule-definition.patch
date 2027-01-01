@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_write_rules_spec.rs
++++ b/src/outbox_debt_write_rules_spec.rs
+@@ -47,3 +47,3 @@
+         MintDispatch::Reserve => current is GuardPending && recorded is None,
+-        MintDispatch::Existing => current is GuardPending && recorded == Some(true),
++        MintDispatch::Existing => recorded == Some(true),
+         MintDispatch::Conflict => current is GuardPending && recorded == Some(false),

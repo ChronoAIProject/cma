@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules_spec.rs
++++ b/src/outbox_record_rules_spec.rs
+@@ -56,7 +56,7 @@
+     !result <==> (!digest && !full && !pool && !authority)
+ }
+ pub open spec fn reference_only_receipt_rule(native: bool, full: bool, authority: bool, result: bool) -> bool {
+-    !result <==> (native || full || authority)
++    !result ==> (native || full || authority)
+ }
+ pub open spec fn historical_pool_identity_rule(pool: HistoricalPool, result: bool) -> bool {
+     result <==> {

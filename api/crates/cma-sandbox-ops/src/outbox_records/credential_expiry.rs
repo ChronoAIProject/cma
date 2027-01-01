@@ -1,20 +1,32 @@
 //! Validate that expiry evidence covers the entire sealed credential debt.
 
-use super::*;
-use layer2_core::sandbox::{
-    key_expired_for_retirement,
+use super::credential_seal::decode_sealed_credential_authority;
+use super::fields::{decode, integer, optional_document};
+use super::late_mint_watch::LATE_MINT_WATCH_FIELD;
+use super::stored_identity::RowChecks;
+use cma_core_store::outbox_debt_storage::{
+    SealedCredentialIssuance, SealedCredentialTargetAuthority, WriterError,
+};
+use cma_sandbox_domain::{
+    key_expiry::key_expired_for_retirement,
     retirement_expiry_evidence::{
         covered_expiry_key, retirement_expiry_evidence_matches, ExpiryIssuance, ExpiryTarget,
         RetirementExpiryEvidence, SealedExpiryTarget,
     },
 };
 
-pub(super) const RECEIPT: &str = "credential_expiry";
-pub(super) const EVIDENCE_PREFIX: &str = "credential-expiry:";
+use crate::outbox_debt_claim::SealedCredentialAuthority;
+use crate::outbox_shared_values::CredentialTarget;
+use bson::Document;
+use layer2_core::sandbox::RetirementAuthorityVersion;
+use serde::{Deserialize, Serialize};
+
+pub const RECEIPT: &str = "credential_expiry";
+pub const EVIDENCE_PREFIX: &str = "credential-expiry:";
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct ExpiryReceipt {
+pub struct ExpiryReceipt {
     pub key: CredentialTarget,
     pub issuance: SealedCredentialIssuance,
     pub expiry_upper_bound_ms: i64,
@@ -54,10 +66,10 @@ fn expiry_issuance(issuance: &SealedCredentialIssuance) -> ExpiryIssuance<'_> {
 
 /// The accepted issuance journal records one key. Borrow that key and its
 /// issuance only after the exact decoded target list qualifies.
-// formal: core — Borrow each decoded target, then select the original entry at the checked index. | covered_expiry_key_rule
-pub(super) fn covered_key(
+// formal: blocked — Select the original entry at the index given by the domain rule. | BSON boundary | The decoded sealed roster is outside the proof. | outbox_settlement_proof::expiry_requires_the_exact_sealed_key_and_elapsed_window
+pub fn covered_key(
     authority: &SealedCredentialAuthority,
-) -> Option<(&SealedCredentialTargetAuthority, &SealedCredentialIssuance)> {
+) -> Option<(&SealedCredentialTargetAuthority<RetirementAuthorityVersion>, &SealedCredentialIssuance)> {
     let targets: Vec<_> = authority
         .targets
         .iter()
@@ -71,9 +83,13 @@ pub(super) fn covered_key(
     Some((key, key.issuance.as_ref()?))
 }
 
-// formal: blocked — Decode and match the exact settlement and sealed debt before applying the domain rule. | retirement_expiry_settles_retrying_debt_at_sixty_six_minutes
-pub(super) fn valid_receipt(row: &Document, settlement: &Document) -> Result<bool, WriterError> {
-    let Some(authority) = decode_sealed_credential_authority(row)? else {
+// formal: blocked — Decode and match the exact settlement and sealed debt before applying the domain rule. | outbox_settlement_proof::expiry_requires_the_exact_sealed_key_and_elapsed_window
+pub(super) fn valid_receipt(
+    row: &Document,
+    settlement: &Document,
+    checks: RowChecks,
+) -> Result<bool, WriterError> {
+    let Some(authority) = decode_sealed_credential_authority(row, checks)? else {
         return Ok(false);
     };
     let Some((key, issuance)) = covered_key(&authority) else {

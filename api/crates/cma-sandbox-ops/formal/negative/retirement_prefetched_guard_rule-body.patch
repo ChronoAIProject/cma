@@ -1,0 +1,8 @@
+--- a/src/outbox_retire_plan_rules.rs
++++ b/src/outbox_retire_plan_rules.rs
+@@ -325,3 +325,4 @@
+ ) -> Option<(P, G, K)> {
+-    Some((parent?, guard?, keys?))
++    let _ = (parent, guard, keys);
++    None
+ }

@@ -1,0 +1,5 @@
+--- a/src/home_retirement_rules_spec.rs
++++ b/src/home_retirement_rules_spec.rs
+@@ -40,1 +40,1 @@
+-    result <==> cleanup_member_present(member, observed@)
++    (result <==> cleanup_member_present(member, observed@)) || (result && observed.len() == 1)

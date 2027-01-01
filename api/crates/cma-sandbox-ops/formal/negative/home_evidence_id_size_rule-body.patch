@@ -1,0 +1,5 @@
+--- a/src/outbox_home_rules.rs
++++ b/src/outbox_home_rules.rs
+@@ -65,1 +65,1 @@
+-    evidence_id.as_bytes().len() <= 256
++    evidence_id.as_bytes().len() <= 257

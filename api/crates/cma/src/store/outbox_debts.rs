@@ -1,9 +1,7 @@
 //! Transaction-local persistence for lifecycle compensation debts.
 
 pub(crate) use cma_core_store::create_rollback::create_terminal::OwnerSlotReleaseOrigin;
-use cma_core_store::guarded::{
-    check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
-};
+use cma_core_store::guarded::{check_fence, FenceCheck, TransitionOutcome};
 pub(crate) use cma_core_store::outbox_debt_storage::WriterError;
 pub(crate) use cma_core_store::sandbox_transactions::retirement_finish::{
     DebtRef, ExpectedDebtGroup, ExpectedDebtGroups, RetirementNoEffectProof,
@@ -219,17 +217,7 @@ pub(crate) enum AttemptResult {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum AttemptError {
-    Unavailable,
-    ReauthorizationRequired,
-    AuthorityMismatch,
-    ProofUnavailable,
-    InvalidPayload,
-    InvalidEnvelope,
-    CounterExhausted,
-}
+pub(crate) use cma_sandbox_ops::outbox_rules::AttemptError;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum WriteDisposition {
@@ -390,7 +378,6 @@ pub(crate) trait DebtWriter {
 
 mod authority;
 mod claim_metadata;
-mod credential_expiry;
 mod dispatched_home;
 mod fields;
 mod home_state;

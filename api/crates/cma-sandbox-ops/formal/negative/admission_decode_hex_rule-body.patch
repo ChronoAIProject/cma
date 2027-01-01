@@ -1,0 +1,7 @@
+--- a/src/outbox_reauthorization_admission.rs
++++ b/src/outbox_reauthorization_admission.rs
+@@ -156,3 +156,3 @@
+     }
+-    Some(output)
++    Some([0; N])
+ }

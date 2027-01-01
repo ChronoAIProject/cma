@@ -1,0 +1,7 @@
+--- a/src/outbox_row_state_rules.rs
++++ b/src/outbox_row_state_rules.rs
+@@ -127,3 +127,3 @@
+         Ok(Some(value)) => Ok(value),
+-        Err(()) => Err(()),
++        Err(()) => Ok(false),
+     }

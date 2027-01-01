@@ -1,0 +1,7 @@
+--- a/src/outbox_channel.rs
++++ b/src/outbox_channel.rs
+@@ -23,3 +23,3 @@
+     match (key, port) {
+-        (None, _) => ChannelPreparation::MissingProof,
++        (None, _) => ChannelPreparation::Unavailable,
+         (Some(_), None) => ChannelPreparation::Unavailable,

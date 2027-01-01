@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_settlement_rules.rs
++++ b/src/outbox_debt_settlement_rules.rs
+@@ -82,3 +82,3 @@
+ pub fn reservations_complete(distinct: usize, first: u64, retire: u64) -> bool {
+-    first <= retire && distinct as u64 == retire - first
++    first <= retire && distinct as u64 <= retire - first
+ }

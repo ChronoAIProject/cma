@@ -1,0 +1,8 @@
+--- a/src/outbox_pool_rollback_rules.rs
++++ b/src/outbox_pool_rollback_rules.rs
+@@ -26,3 +26,4 @@
+         OutboxStatus::Settled => RollbackGuardRoute::Settlement,
+-        OutboxStatus::Pending | OutboxStatus::DeadLetter => RollbackGuardRoute::Pending,
++        OutboxStatus::Pending => RollbackGuardRoute::Pending,
++        OutboxStatus::DeadLetter => RollbackGuardRoute::Settlement,
+     }

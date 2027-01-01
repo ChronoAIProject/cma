@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_write_rules_spec.rs
++++ b/src/outbox_debt_write_rules_spec.rs
+@@ -57,3 +57,3 @@
+ pub open spec fn mint_clears_guard_rule(recorded: Option<bool>, clears: bool) -> bool {
+-    clears <==> recorded == Some(true)
++    clears <== recorded == Some(true)
+ }

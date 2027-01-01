@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules.rs
++++ b/src/outbox_record_rules.rs
+@@ -181,7 +181,7 @@
+ pub fn retirement_resource_kind(resource: &DebtResource) -> RetirementResourceKind {
+     match resource {
+         DebtResource::Sandbox(_) => RetirementResourceKind::Sandbox,
+-        DebtResource::Workspace(_) => RetirementResourceKind::Workspace,
++        DebtResource::Workspace(_) => RetirementResourceKind::Sandbox,
+         DebtResource::Agent(_) => RetirementResourceKind::Agent,
+     }
+ }

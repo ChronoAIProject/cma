@@ -1,0 +1,7 @@
+--- a/src/outbox_reauthorization_admission_spec.rs
++++ b/src/outbox_reauthorization_admission_spec.rs
+@@ -16,3 +16,3 @@
+     match result {
+-        Ok(None) => generation is Missing,
++        Ok(None) => generation is Missing || generation is Invalid,
+         Ok(Some(positive)) => generation matches StoredField::Value(value) && value > 0 && positive as int == value as int,

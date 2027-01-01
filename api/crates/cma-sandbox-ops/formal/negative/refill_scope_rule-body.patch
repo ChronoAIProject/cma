@@ -1,0 +1,7 @@
+--- a/src/outbox_refill_rules.rs
++++ b/src/outbox_refill_rules.rs
+@@ -10,3 +10,3 @@
+ pub fn refill_scope(buckets: &[u16], limit: u16) -> bool {
+-    !buckets.is_empty() && limit != 0
++    !buckets.is_empty() || limit != 0
+ }

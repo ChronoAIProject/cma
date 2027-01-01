@@ -1,0 +1,7 @@
+--- a/src/outbox_candidate_rules_spec.rs
++++ b/src/outbox_candidate_rules_spec.rs
+@@ -54,3 +54,3 @@
+         Ok((a, c, p)) => admission == Ok(a) && authority == Ok(c) && parked == Some(p),
+-        Err(error) => error is InvalidEnvelope && (admission is Err || authority is Err || parked is None),
++        Err(_) => admission is Err || authority is Err || parked is None,
+     }

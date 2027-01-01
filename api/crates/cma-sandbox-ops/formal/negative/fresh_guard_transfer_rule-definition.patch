@@ -1,0 +1,7 @@
+--- a/src/outbox_retire_plan_rules_spec.rs
++++ b/src/outbox_retire_plan_rules_spec.rs
+@@ -31,3 +31,3 @@
+         FreshGuardTransfer::Superseded => !preempted && !next,
+-        FreshGuardTransfer::Transfer => !preempted && next && original_mint,
++        FreshGuardTransfer::Transfer => !preempted && original_mint,
+         FreshGuardTransfer::NeverReserved => !preempted && next && !original_mint,

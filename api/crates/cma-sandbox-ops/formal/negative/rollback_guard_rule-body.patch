@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_write_rules.rs
++++ b/src/outbox_debt_write_rules.rs
+@@ -160,3 +160,3 @@
+     if recorded {
+-        RollbackGuard::Activate { due_at_ms: now_ms }
++        RollbackGuard::Activate { due_at_ms: 0 }
+     } else {

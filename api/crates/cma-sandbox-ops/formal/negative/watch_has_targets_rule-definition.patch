@@ -1,0 +1,11 @@
+--- a/src/outbox_late_mint_watch_rules_spec.rs
++++ b/src/outbox_late_mint_watch_rules_spec.rs
+@@ -14,7 +14,7 @@
+ }
+ 
+ pub open spec fn watch_has_targets_rule(targets: usize, result: bool) -> bool {
+-    result <==> targets > 0
++    result ==> targets > 0
+ }
+ 
+ pub open spec fn watch_is_active_rule(status: &str, result: bool) -> bool {

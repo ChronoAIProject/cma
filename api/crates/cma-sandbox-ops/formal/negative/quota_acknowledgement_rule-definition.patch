@@ -1,0 +1,7 @@
+--- a/src/outbox_quota_release_rules_spec.rs
++++ b/src/outbox_quota_release_rules_spec.rs
+@@ -71,3 +71,3 @@
+ ) -> bool {
+-    accepted <==> quota_exact_acknowledgement(recorded, expected, actual_fence, original_fence)
++    quota_exact_acknowledgement(recorded, expected, actual_fence, original_fence) ==> accepted
+ }

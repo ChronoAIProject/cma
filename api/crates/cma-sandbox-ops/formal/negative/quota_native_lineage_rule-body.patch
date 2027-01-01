@@ -1,0 +1,7 @@
+--- a/src/outbox_quota_release_rules.rs
++++ b/src/outbox_quota_release_rules.rs
+@@ -73,3 +73,3 @@
+     Some(slot_release_lineage(
+-        origin == current_op,
++        true,
+         release,

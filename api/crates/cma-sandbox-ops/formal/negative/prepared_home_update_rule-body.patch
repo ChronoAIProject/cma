@@ -1,0 +1,7 @@
+--- a/src/outbox_prepared_home_rules.rs
++++ b/src/outbox_prepared_home_rules.rs
+@@ -97,3 +97,3 @@
+ pub fn prepared_home_update(count: u64) -> bool {
+-    count == 1
++    count >= 1
+ }

@@ -1,0 +1,7 @@
+--- a/src/outbox_refill_rules_spec.rs
++++ b/src/outbox_refill_rules_spec.rs
+@@ -18,3 +18,3 @@
+     let bytes = identity.spec_bytes();
+-    valid <==> (bytes.len() == 36 && forall|i: int| 0 <= i < 36 ==> refill_uuid_byte(i, #[trigger] bytes[i]))
++    (bytes.len() == 36 && forall|i: int| 0 <= i < 36 ==> refill_uuid_byte(i, #[trigger] bytes[i])) ==> valid
+ }

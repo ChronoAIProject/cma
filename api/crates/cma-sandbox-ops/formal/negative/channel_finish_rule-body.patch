@@ -1,0 +1,7 @@
+--- a/src/outbox_channel.rs
++++ b/src/outbox_channel.rs
+@@ -82,3 +82,3 @@
+     match reply {
+-        Err(ChannelFault::VersionConflict) => Err(ChannelFault::ProofUnavailable),
++        Err(ChannelFault::VersionConflict) => Err(ChannelFault::Unavailable),
+         other => other,

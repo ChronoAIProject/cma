@@ -1,0 +1,6 @@
+--- a/src/home_retirement_rules.rs
++++ b/src/home_retirement_rules.rs
+@@ -257,3 +257,2 @@
+         && dns_label(uid)
+-        && outbox_identity_text_valid(version)
+         && match member {

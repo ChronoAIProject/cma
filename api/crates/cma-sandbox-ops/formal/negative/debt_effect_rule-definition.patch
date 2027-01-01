@@ -1,0 +1,11 @@
+--- a/src/outbox_debt_evidence_rules_spec.rs
++++ b/src/outbox_debt_evidence_rules_spec.rs
+@@ -5,7 +5,7 @@
+     result: Option<DebtEffect<'a, O>>,
+ ) -> bool {
+     match result {
+-        Some(effect) => readable && origin == Some(effect.origin) && effect.kind == kind
++        Some(effect) => origin == Some(effect.origin) && effect.kind == kind
+             && effect.action@ == action@ && effect.target@ == target@,
+         None => !readable || origin is None,
+     }

@@ -2233,12 +2233,16 @@ fn public_retained_journal_requires_the_exact_home() {
     );
 }
 
+#[path = "boundary/outbox_candidate.rs"]
+mod outbox_candidate;
 #[path = "boundary/outbox_claim.rs"]
 mod outbox_claim;
 #[path = "boundary/outbox_debt.rs"]
 mod outbox_debt;
 #[path = "boundary/outbox_finality.rs"]
 mod outbox_finality;
+#[path = "boundary/outbox_metrics.rs"]
+mod outbox_metrics;
 #[path = "boundary/outbox_settlement.rs"]
 mod outbox_settlement;
 #[path = "boundary/outbox_shared_values.rs"]
@@ -2249,6 +2253,9 @@ mod outbox_stored_fields;
 
 #[path = "boundary/outbox_stored_identity.rs"]
 mod outbox_stored_identity;
+
+#[path = "boundary/outbox_worker.rs"]
+mod outbox_worker;
 
 #[path = "boundary/review_contracts.rs"]
 mod review_contracts;
@@ -2270,3 +2277,88 @@ mod retained_custody;
 
 #[path = "boundary/revive_acquisition.rs"]
 mod revive_acquisition;
+
+#[path = "boundary/credential_material.rs"]
+mod credential_material;
+
+#[path = "boundary/outbox_credential.rs"]
+mod outbox_credential;
+
+#[path = "boundary/late_mint_patrol.rs"]
+mod late_mint_patrol;
+
+#[path = "boundary/home_retirement.rs"]
+mod home_retirement;
+
+#[path = "boundary/outbox_home.rs"]
+mod outbox_home;
+
+#[path = "boundary/pool_cleanup.rs"]
+mod pool_cleanup;
+
+#[path = "boundary/outbox_pool_claim_diagnostic.rs"]
+mod outbox_pool_claim_diagnostic;
+#[path = "boundary/outbox_pool_rollback.rs"]
+mod outbox_pool_rollback;
+
+#[path = "boundary/outbox_authority.rs"]
+mod outbox_authority;
+#[path = "boundary/outbox_channel.rs"]
+mod outbox_channel;
+
+#[path = "boundary/outbox_custody.rs"]
+mod outbox_custody;
+
+#[path = "boundary/outbox_payable_mint.rs"]
+mod outbox_payable_mint;
+#[path = "boundary/outbox_pending_authorization.rs"]
+mod outbox_pending_authorization;
+
+#[path = "boundary/outbox_prepared_home.rs"]
+mod outbox_prepared_home;
+#[path = "boundary/outbox_reauthorization_admission.rs"]
+mod outbox_reauthorization_admission;
+
+#[path = "boundary/outbox_quota_release.rs"]
+mod outbox_quota_release;
+
+#[path = "boundary/outbox_refill_recovery.rs"]
+mod outbox_refill_recovery;
+
+#[path = "boundary/outbox_retire_plan.rs"]
+mod outbox_retire_plan;
+
+#[path = "boundary/outbox_debt_settlement.rs"]
+mod outbox_debt_settlement;
+
+#[path = "boundary/outbox_debt_evidence.rs"]
+mod outbox_debt_evidence;
+
+#[path = "boundary/outbox_row_state.rs"]
+mod outbox_row_state;
+
+#[path = "boundary/outbox_debt_claim.rs"]
+mod outbox_debt_claim;
+#[path = "boundary/outbox_debt_handover.rs"]
+mod outbox_debt_handover;
+#[path = "boundary/outbox_debt_row.rs"]
+mod outbox_debt_row;
+#[path = "boundary/outbox_debt_write.rs"]
+mod outbox_debt_write;
+#[path = "boundary/outbox_debt_writes.rs"]
+mod outbox_debt_writes;
+#[path = "boundary/outbox_late_mint_patrol.rs"]
+mod outbox_late_mint_patrol;
+#[path = "boundary/outbox_late_mint_watch.rs"]
+mod outbox_late_mint_watch;
+#[path = "boundary/outbox_record.rs"]
+mod outbox_record;
+#[path = "boundary/outbox_record_storage.rs"]
+mod outbox_record_storage;
+#[path = "boundary/outbox_sealed_debts.rs"]
+mod outbox_sealed_debts;
+#[path = "boundary/outbox_settlement_proof.rs"]
+mod outbox_settlement_proof;
+
+#[path = "../../cma-core-store/tests/boundary/scripted_server.rs"]
+mod scripted_server;

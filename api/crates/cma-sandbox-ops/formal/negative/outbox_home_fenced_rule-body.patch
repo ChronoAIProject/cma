@@ -1,0 +1,5 @@
+--- a/src/outbox_authority_rules.rs
++++ b/src/outbox_authority_rules.rs
+@@ -35,1 +35,1 @@
+-    status == "failed" || status == "retiring" || status == "retired"
++    status == "failed" || status == "retiring" || status == "retired" || status == "active"

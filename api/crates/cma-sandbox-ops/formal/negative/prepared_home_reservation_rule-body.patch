@@ -1,0 +1,7 @@
+--- a/src/outbox_prepared_home_rules.rs
++++ b/src/outbox_prepared_home_rules.rs
+@@ -123,3 +123,3 @@
+         None => PreparedAllocationFence::Missing,
+-        Some(status) if status == "retiring" || status == "retired" => {
++        Some(status) if status == "retiring" => {
+             PreparedAllocationFence::Fenced

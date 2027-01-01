@@ -1,0 +1,7 @@
+--- a/src/outbox_late_mint_rules.rs
++++ b/src/outbox_late_mint_rules.rs
+@@ -179,3 +179,3 @@
+     if !matches!(status, Active) {
+-        PatrolTargetAdmission::Skip
++        PatrolTargetAdmission::Inspect
+     } else if provider != expected

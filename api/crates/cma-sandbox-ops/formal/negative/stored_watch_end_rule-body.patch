@@ -1,0 +1,5 @@
+--- a/src/outbox_late_mint_watch_rules.rs
++++ b/src/outbox_late_mint_watch_rules.rs
+@@ -157,1 +157,1 @@
+-    if label == "exhausted" {
++    if label == "exhausted" || label == "active" {

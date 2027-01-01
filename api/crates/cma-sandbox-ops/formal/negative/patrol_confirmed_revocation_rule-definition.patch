@@ -1,0 +1,7 @@
+--- a/src/outbox_late_mint_rules_spec.rs
++++ b/src/outbox_late_mint_rules_spec.rs
+@@ -124,3 +124,3 @@
+ pub open spec fn patrol_confirmed_revocation_rule(remaining: usize, inventory_failed: bool, closed: bool) -> bool {
+-    closed <==> (remaining == 0 && !inventory_failed)
++    !closed ==> !(remaining == 0 && !inventory_failed)
+ }

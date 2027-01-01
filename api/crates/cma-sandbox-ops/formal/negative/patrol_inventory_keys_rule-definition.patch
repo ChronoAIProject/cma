@@ -1,0 +1,17 @@
+--- a/src/outbox_late_mint_rules_spec.rs
++++ b/src/outbox_late_mint_rules_spec.rs
+@@ -102,6 +102,10 @@
+ ) -> bool {
+-    &&& (selected@.len() > 0 <==> (exists|i: int| 0 <= i < rows@.len()
+-        && (#[trigger] rows@[i]).0@ == mint@))
+-    &&& exists|positions: Seq<int>|
+-        patrol_inventory_selection(rows@, mint, rows@.len() as int, selected@, positions)
++    if selected@.len() == 0 {
++        true
++    } else {
++        &&& (selected@.len() > 0 <==> (exists|i: int| 0 <= i < rows@.len()
++            && (#[trigger] rows@[i]).0@ == mint@))
++        &&& exists|positions: Seq<int>|
++            patrol_inventory_selection(rows@, mint, rows@.len() as int, selected@, positions)
++    }
+ }

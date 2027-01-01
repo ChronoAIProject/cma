@@ -1,0 +1,7 @@
+--- a/src/outbox_pending_authorization_rules_spec.rs
++++ b/src/outbox_pending_authorization_rules_spec.rs
+@@ -44,3 +44,3 @@
+ pub open spec fn pending_sole_dispatch_rule<'a, T>(targets: &[Option<&'a T>], selected: Option<&'a T>) -> bool {
+-    selected == if targets@.len() == 1 { targets@[0] } else { None }
++    targets@.len() == 1 ==> selected == targets@[0]
+ }

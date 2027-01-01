@@ -1,0 +1,8 @@
+--- a/src/outbox_reauthorization_admission_spec.rs
++++ b/src/outbox_reauthorization_admission_spec.rs
+@@ -32,4 +32,3 @@
+         Err(AdmissionNumberRefusal::Admission) => time > i64::MAX as u64 || generation == Some(0),
+-        Err(AdmissionNumberRefusal::GenerationRange) => time <= i64::MAX as u64
+-            && (generation matches Some(value) && value > i64::MAX as u64),
++        Err(AdmissionNumberRefusal::GenerationRange) => generation matches Some(value) && value > i64::MAX as u64,
+     }

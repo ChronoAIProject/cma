@@ -1,0 +1,7 @@
+--- a/src/outbox_late_mint_rules_spec.rs
++++ b/src/outbox_late_mint_rules_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn late_mint_delay_rule(supplied: Option<i64>, attempts: u64, delay: i64) -> bool {
+-    if supplied is Some { supplied == Some(delay) } else { credential_watch_backoff_rule(attempts, delay) }
++    if supplied is Some { supplied == Some(delay) || credential_watch_backoff_rule(attempts, delay) } else { credential_watch_backoff_rule(attempts, delay) }
+ }

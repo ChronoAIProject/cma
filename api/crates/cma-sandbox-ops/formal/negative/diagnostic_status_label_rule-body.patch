@@ -1,0 +1,7 @@
+--- a/src/outbox_pool_claim_diagnostic_rules.rs
++++ b/src/outbox_pool_claim_diagnostic_rules.rs
+@@ -60,3 +60,3 @@
+         Some(status) => status.as_str(),
+-        None => "unknown",
++        None => "pending",
+     }

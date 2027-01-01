@@ -1,0 +1,7 @@
+--- a/src/outbox_custody_rules_spec.rs
++++ b/src/outbox_custody_rules_spec.rs
+@@ -60,3 +60,3 @@
+ pub open spec fn custody_lineage_rule(issuance: bool, supplement: bool, lineage: bool) -> bool {
+-    !lineage <==> !issuance && !supplement
++    !issuance && !supplement ==> !lineage
+ }

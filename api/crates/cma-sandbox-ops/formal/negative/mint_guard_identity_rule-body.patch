@@ -1,0 +1,10 @@
+--- a/src/outbox_record_rules.rs
++++ b/src/outbox_record_rules.rs
+@@ -167,7 +167,6 @@
+ ) -> bool {
+     matches!(resource, DebtResource::Sandbox(_))
+         && debt_key.0 == debt_key.1
+-        && mint_key.0 == mint_key.1
+ }
+ 
+ /// Rule — Only the resource of a Sandbox is a Sandbox.

@@ -1,0 +1,7 @@
+--- a/src/outbox_quota_release_rules_spec.rs
++++ b/src/outbox_quota_release_rules_spec.rs
+@@ -75,3 +75,3 @@
+ pub open spec fn quota_owner_fence_rule(fence: i64, valid: bool) -> bool {
+-    valid <==> fence >= 0
++    fence >= 0 ==> valid
+ }

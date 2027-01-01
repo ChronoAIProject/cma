@@ -15,7 +15,9 @@ use policy::{
     scan_expiry_page, ExpiryReceiptCheck, ExpiryStageCheck,
 };
 
-use super::super::credential_expiry::{covered_key, ExpiryReceipt, EVIDENCE_PREFIX, RECEIPT};
+use cma_sandbox_ops::outbox_records::credential_expiry::{
+    covered_key, ExpiryReceipt, EVIDENCE_PREFIX, RECEIPT,
+};
 
 // formal: blocked — Select only debt waiting for reauthorization using a MongoDB predicate. | retirement_expiry_worker_closes_old_held_debt_without_owner
 fn waiting_for_owner() -> Document {

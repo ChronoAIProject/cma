@@ -1,0 +1,9 @@
+--- a/src/outbox_rules_spec.rs
++++ b/src/outbox_rules_spec.rs
+@@ -22,5 +22,5 @@
+     let gap = until_ms - at_ms;
+     &&& result <= i64::MAX
+-    &&& (gap <= 0 ==> result == 0)
++    &&& (gap <= 0 ==> result <= 1)
+     &&& (0 < gap <= i64::MAX ==> result == gap)
+     &&& (i64::MAX < gap ==> result == i64::MAX)

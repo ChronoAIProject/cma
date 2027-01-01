@@ -1,0 +1,7 @@
+--- a/src/outbox_pending_authorization_rules.rs
++++ b/src/outbox_pending_authorization_rules.rs
+@@ -86,3 +86,3 @@
+                 operations: &["revive_sandbox"],
+-                phase: "fencing_rollback",
++                phase: "executing",
+                 extra: PendingExtra::ReviveRollback,

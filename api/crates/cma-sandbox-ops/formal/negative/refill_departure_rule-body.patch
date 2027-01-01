@@ -1,0 +1,7 @@
+--- a/src/outbox_refill_rules.rs
++++ b/src/outbox_refill_rules.rs
+@@ -62,3 +62,3 @@
+ pub fn refill_departure(expired: Option<bool>) -> bool {
+-    expired == Some(true)
++    expired != Some(false)
+ }
