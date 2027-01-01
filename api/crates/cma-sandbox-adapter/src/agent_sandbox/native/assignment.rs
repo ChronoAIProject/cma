@@ -32,7 +32,7 @@ impl AgentSandboxClient {
         .await
     }
 
-    // formal: blocked — Validate the original receipt before sending staging startup confirmation. | Runtime Wire receipt validation and Adapter delivery | Preserve the receipt, request, binding and send order.
+    // formal: blocked — Validate the original receipt before sending staging startup confirmation. | Runtime Wire receipt validation and Adapter delivery | Preserve the receipt, request, binding and send order. | agent_sandbox::native::assignment::tests::staging_startup_confirmation_refuses_foreign_receipt_before_provider_reads
     pub(crate) async fn confirm_staging_startup_failure(
         &self,
         runtime: &RuntimeHandle,
@@ -54,7 +54,7 @@ impl AgentSandboxClient {
         .await
     }
 
-    // formal: blocked — Present the request validation and exact retained identities to the proof. | Runtime Wire request, handle parser and existing token derivation | Preserve all four authority matches before I/O.
+    // formal: blocked — Present the request validation and exact retained identities to the proof. | Runtime Wire request, handle parser and existing token derivation | Preserve all four authority matches before I/O. | agent_sandbox::native::assignment::tests::exec_requires_matching_local_and_kubernetes_authority_before_sending_credentials
     pub(super) fn validate_assignment(
         &self,
         runtime: &RuntimeHandle,
@@ -82,7 +82,7 @@ impl AgentSandboxClient {
         Ok(())
     }
 
-    // formal: blocked — Supply the current typed Sandbox and Pod-binding port. | Adapter provider reads and native origin type | Keep the original handle and expected binding.
+    // formal: blocked — Supply the current typed Sandbox and Pod-binding port. | Adapter provider reads and native origin type | Keep the original handle and expected binding. | agent_sandbox::native::assignment::tests::exec_refuses_failed_missing_oversized_or_mismatched_receipts_and_identity_races
     async fn assignment_identity(
         &self,
         runtime: &RuntimeHandle,
@@ -102,7 +102,7 @@ impl AgentSandboxClient {
         .await
     }
 
-    // formal: blocked — Revalidate the same retained native Home origin and Claim before confirming the member UID. | Original native Home and Claim types and provider API | Preserve malformed origin, origin scope, Claim, member, then UID order.
+    // formal: blocked — Revalidate the same retained native Home origin and Claim before confirming the member UID. | Original native Home and Claim types and provider API | Preserve malformed origin, origin scope, Claim, member, then UID order. | agent_sandbox::native::pool::backend_tests::assignment_cache::bootstrap_proof_tests::native_bootstrap_rechecks_all_authority_after_exec_before_binding_or_caching
     async fn verify_assignment_origin(&self, object: &kube::api::DynamicObject) -> Result<()> {
         if let Some(encoded) = object.annotations().get(super::NATIVE_HOME_ANNOTATION) {
             let origin: super::NativePoolHomeOrigin = serde_json::from_str(encoded)
@@ -121,7 +121,7 @@ impl AgentSandboxClient {
         Ok(())
     }
 
-    // formal: blocked — Forward the original Pod name and bootstrap request. | Adapter exec transport and Layer 3 error bridge | Preserve the existing caller result.
+    // formal: blocked — Forward the original Pod name and bootstrap request. | Adapter exec transport and Layer 3 error bridge | Preserve the existing caller result. | agent_sandbox::native::assignment::tests::exec_uses_only_stdin_and_accepts_exact_successful_receipt_after_identity_recheck
     pub(super) async fn deliver_assignment(
         &self,
         pod_name: &str,

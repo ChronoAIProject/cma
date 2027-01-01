@@ -31,8 +31,8 @@ use home_annotation::{
 
 /// Qualification builds may hold the verified Claim before adoption.
 #[cfg(feature = "qualification-hooks")]
-// formal: blocked — Publish the original Claim evidence at the pre-adoption boundary. | Kubernetes claim metadata and the Contract qualification observer | Keep the observed UID and the exact durable request and fence fields. | claim_and_adopt_once_obeys_http_budget_rejects_contract3_and_replays_idempotently
-async fn observe_created_claim(req: &V2ClaimRequest, claim: &DynamicObject) {
+// formal: blocked — Publish the original Claim evidence at the pre-adoption boundary. | Kubernetes claim metadata and the Contract qualification observer | Keep the observed UID and the exact durable request and fence fields. | agent_sandbox::native::pool::v2_claim_tests::claim_and_adopt_once_obeys_http_budget_rejects_contract3_and_replays_idempotently
+async fn observe_created_claim_with_hook(req: &V2ClaimRequest, claim: &DynamicObject) {
     use cma_sandbox_contract::warm_pool_qualification::{claim_created, CreatedClaim};
 
     claim_created(CreatedClaim {
@@ -49,7 +49,12 @@ async fn observe_created_claim(req: &V2ClaimRequest, claim: &DynamicObject) {
 
 #[cfg(not(feature = "qualification-hooks"))]
 // formal: no decision — Leave the Claim untouched when qualification is disabled.
-async fn observe_created_claim(_req: &V2ClaimRequest, _claim: &DynamicObject) {}
+async fn observe_created_claim_without_hook(_req: &V2ClaimRequest, _claim: &DynamicObject) {}
+
+#[cfg(feature = "qualification-hooks")]
+use observe_created_claim_with_hook as observe_created_claim;
+#[cfg(not(feature = "qualification-hooks"))]
+use observe_created_claim_without_hook as observe_created_claim;
 
 /// Copy the durable lease fence and deterministic claim key
 /// through `tx_select_pool_and_guard_claim` into Layer 3 Kubernetes annotations.
@@ -328,7 +333,7 @@ impl AgentSandboxPools {
         })
     }
 
-    // formal: blocked — Refuse a contradictory Claim owner before the original member check. | Kubernetes owner references and typed Layer 3 Claim authority | Keep the original Claim UID and exact conflict error. | agent_sandbox::pool::v2_claim_tests::claim_and_adopt_once_rejects_sandbox_controlled_by_foreign_claim_uid
+    // formal: blocked — Refuse a contradictory Claim owner before the original member check. | Kubernetes owner references and typed Layer 3 Claim authority | Keep the original Claim UID and exact conflict error. | agent_sandbox::native::pool::v2_claim_tests::claim_and_adopt_once_rejects_sandbox_controlled_by_foreign_claim_uid
     fn verify_v2_member_owner(
         &self,
         member: &DynamicObject,

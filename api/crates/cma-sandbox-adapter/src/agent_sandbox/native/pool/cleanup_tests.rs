@@ -238,6 +238,145 @@ async fn late_orphan_claim_persists_cleanup_authority_and_retained_pvc_still_wai
 }
 
 #[tokio::test]
+async fn refused_claim_rollback_rejects_a_recorded_identity_without_provider_reads() {
+    use std::sync::atomic::Ordering::SeqCst;
+
+    use crate::agent_sandbox::native::{
+        allocation_dispatch, allocation_rollback::tests::Journal, AgentSandboxClient,
+    };
+    use crate::create_allocation::{
+        AllocationDispatchJournal, AllocationPost, AllocationResource, AllocationRollbackJournal,
+        CreateAllocation, CreateAllocationClaim, CreateAllocationRollback,
+    };
+    let fixture = Fixture::new().await;
+    let mut spec = super::tests::spec();
+    spec.home.mode = crate::HomeVolumeMode::NativeVctEmptyV1;
+    spec.home.template_name.clear();
+    spec.home.template_generation.clear();
+    let claim = super::home_tests::assigned_spec(&fixture, &spec).await;
+    let config = super::super::tests::config();
+    let provider = AgentSandboxClient::new(fixture.kubernetes.clone(), config.clone(), "fixture").unwrap();
+    let desired = model::claim_for_receipt(&config, &claim).unwrap();
+    let scope = crate::HomeVolumeScope::from_authority(
+        "agent-sandbox-v1beta1",
+        &["fixture", &config.namespace, &config.deployment],
+    ).unwrap();
+    let allocation = CreateAllocation {
+        sandbox_id: claim.request.home.sandbox_id.clone(),
+        allocation_id: format!("sbx-{}", claim.request.home.sandbox_id),
+        operation_id: "refused-claim-fixture".into(),
+        originating_fence: 1,
+        runtime_generation: claim.request.runtime_generation,
+    };
+    let post = AllocationPost {
+        allocation: allocation.clone(),
+        scope: scope.clone(),
+        namespace: config.namespace.clone(),
+        resource: AllocationResource::Claim,
+        name: claim.name.clone(),
+        request_digest: allocation_dispatch::request_digest(&desired).unwrap(),
+    };
+    let target = CreateAllocationClaim {
+        request: claim.request.clone(),
+        recorded: Some(claim),
+    };
+    let home_scope = target.request.home.scope.as_ref().unwrap();
+    let rollback = CreateAllocationRollback {
+        allocation,
+        owner_member: "successor".into(),
+        owner_epoch: 2,
+        write_fence: 2,
+        action_key: "fixture-fence".into(),
+        original_runtime: None,
+        native_claim: Some(Box::new(target.clone())),
+    };
+    let journal = Journal::default();
+    journal.begin_post(&post).await.unwrap();
+    journal.refuse_post(&post).await.unwrap();
+    journal.closed.store(true, SeqCst);
+    let record = journal.fenced_post(&rollback, AllocationResource::Claim).await.unwrap().unwrap();
+    fixture.state.lock().unwrap().calls.clear();
+    assert!(matches!(
+        provider.warm_pools().finalize_create_claim(
+            &rollback, &target, &journal, home_scope, record, None,
+        ).await,
+        Err(crate::AdapterError::Rejected(detail)) if detail == "refused Create has a native Claim identity"
+    ));
+    assert!(fixture.state.lock().unwrap().calls.is_empty());
+}
+
+#[tokio::test]
+async fn prepared_rollback_checkpoints_the_exact_member_before_provider_delete() {
+    use crate::create_allocation::{
+        CreateAllocation, CreateAllocationClaim, CreateAllocationRollback, PreparedClaimRollbackJournal,
+    };
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct Checkpoint(Mutex<Option<NativePoolCleanup>>);
+
+    #[async_trait::async_trait]
+    impl PreparedClaimRollbackJournal for Checkpoint {
+        async fn prepared_cleanup(&self, _: &CreateAllocationRollback) -> Result<Option<NativePoolCleanup>> {
+            Ok(self.0.lock().unwrap().clone())
+        }
+
+        async fn checkpoint_prepared_cleanup(
+            &self,
+            _: &CreateAllocationRollback,
+            prior: Option<&NativePoolCleanup>,
+            next: &NativePoolCleanup,
+        ) -> Result<()> {
+            let mut saved = self.0.lock().unwrap();
+            assert_eq!(saved.as_ref(), prior);
+            *saved = Some(next.clone());
+            Ok(())
+        }
+    }
+
+    let fixture = Fixture::new().await;
+    let claim = assigned(&fixture).await;
+    let member = NativePoolMember::new("warm-member".into(), "member-uid".into(), None);
+    let rollback = CreateAllocationRollback {
+        allocation: CreateAllocation {
+            sandbox_id: claim.request.home.sandbox_id.clone(),
+            allocation_id: format!("sbx-{}", claim.request.home.sandbox_id),
+            operation_id: "prepared-create".into(),
+            originating_fence: 1,
+            runtime_generation: claim.request.runtime_generation,
+        },
+        owner_member: "worker".into(),
+        owner_epoch: 2,
+        write_fence: 2,
+        action_key: "prepared-action".into(),
+        original_runtime: Some(crate::RuntimeHandle("agent-sandbox:warm-member:member-uid".into())),
+        native_claim: Some(Box::new(CreateAllocationClaim {
+            request: claim.request.clone(),
+            recorded: Some(claim),
+        })),
+    };
+    fixture.state.lock().unwrap().calls.clear();
+    let journal = Checkpoint::default();
+    let replaced = NativePoolMember::new("warm-member".into(), "replaced-uid".into(), None);
+    assert!(matches!(
+        fixture.client.finalize_prepared_claim(&rollback, &replaced, &journal).await,
+        Err(crate::AdapterError::Rejected(detail))
+            if detail == "prepared Create rollback belongs to another Claim"
+    ));
+    assert!(fixture.state.lock().unwrap().calls.is_empty());
+    assert!(matches!(
+        fixture.client.finalize_prepared_claim(&rollback, &member, &journal).await,
+        Ok(None)
+    ));
+    let saved = journal.0.lock().unwrap();
+    let saved = saved.as_ref().unwrap();
+    assert_eq!(saved.members.len(), 1);
+    assert_eq!(saved.members[0].name, "warm-member");
+    assert_eq!(saved.members[0].uid, "member-uid");
+    assert!(fixture.state.lock().unwrap().calls.iter().all(|(line, _)| line.starts_with("GET ")));
+}
+
+#[tokio::test]
 async fn journaled_claim_replays_lost_delete_and_waits_for_original_member_pods() {
     use std::sync::atomic::Ordering::SeqCst;
 
