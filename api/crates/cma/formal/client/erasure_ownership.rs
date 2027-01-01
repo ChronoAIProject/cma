@@ -3,7 +3,7 @@ use cma::store::account_erasure::{
     ownership_rules::{
         candidate_lineage_read, inventory_root_protection, inventory_root_reads, live_owner_read,
         owner_protection, remember_carrier, root_protection, row_protection, seed_protects,
-        sidecar_owner_read, unprotected_root_ids, unprotected_root_prefix, CarrierCustody,
+        sidecar_owner_read, snapshot_bytes, snapshot_owner, unprotected_root_ids, unprotected_root_prefix, CarrierCustody,
         ProtectionSeed, RootId, SidecarCandidate, SidecarIds,
     },
 };
@@ -163,6 +163,20 @@ fn only_readable_unprotected_roots_are_selected_in_input_order() {
     let empty = unprotected_root_ids(&[]);
     reveal_with_fuel(unprotected_root_prefix, 6);
     assert(selected@ =~= seq!["z", "a"] && empty@.len() == 0); // checks erasure_unprotected_root_ids_rule with only_readable_unprotected_roots_are_selected_in_input_order in store::account_erasure::ownership_rules_tests::selection_keeps_every_unprotected_observed_root_in_order
+}
+
+fn only_the_actual_scalar_owner_can_supply_a_full_snapshot() {
+    let malformed = snapshot_owner("member", None);
+    let foreign = snapshot_owner("member", Some("another"));
+    let personal = snapshot_owner("member", Some("member"));
+    assert(malformed is Malformed && foreign is Foreign && personal is Personal); // checks erasure_snapshot_owner_rule with only_the_actual_scalar_owner_can_supply_a_full_snapshot in store::account_erasure::ownership_rules_tests::snapshot_owner_rejects_malformed_and_skips_foreign
+}
+
+fn full_snapshot_charge_admits_the_exact_limit_and_rejects_overflow() {
+    let exact = snapshot_bytes(131_071, 1);
+    let over = snapshot_bytes(131_071, 2);
+    let overflow = snapshot_bytes(usize::MAX, 1);
+    assert(exact == Some(131_072) && over is None && overflow is None); // checks erasure_snapshot_bytes_rule with full_snapshot_charge_admits_the_exact_limit_and_rejects_overflow in store::account_erasure::ownership_rules_tests::snapshot_budget_pins_the_exact_boundary
 }
 
 }

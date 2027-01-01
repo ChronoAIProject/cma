@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/ownership_rules.rs
++++ b/src/store/account_erasure/ownership_rules.rs
+@@ -379,3 +379,3 @@
+     match owner {
+-        None => SnapshotOwner::Malformed,
++        None => SnapshotOwner::Foreign,
+         Some(owner) if owner == subject => SnapshotOwner::Personal,

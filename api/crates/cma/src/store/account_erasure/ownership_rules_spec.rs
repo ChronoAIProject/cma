@@ -174,4 +174,22 @@ pub open spec fn erasure_unprotected_root_ids_rule<'a>(
     selected == unprotected_root_prefix(roots)
 }
 
+pub open spec fn erasure_snapshot_owner_rule(
+    subject: &str, owner: Option<&str>, plan: SnapshotOwner,
+) -> bool {
+    match owner {
+        None => plan is Malformed,
+        Some(owner) => if owner@ == subject@ { plan is Personal } else { plan is Foreign },
+    }
+}
+
+pub open spec fn erasure_snapshot_bytes_rule(prior: usize, encoded: usize, next: Option<usize>) -> bool {
+    let total = prior as int + encoded as int;
+    if total <= MAX_LIVE_SNAPSHOT_BYTES {
+        next == Some(total as usize)
+    } else {
+        next is None
+    }
+}
+
 }

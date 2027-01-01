@@ -361,3 +361,37 @@ pub fn unprotected_root_ids<'a>(roots: &[RootId<'a>]) -> Vec<&'a str> {
     }
     selected
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_LIVE_SNAPSHOT_BYTES: usize = 128 * 1024;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum SnapshotOwner {
+    Malformed,
+    Foreign,
+    Personal,
+}
+
+/// A full Sandbox snapshot must still have the deleting person's scalar owner.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan =>
+    ensures erasure_snapshot_owner_rule(subject, owner, plan),
+))]
+pub fn snapshot_owner(subject: &str, owner: Option<&str>) -> SnapshotOwner {
+    match owner {
+        None => SnapshotOwner::Malformed,
+        Some(owner) if owner == subject => SnapshotOwner::Personal,
+        Some(_) => SnapshotOwner::Foreign,
+    }
+}
+
+/// Admit serialized personal snapshots up to the existing cumulative limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(next =>
+    ensures erasure_snapshot_bytes_rule(prior, encoded, next),
+))]
+pub fn snapshot_bytes(prior: usize, encoded: usize) -> Option<usize> {
+    if prior > MAX_LIVE_SNAPSHOT_BYTES || encoded > MAX_LIVE_SNAPSHOT_BYTES - prior {
+        None
+    } else {
+        Some(prior + encoded)
+    }
+}

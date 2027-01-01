@@ -2,8 +2,8 @@ use super::inventory_set::InventorySet;
 use super::ownership_rules::{
     candidate_lineage_read, inventory_root_protection, inventory_root_reads, live_owner_read,
     owner_protection, remember_carrier, root_protection, row_protection, sidecar_owner_read,
-    unprotected_root_ids, CarrierCustody, ProtectionSeed, RootId, RootProtection, RowProtection,
-    SidecarCandidate, SidecarIds,
+    snapshot_bytes, snapshot_owner, unprotected_root_ids, CarrierCustody, ProtectionSeed, RootId,
+    RootProtection, RowProtection, SidecarCandidate, SidecarIds, SnapshotOwner,
 };
 
 #[test]
@@ -251,4 +251,27 @@ fn selection_keeps_every_unprotected_observed_root_in_order() {
     ];
     assert_eq!(unprotected_root_ids(&roots), ["z", "a"]);
     assert!(unprotected_root_ids(&roots[1..3]).is_empty());
+}
+
+#[test]
+fn snapshot_owner_rejects_malformed_and_skips_foreign() {
+    assert!(matches!(
+        snapshot_owner("member", None),
+        SnapshotOwner::Malformed
+    ));
+    assert!(matches!(
+        snapshot_owner("member", Some("another")),
+        SnapshotOwner::Foreign,
+    ));
+    assert!(matches!(
+        snapshot_owner("member", Some("member")),
+        SnapshotOwner::Personal,
+    ));
+}
+
+#[test]
+fn snapshot_budget_pins_the_exact_boundary() {
+    assert_eq!(snapshot_bytes(131_071, 1), Some(131_072));
+    assert_eq!(snapshot_bytes(131_071, 2), None);
+    assert_eq!(snapshot_bytes(usize::MAX, 1), None);
 }
