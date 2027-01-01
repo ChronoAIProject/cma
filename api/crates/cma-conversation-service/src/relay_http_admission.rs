@@ -391,3 +391,16 @@ pub fn relay_cancellation_entry<Agent>(agent: Option<Agent>, proof: bool) -> Can
         (agent, _) => CancellationEntry::Route(agent),
     }
 }
+
+
+// Rule — Only an empty File read can recover locally after a qualifying typed owner loss.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures relay_local_read_after_refusal_rule(file_read, body, refusal, result)))]
+pub fn relay_local_read_after_refusal(file_read: bool, body: usize, refusal: Refusal) -> bool {
+    let report = relay_typed_peer_refusal(
+        false,
+        true,
+        PeerRefusalEvidence::OwnerResolution(refusal),
+        None,
+    );
+    crate::relay_http_rules::relay_local_read(file_read, body, report == PeerRefusalPlan::ReadReceipt)
+}

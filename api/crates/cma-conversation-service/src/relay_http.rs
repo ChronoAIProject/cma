@@ -7,14 +7,14 @@ use crate::relay_http_admission::{
     PeerRefusalPlan, PublicAccessPlan, RelayEntry, WriteReport,
     relay_browser_proof, relay_control_allowed, relay_file_owner, relay_handoff_drain,
     relay_cancellation_entry, relay_entry, relay_handoff_observation, relay_keep_body,
-    relay_local_environment, relay_typed_peer_refusal,
+    relay_local_environment, relay_local_read_after_refusal, relay_typed_peer_refusal,
     relay_public_access, relay_public_needs_owner, relay_reject_missing_agent,
     relay_settings_deadline, relay_write_handoff, relay_write_report,
 };
 use crate::relay_http_rules::{
     AgentPath, OwnerDispatch, PeerProofPlan, RelayAvailability, RelayBodyClass, RelayOwnerToken,
     RelayRecovery, SettingsHop, UnavailableOwnerRoute, relay_agent_path, relay_agent_segment,
-    relay_availability, relay_body_class, relay_internal_pool, relay_local_read,
+    relay_availability, relay_body_class, relay_internal_pool,
     relay_missing_owner, relay_newer_owner, relay_owner_dispatch, relay_peer_proof, relay_recovery,
     relay_retarget, relay_settings_hop, relay_settings_path, relay_signed_owner,
 };
@@ -481,7 +481,7 @@ async fn route_request_inner<Host: RelayHttpHost>(
         match relay.ingress_destination(&id, settings_deadline).await {
             Ok(value) => (value, false),
             Err(reason)
-                if relay_local_read(file_read, bytes.len(), read_destination_changed(reason)) =>
+                if relay_local_read_after_refusal(file_read, bytes.len(), reason) =>
             {
                 return retain(next.run(request).await, slot);
             }
@@ -822,11 +822,6 @@ fn checked_handoff(route: bool, observe: impl FnOnce() -> bool) -> bool {
         return false;
     }
     relay_handoff_observation(route, Some(observe())) == HandoffObservation::Qualify
-}
-
-// formal: core — Recover only after one of the existing authorized owner changes. | crate::file_read::destination_changed
-fn read_destination_changed(reason: Refusal) -> bool {
-    file_read::destination_changed(reason.as_str(), reason.authority_check())
 }
 
 // formal: core — Keep the existing typed read handoff response. | crate::file_read::file_read_marker

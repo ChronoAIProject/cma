@@ -180,4 +180,16 @@ pub fn only_a_reached_matching_handoff_observation_qualifies() {
         && accepted == HandoffObservation::Qualify); // checks relay_handoff_observation_rule with only_a_reached_matching_handoff_observation_qualifies in relay_http_admission::only_a_reached_matching_handoff_observation_qualifies
 }
 
+pub fn empty_local_file_reads_only_recover_from_the_exact_owner_loss() {
+    use cma_conversation_service::relay_diagnostics::{AuthorityCheck, Refusal};
+    let changed = Refusal::AuthorityChanged(AuthorityCheck::LeaseDeadline);
+    let other = Refusal::AuthorityChanged(AuthorityCheck::ControlDestination);
+    let allowed = relay_local_read_after_refusal(true, 0, changed);
+    let body = relay_local_read_after_refusal(true, 1, changed);
+    let write = relay_local_read_after_refusal(false, 0, changed);
+    let unrelated = relay_local_read_after_refusal(true, 0, other);
+    let not_ready = relay_local_read_after_refusal(true, 0, Refusal::CoordinatorNotReady);
+    assert(allowed && !body && !write && !unrelated && !not_ready); // checks relay_local_read_after_refusal_rule with empty_local_file_reads_only_recover_from_the_exact_owner_loss in relay_http_admission::empty_local_file_reads_only_recover_from_the_exact_owner_loss
+}
+
 }

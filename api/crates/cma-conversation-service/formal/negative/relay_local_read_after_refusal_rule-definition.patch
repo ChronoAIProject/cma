@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission_spec.rs
++++ b/src/relay_http_admission_spec.rs
+@@ -187,3 +187,3 @@
+     );
+-    result <==> file_read && body == 0 && qualifies
++    result <==> file_read && body == 0 && (qualifies || result)
+ }

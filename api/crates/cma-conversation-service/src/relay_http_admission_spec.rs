@@ -181,4 +181,11 @@ pub open spec fn relay_cancellation_entry_rule<Agent>(
     }
 }
 
+pub open spec fn relay_local_read_after_refusal_rule(file_read: bool, body: usize, refusal: Refusal, result: bool) -> bool {
+    let qualifies = relay_typed_peer_refusal_rule(
+        false, true, PeerRefusalEvidence::OwnerResolution(refusal), None, PeerRefusalPlan::ReadReceipt,
+    );
+    result <==> file_read && body == 0 && qualifies
+}
+
 }
