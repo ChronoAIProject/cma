@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_target_policy_spec.rs
+@@ -182,3 +182,3 @@
+ pub open spec fn named_pool_delete_write_rule<T>(deletion: Option<T>, result: bool) -> bool {
+-    !result <==> deletion is Some
++    !result <==> deletion is None
+ }

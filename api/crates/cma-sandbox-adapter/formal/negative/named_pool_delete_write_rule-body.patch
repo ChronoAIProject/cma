@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy.rs
++++ b/src/agent_sandbox/pool/management_target_policy.rs
+@@ -228,3 +228,3 @@
+ pub fn named_pool_delete_requires_write<T>(deletion: Option<T>) -> bool {
+-    deletion.is_none()
++    true
+ }

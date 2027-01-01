@@ -224,6 +224,11 @@ pub fn pool_retirement_identity(
     PoolRetirementIdentity::Original
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures named_pool_delete_write_rule(deletion, result)))]
+pub fn named_pool_delete_requires_write<T>(deletion: Option<T>) -> bool {
+    deletion.is_none()
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug)]
 pub enum NamedPoolDeleteError<E> {

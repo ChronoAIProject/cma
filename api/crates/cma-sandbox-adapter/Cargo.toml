@@ -2083,6 +2083,7 @@ items = [
     "management_target_policy::NamedPoolDeleteError::PreconditionFailed",
     "management_target_policy::NamedPoolDeleteError::Failure",
     "management_target_policy::NamedPoolDeleteError::Failure::0",
+    "management_target_policy::named_pool_delete_requires_write",
     "management_target_policy::named_pool_delete_result",
     "management_observation::read_bound_pool_definitions",
     "management_observation::BoundPoolReadError",

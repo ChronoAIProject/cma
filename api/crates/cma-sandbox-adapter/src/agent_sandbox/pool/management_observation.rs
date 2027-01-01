@@ -10,8 +10,8 @@ use super::{
     management_target::pool_retirement_markers,
     management_target_policy::{
         bound_pool_read_result, bound_pool_spec_result, bound_surviving_pool_allowed,
-        bound_zero_live_pair, named_pool_delete_result, pool_create_readback, pool_target_uid_matches,
-        BoundPoolSpecError, NamedPoolDeleteError,
+        bound_zero_live_pair, named_pool_delete_requires_write, named_pool_delete_result,
+        pool_create_readback, pool_target_uid_matches, BoundPoolSpecError, NamedPoolDeleteError,
     },
     model_verify::{verify, verify_identity, verify_spec, PoolVerificationError},
     retiring_pod::{foreground_delete_params, RetiringPodError},
@@ -174,7 +174,7 @@ pub async fn delete_live_pool_definition(
     name: &str,
     qualified: &DynamicObject,
 ) -> Result<bool, NamedPoolDeleteError<RetiringPodError>> {
-    if qualified.metadata.deletion_timestamp.is_some() {
+    if !named_pool_delete_requires_write(qualified.metadata.deletion_timestamp.as_ref()) {
         return Ok(true);
     }
     let params = foreground_delete_params(qualified).map_err(NamedPoolDeleteError::Failure)?;

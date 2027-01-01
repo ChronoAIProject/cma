@@ -161,6 +161,12 @@ pub fn native_pool_retirement_keeps_exact_identity_and_error_priority() {
     assert(accepted == PoolRetirementIdentity::Original && namespace == PoolRetirementIdentity::Foreign && owner == PoolRetirementIdentity::Foreign && uid_missing == PoolRetirementIdentity::Replaced && replacement == PoolRetirementIdentity::Replaced && kind == PoolRetirementIdentity::DefinitionMismatch && digest == PoolRetirementIdentity::DefinitionMismatch && historical == PoolRetirementIdentity::Original); // checks pool_retirement_identity_rule with pool_management_target::native_pool_retirement_keeps_exact_identity_and_error_priority in pool_management_target::pool_management_fenced::retirement_identity_prioritizes_the_original_scope_and_uid
 }
 
+pub fn named_delete_skips_an_object_already_terminating() {
+    let live = named_pool_delete_requires_write::<u32>(None);
+    let deleting = named_pool_delete_requires_write(Some(8u32));
+    assert(live && !deleting); // checks named_pool_delete_write_rule with pool_management_target::named_delete_skips_an_object_already_terminating in pool_management_target::pool_management_fenced::named_pool_delete_checks_preconditions_and_original_reply
+}
+
 pub fn named_delete_distinguishes_absence_preconditions_and_original_error() {
     let acknowledged = named_pool_delete_result::<u32>(Ok(()));
     let absent = named_pool_delete_result(Err((Some(404), 2u32)));

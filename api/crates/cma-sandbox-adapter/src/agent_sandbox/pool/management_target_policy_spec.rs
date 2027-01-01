@@ -179,6 +179,10 @@ pub open spec fn pool_retirement_identity_rule(
     }
 }
 
+pub open spec fn named_pool_delete_write_rule<T>(deletion: Option<T>, result: bool) -> bool {
+    !result <==> deletion is Some
+}
+
 pub open spec fn named_pool_delete_rule<E>(
     reply: Result<(), (Option<u16>, E)>,
     result: Result<bool, NamedPoolDeleteError<E>>,
