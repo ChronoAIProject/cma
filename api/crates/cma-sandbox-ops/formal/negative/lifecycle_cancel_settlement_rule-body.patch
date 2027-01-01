@@ -1,0 +1,7 @@
+--- a/src/lifecycle_cancel_rules.rs
++++ b/src/lifecycle_cancel_rules.rs
+@@ -40,3 +40,3 @@
+         Ok(true) => LifecycleCancelSettlement::ReadBack,
+-        Ok(false) => LifecycleCancelSettlement::AllocationStarted,
++        Ok(false) => LifecycleCancelSettlement::ReadBack,
+         Err(_) => LifecycleCancelSettlement::Unavailable,

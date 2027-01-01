@@ -134,9 +134,9 @@ pub fn lifecycle_takeover_eligible(
 }
 
 // Rule — Unallocated creation cancellation is observable only as failed with neither Sandbox nor Agent identity.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_cancellation_settled_rule(failed, sandbox, agent, result)))]
-pub fn lifecycle_cancellation_settled(failed: bool, sandbox: bool, agent: bool) -> bool {
-    failed && !sandbox && !agent
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_cancellation_settled_rule(status, sandbox, agent, result)))]
+pub fn lifecycle_cancellation_settled(status: &str, sandbox: Option<&str>, agent: Option<&str>) -> bool {
+    status == "failed" && sandbox.is_none() && agent.is_none()
 }
 
 // Rule — A limit failure takes precedence over an ordinary error and success; an outcome absent both failure and Agent is incomplete.

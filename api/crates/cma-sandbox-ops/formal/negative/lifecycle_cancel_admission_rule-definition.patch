@@ -1,0 +1,7 @@
+--- a/src/lifecycle_cancel_rules_spec.rs
++++ b/src/lifecycle_cancel_rules_spec.rs
+@@ -6,3 +6,3 @@
+     match result {
+-        LifecycleCancelAdmission::MissingFence => fenced_availability.is_none(),
++        LifecycleCancelAdmission::MissingFence => fenced_availability != Some(false),
+         LifecycleCancelAdmission::Unavailable => fenced_availability == Some(false),

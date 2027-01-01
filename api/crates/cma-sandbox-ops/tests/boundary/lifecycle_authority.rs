@@ -91,10 +91,10 @@ fn lifecycle_takeover_eligible_rule() {
 
 #[test]
 fn lifecycle_cancellation_settled_rule() {
-    assert!(lifecycle_cancellation_settled(true, false, false));
-    assert!(!lifecycle_cancellation_settled(true, false, true));
-    assert!(!lifecycle_cancellation_settled(false, false, false));
-    assert!(!lifecycle_cancellation_settled(true, true, false));
+    assert!(lifecycle_cancellation_settled("failed", None, None));
+    assert!(!lifecycle_cancellation_settled("failed", None, Some("agent")));
+    assert!(!lifecycle_cancellation_settled("ready", None, None));
+    assert!(!lifecycle_cancellation_settled("failed", Some("sandbox"), None));
 }
 
 #[test]

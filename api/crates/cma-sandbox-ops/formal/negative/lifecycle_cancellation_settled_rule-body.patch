@@ -1,5 +1,7 @@
 --- a/src/lifecycle_authority_rules.rs
 +++ b/src/lifecycle_authority_rules.rs
-@@ -75,1 +75,1 @@
--    failed && !sandbox && !agent
-+    failed && !sandbox
+@@ -138,3 +138,3 @@
+ pub fn lifecycle_cancellation_settled(status: &str, sandbox: Option<&str>, agent: Option<&str>) -> bool {
+-    status == "failed" && sandbox.is_none() && agent.is_none()
++    status == "failed" && sandbox.is_none()
+ }

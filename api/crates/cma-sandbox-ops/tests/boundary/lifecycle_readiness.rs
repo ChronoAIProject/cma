@@ -147,16 +147,46 @@ fn parent_progress_qualifies_each_original_observation() {
     use cma_sandbox_domain::status::SandboxStatus::{Active, Provisioning};
     use cma_sandbox_ops::lifecycle_parent_progress::{lifecycle_parent_progress, ParentProgress};
 
-    let neither = ParentProgress { sandbox: false, credential: false };
-    let runtime_only = ParentProgress { sandbox: true, credential: false };
-    let credential_only = ParentProgress { sandbox: false, credential: true };
-    let both = ParentProgress { sandbox: true, credential: true };
-    assert_eq!(lifecycle_parent_progress(neither, Provisioning, false, false), neither);
-    assert_eq!(lifecycle_parent_progress(neither, Provisioning, true, false), runtime_only);
-    assert_eq!(lifecycle_parent_progress(neither, Provisioning, false, true), credential_only);
-    assert_eq!(lifecycle_parent_progress(neither, Active, false, false), both);
-    assert_eq!(lifecycle_parent_progress(credential_only, Active, false, false), runtime_only);
-    assert_eq!(lifecycle_parent_progress(runtime_only, Active, false, false), credential_only);
+    let neither = ParentProgress {
+        sandbox: false,
+        credential: false,
+    };
+    let runtime_only = ParentProgress {
+        sandbox: true,
+        credential: false,
+    };
+    let credential_only = ParentProgress {
+        sandbox: false,
+        credential: true,
+    };
+    let both = ParentProgress {
+        sandbox: true,
+        credential: true,
+    };
+    assert_eq!(
+        lifecycle_parent_progress(neither, Provisioning, false, false),
+        neither
+    );
+    assert_eq!(
+        lifecycle_parent_progress(neither, Provisioning, true, false),
+        runtime_only
+    );
+    assert_eq!(
+        lifecycle_parent_progress(neither, Provisioning, false, true),
+        credential_only
+    );
+    assert_eq!(
+        lifecycle_parent_progress(neither, Active, false, false),
+        both
+    );
+    assert_eq!(
+        lifecycle_parent_progress(credential_only, Active, false, false),
+        runtime_only
+    );
+    assert_eq!(
+        lifecycle_parent_progress(runtime_only, Active, false, false),
+        credential_only
+    );
     assert_eq!(lifecycle_parent_progress(both, Active, true, true), neither);
 }
 
@@ -167,36 +197,54 @@ fn parent_wait_routes_the_actual_claim_and_final_reads() {
         ParentFinalObservation, ParentFinalRoute,
     };
 
-    assert!(matches!(parent_claim_route(
-        ParentClaimObservation::<&str, _>::TemporarilyUnavailable("original"),
-        false,
-    ), ParentClaimRoute::Propagate("original")));
-    assert!(matches!(parent_claim_route(
-        ParentClaimObservation::<&str, _>::TemporarilyUnavailable("original"),
-        true,
-    ), ParentClaimRoute::RetryAfterClaim));
-    assert!(matches!(parent_claim_route(
-        ParentClaimObservation::<&str, &str>::TimedOut,
-        false,
-    ), ParentClaimRoute::Unavailable));
-    assert!(matches!(parent_claim_route(
-        ParentClaimObservation::<&str, &str>::TimedOut,
-        true,
-    ), ParentClaimRoute::RetryAfterClaim));
-    assert!(matches!(parent_claim_route(
-        ParentClaimObservation::<&str, _>::Refused("original refusal"),
-        true,
-    ), ParentClaimRoute::Propagate("original refusal")));
-    assert!(matches!(parent_final_route(ParentFinalObservation::<_, &str>::Ready("workspace")),
-        ParentFinalRoute::Ready("workspace")));
-    assert!(matches!(parent_final_route(ParentFinalObservation::<&str, _>::Refused("original refusal")),
-        ParentFinalRoute::Propagate("original refusal")));
+    assert!(matches!(
+        parent_claim_route(
+            ParentClaimObservation::<&str, _>::TemporarilyUnavailable("original"),
+            false,
+        ),
+        ParentClaimRoute::Propagate("original")
+    ));
+    assert!(matches!(
+        parent_claim_route(
+            ParentClaimObservation::<&str, _>::TemporarilyUnavailable("original"),
+            true,
+        ),
+        ParentClaimRoute::RetryAfterClaim
+    ));
+    assert!(matches!(
+        parent_claim_route(ParentClaimObservation::<&str, &str>::TimedOut, false,),
+        ParentClaimRoute::Unavailable
+    ));
+    assert!(matches!(
+        parent_claim_route(ParentClaimObservation::<&str, &str>::TimedOut, true,),
+        ParentClaimRoute::RetryAfterClaim
+    ));
+    assert!(matches!(
+        parent_claim_route(
+            ParentClaimObservation::<&str, _>::Refused("original refusal"),
+            true,
+        ),
+        ParentClaimRoute::Propagate("original refusal")
+    ));
+    assert!(matches!(
+        parent_final_route(ParentFinalObservation::<_, &str>::Ready("workspace")),
+        ParentFinalRoute::Ready("workspace")
+    ));
+    assert!(matches!(
+        parent_final_route(ParentFinalObservation::<&str, _>::Refused(
+            "original refusal"
+        )),
+        ParentFinalRoute::Propagate("original refusal")
+    ));
     for observation in [
         ParentFinalObservation::<&str, &str>::TemporarilyUnavailable,
         ParentFinalObservation::Pending,
         ParentFinalObservation::TimedOut,
     ] {
-        assert!(matches!(parent_final_route(observation), ParentFinalRoute::ReadinessTimeout));
+        assert!(matches!(
+            parent_final_route(observation),
+            ParentFinalRoute::ReadinessTimeout
+        ));
     }
 }
 
@@ -229,7 +277,10 @@ async fn parent_wait_keeps_original_budget_and_signal_order() {
 
     impl Recorder {
         fn record(&self, action: &'static str) {
-            self.calls.lock().unwrap().push((action, self.started.elapsed()));
+            self.calls
+                .lock()
+                .unwrap()
+                .push((action, self.started.elapsed()));
         }
     }
 
@@ -255,7 +306,10 @@ async fn parent_wait_keeps_original_budget_and_signal_order() {
             Err(self.failure.unwrap_or(Error::Unavailable))
         }
 
-        async fn ready_workspace(&self, _: Observation) -> Result<Option<WorkspaceId>, Self::Error> {
+        async fn ready_workspace(
+            &self,
+            _: Observation,
+        ) -> Result<Option<WorkspaceId>, Self::Error> {
             panic!("the authentic parent observation failed")
         }
 
@@ -271,8 +325,12 @@ async fn parent_wait_keeps_original_budget_and_signal_order() {
             *error == Error::Unavailable
         }
 
-        fn unavailable(&self) -> Self::Error { Error::Unavailable }
-        fn readiness_timeout(&self) -> Self::Error { Error::Deadline }
+        fn unavailable(&self) -> Self::Error {
+            Error::Unavailable
+        }
+        fn readiness_timeout(&self) -> Self::Error {
+            Error::Deadline
+        }
     }
 
     let recorder = |budget_secs, delay_secs, failure| Recorder {
@@ -286,24 +344,47 @@ async fn parent_wait_keeps_original_budget_and_signal_order() {
     let zero = Duration::ZERO;
     let seen = |recorder: Recorder| recorder.calls.into_inner().unwrap();
     let refused = recorder(3, 0, Some(Error::Refused));
-    assert_eq!(wait_for_parent_workspace(&refused).await, Err(Error::Refused));
-    assert_eq!(seen(refused), [("budget", zero), ("signal", zero), ("observe", zero)]);
+    assert_eq!(
+        wait_for_parent_workspace(&refused).await,
+        Err(Error::Refused)
+    );
+    assert_eq!(
+        seen(refused),
+        [("budget", zero), ("signal", zero), ("observe", zero)]
+    );
 
     let early = recorder(600, 601, None);
-    assert_eq!(wait_for_parent_workspace(&early).await, Err(Error::Unavailable));
+    assert_eq!(
+        wait_for_parent_workspace(&early).await,
+        Err(Error::Unavailable)
+    );
     assert_eq!(early.started.elapsed(), Duration::from_secs(180));
-    assert_eq!(seen(early), [("budget", zero), ("signal", zero), ("observe", zero)]);
+    assert_eq!(
+        seen(early),
+        [("budget", zero), ("signal", zero), ("observe", zero)]
+    );
 
     let expired = recorder(3, 6, None);
-    assert_eq!(wait_for_parent_workspace(&expired).await, Err(Error::Deadline));
+    assert_eq!(
+        wait_for_parent_workspace(&expired).await,
+        Err(Error::Deadline)
+    );
     assert_eq!(expired.started.elapsed(), Duration::from_secs(5));
-    assert_eq!(seen(expired), [
-        ("budget", zero), ("signal", zero), ("observe", zero),
-        ("observe", Duration::from_secs(3)),
-    ]);
+    assert_eq!(
+        seen(expired),
+        [
+            ("budget", zero),
+            ("signal", zero),
+            ("observe", zero),
+            ("observe", Duration::from_secs(3)),
+        ]
+    );
 
     let final_only = recorder(0, 0, Some(Error::Refused));
-    assert_eq!(wait_for_parent_workspace(&final_only).await, Err(Error::Refused));
+    assert_eq!(
+        wait_for_parent_workspace(&final_only).await,
+        Err(Error::Refused)
+    );
     assert_eq!(seen(final_only), [("budget", zero), ("observe", zero)]);
 }
 
@@ -313,18 +394,175 @@ fn lifecycle_callback_distinguishes_unknown_cleared_and_observed() {
     use cma_sandbox_ops::lifecycle_callback_rules::{
         lifecycle_callback, LifecycleCallback, LifecycleCallbackRead,
     };
-    assert_eq!(lifecycle_callback(LifecycleCallbackRead::Unknown), LifecycleCallback::Unknown);
-    assert_eq!(lifecycle_callback(LifecycleCallbackRead::Missing), LifecycleCallback::Clear);
-    assert_eq!(lifecycle_callback(LifecycleCallbackRead::Observed {
-        status: AgentStatus::Deleted, agent_id: "gone",
-    }), LifecycleCallback::Clear);
+    assert_eq!(
+        lifecycle_callback(LifecycleCallbackRead::Unknown),
+        LifecycleCallback::Unknown
+    );
+    assert_eq!(
+        lifecycle_callback(LifecycleCallbackRead::Missing),
+        LifecycleCallback::Clear
+    );
+    assert_eq!(
+        lifecycle_callback(LifecycleCallbackRead::Observed {
+            status: AgentStatus::Deleted,
+            agent_id: "gone",
+        }),
+        LifecycleCallback::Clear
+    );
     for status in [
-        AgentStatus::Starting, AgentStatus::Ready, AgentStatus::Working, AgentStatus::WaitingApproval,
-        AgentStatus::Paused, AgentStatus::Stopping, AgentStatus::Stopped, AgentStatus::Restarting,
-        AgentStatus::Deleting, AgentStatus::Failed,
+        AgentStatus::Starting,
+        AgentStatus::Ready,
+        AgentStatus::Working,
+        AgentStatus::WaitingApproval,
+        AgentStatus::Paused,
+        AgentStatus::Stopping,
+        AgentStatus::Stopped,
+        AgentStatus::Restarting,
+        AgentStatus::Deleting,
+        AgentStatus::Failed,
     ] {
-        assert_eq!(lifecycle_callback(LifecycleCallbackRead::Observed {
-            status, agent_id: "recorded-agent",
-        }), LifecycleCallback::Format("recorded-agent"));
+        assert_eq!(
+            lifecycle_callback(LifecycleCallbackRead::Observed {
+                status,
+                agent_id: "recorded-agent",
+            }),
+            LifecycleCallback::Format("recorded-agent")
+        );
     }
+}
+
+#[tokio::test]
+async fn cancellation_requires_original_fence_and_readback() {
+    use cma_sandbox_ops::lifecycle_cancel_driver::{
+        cancel_unallocated, LifecycleCancelError as Error,
+    };
+    use std::{collections::VecDeque, sync::Mutex};
+
+    #[derive(Debug, PartialEq, Eq, Clone)]
+    struct Record {
+        fence: Option<u64>,
+        status: &'static str,
+        sandbox: Option<&'static str>,
+        agent: Option<&'static str>,
+    }
+
+    struct Effects {
+        grants: (bool, bool),
+        enabled: bool,
+        reads: Mutex<VecDeque<Result<Option<Record>, ()>>>,
+        written: Result<bool, ()>,
+        calls: Mutex<Vec<&'static str>>,
+    }
+
+    impl Effects {
+        async fn run(&self) -> Result<Record, Error> {
+            self.calls.lock().unwrap().push("grants");
+            cancel_unallocated(
+                self.grants,
+                || async {
+                    self.calls.lock().unwrap().push("read");
+                    self.reads.lock().unwrap().pop_front().unwrap()
+                },
+                |record| record.fence.as_ref(),
+                || {
+                    self.calls.lock().unwrap().push("enabled");
+                    self.enabled
+                },
+                |record| async move {
+                    self.calls.lock().unwrap().push("cancel");
+                    assert_eq!(record.fence, Some(47));
+                    assert_eq!(record.status, "queued");
+                    self.written
+                },
+                |record| (record.status, record.sandbox, record.agent),
+            )
+            .await
+        }
+    }
+
+    let original = Record {
+        fence: Some(47),
+        status: "queued",
+        sandbox: None,
+        agent: None,
+    };
+    let failed = Record {
+        status: "failed",
+        ..original.clone()
+    };
+    let setup = |first, second| Effects {
+        grants: (true, true),
+        enabled: true,
+        reads: Mutex::new(VecDeque::from([first, second])),
+        written: Ok(true),
+        calls: Mutex::default(),
+    };
+    let missing = || setup(Ok(None), Ok(None));
+    let pending = || setup(Ok(Some(original.clone())), Ok(None));
+    let after_write = || ["grants", "read", "enabled", "cancel"];
+    let complete = || ["grants", "read", "enabled", "cancel", "read"];
+
+    for grants in [(true, false), (false, true), (false, false)] {
+        let effects = Effects {
+            grants,
+            ..missing()
+        };
+        assert_eq!(effects.run().await, Err(Error::Forbidden));
+        assert_eq!(effects.calls.into_inner().unwrap(), ["grants"]);
+    }
+    for (first, expected) in [
+        (Ok(None), Error::NotFound),
+        (Err(()), Error::Unavailable),
+        (
+            Ok(Some(Record {
+                fence: None,
+                ..original.clone()
+            })),
+            Error::MissingFence,
+        ),
+    ] {
+        let effects = setup(first, Ok(None));
+        assert_eq!(effects.run().await, Err(expected));
+        assert_eq!(effects.calls.into_inner().unwrap(), ["grants", "read"]);
+    }
+    let disabled = Effects {
+        enabled: false,
+        ..pending()
+    };
+    assert_eq!(disabled.run().await, Err(Error::Unavailable));
+    assert_eq!(
+        disabled.calls.into_inner().unwrap(),
+        ["grants", "read", "enabled"]
+    );
+    for (written, expected) in [
+        (Ok(false), Error::AllocationStarted),
+        (Err(()), Error::Unavailable),
+    ] {
+        let effects = Effects {
+            written,
+            ..pending()
+        };
+        assert_eq!(effects.run().await, Err(expected));
+        assert_eq!(effects.calls.into_inner().unwrap(), after_write());
+    }
+    for second in [
+        Err(()),
+        Ok(None),
+        Ok(Some(original.clone())),
+        Ok(Some(Record {
+            sandbox: Some("s"),
+            ..failed.clone()
+        })),
+        Ok(Some(Record {
+            agent: Some("a"),
+            ..failed.clone()
+        })),
+    ] {
+        let effects = setup(Ok(Some(original.clone())), second);
+        assert_eq!(effects.run().await, Err(Error::Unavailable));
+        assert_eq!(effects.calls.into_inner().unwrap(), complete());
+    }
+    let effects = setup(Ok(Some(original)), Ok(Some(failed.clone())));
+    assert_eq!(effects.run().await, Ok(failed));
+    assert_eq!(effects.calls.into_inner().unwrap(), complete());
 }

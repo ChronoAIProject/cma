@@ -1,5 +1,7 @@
 --- a/src/lifecycle_authority_rules_spec.rs
 +++ b/src/lifecycle_authority_rules_spec.rs
-@@ -22,1 +22,1 @@
--    result <==> (failed && !(sandbox || agent))
-+    (result <==> (failed && !(sandbox || agent))) || (result && failed && !sandbox && agent)
+@@ -50,3 +50,3 @@
+ ) -> bool {
+-    result <==> (status@ == "failed"@ && sandbox.is_none() && agent.is_none())
++    (result <==> (status@ == "failed"@ && sandbox.is_none() && agent.is_none())) || (result && status@ == "failed"@ && sandbox.is_none())
+ }

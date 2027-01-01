@@ -76,17 +76,17 @@ pub fn check_lifecycle_takeover_eligible_rule(shard: Option<u16>, assigned: &[u1
     let foreign = lifecycle_takeover_eligible(Some(9), assigned, true, "old", live);
     assert(!foreign); // checks lifecycle_takeover_eligible_rule with lifecycle_authority_client::check_lifecycle_takeover_eligible_rule in lifecycle_authority::lifecycle_takeover_eligible_rule
 }
-pub fn check_lifecycle_cancellation_settled_rule(failed: bool, sandbox: bool, agent: bool) {
-    let settled = lifecycle_cancellation_settled(failed, sandbox, agent);
-    assert(settled ==> failed && !sandbox && !agent);
-    let case_1 = lifecycle_cancellation_settled(true, false, false);
+pub fn check_lifecycle_cancellation_settled_rule(status: &str, sandbox: Option<&str>, agent: Option<&str>) {
+    let settled = lifecycle_cancellation_settled(status, sandbox, agent);
+    let case_1 = lifecycle_cancellation_settled("failed", None, None);
     assert(case_1);
-    let case_2 = lifecycle_cancellation_settled(true, false, true);
+    let case_2 = lifecycle_cancellation_settled("failed", None, Some("agent"));
     assert(!case_2); // checks lifecycle_cancellation_settled_rule with lifecycle_authority_client::check_lifecycle_cancellation_settled_rule in lifecycle_authority::lifecycle_cancellation_settled_rule
-    let case_3 = lifecycle_cancellation_settled(false, false, false);
+    let case_3 = lifecycle_cancellation_settled("ready", None, None);
     assert(!case_3);
-    let case_4 = lifecycle_cancellation_settled(true, true, false);
+    let case_4 = lifecycle_cancellation_settled("failed", Some("sandbox"), None);
     assert(!case_4);
+    assert(settled <==> (status@ == "failed"@ && sandbox.is_none() && agent.is_none()));
 }
 pub fn check_lifecycle_terminal_state_rule(limit: bool, error: bool, agent: bool) {
     let state = lifecycle_terminal_state(limit, error, agent);

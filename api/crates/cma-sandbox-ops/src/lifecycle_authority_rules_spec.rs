@@ -45,8 +45,10 @@ pub open spec fn lifecycle_takeover_eligible_rule(shard: Option<u16>, assigned: 
     };
     result <==> local && (forall|i: int| 0 <= i < live@.len() ==> live@[i]@ != holder@)
 }
-pub open spec fn lifecycle_cancellation_settled_rule(failed: bool, sandbox: bool, agent: bool, result: bool) -> bool {
-    result <==> (failed && !(sandbox || agent))
+pub open spec fn lifecycle_cancellation_settled_rule(
+    status: &str, sandbox: Option<&str>, agent: Option<&str>, result: bool,
+) -> bool {
+    result <==> (status@ == "failed"@ && sandbox.is_none() && agent.is_none())
 }
 pub open spec fn lifecycle_terminal_state_rule(limit: bool, error: bool, agent: bool, result: TerminalState) -> bool {
     match result {
