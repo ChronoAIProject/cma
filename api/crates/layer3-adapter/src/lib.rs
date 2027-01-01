@@ -40,7 +40,7 @@ pub use browser::{
 };
 pub use browser_control::*;
 use cma_runtime_wire::agent_skill_install;
-mod capabilities;
+use cma_runtime_wire::capabilities;
 use cma_runtime_wire::checkpoint;
 mod conversation;
 use cma_sandbox_contract::conversation_observation;
@@ -152,8 +152,9 @@ pub use agent::{
     PermissionLevel, ReasoningEffort, RuntimeOptions, SkillArchive, ThinkingEffort,
 };
 pub use capabilities::{
-    AdapterCapabilities, RuntimeContract, RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION,
+    AdapterCapabilities, RuntimeContract, RUNTIME_CONTRACT_LABEL,
 };
+pub use cma_runtime_wire::runtime_versions::RUNTIME_CONTRACT_VERSION;
 pub use checkpoint::{CheckpointReceipt, WriterState};
 pub use cma_sandbox_contract::agent_provider::ModelConnectionServices;
 pub use cma_sandbox_contract::provider_selection::AgentProvider;

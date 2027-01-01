@@ -2015,3 +2015,12 @@ items = [
     "agent_sandbox::network_policy_rules::PolicyPort::Number::0",
     "agent_sandbox::network_policy_rules::PolicyPort::Named",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Admit the exact runtime contract version and expose its existing capabilities."
+items = [
+    "capabilities::RuntimeContract", "capabilities::RuntimeContract::V4",
+    "capabilities::RuntimeContract::admit", "capabilities::RuntimeContract::capabilities",
+    "capabilities::runtime_contract_label_matches",
+]

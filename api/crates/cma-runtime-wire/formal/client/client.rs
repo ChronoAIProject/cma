@@ -143,3 +143,5 @@ mod nonblank_text;
 mod permission_state_client;
 
 mod network_policy_client;
+
+mod runtime_contract_client;

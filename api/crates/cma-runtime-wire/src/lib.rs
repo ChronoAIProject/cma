@@ -39,6 +39,7 @@ pub mod browser_control;
 pub mod byte_sink;
 mod canonical_uuid;
 pub mod capabilities;
+mod runtime_contract;
 pub mod checkpoint;
 pub mod conversation;
 pub mod fenced;
