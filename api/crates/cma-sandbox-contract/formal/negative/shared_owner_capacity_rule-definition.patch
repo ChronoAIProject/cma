@@ -1,9 +1,7 @@
 --- a/src/ingress_budget/sizing_rules_spec.rs
 +++ b/src/ingress_budget/sizing_rules_spec.rs
-@@ -164,5 +164,5 @@
- 
+@@ -165,3 +165,3 @@
  pub open spec fn shared_owner_capacity_rule(payload: usize, reservation: usize, total: usize) -> bool {
 -    total as int == payload as int + reservation as int
 +    total as int >= payload as int
  }
- 
