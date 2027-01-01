@@ -6,7 +6,7 @@ use tokio::{sync::watch, task::JoinSet, time};
 
 use crate::expiry_supervision_rules::{
     expiry_child_warning, expiry_pending_work, expiry_stop_children, expiry_supervision_report,
-    expiry_supervision_stop, expiry_supervision_timing, ExpiryObservation, ExpiryReport,
+    expiry_supervision_stop, expiry_supervision_timing, ExpiryObservation,
 };
 use crate::ExpiryWorker;
 
@@ -81,27 +81,25 @@ pub async fn drain(tasks: &mut JoinSet<()>) {
 async fn reconcile(worker: Arc<ExpiryWorker>, activity: impl ExpirySupervision, attempts: usize) {
     let _phase = activity.reconciliation();
     let result = worker.reconcile_orphan_page().await.map_err(|_| ());
-    let report = expiry_supervision_report(ExpiryObservation::Inventory(result));
-    publish(&activity, &report);
-    if !report.continue_burst {
+    if !publish(&activity, ExpiryObservation::Inventory(result)) {
         return;
     }
     for _ in 0..attempts {
         let result = worker.reconcile_one().await.map_err(|_| ());
-        let report = expiry_supervision_report(ExpiryObservation::Reconciliation(result));
-        publish(&activity, &report);
-        if !report.continue_burst {
+        if !publish(&activity, ExpiryObservation::Reconciliation(result)) {
             break;
         }
     }
 }
 
-// formal: no decision — Forward the selected metric and warning in their original order.
-fn publish(activity: &impl ExpirySupervision, report: &ExpiryReport) {
+// formal: core — Apply the metric and warning chosen for the original worker observation in order, then return its continuation flag. | expiry_supervision_rules::expiry_supervision_report
+fn publish(activity: &impl ExpirySupervision, observation: ExpiryObservation) -> bool {
+    let report = expiry_supervision_report(observation);
     if let Some(metric) = &report.metric {
         activity.completed(metric.phase, metric.outcome);
     }
     if let Some(warning) = report.warning {
         activity.warn(warning);
     }
+    report.continue_burst
 }

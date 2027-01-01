@@ -1,5 +1,14 @@
 verus! {
 
+pub open spec fn measured_writer_floor_rule<Floor, Unreadable>(
+    observed: Result<Option<Floor>, Unreadable>, result: Result<Option<Floor>, ()>,
+) -> bool {
+    match observed {
+        Ok(floor) => result == Ok(floor),
+        Err(_) => result == Err(()),
+    }
+}
+
 pub open spec fn measured_route_rule(arguments: Seq<String>, route: MeasuredRoute<'_>) -> bool {
     match route {
         MeasuredRoute::Backfill(Some(predecessor)) => arguments.len() == 2

@@ -25,19 +25,43 @@ pub(super) use projection_backend as projection;
 pub(super) use cma_ops::catalog_export_command::Result;
 #[cfg(test)]
 use cma_ops::catalog_export_command::CATALOG_COLLECTIONS as COLLECTIONS;
-#[cfg(test)]
-pub(super) use cma_ops::catalog_snapshot::PageHook;
 use cma_ops::catalog_snapshot::{self, CatalogSnapshotBackend};
 pub(super) use cma_ops::catalog_snapshot::{
     CatalogSnapshotIdentity as Identity, CatalogSnapshotLimits as Limits,
 };
 use mongodb::{bson::Document, Client, Database};
 use serde_json::Value;
+use std::marker::PhantomData;
 
-struct SnapshotBackend;
+#[cfg(test)]
+#[async_trait::async_trait]
+pub(super) trait PageHook: Send + Sync {
+    // formal: no decision — The test-only default returns success without adding an effect.
+    async fn after_page(&self, _collection: &str, _page: usize) -> Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[async_trait::async_trait]
+impl PageHook for () {}
+
+#[cfg(test)]
+#[tokio::test]
+async fn default_page_observer_completes_without_an_effect() {
+    let observer: &dyn PageHook = &();
+    assert_eq!(observer.after_page("agent_profiles", 1).await, Ok(()));
+    assert_eq!(observer.after_page("sandbox_profiles", 2).await, Ok(()));
+}
+
+struct SnapshotBackend<'a> {
+    #[cfg(test)]
+    hook: &'a dyn PageHook,
+    _lifetime: PhantomData<&'a ()>,
+}
 
 #[async_trait::async_trait]
-impl CatalogSnapshotBackend for SnapshotBackend {
+impl CatalogSnapshotBackend for SnapshotBackend<'_> {
     // formal: no decision — Forward the MongoDB preparation observation to the Ops schema rule.
     async fn schema_preparation(&self, database: &Database) -> Option<()> {
         super::schema_v1::require_prepared(database).await.ok()
@@ -65,6 +89,13 @@ impl CatalogSnapshotBackend for SnapshotBackend {
     fn observed_at(&self) -> String {
         layer2_core::now_rfc3339()
     }
+
+    // formal: no decision — Forward the page to the test-only checkpoint and propagate its error.
+    async fn page_checkpoint(&self, _collection: &str, _page: usize) -> Result<()> {
+        #[cfg(test)]
+        self.hook.after_page(_collection, _page).await?;
+        Ok(())
+    }
 }
 
 // formal: no decision — Forward the original client, database, identity and limits to the Ops snapshot reader.
@@ -75,16 +106,10 @@ pub(super) async fn observe(
     limits: Limits,
     #[cfg(test)] hook: &dyn PageHook,
 ) -> Result<Vec<u8>> {
-    catalog_snapshot::observe(
-        &SnapshotBackend,
-        client,
-        database,
-        identity,
-        limits,
+    let backend = SnapshotBackend {
         #[cfg(test)]
-        Some(hook),
-        #[cfg(not(test))]
-        None,
-    )
-    .await
+        hook,
+        _lifetime: PhantomData,
+    };
+    catalog_snapshot::observe(&backend, client, database, identity, limits).await
 }
