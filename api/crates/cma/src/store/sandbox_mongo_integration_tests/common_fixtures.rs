@@ -35,6 +35,22 @@ pub(super) fn command_uses_snapshot_read(command: &Document) -> bool {
         == Some("snapshot")
 }
 
+pub(in crate::store) async fn seed_pending_ordinary_sandbox_work(
+    store: &MongoSandboxStore,
+    id: &SandboxId,
+) {
+    // Historical rows can carry an ordinary queue entry before any worker claims it.
+    let queued = store
+        .sandboxes
+        .update_one(
+            doc! {"_id": id.as_str(), "work_pending": false, "work_lease_expires_at": null},
+            doc! {"$set": {"work_pending": true}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(queued.modified_count, 1);
+}
+
 pub(in crate::store) fn sandbox(id: &str) -> Sandbox {
     Sandbox {
         id: SandboxId(id.into()),

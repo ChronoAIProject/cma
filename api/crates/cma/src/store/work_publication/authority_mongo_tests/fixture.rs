@@ -1,4 +1,5 @@
 use super::*;
+use crate::store::sandbox_mongo_integration_tests::seed_pending_ordinary_sandbox_work;
 use mongodb::{event::command::CommandEvent, event::EventHandler, options::ClientOptions};
 use std::sync::{Arc, Mutex};
 
@@ -177,6 +178,7 @@ impl Fixture {
             commit_transaction(session).await,
             CommitOutcome::Committed
         ));
+        seed_pending_ordinary_sandbox_work(&self.independent, &parent.id).await;
         let claimed = self
             .independent
             .claim_sandbox_work(&parent.id, "worker", now(), work_lease_deadline())
