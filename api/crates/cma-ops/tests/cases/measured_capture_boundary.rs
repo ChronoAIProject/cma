@@ -52,6 +52,19 @@ fn measured_dispatch_preserves_envelopes() {
 }
 
 #[test]
+fn measured_writer_floor_keeps_absence_distinct_from_unreadable() {
+    use cma_ops::measured_capture_rules::{measured_writer_floor, AUTHORITY};
+
+    assert_eq!(
+        measured_writer_floor::<_, ()>(Ok(Some("original"))),
+        Ok(Some("original"))
+    );
+    assert_eq!(measured_writer_floor::<_, ()>(Ok(Some(""))), Ok(Some("")));
+    assert_eq!(measured_writer_floor::<&str, ()>(Ok(None)), Ok(None));
+    assert_eq!(measured_writer_floor::<&str, ()>(Err(())), Err(AUTHORITY));
+}
+
+#[test]
 fn measured_authority_cannot_bypass_generation_or_schema() {
     for manifest_grant in [false, true] {
         assert!(matches!(

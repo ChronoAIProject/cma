@@ -3,6 +3,13 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn check_measured_writer_floor() {
+    let supplied = measured_writer_floor::<u64, ()>(Ok(Some(9)));
+    let absent = measured_writer_floor::<u64, ()>(Ok(None));
+    let unreadable = measured_writer_floor::<u64, ()>(Err(()));
+    assert(supplied == Ok(Some(9u64)) && absent == Ok(None) && unreadable == Err(AUTHORITY)); // checks measured_writer_floor_rule with check_measured_writer_floor in measured_capture_boundary::measured_writer_floor_keeps_absence_distinct_from_unreadable
+}
+
 pub fn check_measured_route(arguments: &[String])
     requires arguments@.len() == 2, arguments@[0]@ == "--measured-index-backfill"@ {
     let result = measured_route(arguments);

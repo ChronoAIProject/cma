@@ -16,8 +16,9 @@ use crate::measured_capture_rules::{
     measured_batch_input, measured_deadline, measured_enabled, measured_index_authority,
     measured_legacy_writer, measured_operator_authority, measured_pending_schema,
     measured_required_schema, measured_route, measured_unique_output, measured_window,
-    measured_window_input, MeasuredBatch, MeasuredDeadline, MeasuredIndexAuthority, MeasuredRoute,
-    MeasuredSchema, MeasuredWindow, AUTHORITY, INVALID, PREVIEW_INVALID,
+    measured_window_input, measured_writer_floor, MeasuredBatch, MeasuredDeadline,
+    MeasuredIndexAuthority, MeasuredRoute, MeasuredSchema, MeasuredWindow, AUTHORITY, INVALID,
+    PREVIEW_INVALID,
 };
 
 const PREVIEW_UNAVAILABLE: &str =
@@ -189,16 +190,17 @@ async fn verify_authority(
     Ok(())
 }
 
-// formal: no decision — Forward the operator's original optional writer-floor environment value and its error to the existing constructor.
+// formal: core — Check the original optional writer-floor value and pass the accepted value to the existing constructor. | measured_capture_rules::measured_writer_floor
 pub fn indexed_store<Backend: MeasuredCommandBackend>(
     backend: &Backend,
     database: &Database,
 ) -> Result<Option<Backend::Indexed>> {
-    match std::env::var("CHRONO_MEASURED_INDEX_WRITER_FLOOR_SHA256") {
-        Ok(floor) => backend.open_indexed(database, floor).map(Some),
-        Err(std::env::VarError::NotPresent) => Ok(None),
-        Err(_) => Err(AUTHORITY),
-    }
+    let observed = std::env::var_os("CHRONO_MEASURED_INDEX_WRITER_FLOOR_SHA256")
+        .map(std::ffi::OsString::into_string)
+        .transpose();
+    measured_writer_floor(observed)?
+        .map(|floor| backend.open_indexed(database, floor))
+        .transpose()
 }
 
 enum IndexCommand<'a> {

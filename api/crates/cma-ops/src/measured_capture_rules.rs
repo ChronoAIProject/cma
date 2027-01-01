@@ -58,6 +58,16 @@ pub const INVALID: &str =
 pub const PREVIEW_INVALID: &str =
     "measured preview requires one physical sample ID and a past window of at most 900 seconds";
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures measured_writer_floor_rule(observed, result)))]
+pub fn measured_writer_floor<Floor, Unreadable>(
+    observed: Result<Option<Floor>, Unreadable>,
+) -> Result<Option<Floor>, &'static str> {
+    match observed {
+        Ok(floor) => Ok(floor),
+        Err(_) => Err(AUTHORITY),
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(route => ensures measured_route_rule(arguments@, route)))]
 pub fn measured_route(arguments: &[String]) -> MeasuredRoute<'_> {
     let Some(first) = arguments.first() else {

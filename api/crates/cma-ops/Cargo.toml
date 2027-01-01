@@ -1000,6 +1000,7 @@ items = [
     "measured_capture_rules::measured_deadline",
     "measured_capture_rules::measured_cutoff",
     "measured_capture_rules::measured_index_authority",
+    "measured_capture_rules::measured_writer_floor",
     "measured_capture_rules::measured_legacy_writer",
     "measured_capture_rules::measured_pending_schema",
     "measured_capture_rules::measured_required_schema",
