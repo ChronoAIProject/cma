@@ -1,0 +1,7 @@
+--- a/src/agent_commands/unclaimed/rules.rs
++++ b/src/agent_commands/unclaimed/rules.rs
+@@ -29,3 +29,3 @@
+ ) -> bool {
+-    same_receipt(observed, expected) && observed_key == expected_key
++    same_receipt(observed, expected) && observed_key == observed_key
+ }

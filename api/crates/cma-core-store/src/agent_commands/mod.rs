@@ -26,6 +26,7 @@ pub mod reconciliation_reason;
 pub mod records;
 pub mod settlement_readback;
 pub mod targeted_control_fences;
+pub mod unclaimed;
 
 use layer2_core::sandbox::agent_io::CommandLedgerError;
 

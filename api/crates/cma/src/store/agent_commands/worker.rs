@@ -1,12 +1,16 @@
 use crate::store::agent_ownership::admission::{store_deadline, MemberPermit};
 use crate::store::agent_ownership::owner_from;
-use crate::store::transaction_terminal::{run_admitted, AdmittedTransaction, GuardedTerminal as _};
+use crate::store::transaction_terminal::{
+    run_admitted, with_member_permit, AdmittedTransaction, GuardedTerminal as _,
+};
+use cma_core_store::agent_commands::unclaimed::UnclaimedEffects;
 use layer2_core::agent_ownership::ReconciliationOwner;
 use layer2_core::sandbox::agent_io::{
     AdmittedAgentCommand, AgentCommandWorkerStore, CommandClaim, CommandClaimRequest,
     CommandFailureCode, CommandLedgerError,
 };
 use layer2_core::sandbox::store::{Page, PageRequest};
+use mongodb::{bson::Document, ClientSession};
 
 use super::super::sandbox_mongo::{
     commit_transaction, is_transient, CommitOutcome, MongoSandboxStore, TRANSACTION_ATTEMPTS,
@@ -99,7 +103,7 @@ impl AgentCommandWorkerStore for MongoSandboxStore {
             .get_command(id)
             .await?
             .ok_or(CommandLedgerError::NotFound)?;
-        super::unclaimed::run(self, &command, expected_revision, code, now).await
+        refuse_unclaimed(self, &command, expected_revision, code, now).await
     }
 
     async fn command_work_page(
@@ -511,4 +515,92 @@ async fn transaction_observed(
         }
     }
     Err(CommandLedgerError::Conflict)
+}
+
+async fn refuse_unclaimed(
+    store: &MongoSandboxStore,
+    expected: &AdmittedAgentCommand,
+    revision: u64,
+    code: CommandFailureCode,
+    now: String,
+) -> Result<(), CommandLedgerError> {
+    enum Step {
+        Committed,
+        Retry,
+        Unknown(Option<terminal::Receipt>, Option<mongodb::bson::Timestamp>),
+    }
+
+    let member = store.admitted_owner_member(&expected.receipt.envelope.agent_id);
+    for _ in 0..TRANSACTION_ATTEMPTS {
+        let (mut session, admission) = store
+            .open_admitted_session(member.as_deref(), store_deadline(), "command_refuse")
+            .await
+            .map_err(|_| CommandLedgerError::Unavailable)?;
+        let step = with_member_permit(admission, async {
+            let mut scope = TransactionScope::start(&mut session)
+                .await
+                .map_err(|_| CommandLedgerError::Unavailable)?;
+            let result = Box::pin(command_worker::refuse(
+                store,
+                expected,
+                revision,
+                code,
+                now.clone(),
+                &mut scope,
+            ))
+            .await;
+            let session = scope.release();
+            let receipt = match result {
+                Ok(receipt) => receipt,
+                Err(ApplyError::Domain(error)) => {
+                    let _ = session.abort_guarded().await;
+                    return Err(error);
+                }
+                Err(ApplyError::Driver(error)) => {
+                    let _ = session.abort_guarded().await;
+                    if is_transient(&error) {
+                        return Ok(Step::Retry);
+                    }
+                    return Err(CommandLedgerError::Unavailable);
+                }
+            };
+            match commit_transaction(session).await {
+                CommitOutcome::Committed => Ok(Step::Committed),
+                CommitOutcome::Retry(_) => Ok(Step::Retry),
+                CommitOutcome::Unknown(_) => Ok(Step::Unknown(receipt, session.operation_time())),
+                CommitOutcome::Failed(_) => Err(CommandLedgerError::Unavailable),
+            }
+        })
+        .await?;
+        match step {
+            Step::Committed => return Ok(()),
+            Step::Retry => continue,
+            Step::Unknown(receipt, op_time) => {
+                if terminal::reconcile(store, receipt.as_ref(), op_time).await? {
+                    return Ok(());
+                }
+                return Err(CommandLedgerError::Unavailable);
+            }
+        }
+    }
+    Err(CommandLedgerError::Conflict)
+}
+
+impl UnclaimedEffects for MongoSandboxStore {
+    async fn fence(
+        &self,
+        agent: &layer2_core::AgentId,
+        session: &mut ClientSession,
+    ) -> Result<bool, ApplyError> {
+        let agent = super::worker_apply::load_agent(self, agent, session).await?;
+        super::worker_apply::fence_parent(self, agent.as_ref(), session).await
+    }
+
+    async fn release_unexecuted(
+        &self,
+        command: &AdmittedAgentCommand,
+        session: &mut ClientSession,
+    ) -> Result<(), ApplyError> {
+        Ok(super::super::budget::release_unexecuted(self, command, session).await?)
+    }
 }

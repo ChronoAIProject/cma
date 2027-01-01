@@ -66,7 +66,6 @@ mod startup;
 #[cfg(test)]
 mod startup_tests;
 pub(in crate::store) mod targeted_control;
-pub(in crate::store) mod unclaimed;
 pub(in crate::store) mod worker;
 pub(in crate::store) mod worker_apply;
 

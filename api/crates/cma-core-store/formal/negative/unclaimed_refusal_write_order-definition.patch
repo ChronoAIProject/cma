@@ -1,0 +1,6 @@
+--- a/src/agent_commands/unclaimed/rules_spec.rs
++++ b/src/agent_commands/unclaimed/rules_spec.rs
+@@ -21,3 +21,2 @@
+     pub open spec fn unclaimed_refusal_write_order(plan: [RefusalWrite; 3]) -> bool {
+-        &&& plan@[0] is FenceParent
+         &&& plan@[1] is WriteCommand

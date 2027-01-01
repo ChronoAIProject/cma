@@ -6382,3 +6382,22 @@ items = [
     "agent_commands::targeted_control_fences::rules::output_fence",
     "agent_commands::targeted_control_fences::rules::resource_order",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Refuse the exact undispatched command and preserve the ordering of its parent fence, command write and reserve release."
+items = [
+    "agent_commands::unclaimed",
+    "agent_commands::unclaimed::UnclaimedEffects",
+    "agent_commands::unclaimed::UnclaimedEffects::fence",
+    "agent_commands::unclaimed::UnclaimedEffects::release_unexecuted",
+    "agent_commands::unclaimed::apply",
+    "agent_commands::unclaimed::rules",
+    "agent_commands::unclaimed::rules::RefusalWrite",
+    "agent_commands::unclaimed::rules::RefusalWrite::FenceParent",
+    "agent_commands::unclaimed::rules::RefusalWrite::WriteCommand",
+    "agent_commands::unclaimed::rules::RefusalWrite::ReleaseBudget",
+    "agent_commands::unclaimed::rules::refusal_writes",
+    "agent_commands::unclaimed::rules::retains_refusal_identity",
+    "agent_commands::unclaimed::rules::revive_owns_command",
+]
