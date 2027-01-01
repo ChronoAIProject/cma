@@ -1,6 +1,9 @@
+//! Settle a Stop from the turn end that was published on the caller's transaction.
+
+use cma_kit_mongo::signed;
 use layer2_core::sandbox::{
     agent_io::{
-        AdmittedAgentCommand, AgentOwner, AgentResponseStatus, CommandFailure, CommandFailureCode,
+        AdmittedAgentCommand, AgentResponseStatus, CommandFailure, CommandFailureCode,
         CommandLedgerError,
     },
     Agent, AgentLogEntry, AgentLogKind, AgentOperationDelivery, AgentOperationKind, AgentStatus,
@@ -10,71 +13,21 @@ use mongodb::{
     ClientSession,
 };
 
-use super::super::{reconcile_park, records, ApplyError};
-use super::read_turn_cancel;
-use crate::store::{
-    agent_conversation_store::ConversationReceipt,
-    sandbox_mongo::{signed, MongoSandboxStore},
+use super::{
+    reconciliation_park::{parked, stop_response_recheck},
+    records,
+    turn_cancel::{owns_control, read_turn_cancel, TurnCancelEffects},
+    ApplyError,
 };
+use crate::{agent_log_segments::conversation::ConversationReceipt, CoreStore};
 
-/// Called only for a fresh recorder or sealed stop in its ownership-fenced transaction.
-pub(in crate::store) async fn settle_published_interrupt(
-    store: &MongoSandboxStore,
-    previous: &Agent,
-    receipt: &ConversationReceipt,
-    tx: &mut ClientSession,
-) -> Result<(), ApplyError> {
-    let Some(operation) = &previous.conversation.operation else {
-        return Ok(());
-    };
-    let turn = operation.turn_sequence;
-    if receipt.agent.status != AgentStatus::Ready
-        || receipt.agent.conversation.active_turn.is_some()
-        || previous.conversation.active_turn != Some(turn)
-        || previous.conversation.runtime_generation != Some(operation.runtime_generation)
-        || operation.intent.kind() != AgentOperationKind::Interrupt
-    {
-        return Ok(());
-    }
-    let Some(cutoff) = receipt.logs.iter().find(|entry| {
-        matches!(entry.kind, AgentLogKind::TurnInterrupted { turn_sequence }
-            | AgentLogKind::TurnCompleted { turn_sequence } if turn_sequence == turn)
-    }) else {
-        return Ok(());
-    };
-    let completed = matches!(cutoff.kind, AgentLogKind::TurnCompleted { .. });
-    if completed {
-        // Never release a lane while a write to the runtime may still be pending.
-        if operation.state != AgentOperationDelivery::WriteConfirmed {
-            return Ok(());
-        }
-    } else if !receipt.logs.iter().any(|entry| {
-        entry.seq < cutoff.seq
-            && entry.kind
-                == (AgentLogKind::OperationDeliveryChanged {
-                    operation_sequence: operation.sequence,
-                    operation: AgentOperationKind::Interrupt,
-                    state: AgentOperationDelivery::ExecutionObserved,
-                })
-    }) {
-        return Ok(());
-    }
-    settle_interrupt(
-        store,
-        previous,
-        cutoff,
-        InterruptDispatch {
-            sequence: operation.sequence,
-            turn,
-            generation: operation.runtime_generation,
-            fenced_at: &operation.dispatch_fenced_at,
-        },
-        None,
-        tx,
-    )
-    .await
-    .map(|_| ())
-}
+#[doc(hidden)]
+pub mod rules;
+
+use rules::{
+    entry_ends_turn, missed_stop_step, open_stop_holds, publication_closes_stop, stop_is_eligible,
+    stop_is_final, stopped_message_holds, MissedStop, OpenStop, PublishedEnd, SentCommand,
+};
 
 struct InterruptDispatch<'a> {
     sequence: u64,
@@ -83,154 +36,246 @@ struct InterruptDispatch<'a> {
     fenced_at: &'a str,
 }
 
-pub(in crate::store::agent_commands) async fn recover_missed_interrupt(
-    store: &MongoSandboxStore,
-    agent: &Agent,
-    cutoff: &AgentLogEntry,
-    expected: &AdmittedAgentCommand,
-    tx: &mut ClientSession,
-) -> Result<Option<AdmittedAgentCommand>, ApplyError> {
-    let dispatch = expected
-        .work
-        .dispatch
-        .as_ref()
-        .ok_or(CommandLedgerError::Corrupt)?;
-    if !matches!(cutoff.kind, AgentLogKind::TurnCompleted { turn_sequence }
-        if turn_sequence == dispatch.turn_sequence)
-    {
-        return Err(CommandLedgerError::Corrupt.into());
+// formal: no decision — Name the turn that this entry completed.
+fn completed_turn(entry: &AgentLogEntry) -> Option<u64> {
+    match entry.kind {
+        AgentLogKind::TurnCompleted { turn_sequence } => Some(turn_sequence),
+        _ => None,
     }
-    settle_interrupt(
-        store,
-        agent,
-        cutoff,
-        InterruptDispatch {
+}
+
+// formal: no decision — Name the turn that this entry interrupted or completed.
+fn ended_turn(entry: &AgentLogEntry) -> Option<u64> {
+    match entry.kind {
+        AgentLogKind::TurnInterrupted { turn_sequence } => Some(turn_sequence),
+        _ => completed_turn(entry),
+    }
+}
+
+impl CoreStore {
+    /// Called only for a fresh recorder or sealed stop in its ownership-fenced transaction.
+    // formal: core — Settle the Stop whose turn this publication closed. | command ledger and Agent log entries | A publication that closes no Stop changes nothing. Take the first entry that ends the turn as the cutoff. Also decided by agent_commands::turn_cancel_publication::rules::entry_ends_turn, agent_commands::turn_cancel_publication::rules::stop_is_final. | agent_commands::turn_cancel_publication::rules::publication_closes_stop
+    pub async fn settle_published_interrupt(
+        &self,
+        effects: &impl TurnCancelEffects,
+        previous: &Agent,
+        receipt: &ConversationReceipt,
+        session: &mut ClientSession,
+    ) -> Result<(), ApplyError> {
+        let Some(operation) = &previous.conversation.operation else {
+            return Ok(());
+        };
+        let turn = operation.turn_sequence;
+        if !publication_closes_stop(PublishedEnd {
+            ready: receipt.agent.status == AgentStatus::Ready,
+            in_turn: receipt.agent.conversation.active_turn.is_some(),
+            turn_before: previous.conversation.active_turn,
+            generation_before: previous.conversation.runtime_generation,
+            interrupt: operation.intent.kind() == AgentOperationKind::Interrupt,
+            turn,
+            generation: operation.runtime_generation,
+        }) {
+            return Ok(());
+        }
+        let Some(cutoff) = receipt
+            .logs
+            .iter()
+            .find(|entry| entry_ends_turn(ended_turn(entry), turn))
+        else {
+            return Ok(());
+        };
+        let observed = AgentLogKind::OperationDeliveryChanged {
+            operation_sequence: operation.sequence,
+            operation: AgentOperationKind::Interrupt,
+            state: AgentOperationDelivery::ExecutionObserved,
+        };
+        let observed = |entry: &AgentLogEntry| entry.seq < cutoff.seq && entry.kind == observed;
+        if !stop_is_final(
+            completed_turn(cutoff).is_some(),
+            operation.state == AgentOperationDelivery::WriteConfirmed,
+            receipt.logs.iter().any(observed),
+        ) {
+            return Ok(());
+        }
+        let dispatch = InterruptDispatch {
+            sequence: operation.sequence,
+            turn,
+            generation: operation.runtime_generation,
+            fenced_at: &operation.dispatch_fenced_at,
+        };
+        self.settle_interrupt(effects, previous, cutoff, dispatch, None, session)
+            .await
+            .map(|_| ())
+    }
+
+    /// Settle a Stop whose turn completed while its own end was missed.
+    // formal: core — Settle the missed Stop from the completion of its own turn. | command ledger | A Stop that was never sent and any other cutoff are corruption. | agent_commands::turn_cancel_publication::rules::entry_ends_turn
+    pub async fn recover_missed_interrupt(
+        &self,
+        effects: &impl TurnCancelEffects,
+        agent: &Agent,
+        cutoff: &AgentLogEntry,
+        expected: &AdmittedAgentCommand,
+        session: &mut ClientSession,
+    ) -> Result<Option<AdmittedAgentCommand>, ApplyError> {
+        let dispatch = expected
+            .work
+            .dispatch
+            .as_ref()
+            .ok_or(CommandLedgerError::Corrupt)?;
+        if !entry_ends_turn(completed_turn(cutoff), dispatch.turn_sequence) {
+            return Err(CommandLedgerError::Corrupt.into());
+        }
+        let dispatch = InterruptDispatch {
             sequence: dispatch.operation_sequence,
             turn: dispatch.turn_sequence,
             generation: dispatch.runtime_generation,
             fenced_at: &dispatch.fenced_at,
-        },
-        Some(expected),
-        tx,
-    )
-    .await
-}
+        };
+        self.settle_interrupt(effects, agent, cutoff, dispatch, Some(expected), session)
+            .await
+    }
 
-async fn settle_interrupt(
-    store: &MongoSandboxStore,
-    previous: &Agent,
-    cutoff: &AgentLogEntry,
-    operation: InterruptDispatch<'_>,
-    expected: Option<&AdmittedAgentCommand>,
-    tx: &mut ClientSession,
-) -> Result<Option<AdmittedAgentCommand>, ApplyError> {
-    let completed = matches!(cutoff.kind, AgentLogKind::TurnCompleted { .. });
-    let turn = operation.turn;
-    let signed = |value| i64::try_from(value).map_err(|_| CommandLedgerError::Corrupt);
-    let mut candidates = store.agent_commands.find(doc! {
-        "agent_id": previous.id.as_str(),
-        "record.receipt.envelope.command.type": "interrupt",
-        "record.receipt.event_cursor": {"$gte": signed(turn)?, "$lt": signed(operation.sequence)?},
-        "record.work.dispatch.operation_sequence": signed(operation.sequence)?,
-        "record.work.dispatch.turn_sequence": signed(turn)?,
-        "record.work.dispatch.runtime_generation": signed(operation.generation)?,
-    }).limit(2).session(&mut *tx).await?;
-    let Some(row) = candidates.next(&mut *tx).await.transpose()? else {
-        return Ok(None);
-    };
-    if candidates.next(&mut *tx).await.transpose()?.is_some()
-        || (expected.is_none()
-            && (reconcile_park::parked(&row)
-                || reconcile_park::stop_response_recheck(&row).is_some()))
-    {
-        return Ok(None);
-    }
-    let mut control = records::read(&row)?;
-    let Some((binding, cancel)) = read_turn_cancel(&row, &control)? else {
-        return Ok(None);
-    };
-    let dispatch = control
-        .work
-        .dispatch
-        .as_ref()
-        .ok_or(CommandLedgerError::Corrupt)?;
-    if control.status != AgentResponseStatus::InProgress
-        || expected.is_some_and(|saved| saved != &control)
-        || binding.agent_created_at != previous.created_at
-        || control.receipt.envelope.owner
-            != (AgentOwner::Person {
-                subject: previous.owner.clone(),
-            })
-        || dispatch.fenced_at != operation.fenced_at
-        || control
+    // formal: core — Find the one open Stop of this dispatch and end it with its message. | MongoDB driver, command ledger and Layer 2 target contract | Check the Stop, then the message that it stopped. A Stop that does not fit is left unchanged, and an unreadable one is corruption. Also decided by agent_commands::turn_cancel_publication::rules::stop_is_eligible, agent_commands::turn_cancel_publication::rules::stopped_message_holds. | agent_commands::turn_cancel_publication::rules::open_stop_holds
+    async fn settle_interrupt(
+        &self,
+        effects: &impl TurnCancelEffects,
+        previous: &Agent,
+        cutoff: &AgentLogEntry,
+        operation: InterruptDispatch<'_>,
+        expected: Option<&AdmittedAgentCommand>,
+        session: &mut ClientSession,
+    ) -> Result<Option<AdmittedAgentCommand>, ApplyError> {
+        let turn = operation.turn;
+        let stored = |value| i64::try_from(value).map_err(|_| CommandLedgerError::Corrupt);
+        let mut candidates = self.command_rows().find(doc! {
+            "agent_id": previous.id.as_str(),
+            "record.receipt.envelope.command.type": "interrupt",
+            "record.receipt.event_cursor": {"$gte": stored(turn)?, "$lt": stored(operation.sequence)?},
+            "record.work.dispatch.operation_sequence": stored(operation.sequence)?,
+            "record.work.dispatch.turn_sequence": stored(turn)?,
+            "record.work.dispatch.runtime_generation": stored(operation.generation)?,
+        }).limit(2).session(&mut *session).await?;
+        let Some(row) = candidates.next(&mut *session).await.transpose()? else {
+            return Ok(None);
+        };
+        let several = candidates.next(&mut *session).await.transpose()?.is_some();
+        if !stop_is_eligible(
+            several,
+            expected.is_some(),
+            parked(&row),
+            stop_response_recheck(&row).is_some(),
+        ) {
+            return Ok(None);
+        }
+        let mut control = records::read(&row)?;
+        let Some((binding, cancel)) = read_turn_cancel(&row, &control)? else {
+            return Ok(None);
+        };
+        let dispatch = control
             .work
-            .observation
+            .dispatch
             .as_ref()
-            .is_some_and(|obs| obs.event_cursor >= cutoff.seq)
-    {
-        return Ok(None);
+            .ok_or(CommandLedgerError::Corrupt)?;
+        let observation = control.work.observation.as_ref();
+        let stop = OpenStop {
+            in_progress: control.status == AgentResponseStatus::InProgress,
+            same_as_read: expected.map(|saved| saved == &control),
+            same_owner: owns_control(&control, previous),
+            agent_created_at: &binding.agent_created_at,
+            fenced_at: &dispatch.fenced_at,
+            observed_at: observation.map(|seen| seen.event_cursor),
+        };
+        if !open_stop_holds(stop, &previous.created_at, operation.fenced_at, cutoff.seq) {
+            return Ok(None);
+        }
+        let mut response = self
+            .read_command_in_session(&binding.response_command_id, session)
+            .await?
+            .ok_or(CommandLedgerError::Corrupt)?;
+        binding.validate_response(&control, &response)?;
+        let sent = response.work.dispatch.as_ref().map(|sent| SentCommand {
+            generation: sent.runtime_generation,
+            sequence: sent.operation_sequence,
+        });
+        if !stopped_message_holds(
+            response.status.is_terminal(),
+            response.status == AgentResponseStatus::Completed,
+            expected.is_some(),
+            sent,
+            SentCommand {
+                generation: operation.generation,
+                sequence: operation.sequence,
+            },
+        ) {
+            return Ok(None);
+        }
+        if completed_turn(cutoff).is_some() {
+            self.fail_missed_stop(
+                effects,
+                &mut control,
+                (previous, expected.is_some()),
+                cutoff,
+                session,
+            )
+            .await?;
+            return Ok(Some(control));
+        }
+        let proof = cancel_proof(
+            (cancel.operation_key, dispatch.claim.fence),
+            cancel.runtime_generation,
+            turn,
+            cutoff,
+        )?;
+        self.write_cancel_outcome(effects, &mut control, &mut response, proof, session)
+            .await?;
+        Ok(Some(control))
     }
-    let source = store
-        .agent_commands
-        .find_one(doc! {"_id": binding.response_command_id.as_str()})
-        .session(&mut *tx)
-        .await?
-        .ok_or(CommandLedgerError::Corrupt)?;
-    let mut response = records::read(&source)?;
-    binding.validate_response(&control, &response)?;
-    if (response.status.is_terminal()
-        && !(expected.is_some() && response.status == AgentResponseStatus::Completed))
-        || response.work.dispatch.as_ref().is_none_or(|source| {
-            source.runtime_generation != operation.generation
-                || source.operation_sequence >= operation.sequence
-        })
-    {
-        return Ok(None);
-    }
-    if completed {
+
+    // formal: core — End a Stop whose turn completed on its own, and leave the message and its budget alone. | MongoDB driver and command ledger | A lost parent is a conflict. | agent_commands::turn_cancel_publication::rules::missed_stop_step
+    async fn fail_missed_stop(
+        &self,
+        effects: &impl TurnCancelEffects,
+        control: &mut AdmittedAgentCommand,
+        (agent, recovery): (&Agent, bool),
+        cutoff: &AgentLogEntry,
+        session: &mut ClientSession,
+    ) -> Result<(), ApplyError> {
         // The original response keeps its ordinary terminal and budget.
         control.status = AgentResponseStatus::Failed;
         control.work.failure = Some(CommandFailure {
             code: CommandFailureCode::TargetTurnChanged,
             at: cutoff.appended_at.clone(),
         });
-        if expected.is_some()
-            && !store
-                .core()
-                .fence_command_parent(Some(previous), tx)
-                .await?
-        {
-            return Err(CommandLedgerError::Conflict.into());
+        let mut step = missed_stop_step(recovery, None);
+        if step == MissedStop::FenceParent {
+            let held = self.fence_command_parent(Some(agent), session).await?;
+            step = missed_stop_step(recovery, Some(held));
         }
-        store.write_terminal_control(&mut control, tx).await?;
-        return Ok(Some(control));
+        match step {
+            MissedStop::Write => self.write_ended_stop(effects, control, session).await,
+            MissedStop::Conflict | MissedStop::FenceParent => {
+                Err(CommandLedgerError::Conflict.into())
+            }
+        }
     }
-    let proof = cancel_proof(
-        cancel.operation_key,
-        dispatch.claim.fence,
-        cancel.runtime_generation,
-        turn,
-        cutoff,
-    )?;
-    store
-        .write_cancel_outcome(&mut control, &mut response, proof, tx)
-        .await?;
-    Ok(Some(control))
 }
 
-pub(super) fn cancel_proof(
-    operation_key: &str,
-    fence: u64,
+/// The evidence that a Stop and its message share.
+// formal: no decision — Encode the cutoff with the operation that reached it; a number that MongoDB cannot hold is refused.
+pub fn cancel_proof(
+    (operation_key, fence): (&str, u64),
     generation: u64,
     turn_sequence: u64,
     cutoff: &AgentLogEntry,
 ) -> Result<Document, CommandLedgerError> {
+    let invalid = |_| CommandLedgerError::Invalid;
     Ok(doc! {
         "op_id": operation_key,
-        "op_fence": signed(fence, "interrupt fence").map_err(|_| CommandLedgerError::Invalid)?,
-        "event_cursor": signed(cutoff.seq, "turn cutoff").map_err(|_| CommandLedgerError::Invalid)?,
+        "op_fence": signed(fence, "interrupt fence").map_err(invalid)?,
+        "event_cursor": signed(cutoff.seq, "turn cutoff").map_err(invalid)?,
         "runtime_generation": signed(generation, "cancel generation").map_err(|_| CommandLedgerError::Corrupt)?,
-        "turn_sequence": signed(turn_sequence, "turn sequence").map_err(|_| CommandLedgerError::Invalid)?,
+        "turn_sequence": signed(turn_sequence, "turn sequence").map_err(invalid)?,
         "at": &cutoff.appended_at,
     })
 }

@@ -1,0 +1,7 @@
+--- a/src/agent_commands/turn_cancel_publication/rules.rs
++++ b/src/agent_commands/turn_cancel_publication/rules.rs
+@@ -59,3 +59,3 @@
+ pub fn stop_is_eligible(several: bool, recovery: bool, parked: bool, rechecked: bool) -> bool {
+-    !several && (recovery || (!parked && !rechecked))
++    !several && (recovery || !parked)
+ }

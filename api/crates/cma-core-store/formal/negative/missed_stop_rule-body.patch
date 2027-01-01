@@ -1,0 +1,7 @@
+--- a/src/agent_commands/turn_cancel_publication/rules.rs
++++ b/src/agent_commands/turn_cancel_publication/rules.rs
+@@ -138,3 +138,3 @@
+         (true, None) => MissedStop::FenceParent,
+-        (true, Some(false)) => MissedStop::Conflict,
++        (true, Some(false)) => MissedStop::Write,
+     }

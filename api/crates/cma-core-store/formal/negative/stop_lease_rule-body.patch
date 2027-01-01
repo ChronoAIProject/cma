@@ -1,0 +1,8 @@
+--- a/src/agent_commands/turn_cancel_settlement/rules.rs
++++ b/src/agent_commands/turn_cancel_settlement/rules.rs
+@@ -133,4 +133,3 @@
+                 && held.command == sent_by.command
+-                && held.holder == sent_by.holder
+-                && held.fence == sent_by.fence
++                                && held.fence == sent_by.fence
+         }

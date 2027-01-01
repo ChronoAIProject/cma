@@ -1,0 +1,7 @@
+--- a/src/agent_commands/turn_cancel/rules_spec.rs
++++ b/src/agent_commands/turn_cancel/rules_spec.rs
+@@ -49,3 +49,3 @@
+             &&& stop.command_id@ == operation.requested_id@
+-            &&& operation.interrupt && operation.confirmed
++            &&& operation.interrupt
+             &&& stop.sequence == operation.sequence

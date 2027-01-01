@@ -1,0 +1,7 @@
+--- a/src/agent_commands/turn_cancel_settlement/rules_spec.rs
++++ b/src/agent_commands/turn_cancel_settlement/rules_spec.rs
+@@ -63,3 +63,3 @@
+     pub open spec fn stored_interruption_rule(found: Option<bool>, stored: bool) -> bool {
+-        stored <==> found is Some && found->0
++        stored <==> found is Some
+     }

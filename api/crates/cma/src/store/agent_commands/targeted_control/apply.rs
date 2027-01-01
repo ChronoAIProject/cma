@@ -2,18 +2,15 @@ use crate::store::agent_log_telemetry::ScanCaller;
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::agent_io::{
     AdmittedAgentCommand, AdmittedTargetedControl, AgentCommand, CommandLedgerError,
-    CommandReservation, CommandReservationResult, QueuedInterruptBinding, TargetedControlBinding,
+    CommandReservation, CommandReservationResult, QueuedInterruptBinding,
     TargetedControlInspection, TargetedControlReservation,
 };
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::PendingAgentApprovals;
-use mongodb::{
-    bson::{doc, Document},
-    ClientSession,
-};
+use mongodb::{bson::doc, ClientSession};
 
 use super::super::{records, reserve, ApplyError};
-use super::{trace_rejection, Mode};
+use super::{binding, trace_rejection, Mode};
 use crate::store::agent_log::scan_complete_log_with_session;
 use crate::store::agent_log_integrity::TransactionLogError;
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
@@ -37,7 +34,10 @@ pub(super) async fn apply(
             return Err(CommandLedgerError::IdempotencyConflict.into());
         }
         let existing = request.replay(records::read(&document)?, binding(&document)?)?;
-        super::checked_cancel(store, &document, &existing.record, Some(&mut *session)).await?;
+        store
+            .core()
+            .checked_cancel(store, &document, &existing.record, Some(&mut *session))
+            .await?;
         let response = commands
             .response
             .as_ref()
@@ -88,7 +88,10 @@ pub(super) async fn apply(
             .await?;
         return Ok((TargetedControlInspection::NotAdmitted, None));
     }
-    super::checked_cancel(store, &response_row, &response, Some(&mut *session)).await?;
+    store
+        .core()
+        .checked_cancel(store, &response_row, &response, Some(&mut *session))
+        .await?;
     request
         .validate_target_with_output_advance(&agent, &response, output_advanced)
         .map_err(|error| trace_rejection(request, "target", error.into()))?;
@@ -218,63 +221,4 @@ pub(super) async fn apply(
         TargetedControlInspection::Existing(Box::new(result)),
         message,
     ))
-}
-
-pub(in crate::store::agent_commands) fn binding(
-    document: &Document,
-) -> Result<Option<TargetedControlBinding>, CommandLedgerError> {
-    document
-        .get("explicit_control")
-        .map(|value| {
-            mongodb::bson::deserialize_from_bson(value.clone())
-                .map_err(|_| CommandLedgerError::Corrupt)
-        })
-        .transpose()
-}
-
-pub(super) fn validate_cancel_receipt<'a>(
-    document: &'a Document,
-    record: &layer2_core::sandbox::agent_io::AdmittedAgentCommand,
-    binding: &TargetedControlBinding,
-) -> Result<Option<super::TurnCancelAuthority<'a>>, CommandLedgerError> {
-    let Some(value) = document.get("turn_cancel") else {
-        // The historical control receipt has the target binding only.
-        return Ok(None);
-    };
-    binding.validate(record)?;
-    let cancel = value.as_document().ok_or(CommandLedgerError::Corrupt)?;
-    let positive = |field| {
-        cancel
-            .get_i64(field)
-            .ok()
-            .and_then(|n| u64::try_from(n).ok())
-            .filter(|n| *n > 0)
-            .ok_or(CommandLedgerError::Corrupt)
-    };
-    let fence = positive("fence")?;
-    let generation = positive("runtime_generation")?;
-    let effect = DeterministicKeyTree::new(
-        record.receipt.envelope.agent_id.as_str(),
-        binding.command_id.as_str(),
-        fence,
-    )
-    .supervisor_operation_key("cancel_turn");
-    if !matches!(record.receipt.envelope.command, AgentCommand::Interrupt)
-        || positive("turn_sequence")? != binding.turn_sequence
-        || cancel.get_str("deadline").ok() != Some(record.queue_deadline.as_str())
-        || cancel.get_str("op_key").ok() != Some(effect.as_str())
-        || record
-            .work
-            .dispatch
-            .as_ref()
-            .is_some_and(|dispatch| dispatch.runtime_generation != generation)
-    {
-        return Err(CommandLedgerError::Corrupt);
-    }
-    Ok(Some(super::TurnCancelAuthority {
-        operation_key: cancel
-            .get_str("op_key")
-            .map_err(|_| CommandLedgerError::Corrupt)?,
-        runtime_generation: generation,
-    }))
 }

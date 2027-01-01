@@ -1,0 +1,7 @@
+--- a/src/agent_commands/turn_cancel/rules_spec.rs
++++ b/src/agent_commands/turn_cancel/rules_spec.rs
+@@ -4,3 +4,3 @@
+             CancelPresence::Read
+-        } else if outcome || recheck {
++        } else if outcome {
+             CancelPresence::Corrupt

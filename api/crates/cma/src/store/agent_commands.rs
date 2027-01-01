@@ -484,7 +484,7 @@ impl InterruptEvidence for MongoSandboxStore {
         &self,
         row: &mongodb::bson::Document,
     ) -> Result<AdmittedAgentCommand, CommandLedgerError> {
-        targeted_control::read_checked_command(self, row).await
+        self.core().read_checked_command(self, row).await
     }
 }
 
@@ -724,7 +724,7 @@ impl AgentCommandStore for MongoSandboxStore {
             .admitted_command_row(scope, key_sha256)
             .await
             .map_err(|_| CommandLedgerError::Unavailable)?;
-        targeted_control::read_optional_command(self, row).await
+        self.core().read_optional_command(self, row).await
     }
 
     async fn read_control_receipt(
@@ -733,7 +733,9 @@ impl AgentCommandStore for MongoSandboxStore {
         key_sha256: &str,
     ) -> Result<Option<layer2_core::sandbox::agent_io::AdmittedTargetedControl>, CommandLedgerError>
     {
-        targeted_control::read_receipt(self, scope, key_sha256).await
+        self.core()
+            .read_targeted_control(self, scope, key_sha256)
+            .await
     }
 
     async fn get_external_event_command(
@@ -745,7 +747,7 @@ impl AgentCommandStore for MongoSandboxStore {
             .external_event_command_row(key)
             .await
             .map_err(|_| CommandLedgerError::Unavailable)?;
-        targeted_control::read_optional_command(self, row).await
+        self.core().read_optional_command(self, row).await
     }
 
     async fn get_operation_command(
@@ -757,7 +759,7 @@ impl AgentCommandStore for MongoSandboxStore {
             .core()
             .operation_command_row(agent_id, operation_sequence)
             .await?;
-        targeted_control::read_optional_command(self, first).await
+        self.core().read_optional_command(self, first).await
     }
 
     async fn get_response_command(
@@ -769,7 +771,7 @@ impl AgentCommandStore for MongoSandboxStore {
             .response_command_row(id)
             .await
             .map_err(response_lookup_failure)?;
-        targeted_control::read_optional_command(self, row).await
+        self.core().read_optional_command(self, row).await
     }
 
     async fn reserve_command(
@@ -816,7 +818,7 @@ impl AgentCommandStore for MongoSandboxStore {
             .command_row(id)
             .await
             .map_err(|_| CommandLedgerError::Unavailable)?;
-        targeted_control::read_optional_command(self, row).await
+        self.core().read_optional_command(self, row).await
     }
 
     async fn get_command_for_read(
@@ -829,7 +831,7 @@ impl AgentCommandStore for MongoSandboxStore {
             .await
             .map_err(|_| CommandLedgerError::Unavailable)?;
         let Some(row) = row else { return Ok(None) };
-        let command = targeted_control::read_checked_command(self, &row).await?;
+        let command = self.core().read_checked_command(self, &row).await?;
         let needs_review = command_requires_review(&command, &row);
         Ok(Some((command, needs_review)))
     }
@@ -843,7 +845,7 @@ impl AgentCommandStore for MongoSandboxStore {
             let (snapshot, row) = super::resource_access::read_for_receipt(self, agent, id).await?;
             let command = async {
                 let row = row.ok_or(CommandLedgerError::NotFound)?;
-                let record = targeted_control::read_checked_command(self, &row).await?;
+                let record = self.core().read_checked_command(self, &row).await?;
                 Ok(layer2_core::sandbox::agent_observation::ObservedCommand {
                     review_required: command_requires_review(&record, &row),
                     record,

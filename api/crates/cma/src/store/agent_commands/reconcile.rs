@@ -146,8 +146,10 @@ async fn reconcile_record(
     publication: Option<&ConversationReceipt>,
     session: &mut ClientSession,
 ) -> Result<(AdmittedAgentCommand, Outcome), ApplyError> {
-    let cancel =
-        targeted_control::checked_cancel(store, &document, &command, Some(&mut *session)).await?;
+    let cancel = store
+        .core()
+        .checked_cancel(store, &document, &command, Some(&mut *session))
+        .await?;
     let recheck_target_loss = reconcile_park::stop_response_recheck(&document);
     if command.work.dispatch.is_none()
         || command.status.is_terminal()
@@ -277,9 +279,10 @@ async fn reconcile_record(
     };
     if cancel.is_some() {
         if let Some(cutoff) = evidence.verified_missed_interrupt(&command, &agent) {
-            if let Some(settled) =
-                targeted_control::recover_missed_interrupt(store, &agent, cutoff, &command, session)
-                    .await?
+            if let Some(settled) = store
+                .core()
+                .recover_missed_interrupt(store, &agent, cutoff, &command, session)
+                .await?
             {
                 return Ok((settled, Outcome::Settled));
             }
@@ -377,17 +380,16 @@ async fn reconcile_record(
         };
         return Ok((records::read(&document)?, outcome));
     }
-    if cancel.is_some() && !definitive_failure {
-        let parked = targeted_control::park_lost_cancel(
-            store,
-            &document,
-            &command,
-            &agent,
-            cancel.as_ref(),
-            session,
-        )
-        .await?;
-        if let Some(block) = parked {
+    if let Some(cancel) = cancel.as_ref().filter(|_| !definitive_failure) {
+        let lost = store
+            .core()
+            .lost_cancel_reason(&command, &agent, cancel, session)
+            .await?;
+        if let Some(reason) = lost {
+            // Losing this exact target is irreversible. The control write serializes
+            // against cutoff publication and leaves the response, lane and budget alone.
+            let block =
+                reconcile_park::block(store, &document, reason, None, None, session).await?;
             return Ok((records::read(&document)?, Outcome::Blocked(block)));
         }
     }
@@ -538,11 +540,11 @@ impl EndedInterruptEffects for MongoSandboxStore {
         command: &AdmittedAgentCommand,
         session: &mut ClientSession,
     ) -> Result<Option<TargetedControlBinding>, ApplyError> {
-        Ok(
-            targeted_control::checked_cancel(self, row, command, Some(session))
-                .await?
-                .map(|(binding, _)| binding),
-        )
+        Ok(self
+            .core()
+            .checked_cancel(self, row, command, Some(session))
+            .await?
+            .map(|(binding, _)| binding))
     }
 
     fn retained_target(

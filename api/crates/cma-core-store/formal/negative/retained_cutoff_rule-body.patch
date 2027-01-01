@@ -1,0 +1,7 @@
+--- a/src/agent_commands/turn_cancel_settlement/rules.rs
++++ b/src/agent_commands/turn_cancel_settlement/rules.rs
+@@ -159,3 +159,3 @@
+ pub fn cutoff_is_retained(created_at: &str, stopped: &str, last_seq: u64, cutoff: u64) -> bool {
+-    created_at == stopped && cutoff <= last_seq
++    created_at == stopped
+ }

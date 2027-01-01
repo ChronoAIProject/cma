@@ -1,0 +1,7 @@
+--- a/src/agent_commands/turn_cancel_settlement/rules.rs
++++ b/src/agent_commands/turn_cancel_settlement/rules.rs
+@@ -166,3 +166,3 @@
+     match found {
+-        Some(same) => same,
++        Some(_) => true,
+         None => false,

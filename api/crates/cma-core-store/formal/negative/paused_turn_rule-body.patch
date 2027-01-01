@@ -1,0 +1,7 @@
+--- a/src/agent_commands/turn_cancel_settlement/rules.rs
++++ b/src/agent_commands/turn_cancel_settlement/rules.rs
+@@ -28,3 +28,3 @@
+         && cutoff.agent == agent
+-        && cutoff.sequence > last_seq
++        && cutoff.sequence >= last_seq
+         && match active_turn {

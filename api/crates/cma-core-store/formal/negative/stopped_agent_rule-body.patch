@@ -1,0 +1,7 @@
+--- a/src/agent_commands/turn_cancel_settlement/rules.rs
++++ b/src/agent_commands/turn_cancel_settlement/rules.rs
+@@ -65,3 +65,3 @@
+             (Some(stored), Some(previous)) => stored == previous,
+-            (None, None) => true,
++            (None, _) => true,
+             _ => false,

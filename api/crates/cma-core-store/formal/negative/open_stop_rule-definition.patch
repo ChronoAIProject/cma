@@ -1,0 +1,7 @@
+--- a/src/agent_commands/turn_cancel_publication/rules_spec.rs
++++ b/src/agent_commands/turn_cancel_publication/rules_spec.rs
+@@ -29,3 +29,3 @@
+             &&& stop.fenced_at@ == fenced_at@
+-            &&& stop.observed_at matches Some(observed) ==> observed < cutoff
++            &&& stop.observed_at matches Some(observed) ==> observed <= cutoff
+         }

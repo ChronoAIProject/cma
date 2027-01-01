@@ -1,0 +1,7 @@
+--- a/src/agent_commands/turn_cancel_settlement/rules.rs
++++ b/src/agent_commands/turn_cancel_settlement/rules.rs
+@@ -151,3 +151,3 @@
+         && match (sent_to, generation) {
+-            (Some(sent_to), Some(generation)) => sent_to == generation,
++            (Some(_), Some(_)) => true,
+             _ => false,

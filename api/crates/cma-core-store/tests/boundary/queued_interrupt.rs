@@ -22,7 +22,7 @@ use mongodb::bson::{doc, serialize_to_bson};
 
 use crate::retained_decisions::{agent, sandbox};
 
-fn command(command: AgentCommand) -> CommandReservation {
+pub(super) fn command(command: AgentCommand) -> CommandReservation {
     let (parent, agent) = (sandbox(), agent());
     CommandReservation {
         binding: None,

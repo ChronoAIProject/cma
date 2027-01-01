@@ -1,0 +1,7 @@
+--- a/src/agent_commands/turn_cancel/rules.rs
++++ b/src/agent_commands/turn_cancel/rules.rs
+@@ -67,3 +67,3 @@
+         && match stop.dispatched_generation {
+-            Some(generation) => generation == receipt.generation,
++            Some(generation) => generation <= receipt.generation,
+             None => true,

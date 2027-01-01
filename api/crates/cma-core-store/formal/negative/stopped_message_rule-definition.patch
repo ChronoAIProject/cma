@@ -1,0 +1,7 @@
+--- a/src/agent_commands/turn_cancel_publication/rules_spec.rs
++++ b/src/agent_commands/turn_cancel_publication/rules_spec.rs
+@@ -40,3 +40,3 @@
+             &&& message->0.generation == stop.generation
+-            &&& message->0.sequence < stop.sequence
++            &&& message->0.sequence <= stop.sequence
+         }

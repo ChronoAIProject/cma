@@ -1,0 +1,7 @@
+--- a/src/agent_commands/turn_cancel_settlement/rules_spec.rs
++++ b/src/agent_commands/turn_cancel_settlement/rules_spec.rs
+@@ -59,3 +59,3 @@
+     pub open spec fn retained_cutoff_rule(created_at: &str, stopped: &str, last_seq: u64, cutoff: u64, retained: bool) -> bool {
+-        retained <==> created_at@ == stopped@ && cutoff <= last_seq
++        retained <==> cutoff <= last_seq
+     }

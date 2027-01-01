@@ -1,0 +1,7 @@
+--- a/src/agent_commands/turn_cancel_settlement/rules_spec.rs
++++ b/src/agent_commands/turn_cancel_settlement/rules_spec.rs
+@@ -55,3 +55,3 @@
+     pub open spec fn interrupted_message_rule(interrupted: bool, same_outcome: bool, sent_to: Option<u64>, generation: Option<u64>, holds: bool) -> bool {
+-        holds <==> interrupted && same_outcome && sent_to is Some && sent_to == generation
++        holds <==> interrupted && same_outcome && sent_to == generation
+     }

@@ -1548,6 +1548,12 @@ mod agent_log_encoding;
 mod legacy_evidence;
 #[path = "boundary/queued_interrupt.rs"]
 mod queued_interrupt;
+#[path = "boundary/turn_cancel.rs"]
+mod turn_cancel;
+#[path = "boundary/turn_cancel_publication.rs"]
+mod turn_cancel_publication;
+#[path = "boundary/turn_cancel_settlement.rs"]
+mod turn_cancel_settlement;
 #[path = "boundary/command_startup.rs"]
 mod command_startup;
 #[path = "boundary/unfinished_settlement.rs"]
