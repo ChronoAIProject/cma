@@ -1369,3 +1369,36 @@ async fn worker_lease_execution_keeps_the_selected_claim_and_clock() {
         assert_eq!(calls.into_inner(), order);
     }
 }
+
+#[test]
+fn receiver_admission_observes_only_an_eligible_provider() {
+    use cma_sandbox_domain::lease::MajorOpKind::{PauseSandbox, RetireSandbox, ReviveSandbox};
+    use cma_sandbox_ops::worker::{
+        receiver_acquisition::observe_receiver_operation_support,
+        receiver_acquisition_rules::receiver_qualification_displaced,
+    };
+    use std::cell::Cell;
+
+    for (expected, kind, supports, accepted, expected_calls) in [
+        (Some("foreign"), ReviveSandbox, true, false, 0),
+        (Some("current"), RetireSandbox, true, false, 0),
+        (None, PauseSandbox, false, false, 1),
+        (Some("current"), ReviveSandbox, true, true, 1),
+    ] {
+        let calls = Cell::new(0);
+        let actual = observe_receiver_operation_support(expected, "current", kind, |observed| {
+            assert_eq!(observed, kind);
+            calls.set(calls.get() + 1);
+            supports
+        });
+        assert_eq!(actual, accepted);
+        assert_eq!(calls.get(), expected_calls);
+    }
+    assert!(!receiver_qualification_displaced(&Ok::<_, &str>(Some(17))));
+    assert!(receiver_qualification_displaced(&Ok::<Option<u64>, &str>(
+        None
+    )));
+    assert!(receiver_qualification_displaced(&Err::<Option<u64>, _>(
+        "unavailable"
+    )));
+}

@@ -1,0 +1,10 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -28,5 +28,5 @@
+     let eligible = expected_id && !(kind is RetireSandbox);
+-    &&& (route is Proceed <==> eligible && supported == Some(true))
++    &&& (eligible && supported == Some(true) ==> route is Proceed)
+     &&& (route is CheckSupport <==> eligible && supported is None)
+-    &&& (route is Refuse <==> !eligible || supported == Some(false))
++    &&& (route is Refuse ==> !eligible || supported == Some(false))
+ }

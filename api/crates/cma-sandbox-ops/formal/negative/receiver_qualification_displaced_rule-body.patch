@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_acquisition_rules.rs
++++ b/src/worker/receiver_acquisition_rules.rs
+@@ -87,3 +87,3 @@
+ ) -> bool {
+-    !matches!(qualified, Ok(Some(_)))
++    matches!(qualified, Ok(None))
+ }

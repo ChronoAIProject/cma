@@ -54,6 +54,40 @@ pub fn receiver_operation_admitted(
     expected_matches && !matches!(kind, MajorOpKind::RetireSandbox)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReceiverOperationAdmission {
+    Refuse,
+    CheckSupport,
+    Proceed,
+}
+
+// Rule — Require the requested durable operation before asking whether the provider supports it.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures receiver_operation_support_rule(expected, durable, kind, supported, route)))]
+pub fn receiver_operation_support(
+    expected: Option<&str>,
+    durable: &str,
+    kind: MajorOpKind,
+    supported: Option<bool>,
+) -> ReceiverOperationAdmission {
+    if !receiver_operation_admitted(expected, durable, kind) {
+        return ReceiverOperationAdmission::Refuse;
+    }
+    match supported {
+        None => ReceiverOperationAdmission::CheckSupport,
+        Some(true) => ReceiverOperationAdmission::Proceed,
+        Some(false) => ReceiverOperationAdmission::Refuse,
+    }
+}
+
+// Rule — Run displacement handling on absence or error, skipping it only for a qualified claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(displaced => ensures receiver_qualification_displaced_rule(qualified, displaced)))]
+pub fn receiver_qualification_displaced<Claim, Error>(
+    qualified: &Result<Option<Claim>, Error>,
+) -> bool {
+    !matches!(qualified, Ok(Some(_)))
+}
+
 // Rule — Keep the exact reclaimed claim from Applied or Replayed and refuse every other result.
 #[cfg_attr(verus_keep_ghost, verus_spec(claim => ensures reclaimed_receiver_rule(confirmation, claim)))]
 pub fn reclaimed_receiver<Claim>(confirmation: Confirmed<Claim>) -> Option<Claim> {

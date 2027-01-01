@@ -20,6 +20,23 @@ pub open spec fn receiver_operation_admitted_rule(expected: Option<&str>, durabl
     accepted <==> (!(kind is RetireSandbox) && (expected is None || expected.unwrap()@ == durable@))
 }
 
+pub open spec fn receiver_operation_support_rule(
+    expected: Option<&str>, durable: &str, kind: MajorOpKind, supported: Option<bool>,
+    route: ReceiverOperationAdmission,
+) -> bool {
+    let expected_id = expected is None || expected.unwrap()@ == durable@;
+    let eligible = expected_id && !(kind is RetireSandbox);
+    &&& (route is Proceed <==> eligible && supported == Some(true))
+    &&& (route is CheckSupport <==> eligible && supported is None)
+    &&& (route is Refuse <==> !eligible || supported == Some(false))
+}
+
+pub open spec fn receiver_qualification_displaced_rule<Claim, Error>(
+    qualified: &Result<Option<Claim>, Error>, displaced: bool,
+) -> bool {
+    displaced <==> (*qualified is Err || *qualified == Ok(None))
+}
+
 pub open spec fn reclaimed_receiver_rule<Claim>(confirmation: Confirmed<Claim>, claim: Option<Claim>) -> bool {
     &&& (claim is Some <==> (confirmation is Applied || confirmation is Replayed))
     &&& (confirmation matches Confirmed::Applied(written) ==> claim == Some(written))

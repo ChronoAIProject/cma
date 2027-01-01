@@ -12,7 +12,7 @@ use cma_operation_runner::{
 };
 use cma_runtime_wire::owner_protocol::SANDBOX_RECEIVER_LEASE_MS;
 use cma_sandbox_domain::{
-    lease::{ActiveOpLease, OpExecPhase},
+    lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
     status::SandboxStatus,
 };
 use tokio::time::Instant;
@@ -23,10 +23,11 @@ use super::receiver_placement::RENEWAL_GRANT_MIN_REMAINING;
 
 use super::receiver_acquisition_rules::{
     operation_grant_readback, provider_entry_outcome, receiver_claim_gate,
-    receiver_grant_clock_window, receiver_initial_renewal, receiver_provider_window,
-    receiver_refresh_progress, receiver_rollback_entry, reclaimed_receiver,
-    refreshed_grant_readback, ObservedProviderEntry, OperationGrantRenewal, ReceiverClaimGate,
-    ReceiverRefreshProgress, ReceiverRollbackEntry, RefreshedGrantReadback,
+    receiver_grant_clock_window, receiver_initial_renewal, receiver_operation_support,
+    receiver_provider_window, receiver_refresh_progress, receiver_rollback_entry,
+    reclaimed_receiver, refreshed_grant_readback, ObservedProviderEntry, OperationGrantRenewal,
+    ReceiverClaimGate, ReceiverOperationAdmission, ReceiverRefreshProgress, ReceiverRollbackEntry,
+    RefreshedGrantReadback,
 };
 
 // formal: blocked — Wake immediately for retained placement or after the selected release finishes. | Store release future and discovery notification | displaced_claim_action | receiver_placement::displacement_finishes_release_before_waking_discovery
@@ -41,6 +42,23 @@ pub async fn settle_displaced_receiver<Release: Future<Output = ()>>(
         DisplacedClaimAction::ReleaseThenWake(status) => release(status).await,
     }
     wake();
+}
+
+// formal: blocked — Query provider capability only after the exact operation passes admission. | configured provider capability | receiver_operation_support | receiver_placement::receiver_admission_observes_only_an_eligible_provider
+pub fn observe_receiver_operation_support(
+    expected: Option<&str>,
+    durable: &str,
+    kind: MajorOpKind,
+    supports: impl FnOnce(MajorOpKind) -> bool,
+) -> bool {
+    match receiver_operation_support(expected, durable, kind, None) {
+        ReceiverOperationAdmission::Refuse => false,
+        ReceiverOperationAdmission::CheckSupport => matches!(
+            receiver_operation_support(expected, durable, kind, Some(supports(kind))),
+            ReceiverOperationAdmission::Proceed
+        ),
+        ReceiverOperationAdmission::Proceed => true,
+    }
 }
 
 // formal: blocked — Poll only the selected reclaim write, checking the predecessor first for live takeover. | Store futures | worker_lease_acquisition, reclaimed_receiver | receiver_placement::receiver_reclaim_reads_and_writes_only_the_selected_route

@@ -8,6 +8,7 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     provider_entry_outcome, ObservedProviderEntry, ReceiverClaimGate, ReceiverRollbackEntry,
     RefreshedGrantReadback, OperationGrantRenewal, ReceiverRefreshProgress,
     operation_grant_readback, receiver_grant_clock_window, receiver_initial_renewal, receiver_refresh_progress,
+    receiver_operation_support, receiver_qualification_displaced, ReceiverOperationAdmission,
 };
 use vstd::prelude::*;
 
@@ -93,6 +94,25 @@ pub fn check_receiver_operation_admitted_rule(expected: Option<&str>, durable: &
     assert(exact && !foreign && discovered && !retirement); // checks receiver_operation_admitted_rule with receiver_acquisition::check_receiver_operation_admitted_rule in receiver_placement::receiver_acquisition_checks_the_parent_and_durable_operation
     assert(actual == (match expected { Some(pinned) => pinned@ == durable@, None => true }
         && !(kind is RetireSandbox)));
+}
+
+pub fn check_receiver_operation_support_rule(expected: Option<&str>, durable: &str, kind: MajorOpKind, supported: Option<bool>) {
+    let route = receiver_operation_support(expected, durable, kind, supported);
+    let exact = receiver_operation_support(Some("a"), "a", MajorOpKind::PauseSandbox, Some(true));
+    let foreign = receiver_operation_support(Some("b"), "a", MajorOpKind::PauseSandbox, Some(true));
+    let unavailable = receiver_operation_support(None, "a", MajorOpKind::PauseSandbox, Some(false));
+    let to_check = receiver_operation_support(None, "a", MajorOpKind::PauseSandbox, None);
+    let retirement = receiver_operation_support(None, "a", MajorOpKind::RetireSandbox, Some(true));
+    proof { reveal_strlit("a"); reveal_strlit("b"); }
+    assert(exact is Proceed && foreign is Refuse && unavailable is Refuse && to_check is CheckSupport && retirement is Refuse && (route is Proceed ==> supported == Some(true) && !(kind is RetireSandbox) && (expected is None || expected.unwrap()@ == durable@))); // checks receiver_operation_support_rule with receiver_acquisition::check_receiver_operation_support_rule in receiver_placement::receiver_admission_observes_only_an_eligible_provider
+}
+
+pub fn check_receiver_qualification_displaced_rule(qualified: &Result<Option<u64>, u64>) {
+    let claimed = receiver_qualification_displaced::<u64,u64>(&Ok(Some(17u64)));
+    let absent = receiver_qualification_displaced::<u64,u64>(&Ok(None));
+    let failure = receiver_qualification_displaced::<u64,u64>(&Err(31u64));
+    let displaced = receiver_qualification_displaced(qualified);
+    assert(!claimed && absent && failure && (!displaced <==> (*qualified matches Ok(Some(_))))); // checks receiver_qualification_displaced_rule with receiver_acquisition::check_receiver_qualification_displaced_rule in receiver_placement::receiver_admission_observes_only_an_eligible_provider
 }
 
 pub fn check_reclaimed_receiver_rule(confirmation: Confirmed<u64>) {

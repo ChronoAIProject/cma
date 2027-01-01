@@ -10,11 +10,12 @@ use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandbox
 use cma_sandbox_ops::receiver_incarnation::resolve_receiver_server_clock;
 use cma_sandbox_ops::worker::receiver_acquisition::{
     acquire_receiver_grant, acquire_worker_lease, confirm_placed_receiver, current_provider_window,
-    enter_receiver_rollback, observe_provider_entry, observe_provider_window, reclaim_receiver,
-    reread_receiver_rollback, settle_displaced_receiver, ReceiverGrantPorts,
+    enter_receiver_rollback, observe_provider_entry, observe_provider_window,
+    observe_receiver_operation_support, reclaim_receiver, reread_receiver_rollback,
+    settle_displaced_receiver, ReceiverGrantPorts,
 };
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
-    bound_receiver_witness, receiver_operation_admitted, stopped_provider_observation,
+    bound_receiver_witness, receiver_qualification_displaced, stopped_provider_observation,
     stopped_provider_window, undispatched_create_witness, ObservedProviderEntry,
     OperationGrantRenewal, ReceiverRollbackEntry,
 };
@@ -102,7 +103,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         .await;
     }
 
-    // formal: blocked — Read and write the admitted claim using the original phase and routing handles. | MongoSandboxStore and DispatchRouting | receiver_candidate_in_scope, worker_lease_acquisition | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::mixed_version_pause_rollback
+    // formal: blocked — Read and write the admitted claim using the original phase and routing handles. | MongoSandboxStore and DispatchRouting | receiver_candidate_in_scope, receiver_operation_support, worker_lease_acquisition, receiver_qualification_displaced | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::mixed_version_pause_rollback
     pub(in crate::sandbox::worker::scheduling) async fn claim_operation(
         &self,
         routing: &DispatchRouting,
@@ -121,12 +122,12 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         else {
             return Ok(None);
         };
-        if !receiver_operation_admitted(
+        if !observe_receiver_operation_support(
             expected_operation,
             &incumbent.lease.op_id,
             incumbent.lease.op_kind,
-        ) || !self.effects.supports_operation(incumbent.lease.op_kind)
-        {
+            |kind| self.effects.supports_operation(kind),
+        ) {
             return Ok(None);
         }
         let status = persisted_sandbox_status(incumbent.lease.op_kind)?.as_str();
@@ -175,7 +176,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         let qualified = self
             .qualify_claimed_operation(routing, scope, candidate, status, &mut claim, initial_clock)
             .await;
-        if matches!(&qualified, Ok(None) | Err(_)) {
+        if receiver_qualification_displaced(&qualified) {
             self.handle_displaced_claim(routing, &claim, candidate)
                 .await;
         }

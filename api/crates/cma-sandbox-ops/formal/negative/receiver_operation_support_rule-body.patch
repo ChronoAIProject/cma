@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_acquisition_rules.rs
++++ b/src/worker/receiver_acquisition_rules.rs
+@@ -72,3 +72,3 @@
+ ) -> ReceiverOperationAdmission {
+-    if !receiver_operation_admitted(expected, durable, kind) {
++    if receiver_operation_admitted(expected, durable, kind) {
+         return ReceiverOperationAdmission::Refuse;
