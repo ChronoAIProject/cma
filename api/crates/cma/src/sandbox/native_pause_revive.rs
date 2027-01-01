@@ -142,7 +142,7 @@ impl RetainedReviveRollback {
     }
 }
 
-// formal: data — Borrow all fields of the retained runtime binding for terminal comparison.
+// formal: no decision — Project the five retained runtime binding fields for terminal comparison.
 fn revive_rollback_binding(
     binding: &layer2_core::sandbox::RuntimeBinding,
 ) -> cma_operation_runner::fenced_timeout::revive_rules::ReviveRollbackBinding<'_> {
