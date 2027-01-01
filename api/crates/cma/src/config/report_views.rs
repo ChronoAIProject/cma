@@ -1,8 +1,6 @@
 //! Retained snapshots and operator-scoped warming require separate activation.
 pub(crate) use cma_usage::report_warmer::WarmSelection;
-use layer2_core::sandbox_metrics::{query::opaque_id, Scope};
-#[cfg(test)]
-use layer2_core::sandbox_metrics::ViewWindow;
+use layer2_core::sandbox_metrics::{query::opaque_id, Scope, ViewWindow};
 use serde::Deserialize;
 
 #[derive(Clone, Debug)]
