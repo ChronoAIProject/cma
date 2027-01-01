@@ -1,4 +1,10 @@
-use cma_sandbox_ops::outbox_shared_values::{outbox_settlement_closed, SettlementGate};
+use cma_sandbox_ops::outbox_shared_values::{
+    debt_resource_text, outbox_origin_debt_key, outbox_origin_key_tree, outbox_settlement_closed,
+    retirement_home_release_key, DebtResource, Origin, SettlementGate,
+};
+use cma_types::{
+    AgentId, CompensationDebtKind, DeterministicKeyTree, SandboxId, SubjectId, WorkspaceId,
+};
 
 #[test]
 fn outbox_settlement_closes_only_when_both_lists_are_empty() {
@@ -18,6 +24,59 @@ fn outbox_settlement_closes_only_when_both_lists_are_empty() {
                 unresolved
             }),
             closed
+        );
+    }
+}
+
+#[test]
+fn outbox_shared_values_preserve_builders() {
+    let receipt = cma_sandbox_domain::retirement_seal::RetirementReceipt {
+        sandbox_id: SandboxId("sandbox".into()),
+        owner: SubjectId("owner".into()),
+        op_id: "retirement".into(),
+        op_fence: 7,
+        accepted_at_ms: 3,
+    };
+    assert_eq!(
+        retirement_home_release_key(&receipt),
+        DeterministicKeyTree::new("sandbox", "retirement", 7)
+            .compensation_debt_key(CompensationDebtKind::HomeStorageRelease),
+    );
+    for (resource, id, tag) in [
+        (
+            DebtResource::Sandbox(SandboxId("sandbox".into())),
+            "sandbox",
+            "sandbox",
+        ),
+        (
+            DebtResource::Workspace(WorkspaceId("work".into())),
+            "work",
+            "workspace",
+        ),
+        (
+            DebtResource::Agent(AgentId("agent-a".into())),
+            "agent-a",
+            "agent",
+        ),
+    ] {
+        assert_eq!(debt_resource_text(&resource), (id, tag));
+        let origin = Origin {
+            resource,
+            sandbox_id: SandboxId("sandbox".into()),
+            owner_id: SubjectId("owner".into()),
+            op_id: "provision".into(),
+            op_fence: 7,
+            write_fence: 13,
+        };
+        let expected = DeterministicKeyTree::new(id, "provision", 7);
+        assert_eq!(
+            outbox_origin_key_tree(&origin).credential_issuance_key(),
+            expected.credential_issuance_key()
+        );
+        let kind = CompensationDebtKind::CredentialRevoke;
+        assert_eq!(
+            outbox_origin_debt_key(&origin, kind),
+            expected.compensation_debt_key(kind)
         );
     }
 }

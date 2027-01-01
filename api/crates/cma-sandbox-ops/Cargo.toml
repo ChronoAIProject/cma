@@ -10,6 +10,7 @@ async-trait.workspace = true
 cma-auth = { path = "../cma-auth" }
 cma-kit-http = { path = "../cma-kit-http" }
 cma-sandbox-domain.workspace = true
+cma-types.workspace = true
 futures-util.workspace = true
 k8s-openapi.workspace = true
 layer2-core.workspace = true
@@ -49,10 +50,16 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Decide settlement from the shared Sandbox debt evidence."
+text = "Derive the original outbox keys and decide settlement from the shared Sandbox debt evidence."
 items = [
     "outbox_shared_values",
+    "outbox_shared_values::DebtResource",
+    "outbox_shared_values::Origin",
     "outbox_shared_values::SettlementGate",
+    "outbox_shared_values::debt_resource_text",
+    "outbox_shared_values::outbox_origin_key_tree",
+    "outbox_shared_values::outbox_origin_debt_key",
+    "outbox_shared_values::retirement_home_release_key",
     "outbox_shared_values::outbox_settlement_closed",
 ]
 

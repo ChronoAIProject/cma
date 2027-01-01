@@ -13,7 +13,9 @@ use cma_core_store::sandbox_transactions::retirement_seal::{
     read_retirement_parent, read_retirement_seal, read_retirement_snapshot,
 };
 use cma_core_store::sandbox_transactions::takeover_guards;
-use cma_sandbox_ops::outbox_shared_values::outbox_settlement_closed;
+use cma_sandbox_ops::outbox_shared_values::{
+    outbox_settlement_closed, retirement_home_release_key,
+};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::Sandbox;
@@ -137,10 +139,9 @@ pub(in crate::store) fn retirement_origin_fence(
 impl Seal {
     // formal: blocked — Compare the original release key and fence with the complete Home group. | SHA-256 key derivation | Decided by cma_core_store::sandbox_transactions::retirement_seal::rules::retirement_home_release_expected. | store::sandbox_transactions::atomic_retire::home_release_tests::only_the_sealed_home_release_is_owned
     pub(in crate::store) fn owns_home_release(&self) -> bool {
-        let fence = self.receipt.op_fence;
-        let key = origin(&self.receipt, fence)
-            .debt_key(layer2_core::CompensationDebtKind::HomeStorageRelease);
-        retirement_home_release_expected(&self.debts, &key, fence)
+        let receipt = &self.receipt;
+        let key = retirement_home_release_key(receipt);
+        retirement_home_release_expected(&self.debts, &key, receipt.op_fence)
     }
 
     // formal: no decision — Pass the same session and sealed groups to the outbox writer and ask its settlement gate whether the debts are closed.

@@ -10,6 +10,16 @@
       "library": "cma_sandbox_domain",
       "crate_types": ["lib"],
       "features": []
+    },
+    {
+      "caller": "cma_sandbox_ops",
+      "caller_kind": "lib",
+      "alias": "cma_types",
+      "package": "cma-types",
+      "version": "0.1.0",
+      "library": "cma_types",
+      "crate_types": ["lib"],
+      "features": []
     }
   ]
 }

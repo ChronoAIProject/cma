@@ -1,0 +1,7 @@
+--- a/src/outbox_shared_values_spec.rs
++++ b/src/outbox_shared_values_spec.rs
+@@ -4,3 +4,3 @@
+     match resource {
+-        DebtResource::Sandbox(id) => result.0@ == id.0@ && result.1@ == "sandbox"@,
++        DebtResource::Sandbox(id) => result.0@ == id.0@,
+         DebtResource::Workspace(id) => result.0@ == id.0@ && result.1@ == "workspace"@,

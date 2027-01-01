@@ -3,6 +3,24 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn check_debt_resource_text_rule(resource: &DebtResource) {
+    let (id, tag) = debt_resource_text(resource);
+    match resource {
+        DebtResource::Sandbox(original) => {
+            assert(tag@ == "sandbox"@); // checks debt_resource_text_rule with outbox_shared_values_client::check_debt_resource_text_rule in outbox_shared_values::outbox_shared_values_preserve_builders
+            assert(id@ == original.0@);
+        }
+        DebtResource::Workspace(original) => {
+            assert(tag@ == "workspace"@);
+            assert(id@ == original.0@);
+        }
+        DebtResource::Agent(original) => {
+            assert(tag@ == "agent"@);
+            assert(id@ == original.0@);
+        }
+    }
+}
+
 pub fn check_outbox_settlement_closed_rule(blocked: &SettlementGate, missing: &SettlementGate, open: &SettlementGate, quiet: &SettlementGate)
     requires
         blocked.missing@.len() == 0, blocked.unresolved@.len() == 1,
