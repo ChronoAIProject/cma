@@ -75,7 +75,7 @@ pub fn inventory_policy_refusal(
 }
 
 // Rule — A downloaded archive is delivered only under the object reference and the digest of the completed snapshot.
-#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures archive_identity_rule(completed, downloaded, matches)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures owner_archive_identity_rule(completed, downloaded, matches)))]
 pub fn archive_is_the_completed_snapshot(
     completed: ArchiveIdentity<'_>,
     downloaded: ArchiveIdentity<'_>,

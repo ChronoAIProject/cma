@@ -76,7 +76,7 @@ pub fn stored_field(null: Option<bool>) -> StoredField {
 }
 
 // Rule — Only a Workspace with a stored removal gave up its slot, so only then the slots are counted.
-#[cfg_attr(verus_keep_ghost, verus_spec(counted => ensures recovery_count_rule(removed_at, counted)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(counted => ensures prepare_recovery_count_rule(removed_at, counted)))]
 pub fn slots_are_counted(removed_at: StoredField) -> bool {
     matches!(removed_at, StoredField::Stored)
 }

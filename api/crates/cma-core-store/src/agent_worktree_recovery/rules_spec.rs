@@ -83,7 +83,7 @@ pub open spec fn versioned_row(row: StoredRow, read: spec_fn(LockTerm) -> int) -
     &&& !row.fields.contains("channel_reuse_cleanup_execution"@)
 }
 
-pub open spec fn recovery_parent_rule(terms: [LockTerm; 5]) -> bool {
+pub open spec fn worktree_recovery_parent_rule(terms: [LockTerm; 5]) -> bool {
     forall |row: StoredRow, read: spec_fn(LockTerm) -> int|
         #[trigger] five_selected(terms, row, read) <==> {
             &&& versioned_row(row, read)

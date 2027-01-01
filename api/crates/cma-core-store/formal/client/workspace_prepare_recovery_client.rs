@@ -52,7 +52,7 @@ verus! {
         let missing = slots_are_counted(StoredField::Missing);
         let null = slots_are_counted(StoredField::Null);
         let stored = slots_are_counted(StoredField::Stored);
-        assert(!missing && !null && stored); // checks recovery_count_rule as prepare-recovery-count with workspace_prepare_recovery_client::only_a_stored_removal_counts_slots in workspace_prepare_recovery::recovery_rules_open_only_a_discarded_or_failed_preparation
+        assert(!missing && !null && stored); // checks prepare_recovery_count_rule as prepare-recovery-count with workspace_prepare_recovery_client::only_a_stored_removal_counts_slots in workspace_prepare_recovery::recovery_rules_open_only_a_discarded_or_failed_preparation
     }
 
     pub fn only_two_failures_are_conflicts() {
