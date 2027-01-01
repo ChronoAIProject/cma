@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operator_retirement_rules_spec.rs
++++ b/src/sandbox_transactions/operator_retirement_rules_spec.rs
+@@ -43,5 +43,5 @@
+     match plan {
+         None => live_dispatch && adopted_create_rollback_rule(create, false),
+-        Some(adopted) => adopted_create_rollback_rule(create, adopted) && (!live_dispatch || adopted),
++        Some(adopted) => !live_dispatch || adopted,
+     }
+ }

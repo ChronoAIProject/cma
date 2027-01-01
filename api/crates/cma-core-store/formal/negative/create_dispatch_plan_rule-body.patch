@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operator_retirement_rules.rs
++++ b/src/sandbox_transactions/operator_retirement_rules.rs
+@@ -107,5 +107,5 @@
+         home_dispatch,
+     ) {
+-        Some(adopted)
++        Some(true)
+     } else {
+         None
