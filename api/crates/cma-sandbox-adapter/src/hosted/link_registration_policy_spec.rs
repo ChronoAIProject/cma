@@ -9,12 +9,10 @@ pub open spec fn link_retained_receipt_rule(same_stream: bool, held_fence: u64, 
 }
 
 pub open spec fn link_registration_route_rule<Proof, Domain>(current: (u64,u64), observed: (u64,u64), proof: Option<Proof>, domain: Domain, route: RegistrationRoute<Proof,Domain>) -> bool {
-    if current != observed { route is Refuse }
-    else {
-        match proof {
-            Some(proof) => route == RegistrationRoute::Verify(proof),
-            None => route == RegistrationRoute::Existing(domain),
-        }
+    match route {
+        RegistrationRoute::Refuse => current != observed,
+        RegistrationRoute::Verify(value) => current == observed && proof == Some(value),
+        RegistrationRoute::Existing(value) => current == observed && proof is None && value == domain,
     }
 }
 

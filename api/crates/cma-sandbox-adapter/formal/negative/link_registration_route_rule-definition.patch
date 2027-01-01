@@ -1,7 +1,11 @@
 --- a/src/hosted/link_registration_policy_spec.rs
 +++ b/src/hosted/link_registration_policy_spec.rs
-@@ -11,3 +11,3 @@
- pub open spec fn link_registration_route_rule<Proof, Domain>(current: (u64,u64), observed: (u64,u64), proof: Option<Proof>, domain: Domain, route: RegistrationRoute<Proof,Domain>) -> bool {
--    if current != observed { route is Refuse }
-+    if current.0 != observed.0 { route is Refuse }
-     else {
+@@ -12,5 +12,5 @@
+     match route {
+-        RegistrationRoute::Refuse => current != observed,
+-        RegistrationRoute::Verify(value) => current == observed && proof == Some(value),
+-        RegistrationRoute::Existing(value) => current == observed && proof is None && value == domain,
++        RegistrationRoute::Refuse => current.0 != observed.0,
++        RegistrationRoute::Verify(value) => current.0 == observed.0 && proof == Some(value),
++        RegistrationRoute::Existing(value) => current.0 == observed.0 && proof is None && value == domain,
+     }
