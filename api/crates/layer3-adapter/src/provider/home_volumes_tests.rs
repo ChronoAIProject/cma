@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt;
 
 use super::*;
-use crate::provider::tests::read_request;
+use cma_sandbox_adapter::provider_test_support::read_request;
 
 #[tokio::test]
 async fn home_allocation_scope_tracks_configured_authority_namespace_and_controller() {

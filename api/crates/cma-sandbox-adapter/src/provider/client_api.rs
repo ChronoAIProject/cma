@@ -1,21 +1,35 @@
 use std::sync::Arc;
 use tokio::sync::OnceCell;
 
-use cma_sandbox_adapter::{
+use crate::{
     provider_client::OpenSandboxHttp,
     provider_client_policy::{
-        cleanup_authority_allows, cleanup_delete_route, cleanup_preflight, CleanupDeleteRoute,
+        CleanupDeleteRoute, cleanup_authority_allows, cleanup_delete_route, cleanup_preflight,
     },
 };
 
-use super::reclaimer::CapturedSandbox;
-use super::{
-    BatchSandboxReclaimer, ProviderEndpoint, ProviderError, ProviderSandbox, ProviderSandboxRequest,
-};
-use crate::RuntimeHandle;
+use cma_runtime_wire::runtime::RuntimeHandle;
+use cma_sandbox_contract::error::{AdapterError, Result as AdapterResult};
 
-#[derive(Clone)]
-pub(crate) enum ProviderDeleteTarget {
+use super::model::{ProviderEndpoint, ProviderError, ProviderSandbox, ProviderSandboxRequest};
+use super::reclaimer::CapturedSandbox;
+use super::reclaimer_api::BatchSandboxReclaimer;
+
+/// Provider deletion authority captured by the client before link retirement.
+/// The client and route are fixed when captured.
+pub struct ProviderDeleteTarget<'a> {
+    client: &'a SandboxClient,
+    route: DeleteRoute,
+}
+
+impl ProviderDeleteTarget<'_> {
+    // formal: blocked — Consume the captured route on its original client. | Kubernetes and OpenSandbox HTTP | Delegate to the original cleanup check and captured deletion. | provider::reclaimer_tests::fenced_client_never_falls_back_to_provider_delete_after_identity_change
+    pub async fn delete(self) -> Result<(), ProviderError> {
+        self.client.delete_captured(self.route).await
+    }
+}
+
+enum DeleteRoute {
     Fenced {
         reclaimer: Box<BatchSandboxReclaimer>,
         captured: CapturedSandbox,
@@ -33,11 +47,11 @@ pub struct SandboxClient {
 
 impl SandboxClient {
     // formal: blocked — Return the original configured finality reclaimer. | Tokio OnceCell and provider cleanup authority | Require cleanup_authority_allows before selecting the configured reclaimer. | provider::tests::deferred_cleanup_authority_gates_create_and_discovery_across_clones
-    pub(crate) fn finality_reclaimer(&self) -> crate::Result<&BatchSandboxReclaimer> {
+    pub fn finality_reclaimer(&self) -> AdapterResult<&BatchSandboxReclaimer> {
         self.require_cleanup_authority()?;
         match cleanup_delete_route(self.reclaimer.as_ref(), ()) {
             CleanupDeleteRoute::Fenced(reclaimer, ()) => Ok(reclaimer),
-            CleanupDeleteRoute::Unfenced(()) => Err(crate::AdapterError::Unsupported(
+            CleanupDeleteRoute::Unfenced(()) => Err(AdapterError::Unsupported(
                 "fenced provider finality is not configured".into(),
             )),
         }
@@ -119,7 +133,7 @@ impl SandboxClient {
     }
 
     // formal: blocked — Keep cleanup authority ahead of receipt creation. | Tokio OnceCell and Sandbox Adapter OpenSandboxHttp | Require the original authority and preserve the same provider reply and its digest. | provider::tests::provider_create_receipt_hashes_actual_successful_response_bytes
-    pub(crate) async fn create_receipted(
+    pub async fn create_receipted(
         &self,
         request: &ProviderSandboxRequest,
     ) -> Result<(ProviderSandbox, String), ProviderError> {
@@ -147,37 +161,38 @@ impl SandboxClient {
     }
 
     // formal: blocked — Capture the original fenced deletion target or retain the unfenced handle. | Kubernetes capture and Sandbox Adapter cleanup_delete_route | Require cleanup admission and never replace an absent or failed fenced capture with an unfenced handle. | provider::reclaimer_tests::fenced_client_never_falls_back_to_provider_delete_after_identity_change
-    pub(crate) async fn capture_delete_target(
+    pub async fn capture_delete_target(
         &self,
         handle: &RuntimeHandle,
-    ) -> Result<Option<ProviderDeleteTarget>, ProviderError> {
+    ) -> Result<Option<ProviderDeleteTarget<'_>>, ProviderError> {
         self.require_cleanup_authority()?;
         match cleanup_delete_route(self.reclaimer.as_ref(), handle) {
             CleanupDeleteRoute::Fenced(reclaimer, handle) => Ok(reclaimer
                 .capture(handle)
                 .await?
-                .map(|captured| ProviderDeleteTarget::Fenced {
-                    reclaimer: Box::new(reclaimer.clone()),
-                    captured,
+                .map(|captured| ProviderDeleteTarget {
+                    client: self,
+                    route: DeleteRoute::Fenced {
+                        reclaimer: Box::new(reclaimer.clone()),
+                        captured,
+                    },
                 })),
-            CleanupDeleteRoute::Unfenced(handle) => {
-                Ok(Some(ProviderDeleteTarget::Unfenced(handle.clone())))
-            }
+            CleanupDeleteRoute::Unfenced(handle) => Ok(Some(ProviderDeleteTarget {
+                client: self,
+                route: DeleteRoute::Unfenced(handle.clone()),
+            })),
         }
     }
 
     // formal: blocked — Dispatch exactly the captured deletion variant. | Kubernetes and Sandbox Adapter OpenSandboxHttp | Apply cleanup admission and use only the original captured authority or the original unfenced handle. | provider::reclaimer_tests::fenced_client_never_falls_back_to_provider_delete_after_identity_change
-    pub(crate) async fn delete_captured(
-        &self,
-        target: ProviderDeleteTarget,
-    ) -> Result<(), ProviderError> {
+    async fn delete_captured(&self, route: DeleteRoute) -> Result<(), ProviderError> {
         self.require_cleanup_authority()?;
-        match target {
-            ProviderDeleteTarget::Fenced {
+        match route {
+            DeleteRoute::Fenced {
                 reclaimer,
                 captured,
             } => reclaimer.delete(captured).await,
-            ProviderDeleteTarget::Unfenced(handle) => self.http.delete_unfenced(&handle).await,
+            DeleteRoute::Unfenced(handle) => self.http.delete_unfenced(&handle).await,
         }
     }
 
@@ -186,6 +201,6 @@ impl SandboxClient {
         let Some(target) = self.capture_delete_target(handle).await? else {
             return Ok(());
         };
-        self.delete_captured(target).await
+        target.delete().await
     }
 }

@@ -2,10 +2,14 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 
-use super::*;
-use crate::RuntimeHandle;
+use super::model::{ProviderError, ProviderImage, ProviderSandbox, ProviderSandboxRequest};
+use super::volumes::{ProviderPersistentVolumeClaim, ProviderVolume};
+use super::{BatchSandboxReclaimer, SandboxClient};
+use crate::provider_test_support::read_request;
+use cma_runtime_wire::runtime::RuntimeHandle;
+use cma_sandbox_contract::error::AdapterError;
 
 struct Reply {
     status: u16,
@@ -85,35 +89,6 @@ async fn serve_raw(response: String) -> (String, tokio::task::JoinHandle<String>
     (format!("http://{address}"), task)
 }
 
-pub(super) async fn read_request(stream: &mut tokio::net::TcpStream) -> String {
-    let mut bytes = Vec::new();
-    let header_end = loop {
-        let mut chunk = [0_u8; 1024];
-        let read = stream.read(&mut chunk).await.expect("fixture reads");
-        assert!(read > 0, "client closed before request completed");
-        bytes.extend_from_slice(&chunk[..read]);
-        if let Some(index) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
-            break index + 4;
-        }
-    };
-    let headers = String::from_utf8_lossy(&bytes[..header_end]);
-    let content_length = headers
-        .lines()
-        .find_map(|line| {
-            let (name, value) = line.split_once(':')?;
-            name.eq_ignore_ascii_case("content-length")
-                .then(|| value.trim().parse::<usize>().expect("content length"))
-        })
-        .unwrap_or(0);
-    while bytes.len() < header_end + content_length {
-        let mut chunk = [0_u8; 1024];
-        let read = stream.read(&mut chunk).await.expect("fixture reads body");
-        assert!(read > 0, "client closed during request body");
-        bytes.extend_from_slice(&chunk[..read]);
-    }
-    String::from_utf8(bytes).expect("HTTP request is text")
-}
-
 fn provider_request() -> ProviderSandboxRequest {
     ProviderSandboxRequest {
         funded_until: None,
@@ -172,7 +147,7 @@ async fn deferred_cleanup_authority_gates_create_and_discovery_across_clones() {
     let discovery = client.clone();
     assert!(matches!(
         SandboxClient::new(&fixture.base_url, "fixture-provider").finality_reclaimer(),
-        Err(crate::AdapterError::Unsupported(detail))
+        Err(AdapterError::Unsupported(detail))
             if detail == "fenced provider finality is not configured"
     ));
     let proof = tokio::spawn({
@@ -182,7 +157,7 @@ async fn deferred_cleanup_authority_gates_create_and_discovery_across_clones() {
     observed.wait_for(|started| *started).await.unwrap();
     assert!(matches!(
         client.finality_reclaimer(),
-        Err(crate::AdapterError::Unavailable(detail))
+        Err(AdapterError::Unavailable(detail))
             if detail.contains("OpenSandbox cleanup authority verification is pending")
     ));
     assert!(client.create(&provider_request()).await.is_err());
@@ -192,7 +167,10 @@ async fn deferred_cleanup_authority_gates_create_and_discovery_across_clones() {
     release.send_replace(true);
     proof.await.unwrap().unwrap();
     assert_eq!(client.finality_reclaimer().unwrap().namespace(), "fixture");
-    assert_eq!(discovery.finality_reclaimer().unwrap().namespace(), "fixture");
+    assert_eq!(
+        discovery.finality_reclaimer().unwrap().namespace(),
+        "fixture"
+    );
     assert_eq!(
         client.create(&provider_request()).await.unwrap().id,
         "runtime-1"
@@ -382,14 +360,18 @@ async fn provider_lifecycle_uses_published_paths_and_header_authentication() {
             "DELETE /v1/sandboxes/runtime-1 HTTP/1.1",
         ]
     );
-    assert!(requests.iter().all(|request| request
-        .to_ascii_lowercase()
-        .contains("open-sandbox-api-key: provider-secret")));
-    assert!(requests.iter().all(|request| !request
-        .lines()
-        .next()
-        .unwrap_or_default()
-        .contains("provider-secret")));
+    assert!(requests.iter().all(|request| {
+        request
+            .to_ascii_lowercase()
+            .contains("open-sandbox-api-key: provider-secret")
+    }));
+    assert!(requests.iter().all(|request| {
+        !request
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .contains("provider-secret")
+    }));
 
     let body = requests[0]
         .split_once("\r\n\r\n")
@@ -427,10 +409,12 @@ async fn provider_client_rejects_oversized_responses_before_reading_them() {
 
     assert!(matches!(error, ProviderError::Malformed(detail)
         if detail.contains("size limit")));
-    assert!(request
-        .await
-        .expect("raw fixture completes")
-        .starts_with("GET /v1/sandboxes/runtime-1 HTTP/1.1"));
+    assert!(
+        request
+            .await
+            .expect("raw fixture completes")
+            .starts_with("GET /v1/sandboxes/runtime-1 HTTP/1.1")
+    );
 }
 
 #[tokio::test]
@@ -452,9 +436,11 @@ async fn provider_redirects_are_not_followed_or_given_the_api_key() {
 
     assert!(matches!(error, ProviderError::Rejected { status: 302, .. }));
     let request = request.await.expect("redirect fixture completes");
-    assert!(request
-        .to_ascii_lowercase()
-        .contains("open-sandbox-api-key: provider-secret"));
+    assert!(
+        request
+            .to_ascii_lowercase()
+            .contains("open-sandbox-api-key: provider-secret")
+    );
     assert!(
         tokio::time::timeout(Duration::from_millis(200), redirect_target.accept())
             .await
@@ -465,8 +451,6 @@ async fn provider_redirects_are_not_followed_or_given_the_api_key() {
 
 #[test]
 fn provider_error_preserves_wire_status_category_and_detail() {
-    use crate::AdapterError;
-
     for status in [403, 404, 405, 428, 429, 430] {
         let error = AdapterError::from(ProviderError::Rejected {
             status,

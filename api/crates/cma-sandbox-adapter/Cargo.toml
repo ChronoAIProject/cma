@@ -53,6 +53,26 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Run the configured provider client and carry the original captured deletion authority."
+items = [
+    "SandboxClient", "SandboxClient::new", "SandboxClient::with_deferred_cleanup_authority",
+    "SandboxClient::verify_cleanup_authority", "SandboxClient::base_url", "SandboxClient::auth_header",
+    "SandboxClient::create", "SandboxClient::create_receipted", "SandboxClient::get",
+    "SandboxClient::endpoint", "SandboxClient::list", "SandboxClient::delete",
+    "SandboxClient::capture_delete_target", "SandboxClient::finality_reclaimer",
+    "ProviderDeleteTarget", "ProviderDeleteTarget::delete", "BatchSandboxReclaimer", "BatchSandboxReclaimer::infer",
+    "BatchSandboxReclaimer::infer_namespaced", "BatchSandboxReclaimer::namespaced",
+    "BatchSandboxReclaimer::for_creator", "BatchSandboxReclaimer::namespace",
+    "BatchSandboxReclaimer::preflight_cleanup_authority", "BatchSandboxReclaimer::with_finality_authority",
+    "BatchSandboxReclaimer::require_finality_scope", "BatchSandboxReclaimer::observe_before_dispatch",
+    "BatchSandboxReclaimer::capture_for_binding", "BatchSandboxReclaimer::require_bound_runtime",
+    "BatchSandboxReclaimer::observe_allocation_absence", "BatchSandboxReclaimer::finalize_bound_runtime",
+    "dispatch_marker", "DISPATCH_LABEL",
+    "provider_test_support", "provider_test_support::read_request",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Expose attachment-cache inspection and seed operations only for test support."
 items = [
     "provider_transport_test_support", "provider_transport_test_support::attachment_identity_lookup_count",

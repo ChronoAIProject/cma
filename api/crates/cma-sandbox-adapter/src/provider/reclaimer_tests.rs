@@ -1,13 +1,13 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 
-use super::reclaimer::BatchSandboxReclaimer;
-use super::tests::read_request;
-use super::ProviderError;
-use crate::RuntimeHandle;
+use super::model::ProviderError;
+use super::reclaimer_api::BatchSandboxReclaimer;
+use crate::provider_test_support::read_request;
+use cma_runtime_wire::runtime::RuntimeHandle;
 
 const HANDLE: &str = "runtime-test";
 const NAMESPACE: &str = "cma-test";

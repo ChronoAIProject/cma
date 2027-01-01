@@ -461,3 +461,7 @@ impl BatchSandboxReclaimer {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "runtime_finality_tests.rs"]
+mod tests;

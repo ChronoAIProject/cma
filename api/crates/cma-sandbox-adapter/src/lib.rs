@@ -33,7 +33,11 @@ mod create;
 pub mod kube_request_fields;
 pub mod kube_requests;
 mod provider;
+#[cfg(any(test, feature = "test-support"))]
+#[path = "provider/request_test_support.rs"]
+pub mod provider_test_support;
 pub use provider::{
+    ProviderDeleteTarget, SandboxClient, BatchSandboxReclaimer, dispatch_marker, DISPATCH_LABEL,
     client as provider_client, client_policy as provider_client_policy,
     reclaimer as provider_reclaimer,
     reclaimer_refresh as provider_reclaimer_refresh,

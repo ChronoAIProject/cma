@@ -1,9 +1,13 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use crate::{AdapterError, RuntimeHandle, RuntimeProvisionReceipt};
-use super::super::{dispatch_marker, BatchSandboxReclaimer, DISPATCH_LABEL};
-use serde_json::{json, Value};
+use super::super::super::reclaimer_api::{BatchSandboxReclaimer, DISPATCH_LABEL, dispatch_marker};
+use cma_runtime_wire::runtime::RuntimeHandle;
+use cma_sandbox_contract::{
+    error::AdapterError,
+    provider_finality::{RuntimeProviderIncarnation, RuntimeProvisionReceipt},
+};
+use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use tokio::io::AsyncWriteExt;
 
@@ -58,7 +62,7 @@ async fn serve(replies: Vec<(u16, String)>) -> Fixture {
     let task = tokio::spawn(async move {
         for (status, body) in replies {
             let (mut stream, _) = listener.accept().await.unwrap();
-            let request = crate::provider::tests::read_request(&mut stream).await;
+            let request = crate::provider_test_support::read_request(&mut stream).await;
             observed.lock().unwrap().push(request);
             let response = format!(
                 "HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -145,15 +149,20 @@ async fn binding_get_pins_uid_and_rejects_later_replacement_with_copied_labels_w
         .require_bound_runtime(&original)
         .await
         .unwrap();
-    assert!(fixture
-        .reclaimer
-        .require_bound_runtime(&original)
-        .await
-        .is_err());
+    assert!(
+        fixture
+            .reclaimer
+            .require_bound_runtime(&original)
+            .await
+            .is_err()
+    );
     let requests = fixture.finish().await;
     assert!(requests[0].contains("labelSelector=cma%2Fprovider-dispatch%3D"));
     let query = requests[1].lines().next().unwrap();
-    assert_eq!(query, "GET /apis/sandbox.opensandbox.io/v1alpha1/namespaces/cma-test/batchsandboxes/runtime-finality HTTP/1.1");
+    assert_eq!(
+        query,
+        "GET /apis/sandbox.opensandbox.io/v1alpha1/namespaces/cma-test/batchsandboxes/runtime-finality HTTP/1.1"
+    );
 }
 
 #[tokio::test]
@@ -183,18 +192,20 @@ async fn binding_get_requires_present_readable_object_and_exact_request_metadata
             .observe_before_dispatch(OPERATION)
             .await
             .unwrap();
-        assert!(fixture
-            .reclaimer
-            .capture_for_binding(
-                &RuntimeHandle::new(HANDLE),
-                OPERATION,
-                &"a".repeat(64),
-                &"b".repeat(64),
-                &request_metadata(),
-                observation,
-            )
-            .await
-            .is_err());
+        assert!(
+            fixture
+                .reclaimer
+                .capture_for_binding(
+                    &RuntimeHandle::new(HANDLE),
+                    OPERATION,
+                    &"a".repeat(64),
+                    &"b".repeat(64),
+                    &request_metadata(),
+                    observation,
+                )
+                .await
+                .is_err()
+        );
         assert_eq!(fixture.finish().await.len(), 2);
     }
 }
@@ -235,11 +246,13 @@ async fn pre_dispatch_list_rejects_existing_marker_or_incomplete_baseline() {
         list("BatchSandboxList", "10", vec![], "more"),
     ] {
         let fixture = serve(vec![initial]).await;
-        assert!(fixture
-            .reclaimer
-            .observe_before_dispatch(OPERATION)
-            .await
-            .is_err());
+        assert!(
+            fixture
+                .reclaimer
+                .observe_before_dispatch(OPERATION)
+                .await
+                .is_err()
+        );
         assert_eq!(fixture.finish().await.len(), 1);
     }
 }
@@ -288,11 +301,13 @@ async fn missing_delete_response_cannot_be_replaced_by_absence() {
     ])
     .await;
     let original = fixture.original().await;
-    assert!(fixture
-        .reclaimer
-        .finalize_bound_runtime(&original, "delete-1")
-        .await
-        .is_err());
+    assert!(
+        fixture
+            .reclaimer
+            .finalize_bound_runtime(&original, "delete-1")
+            .await
+            .is_err()
+    );
     assert_eq!(fixture.finish().await.len(), 4);
 }
 
@@ -313,11 +328,13 @@ async fn incomplete_or_inconsistent_owned_pod_inventory_cannot_authorize_finalit
         ])
         .await;
         let original = fixture.original().await;
-        assert!(fixture
-            .reclaimer
-            .finalize_bound_runtime(&original, "delete-1")
-            .await
-            .is_err());
+        assert!(
+            fixture
+                .reclaimer
+                .finalize_bound_runtime(&original, "delete-1")
+                .await
+                .is_err()
+        );
         assert_eq!(fixture.finish().await.len(), 7);
     }
 }
@@ -521,7 +538,7 @@ async fn allocation_absence_rejects_changed_scope_before_any_absence_read() {
         original.request_sha256().into(),
         original.provider_response_sha256().into(),
         original.handle().clone(),
-        crate::RuntimeProviderIncarnation::new(
+        RuntimeProviderIncarnation::new(
             incarnation.scope().clone(),
             "different".into(),
             incarnation.name().into(),
