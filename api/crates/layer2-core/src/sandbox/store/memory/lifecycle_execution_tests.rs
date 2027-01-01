@@ -507,6 +507,14 @@ async fn pause_rollback_publication_restores_only_the_current_parked_cohort_once
     );
     let proof = confirm(&current);
     assert_eq!(
+        store.publish_retained_pause_cancellation(&current, &expiry_proof, cause, NOW),
+        Ok(Confirmed::Superseded)
+    );
+    assert_eq!(
+        store.publish_retained_pause_cancellation(&current, &proof, RollbackCause::CreateCredentialExpiry, NOW),
+        Ok(Confirmed::Superseded)
+    );
+    assert_eq!(
         store.publish_retained_pause_cancellation(&current, &proof, RollbackCause::Deadline, NOW),
         Ok(Confirmed::Superseded)
     );
@@ -591,6 +599,16 @@ async fn pause_rollback_publication_restores_only_the_current_parked_cohort_once
     assert_eq!(
         store.publish_retained_pause_cancellation(&current, &proof, cause, NOW),
         Ok(Confirmed::Replayed(()))
+    );
+    assert_eq!(
+        store.publish_retained_pause_cancellation(&current, &proof, RollbackCause::Deadline, NOW),
+        Ok(Confirmed::Superseded)
+    );
+    let mut other_attempt = current.clone();
+    other_attempt.attempt += 1;
+    assert_eq!(
+        store.publish_retained_pause_cancellation(&other_attempt, &confirm(&other_attempt), cause, NOW),
+        Ok(Confirmed::Superseded)
     );
     let restored = store.get_sandbox(&parent.id).await.unwrap().unwrap();
     assert_eq!(restored.status, SandboxStatus::Active);

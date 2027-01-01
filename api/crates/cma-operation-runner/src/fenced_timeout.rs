@@ -11,7 +11,8 @@ pub use context::{
     QuiescenceTarget,
 };
 pub use driver::{
-    constructed, native_retry_published, quiescence_evidence_matches, refreshed_timeout_custody,
+    constructed, native_retry_published, pause_cancellation_authorized, quiescence_evidence_matches,
+    refreshed_timeout_custody,
     retry_wake_ms, rollback_fence_cause, rollback_finality_read, Confirmed, ExecError,
     FencedTimeoutGuard, Outcome, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
     RollbackCause, RollbackConfirmation, TimeoutError, TimeoutPersistence,

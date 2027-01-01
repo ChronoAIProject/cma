@@ -10,7 +10,7 @@ use super::{
     RollbackAuthority, RollbackCauseKind, RollbackFinality, RollbackReceiver,
 };
 use super::{OperationContext, QuiescenceTarget};
-use cma_sandbox_domain::lease::OpExecPhase;
+use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 
@@ -254,6 +254,19 @@ impl RollbackCause {
         };
         rollback_cause_applies(cause, ctx.rollback_resource(), ctx.lease.observe().kind)
     }
+}
+
+// Rule — Only a Pause with an applicable cause and exact quiescence evidence may publish cancellation.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures pause_cancellation_authority_result(ctx, cause, key, evidence, accepted)))]
+pub fn pause_cancellation_authorized(
+    ctx: &OperationContext,
+    cause: RollbackCause,
+    key: &str,
+    evidence: &QuiescenceEvidence,
+) -> bool {
+    matches!(ctx.lease.observe().kind, MajorOpKind::PauseSandbox)
+        && cause.applies_to(ctx)
+        && quiescence_evidence_matches(ctx, key, evidence)
 }
 
 /// Rule — Only a durable rollback fence authorizes finality checks. Keep the cause returned by that fence, including on replay.

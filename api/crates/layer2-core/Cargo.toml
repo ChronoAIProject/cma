@@ -14876,6 +14876,7 @@ items = [
     "sandbox::store::pause_authority::valid_pause_claim_member",
     "sandbox::store::pause_marker::pause_rollback_publication_source",
     "sandbox::store::pause_marker::pause_rollback_cause_matches",
+    "sandbox::store::pause_marker::pause_cancellation_current",
     "sandbox::store::pause_marker::pause_rollback_cohort_matches",
     "sandbox::store::pause_marker::PauseRollbackPublicationSource",
     "sandbox::store::pause_marker::PauseRollbackPublicationSource::StaleFence",

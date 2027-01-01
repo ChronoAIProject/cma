@@ -4,12 +4,12 @@ use crate::sandbox::store::{
     validate_checkpoint_mutation, validate_lifecycle_mutation, SandboxCheckpointMutation,
     SandboxLifecycleAgentMutation, SandboxLifecycleExecutionStore, SandboxLifecycleMutation,
 };
-use crate::sandbox::{lifecycle::MajorOpKind, AgentStatus};
+use crate::sandbox::AgentStatus;
 use cma_operation_runner::{
     fenced_timeout::{
         pause_rules::{pause_restore_plan, ParkedAgent, ParkedAgentRecord, PauseRestoreStep},
         revive_rules::{forward_publication, ForwardPublication},
-        Confirmed, OperationContext, QuiescenceProof, RollbackCause,
+        pause_cancellation_authorized, Confirmed, OperationContext, QuiescenceProof, RollbackCause,
     },
     receiver::receiver_operation_expiry,
 };
@@ -121,14 +121,11 @@ impl InMemorySandboxStore {
         at: &str,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         use super::super::pause_marker::{
-            pause_rollback_cause_matches, pause_rollback_cohort_matches,
+            pause_cancellation_current, pause_rollback_cohort_matches,
             pause_rollback_publication_source, PauseRollbackPublicationSource,
         };
 
-        if ctx.lease.op_kind != MajorOpKind::PauseSandbox
-            || !cause.applies_to(ctx)
-            || !proof.matches(ctx)
-        {
+        if !pause_cancellation_authorized(ctx, cause, ctx.quiescence_key().as_str(), proof.observation()) {
             return Ok(Confirmed::Superseded);
         }
         let mut state = self.lock();
@@ -150,8 +147,9 @@ impl InMemorySandboxStore {
             return Ok(
                 if state.pause_rollback_results.get(&current.id).is_some_and(
                     |(committed, reason)| {
-                        pause_rollback_cause_matches(Some(*reason), cause)
-                            && committed.renews_receiver_operation(ctx)
+                        pause_cancellation_current(
+                            Some(*reason), cause, committed.receiver_claim(), ctx.receiver_claim(),
+                        )
                     },
                 ) {
                     Confirmed::Replayed(())
@@ -171,9 +169,9 @@ impl InMemorySandboxStore {
         };
         let mut observed = authority.context.clone();
         observed.lease = lease.clone();
-        if !pause_rollback_cause_matches(authority.cause, cause)
-            || !observed.renews_receiver_operation(ctx)
-        {
+        if !pause_cancellation_current(
+            authority.cause, cause, observed.receiver_claim(), ctx.receiver_claim(),
+        ) {
             return Ok(Confirmed::Superseded);
         }
         let parking = state
