@@ -11,6 +11,7 @@ use crate::{
     hosted_acp_identity_policy::{descriptor_layout_expansion, handshake_descriptor_add, rpc_correlation_bytes},
 };
 
+// formal: blocked — Keep the actual optional correlation reserve through Bridge ownership. | Typed ingress reservation | Admit exactly the original formatting and namespace storage only when a policy is present. | hosted::live::acp::ingress::tests::bridge_identity_custody_survives_shared_owners_and_refuses_before_copying
 pub(in crate::hosted::live) fn bridge_identity_storage(
     policy: Option<&IngressOwnershipPolicy>,
 ) -> crate::Result<Option<ReservationBundle>> {
@@ -29,6 +30,7 @@ pub(in crate::hosted::live) fn bridge_identity_storage(
         .transpose()
 }
 
+// formal: blocked — Prepare the complete original descriptor layout. | Pinned ACP schema layout and allocation plan | Use the observed endpoint and optional credential lengths, the checked string expansion and the original typed and JSON overlap. | hosted::live::acp::ingress::allocation_tests::isolated_typed_allocation_contract
 pub(in crate::hosted::live) fn http_descriptor_plan(
     endpoint_bytes: usize,
     credential_bytes: Option<usize>,
@@ -74,6 +76,7 @@ pub(in crate::hosted::live) fn http_descriptor_plan(
     )
 }
 
+// formal: blocked — Compute the original handshake preparation charge before issuing requests. | Typed ACP settings and allocation plan | Accumulate the actual tool descriptors in original order and charge the settings and correlation overlap. | hosted::live::acp::ingress::allocation_tests::isolated_typed_allocation_contract
 pub(in crate::hosted::live) fn handshake_plan(
     cwd: &str,
     settings: &crate::hosted::live::HostedAgentOpenSettings,
@@ -137,10 +140,12 @@ pub(in crate::hosted::live) fn handshake_plan(
     )
 }
 
+// formal: no decision — Forward the original protocol version to its capability constructor.
 pub(in crate::hosted::live) fn initialization_params() -> serde_json::Value {
     identity_owner::initialization_params(super::super::PROTOCOL_VERSION)
 }
 
+// formal: blocked — Admit the original outgoing tree preparation only for an admitted caller. | Serde shape traversal and ingress reservation | Reserve the observed retained layout plus original envelope storage before encoding. | hosted::live::acp::ingress::allocation_tests::isolated_typed_allocation_contract
 pub(in crate::hosted::live) fn json_storage(
     policy: Option<&IngressOwnershipPolicy>,
     value: &impl serde::Serialize,
@@ -164,6 +169,7 @@ pub(in crate::hosted::live) fn json_storage(
         .transpose()
 }
 
+// formal: blocked — Reserve the actual request and correlation envelope before copying. | Borrowed JSON shape and ingress reservation | Charge the original scope from the observed parameter tree, method and checked namespace sizing. | hosted::live::acp::ingress::allocation_tests::isolated_typed_allocation_contract
 pub(in crate::hosted::live) fn request_scope(
     policy: &IngressOwnershipPolicy,
     params: &serde_json::Value,
@@ -205,6 +211,7 @@ impl identity_owner::PendingStorage for PendingAdmission {
     type Entry = PendingCall;
     type Error = crate::AdapterError;
 
+    // formal: blocked — Admit the fixed original pending table before allocation. | HashMap layout and ingress reservation | Charge the original bucket and control layout with the supplied policy. | hosted::live::acp::ingress::startup_tests::bounded_pending_calls_refuse_without_evicting_original_waiters
     fn reserve_table(policy: &Self::Policy) -> crate::Result<Self::Table> {
         // Preserve the original hashbrown 7/8 table load and control-byte layout.
         let buckets = (identity_owner::MAX_PENDING_CALLS * 8).div_ceil(7).next_power_of_two();
@@ -217,6 +224,7 @@ impl identity_owner::PendingStorage for PendingAdmission {
         )
     }
 
+    // formal: blocked — Admit the original correlation scope before oneshot construction. | Tokio oneshot layout and ingress reservation | Charge the actual correlation bytes and original channel owner. | hosted::live::acp::ingress::startup_tests::rpc_channel_custody_survives_removal_and_returned_json_survives_caller
     fn reserve_call(policy: &Self::Policy, id: &str) -> crate::Result<Self::Scope> {
         policy.reserve(
             IngressClass::Data,
@@ -228,10 +236,12 @@ impl identity_owner::PendingStorage for PendingAdmission {
         ).map(IngressWorkScope::new)
     }
 
+    // formal: no decision — Construct the fixed original pending-call diagnostic.
     fn at_capacity() -> Self::Error {
         crate::AdapterError::AtCapacity(text("pending runtime calls reached their bound"))
     }
 
+    // formal: no decision — Retain the same sender, prompt flag and original storage.
     fn entry(answer: tokio::sync::oneshot::Sender<JsonFrame>, prompt: bool, storage: Option<IngressWorkScope>) -> PendingCall {
         PendingCall { answer, prompt, _storage: storage }
     }
