@@ -1,155 +1,70 @@
 use super::*;
+use cma_core_store::create_rollback::home_dispatch::{
+    single_home_dispatch, HOME_DISPATCH, HOME_SINGLE_SEND_ORIGIN,
+};
+use cma_core_store::outbox_debt_transaction::{self as debt_rows, DebtSession, OriginRows};
+use cma_sandbox_ops::outbox_custody_rules::custody_write_matched;
+use cma_sandbox_ops::outbox_debt_write_rules::{dispatch_time_left, mint_dispatch, MintDispatch};
+use cma_sandbox_ops::outbox_pending_authorization_rules as pending_rules;
+use cma_sandbox_ops::outbox_records::debt_transaction::{
+    require_lease, DebtChecks, DebtTransaction,
+};
+use cma_sandbox_ops::outbox_records::pending_authorization::HomeDispatchMarks;
+use cma_sandbox_ops::outbox_records::settlement as proof;
 
+#[cfg(test)]
+#[path = "writer/pending_auth_tests.rs"]
 mod pending_auth;
 
-impl PendingIntent {
-    pub(super) fn immutable_payload(
-        &self,
-        origin: &Origin,
-    ) -> Result<(CompensationDebtKind, Document), WriterError> {
-        let (kind, targets) = match self.clone().validated(origin)? {
-            Self::CredentialRevoke(targets) => {
-                (CREDENTIAL, mongodb::bson::serialize_to_bson(&targets))
-            }
-            Self::ChannelUnbind(targets) => (
-                CompensationDebtKind::ChannelUnbind,
-                mongodb::bson::serialize_to_bson(&targets),
-            ),
-            Self::HomeStorageRelease(target) => {
-                return Ok((
-                    CompensationDebtKind::HomeStorageRelease,
-                    encode(target.as_ref())?,
-                ));
-            }
-            Self::HomeReservationRelease(reservation) => {
-                return Ok((
-                    CompensationDebtKind::HomeStorageRelease,
-                    doc! {"reservation": encode(reservation.as_ref())?},
-                ));
-            }
-            Self::HomeReleaseGroup(targets) => (
-                CompensationDebtKind::HomeStorageRelease,
-                mongodb::bson::serialize_to_bson(&targets),
-            ),
-        };
-        Ok((
-            kind,
-            doc! {"targets": targets.map_err(|_| WriterError::Invalid("target BSON"))?},
-        ))
-    }
+const HOME_MARKS: HomeDispatchMarks = HomeDispatchMarks {
+    dispatch: HOME_DISPATCH,
+    single_origin: HOME_SINGLE_SEND_ORIGIN,
+    single_send: single_home_dispatch,
+};
+
+pub(super) const CHECKS: DebtChecks = DebtChecks {
+    rows: super::ROW_CHECKS,
+    home: HOME_MARKS,
+};
+
+// formal: blocked — Convert the existing guarded Mongo driver error and preserve its original payload or the invalid fence reason. | store::outbox_debts::claim_metadata::guarded_write_error_preserves_driver_payload
+pub(super) fn guarded_write_error(error: GuardedWriteError) -> WriterError {
+    WriterError::from(error)
 }
 
 impl OutboxDebtStore {
-    pub(super) fn authorize_pending_intent(
-        row: &Document,
-        resource: &DebtResource,
-        intent: &PendingIntent,
-    ) -> Result<(), WriterError> {
-        pending_auth::authorize_pending(row, resource, intent)
+    // formal: no decision — Lend the existing collections and the original session.
+    pub(super) fn debts<'a>(&'a self, session: &'a mut ClientSession) -> DebtTransaction<'a> {
+        DebtTransaction {
+            debts: DebtSession::new(&self.rows, session),
+            origins: OriginRows {
+                sandboxes: &self.sandboxes,
+                workspaces: &self.workspaces,
+                agents: &self.agents,
+            },
+            checks: CHECKS,
+        }
     }
 
-    pub(super) async fn aggregate(
-        &self,
-        tx: &mut ClientSession,
-        origin: &Origin,
-    ) -> Result<Document, WriterError> {
-        origin.validate()?;
-        let collection = match &origin.resource {
-            DebtResource::Sandbox(_) => &self.sandboxes,
-            DebtResource::Workspace(_) => &self.workspaces,
-            DebtResource::Agent(_) => &self.agents,
-        };
-        let row = collection
-            .find_one(doc! {"_id": origin.resource.id()})
-            .session(&mut *tx)
-            .await?
-            .ok_or(WriterError::Superseded)?;
-        super::fields::verify_origin_lease(&row, origin)?;
-        if !matches!(origin.resource, DebtResource::Sandbox(_)) {
-            if row.get_str("sandbox_id").ok() != Some(origin.sandbox_id.as_str()) {
-                return Err(WriterError::Invalid("child parent linkage"));
-            }
-            // The caller must also write its parent admission fence before the
-            // child transition so parent retirement conflicts with publication.
-            let parent = self
-                .sandboxes
-                .find_one(doc! {
-                    "_id": origin.sandbox_id.as_str(), "owner": origin.owner_id.as_str(),
-                    "status": {"$nin": ["retiring", "retired"]},
-                })
-                .session(&mut *tx)
-                .await?;
-            if parent.is_none() {
-                return Err(WriterError::Superseded);
-            }
-        }
-        Ok(row)
-    }
-
-    pub(super) async fn insert_with_extra(
-        &self,
-        tx: &mut ClientSession,
-        mut envelope: Document,
-        extra: Option<(&str, Document)>,
-        initial: OutboxStatus,
-        now_ms: i64,
-        known_debt_ids: Option<&std::collections::BTreeSet<String>>,
-    ) -> Result<InsertOutcome, WriterError> {
-        let key = string(&envelope, "_id")?;
-        if known_debt_ids.is_none_or(|ids| ids.contains(key)) {
-            if let Some(row) = self.read(tx, key).await? {
-                if !same_identity(&row, &envelope) {
-                    return Err(WriterError::DuplicateConflict);
-                }
-                return Ok(InsertOutcome::Existing(status(&row)?));
-            }
-        }
-        if let Some((field, value)) = extra {
-            envelope.insert(field, value);
-        }
-        envelope.extend(doc! {
-            "status": initial.as_str(), "created_at_ms": now_ms,
-            "next_attempt_at_ms": now_ms, "attempts": 0_i64,
-        });
-        if initial == PENDING {
-            envelope.insert("pending_activated_at_ms", now_ms);
-        }
-        // A concurrent insert may abort this transaction. Preserve Mongo's
-        // original error and let the caller replay under a fresh snapshot.
-        self.rows.insert_one(envelope).session(tx).await?;
-        Ok(InsertOutcome::Inserted)
-    }
-
+    // formal: no decision — Read a single debt in the original transaction.
     pub(super) async fn read(
         &self,
         tx: &mut ClientSession,
         key: &str,
     ) -> Result<Option<Document>, WriterError> {
-        Ok(self.rows.find_one(doc! {"_id": key}).session(tx).await?)
+        Ok(debt_rows::read_row(&self.rows, key, tx).await?)
     }
 
+    // formal: no decision — Read the original guard on the same session.
     pub(in crate::store) async fn read_guard(
         &self,
         tx: &mut ClientSession,
         guard: &GuardRef,
     ) -> Result<Document, WriterError> {
-        let row = self
-            .read(tx, &guard.debt_key)
-            .await?
-            .ok_or(WriterError::Missing)?;
-        Self::validate_guard_row(guard, &row)?;
-        Ok(row)
+        self.debts(tx).read_guard(guard).await
     }
 
-    pub(super) fn validate_guard_row(guard: &GuardRef, row: &Document) -> Result<(), WriterError> {
-        let envelope = guard.envelope()?;
-        if !same_identity(row, &envelope) {
-            return Err(WriterError::DuplicateConflict);
-        }
-        super::row_state::validate_state(row, CREDENTIAL, Some(&guard.origin))?;
-        Ok(())
-    }
-
+    // formal: blocked — Write an open guard once, from exactly the identity that was read, through outbox_custody_rules::custody_write_matched. | MongoDB driver | The driver call and its session are outside the proof. | outbox::debt_store_mongo_tests::outbox_writer_guard_activation_and_clear_are_fenced
     async fn update_guard(
         &self,
         tx: &mut ClientSession,
@@ -157,108 +72,27 @@ impl OutboxDebtStore {
         row: &Document,
         update: impl Into<mongodb::options::UpdateModifications>,
     ) -> Result<(), WriterError> {
-        let mut filter = guard.envelope()?;
-        filter.extend(doc! {
-            "status": GUARD.as_str(), "guard_resolution": {"$exists": false},
-            "prepared": row.get("prepared").cloned().unwrap_or_else(|| Bson::Document(doc! {"$exists": false})),
-        });
-        if self
-            .rows
-            .update_one(filter, update)
-            .session(tx)
-            .await?
-            .matched_count
-            != 1
-        {
+        let filter = debt_rows::open_guard_filter(guard.envelope()?, row);
+        let matched = debt_rows::write_debt(&self.rows, filter, update, tx).await?;
+        if !custody_write_matched(matched) {
             return Err(WriterError::Superseded);
         }
         Ok(())
     }
+}
 
-    pub(super) async fn resolve_guard(
-        &self,
-        tx: &mut ClientSession,
-        guard: &GuardRef,
-        row: &Document,
-        resolution: GuardResolution,
-        due_at: Option<i64>,
-    ) -> Result<GuardOutcome, WriterError> {
-        let target = if due_at.is_some() { PENDING } else { SETTLED };
-        let current = status(row)?;
-        let encoded = encode(&resolution)?;
-        if let Some(existing) = optional_document(row, "guard_resolution")? {
-            let compatible = if target == PENDING {
-                current != GUARD
-            } else {
-                current == SETTLED
-            };
-            return if *existing == encoded && compatible {
-                Ok(GuardOutcome::Existing(current))
-            } else {
-                Err(WriterError::Superseded)
-            };
-        }
-        if current != GUARD {
-            return Err(WriterError::Superseded);
-        }
-        let mut update = doc! {"status": target.as_str(), "guard_resolution": encoded};
-        if let Some(due_at) = due_at {
-            update.insert("next_attempt_at_ms", due_at);
-            update.insert("pending_activated_at_ms", due_at);
-        }
-        self.update_guard(tx, guard, row, doc! {"$set": update})
-            .await?;
-        Ok(GuardOutcome::Applied(target))
-    }
-
-    pub(super) async fn put_pending(
-        &self,
-        tx: &mut ClientSession,
-        origin: &Origin,
-        intent: &PendingIntent,
-        source_guard: Option<&str>,
-        now_ms: i64,
-        known_debt_ids: Option<&std::collections::BTreeSet<String>>,
-    ) -> Result<InsertOutcome, WriterError> {
-        let (kind, payload) = intent.immutable_payload(origin)?;
-        let mut envelope = origin.envelope(kind)?;
-        envelope.insert("payload", payload);
-        envelope.insert(
-            "source_guard",
-            source_guard.map(Bson::from).unwrap_or(Bson::Null),
-        );
-        let outcome = self
-            .insert_with_extra(tx, envelope, None, PENDING, now_ms, known_debt_ids)
-            .await?;
-        if outcome == InsertOutcome::Existing(GUARD) {
-            return Err(WriterError::DuplicateConflict);
-        }
-        Ok(outcome)
+// formal: blocked — Keep each answer of the guarded Sandbox write under its own writer error. | cma_core_store::guarded::TransitionOutcome | The type of the other crate has no proved form. | store::outbox_debts::writer::tests::only_an_applied_sandbox_write_reserves
+fn reserved_on_sandbox(change: TransitionOutcome) -> Result<(), WriterError> {
+    match change {
+        TransitionOutcome::Applied => Ok(()),
+        TransitionOutcome::StaleFence => Err(WriterError::StaleFence),
+        TransitionOutcome::Superseded => Err(WriterError::Superseded),
     }
 }
 
-pub(super) fn require_lease(
-    row: &Document,
-    statuses: &[&str],
-    kinds: &[&str],
-    phase: &str,
-) -> Result<(), WriterError> {
-    let lease = row
-        .get_document("op_lease")
-        .map_err(|_| WriterError::Superseded)?;
-    if !statuses.contains(&string(row, "status")?)
-        || !kinds.contains(&string(lease, "op_kind")?)
-        || string(lease, "phase")? != phase
-    {
-        return Err(WriterError::Superseded);
-    }
-    Ok(())
-}
-
-const CREATE_KINDS: &[&str] = &["provision_sandbox", "claim_prepared_sandbox"];
-pub(super) const RETIRE_KIND: &[&str] = &["retire_sandbox"];
-
+const CREATE_KINDS: &[&str] = &pending_rules::CREATE_KINDS;
 impl DebtWriter for OutboxDebtStore {
+    // formal: no decision — Lend the caller's session to the debt writer in Sandbox Ops.
     async fn put_guard(
         &self,
         tx: &mut ClientSession,
@@ -266,23 +100,10 @@ impl DebtWriter for OutboxDebtStore {
         mint_key: &DerivedOpKey,
         now_ms: i64,
     ) -> Result<GuardRef, WriterError> {
-        let origin_row = self.aggregate(tx, origin).await?;
-        require_lease(&origin_row, &["provisioning"], CREATE_KINDS, "executing")?;
-        let guard = GuardRef {
-            origin: origin.clone(),
-            debt_key: origin.debt_key(CREDENTIAL),
-            mint_key: mint_key.clone(),
-        };
-        if !matches!(
-            self.insert_with_extra(tx, guard.envelope()?, None, GUARD, now_ms, None)
-                .await?,
-            InsertOutcome::Inserted | InsertOutcome::Existing(GUARD)
-        ) {
-            return Err(WriterError::Superseded);
-        }
-        Ok(guard)
+        self.debts(tx).put_guard(origin, mint_key, now_ms).await
     }
 
+    // formal: blocked — Reserve the single dispatch on the Sandbox and then on the guard, both on the same session, through outbox_debt_write_rules::mint_dispatch. | MongoDB driver | The driver call and its session are outside the proof. | outbox::debt_store_mongo_tests::outbox_writer_guard_activation_and_clear_are_fenced
     async fn record_mint_dispatch_intent(
         &self,
         tx: &mut ClientSession,
@@ -290,25 +111,22 @@ impl DebtWriter for OutboxDebtStore {
         prepared: &PreparedMintIdentity,
     ) -> Result<DispatchReservation, WriterError> {
         let origin = &guard.origin;
-        let parent = self.aggregate(tx, origin).await?;
+        let parent = self.debts(tx).origin_row(origin).await?;
         require_lease(&parent, &["provisioning"], CREATE_KINDS, "executing")?;
         prepared.validate()?;
         let row = self.read_guard(tx, guard).await?;
-        if status(&row)? != GUARD {
-            return Err(WriterError::Superseded);
-        }
         let encoded = encode(prepared)?;
-        if let Some(existing) = optional_document(&row, "prepared")? {
-            return if *existing == encoded {
-                Ok(DispatchReservation::Existing)
-            } else {
-                Err(WriterError::DuplicateConflict)
-            };
+        let recorded = optional_document(&row, "prepared")?.map(|stored| *stored == encoded);
+        match mint_dispatch(status(&row)?, recorded) {
+            MintDispatch::Reserve => {}
+            MintDispatch::Existing => return Ok(DispatchReservation::Existing),
+            MintDispatch::Conflict => return Err(WriterError::DuplicateConflict),
+            MintDispatch::Superseded => return Err(WriterError::Superseded),
         }
         // A single-use dispatch cannot be retried on takeover. Leave half a
         // grant for the POST and durable response, measured on the server.
-        let remaining =
-            (layer2_core::sandbox::lifecycle::ActiveOpLease::LEASE_DURATION / 2).as_millis() as i64;
+        let lease = layer2_core::sandbox::lifecycle::ActiveOpLease::LEASE_DURATION;
+        let remaining = dispatch_time_left(lease.as_millis() as i64);
         let change = cma_core_store::outbox_mint_dispatch::reserve_mint_dispatch(
             &self.sandboxes,
             origin.sandbox_id.as_str(),
@@ -317,49 +135,33 @@ impl DebtWriter for OutboxDebtStore {
             &guard.debt_key,
             tx,
         )
-        .await?;
-        match change {
-            TransitionOutcome::Applied => {}
-            TransitionOutcome::StaleFence => return Err(WriterError::StaleFence),
-            TransitionOutcome::Superseded => return Err(WriterError::Superseded),
-        }
+        .await
+        .map_err(guarded_write_error)?;
+        reserved_on_sandbox(change)?;
         let issuing_member = parent
             .get_document("op_lease")
             .and_then(|lease| lease.get_str("owner_member"))
             .map_err(|_| WriterError::Invalid("mint guard missing op_lease.owner_member"))?;
         nonempty(issuing_member)?;
-        let dispatch = vec![doc! {"$set": {
-            "prepared": {"$literal": encoded},
-            "mint_issuing_member": issuing_member,
-            "mint_issuing_fence": signed(origin.write_fence)?,
-            "mint_dispatched_at_ms": {"$toLong": "$$NOW"},
-        }}];
+        let fence = signed(origin.write_fence)?;
+        let dispatch = debt_rows::mint_dispatch_update(encoded, issuing_member, fence);
         self.update_guard(tx, guard, &row, dispatch).await?;
         Ok(DispatchReservation::Reserved)
     }
 
+    // formal: no decision — Lend the caller's session to the debt writer in Sandbox Ops.
     async fn settle_guard(
         &self,
         tx: &mut ClientSession,
         guard: &GuardRef,
         completion: &Op1SuccessAuthority,
     ) -> Result<GuardOutcome, WriterError> {
-        let parent = self.aggregate(tx, &guard.origin).await?;
-        require_lease(&parent, &["active"], CREATE_KINDS, "executing")?;
-        let row = self.read_guard(tx, guard).await?;
-        if optional_document(&row, "prepared")? != Some(&encode(&completion.prepared)?) {
-            return Err(WriterError::Superseded);
-        }
-        self.resolve_guard(
-            tx,
-            guard,
-            &row,
-            GuardResolution::GuardClearedOnSuccess,
-            None,
-        )
-        .await
+        self.debts(tx)
+            .settle_guard(guard, completion.prepared())
+            .await
     }
 
+    // formal: no decision — Lend the caller's session to the debt writer in Sandbox Ops.
     async fn activate_guard(
         &self,
         tx: &mut ClientSession,
@@ -367,33 +169,10 @@ impl DebtWriter for OutboxDebtStore {
         _rollback: &Op1RollbackAuthority,
         now_ms: i64,
     ) -> Result<GuardOutcome, WriterError> {
-        let parent = self.aggregate(tx, &guard.origin).await?;
-        require_lease(&parent, &["failed"], CREATE_KINDS, "fencing_rollback")?;
-        if parent.get_bool("owner_slot_released").ok() != Some(true) {
-            return Err(WriterError::Superseded);
-        }
-        let row = self.read_guard(tx, guard).await?;
-        if optional_document(&row, "prepared")?.is_some() {
-            self.resolve_guard(
-                tx,
-                guard,
-                &row,
-                GuardResolution::RollbackActivated,
-                Some(now_ms),
-            )
-            .await
-        } else {
-            self.resolve_guard(
-                tx,
-                guard,
-                &row,
-                GuardResolution::DispatchNeverReserved { retirement: None },
-                None,
-            )
-            .await
-        }
+        self.debts(tx).activate_guard(guard, now_ms).await
     }
 
+    // formal: no decision — Lend the caller's session to the debt writer in Sandbox Ops.
     async fn upsert_pending(
         &self,
         tx: &mut ClientSession,
@@ -401,18 +180,10 @@ impl DebtWriter for OutboxDebtStore {
         intents: &[PendingIntent],
         now_ms: i64,
     ) -> Result<Vec<InsertOutcome>, WriterError> {
-        let row = self.aggregate(tx, origin).await?;
-        let mut outcomes = Vec::with_capacity(intents.len());
-        for intent in intents {
-            pending_auth::authorize_pending(&row, &origin.resource, intent)?;
-            outcomes.push(
-                self.put_pending(tx, origin, intent, None, now_ms, None)
-                    .await?,
-            );
-        }
-        Ok(outcomes)
+        self.debts(tx).upsert_pending(origin, intents, now_ms).await
     }
 
+    // formal: no decision — Forward the transfer without prefetched rows.
     async fn transfer_mint_guard(
         &self,
         tx: &mut ClientSession,
@@ -433,26 +204,29 @@ impl DebtWriter for OutboxDebtStore {
         .await
     }
 
+    // formal: no decision — Lend the caller's session to the debt writer in Sandbox Ops.
     async fn settled_for_fence(
         &self,
         tx: &mut ClientSession,
         retire_origin: &Origin,
         expected: &ExpectedDebtGroups,
     ) -> Result<SettlementGate, WriterError> {
-        let parent = self.aggregate(tx, retire_origin).await?;
-        require_lease(&parent, &["retiring", "retired"], RETIRE_KIND, "executing")?;
-        self.check_retirement_groups(tx, retire_origin, &parent, expected)
+        self.debts(tx)
+            .settled_for_fence(retire_origin, expected)
             .await
     }
 
+    // formal: no decision — Forward the owner gate on the same session.
     async fn settled_for_owner(
         &self,
         tx: &mut ClientSession,
         owner: &SubjectId,
     ) -> Result<SettlementGate, WriterError> {
-        self.check_owner(tx, owner).await
+        let debts = &mut DebtSession::new(&self.rows, tx);
+        proof::check_owner(debts, owner, super::ROW_CHECKS).await
     }
 
+    // formal: no decision — Forward the released slots on the same session.
     async fn offset_quota_release(
         &self,
         tx: &mut ClientSession,
@@ -462,18 +236,6 @@ impl DebtWriter for OutboxDebtStore {
     }
 }
 
-pub(super) fn reference_matches_retirement(
-    row: &Document,
-    retire: &Origin,
-) -> Result<bool, WriterError> {
-    let origin = super::settlement::native_origin(row)?;
-    Ok(match origin {
-        Some(origin) if origin.resource == retire.resource => {
-            origin.op_fence < retire.op_fence
-                || (origin.op_fence == retire.op_fence && origin.op_id == retire.op_id)
-        }
-        // Membership was checked against the seal. Child and migrated work
-        // fences belong to different counters.
-        _ => true,
-    })
-}
+#[cfg(test)]
+#[path = "writer_tests.rs"]
+mod tests;

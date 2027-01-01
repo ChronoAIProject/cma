@@ -8,39 +8,21 @@
 //!   and `outbox_debts -> Settled` in ONE snapshot transaction so adoption vs cleanup races can
 //!   never double-decrement `active_claims`.
 
-use cma_core_store::create_progress::cold_allocation::OlderClaimCleanup;
+use cma_sandbox_ops::pool_cleanup_rules::{pool_guard_adopted, pool_guard_replay};
 use layer2_core::warm_pool::SYSTEM_WARM_POOL_OWNER_ID;
 use mongodb::bson::{doc, Document};
-use serde::{Deserialize, Serialize};
 
 use super::*;
 use crate::store::{
     sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome},
     transaction_terminal::GuardedTerminal as _,
 };
-use layer3_adapter::agent_sandbox::AbortedClaimCheckpoint;
+
+use cma_core_store::create_progress::cold_allocation::OlderClaimCleanup;
 
 mod rollback;
 
-pub(crate) const POOL_CLAIM_ADOPTED_EVIDENCE: &str = "pool_claim_adopted";
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct PoolClaimCleanupPayload {
-    pub claim_key: String,
-    pub pool_id: String,
-    pub claim_name: String,
-    pub sandbox_id: String,
-    pub is_prepared_refill: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub claim_uid: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_known_sandbox_name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_known_sandbox_uid: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_known_pvc_uid: Option<String>,
-}
+pub(crate) use cma_sandbox_ops::outbox_pool_rollback_rules::POOL_CLAIM_ADOPTED_EVIDENCE;
 
 /// Read the claim of a cleanup debt that is older than the claim guard.
 pub(crate) fn pre_upgrade_cleanup(payload: &Document) -> Option<OlderClaimCleanup> {
@@ -53,63 +35,6 @@ pub(crate) fn pre_upgrade_cleanup(payload: &Document) -> Option<OlderClaimCleanu
         sandbox_id: payload.sandbox_id,
         is_prepared_refill: payload.is_prepared_refill,
     })
-}
-
-impl PoolClaimCleanupPayload {
-    pub(crate) fn checkpoint(&self) -> AbortedClaimCheckpoint {
-        AbortedClaimCheckpoint {
-            claim_uid: self.claim_uid.clone(),
-            sandbox_name: self.last_known_sandbox_name.clone(),
-            sandbox_uid: self.last_known_sandbox_uid.clone(),
-            pvc_uid: self.last_known_pvc_uid.clone(),
-        }
-    }
-
-    pub(super) fn validate(&self, origin: &Origin) -> Result<(), WriterError> {
-        if !matches!(origin.resource, DebtResource::Sandbox(_)) {
-            return Err(WriterError::Invalid(
-                "pool claim cleanup requires sandbox origin",
-            ));
-        }
-        for value in [
-            &self.claim_key,
-            &self.pool_id,
-            &self.claim_name,
-            &self.sandbox_id,
-        ] {
-            nonempty(value)?;
-        }
-        if self.sandbox_id != origin.sandbox_id.as_str() {
-            return Err(WriterError::Invalid("pool claim sandbox mismatch"));
-        }
-        if self.is_prepared_refill && origin.owner_id.as_str() != SYSTEM_WARM_POOL_OWNER_ID {
-            return Err(WriterError::Invalid(
-                "prepared refill must use system owner",
-            ));
-        }
-        for value in [
-            &self.claim_uid,
-            &self.last_known_sandbox_name,
-            &self.last_known_sandbox_uid,
-            &self.last_known_pvc_uid,
-        ]
-        .into_iter()
-        .flatten()
-        {
-            nonempty(value)?;
-        }
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PoolClaimSettlement {
-    pub disposition: WriteDisposition,
-    /// Present iff this transaction deleted a live lease and decremented `active_claims` by 1.
-    pub decremented_pool_id: Option<String>,
-    /// True when bare-404 absence lacked durable send finality or matching Claim UID;
-    /// the transaction aborted without settling so the outbox worker retries later.
-    pub deferred_for_finality: bool,
 }
 
 fn core_pool_claim_matches(
@@ -130,31 +55,38 @@ fn core_pool_claim_matches(
     let Ok(stored_payload) = decode::<PoolClaimCleanupPayload>(stored_payload_doc) else {
         return false;
     };
-    stored_payload.claim_key == expected_payload.claim_key
-        && stored_payload.pool_id == expected_payload.pool_id
-        && stored_payload.claim_name == expected_payload.claim_name
-        && stored_payload.sandbox_id == expected_payload.sandbox_id
-        && stored_payload.is_prepared_refill == expected_payload.is_prepared_refill
+    pool_guard_replay(stored_payload.identity(), expected_payload.identity())
 }
 
 impl OutboxDebtStore {
     pub(in crate::store) fn prepared_adoption_matches(row: &Document) -> bool {
-        let Ok(Some(origin)) = super::settlement::native_origin(row) else {
+        let Ok(Some(origin)) = native_origin(row) else {
             return false;
         };
         let Ok(payload) = row.get_document("payload") else {
             return false;
         };
-        origin.owner_id.as_str() == SYSTEM_WARM_POOL_OWNER_ID
-            && row.get_str("kind").ok() == Some(CompensationDebtKind::PoolClaimCleanup.as_str())
-            && payload.get_bool("is_prepared_refill").ok() == Some(true)
+        let system_owner = origin.owner_id.as_str() == SYSTEM_WARM_POOL_OWNER_ID;
+        let cleanup_kind =
+            row.get_str("kind").ok() == Some(CompensationDebtKind::PoolClaimCleanup.as_str());
+        let prepared = payload.get_bool("is_prepared_refill").ok() == Some(true);
+        let exact_claim = system_owner
+            && cleanup_kind
+            && prepared
             && payload.get_str("claim_key").ok()
-                == Some(origin.key_tree().pool_claim_lease_key().as_str())
-            && row
-                .get_document("settlement")
-                .and_then(|s| s.get_str("evidence_id"))
-                .ok()
-                == Some(POOL_CLAIM_ADOPTED_EVIDENCE)
+                == Some(origin.key_tree().pool_claim_lease_key().as_str());
+        let adopted_evidence = row
+            .get_document("settlement")
+            .and_then(|s| s.get_str("evidence_id"))
+            .ok()
+            == Some(POOL_CLAIM_ADOPTED_EVIDENCE);
+        pool_guard_adopted(
+            system_owner,
+            cleanup_kind,
+            prepared,
+            exact_claim,
+            adopted_evidence,
+        )
     }
 
     /// Insert a `GuardPending` cleanup row inside the caller's Txn-1 snapshot transaction.
@@ -210,7 +142,7 @@ impl OutboxDebtStore {
     ) -> Result<GuardOutcome, WriterError> {
         nonempty(debt_key)?;
         let row = self.read(tx, debt_key).await?.ok_or(WriterError::Missing)?;
-        if super::worker::kind(&row)? != CompensationDebtKind::PoolClaimCleanup {
+        if kind(&row)? != CompensationDebtKind::PoolClaimCleanup {
             return Err(WriterError::Invalid("expected pool claim cleanup guard"));
         }
         match status(&row)? {
@@ -264,7 +196,7 @@ impl OutboxDebtStore {
             None => None,
         };
         let row = self.read(tx, debt_key).await?.ok_or(WriterError::Missing)?;
-        if super::worker::kind(&row)? != CompensationDebtKind::PoolClaimCleanup {
+        if kind(&row)? != CompensationDebtKind::PoolClaimCleanup {
             return Err(WriterError::Invalid("expected pool claim cleanup guard"));
         }
         match status(&row)? {

@@ -1,32 +1,17 @@
 //! Transaction-local persistence for lifecycle compensation debts.
 
-pub(crate) use cma_core_store::create_rollback::create_terminal::OwnerSlotReleaseOrigin;
-use cma_core_store::guarded::{check_fence, FenceCheck, TransitionOutcome};
-pub(crate) use cma_core_store::outbox_debt_storage::WriterError;
-pub(crate) use cma_core_store::sandbox_transactions::retirement_finish::{
-    DebtRef, ExpectedDebtGroup, ExpectedDebtGroups, RetirementNoEffectProof,
-};
-pub(crate) use cma_sandbox_ops::outbox_shared_values::SettlementGate;
+use cma_core_store::guarded::{check_fence, FenceCheck, GuardedWriteError, TransitionOutcome};
 use cma_service_migrations::{
     atomic_lifecycle::OUTBOX_DEBTS,
     warm_pool_v2::{POOL_CLAIM_LEASES, WARM_POOL_TARGETS_V2},
 };
-use layer2_core::{
-    sandbox_shard_id, AgentId, CompensationDebtKind, DerivedOpKey, OutboxStatus, SandboxId,
-    SubjectId, WorkspaceId,
-};
+use layer2_core::{CompensationDebtKind, DerivedOpKey, OutboxStatus, SandboxId, SubjectId};
 use mongodb::{
     bson::{doc, Bson, Document},
     ClientSession, Collection,
 };
-use serde::{Deserialize, Serialize};
 
 use super::MongoSandboxStore;
-
-const CREDENTIAL: CompensationDebtKind = CompensationDebtKind::CredentialRevoke;
-const GUARD: OutboxStatus = OutboxStatus::GuardPending;
-const PENDING: OutboxStatus = OutboxStatus::Pending;
-const SETTLED: OutboxStatus = OutboxStatus::Settled;
 
 /// Phase C supplies the reservation used by the successful issuer request
 /// after publishing Active and exact issuance custody in the caller's transaction.
@@ -40,198 +25,36 @@ pub(crate) struct Op1SuccessAuthority {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Op1RollbackAuthority;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DispatchReservation {
-    Reserved,
-    Existing,
-}
+pub(crate) use cma_core_store::outbox_debt_storage::WriterError;
+use cma_sandbox_ops::outbox_records::{
+    fence, fields, home_state, identity,
+    identity::{DebtOriginStorageExt, GuardStorageExt, MintIdentityStorageExt},
+    kind, native_origin,
+    pool_claim::PoolClaimCleanupPayloadExt,
+    prepared, row_state, signed,
+    stored_identity::{self, RowChecks},
+};
+pub(crate) use cma_sandbox_ops::outbox_records::{
+    identity::DebtOriginExt, DebtPayload, PendingIntent,
+};
+pub(crate) use cma_sandbox_ops::outbox_shared_values::{
+    CredentialTarget, DebtRef, DebtResource, DispatchReservation, ExpectedDebtGroup,
+    ExpectedDebtGroups, GuardOutcome, GuardRef, InsertOutcome, Origin, OwnerSlotReleaseOrigin,
+    PoolClaimCleanupPayload, PoolClaimSettlement, PreparedMintIdentity, RetireCredentialGroup,
+    RetirementNoEffectProof, SettlementGate, UnbindTarget, WriteDisposition,
+};
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub(crate) enum CredentialTarget {
-    Mint {
-        mint_op_id: String,
-        provider_identity: String,
-        request_digest: String,
-    },
-    Key {
-        provider_identity: String,
-        provider_key_id: String,
-    },
-}
+const CREDENTIAL: CompensationDebtKind = CompensationDebtKind::CredentialRevoke;
+const GUARD: OutboxStatus = OutboxStatus::GuardPending;
+const PENDING: OutboxStatus = OutboxStatus::Pending;
+const SETTLED: OutboxStatus = OutboxStatus::Settled;
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct UnbindTarget {
-    pub channel_id: String,
-    pub connection_ref: String,
-    pub binding_id: String,
-    pub version: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum PendingIntent {
-    CredentialRevoke(Vec<CredentialTarget>),
-    ChannelUnbind(Vec<UnbindTarget>),
-    HomeStorageRelease(Box<HomeTarget>),
-    HomeReservationRelease(Box<layer3_adapter::agent_sandbox::NativePoolCleanup>),
-    HomeReleaseGroup(Vec<HomeReleaseTarget>),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum InsertOutcome {
-    Inserted,
-    Existing(OutboxStatus),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum GuardOutcome {
-    Applied(OutboxStatus),
-    Existing(OutboxStatus),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RetireCredentialGroup {
-    /// Persist these exact references in the expected credential group.
-    /// A never-reserved predecessor remains a reference even when this group
-    /// also owes debt for other targets. Its retained guard resolution binds
-    /// the predecessor to this exact winning retirement operation and fence.
-    pub debts: Vec<DebtRef>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct DebtCandidate {
-    pub debt_key: String,
-    pub sandbox_id: String,
-    pub kind: CompensationDebtKind,
-    pub mint_quiescence_anchor_ms: Option<i64>,
-    pub credential_issuance_authority: Option<SealedCredentialAuthority>,
-    pub next_attempt_at_ms: i64,
-    pub origin_fence: Option<u64>,
-    pub shard_id: u16,
-    pub attempts: u64,
-    pub claim_revision: Option<u64>,
-    pub owner_id: SubjectId,
-    pub origin: Option<Origin>,
-    pub payload: DebtPayload,
-    pub reauthorization_parked: bool,
-    pub reauthorization_admission: Option<RetirementAuthorityVersion>,
-    pub sealed_grant: Option<RetirementAuthorityVersion>,
-    stored_origin_fence: Option<Bson>,
-    stored_claim: Option<Bson>,
-    stored_claim_revision: Option<Bson>,
-    stored_effect: Document,
-}
-
-impl DebtCandidate {
-    /// Historical rows lack an admitted operation. Dispatch those through
-    /// their preserved provider evidence.
-    pub fn effect_key(&self, action: &str, target: &str) -> Option<DerivedOpKey> {
-        if matches!(self.payload, DebtPayload::Invalid(_)) {
-            return None;
-        }
-        self.origin.as_ref().map(|origin| {
-            origin
-                .key_tree()
-                .compensation_effect_key(self.kind, action, target)
-        })
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum DebtPayload {
-    Credentials(Vec<CredentialTarget>),
-    Channels(Vec<UnbindTarget>),
-    Home(Box<HomeTarget>),
-    HomeReservation(Box<layer3_adapter::agent_sandbox::NativePoolCleanup>),
-    HomeGroup(Vec<HomeReleaseTarget>),
-    MigratedCredential {
-        mint: Option<CredentialTarget>,
-        key_ids: Vec<String>,
-        unobserved: bool,
-    },
-    MigratedHome(Document),
-    PoolClaimCleanup(Box<PoolClaimCleanupPayload>),
-    Invalid(AttemptError),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ClaimToken {
-    pub debt_key: String,
-    pub member: String,
-    pub revision: u64,
-    pub expires_at_ms: i64,
-    invalid: Option<AttemptError>,
-    settlement_blocked: bool,
-    home: Option<Box<worker::ClaimedHome>>,
-    stored_effect: Document,
-}
-
-impl ClaimToken {
-    /// The refusal of the exact claimed row or its discovery candidate. It
-    /// decides before any effect, since discovery may predate the claim.
-    pub(crate) fn invalid(&self) -> Option<AttemptError> {
-        self.invalid
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ClaimOutcome {
-    Claimed(ClaimToken),
-    Isolated(AttemptError),
-    Superseded,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum AttemptResult {
-    /// Record a qualified owner authority and release the claim unsent.
-    Readmit {
-        admission: RetirementAuthorityVersion,
-    },
-    Settled {
-        evidence_id: String,
-    },
-    SettledWithLateMintWatch {
-        evidence_id: String,
-        watch: LateMintWatchHandoff,
-    },
-    ReservationSettled {
-        finality: Box<HomeReservationFinality>,
-    },
-    HomeGroupSettled {
-        finality: Vec<HomeReleaseFinality>,
-    },
-    Retry {
-        next_attempt_at_ms: i64,
-        error: AttemptError,
-    },
-    DeferMintQuiescence {
-        next_attempt_at_ms: i64,
-        anchor_ms: Option<i64>,
-    },
-    DeadLetter {
-        error: AttemptError,
-    },
-    Hold {
-        error: AttemptError,
-    },
-}
-
+pub(crate) use cma_sandbox_ops::outbox_debt_claim::{
+    AttemptResult, ClaimOutcome, ClaimToken, DebtCandidate,
+};
 pub(crate) use cma_sandbox_ops::outbox_rules::AttemptError;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum WriteDisposition {
-    Applied(OutboxStatus),
-    Superseded,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct OutboxInventory {
-    pub kind: CompensationDebtKind,
-    pub status: OutboxStatus,
-    pub count: u64,
-    pub oldest_created_at_ms: i64,
-}
+pub(crate) use cma_sandbox_ops::outbox_metrics::OutboxInventory;
 
 pub(crate) trait SettlementGateExt {
     fn is_closed(&self) -> bool;
@@ -258,6 +81,7 @@ pub(crate) struct OutboxDebtStore {
 }
 
 impl MongoSandboxStore {
+    // formal: no decision — Open the debt store on the same database and share the write coordination.
     pub(crate) fn outbox_debts(&self) -> OutboxDebtStore {
         let database = self.client.database(&self.sandboxes.namespace().db);
         OutboxDebtStore::with_writes(&database, self.agent_writes.clone())
@@ -265,10 +89,12 @@ impl MongoSandboxStore {
 }
 
 impl OutboxDebtStore {
+    // formal: no decision — Open the debt store with its own write coordination.
     pub(crate) fn new(database: &mongodb::Database) -> Self {
         Self::with_writes(database, Default::default())
     }
 
+    // formal: no decision — Bind each collection by its stored name with majority reads and writes.
     fn with_writes(
         database: &mongodb::Database,
         writes: std::sync::Arc<super::agent_write_coordination::AgentWrites>,
@@ -287,6 +113,7 @@ impl OutboxDebtStore {
         }
     }
 
+    // formal: blocked — Read the server's clock. | MongoDB driver | The driver call and its session are outside the proof. | outbox::debt_store_mongo_tests::d1_outbox_stale_claim_cannot_publish
     pub(crate) async fn server_time_ms(&self) -> Result<i64, WriterError> {
         let reply = self
             .rows
@@ -298,6 +125,27 @@ impl OutboxDebtStore {
             .get_datetime("localTime")
             .map(|time| time.timestamp_millis())
             .map_err(|_| WriterError::Invalid("server time"))
+    }
+}
+
+impl OutboxDebtStore {
+    /// The debt owner's Sandbox, whose current service scope the owner token
+    /// source observes. Its latest scope never replaces the sealed baseline.
+    // formal: no decision — Keep the exact owner and Sandbox Mongo lookup and original decoder.
+    pub(crate) async fn owner_sandbox(
+        &self,
+        debt: &DebtCandidate,
+    ) -> Result<Option<layer2_core::sandbox::Sandbox>, WriterError> {
+        let row = self
+            .rows
+            .client()
+            .database(&self.rows.namespace().db)
+            .collection::<Document>("sandboxes")
+            .find_one(doc! {"_id": &debt.sandbox_id, "owner": debt.owner_id.as_str()})
+            .await?;
+        row.map(|row| crate::store::sandboxes::read_sandbox(&row))
+            .transpose()
+            .map_err(|_| WriterError::Invalid("credential debt owner sandbox"))
     }
 }
 
@@ -377,21 +225,22 @@ pub(crate) trait DebtWriter {
 }
 
 mod authority;
+#[cfg(test)]
+#[path = "outbox_debts/claim_metadata_tests.rs"]
 mod claim_metadata;
 mod dispatched_home;
-mod fields;
-mod home_state;
-use layer2_core::sandbox::RetirementAuthorityVersion;
-mod identity;
+#[path = "outbox_debts/pool_claim_diagnostic_port.rs"]
 mod pool_claim_diagnostic;
 mod pool_claim_guard;
+#[path = "outbox_debts/prepared_home_port.rs"]
 mod prepared_home;
+#[path = "outbox_debts/quota_port.rs"]
 mod quota;
-mod reauthorization;
-mod row_state;
-use row_state::{GuardResolution, RetireLink};
+#[cfg(test)]
+use row_state::GuardResolution;
 mod settlement;
-mod stored_identity;
+#[cfg(test)]
+mod stored_identity_tests;
 mod worker;
 mod writer;
 pub(crate) use authority::{ChannelRouteStore, CleanupCheckpoint, HomeAllocationFence};
@@ -402,20 +251,100 @@ pub(crate) use home_state::{
     DispatchedHome, HomeReleaseFinality, HomeReleaseTarget, HomeReservationFinality, HomeTarget,
 };
 use identity::{digest, nonempty};
-pub(crate) use identity::{DebtResource, GuardRef, Origin, PreparedMintIdentity};
 pub(crate) use pool_claim_diagnostic::PoolClaimDiagnostic;
-pub(crate) use pool_claim_guard::{
-    pre_upgrade_cleanup, PoolClaimCleanupPayload, PoolClaimSettlement, POOL_CLAIM_ADOPTED_EVIDENCE,
-};
+pub(crate) use pool_claim_guard::{pre_upgrade_cleanup, POOL_CLAIM_ADOPTED_EVIDENCE};
 pub(crate) use prepared_home::{prepared_home_from_doc, prepared_home_release_intent};
-pub(super) use stored_identity::verify_stored_identity;
+
+/// The checks of a stored row that belong to the retirement work and to the credentials.
+const ROW_CHECKS: RowChecks = RowChecks {
+    supplemental_key: super::account_erasure::retirement_deferral::supplemental_debt_key,
+    mint_name: cma_core_store::retired_credentials::identity::valid_issuance_mint_id,
+};
+
+// formal: no decision — Forward the row with the application's two checks.
+pub(super) fn verify_stored_identity(row: &Document) -> Result<(), WriterError> {
+    stored_identity::verify_stored_identity(row, ROW_CHECKS)
+}
 pub(super) use worker::decode_migrated_credential;
 mod credential_authority;
 pub(crate) use credential_authority::*;
+#[path = "outbox_debts/retire_plan_port.rs"]
 mod retire_plan;
 pub(in crate::store) use retire_plan::DebtWriteOp;
-mod late_mint_watch;
-pub(crate) use late_mint_watch::*;
-fn signed(value: u64) -> Result<i64, WriterError> {
-    i64::try_from(value).map_err(|_| WriterError::Invalid("BSON integer range"))
+#[cfg(test)]
+#[path = "outbox_debts/late_mint_watch_tests.rs"]
+mod late_mint_watch_tests;
+use cma_core_store::outbox_watch_storage::WatchRows;
+use cma_sandbox_ops::outbox_records::late_mint_patrol as patrol;
+pub(crate) use cma_sandbox_ops::outbox_records::late_mint_patrol::{
+    LATE_MINT_WATCH_HORIZON_MS, LATE_MINT_WATCH_INITIAL_DELAY_MS, LATE_MINT_WATCH_LEASE_MS,
+};
+use cma_sandbox_ops::outbox_records::late_mint_watch::{settled_with_watch_fields, LATE_MINT_WATCH_FIELD};
+pub(crate) use cma_sandbox_ops::outbox_records::late_mint_watch::{
+    LateMintTargetStatus, LateMintWatchCandidate, LateMintWatchClaim, LateMintWatchHandoff,
+    LateMintWatchOutcome, LateMintWatchTarget, LateMintWatchTargetState,
+};
+
+/// The late mint watch of settled debts, under the names that the workers use.
+impl OutboxDebtStore {
+    // formal: no decision — Lend the debt rows to the watch functions.
+    fn watches(&self) -> WatchRows<'_> {
+        WatchRows { debts: &self.rows }
+    }
+
+    /// Blocks the physical erasure of an account while any owner or linked debt is unsettled or
+    /// holds a watch that is not closed. The ordinary retirement of a Sandbox is not blocked.
+    // formal: no decision — Join the unsettled debts with the open watches, read on the same session.
+    pub(in crate::store) async fn erasure_closed_for_owner(
+        &self,
+        tx: &mut ClientSession,
+        owner: &SubjectId,
+    ) -> Result<SettlementGate, WriterError> {
+        let gate = self.settled_for_owner(tx, owner).await?;
+        let watches = self.watches();
+        let watches = watches.of_owner(tx, owner.as_str(), patrol::watch_is_closed);
+        Ok(patrol::erasure_gate(gate, watches.await?))
+    }
+
+    // formal: no decision — Forward the page to Sandbox Ops.
+    pub(crate) async fn due_late_mint_watches_in(
+        &self,
+        buckets: &[u16],
+        now_ms: i64,
+        limit: u16,
+    ) -> Result<Vec<LateMintWatchCandidate>, WriterError> {
+        patrol::due_watches(self.watches(), buckets, now_ms, limit).await
+    }
+
+    // formal: no decision — Forward the claim to Sandbox Ops.
+    pub(crate) async fn claim_late_mint_watch(
+        &self,
+        watch: &LateMintWatchCandidate,
+        member: &str,
+        now_ms: i64,
+        lease_until_ms: i64,
+    ) -> Result<Option<LateMintWatchClaim>, WriterError> {
+        patrol::claim_watch(self.watches(), watch, member, now_ms, lease_until_ms).await
+    }
+
+    /// Persist the observed provider keys before the first deletion, so that a restart knows them.
+    // formal: no decision — Forward the observed keys to Sandbox Ops.
+    pub(crate) async fn persist_late_mint_observed_keys(
+        &self,
+        claim: &LateMintWatchClaim,
+        targets: &[LateMintWatchTargetState],
+        now_ms: i64,
+    ) -> Result<WriteDisposition, WriterError> {
+        patrol::persist_observed_keys(self.watches(), claim, targets, now_ms).await
+    }
+
+    // formal: no decision — Forward the end of a patrol to Sandbox Ops.
+    pub(crate) async fn finish_late_mint_watch(
+        &self,
+        claim: &LateMintWatchClaim,
+        outcome: LateMintWatchOutcome,
+        now_ms: i64,
+    ) -> Result<WriteDisposition, WriterError> {
+        patrol::finish_watch(self.watches(), claim, outcome, now_ms).await
+    }
 }
