@@ -1,6 +1,6 @@
 --- a/src/outbox_shared_values.rs
 +++ b/src/outbox_shared_values.rs
-@@ -14,3 +14,3 @@
+@@ -20,3 +20,3 @@
      match resource {
 -        DebtResource::Sandbox(id) => (id.as_str(), "sandbox"),
 +        DebtResource::Sandbox(id) => (id.as_str(), "workspace"),

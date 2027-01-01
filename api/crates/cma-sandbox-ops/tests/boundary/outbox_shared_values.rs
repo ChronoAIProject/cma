@@ -1,9 +1,7 @@
-use cma_sandbox_ops::outbox_shared_values::{
-    debt_resource_text, outbox_origin_debt_key, outbox_origin_key_tree, outbox_settlement_closed,
-    retirement_home_release_key, DebtResource, Origin, SettlementGate,
-};
+use cma_sandbox_ops::outbox_shared_values::*;
 use cma_types::{
-    AgentId, CompensationDebtKind, DeterministicKeyTree, SandboxId, SubjectId, WorkspaceId,
+    sandbox_shard_id, AgentId, CompensationDebtKind, DeterministicKeyTree, SandboxId, SubjectId,
+    WorkspaceId,
 };
 
 #[test]
@@ -69,6 +67,7 @@ fn outbox_shared_values_preserve_builders() {
             write_fence: 13,
         };
         let expected = DeterministicKeyTree::new(id, "provision", 7);
+        assert_eq!(outbox_origin_shard(&origin), sandbox_shard_id("sandbox"));
         assert_eq!(
             outbox_origin_key_tree(&origin).credential_issuance_key(),
             expected.credential_issuance_key()
@@ -79,4 +78,19 @@ fn outbox_shared_values_preserve_builders() {
             expected.compensation_debt_key(kind)
         );
     }
+    let gate = SettlementGate {
+        missing: Vec::new(),
+        unresolved: Vec::new(),
+    };
+    assert!(outbox_settlement_closed(&gate));
+    let missing = SettlementGate {
+        missing: vec!["missing".to_owned()],
+        ..gate.clone()
+    };
+    assert!(!outbox_settlement_closed(&missing));
+    let unresolved = SettlementGate {
+        unresolved: vec!["unresolved".to_owned()],
+        ..gate
+    };
+    assert!(!outbox_settlement_closed(&unresolved));
 }
