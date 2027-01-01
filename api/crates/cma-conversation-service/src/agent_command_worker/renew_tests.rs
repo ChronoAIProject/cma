@@ -13,6 +13,8 @@ use layer2_core::ids::AgentResponseId;
 use layer2_core::sandbox::AgentOperationDelivery;
 use layer2_core::{AgentId, SubjectId};
 
+#[path = "record_names_tests.rs"]
+mod record_names;
 #[path = "settlement_tests.rs"]
 mod settlement;
 

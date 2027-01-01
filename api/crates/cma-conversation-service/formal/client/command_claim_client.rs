@@ -49,11 +49,12 @@ verus! {
     }
 
     pub fn only_a_blocking_stop_is_retired(blocks: bool) {
-        let stop = ended_stop_recovery(WorkKind::Followup, true, true, LastOperation::Stop { blocks });
-        let other = ended_stop_recovery(WorkKind::Followup, true, true, LastOperation::Other { blocks });
-        let paused = ended_stop_recovery(WorkKind::Followup, false, true, LastOperation::Stop { blocks });
-        let working = ended_stop_recovery(WorkKind::Followup, true, false, LastOperation::Stop { blocks });
-        let control = ended_stop_recovery(WorkKind::Interrupt, true, true, LastOperation::Stop { blocks });
+        proof { reveal_strlit("active"); reveal_strlit("paused"); reveal_strlit("ready"); reveal_strlit("working"); assert("active"@[0] != "paused"@[0] && "ready"@[0] != "working"@[0]); }
+        let stop = ended_stop_recovery(WorkKind::Followup, "active", "ready", LastOperation::Stop { blocks });
+        let other = ended_stop_recovery(WorkKind::Followup, "active", "ready", LastOperation::Other { blocks });
+        let paused = ended_stop_recovery(WorkKind::Followup, "paused", "ready", LastOperation::Stop { blocks });
+        let working = ended_stop_recovery(WorkKind::Followup, "active", "working", LastOperation::Stop { blocks });
+        let control = ended_stop_recovery(WorkKind::Interrupt, "active", "ready", LastOperation::Stop { blocks });
         assert(stop == blocks && !other && !paused && !working && !control); // checks ended_stop_recovery_rule with command_claim_client::only_a_blocking_stop_is_retired in command_worker_rules::only_a_blocking_stop_is_retired
     }
 

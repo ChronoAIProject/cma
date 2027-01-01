@@ -5,15 +5,18 @@ use super::{
     discovery_rules::{HeadState, TurnHead},
     now_rfc3339,
     pacing_rules::{Actor, Sender, Source},
-    run_rules::{Proof, Readiness},
-    settle_rules::Attempt,
+    run_rules::{FundingAnswer, Proof, Readiness, ReconcileEnd},
+    settle_rules::{Attempt, HeldClaim},
     waiting_rules::{Waiting, WorkKind, WorkLease, WorkState},
     AdmittedAgentCommand, AgentActor, AgentCommand, AgentCommandEnvelope, AgentResponseStatus,
-    AgentSourceKind, CommandAttempt, CommandFailureCode, CommandReadiness, Duration,
-    QueuedCommandAuthorization,
+    AgentSourceKind, CommandAttempt, CommandClaim, CommandFailureCode, CommandLedgerError,
+    CommandReadiness, Duration, QueuedCommandAuthorization,
 };
 use layer2_core::{
-    sandbox::{agent_io::CommandReconcileHead, Agent, AgentOperationKind, AgentStatus},
+    sandbox::{
+        agent_io::{AdmissionReceipt, CommandReconcileHead},
+        Agent, AgentOperationKind, AgentStatus, QueuedMessageState,
+    },
     seconds_from_rfc3339,
 };
 
@@ -27,24 +30,33 @@ pub(super) fn pause(nanoseconds: u128) -> Duration {
     u64::try_from(nanoseconds).map_or(Duration::MAX, Duration::from_nanos)
 }
 
-// formal: no decision — Copy the kind, state, dispatch, lease time and deadline of one record. The envelope names a follow-up by its own checked selector.
+// formal: blocked — Name a Stop by its command and a follow-up by the checked selector of the envelope. | Command envelope of Conversation types | Every other command has one common name. | record_names::every_command_has_its_kind
+pub(super) fn work_kind(envelope: &AgentCommandEnvelope) -> WorkKind {
+    if envelope.command == AgentCommand::Interrupt {
+        WorkKind::Interrupt
+    } else if envelope.is_interactive_followup() {
+        WorkKind::Followup
+    } else {
+        WorkKind::Other
+    }
+}
+
+// formal: blocked — Name the state of a command for the worker. | Response status of Conversation types | The three final states have one name, and so have the two running ones. | record_names::every_status_has_its_state
+pub(super) const fn work_state(status: AgentResponseStatus) -> WorkState {
+    match status {
+        AgentResponseStatus::Queued => WorkState::Queued,
+        AgentResponseStatus::InProgress | AgentResponseStatus::WaitingAction => WorkState::Running,
+        AgentResponseStatus::Completed
+        | AgentResponseStatus::Failed
+        | AgentResponseStatus::Cancelled => WorkState::Ended,
+    }
+}
+
+// formal: no decision — Copy the kind, state, dispatch, lease time and deadline of one record.
 pub(super) fn waiting(command: &AdmittedAgentCommand) -> Waiting {
-    let envelope = &command.receipt.envelope;
     Waiting {
-        kind: if envelope.command == AgentCommand::Interrupt {
-            WorkKind::Interrupt
-        } else if envelope.is_interactive_followup() {
-            WorkKind::Followup
-        } else {
-            WorkKind::Other
-        },
-        state: if command.status == AgentResponseStatus::Queued {
-            WorkState::Queued
-        } else if command.status.is_terminal() {
-            WorkState::Ended
-        } else {
-            WorkState::Running
-        },
+        kind: work_kind(&command.receipt.envelope),
+        state: work_state(command.status),
         dispatched: command.work.dispatch.is_some(),
         lease: command
             .work
@@ -66,7 +78,7 @@ pub(super) fn retry_after(command: &AdmittedAgentCommand) -> Option<u64> {
         .and_then(|attempt| seconds_from_rfc3339(&attempt.retry_after))
 }
 
-// formal: no decision — Copy the actor, the source and the presence of a message from the envelope.
+// formal: blocked — Name the actor, the source and the presence of a message. | Command envelope of Conversation types | Actors and sources that no rule of the worker names have one common name. | record_names::every_sender_has_its_name
 pub(super) fn sender(envelope: &AgentCommandEnvelope) -> Sender {
     Sender {
         actor: match envelope.actor {
@@ -85,7 +97,17 @@ pub(super) fn sender(envelope: &AgentCommandEnvelope) -> Sender {
     }
 }
 
-// formal: no decision — Name the authority that a check returned and compare its whole command with this one.
+// formal: blocked — Compare every field of two receipts. | Admission receipt of Conversation types | One different field makes two receipts. | record_names::a_receipt_is_the_same_only_in_every_field
+pub(super) fn same_receipt(left: &AdmissionReceipt, right: &AdmissionReceipt) -> bool {
+    left == right
+}
+
+// formal: blocked — Compare every field of two records of one command. | Layer 2 command record | One different field makes two records, also in the work of the command. | record_names::a_record_is_the_same_only_in_every_field
+pub(super) fn same_record(left: &AdmittedAgentCommand, right: &AdmittedAgentCommand) -> bool {
+    left == right
+}
+
+// formal: no decision — Name the authority that a check returned. A proof to revive is compared with the whole command.
 pub(super) fn proof(
     authority: Option<&QueuedCommandAuthorization>,
     current: &AdmittedAgentCommand,
@@ -94,12 +116,12 @@ pub(super) fn proof(
         None => Proof::Absent,
         Some(QueuedCommandAuthorization::Execute(_)) => Proof::Execute,
         Some(QueuedCommandAuthorization::Revive(proof)) => Proof::Revive {
-            same_command: proof.command() == current,
+            same_command: same_record(proof.command(), current),
         },
     }
 }
 
-// formal: no decision — Name the answer of a readiness check for its report.
+// formal: blocked — Name the answer of a readiness check for its report. | Readiness answer of Conversation Domain | A retry, a wait for an attachment and a refusal have one name. | record_names::every_readiness_has_its_name
 pub(super) fn readiness(answer: CommandReadiness) -> Readiness {
     match answer {
         CommandReadiness::Ready => Readiness::Ready,
@@ -136,18 +158,67 @@ pub(super) fn claim_view<'a>(
     }
 }
 
-// formal: no decision — Name the last operation of an Agent and whether it still blocks the next one.
+// formal: no decision — Borrow the four values that name one claim.
+pub(super) fn held_claim(claim: &CommandClaim) -> HeldClaim<'_> {
+    HeldClaim {
+        agent: claim.agent_id.as_str(),
+        command: claim.command_id.as_str(),
+        holder: &claim.holder,
+        fence: claim.fence,
+    }
+}
+
+// formal: blocked — Name how a reconciliation ended. | Ledger error of its owner | Every refusal but a stale claim has one name. | record_names::only_a_stale_claim_has_its_own_name
+pub(super) fn reconcile_end<T>(result: &Result<T, CommandLedgerError>) -> ReconcileEnd {
+    match result {
+        Ok(_) => ReconcileEnd::Done,
+        Err(CommandLedgerError::StaleClaim) => ReconcileEnd::StaleClaim,
+        Err(_) => ReconcileEnd::Refused,
+    }
+}
+
+// formal: no decision — Name the three answers of a timed settlement one by one.
+pub(super) fn funding_answer<T, E, Late>(result: &Result<Result<T, E>, Late>) -> FundingAnswer {
+    match result {
+        Ok(Ok(_)) => FundingAnswer::Settled,
+        Ok(Err(_)) => FundingAnswer::Refused,
+        Err(_) => FundingAnswer::Late,
+    }
+}
+
+// formal: blocked — Name a Stop among the operations of an Agent. | Operation kind of Conversation types | Every other kind has one common name. | record_names::every_operation_has_its_name
+pub(super) fn named_operation(kind: AgentOperationKind, blocks: bool) -> LastOperation {
+    if kind == AgentOperationKind::Interrupt {
+        LastOperation::Stop { blocks }
+    } else {
+        LastOperation::Other { blocks }
+    }
+}
+
+// formal: no decision — Read the kind of the last operation of an Agent, and from its owner whether it still blocks the next one.
 pub(super) fn last_operation(agent: &Agent) -> LastOperation {
-    match &agent.conversation.operation {
-        None => LastOperation::Absent,
-        Some(operation) => {
-            let blocks = operation.blocks_dispatch();
-            if operation.intent.kind() == AgentOperationKind::Interrupt {
-                LastOperation::Stop { blocks }
-            } else {
-                LastOperation::Other { blocks }
-            }
-        }
+    agent
+        .conversation
+        .operation
+        .as_ref()
+        .map_or(LastOperation::Absent, |operation| {
+            named_operation(operation.intent.kind(), operation.blocks_dispatch())
+        })
+}
+
+// formal: blocked — Say whether a queued message still waits for its delivery. | Queued message state of Sandbox Domain | Only a delivered message no longer waits. | record_names::only_a_delivered_message_is_done
+pub(super) fn undelivered(state: QueuedMessageState) -> bool {
+    state != QueuedMessageState::Delivered
+}
+
+// formal: blocked — Name the state of an Agent for the scheduler. | Agent status of Sandbox Domain | A working Agent has its own name; the owner says which others are live. | record_names::every_agent_state_has_its_name
+pub(super) fn head_state(status: AgentStatus) -> HeadState {
+    if status == AgentStatus::Working {
+        HeadState::Working
+    } else if status.is_live() {
+        HeadState::Live
+    } else {
+        HeadState::Ended
     }
 }
 
@@ -155,13 +226,7 @@ pub(super) fn last_operation(agent: &Agent) -> LastOperation {
 pub(super) fn turn_head(head: &CommandReconcileHead) -> TurnHead<'_> {
     TurnHead {
         agent: head.agent_id.as_str(),
-        state: if head.status == AgentStatus::Working {
-            HeadState::Working
-        } else if head.status.is_live() {
-            HeadState::Live
-        } else {
-            HeadState::Ended
-        },
+        state: head_state(head.status),
         generation: head.runtime_generation,
         last_sequence: head.last_seq,
         active_turn: head.active_turn,

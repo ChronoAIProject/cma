@@ -3,7 +3,7 @@ use cma_core_store::agent_command_worker_store::{
     check_command_id_scan,
     scan_rules::{inside_frontier, scan_frontier, Frontier},
 };
-use run_rules::funding_due;
+use run_rules::{funding_due, funding_pause, FundingAnswer};
 use std::collections::BTreeMap;
 
 impl AgentCommandWorker {
@@ -16,12 +16,12 @@ impl AgentCommandWorker {
             return Duration::ZERO;
         }
         let result = tokio::time::timeout(IO_BOUND, funding.reconcile_message(command)).await;
-        let open = !matches!(result, Ok(Ok(())));
-        if open {
+        let answer = record::funding_answer(&result);
+        if answer != FundingAnswer::Settled {
             tracing::warn!(command_id = %command.receipt.envelope.command_id,
                 error_kind = ?result, "Model funding settlement is unresolved");
         }
-        pause(funding_pause(open, UNCLAIMED_RECHECK_DELAY.as_nanos()))
+        pause(funding_pause(answer, UNCLAIMED_RECHECK_DELAY.as_nanos()))
     }
 
     /// Merge two equally bounded, ordered indexes using the shared command-ID

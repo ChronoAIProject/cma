@@ -41,7 +41,7 @@ verus! {
         }
     }
 
-    pub open spec fn idle_head_holds_rule(head: TurnHead<'_>, unowned: bool, other_member: bool, holds: bool) -> bool {
-        holds <==> !(head.state is Ended) && head.active_turn is None && unowned && other_member
+    pub open spec fn idle_head_holds_rule(head: TurnHead<'_>, unowned: bool, other_member: Option<bool>, holds: bool) -> bool {
+        holds <==> !(head.state is Ended) && head.active_turn is None && unowned && other_member == Some(true)
     }
 }

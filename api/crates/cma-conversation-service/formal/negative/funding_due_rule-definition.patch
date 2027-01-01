@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/run_rules_spec.rs
 +++ b/src/agent_command_worker/run_rules_spec.rs
-@@ -68,3 +68,3 @@
+@@ -72,3 +72,3 @@
      pub open spec fn funding_due_rule(work: Waiting, due: bool) -> bool {
 -        due <==> work.state is Ended || work.dispatched
 +        due <==> work.state is Ended

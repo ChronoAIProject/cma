@@ -1,0 +1,7 @@
+--- a/src/agent_command_worker/run_rules.rs
++++ b/src/agent_command_worker/run_rules.rs
+@@ -174,3 +174,3 @@
+     if funded {
+-        pause
++        0
+     } else {

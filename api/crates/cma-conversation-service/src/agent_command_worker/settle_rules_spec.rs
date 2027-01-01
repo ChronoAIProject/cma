@@ -10,7 +10,8 @@ verus! {
         }
     }
 
-    pub open spec fn expired_stop_rule(work: Waiting, now: Option<u64>, same_claim: bool, refuses: bool) -> bool {
+    pub open spec fn expired_stop_rule(work: Waiting, now: Option<u64>, leased: Option<HeldClaim<'_>>, own: HeldClaim<'_>, refuses: bool) -> bool {
+        let same_claim = leased matches Some(held) && held.agent@ == own.agent@ && held.command@ == own.command@ && held.holder@ == own.holder@ && held.fence == own.fence;
         refuses <==> work.kind is Interrupt && same_claim && claimable_rule(work, now, true) && queue_ended_rule(work.deadline, now, true)
     }
 
@@ -26,7 +27,7 @@ verus! {
         }
     }
 
-    pub open spec fn release_pause_rule(attachment: bool, append: bool, paces: ReleasePaces, pause: u128) -> bool {
-        pause as int == if !attachment { 0 } else if append { vstd::math::max(paces.message as int, paces.least as int) } else { paces.control as int }
+    pub open spec fn release_pause_rule<Code>(attempt: &Attempt<Code>, append: bool, paces: ReleasePaces, pause: u128) -> bool {
+        pause as int == if !(attempt is RetryAttachment) { 0 } else if append { vstd::math::max(paces.message as int, paces.least as int) } else { paces.control as int }
     }
 }

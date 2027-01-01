@@ -51,9 +51,31 @@ pub fn unclaimed_settlement<Code>(
     }
 }
 
-// Rule — A Stop whose lease ended with its queue is refused by its revision, and only by the worker that held this lease.
-#[cfg_attr(verus_keep_ghost, verus_spec(refuses => ensures expired_stop_rule(work, now, same_claim, refuses)))]
-pub fn expired_stop(work: Waiting, now: Option<u64>, same_claim: bool) -> bool {
+/// The four values that name one claim.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HeldClaim<'a> {
+    pub agent: &'a str,
+    pub command: &'a str,
+    pub holder: &'a str,
+    pub fence: u64,
+}
+
+// Rule — A Stop whose lease ended with its queue is refused by its revision, and only when the lease in the record still names the Agent, command, holder and fence of this claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(refuses => ensures expired_stop_rule(work, now, leased, own, refuses)))]
+pub fn expired_stop(
+    work: Waiting,
+    now: Option<u64>,
+    leased: Option<HeldClaim<'_>>,
+    own: HeldClaim<'_>,
+) -> bool {
+    let Some(leased) = leased else {
+        return false;
+    };
+    let same_claim = leased.agent == own.agent
+        && leased.command == own.command
+        && leased.holder == own.holder
+        && leased.fence == own.fence;
     matches!(work.kind, WorkKind::Interrupt)
         && claimable(work, now)
         && queue_ended(work.deadline, now)
@@ -89,9 +111,9 @@ pub struct ReleasePaces {
 }
 
 // Rule — A released command is free at once. When it waits for an attachment, an ordinary message waits at least the least pause and another command waits the control pause.
-#[cfg_attr(verus_keep_ghost, verus_spec(pause => ensures release_pause_rule(attachment, append, paces, pause)))]
-pub fn release_pause(attachment: bool, append: bool, paces: ReleasePaces) -> u128 {
-    if !attachment {
+#[cfg_attr(verus_keep_ghost, verus_spec(pause => ensures release_pause_rule(&attempt, append, paces, pause)))]
+pub fn release_pause<Code>(attempt: Attempt<Code>, append: bool, paces: ReleasePaces) -> u128 {
+    if !matches!(attempt, Attempt::RetryAttachment) {
         0
     } else if !append {
         paces.control

@@ -26,8 +26,8 @@ verus! {
         }
     }
 
-    pub open spec fn ended_stop_recovery_rule(kind: WorkKind, sandbox_active: bool, agent_ready: bool, last: LastOperation, asks: bool) -> bool {
-        asks <==> kind is Followup && sandbox_active && agent_ready && last == (LastOperation::Stop { blocks: true })
+    pub open spec fn ended_stop_recovery_rule(kind: WorkKind, sandbox: &str, agent: &str, last: LastOperation, asks: bool) -> bool {
+        asks <==> kind is Followup && sandbox@ == "active"@ && agent@ == "ready"@ && last == (LastOperation::Stop { blocks: true })
     }
 
     pub open spec fn lane_wait_rule(last: LastOperation, timeout_blocks: bool, undelivered: bool, wait: LaneWait) -> bool {

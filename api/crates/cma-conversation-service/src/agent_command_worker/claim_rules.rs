@@ -81,16 +81,16 @@ pub enum LastOperation {
 }
 
 // Rule — A follow-up that could not be claimed asks the store to retire an earlier Stop only when its Sandbox is active, its Agent is ready and that Stop still blocks the lane.
-#[cfg_attr(verus_keep_ghost, verus_spec(asks => ensures ended_stop_recovery_rule(kind, sandbox_active, agent_ready, last, asks)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(asks => ensures ended_stop_recovery_rule(kind, sandbox, agent, last, asks)))]
 pub fn ended_stop_recovery(
     kind: WorkKind,
-    sandbox_active: bool,
-    agent_ready: bool,
+    sandbox: &str,
+    agent: &str,
     last: LastOperation,
 ) -> bool {
     matches!(kind, WorkKind::Followup)
-        && sandbox_active
-        && agent_ready
+        && sandbox == "active"
+        && agent == "ready"
         && matches!(last, LastOperation::Stop { blocks: true })
 }
 

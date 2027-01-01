@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/run_rules.rs
 +++ b/src/agent_command_worker/run_rules.rs
-@@ -15,3 +15,3 @@
+@@ -16,3 +16,3 @@
  pub fn found_command(asked: &str, found: &str) -> bool {
 -    asked == found
 +    asked != found

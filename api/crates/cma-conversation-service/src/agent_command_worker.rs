@@ -58,9 +58,8 @@ use pacing::{
 };
 use record::{current_seconds, pause, waiting};
 use run_rules::{
-    claim_proof, found_command, funding_pause, owner_step, preparable, readiness_report,
-    revival_proof, run_step, scanned_stop, OwnerState, OwnerStep, ProofUse, ReadinessReport,
-    RunStep,
+    claim_proof, found_command, owner_step, preparable, readiness_report, revival_proof, run_step,
+    scanned_stop, unseen_pause, OwnerState, OwnerStep, ProofUse, ReadinessReport, RunStep,
 };
 use settle_rules::{
     claimed_settlement, expired_stop, release_pause, unclaimed_settlement, ReleasePaces, Settlement,
@@ -205,7 +204,7 @@ impl AgentCommandWorker {
 
     /// A control scan already read the durable row. Only use it for the
     /// immediate attempt, whose claim still checks its revision and owner.
-    // formal: core — Take one step for one command. | AgentCommandWorkerStore, AgentCommandExecution and clock | Read the record unless the scan already holds an open Stop, check it, settle its money, and take the step. Ask the owner before the authority, and the authority before the claim. A failed read or check keeps its error. Also decided by agent_command_worker::run_rules::scanned_stop, agent_command_worker::run_rules::found_command, agent_command_worker::run_rules::funding_pause, agent_command_worker::run_rules::owner_step, agent_command_worker::run_rules::readiness_report, agent_command_worker::run_rules::claim_proof, agent_command_worker::waiting_rules::queue_ended. | agent_command_worker::run_rules::run_step
+    // formal: core — Take one step for one command. | AgentCommandWorkerStore, AgentCommandExecution and clock | Read the record unless the scan already holds an open Stop, check it, settle its money, and take the step. Ask the owner before the authority, and the authority before the claim. A failed read or check keeps its error. Also decided by agent_command_worker::run_rules::scanned_stop, agent_command_worker::run_rules::found_command, agent_command_worker::run_rules::unseen_pause, agent_command_worker::run_rules::owner_step, agent_command_worker::run_rules::readiness_report, agent_command_worker::run_rules::claim_proof, agent_command_worker::waiting_rules::queue_ended. | agent_command_worker::run_rules::run_step
     pub async fn run_with_pickup(
         &self,
         id: &AgentCommandId,
@@ -220,7 +219,7 @@ impl AgentCommandWorker {
         };
         let Some(candidate) = candidate else {
             // An unconfirmed admission may still be visible in funding discovery.
-            return Ok(pause(funding_pause(
+            return Ok(pause(unseen_pause(
                 self.model_funding.is_some(),
                 UNCLAIMED_RECHECK_DELAY.as_nanos(),
             )));
@@ -463,8 +462,8 @@ impl AgentCommandWorker {
                 .filter(|(agent, parent)| {
                     ended_stop_recovery(
                         waiting(&current).kind,
-                        parent.status == layer2_core::sandbox::SandboxStatus::Active,
-                        agent.status == layer2_core::sandbox::AgentStatus::Ready,
+                        parent.status.as_str(),
+                        agent.status.as_str(),
                         record::last_operation(agent),
                     )
                 })
@@ -492,9 +491,10 @@ impl AgentCommandWorker {
                         (
                             record::last_operation(agent),
                             timeout.is_some_and(|timeout| timeout.blocks_dispatch()),
-                            conversation.queued_messages.iter().any(|item| {
-                                item.state != layer2_core::sandbox::QueuedMessageState::Delivered
-                            }),
+                            conversation
+                                .queued_messages
+                                .iter()
+                                .any(|item| record::undelivered(item.state)),
                         )
                     });
                 let reason = match lane_wait(last, timeout_blocks, undelivered) {
@@ -536,7 +536,7 @@ impl AgentCommandWorker {
         if !claim_matches(
             observed,
             record::claim_view(&claim.holder, &claim.agent_id, &command),
-            command.receipt == candidate.receipt,
+            record::same_receipt(&command.receipt, &candidate.receipt),
             command.work.dispatch.is_some(),
         ) {
             return Err(CommandLedgerError::Corrupt);
@@ -661,7 +661,7 @@ impl AgentCommandWorker {
         match settlement_readback(
             expected,
             observed,
-            current.receipt == original.receipt,
+            record::same_receipt(&current.receipt, &original.receipt),
             current.status.is_terminal(),
             current.work.dispatch.is_some(),
         ) {
@@ -679,7 +679,12 @@ impl AgentCommandWorker {
         let work = waiting(&current);
         let answer = record::attempt(attempt);
         let Some(claim) = claim else {
-            let code = match unclaimed_settlement(current == *original, work, at, answer) {
+            let code = match unclaimed_settlement(
+                record::same_record(&current, original),
+                work,
+                at,
+                answer,
+            ) {
                 Settlement::Leave => return Ok(Duration::ZERO),
                 Settlement::TimedOut => CommandFailureCode::QueueTimeout,
                 Settlement::Reject(code) => code,
@@ -690,12 +695,9 @@ impl AgentCommandWorker {
         };
         // A Stop lease may end at the queue deadline. Settle the exact
         // expired claim by revision, never by extending its authority.
-        let same_claim = current
-            .work
-            .lease
-            .as_ref()
-            .is_some_and(|lease| &lease.claim == claim);
-        if expired_stop(work, at, same_claim) {
+        let leased = current.work.lease.as_ref();
+        let leased = leased.map(|lease| record::held_claim(&lease.claim));
+        if expired_stop(work, at, leased, record::held_claim(claim)) {
             return self
                 .reject_without_dispatch(
                     &claim.command_id,
@@ -730,11 +732,7 @@ impl AgentCommandWorker {
                     .as_nanos(),
                     least: ATTACHMENT_RECHECK_DELAY.as_nanos(),
                 };
-                let delay = pause(release_pause(
-                    attempt == CommandAttempt::RetryAttachment,
-                    envelope.is_ordinary_append(),
-                    paces,
-                ));
+                let delay = pause(release_pause(answer, envelope.is_ordinary_append(), paces));
                 Ok(unclaimed_cooldown(&current, delay))
             }
             Settlement::Reject(code) => bounded(self.store.reject_command(claim, code, now))

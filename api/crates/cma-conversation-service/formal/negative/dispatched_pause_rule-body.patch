@@ -1,7 +1,7 @@
 --- a/src/agent_command_worker/run_rules.rs
 +++ b/src/agent_command_worker/run_rules.rs
-@@ -200,3 +200,3 @@
- pub fn dispatched_pause(ended: bool, configured: u128) -> u128 {
--    if ended {
-+    if !ended {
+@@ -227,3 +227,3 @@
+ pub fn dispatched_pause(state: WorkState, configured: u128) -> u128 {
+-    if matches!(state, WorkState::Ended) {
++    if matches!(state, WorkState::Queued) {
          0

@@ -1,6 +1,6 @@
 --- a/src/agent_command_worker/run_rules_spec.rs
 +++ b/src/agent_command_worker/run_rules_spec.rs
-@@ -72,3 +72,3 @@
+@@ -76,3 +76,3 @@
      pub open spec fn owner_needed_rule(owned: bool, writes_agent: bool, needed: bool) -> bool {
 -        needed <==> owned && writes_agent
 +        needed <==> writes_agent

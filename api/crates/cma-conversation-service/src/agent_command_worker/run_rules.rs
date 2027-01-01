@@ -6,6 +6,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("run_rules_spec.rs");
 
+use super::pacing_rules::Sender;
 use super::waiting_rules::{claimable, queue_ended, Waiting, WorkKind, WorkState};
 #[cfg(verus_keep_ghost)]
 use super::waiting_rules::{claimable_rule, queue_ended_rule};
@@ -86,10 +87,10 @@ pub fn owner_step(work: Waiting, now: Option<u64>, owner: Option<OwnerState>) ->
 }
 
 // Rule — A message waits when its owner has too little time left to start a prompt. Other commands and a worker without an owner do not wait for it.
-#[cfg_attr(verus_keep_ghost, verus_spec(waits => ensures prompt_waits_rule(message, can_start, waits)))]
-pub fn prompt_waits(message: bool, can_start: Option<bool>) -> bool {
+#[cfg_attr(verus_keep_ghost, verus_spec(waits => ensures prompt_waits_rule(sender, can_start, waits)))]
+pub fn prompt_waits(sender: Sender, can_start: Option<bool>) -> bool {
     match can_start {
-        Some(can_start) => message && !can_start,
+        Some(can_start) => sender.message && !can_start,
         None => false,
     }
 }
@@ -167,13 +168,31 @@ pub fn readiness_report(kind: WorkKind, elapsed_ms: u128, readiness: Readiness) 
     }
 }
 
-// Rule — A command that was not found, or whose money is not settled, is looked at again after the pause while model funding may still name it.
-#[cfg_attr(verus_keep_ghost, verus_spec(wait => ensures funding_pause_rule(open, pause, wait)))]
-pub fn funding_pause(open: bool, pause: u128) -> u128 {
-    if open {
+// Rule — A command that was not found is looked at again after the pause while model funding is in use, because funding may still name it.
+#[cfg_attr(verus_keep_ghost, verus_spec(wait => ensures unseen_pause_rule(funded, pause, wait)))]
+pub fn unseen_pause(funded: bool, pause: u128) -> u128 {
+    if funded {
         pause
     } else {
         0
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FundingAnswer {
+    Settled,
+    Refused,
+    /// The settlement did not answer in time.
+    Late,
+}
+
+// Rule — Only an answer that the money is settled ends the work. After a refusal or a late answer the command is looked at again after the pause.
+#[cfg_attr(verus_keep_ghost, verus_spec(wait => ensures funding_pause_rule(answer, pause, wait)))]
+pub fn funding_pause(answer: FundingAnswer, pause: u128) -> u128 {
+    match answer {
+        FundingAnswer::Settled => 0,
+        FundingAnswer::Refused | FundingAnswer::Late => pause,
     }
 }
 
@@ -189,16 +208,24 @@ pub fn owner_needed(owned: bool, writes_agent: bool) -> bool {
     owned && writes_agent
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReconcileEnd {
+    Done,
+    StaleClaim,
+    Refused,
+}
+
 // Rule — A reconciliation that found a stale claim is repeated under the owner only for a continuation.
-#[cfg_attr(verus_keep_ghost, verus_spec(again => ensures reconcile_again_rule(stale, owned, continued, again)))]
-pub fn reconcile_again(stale: bool, owned: bool, continued: bool) -> bool {
-    stale && owned && continued
+#[cfg_attr(verus_keep_ghost, verus_spec(again => ensures reconcile_again_rule(end, owned, continued, again)))]
+pub fn reconcile_again(end: ReconcileEnd, owned: bool, continued: bool) -> bool {
+    matches!(end, ReconcileEnd::StaleClaim) && owned && continued
 }
 
 // Rule — A dispatched command is checked again after the configured pause until it has ended.
-#[cfg_attr(verus_keep_ghost, verus_spec(wait => ensures dispatched_pause_rule(ended, configured, wait)))]
-pub fn dispatched_pause(ended: bool, configured: u128) -> u128 {
-    if ended {
+#[cfg_attr(verus_keep_ghost, verus_spec(wait => ensures dispatched_pause_rule(state, configured, wait)))]
+pub fn dispatched_pause(state: WorkState, configured: u128) -> u128 {
+    if matches!(state, WorkState::Ended) {
         0
     } else {
         configured

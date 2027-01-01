@@ -29,8 +29,8 @@ verus! {
         }
     }
 
-    pub open spec fn prompt_waits_rule(message: bool, can_start: Option<bool>, waits: bool) -> bool {
-        waits <==> message && can_start == Some(false)
+    pub open spec fn prompt_waits_rule(sender: Sender, can_start: Option<bool>, waits: bool) -> bool {
+        waits <==> sender.message && can_start == Some(false)
     }
 
     pub open spec fn claim_proof_rule(held: Proof, used: ProofUse) -> bool {
@@ -61,8 +61,12 @@ verus! {
         }
     }
 
-    pub open spec fn funding_pause_rule(open: bool, pause: u128, wait: u128) -> bool {
-        wait == (if open { pause as int } else { 0 })
+    pub open spec fn unseen_pause_rule(funded: bool, pause: u128, wait: u128) -> bool {
+        wait == (if funded { pause as int } else { 0 })
+    }
+
+    pub open spec fn funding_pause_rule(answer: FundingAnswer, pause: u128, wait: u128) -> bool {
+        wait == (if answer is Settled { 0 } else { pause as int })
     }
 
     pub open spec fn funding_due_rule(work: Waiting, due: bool) -> bool {
@@ -73,11 +77,11 @@ verus! {
         needed <==> owned && writes_agent
     }
 
-    pub open spec fn reconcile_again_rule(stale: bool, owned: bool, continued: bool, again: bool) -> bool {
-        again <==> stale && owned && continued
+    pub open spec fn reconcile_again_rule(end: ReconcileEnd, owned: bool, continued: bool, again: bool) -> bool {
+        again <==> end is StaleClaim && owned && continued
     }
 
-    pub open spec fn dispatched_pause_rule(ended: bool, configured: u128, wait: u128) -> bool {
-        wait == (if ended { 0 } else { configured as int })
+    pub open spec fn dispatched_pause_rule(state: WorkState, configured: u128, wait: u128) -> bool {
+        wait == (if state is Ended { 0 } else { configured as int })
     }
 }
