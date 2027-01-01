@@ -28,16 +28,6 @@ pub open spec fn allocation_size_prefix(allocations: Seq<usize>, end: nat) -> na
     }
 }
 
-pub proof fn allocation_prefix_monotonic(allocations: Seq<usize>, lower: nat, upper: nat)
-    requires lower <= upper <= allocations.len(),
-    ensures allocation_size_prefix(allocations, lower) <= allocation_size_prefix(allocations, upper),
-    decreases upper - lower
-{
-    if lower < upper {
-        allocation_prefix_monotonic(allocations, lower, (upper - 1) as nat);
-    }
-}
-
 pub open spec fn ingress_allocation_total_rule(allocations: Seq<usize>, result: Option<usize>) -> bool {
     let total = allocation_size_prefix(allocations, allocations.len());
     if total <= u32::MAX as usize && total <= usize::MAX {

@@ -4,8 +4,6 @@ use similar::{ChangeTag, TextDiff};
 use std::fmt::Write as _;
 
 #[cfg(verus_keep_ghost)]
-use vstd::math::{max, min};
-#[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("tool_diff_spec.rs");
@@ -128,7 +126,7 @@ pub fn diff_append(input: &[u8], written: usize) -> DiffAppend {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             input@.len() == input.len(),
-            max_end == min(input@.len() as int, max(0, 16384 - (written as int))),
+            max_end == vstd::math::min(input@.len() as int, vstd::math::max(0, 16384 - (written as int))),
             end <= max_end <= input.len(),
             forall|n: int| end < n <= max_end ==> !diff_char_boundary(input@, n),
         decreases end

@@ -61,3 +61,16 @@ pub fn allocation_total(allocations: &[usize]) -> Option<usize> {
         None
     }
 }
+
+#[cfg(verus_keep_ghost)]
+::vstd::prelude::proof_decl! {
+    pub proof fn allocation_prefix_monotonic(allocations: Seq<usize>, lower: nat, upper: nat)
+        requires lower <= upper <= allocations.len(),
+        ensures allocation_size_prefix(allocations, lower) <= allocation_size_prefix(allocations, upper),
+        decreases upper - lower
+    {
+        if lower < upper {
+            allocation_prefix_monotonic(allocations, lower, (upper - 1) as nat);
+        }
+    }
+}
