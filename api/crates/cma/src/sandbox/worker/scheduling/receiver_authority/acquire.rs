@@ -5,9 +5,9 @@ use layer2_core::agent_ownership::WorkScope;
 use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandboxClaim};
 use cma_sandbox_ops::worker::receiver_acquisition::{
     acquire_receiver_grant, acquire_worker_lease, confirm_receiver_dispatch,
-    current_provider_window, prepare_provider_entry, prepare_receiver_rollback,
-    qualify_placed_receiver, qualify_provider_entry, read_receiver_acquisition, reclaim_receiver,
-    settle_displaced_receiver, ReceiverGrantPorts,
+    current_provider_window, prepare_receiver_rollback, qualify_placed_receiver,
+    read_provider_entry, read_receiver_acquisition, reclaim_receiver, settle_displaced_receiver,
+    ProviderEntryPorts, ReceiverGrantPorts, ReceiverProviderEntry,
 };
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     receiver_qualification_displaced, ObservedProviderEntry, OperationGrantRenewal,
@@ -153,7 +153,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         qualified
     }
 
-    // formal: blocked — Supply the original phase, provider, placement and custody calls to the receiver driver. | MongoSandboxStore and DispatchRouting | prepare_receiver_rollback, qualify_placed_receiver, prepare_provider_entry, qualify_provider_entry, acquire_receiver_grant, confirm_receiver_dispatch | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::mixed_version_pause_rollback
+    // formal: blocked — Supply the original phase, provider, placement and custody calls to the receiver driver. | MongoSandboxStore and DispatchRouting | prepare_receiver_rollback, qualify_placed_receiver, read_provider_entry, acquire_receiver_grant, confirm_receiver_dispatch | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::mixed_version_pause_rollback
     async fn qualify_claimed_operation(
         &self,
         routing: &DispatchRouting,
@@ -200,46 +200,47 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         {
             return Ok(None);
         }
-        let provider_replay = read_provider_replay(&self.store, claim).await?;
-        let Some((unpublished, provider_until)) = prepare_provider_entry(
+        let Some(ReceiverProviderEntry {
+            replay: provider_replay,
+            observed,
+        }) = read_provider_entry(
             &claim.lease,
-            provider_replay.is_some(),
             &mut clock,
-            self.store.admits_unpublished_image_update_provider(claim),
-            phases.server_time_ms(),
-            || placement_accepts(routing, candidate),
+            ProviderEntryPorts {
+                replay: read_provider_replay(&self.store, claim),
+                admit_unpublished: self.store.admits_unpublished_image_update_provider(claim),
+                server_time: phases.server_time_ms(),
+                placement: || placement_accepts(routing, candidate),
+                probe: |until| {
+                    let claim = &*claim;
+                    async move {
+                        let current = || {
+                            current_provider_window(until, || placement_accepts(routing, candidate))
+                        };
+                        self.effects.prove_stopped_source(claim, &current).await
+                    }
+                },
+                replay_deadline: || {
+                    routing
+                        .snapshot(Instant::now())
+                        .map(|view| view.valid_until())
+                },
+                provider_error: |error| match error {
+                    ImageRecoveryFailure::RetainedRuntimeUnverified => {
+                        SandboxStoreError::RetainedRuntimeUnverified
+                    }
+                    ImageRecoveryFailure::ProviderFinalityMissing => {
+                        SandboxStoreError::Unavailable(
+                            "retained provider evidence could not be qualified".into(),
+                        )
+                    }
+                },
+            },
         )
         .await?
         else {
             return Ok(None);
         };
-        let observed = qualify_provider_entry(
-            provider_until,
-            unpublished,
-            provider_replay.is_some(),
-            |until| {
-                let claim = &*claim;
-                async move {
-                    let current =
-                        || current_provider_window(until, || placement_accepts(routing, candidate));
-                    self.effects.prove_stopped_source(claim, &current).await
-                }
-            },
-            || {
-                routing
-                    .snapshot(Instant::now())
-                    .map(|view| view.valid_until())
-            },
-        )
-        .await
-        .map_err(|error| match error {
-            ImageRecoveryFailure::RetainedRuntimeUnverified => {
-                SandboxStoreError::RetainedRuntimeUnverified
-            }
-            ImageRecoveryFailure::ProviderFinalityMissing => SandboxStoreError::Unavailable(
-                "retained provider evidence could not be qualified".into(),
-            ),
-        })?;
         let source = match observed {
             ObservedProviderEntry::Refuse => return Ok(None),
             ObservedProviderEntry::Enter { deadline, stopped } => {

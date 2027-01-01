@@ -1070,6 +1070,120 @@ async fn receiver_grant_driver_checks_the_committed_custody() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn receiver_entry_keeps_replay_and_fresh_observations_in_order() {
+    use cma_operation_runner::fenced_timeout::{image_recovery::ImageRecoveryFailure, PhaseBError};
+    use cma_sandbox_ops::worker::{
+        receiver_acquisition::{read_provider_entry, ProviderEntryPorts},
+        receiver_acquisition_rules::ObservedProviderEntry,
+    };
+    use std::{cell::RefCell, time::Duration};
+    use tokio::time::Instant;
+
+    let active = lease(None, 600);
+    let start = Instant::now();
+    let placement_until = start + Duration::from_secs(1);
+    for (replay, now, stopped, expected, events) in [
+        (
+            Ok(Some(31)),
+            17,
+            Ok(Some(41)),
+            Ok(Some((Some(31), placement_until, None))),
+            &["replay", "deadline"][..],
+        ),
+        (
+            Ok(None),
+            17,
+            Ok(Some(41)),
+            Ok(Some((None, start + Duration::from_millis(483), Some(41)))),
+            &["replay", "admit", "clock", "placed", "probe"][..],
+        ),
+        (
+            Ok(None),
+            500,
+            Ok(Some(41)),
+            Ok(None),
+            &["replay", "admit", "clock", "placed"][..],
+        ),
+        (
+            Err("unavailable"),
+            17,
+            Ok(Some(41)),
+            Err("unavailable"),
+            &["replay"][..],
+        ),
+        (
+            Ok(None),
+            17,
+            Err(PhaseBError::RetainedRuntimeUnverified),
+            Err("unverified"),
+            &["replay", "admit", "clock", "placed", "probe", "error"][..],
+        ),
+        (
+            Ok(None),
+            17,
+            Err(PhaseBError::Fatal),
+            Err("finality"),
+            &["replay", "admit", "clock", "placed", "probe", "error"][..],
+        ),
+    ] {
+        let calls = RefCell::new(Vec::new());
+        let mut clock = None;
+        let result = read_provider_entry(
+            &active,
+            &mut clock,
+            ProviderEntryPorts {
+                replay: async {
+                    calls.borrow_mut().push("replay");
+                    replay
+                },
+                admit_unpublished: async {
+                    calls.borrow_mut().push("admit");
+                    Ok(false)
+                },
+                server_time: async {
+                    calls.borrow_mut().push("clock");
+                    Ok(now)
+                },
+                placement: || {
+                    calls.borrow_mut().push("placed");
+                    true
+                },
+                probe: |until| {
+                    assert_eq!(until, start + Duration::from_millis(483));
+                    async {
+                        calls.borrow_mut().push("probe");
+                        let result: Result<Option<i32>, PhaseBError<Duration, Instant>> = stopped;
+                        result
+                    }
+                },
+                replay_deadline: || {
+                    calls.borrow_mut().push("deadline");
+                    Some(placement_until)
+                },
+                provider_error: |error| {
+                    calls.borrow_mut().push("error");
+                    match error {
+                        ImageRecoveryFailure::RetainedRuntimeUnverified => "unverified",
+                        ImageRecoveryFailure::ProviderFinalityMissing => "finality",
+                    }
+                },
+            },
+        )
+        .await;
+        let actual = result.map(|entry| {
+            entry.map(|entry| match entry.observed {
+                ObservedProviderEntry::Enter { deadline, stopped } => {
+                    (entry.replay, deadline, stopped)
+                }
+                _ => panic!("expected a provider entry"),
+            })
+        });
+        assert_eq!(actual, expected);
+        assert_eq!(calls.into_inner(), events);
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn receiver_preparation_preserves_replay_and_fresh_read_order() {
     use cma_sandbox_domain::lease::MajorOpKind::{PauseSandbox, ReviveSandbox, UpdateSandboxImage};
     use cma_sandbox_ops::worker::receiver_acquisition::prepare_provider_entry;

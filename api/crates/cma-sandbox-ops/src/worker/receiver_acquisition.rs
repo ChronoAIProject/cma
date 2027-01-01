@@ -408,6 +408,64 @@ pub async fn prepare_provider_entry<Error>(
         .map(|until| (unpublished, Some(until))))
 }
 
+pub struct ProviderEntryPorts<Replay, Admit, Clock, Placement, Probe, ReplayDeadline, MapError> {
+    pub replay: Replay,
+    pub admit_unpublished: Admit,
+    pub server_time: Clock,
+    pub placement: Placement,
+    pub probe: Probe,
+    pub replay_deadline: ReplayDeadline,
+    pub provider_error: MapError,
+}
+
+pub struct ReceiverProviderEntry<Replay, Proof> {
+    pub replay: Option<Replay>,
+    pub observed: ObservedProviderEntry<Instant, Proof>,
+}
+
+// formal: blocked — Read replay first, then observe only the selected admission and provider evidence. | Store and provider futures, routing and Tokio Instant | provider_preparation, stopped_provider_window, provider_entry_outcome | receiver_incarnation::receiver_entry_keeps_replay_and_fresh_observations_in_order
+pub async fn read_provider_entry<Replay, Proof, Error, Delay, Wake, Stopped>(
+    lease: &ActiveOpLease,
+    clock: &mut Option<(i64, Instant)>,
+    ports: ProviderEntryPorts<
+        impl Future<Output = Result<Option<Replay>, Error>>,
+        impl Future<Output = Result<bool, Error>>,
+        impl Future<Output = Result<i64, Error>>,
+        impl FnOnce() -> bool,
+        impl FnOnce(Instant) -> Stopped,
+        impl FnOnce() -> Option<Instant>,
+        impl FnOnce(ImageRecoveryFailure) -> Error,
+    >,
+) -> Result<Option<ReceiverProviderEntry<Replay, Proof>>, Error>
+where
+    Stopped: Future<Output = Result<Option<Proof>, PhaseBError<Delay, Wake>>>,
+{
+    let replay = ports.replay.await?;
+    let replayed = replay.is_some();
+    let Some((unpublished, provider_until)) = prepare_provider_entry(
+        lease,
+        replayed,
+        clock,
+        ports.admit_unpublished,
+        ports.server_time,
+        ports.placement,
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+    let observed = qualify_provider_entry(
+        provider_until,
+        unpublished,
+        replayed,
+        ports.probe,
+        ports.replay_deadline,
+    )
+    .await
+    .map_err(ports.provider_error)?;
+    Ok(Some(ReceiverProviderEntry { replay, observed }))
+}
+
 // formal: blocked — Form the deadline before sampling placement. Read the clock only for a placed receiver. | Tokio Instant and routing observation | receiver_provider_window | receiver_placement::provider_window_requires_placement_and_a_live_exact_deadline
 pub fn observe_provider_window(
     sampled: Instant,
