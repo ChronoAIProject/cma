@@ -1,8 +1,0 @@
---- a/src/sandbox/live_agents/input_rule.rs
-+++ b/src/sandbox/live_agents/input_rule.rs
-@@ -320,4 +320,4 @@
-     same_agent: bool,
- ) -> bool {
--    same_agent && revision <= current_revision && seq <= current_seq
-+    same_agent && revision <= current_revision
- }

@@ -1,9 +1,0 @@
---- a/src/sandbox/live_agents/input_rule_spec.rs
-+++ b/src/sandbox/live_agents/input_rule_spec.rs
-@@ -155,5 +155,5 @@
-     revision: u64, current_revision: u64, seq: u64, current_seq: u64, same_agent: bool, valid: bool,
- ) -> bool {
--    valid == (same_agent && revision <= current_revision && seq <= current_seq)
-+    valid ==> (same_agent && revision <= current_revision && seq <= current_seq)
- }
- }

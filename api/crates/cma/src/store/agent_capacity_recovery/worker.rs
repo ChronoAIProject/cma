@@ -111,7 +111,7 @@ pub(super) async fn run<S: AcceptedWork, R: CapacityRecoveryRuntime>(
                         attachment,
                         confirmation,
                     } => {
-                        if !runtime.same_completed_activation(&attachment, &activation, &current) {
+                        if !activation.accepts_readback(&current, runtime.has_verified_control(&attachment)) {
                             return Err(RecoveryError::Conflict);
                         }
                         current.require_confirmation(&confirmation)?;

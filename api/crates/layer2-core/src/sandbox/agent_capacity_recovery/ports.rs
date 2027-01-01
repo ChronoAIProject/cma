@@ -178,16 +178,10 @@ pub trait CapacityRecoveryRuntime: Send + Sync {
         Err(RecoveryError::Unavailable)
     }
 
-    /// Recheck the publication after native I/O. The default requires the exact
-    /// recorded activation. A retained-control adapter also verifies journal progress.
-    // formal: blocked — Astra, full activation equality. Default to the exact current publication. | sandbox::agent_capacity_recovery::tests::recovery_restart::current::current_activation_changes_when_authority_advances_during_native_io
-    fn same_completed_activation(
-        &self,
-        _attachment: &Self::Attachment,
-        original: &RecoveryActivation,
-        current: &RecoveryActivation,
-    ) -> bool {
-        original == current
+    /// Observe whether this attachment carries a verified active control.
+    // formal: no decision — Default adapters provide no scoped control evidence.
+    fn has_verified_control(&self, _attachment: &Self::Attachment) -> bool {
+        false
     }
 
     /// Called only after an exact durable completed receipt, never on Unknown.

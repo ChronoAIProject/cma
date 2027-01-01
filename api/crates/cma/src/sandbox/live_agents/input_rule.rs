@@ -219,11 +219,21 @@ pub fn retained_repeat_open(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ControlApprovalLocator<'a> {
+    pub approval_id: &'a str,
+    pub session: &'a str,
+    pub digest: &'a str,
+    pub version: u8,
+    pub expected_version: u8,
+    pub call_valid: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum ControlHandoffKind<'a> {
     Interrupt,
     Answer {
         approval_id: &'a str,
-        pending: Option<(&'a str, &'a str, &'a str)>,
+        pending: Option<ControlApprovalLocator<'a>>,
     },
 }
 
@@ -250,12 +260,14 @@ pub fn active_control_handoff(
             approval_id,
             pending,
         } => match pending {
-            Some((id, session, digest)) => {
+            Some(locator) => {
                 waiting_approval
                     && cursor > 0
-                    && id == approval_id
-                    && session == conversation
-                    && digest == approval_id
+                    && locator.approval_id == approval_id
+                    && locator.session == conversation
+                    && locator.digest == approval_id
+                    && locator.version == locator.expected_version
+                    && locator.call_valid
             }
             None => false,
         },
@@ -308,16 +320,15 @@ pub fn retained_control_progress(
         && (original.1 != current.1 || original.2 == current.2)
 }
 
-/// A completed activation may advance only its durable output position and row revision.
-#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
-    ensures retained_activation_progress_rule(revision, current_revision, seq, current_seq, same_agent, valid)
+/// An empty journal can start from the current attachment only.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches =>
+    ensures initial_control_attachment_rule(generation, attachment_generation, conversation, attachment_conversation, matches)
 ))]
-pub fn retained_activation_progress(
-    revision: u64,
-    current_revision: u64,
-    seq: u64,
-    current_seq: u64,
-    same_agent: bool,
+pub fn initial_control_attachment_matches(
+    generation: Option<u64>,
+    attachment_generation: u64,
+    conversation: &str,
+    attachment_conversation: &str,
 ) -> bool {
-    same_agent && revision <= current_revision && seq <= current_seq
+    generation == Some(attachment_generation) && conversation == attachment_conversation
 }

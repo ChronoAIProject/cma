@@ -49,4 +49,4 @@ sandbox::live_agents::input_rule::active_control_handoff	deciding	statement	Rejo
 sandbox::live_agents::input_rule::scoped_owner_applies	deciding	statement	Apply a scoped owner token only to the Agent it names.		verus	scoped_owner_rule
 sandbox::live_agents::input_rule::control_command_eligible	deciding	statement	Only an eligible, undispatched command under the same personal owner can open input.		verus	control_command_eligibility_rule
 sandbox::live_agents::input_rule::retained_control_progress	deciding	statement	A new durable read may advance the journal of the same control and prompt.		verus	retained_control_progress_rule
-sandbox::live_agents::input_rule::retained_activation_progress	deciding	statement	A completed activation may advance only its durable output position and row revision.		verus	retained_activation_progress_rule
+sandbox::live_agents::input_rule::initial_control_attachment_matches	deciding	statement	An empty journal can start from the current attachment only.		verus	initial_control_attachment_rule

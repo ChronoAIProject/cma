@@ -39,6 +39,7 @@ struct Native {
     stale_confirmation: Arc<AtomicBool>,
     activations: Arc<std::sync::Mutex<Vec<RecoveryActivation>>>,
     advance_during_attach: Option<MongoSandboxStore>,
+    verified_control: bool,
 }
 #[async_trait::async_trait]
 impl CapacityRecoveryRuntime for Native {
@@ -90,14 +91,8 @@ impl CapacityRecoveryRuntime for Native {
             }),
         })
     }
-    fn same_completed_activation(
-        &self,
-        _: &Self::Attachment,
-        original: &RecoveryActivation,
-        current: &RecoveryActivation,
-    ) -> bool {
-        original == current || (self.advance_during_attach.is_some()
-            && crate::sandbox::same_capacity_control_activation(original, current))
+    fn has_verified_control(&self, _: &Self::Attachment) -> bool {
+        self.verified_control
     }
 
     async fn acknowledge(

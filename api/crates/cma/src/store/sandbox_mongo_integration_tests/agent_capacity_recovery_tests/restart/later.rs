@@ -289,20 +289,22 @@ async fn capacity_completed_control_allows_output_progress_during_attach() {
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let (request, completed) = support::complete(&store).await;
     let before = support::progress(&store, &request, true).await;
-    let native = Native {
+    let service = Arc::new(RecoveryService::new(store.clone(), transactions::access(&store)));
+    let without_control = Native {
         advance_during_attach: Some(store.clone()),
         ..Native::default()
     };
-    let service = Arc::new(RecoveryService::new(
-        store.clone(),
-        transactions::access(&store),
-    ));
-    let router =
-        RecoveryReconnect::new(service, native.clone(), "capacity-control-progress".into());
-    assert!(matches!(
-        router.route(&before.id).await.unwrap(),
-        ReconnectAction::Recovered
-    ));
+    let router = RecoveryReconnect::new(service.clone(), without_control.clone(), "capacity-control-progress".into());
+    assert_eq!(router.route(&before.id).await, Err(RecoveryError::Conflict));
+    assert_eq!(without_control.acknowledges.load(Ordering::SeqCst), 0);
+
+    let native = Native {
+        advance_during_attach: Some(store.clone()),
+        verified_control: true,
+        ..Native::default()
+    };
+    let router = RecoveryReconnect::new(service, native.clone(), "capacity-control-progress".into());
+    assert!(matches!(router.route(&before.id).await.unwrap(), ReconnectAction::Recovered));
     let after = support::snapshot(&store, &completed).await;
     assert_eq!(
         after.agent.conversation.active_turn,

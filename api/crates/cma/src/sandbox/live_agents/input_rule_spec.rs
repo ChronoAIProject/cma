@@ -108,8 +108,9 @@ pub open spec fn active_control_handoff_rule(
         ControlHandoffKind::Interrupt => true,
         ControlHandoffKind::Answer { approval_id, pending } => match pending {
             None => false,
-            Some((id, session, digest)) => waiting_approval && cursor > 0 && id@ =~= approval_id@
-                && session@ =~= conversation@ && digest@ =~= approval_id@,
+            Some(locator) => waiting_approval && cursor > 0 && locator.approval_id@ =~= approval_id@
+                && locator.session@ =~= conversation@ && locator.digest@ =~= approval_id@
+                && locator.version == locator.expected_version && locator.call_valid,
         },
     };
     permits == (for_active && control_matches)
@@ -151,9 +152,10 @@ pub open spec fn retained_control_progress_rule(
         && (original.1 != current.1 || optional_text_matches(original.2, current.2)))
 }
 
-pub open spec fn retained_activation_progress_rule(
-    revision: u64, current_revision: u64, seq: u64, current_seq: u64, same_agent: bool, valid: bool,
+pub open spec fn initial_control_attachment_rule(
+    generation: Option<u64>, attachment_generation: u64,
+    conversation: &str, attachment_conversation: &str, matches: bool,
 ) -> bool {
-    valid == (same_agent && revision <= current_revision && seq <= current_seq)
+    matches == (generation == Some(attachment_generation) && conversation@ =~= attachment_conversation@)
 }
 }

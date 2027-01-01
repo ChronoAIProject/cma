@@ -166,15 +166,9 @@ impl CapacityRecoveryRuntime for RestrictedRecoveryRuntime {
         })
     }
 
-    // formal: blocked — Astra, current capacity publication. Allow only same-authority output progress for a verified control. | sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::closed_input_rejoins_the_active_turn_for_its_queued_control
-    fn same_completed_activation(
-        &self,
-        attachment: &Self::Attachment,
-        original: &RecoveryActivation,
-        current: &RecoveryActivation,
-    ) -> bool {
-        original == current
-            || (attachment.control.is_some() && same_capacity_control_activation(original, current))
+    // formal: blocked — Astra, verified control evidence. Observe the scoped handoff carried by this attachment. | store::sandbox_mongo_integration_tests::agent_capacity_recovery_tests::restart::later::capacity_completed_control_allows_output_progress_during_attach
+    fn has_verified_control(&self, attachment: &Self::Attachment) -> bool {
+        attachment.control.is_some()
     }
 
     async fn acknowledge(
@@ -229,32 +223,6 @@ impl CapacityRecoveryRuntime for RestrictedRecoveryRuntime {
         // durable output receipt. No blanket output cursor is acknowledged here.
         Ok(())
     }
-}
-
-// formal: blocked — Astra, completed-capacity coordinates. Preserve the immutable receipt, target and writer before accepting verified output progress. | store::sandbox_mongo_integration_tests::agent_capacity_recovery_tests::restart::later::capacity_completed_control_allows_output_progress_during_attach
-pub(crate) fn same_capacity_control_activation(
-    original: &RecoveryActivation,
-    current: &RecoveryActivation,
-) -> bool {
-    original.completed() == current.completed()
-        && original.target() == current.target()
-        && original.writer_fence() == current.writer_fence()
-        && same_control_activation_agent(original.agent(), current.agent())
-}
-
-// formal: blocked — Astra, full durable Agent comparison. Permit only monotonic output position and its row metadata; compare all other fields. | sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::closed_input_rejoins_the_active_turn_for_its_queued_control
-pub(in crate::sandbox) fn same_control_activation_agent(original: &Agent, current: &Agent) -> bool {
-    let mut normalized = current.clone();
-    normalized.revision = original.revision;
-    normalized.conversation.last_seq = original.conversation.last_seq;
-    normalized.updated_at.clone_from(&original.updated_at);
-    crate::sandbox::live_agents::retained_activation_progress(
-        original.revision,
-        current.revision,
-        original.conversation.last_seq,
-        current.conversation.last_seq,
-        normalized == *original,
-    )
 }
 
 impl RestrictedRecoveryRuntime {

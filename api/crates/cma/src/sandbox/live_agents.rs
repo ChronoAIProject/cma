@@ -18,7 +18,8 @@ mod budget;
 mod capacity;
 mod input_rule;
 pub(crate) use input_rule::{
-    active_control_handoff, control_command_eligible, retained_activation_progress, retained_control_progress, ControlHandoffKind,
+    active_control_handoff, control_command_eligible, initial_control_attachment_matches,
+    retained_control_progress, scoped_owner_applies, ControlApprovalLocator, ControlHandoffKind,
 };
 pub(super) use input_rule::{InputStatus, RetainedInputAction};
 mod ownership;

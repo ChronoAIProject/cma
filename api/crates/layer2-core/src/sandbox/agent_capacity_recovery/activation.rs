@@ -3,6 +3,11 @@
 use super::{ports::RecoveryError, state::*, CapacityRecoveryContext};
 use crate::sandbox::{Agent, AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus};
 
+#[path = "activation_readback.rs"]
+mod readback;
+#[cfg(verus_keep_ghost)]
+pub use readback::capacity_activation_readback;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecoveryActivation {
     completed: RecoveryWork,
@@ -99,6 +104,27 @@ impl RecoveryActivation {
     /// The currently durable allocated fence, never a newly invented lease.
     pub fn writer_fence(&self) -> u64 {
         self.agent.work.next_fence - 1
+    }
+
+    // formal: blocked — Astra, complete durable publication projection. Forward both exact activations and the scoped-control evidence to the readback rule. | sandbox::agent_capacity_recovery::tests::recovery_restart::current::current_activation_changes_when_authority_advances_during_native_io
+    pub fn accepts_readback(&self, current: &Self, verified_control: bool) -> bool {
+        let mut normalized = current.agent.clone();
+        normalized.revision = self.agent.revision;
+        normalized.conversation.last_seq = self.agent.conversation.last_seq;
+        normalized.updated_at.clone_from(&self.agent.updated_at);
+        readback::capacity_activation_readback(
+            self == current,
+            verified_control,
+            self.completed == current.completed,
+            self.target == current.target,
+            self.writer_fence(),
+            current.writer_fence(),
+            normalized == self.agent,
+            self.agent.revision,
+            current.agent.revision,
+            self.agent.conversation.last_seq,
+            current.agent.conversation.last_seq,
+        )
     }
 
     pub fn require_confirmation(

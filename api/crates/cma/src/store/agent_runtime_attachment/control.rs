@@ -13,8 +13,9 @@ use std::sync::Arc;
 
 use super::*;
 use crate::sandbox::{
-    active_control_handoff, control_command_eligible, retained_control_progress,
-    same_recovery_observation, ControlHandoffKind,
+    active_control_handoff, control_command_eligible, initial_control_attachment_matches,
+    retained_control_progress, same_recovery_observation, scoped_owner_applies,
+    ControlApprovalLocator, ControlHandoffKind,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -120,7 +121,8 @@ impl MongoSandboxStore {
         let Some(ownership) = &self.agent_ownership else {
             return Ok(None);
         };
-        if owner.agent_id != expected.id || !current_owner(ownership.as_ref(), owner).await? {
+        if !scoped_owner_applies(owner.agent_id.as_str(), expected.id.as_str())
+            || !current_owner(ownership.as_ref(), owner).await? {
             return Ok(None);
         }
         let mut session = self
@@ -159,9 +161,10 @@ impl MongoSandboxStore {
                     return Ok(None);
                 };
                 let attachment = decode(attachment)?;
-                if agent.conversation.runtime_generation != Some(attachment.conversation_generation)
-                    || attachment.conversation_id != conversation
-                {
+                if !initial_control_attachment_matches(
+                    agent.conversation.runtime_generation, attachment.conversation_generation,
+                    conversation, &attachment.conversation_id,
+                ) {
                     return Ok(None);
                 }
                 RetainedControlOutput::Uncommitted {
@@ -237,11 +240,7 @@ impl MongoSandboxStore {
             _ => return Ok(None),
         };
         let decoded = approval.as_ref().and_then(|(_, locator)| {
-            serde_json::from_str::<HostedPermissionLocator>(locator)
-                .ok()
-                .filter(|decoded| {
-                    decoded.version == PERMISSION_LOCATOR_VERSION && valid_call(&decoded.call)
-                })
+            serde_json::from_str::<HostedPermissionLocator>(locator).ok()
         });
         let digest = approval
             .as_ref()
@@ -252,7 +251,14 @@ impl MongoSandboxStore {
                 approval_id,
                 pending: match (&approval, &decoded, &digest) {
                     (Some((pending, _)), Some(decoded), Some(digest)) => {
-                        Some((pending.as_str(), decoded.session.as_str(), digest.as_str()))
+                        Some(ControlApprovalLocator {
+                            approval_id: pending.as_str(),
+                            session: decoded.session.as_str(),
+                            digest: digest.as_str(),
+                            version: decoded.version,
+                            expected_version: PERMISSION_LOCATOR_VERSION,
+                            call_valid: valid_call(&decoded.call),
+                        })
                     }
                     _ => None,
                 },

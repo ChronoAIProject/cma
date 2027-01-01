@@ -1,7 +1,6 @@
 --- a/src/sandbox/live_agents/input_rule.rs
 +++ b/src/sandbox/live_agents/input_rule.rs
-@@ -243,3 +243,3 @@
- ) -> bool {
--    if turn == 0 || target != Some(turn) || conversation != journal_conversation {
-+    if turn == 0 || conversation != journal_conversation {
-         return false;
+@@ -269,3 +269,2 @@
+                     && locator.version == locator.expected_version
+-                    && locator.call_valid
+             }

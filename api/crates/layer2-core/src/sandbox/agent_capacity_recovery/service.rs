@@ -79,7 +79,7 @@ impl<S: CapacityRecoveryStore, R: CapacityRecoveryRuntime> CapacityRecoveryServi
                 attachment,
                 confirmation,
             } => {
-                if !self.runtime.same_completed_activation(&attachment, &activation, &current) {
+                if !activation.accepts_readback(&current, self.runtime.has_verified_control(&attachment)) {
                     return Err(RecoveryError::Conflict);
                 }
                 current.require_confirmation(&confirmation)?;

@@ -1,5 +1,5 @@
 use maintenance_producer::input_rule::{
-    active_control_handoff, control_command_eligible, retained_activation_progress, retained_control_progress, can_reuse_recording, scoped_owner_applies, retained_input_action, retained_repeat_open, usable_input, InputObservation, InputOwner, InputRequest, InputStatus, RetainedInputRead, ControlHandoffKind,
+    active_control_handoff, control_command_eligible, retained_control_progress, can_reuse_recording, initial_control_attachment_matches, ControlApprovalLocator, scoped_owner_applies, retained_input_action, retained_repeat_open, usable_input, InputObservation, InputOwner, InputRequest, InputStatus, RetainedInputRead, ControlHandoffKind,
 };
 use vstd::prelude::*;
 
@@ -131,11 +131,13 @@ fn active_control_needs_the_exact_prompt_and_pending_locator() {
     let stop = active_control_handoff(7, Some(7), "c", "c", 4, false, ControlHandoffKind::Interrupt);
     let stale_stop = active_control_handoff(7, Some(6), "c", "c", 4, false, ControlHandoffKind::Interrupt);
     let wrong_stream = active_control_handoff(7, Some(7), "c", "d", 4, false, ControlHandoffKind::Interrupt);
-    let answer = active_control_handoff(7, Some(7), "c", "c", 4, true, ControlHandoffKind::Answer { approval_id: "p", pending: Some(("p", "c", "p")) });
-    let foreign = active_control_handoff(7, Some(7), "c", "c", 4, true, ControlHandoffKind::Answer { approval_id: "p", pending: Some(("p", "d", "p")) });
+    let answer = active_control_handoff(7, Some(7), "c", "c", 4, true, ControlHandoffKind::Answer { approval_id: "p", pending: Some(ControlApprovalLocator { approval_id: "p", session: "c", digest: "p", version: 1, expected_version: 1, call_valid: true }) });
+    let foreign = active_control_handoff(7, Some(7), "c", "c", 4, true, ControlHandoffKind::Answer { approval_id: "p", pending: Some(ControlApprovalLocator { approval_id: "p", session: "d", digest: "p", version: 1, expected_version: 1, call_valid: true }) });
     let missing = active_control_handoff(7, Some(7), "c", "c", 4, true, ControlHandoffKind::Answer { approval_id: "p", pending: None });
     let uncommitted = active_control_handoff(7, Some(7), "c", "c", 0, true, ControlHandoffKind::Interrupt);
-    assert(stop && !stale_stop && !wrong_stream && answer && !foreign && !missing && uncommitted); // checks active_control_handoff_rule with active_control_needs_the_exact_prompt_and_pending_locator in sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::closed_input_rejoins_the_active_turn_for_its_queued_control
+    let wrong_version = active_control_handoff(7, Some(7), "c", "c", 4, true, ControlHandoffKind::Answer { approval_id: "p", pending: Some(ControlApprovalLocator { approval_id: "p", session: "c", digest: "p", version: 2, expected_version: 1, call_valid: true }) });
+    let invalid_call = active_control_handoff(7, Some(7), "c", "c", 4, true, ControlHandoffKind::Answer { approval_id: "p", pending: Some(ControlApprovalLocator { approval_id: "p", session: "c", digest: "p", version: 1, expected_version: 1, call_valid: false }) });
+    assert(stop && !stale_stop && !wrong_stream && answer && !foreign && !missing && uncommitted && !wrong_version && !invalid_call); // checks active_control_handoff_rule with active_control_needs_the_exact_prompt_and_pending_locator in sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::closed_input_rejoins_the_active_turn_for_its_queued_control
 }
 fn a_foreign_scope_never_replaces_the_target_owner_check() {
     let same = scoped_owner_applies("agent-a", "agent-a");
@@ -164,10 +166,11 @@ fn only_the_same_control_can_advance_its_output_position() {
     assert(advance && !rewind && !changed && !other_journal); // checks retained_control_progress_rule with only_the_same_control_can_advance_its_output_position in sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::closed_input_rejoins_the_active_turn_for_its_queued_control
 }
 
-fn completed_activation_allows_only_forward_output() {
-    let advance = retained_activation_progress(20, 21, 3, 4, true);
-    let rewind = retained_activation_progress(20, 21, 4, 3, true);
-    let changed_fence_or_turn = retained_activation_progress(20, 21, 3, 4, false);
-    assert(advance && !rewind && !changed_fence_or_turn); // checks retained_activation_progress_rule with completed_activation_allows_only_forward_output in sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::closed_input_rejoins_the_active_turn_for_its_queued_control
+fn empty_journal_needs_the_exact_retained_attachment() {
+    let exact = initial_control_attachment_matches(Some(4), 4, "conversation", "conversation");
+    let foreign = initial_control_attachment_matches(Some(4), 4, "conversation", "other");
+    let wrong_generation = initial_control_attachment_matches(Some(3), 4, "conversation", "conversation");
+    let absent = initial_control_attachment_matches(None, 4, "conversation", "conversation");
+    assert(exact && !foreign && !wrong_generation && !absent); // checks initial_control_attachment_rule with empty_journal_needs_the_exact_retained_attachment in sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::closed_input_rejoins_the_active_turn_for_its_queued_control
 }
 }

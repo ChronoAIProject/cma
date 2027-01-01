@@ -24,8 +24,6 @@ pub(super) use attempt::ScheduleOutcome;
 mod attempt_timing;
 mod capacity;
 #[cfg(test)]
-pub(crate) use capacity::recovery::{same_capacity_control_activation, same_control_activation_agent};
-#[cfg(test)]
 pub(crate) use capacity::reconnect::RecoveryReconnect;
 pub(crate) use capacity::reconnect::{CapacityRecoveryReconnect, ReconnectAction};
 mod cleanup;

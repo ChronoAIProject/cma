@@ -1110,11 +1110,7 @@ async fn closed_input_rejoins_the_active_turn_for_its_queued_control() {
                     update: None,
                 }).await.unwrap();
                 assert_eq!(tokio::time::timeout(Duration::from_secs(5), acks.recv()).await.unwrap().unwrap().cursor, cursor);
-                let progress = fixture.stored(&agent.id).await;
-                assert!(crate::sandbox::agent_worker::same_control_activation_agent(&after_admission, &progress));
-                let mut different = progress.clone();
-                different.work.next_fence += 1;
-                assert!(!crate::sandbox::agent_worker::same_control_activation_agent(&after_admission, &different));
+                assert_eq!(fixture.stored(&agent.id).await.conversation.active_turn, Some(turn));
                 resume.send(()).unwrap();
             };
             let (attached, ()) = tokio::join!(fixture.reconcile_connections(), do_race);
