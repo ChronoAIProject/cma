@@ -46,6 +46,7 @@ pub fn full_eviction_scan() {
     let first = EvictionObservation { origin: 2, active: 1, ..old };
     let best = EvictionObservation { origin: 2, ..old };
     let found = attachment_eviction_candidate(&[first, old, best, best], AttachmentDomain::Agent, 9);
+    proof { reveal_with_fuel(eviction_choice, 6); }
     assert(found == Some(2)); // checks attachment_eviction_candidate_rule with attachment_order_policy::full_eviction_scan in attachment_order::eviction_uses_complete_history_and_first_minimum
 }
 
@@ -63,6 +64,7 @@ pub fn renewed_fence() {
 }
 
 pub fn complete_settlement() {
+    proof { reveal_strlit("boot"); reveal_strlit("operation"); reveal_strlit("other"); }
     let original = SettledObservation { boot: "boot", operation: "operation", origin: 4, sequence: 9, latest: (4,9) };
     let future = SettledObservation { latest: (4,8), ..original };
     let wrong = SettledObservation { operation: "other", ..original };

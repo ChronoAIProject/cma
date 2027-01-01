@@ -1,6 +1,6 @@
 --- a/src/hosted/attachment_order_policy.rs
 +++ b/src/hosted/attachment_order_policy.rs
-@@ -76,3 +76,2 @@
-         && (!row.pending || row.latest != (row.origin, row.sequence))
+@@ -79,3 +79,2 @@
+         && (!row.pending || !latest)
 -        && row.active == 0
          && !row.invalidates_link

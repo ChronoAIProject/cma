@@ -71,9 +71,12 @@ pub fn attachment_eviction_eligible(
     domain: AttachmentDomain,
     origin: u64,
 ) -> bool {
-    (row.domain != domain || row.origin < origin)
-        && row.accepted != Some((row.origin, row.sequence))
-        && (!row.pending || row.latest != (row.origin, row.sequence))
+    let same_domain = matches!((row.domain, domain), (AttachmentDomain::Agent, AttachmentDomain::Agent) | (AttachmentDomain::Sandbox, AttachmentDomain::Sandbox));
+    let accepted = matches!(row.accepted, Some((origin, sequence)) if origin == row.origin && sequence == row.sequence);
+    let latest = row.latest.0 == row.origin && row.latest.1 == row.sequence;
+    (!same_domain || row.origin < origin)
+        && !accepted
+        && (!row.pending || !latest)
         && row.active == 0
         && !row.invalidates_link
 }
@@ -89,8 +92,10 @@ pub fn attachment_eviction_before(
     right: EvictionObservation,
     domain: AttachmentDomain,
 ) -> bool {
-    if (left.domain != domain) != (right.domain != domain) {
-        left.domain == domain
+    let left_same = matches!((left.domain, domain), (AttachmentDomain::Agent, AttachmentDomain::Agent) | (AttachmentDomain::Sandbox, AttachmentDomain::Sandbox));
+    let right_same = matches!((right.domain, domain), (AttachmentDomain::Agent, AttachmentDomain::Agent) | (AttachmentDomain::Sandbox, AttachmentDomain::Sandbox));
+    if left_same != right_same {
+        left_same
     } else {
         attachment_order_before((left.origin, left.sequence), (right.origin, right.sequence))
     }
@@ -105,7 +110,8 @@ pub fn attachment_eviction_candidate(
     let mut best: Option<usize> = None;
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant i <= rows@.len(), attachment_eviction_candidate_rule(rows@.take(i as int), domain, origin, best),
+        invariant i <= rows@.len(), match best { Some(index) => index < i, None => true },
+            best == eviction_choice(rows@, domain, origin, i as int, false),
         decreases rows@.len() - i,
     ))]
     while i < rows.len() {
@@ -117,6 +123,11 @@ pub fn attachment_eviction_candidate(
             } {
                 best = Some(i);
             }
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            reveal_with_fuel(eviction_choice, 2);
+            assert(best == eviction_choice(rows@, domain, origin, i as int + 1, false));
         }
         i += 1;
     }
@@ -152,7 +163,8 @@ pub struct SettledObservation<'a> {
 pub fn attachment_is_settled(rows: &[SettledObservation<'_>], boot: &str, operation: &str) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant i <= rows@.len(), !attachment_settled_rule(rows@.take(i as int), boot, operation, true),
+        invariant i <= rows@.len(),
+            forall |j: int| 0 <= j < i ==> !settled_row(#[trigger] rows@[j], boot, operation),
         decreases rows@.len() - i,
     ))]
     while i < rows.len() {
@@ -161,6 +173,11 @@ pub fn attachment_is_settled(rows: &[SettledObservation<'_>], boot: &str, operat
             && row.operation == operation
             && !attachment_order_before(row.latest, (row.origin, row.sequence))
         {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(settled_row(rows@[i as int], boot, operation));
+                assert(exists |j: int| 0 <= j < rows@.len() && settled_row(#[trigger] rows@[j], boot, operation));
+            }
             return true;
         }
         i += 1;
@@ -186,14 +203,16 @@ pub fn attachment_proof_needed(
     cached: bool,
     link: Option<Option<AttachmentDomain>>,
 ) -> bool {
-    match selected {
-        Some(current) if current != domain => return true,
-        None if cached => return true,
+    match (selected, domain) {
+        (Some(AttachmentDomain::Agent), AttachmentDomain::Sandbox)
+        | (Some(AttachmentDomain::Sandbox), AttachmentDomain::Agent) => return true,
+        (None, _) if cached => return true,
         _ => (),
     }
-    match link {
-        Some(current) => current != Some(domain),
-        None => false,
+    match (link, domain) {
+        (None, _) | (Some(Some(AttachmentDomain::Agent)), AttachmentDomain::Agent)
+        | (Some(Some(AttachmentDomain::Sandbox)), AttachmentDomain::Sandbox) => false,
+        (Some(_), _) => true,
     }
 }
 
