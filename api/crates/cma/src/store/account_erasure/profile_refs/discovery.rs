@@ -311,7 +311,7 @@ fn profile_owned_row_id<'a>(
 }
 
 // formal: core — Look up the actual scalar observation in the supplied set for the Profile survivor rule. | BTreeSet | Forward both the stored scalar and the exact matched member. | store::account_erasure::profile_discovery_rules::profile_external_roots
-fn profile_member<'a>(
+pub(super) fn profile_member<'a>(
     set: &'a BTreeSet<String>,
     observed: Option<&'a str>,
 ) -> Option<(&'a str, &'a str)> {
@@ -322,7 +322,25 @@ fn profile_member<'a>(
 #[test]
 fn profile_query_uses_the_owner_hint_and_the_actual_bson_page_key() {
     let cursor = Bson::ObjectId(mongodb::bson::oid::ObjectId::from_bytes([7; 12]));
-    let page = profile_page(2, false, 9);
+    let sources = profile_sources();
+    let names: Vec<_> = sources.iter().map(|source| source.0).collect();
+    assert_eq!(
+        names,
+        [
+            "sandboxes",
+            "workspaces",
+            "agents",
+            "bots",
+            "trigger_definitions",
+            "trigger_definition_revisions",
+            "event_worker_profiles",
+            "event_worker_profile_revisions",
+            "platform_settings",
+        ]
+    );
+    assert_eq!(sources[7].2.last().copied(), Some("record.profiles.agent"));
+    assert_eq!(sources[8].1, None);
+    let page = profile_page(2, false, sources.len());
     assert_eq!(page, ProfilePage::Owner("agent_profiles", 2));
     let projection = profile_projection(page);
     let query = profile_query(

@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/profile_parent_rules_spec.rs
++++ b/src/store/account_erasure/profile_parent_rules_spec.rs
+@@ -27,3 +27,3 @@
+     &&& fields@[5]@ == "account_erasure_fenced"@
+-    &&& fields@[6]@ == "account_erasure_fenced_at"@
++    &&& (fields@[6]@ == "account_erasure_fenced_at"@ || fields@[6]@ == "owner"@)
+ }

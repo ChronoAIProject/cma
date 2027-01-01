@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/profile_parent_rules.rs
++++ b/src/store/account_erasure/profile_parent_rules.rs
+@@ -85,3 +85,3 @@
+     }
+-    if fenced != Some(true) || !fenced_at {
++    if fenced != Some(true) {
+         return ProfileParentAction::RequireDrain;

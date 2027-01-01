@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/profile_parent_rules_spec.rs
++++ b/src/store/account_erasure/profile_parent_rules_spec.rs
+@@ -64,3 +64,3 @@
+ pub open spec fn profile_changed_rule(count: u64, result: bool) -> bool {
+-    result <==> count == 1
++    count != 0 ==> (result <==> count == 1)
+ }

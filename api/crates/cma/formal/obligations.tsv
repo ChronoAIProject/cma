@@ -182,3 +182,7 @@ store::account_erasure::profile_discovery_rules::profile_sandbox_scope	deciding	
 store::account_erasure::profile_discovery_rules::profile_external_roots	deciding	statement	Retain foreign references and organization references even when the projected owner matches the deleting subject.		verus	profile_external_roots_rule
 store::account_erasure::profile_discovery_rules::profile_sources	deciding	statement	Read every survivor source and permitted Profile reference in the original order.		verus	profile_sources_rule
 store::account_erasure::profile_owner_rules::profile_owned_identity	deciding	statement	Admit only the actual scalar Profile ID with its own scalar owner equal to the queried subject.		verus	profile_owned_identity_rule
+store::account_erasure::profile_parent_rules::profile_target	deciding	statement	Use the corresponding owning Profile collection and the exact stored identity path.		verus	profile_target_rule
+store::account_erasure::profile_parent_rules::profile_parent_guard	deciding	statement	Retain the observed identity, owner, revisions, publication fence and erasure fence fields.		verus	profile_parent_guard_rule
+store::account_erasure::profile_parent_rules::profile_parent	deciding	statement	Require current ownership and both fence fields before deciding whether to retain or delete a Profile row.		verus	profile_parent_rule
+store::account_erasure::profile_parent_rules::profile_changed	deciding	statement	Report only the one confirmed Profile mutation as success.		verus	profile_changed_rule

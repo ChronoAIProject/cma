@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/profile_parent_rules.rs
++++ b/src/store/account_erasure/profile_parent_rules.rs
+@@ -64,3 +64,3 @@
+         "account_erasure_fenced",
+-        "account_erasure_fenced_at",
++        "owner",
+     ]
