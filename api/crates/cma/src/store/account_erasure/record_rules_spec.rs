@@ -171,4 +171,44 @@ pub open spec fn erasure_ordered_selector_rule(
     }
 }
 
+pub open spec fn cursor_largest_member(sizes: Seq<(&str, usize)>, count: int, index: int) -> bool {
+    &&& 0 <= index < count <= sizes.len()
+    &&& forall |i: int| 0 <= i < count ==> (#[trigger] sizes[i]).1 <= sizes[index].1
+    &&& forall |i: int| index < i < count ==> (#[trigger] sizes[i]).1 < sizes[index].1
+}
+
+pub open spec fn cursor_matches_preferred(preferred: Option<&str>, subject: &str) -> bool {
+    preferred matches Some(hint) && hint@ == subject@
+}
+
+pub open spec fn cursor_has_preferred_subject(sizes: Seq<(&str, usize)>, count: int, preferred: Option<&str>) -> bool {
+    exists |i: int| 0 <= i < count && cursor_matches_preferred(preferred, (#[trigger] sizes[i]).0)
+}
+
+pub open spec fn cursor_members_within_limit(sizes: Seq<(&str, usize)>) -> bool {
+    forall |i: int| 0 <= i < sizes.len() ==> (#[trigger] sizes[i]).1 <= MAX_MEMBER_BYTES
+}
+
+pub open spec fn erasure_cursor_capacity_rule(
+    sizes: Seq<(&str, usize)>, total: usize, preferred: Option<&str>, result: ErasureCursorCapacity<'_>,
+) -> bool {
+    match result {
+        ErasureCursorCapacity::Within => cursor_members_within_limit(sizes) && total <= MAX_CURSOR_BYTES,
+        ErasureCursorCapacity::Member(subject) => exists |i: int| 0 <= i < sizes.len()
+            && (#[trigger] sizes[i]).1 > MAX_MEMBER_BYTES && sizes[i].0@ == subject@
+            && (forall |j: int| 0 <= j < i ==> (#[trigger] sizes[j]).1 <= MAX_MEMBER_BYTES),
+        ErasureCursorCapacity::Cohort(subject) => {
+            &&& cursor_members_within_limit(sizes)
+            &&& total > MAX_CURSOR_BYTES
+            &&& if cursor_has_preferred_subject(sizes, sizes.len() as int, preferred) {
+                cursor_matches_preferred(preferred, subject)
+            } else {
+                exists |i: int| #[trigger] cursor_largest_member(sizes, sizes.len() as int, i)
+                    && sizes[i].0@ == subject@
+            }
+        },
+        ErasureCursorCapacity::MetadataTooLarge => sizes.len() == 0 && total > MAX_CURSOR_BYTES,
+    }
+}
+
 }

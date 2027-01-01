@@ -416,3 +416,94 @@ pub fn first_selector_match(
     }
     None
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_CURSOR_BYTES: usize = 1024 * 1024;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_MEMBER_BYTES: usize = 768 * 1024;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ErasureCursorCapacity<'a> {
+    Within,
+    Member(&'a str),
+    Cohort(&'a str),
+    MetadataTooLarge,
+}
+
+/// Check individual limits first and attribute any cohort excess to a current subject.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures erasure_cursor_capacity_rule(sizes@, total, preferred, result),
+))]
+pub fn erasure_cursor_capacity<'a>(
+    sizes: &[(&'a str, usize)],
+    total: usize,
+    preferred: Option<&str>,
+) -> ErasureCursorCapacity<'a> {
+    let mut index = 0;
+    let mut largest: Option<usize> = None;
+    let mut matched_preference = None;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= sizes.len(),
+            forall |i: int| 0 <= i < index ==> (#[trigger] sizes@[i]).1 <= MAX_MEMBER_BYTES,
+            largest.is_none() == (index == 0),
+            largest.is_some() ==> cursor_largest_member(sizes@, index as int, largest->Some_0 as int),
+            matched_preference.is_some() == cursor_has_preferred_subject(sizes@, index as int, preferred),
+            matched_preference.is_some() ==> cursor_matches_preferred(preferred, matched_preference->Some_0),
+        decreases sizes.len() - index,
+    ))]
+    while index < sizes.len() {
+        let (subject, bytes) = sizes[index];
+        if bytes > MAX_MEMBER_BYTES {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(erasure_cursor_capacity_rule(sizes@, total, preferred, ErasureCursorCapacity::Member(subject))) by {
+                    assert(exists |i: int| 0 <= i < sizes@.len()
+                        && (#[trigger] sizes@[i]).1 > MAX_MEMBER_BYTES && sizes@[i].0@ == subject@
+                        && (forall |j: int| 0 <= j < i ==> (#[trigger] sizes@[j]).1 <= MAX_MEMBER_BYTES)) by {
+                        assert(sizes@[index as int].1 > MAX_MEMBER_BYTES);
+                    }
+                }
+            }
+            return ErasureCursorCapacity::Member(subject);
+        }
+        if let Some(hint) = preferred {
+            if subject == hint {
+                matched_preference = Some(subject);
+            }
+        }
+        match largest {
+            Some(previous) if sizes[previous].1 > bytes => {}
+            _ => largest = Some(index),
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            if cursor_matches_preferred(preferred, subject) {
+                assert(cursor_has_preferred_subject(sizes@, index as int + 1, preferred)) by {
+                    assert(cursor_matches_preferred(preferred, sizes@[index as int].0));
+                }
+            }
+        }
+        index += 1;
+    }
+    if total <= MAX_CURSOR_BYTES {
+        return ErasureCursorCapacity::Within;
+    }
+    if let Some(subject) = matched_preference {
+        return ErasureCursorCapacity::Cohort(subject);
+    }
+    match largest {
+        Some(index) => {
+            let subject = sizes[index].0;
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(exists |i: int| #[trigger] cursor_largest_member(sizes@, sizes@.len() as int, i)
+                    && sizes@[i].0@ == subject@) by {
+                    assert(cursor_largest_member(sizes@, sizes@.len() as int, index as int));
+                }
+            }
+            ErasureCursorCapacity::Cohort(subject)
+        }
+        None => ErasureCursorCapacity::MetadataTooLarge,
+    }
+}

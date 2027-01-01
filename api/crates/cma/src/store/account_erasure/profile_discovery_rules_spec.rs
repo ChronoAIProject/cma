@@ -158,4 +158,27 @@ pub open spec fn profile_sources_rule(result: Seq<(&'static str, Option<&'static
     &&& profile_source_matches(result[8], expected[8])
 }
 
+pub open spec fn profile_page_growth(size: ProfilePageSize<'_>) -> int {
+    if size.after > size.before { size.after as int - size.before as int } else { 0 }
+}
+
+pub open spec fn profile_maximum_growth(sizes: Seq<ProfilePageSize<'_>>, selected: int) -> bool {
+    &&& 0 <= selected < sizes.len()
+    &&& 0 < profile_page_growth(sizes[selected])
+    &&& forall |i: int| 0 <= i < sizes.len() ==>
+        #[trigger] profile_page_growth(sizes[i]) <= profile_page_growth(sizes[selected])
+}
+
+pub open spec fn profile_capacity_subject_rule(
+    sizes: Seq<ProfilePageSize<'_>>, result: Option<&str>,
+) -> bool {
+    match result {
+        None => forall |i: int| 0 <= i < sizes.len() ==> #[trigger] profile_page_growth(sizes[i]) == 0,
+        Some(subject) => exists |i: int| #[trigger] profile_maximum_growth(sizes, i)
+            && sizes[i].subject@ == subject@
+            && (forall |j: int| i < j < sizes.len() ==>
+                #[trigger] profile_page_growth(sizes[j]) < profile_page_growth(sizes[i])),
+    }
+}
+
 }

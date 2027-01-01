@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/record_rules_spec.rs
++++ b/src/store/account_erasure/record_rules_spec.rs
+@@ -204,2 +204,4 @@
+                 cursor_matches_preferred(preferred, subject)
++                    || (exists |i: int| #[trigger] cursor_largest_member(sizes, sizes.len() as int, i)
++                        && sizes[i].0@ == subject@)
+             } else {
