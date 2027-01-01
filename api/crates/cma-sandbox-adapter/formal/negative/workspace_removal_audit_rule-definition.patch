@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_endpoint_policy_spec.rs
++++ b/src/hosted/provider_endpoint_policy_spec.rs
+@@ -24,3 +24,3 @@
+ pub open spec fn workspace_removal_audit_rule(route: ProviderMutationRoute<'_>) -> bool {
+-    route is RemoveWorkspace
++    route is RemoveWorkspace || route is InitializeWorkspace
+ }

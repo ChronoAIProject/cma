@@ -194,3 +194,34 @@ async fn f07_remove_workspace_failed_dispatch_emits_single_audit_line_without_se
     assert!(!direct_attempts[0].contains("provider-sentinel-secret"));
     assert!(!direct_attempts[0].contains("secret-workspace-name-must-not-log"));
 }
+
+#[test]
+fn audit_records_only_the_actual_workspace_removal() {
+    use crate::wire::v4::{PurgeAgentSlotPayload, PurgeAgentSlotRequest};
+    let provenance = provenance("actual-sandbox");
+    let removal = remove_mutation("unused-request-provenance", "actual-workspace", "actual-removal");
+    let purge = HostedMutation::PurgeSlot(PurgeAgentSlotRequest::new_v4(
+        11,
+        PurgeAgentSlotPayload {
+            rt_op_id: "private-purge-operation".into(),
+            slot: crate::AgentSlot::new("private-slot"),
+            worktree: None,
+        },
+        provenance.clone(),
+    ));
+    let capture = LogCapture::default();
+    let log = subscriber("info", capture.clone());
+    tracing::subscriber::with_default(log, || {
+        crate::runtime_request_audit::record_mutation_attempt(&purge, &provenance);
+        crate::runtime_request_audit::record_mutation_attempt(&removal, &provenance);
+    });
+    let output = capture.text();
+    let events: Vec<_> = output.lines().filter(|line| line.contains("runtime_request_attempt")).collect();
+    assert_eq!(events.len(), 1);
+    assert!(events[0].contains("workspace_id=actual-workspace"));
+    assert!(events[0].contains("sandbox_id=actual-sandbox"));
+    assert!(events[0].contains("rt_op_id=actual-removal"));
+    assert!(!output.contains("private-purge-operation"));
+    assert!(!output.contains("private-slot"));
+    assert!(!output.contains("unused-request-provenance"));
+}

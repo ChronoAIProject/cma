@@ -3,6 +3,12 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn audit_route(route: ProviderMutationRoute<'_>) {
+    let ghost removal = route is RemoveWorkspace;
+    let audit = workspace_removal_audit(route);
+    assert(audit == removal); // checks workspace_removal_audit_rule with provider_endpoint_policy::audit_route in provider_endpoint::only_workspace_removal_has_the_attempt_audit
+}
+
 pub fn configured_scheme() {
     let plain = configured_http_secure("http");
     let secure = configured_http_secure("https");

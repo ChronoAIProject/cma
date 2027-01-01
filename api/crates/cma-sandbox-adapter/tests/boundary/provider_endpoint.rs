@@ -144,3 +144,12 @@ fn native_receiver_prefers_converted_binding_and_preserves_direct_fallback() {
         Some((runtime, Receiver("direct-uid".into())))
     );
 }
+
+#[test]
+fn only_workspace_removal_has_the_attempt_audit() {
+    use cma_sandbox_adapter::hosted_provider_endpoint_policy::{workspace_removal_audit, ProviderMutationRoute::*};
+    assert!(workspace_removal_audit(RemoveWorkspace));
+    for other in [Bootstrap, BootstrapPrepared, InitializeWorkspace, OpenComplete, PurgeSlot("agent"), RestoreAndReopen, PrepareResources, Restart, Stop, InstallSkill, RotateCredential] {
+        assert!(!workspace_removal_audit(other));
+    }
+}

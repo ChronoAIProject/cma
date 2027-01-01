@@ -26,6 +26,10 @@ fn assert_post<T: Serialize + DeserializeOwned + std::fmt::Debug + Eq + Clone>(
     let endpoint = RuntimeEndpoint::parse("https://provider.example", "runtime.example").unwrap();
     let mutation = wrap(request.clone());
     assert_eq!(endpoint.v4_mutation(&mutation).unwrap().path(), path);
+    assert_eq!(
+        crate::hosted_provider_endpoint_policy::workspace_removal_audit(mutation.route()),
+        path == "/runtime/workspaces/remove",
+    );
     let routed = endpoint.for_mutation(Some(&mutation));
     assert!(routed.expects_mutation_response());
     assert_eq!(routed.requires_slot_binding(), path.ends_with("/purge") || literal.contains(r#""t":"stop_agent""#));

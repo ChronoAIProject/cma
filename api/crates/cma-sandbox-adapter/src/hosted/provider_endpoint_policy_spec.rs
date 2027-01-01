@@ -21,6 +21,10 @@ pub open spec fn native_request_kind_rule(route: Option<ProviderMutationRoute<'_
     }
 }
 
+pub open spec fn workspace_removal_audit_rule(route: ProviderMutationRoute<'_>) -> bool {
+    route is RemoveWorkspace
+}
+
 pub open spec fn provider_mutation_path_rule(route: ProviderMutationRoute<'_>, result: (&str, Option<&str>)) -> bool {
     match route {
         ProviderMutationRoute::Bootstrap => result.0@ == "/runtime/bootstrap"@ && result.1 is None,

@@ -3567,7 +3567,7 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Resolve the provider runtime proxy and preserve the original request and receiver routing."
+text = "Resolve the provider runtime proxy and preserve the original request and receiver routing, including the Workspace removal audit route."
 items = [
     "hosted_provider_endpoint",
     "hosted_provider_endpoint_policy",

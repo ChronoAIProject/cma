@@ -56,6 +56,12 @@ pub fn native_request_kind(route: Option<ProviderMutationRoute<'_>>) -> NativeRe
     }
 }
 
+// Rule — Only a Workspace removal dispatch has the identifier-only attempt audit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == workspace_removal_audit_rule(route)))]
+pub fn workspace_removal_audit(route: ProviderMutationRoute<'_>) -> bool {
+    matches!(route, ProviderMutationRoute::RemoveWorkspace)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provider_mutation_path_rule(route, result)))]
 pub fn mutation_path<'a>(route: ProviderMutationRoute<'a>) -> (&'static str, Option<&'a str>) {
     use ProviderMutationRoute::*;

@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_endpoint_policy.rs
++++ b/src/hosted/provider_endpoint_policy.rs
+@@ -61,3 +61,3 @@
+ pub fn workspace_removal_audit(route: ProviderMutationRoute<'_>) -> bool {
+-    matches!(route, ProviderMutationRoute::RemoveWorkspace)
++    matches!(route, ProviderMutationRoute::RemoveWorkspace | ProviderMutationRoute::InitializeWorkspace)
+ }
