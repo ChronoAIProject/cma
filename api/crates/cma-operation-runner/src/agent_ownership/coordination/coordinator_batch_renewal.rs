@@ -12,7 +12,8 @@ use crate::agent_ownership::batch_write::{
     batch_receipt_count_matches, batch_write_plan, BatchWritePlan,
 };
 use crate::agent_ownership::maintenance_rules::{
-    member_is_serving, observation_is_enough, unconfirmed_write_is_read_back,
+    member_is_serving, observation_is_enough, retired_owner_is_skipped,
+    unconfirmed_write_is_read_back,
 };
 use crate::agent_ownership::readiness_rules::{
     claim_may_be_tracked, lifecycle_publication, lifecycle_reply, LifecyclePublication,
@@ -33,7 +34,7 @@ enum BatchOutcome {
 }
 
 impl OwnershipCoordinator {
-    // formal: core — Choose between reading and renewing the owners, then settle them as one batch. | tokio clock and watch | Every cutoff is the earliest of the member, the store window and the owners. | agent_ownership::maintenance_rules::observation_is_enough
+    // formal: core — Choose between reading and renewing the owners, then settle them as one batch. | tokio clock and watch | Every cutoff is the earliest of the member, the store window and the owners. An expiry is retired only for an owner that ended; otherwise a no is passed forward and the rule decides from every part. Also decided by agent_ownership::maintenance_rules::retired_owner_is_skipped. | agent_ownership::maintenance_rules::observation_is_enough
     pub(super) async fn renew_all(
         &self,
         owned: &[Arc<Authority>],
@@ -70,9 +71,10 @@ impl OwnershipCoordinator {
                 {
                     return Err(error);
                 }
-                if !owner.is_current()
-                    && episode.is_some_and(|episode| owner.retire_retry_expiry(episode))
-                {
+                let current = owner.is_current();
+                let retired = !current
+                    && episode.is_some_and(|episode| owner.retire_retry_expiry(episode));
+                if retired_owner_is_skipped(self.contains_failures(), current, retired) {
                     continue;
                 }
             }
@@ -198,7 +200,7 @@ impl OwnershipCoordinator {
         Ok(())
     }
 
-    // formal: core — Write one batch while no owner is lost, then apply, read back, contain or refuse it. | tokio clock and watch | The revocation of an owner ends the wait for the reply. | agent_ownership::batch_write::batch_write_plan
+    // formal: core — Write one batch while no owner is lost, then apply, read back, contain or refuse it. | tokio clock and watch | The revocation of an owner ends the wait for the reply. The write plan asks for the later checks; each answer is passed forward by itself. Also decided by agent_ownership::coordinator_rules::maintenance_point. | agent_ownership::batch_write::batch_write_plan
     async fn renew_batch(
         &self,
         owners: &[&Arc<Authority>],
@@ -246,7 +248,7 @@ impl OwnershipCoordinator {
             "Agent ownership renewal batch completed"
         );
 
-        if !self.is_ready() && !self.unexpired_planned_stop() {
+        if self.maintenance_checkpoint() == MaintenancePoint::Fail {
             return Err(self.maintenance_error(
                 "member_batch_deadline",
                 None,
@@ -258,10 +260,14 @@ impl OwnershipCoordinator {
                 self.apply_batch(owners, &leases, heartbeat)?;
                 Ok(BatchOutcome::Settled)
             }
-            BatchWritePlan::CheckPartialFallback if !self.is_ready() => {
-                Err(self.maintenance_error("member_batch_deadline", None, OwnershipError::Stale))
+            // Each owner is renewed alone next, which a planned stop does not excuse.
+            BatchWritePlan::CheckPartialFallback => {
+                match maintenance_point(self.is_ready(), false) {
+                    MaintenancePoint::Continue => Ok(BatchOutcome::PartialMatchAborted),
+                    MaintenancePoint::Stop | MaintenancePoint::Fail => Err(self
+                        .maintenance_error("member_batch_deadline", None, OwnershipError::Stale)),
+                }
             }
-            BatchWritePlan::CheckPartialFallback => Ok(BatchOutcome::PartialMatchAborted),
             BatchWritePlan::Reject(error) => {
                 Err(self.maintenance_error("owner_batch_store", None, error))
             }

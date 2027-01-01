@@ -39,7 +39,7 @@ use cma_types::AgentId;
 
 pub use crate::agent_ownership::coordinator_reconciliation::ForeignReconciliationOwners;
 use crate::agent_ownership::coordinator_reconciliation::{
-    self, reconciliation_skips_allow_observation, ReconciliationSource,
+    self, reconciliation_is_observed, ReconciliationSource,
 };
 use crate::ownership::{lease_span_is_live, preferred_reconciliation_defer};
 #[path = "coordinator_acquisition.rs"]
@@ -215,7 +215,7 @@ impl OwnershipCoordinator {
         }
     }
 
-    // formal: core — Read each published state until one ends the maintenance. | tokio watch | A closed watch ends the wait too. | agent_ownership::readiness_rules::maintenance_has_ended
+    // formal: core — Read each published state until one ends the maintenance. | tokio watch | A closed watch ends the wait too. The watch is awaited only while the state goes on, so the two ends are never both asked. | agent_ownership::readiness_rules::maintenance_has_ended
     pub async fn maintenance_stopped(&self) {
         let mut lifecycle = self.lifecycle.subscribe();
         loop {
@@ -430,7 +430,7 @@ impl OwnershipCoordinator {
         }
     }
 
-    // formal: core — Sample readiness, and the planned stop only if the member no longer serves. | tokio clock and watch | Each sample reads the clock under the member lock. | agent_ownership::coordinator_rules::maintenance_point
+    // formal: core — Sample readiness, and the planned stop only if the member no longer serves. | tokio clock and watch | Each sample reads the clock under the member lock. The planned stop is read only after a no, which is passed forward; the rule decides from both answers. | agent_ownership::coordinator_rules::maintenance_point
     fn maintenance_checkpoint(&self) -> MaintenancePoint {
         let serving = self.is_ready();
         let planned = !serving && self.unexpired_planned_stop();
@@ -489,7 +489,7 @@ impl OwnershipCoordinator {
 
     /// Select cleanup at consumption time: the renewal watch may discard
     /// intermediate candidate sets while receiver IO is blocked.
-    // formal: core — Collect the owners that need cleanup under the map lock and return up to four from the cursor. | atomic cursor | The next pass starts four entries later. | agent_ownership::coordinator_rules::cleanup_is_due
+    // formal: core — Collect the owners that need cleanup under the map lock and return up to four from the cursor. | atomic cursor | The next pass starts four entries later. The policy picks one of the two reads, never both, and the rule decides from the policy and that read. | agent_ownership::coordinator_rules::cleanup_is_due
     pub async fn cancelled_receivers(&self) -> Vec<Arc<Authority>> {
         let contained = self.contains_failures();
         let owned = self.owned.lock().unwrap();
@@ -629,12 +629,10 @@ async fn ownership_deadline_rejects_zero_overflow_and_elapsed_local_time() {
 }
 
 impl ReconciliationSource for OwnershipCoordinator {
-    // formal: core — Sample readiness, then the count of skipped heartbeats. | agent_ownership::coordinator_reconciliation::reconciliation_skips_allow_observation
+    // formal: core — Sample readiness, then the count of skipped heartbeats. | agent_ownership::coordinator_reconciliation::reconciliation_is_observed
     fn reconciliation_observation_ready(&self) -> bool {
-        self.is_ready()
-            && reconciliation_skips_allow_observation(
-                self.skipped_heartbeats.load(Ordering::Acquire),
-            )
+        let serving = self.is_ready();
+        reconciliation_is_observed(serving, self.skipped_heartbeats.load(Ordering::Acquire))
     }
 
     // formal: core — Look up the slot of each candidate under one map lock and keep the untracked ones. | BTreeMap | A slot counts whatever it holds. | agent_ownership::readiness_rules::agent_is_untracked

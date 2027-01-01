@@ -9,8 +9,8 @@ use crate::agent_ownership::coordination::qualification::{
 };
 use crate::agent_ownership::local_custody_rules::{
     cancellation_ended_a_live_receiver, captured_owner_holds, captured_receivers_are_readable,
-    digests_name_owner, fault_may_be_armed, owner_may_be_captured, receiver_is_requested,
-    request_names_owner, sole_registered,
+    digest_owner_may_be_captured, digests_name_owner, fault_may_be_armed, owner_may_be_captured,
+    receiver_is_requested, request_names_owner, sole_registered,
 };
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
@@ -25,7 +25,7 @@ impl CapturedOwner {
         agent_digest(&self.0.token.agent_id)
     }
 
-    // formal: core — Compare the two allocations and read the validity of the same one. | agent_ownership::local_custody_rules::captured_owner_holds
+    // formal: core — Compare the two allocations and read the validity of the same one. | tokio clock and watch | The validity is read only after a yes; a no is passed forward and the rule decides from every part. | agent_ownership::local_custody_rules::captured_owner_holds
     pub fn matches(&self, authority: &Arc<Authority>) -> bool {
         let same = Arc::ptr_eq(&self.0, authority);
         // Reading the validity records an expiry, so read it only for this owner.
@@ -99,7 +99,7 @@ impl CapturedOwner {
 }
 
 impl OwnershipCoordinator {
-    // formal: core — Read readiness and the slot of the Agent under the map lock and capture its owner. | agent_ownership::local_custody_rules::owner_may_be_captured
+    // formal: core — Read readiness and the slot of the Agent under the map lock and capture its owner. | tokio clock and watch | The validity is read only after a yes; a no is passed forward and the rule decides from every part. | agent_ownership::local_custody_rules::owner_may_be_captured
     pub async fn capture_qualification_owner(
         &self,
         token: &OwnershipToken,
@@ -120,7 +120,7 @@ impl OwnershipCoordinator {
 }
 
 impl OwnershipCoordinator {
-    // formal: core — Read readiness and every slot under the map lock and capture the first owner with both digests. | SHA-256 | Equal digests mean the same Agent and owner token. | agent_ownership::local_custody_rules::owner_may_be_captured
+    // formal: core — Read readiness and every slot under the map lock and capture the first owner with both digests. | SHA-256 | Equal digests mean the same Agent and owner token. Each read follows a yes; a no is passed forward and the rule decides from every part. | agent_ownership::local_custody_rules::digest_owner_may_be_captured
     pub async fn capture_qualification_owner_digest(
         &self,
         selected_agent: [u8; 32],
@@ -136,16 +136,17 @@ impl OwnershipCoordinator {
                 continue;
             };
             let own = authority.token.instance_id == self.instance_id;
-            // Reading the validity records an expiry, so read it only while serving.
+            // Reading the validity records an expiry, so read it only for an own
+            // owner while serving.
             let current = serving && own && authority.is_current();
-            let same = current
+            let named = current
                 && digests_name_owner(
                     &agent_digest(&authority.token.agent_id),
                     &qualification_owner_digest(&authority.token),
                     &selected_agent,
                     &selected_owner,
                 );
-            if owner_may_be_captured(serving, same, current) {
+            if digest_owner_may_be_captured(serving, own, named, current) {
                 return Some(CapturedOwner(Arc::clone(authority)));
             }
         }

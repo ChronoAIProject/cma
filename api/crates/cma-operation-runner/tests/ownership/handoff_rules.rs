@@ -1,7 +1,7 @@
 use cma_operation_runner::agent_ownership::handoff_rules::{
     cleanup_stays_deferred, drain_handoff_is_admitted, handoff_ends_pacing, held_owner,
-    hold_is_lifted, holds_are_checked, legacy_cleanup_is_finished, legacy_slot_change, HeldOwner,
-    LegacySlotChange,
+    hold_is_lifted, holds_are_checked, legacy_cleanup_is_finished, legacy_slot_change,
+    unconfirmed_retirement_may_end, HeldOwner, LegacySlotChange,
 };
 use cma_operation_runner::agent_ownership::Settlement;
 
@@ -74,4 +74,19 @@ fn only_a_cancelled_receiver_lets_an_owner_be_replaced() {
     assert_eq!(held_owner(Some((true, true))), HeldOwner::Reuse);
     assert_eq!(held_owner(Some((false, true))), HeldOwner::Replace);
     assert_eq!(held_owner(Some((false, false))), HeldOwner::Refuse);
+}
+
+#[test]
+fn only_a_retiring_legacy_owner_without_a_cancelled_receiver_is_forgotten() {
+    let mut accepted = Vec::new();
+    for contained in [false, true] {
+        for retiring in [false, true] {
+            for cancelled in [false, true] {
+                if unconfirmed_retirement_may_end(contained, retiring, cancelled) {
+                    accepted.push((contained, retiring, cancelled));
+                }
+            }
+        }
+    }
+    assert_eq!(accepted, [(false, true, false)]);
 }

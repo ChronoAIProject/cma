@@ -1,8 +1,8 @@
 use cma_operation_runner::agent_ownership::acquisition_rules::{
-    attempt_step, incumbent, names_candidate, next_epoch, owner_fence_holds, owner_row_exists,
-    placement_is_stored, prior_permit_is_needed, protocol_is_current, refused_permit_wrote_nothing,
-    releases_prior_slot, reservation, takeover_names_owner, AttemptEnd, AttemptStep, Incumbent,
-    OwnerChange, Reservation,
+    attempt_step, incumbent, member_and_owner_match, names_candidate, next_epoch,
+    owner_fence_holds, owner_row_exists, placement_is_stored, prior_permit_is_needed,
+    protocol_is_current, refused_permit_wrote_nothing, releases_prior_slot, reservation,
+    takeover_names_owner, AttemptEnd, AttemptStep, Incumbent, OwnerChange, Reservation,
 };
 
 const ME: &str = "member-a";
@@ -137,4 +137,12 @@ fn a_placement_repeats_its_parent_and_shard() {
     assert!(!placement_is_stored("sbx", "other", 7, 7));
     assert!(!placement_is_stored("sbx", "sbx", 7, 8));
     assert!(!placement_is_stored("", "", 7, 7));
+}
+
+#[test]
+fn an_owner_check_needs_its_live_member_and_its_exact_owner() {
+    assert!(member_and_owner_match(1, 1));
+    for (member, owner) in [(0, 1), (1, 0), (0, 0), (2, 1), (1, 2)] {
+        assert!(!member_and_owner_match(member, owner));
+    }
 }

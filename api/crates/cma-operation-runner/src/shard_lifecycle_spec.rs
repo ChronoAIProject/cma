@@ -92,4 +92,16 @@ pub open spec fn shard_member_rank_result(
         && forall |i: int| 0 <= i < index ==> (#[trigger] members[i]).instance_id@ != local@)
 }
 
+pub open spec fn local_lanes_wake_result(
+    revised: bool, requested: bool, serving: bool, holds: bool,
+) -> bool {
+    holds <==> revised && requested && serving
+}
+
+pub open spec fn lifecycle_scope_result(
+    member_generation: u64, view_generation: u64, member_span_ns: i128, view_span_ns: i128, holds: bool,
+) -> bool {
+    holds <==> member_generation == view_generation && member_span_ns > 0 && view_span_ns > 0
+}
+
 }

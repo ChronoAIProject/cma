@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/maintenance_rules.rs
++++ b/src/agent_ownership/maintenance_rules.rs
+@@ -236,1 +236,1 @@
+-    obsolete || retired
++    obsolete

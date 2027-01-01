@@ -213,3 +213,9 @@ pub fn expiry_answer(answer: Result<bool, OwnershipError>) -> ExpiryAnswer {
         Err(error) => ExpiryAnswer::Refuse(error),
     }
 }
+
+/// Rule — Two digests capture an owner only if this process holds it for itself, it is the named one and it is current while the process serves.
+#[cfg_attr(verus_keep_ghost, verus_spec(holds => ensures digest_owner_result(serving, own, named, current, holds)))]
+pub fn digest_owner_may_be_captured(serving: bool, own: bool, named: bool, current: bool) -> bool {
+    own && owner_may_be_captured(serving, named, current)
+}

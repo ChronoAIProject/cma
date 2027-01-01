@@ -159,3 +159,14 @@ pub fn unowned_work(
         DiscoveredWork::AssignedElsewhere
     }
 }
+
+/// Rule — An effect needs the permit of its owner only if the task owns exactly that Agent and the owner belongs to another named member.
+#[cfg_attr(verus_keep_ghost, verus_spec(holds => ensures owned_effect_permit_result(owned, agent, member, admitted, holds)))]
+pub fn owned_effect_needs_permit(
+    owned: Option<&str>,
+    agent: &str,
+    member: &str,
+    admitted: Option<&str>,
+) -> bool {
+    owner_covers(owned, agent) && effect_needs_permit(member, admitted)
+}

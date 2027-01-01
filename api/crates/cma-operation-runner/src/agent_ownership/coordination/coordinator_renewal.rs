@@ -2,7 +2,8 @@ use super::super::remaining_ns;
 use super::*;
 pub(super) use crate::agent_ownership::maintenance_rules::error_reason;
 use crate::agent_ownership::maintenance_rules::{
-    containment, owner_renewal_end, refused_extension_is_settled, renewal_is_obsolete, Containment,
+    containment, owner_renewal_end, refused_extension_is_settled, renewal_is_obsolete,
+    retired_owner_is_skipped, retry_expiry_is_asked, revoked_renewal_goes_on, Containment,
     OwnerRenewalEnd,
 };
 use crate::agent_ownership::readiness_rules::{
@@ -33,7 +34,7 @@ impl OwnershipCoordinator {
             .await
     }
 
-    // formal: core — Renew one owner, then publish its lease, contain it or refuse the answer. | tokio clock and watch | The authority revokes itself at its own deadline while the call runs. | agent_ownership::maintenance_rules::owner_renewal_end
+    // formal: core — Renew one owner, then publish its lease, contain it or refuse the answer. | tokio clock and watch | The authority revokes itself at its own deadline while the call runs. An expiry is read and retired only where the answer before it asks for that; otherwise a no is passed forward and the last rule decides from every part. Also decided by agent_ownership::maintenance_rules::retry_expiry_is_asked, agent_ownership::maintenance_rules::retired_owner_is_skipped, agent_ownership::maintenance_rules::revoked_renewal_goes_on. | agent_ownership::maintenance_rules::owner_renewal_end
     pub(super) async fn renew_owned_with_episode(
         &self,
         authority: &Arc<Authority>,
@@ -52,12 +53,19 @@ impl OwnershipCoordinator {
             }
         }
         let normalize = || {
-            self.contains_failures()
-                && self.is_ready()
+            retry_expiry_is_asked(self.contains_failures(), self.is_ready())
                 && episode.is_some_and(|episode| authority.retire_retry_expiry(episode))
         };
+        // Reading the validity records an expiry, so read it only under the
+        // policy that uses it. Retire the expiry only of an owner that ended.
+        let passed_over = || {
+            let contained = self.contains_failures();
+            let current = !contained || authority.is_current();
+            let retired = !current && normalize();
+            retired_owner_is_skipped(contained, current, retired)
+        };
         let fatal = |stage, error| self.maintenance_error(stage, Some(authority), error);
-        if self.contains_failures() && !authority.is_current() && normalize() {
+        if passed_over() {
             return Ok(());
         }
         let Some(previous_deadline) =
@@ -91,7 +99,9 @@ impl OwnershipCoordinator {
         let result = tokio::select! {
             biased;
             _ = authority.revoked() => {
-                if !renewal_obsolete(authority) && !normalize() {
+                let obsolete = renewal_obsolete(authority);
+                let retired = !obsolete && normalize();
+                if !revoked_renewal_goes_on(obsolete, retired) {
                     return Err(fatal("owner_active_deadline", OwnershipError::Stale));
                 }
                 // A deliberate handoff/cancellation must not revive authority.
@@ -115,7 +125,7 @@ impl OwnershipCoordinator {
                     .map_err(|error| fatal("owner_same_token", error))?;
                 let until = deadline(started, now_ms, lease.expires_at_ms)
                     .map_err(|error| fatal("owner_store_deadline", error))?;
-                if self.contains_failures() && !authority.is_current() && normalize() {
+                if passed_over() {
                     return Ok(());
                 }
                 let Some(_member) = self.member_for_owner_publication(authority)? else {

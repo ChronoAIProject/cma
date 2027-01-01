@@ -1,6 +1,6 @@
 use cma_operation_runner::agent_ownership::member_view_rules::{
-    member_observation_source, named_members_are_live, observed_name_is_valid, owner_row_counts,
-    page_is_full,
+    both_names_are_valid, member_observation_source, named_members_are_live, observed_name_is_valid,
+    observed_owner_counts, owner_row_counts, page_is_full,
 };
 
 verus! {
@@ -31,6 +31,21 @@ pub fn check_member_view() {
     let foreign = owner_row_counts(false, false);
     let again = owner_row_counts(true, true);
     assert(first && !foreign && !again); // checks owner_row_result with check_member_view in member_view_rules::an_owner_row_counts_once_for_a_requested_sandbox
+}
+
+pub fn check_binding_names() {
+    let both = both_names_are_valid(true, true);
+    let sender = both_names_are_valid(true, false);
+    let recipient = both_names_are_valid(false, true);
+    assert(both && !sender && !recipient); // checks both_names_result with check_binding_names in member_view_rules::a_binding_check_needs_two_valid_names
+}
+
+pub fn check_observed_owner() {
+    let first = observed_owner_counts(true, false, true);
+    let foreign = observed_owner_counts(false, false, true);
+    let again = observed_owner_counts(true, true, true);
+    let unreadable = observed_owner_counts(true, false, false);
+    assert(first && !foreign && !again && !unreadable); // checks observed_owner_result with check_observed_owner in member_view_rules::an_observed_owner_is_requested_new_and_readable
 }
 
 }

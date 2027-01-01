@@ -2,8 +2,9 @@ use cma_operation_runner::agent_ownership::{
     maintenance_rules::{
         containment, error_reason, heartbeat_record, heartbeat_refusal, legacy_heartbeat_outcome,
         member_is_serving, observation_is_enough, owner_renewal_end, refused_extension_is_settled,
-        rejected_heartbeat, renewal_is_obsolete, stop_is_planned, unconfirmed_write_is_read_back,
-        withdrawn_view, Containment, HeartbeatOutcome, OwnerRenewalEnd, ReceiverCancellation,
+        rejected_heartbeat, renewal_is_obsolete, retired_owner_is_skipped, retry_expiry_is_asked,
+        revoked_renewal_goes_on, stop_is_planned, unconfirmed_write_is_read_back, withdrawn_view,
+        Containment, HeartbeatOutcome, OwnerRenewalEnd, ReceiverCancellation,
     },
     HeartbeatError,
 };
@@ -76,6 +77,28 @@ pub fn check_batch_choice() {
     let stale = error_reason(&OwnershipError::Stale);
     let foreign = error_reason(&OwnershipError::IncompatibleProtocol);
     assert(stale@ == "stale"@ && foreign@ == "incompatible_protocol"@); // checks error_reason_result with check_batch_choice in maintenance_rules::every_error_is_reported_under_its_name
+}
+
+pub fn check_retry_expiry_request() {
+    let serving = retry_expiry_is_asked(true, true);
+    let ended = retry_expiry_is_asked(true, false);
+    let legacy = retry_expiry_is_asked(false, true);
+    assert(serving && !ended && !legacy); // checks retry_expiry_asked_result with check_retry_expiry_request in maintenance_rules::only_a_serving_containing_member_asks_for_a_retry_expiry
+}
+
+pub fn check_retired_owner() {
+    let retired = retired_owner_is_skipped(true, false, true);
+    let legacy = retired_owner_is_skipped(false, false, true);
+    let current = retired_owner_is_skipped(true, true, true);
+    let refused = retired_owner_is_skipped(true, false, false);
+    assert(retired && !legacy && !current && !refused); // checks retired_owner_result with check_retired_owner in maintenance_rules::only_a_retired_retry_expiry_is_passed_over
+}
+
+pub fn check_revoked_renewal() {
+    let given = revoked_renewal_goes_on(true, false);
+    let retired = revoked_renewal_goes_on(false, true);
+    let lost = revoked_renewal_goes_on(false, false);
+    assert(given && retired && !lost); // checks revoked_renewal_result with check_revoked_renewal in maintenance_rules::a_lost_owner_ends_its_renewal
 }
 
 }

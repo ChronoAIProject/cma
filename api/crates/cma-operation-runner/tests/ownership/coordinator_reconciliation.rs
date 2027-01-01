@@ -1,7 +1,7 @@
 use cma_operation_runner::agent_ownership::{
     coordinator_reconciliation::{
-        foreign_reconciliation_defer_until, observe_page_owners,
-        reconciliation_deferral, reconciliation_page_plan, reconciliation_read_page,
+        foreign_reconciliation_defer_until, observe_page_owners, reconciliation_deferral,
+        reconciliation_is_observed, reconciliation_page_plan, reconciliation_read_page,
         reconciliation_skips_allow_observation, ReconciliationDeferral, ReconciliationOwner,
         ReconciliationPage, ReconciliationSource,
     },
@@ -212,5 +212,13 @@ async fn reconciliation_deferral_requires_current_readiness_and_no_tracked_slot(
         *source.tracked.lock().unwrap() = false;
         assert_eq!(foreign_reconciliation_defer_until(&source, &mut page, &id), None);
         assert_eq!(*source.calls.lock().unwrap(), expected_calls);
+    }
+}
+
+#[test]
+fn only_a_serving_member_without_a_skip_observes() {
+    assert!(reconciliation_is_observed(true, 0));
+    for (serving, skipped) in [(false, 0), (true, 1), (true, u32::MAX), (false, 1)] {
+        assert!(!reconciliation_is_observed(serving, skipped));
     }
 }

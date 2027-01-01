@@ -6,8 +6,8 @@
 use super::{admission::MemberWriteError, *};
 use crate::agent_ownership::{
     effect_owner_rules::{
-        authority_state, claim_has_epoch, effect_needs_permit, owner_covers, permit_is_missing,
-        AuthorityState,
+        authority_state, claim_has_epoch, owned_effect_needs_permit, owner_covers,
+        permit_is_missing, AuthorityState,
     },
     execution_authority, execution_owner, observed_transport,
 };
@@ -52,15 +52,16 @@ fn captured_owners<'a, E: MemberWriteError>(
 
 /// The member whose permit an effect of the running task needs. A named Agent
 /// must be the one that the task owns.
-// formal: core — Name the member of the running task's owner if its effect needs that member's permit. | task-local authority | The task captured its owner when it started. | agent_ownership::effect_owner_rules::effect_needs_permit
+// formal: core — Name the member of the running task's owner if its effect needs that member's permit. | task-local authority | The task captured its owner when it started. | agent_ownership::effect_owner_rules::owned_effect_needs_permit
 pub fn effect_member(
     admission: Option<&MemberAdmission>,
     agent: Option<&AgentId>,
 ) -> Option<String> {
     let owner = execution_owner()?;
     let agent = agent.unwrap_or(&owner.agent_id);
-    let covered = owner_covers(Some(owner.agent_id.as_str()), agent.as_str());
-    if covered && effect_needs_permit(&owner.instance_id, admission.map(MemberAdmission::member)) {
+    let owned = Some(owner.agent_id.as_str());
+    let admitted = admission.map(MemberAdmission::member);
+    if owned_effect_needs_permit(owned, agent.as_str(), &owner.instance_id, admitted) {
         Some(owner.instance_id)
     } else {
         None
@@ -90,7 +91,7 @@ pub async fn fence_effect<S: OwnershipSession, E: From<FenceError<S::StoreError>
 
 /// An adoption snapshot requires the same Agent authority as publication.
 /// Its checks grant no permission to publish outside this transaction.
-// formal: core — Require the running task's current authority over the Agent, then its stored owner. | task-local authority and MongoDB driver | The snapshot of the transaction supplies the rows. | agent_ownership::effect_owner_rules::authority_state
+// formal: core — Require the running task's current authority over the Agent, then its stored owner. | task-local authority and MongoDB driver | The snapshot of the transaction supplies the rows. The validity is read only after a yes; a no is passed forward and the rule decides from every part. | agent_ownership::effect_owner_rules::authority_state
 pub async fn require_effect_owner<S: OwnershipSession>(
     ownership: Option<&MongoAgentOwnership<S>>,
     agent: &AgentId,
@@ -115,7 +116,7 @@ pub async fn require_effect_owner<S: OwnershipSession>(
 /// Revalidate the task's captured owner epoch inside a snapshot transaction
 /// without contending on the shared manager member write fence. A task without
 /// an authority over the Agent has nothing to revalidate.
-// formal: core — Refuse a revoked authority over the Agent and check a current one against its stored owner. | task-local authority and MongoDB driver | The snapshot of the transaction supplies the rows. | agent_ownership::effect_owner_rules::authority_state
+// formal: core — Refuse a revoked authority over the Agent and check a current one against its stored owner. | task-local authority and MongoDB driver | The snapshot of the transaction supplies the rows. The validity is read only after a yes; a no is passed forward and the rule decides from every part. | agent_ownership::effect_owner_rules::authority_state
 pub async fn verify_effect_owner<S: OwnershipSession>(
     ownership: Option<&MongoAgentOwnership<S>>,
     agent: &AgentId,

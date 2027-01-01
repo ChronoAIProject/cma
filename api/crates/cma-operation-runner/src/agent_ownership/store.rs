@@ -1,8 +1,7 @@
 //! Majority-backed membership and permanent, monotonically fenced owner rows.
 
 use super::{
-    acquisition_ops::owner_write_matched,
-    acquisition_rules::placement_is_stored,
+    acquisition_rules::{member_and_owner_match, placement_is_stored},
     failure_record, member_admission as admission,
     member_store_rules::{member_change, MemberChange},
     records,
@@ -139,7 +138,7 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
         }
     }
 
-    // formal: core — Require the live member and the exact owner. | MongoDB driver | The driver supplies the row. | agent_ownership::acquisition_ops::owner_write_matched
+    // formal: core — Require the live member and the exact owner. | MongoDB driver | The driver supplies the row. | agent_ownership::acquisition_rules::member_and_owner_match
     async fn check_owner(&self, token: &OwnershipToken) -> Result<(), OwnershipError> {
         let owner_filter = token_filter(token)?;
         let member_filter = doc! {
@@ -152,9 +151,7 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
             async { self.owners.find_one(owner_filter).await },
         )
         .map_err(unavailable)?;
-        let member = owner_write_matched(member.map_or(0, |_| 1));
-        let owner = owner_write_matched(owner.map_or(0, |_| 1));
-        if member && owner {
+        if member_and_owner_match(member.map_or(0, |_| 1), owner.map_or(0, |_| 1)) {
             Ok(())
         } else {
             Err(OwnershipError::Stale)

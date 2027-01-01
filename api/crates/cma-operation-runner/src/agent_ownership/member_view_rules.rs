@@ -37,3 +37,15 @@ pub fn named_members_are_live(found: usize, readable: usize, named: usize) -> bo
 pub fn owner_row_counts(requested: bool, repeated: bool) -> bool {
     requested && !repeated
 }
+
+/// Rule — A binding check reads the store only for two valid member names.
+#[cfg_attr(verus_keep_ghost, verus_spec(holds => ensures both_names_result(sender, recipient, holds)))]
+pub fn both_names_are_valid(sender: bool, recipient: bool) -> bool {
+    sender && recipient
+}
+
+/// Rule — An owner row is shown only for a requested Sandbox, only once and only with a valid owner name.
+#[cfg_attr(verus_keep_ghost, verus_spec(holds => ensures observed_owner_result(requested, repeated, named, holds)))]
+pub fn observed_owner_counts(requested: bool, repeated: bool, named: bool) -> bool {
+    owner_row_counts(requested, repeated) && named
+}

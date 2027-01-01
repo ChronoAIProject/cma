@@ -1,10 +1,10 @@
 use cma_operation_runner::agent_ownership::local_custody_rules::{
     acquisitions_are_polled, activation_start, batch_maintenance_runs,
     cancellation_ended_a_live_receiver, captured_owner_holds, captured_receivers_are_readable,
-    cleanup_is_quarantined, digests_name_owner, expiry_answer, expiry_may_be_confirmed,
-    fault_may_be_armed, owner_may_be_captured, poll_end, receiver_is_requested, request_names_owner,
-    retirement_end, shutdown_may_settle, sole_receiver, sole_registered, ActivationStart,
-    ExpiryAnswer, RetirementEnd,
+    cleanup_is_quarantined, digest_owner_may_be_captured, digests_name_owner, expiry_answer,
+    expiry_may_be_confirmed, fault_may_be_armed, owner_may_be_captured, poll_end,
+    receiver_is_requested, request_names_owner, retirement_end, shutdown_may_settle, sole_receiver,
+    sole_registered, ActivationStart, ExpiryAnswer, RetirementEnd,
 };
 use cma_operation_runner::agent_ownership::maintenance_rules::ReceiverCancellation as Cancelled;
 use cma_operation_runner::ownership::OwnerIdentity as HeldOwner;
@@ -104,6 +104,15 @@ pub fn check_drained_member(cause: String) {
     let no = expiry_answer(Ok::<bool, LocalRefusal>(false));
     let failed = expiry_answer(Err::<bool, LocalRefusal>(LocalRefusal::Stale));
     assert(yes is Confirmed && no is Again && failed == ExpiryAnswer::Refuse(LocalRefusal::Stale)); // checks expiry_answer_result with check_drained_member in local_custody_rules::only_a_yes_confirms_an_expiry
+}
+
+pub fn check_digest_owner() {
+    let exact = digest_owner_may_be_captured(true, true, true, true);
+    let ended = digest_owner_may_be_captured(false, true, true, true);
+    let foreign = digest_owner_may_be_captured(true, false, true, true);
+    let other = digest_owner_may_be_captured(true, true, false, true);
+    let expired = digest_owner_may_be_captured(true, true, true, false);
+    assert(exact && !ended && !foreign && !other && !expired); // checks digest_owner_result with check_digest_owner in local_custody_rules::two_digests_capture_only_the_own_current_owner
 }
 
 }

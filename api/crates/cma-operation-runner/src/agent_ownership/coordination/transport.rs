@@ -318,7 +318,7 @@ impl Authority {
         );
     }
 
-    // formal: core — Renew a challenged owner before the earlier deadline and refresh its local lease. | tokio clock and store port | Both reads start together and the reply is checked against the first sample. | agent_ownership::settlement_rules::challenge_end
+    // formal: core — Renew a challenged owner before the earlier deadline and refresh its local lease. | tokio clock and store port | Both reads start together and the reply is checked against the first sample. The validity is read only before the cutoff; a no is passed forward and the timely reply is decided from both answers. | agent_ownership::settlement_rules::challenge_end
     async fn renew_challenged_until(
         &self,
         until: tokio::time::Instant,

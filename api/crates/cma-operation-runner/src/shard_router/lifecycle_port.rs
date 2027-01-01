@@ -1,15 +1,14 @@
 use super::*;
 use crate::agent_ownership::heartbeat_diagnostics::heartbeat_diagnostic_millis;
 use crate::shard_lifecycle::{
-    lifecycle_generations_match, lifecycle_scope_is_live, run_membership_updates,
-    ShardLifecyclePort,
+    lifecycle_scope_is_live, run_membership_updates, ShardLifecyclePort,
 };
 use tokio::sync::Notify;
 
 impl DispatchRouting {
     /// Pair the elected shards with live incarnations from the same confirmed
     /// generation. Draining members retain custody until durable expiry.
-    // formal: core — Observe the same generation and sample both strict deadlines before retaining live incarnations. | shard_lifecycle::lifecycle_generations_match
+    // formal: core — Observe the same generation and sample both strict deadlines before retaining live incarnations. | shard_lifecycle::lifecycle_scope_holds
     pub fn lifecycle_scope(&self) -> Option<(Arc<ShardView>, Vec<String>)> {
         let DispatchMembership::Coordinator { updates, .. } = &self.source else {
             return None;
@@ -19,9 +18,9 @@ impl DispatchRouting {
         let MembershipUpdate::Confirmed(sample) = &*membership else {
             return None;
         };
-        if !lifecycle_generations_match(sample.routing_generation, view.routing_generation)
-            || !lifecycle_scope_is_live(sample.valid_until, view.valid_until, Instant::now())
-        {
+        let member = (sample.routing_generation, sample.valid_until);
+        let published = (view.routing_generation, view.valid_until);
+        if !lifecycle_scope_is_live(member, published, Instant::now()) {
             return None;
         }
         let live = sample

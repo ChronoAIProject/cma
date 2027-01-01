@@ -187,7 +187,7 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
         Ok(true)
     }
 
-    // formal: core — Insert the member row once and require it in the live membership. | MongoDB driver and tokio clock | The unique row id refuses a second registration. | agent_ownership::member_store_rules::member_serves
+    // formal: core — Insert the member row once and require it in the live membership. | MongoDB driver and tokio clock | The unique row id refuses a second registration. A success ends the loop; only the code of a refused write is passed forward to the retry rule. | agent_ownership::member_store_rules::member_serves
     pub(super) async fn register_member(
         &self,
         member: Member,

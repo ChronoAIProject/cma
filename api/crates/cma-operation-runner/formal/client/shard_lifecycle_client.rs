@@ -1,7 +1,7 @@
 use cma_operation_runner::shard_lifecycle::{
-    lifecycle_generations_match, lifecycle_lane_wake, lifecycle_scope_windows,
-    shard_bucket_owner, shard_gained_bucket, shard_jump_step, shard_lane_plan, shard_member_offset,
-    shard_member_rank,
+    lifecycle_generations_match, lifecycle_lane_wake, lifecycle_scope_holds,
+    lifecycle_scope_windows, local_lanes_wake, shard_bucket_owner, shard_gained_bucket,
+    shard_jump_step, shard_lane_plan, shard_member_offset, shard_member_rank,
     shard_revision_advance, shard_revision_notice, shard_sample_window, standalone_membership,
 };
 use cma_sandbox_domain::ownership::Member;
@@ -143,6 +143,22 @@ pub fn check_shard_member_rank(member: Member) {
     let members = [member];
     let present = shard_member_rank(members[0].instance_id.as_str(), &members);
     assert(present == Some(0)); // checks shard_member_rank_result with check_shard_member_rank in shard_lifecycle::rank_uses_the_first_exact_identity
+}
+
+pub fn check_local_lanes_wake() {
+    let wake = local_lanes_wake(true, true, true);
+    let unchanged = local_lanes_wake(false, true, true);
+    let quiet = local_lanes_wake(true, false, true);
+    let ended = local_lanes_wake(true, true, false);
+    assert(wake && !unchanged && !quiet && !ended); // checks local_lanes_wake_result with check_local_lanes_wake in shard_lifecycle::the_local_lanes_wake_only_for_a_serving_member
+}
+
+pub fn check_lifecycle_scope() {
+    let paired = lifecycle_scope_holds(9, 9, 1, 1);
+    let replaced = lifecycle_scope_holds(9, 10, 1, 1);
+    let member = lifecycle_scope_holds(9, 9, 0, 1);
+    let view = lifecycle_scope_holds(9, 9, 1, 0);
+    assert(paired && !replaced && !member && !view); // checks lifecycle_scope_result with check_lifecycle_scope in shard_lifecycle::a_scope_needs_one_generation_and_two_live_deadlines
 }
 
 }

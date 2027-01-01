@@ -4,8 +4,8 @@
 
 use super::*;
 use crate::agent_ownership::member_view_rules::{
-    member_observation_source, named_members_are_live, observed_name_is_valid, owner_row_counts,
-    page_is_full,
+    both_names_are_valid, member_observation_source, named_members_are_live,
+    observed_name_is_valid, observed_owner_counts, page_is_full,
 };
 use cma_types::SubjectId;
 use mongodb::{bson::DateTime, options::Hint};
@@ -87,13 +87,15 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
         })
     }
 
-    // formal: core — Require one live, readable row for each named member. | MongoDB driver | The query filters by protocol, drain flag and server time. | agent_ownership::member_view_rules::named_members_are_live
+    // formal: core — Require one live, readable row for each named member. | MongoDB driver | The query filters by protocol, drain flag and server time. Also decided by agent_ownership::member_view_rules::both_names_are_valid. | agent_ownership::member_view_rules::named_members_are_live
     pub async fn require_live_members(
         &self,
         sender: &str,
         recipient: &str,
     ) -> Result<(), Unobserved> {
-        if !is_valid_name(sender, MAX_MEMBER_NAME) || !is_valid_name(recipient, MAX_MEMBER_NAME) {
+        let sender_named = is_valid_name(sender, MAX_MEMBER_NAME);
+        let recipient_named = is_valid_name(recipient, MAX_MEMBER_NAME);
+        if !both_names_are_valid(sender_named, recipient_named) {
             return Err(Unobserved);
         }
         let names: BTreeSet<_> = [sender, recipient].into_iter().collect();
@@ -128,7 +130,7 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
 
 /// The current owner of every requested Sandbox that still exists. The caller
 /// names the schema check of its Sandbox rows, which differs from member rows.
-// formal: core — Read the owner of each requested Sandbox and refuse a foreign, repeated or unreadable row. | MongoDB driver | The projection bounds each text before it leaves the server. | agent_ownership::member_view_rules::owner_row_counts
+// formal: core — Read the owner of each requested Sandbox and refuse a foreign, repeated or unreadable row. | MongoDB driver | The projection bounds each text before it leaves the server. | agent_ownership::member_view_rules::observed_owner_counts
 pub async fn observed_owners(
     sandboxes: &Collection<Document>,
     ids: &[SandboxId],
@@ -163,8 +165,9 @@ pub async fn observed_owners(
         let id = row.get_str("_id").map_err(unobserved)?;
         let owner = row.get_str("owner").map_err(unobserved)?;
         let sandbox = SandboxId(id.into());
-        let counts = owner_row_counts(wanted.contains(id), owners.contains_key(&sandbox));
-        if !counts || !is_valid_name(owner, MAX_OWNER_NAME) {
+        let repeated = owners.contains_key(&sandbox);
+        let named = is_valid_name(owner, MAX_OWNER_NAME);
+        if !observed_owner_counts(wanted.contains(id), repeated, named) {
             return Err(Unobserved);
         }
         owners.insert(sandbox, SubjectId(owner.into()));

@@ -178,3 +178,9 @@ pub fn placement_is_stored(parent: &str, recorded: &str, shard: i64, expected: i
 pub fn owner_fence_holds(matched: u64, owners: usize) -> bool {
     matched == owners as u64
 }
+
+/// Rule — An owner check passes only if the store found the one live member and the one exact owner.
+#[cfg_attr(verus_keep_ghost, verus_spec(holds => ensures member_and_owner_result(member, owner, holds)))]
+pub fn member_and_owner_match(member: u64, owner: u64) -> bool {
+    member == 1 && owner == 1
+}

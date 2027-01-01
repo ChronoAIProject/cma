@@ -1,7 +1,7 @@
 use cma_operation_runner::agent_ownership::effect_owner_rules::{
-    authority_state, claim_has_epoch, discovered_candidate, discovery_live_owner, effect_needs_permit,
-    owned_work, owner_covers, permit_is_missing, recorded_owner_is_live, unowned_work, AuthorityState,
-    DiscoveredWork,
+    authority_state, claim_has_epoch, discovered_candidate, discovery_live_owner,
+    effect_needs_permit, owned_effect_needs_permit, owned_work, owner_covers, permit_is_missing,
+    recorded_owner_is_live, unowned_work, AuthorityState, DiscoveredWork,
 };
 use cma_operation_runner::agent_ownership::{OwnershipLease, OwnershipToken};
 use cma_sandbox_domain::ownership::Member as DiscoveringMember;
@@ -92,6 +92,17 @@ pub fn check_discovered_work() {
     let peer = unowned_work(Some(&expired), "b", 1, Some("b"));
     let nobody = unowned_work(None, "a", 1, Some("a"));
     assert(back is Take && full is AssignedElsewhere && peer is AssignedElsewhere && nobody is AssignedElsewhere); // checks unowned_work_result with check_discovered_work in effect_owner_rules::a_full_member_takes_back_only_its_own_agent
+}
+
+pub fn check_owned_effect_permit() {
+    proof { reveal_strlit("a"); reveal_strlit("b"); reveal_strlit(""); assert("a"@[0] == 'a' && "b"@[0] == 'b'); }
+    let peer = owned_effect_needs_permit(Some("a"), "a", "b", Some("a"));
+    let foreign = owned_effect_needs_permit(Some("b"), "a", "b", Some("a"));
+    let unowned = owned_effect_needs_permit(None, "a", "b", Some("a"));
+    let local = owned_effect_needs_permit(Some("a"), "a", "a", Some("a"));
+    let nameless = owned_effect_needs_permit(Some("a"), "a", "", Some("a"));
+    let off = owned_effect_needs_permit(Some("a"), "a", "b", None);
+    assert(peer && !foreign && !unowned && !local && !nameless && !off); // checks owned_effect_permit_result with check_owned_effect_permit in effect_owner_rules::only_an_own_agent_asks_for_the_permit_of_another_member
 }
 
 }

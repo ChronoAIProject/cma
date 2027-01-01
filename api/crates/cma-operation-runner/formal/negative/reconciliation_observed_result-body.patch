@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/coordinator_reconciliation.rs
++++ b/src/agent_ownership/coordinator_reconciliation.rs
+@@ -226,1 +226,1 @@
+-    serving && reconciliation_skips_allow_observation(skipped)
++    reconciliation_skips_allow_observation(skipped)
