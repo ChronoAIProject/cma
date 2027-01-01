@@ -113,7 +113,7 @@ fn binding(
     foreign: Option<IngressOwnershipPolicy>,
 ) -> (
     HostedContextRefresh,
-    crate::ingress_budget::SharedOwned<Source>,
+    crate::ingress_budget::SharedOwned<crate::ingress_budget::source_erasure::HostedPayload<Source>>,
 ) {
     let (base, status) = status_fixture::binding(
         policy,

@@ -1,3 +1,4 @@
+use crate::ingress_budget::source_erasure::HostedPayload;
 use super::*;
 use crate::allocation_probe::{deallocation, AllocationProbe};
 use crate::hosted::acp::ingress::fixture::fixture;
@@ -181,7 +182,7 @@ fn binding(
     policy: &IngressOwnershipPolicy,
     mode: u8,
     foreign: Option<IngressOwnershipPolicy>,
-) -> (AdmittedSubscriptionBinding, SharedOwned<Source>) {
+) -> (AdmittedSubscriptionBinding, SharedOwned<HostedPayload<Source>>) {
     let source = policy
         .admit(
             IngressClass::Data,
@@ -192,12 +193,12 @@ fn binding(
             .unwrap(),
         )
         .unwrap()
-        .initialize(|| Source {
+        .initialize(|| HostedPayload(Source {
             calls: AtomicUsize::new(0),
             legacy: AtomicUsize::new(0),
             mode,
             foreign,
-        });
+        }));
     let binding = AdmittedSubscriptionBinding::new(
         policy,
         source.clone().into(),

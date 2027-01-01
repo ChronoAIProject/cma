@@ -99,7 +99,7 @@ pub(in crate::hosted) fn binding(
     foreign: Option<IngressOwnershipPolicy>,
 ) -> (
     HostedContextRefresh,
-    crate::ingress_budget::SharedOwned<Source>,
+    crate::ingress_budget::SharedOwned<crate::ingress_budget::source_erasure::HostedPayload<Source>>,
 ) {
     let source = super::super::binding_fixture::source(policy, 0, || Source {
         calls: AtomicUsize::new(0),

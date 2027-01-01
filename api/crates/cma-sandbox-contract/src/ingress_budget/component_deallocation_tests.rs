@@ -1,5 +1,5 @@
 use super::tests::{component, plan, policy};
-use super::*;
+use super::fixtures::*;
 use crate::allocation_probe::{deallocation, AllocationProbe};
 use crate::ingress_budget::{sizing, IngressBudget, IngressClass, IngressOwnershipPolicy};
 use std::sync::Barrier;

@@ -1,4 +1,4 @@
-use cma_sandbox_contract::ingress_budget::diagnostic_text::{format_within_capacity, measure};
+use super::diagnostic_text::{format_within_capacity, measure};
 use std::{fmt, future::Future};
 
 use super::{
@@ -6,10 +6,9 @@ use super::{
     IngressWorkScope, OwnedWork,
 };
 use crate::AdapterError;
-use cma_sandbox_contract::error::scope_diagnostic_formatter;
 
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum OperationError {
+pub enum OperationError {
     #[error(transparent)]
     Local(#[from] AdapterError),
     #[error(transparent)]
@@ -26,7 +25,7 @@ tokio::task_local! {
     static CURRENT: Context;
 }
 
-pub(crate) fn scope_entry_plan() -> Result<AllocationPlan, AdmissionRefusal> {
+pub fn scope_entry_plan() -> Result<AllocationPlan, AdmissionRefusal> {
     AllocationPlan::checked(
         "diagnostic work scope",
         &[super::sizing::shared_allocation_bytes::<
@@ -38,7 +37,7 @@ pub(crate) fn scope_entry_plan() -> Result<AllocationPlan, AdmissionRefusal> {
 impl<F: Future<Output = bool>> OwnedWork<F> {
     /// A boolean result cannot retain a heap-owning error beyond the operation.
     /// Keep diagnostic text admitted while polling without an unused error Arc.
-    pub(crate) async fn resolve_diagnostic_bool(
+    pub async fn resolve_diagnostic_bool(
         self,
         policy: &IngressOwnershipPolicy,
         class: IngressClass,
@@ -53,11 +52,7 @@ impl<F: Future<Output = bool>> OwnedWork<F> {
             policy: policy.clone(),
             class,
         };
-        Ok(*scope_diagnostic_formatter(
-            format_current_diagnostic,
-            CURRENT.scope(context, self.resolve()),
-        )
-        .await)
+        Ok(*CURRENT.scope(context, self.resolve()).await)
     }
 }
 
@@ -83,7 +78,7 @@ where
 impl<F> OwnedWork<F> {
     /// Local allocations belong to this scope; source errors already carry
     /// their own custody. Both must survive the final result's consumers.
-    pub(crate) async fn resolve_source_result<T>(
+    pub async fn resolve_source_result<T>(
         self,
         policy: &IngressOwnershipPolicy,
         class: IngressClass,
@@ -113,11 +108,7 @@ impl<F> OwnedWork<F> {
             policy: policy.clone(),
             class,
         };
-        let result = scope_diagnostic_formatter(
-            format_current_diagnostic,
-            CURRENT.scope(context, self.resolve()),
-        )
-        .await;
+        let result = CURRENT.scope(context, self.resolve()).await;
         match result.transpose() {
             Ok(value) => Ok(value),
             Err(error) => match error
@@ -145,7 +136,7 @@ impl<F> OwnedWork<F> {
 
 /// Call only with borrowed built-in/JSON values: arbitrary Display callbacks can
 /// allocate during the counting pass. This preserves each legacy error category.
-pub(crate) fn make(
+pub fn make(
     category: fn(String) -> AdapterError,
     detail: fmt::Arguments<'_>,
 ) -> AdapterError {
@@ -159,7 +150,7 @@ pub(crate) fn make(
 /// An established outcome (including uncertain writes) cannot become a different
 /// category because its diagnostic was refused. Never fall back to remote text
 /// at a redaction boundary; an empty diagnostic preserves only the outcome.
-pub(crate) fn make_preserving_category(
+pub fn make_preserving_category(
     category: fn(String) -> AdapterError,
     detail: fmt::Arguments<'_>,
 ) -> AdapterError {
@@ -167,22 +158,14 @@ pub(crate) fn make_preserving_category(
 }
 
 /// Fixed runtime failures keep their category even when text cannot be admitted.
-pub(crate) fn text(detail: &'static str) -> String {
+pub fn text(detail: &'static str) -> String {
     match CURRENT.try_with(|context| format_admitted(context, format_args!("{detail}"))) {
         Ok(result) => result.unwrap_or_default(),
         Err(_) => detail.to_owned(),
     }
 }
 
-// formal: blocked — Return only text admitted by the active diagnostic context. | Tokio task-local and Rust formatting | Reuse the original reservation and return no text on refusal. | ingress_budget::diagnostic::context_tests::context_pressure_preserves_the_original_runtime_category_and_detail
-fn format_current_diagnostic(detail: fmt::Arguments<'_>) -> Option<String> {
-    CURRENT
-        .try_with(|context| format_admitted(context, detail).ok())
-        .ok()
-        .flatten()
-}
-
-fn format_detail(detail: fmt::Arguments<'_>) -> Result<String, AdmissionRefusal> {
+pub(crate) fn format_detail(detail: fmt::Arguments<'_>) -> Result<String, AdmissionRefusal> {
     CURRENT
         .try_with(|context| format_admitted(context, detail))
         .unwrap_or_else(|_| Ok(fmt::format(detail)))

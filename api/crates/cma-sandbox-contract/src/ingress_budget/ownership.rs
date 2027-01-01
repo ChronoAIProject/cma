@@ -170,6 +170,25 @@ pub struct SharedOwned<T: ?Sized> {
     pub(super) storage: SharedCustody<ReservationBundle>,
 }
 
+/// A source already allocated with a typed view of its original value.
+pub trait IngressSource<T: ?Sized>: Send + Sync {
+    fn source(&self) -> &T;
+}
+
+impl<T> SharedOwned<T> {
+    /// Erase the payload type in place while retaining its original reservation.
+    // formal: no decision — Unsizing retains the same Arc and original custody.
+    pub fn erase_source<View: ?Sized>(self) -> SharedOwned<dyn IngressSource<View>>
+    where
+        T: IngressSource<View> + 'static,
+    {
+        SharedOwned {
+            value: self.value,
+            storage: self.storage,
+        }
+    }
+}
+
 impl<T: ?Sized> SharedOwned<T> {
     /// Check the root and any attachment required by the receiving policy.
     pub fn belongs_to(&self, policy: &super::IngressOwnershipPolicy) -> bool {

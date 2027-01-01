@@ -50,6 +50,7 @@ url = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+cma-sandbox-contract = { path = "../cma-sandbox-contract", features = ["test-support"] }
 cma-sandbox-adapter = { path = "../cma-sandbox-adapter", features = ["test-support"] }
 metrics-exporter-prometheus = { workspace = true }
 tracking-allocator = { version = "=0.4.0", default-features = false }

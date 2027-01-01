@@ -47,3 +47,17 @@ impl<T, R> Deref for SharedComponentOwned<T, R> {
         &self.value
     }
 }
+
+#[cfg(test)]
+mod fixtures {
+    pub(super) use super::super::{IngressReservation, SharedComponentOwned};
+    pub(super) use std::sync::Arc;
+}
+
+#[cfg(test)]
+#[path = "component_tests.rs"]
+mod tests;
+
+#[cfg(test)]
+#[path = "component_deallocation_tests.rs"]
+mod deallocation_tests;

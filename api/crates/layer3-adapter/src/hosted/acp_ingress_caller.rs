@@ -56,7 +56,7 @@ impl crate::ingress_budget::IngressOwnershipPolicy {
         let attachment = AllocationPlan::new(
             "attachment control",
             &[
-                crate::RuntimeOutputReceipt::control_bound(128)?.requested_bytes(),
+                crate::RuntimeOutputReceipt::control_bound::<tokio_tungstenite::tungstenite::Message>(128)?.requested_bytes(),
                 2 * reply,
                 1024,        // Input worker's validated conversation-id copy.
                 diagnostics, // Serial reader can overlap the independent ACK task.

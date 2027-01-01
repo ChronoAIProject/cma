@@ -9,34 +9,26 @@ const PROCESS_BYTES: usize = 128 * 1024 * 1024;
 mod attachment;
 mod classes;
 pub type SharedComponentOwned<T> =
-    cma_sandbox_contract::ingress_budget::component::SharedComponentOwned<T, IngressReservation>;
+    component::SharedComponentOwned<T, IngressReservation>;
 
-use cma_sandbox_contract::ingress_budget::scope_future::map_owned;
+use scope_future::map_owned;
 
-#[cfg(test)]
-mod component {
-    use super::{IngressReservation, SharedComponentOwned};
-    use std::sync::Arc;
-
-    mod tests {
-        include!("ingress_budget/component_tests.rs");
-    }
-    mod deallocation_tests {
-        include!("ingress_budget/component_deallocation_tests.rs");
-    }
-}
-pub(crate) mod custody {
-    pub(crate) use cma_sandbox_contract::ingress_budget::custody::SharedCustody;
-}
-pub(crate) mod diagnostic;
+pub mod component;
+pub mod custody;
+pub mod diagnostic_text;
+pub mod scope_future;
+pub mod diagnostic;
 pub mod failure;
 pub mod observation;
 pub mod operation;
 pub mod ownership;
-mod root_storage {
+#[path = "ingress_budget/root_storage.rs"]
+mod bootstrap_storage;
+
+pub mod root_storage {
     use super::{sizing::shared_allocation_bytes, BudgetPolicy, Semaphore};
 
-    pub(super) use cma_sandbox_contract::ingress_budget::root_storage::Bootstrap;
+    pub use super::bootstrap_storage::*;
 
     // formal: core — Pass the actual root and platform lock layouts to checked storage accounting. | cma_sandbox_contract::ingress_budget::root_storage::Bootstrap::checked
     pub(super) fn bootstrap() -> Bootstrap {
@@ -61,8 +53,6 @@ mod root_storage {
 }
 pub mod scope;
 pub mod sizing;
-#[path = "ingress_budget/source_erasure_caller.rs"]
-mod source_erasure;
 pub mod watch;
 
 pub use crate::conversation_channel::admitted::{
@@ -78,6 +68,49 @@ pub use ownership::{AdmittedFrame, AdmittedSocket, ReservationBundle, SharedOwne
 pub use scope::{IngressWorkScope, OwnedWork};
 pub use sizing::{AllocationPlan, ClassBounds, IngressClass};
 pub use watch::{AdmittedWatchReceiver, AdmittedWatchSender};
+
+/// Existing admitted storage must retain its own allocation and policy.
+pub trait SharedAdmission<T: ?Sized>: std::ops::Deref<Target = T> + Clone {
+    type Policy;
+    type Error;
+
+    fn reserve_shared(value: T, policy: &Self::Policy, phase: &'static str) -> Result<Self, Self::Error>
+    where T: Sized;
+    fn belongs_to_policy(&self, policy: &Self::Policy) -> bool;
+    fn same_owner(&self, other: &Self) -> bool;
+    fn admitted_bytes(&self) -> usize;
+}
+
+impl<T: ?Sized> SharedAdmission<T> for SharedOwned<T> {
+    type Policy = IngressOwnershipPolicy;
+    type Error = AdmissionRefusal;
+
+    // formal: blocked — Reserve the original outer allocation before installing its actual owner. | Ingress ownership and admission allocation | Keep the original data class, phase and exact shared allocation size. | ingress_budget::ownership::tests::split_and_shared_clone_hold_payload_until_last_owner
+    fn reserve_shared(value: T, policy: &Self::Policy, phase: &'static str) -> Result<Self, Self::Error>
+    where T: Sized {
+        Ok(policy
+            .admit(
+                IngressClass::Data,
+                AllocationPlan::checked(phase, &[sizing::shared_owner_bytes::<T>()])?,
+            )?
+            .initialize(|| value))
+    }
+
+    // formal: no decision — Forward the original admitted policy membership.
+    fn belongs_to_policy(&self, policy: &Self::Policy) -> bool {
+        self.belongs_to(policy)
+    }
+
+    // formal: no decision — Forward the original admitted owner pointer.
+    fn same_owner(&self, other: &Self) -> bool {
+        self.ptr_eq(other)
+    }
+
+    // formal: no decision — Read the original admission receipt size.
+    fn admitted_bytes(&self) -> usize {
+        self.requested_bytes()
+    }
+}
 
 /// One allocation authority shared by adapter and durable-consumer components.
 /// Owners still enforce their independent component limits.
@@ -213,14 +246,14 @@ impl IngressBudget {
             .map_or(0, |classes| classes.bounds.metadata_bytes())
     }
 
-    #[cfg(test)]
-    pub(crate) fn reserved_work_bytes(&self) -> usize {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn reserved_work_bytes(&self) -> usize {
         assert!(self.2.is_none(), "inspect the process root");
         self.capacity_bytes() - self.metadata_bytes() - self.available_bytes()
     }
 
-    #[cfg(test)]
-    pub(crate) fn assert_idle(&self) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn assert_idle(&self) {
         assert!(self.2.is_none(), "inspect the process root");
         assert_eq!(
             self.available_bytes() + self.metadata_bytes(),

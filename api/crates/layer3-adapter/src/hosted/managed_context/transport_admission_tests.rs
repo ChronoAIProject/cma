@@ -182,7 +182,7 @@ pub(in crate::hosted) fn binding(
     provider: bool,
     fault: u8,
     foreign: Option<IngressOwnershipPolicy>,
-) -> (HostedContextRefresh, SharedOwned<Source>) {
+) -> (HostedContextRefresh, SharedOwned<crate::ingress_budget::source_erasure::HostedPayload<Source>>) {
     let (binding, _) = super::super::writer_tests::owned_binding(policy, 0);
     attach(policy, binding, provider, fault, foreign)
 }
@@ -193,7 +193,7 @@ pub(in crate::hosted) fn attach(
     provider: bool,
     fault: u8,
     foreign: Option<IngressOwnershipPolicy>,
-) -> (HostedContextRefresh, SharedOwned<Source>) {
+) -> (HostedContextRefresh, SharedOwned<crate::ingress_budget::source_erasure::HostedPayload<Source>>) {
     let source = super::super::binding_fixture::source(policy, 16 * 1024, || {
         let request = crate::AgentOpenRequest::new(
             "synthetic-open",

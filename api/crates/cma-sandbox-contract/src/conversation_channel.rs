@@ -12,10 +12,10 @@ use crate::ingress_budget::{observation::DeliveryWatchReceiver, DeliveryObservat
 use crate::{AdapterError, ConversationInput};
 
 #[path = "conversation_admitted.rs"]
-pub(crate) mod admitted;
+pub mod admitted;
 
 const DELIVERY_DEADLINE: Duration = Duration::from_secs(2);
-pub(crate) const RETAINED_HISTORY_IDLE_DEADLINE: Duration = Duration::from_secs(5 * 60);
+pub const RETAINED_HISTORY_IDLE_DEADLINE: Duration = Duration::from_secs(5 * 60);
 const CONTEXT_DELIVERY_LIMIT: Duration = Duration::from_secs(120);
 
 struct PendingInput {

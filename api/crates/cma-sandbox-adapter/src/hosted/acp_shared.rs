@@ -5,17 +5,7 @@ use super::acp_shared_policy::{shared_owner_belongs, shared_owner_same};
 #[cfg(any(test, feature = "test-support"))]
 use super::acp_shared_policy::shared_owner_bytes;
 
-/// Existing admitted storage must retain its own allocation and policy.
-pub trait SharedAdmission<T: ?Sized>: Deref<Target = T> + Clone {
-    type Policy;
-    type Error;
-
-    fn reserve_shared(value: T, policy: &Self::Policy, phase: &'static str) -> Result<Self, Self::Error>
-    where T: Sized;
-    fn belongs_to_policy(&self, policy: &Self::Policy) -> bool;
-    fn same_owner(&self, other: &Self) -> bool;
-    fn admitted_bytes(&self) -> usize;
-}
+pub use cma_sandbox_contract::ingress_budget::SharedAdmission;
 
 pub enum Shared<T: ?Sized, A> {
     Legacy(Arc<T>),

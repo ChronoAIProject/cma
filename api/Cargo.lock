@@ -1035,13 +1035,16 @@ name = "cma-sandbox-contract"
 version = "0.1.0"
 dependencies = [
  "agent-client-protocol-schema",
+ "async-trait",
  "cma-runtime-wire",
  "futures-util",
  "http",
+ "libc",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "tracking-allocator",
  "tracing",
 ]
 

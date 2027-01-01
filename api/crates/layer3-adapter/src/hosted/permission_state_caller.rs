@@ -13,10 +13,15 @@ use hosted_permission_state::{MAX_OPTIONS, PROCESS_BYTES};
 #[cfg(test)]
 use crate::{PermissionDecision, PermissionOptionKind};
 
-pub(super) type PermissionState = hosted_permission_state::PermissionState<IngressReservation>;
-pub(super) type Entry = hosted_permission_state::Entry<IngressReservation>;
+pub(super) type PermissionState = hosted_permission_state::PermissionState<RetainedPermissionStorage>;
+pub(super) type Entry = hosted_permission_state::Entry<RetainedPermissionStorage>;
 
-impl PermissionRetentionAdmission for IngressReservation {
+#[repr(transparent)]
+pub(super) struct RetainedPermissionStorage {
+    _reservation: IngressReservation,
+}
+
+impl PermissionRetentionAdmission for RetainedPermissionStorage {
     type Aggregate = IngressBudget;
     type Policy = IngressOwnershipPolicy;
     type Answer = SharedOwned<serde_json::Value>;
@@ -24,7 +29,9 @@ impl PermissionRetentionAdmission for IngressReservation {
 
     // formal: blocked — Preserve the complete original component and aggregate admission. | Tokio and ingress owner | Request the exact bytes and propagate refusal without publishing an entry. | hosted::permission_state::tests::permission_refusal_and_last_replay_owner_preserve_aggregate_accounting
     fn reserve(budget: &Arc<Semaphore>, aggregate: Option<&IngressBudget>, bytes: usize) -> Result<Self> {
-        IngressReservation::try_acquire(budget, aggregate, bytes).ok_or_else(Self::capacity)
+        IngressReservation::try_acquire(budget, aggregate, bytes)
+            .map(|reservation| Self { _reservation: reservation })
+            .ok_or_else(Self::capacity)
     }
 
     // formal: blocked — Admit the original control answer before JSON materialization. | Ingress control reservation | Retain the complete plan and original initialization order. | hosted::acp::ingress::permission_tests::selected_permission_survives_data_pressure_and_replay_table_overflow
@@ -46,7 +53,7 @@ impl PermissionRetentionAdmission for IngressReservation {
 
 // formal: blocked — Call the existing Wire validator with the exact original option roster. | ACP schema and Wire validation | Preserve the original Adapter error. | hosted::permission_state::tests::oversized_shapes_fail_without_spending_retention_capacity
 pub(super) fn validate(options: &[PermissionOption]) -> Result<()> {
-    hosted_permission_state::validate::<IngressReservation>(options)
+    hosted_permission_state::validate::<RetainedPermissionStorage>(options)
 }
 
 pub(super) fn reply_plan() -> Result<crate::ingress_budget::AllocationPlan> {

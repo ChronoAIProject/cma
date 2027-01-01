@@ -95,7 +95,7 @@ impl AdmittedAckSender {
 }
 
 impl RuntimeOutputReceipt {
-    pub(crate) fn control_bound(capacity: usize) -> crate::Result<AllocationPlan> {
+    pub fn control_bound<Frame>(capacity: usize) -> crate::Result<AllocationPlan> {
         let source = AllocationPlan::new(
             "maximum acknowledgement identity",
             &[36, 1024, 64, shared_owner_bytes::<RuntimeOutputSource>()],
@@ -112,7 +112,7 @@ impl RuntimeOutputReceipt {
             &[
                 Self::queue_plan(capacity)?.requested_bytes(),
                 copies,
-                25 + shared_owner_bytes::<tokio_tungstenite::tungstenite::Message>(),
+                25 + shared_owner_bytes::<Frame>(),
             ],
         )
     }

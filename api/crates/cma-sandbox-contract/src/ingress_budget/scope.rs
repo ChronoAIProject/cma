@@ -84,7 +84,7 @@ impl IngressWorkScope {
 
     /// Transport operations return status only. Payloads must transfer into an
     /// admitted socket envelope before this scope ends, including on cancellation.
-    pub(crate) async fn run_io<F: Future<Output = crate::Result<()>>>(
+    pub async fn run_io<F: Future<Output = crate::Result<()>>>(
         &self,
         future: F,
     ) -> crate::Result<()> {
@@ -132,7 +132,7 @@ pub struct OwnedWork<T> {
 
 impl OwnedWork<super::AdmittedError> {
     /// The error itself retains its source owner, independently of this scope.
-    pub(crate) fn into_admitted_error(self) -> super::AdmittedError {
+    pub fn into_admitted_error(self) -> super::AdmittedError {
         self.value
     }
 }
@@ -157,7 +157,7 @@ impl<T> OwnedWork<T> {
         }
     }
 
-    pub(crate) fn work_scope(&self) -> Option<IngressWorkScope> {
+    pub fn work_scope(&self) -> Option<IngressWorkScope> {
         self.scope.clone()
     }
 
