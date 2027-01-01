@@ -1,0 +1,16 @@
+name: "Conversation store tests"
+on:
+  push:
+    branches: ["proof-diagnostic/conversation-store-archive"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  archive:
+    uses: "./.github/workflows/ci-rust-archive.yml"
+  tests:
+    needs: archive
+    uses: "./.github/workflows/ci-rust.yml"
+    with:
+      track: "am"
+      packages: '["cma","layer2-core"]'
