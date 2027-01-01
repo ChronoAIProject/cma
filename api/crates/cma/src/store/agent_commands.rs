@@ -12,7 +12,6 @@ pub(super) mod audit;
 pub(in crate::store) mod batch_settle;
 pub(super) mod binding;
 mod indexes;
-mod interrupting_message;
 #[cfg(test)]
 mod lane_record_tests;
 /// The withdrawal and the edit of a queued message live in Core Store. Here are
@@ -565,6 +564,7 @@ mod startup_tests;
 pub(in crate::store) mod targeted_control {
     use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
     use cma_core_store::agent_commands::{
+        interrupting_message::InterruptingMessageEffects,
         targeted_control::{ControlAttempts, ControlEffects, ControlReservation},
         turn_cancel::TurnCancelEffects,
     };
@@ -595,7 +595,6 @@ pub(in crate::store) mod targeted_control {
     #[cfg(test)]
     pub(in crate::store) use settlement_tests::TurnInterruptPublication;
 
-    pub(super) use cma_core_store::agent_commands::targeted_control::require_live_cancel;
     pub(in crate::store) use cma_core_store::agent_commands::turn_cancel::matches_requested_stop;
     pub(super) use cma_core_store::agent_commands::turn_cancel::{
         binding, validate_retained_cancel,
@@ -688,6 +687,16 @@ pub(in crate::store) mod targeted_control {
                 queued: control.queued,
             };
             reserve::apply_guarded(self, command, guard, session).await
+        }
+    }
+
+    impl InterruptingMessageEffects for MongoSandboxStore {
+        async fn reserve_message(
+            &self,
+            command: &CommandReservation,
+            session: &mut ClientSession,
+        ) -> Result<CommandReservationResult, ApplyError> {
+            reserve::apply(self, command, session).await
         }
     }
 
@@ -1055,7 +1064,10 @@ impl AgentCommandStore for MongoSandboxStore {
         let mut observation =
             crate::telemetry::work::Admission::new("reserve_interrupting_message");
         let sandbox_id = request.message.parent.sandbox_id.clone();
-        let result = interrupting_message::run(self, request).await;
+        let result = self
+            .core()
+            .reserve_interrupting_message(self, request)
+            .await;
         if result
             .as_ref()
             .is_ok_and(|accepted| !accepted.message.status.is_terminal())
@@ -1076,7 +1088,7 @@ impl AgentCommandStore for MongoSandboxStore {
     ) -> Result<AdmittedQueuedInterrupt, CommandLedgerError> {
         let mut observation = crate::telemetry::work::Admission::new("reserve_queued_interrupt");
         let sandbox_id = request.pair.message.parent.sandbox_id.clone();
-        let result = interrupting_message::queued(self, request).await;
+        let result = self.core().reserve_queued_interrupt(self, request).await;
         if result
             .as_ref()
             .is_ok_and(|accepted| !accepted.pair.message.status.is_terminal())

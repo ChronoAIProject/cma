@@ -1016,6 +1016,7 @@ mod lifecycle_agent_list_client;
 
 mod command_ledger_client;
 mod command_startup_client;
+mod interrupting_message_client;
 mod queued_withdrawal_client;
 mod reconciliation_client;
 mod targeted_control_client;

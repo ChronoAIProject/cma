@@ -1,0 +1,7 @@
+--- a/src/agent_commands/interrupting_message/rules_spec.rs
++++ b/src/agent_commands/interrupting_message/rules_spec.rs
+@@ -4,3 +4,3 @@
+             StoredPair::Repeat
+-        } else if !control && !message && unused_key {
++        } else if !control && !message && !unused_key {
+             StoredPair::New

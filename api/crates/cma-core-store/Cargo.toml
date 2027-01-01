@@ -7139,3 +7139,26 @@ items = [
     "agent_commands::reconciliation::rules::turn_is_kept",
     "agent_commands::reconciliation::store_refusal",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "An interruption with its message: which stored rows are the same pair, and where the message of a repeated pair comes from."
+items = [
+    "agent_commands::interrupting_message",
+    "agent_commands::interrupting_message::CoreStore::reserve_interrupting_message",
+    "agent_commands::interrupting_message::CoreStore::reserve_queued_interrupt",
+    "agent_commands::interrupting_message::InterruptingMessageEffects",
+    "agent_commands::interrupting_message::InterruptingMessageEffects::reserve_message",
+    "agent_commands::interrupting_message::row_of_scope",
+    "agent_commands::interrupting_message::rules",
+    "agent_commands::interrupting_message::rules::PairMessage",
+    "agent_commands::interrupting_message::rules::PairMessage::Conflict",
+    "agent_commands::interrupting_message::rules::PairMessage::Repeat",
+    "agent_commands::interrupting_message::rules::PairMessage::Reserved",
+    "agent_commands::interrupting_message::rules::StoredPair",
+    "agent_commands::interrupting_message::rules::StoredPair::Conflict",
+    "agent_commands::interrupting_message::rules::StoredPair::New",
+    "agent_commands::interrupting_message::rules::StoredPair::Repeat",
+    "agent_commands::interrupting_message::rules::pair_message",
+    "agent_commands::interrupting_message::rules::stored_pair",
+]

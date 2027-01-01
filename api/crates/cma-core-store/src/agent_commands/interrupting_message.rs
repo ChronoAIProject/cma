@@ -1,213 +1,269 @@
-use crate::store::transaction_terminal::{GuardedSession, GuardedTerminal as _};
-use cma_core_store::agent_commands::queued_interrupt::retained_promotion;
-use futures_util::TryStreamExt;
-use layer2_core::sandbox::agent_io::{
-    AdmittedInterruptingMessage, AdmittedQueuedInterrupt, CommandLedgerError,
-    CommandReservationResult, InterruptingMessageReservation, QueuedInterruptReservation,
-};
-use mongodb::bson::{doc, Bson};
-use mongodb::ClientSession;
+//! Interrupt a running turn and put one message behind it, in one transaction.
 
-use super::{records, reserve, retry::CommandAdmissionRetries, targeted_control, ApplyError};
-use crate::store::sandbox_mongo::{
-    commit_transaction, is_confirmed_body_retry, start_read_first_transaction, CommitOutcome,
-    MongoSandboxStore,
+use std::future::Future;
+
+use cma_kit_mongo::transactions::is_confirmed_body_retry;
+use futures_util::TryStreamExt as _;
+use layer2_core::sandbox::agent_io::{
+    AdmittedAgentCommand, AdmittedInterruptingMessage, AdmittedQueuedInterrupt, CommandLedgerError,
+    CommandReservation, CommandReservationResult, InterruptingMessageReservation,
+    QueuedInterruptBinding, QueuedInterruptReservation,
 };
+use mongodb::{
+    bson::{doc, Bson, Document},
+    ClientSession,
+};
+
+use super::{
+    queued_interrupt::retained_promotion,
+    records,
+    targeted_control::{
+        require_live_cancel,
+        rules::{next_control, ControlEnd, NextControl},
+        ControlAttempts as _, ControlEffects,
+    },
+    turn_cancel::binding,
+    ApplyError,
+};
+use crate::{
+    transaction_terminal::{
+        guarded::{GuardedSession, GuardedTerminal as _},
+        publication::{commit_transaction, start_read_first_transaction, CommitOutcome},
+    },
+    CoreStore,
+};
+
+#[doc(hidden)]
+pub mod rules;
+
+use rules::{pair_message, stored_pair, PairMessage, StoredPair};
+
+/// Steps of an interrupting message whose owners are outside this crate.
+pub trait InterruptingMessageEffects: ControlEffects {
+    /// Reserve the message as an ordinary command, or return the stored one.
+    fn reserve_message<'a>(
+        &'a self,
+        command: &'a CommandReservation,
+        session: &'a mut ClientSession,
+    ) -> impl Future<Output = Result<CommandReservationResult, ApplyError>> + Send + 'a;
+}
 
 enum Admission {
     Pair(Box<AdmittedInterruptingMessage>),
     Queued(Box<AdmittedQueuedInterrupt>),
 }
 
-pub(super) async fn run(
-    store: &MongoSandboxStore,
-    request: InterruptingMessageReservation,
-) -> Result<AdmittedInterruptingMessage, CommandLedgerError> {
-    request.validate()?;
-    match execute(store, &request, None).await? {
-        Admission::Pair(pair) => Ok(*pair),
-        Admission::Queued(_) => Err(CommandLedgerError::Corrupt),
-    }
-}
-
-pub(super) async fn queued(
-    store: &MongoSandboxStore,
-    request: QueuedInterruptReservation,
-) -> Result<AdmittedQueuedInterrupt, CommandLedgerError> {
-    request.validate()?;
-    match execute(store, &request.pair, Some(&request)).await? {
-        Admission::Queued(result) => Ok(*result),
-        Admission::Pair(_) => Err(CommandLedgerError::Corrupt),
-    }
-}
-
-async fn execute(
-    store: &MongoSandboxStore,
-    request: &InterruptingMessageReservation,
-    queued: Option<&QueuedInterruptReservation>,
-) -> Result<Admission, CommandLedgerError> {
-    let mut retries = CommandAdmissionRetries::with_deadline(
-        request.control.command.authority_deadline,
-        request.control.retry_deadline,
-    );
-    while retries.next().await {
-        request.require_current_authority()?;
-        // `reserve_in_session` composes the control and message reservations
-        // in this transaction, so the outer admission owns the Agent lock.
-        let _writer = if store.agent_control_write_coordination {
-            match store
-                .agent_writes
-                .lock_until(
-                    &request.control.command.envelope.agent_id,
-                    retries.deadline(),
-                )
-                .await
-            {
-                Some(writer) => Some(writer),
-                None => break,
-            }
-        } else {
-            None
-        };
-        request.require_current_authority()?;
-        let mut session = store
-            .client
-            .start_session()
-            .await
-            .map_err(|_| CommandLedgerError::Unavailable)?;
-        // The first operation reads both command scopes before any writes.
-        start_read_first_transaction(&mut session)
-            .await
-            .map_err(|_| CommandLedgerError::Unavailable)?;
-        let mut session = GuardedSession::new(session, true);
-        let result = match apply(store, request, queued, &mut session).await {
-            Ok(result) => result,
-            Err(ApplyError::Domain(error)) => {
-                let _ = session.abort_guarded().await;
-                session.disarm();
-                return Err(error);
-            }
-            Err(ApplyError::Driver(error)) => {
-                let _ = session.abort_guarded().await;
-                session.disarm();
-                if is_confirmed_body_retry(&error) {
-                    continue;
-                }
-                return Err(CommandLedgerError::Unavailable);
-            }
-        };
-        if let Err(error) = request.require_current_authority() {
-            let _ = session.abort_guarded().await;
-            session.disarm();
-            return Err(error);
-        }
-        let mut session = session.disarm();
-        match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => return Ok(result),
-            CommitOutcome::Retry(_) => continue,
-            // The same original key recovers both records after ambiguity.
-            CommitOutcome::Unknown(_) | CommitOutcome::Failed(_) => {
-                return Err(CommandLedgerError::Unavailable)
-            }
+impl CoreStore {
+    // formal: no decision — Admit the pair without a queued message; an answer that names one is corruption.
+    pub async fn reserve_interrupting_message(
+        &self,
+        effects: &impl InterruptingMessageEffects,
+        request: InterruptingMessageReservation,
+    ) -> Result<AdmittedInterruptingMessage, CommandLedgerError> {
+        request.validate()?;
+        match self.admit_pair(effects, &request, None).await? {
+            Admission::Pair(pair) => Ok(*pair),
+            Admission::Queued(_) => Err(CommandLedgerError::Corrupt),
         }
     }
-    request.require_current_authority()?;
-    Err(CommandLedgerError::ControlBusy)
-}
 
-async fn apply(
-    store: &MongoSandboxStore,
-    request: &InterruptingMessageReservation,
-    queued: Option<&QueuedInterruptReservation>,
-    session: &mut ClientSession,
-) -> Result<Admission, ApplyError> {
-    let scopes = [request.control.command.scope(), request.message.scope()];
-    let filter =
-        doc! { "scope": { "$in": &scopes[..] }, "key_sha256": &request.message.key_sha256 };
-    let rows: Vec<_> = store
-        .agent_commands
-        .find(filter)
-        .session(&mut *session)
-        .await?
-        .stream(&mut *session)
-        .try_collect()
-        .await?;
-    // The unique index bounds the result to two rows. Mongo equality also
-    // matches symbols and array elements in malformed legacy documents.
-    let [control, message] = scopes.each_ref().map(|scope| {
-        let matches = |v: &Bson| v.as_str().or_else(|| v.as_symbol()) == Some(scope.as_str());
-        rows.iter().find(|row| match row.get("scope") {
-            Some(Bson::Array(values)) => values.iter().any(matches),
-            value => value.is_some_and(matches),
-        })
-    });
-    // Neither legacy half can be upgraded into a pair. Compare immutable
-    // intent before current target checks, including after the turn has ended.
-    let (existing, binding) = match (control, message) {
-        (Some(control), Some(message)) => {
-            let binding = targeted_control::binding(control)?;
-            request.replay_records(records::read(control)?, binding, records::read(message)?)?;
-            (true, retained_promotion(control, queued)?)
+    // formal: no decision — Admit the pair that promotes a queued message; an answer without it is corruption.
+    pub async fn reserve_queued_interrupt(
+        &self,
+        effects: &impl InterruptingMessageEffects,
+        request: QueuedInterruptReservation,
+    ) -> Result<AdmittedQueuedInterrupt, CommandLedgerError> {
+        request.validate()?;
+        match self
+            .admit_pair(effects, &request.pair, Some(&request))
+            .await?
+        {
+            Admission::Queued(result) => Ok(*result),
+            Admission::Pair(_) => Err(CommandLedgerError::Corrupt),
         }
-        (None, None) if rows.is_empty() => (
-            false,
-            queued
-                .map(QueuedInterruptReservation::binding_for)
-                .transpose()?,
-        ),
-        _ => return Err(CommandLedgerError::IdempotencyConflict.into()),
-    };
-    drop(rows);
-    // Consume before reserving capacity. Both the release and the next two
-    // orders use this transaction's lane, including any unrelated lease.
-    let source = match (queued, &binding) {
-        (Some(intent), Some(binding)) => Some(
-            store
-                .core()
-                .promoted_source_in_session(store, intent, binding, existing, session)
-                .await?,
-        ),
-        (None, None) => None,
-        _ => return Err(CommandLedgerError::Corrupt.into()),
-    };
-    // Replay still writes current resource fences and verifies its original
-    // response binding. Fresh creation also fences the still-active source.
-    let (control, message) = store
-        .core()
-        .reserve_control_in_session(
-            store,
-            &request.control,
-            (!existing).then_some(&request.message),
-            binding.as_ref(),
-            session,
-        )
-        .await?;
-    let message = match (existing, message) {
-        (false, Some(message)) => message,
-        (true, None) => {
-            let CommandReservationResult::Existing(message) =
-                reserve::apply(store, &request.message, session).await?
-            else {
-                return Err(CommandLedgerError::IdempotencyConflict.into());
+    }
+
+    // formal: core — Admit an interruption with its message in one transaction, and start again only after an attempt that certainly wrote nothing. | MongoDB driver and command ledger | Require the authority of both before the wait for local writers, before the transaction and before its commit. A refusal is passed forward after the abort. | agent_commands::targeted_control::rules::next_control
+    async fn admit_pair(
+        &self,
+        effects: &impl InterruptingMessageEffects,
+        request: &InterruptingMessageReservation,
+        queued: Option<&QueuedInterruptReservation>,
+    ) -> Result<Admission, CommandLedgerError> {
+        let mut attempts = effects.control_attempts(&request.control);
+        while attempts.next().await {
+            request.require_current_authority()?;
+            // Both halves are reserved in this transaction, so it waits once
+            // for the local writers of the Agent.
+            let agent = &request.control.command.envelope.agent_id;
+            let Some(_writer) = effects.control_writer(agent, attempts.deadline()).await else {
+                break;
             };
-            message
+            request.require_current_authority()?;
+            let mut session = self
+                .command_rows()
+                .client()
+                .start_session()
+                .await
+                .map_err(|_| CommandLedgerError::Unavailable)?;
+            // The first operation reads both command scopes before any write.
+            start_read_first_transaction(&mut session)
+                .await
+                .map_err(|_| CommandLedgerError::Unavailable)?;
+            let mut session = GuardedSession::new(session, true);
+            let applied = self
+                .apply_pair(effects, request, queued, &mut session)
+                .await;
+            let end = match applied {
+                Ok(result) => {
+                    if let Err(error) = request.require_current_authority() {
+                        let _ = session.abort_guarded().await;
+                        session.disarm();
+                        return Err(error);
+                    }
+                    let mut session = session.disarm();
+                    match commit_transaction(&mut session).await {
+                        CommitOutcome::Committed => return Ok(result),
+                        CommitOutcome::Retry(_) => ControlEnd::CommitAborted,
+                        // The same original key recovers both records.
+                        CommitOutcome::Unknown(_) | CommitOutcome::Failed(_) => {
+                            ControlEnd::CommitUncertain
+                        }
+                    }
+                }
+                Err(error) => {
+                    let _ = session.abort_guarded().await;
+                    session.disarm();
+                    match error {
+                        ApplyError::Domain(error) => return Err(error),
+                        ApplyError::Driver(error) => ControlEnd::Driver {
+                            certainly_aborted: is_confirmed_body_retry(&error),
+                        },
+                    }
+                }
+            };
+            match next_control(end) {
+                NextControl::Again => {}
+                NextControl::Unavailable => return Err(CommandLedgerError::Unavailable),
+            }
         }
-        _ => return Err(CommandLedgerError::IdempotencyConflict.into()),
-    };
-    let pair = request.replay(control, *message)?;
-    if !existing {
-        targeted_control::require_live_cancel(&pair.control.record)?;
+        request.require_current_authority()?;
+        Err(CommandLedgerError::ControlBusy)
     }
+
+    // formal: core — Reserve both halves of a new pair, or repeat the stored pair of the same request. | MongoDB driver and command ledger | Withdraw a promoted message before the capacity of the new pair is taken, then reserve the control and the message. A repeated control still fences the current resources. Also decided by agent_commands::interrupting_message::rules::stored_pair. | agent_commands::interrupting_message::rules::pair_message
+    async fn apply_pair(
+        &self,
+        effects: &impl InterruptingMessageEffects,
+        request: &InterruptingMessageReservation,
+        queued: Option<&QueuedInterruptReservation>,
+        session: &mut ClientSession,
+    ) -> Result<Admission, ApplyError> {
+        let (existing, promotion) = self.stored_halves(request, queued, session).await?;
+        let source = match (queued, &promotion) {
+            (Some(intent), Some(binding)) => Some(
+                self.promoted_source_in_session(effects, intent, binding, existing, session)
+                    .await?,
+            ),
+            (None, None) => None,
+            _ => return Err(CommandLedgerError::Corrupt.into()),
+        };
+        let replacement = (!existing).then_some(&request.message);
+        let (control, reserved) = self
+            .reserve_control_in_session(
+                effects,
+                &request.control,
+                replacement,
+                promotion.as_ref(),
+                session,
+            )
+            .await?;
+        let message = match (pair_message(existing, reserved.is_some()), reserved) {
+            (PairMessage::Reserved, Some(message)) => message,
+            (PairMessage::Repeat, _) => {
+                match effects.reserve_message(&request.message, session).await? {
+                    CommandReservationResult::Existing(message) => message,
+                    _ => return Err(CommandLedgerError::IdempotencyConflict.into()),
+                }
+            }
+            _ => return Err(CommandLedgerError::IdempotencyConflict.into()),
+        };
+        let pair = request.replay(control, *message)?;
+        if !existing {
+            require_live_cancel(&pair.control.record)?;
+        }
+        Ok(answer(pair, (queued, promotion, source), existing)?)
+    }
+
+    // formal: core — Read both halves under their scopes and compare a stored pair with the request. | MongoDB driver and BSON | Compare the unchanged intent before any check of the current target, also after the turn has ended. Neither half of an older request can be completed to a pair. | agent_commands::interrupting_message::rules::stored_pair
+    async fn stored_halves(
+        &self,
+        request: &InterruptingMessageReservation,
+        queued: Option<&QueuedInterruptReservation>,
+        session: &mut ClientSession,
+    ) -> Result<(bool, Option<QueuedInterruptBinding>), ApplyError> {
+        let scopes = [request.control.command.scope(), request.message.scope()];
+        let filter =
+            doc! { "scope": { "$in": &scopes[..] }, "key_sha256": &request.message.key_sha256 };
+        let rows: Vec<Document> = self
+            .command_rows()
+            .find(filter)
+            .session(&mut *session)
+            .await?
+            .stream(&mut *session)
+            .try_collect()
+            .await?;
+        let [control, message] = scopes.each_ref().map(|scope| row_of_scope(&rows, scope));
+        let pair = stored_pair(control.is_some(), message.is_some(), rows.is_empty());
+        match (pair, control, message) {
+            (StoredPair::Repeat, Some(control), Some(message)) => {
+                let target = binding(control)?;
+                request.replay_records(records::read(control)?, target, records::read(message)?)?;
+                Ok((true, retained_promotion(control, queued)?))
+            }
+            (StoredPair::New, _, _) => {
+                let promotion = queued.map(QueuedInterruptReservation::binding_for);
+                Ok((false, promotion.transpose()?))
+            }
+            _ => Err(CommandLedgerError::IdempotencyConflict.into()),
+        }
+    }
+}
+
+/// The unique index bounds the result to two rows. MongoDB equality also
+/// matches symbols and array elements in malformed older documents.
+// formal: no decision — Find the row that the query matched under this scope, compared as MongoDB compares it.
+#[doc(hidden)]
+pub fn row_of_scope<'a>(rows: &'a [Document], scope: &str) -> Option<&'a Document> {
+    let matches = |value: &Bson| value.as_str().or_else(|| value.as_symbol()) == Some(scope);
+    rows.iter().find(|row| match row.get("scope") {
+        Some(Bson::Array(values)) => values.iter().any(matches),
+        value => value.is_some_and(matches),
+    })
+}
+
+type Promotion<'a> = (
+    Option<&'a QueuedInterruptReservation>,
+    Option<QueuedInterruptBinding>,
+    Option<AdmittedAgentCommand>,
+);
+
+// formal: no decision — Give the pair back with the message that it promoted; Layer 2 compares a repeated promotion.
+fn answer(
+    pair: AdmittedInterruptingMessage,
+    (queued, promotion, source): Promotion<'_>,
+    existing: bool,
+) -> Result<Admission, CommandLedgerError> {
     match (queued, source) {
         (Some(intent), Some(source)) => {
             let result = if existing {
-                intent.replay(pair, binding, source)?
+                intent.replay(pair, promotion, source)?
             } else {
                 intent.bind(pair, source)?
             };
             Ok(Admission::Queued(Box::new(result)))
         }
         (None, None) => Ok(Admission::Pair(Box::new(pair))),
-        _ => Err(CommandLedgerError::Corrupt.into()),
+        _ => Err(CommandLedgerError::Corrupt),
     }
 }

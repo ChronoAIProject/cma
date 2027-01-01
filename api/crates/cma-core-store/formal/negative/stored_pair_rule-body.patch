@@ -1,0 +1,7 @@
+--- a/src/agent_commands/interrupting_message/rules.rs
++++ b/src/agent_commands/interrupting_message/rules.rs
+@@ -22,3 +22,3 @@
+         (false, false) => {
+-            if unused_key {
++            if !unused_key {
+                 StoredPair::New
