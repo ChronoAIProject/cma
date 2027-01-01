@@ -1,3 +1,4 @@
+import { Suspense } from 'react';
 import { Picker } from '../ui/Picker';
 import { SectionNavigation } from '../ui/SectionNavigation';
 import type { OperatorClient } from './client';
@@ -18,11 +19,18 @@ import {
 } from './settingsSections';
 import { navigateAppPath } from '../routing/navigationGuard';
 import { WarmPools } from './WarmPools';
-import { NotificationComposer } from '../notifications/NotificationComposer';
+import { lazyRoute } from '../routing/lazyRoute';
+import { RouteLoading } from '../routing/RouteBoundary';
 import type { NotificationsClient } from '../data/notifications/queries';
 import { notificationCopy } from '../vocabulary/notificationCopy';
 import { EmptyState } from '../ui/EmptyState';
 import styles from './SettingsLayout.module.css';
+
+const NotificationComposer = lazyRoute(() =>
+  import('../notifications/NotificationComposer').then((module) => ({
+    default: module.NotificationComposer,
+  })),
+);
 
 export function PlatformSettingsPage({
   client,
@@ -89,10 +97,12 @@ export function PlatformSettingsPage({
       <div className="operator-settings-content">
         {section === 'notifications' ? (
           notifications ? (
-            <NotificationComposer
-              api={notifications}
-              operator={canSearchRecipients ? client : undefined}
-            />
+            <Suspense fallback={<RouteLoading label={copy.loading} />}>
+              <NotificationComposer
+                api={notifications}
+                operator={canSearchRecipients ? client : undefined}
+              />
+            </Suspense>
           ) : (
             <EmptyState title={copy.composeUnavailable} />
           )

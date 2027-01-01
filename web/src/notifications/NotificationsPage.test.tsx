@@ -107,7 +107,7 @@ it('localizes the bell, inbox, detail and operator page in Chinese', async () =>
     />,
   );
   expect(screen.getByRole('link', { name: '通知', current: 'page' })).toBeVisible();
-  expect(screen.getByRole('heading', { name: '发送通知' })).toBeVisible();
+  expect(await screen.findByRole('heading', { name: '发送通知' })).toBeVisible();
   expect(screen.getByRole('textbox', { name: '通知内容' })).toBeVisible();
   expect(screen.getByText('需要活动日志和用户目录的访问权限才能选择收件人。')).toBeVisible();
 });

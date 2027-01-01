@@ -53,13 +53,18 @@ import { useConsoleScope } from './resources/useConsoleScope';
 import { DocsPage } from './services/DocsPage';
 import { useReportOwner } from './usage/metrics/reportOwner';
 import { OperationsRoute } from './operator/OperationsRoute';
-import { NotificationsPage } from './notifications/NotificationsPage';
 import { notificationCopy } from './vocabulary/notificationCopy';
 import { useNotificationList, type NotificationsClient } from './data/notifications/queries';
 import { EmptyState } from './ui/EmptyState';
 
 const ConsoleInventory = lazyRoute(() =>
   import('./ConsoleInventory').then((module) => ({ default: module.ConsoleInventory })),
+);
+
+const NotificationsPage = lazyRoute(() =>
+  import('./notifications/NotificationsPage').then((module) => ({
+    default: module.NotificationsPage,
+  })),
 );
 
 export function ConsoleContent(props: ConsoleContentProps) {
