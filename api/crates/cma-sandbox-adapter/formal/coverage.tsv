@@ -1046,6 +1046,9 @@ provider::home_creation_policy::home_recovery_result	provider/home_creation_poli
     observed, post_error, route
 )))]"	proved	Contract: home_recovery_result_rule	home_recovery_result_rule	check_home_recovery_result	home_recovery_result_rule	proof	cma-sandbox-adapter	home_creation_effect_routes_preserve_evidence	deciding
 provider::home_delete_policy::home_claim_absence	provider/home_delete_policy.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures home_claim_absence_rule(observed, result)))]	proved	Contract: home_claim_absence_rule	home_claim_absence_rule	check_home_claim_absence	home_claim_absence_rule	proof	cma-sandbox-adapter	home_delete_fence_qualifies_the_actual_kubernetes_request	deciding
+provider::home_delete_policy::home_delete_authority	provider/home_delete_policy.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures home_delete_authority_rule(
+    original, configured, operation_id, allowed
+)))]"	proved	Contract: home_delete_authority_rule	home_delete_authority_rule	check_home_delete_authority	home_delete_authority_rule	proof	cma-sandbox-adapter	home_delete_checks_scope_and_operation_before_provider_io	deciding
 provider::home_delete_policy::home_delete_fence	provider/home_delete_policy.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(fence => ensures home_delete_fence_rule(
     recorded, observed, deleting, version, fence
 )))]"	proved	Contract: home_delete_fence_rule	home_delete_fence_rule	check_home_delete_fence	home_delete_fence_rule	proof	cma-sandbox-adapter	home_delete_fence_qualifies_the_actual_kubernetes_request	deciding
