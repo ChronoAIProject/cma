@@ -4,7 +4,10 @@ use crate::agent_log_segments::transaction_scope::TransactionIdentity;
 use cma_sandbox_domain::first_message_shape::FirstMessageDelivery as DeliveryState;
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::{
-    agent_io::{AdmittedAgentCommand, CommandLedgerError, TriggerFirstMessageBinding},
+    agent_io::{
+        AdmittedAgentCommand, CommandLedgerError, TriggerFirstMessageBinding,
+        TriggerFirstMessagePolicy,
+    },
     store::SandboxStoreError,
     Agent, AgentLogEntry, AgentLogKind, FirstMessageDelivery,
 };

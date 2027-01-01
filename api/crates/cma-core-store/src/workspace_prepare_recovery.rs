@@ -5,7 +5,7 @@ use futures_util::future::BoxFuture;
 use layer2_core::sandbox::{
     lifecycle::{ActiveOpLease, MajorOpKind},
     store::SandboxStoreError,
-    Sandbox, Workspace,
+    Sandbox, Workspace, WorkspaceRecoveryPolicy,
 };
 use layer2_core::{Caller, SandboxId, WorkspaceId};
 use mongodb::{

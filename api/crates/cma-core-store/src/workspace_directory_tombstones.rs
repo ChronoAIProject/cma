@@ -1,6 +1,9 @@
 //! Retained directory tombstone evidence for guarded Workspace removal.
 
-use layer2_core::sandbox::{store::SandboxStoreError, Agent, Sandbox, Workspace, Worktree};
+use layer2_core::sandbox::{
+    store::{SandboxStoreError, WorkspaceWorkerPolicy},
+    Agent, Sandbox, Workspace, Worktree,
+};
 use mongodb::{
     bson::{doc, Bson, Document},
     ClientSession, Collection,
