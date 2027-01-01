@@ -37,8 +37,8 @@ impl AgentSandboxClient {
                 Ok((identity, member))
             },
             runtime,
-            async |member, handle, generation| {
-                self.metric_runtime(member, home, handle, generation).await
+            |member, handle, generation| async move {
+                self.metric_runtime(&member, home, handle, generation).await
             },
             unavailable,
         )

@@ -166,7 +166,7 @@ async fn metric_identity_retains_home_on_runtime_refusal() {
             member(),
         ))
     };
-    let read_runtime = async |member: &DynamicObject, request, generation| {
+    let read_runtime = |member: DynamicObject, request, generation| async move {
         assert_eq!(member.metadata.uid.as_deref(), Some("member-uid"));
         assert_eq!(generation, 77);
         match request {
@@ -205,7 +205,7 @@ async fn metric_identity_retains_home_on_runtime_refusal() {
     let result = metric_identity(
         async { Err("home refused") },
         Some(("active", 77)),
-        async |_, _, _| panic!("runtime read after Home refusal"),
+        |_, _, _| async { panic!("runtime read after Home refusal") },
         |_| "outer timeout",
     )
     .await;

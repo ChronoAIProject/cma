@@ -23,19 +23,22 @@ pub struct MetricRuntime {
 }
 
 // formal: blocked — Keep a verified Home even when the optional runtime read fails or times out. | Tokio time and original Home and runtime callbacks | The five-second outer budget includes Home validation; the optional runtime has its own two seconds. | native_metrics::metric_identity_retains_home_on_runtime_refusal
-pub async fn metric_identity<H, E>(
+pub async fn metric_identity<H, E, Observation>(
     home: impl Future<Output = Result<(MetricIdentity, DynamicObject), E>>,
     runtime: Option<(H, u64)>,
-    observe: impl AsyncFnOnce(&DynamicObject, H, u64) -> Result<MetricRuntime, E>,
+    observe: impl FnOnce(DynamicObject, H, u64) -> Observation,
     unavailable: impl FnOnce(&str) -> E,
-) -> Result<MetricIdentity, E> {
+) -> Result<MetricIdentity, E>
+where
+    Observation: Future<Output = Result<MetricRuntime, E>>,
+{
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         let (mut identity, member) = home.await?;
         let observed = match runtime {
             Some((handle, generation)) => Some(
                 tokio::time::timeout(
                     std::time::Duration::from_secs(2),
-                    observe(&member, handle, generation),
+                    observe(member, handle, generation),
                 )
                 .await,
             ),
