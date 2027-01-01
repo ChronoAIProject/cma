@@ -542,7 +542,7 @@ super::adapter::native_hosted_backend! {
 #[path = "agent_sandbox_backend_capacity_recovery.rs"]
 mod capacity_recovery;
 
-#[path = "runtime_routing_backend.rs"]
+#[path = "runtime_routing_binding.rs"]
 mod routing;
 pub use routing::{RuntimeBackends, RuntimeRoutingStore};
 
@@ -558,5 +558,5 @@ mod routing_tests;
 #[path = "agent_sandbox_backend_ingress_tests.rs"]
 mod ingress_tests;
 
-#[path = "retained_startup_policy_native.rs"]
+#[path = "retained_startup_policy_native_binding.rs"]
 mod retained_policy;
