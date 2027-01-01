@@ -1,0 +1,8 @@
+--- a/src/worker/receiver_acquisition_rules.rs
++++ b/src/worker/receiver_acquisition_rules.rs
+@@ -86,4 +86,3 @@
+ ) -> bool {
+-    scope.placement_revision == admitted_revision
+-        && scope.accepts_placement(candidate_revision, shard, canonical_shard)
++    scope.accepts_placement(candidate_revision, shard, canonical_shard)
+ }

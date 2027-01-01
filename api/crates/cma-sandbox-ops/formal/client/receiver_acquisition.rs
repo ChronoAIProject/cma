@@ -1,7 +1,7 @@
 use cma_operation_runner::fenced_timeout::{image_recovery::ImageRecoveryFailure, Confirmed, PhaseBError};
-use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+use cma_sandbox_domain::{lease::{MajorOpKind, OpExecPhase}, placement::WorkScope};
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
-    bound_receiver_witness, receiver_candidate_parent, receiver_operation_admitted,
+    bound_receiver_witness, receiver_candidate_parent, receiver_grant_in_scope, receiver_operation_admitted,
     reclaimed_receiver, stopped_provider_observation, undispatched_create_witness,
 };
 use vstd::prelude::*;
@@ -73,5 +73,20 @@ pub fn check_undispatched_create_witness_rule(phase: OpExecPhase) {
     assert(executing is Some && executing.unwrap()@ == "undispatched_create_confirmed"@ && rollback is None); // checks undispatched_create_witness_rule with receiver_acquisition::check_undispatched_create_witness_rule in receiver_placement::receiver_provider_qualification_keeps_raw_results_and_witnesses
     assert((actual is Some) == (phase is Executing));
     assert(actual is Some ==> actual.unwrap()@ == "undispatched_create_confirmed"@);
+}
+
+pub fn check_receiver_grant_in_scope_rule(scope: &WorkScope<'_>, admitted: u64, candidate: u64, recorded: u16, canonical: u16) {
+    let result = receiver_grant_in_scope(scope, admitted, candidate, recorded, canonical);
+    let buckets = [7u16];
+    let fixture = WorkScope { member_instance_id: "member", protocol: 1, buckets: &buckets, placement_revision: 3 };
+    let exact = receiver_grant_in_scope(&fixture, 3, 3, 7, 7);
+    let other_admission = receiver_grant_in_scope(&fixture, 2, 3, 7, 7);
+    let other_candidate = receiver_grant_in_scope(&fixture, 3, 2, 7, 7);
+    let foreign_shard = receiver_grant_in_scope(&fixture, 3, 3, 8, 7);
+    let absent_bucket = receiver_grant_in_scope(&fixture, 3, 3, 8, 8);
+    assert(exact && !other_admission && !other_candidate && !foreign_shard && !absent_bucket); // checks receiver_grant_in_scope_rule with receiver_acquisition::check_receiver_grant_in_scope_rule in receiver_placement::receiver_grant_keeps_the_admitted_revision_and_canonical_shard
+    assert(result ==> admitted == scope.placement_revision && candidate == scope.placement_revision && recorded == canonical);
+    assert(scope.buckets@.len() == 0 ==> !result);
+    assert(scope.buckets@.len() == 1 ==> (result <==> admitted == scope.placement_revision && candidate == scope.placement_revision && recorded == canonical && scope.buckets@[0] == recorded));
 }
 }

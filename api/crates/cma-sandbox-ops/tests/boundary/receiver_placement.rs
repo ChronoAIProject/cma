@@ -646,6 +646,71 @@ fn receiver_provider_qualification_keeps_raw_results_and_witnesses() {
     );
 }
 
+#[test]
+fn receiver_grant_keeps_the_admitted_revision_and_canonical_shard() {
+    use cma_sandbox_domain::placement::WorkScope;
+    use cma_sandbox_ops::worker::receiver_acquisition_rules::receiver_grant_in_scope;
+    use cma_sandbox_ops::worker::receiver_placement_observation::receiver_grant_matches;
+    use layer2_core::{agent_ownership::ScopedCandidate, sandbox_shard_id, SandboxId};
+
+    let scope = WorkScope {
+        member_instance_id: "member",
+        protocol: 1,
+        buckets: &[7, 9],
+        placement_revision: 3,
+    };
+    assert!(receiver_grant_in_scope(&scope, 3, 3, 7, 7));
+    assert!(receiver_grant_in_scope(&scope, 3, 3, 9, 9));
+    assert!(!receiver_grant_in_scope(&scope, 2, 3, 7, 7));
+    assert!(!receiver_grant_in_scope(&scope, 3, 2, 7, 7));
+    assert!(!receiver_grant_in_scope(&scope, 3, 3, 7, 9));
+    assert!(!receiver_grant_in_scope(&scope, 3, 3, 8, 8));
+    assert!(!receiver_grant_in_scope(
+        &WorkScope {
+            buckets: &[],
+            ..scope
+        },
+        3,
+        3,
+        7,
+        7
+    ));
+
+    let parent = SandboxId("sbx_grant_fixture".into());
+    let shard = sandbox_shard_id(parent.as_str());
+    let buckets = [shard];
+    let mut candidate = ScopedCandidate {
+        id: parent.clone(),
+        sandbox_id: parent,
+        shard_id: shard,
+        placement_revision: 3,
+    };
+    let observed = || WorkScope {
+        buckets: &buckets,
+        ..scope
+    };
+    assert!(!receiver_grant_matches(None, &scope, &candidate));
+    assert!(receiver_grant_matches(Some(observed()), &scope, &candidate));
+    assert!(!receiver_grant_matches(
+        Some(WorkScope {
+            placement_revision: 4,
+            ..observed()
+        }),
+        &scope,
+        &candidate,
+    ));
+    candidate.shard_id = shard.wrapping_add(1);
+    let foreign_buckets = [candidate.shard_id];
+    assert!(!receiver_grant_matches(
+        Some(WorkScope {
+            buckets: &foreign_buckets,
+            ..observed()
+        }),
+        &scope,
+        &candidate,
+    ));
+}
+
 #[tokio::test]
 async fn receiver_reclaim_reads_and_writes_only_the_selected_route() {
     use cma_operation_runner::{fenced_timeout::Confirmed, receiver::WorkerReclaim};

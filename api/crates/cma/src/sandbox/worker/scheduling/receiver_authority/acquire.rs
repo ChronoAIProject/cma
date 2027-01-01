@@ -16,7 +16,9 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     bound_receiver_witness, receiver_candidate_parent, receiver_operation_admitted,
     stopped_provider_observation, undispatched_create_witness,
 };
-use cma_sandbox_ops::worker::receiver_placement_observation::observe_displaced_claim;
+use cma_sandbox_ops::worker::receiver_placement_observation::{
+    observe_displaced_claim, receiver_grant_matches,
+};
 
 use super::*;
 use crate::sandbox::worker::execution::SandboxOperationEffects;
@@ -332,9 +334,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 let Some(view) = routing.snapshot(Instant::now()) else {
                     return Ok(None);
                 };
-                if !view.work_scope().is_some_and(|s| {
-                    s.placement_revision == scope.placement_revision && s.accepts(candidate)
-                }) {
+                if !receiver_grant_matches(view.work_scope(), scope, candidate) {
                     return Ok(None);
                 }
                 let (server_now_ms, server_sampled_at) =
@@ -382,10 +382,8 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                                 let Some(next_view) = routing.snapshot(Instant::now()) else {
                                     return Ok(None);
                                 };
-                                if !next_view.work_scope().is_some_and(|s| {
-                                    s.placement_revision == scope.placement_revision
-                                        && s.accepts(candidate)
-                                }) {
+                                if !receiver_grant_matches(next_view.work_scope(), scope, candidate)
+                                {
                                     return Ok(None);
                                 }
                                 if next_view.valid_until() > prev_until {
@@ -420,9 +418,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 let Some(committed_view) = routing.snapshot(Instant::now()) else {
                     return Ok(None);
                 };
-                if !committed_view.work_scope().is_some_and(|s| {
-                    s.placement_revision == scope.placement_revision && s.accepts(candidate)
-                }) {
+                if !receiver_grant_matches(committed_view.work_scope(), scope, candidate) {
                     return Ok(None);
                 }
                 let (current_ms, sampled_at) =

@@ -1,3 +1,5 @@
+use cma_sandbox_domain::placement::bucket_assignment_result;
+
 verus! {
 pub open spec fn receiver_candidate_parent_rule(candidate: &str, parent: &str, accepted: bool) -> bool {
     accepted <==> candidate@ == parent@
@@ -32,5 +34,14 @@ pub open spec fn bound_receiver_witness_rule(kind: MajorOpKind, phase: OpExecPha
 pub open spec fn undispatched_create_witness_rule(phase: OpExecPhase, witness: Option<&str>) -> bool {
     &&& (witness is Some <==> phase is Executing)
     &&& (witness is Some ==> witness.unwrap()@ == "undispatched_create_confirmed"@)
+}
+
+pub open spec fn receiver_grant_in_scope_rule(
+    scope: &WorkScope<'_>, admitted: u64, candidate: u64, shard: u16, canonical: u16, accepted: bool,
+) -> bool {
+    let coordinates = (scope.placement_revision, scope.placement_revision, canonical);
+    let required = (admitted, candidate, shard);
+    &&& (accepted ==> coordinates == required)
+    &&& (coordinates == required ==> bucket_assignment_result(scope.buckets@, shard, accepted))
 }
 }

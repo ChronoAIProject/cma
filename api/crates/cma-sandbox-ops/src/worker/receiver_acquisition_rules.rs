@@ -4,7 +4,10 @@ use cma_operation_runner::fenced_timeout::{
     image_recovery::{classify_image_recovery, ImageRecoveryFailure},
     Confirmed, PhaseBError,
 };
-use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+use cma_sandbox_domain::{
+    lease::{MajorOpKind, OpExecPhase},
+    placement::WorkScope,
+};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -70,4 +73,17 @@ pub fn undispatched_create_witness(phase: OpExecPhase) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+// Rule — A receiver grant keeps both the admitted and candidate revisions, with the canonical shard still assigned.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures receiver_grant_in_scope_rule(scope, admitted_revision, candidate_revision, shard, canonical_shard, accepted)))]
+pub fn receiver_grant_in_scope(
+    scope: &WorkScope<'_>,
+    admitted_revision: u64,
+    candidate_revision: u64,
+    shard: u16,
+    canonical_shard: u16,
+) -> bool {
+    scope.placement_revision == admitted_revision
+        && scope.accepts_placement(candidate_revision, shard, canonical_shard)
 }
