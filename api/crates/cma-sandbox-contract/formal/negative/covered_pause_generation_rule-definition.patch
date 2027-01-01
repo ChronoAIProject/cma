@@ -1,0 +1,9 @@
+--- a/src/owner_protocol/authority_rules_spec.rs
++++ b/src/owner_protocol/authority_rules_spec.rs
+@@ -2,5 +2,5 @@
+ 
+ pub open spec fn covered_pause_generation_rule(generation: u64, observed: Option<u64>, result: Option<u64>) -> bool {
+-    let valid = observed.is_some() && generation > 0 && generation <= observed.unwrap();
++    let valid = observed.is_some() && generation < observed.unwrap();
+     &&& valid ==> result == observed
+     &&& !valid ==> result.is_none()

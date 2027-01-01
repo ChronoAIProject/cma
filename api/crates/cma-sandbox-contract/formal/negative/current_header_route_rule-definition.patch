@@ -1,0 +1,9 @@
+--- a/src/owner_protocol/authority_rules_spec.rs
++++ b/src/owner_protocol/authority_rules_spec.rs
+@@ -17,5 +17,5 @@
+ pub open spec fn current_header_route_rule(observed: Option<bool>, result: HeaderRoute) -> bool {
+     &&& (result is Absent) == observed.is_none()
+-    &&& (result is Revoked) == (observed == Some(false))
++    &&& (result is Revoked) == (observed == Some(true))
+     &&& (result is Current) == (observed == Some(true))
+ }

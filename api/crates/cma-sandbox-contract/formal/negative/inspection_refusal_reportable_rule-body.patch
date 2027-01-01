@@ -1,0 +1,9 @@
+--- a/src/owner_protocol/authority_rules.rs
++++ b/src/owner_protocol/authority_rules.rs
+@@ -18,5 +18,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inspection_refusal_reportable_rule(reason, result)))]
+ pub fn inspection_refusal_reportable(reason: OwnershipFailureReason) -> bool {
+-    !matches!(reason, OwnershipFailureReason::AuthorityLost)
++    matches!(reason, OwnershipFailureReason::AuthorityLost)
+ }
+ 

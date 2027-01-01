@@ -1,0 +1,9 @@
+--- a/src/owner_protocol/authority_rules_spec.rs
++++ b/src/owner_protocol/authority_rules_spec.rs
+@@ -12,5 +12,5 @@
+ 
+ pub open spec fn staged_inspection_matches_rule(runtime: &str, recorded: &str, before_expiry: bool, result: bool) -> bool {
+-    result <==> runtime@ == recorded@ && before_expiry
++    result ==> runtime@ == recorded@ && before_expiry
+ }
+ 

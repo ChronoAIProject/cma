@@ -1,0 +1,9 @@
+--- a/src/owner_protocol/authority_rules.rs
++++ b/src/owner_protocol/authority_rules.rs
+@@ -24,5 +24,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures staged_inspection_matches_rule(runtime, recorded, before_expiry, result)))]
+ pub fn staged_inspection_matches(runtime: &str, recorded: &str, before_expiry: bool) -> bool {
+-    runtime == recorded && before_expiry
++    runtime == recorded
+ }
+ 

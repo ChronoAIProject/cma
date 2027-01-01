@@ -1,0 +1,9 @@
+--- a/src/owner_protocol/authority_rules.rs
++++ b/src/owner_protocol/authority_rules.rs
+@@ -10,5 +10,5 @@
+ pub fn covered_pause_generation(generation: u64, observed: Option<u64>) -> Option<u64> {
+     match observed {
+-        Some(stopped) if generation > 0 && generation <= stopped => Some(stopped),
++        Some(stopped) if generation <= stopped => Some(stopped),
+         _ => None,
+     }

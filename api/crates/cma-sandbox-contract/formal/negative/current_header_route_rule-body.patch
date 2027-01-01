@@ -1,0 +1,9 @@
+--- a/src/owner_protocol/authority_rules.rs
++++ b/src/owner_protocol/authority_rules.rs
+@@ -40,5 +40,5 @@
+     match observed {
+         None => HeaderRoute::Absent,
+-        Some(false) => HeaderRoute::Revoked,
++        Some(false) => HeaderRoute::Current,
+         Some(true) => HeaderRoute::Current,
+     }

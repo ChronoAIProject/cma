@@ -28,7 +28,7 @@ pub enum ReceiverCleanup {
     NoReceiver,
 }
 
-use cma_runtime_wire::owner_protocol::TransportOwner;
+pub use cma_runtime_wire::owner_protocol::TransportOwner;
 
 mod exchange_failure;
 mod failure;
@@ -51,4 +51,5 @@ include!("owner_evidence_exports_spec.rs");
 
 mod authority;
 mod revocation;
+pub mod authority_rules;
 pub use authority::*;
