@@ -16,7 +16,7 @@ from evidence_json import evidence_json
 from generate import compare, confirmed, generate
 from inventory import Inventory, compile_inventory, conditions, source_annotations
 from controls import assertions, prepare, witness
-from refusals import Refusal
+from refusals import Refusal, collect
 from verus_release import executable
 
 VERSION = TOOL_VERSION["verus"]
@@ -225,7 +225,7 @@ def proof_inputs(target, *, refresh=None):
         yield replay
 
 
-def prepare_proof_inputs(target, stack, *, refresh=None):
+def prepare_proof_inputs(target, stack, *, refresh=None, diagnostic_export=None):
     if not target.proof_dependencies:
         return target, []
     args = target.args.copy()
@@ -242,10 +242,13 @@ def prepare_proof_inputs(target, stack, *, refresh=None):
         dependency.check(alias)
         names.add(producer.name)
         work = Path(stack.enter_context(tempfile.TemporaryDirectory()))
-        replay, nested_dirs = prepare_proof_inputs(producer, stack, refresh=refresh)
+        replay, nested_dirs = prepare_proof_inputs(producer, stack, refresh=refresh,
+                                                   diagnostic_export=diagnostic_export)
         print("proof dependency", dependency.package_id, "alias", alias, "library", producer.name,
               "root", producer.root, "features", dependency.features, "fingerprint", dependency.fingerprint)
-        if refresh is None:
+        if diagnostic_export is not None:
+            library, vir = diagnostic_export(dependency, work, replay)
+        elif refresh is None:
             library, vir = verified_export(dependency, work, replay)
         else:
             library, vir = verified_export(dependency, work, replay, refresh=refresh)
@@ -276,17 +279,21 @@ def inspect(crate, targets, with_verus=True, *, refresh=None):
     for target in targets:
         with proof_inputs(target, refresh=refresh) if with_verus else nullcontext() as replay:
             inventory = inspect_unit(crate, target, replay)
-        for name, function in inventory.functions.items():
-            identity = target.prefix + name
-            require(identity not in combined.functions, "INV-COMPILER", f"Duplicate compiler identity {identity}")
-            combined.functions[identity] = function
-        for name, spec in inventory.specs.items():
-            previous = combined.specs.get(name)
-            require(not previous or previous == spec, "INV-COMPILER", "ambiguous specification " + name)
-            combined.specs[name] = spec
-        combined.derived.update(inventory.derived)
-        combined.derived_targets[target.prefix] = inventory.derived
+        merge_inventory(combined, inventory, target)
     return combined
+
+
+def merge_inventory(combined, inventory, target):
+    for name, function in inventory.functions.items():
+        identity = target.prefix + name
+        require(identity not in combined.functions, "INV-COMPILER", f"Duplicate compiler identity {identity}")
+        combined.functions[identity] = function
+    for name, spec in inventory.specs.items():
+        previous = combined.specs.get(name)
+        require(not previous or previous == spec, "INV-COMPILER", "ambiguous specification " + name)
+        combined.specs[name] = spec
+    combined.derived.update(inventory.derived)
+    combined.derived_targets[target.prefix] = inventory.derived
 
 
 def copy_sources(crate, work, target):
@@ -374,7 +381,7 @@ def audit_controls(work, target, rows, inventory, result):
                   audit, inventory, rows, omitted)
 
 
-def baseline(crate, work, target, rows, rules, opened, inventory, claims):
+def verify_producer(crate, work, target, inventory):
     copy_sources(crate, work, target)
     params = [*target.compiler_args, target.root]
     exported = ["--export", "product.vir", "--compile"] if target.kind == "lib" else []
@@ -383,9 +390,10 @@ def baseline(crate, work, target, rows, rules, opened, inventory, claims):
     for name in sorted(success_names(result, inventory).intersection(fn.proof_name for fn in inventory.functions.values()
                                                                      if fn.statement)):
         print("verified exec", name)
-    audit(inventory, rows, result)
-    audit_controls(work, target, rows, inventory, result)
-    confirmed(rows, result, inventory)
+    return result
+
+
+def verify_clients(crate, work, target, inventory, rules, claims):
     selectors = {claim.client for claim in claims.values()}
     if not selectors:
         return
@@ -399,13 +407,21 @@ def baseline(crate, work, target, rows, rules, opened, inventory, claims):
         separate = success_names(clients)
         require(selectors <= separate, "PROOF-CLIENT", f"unverified external clients {sorted(selectors - separate)}")
     link_client(crate, work, target)
-    linked = run(work, params, extra_env=target.env)
+    linked = run(work, [*target.compiler_args, target.root], extra_env=target.env)
     print("whole crate with client", linked["verification-results"])
     whole = success_names(linked, inventory)
     require({"client::" + name for name in selectors} <= whole, "PROOF-CLIENT",
             "unverified linked client")
     for name in rules:
         require(inventory.functions[name].proof_name in whole, "PROOF-MISSING", "missing linked function " + name)
+
+
+def baseline(crate, work, target, rows, rules, opened, inventory, claims, *, links=None):
+    result = verify_producer(crate, work, target, inventory)
+    audit(inventory, rows, result, links=links)
+    audit_controls(work, target, rows, inventory, result)
+    confirmed(rows, result, inventory)
+    verify_clients(crate, work, target, inventory, rules, claims)
 
 
 def negative(crate, deps, prepared, inventory, selected=None, *, refresh=None):
@@ -419,7 +435,7 @@ def negative(crate, deps, prepared, inventory, selected=None, *, refresh=None):
         check_controls(crate, deps, prepared, inventory, selected, replays)
 
 
-def check_controls(crate, deps, prepared, inventory, selected, replays):
+def check_controls(crate, deps, prepared, inventory, selected, replays, *, refusals=None, passed=None):
     controls, patches, claims = prepared
     for key, group in sorted(controls.items()):
         if selected is not None and key not in selected:
@@ -433,38 +449,45 @@ def check_controls(crate, deps, prepared, inventory, selected, replays):
         kinds = ("definition",) if claim.scope == "definition" else (
             ("open", "body", "definition") if opened else ("body", "definition"))
         for kind in kinds:
-            with tempfile.TemporaryDirectory() as directory:
-                work = Path(directory)
-                copy_sources(crate, work, target)
-                rel, changed, sites = patches[key, kind]
-                if opened and kind == "body":
-                    witness(crate, work, target, key, False)
-                    shutil.copyfile(crate / target.root, work / target.root)
+            if refusals is not None and (key, kind) not in patches:
+                continue
+            with collect(refusals):
+                with tempfile.TemporaryDirectory() as directory:
+                    work = Path(directory)
+                    copy_sources(crate, work, target)
+                    rel, changed, sites = patches[key, kind]
+                    if opened and kind == "body":
+                        witness(crate, work, target, key, False)
+                        shutil.copyfile(crate / target.root, work / target.root)
+                        (work / "src" / rel).write_text(changed)
+                        witness(crate, work, target, key, True)
+                        print("open body differs on executable example", key)
+                        if passed is not None:
+                            passed.append(f"{key}-{kind}")
+                        continue
                     (work / "src" / rel).write_text(changed)
-                    witness(crate, work, target, key, True)
-                    print("open body differs on executable example", key)
-                    continue
-                (work / "src" / rel).write_text(changed)
-                if kind == "definition":
-                    link_client(crate, work, target)
-                    message = "assertion failed"
-                    targets = {"client::" + claim.client}
-                    if Path(target.root).parent != Path("src"):
-                        sites = {(str(Path(target.root).parent / Path(file).relative_to("src")), line)
-                                 for file, line in sites}
-                else:
-                    message = ("unable to prove post-condition of closure" if claim.scope == "closure"
-                               else "postcondition not satisfied")
-                    targets = {inventory.functions[r["function"]].proof_name for r in group}
-                result = run(work, [*replays[id(target)].compiler_args, target.root], (message, sites),
-                             extra_env=target.env)
-                failed = result_names(result, local, success=False)
-                require(targets <= failed and (kind != "open" or targets == failed),
-                        "PROOF-NEG-NOT-REJECTED", f"{key}-{kind}: expected {targets} among {failed}")
-                if kind == "open":
-                    print("open postcondition", group[0]["function"])
-                else:
-                    print("rejected", f"{key}-{kind}.patch", ", ".join(sorted(failed)))
+                    if kind == "definition":
+                        link_client(crate, work, target)
+                        message = "assertion failed"
+                        targets = {"client::" + claim.client}
+                        if Path(target.root).parent != Path("src"):
+                            sites = {(str(Path(target.root).parent / Path(file).relative_to("src")), line)
+                                     for file, line in sites}
+                    else:
+                        message = ("unable to prove post-condition of closure" if claim.scope == "closure"
+                                   else "postcondition not satisfied")
+                        targets = {inventory.functions[r["function"]].proof_name for r in group}
+                    result = run(work, [*replays[id(target)].compiler_args, target.root], (message, sites),
+                                 extra_env=target.env)
+                    failed = result_names(result, local, success=False)
+                    require(targets <= failed and (kind != "open" or targets == failed),
+                            "PROOF-NEG-NOT-REJECTED", f"{key}-{kind}: expected {targets} among {failed}")
+                    if kind == "open":
+                        print("open postcondition", group[0]["function"])
+                    else:
+                        print("rejected", f"{key}-{kind}.patch", ", ".join(sorted(failed)))
+                if passed is not None:
+                    passed.append(f"{key}-{kind}")
 
 
 def verify(crate, rows, deps, inventory, claims, *, refresh=None):
@@ -480,4 +503,5 @@ def verify(crate, rows, deps, inventory, claims, *, refresh=None):
         local_claims = {key: claim for key, claim in claims.items() if key in keys or claim.owner in functions}
         with proof_inputs(target, refresh=refresh) as replay, tempfile.TemporaryDirectory() as tmp:
             baseline(crate, Path(tmp), replay, target_rows, rules, opened,
-                     Inventory(functions, inventory.derived_targets[target.prefix], inventory.specs), local_claims)
+                     Inventory(functions, inventory.derived_targets[target.prefix], inventory.specs), local_claims,
+                     links=(inventory, rows) if target.kind == "bin" else None)
