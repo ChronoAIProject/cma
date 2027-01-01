@@ -1,0 +1,7 @@
+--- a/src/lifecycle_failure_spec.rs
++++ b/src/lifecycle_failure_spec.rs
+@@ -39,3 +39,3 @@
+     };
+-    result@ == label
++    result@ == label || value is OwnershipStale
+ }

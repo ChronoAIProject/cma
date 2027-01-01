@@ -1,0 +1,7 @@
+--- a/src/lifecycle_failure.rs
++++ b/src/lifecycle_failure.rs
+@@ -46,3 +46,3 @@
+         match self {
+-            Self::OwnershipStale => "ownership_stale",
++            Self::OwnershipStale => "ownership_unavailable",
+             Self::OwnershipUnavailable => "ownership_unavailable",

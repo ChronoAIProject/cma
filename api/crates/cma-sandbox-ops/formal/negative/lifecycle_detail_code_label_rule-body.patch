@@ -1,0 +1,7 @@
+--- a/src/lifecycle_failure.rs
++++ b/src/lifecycle_failure.rs
+@@ -65,3 +65,3 @@
+         match self {
+-            Self::NotApplicable => "not_applicable",
++            Self::NotApplicable => "unstructured_detail_suppressed",
+             Self::Suppressed => "unstructured_detail_suppressed",

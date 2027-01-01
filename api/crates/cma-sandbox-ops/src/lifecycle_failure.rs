@@ -33,12 +33,6 @@ macro_rules! closed_codes {
                 serializer.serialize_unit_variant(stringify!($name), *self as u32, self.as_str())
             }
         }
-        impl $name {
-            // formal: blocked — Macro-generated closed Serde diagnostic labels | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
-            pub const fn as_str(self) -> &'static str {
-                match self { $(Self::$variant => $code),+ }
-            }
-        }
     };
 }
 
@@ -73,6 +67,80 @@ closed_codes!(DetailCode {
     StartupUnknownCommit => "startup_mongo_unknown_commit",
     StartupDeadline => "startup_store_deadline"
 });
+
+impl Phase {
+    // Rule — Use the exact existing diagnostic label for every Phase variant.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_phase_label_rule(self, result)))]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Discovery => "discovery",
+            Self::Execution => "execution",
+            Self::Reconciliation => "reconciliation",
+        }
+    }
+}
+
+impl Origin {
+    // Rule — Use the exact existing diagnostic label for every Origin variant.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_origin_label_rule(self, result)))]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Discovery => "discovery",
+            Self::OwnershipAcquire => "ownership_acquire",
+            Self::AuthorityScope => "authority_scope",
+            Self::Claim => "claim",
+            Self::Execute => "execute",
+            Self::PostWorkRead => "post_work_read",
+            Self::ContinuationRead => "continuation_read",
+            Self::Handoff => "handoff",
+            Self::Reconciliation => "reconciliation",
+            Self::Unspecified => "unspecified",
+        }
+    }
+}
+
+impl CauseClass {
+    // Rule — Use the exact existing diagnostic label for every CauseClass variant.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_cause_class_label_rule(self, result)))]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::OwnershipStale => "ownership_stale",
+            Self::OwnershipUnavailable => "ownership_unavailable",
+            Self::OwnershipInvalid => "ownership_invalid",
+            Self::IncompatibleProtocol => "incompatible_protocol",
+            Self::StoreConflict => "store_conflict",
+            Self::StoreUnavailable => "store_unavailable",
+            Self::StoredDataInvalid => "stored_data_invalid",
+            Self::DomainRefusal => "domain_refusal",
+            Self::TaskCancelled => "task_cancelled",
+            Self::TaskPanicked => "task_panicked",
+        }
+    }
+}
+
+impl DetailCode {
+    // Rule — Use the exact existing diagnostic label for every DetailCode variant.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_detail_code_label_rule(self, result)))]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::NotApplicable => "not_applicable",
+            Self::Suppressed => "unstructured_detail_suppressed",
+            Self::DiscoveryDeadline => "discovery_deadline",
+            Self::OwnedAgentDiscoveryDeadline => "owned_agent_discovery_deadline",
+            Self::OwnershipDeadline => "ownership_deadline",
+            Self::ReceiverRevocationUnconfirmed => "receiver_revocation_unconfirmed",
+            Self::ClaimRetryExhausted => "claim_retry_exhausted",
+            Self::ClaimReadFailed => "claim_read_failed",
+            Self::WorkspaceWaitParentFenceExhausted => "workspace_wait_parent_fence_exhausted",
+            Self::ClaimDriverFailed => "claim_driver_failed",
+            Self::ClaimPublicationCustodyFailed => "claim_publication_custody_failed",
+            Self::StartupWriteConflict => "startup_mongo_write_conflict",
+            Self::StartupTransientAbort => "startup_mongo_transient_abort",
+            Self::StartupUnknownCommit => "startup_mongo_unknown_commit",
+            Self::StartupDeadline => "startup_store_deadline",
+        }
+    }
+}
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const DISCOVERY_DEADLINE: &str = "discovery deadline";

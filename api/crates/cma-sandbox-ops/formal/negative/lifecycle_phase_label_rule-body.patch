@@ -1,0 +1,7 @@
+--- a/src/lifecycle_failure.rs
++++ b/src/lifecycle_failure.rs
+@@ -15,3 +15,3 @@
+         match self {
+-            Self::Discovery => "discovery",
++            Self::Discovery => "execution",
+             Self::Execution => "execution",

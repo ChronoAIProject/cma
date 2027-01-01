@@ -1793,3 +1793,6 @@ mod capacity_attachment_routing_client;
 
 #[path = "ornn_response_client.rs"]
 mod ornn_response_client;
+
+#[path = "lifecycle_labels_client.rs"]
+mod lifecycle_labels_client;

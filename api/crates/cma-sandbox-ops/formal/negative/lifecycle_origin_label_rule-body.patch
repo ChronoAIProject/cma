@@ -1,0 +1,7 @@
+--- a/src/lifecycle_failure.rs
++++ b/src/lifecycle_failure.rs
+@@ -27,3 +27,3 @@
+         match self {
+-            Self::Discovery => "discovery",
++            Self::Discovery => "ownership_acquire",
+             Self::OwnershipAcquire => "ownership_acquire",
