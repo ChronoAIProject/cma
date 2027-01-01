@@ -4,7 +4,7 @@ use super::{
     store_errors::{driver_error, every_store_error},
 };
 use cma_core_store::agent_control_errors::{
-    history_error, store_error, unavailable, unknown_control,
+    history_error, stop_error, store_error, unavailable, unknown_control,
 };
 use layer2_core::sandbox::store::{AgentControlStoreError, SandboxStoreError};
 
@@ -18,6 +18,17 @@ fn every_store_error_has_its_control_error() {
             _ => AgentControlStoreError::Unavailable(text),
         };
         assert_eq!(store_error(error), expected, "{name}");
+    }
+}
+
+#[test]
+fn a_refused_stop_keeps_its_conflict() {
+    for ((name, error), (_, same)) in every_store_error().into_iter().zip(every_store_error()) {
+        let expected = match name {
+            "Conflict" => AgentControlStoreError::Conflict,
+            _ => store_error(same),
+        };
+        assert_eq!(stop_error(error), expected, "{name}");
     }
 }
 

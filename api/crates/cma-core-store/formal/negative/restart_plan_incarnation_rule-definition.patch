@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_plan/rules_spec.rs
++++ b/src/agent_control_transaction/restart_plan/rules_spec.rs
+@@ -72,3 +72,3 @@
+     match next {
+-        Some(next) => present is Some && next == present->0 + 1,
++        Some(next) => present is Some,
+         None => present is None || present->0 == u64::MAX,

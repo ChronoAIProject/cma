@@ -11,6 +11,15 @@ pub fn store_error(error: SandboxStoreError) -> AgentControlStoreError {
     }
 }
 
+/// Report the stored proof of a Stop to the caller of a Restart.
+// formal: blocked — Keep a conflict, and report every other refusal as a store error. | Layer 2 store errors | The verifier does not see either error; the test names every one. | agent_control_errors::a_refused_stop_keeps_its_conflict
+pub fn stop_error(error: SandboxStoreError) -> AgentControlStoreError {
+    match error {
+        SandboxStoreError::Conflict => AgentControlStoreError::Conflict,
+        other => store_error(other),
+    }
+}
+
 // formal: blocked — Report a driver error with its own text. | MongoDB driver error and Rust formatting | The text is copied unchanged. | agent_control_errors::a_driver_error_and_an_unknown_commit_keep_their_text
 pub fn unavailable(error: mongodb::error::Error) -> AgentControlStoreError {
     AgentControlStoreError::Unavailable(error.to_string())

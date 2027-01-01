@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_plan/rules_spec.rs
++++ b/src/agent_control_transaction/restart_plan/rules_spec.rs
+@@ -40,3 +40,3 @@
+ pub open spec fn restart_plan_source_rule(parents: &RestartParents, stored: &RestartGround<'_>, named: &RestartGround<'_>, admitted: bool) -> bool {
+-    admitted <==> restart_plan_parents_rule(parents, true) && restart_plan_ground_rule(stored, named, true)
++    admitted ==> restart_plan_parents_rule(parents, true) && restart_plan_ground_rule(stored, named, true)
+ }

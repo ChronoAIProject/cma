@@ -1599,6 +1599,8 @@ mod restart_dispatch_record;
 mod restart_pin;
 #[path = "boundary/receiver_pause.rs"]
 mod receiver_pause;
+#[path = "boundary/restart_plan.rs"]
+mod restart_plan;
 #[path = "boundary/restart_predecessor.rs"]
 mod restart_predecessor;
 #[path = "boundary/restart_ready.rs"]

@@ -77,7 +77,7 @@ fn corrupt<T>(result: Result<T, SandboxStoreError>) -> bool {
     matches!(result, Err(SandboxStoreError::Corrupt(_)))
 }
 
-fn lineage(parent: &Sandbox, generation: u64, boot: &str) -> AgentRuntimeLineage {
+pub(super) fn lineage(parent: &Sandbox, generation: u64, boot: &str) -> AgentRuntimeLineage {
     AgentRuntimeLineage {
         sandbox_id: parent.id.clone(),
         generation,
@@ -87,7 +87,7 @@ fn lineage(parent: &Sandbox, generation: u64, boot: &str) -> AgentRuntimeLineage
 }
 
 /// The stored Agent whose Stop ended on this start of the Sandbox.
-fn stopped(
+pub(super) fn stopped(
     (mut agent, _, mut row): (
         Agent,
         layer2_core::sandbox::lifecycle::ActiveOpLease,
@@ -121,7 +121,7 @@ fn stopped(
     (agent, row)
 }
 
-fn stop_of(agent: &Agent, row: &Document) -> AgentStopReceipt {
+pub(super) fn stop_of(agent: &Agent, row: &Document) -> AgentStopReceipt {
     let read = read_stop_evidence(row, agent, parts).unwrap();
     read.unwrap().stop
 }
@@ -156,15 +156,15 @@ fn closure(
 }
 
 /// A Sandbox that was revived after its third start, and the Agent that was stopped on that start.
-struct Closed {
+pub(super) struct Closed {
     paused: Case,
-    revived: Case,
-    agent: Agent,
-    row: Document,
+    pub(super) revived: Case,
+    pub(super) agent: Agent,
+    pub(super) row: Document,
     stop: AgentStopReceipt,
 }
 
-fn closed() -> Closed {
+pub(super) fn closed() -> Closed {
     let (paused, revived) = (paused(), revived());
     let (agent, row) = stopped(rolled_back(), &paused.parent, 3, "first");
     let stop = stop_of(&agent, &row);
@@ -179,7 +179,7 @@ fn closed() -> Closed {
 
 impl Closed {
     /// The closure that proves this Stop on the fourth start.
-    fn proof(&self) -> Document {
+    pub(super) fn proof(&self) -> Document {
         let stopped = binding(3, "first", "before");
         let own = (&self.agent, &self.stop);
         closure(own, &stopped, &self.paused, &self.revived)

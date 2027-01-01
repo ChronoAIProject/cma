@@ -14,12 +14,7 @@ use cma_core_store::{
     agent_control_transaction::restart_rollback::{reservation, RollbackSteps, StoppedRestart},
     guarded::TransitionOutcome,
 };
-use layer2_core::sandbox::{
-    lifecycle::ActiveOpLease,
-    store::{AgentStopReceipt, SandboxStoreError},
-    Agent,
-};
-use mongodb::bson::Document;
+use layer2_core::sandbox::{lifecycle::ActiveOpLease, store::SandboxStoreError, Agent};
 
 pub(super) use cma_core_store::agent_control_transaction::restart_rollback::preserve_closed_stop;
 pub(in crate::store) use cma_core_store::agent_restart_work::TEARDOWN_FIELD as TEARDOWN;
@@ -29,14 +24,6 @@ const ROLLBACK_STEPS: RollbackSteps<MongoSandboxStore> = RollbackSteps {
     append_event: APPEND_EVENT,
     fence_effect: FENCE_EFFECT,
 };
-
-/// Qualify the zero-process receipt issued at the higher rollback authority.
-pub(in crate::store) fn read_rollback_stop_evidence(
-    row: &Document,
-    agent: &Agent,
-) -> Result<Option<(AgentStopReceipt, DurableAgentControlReceipt)>, SandboxStoreError> {
-    cma_core_store::agent_stop_evidence::read_rollback_stop_evidence(row, agent, stop_parts)
-}
 
 impl MongoSandboxStore {
     pub(crate) async fn reserve_scoped_restart_rollback(

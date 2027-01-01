@@ -20,7 +20,7 @@ use mongodb::options::ReadConcern;
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 
 use cma_core_store::agent_stop_evidence as stop_evidence;
-pub(in crate::store) use cma_core_store::agent_stop_evidence::OWNER_STOP_ACKNOWLEDGEMENT;
+use cma_core_store::agent_stop_evidence::OWNER_STOP_ACKNOWLEDGEMENT;
 
 /// The acknowledgement keeps the receipt type of the runtime owner.
 pub(crate) type OwnerStopAcknowledgement =
@@ -197,7 +197,7 @@ impl MongoSandboxStore {
     }
 }
 
-pub(in crate::store) fn read_stop_evidence(
+fn read_stop_evidence(
     row: &Document,
     agent: &Agent,
 ) -> Result<Option<OwnerStopAcknowledgement>, SandboxStoreError> {
@@ -216,12 +216,19 @@ pub(in crate::store) fn read_owner_stop_acknowledgement(
 mod tests {
     use super::*;
     use crate::store::agent_access_fixtures::{admission, sandbox, workspace};
-    use crate::store::agent_control_transaction::restart::plan::read_rollback_stop_evidence;
     use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+    use layer2_core::sandbox::store::AgentStopReceipt;
     use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity, StopAgentReceipt};
     use layer3_adapter::wire::FencedReceipt;
     use layer3_adapter::AgentSlot;
     use mongodb::bson::serialize_to_bson;
+
+    fn read_rollback_stop_evidence(
+        row: &Document,
+        agent: &Agent,
+    ) -> Result<Option<(AgentStopReceipt, DurableAgentControlReceipt)>, SandboxStoreError> {
+        stop_evidence::read_rollback_stop_evidence(row, agent, stop_parts)
+    }
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at an isolated local replica set"]

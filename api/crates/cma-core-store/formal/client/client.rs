@@ -999,6 +999,7 @@ mod agent_due_work_client;
 mod owner_stop_client;
 mod restart_dispatch_record_client;
 mod restart_pin_client;
+mod restart_plan_client;
 mod receiver_pause_client;
 mod stop_runtime_client;
 mod restart_ready_client;
