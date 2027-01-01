@@ -48,13 +48,13 @@ pub fn deliverable_runtime_refusal<A, R, F>(
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires
-        deliverable_service_status_callbacks(
-            observed,
-            file_failure,
-            artifact_refused,
+        (
+            deliverable_service_status_callbacks(
+                observed,
+                file_failure,
+                artifact_refused,
+            )
         ),
-
-
     ensures deliverable_service_status_result(observed, file_failure, artifact_refused, result)
 ))]
 pub fn deliverable_service_status<'a, A, R, F, File, Artifact>(
@@ -84,12 +84,12 @@ where
 
 /// Only a missing relative file can retry inside the worktree.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires
+    requires (
         runtime_file_fallback_callback(
             first,
             classify,
-        ),
-
+        )
+    ),
     ensures runtime_file_fallback_result(first, relative@, prefix, classify, result)
 ))]
 pub fn runtime_file_fallback<'a, T, A, R, F, File>(
@@ -112,12 +112,12 @@ where
 
 /// A bounded read reports changed content when the file outgrows its retained size.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires
+    requires (
         retained_file_read_changed_callback(
             observed,
             classify,
-        ),
-
+        )
+    ),
     ensures retained_file_read_changed_result(observed, classify, result)
 ))]
 pub fn retained_file_read_changed<'a, A, R, F, File>(
