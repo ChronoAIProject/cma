@@ -17,8 +17,8 @@ pub fn first_matching_receipt() {
 
 pub fn exact_boot_id(bytes: &[u8]) {
     let valid = attachment_boot_id_allowed(bytes);
-    assert(valid <==> bytes@.len() == 32 && forall |i: int| 0 <= i < bytes@.len() ==>
-        48 <= #[trigger] bytes@[i] <= 57 || 97 <= bytes@[i] <= 102); // checks attachment_boot_id_rule with provider_attachment_scan::exact_boot_id in provider_attachment_scan::boot_id_checks_all_bytes
+    assert(valid <==> bytes@.len() == 32 && forall |i: int| 0 <= i < bytes@.len() ==> // checks attachment_boot_id_rule with provider_attachment_scan::exact_boot_id in provider_attachment_scan::boot_id_checks_all_bytes
+        48 <= #[trigger] bytes@[i] <= 57 || 97 <= bytes@[i] <= 102);
 
 }
 

@@ -36,7 +36,7 @@ pub fn advertised_scheme(explicit: Option<&str>, bytes: &[u8]) {
     use cma_sandbox_adapter::hosted_provider_endpoint_policy::ascii_http_prefix_rule;
     use vstd::string::StringSliceAdditionalSpecFns;
     let route = advertised_proxy(explicit, bytes);
-    assert(match explicit {
+    assert(match explicit { // checks advertised_proxy_rule with provider_endpoint_policy::advertised_scheme in provider_endpoint::proxy_preserves_scheme_and_rejects_authority_suffixes
         Some(scheme) => {
             let raw = scheme.spec_bytes();
             let is_http = raw.len() == 4 && ascii_http_prefix_rule(raw, b"http"@, true);
@@ -47,7 +47,7 @@ pub fn advertised_scheme(explicit: Option<&str>, bytes: &[u8]) {
             let malformed = ascii_http_prefix_rule(bytes@, b"http:"@, true) || ascii_http_prefix_rule(bytes@, b"https:"@, true);
             if malformed { route is Refused } else { route is Relative }
         },
-    }); // checks advertised_proxy_rule with provider_endpoint_policy::advertised_scheme in provider_endpoint::proxy_preserves_scheme_and_rejects_authority_suffixes
+    });
 }
 
 pub fn receiver_precedence() {
@@ -73,8 +73,8 @@ pub fn derived_schemes() {
 
 pub fn exact_prefix(bytes: &[u8], prefix: &[u8]) {
     let result = ascii_http_prefix(bytes, prefix);
-    assert(result <==> prefix@.len() <= bytes@.len() && forall |i: int| 0 <= i < prefix@.len() ==>
-        if 65 <= #[trigger] bytes@[i] <= 90 { bytes@[i] as int + 32 == prefix@[i] as int } else { bytes@[i] == prefix@[i] }); // checks ascii_http_prefix_rule with provider_endpoint_policy::exact_prefix in provider_endpoint::proxy_preserves_scheme_and_rejects_authority_suffixes
+    assert(result <==> prefix@.len() <= bytes@.len() && forall |i: int| 0 <= i < prefix@.len() ==> // checks ascii_http_prefix_rule with provider_endpoint_policy::exact_prefix in provider_endpoint::proxy_preserves_scheme_and_rejects_authority_suffixes
+        if 65 <= #[trigger] bytes@[i] <= 90 { bytes@[i] as int + 32 == prefix@[i] as int } else { bytes@[i] == prefix@[i] });
 
 }
 
