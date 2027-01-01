@@ -186,7 +186,7 @@ fn scan_refusal_uses_the_original_result() {
     });
     let expected = Key::from_parts(
         "cma_turn_policy_reconciliation_total",
-        [("outcome", "scan_unavailable")],
+        &[("outcome", "scan_unavailable")],
     );
     assert_eq!(*observed.0.lock().unwrap(), [(expected, 1)]);
 }
