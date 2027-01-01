@@ -72,7 +72,7 @@ pub fn mutation_http_failure(
     }
     let checkout_matches = match checkout {
         Some(expected) => expected == code,
-        None => false,
+        Option::None => false,
     };
     if !retryable && checkout_matches && !detail.is_empty() {
         return Checkout;
