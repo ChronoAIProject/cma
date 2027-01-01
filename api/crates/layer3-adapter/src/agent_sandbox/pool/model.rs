@@ -149,21 +149,8 @@ pub struct NativePoolBinding {
     pub config_sha256: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct NativePoolStatus {
-    pub binding: NativePoolBinding,
-    pub desired_replicas: u32,
-    /// Zero until the controller reports the current pool generation.
-    pub ready_replicas: u32,
-    pub observed: bool,
-}
-
-impl NativePoolStatus {
-    pub fn has_ready_spare(&self) -> bool {
-        self.observed && self.desired_replicas > 0 && self.ready_replicas > 0
-    }
-}
+pub type NativePoolStatus =
+    cma_sandbox_adapter::management_status::NativePoolStatus<NativePoolBinding>;
 
 /// Durable authority for one logical Sandbox/generation, recorded before claim I/O.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -84,3 +84,23 @@ fn pool_canary_target_requires_zero_only_for_canaries() {
     assert!(native_pool_canary_target_allowed(true, 0));
     assert!(!native_pool_canary_target_allowed(true, 1));
 }
+
+#[test]
+fn recorded_pool_status_keeps_its_shape_and_original_spare_boundary() {
+    for (observed, desired, ready, has_spare) in [
+        (true, 1, 1, true),
+        (false, 1, 1, false),
+        (true, 0, 1, false),
+        (true, 1, 0, false),
+    ] {
+        let expected = json!({
+            "binding": {"name":"retained-pool"},
+            "observed": observed,
+            "desired_replicas": desired,
+            "ready_replicas": ready,
+        });
+        let status: NativePoolStatus<Value> = serde_json::from_value(expected.clone()).unwrap();
+        assert_eq!(status.has_ready_spare(), has_spare);
+        assert_eq!(serde_json::to_value(status).unwrap(), expected);
+    }
+}

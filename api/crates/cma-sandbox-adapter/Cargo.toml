@@ -2041,6 +2041,12 @@ check = "exports"
 text = "Read native pool replica counts against the original controller generation."
 items = [
     "management_status", "management_status::native_pool_target", "management_status::native_pool_ready",
+    "management_status::NativePoolStatus",
+    "management_status::NativePoolStatus::binding",
+    "management_status::NativePoolStatus::desired_replicas",
+    "management_status::NativePoolStatus::ready_replicas",
+    "management_status::NativePoolStatus::observed",
+    "management_status::NativePoolStatus::has_ready_spare",
     "management_status_policy", "management_status_policy::native_pool_target_value",
     "management_status_policy::native_pool_ready_value", "management_status_policy::native_pool_canary_target_allowed",
 ]
