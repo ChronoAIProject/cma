@@ -41,3 +41,24 @@ fn export_job_receipt_keeps_the_full_digest_and_exact_pod_identity() {
         Err(error)
     );
 }
+
+#[test]
+fn job_attempt_requires_exact_image_authority() {
+    use cma_sandbox_contract::home_snapshot_job::checks::job_request_authorized;
+
+    let digest = b"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let image = Some((b"Registry/path_1:v2".as_slice(), digest.as_slice()));
+    assert!(job_request_authorized(1, image));
+    assert!(!job_request_authorized(0, image));
+    assert!(!job_request_authorized(1, None));
+
+    let long_repository = vec![b'a'; 513];
+    assert!(job_request_authorized(3, Some((&long_repository[..512], digest))));
+    assert!(!job_request_authorized(3, Some((&long_repository, digest))));
+    assert!(!job_request_authorized(3, Some((b"registry path", digest))));
+    assert!(!job_request_authorized(3, Some((b"registry", &digest[..63]))));
+
+    let mut uppercase = *digest;
+    uppercase[63] = b'F';
+    assert!(!job_request_authorized(3, Some((b"registry", &uppercase))));
+}

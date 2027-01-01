@@ -1,3 +1,4 @@
+use cma_sandbox_contract::home_snapshot_job::checks::job_request_authorized;
 use cma_sandbox_contract::home_snapshot_job::checks::check_receipt;
 use cma_sandbox_contract::home_snapshot_job::checks::{snapshot_job_has_one_answer, home_snapshot_job_receipt_rule};
 use vstd::prelude::*;
@@ -49,6 +50,13 @@ proof fn home_snapshot_job_receipt_has_one_answer<'a, F: FnOnce(&'a str) -> bool
     ensures
         one == other,
 {
+}
+
+pub fn check_no_export_without_a_positive_attempt<'a>(
+    parts: Option<(&'a [u8], &'a [u8])>,
+) {
+    let actual = job_request_authorized(0, parts);
+    assert(!actual); // checks home_snapshot_job_request_rule with check_no_export_without_a_positive_attempt in home_snapshot_job::job_attempt_requires_exact_image_authority
 }
 
 }

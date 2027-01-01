@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_job/checks.rs
++++ b/src/home_snapshot_job/checks.rs
+@@ -77,3 +77,3 @@
+     };
+-    if attempt == 0 || repository.len() == 0 || repository.len() > 512 || digest.len() != 64 {
++    if repository.len() == 0 || repository.len() > 512 || digest.len() != 64 {
+         return false;

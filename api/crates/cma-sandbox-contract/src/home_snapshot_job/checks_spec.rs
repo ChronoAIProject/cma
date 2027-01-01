@@ -46,4 +46,30 @@ pub open spec fn snapshot_job_has_one_answer<'a, F: FnOnce(&'a str) -> bool>(
         ==> crate::home_snapshot::checks::snapshot_text_has_one_answer(generation, validate)
 }
 
+pub open spec fn export_repository_byte(byte: u8) -> bool {
+    (48 <= byte <= 57) || (65 <= byte <= 90) || (97 <= byte <= 122)
+        || byte == 46 || byte == 47 || byte == 45 || byte == 95 || byte == 58
+}
+
+pub open spec fn export_digest_byte(byte: u8) -> bool {
+    (48 <= byte <= 57) || (97 <= byte <= 102)
+}
+
+pub open spec fn home_snapshot_job_request_rule(
+    attempt: u64,
+    parts: Option<(&[u8], &[u8])>,
+) -> bool {
+    attempt > 0 && match parts {
+        Some((repository, digest)) => {
+            &&& 1 <= repository@.len() <= 512
+            &&& digest@.len() == 64
+            &&& forall|i: int| 0 <= i < repository@.len()
+                ==> export_repository_byte(#[trigger] repository@[i])
+            &&& forall|i: int| 0 <= i < digest@.len()
+                ==> export_digest_byte(#[trigger] digest@[i])
+        }
+        None => false,
+    }
+}
+
 }

@@ -66,3 +66,49 @@ pub fn check_receipt<'a, F: FnOnce(&'a str) -> bool>(
 
     generation.as_bytes().len() <= 253 && valid_generation(generation)
 }
+
+// Rule — Authorize a positive attempt with an immutable image in the original export-job grammar.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures result == home_snapshot_job_request_rule(attempt, parts),
+))]
+pub fn job_request_authorized(attempt: u64, parts: Option<(&[u8], &[u8])>) -> bool {
+    let Some((repository, digest)) = parts else {
+        return false;
+    };
+    if attempt == 0 || repository.len() == 0 || repository.len() > 512 || digest.len() != 64 {
+        return false;
+    }
+
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= repository.len(),
+            forall|i: int| 0 <= i < index ==> export_repository_byte(#[trigger] repository@[i]),
+        decreases repository.len() - index,
+    ))]
+    while index < repository.len() {
+        let byte = repository[index];
+        if !matches!(byte, b'0'..=b'9' | b'a'..=b'z' | b'A'..=b'Z' | b'.' | b'/' | b'-' | b'_' | b':') {
+            return false;
+        }
+        index += 1;
+    }
+
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= digest.len(),
+            forall|i: int| 0 <= i < repository.len() ==> export_repository_byte(#[trigger] repository@[i]),
+            forall|i: int| 0 <= i < index ==> export_digest_byte(#[trigger] digest@[i]),
+        decreases digest.len() - index,
+    ))]
+    while index < digest.len() {
+        let byte = digest[index];
+        if !matches!(byte, b'0'..=b'9' | b'a'..=b'f') {
+            return false;
+        }
+        index += 1;
+    }
+
+    true
+}
