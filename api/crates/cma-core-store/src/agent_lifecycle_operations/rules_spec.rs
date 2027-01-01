@@ -133,12 +133,16 @@ pub open spec fn lifecycle_held_status_rule(status: &str, held: bool) -> bool {
     held <==> status@ == "running"@ || status@ == "ready"@
 }
 
-pub open spec fn lifecycle_lost_rule(found: &FoundClaim<'_>, include_unsharded: bool, lost: bool) -> bool {
+pub open spec fn lifecycle_lost_rule(
+    found: &FoundClaim<'_>, live: Seq<String>, buckets: Seq<u16>, include_unsharded: bool, lost: bool,
+) -> bool {
     lost <==> {
         &&& found.schema_version == 1
         &&& found.status@ == "running"@ || found.status@ == "ready"@
-        &&& found.member_bound && !found.holder_live
-        &&& found.shard_served == Some(true) || found.shard_served is None && include_unsharded
+        &&& found.member_bound
+        &&& found.holder is Some
+        &&& forall |i: int| 0 <= i < live.len() ==> (#[trigger] live[i])@ != found.holder->Some_0@
+        &&& match found.shard { Some(shard) => buckets.contains(shard), None => include_unsharded }
     }
 }
 

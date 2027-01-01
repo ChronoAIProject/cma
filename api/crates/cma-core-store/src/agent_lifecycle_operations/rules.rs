@@ -208,24 +208,52 @@ pub struct FoundClaim<'a> {
     pub schema_version: i64,
     pub status: &'a str,
     pub member_bound: bool,
-    /// Whether the worker knows its holder as live.
-    pub holder_live: bool,
-    /// Whether the worker serves the shard, when the operation has one.
-    pub shard_served: Option<bool>,
+    pub holder: Option<&'a str>,
+    pub shard: Option<u16>,
 }
 
 // Rule — A claim is lost only on running or ready work of the current version, when it belongs to a member that is not known as live, in a served shard, or without a shard when the worker asks for those.
-#[cfg_attr(verus_keep_ghost, verus_spec(lost => ensures lifecycle_lost_rule(found, include_unsharded, lost)))]
-pub fn lost_claim(found: &FoundClaim<'_>, include_unsharded: bool) -> bool {
-    let asked = match found.shard_served {
-        Some(served) => served,
-        None => include_unsharded,
+#[cfg_attr(verus_keep_ghost, verus_spec(lost => ensures lifecycle_lost_rule(found, live_members@, buckets@, include_unsharded, lost)))]
+pub fn lost_claim(
+    found: &FoundClaim<'_>,
+    live_members: &[String],
+    buckets: &[u16],
+    include_unsharded: bool,
+) -> bool {
+    let Some(holder) = found.holder else {
+        return false;
     };
-    asked
-        && operation_version(found.schema_version)
-        && held_status(found.status)
-        && found.member_bound
-        && !found.holder_live
+    let mut member = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            member <= live_members.len(),
+            forall |i: int| 0 <= i < member ==> (#[trigger] live_members@[i])@ != holder@,
+        decreases live_members.len() - member,
+    ))]
+    while member < live_members.len() {
+        if live_members[member].as_str() == holder {
+            return false;
+        }
+        member += 1;
+    }
+    if let Some(shard) = found.shard {
+        let mut bucket = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                bucket <= buckets.len(),
+                forall |i: int| 0 <= i < bucket ==> #[trigger] buckets@[i] != shard,
+            decreases buckets.len() - bucket,
+        ))]
+        while bucket < buckets.len() && buckets[bucket] != shard {
+            bucket += 1;
+        }
+        if bucket == buckets.len() {
+            return false;
+        }
+    } else if !include_unsharded {
+        return false;
+    }
+    operation_version(found.schema_version) && held_status(found.status) && found.member_bound
 }
 
 /// The claim of an ended member, as it was read.

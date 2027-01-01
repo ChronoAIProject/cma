@@ -1,7 +1,6 @@
 --- a/src/agent_lifecycle_operations/rules_spec.rs
 +++ b/src/agent_lifecycle_operations/rules_spec.rs
-@@ -139,3 +139,3 @@
-         &&& found.status@ == "running"@ || found.status@ == "ready"@
--        &&& found.member_bound && !found.holder_live
-+        &&& found.member_bound
-         &&& found.shard_served == Some(true) || found.shard_served is None && include_unsharded
+@@ -143,3 +143,2 @@
+         &&& found.holder is Some
+-        &&& forall |i: int| 0 <= i < live.len() ==> (#[trigger] live[i])@ != found.holder->Some_0@
+         &&& match found.shard { Some(shard) => buckets.contains(shard), None => include_unsharded }

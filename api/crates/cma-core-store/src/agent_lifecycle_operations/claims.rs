@@ -1,6 +1,6 @@
 //! Claim an operation for one member, and take it over from a member whose process has ended.
 use super::{rules::*, OperationError, OperationFields, ReadFields};
-use crate::DOCUMENT_SCHEMA_VERSION;
+use crate::{sandbox_transactions::recovery_pause::exact_terms, DOCUMENT_SCHEMA_VERSION};
 use futures_util::TryStreamExt;
 use layer2_core::StoreError;
 use mongodb::{
@@ -83,14 +83,30 @@ pub fn holds_claim(record: OperationFields<'_>, token: &str, named: Option<(&str
     claim_held(named, same_token, stored_claim(record.claim))
 }
 
-// formal: core — Match an operation only while its claim is unchanged. | BSON document | Null matches a field that is still absent. | agent_lifecycle_operations::rules::snapshot_guard
+/// Compare every field with the whole stored value too. The plain fields keep the index, but they
+/// would also match a list that holds the value.
+// formal: blocked — Require the exact value of each field, and for null a field that is missing or null. | MongoDB aggregation expression | No choice beyond the absent value. exact_terms compares every other value as a literal. | lifecycle_claims::a_claim_inside_a_list_is_never_replaced
+fn exact_filter(mut fields: Document) -> Document {
+    let (unset, stored): (Document, Document) = fields
+        .clone()
+        .into_iter()
+        .partition(|(_, value)| matches!(value, Bson::Null));
+    let mut terms = exact_terms(&stored);
+    terms.extend(unset.keys().map(|field| {
+        doc! { "$in": [{ "$type": format!("${field}") }, ["missing", "null"]] }
+    }));
+    fields.insert("$expr", doc! { "$and": terms });
+    fields
+}
+
+// formal: core — Match an operation only while its claim is unchanged. | BSON document | Null stands for a field that is still absent, and exact_filter refuses a list that holds the value. | agent_lifecycle_operations::rules::snapshot_guard
 pub fn claim_snapshot(record: OperationFields<'_>) -> Document {
     let guard = snapshot_guard(record.status, record.claim, record.lease_token);
-    doc! {
+    exact_filter(doc! {
         "status": guard.status,
         "op_lease": guard.claim.cloned().map_or(Bson::Null, Bson::Document),
         "lease_token": guard.token.map_or(Bson::Null, Bson::from),
-    }
+    })
 }
 
 /// Seal the outer claim in the transaction which admits fresh child work. The
@@ -140,13 +156,16 @@ fn scope_filter(scope: ClaimScope) -> Document {
     }
 }
 
-// formal: blocked — Write one term of a scan. | BSON document | One status is matched as it is, and two as a list. The time is compared by due_or_unset. | lifecycle_claims::each_scan_claims_its_own_operations
+// formal: blocked — Write one term of a scan. | BSON document | The status must be one of the names itself, not a list that holds one. The time is compared by due_or_unset. | lifecycle_claims::each_scan_claims_its_own_operations
 fn scope_term(term: ScopeTerm) -> Document {
-    let status = match term.status {
-        StatusTest::Is(status) => Bson::from(status),
-        StatusTest::OneOf(one, other) => doc! { "$in": [one, other] }.into(),
+    let names = match term.status {
+        StatusTest::Is(status) => vec![status],
+        StatusTest::OneOf(one, other) => vec![one, other],
     };
-    doc! { "status": status, "$expr": due_or_unset(term.due) }
+    doc! { "status": { "$in": &names }, "$expr": { "$and": [
+        { "$in": ["$status", names] },
+        due_or_unset(term.due),
+    ] } }
 }
 
 // formal: core — Search the claims of members that are not known as live, in the shards of this worker. | BSON document | The filter only narrows the search: found_claim judges every row that comes back. | agent_lifecycle_operations::rules::lost_claim
@@ -171,18 +190,19 @@ fn found_claim(
     asked: LostClaims<'_>,
 ) -> Result<LifecycleTakeover, StoreError> {
     let claim = record.claim;
-    let holder = claim.and_then(|claim| claim.get_str("holder").ok());
     let found = FoundClaim {
         schema_version: record.schema_version,
         status: record.status,
         member_bound: claim.is_some_and(|claim| claim.get_bool("member_bound").unwrap_or(false)),
-        holder_live: asked
-            .live_members
-            .iter()
-            .any(|live| Some(live.as_str()) == holder),
-        shard_served: record.shard_id.map(|shard| asked.buckets.contains(&shard)),
+        holder: claim.and_then(|claim| claim.get_str("holder").ok()),
+        shard: record.shard_id,
     };
-    if !lost_claim(&found, asked.include_unsharded) {
+    if !lost_claim(
+        &found,
+        asked.live_members,
+        asked.buckets,
+        asked.include_unsharded,
+    ) {
         return Err(invalid_claim());
     }
     takeover(record)
@@ -197,14 +217,14 @@ fn takeover_filter(previous: &LifecycleTakeover) -> Option<Document> {
         fence: previous.fence,
         token: &previous.token,
     })?;
-    Some(doc! {
+    Some(exact_filter(doc! {
         "status": guard.claim.status,
         "shard_id": guard.claim.shard.map(i32::from),
         "op_lease.member_bound": guard.member_bound,
         "op_lease.holder": guard.claim.holder,
         "op_lease.op_fence": guard.claim.fence,
         "lease_token": guard.claim.token,
-    })
+    }))
 }
 
 // formal: core — Give the operation to the new holder and count its fence. | BSON aggregation update | The holder is a literal and every other value comes from the server. The second stage writes the token from the fence of the first one. Also decided by agent_lifecycle_operations::rules::fence_source. | agent_lifecycle_operations::rules::claim_step
@@ -347,7 +367,10 @@ impl<R: DeserializeOwned + Send + Sync + Unpin> OperationClaims<'_, R> {
             return Err(invalid_claim().into());
         }
         filter.insert("_id", id);
-        filter.insert("document_schema_version", DOCUMENT_SCHEMA_VERSION);
+        filter.insert(
+            "document_schema_version",
+            doc! { "$eq": DOCUMENT_SCHEMA_VERSION, "$not": { "$type": "array" } },
+        );
         let source = fence_source(fence);
         if matches!(source, FenceSource::Imported) {
             filter.insert("op_lease.op_fence", doc! { "$not": { "$gte": i64::MAX } });

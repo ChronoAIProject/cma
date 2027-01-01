@@ -1,6 +1,7 @@
 --- a/src/agent_lifecycle_operations/rules.rs
 +++ b/src/agent_lifecycle_operations/rules.rs
-@@ -227,3 +227,2 @@
-         && found.member_bound
--        && !found.holder_live
- }
+@@ -234,3 +234,3 @@
+         if live_members[member].as_str() == holder {
+-            return false;
++            return true;
+         }

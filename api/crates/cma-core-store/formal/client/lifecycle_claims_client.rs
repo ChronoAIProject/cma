@@ -110,17 +110,23 @@ fn only_running_or_ready_work_is_held() {
 }
 
 fn a_lost_claim_meets_every_condition() {
-    proof { reveal_strlit("running"); reveal_strlit("ready"); reveal_strlit("queued"); }
-    let found = FoundClaim { schema_version: 1, status: "ready", member_bound: true, holder_live: false, shard_served: Some(true) };
-    let lost = lost_claim(&found, false);
-    let unsharded = lost_claim(&FoundClaim { shard_served: None, ..found }, true);
-    let older = lost_claim(&FoundClaim { schema_version: 2, ..found }, true);
-    let queued = lost_claim(&FoundClaim { status: "queued", ..found }, true);
-    let unbound = lost_claim(&FoundClaim { member_bound: false, ..found }, true);
-    let live = lost_claim(&FoundClaim { holder_live: true, ..found }, true);
-    let elsewhere = lost_claim(&FoundClaim { shard_served: Some(false), ..found }, true);
-    let unasked = lost_claim(&FoundClaim { shard_served: None, ..found }, false);
-    assert(lost && unsharded && !older && !queued && !unbound && !live && !elsewhere && !unasked); // checks lifecycle_lost_rule with lifecycle_claims_client::a_lost_claim_meets_every_condition in lifecycle_claims::a_found_claim_is_judged_again
+    proof { reveal_strlit("running"); reveal_strlit("ready"); reveal_strlit("queued"); reveal_strlit("a"); reveal_strlit("bb"); reveal_strlit("ccc"); }
+    let others: &[String] = &["bb".to_owned(), "ccc".to_owned()];
+    let own: &[String] = &["bb".to_owned(), "a".to_owned()];
+    let shards: [u16; 2] = [4, 9];
+    assert(shards@[1] == 9u16);
+    let found = FoundClaim { schema_version: 1, status: "ready", member_bound: true, holder: Some("a"), shard: Some(9) };
+    let lost = lost_claim(&found, others, &shards, false);
+    let unsharded = lost_claim(&FoundClaim { shard: None, ..found }, others, &shards, true);
+    let older = lost_claim(&FoundClaim { schema_version: 2, ..found }, others, &shards, true);
+    let queued = lost_claim(&FoundClaim { status: "queued", ..found }, others, &shards, true);
+    let unbound = lost_claim(&FoundClaim { member_bound: false, ..found }, others, &shards, true);
+    assert(own@[1]@ == "a"@);
+    let live = lost_claim(&found, own, &shards, true);
+    let unnamed = lost_claim(&FoundClaim { holder: None, ..found }, others, &shards, true);
+    let elsewhere = lost_claim(&FoundClaim { shard: Some(5), ..found }, others, &shards, true);
+    let unasked = lost_claim(&FoundClaim { shard: None, ..found }, others, &shards, false);
+    assert(lost && unsharded && !older && !queued && !unbound && !live && !unnamed && !elsewhere && !unasked); // checks lifecycle_lost_rule with lifecycle_claims_client::a_lost_claim_meets_every_condition in lifecycle_claims::a_found_claim_is_judged_again
 }
 
 fn a_takeover_compares_the_whole_claim() {

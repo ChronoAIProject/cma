@@ -180,13 +180,25 @@ fn a_snapshot_matches_the_unchanged_claim() {
         doc! {
             "status": "running", "op_lease": {"holder": HOLDER, "op_fence": 3_i64},
             "lease_token": "claim:old:member:3",
+            "$expr": {"$and": [
+                {"$eq": ["$status", {"$literal": "running"}]},
+                {"$eq": ["$op_lease", {"$literal": {"holder": HOLDER, "op_fence": 3_i64}}]},
+                {"$eq": ["$lease_token", {"$literal": "claim:old:member:3"}]},
+            ]},
         }
     );
     operation.op_lease = None;
     operation.lease_token = None;
     assert_eq!(
         claim_snapshot(operation.fields()),
-        doc! {"status": "running", "op_lease": Bson::Null, "lease_token": Bson::Null}
+        doc! {
+            "status": "running", "op_lease": Bson::Null, "lease_token": Bson::Null,
+            "$expr": {"$and": [
+                {"$eq": ["$status", {"$literal": "running"}]},
+                {"$in": [{"$type": "$op_lease"}, ["missing", "null"]]},
+                {"$in": [{"$type": "$lease_token"}, ["missing", "null"]]},
+            ]},
+        }
     );
 }
 
@@ -215,7 +227,8 @@ async fn a_seal_needs_the_live_claim_of_its_owner() {
 fn imported(scope: Document) -> Document {
     let mut filter = scope;
     filter.extend(doc! {
-        "_id": "operation", "document_schema_version": 1_i64,
+        "_id": "operation",
+        "document_schema_version": {"$eq": 1_i64, "$not": {"$type": "array"}},
         "op_lease.op_fence": {"$not": {"$gte": i64::MAX}},
     });
     filter
@@ -229,11 +242,17 @@ async fn each_scan_claims_its_own_operations() {
             {"$and": [{"$eq": [{"$type": path}, "date"]}, {"$lte": [path, "$$NOW"]}]},
         ]}
     };
+    let term = |names: &[&str], path: &str| {
+        doc! {
+            "status": {"$in": names},
+            "$expr": {"$and": [{"$in": ["$status", names]}, due(path)]},
+        }
+    };
     let work = doc! {"$or": [
-        {"status": "queued", "$expr": due("$retry_at")},
-        {"status": {"$in": ["running", "ready"]}, "$expr": due("$lease_expires_at")},
+        term(&["queued"], "$retry_at"),
+        term(&["running", "ready"], "$lease_expires_at"),
     ]};
-    let connection = doc! {"status": "waiting_for_connection", "$expr": due("$retry_at")};
+    let connection = term(&["waiting_for_connection"], "$retry_at");
     for (connection_wait, scope) in [(false, work), (true, connection)] {
         let stage = Stage {
             claimed: Some(row(&claimed(4))),
@@ -352,13 +371,14 @@ type FoundCase = (fn(&mut Operation), LostClaims<'static>, bool);
 
 #[tokio::test]
 async fn a_found_claim_is_judged_again() {
-    let live: &'static [String] = vec![HOLDER.to_owned()].leak();
+    let live: &'static [String] = vec![LIVE.to_owned(), HOLDER.to_owned()].leak();
+    let others: &'static [String] = vec![LIVE.to_owned(), "second".to_owned()].leak();
     let plain = asked(&[], &[7]);
     let sharded = LostClaims {
         include_unsharded: false,
         ..plain
     };
-    let cases: [FoundCase; 11] = [
+    let cases: [FoundCase; 14] = [
         (|_| (), plain, true),
         (|row| row.status = "ready".into(), plain, true),
         (|row| row.shard_id = None, plain, true),
@@ -377,6 +397,16 @@ async fn a_found_claim_is_judged_again() {
         ),
         (|row| row.op_lease = None, plain, false),
         (|_| (), asked(live, &[7]), false),
+        (|_| (), asked(others, &[4, 7]), true),
+        (|_| (), asked(others, &[]), false),
+        (
+            |row| {
+                let claim = row.op_lease.as_mut().unwrap();
+                claim.insert("holder", Bson::Null);
+            },
+            plain,
+            false,
+        ),
     ];
     for (number, (change, asked, lost)) in cases.into_iter().enumerate() {
         let mut stored = bound(3);
@@ -486,8 +516,19 @@ async fn a_takeover_replaces_only_the_claim_that_was_read() {
             &doc! {
                 "status": "running", "shard_id": 7_i32, "op_lease.member_bound": true,
                 "op_lease.holder": HOLDER, "op_lease.op_fence": 3_i64,
-                "lease_token": "claim:old:member:3", "_id": "operation",
-                "document_schema_version": 1_i64,
+                "lease_token": "claim:old:member:3",
+                "$expr": {"$and": [
+                    {"$eq": ["$status", {"$literal": "running"}]},
+                    {"$in": [{"$type": "$shard_id"}, ["int", "long"]]},
+                    {"$eq": ["$shard_id", {"$literal": 7_i32}]},
+                    {"$eq": ["$op_lease.member_bound", {"$literal": true}]},
+                    {"$eq": ["$op_lease.holder", {"$literal": HOLDER}]},
+                    {"$in": [{"$type": "$op_lease.op_fence"}, ["int", "long"]]},
+                    {"$eq": ["$op_lease.op_fence", {"$literal": 3_i64}]},
+                    {"$eq": ["$lease_token", {"$literal": "claim:old:member:3"}]},
+                ]},
+                "_id": "operation",
+                "document_schema_version": {"$eq": 1_i64, "$not": {"$type": "array"}},
             }
         );
     }
@@ -539,4 +580,119 @@ async fn a_claim_counts_attempts_and_fence() {
         sent[2].get_array("update").unwrap(),
         &update("next", Bson::Int64(3))
     );
+}
+
+/// A list that holds the value is not the value, also where a plain filter would match it.
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable replica set"]
+async fn a_claim_inside_a_list_is_never_replaced() {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable MongoDB replica set");
+    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    let name = format!("lifecycle_claims_{}", uuid::Uuid::new_v4().simple());
+    let db = client.database(&name);
+    let rows = db.collection::<Document>(OPERATIONS);
+    let members = db.collection::<Document>(MEMBERS);
+    members
+        .insert_one(doc! {"_id": HOLDER, "terminated_by_incarnation": "next"})
+        .await
+        .unwrap();
+    let claims = OperationClaims::<Operation> {
+        operations: &db.collection(OPERATIONS),
+        fields: Operation::fields,
+        members,
+        ended: ended(),
+    };
+    let store = async |row: &Document| {
+        rows.replace_one(doc! {"_id": "operation"}, row.clone())
+            .upsert(true)
+            .await
+            .unwrap();
+    };
+    let listed = |row: &Document, field: &str| {
+        let mut changed = row.clone();
+        let value = Bson::Array(vec![row.get(field).unwrap().clone()]);
+        changed.insert(field, value);
+        changed
+    };
+
+    // An ordinary claim of queued work, and of work whose lease was never set.
+    let mut queued = claimed(3);
+    queued.op_lease = None;
+    queued.lease_token = None;
+    for status in ["queued", "running", "ready"] {
+        queued.status = status.into();
+        let exact = row(&queued);
+        for field in ["status", "document_schema_version"] {
+            let changed = listed(&exact, field);
+            store(&changed).await;
+            let claim = claims.claim_for_member("operation", "next", false).await;
+            assert_eq!(claim.unwrap(), None, "{status} {field}");
+            assert_eq!(rows.find_one(doc! {}).await.unwrap(), Some(changed));
+        }
+        store(&exact).await;
+        let claim = claims.claim_for_member("operation", "next", false).await;
+        let claim = claim.unwrap().unwrap();
+        assert_eq!(claim.status, "running");
+        assert_eq!(claim.lease_token.as_deref(), Some("claim:next:1"));
+    }
+
+    // A takeover of the exact claim that was read.
+    let previous = takeover(bound(3).fields()).unwrap();
+    let exact = row(&bound(3));
+    let fields = [
+        "status",
+        "shard_id",
+        "op_lease",
+        "lease_token",
+        "document_schema_version",
+    ];
+    let mut changes: Vec<_> = fields.iter().map(|field| listed(&exact, field)).collect();
+    for field in ["member_bound", "holder", "op_fence"] {
+        let mut changed = exact.clone();
+        changed.insert(
+            "op_lease",
+            listed(exact.get_document("op_lease").unwrap(), field),
+        );
+        changes.push(changed);
+    }
+    for changed in changes {
+        store(&changed).await;
+        let claim = claims.take_over(&previous, "next").await;
+        assert_eq!(claim.unwrap(), None, "{changed}");
+        assert_eq!(rows.find_one(doc! {}).await.unwrap(), Some(changed));
+    }
+    store(&exact).await;
+    let claim = claims.take_over(&previous, "next").await.unwrap().unwrap();
+    assert_eq!(claim.lease_token.as_deref(), Some("claim:next:4"));
+
+    // The snapshot of a held and of a free operation. A free one may store null or nothing.
+    let matched = async |operation: &Operation, row: &Document| {
+        store(row).await;
+        let filter = claim_snapshot(operation.fields());
+        rows.count_documents(filter).await.unwrap() == 1
+    };
+    let held = bound(3);
+    assert!(matched(&held, &exact).await);
+    for field in ["status", "op_lease", "lease_token"] {
+        assert!(!matched(&held, &listed(&exact, field)).await, "{field}");
+    }
+    queued.status = "queued".into();
+    let empty = row(&queued);
+    assert!(matched(&queued, &empty).await);
+    for field in ["op_lease", "lease_token"] {
+        let mut missing = empty.clone();
+        missing.remove(field);
+        assert!(matched(&queued, &missing).await, "{field}");
+        assert!(!matched(&queued, &listed(&empty, field)).await, "{field}");
+        assert!(
+            !matched(&queued, &{
+                let mut changed = empty.clone();
+                changed.insert(field, exact.get(field).unwrap().clone());
+                changed
+            })
+            .await,
+            "{field}"
+        );
+    }
+    db.drop().await.unwrap();
 }
