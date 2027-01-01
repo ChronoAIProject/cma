@@ -1,5 +1,5 @@
 use maintenance_producer::input_rule::{
-    active_control_handoff, can_reuse_recording, retained_input_action, retained_repeat_open, usable_input, InputObservation, InputOwner, InputRequest, InputStatus, RetainedInputRead, ControlHandoffKind,
+    active_control_handoff, can_reuse_recording, scoped_owner_applies, retained_input_action, retained_repeat_open, usable_input, InputObservation, InputOwner, InputRequest, InputStatus, RetainedInputRead, ControlHandoffKind,
 };
 use vstd::prelude::*;
 
@@ -136,5 +136,10 @@ fn active_control_needs_the_exact_prompt_and_pending_locator() {
     let missing = active_control_handoff(7, Some(7), "c", "c", 4, true, ControlHandoffKind::Answer { approval_id: "p", pending: None });
     let uncommitted = active_control_handoff(7, Some(7), "c", "c", 0, true, ControlHandoffKind::Interrupt);
     assert(stop && !stale_stop && !wrong_stream && answer && !foreign && !missing && uncommitted); // checks active_control_handoff_rule with active_control_needs_the_exact_prompt_and_pending_locator in sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::closed_input_rejoins_the_active_turn_for_its_queued_control
+}
+fn a_foreign_scope_never_replaces_the_target_owner_check() {
+    let same = scoped_owner_applies("agent-a", "agent-a");
+    let foreign = scoped_owner_applies("agent-b", "agent-a");
+    assert(same && !foreign); // checks scoped_owner_rule with a_foreign_scope_never_replaces_the_target_owner_check in sandbox::live_agents::capacity::tests::closed_input_is_not_usable_while_the_recorder_lives
 }
 }

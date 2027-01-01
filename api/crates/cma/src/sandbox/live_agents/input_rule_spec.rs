@@ -114,4 +114,7 @@ pub open spec fn active_control_handoff_rule(
     };
     permits == (for_active && control_matches)
 }
+pub open spec fn scoped_owner_rule(scoped_agent: &str, target_agent: &str, applies: bool) -> bool {
+    applies <==> (scoped_agent@ =~= target_agent@)
+}
 }

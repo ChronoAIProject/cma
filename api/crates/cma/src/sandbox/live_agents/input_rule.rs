@@ -261,3 +261,11 @@ pub fn active_control_handoff(
         },
     }
 }
+
+/// Apply a scoped owner token only to the Agent it names.
+#[cfg_attr(verus_keep_ghost, verus_spec(applies =>
+    ensures scoped_owner_rule(scoped_agent, target_agent, applies)
+))]
+pub fn scoped_owner_applies(scoped_agent: &str, target_agent: &str) -> bool {
+    scoped_agent == target_agent
+}

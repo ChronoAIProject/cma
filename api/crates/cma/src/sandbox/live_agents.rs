@@ -255,7 +255,7 @@ impl LiveAgentRegistry {
 
 #[async_trait::async_trait]
 impl AgentRuntimeRegistry for LiveAgentRegistry {
-    // formal: blocked — Astra, local owner scope. Pass only the requested Agent’s execution token to sandbox::live_agents::input_rule::usable_input. | sandbox::live_agents::capacity::tests::closed_input_is_not_usable_while_the_recorder_lives
+    // formal: blocked — Astra, local owner scope. Pass the task-local and target Agent IDs to sandbox::live_agents::input_rule::scoped_owner_applies before the exact input lookup. | sandbox::live_agents::capacity::tests::closed_input_is_not_usable_while_the_recorder_lives
     async fn resolve(
         &self,
         target: &AgentRuntimeTarget,
@@ -264,7 +264,12 @@ impl AgentRuntimeRegistry for LiveAgentRegistry {
             .ownership
             .get()
             .and_then(|_| layer2_core::agent_ownership::execution_authority())
-            .filter(|authority| authority.token.agent_id == target.agent_id);
+            .filter(|authority| {
+                input_rule::scoped_owner_applies(
+                    authority.token.agent_id.as_str(),
+                    target.agent_id.as_str(),
+                )
+            });
         self.resolve_target(target, authority.as_ref().map(|authority| &authority.token))
     }
 
