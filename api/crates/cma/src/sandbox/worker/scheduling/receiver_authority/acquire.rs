@@ -91,7 +91,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         .await;
     }
 
-    // formal: core — Read durable custody and placement, then execute the selected acquisition. | receiver_candidate_in_scope, receiver_operation_admitted, receiver::worker_lease_acquisition
+    // formal: blocked — Read and write the admitted claim using the original phase and routing handles. | MongoSandboxStore and DispatchRouting | receiver_candidate_in_scope, worker_lease_acquisition | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::mixed_version_pause_rollback
     pub(in crate::sandbox::worker::scheduling) async fn claim_operation(
         &self,
         routing: &DispatchRouting,
@@ -175,7 +175,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         qualified
     }
 
-    // formal: core — Sample provider and receiver grants, then execute the selected placement and custody reads. | receiver::receiver_grant_plan, acquire_receiver_grant
+    // formal: blocked — Supply the original phase, provider, placement and custody calls to the receiver driver. | MongoSandboxStore and DispatchRouting | acquire_receiver_grant, receiver_grant_plan | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::mixed_version_pause_rollback
     async fn qualify_claimed_operation(
         &self,
         routing: &DispatchRouting,
