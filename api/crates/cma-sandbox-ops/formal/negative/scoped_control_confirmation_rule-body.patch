@@ -1,0 +1,7 @@
+--- a/src/agent_worker/scoped_control_rules.rs
++++ b/src/agent_worker/scoped_control_rules.rs
+@@ -276,3 +276,3 @@
+     };
+-    if observed_agent != agent || observed_member != member || observed_epoch != epoch {
++    if observed_agent != agent || observed_epoch != epoch {
+         return ScopedControlConfirmation::StaleFence;

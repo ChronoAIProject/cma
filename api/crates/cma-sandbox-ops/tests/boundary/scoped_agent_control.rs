@@ -599,3 +599,65 @@ async fn restart_rollback_replays_one_deadline_reservation_and_settles() {
         RestartRollbackStop::Pending(None)
     ));
 }
+
+#[test]
+fn claim_requires_ordinary_work_and_original_runtime() {
+    use cma_sandbox_ops::agent_worker::scoped_control_rules::{
+        scoped_control_claim_read, scoped_control_claim_runtime,
+    };
+
+    assert!(scoped_control_claim_read(None));
+    assert!(!scoped_control_claim_read(Some(0)));
+    assert!(!scoped_control_claim_read(Some(17)));
+    assert_eq!(scoped_control_claim_runtime(None), None);
+    assert_eq!(
+        scoped_control_claim_runtime(Some(("handle", Some(17), Some("boot")))),
+        Some(("handle", 17, "boot"))
+    );
+    for unqualified in [
+        ("handle", None, Some("boot")),
+        ("handle", Some(0), Some("boot")),
+        ("handle", Some(17), None),
+        ("handle", Some(17), Some("")),
+    ] {
+        assert_eq!(scoped_control_claim_runtime(Some(unqualified)), None);
+    }
+}
+
+#[test]
+fn control_confirmation_binds_original_owner_before_readback() {
+    use cma_sandbox_ops::agent_worker::scoped_control_rules::{
+        scoped_control_confirmation, ScopedControlConfirmation,
+    };
+    let observe = |owner, confirmed| {
+        scoped_control_confirmation(Some("agent"), "member", 2, owner, confirmed)
+    };
+    assert_eq!(
+        scoped_control_confirmation(None, "member", 2, Some(("agent", "member", 2)), Some(true)),
+        ScopedControlConfirmation::Superseded,
+    );
+    for foreign in [
+        None,
+        Some(("other", "member", 2)),
+        Some(("agent", "other", 2)),
+        Some(("agent", "member", 1)),
+    ] {
+        assert_eq!(
+            observe(foreign, Some(true)),
+            ScopedControlConfirmation::StaleFence
+        );
+    }
+    let owner = Some(("agent", "member", 2));
+    assert_eq!(
+        observe(owner, None),
+        ScopedControlConfirmation::ReadStore("agent")
+    );
+    assert_eq!(
+        observe(owner, Some(true)),
+        ScopedControlConfirmation::Applied
+    );
+    assert_eq!(
+        observe(owner, Some(false)),
+        ScopedControlConfirmation::Superseded
+    );
+}

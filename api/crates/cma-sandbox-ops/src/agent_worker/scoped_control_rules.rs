@@ -229,3 +229,57 @@ pub fn scoped_restart_route(
         Some(_) => ScopedAgentControlRoute::Restart,
     }
 }
+
+// Rule — A Workspace-wait revision is owned by Workspace execution and cannot claim numbered Agent control.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scoped_control_claim_read_rule(workspace_wait_revision, result)))]
+pub fn scoped_control_claim_read(workspace_wait_revision: Option<u64>) -> bool {
+    workspace_wait_revision.is_none()
+}
+
+// Rule — Admit only a positive generation with a present nonempty boot on the same runtime observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scoped_control_claim_runtime_rule(binding, result)))]
+pub fn scoped_control_claim_runtime<'a>(
+    binding: Option<(&'a str, Option<u64>, Option<&'a str>)>,
+) -> Option<(&'a str, u64, &'a str)> {
+    let Some((handle, Some(generation), Some(boot))) = binding else {
+        return None;
+    };
+    if generation == 0 || boot.is_empty() {
+        return None;
+    }
+    Some((handle, generation, boot))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScopedControlConfirmation<'a> {
+    Superseded,
+    StaleFence,
+    ReadStore(&'a str),
+    Applied,
+}
+
+// Rule — Confirm only the original Agent, member and epoch. Only that owner may read durable custody for the original Agent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scoped_control_confirmation_rule(agent, member, epoch, owner, store, result)))]
+pub fn scoped_control_confirmation<'a>(
+    agent: Option<&'a str>,
+    member: &str,
+    epoch: u64,
+    owner: Option<(&str, &str, u64)>,
+    store: Option<bool>,
+) -> ScopedControlConfirmation<'a> {
+    let Some(agent) = agent else {
+        return ScopedControlConfirmation::Superseded;
+    };
+    let Some((observed_agent, observed_member, observed_epoch)) = owner else {
+        return ScopedControlConfirmation::StaleFence;
+    };
+    if observed_agent != agent || observed_member != member || observed_epoch != epoch {
+        return ScopedControlConfirmation::StaleFence;
+    }
+    match store {
+        None => ScopedControlConfirmation::ReadStore(agent),
+        Some(true) => ScopedControlConfirmation::Applied,
+        Some(false) => ScopedControlConfirmation::Superseded,
+    }
+}

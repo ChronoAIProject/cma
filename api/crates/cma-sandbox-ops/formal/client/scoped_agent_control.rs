@@ -183,3 +183,36 @@ pub fn check_restart_rollback_stop_result_rule() {
 }
 
 }
+
+verus! {
+
+pub fn check_scoped_control_claim_read_rule() {
+    let ordinary = scoped_control_claim_read(None);
+    let waiting = scoped_control_claim_read(Some(0));
+    assert(ordinary && !waiting); // checks scoped_control_claim_read_rule with check_scoped_control_claim_read_rule in scoped_agent_control::claim_requires_ordinary_work_and_original_runtime
+}
+
+pub fn check_scoped_control_claim_runtime_rule() {
+    let exact = scoped_control_claim_runtime(Some(("handle", Some(7), Some("boot"))));
+    let old = scoped_control_claim_runtime(Some(("handle", Some(0), Some("boot"))));
+    let empty = scoped_control_claim_runtime(Some(("handle", Some(7), Some(""))));
+    let missing = scoped_control_claim_runtime(Some(("handle", Some(7), None)));
+    let ghost exact_fields = exact matches Some((handle, generation, boot))
+        && handle@ == "handle"@ && generation == 7 && boot@ == "boot"@;
+    assert(exact_fields && old.is_none() && empty.is_none() && missing.is_none()); // checks scoped_control_claim_runtime_rule with check_scoped_control_claim_runtime_rule in scoped_agent_control::claim_requires_ordinary_work_and_original_runtime
+}
+
+pub fn check_scoped_control_confirmation_rule() {
+    let owned = scoped_control_confirmation(Some("agent"), "member", 2, Some(("agent", "member", 2)), None);
+    let displaced = scoped_control_confirmation(Some("agent"), "member", 2, Some(("agent", "wrong", 2)), Some(true));
+    let wrong_epoch = scoped_control_confirmation(Some("agent"), "member", 2, Some(("agent", "member", 1)), None);
+    let wrong_agent = scoped_control_confirmation(Some("agent"), "member", 2, Some(("other", "member", 2)), None);
+    let applied = scoped_control_confirmation(Some("agent"), "member", 2, Some(("agent", "member", 2)), Some(true));
+    let lost = scoped_control_confirmation(Some("agent"), "member", 2, Some(("agent", "member", 2)), Some(false));
+    let ghost expected = (owned matches ScopedControlConfirmation::ReadStore(id) && id@ == "agent"@)
+        && displaced is StaleFence && wrong_epoch is StaleFence && wrong_agent is StaleFence
+        && applied is Applied && lost is Superseded;
+    assert(expected); // checks scoped_control_confirmation_rule with check_scoped_control_confirmation_rule in scoped_agent_control::control_confirmation_binds_original_owner_before_readback
+}
+
+}

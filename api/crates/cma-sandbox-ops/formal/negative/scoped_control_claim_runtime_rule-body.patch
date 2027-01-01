@@ -1,0 +1,7 @@
+--- a/src/agent_worker/scoped_control_rules.rs
++++ b/src/agent_worker/scoped_control_rules.rs
+@@ -246,3 +246,3 @@
+     };
+-    if generation == 0 || boot.is_empty() {
++    if generation == 0 && boot.is_empty() {
+         return None;

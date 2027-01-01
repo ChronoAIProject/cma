@@ -107,4 +107,40 @@ pub open spec fn scoped_restart_route_rule(
     }
 }
 
+pub open spec fn scoped_control_claim_read_rule(workspace_wait_revision: Option<u64>, result: bool) -> bool {
+    result <==> workspace_wait_revision.is_none()
+}
+
+pub open spec fn scoped_control_claim_runtime_rule(
+    binding: Option<(&str, Option<u64>, Option<&str>)>,
+    result: Option<(&str, u64, &str)>,
+) -> bool {
+    match binding {
+        Some((handle, Some(generation), Some(boot))) if generation > 0 && boot@.len() > 0 =>
+            result matches Some((accepted_handle, accepted_generation, accepted_boot))
+                && (accepted_handle@, accepted_generation, accepted_boot@) == (handle@, generation, boot@),
+        _ => result.is_none(),
+    }
+}
+
+pub open spec fn scoped_control_confirmation_rule(
+    agent: Option<&str>,
+    member: &str,
+    epoch: u64,
+    owner: Option<(&str, &str, u64)>,
+    store: Option<bool>,
+    result: ScopedControlConfirmation<'_>,
+) -> bool {
+    let owned = match (agent, owner) {
+        (Some(id), Some((observed_agent, observed_member, observed_epoch))) =>
+            (observed_agent@, observed_member@, observed_epoch) == (id@, member@, epoch),
+        _ => false,
+    };
+    &&& (result is Superseded) <==> (agent.is_none() || (owned && store == Some(false)))
+    &&& (result is StaleFence) <==> (agent.is_some() && !owned)
+    &&& (result is ReadStore) <==> (owned && store.is_none())
+    &&& (result matches ScopedControlConfirmation::ReadStore(id)) ==> (id@ == agent.unwrap()@)
+    &&& (result is Applied) <==> (owned && store == Some(true))
+}
+
 }

@@ -28,9 +28,10 @@ use cma_sandbox_ops::agent_worker::{
     restart_rules::restart_remaining_ms,
     scoped_control_rules::{
         scoped_agent_control_claim_matches, scoped_agent_control_slot_matches,
+        scoped_control_claim_read, scoped_control_claim_runtime, scoped_control_confirmation,
         scoped_control_retained_binding, scoped_restart_route, stop_delete_cutoff,
         stop_delete_parent_action, AgentControlContext, AgentControlKind, AgentControlLineage,
-        AgentControlTarget, ScopedAgentControlRoute, StopDeleteParent,
+        AgentControlTarget, ScopedAgentControlRoute, ScopedControlConfirmation, StopDeleteParent,
     },
 };
 
@@ -567,7 +568,7 @@ impl ScopedAgentControls for MongoAgentControls {
             OperationContext, OperationResource, QuiescenceTarget,
         };
         use layer2_core::sandbox::store::SandboxStoreError;
-        if workspace_wait_revision.is_some() {
+        if !scoped_control_claim_read(workspace_wait_revision) {
             return Ok(None);
         }
         let Some((agent, sandbox, workspace, tree, lease, status, owner_epoch)) = self
@@ -580,16 +581,14 @@ impl ScopedAgentControls for MongoAgentControls {
         let invalid = || {
             SandboxStoreError::InvalidTransaction("Agent control claim lacks a retained runtime")
         };
-        let runtime = sandbox.runtime.as_ref().ok_or_else(invalid)?;
-        let runtime_generation = runtime
-            .provision_generation
-            .filter(|generation| *generation > 0)
-            .ok_or_else(invalid)?;
-        let boot_id = runtime
-            .boot_id
-            .clone()
-            .filter(|boot| !boot.is_empty())
-            .ok_or_else(invalid)?;
+        let (runtime_id, runtime_generation, boot_id) = scoped_control_claim_runtime(
+            sandbox.runtime.as_ref().map(|runtime| (
+                runtime.runtime_id.as_str(),
+                runtime.provision_generation,
+                runtime.boot_id.as_deref(),
+            ))
+        )
+        .ok_or_else(invalid)?;
         let home_identity = sandbox
             .lifecycle
             .home
@@ -605,8 +604,8 @@ impl ScopedAgentControls for MongoAgentControls {
             runtime_generation,
             attempt: agent.work.attempts,
             quiescence_target: QuiescenceTarget::AgentSlot {
-                runtime_id: runtime.runtime_id.clone(),
-                boot_id,
+                runtime_id: runtime_id.to_owned(),
+                boot_id: boot_id.to_owned(),
                 slot: agent.id.to_string(),
                 authority_fence: lease.op_fence,
             },
@@ -638,22 +637,40 @@ impl ScopedAgentControls for MongoAgentControls {
         let OperationResource::Agent(id) = &claim.context.resource else {
             return Ok(Confirmed::Superseded);
         };
-        if !layer2_core::agent_ownership::execution_owner().is_some_and(|owner| {
-            owner.agent_id.as_str() == id
-                && owner.instance_id == claim.context.lease.owner_member
-                && owner.epoch == claim.context.owner_epoch
-        }) {
-            return Ok(Confirmed::StaleFence);
-        }
-        if self
-            .store
-            .scoped_agent_control_custody(&layer2_core::AgentId(id.clone()), &claim.context.lease)
-            .await?
-        {
-            Ok(Confirmed::Applied(()))
-        } else {
-            Ok(Confirmed::Superseded)
-        }
+        let owner = layer2_core::agent_ownership::execution_owner();
+        let qualify = |result| {
+            scoped_control_confirmation(
+                Some(id),
+                &claim.context.lease.owner_member,
+                claim.context.owner_epoch,
+                owner.as_ref().map(|owner| (
+                    owner.agent_id.as_str(),
+                    owner.instance_id.as_str(),
+                    owner.epoch,
+                )),
+                result,
+            )
+        };
+        let outcome = match qualify(None) {
+            ScopedControlConfirmation::ReadStore(agent) => {
+                let confirmed = self
+                    .store
+                    .scoped_agent_control_custody(
+                        &layer2_core::AgentId(agent.to_owned()),
+                        &claim.context.lease,
+                    )
+                    .await?;
+                qualify(Some(confirmed))
+            }
+            refusal => refusal,
+        };
+        Ok(match outcome {
+            ScopedControlConfirmation::Applied => Confirmed::Applied(()),
+            ScopedControlConfirmation::StaleFence => Confirmed::StaleFence,
+            ScopedControlConfirmation::Superseded | ScopedControlConfirmation::ReadStore(_) => {
+                Confirmed::Superseded
+            }
+        })
     }
 
     async fn run_control(

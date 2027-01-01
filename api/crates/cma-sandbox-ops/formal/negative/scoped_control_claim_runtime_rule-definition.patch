@@ -1,0 +1,7 @@
+--- a/src/agent_worker/scoped_control_rules_spec.rs
++++ b/src/agent_worker/scoped_control_rules_spec.rs
+@@ -121,3 +121,3 @@
+                 && (accepted_handle@, accepted_generation, accepted_boot@) == (handle@, generation, boot@),
+-        _ => result.is_none(),
++        _ => true,
+     }

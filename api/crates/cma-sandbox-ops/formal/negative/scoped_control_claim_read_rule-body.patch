@@ -1,0 +1,7 @@
+--- a/src/agent_worker/scoped_control_rules.rs
++++ b/src/agent_worker/scoped_control_rules.rs
+@@ -235,3 +235,3 @@
+ pub fn scoped_control_claim_read(workspace_wait_revision: Option<u64>) -> bool {
+-    workspace_wait_revision.is_none()
++    workspace_wait_revision == Some(0)
+ }
