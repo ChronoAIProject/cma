@@ -87,7 +87,7 @@ pub(super) fn prepare(
 ) {
     let digest = layer2_core::document_artifacts::digest(
         format!(
-            "account-record-effects-c3-qualified:{operations:?}:{:?}:{:?}:{}:{:?}{}{}",
+            "account-record-effects-c4-qualified:{operations:?}:{:?}:{:?}:{}:{:?}{}{}",
             options.allocation_rollups_enabled,
             options.agent_shared_observation,
             options.transaction_drain_minimum_secs,
@@ -311,4 +311,39 @@ pub(super) fn cached_capacity(cursor: &Cursor, contexts: &[Context]) -> Result<(
         bytes = bytes.saturating_add(serialized_bytes(context)?);
     }
     check_capacity(cursor, contexts, bytes)
+}
+
+#[cfg(test)]
+#[test]
+fn pre_profile_owner_guard_cursors_repeat_discovery() {
+    let subjects = BTreeSet::from(["subject".to_owned()]);
+    let old_digest = layer2_core::document_artifacts::digest(
+        b"account-record-effects-c3-qualified:[]:Some(false):Some(false):120:None",
+    );
+    let options = Options {
+        billing_enabled: false,
+        allocation_rollups_enabled: Some(false),
+        agent_shared_observation: Some(false),
+        retain_legal_consents: false,
+        sandbox_claims: false,
+        sandbox_claim_operations: None,
+        transaction_drain_minimum_secs: 120,
+        drain_qualification: None,
+    };
+    for discovery_pending in [true, false] {
+        let old = Cursor {
+            subjects: subjects.clone(),
+            catalog_digest: old_digest.clone(),
+            billing_enabled: Some(false),
+            profile_discovery: discovery_pending.then(profile_refs::Discovery::default),
+            retained_profiles: (!discovery_pending).then(|| ["sbp_previous".into()].into()),
+            ..Cursor::default()
+        };
+        let serialized = serde_json::to_string(&old).unwrap();
+        let mut resumed: Cursor = serde_json::from_str(&serialized).unwrap();
+        prepare(&mut resumed, subjects.clone(), options, &[]);
+        assert_ne!(resumed.catalog_digest, old_digest);
+        assert!(resumed.profile_discovery.is_none());
+        assert!(resumed.retained_profiles.is_none());
+    }
 }
