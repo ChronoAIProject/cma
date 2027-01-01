@@ -1,3 +1,5 @@
+use crate::sandbox::WorkspaceScheduling as _;
+use crate::sandbox::store::WorkspaceWorkerPolicy as _;
 use super::super::workspace_worker::{WorkspaceDueKey, WorkspaceDuePage};
 use super::super::{WorkspaceEffectState, WorkspaceEffectTarget};
 use super::*;
@@ -10,12 +12,13 @@ use crate::sandbox::{
 mod admission;
 #[cfg(test)]
 mod claim_contract_tests;
+mod claim_policy;
 mod claims;
 mod removal;
 #[cfg(test)]
 mod renewal_tests;
 
-use claims::{
+use claim_policy::{
     authorize_memory_publication, check_memory_claim, check_memory_operation, memory_target,
     operation_expiry,
 };
@@ -238,7 +241,7 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         }
         let mut candidates = self
             .lock()
-            .workspaces
+            .domain.workspaces
             .values()
             .filter(|workspace| {
                 workspace.operation_is_due(now)
@@ -303,7 +306,7 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         }
         let mut ids: Vec<_> = self
             .lock()
-            .workspaces
+            .domain.workspaces
             .values()
             .filter(|workspace| workspace.operation_is_due(now))
             .map(|workspace| workspace.id.clone())
@@ -324,7 +327,7 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         }
         let mut keys = self
             .lock()
-            .workspaces
+            .domain.workspaces
             .values()
             .filter(|workspace| {
                 workspace.operation_is_due(now)
@@ -366,10 +369,11 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         };
         let until = super::super::work_lease::renewal_deadline(now, requested_until)?;
         let mut state = self.lock();
-        let Some(current) = state.workspaces.get(&claimed.id) else {
+        let Some(current) = state.domain.workspaces.get(&claimed.id) else {
             return Ok(None);
         };
         let parent = state
+            .domain
             .sandboxes
             .get(&current.sandbox_id)
             .ok_or(SandboxStoreError::NotFound)?;
@@ -420,7 +424,7 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
             super::super::WorkLeaseGrant::at(expires_at.clone(), now)?;
         }
         let current = state
-            .workspaces
+            .domain.workspaces
             .get_mut(&claimed.id)
             .ok_or(SandboxStoreError::Conflict)?;
         current

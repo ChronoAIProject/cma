@@ -54,7 +54,7 @@ fn stage_agent_stop(
 ) -> Result<AgentControlResult, AgentControlStoreError> {
     let current = control_agent(state, &request.target)?.clone();
 
-    let parent = &state.sandboxes[&current.sandbox_id];
+    let parent = &state.domain.sandboxes[&current.sandbox_id];
     if current.status == AgentStatus::Stopping {
         if !has_executing_control(&current, MajorOpKind::StopAgent) {
             return Err(AgentControlStoreError::Corrupt(
@@ -104,7 +104,7 @@ fn stage_agent_stop(
     next.hydrate_operation_lease(Some(lease));
     super::startup_commands::settle_pending_startup_for_stop(state, &mut next)
         .map_err(|error| AgentControlStoreError::Corrupt(error.to_string()))?;
-    state.agents.insert(next.id.clone(), next.clone());
+    state.domain.agents.insert(next.id.clone(), next.clone());
     Ok(AgentControlResult::Scheduled(next))
 }
 
@@ -117,15 +117,15 @@ fn workspace_removal_allows_paused_stop(
 ) -> bool {
     if agent.status != AgentStatus::Paused
         || request.reason != AgentStopReason::Owner
-        || state.sandboxes[&agent.sandbox_id].status != SandboxStatus::Active
-        || state.sandboxes[&agent.sandbox_id]
+        || state.domain.sandboxes[&agent.sandbox_id].status != SandboxStatus::Active
+        || state.domain.sandboxes[&agent.sandbox_id]
             .lifecycle
             .checkpoint_capture
             .is_some()
     {
         return false;
     }
-    let workspace = &state.workspaces[&agent.workspace_id];
+    let workspace = &state.domain.workspaces[&agent.workspace_id];
     if workspace.status != WorkspaceStatus::Removing {
         return false;
     }
@@ -163,7 +163,7 @@ pub(super) fn stage_workspace_removal_delete(
     request: AgentDeleteRequest,
 ) -> Result<AgentControlResult, AgentControlStoreError> {
     let current = control_agent(state, &request.target)?.clone();
-    let parent = &state.sandboxes[&current.sandbox_id];
+    let parent = &state.domain.sandboxes[&current.sandbox_id];
 
     if current.status == AgentStatus::Deleted {
         return if current.operation_lease().is_none() {
@@ -210,7 +210,7 @@ pub(super) fn stage_workspace_removal_delete(
     next.hydrate_operation_lease(Some(lease));
     super::startup_commands::settle_pending_startup_for_stop(state, &mut next)
         .map_err(|error| AgentControlStoreError::Corrupt(error.to_string()))?;
-    state.agents.insert(next.id.clone(), next.clone());
+    state.domain.agents.insert(next.id.clone(), next.clone());
     Ok(AgentControlResult::Scheduled(next))
 }
 
@@ -279,15 +279,16 @@ impl InMemorySandboxStore {
     ) -> Result<(), SandboxStoreError> {
         let mut state = self.lock();
         let id = mutation.agent.id.clone();
-        let current = state.agents.get(&id).ok_or(SandboxStoreError::NotFound)?;
+        let current = state.domain.agents.get(&id).ok_or(SandboxStoreError::NotFound)?;
         validate_stored_lineage(&state, current)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let sandbox_id = current.sandbox_id.clone();
         let tree = state
+            .domain
             .worktrees
             .get(&current.worktree_id)
             .ok_or(SandboxStoreError::NotFound)?;
-        let tail = state.agent_logs.get(&id).and_then(|log| log.last());
+        let tail = state.domain.agent_logs.get(&id).and_then(|log| log.last());
         validate(&mutation, current, tree, tail)?;
         let last_seq = tail.map_or(0, |entry| entry.seq);
         let checkpoint = state
@@ -301,7 +302,7 @@ impl InMemorySandboxStore {
         }
         if let Some(change) = mutation.worktree {
             save_record!(
-                next,
+                next.domain,
                 worktrees,
                 change.worktree.id.clone(),
                 change.expected_revision,
@@ -311,16 +312,20 @@ impl InMemorySandboxStore {
         if let Some(event) = mutation.sandbox_event {
             append_sandbox_event(&mut next, &sandbox_id, mutation.appended_at.clone(), event)?;
         }
-        next.agent_logs.entry(id.clone()).or_default().extend(
-            (last_seq + 1..)
-                .zip(mutation.agent_logs)
-                .map(|(seq, kind)| AgentLogEntry {
-                    agent_id: id.clone(),
-                    seq,
-                    appended_at: mutation.appended_at.clone(),
-                    kind,
-                }),
-        );
+        next.domain
+            .agent_logs
+            .entry(id.clone())
+            .or_default()
+            .extend(
+                (last_seq + 1..)
+                    .zip(mutation.agent_logs)
+                    .map(|(seq, kind)| AgentLogEntry {
+                        agent_id: id.clone(),
+                        seq,
+                        appended_at: mutation.appended_at.clone(),
+                        kind,
+                    }),
+            );
         if current.status == AgentStatus::Deleting && mutation.agent.status == AgentStatus::Deleted
         {
             let lease = current
@@ -333,7 +338,7 @@ impl InMemorySandboxStore {
             )?;
         }
         save_record!(
-            next,
+            next.domain,
             agents,
             id,
             mutation.expected_agent_revision,
@@ -349,6 +354,7 @@ fn control_agent<'a>(
     target: &AgentControlTarget,
 ) -> Result<&'a Agent, AgentControlStoreError> {
     let agent = state
+        .domain
         .agents
         .get(&target.agent_id)
         .ok_or(AgentControlStoreError::NotFound)?;
@@ -387,14 +393,16 @@ fn require_exact_target(
 
 fn validate_stored_lineage(state: &State, agent: &Agent) -> Result<(), AgentControlStoreError> {
     let worktree = state
+        .domain
         .worktrees
         .get(&agent.worktree_id)
         .ok_or_else(|| AgentControlStoreError::Corrupt("agent worktree is missing".into()))?;
     let workspace = state
-        .workspaces
+        .domain.workspaces
         .get(&agent.workspace_id)
         .ok_or_else(|| AgentControlStoreError::Corrupt("agent workspace is missing".into()))?;
     let sandbox = state
+        .domain
         .sandboxes
         .get(&agent.sandbox_id)
         .ok_or_else(|| AgentControlStoreError::Corrupt("agent sandbox is missing".into()))?;

@@ -2,6 +2,7 @@ use super::super::lifecycle_command::memory_lifecycle_lease;
 use super::*;
 use crate::sandbox::lifecycle::MajorOpKind;
 use crate::sandbox::lifecycle_test_support::{agent, log, retained_launch_home, sandbox, NOW};
+use crate::sandbox::AgentStatus;
 
 fn quiet_agents() -> Vec<SandboxAgentActivity> {
     ["agt_a", "agt_b"]

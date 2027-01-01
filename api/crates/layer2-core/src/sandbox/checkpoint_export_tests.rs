@@ -1,13 +1,13 @@
 use layer3_adapter::{
     CheckpointReceipt, ConversationSnapshot, HomeSnapshotConversationIdentity,
-    HomeSnapshotExportConversation, HomeSnapshotObservation, HomeSnapshotReceipt,
-    HomeSnapshotRequest, HomeVolumeAttachment, HomeVolumePolicy, HomeVolumeReceipt,
-    HomeVolumeRequest, WriterState,
+    HomeSnapshotExportConversation, HomeSnapshotExportReceipt, HomeSnapshotExportRequest,
+    HomeSnapshotObservation, HomeSnapshotReceipt, HomeSnapshotRequest, HomeVolumeAttachment,
+    HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeRequest, WriterState,
 };
 use sha2::{Digest, Sha256};
 
-use super::*;
-use crate::sandbox::SandboxCheckpointConversation;
+use super::{SandboxCheckpointConversation, SandboxCheckpointRef};
+use crate::ids::AgentId;
 
 fn evidence(stamp: &str) -> (HomeSnapshotExportRequest, HomeSnapshotExportReceipt) {
     let home = HomeVolumeRequest {

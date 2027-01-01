@@ -8,7 +8,7 @@ use crate::RuntimeCapabilities;
 use super::SandboxStoreError;
 use crate::sandbox::lifecycle::ActiveOpLease;
 use crate::sandbox::{
-    Agent, AgentLogEntry, AgentOrigin, AgentPreferences, AgentStatus, AgentWorkState,
+    Agent, AgentLogEntry, AgentOrigin, AgentStatus, AgentWorkState,
     ConversationState, FirstMessageRecord, Workspace, Worktree, WorktreeStatus,
 };
 
@@ -246,7 +246,7 @@ impl AgentAdmission {
         };
         // The fingerprint below keeps the raw request, including any decoration.
         let (title, preferences) =
-            AgentPreferences::for_creation(self.title.as_deref(), &self.origin, 0).ok_or(
+            crate::sandbox::agent_preferences::title_for_creation(self.title.as_deref(), &self.origin, 0).ok_or(
                 SandboxStoreError::InvalidTransaction("invalid initial Agent title"),
             )?;
         let agent = Agent {
@@ -288,7 +288,9 @@ impl AgentAdmission {
             revision: 1,
         };
         agent
-            .validate_for_admission(&worktree)
+            .validate_for_admission_with_title(&worktree, |name| {
+                super::super::AgentTitle::sanitize(name).map(|title| title.as_str().to_owned())
+            })
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         Ok(AgentCreation {
             agent,

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use super::*;
 use crate::sandbox::agent_io::AgentResponseStatus;
-use crate::sandbox::{AgentStatus, SandboxStatus, WorkspaceStatus};
+use cma_sandbox_domain::store::{check_retained_entry, RetainedStream};
 use serde::Serialize;
 
 pub(super) fn capture(
@@ -10,7 +10,7 @@ pub(super) fn capture(
     id: &SandboxId,
     at_ms: i64,
 ) -> Result<RuntimeActivityVector, SandboxStoreError> {
-    let sandbox = state.sandboxes.get(id).ok_or(SandboxStoreError::NotFound)?;
+    let sandbox = state.domain.sandboxes.get(id).ok_or(SandboxStoreError::NotFound)?;
     sandbox.validate().map_err(|_| invalid())?;
     let home = sandbox
         .lifecycle
@@ -20,13 +20,15 @@ pub(super) fn capture(
         .map(|home| home.identity().map_err(|_| invalid()))
         .transpose()?;
     let seq = state
+        .domain
         .sandbox_events
         .get(id)
         .and_then(|events| events.last())
         .map_or(0, |event| event.seq);
     // A failed admitted update deliberately retains its phase for an explicit
     // restart. Its stopped work can earn a new interval; queued work cannot.
-    let parked_update = sandbox.in_flight_operation().is_none()
+    let in_flight = sandbox.in_flight_operation().is_some();
+    let parked_update = !in_flight
         && sandbox.runtime_update_request().is_some_and(|request| {
             request.started_at.is_some()
                 && request.completed_at.is_none()
@@ -56,16 +58,7 @@ pub(super) fn capture(
             ),
             (sandbox.operation_lease(), &sandbox.last_activity_at),
         ),
-        !parked_update
-            && (sandbox.in_flight_operation().is_some()
-                || matches!(
-                    sandbox.status,
-                    SandboxStatus::Provisioning
-                        | SandboxStatus::Pausing
-                        | SandboxStatus::Reviving
-                        | SandboxStatus::Rotating
-                        | SandboxStatus::Retiring
-                )),
+        capture_sandbox_active(sandbox.status, in_flight, parked_update),
     )?;
     let mut vector = RuntimeActivityVector {
         sandbox_id: id.clone(),
@@ -79,7 +72,7 @@ pub(super) fn capture(
         desktop_leases: vec![],
     };
     for workspace in state
-        .workspaces
+        .domain.workspaces
         .values()
         .filter(|workspace| &workspace.sandbox_id == id)
     {
@@ -98,37 +91,29 @@ pub(super) fn capture(
                 workspace.work.last_fence(),
                 &workspace.work.lease,
             ),
-            matches!(
-                workspace.status,
-                WorkspaceStatus::Preparing | WorkspaceStatus::Removing
-            ) || workspace.work.lease.is_some(),
+            capture_workspace_active(workspace.status, workspace.work.lease.is_some()),
         )?);
     }
     for agent in state
+        .domain
         .agents
         .values()
         .filter(|agent| &agent.sandbox_id == id)
     {
         bounded(&vector.agents)?;
-        let busy = !agent.work.is_settled()
-            || matches!(
-                agent.status,
-                AgentStatus::Starting
-                    | AgentStatus::Stopping
-                    | AgentStatus::Restarting
-                    | AgentStatus::Deleting
-            )
-            || !agent.conversation.queued_messages.is_empty()
-            || (agent.status != AgentStatus::Deleted && agent.conversation.active_turn.is_some())
-            || agent
+        let busy = capture_agent_active(
+            agent.status,
+            agent.work.is_settled(),
+            agent.conversation.queued_messages.len(),
+            agent.conversation.active_turn,
+            agent
                 .conversation
                 .operation
                 .as_ref()
-                .is_some_and(|operation| operation.blocks_dispatch())
-            || (agent.status == AgentStatus::Deleted
-                && (agent.deleted_at.is_none() || !agent.work.cleanup_debt.is_empty()))
-            || (agent.status.is_live()
-                && !matches!(agent.status, AgentStatus::Ready | AgentStatus::Paused));
+                .is_some_and(|operation| operation.blocks_dispatch()),
+            agent.deleted_at.as_deref(),
+            agent.work.cleanup_debt.len(),
+        );
         let metadata = (
             (
                 &agent.id,
@@ -177,16 +162,22 @@ pub(super) fn capture(
             vector.command_orders.push(record);
         }
         let logs = state
+            .domain
             .agent_logs
             .get(&agent.id)
             .map(Vec::as_slice)
             .unwrap_or_default();
-        if logs.len() > 4096
-            || logs.len() != agent.conversation.last_seq as usize
-            || logs
-                .iter()
-                .enumerate()
-                .any(|(index, entry)| entry.agent_id != agent.id || entry.seq != index as u64 + 1)
+        if !capture_log_count_matches(logs.len(), agent.conversation.last_seq as usize)
+            || logs.iter().enumerate().any(|(index, entry)| {
+                check_retained_entry(
+                    RetainedStream::AgentReconciliation,
+                    Some(index as u64),
+                    entry.seq,
+                    agent.id.as_str(),
+                    entry.agent_id.as_str(),
+                )
+                .is_err()
+            })
         {
             return Err(invalid());
         }
@@ -202,6 +193,7 @@ pub(super) fn capture(
     }
     for command in state.agent_commands.values().filter(|command| {
         state
+            .domain
             .agents
             .get(&command.receipt.envelope.agent_id)
             .is_some_and(|agent| &agent.sandbox_id == id)
@@ -232,22 +224,20 @@ pub(super) fn capture(
             ) || command.work.lease.is_some(),
         )?);
     }
-    for ((sandbox_id, session), expires) in &state.sandbox_sessions {
+    for ((sandbox_id, session), expires) in &state.domain.sandbox_sessions {
         if sandbox_id != id {
             continue;
         }
         bounded(&vector.desktop_leases)?;
         let session_key = crate::profiles::content_digest(session).map_err(|_| invalid())?;
-        let expires_ms = crate::seconds_from_rfc3339(expires)
-            .and_then(|at| i64::try_from(at).ok())
-            .and_then(|at| at.checked_mul(1000))
+        let active = capture_lease_active(crate::seconds_from_rfc3339(expires), at_ms)
             .ok_or_else(invalid)?;
         vector.desktop_leases.push(row(
             &session_key,
             None,
             None,
             &(session_key.clone(), expires),
-            expires_ms > at_ms,
+            active,
         )?);
     }
     for rows in [
@@ -283,7 +273,7 @@ fn row(
 }
 
 fn bounded(rows: &[RuntimeActivityRecord]) -> Result<(), SandboxStoreError> {
-    if rows.len() >= RUNTIME_ACTIVITY_MAX_ROWS {
+    if !activity_row_available(rows.len()) {
         return Err(invalid());
     }
     Ok(())

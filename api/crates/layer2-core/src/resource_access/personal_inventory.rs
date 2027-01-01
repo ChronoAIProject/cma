@@ -39,7 +39,7 @@ impl ResourceAccessService {
         let mut previous = request.cursor.as_deref();
         for agent in &page.items {
             if agent.owner != caller.subject
-                || !query.matches(agent)
+                || !query.matches(&agent.sandbox_id, &agent.workspace_id, agent.status)
                 || previous.is_some_and(|cursor| cursor >= agent.id.as_str())
             {
                 return Err(ResourceAccessStoreError::Corrupt.into());
@@ -229,7 +229,7 @@ impl ResourceAccessService {
             if agent != selected {
                 return Err(ResourceAccessStoreError::Conflict.into());
             }
-            if !query.matches(agent) || previous.is_some_and(|id| agent.id.as_str() <= id) {
+            if !query.matches(&agent.sandbox_id, &agent.workspace_id, agent.status) || previous.is_some_and(|id| agent.id.as_str() <= id) {
                 return Err(ResourceAccessStoreError::Corrupt.into());
             }
             previous = Some(agent.id.as_str());

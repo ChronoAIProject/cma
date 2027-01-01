@@ -1,3 +1,4 @@
+use super::AgentOutputCapture;
 use crate::profiles::{AgentProfileContent, AgentProfileSnapshot, PermissionLevel, ThinkingEffort};
 use crate::sandbox::{
     Agent, AgentLogEntry, AgentLogKind, AgentOrigin, AgentStatus, AgentStopReason, AgentWorkState,

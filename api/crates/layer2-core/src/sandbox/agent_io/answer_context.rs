@@ -60,12 +60,8 @@ impl AnswerContext {
         else {
             return Err(CommandLedgerError::Invalid);
         };
-        let answer_sequence = sequence
-            .parse::<u64>()
-            .map_err(|_| CommandLedgerError::Invalid)?;
-        if sequence != &answer_sequence.to_string() {
-            return Err(CommandLedgerError::Invalid);
-        }
+        let answer_sequence = cma_sandbox_domain::answer_context::parse_answer_sequence(sequence)
+            .ok_or(CommandLedgerError::Invalid)?;
         let context = Self {
             turn_sequence: *turn_sequence,
             answer_sequence,

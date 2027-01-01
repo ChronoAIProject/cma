@@ -22,7 +22,7 @@ fn same_control_target(previous: &Agent, refreshed: &Agent) -> bool {
         && refreshed.owner == previous.owner
         && refreshed.status == previous.status
         && refreshed.conversation.runtime_generation == previous.conversation.runtime_generation
-        && refreshed.work.operation_fence == previous.work.operation_fence
+        && refreshed.operation_fence() == previous.operation_fence()
 }
 
 impl AgentService {

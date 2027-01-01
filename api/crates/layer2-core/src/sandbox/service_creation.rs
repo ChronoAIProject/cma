@@ -8,7 +8,6 @@ use super::service::{
     policy_error, profile_error, require, store_error, CreateSandbox, SandboxPolicy,
     SandboxService, SandboxServiceError,
 };
-use super::service_admission::{exact_name, requested_name};
 use super::service_trust::{
     foreign_workspace_setups, validate_sandbox_profile, validate_sandbox_revision,
 };
@@ -20,6 +19,19 @@ use super::{
     InitialServiceConnection, Sandbox, SandboxCredentialSource, SandboxCredentialState,
     SandboxLimits, SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState,
 };
+
+fn exact_name(name: String) -> Result<String, SandboxServiceError> {
+    cma_sandbox_domain::sandbox::service_admission::exact_name(name)
+        .map_err(|_| SandboxServiceError::InvalidName)
+}
+
+fn requested_name(
+    name: Option<String>,
+    profile_name: &str,
+) -> Result<SandboxAdmissionName, SandboxServiceError> {
+    cma_sandbox_domain::sandbox::service_admission::requested_name(name, profile_name)
+        .map_err(|_| SandboxServiceError::InvalidName)
+}
 
 struct ResolvedProfile {
     name: String,
@@ -99,7 +111,7 @@ impl SandboxService {
     ) -> Result<Option<Sandbox>, SandboxServiceError> {
         require(caller, Capability::UseOwnSandboxes)?;
         require(caller, Capability::CreateSandbox)?;
-        request.origin.validate()?;
+        super::service::validate_origin(&request.origin)?;
         if !matches!(request.origin, SandboxOrigin::Lifecycle { .. }) {
             return Err(SandboxServiceError::InvalidOrigin);
         }
@@ -169,7 +181,7 @@ impl SandboxService {
         creation_fence: Option<CreationFence>,
     ) -> Result<Sandbox, SandboxServiceError> {
         require(caller, Capability::CreateSandbox)?;
-        request.origin.validate()?;
+        super::service::validate_origin(&request.origin)?;
         if request.origin != SandboxOrigin::Manual {
             return Err(SandboxServiceError::InvalidOrigin);
         }
@@ -199,7 +211,7 @@ impl SandboxService {
         request: CreateSandbox,
     ) -> Result<Sandbox, SandboxServiceError> {
         require_launch(caller, authority)?;
-        request.origin.validate()?;
+        super::service::validate_origin(&request.origin)?;
         let SandboxOrigin::Trigger { .. } = &request.origin else {
             return Err(SandboxServiceError::InvalidOrigin);
         };

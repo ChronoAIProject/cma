@@ -9,6 +9,7 @@ use crate::sandbox::store::{
     SandboxMaintenanceApplication, SandboxMaintenanceOutcome, SandboxMaintenanceStore,
 };
 use crate::sandbox::{Agent, Sandbox, SandboxAgentActivity, SandboxStatus};
+use cma_sandbox_domain::store::{check_retained_entry, history_fault_error, RetainedStream};
 
 #[async_trait]
 impl SandboxMaintenanceStore for InMemorySandboxStore {
@@ -23,25 +24,7 @@ impl SandboxMaintenanceStore for InMemorySandboxStore {
         &self,
         request: &PageRequest,
     ) -> Result<Page<SandboxId>, SandboxStoreError> {
-        let values = self
-            .lock()
-            .sandboxes
-            .iter()
-            .filter(|(_, sandbox)| {
-                matches!(
-                    sandbox.status,
-                    SandboxStatus::Active | SandboxStatus::Paused
-                )
-            })
-            .map(|(stored_id, sandbox)| {
-                if stored_id != &sandbox.id {
-                    return Err(SandboxStoreError::Corrupt(
-                        "stored Sandbox key disagrees with its identity".into(),
-                    ));
-                }
-                Ok((sandbox.id.to_string(), sandbox.id.clone()))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let values = self.lock().domain.sandbox_maintenance_values()?;
         page(values, request)
     }
 
@@ -52,6 +35,7 @@ impl SandboxMaintenanceStore for InMemorySandboxStore {
         validate_inactivity_pause_request(&request)?;
         let mut state = self.lock();
         let current = state
+            .domain
             .sandboxes
             .get(&request.sandbox_id)
             .cloned()
@@ -123,6 +107,7 @@ impl SandboxMaintenanceStore for InMemorySandboxStore {
         validate_inactivity_pause_request(&request)?;
         let state = self.lock();
         let current = state
+            .domain
             .sandboxes
             .get(&request.sandbox_id)
             .cloned()
@@ -182,6 +167,7 @@ impl SandboxMaintenanceStore for InMemorySandboxStore {
     ) -> Result<Sandbox, SandboxStoreError> {
         let mut state = self.lock();
         let current = state
+            .domain
             .sandboxes
             .get(&sandbox_id)
             .cloned()
@@ -202,7 +188,7 @@ impl SandboxMaintenanceStore for InMemorySandboxStore {
         next.updated_at = now_rfc3339();
         next.validate()
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        state.sandboxes.insert(sandbox_id, next.clone());
+        state.domain.sandboxes.insert(sandbox_id, next.clone());
         Ok(next)
     }
 
@@ -213,13 +199,14 @@ impl SandboxMaintenanceStore for InMemorySandboxStore {
         validate_image_rotation_request(&request)?;
         let mut state = self.lock();
         let current = state
+            .domain
             .sandboxes
             .get(&request.sandbox_id)
             .cloned()
             .ok_or(SandboxStoreError::NotFound)?;
         let agents = sandbox_agents(&state, &current.id)?;
         if state
-            .workspaces
+            .domain.workspaces
             .values()
             .any(|workspace| workspace.sandbox_id == current.id && !workspace.work_is_settled())
         {
@@ -252,7 +239,7 @@ fn inactivity_work_busy(
         return Ok(true);
     }
     let workspace_busy = state
-        .workspaces
+        .domain.workspaces
         .values()
         .any(|workspace| workspace.sandbox_id == sandbox.id && !workspace.work_is_settled());
     if workspace_busy
@@ -260,13 +247,8 @@ fn inactivity_work_busy(
     {
         return Ok(workspace_busy);
     }
-    let observed = crate::seconds_from_rfc3339(observed_at).ok_or(
-        SandboxStoreError::InvalidTransaction("sandbox session observation is invalid"),
-    )?;
-    Ok(state.sandbox_sessions.iter().any(|((id, _), expires_at)| {
-        id == &sandbox.id
-            && crate::seconds_from_rfc3339(expires_at).is_some_and(|expires| expires > observed)
-    }) || crate::sandbox::has_open_desktop_session(&sandbox.id))
+    Ok(state.domain.observe_open_sandbox_session(&sandbox.id, observed_at)?
+        || crate::sandbox::has_open_desktop_session(&sandbox.id))
 }
 
 pub(super) fn live_agent_activities(
@@ -274,13 +256,7 @@ pub(super) fn live_agent_activities(
     sandbox_id: &SandboxId,
     observed_at: &str,
 ) -> Result<Vec<SandboxAgentActivity>, SandboxStoreError> {
-    let observed = crate::seconds_from_rfc3339(observed_at).ok_or(
-        SandboxStoreError::InvalidTransaction("sandbox session observation is invalid"),
-    )?;
-    let open_session = state.sandbox_sessions.iter().any(|((id, _), expires_at)| {
-        id == sandbox_id
-            && crate::seconds_from_rfc3339(expires_at).is_some_and(|expires| expires > observed)
-    });
+    let open_session = state.domain.observe_open_sandbox_session(sandbox_id, observed_at)?;
     sandbox_agents(state, sandbox_id)?
         .into_iter()
         .filter(|agent| agent.status.is_live())
@@ -308,17 +284,9 @@ pub(super) fn sandbox_agents(
     sandbox_id: &SandboxId,
 ) -> Result<Vec<Agent>, SandboxStoreError> {
     state
-        .agents
-        .iter()
-        .filter(|(_, agent)| &agent.sandbox_id == sandbox_id)
-        .map(|(stored_id, agent)| {
-            if stored_id != &agent.id {
-                return Err(SandboxStoreError::Corrupt(
-                    "stored Agent key disagrees with its identity".into(),
-                ));
-            }
-            Ok(agent.clone())
-        })
+        .domain
+        .sandbox_agent_rows(sandbox_id)
+        .map(|row| row.map(|(_, agent)| agent.clone()))
         .collect()
 }
 
@@ -326,22 +294,17 @@ fn newest_agent_log<'a>(
     state: &'a State,
     agent: &Agent,
 ) -> Result<Option<&'a AgentLogEntry>, SandboxStoreError> {
-    let Some(entries) = state.agent_logs.get(&agent.id) else {
+    let Some(entries) = state.domain.agent_logs.get(&agent.id) else {
         return Ok(None);
     };
     for (index, entry) in entries.iter().enumerate() {
-        let expected = u64::try_from(index)
-            .map_err(|_| SandboxStoreError::SequenceConflict)?
-            .checked_add(1)
-            .ok_or(SandboxStoreError::SequenceConflict)?;
-        if entry.seq != expected {
-            return Err(SandboxStoreError::SequenceConflict);
-        }
-        if entry.agent_id != agent.id {
-            return Err(SandboxStoreError::Corrupt(
-                "stored Agent log disagrees with its Agent".into(),
-            ));
-        }
+        check_retained_entry(
+            RetainedStream::AgentMaintenance,
+            u64::try_from(index).ok(),
+            entry.seq,
+            agent.id.as_str(),
+            entry.agent_id.as_str(),
+        ).map_err(history_fault_error)?;
     }
     Ok(entries.last())
 }
@@ -364,7 +327,7 @@ pub(super) fn persist_application(
     let mut candidate = state.clone();
     let id = sandbox.id.clone();
     save_record!(
-        candidate,
+        candidate.domain,
         sandboxes,
         id.clone(),
         expected_revision,
@@ -403,24 +366,20 @@ pub(super) fn validate_event_stream(
     sandbox_id: &SandboxId,
 ) -> Result<(), SandboxStoreError> {
     for (index, event) in state
+        .domain
         .sandbox_events
         .get(sandbox_id)
         .into_iter()
         .flatten()
         .enumerate()
     {
-        let expected = u64::try_from(index)
-            .map_err(|_| SandboxStoreError::SequenceConflict)?
-            .checked_add(1)
-            .ok_or(SandboxStoreError::SequenceConflict)?;
-        if event.seq != expected {
-            return Err(SandboxStoreError::SequenceConflict);
-        }
-        if &event.sandbox_id != sandbox_id {
-            return Err(SandboxStoreError::Corrupt(
-                "stored Sandbox event disagrees with its Sandbox".into(),
-            ));
-        }
+        check_retained_entry(
+            RetainedStream::SandboxMaintenance,
+            u64::try_from(index).ok(),
+            event.seq,
+            sandbox_id.as_str(),
+            event.sandbox_id.as_str(),
+        ).map_err(history_fault_error)?;
     }
     Ok(())
 }
@@ -432,7 +391,7 @@ fn agentless_idle(
 ) -> Result<bool, SandboxStoreError> {
     let agents = sandbox_agents(state, &sandbox.id)?;
     let workspaces: Vec<_> = state
-        .workspaces
+        .domain.workspaces
         .values()
         .filter(|workspace| workspace.sandbox_id == sandbox.id)
         .cloned()

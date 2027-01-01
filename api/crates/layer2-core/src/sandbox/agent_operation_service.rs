@@ -51,9 +51,7 @@ pub enum AgentMessageOutcome {
     Queued { agent: Agent, sequence: u64 },
 }
 
-#[path = "agent_operation_error.rs"]
-mod error;
-pub use error::AgentOperationError;
+pub use cma_sandbox_domain::agent_operation_error::AgentOperationError;
 
 #[derive(Clone)]
 pub struct AgentOperationService {
@@ -354,7 +352,7 @@ impl AgentOperationService {
 
     /// A Stop cannot reach a turn whose send is unclear, and it is not claimed
     /// while that lasts. Ask for the runtime's own answer, which can end it.
-    // formal: core — Pass on a hint for an unclear send. The durable records decide the check. | sandbox::store::open_send_rules::AgentOperationDelivery::send_state
+    // formal: core — Pass on a hint for an unclear send. The durable records decide the check. | cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery::send_state
     pub fn request_send_proof(&self, agent: &Agent) {
         let Some(send) = &agent.conversation.operation else {
             return;
@@ -365,7 +363,7 @@ impl AgentOperationService {
     }
 
     /// The ledger shows a send without a result. Ask for the runtime's answer.
-    // formal: core — Pass on a hint for an unclear send. The durable records decide the check. | sandbox::store::open_send_rules::AgentOperationDelivery::send_state
+    // formal: core — Pass on a hint for an unclear send. The durable records decide the check. | cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery::send_state
     pub fn request_command_proof(&self, command: &super::agent_io::AdmittedAgentCommand) {
         let Some(observed) = &command.work.observation else {
             return;

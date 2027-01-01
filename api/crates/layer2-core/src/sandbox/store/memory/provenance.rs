@@ -1,3 +1,4 @@
+use crate::sandbox::AgentCreationProvenanceExt;
 use super::*;
 use crate::sandbox::store::{AgentProvenanceSnapshot, AgentProvenanceStore};
 
@@ -28,8 +29,9 @@ pub(super) fn snapshot(
     })?;
     Ok(AgentProvenanceSnapshot {
         resource,
-        creation: state.agent_creation_provenance.get(id).cloned(),
+        creation: state.domain.agent_creation_provenance.get(id).cloned(),
         first_log: state
+            .domain
             .agent_logs
             .get(id)
             .and_then(|logs| logs.first())
@@ -77,6 +79,7 @@ impl crate::sandbox::store::AgentProvenanceBackfillStore for InMemorySandboxStor
         PageRequest::new(page.limit, page.cursor.clone())?;
         let state = self.lock();
         let mut ids: Vec<_> = state
+            .domain
             .agents
             .keys()
             .filter(|id| {
@@ -105,6 +108,7 @@ impl crate::sandbox::store::AgentProvenanceBackfillStore for InMemorySandboxStor
             return Ok(ProvenanceBackfillOutcome::Retained);
         }
         state
+            .domain
             .agent_creation_provenance
             .insert(id.clone(), provenance);
         Ok(ProvenanceBackfillOutcome::Recorded)

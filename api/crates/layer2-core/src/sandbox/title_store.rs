@@ -11,6 +11,7 @@ use super::{AgentTitle, AgentTitleSource, AgentTitleTranscript, AGENT_TITLE_CLAI
 
 mod memory;
 
+pub use cma_sandbox_domain::title_values::AgentTitleStoreError;
 pub use memory::InMemoryAgentTitleStore;
 
 /// Whether a newly acquired claim may make model calls.
@@ -145,29 +146,6 @@ pub struct StoredAgentTitle {
 pub enum SetAgentTitleOutcome {
     Set,
     AlreadySet,
-}
-
-/// Content-free failures from the durable title boundary.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum AgentTitleStoreError {
-    #[error("agent title record not found")]
-    NotFound,
-    #[error("agent title record already exists")]
-    Duplicate,
-    #[error("invalid agent title claim")]
-    InvalidClaim,
-    #[error("invalid agent title timestamp")]
-    InvalidTimestamp,
-    #[error("agent log sequence would not be gap-free")]
-    SequenceConflict,
-    #[error("agent log capacity exceeded")]
-    AgentLogCapacityExceeded,
-    #[error("invalid agent title page")]
-    InvalidPage,
-    #[error("agent title store unavailable")]
-    Unavailable,
-    #[error("stored agent title data is not usable")]
-    Corrupt,
 }
 
 /// Atomic title discovery, claiming, completion, and user override boundary.

@@ -21,6 +21,23 @@ fn membership(ids: &[&str]) -> Membership {
     }
 }
 
+#[test]
+fn member_claim_needs_live_compatible_nondraining_capacity() {
+    let mut eligible = member("manager");
+    eligible.expires_at_ms = 10;
+    eligible.max_owned_agents = 1;
+    assert!(eligible.can_claim(9));
+    assert!(!eligible.can_claim(10));
+    eligible.owned_agents = 1;
+    assert!(!eligible.can_claim(9));
+    eligible.owned_agents = 0;
+    eligible.draining = true;
+    assert!(!eligible.can_claim(9));
+    eligible.draining = false;
+    eligible.protocol += 1;
+    assert!(!eligible.can_claim(9));
+}
+
 fn winner(store: &MemoryOwnershipStore, parent: &SandboxId, membership: &Membership) -> String {
     store
         .preferred_member(parent, membership)

@@ -1,3 +1,4 @@
+use crate::sandbox::SandboxInterruptionCause;
 use super::*;
 use crate::sandbox::lifecycle_test_support::{agent, NOW};
 use crate::sandbox::runtime_update_test_support::native;
@@ -6,6 +7,7 @@ use crate::sandbox::{
     AgentOperationIntent, AgentOperationRecord, SandboxRotationIdentity,
     SandboxUnpublishedRecoveryQuiescence, SandboxWorkState, TypedFailure,
 };
+use crate::AgentId;
 
 #[path = "unpublished_recovery_lifecycle_tests.rs"]
 mod lifecycle;
@@ -472,7 +474,14 @@ fn no_agent_recovery_accepts_verified_home_without_a_live_supervisor() {
 
 fn stalled_revival() -> SandboxUnpublishedRecoverySnapshot {
     let mut sandbox = native();
-    sandbox.recover_runtime_loss(&[], true, NOW.into()).unwrap();
+    sandbox
+        .recover_runtime_loss_with_cause(
+            &[],
+            true,
+            SandboxInterruptionCause::RuntimeUnavailable,
+            NOW.into(),
+        )
+        .unwrap();
     let lease = sandbox.in_flight_operation().unwrap().clone();
     sandbox
         .verify_revive_home(sandbox.retained_home_recovery().unwrap(), &lease)
@@ -488,4 +497,66 @@ fn stalled_revival() -> SandboxUnpublishedRecoverySnapshot {
         agents: vec![],
         workspaces: vec![],
     }
+}
+
+#[test]
+fn generic_recovery_save_refuses_a_nested_provider_plan_difference() {
+    let mut retained = admitted();
+    let recovery = retained.lifecycle.unpublished_recovery.as_mut().unwrap();
+    recovery.proof.provider_plan = serde_json::json!({
+        "inspection": {"steps": [{"method": "graceful", "evidence": [1, 2]}]}
+    });
+    recovery.proof.provider_plan_sha256 =
+        SandboxUnpublishedRecoveryProof::provider_plan_digest(&recovery.proof.provider_plan).unwrap();
+    assert_eq!(retained.validate_unpublished_recovery_save(&retained), Ok(()));
+
+    let mut changed = retained.clone();
+    changed
+        .lifecycle
+        .unpublished_recovery
+        .as_mut()
+        .unwrap()
+        .proof
+        .provider_plan["inspection"]["steps"][0]["evidence"][1] = serde_json::json!(3);
+    assert_eq!(
+        retained.validate_unpublished_recovery_save(&changed),
+        Err(crate::sandbox::SandboxModelError::invalid_value(
+            "sandbox.unpublished_runtime_recovery.quiescence",
+        )),
+    );
+}
+
+#[test]
+fn recovery_receipt_scan_at_the_supported_agent_limit() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    let limit = crate::sandbox::store::MAX_SANDBOX_LIFECYCLE_AGENTS;
+    let mut sandbox = admitted();
+    let recovery = sandbox.lifecycle.unpublished_recovery.as_mut().unwrap();
+    let prefix = "r".repeat(508);
+    recovery.proof.conversations = (0..limit)
+        .map(|index| SandboxRecoveryConversationProof {
+            agent_id: AgentId(format!("agt_fixture_{index:03}")),
+            conversation_id: format!("{prefix}{index:04}"),
+            history_sha256: "a".repeat(64),
+        })
+        .collect();
+    let mut receipt = quiescence(&sandbox);
+    receipt.conversations.reverse();
+    let recovery = sandbox.lifecycle.unpublished_recovery.as_ref().unwrap();
+
+    const SAMPLES: u32 = 32;
+    let start = Instant::now();
+    for _ in 0..SAMPLES {
+        assert_eq!(black_box(recovery).validate_receipt(black_box(&receipt)), Ok(()));
+    }
+    let elapsed = start.elapsed();
+    eprintln!(
+        "recovery receipt scan: {limit} rows, {SAMPLES} validations, {:?} mean",
+        elapsed / SAMPLES,
+    );
+
+    receipt.conversations[limit - 1].conversation_id.push('x');
+    assert!(recovery.validate_receipt(&receipt).is_err());
 }

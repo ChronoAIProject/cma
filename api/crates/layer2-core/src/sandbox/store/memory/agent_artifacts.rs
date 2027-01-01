@@ -1,3 +1,5 @@
+use cma_documents::agent_artifact_admission::has_artifact_capacity;
+
 use super::*;
 use crate::resource_access::{ResourceAccessError, ResourceAccessStoreError};
 use crate::sandbox::agent_artifacts::*;
@@ -32,7 +34,7 @@ impl AgentArtifactStore for InMemorySandboxStore {
             .values()
             .filter(|value| value.binding.agent_id == request.record().binding.agent_id)
             .count();
-        if count >= MAX_AGENT_ARTIFACTS {
+        if !has_artifact_capacity(count as u64) {
             return Err(ResourceAccessStoreError::Capacity.into());
         }
         request.record().content()?;

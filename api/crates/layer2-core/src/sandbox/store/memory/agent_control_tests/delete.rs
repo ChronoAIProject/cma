@@ -263,6 +263,7 @@ async fn agent_control_delete_keeps_logs_through_scheduling_and_terminal_publica
     assert_eq!(store.agent_log(&claimed.id, 0, 10).await.unwrap().len(), 1);
     assert!(!store
         .lock()
+        .domain
         .agent_delete_witnesses
         .contains_key(&claimed.id));
     store.commit_agent_delete(mutation, &receipt).unwrap();
@@ -273,8 +274,8 @@ async fn agent_control_delete_keeps_logs_through_scheduling_and_terminal_publica
     assert_eq!(logs[1].kind, AgentLogKind::Deleted);
     {
         let state = store.lock();
-        let tree = &state.worktrees[&deleted.worktree_id];
-        let witness = &state.agent_delete_witnesses[&deleted.id];
+        let tree = &state.domain.worktrees[&deleted.worktree_id];
+        let witness = &state.domain.agent_delete_witnesses[&deleted.id];
         assert_eq!(tree.status, WorktreeStatus::Removed);
         assert_eq!(&witness.lease, claimed.operation_lease().unwrap());
         assert_eq!(witness.agent_revision, deleted.revision);

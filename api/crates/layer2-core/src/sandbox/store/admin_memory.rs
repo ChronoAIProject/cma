@@ -15,6 +15,7 @@ fn runtime_matches(sandbox: &Sandbox, expected: &str) -> bool {
 
 fn live_agent_count(state: &State, sandbox_id: &SandboxId) -> u64 {
     state
+        .domain
         .agents
         .values()
         .filter(|agent| &agent.sandbox_id == sandbox_id && agent.status != AgentStatus::Deleted)
@@ -25,7 +26,7 @@ fn live_agent_count(state: &State, sandbox_id: &SandboxId) -> u64 {
 impl SandboxAdminStore for InMemorySandboxStore {
     async fn sandbox_overview(&self) -> Result<crate::sandbox::SandboxOverview, SandboxStoreError> {
         let mut counts = crate::sandbox::SandboxOverview::default();
-        for sandbox in self.lock().sandboxes.values() {
+        for sandbox in self.lock().domain.sandboxes.values() {
             counts.include(sandbox.status, 1)?;
         }
         Ok(counts)
@@ -37,6 +38,7 @@ impl SandboxAdminStore for InMemorySandboxStore {
     ) -> Result<Page<SandboxAdminSummary>, SandboxStoreError> {
         let state = self.lock();
         let values = state
+            .domain
             .sandboxes
             .values()
             .filter(|sandbox| {
@@ -71,17 +73,18 @@ impl SandboxAdminStore for InMemorySandboxStore {
         id: &SandboxId,
     ) -> Result<Option<SandboxAdminView>, SandboxStoreError> {
         let state = self.lock();
-        let Some(sandbox) = state.sandboxes.get(id).cloned() else {
+        let Some(sandbox) = state.domain.sandboxes.get(id).cloned() else {
             return Ok(None);
         };
         let mut workspaces: Vec<_> = state
-            .workspaces
+            .domain.workspaces
             .values()
             .filter(|workspace| &workspace.sandbox_id == id)
             .map(WorkspaceAdminSummary::from)
             .collect();
         workspaces.sort_by(|left, right| left.id.as_str().cmp(right.id.as_str()));
         let mut agents: Vec<_> = state
+            .domain
             .agents
             .values()
             .filter(|agent| &agent.sandbox_id == id)
@@ -101,7 +104,7 @@ impl SandboxAdminStore for InMemorySandboxStore {
         after: u64,
         limit: u16,
     ) -> Result<Vec<SandboxEvent>, SandboxStoreError> {
-        if !self.lock().sandboxes.contains_key(id) {
+        if !self.lock().domain.sandboxes.contains_key(id) {
             return Err(SandboxStoreError::NotFound);
         }
         <Self as SandboxEventStore>::sandbox_events(self, id, after, limit).await

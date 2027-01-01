@@ -120,7 +120,7 @@ async fn queued_interrupt_replaces_an_edited_source_with_one_prioritized_success
     assert_eq!(result.pair.message.receipt.agent_order, 5);
     assert_eq!(result.pair.control.record.receipt.agent_order, 4);
     let state = store.lock();
-    assert_eq!(state.agents[&agent.id], agent);
+    assert_eq!(state.domain.agents[&agent.id], agent);
     assert_eq!(
         state.agent_commands[&active.receipt.envelope.command_id],
         active
@@ -141,7 +141,7 @@ async fn queued_interrupt_replays_after_the_turn_changes_under_current_authority
         .unwrap();
     {
         let mut state = store.lock();
-        let current = state.agents.get_mut(&agent.id).unwrap();
+        let current = state.domain.agents.get_mut(&agent.id).unwrap();
         current.revision += 1;
         current.conversation.active_turn = Some(40);
         let target = state
@@ -281,7 +281,7 @@ async fn queued_interrupt_keeps_only_one_priority_successor_and_leaves_other_inp
     assert_eq!(interrupt.receipt, first.pair.control.record.receipt);
     {
         let mut state = store.lock();
-        let current = state.agents.get_mut(&agent.id).unwrap();
+        let current = state.domain.agents.get_mut(&agent.id).unwrap();
         current.status = crate::sandbox::AgentStatus::Ready;
         current.conversation.active_turn = None;
         let control = state

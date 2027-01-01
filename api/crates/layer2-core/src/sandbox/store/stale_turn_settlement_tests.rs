@@ -1,4 +1,5 @@
 use super::*;
+use crate::sandbox::AgentUpdateOutcomeExt;
 use crate::sandbox::agent_io::AgentCommandPolicy as _;
 use crate::{
     ids::{

@@ -111,7 +111,7 @@ pub fn bind_command_dispatch(
     let previous_task = &current.conversation.observations.task_acceptance;
     let task = if let Some(intent) = effective.task_acceptance() {
         Some(
-            crate::sandbox::task_acceptance::TaskAcceptance::bind(
+            crate::sandbox::task_acceptance::bind_task_acceptance(
                 previous_task.as_ref(),
                 intent,
                 &claim.command_id,

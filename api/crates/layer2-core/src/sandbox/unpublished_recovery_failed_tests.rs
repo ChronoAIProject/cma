@@ -1,3 +1,4 @@
+use crate::sandbox::WorkspaceScheduling as _;
 use super::*;
 use crate::sandbox::runtime_update_lifecycle_tests::successor;
 use crate::sandbox::{lifecycle::MajorOpKind, next_replacement_runtime_generation};

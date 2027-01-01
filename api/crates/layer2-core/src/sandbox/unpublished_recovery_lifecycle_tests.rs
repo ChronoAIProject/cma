@@ -1,3 +1,4 @@
+use crate::sandbox::SandboxInterruptionCause;
 use super::*;
 use crate::sandbox::lifecycle::OpExecPhase;
 use crate::sandbox::runtime_update_lifecycle_tests::successor;
@@ -218,7 +219,12 @@ fn lost_replacement_preserves_incident_bound_and_recovers_without_reusing_old_qu
     assert!(value.lifecycle.unpublished_recovery_attempted);
     let original_agents = snapshot(true).agents;
     value
-        .recover_runtime_loss(&original_agents, true, NOW.into())
+        .recover_runtime_loss_with_cause(
+            &original_agents,
+            true,
+            SandboxInterruptionCause::RuntimeUnavailable,
+            NOW.into(),
+        )
         .unwrap();
     assert!(value.lifecycle.unpublished_recovery.is_none());
     assert!(value.lifecycle.unpublished_recovery_attempted);

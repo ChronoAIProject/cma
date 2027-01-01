@@ -177,7 +177,7 @@ async fn sandbox_controls_worker_connection_failure_is_typed_and_preserves_targe
             result: Err(failure),
             revoke: None,
         });
-        let before = f.store.lock().sandboxes.clone();
+        let before = f.store.lock().domain.sandboxes.clone();
         let worker = SandboxControlWorker::new(
             f.store.clone(),
             f.access.clone(),
@@ -201,7 +201,7 @@ async fn sandbox_controls_worker_connection_failure_is_typed_and_preserves_targe
             assert_eq!(stored, record);
         }
         assert_eq!(actor.calls.load(Ordering::SeqCst), 2);
-        assert_eq!(f.store.lock().sandboxes, before);
+        assert_eq!(f.store.lock().domain.sandboxes, before);
     }
 }
 

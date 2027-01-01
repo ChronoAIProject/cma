@@ -1,3 +1,4 @@
+use crate::sandbox::AgentBootstrapPolicy as _;
 use crate::sandbox::agent_io::ExternalEventContinuationPolicy as _;
 use async_trait::async_trait;
 
@@ -24,6 +25,7 @@ pub(super) fn settle_workspace_delete_commands(
     at: &str,
 ) -> Result<(), SandboxStoreError> {
     let current = state
+        .domain
         .agents
         .get(&agent.id)
         .ok_or(SandboxStoreError::NotFound)?;
@@ -50,7 +52,11 @@ pub(super) fn settle_workspace_delete_commands(
     {
         return Err(SandboxStoreError::Conflict);
     }
-    let tail = state.agent_logs.get(&agent.id).and_then(|log| log.last());
+    let tail = state
+        .domain
+        .agent_logs
+        .get(&agent.id)
+        .and_then(|log| log.last());
     if tail.map_or(0, |entry| entry.seq) != cutoff
         || tail.is_some_and(|entry| entry.agent_id != agent.id)
         || cutoff < current.conversation.last_seq
@@ -401,10 +407,12 @@ pub(super) fn reserve(
         }
     }
     let agent = state
+        .domain
         .agents
         .get(&request.envelope.agent_id)
         .ok_or(CommandLedgerError::NotFound)?;
     let parent = state
+        .domain
         .sandboxes
         .get(&agent.sandbox_id)
         .ok_or(CommandLedgerError::NotFound)?;
@@ -419,7 +427,7 @@ pub(super) fn reserve(
     }
     if agent.bootstrap_operation(parent).is_some()
         && state
-            .workspaces
+            .domain.workspaces
             .get(&agent.workspace_id)
             .is_none_or(|workspace| agent.bootstrap_lineage(parent, workspace).is_none())
     {
@@ -454,6 +462,7 @@ pub(super) fn reserve(
             return Err(CommandLedgerError::NotAdmissible);
         }
         let entries = state
+            .domain
             .agent_logs
             .get(&agent.id)
             .map(Vec::as_slice)

@@ -22,37 +22,7 @@ pub use attachment::AgentLiveInterruption;
 pub(crate) const LIVE_BUFFER_FRAGMENTS: usize = 256;
 const LIVE_FRAGMENT_BYTES: usize = 16 * 1024;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum AgentLiveFragmentKind {
-    Message,
-    Thought,
-}
-
-#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct AgentLiveFragment {
-    pub agent_id: AgentId,
-    pub runtime_generation: u64,
-    pub turn_sequence: u64,
-    pub after_seq: u64,
-    pub message_id: String,
-    pub kind: AgentLiveFragmentKind,
-    pub delta: String,
-}
-
-impl std::fmt::Debug for AgentLiveFragment {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("AgentLiveFragment")
-            .field("agent_id", &self.agent_id)
-            .field("runtime_generation", &self.runtime_generation)
-            .field("turn_sequence", &self.turn_sequence)
-            .field("after_seq", &self.after_seq)
-            .field("message_id", &self.message_id)
-            .field("kind", &self.kind)
-            .field("delta_bytes", &self.delta.len())
-            .finish()
-    }
-}
+pub use cma_sandbox_domain::live_fragment_records::{AgentLiveFragment, AgentLiveFragmentKind};
 
 /// A live-only lane; lag requires replaying the canonical durable transcript.
 pub struct AgentLiveSubscription {

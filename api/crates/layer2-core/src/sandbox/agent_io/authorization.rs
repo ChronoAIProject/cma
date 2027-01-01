@@ -117,15 +117,7 @@ pub trait AgentCommandAdmissionAuthority: Send + Sync {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum CommandAuthorizationError {
-    #[error("refresh the sign-in before submitting a command")]
-    RenewalRequired,
-    #[error("the authority that admitted this command is no longer available")]
-    Revoked,
-    #[error("current command authority could not be verified")]
-    Unavailable,
-}
+pub use cma_sandbox_domain::agent_access_records::CommandAuthorizationError;
 
 /// Only one of these actions can be taken in a single worker attempt.
 pub enum QueuedCommandAuthorization {

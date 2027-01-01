@@ -496,6 +496,7 @@ items = [
     "agent_output_index::AgentOutputRecord::agent_id",
     "agent_output_index::AgentOutputRecord::output",
     "agent_output_index::AgentOutputRecord::sequence",
+    "agent_output_index::recorded_output_call",
     "agent_output_index::AgentOutputRefusal",
     "agent_output_index::AgentOutputRefusal::CountOverflow",
     "agent_output_index::AgentOutputRefusal::Counters",

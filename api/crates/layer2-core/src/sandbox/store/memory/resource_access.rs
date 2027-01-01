@@ -21,7 +21,7 @@ impl ResourceAccessStore for InMemorySandboxStore {
         crate::sandbox::store::PageRequest::new(query.page.limit, query.page.cursor.clone())
             .map_err(|_| ResourceAccessStoreError::Invalid)?;
         let state = self.lock();
-        let mut candidates: Vec<_> = state.sandboxes.values().filter(|sandbox| {
+        let mut candidates: Vec<_> = state.domain.sandboxes.values().filter(|sandbox| {
             if !query.matches_status(sandbox.status)
                 || query.page.cursor.as_deref().is_some_and(|id| sandbox.id.as_str() <= id) {
                 return false;
@@ -62,7 +62,7 @@ impl ResourceAccessStore for InMemorySandboxStore {
         crate::sandbox::store::PageRequest::new(query.page.limit, query.page.cursor.clone())
             .map_err(|_| ResourceAccessStoreError::Invalid)?;
         let state = self.lock();
-        let mut candidates: Vec<_> = state.sandboxes.values().filter(|sandbox| {
+        let mut candidates: Vec<_> = state.domain.sandboxes.values().filter(|sandbox| {
             query.matches_status(sandbox.status)
                 && query.page.cursor.as_deref().is_none_or(|cursor| sandbox.id.as_str() > cursor)
                 && state.resource_shares.values().any(|receipt| {
@@ -116,8 +116,8 @@ pub(super) fn organization_agent_snapshots(
 ) -> Result<Vec<ResourceAccessSnapshot>, ResourceAccessStoreError> {
     crate::sandbox::store::PageRequest::new(page.limit, page.cursor.clone())
         .map_err(|_| ResourceAccessStoreError::Invalid)?;
-    let mut candidates: Vec<_> = state.agents.values().filter(|agent| {
-            if !query.matches(agent)
+    let mut candidates: Vec<_> = state.domain.agents.values().filter(|agent| {
+            if !query.matches(&agent.sandbox_id, &agent.workspace_id, agent.status)
                 || page.cursor.as_deref().is_some_and(|cursor| agent.id.as_str() <= cursor)
             {
                 return false;
@@ -169,6 +169,7 @@ pub(super) fn snapshot(
     let worktree = match target {
         ResourceTarget::Worktree { worktree_id } => Some(
             state
+                .domain
                 .worktrees
                 .get(worktree_id)
                 .cloned()
@@ -176,6 +177,7 @@ pub(super) fn snapshot(
         ),
         ResourceTarget::Agent { .. } => Some(
             state
+                .domain
                 .worktrees
                 .get(&agent.as_ref().ok_or(corrupt.clone())?.worktree_id)
                 .cloned()
@@ -186,14 +188,14 @@ pub(super) fn snapshot(
     let workspace = match target {
         ResourceTarget::Workspace { workspace_id } => Some(
             state
-                .workspaces
+                .domain.workspaces
                 .get(workspace_id)
                 .cloned()
                 .ok_or(absent.clone())?,
         ),
         ResourceTarget::Worktree { .. } | ResourceTarget::Agent { .. } => Some(
             state
-                .workspaces
+                .domain.workspaces
                 .get(&worktree.as_ref().ok_or(corrupt.clone())?.workspace_id)
                 .cloned()
                 .ok_or(corrupt.clone())?,
@@ -208,7 +210,7 @@ pub(super) fn snapshot(
             .sandbox_id
             .clone(),
     };
-    let sandbox = state.sandboxes.get(&sandbox_id).cloned().ok_or({
+    let sandbox = state.domain.sandboxes.get(&sandbox_id).cloned().ok_or({
         if matches!(target, ResourceTarget::Sandbox { .. }) {
             absent
         } else {
@@ -230,6 +232,7 @@ pub(super) fn snapshot(
         {
             lineage.validate_worktree_agent(
                 state
+                    .domain
                     .agents
                     .get(id)
                     .ok_or(ResourceAccessStoreError::Corrupt)?,

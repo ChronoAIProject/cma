@@ -268,3 +268,62 @@ async fn reconciliation_owner_page_rechecks_expiry_and_local_slots() {
     let replacement = coordinator.acquire(&expiring).await.unwrap().unwrap();
     assert_eq!(replacement.token.epoch, 2);
 }
+
+#[tokio::test(start_paused = true)]
+async fn reconciliation_owner_page_consumes_the_first_row_even_if_refused() {
+    let coordinator = start(Arc::new(MemoryOwnershipStore::default()), "manager").await;
+    let live = AgentId("live".into());
+    let local = AgentId("local".into());
+    let empty = AgentId("empty".into());
+    let zero_epoch = AgentId("zero-epoch".into());
+    let wrong_protocol = AgentId("wrong-protocol".into());
+    let absent = AgentId("absent".into());
+    let outside = AgentId("outside".into());
+    let row = |id: &AgentId, member: &str, epoch, protocol, remaining_ms| ReconciliationOwner {
+        token: OwnershipToken {
+            agent_id: id.clone(),
+            instance_id: member.into(),
+            epoch,
+            protocol,
+        },
+        remaining_ms,
+    };
+    let queried_at = tokio::time::Instant::now();
+    let mut observed = coordinator
+        .observe_page_owners(
+            [&live, &local, &empty, &zero_epoch, &wrong_protocol, &absent],
+            Some((
+                queried_at,
+                vec![
+                    row(&live, "peer", 1, PROTOCOL_VERSION, 10),
+                    row(&live, "peer", 2, PROTOCOL_VERSION, 1900),
+                    row(&local, "manager", 1, PROTOCOL_VERSION, 300),
+                    row(&local, "peer", 2, PROTOCOL_VERSION, 300),
+                    row(&empty, "", 1, PROTOCOL_VERSION, 300),
+                    row(&zero_epoch, "peer", 0, PROTOCOL_VERSION, 300),
+                    row(&wrong_protocol, "peer", 1, PROTOCOL_VERSION + 1, 300),
+                    row(&outside, "peer", 1, PROTOCOL_VERSION, 300),
+                ],
+            )),
+        )
+        .await;
+    assert!(observed.unowned.iter().eq([&absent]));
+    assert_eq!(
+        coordinator.foreign_reconciliation_defer_until(&mut observed, &live),
+        Some(queried_at + Duration::from_millis(10))
+    );
+    for id in [
+        &live,
+        &local,
+        &empty,
+        &zero_epoch,
+        &wrong_protocol,
+        &absent,
+        &outside,
+    ] {
+        assert_eq!(
+            coordinator.foreign_reconciliation_defer_until(&mut observed, id),
+            None
+        );
+    }
+}

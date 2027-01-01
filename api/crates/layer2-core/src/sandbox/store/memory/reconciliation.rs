@@ -1,4 +1,5 @@
 use super::*;
+use cma_sandbox_domain::store::{check_retained_entry, history_fault_error, RetainedStream};
 
 use crate::agent_ownership::{ScopedCursor, WorkScope};
 use crate::sandbox::lifecycle::MajorOpKind;
@@ -43,6 +44,7 @@ impl InMemorySandboxStore {
     ) -> Result<Page<Sandbox>, SandboxStoreError> {
         let values = self
             .lock()
+            .domain
             .sandboxes
             .iter()
             .filter(|(key, _)| {
@@ -74,24 +76,24 @@ impl InMemorySandboxStore {
         validate_sandbox_runtime_loss_request(&request)?;
         let mut state = self.lock();
         let current = state
+            .domain
             .sandboxes
             .get(&request.sandbox_id)
             .ok_or(SandboxStoreError::NotFound)?;
         let mut agents = state
-            .agents
-            .iter()
-            .filter(|(_, agent)| agent.sandbox_id == current.id)
-            .map(|(key, agent)| {
-                if key != &agent.id {
-                    return Err(SandboxStoreError::Corrupt(
-                        "stored Agent key disagrees with its identity".into(),
-                    ));
-                }
-                let logs = state.agent_logs.get(key).map_or(&[][..], Vec::as_slice);
+            .domain
+            .sandbox_agent_rows(&current.id)
+            .map(|row| {
+                let (key, agent) = row?;
+                let logs = state
+                    .domain
+                    .agent_logs
+                    .get(key)
+                    .map_or(&[][..], Vec::as_slice);
                 validate_log_stream(key, logs)?;
                 Ok((agent.clone(), logs.last().map_or(0, |entry| entry.seq)))
             })
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, SandboxStoreError>>()?;
         agents.sort_by(|(left, _), (right, _)| left.id.cmp(&right.id));
         let mutation = match apply_sandbox_runtime_loss(current, &agents, &request)? {
             SandboxRuntimeLossApplication::Complete(outcome) => return Ok(outcome),
@@ -102,13 +104,13 @@ impl InMemorySandboxStore {
         for change in mutation.agents {
             let id = change.agent.id.clone();
             save_record!(
-                candidate,
+                candidate.domain,
                 agents,
                 id.clone(),
                 change.expected_revision,
                 change.agent
             )?;
-            let log = candidate.agent_logs.entry(id.clone()).or_default();
+            let log = candidate.domain.agent_logs.entry(id.clone()).or_default();
             let mut sequence = change.expected_last_seq;
             for kind in change.logs {
                 sequence = sequence
@@ -130,13 +132,14 @@ impl InMemorySandboxStore {
                 .filter(|lease| lease.op_kind == MajorOpKind::ReviveSandbox)
                 .ok_or_else(|| SandboxStoreError::Corrupt("recovery operation is absent".into()))?;
             candidate
+                .domain
                 .runtime_loss_images
                 .insert(id.clone(), (operation.op_id.clone(), image));
         } else {
-            candidate.runtime_loss_images.remove(&id);
+            candidate.domain.runtime_loss_images.remove(&id);
         }
         save_record!(
-            candidate,
+            candidate.domain,
             sandboxes,
             id.clone(),
             mutation.expected_revision,
@@ -152,18 +155,13 @@ impl InMemorySandboxStore {
 
 fn validate_log_stream(id: &AgentId, logs: &[AgentLogEntry]) -> Result<(), SandboxStoreError> {
     for (index, entry) in logs.iter().enumerate() {
-        if entry.agent_id != *id {
-            return Err(SandboxStoreError::Corrupt(
-                "stored Agent log disagrees with its Agent".into(),
-            ));
-        }
-        let expected = u64::try_from(index)
-            .map_err(|_| SandboxStoreError::SequenceConflict)?
-            .checked_add(1)
-            .ok_or(SandboxStoreError::SequenceConflict)?;
-        if entry.seq != expected {
-            return Err(SandboxStoreError::SequenceConflict);
-        }
+        check_retained_entry(
+            RetainedStream::AgentReconciliation,
+            u64::try_from(index).ok(),
+            entry.seq,
+            id.as_str(),
+            entry.agent_id.as_str(),
+        ).map_err(history_fault_error)?;
     }
     Ok(())
 }

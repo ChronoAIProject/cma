@@ -91,6 +91,7 @@ fn counters_saturate_and_logs_exclude_parent_span_fields() {
     assert_eq!(logs.lines().count(), 2);
     for label in [
         "cma_dependency_failures_total",
+        "layer2_core::dependency_diagnostics",
         "file_content",
         "runtime_ledger_hold",
         "failures_total=1",

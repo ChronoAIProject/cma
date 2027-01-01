@@ -129,7 +129,7 @@ async fn exercise(reopen: bool) {
     for (_, id) in &owners[..100] {
         assert_eq!(state.retained_reopen_receipts.contains_key(id), reopen);
         assert_eq!(
-            state.sandbox_events.get(id).map_or(0, Vec::len),
+            state.domain.sandbox_events.get(id).map_or(0, Vec::len),
             usize::from(reopen)
         );
     }
@@ -212,7 +212,7 @@ async fn stalled_assessment_and_reopen_leave_other_owners_free_to_finish() {
     assert_eq!(write(1).await.unwrap(), accepted);
     assert_eq!(evidence.entered.load(Ordering::SeqCst), attempts);
     assert_eq!(
-        store.lock().sandbox_events.get(&owners[1].1).unwrap().len(),
+        store.lock().domain.sandbox_events.get(&owners[1].1).unwrap().len(),
         1
     );
     assert_eq!(store.lock().retained_reopen_receipts.len(), 50);

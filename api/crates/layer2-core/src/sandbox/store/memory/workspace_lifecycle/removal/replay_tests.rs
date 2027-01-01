@@ -248,7 +248,7 @@ async fn verify_paused_removal_replay(case: ReplayCase) {
     if case == ReplayCase::MissingPauseFence {
         paused.hydrate_operation_lease(None);
         let mut state = store.lock();
-        state.sandboxes.insert(paused.id.clone(), paused.clone());
+        state.domain.sandboxes.insert(paused.id.clone(), paused.clone());
         assert_eq!(paused.workspace_offline_pause_fence(), None);
     }
     if case == ReplayCase::CorruptLineage {
@@ -260,7 +260,7 @@ async fn verify_paused_removal_replay(case: ReplayCase) {
     let events = store.sandbox_events(&parent.id, 0, 20).await.unwrap();
     let child_history = child
         .as_ref()
-        .map(|agent| store.lock().agent_logs.get(&agent.id).cloned());
+        .map(|agent| store.lock().domain.agent_logs.get(&agent.id).cloned());
     if case.finishes() {
         let removed = remove()
             .await
@@ -341,13 +341,13 @@ async fn verify_paused_removal_replay(case: ReplayCase) {
     {
         let state = store.lock();
         if let Some(child) = &child {
-            assert_eq!(state.agents.get(&child.id), Some(child));
+            assert_eq!(state.domain.agents.get(&child.id), Some(child));
             assert_eq!(
-                Some(state.agent_logs.get(&child.id).cloned()),
+                Some(state.domain.agent_logs.get(&child.id).cloned()),
                 child_history
             );
         }
-        assert_eq!(state.sandboxes.get(&paused.id), Some(&paused));
+        assert_eq!(state.domain.sandboxes.get(&paused.id), Some(&paused));
         let after = &state.workspace_effects[&workspace.id];
         assert_eq!(after.lease, before.lease);
         assert_eq!(after.originating_fence, before.originating_fence);

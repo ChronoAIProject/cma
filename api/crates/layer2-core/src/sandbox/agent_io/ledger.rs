@@ -1,6 +1,8 @@
 //! Durable reservation port. A reservation stores input and its response
 //! identity together; it grants no permission to dispatch the runtime input.
 
+use crate::sandbox::AgentBootstrapPolicy as _;
+use crate::sandbox::agent_io::AdmissionIntegrity as _;
 use cma_sandbox_domain::command_ledger::{replay_decision, ReplayDecision, ReplayIdentity};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -314,7 +316,7 @@ pub fn validate_command_reservation(
             .command
             .task_acceptance()
             .is_some_and(|intent| {
-                !super::super::task_acceptance::task_acceptance_eligible(
+                !crate::sandbox::task_acceptance::task_acceptance_eligible(
                     intent,
                     agent.conversation.observations.task_acceptance.as_ref(),
                 )

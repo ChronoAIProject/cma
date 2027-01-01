@@ -50,7 +50,7 @@ fn declaration() -> TaskAcceptanceIntent {
 }
 
 fn bind() -> TaskAcceptance {
-    TaskAcceptance::bind(
+    crate::sandbox::task_acceptance::bind_task_acceptance(
         None,
         &declaration(),
         &AgentCommandId("cmd_exact".into()),
@@ -201,10 +201,10 @@ fn task_acceptance_preserves_execution_failures_and_allows_one_explicit_retry() 
             },
         };
         let command = AgentCommandId("cmd_retry".into());
-        let resumed = TaskAcceptance::bind(Some(&task), &intent, &command, TURN + 8).unwrap();
+        let resumed = crate::sandbox::task_acceptance::bind_task_acceptance(Some(&task), &intent, &command, TURN + 8).unwrap();
         assert_eq!(resumed.task_id, task.task_id);
         assert_eq!(resumed.summary().unconfirmed_outputs, vec![required_file()]);
-        assert!(TaskAcceptance::bind(Some(&resumed), &intent, &command, TURN + 9).is_err());
+        assert!(crate::sandbox::task_acceptance::bind_task_acceptance(Some(&resumed), &intent, &command, TURN + 9).is_err());
     }
 }
 

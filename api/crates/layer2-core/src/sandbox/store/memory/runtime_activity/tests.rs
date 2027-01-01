@@ -19,7 +19,7 @@ fn parked_failed_update_can_earn_fresh_proof_but_pending_update_cannot() {
     let at_ms = i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000;
     // Projection unit fixture: model transitions construct authority, without
     // using a generic persistence API to bypass store admission.
-    store.lock().sandboxes.insert(id.clone(), sandbox.clone());
+    store.lock().domain.sandboxes.insert(id.clone(), sandbox.clone());
     assert!(store
         .runtime_activity_quiet_proof_fixture(&id, at_ms)
         .is_err());
@@ -41,7 +41,7 @@ fn parked_failed_update_can_earn_fresh_proof_but_pending_update_cannot() {
     sandbox
         .transition(SandboxStatus::Active, NOW.into(), None)
         .unwrap();
-    store.lock().sandboxes.insert(id.clone(), sandbox.clone());
+    store.lock().domain.sandboxes.insert(id.clone(), sandbox.clone());
     let proof = store
         .runtime_activity_quiet_proof_fixture(&id, at_ms)
         .unwrap();
@@ -61,7 +61,7 @@ fn parked_failed_update_can_earn_fresh_proof_but_pending_update_cannot() {
     sandbox
         .begin_image_rotation("image-other".into(), NOW.into(), next)
         .unwrap();
-    store.lock().sandboxes.insert(id.clone(), sandbox);
+    store.lock().domain.sandboxes.insert(id.clone(), sandbox);
     assert!(validate_in_memory(&store.lock(), &id, &proof, at_ms).is_err());
     assert!(store
         .runtime_activity_quiet_proof_fixture(&id, at_ms)
@@ -73,15 +73,15 @@ fn memory_snapshot_refuses_stale_revision_and_current_session() {
     let sandbox = crate::sandbox::runtime_update_test_support::native();
     let id = sandbox.id.clone();
     let store = InMemorySandboxStore::default();
-    store.lock().sandboxes.insert(id.clone(), sandbox);
+    store.lock().domain.sandboxes.insert(id.clone(), sandbox);
     let at_ms = i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000;
     let proof = store
         .runtime_activity_quiet_proof_fixture(&id, at_ms)
         .unwrap();
     validate_in_memory(&store.lock(), &id, &proof, at_ms).unwrap();
-    store.lock().sandboxes.get_mut(&id).unwrap().revision += 1;
+    store.lock().domain.sandboxes.get_mut(&id).unwrap().revision += 1;
     assert!(validate_in_memory(&store.lock(), &id, &proof, at_ms).is_err());
-    store.lock().sandbox_sessions.insert(
+    store.lock().domain.sandbox_sessions.insert(
         (id.clone(), "fixture-session".into()),
         "2026-09-05T01:00:00Z".into(),
     );

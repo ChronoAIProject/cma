@@ -16,7 +16,7 @@ pub use auto_pause_operator::{
     AutoPauseBatch, AutoPauseSandboxRefusal, SandboxAutoPauseService, AUTO_PAUSE_BATCH_LIMIT,
     AUTO_PAUSE_MAX_BATCH,
 };
-mod agent;
+use cma_sandbox_domain::agent;
 pub mod agent_access;
 pub mod agent_access_catalog;
 pub mod agent_access_tool;
@@ -30,7 +30,12 @@ pub mod agent_filesystem;
 pub mod agent_io;
 pub mod agent_live_skills;
 mod agent_managed_context;
-mod agent_operation;
+mod agent_operation {
+    pub use cma_sandbox_domain::agent_operation::{
+        AgentApprovalDecision, AgentOperationDelivery, AgentOperationFailure, AgentOperationIntent,
+        AgentOperationKind, AgentOperationRecord,
+    };
+}
 pub mod agent_output_index {
     #[cfg(test)]
     use super::{AgentLogEntry, AgentLogKind};
@@ -42,6 +47,8 @@ pub mod agent_output_index {
         AgentTextOutputTotals, AgentToolOutputState, AgentTurnOutputIndex,
     };
 
+    pub use cma_conversation_domain::agent_output_index::recorded_output_call;
+
     #[cfg(test)]
     mod tests;
 }
@@ -49,11 +56,11 @@ mod agent_preferences;
 mod agent_settings;
 pub mod desktop_creation;
 pub mod prompt_start_rules;
-mod retained_operation_recovery;
+use cma_sandbox_domain::retained_operation_recovery;
 pub mod task_acceptance;
 #[cfg(test)]
 mod task_acceptance_tests;
-pub mod task_experience;
+pub use cma_sandbox_domain::task_experience;
 pub mod task_template;
 pub use agent_preferences::{AgentInstructionPolicy, AgentPreferences, AgentPreferencesUpdate};
 mod agent_settings_authority;
@@ -92,12 +99,11 @@ pub use agent_reads_transcript::{
 pub use agent_transcript_window::AgentTranscriptWindow;
 mod agent_runtime;
 mod agent_service;
-mod agent_work;
+use cma_sandbox_domain::{agent_skill_records, agent_work, worktree_recovery_records};
 mod agent_worktree_recovery;
 pub mod answer_deliverables;
-mod owner_agent_restart;
 pub use agent_service::{AgentRestartControl, AgentRestartObservation, AgentRestartService};
-pub mod work_retry;
+pub use cma_sandbox_domain::work_retry;
 pub use agent_worktree_recovery::{
     plan_agent_worktree_recovery, worktree_add_cleanup_debt, AgentWorktreeRecovery,
     AgentWorktreeRecoveryContext, AgentWorktreeRecoveryMutation,
@@ -105,7 +111,7 @@ pub use agent_worktree_recovery::{
 mod background_checkpoint;
 pub mod binding;
 pub mod channel_usage;
-mod checkpoint;
+mod checkpoint_cadence;
 mod checkpoint_capture;
 pub mod colors;
 pub mod control;
@@ -126,18 +132,53 @@ mod conversation_fold_support;
 mod conversation_record_observation;
 mod conversation_recorder;
 pub use conversation_record_observation::{observe_agent_output, AgentOutputCategory};
-mod creation_admission;
 pub mod ledger_census;
-pub mod ledger_collection_artifact;
+pub use cma_sandbox_domain::sandbox::ledger_collection_artifact;
 pub mod ledger_maintenance;
-mod ledger_retirement;
-mod lifecycle_bootstrap;
+mod lifecycle_bootstrap {
+    use super::{Agent, Sandbox, Workspace};
+
+    pub(super) use cma_sandbox_domain::sandbox::lifecycle_bootstrap::bootstrap_workspace;
+
+    pub trait AgentBootstrapPolicy {
+        fn bootstrap_operation<'a>(&'a self, parent: &Sandbox) -> Option<&'a str>;
+        fn bootstrap_lineage<'a>(&'a self, parent: &Sandbox, workspace: &Workspace) -> Option<&'a str>;
+        fn prepared_creation_lineage<'a>(
+            &'a self,
+            parent: &Sandbox,
+            workspace: &Workspace,
+        ) -> Option<&'a str>;
+    }
+
+    impl AgentBootstrapPolicy for Agent {
+        fn bootstrap_operation<'a>(&'a self, parent: &Sandbox) -> Option<&'a str> {
+            self.lifecycle_bootstrap_operation(parent)
+        }
+
+        fn bootstrap_lineage<'a>(&'a self, parent: &Sandbox, workspace: &Workspace) -> Option<&'a str> {
+            self.lifecycle_bootstrap_lineage(parent, workspace)
+        }
+
+        fn prepared_creation_lineage<'a>(
+            &'a self,
+            parent: &Sandbox,
+            workspace: &Workspace,
+        ) -> Option<&'a str> {
+            self.prepared_lifecycle_creation_lineage(parent, workspace)
+        }
+    }
+
+    #[cfg(test)]
+    mod tests;
+}
 mod provenance;
 mod provenance_inventory;
 mod provenance_service;
 pub mod retirement_archive;
 pub mod reviewed_retirement;
-pub use provenance::{AgentCreationCategory, AgentCreationOrigin, AgentCreationProvenance};
+pub use provenance::{
+    AgentCreationCategory, AgentCreationOrigin, AgentCreationProvenance, AgentCreationProvenanceExt,
+};
 pub use provenance_inventory::{
     AgentProvenanceInventoryQuery, AgentProvenanceInventoryRow, AgentProvenanceInventoryService,
 };
@@ -145,27 +186,27 @@ pub use provenance_service::{
     AgentProvenanceDetails, AgentProvenanceReading, AgentProvenanceService,
 };
 mod binding_creation;
-mod credential;
+use cma_sandbox_domain::credential;
 mod credential_prerequisite;
-mod error;
-mod event;
-mod execution;
-mod failed_provision;
-mod first_message;
+pub use cma_sandbox_domain::SandboxModelError;
+mod event {
+    pub use cma_sandbox_domain::agent_log_records::*;
+    pub use cma_sandbox_domain::sandbox_event::*;
+}
+pub use cma_sandbox_domain::failed_provision_record::SandboxFailedRuntimeProvision;
 mod first_message_dispatch;
 mod first_message_service;
-pub use failed_provision::SandboxFailedRuntimeProvision;
 mod hierarchy;
-mod home;
 pub mod home_backup;
 pub use cma_sandbox_domain::key_expiry::{
     key_expired_for_retirement, retirement_expiry_ceiling_ms,
 };
 pub use cma_sandbox_domain::retirement_expiry_evidence;
-mod home_native;
 pub mod task_activity;
 mod task_status;
-pub use home_native::SandboxNativePool;
+pub type SandboxNativePool = cma_sandbox_domain::home_native::SandboxNativePool<
+    layer3_adapter::agent_sandbox::NativePoolClaimRequest,
+>;
 mod home_recovery;
 mod home_restore;
 pub use home_restore::{
@@ -175,23 +216,23 @@ pub use home_restore::{
 mod idle_evidence;
 mod inactivity;
 pub use idle_evidence::{agentless_idle_refusal, agentless_idle_with_children};
-mod interruption;
 mod launch_recovery;
 mod launch_service;
-pub mod lifecycle;
+pub mod lifecycle {
+    pub use cma_sandbox_domain::lifecycle::*;
+    pub use cma_sandbox_domain::lifecycle::classify_request as admit;
+}
 mod lifecycle_metadata;
 mod lifecycle_result;
 pub use lifecycle_result::{
     runtime_update_parked, SandboxLifecycleAction, SandboxLifecycleAdmission,
     SandboxLifecycleResult, SandboxLifecycleResultState, LIFECYCLE_RESULT_SECONDS,
 };
-mod lifecycle_execution;
-mod lifecycle_execution_support;
+use cma_sandbox_domain::sandbox::lifecycle_execution_support;
 mod lifecycle_service;
-mod lifecycle_service_access;
 mod limits;
 mod pending_approvals;
-mod provision;
+use cma_sandbox_domain::provision;
 mod queued_message;
 mod restored_connection;
 mod retained_admission;
@@ -201,7 +242,15 @@ mod retained_reopen_service;
 #[cfg(test)]
 mod retained_reopen_tests;
 mod retained_suspended_reopen;
-pub mod turn_timeout;
+pub mod turn_timeout {
+    //! Compatibility paths for retained turn timeout records and transactions.
+    mod publication;
+    mod settlement;
+
+    pub use cma_sandbox_domain::turn_timeout::*;
+    pub use publication::validate_ordinary_publication;
+    pub use settlement::TurnTimeoutSettlement;
+}
 pub use retained_reopen::{
     apply_retained_reopen, RetainedReopenAccepted, RetainedReopenHistory, RetainedReopenProof,
     RetainedReopenReceipt, RetainedReopenReplay, RetainedReopenRequest, RetainedReopenSnapshot,
@@ -212,11 +261,10 @@ pub use retained_suspended_reopen::{
     apply_suspended_reopen, RetainedSuspendedReopenProof, RetainedSuspendedReopenReceipt,
     RetainedSuspendedReopenRequest,
 };
-mod revive;
+pub use cma_sandbox_domain::revive::{SandboxReviveCause, SandboxReviveFailureClass};
 mod rotate;
-mod runtime_generation;
+pub use cma_sandbox_domain::runtime_reservation::SandboxRuntimeProvisionReservation;
 mod runtime_health;
-mod runtime_recovery;
 pub use retained_recovery::{
     RetainedRecoveryAssessment, RetainedRecoveryDisposition, RetainedRecoveryError,
     RetainedRecoveryInspector, RetainedRecoveryService, RetainedRecoverySnapshot,
@@ -233,10 +281,8 @@ pub use retained_runtime_transition::{
     next_replacement_runtime_generation, RetainedRuntimePolicyBinding, RetainedRuntimeTransition,
     RetainedRuntimeTransitionRequest,
 };
-mod runtime_image_origin;
-pub use runtime_image_origin::SandboxRuntimeImageOrigin;
+pub use cma_sandbox_domain::retained_runtime_migration::SandboxRuntimeImageOrigin;
 mod runtime_update;
-mod runtime_update_resume;
 pub use runtime_update::{
     runtime_update_agents_are_idle, SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState,
 };
@@ -246,62 +292,60 @@ mod runtime_recovery_agents;
 mod unpublished_recovery;
 mod unpublished_recovery_legacy;
 mod unpublished_recovery_reservation;
-mod unpublished_recovery_state;
-mod unpublished_recovery_transition;
+pub use cma_sandbox_domain::unpublished_recovery_records::{
+    SandboxUnpublishedRecoveryQuiescence, SandboxUnpublishedRecoveryState,
+};
 pub use unpublished_recovery::{
     apply_unpublished_runtime_recovery, SandboxRecoveryConversationProof,
     SandboxUnpublishedRecoveryMutation, SandboxUnpublishedRecoveryProof,
     SandboxUnpublishedRecoveryRequest, SandboxUnpublishedRecoverySnapshot,
     SandboxUnpublishedRecoveryVerifier,
 };
-pub use unpublished_recovery_state::{
-    SandboxUnpublishedRecoveryQuiescence, SandboxUnpublishedRecoveryState,
-};
 mod capacity;
 #[allow(clippy::module_inception)]
 mod sandbox;
 pub use capacity::{OwnerSandboxCapacity, SandboxCapacitySnapshot, SandboxQuotaUsage};
 mod service;
-mod service_access;
 mod service_access_service;
 #[cfg(test)]
 mod service_access_tests;
-mod service_admission;
 mod service_creation;
-mod service_scope;
 #[cfg(test)]
 mod service_scope_tests;
 mod service_trust;
-mod status;
+pub use cma_sandbox_domain::status::{
+    AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus,
+};
 pub mod store;
 mod title;
-mod title_effect;
 mod title_sanitize;
+mod title_effect;
 mod title_service;
 pub use title_effect::{
     AgentTitleEffect, AgentTitleEffectIntent, AgentTitleEffectState, PreparedAgentTitle,
 };
 mod title_store;
 mod warmup;
-mod workspace;
+use cma_sandbox_domain::workspace;
+mod workspace_scheduling;
 #[doc(hidden)]
-mod workspace_prepare_observations;
-mod workspace_prepare_recovery;
+use cma_sandbox_domain::workspace_prepare_observations;
+use cma_sandbox_domain::workspace_prepare_recovery;
+mod workspace_prepare_recovery_policy;
 mod workspace_service;
-mod workspace_work;
 pub use workspace_prepare_observations::{
     WorkspacePrepareObservation, WorkspacePrepareObservations,
 };
 pub use workspace_prepare_recovery::{
     WorkspacePrepareRecovery, WorkspacePrepareRecoveryAttempt, WorkspacePrepareRecoveryCompletion,
 };
-mod worktree;
 pub use admin::{
     AgentAdminSummary, OperatorError, SandboxAdminQuery, SandboxAdminStore, SandboxAdminSummary,
     SandboxAdminView, SandboxOperatorService, SandboxOverview, SandboxRetirement,
     SandboxRetirementResult, StoredSandboxRetirement, WorkspaceAdminSummary,
 };
 pub use agent::{Agent, AgentOrigin, AgentStopReason, ConversationState};
+pub use lifecycle_bootstrap::AgentBootstrapPolicy;
 pub use agent_context::{
     AgentContextDefaults, AgentContextError, AgentContextOverrides, AgentContextService,
     AGENT_CONTEXT_ADMISSION_BOUND,
@@ -343,16 +387,17 @@ pub use background_checkpoint::{
     SandboxBackgroundCheckpoint, SandboxBackgroundCheckpointPlan,
     SandboxBackgroundCheckpointProgress,
 };
-pub use checkpoint::{
+pub use checkpoint_cadence::{
     sandbox_checkpoint_due, sandbox_checkpoint_due_with_interval, SandboxCheckpointConversation,
     SandboxCheckpointConversationRef, SandboxCheckpointHistory, SandboxCheckpointPublication,
     SandboxCheckpointRef, MAX_SANDBOX_CONVERSATION_SNAPSHOT_BYTES,
     SANDBOX_CHECKPOINT_INTERVAL_SECONDS,
 };
 pub use checkpoint_capture::{SandboxCheckpointCapture, SandboxCheckpointCapturePhase};
+pub use conversation_fold::AgentOutputCapture;
 pub use conversation::{
     AgentConversationError, AgentMessageAssembly, AgentOutputCommit, AgentUpdateOutcome,
-    AgentUpdateRecorder, MAX_DURABLE_AGENT_MESSAGE_BYTES,
+    AgentUpdateOutcomeExt, AgentUpdateRecorder, MAX_DURABLE_AGENT_MESSAGE_BYTES,
 };
 pub use conversation_recorder::{
     AgentHeadSubscription, AgentLiveDelivery, AgentLiveError, AgentLiveEvent, AgentLiveFragment,
@@ -363,7 +408,6 @@ pub use credential::{
     InitialServiceConnection, RepositoryCredentialRequirement, SandboxCredentialAuthority,
     SandboxCredentialSource, SandboxCredentialState, SandboxRevokeDebt, SandboxServiceGrant,
     SandboxServiceScopeRevision, SandboxSignInState, ServiceConnectionSelection,
-    SubscriptionDecision,
 };
 pub use credential_prerequisite::{
     FixedSandboxCredentialPrerequisite, SandboxCredentialPrerequisite,
@@ -374,7 +418,7 @@ pub use event::{
     AgentPreparationStage, ExternalApprovalResolution, RecordedToolOutput, SandboxEvent,
     SandboxEventKind,
 };
-pub use first_message::{
+pub use cma_sandbox_domain::first_message::{
     FirstMessageDelivery, FirstMessageFailure, FirstMessagePreparation, FirstMessagePurpose,
     FirstMessageRecord, MAX_FIRST_MESSAGE_BYTES,
 };
@@ -390,7 +434,9 @@ pub use hierarchy::{
     WorkspaceHierarchyReading, WorkspaceHierarchyRecord, WorkspaceHierarchySummary,
     WorkspaceHierarchyView, WorktreeHierarchyReading, WorktreeHierarchySummary,
 };
-pub use home::SandboxHome;
+pub type SandboxHome = cma_sandbox_domain::home::SandboxHome<
+    layer3_adapter::agent_sandbox::NativePoolClaimRequest,
+>;
 pub use home_recovery::{SandboxHomeRecovery, SandboxRecoveryPause};
 pub use inactivity::{
     has_open_desktop_session, inactivity_pause_notice, is_inactivity_pause_candidate,
@@ -398,7 +444,7 @@ pub use inactivity::{
     unregister_open_desktop_session, InactivityPauseRefusal, SandboxAgentActivity,
     SandboxAgentLogActivity, PLATFORM_SPEND_PAUSE_NOTICE,
 };
-pub use interruption::{SandboxInterruption, SandboxInterruptionCause};
+pub use cma_sandbox_domain::interruption::{SandboxInterruption, SandboxInterruptionCause};
 pub use lifecycle_metadata::SandboxLifecycleMetadata;
 pub use lifecycle_service::SandboxLifecycleCommandError;
 pub use limits::{enforce_agent_limit, enforce_workspace_limit, SandboxLimitError};
@@ -406,19 +452,16 @@ pub use queued_message::{
     QueuedAgentMessage, QueuedMessageState, MAX_AGENT_MESSAGE_BYTES, MAX_QUEUED_AGENT_MESSAGES,
     QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS,
 };
-pub use revive::{SandboxReviveCause, SandboxReviveFailureClass};
 pub use rotate::{
     image_rotation_required, SandboxRotationAccounting, SandboxRotationAccountingOutcome,
     SandboxRotationAgentIdentity, SandboxRotationIdentity,
 };
-pub use runtime_generation::SandboxRuntimeProvisionReservation;
 pub use sandbox::{RuntimeBinding, Sandbox, SandboxLifecycleBlocker, SandboxLimits, TypedFailure};
 pub use service::{
     CreateSandbox, SandboxOrigin, SandboxPolicy, SandboxPolicySource, SandboxService,
     SandboxServiceError,
 };
 pub(crate) use service_trust::foreign_workspace_setups;
-pub use status::{AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus};
 pub use store::{
     InMemorySandboxStore, Page, PageRequest, SandboxImageRotationRequest,
     SandboxInactivityPauseRequest, SandboxLaunchCommandDisposition, SandboxLaunchCommandOutcome,
@@ -442,14 +485,19 @@ pub use warmup::{
     WarmAgent, WarmSandbox, WarmSandboxPlan, WarmSandboxState, WarmWorkspace, WarmWorkspacePlan,
 };
 pub use workspace::{Workspace, WorkspaceOrigin, WorkspaceSource};
+pub use workspace_scheduling::WorkspaceScheduling;
+pub use workspace_prepare_recovery_policy::WorkspaceRecoveryPolicy;
 pub use workspace_service::{
     CreateInlineWorkspace, CreateWorkspace, InlineWorkspaceSource, WorkspaceService,
     WorkspaceServiceError,
 };
-pub use workspace_work::{WorkspaceWorkLease, WorkspaceWorkState};
-pub use worktree::Worktree;
-pub use {error::SandboxModelError, execution::ProvisioningExecution};
-pub use {pending_approvals::PendingAgentApprovals, provision::*};
+pub use cma_sandbox_domain::workspace_work::{WorkspaceWorkLease, WorkspaceWorkState};
+pub use cma_sandbox_domain::worktree::Worktree;
+pub use cma_sandbox_domain::execution::ProvisioningExecution;
+pub use pending_approvals::PendingAgentApprovals;
+pub use provision::{
+    RetirementAuthorityVersion, RetirementCredentialRecovery, SandboxWorkLease, SandboxWorkState,
+};
 #[cfg(test)]
 mod agent_model_tests;
 #[cfg(test)]
@@ -462,6 +510,8 @@ mod agent_service_tests;
 mod always_on_tests;
 #[cfg(test)]
 mod checkpoint_tests;
+#[cfg(test)]
+mod checkpoint_export_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub mod command_test_support;
 #[cfg(test)]
@@ -478,6 +528,10 @@ mod lifecycle_execution_tests;
 mod lifecycle_service_tests;
 #[cfg(test)]
 pub(crate) mod lifecycle_test_support;
+#[cfg(test)]
+mod home_compatibility_tests;
+#[cfg(test)]
+mod lifecycle_aggregate_tests;
 #[cfg(test)]
 mod lifecycle_tests;
 #[cfg(test)]
@@ -521,3 +575,12 @@ mod title_value_tests;
 mod workspace_service_tests;
 pub use {runtime_capacity::RuntimeCapacityError, task_status::AgentTaskStatus};
 pub mod model_credit;
+
+/// The accepted subscription command, for attribution to its caller. Never stored or serialized.
+#[derive(Clone, Copy, Debug)]
+pub enum SubscriptionDecision {
+    Start,
+    Reconnect,
+    Cancel,
+    Launch,
+}

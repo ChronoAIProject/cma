@@ -1,3 +1,4 @@
+use crate::sandbox::SandboxInterruptionCause;
 use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use super::lifecycle_test_support::{agent, checkpoint, sandbox, NOW};
 use super::runtime_update_test_support::native;
@@ -101,7 +102,14 @@ fn high_water_outlives_lost_runtime_and_absent_high_generation_agents() {
         .record_adopted_runtime_generation(&runtime, 101, LATER.into())
         .unwrap();
     value.lifecycle.checkpoints.latest = Some(checkpoint(1, NOW));
-    value.recover_runtime_loss(&[], true, LATER.into()).unwrap();
+    value
+        .recover_runtime_loss_with_cause(
+            &[],
+            true,
+            SandboxInterruptionCause::RuntimeUnavailable,
+            LATER.into(),
+        )
+        .unwrap();
     assert!(value.runtime.is_none());
     assert_eq!(value.lifecycle.runtime_generation_high_water, 101);
     let lease = revive_lease(&value);

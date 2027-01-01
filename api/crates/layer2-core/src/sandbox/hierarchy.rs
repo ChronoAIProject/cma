@@ -26,44 +26,16 @@ use super::{
     WorktreeStatus,
 };
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct OwnerSandboxQuery {
-    pub status: Option<SandboxStatus>,
-    /// Exclude terminal history before pagination; historical inventory remains the default.
-    pub exclude_retired: bool,
-    pub page: PageRequest,
-}
+pub use cma_sandbox_domain::sandbox::hierarchy_records::{HierarchyCounts, OwnerSandboxQuery};
 
-impl OwnerSandboxQuery {
-    pub fn matches_status(&self, status: SandboxStatus) -> bool {
-        self.status.is_none_or(|expected| status == expected)
-            && (!self.exclude_retired || status != SandboxStatus::Retired)
-    }
-}
+pub type SandboxInventoryRecord = cma_sandbox_domain::sandbox::hierarchy_records::SandboxInventoryRecord<
+    layer3_adapter::agent_sandbox::NativePoolClaimRequest,
+>;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct HierarchyCounts {
-    pub workspaces: u64,
-    pub worktrees: u64,
-    pub agents: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SandboxInventoryRecord {
-    pub sandbox: Sandbox,
-    pub counts: HierarchyCounts,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SandboxHierarchyRecord<A = Agent> {
-    pub sandbox: Sandbox,
-    pub credential_renewal_requires_approval: bool,
-    pub credential_renewal_agent_id: Option<AgentId>,
-    pub workspaces: Vec<Workspace>,
-    pub worktrees: Vec<Worktree>,
-    pub agents: Vec<A>,
-}
+pub type SandboxHierarchyRecord<A = Agent> = cma_sandbox_domain::sandbox::hierarchy_records::SandboxHierarchyRecord<
+    layer3_adapter::agent_sandbox::NativePoolClaimRequest,
+    A,
+>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceHierarchyRecord {

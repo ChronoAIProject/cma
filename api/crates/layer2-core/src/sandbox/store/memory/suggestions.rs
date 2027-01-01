@@ -3,7 +3,7 @@ use crate::sandbox::suggestions::*;
 use crate::sandbox::{agent_io::AnswerContext, AgentReadError};
 
 pub(super) fn enqueue(state: &mut State, id: &AgentId) {
-    let Some(logs) = state.agent_logs.get(id) else {
+    let Some(logs) = state.domain.agent_logs.get(id) else {
         return;
     };
     let Some(AgentLogEntry {
@@ -13,10 +13,10 @@ pub(super) fn enqueue(state: &mut State, id: &AgentId) {
     else {
         return;
     };
-    let Some(agent) = state.agents.get(id) else {
+    let Some(agent) = state.domain.agents.get(id) else {
         return;
     };
-    let Some(sandbox) = state.sandboxes.get(&agent.sandbox_id) else {
+    let Some(sandbox) = state.domain.sandboxes.get(&agent.sandbox_id) else {
         return;
     };
     if *turn_sequence == 0
@@ -97,13 +97,14 @@ impl SuggestionStore for InMemorySandboxStore {
 }
 
 fn current(state: &State, work: &SuggestionWork) -> bool {
-    let Some(agent) = state.agents.get(&work.agent_id) else {
+    let Some(agent) = state.domain.agents.get(&work.agent_id) else {
         return false;
     };
-    let Some(sandbox) = state.sandboxes.get(&agent.sandbox_id) else {
+    let Some(sandbox) = state.domain.sandboxes.get(&agent.sandbox_id) else {
         return false;
     };
     let logs = state
+        .domain
         .agent_logs
         .get(&agent.id)
         .map(Vec::as_slice)

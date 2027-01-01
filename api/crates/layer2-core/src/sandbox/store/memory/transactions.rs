@@ -17,6 +17,7 @@ impl SandboxTransactionStore for InMemorySandboxStore {
         ))?;
         let mut state = self.lock();
         let current = state
+            .domain
             .sandboxes
             .get(&sandbox.id)
             .ok_or(SandboxStoreError::NotFound)?;
@@ -35,7 +36,7 @@ impl SandboxTransactionStore for InMemorySandboxStore {
         next.begin_retirement(requested_at.to_owned(), lease)
             .map_err(|_| SandboxStoreError::Conflict)?;
         let mut candidate = state.clone();
-        candidate.sandboxes.insert(next.id.clone(), next.clone());
+        candidate.domain.sandboxes.insert(next.id.clone(), next.clone());
         append_sandbox_event(
             &mut candidate,
             &next.id,
@@ -123,6 +124,7 @@ impl SandboxTransactionStore for InMemorySandboxStore {
             ))?;
         let mut state = self.lock();
         let current = state
+            .domain
             .sandboxes
             .get(&sandbox.id)
             .ok_or(SandboxStoreError::NotFound)?;
@@ -159,7 +161,7 @@ impl SandboxTransactionStore for InMemorySandboxStore {
             .validate_retirement_archive_successor(&next)
             .map_err(|_| SandboxStoreError::Conflict)?;
         let mut candidate = state.clone();
-        candidate.sandboxes.insert(next.id.clone(), next.clone());
+        candidate.domain.sandboxes.insert(next.id.clone(), next.clone());
         append_sandbox_event(
             &mut candidate,
             &next.id,
@@ -198,8 +200,8 @@ impl InMemorySandboxStore {
                 let sandbox_id = worktree.sandbox_id.clone();
                 let worktree_id = worktree.id.clone();
                 let agent_id = agent.id.clone();
-                create_record!(candidate, worktrees, worktree_id, *worktree)?;
-                create_record!(candidate, agents, agent_id, *agent)?;
+                create_record!(candidate.domain, worktrees, worktree_id, *worktree)?;
+                create_record!(candidate.domain, agents, agent_id, *agent)?;
                 append_sandbox_event(&mut candidate, &sandbox_id, event_at, event)?;
             }
             SandboxTransaction::SaveSandboxAndAppend {
@@ -214,7 +216,7 @@ impl InMemorySandboxStore {
                     command_revival::validate(&mut candidate, proof, &sandbox, &event_at, &event)?;
                 }
                 let id = sandbox.id.clone();
-                if candidate.sandboxes.get(&id).is_some_and(|current| {
+                if candidate.domain.sandboxes.get(&id).is_some_and(|current| {
                     current.owner != sandbox.owner
                         || current
                             .validate_retirement_archive_successor(&sandbox)
@@ -241,7 +243,7 @@ impl InMemorySandboxStore {
                     return Err(SandboxStoreError::Conflict);
                 }
                 save_record!(
-                    candidate,
+                    candidate.domain,
                     sandboxes,
                     id.clone(),
                     expected_revision,
@@ -263,7 +265,7 @@ impl InMemorySandboxStore {
             } => {
                 let id = workspace.id.clone();
                 let sandbox_id = workspace.sandbox_id.clone();
-                if candidate.workspaces.get(&id).is_some_and(|current| {
+                if candidate.domain.workspaces.get(&id).is_some_and(|current| {
                     crate::sandbox::ProvisioningExecution::validate_successor(
                         current.work.execution,
                         workspace.work.execution,
@@ -272,7 +274,7 @@ impl InMemorySandboxStore {
                 }) {
                     return Err(SandboxStoreError::Conflict);
                 }
-                save_record!(candidate, workspaces, id, expected_revision, *workspace)?;
+                save_record!(candidate.domain, workspaces, id, expected_revision, *workspace)?;
                 append_sandbox_event(&mut candidate, &sandbox_id, event_at, event)?;
             }
         }
@@ -282,7 +284,7 @@ impl InMemorySandboxStore {
 }
 
 fn require_current(state: &State, expected: &Sandbox) -> Result<(), SandboxStoreError> {
-    match state.sandboxes.get(&expected.id) {
+    match state.domain.sandboxes.get(&expected.id) {
         Some(current) if current == expected => Ok(()),
         Some(_) => Err(SandboxStoreError::Conflict),
         None => Err(SandboxStoreError::NotFound),
@@ -310,6 +312,7 @@ async fn delayed_operator_retirement_uses_store_clock_and_keeps_event_time() {
         .sandbox;
     store
         .lock()
+        .domain
         .sandboxes
         .insert(parent.id.clone(), parent.clone());
     let requested_at = "2026-01-01T00:00:00Z";
@@ -331,7 +334,7 @@ async fn delayed_operator_retirement_uses_store_clock_and_keeps_event_time() {
     assert_eq!(retired.updated_at, requested_at);
     let state = store.lock();
     assert_eq!(
-        state.sandbox_events[&parent.id][0].appended_at,
+        state.domain.sandbox_events[&parent.id][0].appended_at,
         requested_at
     );
 }
@@ -366,6 +369,7 @@ async fn operator_retirement_preempts_clean_create_and_keeps_reserved_create() {
     });
     store
         .lock()
+        .domain
         .sandboxes
         .insert(parent.id.clone(), reserved.clone());
     let requested_at = "2026-01-01T00:00:00Z";
@@ -377,9 +381,9 @@ async fn operator_retirement_preempts_clean_create_and_keeps_reserved_create() {
     ));
     {
         let mut state = store.lock();
-        assert_eq!(state.sandboxes.get(&parent.id), Some(&reserved));
-        assert!(!state.sandbox_events.contains_key(&parent.id));
-        state.sandboxes.insert(parent.id.clone(), parent.clone());
+        assert_eq!(state.domain.sandboxes.get(&parent.id), Some(&reserved));
+        assert!(!state.domain.sandbox_events.contains_key(&parent.id));
+        state.domain.sandboxes.insert(parent.id.clone(), parent.clone());
     }
     let retired = store
         .admit_operator_retirement(&parent, requested_at)
@@ -387,7 +391,7 @@ async fn operator_retirement_preempts_clean_create_and_keeps_reserved_create() {
         .unwrap();
     assert_eq!(retired.status, SandboxStatus::Retiring);
     assert_eq!(retired.in_flight_operation().unwrap().op_fence, 2);
-    assert_eq!(store.lock().sandbox_events[&parent.id].len(), 1);
+    assert_eq!(store.lock().domain.sandbox_events[&parent.id].len(), 1);
 }
 
 #[cfg(test)]

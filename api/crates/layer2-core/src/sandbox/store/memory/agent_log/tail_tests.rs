@@ -17,7 +17,7 @@ async fn fixture() -> (InMemorySandboxStore, Agent) {
             .unwrap();
     }
     agent.conversation.last_seq = 5;
-    store.lock().agents.insert(agent.id.clone(), agent.clone());
+    store.lock().domain.agents.insert(agent.id.clone(), agent.clone());
     (store, agent)
 }
 
@@ -65,7 +65,7 @@ async fn tail_proof_refuses_corruption_outside_the_requested_page() {
         let (store, agent) = fixture().await;
         {
             let mut state = store.lock();
-            let log = state.agent_logs.get_mut(&agent.id).unwrap();
+            let log = state.domain.agent_logs.get_mut(&agent.id).unwrap();
             match fault {
                 0 => {
                     log.pop();

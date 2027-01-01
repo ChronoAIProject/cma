@@ -181,7 +181,7 @@ async fn maintenance_discovery_and_scheduling_reject_corrupt_sandbox_identity() 
     let store = InMemorySandboxStore::default();
     let key = SandboxId("sbx_stored_key".into());
     let value = stored_sandbox("sbx_embedded_id", "owner-a");
-    store.lock().sandboxes.insert(key.clone(), value);
+    store.lock().domain.sandboxes.insert(key.clone(), value);
 
     assert!(matches!(
         store
@@ -263,21 +263,27 @@ async fn inactivity_pause_uses_every_live_agents_exact_newest_log_and_appends_st
 #[tokio::test]
 async fn inactivity_pause_fails_closed_for_missing_stale_recent_and_partial_evidence() {
     let (missing_store, missing_sandbox, _) = idle_fixture("sbx_missing_log");
-    missing_store.lock().agent_logs.clear();
+    missing_store.lock().domain.agent_logs.clear();
     assert_pause_not_eligible(&missing_store, &missing_sandbox.id).await;
 
     let (partial_store, partial_sandbox, first) = idle_fixture("sbx_partial_set");
     let second = stored_agent(&partial_sandbox, "agt_without_log", "conversation-b", 1);
     partial_store
         .lock()
+        .domain
         .agents
         .insert(second.id.clone(), second);
-    assert!(partial_store.lock().agent_logs.contains_key(&first.id));
+    assert!(partial_store
+        .lock()
+        .domain
+        .agent_logs
+        .contains_key(&first.id));
     assert_pause_not_eligible(&partial_store, &partial_sandbox.id).await;
 
     let (stale_store, stale_sandbox, stale_agent) = idle_fixture("sbx_stale_seq");
     stale_store
         .lock()
+        .domain
         .agents
         .get_mut(&stale_agent.id)
         .unwrap()
@@ -293,6 +299,7 @@ async fn inactivity_pause_fails_closed_for_missing_stale_recent_and_partial_evid
     );
     recent_store
         .lock()
+        .domain
         .agents
         .get_mut(&recent_agent.id)
         .unwrap()
@@ -303,6 +310,7 @@ async fn inactivity_pause_fails_closed_for_missing_stale_recent_and_partial_evid
     let (identity_store, identity_sandbox, identity_agent) = idle_fixture("sbx_partial_identity");
     identity_store
         .lock()
+        .domain
         .agents
         .get_mut(&identity_agent.id)
         .unwrap()
@@ -316,6 +324,7 @@ async fn corrupt_or_missing_inactivity_authority_never_mutates_or_emits() {
     let (stream_store, stream_sandbox, stream_agent) = idle_fixture("sbx_corrupt_log");
     stream_store
         .lock()
+        .domain
         .agent_logs
         .get_mut(&stream_agent.id)
         .unwrap()[0]
@@ -340,6 +349,7 @@ async fn corrupt_or_missing_inactivity_authority_never_mutates_or_emits() {
     let (sandbox_store, corrupt_sandbox, _) = idle_fixture("sbx_corrupt_sandbox");
     sandbox_store
         .lock()
+        .domain
         .sandboxes
         .get_mut(&corrupt_sandbox.id)
         .unwrap()
@@ -608,6 +618,7 @@ async fn corrupt_event_sequence_rolls_back_the_aggregate_and_event_append() {
     };
     store
         .lock()
+        .domain
         .sandbox_events
         .insert(value.id.clone(), vec![corrupt.clone()]);
     let before = store.get_sandbox(&value.id).await.unwrap();
@@ -692,8 +703,8 @@ fn idle_fixture(id: &str) -> (InMemorySandboxStore, Sandbox, Agent) {
     let live = stored_agent(&value, "agt_idle", "conversation-idle", 1);
     {
         let mut state = store.lock();
-        state.sandboxes.insert(value.id.clone(), value.clone());
-        state.agents.insert(live.id.clone(), live.clone());
+        state.domain.sandboxes.insert(value.id.clone(), value.clone());
+        state.domain.agents.insert(live.id.clone(), live.clone());
     }
     insert_logs(&store, &live.id, &[IDLE_AT]);
     (store, value, live)
@@ -745,7 +756,11 @@ fn insert_logs(store: &InMemorySandboxStore, agent_id: &AgentId, timestamps: &[&
             )
         })
         .collect();
-    store.lock().agent_logs.insert(agent_id.clone(), entries);
+    store
+        .lock()
+        .domain
+        .agent_logs
+        .insert(agent_id.clone(), entries);
 }
 
 fn pause_request(sandbox_id: &SandboxId) -> SandboxInactivityPauseRequest {

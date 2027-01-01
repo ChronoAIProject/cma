@@ -1,4 +1,5 @@
-use crate::sandbox::agent_io::AgentCommandPolicy as _;
+use crate::sandbox::agent_io::AgentCommandPolicy;
+use crate::sandbox::AgentUpdateOutcomeExt;
 use super::*;
 use crate::{
     ids::{
@@ -274,7 +275,7 @@ fn turn_timeout_prepare_allows_empty_stale_checkpoint_but_rejects_mismatched_ope
             .into(),
     };
     current.conversation.turn_timeout = Some(
-        TurnTimeout::admit(
+        TurnTimeout::admit_timeout(
             binding,
             "33333333-3333-4333-8333-333333333333".into(),
             TurnTimeoutCause::ServiceDeadline,

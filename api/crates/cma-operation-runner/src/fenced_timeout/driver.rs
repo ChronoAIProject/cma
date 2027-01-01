@@ -351,6 +351,14 @@ pub trait TimeoutError: Error + Send + Sync + 'static {
     fn retained_runtime_unverified() -> Self;
 }
 
+#[cfg(not(verus_keep_ghost))]
+impl TimeoutError for cma_sandbox_domain::store::SandboxStoreError {
+    // formal: no decision — Preserve the store error for an unverified retained runtime.
+    fn retained_runtime_unverified() -> Self {
+        Self::RetainedRuntimeUnverified
+    }
+}
+
 #[async_trait::async_trait]
 pub trait TimeoutPersistence: Send + Sync {
     type Error: TimeoutError;

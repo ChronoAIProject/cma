@@ -246,6 +246,25 @@ async fn recovered_reply_before_at_or_after_old_deadline_cannot_revive_membershi
 }
 
 #[tokio::test(start_paused = true)]
+async fn contained_heartbeat_cannot_overwrite_a_replaced_live_deadline() {
+    let fixture = Fixture::with_policy(0, MaintenancePolicy::ContainFailures).await;
+    let original = Instant::now() + Duration::from_millis(500);
+    *fixture.manager.member_deadline.lock().unwrap() = original;
+    fixture.store.heartbeat_mode.store(12, Ordering::SeqCst);
+    let manager = fixture.manager.clone();
+    let attempt = tokio::spawn(async move { manager.maintain_step().await });
+    fixture.store.entered.notified().await;
+
+    let replacement = original + Duration::from_millis(1);
+    *fixture.manager.member_deadline.lock().unwrap() = replacement;
+    fixture.store.resume.notify_one();
+
+    assert!(matches!(attempt.await.unwrap(), Err(OwnershipError::Stale)));
+    assert_eq!(*fixture.manager.member_deadline.lock().unwrap(), replacement);
+    assert_eq!(fixture.store.heartbeat_starts.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn adoption_stays_closed_until_every_owner_is_normalized() {
     let fixture = Fixture::with_policy(2, MaintenancePolicy::ContainFailures).await;
     fixture.store.gate.store(true, Ordering::SeqCst);

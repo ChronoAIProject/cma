@@ -89,7 +89,7 @@ impl Fixture {
         let store = Arc::new(ready_store(4).await);
         {
             let mut state = store.lock();
-            let root = state.sandboxes.get_mut(&sandbox(4).id).unwrap();
+            let root = state.domain.sandboxes.get_mut(&sandbox(4).id).unwrap();
             let live = crate::sandbox::lifecycle_test_support::sandbox();
             root.runtime = live.runtime;
             root.credential = live.credential;
@@ -200,7 +200,7 @@ async fn sandbox_controls_shared_role_matrix_and_retirement_boundary() {
                         context("recipient").actor
                     );
                     assert_eq!(
-                        f.store.lock().sandboxes[&sandbox(4).id].owner,
+                        f.store.lock().domain.sandboxes[&sandbox(4).id].owner,
                         SubjectId::new("owner")
                     );
                 }
@@ -217,7 +217,7 @@ async fn sandbox_controls_org_admin_can_retire_but_members_and_operators_cannot(
         OrganizationRole::Viewer,
     ] {
         let f = Fixture::new().await;
-        let root = f.store.lock().sandboxes[&sandbox(4).id].clone();
+        let root = f.store.lock().domain.sandboxes[&sandbox(4).id].clone();
         f.store.lock().resource_policies.insert(
             root.id.clone(),
             ResourcePolicyRecord {
@@ -246,7 +246,7 @@ async fn sandbox_controls_org_admin_can_retire_but_members_and_operators_cannot(
                 .await
                 .unwrap();
             assert_eq!(
-                f.store.lock().sandboxes[&sandbox(4).id].status,
+                f.store.lock().domain.sandboxes[&sandbox(4).id].status,
                 SandboxStatus::Retiring
             );
         }
@@ -345,7 +345,7 @@ async fn sandbox_controls_revocation_fences_held_proof_and_hides_receipt() {
         .await
         .is_err());
     assert_eq!(
-        f.store.lock().sandboxes[&sandbox(4).id].status,
+        f.store.lock().domain.sandboxes[&sandbox(4).id].status,
         SandboxStatus::Active
     );
 }
@@ -407,7 +407,7 @@ async fn sandbox_controls_original_membership_and_queue_deadlines_do_not_renew()
         Err(SandboxControlError::Conflict)
     );
     assert_eq!(
-        f.store.lock().sandboxes[&sandbox(4).id].status,
+        f.store.lock().domain.sandboxes[&sandbox(4).id].status,
         SandboxStatus::Active
     );
 }
@@ -427,6 +427,7 @@ async fn sandbox_controls_stale_target_and_terminal_cas_do_not_schedule_effects(
         .unwrap();
     f.store
         .lock()
+        .domain
         .sandboxes
         .get_mut(&sandbox(4).id)
         .unwrap()
@@ -454,7 +455,7 @@ async fn sandbox_controls_stale_target_and_terminal_cas_do_not_schedule_effects(
         .items
         .is_empty());
     assert_eq!(
-        f.store.lock().sandboxes[&sandbox(4).id].status,
+        f.store.lock().domain.sandboxes[&sandbox(4).id].status,
         SandboxStatus::Active
     );
 }
@@ -530,7 +531,7 @@ async fn principal_scoped_pause_replays_original_receipt_across_authorities() {
     let submission = SandboxControlSubmission {
         sandbox_id: sandbox(4).id,
         command: SandboxControl::Pause,
-        expected_revision: f.store.lock().sandboxes[&sandbox(4).id].revision,
+        expected_revision: f.store.lock().domain.sandboxes[&sandbox(4).id].revision,
         idempotency_key: "principal-pause".into(),
     };
     let original = service

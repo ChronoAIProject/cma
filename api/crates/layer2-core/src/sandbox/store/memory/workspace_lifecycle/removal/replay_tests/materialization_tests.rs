@@ -93,6 +93,7 @@ async fn verify_materialization(phase: OpExecPhase) {
                 let mut state = store.lock();
                 state.agent_startup.insert(target.id.clone(), startup);
                 state
+                    .domain
                     .worktrees
                     .insert(checkout.id.clone(), checkout.clone());
             }
@@ -116,6 +117,7 @@ async fn verify_materialization(phase: OpExecPhase) {
             let mut state = store.lock();
             state.agent_startup.insert(target.id.clone(), original);
             state
+                .domain
                 .worktrees
                 .insert(removed_tree.id.clone(), removed_tree.clone());
             let current = &state.workspace_effects[&workspace.id];
@@ -175,12 +177,12 @@ fn snapshot(
     let state = store.lock();
     let agents = [sibling, target];
     Snapshot {
-        workspace: state.workspaces[&workspace.id].clone(),
-        sandbox: state.sandboxes[&parent.id].clone(),
-        agents: agents.map(|agent| state.agents[&agent.id].clone()),
-        trees: agents.map(|agent| state.worktrees[&agent.worktree_id].clone()),
-        logs: agents.map(|agent| state.agent_logs[&agent.id].clone()),
-        events: state.sandbox_events[&parent.id].clone(),
+        workspace: state.domain.workspaces[&workspace.id].clone(),
+        sandbox: state.domain.sandboxes[&parent.id].clone(),
+        agents: agents.map(|agent| state.domain.agents[&agent.id].clone()),
+        trees: agents.map(|agent| state.domain.worktrees[&agent.worktree_id].clone()),
+        logs: agents.map(|agent| state.domain.agent_logs[&agent.id].clone()),
+        events: state.domain.sandbox_events[&parent.id].clone(),
     }
 }
 

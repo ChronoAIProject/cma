@@ -22,6 +22,62 @@ pub trait AgentOutputRecord {
     fn output(&self) -> AgentOutputEvent<'_>;
 }
 
+#[cfg(not(verus_keep_ghost))]
+impl AgentOutputRecord for cma_sandbox_domain::agent_log_records::AgentLogEntry {
+    // formal: no decision — Borrow the Agent identity of this retained row.
+    fn agent_id(&self) -> &AgentId {
+        &self.agent_id
+    }
+
+    // formal: no decision — Read the sequence of this retained row.
+    fn sequence(&self) -> u64 {
+        self.seq
+    }
+
+    // formal: open — Prove the exact projection from each retained log kind to output facts.
+    fn output(&self) -> AgentOutputEvent<'_> {
+        use cma_sandbox_domain::agent_log_records::AgentLogKind;
+
+        match &self.kind {
+            AgentLogKind::TurnStarted { turn_sequence, .. } => AgentOutputEvent::TurnStarted {
+                turn_sequence: *turn_sequence,
+            },
+            AgentLogKind::AgentMessageDelta { offset, content } => AgentOutputEvent::Text {
+                offset: *offset,
+                bytes: content.len(),
+            },
+            AgentLogKind::AgentMessage { content } => AgentOutputEvent::Message {
+                bytes: content.len(),
+            },
+            AgentLogKind::ToolCallStarted {
+                call_id, status, ..
+            } => AgentOutputEvent::ToolStarted { call_id, status },
+            AgentLogKind::ToolCallUpdated {
+                call_id,
+                status,
+                output,
+                ..
+            } => AgentOutputEvent::ToolUpdated {
+                call_id,
+                status,
+                output: output.is_some(),
+            },
+            AgentLogKind::ToolOutputReported { call_id, .. } => {
+                AgentOutputEvent::ToolOutput { call_id }
+            }
+            _ => AgentOutputEvent::Other,
+        }
+    }
+}
+
+#[cfg(not(verus_keep_ghost))]
+// formal: core — Project the exact tool call reference on the recorded output row. | output_change_rules::output_call
+pub fn recorded_output_call(
+    entry: &cma_sandbox_domain::agent_log_records::AgentLogEntry,
+) -> Option<&str> {
+    crate::output_change_rules::output_call(entry.output())
+}
+
 /// The output facts of a log entry. Text and tool payloads appear only as sizes.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
