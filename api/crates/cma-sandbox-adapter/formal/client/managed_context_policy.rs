@@ -161,10 +161,11 @@ pub fn goal_identity_bytes(strict: bool, sandbox: usize, home: usize) {
     let excessive = managed_goal_identity_bytes(true, usize::MAX, 1);
     let soft = managed_goal_identity_bytes(false, usize::MAX, 1);
     let ghost sum = sandbox as int + home as int;
-    assert((!strict && actual == Some(0)
+    let ghost matches_original = (!strict && actual == Some(0)
         || strict && ((sum <= usize::MAX && actual matches Some(bytes) && bytes == sum)
             || (sum > usize::MAX && actual is None)))
-        && admitted == Some(12) && excessive is None && soft == Some(0)); // checks managed_goal_identity_bytes_rule with managed_context_policy::goal_identity_bytes in managed_context_policy::strict_goal_reserves_only_the_two_original_identity_fields
+        && admitted == Some(12) && excessive is None && soft == Some(0);
+    assert(matches_original); // checks managed_goal_identity_bytes_rule with managed_context_policy::goal_identity_bytes in managed_context_policy::strict_goal_reserves_only_the_two_original_identity_fields
 }
 
 pub fn goal_decode_error(strict: bool, error: AdmittedError<u64>) {
@@ -178,14 +179,15 @@ pub fn goal_decode_error(strict: bool, error: AdmittedError<u64>) {
     let ghost wrong_shape = error matches
         AdmittedError::Refused(AdmissionRefusal::InvalidPlan { phase })
         && phase@ == "admitted source JSON"@;
-    assert((if strict && wrong_shape {
+    let ghost matches_original = (if strict && wrong_shape {
         observed matches AdmittedError::Unsupported(message)
             && message@ == "retained native goal state does not permit transport refresh"@
     } else {
         observed == error
     }) && (strict_malformed matches AdmittedError::Unsupported(message)
         && message@ == "retained native goal state does not permit transport refresh"@)
-        && soft_malformed == malformed && original == AdmittedError::Adapter(9u64)); // checks managed_goal_decode_error_rule with managed_context_policy::goal_decode_error in managed_context_policy::only_strict_malformed_source_is_remapped
+        && soft_malformed == malformed && original == AdmittedError::Adapter(9u64);
+    assert(matches_original); // checks managed_goal_decode_error_rule with managed_context_policy::goal_decode_error in managed_context_policy::only_strict_malformed_source_is_remapped
 }
 
 }
