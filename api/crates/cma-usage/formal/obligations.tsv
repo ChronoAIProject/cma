@@ -1026,3 +1026,6 @@ billing_provider_gate::billing_reply_bytes	deciding	statement	Limit the reply in
 billing_provider_gate::billing_claim	deciding	statement	Carry the actual returned claim, empty result or store error.	Actual provider response or recorded pagination input.	proof	billing_claim
 billing_provider_gate::billing_frozen_batch	deciding	statement	Preserve the decoded retained payload and refuse invalid retained bytes.	Actual provider response or recorded pagination input.	proof	billing_frozen_batch
 billing_provider_gate::billing_worker_schedule	deciding	statement	Keep the original independent worker selection and registration order.	Actual provider response or recorded pagination input.	proof	billing_worker_schedule
+billing_store_rules::billing_claim_write	deciding	statement	Require exactly one matching row in the actual write reply.	Actual provider response or recorded pagination input.	proof	billing_claim_write
+billing_store_rules::billing_finish	deciding	statement	Clear retained uncertainty only on delivery success, otherwise carry the new failure.	Actual provider response or recorded pagination input.	proof	billing_finish
+billing_store_rules::billing_begin	deciding	statement	Record uncertainty on begin-send and keep ordinary renewal unchanged.	Actual provider response or recorded pagination input.	proof	billing_begin

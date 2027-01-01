@@ -9,6 +9,7 @@ mod export_worker_roster;
 mod billing_lease_boundary;
 #[cfg(feature = "reporting")]
 mod billing_exporter_boundary;
+mod billing_storage_boundary;
 mod report_owner_names;
 use cma_usage::{
     admission::{AdmissionCause, AdmissionRefusal},

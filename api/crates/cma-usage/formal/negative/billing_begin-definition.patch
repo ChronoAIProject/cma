@@ -1,0 +1,5 @@
+--- a/src/billing_store_rules_spec.rs
++++ b/src/billing_store_rules_spec.rs
+@@ -18,1 +18,1 @@
+-        Some(value) => sending && value@ == "provider_outcome_unknown"@,
++        Some(value) => value@ == "provider_outcome_unknown"@,

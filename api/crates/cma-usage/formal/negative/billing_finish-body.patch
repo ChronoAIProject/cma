@@ -1,0 +1,5 @@
+--- a/src/billing_store_rules.rs
++++ b/src/billing_store_rules.rs
+@@ -30,1 +30,1 @@
+-            delivered: false,
++            delivered: true,

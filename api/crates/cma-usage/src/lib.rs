@@ -273,6 +273,9 @@ pub mod billing_lease_rules;
 #[cfg(feature = "reporting")]
 pub mod billing_exporter;
 pub mod billing_provider_gate;
+pub mod billing_store_rules;
+#[cfg(feature = "reporting")]
+pub mod billing_storage;
 #[cfg(feature = "reporting")]
 pub mod nyxid_http;
 pub mod nyxid_pagination_rules;

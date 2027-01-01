@@ -1,0 +1,5 @@
+--- a/src/billing_store_rules.rs
++++ b/src/billing_store_rules.rs
+@@ -10,1 +10,1 @@
+-    matched == 1
++    matched > 0
