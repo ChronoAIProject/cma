@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_executor_rules_spec.rs
++++ b/src/store/account_erasure/retirement_executor_rules_spec.rs
+@@ -32,3 +32,3 @@
+ ) -> bool {
+-    found <==> exists|index: int| 0 <= index < candidates.len() && retire_observation_equal(expected, &candidates[index])
++    found ==> exists|index: int| 0 <= index < candidates.len() && retire_observation_equal(expected, &candidates[index])
+ }

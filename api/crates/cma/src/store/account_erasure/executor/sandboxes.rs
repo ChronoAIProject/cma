@@ -1,4 +1,8 @@
 //! RetireSandboxes and ReleaseHomes: the owner's native Retire and its finality.
+use super::super::retirement_executor_rules::{
+    retains_retire_observation, retirement_outcome, retirement_step, RetireObservation,
+    RetirementAdmission, RetirementOutcome, RetirementState, RetirementStep,
+};
 use super::*;
 use layer2_core::ids::SandboxId;
 use layer2_core::sandbox::store::SandboxTransactionStore as _;
@@ -7,58 +11,78 @@ use layer2_core::sandbox::{Sandbox, SandboxStatus, SandboxStoreError};
 /// Whether the Sandbox is Retired. Otherwise the owner Retire (deterministic
 /// owner/Sandbox key, replayed and woken) is admitted and the caller waits; a
 /// busy or conflicting lifecycle only defers the account.
+// formal: core — Credit retirement only after the checked exhausted-retry and lifecycle decision. | Sandbox store | A missing admission triggers a fresh owner census and the exact observed identity is checked before resolving the admission. | store::account_erasure::retirement_executor_rules::retirement_step
 pub(super) async fn retired(
     executor: &ErasureExecutor,
     sandbox: &Sandbox,
 ) -> Result<bool, ErasureFailure> {
-    if sandbox.retirement_retry_exhausted() {
-        return Err(ErasureFailure::Blocked {
+    let state = match sandbox.status {
+        SandboxStatus::Retired => RetirementState::Retired,
+        SandboxStatus::Retiring => RetirementState::Retiring,
+        _ => RetirementState::Other,
+    };
+    match retirement_step(sandbox.retirement_retry_exhausted(), state) {
+        RetirementStep::Failed => Err(ErasureFailure::Blocked {
             reason: ErasureBlock::SandboxRetirementFailed {
                 sandbox_id: sandbox.id.to_string(),
             },
-        });
-    }
-    match sandbox.status {
-        SandboxStatus::Retired => Ok(true),
+        }),
+        RetirementStep::Complete => Ok(true),
         // The lifecycle worker owns an admitted Retire through finality.
-        SandboxStatus::Retiring => Ok(false),
-        _ => {
+        RetirementStep::Wait => Ok(false),
+        RetirementStep::Admit => {
             let now = layer2_core::now_rfc3339();
             let admission = executor.sandboxes.retire_owned_sandbox(sandbox, &now).await;
-            if matches!(admission, Err(SandboxStoreError::NotFound))
-                && !owner_sandboxes(executor, &sandbox.owner)
-                    .await?
+            let same_observation = if matches!(admission, Err(SandboxStoreError::NotFound)) {
+                let current = owner_sandboxes(executor, &sandbox.owner).await?;
+                let observed: Vec<_> = current
                     .iter()
-                    .any(|current| {
-                        current.owner == sandbox.owner
-                            && current.id == sandbox.id
-                            && current.revision == sandbox.revision
+                    .map(|row| RetireObservation {
+                        owner: row.owner.as_str(),
+                        sandbox: row.id.as_str(),
+                        revision: row.revision,
                     })
-            {
-                // The enumerated observation is stale. Resume with a fresh census
-                // before either erasure step credits finality.
-                return Ok(false);
-            }
-            retirement_admission(&sandbox.id, admission)
+                    .collect();
+                Some(retains_retire_observation(
+                    RetireObservation {
+                        owner: sandbox.owner.as_str(),
+                        sandbox: sandbox.id.as_str(),
+                        revision: sandbox.revision,
+                    },
+                    &observed,
+                ))
+            } else {
+                None
+            };
+            retirement_admission(&sandbox.id, admission, same_observation)
         }
     }
 }
 
+// formal: core — Return the checked retirement waiting, retry or block result. | Sandbox store | Preserve the original error category, fresh census observation and Sandbox identifier through the rule. | store::account_erasure::retirement_executor_rules::retirement_outcome
 fn retirement_admission(
     sandbox: &SandboxId,
     admission: Result<Sandbox, SandboxStoreError>,
+    same_observation: Option<bool>,
 ) -> Result<bool, ErasureFailure> {
-    match admission {
-        Ok(_) | Err(SandboxStoreError::Conflict | SandboxStoreError::LifecycleBusy { .. }) => {
-            Ok(false)
-        }
-        Err(SandboxStoreError::Unavailable(_)) => Err(unavailable()),
-        Err(SandboxStoreError::Corrupt(_)) => Err(ErasureFailure::Blocked {
+    let admission = match admission {
+        Ok(_) => RetirementAdmission::Admitted,
+        Err(SandboxStoreError::Conflict) => RetirementAdmission::Conflict,
+        Err(SandboxStoreError::LifecycleBusy { .. }) => RetirementAdmission::Busy,
+        Err(SandboxStoreError::NotFound) => RetirementAdmission::NotFound,
+        Err(SandboxStoreError::Unavailable(_)) => RetirementAdmission::Unavailable,
+        Err(SandboxStoreError::Corrupt(_)) => RetirementAdmission::Corrupt,
+        Err(_) => RetirementAdmission::Other,
+    };
+    match retirement_outcome(admission, same_observation) {
+        RetirementOutcome::Wait => Ok(false),
+        RetirementOutcome::Retry => Err(unavailable()),
+        RetirementOutcome::Corrupt => Err(ErasureFailure::Blocked {
             reason: ErasureBlock::CorruptRecord {
                 collection: "sandboxes".into(),
             },
         }),
-        Err(_) => Err(ErasureFailure::Blocked {
+        RetirementOutcome::Failed => Err(ErasureFailure::Blocked {
             reason: ErasureBlock::SandboxRetirementFailed {
                 sandbox_id: sandbox.to_string(),
             },
@@ -158,18 +182,23 @@ mod tests {
     #[test]
     fn retirement_admission_distinguishes_wait_retry_and_block() {
         let sandbox = SandboxId("sandbox-fixture".into());
-        assert!(!retirement_admission(&sandbox, Err(SandboxStoreError::Conflict)).unwrap());
+        assert!(!retirement_admission(&sandbox, Err(SandboxStoreError::Conflict), None).unwrap());
         assert_eq!(
             retirement_admission(
                 &sandbox,
-                Err(SandboxStoreError::Unavailable("fixture".into()))
+                Err(SandboxStoreError::Unavailable("fixture".into())),
+                None,
             ),
             Err(ErasureFailure::Transient {
                 reason: ErasureFailureCode::Unavailable
             })
         );
         assert_eq!(
-            retirement_admission(&sandbox, Err(SandboxStoreError::Corrupt("fixture".into()))),
+            retirement_admission(
+                &sandbox,
+                Err(SandboxStoreError::Corrupt("fixture".into())),
+                None
+            ),
             Err(ErasureFailure::Blocked {
                 reason: ErasureBlock::CorruptRecord {
                     collection: "sandboxes".into()
@@ -179,7 +208,8 @@ mod tests {
         assert_eq!(
             retirement_admission(
                 &sandbox,
-                Err(SandboxStoreError::InvalidTransaction("fixture"))
+                Err(SandboxStoreError::InvalidTransaction("fixture")),
+                None,
             ),
             Err(ErasureFailure::Blocked {
                 reason: ErasureBlock::SandboxRetirementFailed {
@@ -187,6 +217,55 @@ mod tests {
                 },
             })
         );
+        assert_eq!(
+            retirement_admission(&sandbox, Err(SandboxStoreError::NotFound), Some(false)),
+            Ok(false)
+        );
+        for observed in [None, Some(true)] {
+            assert_eq!(
+                retirement_admission(&sandbox, Err(SandboxStoreError::NotFound), observed),
+                Err(ErasureFailure::Blocked {
+                    reason: ErasureBlock::SandboxRetirementFailed {
+                        sandbox_id: sandbox.to_string()
+                    },
+                }),
+            );
+        }
+    }
+
+    #[test]
+    fn retirement_step_and_fresh_census_keep_exact_identity() {
+        assert_eq!(
+            retirement_step(true, RetirementState::Retiring),
+            RetirementStep::Failed
+        );
+        assert_eq!(
+            retirement_step(false, RetirementState::Retiring),
+            RetirementStep::Wait
+        );
+        assert_eq!(
+            retirement_step(false, RetirementState::Retired),
+            RetirementStep::Complete
+        );
+        let row = |owner, sandbox, revision| RetireObservation {
+            owner,
+            sandbox,
+            revision,
+        };
+        let observations = [
+            row("other", "sbx_1", 7),
+            row("owner", "sbx_2", 7),
+            row("owner", "sbx_1", 8),
+            row("owner", "sbx_1", 7),
+        ];
+        assert!(!retains_retire_observation(
+            row("owner", "sbx_1", 7),
+            &observations[..3]
+        ));
+        assert!(retains_retire_observation(
+            row("owner", "sbx_1", 7),
+            &observations
+        ));
     }
 }
 

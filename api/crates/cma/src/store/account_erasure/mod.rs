@@ -52,6 +52,7 @@ mod references;
 mod refresh_protection_rules;
 mod resource_execution;
 pub(in crate::store) mod retirement_deferral;
+mod retirement_executor_rules;
 pub(super) mod sandbox_claims;
 mod scan;
 mod selector_rules;
