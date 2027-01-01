@@ -383,7 +383,8 @@ async fn inspects_exact_retained_runtime_once() {
     assert_eq!(calls[0].generation, 1);
     assert_eq!(calls[0].expected_image.as_deref(), Some("image-v1"));
 
-    let (parent, process) = runtime_authority_fixture();
+    let (mut parent, process) = runtime_authority_fixture();
+    parent.revision = 1;
     let store = InMemorySandboxStore::default();
     let mut workspace = workspace_fixture(&parent);
     assert!(read_prepared_transfer(&store, &workspace)
