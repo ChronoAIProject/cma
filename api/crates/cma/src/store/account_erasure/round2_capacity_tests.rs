@@ -185,6 +185,15 @@ fn oversized_serialized_cohort_is_attributed_and_releases_cached_state() {
         ..Default::default()
     };
     assert!(serde_json::to_vec(&cursor).unwrap().len() > progress::MAX_CURSOR_BYTES);
+    let mut attributed = cursor.clone();
+    attributed.capacity_subject = Some("b".into());
+    assert_capacity(
+        progress::cursor_capacity(&mut attributed).unwrap_err(),
+        "b",
+        "serialized cohort cursor bytes",
+        progress::MAX_CURSOR_BYTES as u64,
+    );
+    cursor.capacity_subject = Some("outside-the-cohort".into());
     let error = progress::cursor_capacity(&mut cursor).unwrap_err();
     assert_capacity(
         error,

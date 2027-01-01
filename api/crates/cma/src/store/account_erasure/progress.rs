@@ -2,8 +2,10 @@
 use super::{
     catalog::{self, Entry, Erasure},
     context::Context,
+    record_rules::{erasure_cursor_capacity, ErasureCursorCapacity, MAX_MEMBER_BYTES},
     *,
 };
+pub(super) use super::record_rules::MAX_CURSOR_BYTES;
 
 pub(super) fn operations() -> Vec<(&'static Entry, bool)> {
     let mut entries: Vec<_> = catalog::ERASURE.iter().collect();
@@ -137,8 +139,6 @@ pub(super) fn prepare(
         bind(cursor, operations);
     }
 }
-pub(super) const MAX_CURSOR_BYTES: usize = 1024 * 1024;
-const MAX_MEMBER_BYTES: usize = 768 * 1024;
 pub(super) fn capacity(contexts: &[Context]) -> Result<(), Error> {
     for context in contexts {
         let ids = context.sets.values().flatten();
@@ -232,36 +232,26 @@ pub(super) fn contributions(
     }
     Ok(sizes)
 }
+// formal: core — Apply the checked serialized limit verdict to its real subject and error. | BSON and JSON | Pass all measured subject sizes in map order with the actual cursor size and retained growth attribution. | store::account_erasure::record_rules::erasure_cursor_capacity
 fn check_capacity(cursor: &Cursor, contexts: &[Context], bytes: usize) -> Result<(), Error> {
     let sizes = contributions(cursor, contexts)?;
-    for (subject, bytes) in &sizes {
-        if *bytes > MAX_MEMBER_BYTES {
-            return Err(Error::capacity(
-                subject,
-                "serialized member state bytes",
-                MAX_MEMBER_BYTES,
-            ));
+    let ordered: Vec<_> = sizes.iter().map(|(subject, &bytes)| (subject.as_str(), bytes)).collect();
+    match erasure_cursor_capacity(&ordered, bytes, cursor.capacity_subject.as_deref()) {
+        ErasureCursorCapacity::Within => Ok(()),
+        ErasureCursorCapacity::Member(subject) => Err(Error::capacity(
+            subject,
+            "serialized member state bytes",
+            MAX_MEMBER_BYTES,
+        )),
+        ErasureCursorCapacity::Cohort(subject) => Err(Error::capacity(
+            subject,
+            "serialized cohort cursor bytes",
+            MAX_CURSOR_BYTES,
+        )),
+        ErasureCursorCapacity::MetadataTooLarge => {
+            Err(Error::Store("cursor metadata exceeds its bounded size".into()))
         }
     }
-    if bytes <= MAX_CURSOR_BYTES {
-        return Ok(());
-    }
-    let subject = cursor
-        .capacity_subject
-        .as_ref()
-        .filter(|subject| sizes.contains_key(*subject))
-        .or_else(|| {
-            sizes
-                .iter()
-                .max_by_key(|(_, bytes)| *bytes)
-                .map(|(subject, _)| subject)
-        })
-        .ok_or_else(|| Error::Store("cursor metadata exceeds its bounded size".into()))?;
-    Err(Error::capacity(
-        subject,
-        "serialized cohort cursor bytes",
-        MAX_CURSOR_BYTES,
-    ))
 }
 /// Error paths release oversized state while preserving the original cause.
 pub(super) fn cursor_capacity(cursor: &mut Cursor) -> Result<(), Error> {

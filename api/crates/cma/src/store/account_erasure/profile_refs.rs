@@ -1,5 +1,6 @@
 //! Retire retained immutable pins and physically remove unused authoring data.
 use super::{
+    profile_discovery_rules::{profile_capacity_subject, ProfilePageSize},
     profile_parent_rules::{
         profile_changed, profile_parent, profile_parent_guard, profile_revision_guard,
         profile_target, ProfileParentAction, ProfileTarget,
@@ -12,7 +13,7 @@ use mongodb::{
     bson::{doc, Bson, Document},
     Database,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 mod discovery;
 pub(super) use discovery::State as Discovery;
 const REVISIONS: [&str; 3] = [
@@ -34,6 +35,7 @@ pub(super) async fn retained(
         }
     }
 }
+// formal: core — Record the retained Profile result and attribute serialized growth after the page. | MongoDB and BSON | Compare the same cohort before and after applying the page, including its transition to retained keys. | store::account_erasure::profile_discovery_rules::profile_capacity_subject
 pub(super) async fn page(
     db: &Database,
     contexts: &[super::context::Context],
@@ -59,16 +61,40 @@ pub(super) async fn page(
     // Shared pages can contain several authors. Charge the actual largest
     // serialized growth, including graph-to-retained transitions, rather than
     // whichever small author happened to appear at the end of the page.
-    cursor.capacity_subject = super::progress::contributions(cursor, contexts)?
-        .into_iter()
-        .filter_map(|(subject, bytes)| {
-            let growth = bytes.saturating_sub(before.get(&subject).copied().unwrap_or(0));
-            (growth > 0).then_some((subject, growth))
-        })
-        .max_by_key(|(_, growth)| *growth)
-        .map(|(subject, _)| subject);
+    let after = super::progress::contributions(cursor, contexts)?;
+    cursor.capacity_subject = page_capacity_subject(&before, &after).map(str::to_owned);
     Ok(complete)
 }
+
+// formal: core — Report the checked growth attribution over every measured account. | BTreeMap | Use the original subject order and pair each current amount with its previous amount. | store::account_erasure::profile_discovery_rules::profile_capacity_subject
+fn page_capacity_subject<'a>(
+    before: &BTreeMap<String, usize>,
+    after: &'a BTreeMap<String, usize>,
+) -> Option<&'a str> {
+    let sizes: Vec<_> = after
+        .iter()
+        .map(|(subject, &bytes)| ProfilePageSize {
+            subject,
+            before: before.get(subject).copied().unwrap_or(0),
+            after: bytes,
+        })
+        .collect();
+    profile_capacity_subject(&sizes)
+}
+
+#[cfg(test)]
+#[test]
+fn profile_page_attributes_the_largest_growth_and_keeps_the_last_equal_owner() {
+    let before = BTreeMap::from([("a".into(), 3), ("c".into(), usize::MAX), ("gone".into(), 7)]);
+    let after = BTreeMap::from([("a".into(), 8), ("b".into(), 5), ("c".into(), 9)]);
+    assert_eq!(page_capacity_subject(&before, &after), Some("b"));
+
+    let larger_first = BTreeMap::from([("a".into(), usize::MAX), ("b".into(), 1)]);
+    assert_eq!(page_capacity_subject(&before, &larger_first), Some("a"));
+    assert_eq!(page_capacity_subject(&before, &before), None);
+    assert_eq!(page_capacity_subject(&before, &BTreeMap::new()), None);
+}
+
 // formal: core — Apply the checked Profile parent verdict and report the original MongoDB count. | MongoDB and retained Profile state | Keep the actual parent identity, scalar fence, retained pin and draft version together. | store::account_erasure::profile_parent_rules::profile_parent
 pub(super) async fn apply(
     db: &Database,

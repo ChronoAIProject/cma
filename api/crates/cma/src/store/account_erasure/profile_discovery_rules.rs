@@ -257,3 +257,70 @@ pub fn profile_sources() -> Vec<(&'static str, Option<&'static str>, Vec<&'stati
         ("platform_settings", None, vec!["settings.defaults"]),
     ]
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ProfilePageSize<'a> {
+    pub subject: &'a str,
+    pub before: usize,
+    pub after: usize,
+}
+
+/// Attribute growth to the last subject with the greatest positive increase.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures profile_capacity_subject_rule(sizes@, result),
+))]
+pub fn profile_capacity_subject<'a>(sizes: &[ProfilePageSize<'a>]) -> Option<&'a str> {
+    let mut largest = 0;
+    let mut selected: Option<usize> = None;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= sizes.len(),
+            forall |i: int| 0 <= i < index ==> #[trigger] profile_page_growth(sizes@[i]) <= largest,
+            selected.is_none() ==> largest == 0,
+            selected.is_some() ==> {
+                let chosen = selected->Some_0 as int;
+                &&& 0 <= chosen < index
+                &&& 0 < largest
+                &&& profile_page_growth(sizes@[chosen]) == largest
+                &&& forall |i: int| chosen < i < index ==> #[trigger] profile_page_growth(sizes@[i]) < largest
+            },
+        decreases sizes.len() - index,
+    ))]
+    while index < sizes.len() {
+        let size = &sizes[index];
+        let growth = size.after.saturating_sub(size.before);
+        if growth != 0 && growth >= largest {
+            selected = Some(index);
+            largest = growth;
+        }
+        index += 1;
+    }
+    match selected {
+        Some(chosen) => {
+            let subject = sizes[chosen].subject;
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(profile_maximum_growth(sizes@, chosen as int));
+                assert(profile_capacity_subject_rule(sizes@, Some(subject))) by {
+                    assert(exists |i: int| #[trigger] profile_maximum_growth(sizes@, i)
+                        && sizes@[i].subject@ == subject@
+                        && (forall |j: int| i < j < sizes@.len() ==>
+                            #[trigger] profile_page_growth(sizes@[j]) < profile_page_growth(sizes@[i]))) by {
+                        assert(sizes@[chosen as int].subject@ == subject@);
+                    }
+                }
+            }
+            Some(subject)
+        }
+        None => {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert forall |i: int| 0 <= i < sizes@.len() implies
+                    #[trigger] profile_page_growth(sizes@[i]) == 0 by {
+                    assert(profile_page_growth(sizes@[i]) >= 0);
+                }
+            }
+            None
+        }
+    }
+}

@@ -1,4 +1,5 @@
 //! A majority erasure barrier drains older snapshots before reference discovery.
+use super::barrier_rules::{erasure_fence_plan, ErasureFencePlan};
 use super::drain_qualification::{
     invalid as invalid_drain, MAX_DRAIN_SECONDS, MAX_LIFETIME_SECONDS,
 };
@@ -7,16 +8,9 @@ use crate::store::durability::majority_collection;
 use mongodb::{
     bson::{doc, DateTime, Document},
     error::ErrorKind,
+    options::Collation,
     Database,
 };
-
-const CATALOGUES: &[&str] = &[
-    "agent_profiles",
-    "workspace_profiles",
-    "sandbox_profiles",
-    "trigger_definitions",
-    "trigger_definition_revisions",
-];
 
 pub(super) fn validate(options: Options<'_>) -> Result<TransactionDrainQualification, Error> {
     if options.transaction_drain_minimum_secs > MAX_DRAIN_SECONDS {
@@ -111,17 +105,60 @@ fn integer(row: &Document, field: &str) -> Option<u64> {
         .and_then(|value| u64::try_from(value).ok())
 }
 
+// formal: core — Install or refresh the barrier on the planned catalogues for the exact scalar cohort. | MongoDB | Use both the indexed candidate condition and the whole stored string and literal cohort comparison, with simple collation. | store::account_erasure::barrier_rules::erasure_fence_plan
 async fn install(db: &Database, targets: &[Target<'_>]) -> Result<u64, Error> {
     let owners: Vec<_> = targets
         .iter()
         .map(|target| target.subject.as_str())
         .collect();
+    let plan = erasure_fence_plan(&owners);
+    let filter = fence_filter(&plan);
+    let update = doc! {
+        "$set": {"account_erasure_fenced":true},
+        "$currentDate": {"account_erasure_fenced_at":true},
+    };
     let mut modified = 0;
-    for name in CATALOGUES {
-        modified += majority_collection::<Document>(db,name).update_many(doc! {
-            "owner":{"$in":&owners},"$or":[{"account_erasure_fenced":{"$ne":true}},
-            {"account_erasure_fenced_at":{"$not":{"$type":"date"}}}]
-        }, doc! {"$set":{"account_erasure_fenced":true},"$currentDate":{"account_erasure_fenced_at":true}}).await?.modified_count;
+    for name in plan.collections {
+        modified += majority_collection::<Document>(db, name)
+            .update_many(filter.clone(), update.clone())
+            .collation(Collation::builder().locale(plan.collation).build())
+            .await?
+            .modified_count;
     }
     Ok(modified)
+}
+
+// formal: core — Encode the checked fence owner plan as whole scalar membership at the write. | MongoDB and BSON | Use an aggregation type comparison and keep the cohort operands literal. | store::account_erasure::barrier_rules::erasure_fence_plan
+fn fence_filter(plan: &ErasureFencePlan<'_>) -> Document {
+    doc! {
+        (plan.owner_field): {"$in":plan.cohort},
+        "$expr": {"$and":[
+            {"$eq":[{"$type":plan.owner_expression},plan.owner_type]},
+            {"$in":[plan.owner_expression,{"$literal":plan.cohort}]},
+        ]},
+        "$or": [
+            {"account_erasure_fenced":{"$ne":true}},
+            {"account_erasure_fenced_at":{"$not":{"$type":"date"}}},
+        ],
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn fence_filter_requires_a_whole_string_in_the_literal_cohort() {
+    let cohort = ["first", "$owner", "last"];
+    let plan = erasure_fence_plan(&cohort);
+    assert_eq!(
+        fence_filter(&plan),
+        doc! {
+            "owner":{"$in":["first","$owner","last"]},
+            "$expr":{"$and":[
+                {"$eq":[{"$type":"$owner"},"string"]},
+                {"$in":["$owner",{"$literal":["first","$owner","last"]}]},
+            ]},
+            "$or":[{"account_erasure_fenced":{"$ne":true}},
+                {"account_erasure_fenced_at":{"$not":{"$type":"date"}}}],
+        },
+    );
+    assert_eq!(plan.collation, "simple");
 }

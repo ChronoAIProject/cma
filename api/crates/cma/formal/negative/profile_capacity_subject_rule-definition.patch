@@ -1,0 +1,9 @@
+--- a/src/store/account_erasure/profile_discovery_rules_spec.rs
++++ b/src/store/account_erasure/profile_discovery_rules_spec.rs
+@@ -177,5 +177,3 @@
+         Some(subject) => exists |i: int| #[trigger] profile_maximum_growth(sizes, i)
+-            && sizes[i].subject@ == subject@
+-            && (forall |j: int| i < j < sizes.len() ==>
+-                #[trigger] profile_page_growth(sizes[j]) < profile_page_growth(sizes[i])),
++            && sizes[i].subject@ == subject@,
+     }

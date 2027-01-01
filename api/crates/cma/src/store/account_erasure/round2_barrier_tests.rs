@@ -122,6 +122,139 @@ async fn wait_for_server_deadline(db: &Database, deadline: DateTime) {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn barrier_fences_only_scalar_owners_and_discovery_still_holds_on_array_owners() {
+    let db = super::tests::database().await;
+    let owner = SubjectId::new("acct:owner");
+    let inventory = ErasureInventory::default();
+    let targets = [Target {
+        subject: &owner,
+        inventory: &inventory,
+    }];
+    let malformed = doc! {"_id":"sbp_a","owner":[owner.as_str()]};
+    let foreign = doc! {"_id":"sbp_foreign","owner":"acct:foreign"};
+    let scalar = doc! {"_id":"sbp_scalar","owner":owner.as_str()};
+    let collections = [
+        "sandbox_profiles",
+        "trigger_definitions",
+        "trigger_definition_revisions",
+    ];
+    for collection in collections {
+        db.collection::<Document>(collection)
+            .insert_many([malformed.clone(), foreign.clone(), scalar.clone()])
+            .await
+            .unwrap();
+    }
+
+    let mut cursor = Cursor {
+        test_drain_seconds: Some(30),
+        ..Cursor::default()
+    };
+    let mut batch = Batch::default();
+    assert!(
+        !barrier::ready(&db, &targets, &mut cursor, options(), &mut batch)
+            .await
+            .unwrap()
+    );
+    assert_waiting(&batch, &cursor);
+
+    let late_array = doc! {"_id":"sbp_late_array","owner":[owner.as_str(),"acct:foreign"]};
+    let late_scalar = doc! {"_id":"sbp_late_scalar","owner":owner.as_str()};
+    for collection in collections {
+        let rows = db.collection::<Document>(collection);
+        let first = rows
+            .find_one(doc! {"_id":"sbp_scalar"})
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.get_bool("account_erasure_fenced").ok(), Some(true));
+        assert!(first.get_datetime("account_erasure_fenced_at").is_ok());
+        assert_eq!(
+            rows.find_one(doc! {"_id":"sbp_a"}).await.unwrap(),
+            Some(malformed.clone())
+        );
+        assert_eq!(
+            rows.find_one(doc! {"_id":"sbp_foreign"}).await.unwrap(),
+            Some(foreign.clone())
+        );
+        rows.insert_many([late_array.clone(), late_scalar.clone()])
+            .await
+            .unwrap();
+    }
+
+    cursor.drain_until = Some(DateTime::from_millis(0));
+    let mut batch = Batch::default();
+    assert!(
+        !barrier::ready(&db, &targets, &mut cursor, options(), &mut batch)
+            .await
+            .unwrap()
+    );
+    assert!(cursor.drain_until.is_none());
+    assert_waiting(&batch, &cursor);
+    for collection in collections {
+        let rows = db.collection::<Document>(collection);
+        let late = rows
+            .find_one(doc! {"_id":"sbp_late_scalar"})
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(late.get_bool("account_erasure_fenced").ok(), Some(true));
+        assert!(late.get_datetime("account_erasure_fenced_at").is_ok());
+        assert_eq!(
+            rows.find_one(doc! {"_id":"sbp_late_array"}).await.unwrap(),
+            Some(late_array.clone())
+        );
+        assert_eq!(
+            rows.find_one(doc! {"_id":"sbp_a"}).await.unwrap(),
+            Some(malformed.clone())
+        );
+    }
+
+    cursor.test_drain_seconds = Some(0);
+    let mut batch = Batch::default();
+    assert!(
+        barrier::ready(&db, &targets, &mut cursor, options(), &mut batch)
+            .await
+            .unwrap()
+    );
+    assert!(cursor.drain_complete);
+    let subjects = BTreeSet::from([owner.as_str().to_owned()]);
+    let Err(Error::Blocked(block)) = profile_refs::retained(&db, &subjects).await else {
+        panic!("malformed ownership must still hold Profile discovery");
+    };
+    assert_eq!(
+        block.subject_hash,
+        layer2_core::document_artifacts::digest(owner.as_str().as_bytes())
+    );
+    assert_eq!(
+        block.reason,
+        ErasureBlock::CorruptRecord {
+            collection: "sandbox_profiles".into()
+        }
+    );
+    let profiles = db.collection::<Document>("sandbox_profiles");
+    assert_eq!(
+        profiles
+            .count_documents(doc! {"owner":owner.as_str()})
+            .await
+            .unwrap(),
+        4
+    );
+    assert_eq!(
+        profiles.find_one(doc! {"_id":"sbp_a"}).await.unwrap(),
+        Some(malformed)
+    );
+    assert_eq!(
+        profiles
+            .find_one(doc! {"_id":"sbp_late_array"})
+            .await
+            .unwrap(),
+        Some(late_array)
+    );
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn barrier_deadline_survives_reload_without_reference_discovery_or_erasure() {
     let seed = seeded("round2_barrier_reload").await;
     let independent = seed.client.database(&seed.database);
