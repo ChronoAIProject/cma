@@ -1,5 +1,6 @@
 //! Decide who may claim a starting Agent, and which lease it gets.
 
+use crate::agent_worker_store::skill_claim::rules::{member_accepted, ClaimMember};
 use cma_kit_mongo::guarded::PreemptionOutcome;
 use cma_sandbox_domain::{lease::MajorOpKind, status::WorktreeStatus, OpExecPhase};
 #[cfg(verus_keep_ghost)]
@@ -75,6 +76,17 @@ pub fn claim_access(
     } else {
         ClaimAccess::EndedMember
     }
+}
+
+// Rule — A candidate may be asked for only where its scope places it and by an accepted member.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures startup_candidate_rule(placed, asks, protocol, unclaimed, accepted)))]
+pub fn candidate_accepted(
+    placed: bool,
+    asks: &ClaimMember<'_>,
+    protocol: u32,
+    unclaimed: &str,
+) -> bool {
+    placed && member_accepted(asks, protocol, unclaimed)
 }
 
 // Rule — An unclaimed startup waited for its Workspace exactly while its Worktree has no base commit. Every other one was held by the asking member or by another one.

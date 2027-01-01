@@ -13,6 +13,10 @@ pub open spec fn startup_access_rule(
     }
 }
 
+pub open spec fn startup_candidate_rule(placed: bool, asks: &ClaimMember<'_>, protocol: u32, unclaimed: &str, accepted: bool) -> bool {
+    accepted <==> placed && crate::agent_worker_store::skill_claim::rules::skill_member_rule(*asks, protocol, unclaimed, true)
+}
+
 pub open spec fn startup_holder_rule(
     owner: &str, member: &str, unclaimed: &str, base_commit: &str, custody: ClaimCustody,
 ) -> bool {

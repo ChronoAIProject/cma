@@ -81,6 +81,18 @@ pub fn still_serving(status: AgentStatus, opened: bool) -> bool {
     ) && opened
 }
 
+// Rule — A receipt answers a claim only when it names the claim, shows the same Agent and that Agent still serves the opened conversation.
+#[cfg_attr(verus_keep_ghost, verus_spec(answers => ensures ready_answer_rule(stored, claimed, same_agent, status, opened, answers)))]
+pub fn receipt_answers(
+    stored: &ReadyReceipt<'_>,
+    claimed: &ReadyClaim<'_>,
+    same_agent: bool,
+    status: AgentStatus,
+    opened: bool,
+) -> bool {
+    receipt_named(stored, claimed) && same_agent && still_serving(status, opened)
+}
+
 // Rule — The publication has recorded where the conversation was opened, attached it, and removed the request.
 #[cfg_attr(verus_keep_ghost, verus_spec(settled => ensures ready_settled_rule(provenance, attached, leftover, settled)))]
 pub fn open_settled(provenance: bool, attached: bool, leftover: bool) -> bool {

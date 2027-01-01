@@ -55,4 +55,11 @@ fn an_unknown_lease_is_kept_only_with_its_receiver() {
     assert(unowned && !missing && !unserved); // checks lease_confirmation_rule with startup_custody_client::an_unknown_lease_is_kept_only_with_its_receiver in startup_custody::an_unknown_lease_is_kept_only_with_its_receiver
 }
 
+fn a_startup_keeps_its_operation_and_its_receiver() {
+    let both = startup_claimed(true, StoredEpoch::Number(4), StoredEpoch::Number(4));
+    let operation = startup_claimed(false, StoredEpoch::Number(4), StoredEpoch::Number(4));
+    let receiver = startup_claimed(true, StoredEpoch::Number(5), StoredEpoch::Number(4));
+    assert(both && !operation && !receiver); // checks startup_claimed_rule with startup_custody_client::a_startup_keeps_its_operation_and_its_receiver in startup_custody::a_startup_keeps_its_operation_and_its_receiver
+}
+
 }

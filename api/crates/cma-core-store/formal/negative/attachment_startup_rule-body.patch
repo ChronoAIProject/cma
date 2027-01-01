@@ -1,7 +1,8 @@
---- a/src/trigger_first_messages/attachment/rules.rs
-+++ b/src/trigger_first_messages/attachment/rules.rs
-@@ -34,3 +34,3 @@
-         (Some(stored), Some(started)) => stored == started,
--        (None, None) => true,
-+        (None, _) => true,
-         _ => false,
+--- a/src/agent_runtime_attachment/rules.rs
++++ b/src/agent_runtime_attachment/rules.rs
+@@ -303,4 +303,3 @@
+         )
+-        && startup_opened(attached, proved)
+-        && running
++        && (startup_opened(attached, proved) || running)
+ }

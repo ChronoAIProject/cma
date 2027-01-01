@@ -92,4 +92,19 @@ fn a_publication_ends_with_its_lease() {
     assert(released is Committed && stale is Superseded && ended is Superseded); // checks ready_end_rule with startup_ready_client::a_publication_ends_with_its_lease in startup_ready::a_publication_ends_with_its_lease
 }
 
+fn a_start_needs_its_open_its_texts_and_its_worktree() {
+    proof { reveal_strlit(""); reveal_strlit("agent"); reveal_strlit("effect"); reveal_strlit("/tree"); reveal_strlit("branch"); reveal_strlit("commit"); reveal_strlit("old"); }
+    let asked = AskedOpen { kind: MajorOpKind::StartAgent, phase: OpExecPhase::Executing, agent: "agent", effect: "effect", fence: 4, generation: None };
+    let proof = ProvedOpen { agent: "agent", effect: "effect", fence: 4, generation: 1 };
+    let tree = CheckedOut { path: "/tree", branch: "branch", base: "commit" };
+    let expected = ExpectedTree { path: "/tree", branch: "branch", resolved: Some("commit"), stored: "" };
+    assert("old"@.len() == 3 && "/tree"@.len() == 5);
+    let all = ready_proved(&proof, &asked, true, true, &tree, &expected);
+    let open = ready_proved(&ProvedOpen { fence: 3, ..proof }, &asked, true, true, &tree, &expected);
+    let digest = ready_proved(&proof, &asked, false, true, &tree, &expected);
+    let name = ready_proved(&proof, &asked, true, false, &tree, &expected);
+    let elsewhere = ready_proved(&proof, &asked, true, true, &tree, &ExpectedTree { path: "old", ..expected });
+    assert(all && !open && !digest && !name && !elsewhere); // checks ready_proof_rule with startup_ready_client::a_start_needs_its_open_its_texts_and_its_worktree in startup_ready::only_the_executing_start_is_proved
+}
+
 }

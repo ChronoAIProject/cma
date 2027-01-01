@@ -1070,10 +1070,10 @@ async fn each_lookup_reads_its_own_rows_from_a_majority() {
     let sent = peer.sent();
     assert_eq!(sent.len(), filters.len());
     for (command, filter) in sent.iter().zip(filters) {
-        assert_eq!(command.get_str("find"), Ok("sandboxes"));
-        assert_eq!(command.get_document("filter"), Ok(&filter));
+        assert_eq!(command.get_str("find").unwrap(), "sandboxes");
+        assert_eq!(command.get_document("filter").unwrap(), &filter);
         let concern = command.get_document("readConcern").unwrap();
-        assert_eq!(concern.get_str("level"), Ok("majority"));
+        assert_eq!(concern.get_str("level").unwrap(), "majority");
     }
 
     let (pause, revive) = (

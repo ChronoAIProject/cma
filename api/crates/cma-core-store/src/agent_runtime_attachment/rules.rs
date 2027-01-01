@@ -146,6 +146,12 @@ pub fn name_accepted(bytes: usize, trimmed: bool, control: bool) -> bool {
     bytes > 0 && bytes <= 512 && trimmed && !control
 }
 
+// Rule — An attachment is readable only with an accepted name of its runtime and of its conversation, a boot ID of 32 digits and an operation of 64.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures attachment_texts_rule(runtime, conversation, boot@, operation@, result)))]
+pub fn texts_accepted(runtime: bool, conversation: bool, boot: &[u8], operation: &[u8]) -> bool {
+    runtime && conversation && hex_accepted(boot, 32) && hex_accepted(operation, 64)
+}
+
 // Rule — An attached key has exactly the given number of lower hexadecimal digits.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures attachment_hex_rule(bytes@, length, result)))]
 pub fn hex_accepted(bytes: &[u8], length: usize) -> bool {
@@ -266,6 +272,37 @@ pub fn startup_opened(attached: &OpenedConversation<'_>, proved: &OpenedConversa
         && attached.fence == proved.fence
         && attached.conversation == proved.conversation
         && attached.generation == proved.generation
+}
+
+/// The receiver that a startup names beside the one that owns the Agent.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct StartupOwner<'a> {
+    pub epoch: Option<u64>,
+    pub member: &'a str,
+    pub owner_epoch: u64,
+    pub owner: &'a str,
+}
+
+// Rule — A startup is the one of this attachment only for the same Agent, its present owner, the same open and the runtime of its Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures attachment_startup_rule(stored, claimed, receiver, attached, proved, running, result)))]
+pub fn startup_attached(
+    stored: &StartupAgent<'_>,
+    claimed: &StartupAgent<'_>,
+    receiver: &StartupOwner<'_>,
+    attached: &OpenedConversation<'_>,
+    proved: &OpenedConversation<'_>,
+    running: bool,
+) -> bool {
+    startup_agent(stored, claimed)
+        && startup_receiver(
+            receiver.epoch,
+            receiver.member,
+            receiver.owner_epoch,
+            receiver.owner,
+        )
+        && startup_opened(attached, proved)
+        && running
 }
 
 // Rule — A startup is settled when the released lease and the settled operation keep its fence, and only the settled operation names it.

@@ -8,7 +8,7 @@ pub open spec fn attachment_step_rule(has_message: bool, is_bound: bool, step: A
     }
 }
 
-pub open spec fn attachment_startup_rule(stored: Option<u64>, started: Option<u64>, same: bool) -> bool {
+pub open spec fn same_startup_rule(stored: Option<u64>, started: Option<u64>, same: bool) -> bool {
     same <==> stored == started
 }
 

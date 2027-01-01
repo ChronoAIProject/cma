@@ -60,6 +60,12 @@ pub fn same_receiver(stored: StoredEpoch, claimed: StoredEpoch) -> bool {
     }
 }
 
+// Rule — A startup is still the claimed one only with the same operation and the same receiver.
+#[cfg_attr(verus_keep_ghost, verus_spec(held => ensures startup_claimed_rule(same_operation, stored, claimed, held)))]
+pub fn startup_claimed(same_operation: bool, stored: StoredEpoch, claimed: StoredEpoch) -> bool {
+    same_operation && same_receiver(stored, claimed)
+}
+
 // Rule — A startup keeps its claim only below the same parents, in the Worktree that it claimed.
 #[cfg_attr(verus_keep_ghost, verus_spec(claimed =>
     requires same.requires((held, claimed_worktree)),

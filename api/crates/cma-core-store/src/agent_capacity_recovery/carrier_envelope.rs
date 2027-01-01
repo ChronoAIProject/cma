@@ -18,6 +18,12 @@ pub fn recovery_carrier_format_matches(version: Option<i64>) -> bool {
     version == Some(CARRIER_FORMAT_VERSION)
 }
 
+// Rule — A carrier is read only within its size and in the present format.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures recovery_carrier_readable_rule(bytes, version, allowed)))]
+pub fn recovery_carrier_readable(bytes: usize, version: Option<i64>) -> bool {
+    recovery_carrier_size_fits(bytes) && recovery_carrier_format_matches(version)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures recovery_carrier_identity_rule(stored_key, stored_agent, request_key, request_agent, allowed)))]
 pub fn recovery_carrier_identity_matches(
     stored_key: &str,

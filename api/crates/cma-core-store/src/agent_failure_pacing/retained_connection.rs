@@ -305,11 +305,16 @@ impl CoreStore {
         let workspace = |row: &Document| (readers.workspace)(row).is_ok();
         let worktree = |row: &Document| read_worktree(row).is_ok();
         let agent = |row: &Document| (readers.agent)(row).is_ok();
-        if !(advance_parent(self.sandboxes(), &fence.sandbox, session, sandbox).await?
-            && advance_parent(self.workspace_rows(), &fence.workspace, session, workspace).await?
-            && advance_parent(self.worktree_rows(), &fence.worktree, session, worktree).await?
-            && retry_source_valid(&self.agents(), &fence.agent, session, agent).await?)
-        {
+        if !advance_parent(self.sandboxes(), &fence.sandbox, session, sandbox).await? {
+            return Ok(false);
+        }
+        if !advance_parent(self.workspace_rows(), &fence.workspace, session, workspace).await? {
+            return Ok(false);
+        }
+        if !advance_parent(self.worktree_rows(), &fence.worktree, session, worktree).await? {
+            return Ok(false);
+        }
+        if !retry_source_valid(&self.agents(), &fence.agent, session, agent).await? {
             return Ok(false);
         }
         let written = self

@@ -1,6 +1,6 @@
 //! Prove the legacy history of a retried Stop or Delete on the session of its publication.
 use super::{
-    is_capacity_marker, legacy_capacity_hint, retained_retry_matches, rules::history_kept,
+    is_capacity_marker, legacy_capacity_hint, retained_retry_matches, rules::history_usable,
 };
 use crate::{
     agent_log_segments::{log_store::AgentLogs, read_observation::ReadPort, TransactionLogError},
@@ -40,7 +40,7 @@ pub struct RetriedControl<'a> {
 }
 
 /// Prove the history up to the observed end. A complete audit also returns the time of its end.
-// formal: core — Use the kept summary of a recently audited log, else read the whole log. | MongoDB driver, BSON and Layer 2 checkpoint | Read the kept summary before the scan and check the entries only behind the observed end. Also decided by agent_control_retry::rules::history_kept, agent_control_retry::history::rules::scan_reason and agent_control_retry::history::rules::history_end. | agent_control_retry::history::rules::kept_step
+// formal: core — Use the kept summary of a recently audited log, else read the whole log. | MongoDB driver, BSON and Layer 2 checkpoint | Read the kept summary before the scan and check the entries only behind the observed end. Also decided by agent_control_retry::rules::history_usable, agent_control_retry::history::rules::scan_reason and agent_control_retry::history::rules::history_end. | agent_control_retry::history::rules::kept_step
 pub async fn legacy_history<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     retry: RetriedControl<'_>,
@@ -58,15 +58,15 @@ pub async fn legacy_history<A: Sync, P: ReadPort>(
     let moved = || TransactionLogError::Domain(SandboxStoreError::SequenceConflict);
     let retained_marker = is_capacity_marker(observed_tail);
     let proof = parse_integrity(row).ok().flatten();
-    if history_kept(
+    let usable = history_usable(
         pending.len(),
         retained_marker,
         bounded,
         store.bounded_log_enabled(&agent.id),
         audits.recent(agent),
-    ) && retained_retry_matches(agent, lease, row, observed_tail, proof.as_ref())
-        .map_err(TransactionLogError::Domain)?
-    {
+        || retained_retry_matches(agent, lease, row, observed_tail, proof.as_ref()),
+    );
+    if usable.map_err(TransactionLogError::Domain)? {
         let kept = trusted_summary_and_tail_at_head(store, agent, row, session).await;
         let same_end = matches!(&kept, Ok(Some((_, tail))) if tail.as_ref() == observed_tail);
         match (kept_step(proof_result(&kept), same_end), kept.transpose()) {

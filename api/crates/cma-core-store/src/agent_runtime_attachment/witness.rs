@@ -123,9 +123,10 @@ async fn attachment_snapshot<S: Sync>(
         return Ok(None);
     }
     if let Some((claim, proof)) = startup {
-        if !matches_startup(&row, owner, &agent, &attachment, claim, proof)?
-            || !first_command_released(core, &agent, claim, &mut session).await?
-        {
+        if !matches_startup(&row, owner, &agent, &attachment, claim, proof)? {
+            return Ok(None);
+        }
+        if !first_command_released(core, &agent, claim, &mut session).await? {
             return Ok(None);
         }
     }

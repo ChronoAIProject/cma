@@ -1,7 +1,8 @@
---- a/src/trigger_first_messages/attachment/rules_spec.rs
-+++ b/src/trigger_first_messages/attachment/rules_spec.rs
-@@ -11,3 +11,3 @@
- pub open spec fn attachment_startup_rule(stored: Option<u64>, started: Option<u64>, same: bool) -> bool {
--    same <==> stored == started
-+    same ==> stored == started
- }
+--- a/src/agent_runtime_attachment/rules_spec.rs
++++ b/src/agent_runtime_attachment/rules_spec.rs
+@@ -115,4 +115,3 @@
+         &&& attachment_receiver_rule(receiver.epoch, receiver.member, receiver.owner_epoch, receiver.owner, true)
+-        &&& attachment_opened_rule(*attached, *proved, true)
+-        &&& running
++        &&& attachment_opened_rule(*attached, *proved, true) || running
+     }

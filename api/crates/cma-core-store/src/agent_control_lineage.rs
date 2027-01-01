@@ -202,10 +202,10 @@ pub fn check_parents(
 }
 
 /// Report whether the Sandbox still runs the runtime that a control recorded.
-// formal: core — Match the recorded runtime with the present one, and form the Home identity only after it. | Layer 2 Sandbox and attachment codec | An attachment without an identity does not match. Also decided by restart_ready_custody::retained_runtime_home_matches. | restart_ready_custody::retained_runtime_binding_matches
+// formal: core — Match the recorded runtime with the present one, and form the Home identity only after it. | Layer 2 Sandbox and attachment codec | An attachment without an identity does not match. Also decided by restart_ready_custody::retained_runtime_binding_matches and restart_ready_custody::retained_runtime_home_matches. | agent_control_lineage::rules::both_proved
 pub fn matches_retained_runtime(sandbox: &Sandbox, retained: &AgentRuntimeLineage) -> bool {
     let binding = sandbox.runtime.as_ref();
-    retained_runtime_binding_matches(
+    let bound = retained_runtime_binding_matches(
         RetainedRuntime {
             sandbox: retained.sandbox_id.as_str(),
             generation: retained.generation,
@@ -214,16 +214,19 @@ pub fn matches_retained_runtime(sandbox: &Sandbox, retained: &AgentRuntimeLineag
         sandbox.id.as_str(),
         binding.and_then(|binding| binding.provision_generation),
         binding.and_then(|binding| binding.boot_id.as_deref()),
-    ) && retained_runtime_home_matches(
-        &retained.home_identity,
-        sandbox
-            .lifecycle
-            .home
-            .as_ref()
-            .and_then(|home| home.attachment())
-            .and_then(|home| home.identity().ok())
-            .as_deref(),
-    )
+    );
+    both_proved(bound, || {
+        retained_runtime_home_matches(
+            &retained.home_identity,
+            sandbox
+                .lifecycle
+                .home
+                .as_ref()
+                .and_then(|home| home.attachment())
+                .and_then(|home| home.identity().ok())
+                .as_deref(),
+        )
+    })
 }
 
 // formal: core — Report whether the Agent holds this Stop. | Layer 2 Agent | Observe its present operation. | agent_control_lineage::rules::running_stop

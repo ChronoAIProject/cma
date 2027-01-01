@@ -1,7 +1,7 @@
 //! Keep the legacy path explicit while segmented consumers require S1 proof.
 use super::{
     agent_fence::agent_envelope_filter,
-    checkpoint_source::{recovery_checkpoint_required, recovery_checkpoint_turn_precedes},
+    checkpoint_source::{recovery_checkpoint_proved, recovery_checkpoint_required},
 };
 use crate::{
     agent_access_requests::worker_rules::exactly_one_match,
@@ -40,7 +40,7 @@ use rules::{single_anchor, terminal_rows};
 
 /// Both the preflight and final publication must prove the source from their
 /// own transaction. A status transition alone carries no failure identity.
-// formal: core — Plan the recovery only from the one captured anchor and, for a failure, from the checkpoint that wrote it. | MongoDB driver, BSON, SHA-256 and Layer 2 plan | Read every row of the receipt again in the captured transaction, in batches of the original size. Also decided by agent_capacity_recovery::checkpoint_source::recovery_checkpoint_required, agent_capacity_recovery::checkpoint_source::recovery_checkpoint_turn_precedes, agent_capacity_recovery::source::rules::terminal_rows, agent_log_segments::writer_commit::rules::stored_exactly. | agent_capacity_recovery::source::rules::single_anchor
+// formal: core — Plan the recovery only from the one captured anchor and, for a failure, from the checkpoint that wrote it. | MongoDB driver, BSON, SHA-256 and Layer 2 plan | Read every row of the receipt again in the captured transaction, in batches of the original size. Also decided by agent_capacity_recovery::checkpoint_source::recovery_checkpoint_required, agent_capacity_recovery::checkpoint_source::recovery_checkpoint_proved, agent_capacity_recovery::source::rules::terminal_rows, agent_log_segments::writer_commit::rules::stored_exactly. | agent_capacity_recovery::source::rules::single_anchor
 pub async fn recovery_plan<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     context: &CapacityRecoveryContext<'_>,
@@ -64,10 +64,9 @@ pub async fn recovery_plan<A: Sync, P: ReadPort>(
     let (failed, status) = terminal_rows(appended.len()).ok_or(SandboxStoreError::Conflict)?;
     let (prefix, failed, status) = (&appended[..failed], &appended[failed], &appended[status]);
     let turn_sequence = failed_turn(&failed.kind).ok_or(SandboxStoreError::Conflict)?;
-    if !stored_exactly(Some(status), anchor, <AgentLogEntry as PartialEq>::eq)
-        || !receipt.matches(context.agent)
-        || !recovery_checkpoint_turn_precedes(turn_sequence, appended[0].seq)
-    {
+    let recorded = stored_exactly(Some(status), anchor, <AgentLogEntry as PartialEq>::eq);
+    let of_agent = || receipt.matches(context.agent);
+    if !recovery_checkpoint_proved(recorded, of_agent, turn_sequence, appended[0].seq) {
         return Err(SandboxStoreError::Conflict.into());
     }
     let sequences: Vec<_> = std::iter::once(turn_sequence)

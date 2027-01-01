@@ -3,14 +3,12 @@
 
 use super::{
     carrier_envelope::{
-        recovery_carrier_format_matches, recovery_carrier_identity_matches,
-        recovery_carrier_size_fits, CARRIER_FORMAT_VERSION,
+        recovery_carrier_identity_matches, recovery_carrier_readable, recovery_carrier_size_fits,
+        CARRIER_FORMAT_VERSION,
     },
     carrier_replace::{recovery_carrier_replaces, CarrierPosition},
-    original_open::{
-        recovery_numbered_open_required, recovery_original_open_matches, RetainedOpenFields,
-    },
-    result_rules::{recovery_identity_matches, RecoveryIdentity},
+    original_open::{recovery_numbered_open_required, recovery_open_retained, RetainedOpenFields},
+    result_rules::RecoveryIdentity,
 };
 use crate::{
     agent_access_requests::worker_rules::exactly_one_match,
@@ -104,14 +102,12 @@ fn retained_open(open: &OriginalOpenReceipt) -> OriginalOpenReceipt {
 }
 
 /// Decode a stored carrier. Only the current Agent can supply a numbered Open receipt.
-// formal: core — Validate the format-2 carrier and restore only the captured Original Open receipt. | BSON and Serde decoder | Measure the row and borrow its fields. Also decided by agent_capacity_recovery::carrier_envelope::recovery_carrier_size_fits, agent_capacity_recovery::carrier_envelope::recovery_carrier_format_matches, agent_capacity_recovery::carrier_envelope::recovery_carrier_identity_matches, agent_capacity_recovery::original_open::recovery_numbered_open_required and agent_capacity_recovery::result_rules::recovery_identity_matches. | agent_capacity_recovery::original_open::recovery_original_open_matches
+// formal: core — Validate the format-2 carrier and restore only the captured Original Open receipt. | BSON and Serde decoder | Measure the row and borrow its fields. Also decided by agent_capacity_recovery::carrier_envelope::recovery_carrier_readable, agent_capacity_recovery::carrier_envelope::recovery_carrier_identity_matches and agent_capacity_recovery::original_open::recovery_numbered_open_required. | agent_capacity_recovery::original_open::recovery_open_retained
 pub fn decode(document: Document, current: &Agent) -> Result<StoredRecovery, SandboxStoreError> {
     let encoded_bytes = bson::serialize_to_vec(&document)
         .map_err(|_| invalid())?
         .len();
-    if !recovery_carrier_size_fits(encoded_bytes)
-        || !recovery_carrier_format_matches(document.get_i64("format_version").ok())
-    {
+    if !recovery_carrier_readable(encoded_bytes, document.get_i64("format_version").ok()) {
         return Err(invalid());
     }
     shape::validate(&document)?;
@@ -123,7 +119,7 @@ pub fn decode(document: Document, current: &Agent) -> Result<StoredRecovery, San
     ) {
         // Only the Agent captured in this transaction can supply the missing startup proof.
         let open = current.work.original_open.as_ref().ok_or_else(invalid)?;
-        if !recovery_identity_matches(
+        if !recovery_open_retained(
             RecoveryIdentity {
                 agent: current.id.as_str(),
                 key: &current.creation_key,
@@ -134,7 +130,6 @@ pub fn decode(document: Document, current: &Agent) -> Result<StoredRecovery, San
                 key: &target.creation_key,
                 fingerprint: &target.creation_fingerprint,
             },
-        ) || !recovery_original_open_matches(
             open_fields(open),
             open_fields(&target.original_open),
             current.conversation.conversation_id.as_deref(),

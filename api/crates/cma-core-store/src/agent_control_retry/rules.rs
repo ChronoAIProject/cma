@@ -131,6 +131,21 @@ pub fn retry_class(class: &[u8]) -> bool {
     true
 }
 
+// Rule — A retry is recorded only for the running Stop or Delete of this Agent, by the present owner that holds the operation, and with a plain failure class.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_allowed_rule(status, lease, owner, agent, class@, result)))]
+pub fn retry_allowed(
+    status: AgentStatus,
+    lease: &LeaseObservation<'_>,
+    owner: Option<RetryOwner<'_>>,
+    agent: &str,
+    class: &[u8],
+) -> bool {
+    retry_control(status, lease.kind)
+        && retry_lease(lease)
+        && retry_owner(owner, agent, lease.owner)
+        && retry_class(class)
+}
+
 // Rule — A stored Agent belongs to this retry when it holds the same Stop or Delete under the same first fence, at the same or an earlier fence.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_same_control_rule(prior, *current, result)))]
 pub fn same_control(prior: Option<LeaseObservation<'_>>, current: &LeaseObservation<'_>) -> bool {
@@ -306,6 +321,26 @@ pub fn marker_step(capacity: AppendCapacity, marker: bool, entries: usize) -> Ma
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_history_rule(entries, marker, retries, logs, recent, result)))]
 pub fn history_kept(entries: usize, marker: bool, retries: bool, logs: bool, recent: bool) -> bool {
     (entries == 0 || marker) && retries && logs && recent
+}
+
+// Rule — A kept history is used only when it may be asked for and the stored retry still matches. The stored retry is read only after the first answer, and its error is passed on.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires stored.requires(()),
+    ensures retry_history_use_rule(entries, marker, retries, logs, recent, stored, result),
+))]
+pub fn history_usable<E, F: FnOnce() -> Result<bool, E>>(
+    entries: usize,
+    marker: bool,
+    retries: bool,
+    logs: bool,
+    recent: bool,
+    stored: F,
+) -> Result<bool, E> {
+    if history_kept(entries, marker, retries, logs, recent) {
+        stored()
+    } else {
+        Ok(false)
+    }
 }
 
 // Rule — A stored retry belongs to this operation when it names the operation, its first fence and the end of the log.

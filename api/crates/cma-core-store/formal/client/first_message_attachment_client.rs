@@ -19,7 +19,7 @@ fn a_later_startup_binds_nothing(started: u64)
     let ended = same_startup(None, Some(started));
     let unexpected = same_startup(Some(started), None);
     let neither = same_startup(None, None);
-    assert(own && !later && !ended && !unexpected && neither); // checks attachment_startup_rule with first_message_attachment_client::a_later_startup_binds_nothing in trigger_first_message_attachment::only_the_startup_of_the_admission_is_bound
+    assert(own && !later && !ended && !unexpected && neither); // checks same_startup_rule with first_message_attachment_client::a_later_startup_binds_nothing in trigger_first_message_attachment::only_the_startup_of_the_admission_is_bound
 }
 
 fn the_last_revision_has_no_next(current: i64)

@@ -29,7 +29,7 @@ use crate::{
 
 pub mod rules;
 use rules::{
-    claimed_parents, custody_step, lease_confirmed, same_receiver, CustodyClock, CustodyStep,
+    claimed_parents, custody_step, lease_confirmed, startup_claimed, CustodyClock, CustodyStep,
     StoredEpoch,
 };
 
@@ -46,7 +46,7 @@ pub struct StartupReads<S> {
 impl CoreStore {
     /// The lease of this startup while its claim still holds, renewed for the incumbent. The
     /// caller commits a renewal and ends every other read.
-    // formal: core — Hold the claimed startup below its unchanged parents, and renew it only for the member that has it. | MongoDB driver, BSON and typed records | Also decided by agent_worker_transaction::startup_custody::rules::same_receiver, agent_worker_transaction::startup_custody::rules::claimed_parents, worktrees::rules::cas_matched_one. | agent_worker_transaction::startup_custody::rules::custody_step
+    // formal: core — Hold the claimed startup below its unchanged parents, and renew it only for the member that has it. | MongoDB driver, BSON and typed records | Also decided by agent_worker_transaction::startup_custody::rules::startup_claimed, agent_worker_transaction::startup_custody::rules::claimed_parents, worktrees::rules::cas_matched_one. | agent_worker_transaction::startup_custody::rules::custody_step
     pub async fn read_or_renew_startup<S: Sync>(
         &self,
         (store, reads): (&S, &StartupReads<S>),
@@ -79,9 +79,8 @@ impl CoreStore {
         let lease = row.get_document("op_lease").map_err(invalid)?.clone();
         let lease: ActiveOpLease = deserialize_from_document(lease).map_err(invalid)?;
         let stored = row.get("startup_receiver_epoch");
-        if !same_startup_operation(&lease, &claim.lease)
-            || !same_receiver(stored_epoch(stored), stored_epoch(Some(&epoch)))
-        {
+        let same = same_startup_operation(&lease, &claim.lease);
+        if !startup_claimed(same, stored_epoch(stored), stored_epoch(Some(&epoch))) {
             return Ok(None);
         }
         let Some(hierarchy) = self

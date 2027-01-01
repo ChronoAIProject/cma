@@ -325,4 +325,18 @@ spec fn names_runtime(home: Option<&str>, runtime: &str) -> bool {
     cma_core_store::agent_control_lineage::rules::lineage_text_rule(home, runtime, true)
 }
 
+fn a_pause_comes_before_a_revive_with_its_home_and_its_lease() {
+    proof { reveal_strlit("sandbox"); reveal_strlit("home"); reveal_strlit("other"); reveal_strlit("operation"); }
+    let digest: &[u8] = &[b'a'; 64];
+    let end = PauseEnd { fence: 9, digest, receipt: digest };
+    let pause = PausedHome { sandbox: "sandbox", home: "home" };
+    let stopped = Some(StoppedBinding::Kept);
+    let lease = LeaseObservation { id: "operation", kind: MajorOpKind::PauseSandbox, fence: 9, owner: "member", until_ms: 1, deadline_ms: 2, phase: OpExecPhase::Executing, origin: 8 };
+    let both = pause_before(&end, &pause, "sandbox", Some("home"), stopped, &lease, "operation");
+    let home = pause_before(&end, &pause, "sandbox", Some("other"), stopped, &lease, "operation");
+    let named = pause_before(&end, &pause, "sandbox", Some("home"), stopped, &lease, "other");
+    let fence = pause_before(&PauseEnd { fence: 8, ..end }, &pause, "sandbox", Some("home"), stopped, &lease, "operation");
+    assert(both && !home && !named && !fence); // checks receiver_pause_before_rule with receiver_pause_client::a_pause_comes_before_a_revive_with_its_home_and_its_lease in receiver_pause::a_revive_follows_only_the_pause_that_it_names
+}
+
 }

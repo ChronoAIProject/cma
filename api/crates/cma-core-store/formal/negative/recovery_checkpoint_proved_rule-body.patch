@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/checkpoint_source.rs
++++ b/src/agent_capacity_recovery/checkpoint_source.rs
+@@ -30,3 +30,3 @@
+ ) -> bool {
+-    recorded && matches_agent() && recovery_checkpoint_turn_precedes(turn, first_append)
++    recorded && (matches_agent() || recovery_checkpoint_turn_precedes(turn, first_append))
+ }

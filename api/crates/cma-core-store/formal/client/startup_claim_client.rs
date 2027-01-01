@@ -1,4 +1,4 @@
-use cma_core_store::agent_worker_store::startup_claim::rules::*;
+use cma_core_store::agent_worker_store::{skill_claim::rules::ClaimMember, startup_claim::rules::*};
 use cma_kit_mongo::guarded::PreemptionOutcome;
 use cma_sandbox_domain::{lease::MajorOpKind, status::WorktreeStatus, OpExecPhase};
 use vstd::prelude::*;
@@ -75,6 +75,16 @@ fn a_takeover_stores_its_own_fence() {
     let other = preempted(PreemptionOutcome::Applied { fence: 4 }, 3);
     let missed = preempted(PreemptionOutcome::StaleFence, 3);
     assert(taken && !other && !missed); // checks startup_preemption_rule with startup_claim_client::a_takeover_stores_its_own_fence in startup_claim::a_takeover_stores_its_own_fence
+}
+
+fn a_candidate_needs_its_place_and_its_member() {
+    proof { reveal_strlit("m"); reveal_strlit("nn"); reveal_strlit("uuu"); }
+    let named = ClaimMember { protocol: 2, member: "m", blank: false, local: Some("m") };
+    assert("m"@.len() == 1 && "nn"@.len() == 2 && "uuu"@.len() == 3);
+    let both = candidate_accepted(true, &named, 2, "uuu");
+    let place = candidate_accepted(false, &named, 2, "uuu");
+    let member = candidate_accepted(true, &ClaimMember { local: Some("nn"), ..named }, 2, "uuu");
+    assert(both && !place && !member); // checks startup_candidate_rule with startup_claim_client::a_candidate_needs_its_place_and_its_member in startup_claim::a_startup_is_asked_for_by_a_named_member
 }
 
 }

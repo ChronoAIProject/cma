@@ -28,7 +28,7 @@ pub fn attachment_step(has_message: bool, is_bound: bool) -> AttachmentStep {
 }
 
 // Rule — The Agent must be in exactly the startup that the admission has started, or in none when it has started none.
-#[cfg_attr(verus_keep_ghost, verus_spec(same => ensures attachment_startup_rule(stored, started, same)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(same => ensures same_startup_rule(stored, started, same)))]
 pub fn same_startup(stored: Option<u64>, started: Option<u64>) -> bool {
     match (stored, started) {
         (Some(stored), Some(started)) => stored == started,

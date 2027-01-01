@@ -20,7 +20,7 @@ use mongodb::{
     ClientSession,
 };
 
-use super::skill_claim::rules::{member_accepted, ClaimMember};
+use super::skill_claim::rules::ClaimMember;
 use crate::{
     agent_inspection_park::{ClaimPark, CLAIM_PROOF, FIELD},
     agent_log_segments::startup_failure::claim::StartupCommandWitness,
@@ -37,9 +37,9 @@ use crate::{
 
 pub mod rules;
 use rules::{
-    assigned_terms, claim_access, claim_custody, first_command_waits, preempted, retry_admitted,
-    same_observation, worktree_unstarted, AssignRefusal, ClaimAccess, ClaimCustody, StoredStartup,
-    UnclaimedLease,
+    assigned_terms, candidate_accepted, claim_access, claim_custody, first_command_waits,
+    preempted, retry_admitted, same_observation, worktree_unstarted, AssignRefusal, ClaimAccess,
+    ClaimCustody, StoredStartup, UnclaimedLease,
 };
 
 /// Read the first command of a starting Agent on the caller's session.
@@ -87,7 +87,7 @@ pub struct AskedStartup<'a> {
 }
 
 /// Whether this process may ask for the candidate as a member of the scope.
-// formal: core — Accept a candidate of the scope only for a named member of the present protocol. | Work scope and Rust strings | The scope checks the placement of the candidate first. | agent_worker_store::skill_claim::rules::member_accepted
+// formal: core — Accept a candidate of the scope only for a named member of the present protocol. | Work scope and Rust strings | The scope checks the placement of the candidate first. | agent_worker_store::startup_claim::rules::candidate_accepted
 pub fn startup_scope_accepted(
     scope: &WorkScope<'_>,
     candidate: &ScopedCandidate<AgentId>,
@@ -99,7 +99,8 @@ pub fn startup_scope_accepted(
         blank: scope.member_instance_id.is_empty(),
         local,
     };
-    scope.accepts(candidate) && member_accepted(&asks, PROTOCOL_VERSION, STARTUP_UNCLAIMED)
+    let placed = scope.accepts(candidate);
+    candidate_accepted(placed, &asks, PROTOCOL_VERSION, STARTUP_UNCLAIMED)
 }
 
 impl CoreStore {
@@ -188,9 +189,10 @@ impl CoreStore {
         if !fence_startup_receiver(store, steps.fence_owner, receiver, session).await? {
             return Ok(None);
         }
-        if !worktree_unstarted(hierarchy.worktree.status)
-            || !self.pin_startup_hierarchy(&hierarchy, session).await?
-        {
+        if !worktree_unstarted(hierarchy.worktree.status) {
+            return Ok(None);
+        }
+        if !self.pin_startup_hierarchy(&hierarchy, session).await? {
             return Ok(None);
         }
         // Recheck the exact scoped observation and expiry before assigning custody.

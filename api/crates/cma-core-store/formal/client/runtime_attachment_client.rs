@@ -251,4 +251,28 @@ fn only_a_current_owner_reads_an_attachment(error: OwnershipError)
     assert(unknown == Ok::<bool, OwnershipError>(false) && stale == Ok::<bool, OwnershipError>(false) && current == Ok::<bool, OwnershipError>(true) && failed == Err::<bool, OwnershipError>(failure)); // checks attachment_owner_rule with runtime_attachment_client::only_a_current_owner_reads_an_attachment in attachment_witness::only_a_current_owner_gets_a_witness
 }
 
+fn an_attachment_needs_both_names_and_both_keys(boot: &[u8], operation: &[u8])
+    requires attachment_hex_rule(boot@, 32, true), attachment_hex_rule(operation@, 64, true),
+{
+    let all = texts_accepted(true, true, boot, operation);
+    let runtime = texts_accepted(false, true, boot, operation);
+    let conversation = texts_accepted(true, false, boot, operation);
+    let long = texts_accepted(true, true, operation, operation);
+    let short = texts_accepted(true, true, boot, boot);
+    assert(all && !runtime && !conversation && !long && !short); // checks attachment_texts_rule with runtime_attachment_client::an_attachment_needs_both_names_and_both_keys in runtime_attachment::runtime_attachment_rejects_bad_shape_and_stream
+}
+
+fn a_startup_needs_its_agent_its_owner_its_open_and_its_runtime() {
+    let agent = StartupAgent { agent: "one", owner: "one", created_at: "one", fingerprint: "one", workspace: "one", worktree: "one", sandbox: "one" };
+    let receiver = StartupOwner { epoch: Some(3), member: "one", owner_epoch: 3, owner: "one" };
+    let opened = OpenedConversation { agent: "one", operation: "one", fence: 9, conversation: "one", generation: 8 };
+    proof { names_differ(); }
+    let all = startup_attached(&agent, &agent, &receiver, &opened, &opened, true);
+    let other = startup_attached(&agent, &StartupAgent { sandbox: "two", ..agent }, &receiver, &opened, &opened, true);
+    let member = startup_attached(&agent, &agent, &StartupOwner { member: "two", ..receiver }, &opened, &opened, true);
+    let open = startup_attached(&agent, &agent, &receiver, &opened, &OpenedConversation { fence: 8, ..opened }, true);
+    let stopped = startup_attached(&agent, &agent, &receiver, &opened, &opened, false);
+    assert(all && !other && !member && !open && !stopped); // checks attachment_startup_rule with runtime_attachment_client::a_startup_needs_its_agent_its_owner_its_open_and_its_runtime in runtime_attachment::a_settled_startup_is_proved_by_its_receipt
+}
+
 } // verus!

@@ -406,22 +406,22 @@ async fn a_repair_needs_a_stop_that_a_rollback_proved() {
         "_id": "sbx_receiver", "owner": "owner", "status": "active",
         "revision": i64::try_from(case.revived.parent.revision).unwrap(),
     };
-    assert_eq!(read.get_document("filter"), Ok(&filter));
+    assert_eq!(read.get_document("filter").unwrap(), &filter);
     let projection = doc! {
         "op_lease": 1, "op_committed_phase": 1, "op_terminal_result": 1,
         "op_revive_receiver_predecessor": 1, "op_revive_dispatch": 1,
         "op_revive_receipt_sha256": 1, "op_revive_predecessor_operation": 1, PAUSE_PROOF: 1,
     };
-    assert_eq!(read.get_document("projection"), Ok(&projection));
+    assert_eq!(read.get_document("projection").unwrap(), &projection);
     assert_eq!(level(read), Some("majority"));
 
     let (scoped, sent) = repair_in_scope(&peer, &case).await;
     assert_eq!(scoped, expected);
     assert_eq!(sent.len(), 1);
     let filter = sent_filter("sandboxes", &filter);
-    assert_eq!(sent[0].get_document("filter"), Ok(&filter));
-    assert_eq!(sent[0].get_document("projection"), Ok(&projection));
-    assert_eq!(sent[0].get_bool("autocommit"), Ok(false));
+    assert_eq!(sent[0].get_document("filter").unwrap(), &filter);
+    assert_eq!(sent[0].get_document("projection").unwrap(), &projection);
+    assert!(!sent[0].get_bool("autocommit").unwrap());
 
     // Nothing is read for a Stop that needs no repair, and the row stays as it is.
     let changes: [(&str, fn(&mut Closed)); 6] = [
@@ -586,7 +586,7 @@ async fn a_repair_follows_the_revives_back_to_the_stop() {
     original.bound_at = STARTED.into();
     let own = (&case.agent, &case.stop);
     let expected = closure(own, &original, &case.paused, &case.revived);
-    assert_eq!(row.get_document(FIELD), Ok(&expected));
+    assert_eq!(row.get_document(FIELD).unwrap(), &expected);
     let runtime = qualify_restart_runtime(&row, &case.agent, &case.revived.parent, &case.stop);
     assert_eq!(
         runtime.unwrap(),
@@ -602,18 +602,18 @@ async fn a_repair_follows_the_revives_back_to_the_stop() {
     };
     let sent = peer.sent();
     assert_eq!(sent.len(), 2);
-    assert_eq!(sent[1].get_document("filter"), Ok(&filter));
-    assert_eq!(sent[1].get_document("sort"), Ok(&doc! {"seq": -1}));
-    assert_eq!(sent[1].get_i64("limit"), Ok(3));
+    assert_eq!(sent[1].get_document("filter").unwrap(), &filter);
+    assert_eq!(sent[1].get_document("sort").unwrap(), &doc! {"seq": -1});
+    assert_eq!(sent[1].get_i64("limit").unwrap(), 3);
     assert_eq!(level(&sent[1]), Some("majority"));
     let (scoped, sent) = repair_in_scope(&peer, &case).await;
     assert_eq!(scoped, row);
     assert_eq!(sent.len(), 2);
     let filter = sent_filter("sandbox_events", &filter);
-    assert_eq!(sent[1].get_document("filter"), Ok(&filter));
-    assert_eq!(sent[1].get_document("sort"), Ok(&doc! {"seq": -1}));
-    assert_eq!(sent[1].get_i64("limit"), Ok(3));
-    assert_eq!(sent[1].get_bool("autocommit"), Ok(false));
+    assert_eq!(sent[1].get_document("filter").unwrap(), &filter);
+    assert_eq!(sent[1].get_document("sort").unwrap(), &doc! {"seq": -1});
+    assert_eq!(sent[1].get_i64("limit").unwrap(), 3);
+    assert!(!sent[1].get_bool("autocommit").unwrap());
 
     // Every other history is refused, and the first difference decides.
     let revived = SandboxEventKind::Revived;
@@ -707,7 +707,7 @@ async fn a_repair_reads_no_more_revives_than_one_page() {
         let sent = peer.sent();
         assert_eq!(sent.len(), reads, "{generation}");
         if let Some(events) = sent.get(1) {
-            assert_eq!(events.get_i64("limit"), Ok(i64::from(MAX_PAGE_SIZE)));
+            assert_eq!(events.get_i64("limit").unwrap(), i64::from(MAX_PAGE_SIZE));
         }
     }
 }
@@ -795,10 +795,10 @@ async fn a_revive_carries_closures_only_after_its_own_pause() {
             {ROLLBACK_STOP_FINALITY: {"$exists": true}},
         ],
     };
-    assert_eq!(sent[0].get_str("find"), Ok("agents"));
+    assert_eq!(sent[0].get_str("find").unwrap(), "agents");
     let filter = sent_filter("agents", &filter);
-    assert_eq!(sent[0].get_document("filter"), Ok(&filter));
-    assert_eq!(sent[0].get_document("sort"), Ok(&doc! {"_id": 1}));
+    assert_eq!(sent[0].get_document("filter").unwrap(), &filter);
+    assert_eq!(sent[0].get_document("sort").unwrap(), &doc! {"_id": 1});
     assert_eq!(sent.len(), 2);
 }
 
@@ -807,7 +807,7 @@ fn written(sent: &[Document]) -> Option<(Document, Document)> {
     let mut writes = sent.iter().filter(|command| command.contains_key("update"));
     let write = writes.next()?;
     assert!(writes.next().is_none(), "one write is sent");
-    assert_eq!(write.get_str("update"), Ok("agents"));
+    assert_eq!(write.get_str("update").unwrap(), "agents");
     let update = write.get_array("updates").unwrap()[0]
         .as_document()
         .unwrap();

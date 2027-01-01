@@ -141,8 +141,10 @@ impl CoreStore {
             &hierarchy.worktree,
             &claim.worktree,
             same_tree,
-        ) || !self.pin_startup_hierarchy(&hierarchy, session).await?
-        {
+        ) {
+            return Ok(ReadyAnswer::Superseded.into());
+        }
+        if !self.pin_startup_hierarchy(&hierarchy, session).await? {
             return Ok(ReadyAnswer::Superseded.into());
         }
         let same = first.receipt == claim.first_command;

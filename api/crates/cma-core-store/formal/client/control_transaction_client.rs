@@ -112,4 +112,13 @@ fn a_retry_ends_the_same_proved_log(one: &u8, two: &u8)
     assert(same && !other && empty && !grown && !lost && !unproved); // checks proved_tail_rule with control_transaction_client::a_retry_ends_the_same_proved_log in control_transaction::a_retry_ends_the_same_proved_log
 }
 
+fn a_control_needs_its_receipt_its_agent_and_its_outcome() {
+    let all = control_kept(Some(5), |n: u64| -> (r: bool) ensures r == (n == 5) { n == 5 }, || -> (r: bool) ensures r { true }, || -> (r: bool) ensures r { true });
+    let receipt = control_kept(Some(6), |n: u64| -> (r: bool) ensures r == (n == 5) { n == 5 }, || -> (r: bool) ensures r { true }, || -> (r: bool) ensures r { true });
+    let agent = control_kept(Some(5), |n: u64| -> (r: bool) ensures r == (n == 5) { n == 5 }, || -> (r: bool) ensures !r { false }, || -> (r: bool) ensures r { true });
+    let outcome = control_kept(Some(5), |n: u64| -> (r: bool) ensures r == (n == 5) { n == 5 }, || -> (r: bool) ensures r { true }, || -> (r: bool) ensures !r { false });
+    let none = control_kept(None, |n: u64| -> (r: bool) ensures r { true }, || -> (r: bool) ensures r { true }, || -> (r: bool) ensures r { true });
+    assert(all && !receipt && !agent && !outcome && !none); // checks control_kept_rule with control_transaction_client::a_control_needs_its_receipt_its_agent_and_its_outcome in control_transaction::every_other_control_needs_its_workflow
+}
+
 }

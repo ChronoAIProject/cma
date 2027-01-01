@@ -181,12 +181,15 @@ fn confirm_execution(
     else {
         return false;
     };
-    rules::confirms_execution(
+    if !rules::confirms_execution(
         RetainedOperation::from(&*operation),
         operation_sequence,
         before.conversation.active_turn,
         before.conversation.runtime_generation,
-    ) && operation.mark_execution_observed(at.clone()).is_ok()
+    ) {
+        return false;
+    }
+    operation.mark_execution_observed(at.clone()).is_ok()
 }
 
 // formal: core — Build the one usage event that this change of the counters publishes. | layer2_core::sandbox::AgentUsageCheckpoint | Project both checkpoints and the active turn. | cancel_output_revisions::rules::usage_advances

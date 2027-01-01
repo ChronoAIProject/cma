@@ -28,6 +28,17 @@ pub open spec fn retry_class_rule(class: Seq<u8>, result: bool) -> bool {
     result == (1 <= class.len() <= 96 && forall |i: int| 0 <= i < class.len() ==> class_byte(#[trigger] class[i]))
 }
 
+pub open spec fn retry_allowed_rule(
+    status: AgentStatus, lease: &LeaseObservation<'_>, owner: Option<RetryOwner<'_>>, agent: &str, class: Seq<u8>, result: bool,
+) -> bool {
+    result <==> {
+        &&& retry_control_rule(status, lease.kind, true)
+        &&& retry_lease_rule(*lease, true)
+        &&& retry_holder_rule(owner, agent, lease.owner, true)
+        &&& retry_class_rule(class, true)
+    }
+}
+
 pub open spec fn same_kind(left: MajorOpKind, right: MajorOpKind) -> bool {
     left == right && (left is StopAgent || left is DeleteAgent)
 }
@@ -109,6 +120,17 @@ pub open spec fn retry_marker_step_rule(capacity: AppendCapacity, marker: bool, 
 
 pub open spec fn retry_history_rule(entries: usize, marker: bool, retries: bool, logs: bool, recent: bool, result: bool) -> bool {
     result == ((entries == 0 || marker) && retries && logs && recent)
+}
+
+#[verifier::prophetic]
+pub open spec fn retry_history_use_rule<E, F: FnOnce() -> Result<bool, E>>(
+    entries: usize, marker: bool, retries: bool, logs: bool, recent: bool, stored: F, result: Result<bool, E>,
+) -> bool {
+    if retry_history_rule(entries, marker, retries, logs, recent, true) {
+        stored.ensures((), result)
+    } else {
+        result matches Ok(used) && !used
+    }
 }
 
 pub open spec fn retry_stored_rule(stored: StoredRetry<'_>, operation: &str, origin: u64, sequence: i64, result: bool) -> bool {

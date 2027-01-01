@@ -36,9 +36,9 @@ pub mod restart_plan;
 pub mod restart_rollback;
 pub mod rules;
 use rules::{
-    held_operation, held_outcome, held_receipt, next_control_fence, origin_guard, proved_tail_kept,
-    renewed_agent, same_incarnation, workflow_outcome, AgentState, Incarnation, OriginGuard,
-    ScheduledControl,
+    control_kept, held_operation, held_outcome, held_receipt, next_control_fence, origin_guard,
+    proved_tail_kept, renewed_agent, same_incarnation, workflow_outcome, AgentState, Incarnation,
+    OriginGuard, ScheduledControl,
 };
 
 pub const CONTROL_ATTEMPTS: usize = 8;
@@ -163,7 +163,7 @@ pub async fn reconcile_control<A: Sync, P: ReadPort>(
 }
 
 /// Report whether the Agent of this snapshot still keeps the control that was scheduled.
-// formal: core — A Stop or Delete under way needs its operation and its first receipt; every other control needs its workflow. | Layer 2 Agent and Serde decoder | An unreadable operation refuses. Also decided by agent_control_transaction::rules::held_operation, agent_control_transaction::rules::held_outcome, agent_control_transaction::rules::workflow_outcome and agent_control_receipt::rules::receipt_replayed. | agent_control_transaction::rules::held_receipt
+// formal: core — A Stop or Delete under way needs its operation and its first receipt; every other control needs its workflow. | Layer 2 Agent and Serde decoder | An unreadable operation refuses. Also decided by agent_control_transaction::rules::held_operation, agent_control_transaction::rules::held_receipt, agent_control_transaction::rules::held_outcome, agent_control_transaction::rules::workflow_outcome and agent_control_receipt::rules::receipt_replayed. | agent_control_transaction::rules::control_kept
 pub fn control_snapshot_matches(
     operation: &ControlOperation,
     expected: &Agent,
@@ -176,15 +176,16 @@ pub fn control_snapshot_matches(
         scheduled.revision = revision;
         operation.was_recorded(&snapshot.receipts, &scheduled)
     };
+    let same = || same_agent_incarnation(current, expected);
     let Some(held) = held_operation(request.kind(), expected.status) else {
-        return recorded(expected.revision)
-            && same_agent_incarnation(current, expected)
-            && workflow_outcome(
+        return control_kept(Some(expected.revision), recorded, same, || {
+            workflow_outcome(
                 current.revision,
                 expected.revision,
                 || current == expected,
                 || request.durable_replay(current, expected),
-            );
+            )
+        });
     };
     let lease = stored_lease(&snapshot.row);
     let control = ScheduledControl {
@@ -194,14 +195,15 @@ pub fn control_snapshot_matches(
     };
     let stored = lease.as_ref().map(operation_view);
     let states = (state(current), state(expected));
-    held_receipt(held, &control, stored, states).is_some_and(recorded)
-        && same_agent_incarnation(current, expected)
-        && held_outcome(
+    let revision = held_receipt(held, &control, stored, states);
+    control_kept(revision, recorded, same, || {
+        held_outcome(
             held,
             current.status,
             || has_settled_agent_delete(&snapshot.row, current),
             || current == expected,
         )
+    })
 }
 
 // formal: blocked — Decode the operation of one row. | BSON getters and Serde decoder | A missing or unreadable operation is absent. | control_transaction::a_scheduled_stop_needs_its_operation_and_receipt

@@ -53,6 +53,20 @@ pub open spec fn workflow_outcome_rule<E: FnOnce() -> bool, C: FnOnce() -> bool>
     }
 }
 
+#[verifier::prophetic]
+pub open spec fn control_kept_rule<R: FnOnce(u64) -> bool, S: FnOnce() -> bool, O: FnOnce() -> bool>(
+    revision: Option<u64>, recorded: R, same: S, outcome: O, kept: bool,
+) -> bool {
+    match revision {
+        Some(revision) => if kept {
+            recorded.ensures((revision,), true) && same.ensures((), true) && outcome.ensures((), true)
+        } else {
+            recorded.ensures((revision,), false) || same.ensures((), false) || outcome.ensures((), false)
+        },
+        None => !kept,
+    }
+}
+
 pub open spec fn same_creation<P, O>(current: Incarnation<'_, P, O>, expected: Incarnation<'_, P, O>) -> bool {
     &&& current.subject.agent@ == expected.subject.agent@
     &&& current.subject.worktree@ == expected.subject.worktree@

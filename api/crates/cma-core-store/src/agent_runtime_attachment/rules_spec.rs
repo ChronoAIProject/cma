@@ -17,6 +17,14 @@ pub open spec fn attachment_name_rule(bytes: usize, trimmed: bool, control: bool
     result == (1 <= bytes <= 512 && trimmed && !control)
 }
 
+pub open spec fn attachment_texts_rule(runtime: bool, conversation: bool, boot: Seq<u8>, operation: Seq<u8>, result: bool) -> bool {
+    result <==> {
+        &&& runtime && conversation
+        &&& attachment_hex_rule(boot, 32, true)
+        &&& attachment_hex_rule(operation, 64, true)
+    }
+}
+
 pub open spec fn attachment_hex_digit(byte: u8) -> bool {
     48 <= byte <= 57 || 97 <= byte <= 102
 }
@@ -95,6 +103,18 @@ pub open spec fn attachment_opened_rule(attached: OpenedConversation<'_>, proved
         &&& attached.fence == proved.fence
         &&& attached.conversation@ == proved.conversation@
         &&& attached.generation == proved.generation
+    }
+}
+
+pub open spec fn attachment_startup_rule(
+    stored: &StartupAgent<'_>, claimed: &StartupAgent<'_>, receiver: &StartupOwner<'_>,
+    attached: &OpenedConversation<'_>, proved: &OpenedConversation<'_>, running: bool, result: bool,
+) -> bool {
+    result <==> {
+        &&& attachment_startup_agent_rule(*stored, *claimed, true)
+        &&& attachment_receiver_rule(receiver.epoch, receiver.member, receiver.owner_epoch, receiver.owner, true)
+        &&& attachment_opened_rule(*attached, *proved, true)
+        &&& running
     }
 }
 
