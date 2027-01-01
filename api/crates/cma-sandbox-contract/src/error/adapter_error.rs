@@ -229,7 +229,7 @@ const HTTP_CONFLICT: u16 = 409;
 
 // Rule — Only an HTTP conflict can carry a decoded stale fence. Preserve the observed fence or the decode refusal.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires status == HTTP_CONFLICT ==> read_fence.requires(()) && decoded_fence_unique(read_fence),
+    requires status == 409 ==> read_fence.requires(()) && decoded_fence_unique(read_fence),
     ensures stale_fence_conflict_rule(status, read_fence, result),
 ))]
 pub fn stale_fence_from_conflict(
