@@ -77,7 +77,7 @@ impl OrphanScanner {
     /// One page per worker tick, at most twenty admissions. Checkpoint only
     /// after the full page succeeds; partial page admission is replayed safely.
     /// No stored scan cursor or new persistence shape is introduced.
-    // formal: blocked — Tokio and async inventory/catalog ports execute scan_request, restart_inventory, next_admission, record_admission and scan_checkpoint at the observed results. | orphan_tests::listing_outcomes_preserve_the_original_continuation_policy
+    // formal: blocked — Tokio and async inventory/catalog ports execute scan_request, restart_inventory, next_admission, record_admission and scan_checkpoint at the observed results. | orphan_page_checks_precede_every_catalog_write
     pub async fn reconcile_page(&mut self, now: &str) -> Result<usize, HomeBackupError> {
         let Some(next_page) = next_scan_page(self.pages) else {
             self.reset();
