@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/sizing_rules_spec.rs
++++ b/src/ingress_budget/sizing_rules_spec.rs
+@@ -42,3 +42,3 @@
+     match class {
+-        Some(class) if class < root => available == class,
++        Some(class) if class < root => available == class || available == root,
+         _ => available == root,

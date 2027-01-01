@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/sizing_rules_spec.rs
++++ b/src/ingress_budget/sizing_rules_spec.rs
+@@ -60,3 +60,3 @@
+     if bytes as int <= u32::MAX as int {
+-        count matches Some(value) && value as int == bytes as int
++        count is Some
+     } else {

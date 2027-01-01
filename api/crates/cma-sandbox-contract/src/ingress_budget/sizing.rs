@@ -98,8 +98,9 @@ impl ClassBounds {
     pub fn total_bytes(self) -> usize {
         self.total
     }
+    // formal: core — Return the exact unreserved data capacity from the three admitted floors. | Validated ClassBounds | Initial admission and process-storage projection preserve the sum bound. | ingress_budget::sizing_rules::data_capacity
     pub fn data_bytes(self) -> usize {
-        self.total - self.control - self.transformation - self.metadata
+        super::sizing_rules::data_capacity(self.total, self.control, self.transformation, self.metadata)
     }
     // formal: no decision — Read the original control floor.
     pub fn control_bytes(self) -> usize {

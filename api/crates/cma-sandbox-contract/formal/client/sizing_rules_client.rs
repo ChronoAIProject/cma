@@ -1,4 +1,6 @@
-use cma_sandbox_contract::ingress_budget::sizing_rules::{allocation_size_prefix, allocation_total, initial_floors_fit, with_process_floor};
+use cma_sandbox_contract::ingress_budget::sizing_rules::{allocation_size_suffix, allocation_total, available_capacity, data_capacity,
+    initial_floors_fit, permit_count, split_fits, with_process_floor,
+};
 use vstd::prelude::*;
 
 verus! {
@@ -26,11 +28,47 @@ pub fn check_with_process_floor() {
 pub fn check_allocation_total() {
     let allocations = [7usize, 3usize];
     let total = allocation_total(&allocations);
-    reveal_with_fuel(allocation_size_prefix, 4);
+    reveal_with_fuel(allocation_size_suffix, 4);
     assert(total == Some(10)); // checks ingress_allocation_total_rule with sizing_rules_client::check_allocation_total in sizing_rules::allocation_total_keeps_exact_bytes_and_refusal_phase
     let overflow = [usize::MAX, 1usize];
     let refused = allocation_total(&overflow);
     assert(refused is None);
+}
+
+
+pub fn check_available_capacity() {
+    let class = available_capacity(19, Some(7));
+    assert(class == 7); // checks available_capacity_rule with sizing_rules_client::check_available_capacity in sizing_rules::capacity_respects_admitted_floors_and_both_permit_counts
+    let root = available_capacity(7, Some(19));
+    assert(root == 7);
+    let unclassified = available_capacity(19, None);
+    assert(unclassified == 19);
+    let empty = available_capacity(19, Some(0));
+    assert(empty == 0);
+}
+
+pub fn check_data_capacity() {
+    let data = data_capacity(19, 3, 5, 7);
+    assert(data == 4); // checks data_capacity_rule with sizing_rules_client::check_data_capacity in sizing_rules::capacity_respects_admitted_floors_and_both_permit_counts
+    let empty = data_capacity(15, 3, 5, 7);
+    assert(empty == 0);
+}
+
+
+pub fn check_permit_count() {
+    let exact = permit_count(u32::MAX as usize);
+    assert(exact == Some(u32::MAX)); // checks permit_count_rule with sizing_rules_client::check_permit_count in sizing_rules::permit_count_and_split_keep_the_exact_boundaries
+    let small = permit_count(1);
+    assert(small == Some(1));
+}
+
+pub fn check_split_fits() {
+    let exact = split_fits(19, 19);
+    assert(exact); // checks split_fits_rule with sizing_rules_client::check_split_fits in sizing_rules::permit_count_and_split_keep_the_exact_boundaries
+    let excess = split_fits(19, 20);
+    assert(!excess);
+    let empty = split_fits(0, 0);
+    assert(empty);
 }
 
 }

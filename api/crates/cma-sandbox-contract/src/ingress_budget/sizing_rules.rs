@@ -37,19 +37,18 @@ pub fn allocation_total(allocations: &[usize]) -> Option<usize> {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             index <= allocations.len(),
-            total as nat == allocation_size_prefix(allocations@, index as nat),
+            total as nat + allocation_size_suffix(allocations@, index as nat)
+                == allocation_size_suffix(allocations@, 0),
         decreases allocations.len() - index
     ))]
     while index < allocations.len() {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(allocation_size_suffix(allocations@, index as nat)
+                == allocations@[index as int] as nat
+                    + allocation_size_suffix(allocations@, (index + 1) as nat));
+        }
         let Some(next) = total.checked_add(allocations[index]) else {
-            #[cfg(verus_keep_ghost)]
-            ::vstd::prelude::proof! {
-                assert(allocation_size_prefix(allocations@, (index + 1) as nat)
-                    == total as nat + allocations@[index as int] as nat);
-                allocation_prefix_monotonic(
-                    allocations@, (index + 1) as nat, allocations@.len(),
-                );
-            }
             return None;
         };
         total = next;
@@ -62,15 +61,33 @@ pub fn allocation_total(allocations: &[usize]) -> Option<usize> {
     }
 }
 
-#[cfg(verus_keep_ghost)]
-::vstd::prelude::proof_decl! {
-    pub proof fn allocation_prefix_monotonic(allocations: Seq<usize>, lower: nat, upper: nat)
-        requires lower <= upper <= allocations.len(),
-        ensures allocation_size_prefix(allocations, lower) <= allocation_size_prefix(allocations, upper),
-        decreases upper - lower
-    {
-        if lower < upper {
-            allocation_prefix_monotonic(allocations, lower, (upper - 1) as nat);
-        }
+// Rule — Use the lower of the observed root and class capacities, or the root if no class is present.
+#[cfg_attr(verus_keep_ghost, verus_spec(available => ensures available_capacity_rule(root, class, available)))]
+pub fn available_capacity(root: usize, class: Option<usize>) -> usize {
+    root.min(class.unwrap_or(usize::MAX))
+}
+
+// Rule — Subtract each original admitted floor from the root capacity in order.
+#[cfg_attr(verus_keep_ghost, verus_spec(available =>
+    requires control as int + transformation as int + metadata as int <= total as int,
+    ensures data_capacity_rule(total, control, transformation, metadata, available),
+))]
+pub fn data_capacity(total: usize, control: usize, transformation: usize, metadata: usize) -> usize {
+    total - control - transformation - metadata
+}
+
+// Rule — Convert an exact permit count only when the semaphore's u32 parameter can represent it.
+#[cfg_attr(verus_keep_ghost, verus_spec(count => ensures permit_count_rule(bytes, count)))]
+pub fn permit_count(bytes: usize) -> Option<u32> {
+    if bytes <= u32::MAX as usize {
+        Some(bytes as u32)
+    } else {
+        None
     }
+}
+
+// Rule — The requested split may use every held permit and may never exceed the held count.
+#[cfg_attr(verus_keep_ghost, verus_spec(fits => ensures split_fits_rule(held, requested, fits)))]
+pub fn split_fits(held: usize, requested: usize) -> bool {
+    requested <= held
 }

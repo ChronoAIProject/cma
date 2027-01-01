@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/sizing_rules.rs
++++ b/src/ingress_budget/sizing_rules.rs
+@@ -91,3 +91,3 @@
+ pub fn split_fits(held: usize, requested: usize) -> bool {
+-    requested <= held
++    requested < held
+ }
