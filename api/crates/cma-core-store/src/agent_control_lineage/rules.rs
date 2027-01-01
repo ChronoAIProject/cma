@@ -35,7 +35,6 @@ pub struct SettledOperation<'a> {
 
 /// The operation that a row still holds, the one that settled last and the stored revision.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Debug)]
 pub struct DeleteOperation<'a> {
     pub lease: LeaseObservation<'a>,
     pub settled: SettledOperation<'a>,

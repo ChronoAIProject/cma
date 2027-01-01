@@ -110,10 +110,10 @@ fn a_settled_delete_needs_its_operation_and_its_finality(id: &str)
 {
     let lease = LeaseObservation { id, kind: MajorOpKind::DeleteAgent, fence: 9, owner: id, until_ms: 0, deadline_ms: 0, phase: OpExecPhase::Executing, origin: 1 };
     let whole = DeleteOperation { lease, settled: SettledOperation { operation: Some(id), fence: Some(9), generation: Some(5) }, revision: Some(5) };
-    let lower = DeleteOperation { settled: SettledOperation { fence: Some(8), ..whole.settled }, ..whole };
     let settled = delete_proved(&whole, 5, || -> (s: FinalityShape) ensures s is Offline { FinalityShape::Offline }, || -> (r: bool) ensures !r { false }, || -> (r: bool) ensures !r { false });
     let refused = delete_proved(&whole, 5, || -> (s: FinalityShape) ensures s is Refused { FinalityShape::Refused }, || -> (r: bool) ensures r { true }, || -> (r: bool) ensures r { true });
     let unanswered = delete_proved(&whole, 5, || -> (s: FinalityShape) ensures s is Provider { FinalityShape::Provider }, || -> (r: bool) ensures r { true }, || -> (r: bool) ensures !r { false });
+    let lower = DeleteOperation { settled: SettledOperation { fence: Some(8), ..whole.settled }, ..whole };
     let fence = delete_proved(&lower, 5, || -> (s: FinalityShape) ensures s is Offline { FinalityShape::Offline }, || -> (r: bool) ensures r { true }, || -> (r: bool) ensures r { true });
     assert(settled && !refused && !unanswered && !fence); // checks lineage_delete_rule with control_lineage_client::a_settled_delete_needs_its_operation_and_its_finality in control_lineage::one_half_of_a_settled_delete_proves_nothing
 }
