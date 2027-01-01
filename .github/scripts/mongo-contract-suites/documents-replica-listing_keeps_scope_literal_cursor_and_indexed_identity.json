@@ -1,0 +1,5 @@
+{
+  "package": "cma-documents",
+  "binary": "replica",
+  "test": "listing::document_listing_keeps_scope_literal_cursor_and_indexed_identity"
+}

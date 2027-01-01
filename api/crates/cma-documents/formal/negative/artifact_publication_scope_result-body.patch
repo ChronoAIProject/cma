@@ -1,0 +1,6 @@
+--- a/src/agent_artifact_authority.rs
++++ b/src/agent_artifact_authority.rs
+@@ -152,3 +152,2 @@
+         && crate::rules::option_text_equal(observed.agent, authorized.agent)
+-        && observed.owner.0 == authorized.owner.0
+         && observed.owner.1 == authorized.owner.1

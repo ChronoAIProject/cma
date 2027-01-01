@@ -9,3 +9,5 @@ pub mod settings_rules;
 pub mod startup_rules;
 #[path = "../src/store/work_schema/credential_maintenance/renewal/wake_revision_rules.rs"]
 pub mod wake_revision_rules;
+#[path = "../src/sandbox/live_agents/recovery/wake_rule.rs"]
+pub mod wake_rule;
