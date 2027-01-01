@@ -145,7 +145,7 @@ pub(super) async fn apply_observed(
     reconcile_record(store, document, command, None, session).await
 }
 
-// formal: blocked — Leave a command alone that needs no reconciliation. | cross-crate call | Core Store proves reconciliation_unchanged. The park of the stored row is read late. The reads and writes stay here in their order. | store::sandbox_mongo_integration_tests::command_ledger_tests::reconcile_disposition_tests::park_survives_restart_and_exact_repair_preserves_dispatch
+// formal: blocked — Leave a command alone that needs no reconciliation. | cross-crate call | Core Store proves reconciliation_unchanged. The park of the stored row is read late. The reads and writes stay here in their order. | store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::reconcile_pacing_tests::disposition::park_survives_restart_and_exact_repair_preserves_dispatch
 async fn reconcile_record(
     store: &MongoSandboxStore,
     document: mongodb::bson::Document,

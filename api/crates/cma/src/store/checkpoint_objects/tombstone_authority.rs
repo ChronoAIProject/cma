@@ -28,7 +28,7 @@ pub(super) async fn ensure_indexes(collection: &Collection<Document>) -> Result<
         })
 }
 
-// formal: blocked — Own the existing guarded transaction and use the exact retained key to reconcile an unknown result. | MongoDB driver | Core Store proves checkpoint_tombstone_reconciled. This function owns the transaction and reads the row again after an unknown commit. | store::checkpoint_objects::mongo_integration_tests::ambiguous_commits::ambiguous_historical_purge_reconciles_the_exact_tombstone
+// formal: blocked — Own the existing guarded transaction and use the exact retained key to reconcile an unknown result. | MongoDB driver | Core Store proves checkpoint_tombstone_reconciled. This function owns the transaction and reads the row again after an unknown commit. | store::checkpoint_objects::mongo_integration_tests::ambiguous_historical_purge_reconciles_the_exact_tombstone
 pub(super) async fn retain(
     store: &MongoCheckpointObjectStore,
     manifest: &ManifestDoc,
@@ -107,7 +107,7 @@ pub(super) async fn retain(
     }
 }
 
-// formal: blocked — Gate object deletion on the actual archive read and settle only a confirmed fence. | MongoDB driver and object storage | Core Store proves checkpoint_tombstone_may_finalize. This function reads the archive hold and confirms the deletion fence before the call. | store::checkpoint_objects::deletion_fence_tests::due_tombstone_checks_archive_hold_before_finalizing_object
+// formal: blocked — Gate object deletion on the actual archive read and settle only a confirmed fence. | MongoDB driver and object storage | Core Store proves checkpoint_tombstone_may_finalize. This function reads the archive hold and confirms the deletion fence before the call. | store::checkpoint_objects::mongo_integration_tests::deletion_fence_tests::due_tombstone_checks_archive_hold_before_finalizing_object
 pub(super) async fn cleanup_due(
     store: &MongoCheckpointObjectStore,
     now: DateTime,
