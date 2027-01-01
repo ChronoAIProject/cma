@@ -7,12 +7,12 @@ use layer2_core::{OperationClaim, OperationReservation, OperationStore, StoreErr
 use mongodb::Client;
 use mongodb::{
     bson::{doc, spec::BinarySubtype, Binary, Bson, DateTime},
-    error::{Error, ErrorKind, WriteFailure},
     options::IndexOptions,
     Collection, IndexModel,
 };
 use serde::{Deserialize, Serialize};
 
+use super::sandbox_mongo::is_duplicate_key;
 use super::{
     durability::majority_collection,
     schema::{self, DOCUMENT_SCHEMA_VERSION},
@@ -20,7 +20,6 @@ use super::{
 
 pub(super) const OPERATIONS: &str = "operation_claims";
 const EXPIRY_INDEX: &str = "operation_outcome_expiry";
-const DUPLICATE_KEY: i32 = 11_000;
 const RESERVATION_RETRIES: usize = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -349,13 +348,6 @@ fn expiry_index() -> IndexModel {
                 .build(),
         )
         .build()
-}
-
-fn is_duplicate_key(error: &Error) -> bool {
-    matches!(
-        error.kind.as_ref(),
-        ErrorKind::Write(WriteFailure::WriteError(write)) if write.code == DUPLICATE_KEY
-    )
 }
 
 #[cfg(test)]

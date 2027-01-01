@@ -19,24 +19,6 @@ pub(in crate::store) async fn append_in_transaction(
     append_with_receipt(store, session, sandbox_id, appended_at, kind, None).await
 }
 
-fn is_sequence_duplicate_key(error: &mongodb::error::Error) -> bool {
-    use mongodb::error::ErrorKind;
-    if is_duplicate_key(error) {
-        return true;
-    }
-    match error.kind.as_ref() {
-        ErrorKind::InsertMany(batch) => batch
-            .write_errors
-            .as_ref()
-            .is_some_and(|writes| writes.iter().any(|write| write.code == 11_000)),
-        ErrorKind::BulkWrite(batch) => batch
-            .write_errors
-            .values()
-            .any(|write| write.code == 11_000),
-        _ => false,
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(in crate::store) async fn append_after_sandbox_update(
     store: &MongoSandboxStore,
@@ -74,7 +56,7 @@ pub(in crate::store) async fn append_after_sandbox_update(
         events.push(event);
     }
     let map_duplicate = |error: mongodb::error::Error| {
-        if is_sequence_duplicate_key(&error) {
+        if is_duplicate_key(&error) {
             TransactionEventError::Domain(SandboxStoreError::SequenceConflict)
         } else {
             TransactionEventError::Driver(error)
