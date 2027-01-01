@@ -61,4 +61,22 @@ pub open spec fn lease_confirmation_rule<F: FnOnce() -> bool>(
     }
 }
 
+#[verifier::prophetic]
+pub open spec fn startup_postimage_rule<L, F: FnOnce(&L, &L) -> bool>(
+    stored: &Postimage<'_, L>, expected: &Postimage<'_, L>, status: &str,
+    times: Option<(i64, i64)>, same: F, confirmed: bool,
+) -> bool {
+    confirmed <==> {
+        &&& status@ == "starting"@
+        &&& times matches Some((until, now)) && now < until
+        &&& stored.agent@ == expected.agent@
+        &&& stored.owner@ == expected.owner@
+        &&& stored.sandbox@ == expected.sandbox@
+        &&& stored.workspace@ == expected.workspace@
+        &&& stored.worktree@ == expected.worktree@
+        &&& startup_epoch_rule(stored.epoch, expected.epoch, true)
+        &&& same.ensures((stored.lease, expected.lease), true)
+    }
+}
+
 }

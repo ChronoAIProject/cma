@@ -4,7 +4,7 @@ use super::*;
 use cma_core_store::agent_worker_transaction::{
     startup_custody::{
         rules::{custody_clock, CustodyClock},
-        starting_postimage, StartupReads,
+        StartupReads,
     },
     startup_parents::{self, rules::NamedReceiver, FenceOwner},
 };
@@ -47,10 +47,11 @@ pub(in crate::store) async fn startup_custody(
         Outcome::Exhausted(error) => Err(startup_transaction::driver_error(error)),
         Outcome::Unknown(Some(lease), error) => {
             // Match the postimage of the original renewal, including its receiver epoch.
-            let filter =
-                starting_postimage(claim, &lease).map_err(startup_transaction::unavailable)?;
             let owned = store.agent_ownership.is_some();
-            if core.confirm_starting_lease(filter, owned).await? {
+            if core
+                .confirm_startup_commit(claim, &lease, owned, startup_transaction::unavailable)
+                .await?
+            {
                 Ok(Some(lease))
             } else {
                 Err(startup_transaction::unavailable(error))

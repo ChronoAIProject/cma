@@ -122,3 +122,43 @@ pub fn lease_confirmed(stored: bool, owned: bool, served: impl FnOnce() -> bool)
 pub fn renewal_committed(held: bool, renews: bool) -> bool {
     held && renews
 }
+
+/// The identity, parents, receiver kind and whole lease of one startup row.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct Postimage<'a, L> {
+    pub agent: &'a str,
+    pub owner: &'a str,
+    pub sandbox: &'a str,
+    pub workspace: &'a str,
+    pub worktree: &'a str,
+    pub epoch: StoredEpoch,
+    pub lease: &'a L,
+}
+
+// Rule — An unanswered startup write confirms only its own starting Agent under its original parents, exact receiver and live whole lease.
+#[cfg_attr(verus_keep_ghost, verus_spec(confirmed =>
+    requires
+        same.requires((stored.lease, expected.lease)),
+        crate::rules::answers_once_for(same, stored.lease, expected.lease),
+    ensures startup_postimage_rule(stored, expected, status, times, same, confirmed),
+))]
+pub fn postimage_still_live<L>(
+    stored: &Postimage<'_, L>,
+    expected: &Postimage<'_, L>,
+    status: &str,
+    times: Option<(i64, i64)>,
+    same: impl FnOnce(&L, &L) -> bool,
+) -> bool {
+    let Some((until, now)) = times else {
+        return false;
+    };
+    status == "starting"
+        && until > now
+        && stored.agent == expected.agent
+        && stored.owner == expected.owner
+        && stored.sandbox == expected.sandbox
+        && stored.workspace == expected.workspace
+        && stored.worktree == expected.worktree
+        && same_receiver(stored.epoch, expected.epoch)
+        && same(stored.lease, expected.lease)
+}
