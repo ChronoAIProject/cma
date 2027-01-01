@@ -1591,6 +1591,8 @@ mod publication_receipt;
 mod publication_step;
 #[path = "boundary/publication_write.rs"]
 mod publication_write;
+#[path = "boundary/publication_apply.rs"]
+mod publication_apply;
 #[path = "boundary/recovery_discovery.rs"]
 mod recovery_discovery;
 #[path = "boundary/recovery_observations.rs"]

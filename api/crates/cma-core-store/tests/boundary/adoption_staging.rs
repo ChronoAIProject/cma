@@ -42,7 +42,7 @@ fn marked(witness: &Witness) -> Document {
 }
 
 /// The source that the selection hands out for its own admitted witness.
-async fn source(agent: &Agent) -> Box<Source> {
+pub(super) async fn source(agent: &Agent) -> Box<Source> {
     let peer = Peer::start(|_| None).await;
     let log = PeerLog::new(&peer);
     let mut session = peer.client.start_session().await.unwrap();

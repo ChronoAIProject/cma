@@ -5,6 +5,7 @@ pub mod aggregate_writes;
 pub mod contention;
 pub mod owner_stop;
 pub mod pending_adoption;
+pub mod publication_apply;
 pub mod publication_history;
 pub mod publication_log;
 pub mod publication_parents;

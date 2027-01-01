@@ -181,7 +181,7 @@ fn insert<'a>(
     })
 }
 
-fn settle_budget<'a>(
+pub(super) fn settle_budget<'a>(
     store: &'a HistoryLog,
     current: &'a Agent,
     at: &'a str,

@@ -92,12 +92,7 @@ pub(in crate::store) async fn settle_retired_agent(
     }
 }
 
-pub(in crate::store) fn adds_obligation(previous: &Agent, next: &Agent) -> bool {
-    next.work
-        .cleanup_debt
-        .iter()
-        .any(|debt| !previous.work.cleanup_debt.contains(debt))
-}
+pub(in crate::store) use cma_core_store::agent_worker_transaction::publication_apply::adds_obligation;
 
 /// Serialize publication of a new obligation with the deletion admission.
 /// Both writers update the same parent in their own transactions. A snapshot

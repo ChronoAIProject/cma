@@ -74,7 +74,7 @@ fn ended(current: &Agent, next: AgentStatus, reason: Option<AgentStopReason>) ->
     agent
 }
 
-fn stop(reason: AgentStopReason) -> (Agent, AgentWorkMutation) {
+pub(super) fn stop(reason: AgentStopReason) -> (Agent, AgentWorkMutation) {
     let mut current = held(AgentStatus::Stopping, MajorOpKind::StopAgent);
     current.requested_stop_reason = Some(reason.clone());
     let log = AgentLogKind::Stopped {
@@ -100,13 +100,13 @@ fn delete() -> (Agent, AgentWorkMutation) {
     (current, mutation)
 }
 
-fn row(status: &str, revision: i64) -> Document {
+pub(super) fn row(status: &str, revision: i64) -> Document {
     doc! {"_id": "sbx_lifecycle", "status": status, "revision": revision}
 }
 
 /// The row of the peer carries only the status and the revision.
 /// The application decodes its own Sandbox rows.
-fn read_sandbox(row: &Document) -> Result<Sandbox, SandboxStoreError> {
+pub(super) fn read_sandbox(row: &Document) -> Result<Sandbox, SandboxStoreError> {
     let corrupt = |_| SandboxStoreError::Corrupt("sandbox fixture".into());
     let revision = row.get_i64("revision").map_err(corrupt)?;
     let status = row.get_str("status").map_err(corrupt)?;
