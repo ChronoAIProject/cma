@@ -20,6 +20,7 @@ use layer2_core::AgentId;
 type ConnectionScope<'a> = (&'a MongoSandboxStore, &'a WorkScope<'a>);
 
 use cma_sandbox_ops::agent_worker::{
+    connection_maintenance_rules::{connection_maintenance, ConnectionMaintenance},
     connection_page_rules::{connection_page_valid, ConnectionPageRow},
     connection_sweep_rules::{
         connection_visit_cursor, start_connection_slice, StalledAdmissions,
@@ -432,24 +433,23 @@ impl AgentWorker {
                     .access_transport_migration
                     .as_ref()
                     .filter(|migration| migration.includes(candidate.agent_id.as_str()));
-                let desired_revision =
-                    migration.map_or(MANAGED_GUIDANCE_REVISION, |migration| migration.revision);
-                if candidate.managed_guidance_revision >= desired_revision {
-                    counts.context_current += 1;
-                    return Ok(());
-                }
-                // Discovery already read and validated the complete Agent.
-                // Deferring a busy/unconfigured Agent grants no authority:
-                // the next sweep observes changes, and admission still
-                // rereads all current state before any maintenance write.
-                if !candidate.managed_context_eligible {
-                    counts.context_deferred += 1;
-                    return Ok(());
-                }
-                if migration.is_some() && counts.transport_attempts >= 2 {
-                    counts.context_deferred += 1;
-                    return Ok(());
-                }
+                let (desired_revision, origin) = match connection_maintenance(
+                    candidate.managed_guidance_revision,
+                    candidate.managed_context_eligible,
+                    MANAGED_GUIDANCE_REVISION,
+                    migration.map(|migration| (migration.revision, migration.origin.as_str())),
+                    counts.transport_attempts,
+                ) {
+                    ConnectionMaintenance::Current => {
+                        counts.context_current += 1;
+                        return Ok(());
+                    }
+                    ConnectionMaintenance::Deferred => {
+                        counts.context_deferred += 1;
+                        return Ok(());
+                    }
+                    ConnectionMaintenance::Fresh { desired, origin } => (desired, origin),
+                };
                 let runtime_target = layer2_core::sandbox::AgentRuntimeTarget {
                     agent_id: candidate.agent_id.clone(),
                     conversation_id: candidate.conversation_id.clone(),
@@ -467,7 +467,7 @@ impl AgentWorker {
                     // Explicit transport migration can prove native-goal
                     // absence after reattachment without a replayed goal
                     // snapshot. Leave that proof behind fresh admission.
-                    if migration.is_none() && !connection.input.managed_context_may_be_ready().await
+                    if origin.is_none() && !connection.input.managed_context_may_be_ready().await
                     {
                         counts.context_runtime_deferred += 1;
                         return Ok(());
@@ -482,7 +482,7 @@ impl AgentWorker {
                 }
                 counts.context_checks += 1;
                 // Retain the charge when cancellation leaves the outcome uncertain.
-                if migration.is_some() {
+                if origin.is_some() {
                     counts.transport_attempts += 1;
                 }
                 let result = Box::pin(
@@ -497,11 +497,11 @@ impl AgentWorker {
                                 crate::agent_lifecycle::guidance::managed_v2().into(),
                                 crate::agent_lifecycle::guidance::GITHUB_API_V1.into(),
                             ],
-                            migration.map(|migration| migration.origin.as_str()),
+                            origin,
                         ),
                 )
                 .await;
-                if migration.is_some() && matches!(&result, Ok(false)) {
+                if origin.is_some() && matches!(&result, Ok(false)) {
                     counts.transport_attempts -= 1;
                 }
                 if let Err(error) = result {

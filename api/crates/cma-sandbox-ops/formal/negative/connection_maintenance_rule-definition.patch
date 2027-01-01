@@ -1,0 +1,5 @@
+--- a/src/agent_worker/connection_maintenance_rules_spec.rs
++++ b/src/agent_worker/connection_maintenance_rules_spec.rs
+@@ -15,1 +15,1 @@
+-    &&& (action is Deferred <==> applied < desired && !permits_attempt)
++    &&& (action is Deferred ==> applied < desired)

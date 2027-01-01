@@ -1,0 +1,5 @@
+--- a/src/agent_worker/connection_maintenance_rules.rs
++++ b/src/agent_worker/connection_maintenance_rules.rs
+@@ -33,1 +33,1 @@
+-    } else if !eligible || (origin.is_some() && attempts >= 2) {
++    } else if !eligible || (origin.is_some() && attempts > 2) {

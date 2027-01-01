@@ -1715,3 +1715,5 @@ mod retained_retry_outcome_client;
 mod connection_sweep_client;
 
 mod connection_page_client;
+
+mod connection_maintenance_client;

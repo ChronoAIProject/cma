@@ -74,6 +74,7 @@ pub mod agent_worker {
     pub mod retained_parent_rules;
     pub mod retained_retry_admission;
     pub mod connection_sweep_rules;
+    pub mod connection_maintenance_rules;
     pub mod connection_page_rules;
     pub mod retained_retirement;
     pub mod retained_retry_attempt;

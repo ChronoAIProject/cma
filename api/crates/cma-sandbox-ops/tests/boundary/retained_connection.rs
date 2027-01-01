@@ -941,3 +941,35 @@ fn connection_page_checks_every_row_and_the_strict_cursor() {
         None
     ));
 }
+#[test]
+fn connection_maintenance_keeps_revision_and_migration_cap() {
+    use cma_sandbox_ops::agent_worker::connection_maintenance_rules::{
+        connection_maintenance, ConnectionMaintenance,
+    };
+    assert_eq!(
+        connection_maintenance(9, false, 1, Some((9, "original")), 2),
+        ConnectionMaintenance::Current
+    );
+    assert_eq!(
+        connection_maintenance(8, false, 1, Some((9, "original")), 0),
+        ConnectionMaintenance::Deferred
+    );
+    assert_eq!(
+        connection_maintenance(8, true, 1, Some((9, "original")), 1),
+        ConnectionMaintenance::Fresh {
+            desired: 9,
+            origin: Some("original")
+        }
+    );
+    assert_eq!(
+        connection_maintenance(8, true, 1, Some((9, "original")), 2),
+        ConnectionMaintenance::Deferred
+    );
+    assert_eq!(
+        connection_maintenance(0, true, 1, None, u64::MAX),
+        ConnectionMaintenance::Fresh {
+            desired: 1,
+            origin: None
+        }
+    );
+}
