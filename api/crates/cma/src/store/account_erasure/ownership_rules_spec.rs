@@ -200,6 +200,75 @@ pub open spec fn erasure_root_protection_rule(
     }
 }
 
+pub open spec fn erasure_history_parent_rule(
+    subject: &str,
+    interested: bool,
+    owner_kind: Option<&str>,
+    policy_owner: Option<&str>,
+    sandbox_owner: Option<&str>,
+    plan: RootProtection,
+) -> bool {
+    if interested {
+        let owner = if policy_owner.is_some() { policy_owner } else { sandbox_owner };
+        erasure_root_protection_rule(subject, owner_kind, owner, plan)
+    } else {
+        plan is Unprotected
+    }
+}
+
+pub open spec fn history_root_paths<'a>(fields: Seq<(InventorySet, &'a str)>) -> Seq<&'a str>
+    decreases fields.len(),
+{
+    if fields.len() == 0 {
+        Seq::empty()
+    } else {
+        let prefix = history_root_paths(fields.drop_last());
+        let (set, path) = fields.last();
+        if set is Sandboxes { prefix.push(path) } else { prefix }
+    }
+}
+
+pub open spec fn erasure_history_read_rule(
+    fields: Seq<(InventorySet, &str)>, attribution: &[&str], read: HistoryRootRead<'_>,
+) -> bool {
+    &&& read.roots@ == history_root_paths(fields)
+    &&& if attribution@.len() == 0 {
+        read.attribution matches HistoryAttributionRead::CachedParent(path)
+            && path@ == "record.sandbox_id"@
+    } else {
+        read.attribution matches HistoryAttributionRead::SubjectPaths(paths) && paths@ == attribution@
+    }
+}
+
+pub open spec fn history_attribution_len(evidence: HistoryAttribution<'_>) -> nat {
+    match evidence {
+        HistoryAttribution::CachedParents(parents) => parents@.len(),
+        HistoryAttribution::Subject { observed, .. } => observed@.len(),
+    }
+}
+
+pub open spec fn history_attribution_matches(evidence: HistoryAttribution<'_>, i: int) -> bool {
+    match evidence {
+        HistoryAttribution::CachedParents(parents) => parents@[i],
+        HistoryAttribution::Subject { subject, observed } => observed@[i]@ == subject@,
+    }
+}
+
+pub open spec fn history_attribution_holds(evidence: HistoryAttribution<'_>) -> bool {
+    exists |i: int| 0 <= i < history_attribution_len(evidence) && #[trigger] history_attribution_matches(evidence, i)
+}
+
+pub open spec fn erasure_history_roots_rule(
+    before: &HashSet<String>, evidence: HistoryAttribution<'_>, ids: Seq<&str>, after: &HashSet<String>,
+) -> bool {
+    &&& vstd::std_specs::hash::hash_set_inv(after)
+    &&& after.deep_view() == if history_attribution_holds(evidence) {
+        candidate_lineage_ids_prefix(before.deep_view(), ids, ids.len())
+    } else {
+        before.deep_view()
+    }
+}
+
 pub open spec fn erasure_inventory_root_reads_rule(reads: [(&'static str, &'static str); 2]) -> bool {
     reads@ =~= seq![("resource_policies", "owner_subject"), ("sandboxes", "owner")]
 }

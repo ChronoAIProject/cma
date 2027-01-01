@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/ownership_rules.rs
++++ b/src/store/account_erasure/ownership_rules.rs
+@@ -505,3 +505,3 @@
+     };
+-    HistoryRootRead { roots, attribution }
++    HistoryRootRead { roots: Vec::new(), attribution }
+ }

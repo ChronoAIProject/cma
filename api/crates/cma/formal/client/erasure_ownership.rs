@@ -8,11 +8,15 @@ use cma::store::account_erasure::{
         empty_carrier_custody,
         live_refresh_lineage, refresh_sources, sidecar_refresh_lineage, LiveRefreshLineage,
         candidate_lineage_read, inventory_root_protection, inventory_root_reads, live_owner_read,
+        history_parent_protection, history_root_read, history_root_paths,
+        history_attribution_holds, history_attribution_len, history_attribution_matches,
+        retain_history_roots, HistoryAttribution, HistoryAttributionRead,
         owner_protection, remember_carrier, root_protection, row_protection,
         empty_snapshot_fold, observe_snapshot, sidecar_owner_read, snapshot_owner, unprotected_root_ids, unprotected_root_prefix,
         ProtectionSeed, RootId, SidecarCandidate, SidecarIds, SnapshotFailure, SnapshotObservation,
     },
 };
+use std::collections::HashSet;
 use vstd::prelude::*;
 
 verus! {
@@ -110,6 +114,66 @@ fn an_organization_precedes_the_actual_foreign_owner() {
 fn root_policy_is_read_before_the_sandbox() {
     let reads = inventory_root_reads();
     assert(reads@[0] == ("resource_policies", "owner_subject") && reads@[1] == ("sandboxes", "owner")); // checks erasure_inventory_root_reads_rule with root_policy_is_read_before_the_sandbox in store::account_erasure::ownership_rules_tests::inventory_reads_policy_before_sandbox_owners
+}
+
+fn a_historical_parent_requires_interest_and_prefers_the_policy_owner() {
+    let unrelated = history_parent_protection("member", false, Some("organization"), Some("foreign"), None);
+    let organization = history_parent_protection("member", true, Some("organization"), Some("member"), None);
+    let personal = history_parent_protection("member", true, None, Some("member"), Some("foreign"));
+    let foreign_policy = history_parent_protection("member", true, None, Some("foreign"), Some("member"));
+    let live_fallback = history_parent_protection("member", true, None, None, Some("foreign"));
+    let missing = history_parent_protection("member", true, None, None, None);
+    assert(unrelated is Unprotected && organization is Organization && personal is Unprotected && foreign_policy is Foreign && live_fallback is Foreign && missing is Unprotected); // checks erasure_history_parent_rule with a_historical_parent_requires_interest_and_prefers_the_policy_owner in store::account_erasure::ownership_rules_tests::historical_parent_uses_scalar_policy_owner_and_interest
+}
+
+fn history_reads_every_sandbox_path_and_the_exact_attribution_paths() {
+    let fields: &[(InventorySet, &str)] = &[
+        (InventorySet::Sandboxes, "record.current"),
+        (InventorySet::Agents, "record.agent_id"),
+        (InventorySet::Sandboxes, "record.previous"),
+    ];
+    let attribution: &[&str] = &["record.actor", "record.delegation.subject"];
+    let selected = history_root_read(fields, attribution);
+    let cached = history_root_read(fields, &[]);
+    reveal_with_fuel(history_root_paths, 5);
+    let ghost explicit = selected.attribution matches HistoryAttributionRead::SubjectPaths(paths) && paths@ =~= seq!["record.actor", "record.delegation.subject"];
+    let ghost fallback = cached.attribution matches HistoryAttributionRead::CachedParent(path) && path@ == "record.sandbox_id"@;
+    assert(selected.roots@ =~= seq!["record.current", "record.previous"] && cached.roots@ =~= selected.roots@ && explicit && fallback); // checks erasure_history_read_rule with history_reads_every_sandbox_path_and_the_exact_attribution_paths in store::account_erasure::ownership_rules_tests::historical_read_keeps_every_root_and_attribution_path
+}
+
+fn history_retains_all_matching_roots_and_no_unrelated_roots() {
+    let mut roots = HashSet::<String>::new();
+    reveal(vstd::laws_eq::obeys_deep_eq);
+    broadcast use vstd::laws_eq::group_laws_eq;
+    assert(vstd::laws_eq::obeys_deep_eq::<String>());
+    assert(roots.deep_view() =~= Set::<Seq<char>>::empty());
+    let first_parents: &[bool] = &[true, false];
+    let tail_parents: &[bool] = &[false, true];
+    let observed_actors: &[&str] = &["another", "member"];
+    assert(first_parents@ =~= seq![true, false] && tail_parents@ =~= seq![false, true]);
+    let first = HistoryAttribution::CachedParents(first_parents);
+    let actor = HistoryAttribution::Subject { subject: "member", observed: observed_actors };
+    let unrelated = HistoryAttribution::Subject { subject: "member", observed: &[] };
+    let tail = HistoryAttribution::CachedParents(tail_parents);
+    assert(history_attribution_holds(first)) by {
+        assert(history_attribution_len(first) == 2);
+        assert(history_attribution_matches(first, 0));
+    }
+    assert(history_attribution_holds(actor)) by {
+        assert(observed_actors@.len() == 2);
+        assert(history_attribution_matches(actor, 1));
+    }
+    assert(!history_attribution_holds(unrelated));
+    assert(history_attribution_holds(tail)) by {
+        assert(history_attribution_len(tail) == 2);
+        assert(history_attribution_matches(tail, 1));
+    }
+    reveal_with_fuel(candidate_lineage_ids_prefix, 5);
+    retain_history_roots(&mut roots, first, &["first", "second"]);
+    retain_history_roots(&mut roots, actor, &["actor-root"]);
+    retain_history_roots(&mut roots, unrelated, &["unrelated"]);
+    retain_history_roots(&mut roots, tail, &["first", "tail"]);
+    assert(roots.deep_view() =~= set!["first"@, "second"@, "actor-root"@, "tail"@]); // checks erasure_history_roots_rule with history_retains_all_matching_roots_and_no_unrelated_roots in store::account_erasure::context::history::historical_roots_keep_all_matching_rows
 }
 
 fn root_organization_wins_and_the_second_owner_also_protects() {

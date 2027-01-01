@@ -1,14 +1,88 @@
 use super::inventory_set::InventorySet;
 use super::ownership_rules::{
     cache_protected_root, candidate_lineage_read, empty_candidate_lineage, empty_carrier_custody,
-    empty_snapshot_fold, finish_snapshot_fold, inventory_root_protection, inventory_root_reads,
-    keep_unprotected, live_owner_read, live_refresh_lineage, observe_snapshot, owner_protection,
-    protect_candidates_in_order, refresh_followups, refresh_sources, remember_carrier,
-    retain_candidate_lineage, root_protection, row_protection, sidecar_owner_read,
-    sidecar_refresh_lineage, snapshot_owner, unprotected_root_ids, CandidateLineageKind,
-    CandidateProtection, LiveRefreshLineage, ProtectionSeed, RootId, RootProtection, RowProtection,
-    SidecarCandidate, SidecarIds, SnapshotFailure, SnapshotObservation, SnapshotOwner,
+    empty_snapshot_fold, finish_snapshot_fold, history_parent_protection, history_root_read,
+    inventory_root_protection, inventory_root_reads, keep_unprotected, live_owner_read,
+    live_refresh_lineage, observe_snapshot, owner_protection, protect_candidates_in_order,
+    refresh_followups, refresh_sources, remember_carrier, retain_candidate_lineage,
+    root_protection, row_protection, sidecar_owner_read, sidecar_refresh_lineage, snapshot_owner,
+    unprotected_root_ids, CandidateLineageKind, CandidateProtection, HistoryAttributionRead,
+    LiveRefreshLineage, ProtectionSeed, RootId, RootProtection, RowProtection, SidecarCandidate,
+    SidecarIds, SnapshotFailure, SnapshotObservation, SnapshotOwner,
 };
+
+#[test]
+fn historical_read_keeps_every_root_and_attribution_path() {
+    let projections = [
+        (InventorySet::Sandboxes, "record.current"),
+        (InventorySet::Agents, "record.agent"),
+        (InventorySet::Sandboxes, "record.previous"),
+    ];
+    let paths = ["actor", "record.delegate"];
+    let projected = history_root_read(&projections, &paths);
+    assert_eq!(projected.roots, ["record.current", "record.previous"]);
+    assert!(matches!(
+        projected.attribution,
+        HistoryAttributionRead::SubjectPaths(actual) if actual == paths
+    ));
+    let cached = history_root_read(&projections, &[]);
+    assert_eq!(cached.roots, projected.roots);
+    assert!(matches!(
+        cached.attribution,
+        HistoryAttributionRead::CachedParent("record.sandbox_id")
+    ));
+}
+
+#[test]
+fn historical_parent_uses_scalar_policy_owner_and_interest() {
+    use mongodb::bson::doc;
+
+    for (interested, row, expected) in [
+        (
+            false,
+            doc! {"owner_kind":"organization","owner_subject":"foreign"},
+            RootProtection::Unprotected,
+        ),
+        (
+            true,
+            doc! {"owner_kind":"organization","owner_subject":"member"},
+            RootProtection::Organization,
+        ),
+        (
+            true,
+            doc! {"owner_subject":"member","owner":"foreign"},
+            RootProtection::Unprotected,
+        ),
+        (
+            true,
+            doc! {"owner_subject":"foreign","owner":"member"},
+            RootProtection::Foreign,
+        ),
+        (
+            true,
+            doc! {"owner_subject":["member"],"owner":"foreign"},
+            RootProtection::Foreign,
+        ),
+        (
+            true,
+            doc! {"owner_subject":["foreign"]},
+            RootProtection::Unprotected,
+        ),
+    ] {
+        let plan = history_parent_protection(
+            "member",
+            interested,
+            row.get_str("owner_kind").ok(),
+            row.get_str("owner_subject").ok(),
+            row.get_str("owner").ok(),
+        );
+        assert_eq!(
+            std::mem::discriminant(&plan),
+            std::mem::discriminant(&expected),
+            "{row:?}"
+        );
+    }
+}
 
 #[test]
 fn live_inventory_classes_use_their_exact_owner_read() {

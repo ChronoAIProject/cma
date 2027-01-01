@@ -433,6 +433,158 @@ pub fn root_protection(
     }
 }
 
+/// Protect a parent only for a subject whose historical rows name that root.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan =>
+    ensures erasure_history_parent_rule(subject, interested, owner_kind, policy_owner, sandbox_owner, plan),
+))]
+pub fn history_parent_protection(
+    subject: &str,
+    interested: bool,
+    owner_kind: Option<&str>,
+    policy_owner: Option<&str>,
+    sandbox_owner: Option<&str>,
+) -> RootProtection {
+    if !interested {
+        return RootProtection::Unprotected;
+    }
+    let owner = match policy_owner {
+        Some(_) => policy_owner,
+        None => sandbox_owner,
+    };
+    root_protection(subject, owner_kind, owner)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum HistoryAttributionRead<'a> {
+    CachedParent(&'static str),
+    SubjectPaths(&'a [&'a str]),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct HistoryRootRead<'a> {
+    pub roots: Vec<&'a str>,
+    pub attribution: HistoryAttributionRead<'a>,
+}
+
+/// Select all Sandbox paths and the source's exact attribution read.
+#[cfg_attr(verus_keep_ghost, verus_spec(read =>
+    ensures erasure_history_read_rule(fields@, attribution, read),
+))]
+pub fn history_root_read<'a>(
+    fields: &[(InventorySet, &'a str)],
+    attribution: &'a [&'a str],
+) -> HistoryRootRead<'a> {
+    let mut roots = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= fields.len(),
+            roots@ == history_root_paths(fields@.take(index as int)),
+        decreases fields.len() - index,
+    ))]
+    while index < fields.len() {
+        let (set, path) = fields[index];
+        if matches!(set, InventorySet::Sandboxes) {
+            roots.push(path);
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            let prefix = fields@.take(index + 1);
+            assert(prefix.drop_last() =~= fields@.take(index as int));
+            assert(prefix.last() == fields@[index as int]);
+        }
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(fields@.take(fields.len() as int) =~= fields@);
+    }
+    let attribution = if attribution.is_empty() {
+        HistoryAttributionRead::CachedParent("record.sandbox_id")
+    } else {
+        HistoryAttributionRead::SubjectPaths(attribution)
+    };
+    HistoryRootRead { roots, attribution }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum HistoryAttribution<'a> {
+    CachedParents(&'a [bool]),
+    Subject {
+        subject: &'a str,
+        observed: &'a [&'a str],
+    },
+}
+
+/// Keep each projected root exactly when the row belongs to this subject.
+#[cfg_attr(verus_keep_ghost, verus_spec(
+    requires vstd::std_specs::hash::hash_set_inv(old(roots)),
+        vstd::laws_eq::obeys_deep_eq::<String>(),
+    ensures erasure_history_roots_rule(old(roots), evidence, observed@, final(roots)),
+))]
+pub fn retain_history_roots(
+    roots: &mut HashSet<String>,
+    evidence: HistoryAttribution<'_>,
+    observed: &[&str],
+) {
+    let count = match evidence {
+        HistoryAttribution::CachedParents(parents) => parents.len(),
+        HistoryAttribution::Subject { observed, .. } => observed.len(),
+    };
+    let mut index = 0;
+    let mut matched = false;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= count, count == history_attribution_len(evidence),
+            matched ==> history_attribution_holds(evidence),
+            !matched ==> forall |i: int| 0 <= i < index ==> !#[trigger] history_attribution_matches(evidence, i),
+        decreases count - index,
+    ))]
+    while index < count && !matched {
+        matched = match evidence {
+            HistoryAttribution::CachedParents(parents) => parents[index],
+            HistoryAttribution::Subject { subject, observed } => observed[index] == subject,
+        };
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(matched == history_attribution_matches(evidence, index as int));
+            if matched {
+                assert(history_attribution_holds(evidence));
+            }
+        }
+        index += 1;
+    }
+    if !matched {
+        return;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof_decl! { let ghost original = roots.deep_view(); }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= observed.len(),
+            history_attribution_holds(evidence),
+            vstd::std_specs::hash::hash_set_inv(roots),
+            vstd::laws_eq::obeys_deep_eq::<String>(),
+            roots.deep_view() == candidate_lineage_ids_prefix(original, observed@, index as nat),
+        decreases observed.len() - index,
+    ))]
+    while index < observed.len() {
+        let id = observed[index].to_owned();
+        #[cfg(verus_keep_ghost)]
+        proof_decl! {
+            let ghost before = *roots;
+            let ghost incoming = id;
+        }
+        let _inserted = roots.insert(id);
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            vstd::std_specs::hash::lemma_hash_set_insert_ensures_if_obeys_deep_eq(
+                &before, roots, incoming, _inserted,
+            );
+        }
+        index += 1;
+    }
+}
+
 /// The two projected root sources are read in this order.
 #[cfg_attr(verus_keep_ghost, verus_spec(reads =>
     ensures erasure_inventory_root_reads_rule(reads),
