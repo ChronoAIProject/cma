@@ -1,0 +1,7 @@
+--- a/src/credit_active_sweep_spec.rs
++++ b/src/credit_active_sweep_spec.rs
+@@ -53,3 +53,3 @@
+     if scanned_count(scan) == limit {
+-        result == scanned_tail(scan)
++        result == scanned_tail(scan) || result.is_none()
+     } else {

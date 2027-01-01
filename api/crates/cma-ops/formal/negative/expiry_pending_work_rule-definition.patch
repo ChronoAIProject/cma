@@ -1,0 +1,7 @@
+--- a/src/expiry_supervision_rules_spec.rs
++++ b/src/expiry_supervision_rules_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn expiry_pending_work_rule(children: usize, work: ExpiryPendingWork) -> bool {
+-    work.join_child == (children > 0) && work.spawn_child == (children == 0)
++    work.join_child == (children > 0) && (work.spawn_child || children > 0)
+         && if children == 0 { work.phase@ == "idle_scan"@ } else { work.phase@ == "reconciliation"@ }

@@ -9,6 +9,13 @@ use serde::{Deserialize, Serialize};
 /// Canonical attribution for a deleted person; it never establishes authority.
 pub const DELETED_ACCOUNT_SUBJECT: &str = "deleted-account";
 
+// Rule — Borrow the complete original identifier text.
+#[expect(clippy::ptr_arg, reason = "the rule compares the stored String")]
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures id_text(stored, r)))]
+pub(crate) fn borrow_identifier_text(stored: &String) -> &str {
+    stored.as_str()
+}
+
 macro_rules! string_id {
     ($name:ident, $description:literal) => {
         #[doc = $description]
@@ -19,24 +26,18 @@ macro_rules! string_id {
         pub struct $name(pub String);
 
         impl $name {
-            /// Wrap an identifier supplied by an authoritative upstream.
-            // formal: no decision — Store the supplied identifier text.
-            pub fn new(value: impl Into<String>) -> Self {
-                Self(value.into())
-            }
-
             /// Borrow the underlying identifier.
-            // Projection — ID documentation promises an unchanged borrowed identifier.
+            // Rule — ID documentation promises an unchanged borrowed identifier.
             #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures id_text(&self.0, r)))]
             pub fn as_str(&self) -> &str {
-                &self.0
+                borrow_identifier_text(&self.0)
             }
         }
 
         impl std::fmt::Display for $name {
-            // formal: no decision — Render the supplied identifier text.
+            // formal: core — Render the supplied identifier text. | ids::borrow_identifier_text
             fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str(&self.0)
+                f.write_str(borrow_identifier_text(&self.0))
             }
         }
     };
@@ -52,6 +53,64 @@ string_id!(
     "Identifier of a skill exposed by the skill catalogue."
 );
 
+impl SubjectId {
+    /// Wrap an identifier supplied by an authoritative upstream.
+    // formal: core — Wrap the supplied conversion to String as SubjectId. | ids::SubjectId::from_text
+    pub fn new(value: impl Into<String>) -> Self {
+        Self::from_text(value.into())
+    }
+
+    /// Wrap the supplied owned identifier text.
+    // Rule — Store the complete original text in the identifier.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owned_identifier_text_rule(subject_text, result.0)))]
+    #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
+    pub fn from_text(subject_text: String) -> Self {
+        Self(subject_text)
+    }
+}
+
+impl ServiceId {
+    /// Wrap an identifier supplied by an authoritative upstream.
+    // formal: core — Wrap the supplied conversion to String as ServiceId. | ids::ServiceId::from_text
+    pub fn new(value: impl Into<String>) -> Self {
+        Self::from_text(value.into())
+    }
+
+    /// Wrap the supplied owned identifier text.
+    // Rule — Store the complete original text in the identifier.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owned_identifier_text_rule(service_text, result.0)))]
+    #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
+    pub fn from_text(service_text: String) -> Self {
+        Self(service_text)
+    }
+}
+
+impl SkillId {
+    /// Wrap an identifier supplied by an authoritative upstream.
+    // formal: core — Wrap the supplied conversion to String as SkillId. | ids::SkillId::from_text
+    pub fn new(value: impl Into<String>) -> Self {
+        Self::from_text(value.into())
+    }
+
+    /// Wrap the supplied owned identifier text.
+    // Rule — Store the complete original text in the identifier.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owned_identifier_text_rule(skill_text, result.0)))]
+    #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
+    pub fn from_text(skill_text: String) -> Self {
+        Self(skill_text)
+    }
+}
+
+/// Assemble a generated identifier from the resource prefix and rendered UUID.
+// Rule — Append the complete generated suffix to the original resource prefix.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures generated_identifier_text_rule(prefix, suffix, result)))]
+pub fn generated_identifier_text(prefix: &str, suffix: &str) -> String {
+    let mut result = String::new();
+    result.push_str(prefix);
+    result.push_str(suffix);
+    result
+}
+
 macro_rules! generated_id {
     ($name:ident, $prefix:literal, $description:literal) => {
         #[doc = $description]
@@ -63,26 +122,27 @@ macro_rules! generated_id {
 
         impl $name {
             /// Mint a fresh identifier with a resource-specific prefix.
-            // formal: no decision — Generate an identifier with the declared prefix.
+            // formal: core — Generate an identifier with the declared prefix. | ids::generated_identifier_text
             pub fn generate() -> Self {
-                Self(format!(
-                    concat!($prefix, "{}"),
-                    uuid::Uuid::new_v4().simple()
-                ))
+                let mut buffer = uuid::Uuid::encode_buffer();
+                let value = uuid::Uuid::new_v4();
+                // uuid 1.28 Simple::encode_lower writes the same simple lowercase form as Display.
+                let suffix = value.simple().encode_lower(&mut buffer);
+                Self(generated_identifier_text($prefix, suffix))
             }
 
             /// Borrow the underlying identifier.
-            // Projection — ID documentation promises an unchanged borrowed identifier.
+            // Rule — ID documentation promises an unchanged borrowed identifier.
             #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures id_text(&self.0, r)))]
             pub fn as_str(&self) -> &str {
-                &self.0
+                borrow_identifier_text(&self.0)
             }
         }
 
         impl std::fmt::Display for $name {
-            // formal: no decision — Render the supplied identifier text.
+            // formal: core — Render the supplied identifier text. | ids::borrow_identifier_text
             fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str(&self.0)
+                f.write_str(borrow_identifier_text(&self.0))
             }
         }
     };

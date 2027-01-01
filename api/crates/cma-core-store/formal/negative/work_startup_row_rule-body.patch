@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/work_claim/rules.rs
++++ b/src/agent_worker_store/work_claim/rules.rs
+@@ -48,3 +48,3 @@
+     match operation {
+-        Some(operation) => operation == "start_agent",
++        Some(operation) => operation != "start_agent",
+         None => false,

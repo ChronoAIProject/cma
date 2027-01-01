@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_request_rules.rs
++++ b/src/sandbox_transactions/image_update_request_rules.rs
+@@ -89,5 +89,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(expected => ensures row_epoch_rule(epoch, expected)))]
+ pub fn row_epoch(epoch: i64) -> Option<i64> {
+-    if epoch == 0 {
++    if epoch <= 0 {
+         None
+     } else {

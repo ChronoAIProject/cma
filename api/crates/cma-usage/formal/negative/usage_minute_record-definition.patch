@@ -1,0 +1,11 @@
+--- a/src/sandbox_usage/minute_checkpoint_spec.rs
++++ b/src/sandbox_usage/minute_checkpoint_spec.rs
+@@ -14,7 +14,7 @@
+     source: (u64, u64), result: Option<u64>,
+ ) -> bool {
+     let advances = 0 < cutoff && (cutoff as int) % 60 == 0 && created <= cutoff && cutoff <= now
+-        && (previous is None || previous.unwrap().at < cutoff);
++        && (previous is None || previous.unwrap().at <= cutoff);
+     let exact_source = previous is Some && previous.unwrap().source_sequence == source.0
+         && previous.unwrap().source_revision == source.1;
+     match result {

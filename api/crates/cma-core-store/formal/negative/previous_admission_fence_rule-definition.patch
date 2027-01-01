@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/lost_revive_rules_spec.rs
++++ b/src/sandbox_transactions/lost_revive_rules_spec.rs
+@@ -35,5 +35,5 @@
+     match admitted {
+         Some(admitted) => admitted == fence && fence > 0,
+-        None => fence == 0,
++        None => true,
+     }
+ }

@@ -1,0 +1,7 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -492,3 +492,3 @@
+ pub fn ledger_same_open_file(before: (u64, u64), opened: (u64, u64)) -> bool {
+-    before.0 == opened.0 && before.1 == opened.1
++    before.1 == opened.1
+ }

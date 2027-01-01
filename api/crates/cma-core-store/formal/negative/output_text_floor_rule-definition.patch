@@ -1,0 +1,7 @@
+--- a/src/cancel_output_revisions/rules_spec.rs
++++ b/src/cancel_output_revisions/rules_spec.rs
+@@ -23,3 +23,3 @@
+ ) -> bool {
+-    let bridged = output_names_turn(active_turn, turn, stored) && (stored.from matches Some(first) && 0 < first < revision);
++    let bridged = output_names_turn(active_turn, turn, stored) && (stored.from matches Some(first) && 0 < first <= revision);
+     result == if bridged { stored.from } else { None }

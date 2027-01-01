@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/inactivity_log_budget/rules.rs
++++ b/src/sandbox_storage/inactivity_log_budget/rules.rs
+@@ -36,3 +36,3 @@
+ pub fn legacy_log_source(live: bool, captured: bool) -> bool {
+-    live && !captured
++    live
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_control_lineage/rules.rs
++++ b/src/agent_control_lineage/rules.rs
+@@ -251,3 +251,3 @@
+ pub fn both_proved<F: FnOnce() -> bool>(first: bool, second: F) -> bool {
+-    first && second()
++    first || second()
+ }

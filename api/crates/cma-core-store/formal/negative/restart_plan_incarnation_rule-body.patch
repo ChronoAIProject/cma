@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_plan/rules.rs
++++ b/src/agent_control_transaction/restart_plan/rules.rs
+@@ -191,3 +191,3 @@
+     match present {
+-        Some(present) => present.checked_add(1),
++        Some(present) => Some(present),
+         None => None,

@@ -1179,6 +1179,24 @@ pub fn check_stream_provider_result(value: u16) {
     assert(refused == Err(MembershipError::Unavailable));
 }
 
+proof fn stream_provider_evidence_has_one_answer<T, F: FnOnce(&T) -> bool>(
+    evidence: Result<T, MembershipError>, qualify: F,
+    one: Result<Option<T>, MembershipError>, other: Result<Option<T>, MembershipError>,
+)
+    requires
+        stream_provider_answer(evidence, qualify),
+        stream_provider_result(evidence, qualify, one),
+        stream_provider_result(evidence, qualify, other),
+    ensures
+        one == other,
+{
+    if let Ok(context) = evidence {
+        assert(forall |yes: bool, no: bool|
+            #[trigger] qualify.ensures((&context,), yes) && #[trigger] qualify.ensures((&context,), no)
+                ==> yes == no);
+    }
+}
+
 pub fn check_refreshed_membership_result(refusal: u16) {
     let denied = refreshed_membership(Err(7u16), true);
     assert(denied == Err(RefreshRefusal::ProviderUnavailable)); // checks refreshed_membership_result with check_refreshed_membership_result in membership_reads::stream_keeps_live_independent_authority_and_refuses_foreign_evidence
@@ -1850,6 +1868,18 @@ pub fn check_standing_claim_result() {
     assert(!repeated);
 }
 
+proof fn claim_standing_has_one_answer<F: FnOnce() -> bool>(
+    retained: &SubjectId, requested: &SubjectId, swap: F, one: bool, other: bool,
+)
+    requires
+        standing_claim_answer(retained, requested, swap),
+        standing_claim_result(retained, requested, swap, one),
+        standing_claim_result(retained, requested, swap, other),
+    ensures
+        one == other,
+{
+}
+
 pub fn check_binding_session_result() {
     let authenticated = 19u16;
     let foreign = |caller: &u16| -> (same: bool) ensures same == (*caller == 23u16)
@@ -1875,6 +1905,25 @@ pub fn check_retained_after_recheck() {
     let final_check = || -> (out: Result<(), u8>) ensures out == Ok(()) { Ok(()) };
     let returned = recheck_retained::<u16, u8>(Ok(42), final_check);
     assert(returned == Ok(42));
+}
+
+proof fn recheck_retained_has_one_answer<T, E, F: FnOnce() -> Result<(), E>>(
+    retained: Result<T, E>, recheck: F, one: Result<T, E>, other: Result<T, E>,
+)
+    requires
+        retained_recheck_answer(retained, recheck),
+        retained_after_recheck(retained, recheck, one),
+        retained_after_recheck(retained, recheck, other),
+    ensures
+        one == other,
+{
+    if let Ok(value) = retained {
+        let first = choose |checked: Result<(), E>| #[trigger] recheck.ensures((), checked)
+            && one == match checked { Ok(()) => Ok(value), Err(error) => Err(error) };
+        let second = choose |checked: Result<(), E>| #[trigger] recheck.ensures((), checked)
+            && other == match checked { Ok(()) => Ok(value), Err(error) => Err(error) };
+        assert(first == second);
+    }
 }
 
 pub fn check_authorization_audit_record() {

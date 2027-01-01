@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/staging/rules_spec.rs
++++ b/src/agent_worker_transaction/pending_adoption/staging/rules_spec.rs
+@@ -57,3 +57,3 @@
+     &&& guard.schema == schema
+-    &&& (guard.revision, guard.sequence, guard.fence) == position
++    &&& (guard.sequence, guard.fence) == (position.1, position.2)
+     &&& guard.holder@ == holder@

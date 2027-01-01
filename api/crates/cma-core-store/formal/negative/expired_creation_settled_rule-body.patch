@@ -1,0 +1,7 @@
+--- a/src/creation_expiry/rules.rs
++++ b/src/creation_expiry/rules.rs
+@@ -165,3 +165,3 @@
+ pub fn expired_creation_settled(count: u64) -> bool {
+-    count == 1
++    count != 0
+ }

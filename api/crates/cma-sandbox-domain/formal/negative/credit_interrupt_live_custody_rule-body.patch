@@ -1,0 +1,7 @@
+--- a/src/owner_pause/interrupt_authority.rs
++++ b/src/owner_pause/interrupt_authority.rs
+@@ -90,3 +90,3 @@
+ ) -> bool {
+-    sandbox && agent && policy == expected_policy && !matches!(personal, Some(false))
++    sandbox && agent && policy == expected_policy
+ }

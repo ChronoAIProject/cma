@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules.rs
++++ b/src/agent_runtime_attachment/rules.rs
+@@ -434,3 +434,3 @@
+     match released {
+-        Some(released) => released,
++        Some(_) => true,
+         None => true,

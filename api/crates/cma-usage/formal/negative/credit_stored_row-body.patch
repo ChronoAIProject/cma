@@ -1,0 +1,5 @@
+--- a/src/credit_standing/storage_rules.rs
++++ b/src/credit_standing/storage_rules.rs
+@@ -45,1 +45,1 @@
+-    if !keys_match || version <= 0 || stop_write < 0 {
++    if !keys_match || version < 0 || stop_write < 0 {

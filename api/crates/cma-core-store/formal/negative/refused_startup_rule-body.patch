@@ -1,0 +1,6 @@
+--- a/src/agent_worker_transaction/publication_parents/rules.rs
++++ b/src/agent_worker_transaction/publication_parents/rules.rs
+@@ -68,3 +68,2 @@
+                 && kept.class == logged.class
+-                && kept.detail == logged.detail
+         }

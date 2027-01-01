@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_publication/rules_spec.rs
++++ b/src/agent_worker_transaction/startup_publication/rules_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn ready_commit_rule(ended: Option<ReadyAnswer>, commits: bool) -> bool {
+-    commits <==> ended == Some(ReadyAnswer::Committed)
++    commits ==> ended == Some(ReadyAnswer::Committed)
+ }

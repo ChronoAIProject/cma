@@ -1,0 +1,7 @@
+--- a/src/agent_admission/reuse/rules.rs
++++ b/src/agent_admission/reuse/rules.rs
+@@ -71,3 +71,3 @@
+         ReuseMode::Requested | ReuseMode::Prepared => true,
+-        ReuseMode::Filled => false,
++        ReuseMode::Filled => true,
+     }

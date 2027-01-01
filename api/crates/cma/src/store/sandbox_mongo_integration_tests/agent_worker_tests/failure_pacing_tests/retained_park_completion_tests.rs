@@ -1,7 +1,7 @@
 //! Retained park review identity across removal, and completion after a failed confirmation.
 use super::retained_park_regression_tests::{on_test_thread, Retained, REMOVAL_CLIENT};
 use super::*;
-use crate::store::agent_inspection_park::{recovery::consume, FIELD};
+use crate::store::agent_inspection_park::FIELD;
 use mongodb::{bson::Bson, options::ClientOptions};
 use tokio::sync::broadcast::error::TryRecvError;
 
@@ -28,7 +28,10 @@ fn retained_park_review_identity_and_attached_completion() {
             .expect("a refused inspection must persist its park");
         let first_id = park.get_str("id").unwrap().to_owned();
         first.release(agent).await;
-        assert!(consume(&first.store.agents, agent.id.as_str(), &first_id)
+        assert!(first
+            .store
+            .core()
+            .requeue_inspection_park(agent.id.as_str(), &first_id)
             .await
             .unwrap());
         fixture.runtime.repair();
@@ -73,7 +76,11 @@ fn retained_park_review_identity_and_attached_completion() {
 
         // An operator requeues the same review. The attached owner's next sweep completes
         // the actual requeued review without a receiver exchange, then wakes once.
-        let review = consume(&second.store.agents, agent.id.as_str(), &consumed_id).await;
+        let review = second
+            .store
+            .core()
+            .requeue_inspection_park(agent.id.as_str(), &consumed_id)
+            .await;
         assert!(review.unwrap());
         let requeued = fixture.park().await.unwrap();
         assert_eq!(requeued.get_bool("retry").ok(), Some(true));
@@ -105,12 +112,18 @@ fn retained_park_review_identity_and_attached_completion() {
         let again_id = again.get_str("id").unwrap().to_owned();
         assert!(again_id != first_id && again_id != consumed_id);
         assert!(
-            !consume(&third.store.agents, agent.id.as_str(), &first_id)
+            !third
+                .store
+                .core()
+                .requeue_inspection_park(agent.id.as_str(), &first_id)
                 .await
                 .unwrap(),
             "a retired review must not requeue a later refusal"
         );
-        assert!(consume(&third.store.agents, agent.id.as_str(), &again_id)
+        assert!(third
+            .store
+            .core()
+            .requeue_inspection_park(agent.id.as_str(), &again_id)
             .await
             .unwrap());
 
@@ -405,13 +418,11 @@ async fn attached_completion_rejects_invalid_retained_revision_and_epoch() {
         first.release(agent).await;
         let (second, mut wakes) = fixture.owner_with_wake(&fixture.client, "second").await;
         let store = &second.store;
-        assert!(consume(
-            &store.agents,
-            agent.id.as_str(),
-            park.get_str("id").unwrap()
-        )
-        .await
-        .unwrap());
+        assert!(store
+            .core()
+            .requeue_inspection_park(agent.id.as_str(), park.get_str("id").unwrap())
+            .await
+            .unwrap());
         let target = AgentPlacementTarget {
             agent_id: agent.id.clone(),
             sandbox_id: agent.sandbox_id.clone(),

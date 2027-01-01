@@ -15,12 +15,9 @@ pub(super) async fn run_contracts(isolation: bool) {
     let selected = std::env::var("CMA_PUBLIC_CONTRACT_FILE").ok();
     let mut total = 0;
     for path in super::paths() {
-        if path
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .starts_with("auth-")
-        {
+        let file_name = path.file_name().unwrap().to_string_lossy();
+        // The Notifications REST integration target replays its own fixture.
+        if file_name.starts_with("auth-") || file_name == "notifications.json" {
             continue;
         }
         if selected

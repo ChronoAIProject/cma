@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/purged_message/rules.rs
++++ b/src/agent_log_segments/startup_failure/purged_message/rules.rs
+@@ -125,3 +125,3 @@
+     match stored {
+-        Some(stored) => !stored.is_empty(),
++        Some(_) => true,
+         None => false,

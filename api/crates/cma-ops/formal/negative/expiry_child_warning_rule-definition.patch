@@ -1,0 +1,7 @@
+--- a/src/expiry_supervision_rules_spec.rs
++++ b/src/expiry_supervision_rules_spec.rs
+@@ -56,3 +56,3 @@
+             && message@ == "home backup expiry child terminated; durable authority is retained"@,
+-        None => !(joined matches Some(Err(_))),
++        None => true,
+     }

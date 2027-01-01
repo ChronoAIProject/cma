@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -30,3 +30,3 @@
+@@ -184,3 +184,3 @@
          let end = start + 32;
 -        &&& (window.is_some() <==> offset >= 0 && end <= length)
 +        &&& (window.is_some() ==> offset >= 0 && end <= length)

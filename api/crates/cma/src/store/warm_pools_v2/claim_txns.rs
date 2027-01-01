@@ -5,7 +5,7 @@ mod claim_custody;
 #[path = "claim_txns_fast.rs"]
 mod claim_txns_fast;
 
-use cma_am_mongo_primitives::guarded::{transition_with_fence_where, TransitionOutcome};
+use cma_core_store::guarded::{transition_with_fence_where, TransitionOutcome};
 use layer2_core::{
     operation_keys::DeterministicKeyTree,
     warm_pool::{

@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/rules_spec.rs
++++ b/src/agent_control_transaction/rules_spec.rs
+@@ -48,3 +48,3 @@
+     if current < scheduled {
+-        !kept
++        true
+     } else {

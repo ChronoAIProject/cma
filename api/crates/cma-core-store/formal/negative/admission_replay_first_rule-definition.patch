@@ -1,0 +1,7 @@
+--- a/src/agent_admission_replay_source/rules_spec.rs
++++ b/src/agent_admission_replay_source/rules_spec.rs
+@@ -20,3 +20,3 @@
+     &&& result.is_some()
+-    &&& (first.is_some() ==> result == first)
++    &&& (first.is_some() ==> result == first || result == Some(observed))
+     &&& (first.is_none() ==> result == Some(observed))

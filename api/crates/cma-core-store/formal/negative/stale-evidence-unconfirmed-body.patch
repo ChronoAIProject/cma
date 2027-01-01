@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules.rs
++++ b/src/stale_turns/evidence/rules.rs
+@@ -402,3 +402,3 @@
+ pub fn unconfirmed_turn(for_terminal: bool, not_received: bool, turn: Option<u64>) -> Option<u64> {
+-    if for_terminal && not_received {
++    if not_received {
+         turn

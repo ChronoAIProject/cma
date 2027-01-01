@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -90,3 +90,3 @@
+     match result {
+-        None => !direct && !broadcast,
++        None => !direct,
+         Some(Audience::Direct(actual)) => direct && actual@ == (subject->Some_0)@,

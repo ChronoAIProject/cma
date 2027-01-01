@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules_spec.rs
++++ b/src/agent_runtime_attachment/rules_spec.rs
+@@ -101,3 +101,3 @@
+ pub open spec fn attachment_settled_rule(stored: SettledStartup<'_>, fence: u64, operation: &str, result: bool) -> bool {
+-    result == {
++    result ==> {
+         &&& stored.lease_fence == Some(fence)

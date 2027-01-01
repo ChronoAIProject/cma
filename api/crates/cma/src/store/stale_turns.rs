@@ -2,18 +2,23 @@
 
 use std::sync::Arc;
 
-use mongodb::{bson::Document, Collection};
+use mongodb::{
+    bson::{DateTime, Document},
+    Collection,
+};
 
 use super::{agent_ownership::OWNERS, durability::majority_collection, MongoSandboxStore};
 
-mod evidence;
-use cma_core_store::stale_turns::scan;
+use cma_core_store::stale_turns::{evidence, scan};
 mod settlement;
 
-pub(in crate::store) use cma_core_store::stale_turns::proof_budget::find_with_proof_budget;
-pub(crate) use cma_core_store::stale_turns::{proof_budget::ProofBudget, ScanError};
-pub(crate) use evidence::{Candidate, Observation, QuietTurn};
+pub(crate) use cma_core_store::stale_turns::{
+    progress::TurnReading, rules::Lane, visits, ScanError,
+};
+pub(crate) use evidence::{Candidate, QuietTurn};
 pub(crate) use scan::{OwnedPosition, Page};
+
+pub(crate) type Observation = evidence::Observation<crate::sandbox::LiveAgentTarget>;
 
 pub(crate) struct StaleTurnStore {
     store: Arc<MongoSandboxStore>,
@@ -63,5 +68,52 @@ impl StaleTurnStore {
         eof: bool,
     ) -> Result<bool, ScanError> {
         self.scan_store().advance(lease, last_examined, eof).await
+    }
+
+    pub(crate) async fn observe(
+        &self,
+        candidate: &Candidate,
+        now: DateTime,
+        reading: &mut TurnReading,
+    ) -> Result<Observation, ScanError> {
+        self.observe_checkpoint(candidate, now, reading, false)
+            .await
+    }
+
+    pub(crate) async fn observe_for_terminal(
+        &self,
+        candidate: &Candidate,
+        now: DateTime,
+        reading: &mut TurnReading,
+    ) -> Result<Observation, ScanError> {
+        self.observe_checkpoint(candidate, now, reading, true).await
+    }
+
+    async fn observe_checkpoint(
+        &self,
+        candidate: &Candidate,
+        now: DateTime,
+        reading: &mut TurnReading,
+        read_existing_seal: bool,
+    ) -> Result<Observation, ScanError> {
+        let mut snapshot = self.store.client.start_session().snapshot(true).await?;
+        evidence::EvidenceStore {
+            agent_commands: &self.store.agent_commands,
+            agents: &self.store.agents,
+            sandboxes: &self.store.sandboxes,
+            agent_log: &self.store.agent_log,
+            read_agent: super::agents::read_agent,
+            read_sandbox: super::sandboxes::read_sandbox,
+            matches_requested_stop: super::agent_commands::targeted_control::matches_requested_stop,
+            target: |agent_id, conversation_id, runtime_generation| {
+                crate::sandbox::LiveAgentTarget {
+                    agent_id,
+                    conversation_id,
+                    runtime_generation,
+                }
+            },
+        }
+        .observe(candidate, now, reading, read_existing_seal, &mut snapshot)
+        .await
     }
 }

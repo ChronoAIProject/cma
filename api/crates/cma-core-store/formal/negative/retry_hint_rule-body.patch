@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/rules.rs
++++ b/src/agent_control_retry/rules.rs
+@@ -289,3 +289,3 @@
+     let (entries, bytes) = AppendCapacity::Normal.limits();
+-    if marker || sequence >= entries {
++    if marker || sequence > entries {
+         return true;

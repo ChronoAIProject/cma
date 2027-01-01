@@ -1,0 +1,7 @@
+--- a/src/service_spec.rs
++++ b/src/service_spec.rs
+@@ -119,3 +119,3 @@
+     } else if valid_admin_message_result(audience, key, text, true) {
+-        result == Ok(())
++        result == Ok(()) || result == Err(SendError::Forbidden)
+     } else {

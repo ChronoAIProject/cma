@@ -183,9 +183,14 @@ async fn legacy_projection_dispatch_keeps_existing_fallback() {
         .await
         .unwrap();
     assert_eq!(
-        super::super::super::projected_usage(&store, &agent, &mut session)
-            .await
-            .unwrap(),
+        super::super::super::projected_usage(
+            store.logs(),
+            &agent,
+            &mut session,
+            super::super::super::legacy_usage
+        )
+        .await
+        .unwrap(),
         expected_usage
     );
     let request = first(4);

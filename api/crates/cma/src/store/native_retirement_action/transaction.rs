@@ -1,10 +1,11 @@
 use super::*;
+use crate::store::agent_log_segments::transaction_scope::RetirementScope;
 use crate::store::outbox_debts::{
     verify_stored_identity, Origin, PoolClaimCleanupPayload, POOL_CLAIM_ADOPTED_EVIDENCE,
 };
 use crate::store::sandbox_transactions::atomic_retire::RetirePrefetch;
 use crate::store::sandbox_transactions::ApplyError;
-use cma_am_mongo_primitives::guarded::{preempt_with_fence, GuardedWriteError, PreemptionOutcome};
+use cma_core_store::guarded::{preempt_with_fence, GuardedWriteError, PreemptionOutcome};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::WorkspaceStatus;
 use layer2_core::WorkspaceId;

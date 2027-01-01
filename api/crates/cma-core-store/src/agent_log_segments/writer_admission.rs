@@ -38,7 +38,7 @@ pub async fn read(
     let incarnation = digest::incarnation(agent);
     let id = publication::identity(agent.id.as_str(), &incarnation, &operation.key);
     let lookup = rules::admission_lookup(&id);
-    let row = crate::stale_turns::proof_budget::find_with_proof_budget(
+    let row = crate::session_point::find_in_session(
         &database.collection::<Document>(lookup.collection),
         doc! { (lookup.id_field): lookup.id },
         session,

@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_readback/rules_spec.rs
++++ b/src/agent_worker_transaction/startup_readback/rules_spec.rs
+@@ -16,3 +16,3 @@
+ pub open spec fn ready_repeated_rule(stored: RepeatedClaim, repeated: bool) -> bool {
+-    repeated <==> {
++    repeated ==> {
+         &&& stored.worktree && stored.receiver && stored.proof

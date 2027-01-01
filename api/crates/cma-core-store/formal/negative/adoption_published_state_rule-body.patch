@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/adoption_witness/rules.rs
++++ b/src/agent_worker_transaction/adoption_witness/rules.rs
+@@ -384,3 +384,3 @@
+     match state {
+-        State::Admitted => Some(State::Published),
++        State::Admitted => None,
+         State::Published | State::Retired => None,

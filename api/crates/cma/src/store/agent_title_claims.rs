@@ -349,7 +349,7 @@ async fn title_transcript(
         .map_err(ApplyError::Driver)?
         .ok_or_else(|| map_domain(SandboxStoreError::NotFound))?;
     if let Some(transcript) =
-        super::agent_log_segments::ordinary::title(store, agent, &row, session)
+        super::agent_log_segments::ordinary::title(store.logs(), agent, &row, session)
             .await
             .map_err(map_transaction_log)?
     {

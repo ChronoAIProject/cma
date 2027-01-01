@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/rules.rs
++++ b/src/agent_control_retry/rules.rs
+@@ -160,3 +160,3 @@
+                 && prior.origin == current.origin
+-                && prior.fence <= current.fence
++                && prior.fence < current.fence
+         }

@@ -1,5 +1,6 @@
 //! Conversation publication and capacity settlement share one atomic writer.
 use super::*;
+pub(in crate::store) use cma_core_store::agent_log_segments::conversation::ReplayAuthority;
 use cma_core_store::checkpoint_publication_replay::{
     checkpoint_replay_action, CheckpointReplay, CheckpointReplayAction,
 };
@@ -15,7 +16,7 @@ pub(super) async fn apply_mutation(
     mutation: &AgentConversationMutation,
     session: &mut mongodb::ClientSession,
 ) -> Result<ConversationReceipt, ApplyError> {
-    let current_row = crate::store::stale_turns::find_with_proof_budget(
+    let current_row = cma_core_store::session_point::find_in_session(
         &store.agents,
         doc! { "_id": mutation.agent.id.as_str() },
         session,
@@ -236,14 +237,6 @@ pub(in crate::store) async fn validate_preconditions(
     Ok(())
 }
 
-pub(in crate::store) fn require_cleanup(
-    row: &mongodb::bson::Document,
-    current: &Agent,
-    mutation: &AgentConversationMutation,
-) -> Result<(), ApplyError> {
-    cleanup_admission::require(row, current, mutation).map_err(ApplyError::Domain)
-}
-
 pub(in crate::store) async fn bind_domain(
     store: &MongoSandboxStore,
     current: &Agent,
@@ -287,18 +280,11 @@ fn saved_checkpoint_lease<'a>(row: &'a Document, update_id: &str) -> Option<&'a 
         .and_then(|record| record.get("lease"))
 }
 
-pub(super) fn checkpoint_lease_record(row: &Document, update_id: &str) -> Document {
+pub(in crate::store) fn checkpoint_lease_record(row: &Document, update_id: &str) -> Document {
     let lease = saved_checkpoint_lease(row, update_id)
         .or_else(|| row.get("op_lease"))
         .unwrap_or(&Bson::Null);
     doc! {"update_id": update_id, "lease": lease}
-}
-
-#[derive(Clone, Copy)]
-pub(in crate::store) struct ReplayAuthority<'a> {
-    pub expected: &'a Agent,
-    pub capacity: bool,
-    pub repair_anchor: bool,
 }
 
 pub(in crate::store) fn require_checkpoint_replay(

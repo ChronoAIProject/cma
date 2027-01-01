@@ -1,5 +1,9 @@
 use crate::telemetry::command_reconcile::Outcome;
 use cma_core_store::agent_commands::command_custody_rules::reconciliation_unchanged;
+use cma_core_store::credit_standing::owner_pause::source_terminal::{
+    credit_source_custody_matches, credit_source_dispatch_matches, credit_source_terminal_result,
+    CreditSourceCustody, CreditSourceEvidenceError,
+};
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::{
     AdmittedAgentCommand, AgentResponseStatus, CommandEvidence, CommandLedgerError,
@@ -449,6 +453,78 @@ enum EvidenceError {
     LegacyContradiction(u64),
 }
 
+// formal: blocked — Read the original response's verified terminal after a credit Interrupt closes without a cancel outcome. | MongoDB driver | Apply custody and generation checks, then pass the reader and verifier results to credit_source_terminal_result. | credit_pause_verifies_exact_settled_interrupt
+pub(super) async fn credit_source_drained(
+    store: &MongoSandboxStore,
+    interrupt: &AdmittedAgentCommand,
+    binding: &layer2_core::sandbox::agent_io::TargetedControlBinding,
+    authority: &crate::store::credit_stop::CreditInterruptAuthority,
+    generation: u64,
+    session: &mut ClientSession,
+) -> Result<bool, ApplyError> {
+    let Some(source_row) = store
+        .agent_commands
+        .find_one(doc! { "_id": binding.response_command_id.as_str() })
+        .session(&mut *session)
+        .await?
+    else {
+        return Ok(false);
+    };
+    let source = records::read(&source_row)?;
+    binding.validate_response(interrupt, &source)?;
+    if !credit_source_dispatch_matches(
+        source.status.is_terminal(),
+        source
+            .work
+            .dispatch
+            .as_ref()
+            .map(|dispatch| dispatch.runtime_generation),
+        generation,
+    ) {
+        return Ok(false);
+    }
+    let Some(row) = store
+        .agents
+        .find_one(doc! { "_id": source.receipt.envelope.agent_id.as_str() })
+        .session(&mut *session)
+        .await?
+    else {
+        return Ok(false);
+    };
+    let agent = read_agent(&row).map_err(domain_error)?;
+    if !credit_source_custody_matches(
+        CreditSourceCustody {
+            payer: authority.payer.as_str(),
+            sandbox: authority.target.sandbox.as_str(),
+            agent_created_at: &binding.agent_created_at,
+        },
+        CreditSourceCustody {
+            payer: agent.owner.as_str(),
+            sandbox: agent.sandbox_id.as_str(),
+            agent_created_at: &agent.created_at,
+        },
+        binding.turn_sequence,
+        agent.conversation.active_turn,
+    ) {
+        return Ok(false);
+    }
+    let verified = load_evidence(store, &agent, &row, &source, None, session)
+        .await
+        .map(|(evidence, _)| {
+            evidence
+                .matches_terminal_observation(&source, &agent)
+                .map_err(ApplyError::from)
+        })
+        .map_err(|error| match error {
+            EvidenceError::Apply(error) => CreditSourceEvidenceError::Apply(error),
+            EvidenceError::Block(reason) => CreditSourceEvidenceError::Block(reason),
+            EvidenceError::LegacyContradiction(sequence) => {
+                CreditSourceEvidenceError::LegacyContradiction(sequence)
+            }
+        });
+    credit_source_terminal_result(verified)
+}
+
 async fn load_evidence(
     store: &MongoSandboxStore,
     agent: &layer2_core::sandbox::Agent,
@@ -457,7 +533,7 @@ async fn load_evidence(
     publication: Option<&ConversationReceipt>,
     session: &mut ClientSession,
 ) -> Result<(CommandEvidence, bool), EvidenceError> {
-    match command_evidence::read_transaction(store, agent, row, command, session).await {
+    match command_evidence::read_transaction(store.logs(), agent, row, command, session).await {
         Ok(Some(evidence)) => Ok((evidence, false)),
         // The segmented reader returns None exclusively for legacy roots.
         Ok(None) => legacy::read(store, agent, row, command, publication, session)

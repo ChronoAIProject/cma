@@ -1,0 +1,8 @@
+--- a/src/create_rollback/rollback_home_rules_spec.rs
++++ b/src/create_rollback/rollback_home_rules_spec.rs
+@@ -22,5 +22,4 @@
+         &&& kept
+         &&& same_authority.ensures((stored, expected), true)
+-        &&& same_receipt.ensures(((home->0).receipt->0, receipt), true)
+     } else {
+         ||| !kept

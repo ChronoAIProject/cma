@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/scan_telemetry/rules.rs
++++ b/src/agent_log_storage/scan_telemetry/rules.rs
+@@ -159,3 +159,3 @@
+         ScanCaller::RuntimeReconciliation => CallerKind::RuntimeReconciliation,
+-        ScanCaller::RecoveryProof => CallerKind::RecoveryProof,
++        ScanCaller::RecoveryProof => CallerKind::InactivityProof,
+         ScanCaller::InactivityProof => CallerKind::InactivityProof,

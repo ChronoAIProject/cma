@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_marker_spec.rs
++++ b/src/sandbox/store/memory/transactions/pause_marker_spec.rs
+@@ -24,3 +24,3 @@
+     accepted <==> recorded == Some(requested)
+-        && cma_operation_runner::receiver::revive_operation_renewal_result(observed, claim, true)
++        || cma_operation_runner::receiver::revive_operation_renewal_result(observed, claim, true)
+ }

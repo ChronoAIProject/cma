@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_step/rules_spec.rs
++++ b/src/agent_worker_transaction/publication_step/rules_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn bound_base_rule(current: AgentStatus, starts: bool, base: &BaseWrite, binds: bool) -> bool {
+-    binds <==> {
++    binds ==> {
+         &&& current is Starting && starts && base.stored_base@ == ""@

@@ -1,0 +1,7 @@
+--- a/src/agent_admission/commit/rules_spec.rs
++++ b/src/agent_admission/commit/rules_spec.rs
+@@ -7,3 +7,3 @@
+         Applied::AgentDuplicate => AppliedStep::Replay,
+-        Applied::Driver { error, unknown_commit, transient } => if unknown_commit { AppliedStep::Unanswered } else if transient { AppliedStep::Repeat(error) } else { AppliedStep::Fail(error) },
++        Applied::Driver { error, unknown_commit, transient } => if transient && !unknown_commit { AppliedStep::Repeat(error) } else if result is Unanswered { AppliedStep::Unanswered } else { AppliedStep::Fail(error) },
+     }

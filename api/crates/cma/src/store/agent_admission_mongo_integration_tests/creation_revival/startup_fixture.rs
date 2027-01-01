@@ -21,7 +21,7 @@ async fn startup_parent(
             provision_generation: Some(1),
             bound_at: NOW.into(),
         });
-        crate::store::agent_admission::commit::attach_startup_fixture_home(&mut sandbox);
+        crate::store::agent_admission::startup_fixtures::attach_startup_fixture_home(&mut sandbox);
     }
     store.save_sandbox(previous, sandbox).await.unwrap();
     admission.event_at = layer2_core::now_rfc3339();

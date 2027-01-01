@@ -1,6 +1,9 @@
+import { ApiError } from '@cma/client';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { CmaWebClient } from '../api/client';
+import { AuthContextProvider } from '../auth/context';
+import type { AuthProvider } from '../auth/types';
 import { connectionClient } from '../connections/client';
 import { agentClient } from '../test/agent';
 import { taskExperience } from '../test/taskExperience';
@@ -162,5 +165,64 @@ it.each([true, false])(
     expect(create.mock.calls[0]?.[0]).toEqual(request(task));
     expect(create.mock.calls[0]?.[1].idempotencyKey).toBe('original-key');
     expect(sessionStorage.getItem(recoveryKey)).toContain('original-key');
+  },
+);
+
+it.each(['https://identity.example/billing', 'https://elsewhere.example/billing'])(
+  'keeps the original Agent request and checks the billing link %s against the signed-in account',
+  async (page) => {
+    const billing = 'https://identity.example/billing';
+    const provider: AuthProvider = {
+      current: async () => ({
+        status: 'authenticated',
+        user: {
+          id: 'owner',
+          handle: 'owner',
+          visitor: false,
+          capabilities: [],
+          modelCreditsManagementUrl: billing,
+        },
+      }),
+      signIn: vi.fn(),
+      signOut: vi.fn(),
+    };
+    retained(false, false);
+    const create = vi
+      .fn()
+      .mockRejectedValue(
+        new ApiError(
+          402,
+          'Add credits before starting new work.',
+          'insufficient_credits',
+          undefined,
+          undefined,
+          { recovery_actions: ['top_up'], top_up_url: page },
+        ),
+      );
+    render(
+      <AuthContextProvider provider={provider}>
+        <AgentLifecycleCard
+          client={agentClient({ createAgentLifecycle: create })}
+          viewerId="owner"
+          onCreated={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </AuthContextProvider>,
+    );
+    const recover = await screen.findByRole('button', { name: 'Recover creation' });
+    fireEvent.click(recover);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The account used for model requests has insufficient credits.',
+    );
+    if (page === billing) {
+      const link = await screen.findByRole('link', { name: 'Add credits in NyxID' });
+      expect(link).toHaveAttribute('href', billing + '?tab=billing&action=topup');
+    } else {
+      expect(screen.queryByRole('link', { name: 'Add credits in NyxID' })).toBeNull();
+    }
+    fireEvent.click(recover);
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+    expect(create.mock.calls[1]?.[0]).toEqual(request(false));
+    expect(create.mock.calls[1]?.[1].idempotencyKey).toBe('original-key');
   },
 );

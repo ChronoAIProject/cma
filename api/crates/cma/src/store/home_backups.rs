@@ -15,8 +15,7 @@ pub(in crate::store) mod schema_v1;
 #[cfg(test)]
 mod tests;
 
-pub const SCHEDULES_COLLECTION: &str = "home_backup_schedules";
-pub const BACKUPS_COLLECTION: &str = "home_backups";
+pub use cma_ops::catalog_projection_rules::{BACKUPS_COLLECTION, SCHEDULES_COLLECTION};
 
 #[derive(Clone)]
 pub(crate) struct MongoHomeBackupStore {

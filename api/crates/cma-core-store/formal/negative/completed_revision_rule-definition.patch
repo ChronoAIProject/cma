@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/worker/rules_spec.rs
++++ b/src/agent_capacity_recovery/worker/rules_spec.rs
+@@ -42,3 +42,3 @@
+     match result {
+-        Some(next) => next == claimed + 1,
++        Some(next) => next > claimed,
+         None => claimed == u64::MAX,

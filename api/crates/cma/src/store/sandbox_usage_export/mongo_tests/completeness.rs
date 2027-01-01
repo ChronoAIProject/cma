@@ -783,3 +783,78 @@ async fn empty_source_revision_advances_the_closed_minute_without_owning_a_slice
     );
     fixture.db.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn two_clients_record_the_same_closed_usage_minute_once() {
+    use crate::store::sandbox_usage::checkpoint::{
+        UsageCheckpointAuthority, UsageCheckpointOutcome,
+    };
+    let fixture = Fixture::new(true).await;
+    let parent = fixture.parent("minute-fixture").await;
+    let id = parent.id.as_str();
+    let row = fixture
+        .db
+        .collection::<Document>("sandboxes")
+        .find_one(doc! {"_id":id})
+        .await
+        .unwrap()
+        .unwrap();
+    let authority = UsageCheckpointAuthority::read(&row).unwrap();
+    let peer_client = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+        .await
+        .unwrap();
+    let peer = MongoSandboxStore::open(&peer_client, fixture.db.name())
+        .await
+        .unwrap()
+        .with_usage_capture(Some(config()))
+        .await
+        .unwrap();
+    let cutoff = layer2_core::seconds_from_rfc3339(MINUTE).unwrap();
+    let (first, second) = tokio::join!(
+        fixture
+            .store
+            .checkpoint_usage_minute(id, cutoff, &authority),
+        peer.checkpoint_usage_minute(id, cutoff, &authority),
+    );
+    let outcomes = [first.unwrap(), second.unwrap()];
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(|outcome| matches!(outcome, UsageCheckpointOutcome::Recorded(_)))
+            .count(),
+        1
+    );
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(|outcome| matches!(outcome, UsageCheckpointOutcome::Unchanged))
+            .count(),
+        1
+    );
+    assert!(matches!(
+        peer.checkpoint_usage_minute(id, cutoff, &authority)
+            .await
+            .unwrap(),
+        UsageCheckpointOutcome::Unchanged
+    ));
+    assert_eq!(
+        fixture
+            .db
+            .collection::<Document>("sandbox_usage_events")
+            .count_documents(doc! {"sandbox_id":id,"ended_at":cutoff as i64})
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        fixture
+            .db
+            .collection::<Document>(CAPTURES)
+            .count_documents(doc! {"sandbox_id":id,"record.source.ended_at":cutoff as i64})
+            .await
+            .unwrap(),
+        1
+    );
+    fixture.db.drop().await.unwrap();
+}

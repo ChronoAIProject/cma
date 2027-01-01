@@ -1,0 +1,7 @@
+--- a/src/workspace_revival/rules_spec.rs
++++ b/src/workspace_revival/rules_spec.rs
+@@ -4,3 +4,3 @@
+     match stored {
+-        Some(value) => epoch as int == if value > 0 { value as int } else { 0 },
++        Some(value) => epoch as int >= if value > 0 { value as int } else { 0 },
+         None => epoch == 0,

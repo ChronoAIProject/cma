@@ -1,0 +1,7 @@
+--- a/src/agent_stop_runtime/rules_spec.rs
++++ b/src/agent_stop_runtime/rules_spec.rs
+@@ -82,3 +82,3 @@
+ pub open spec fn stop_runtime_relay_rule(conversation: &str, stop: &StopEvidence<'_>, qualified: Option<EffectRuntime<'_>>, closure: &StoredClosure<'_>, named: bool) -> bool {
+-    named <==> {
++    named ==> {
+         &&& qualified matches Some(runtime) && same_start(&runtime, &closure.runtime)

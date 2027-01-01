@@ -1,0 +1,5 @@
+--- a/src/credit_standing/episode_spec.rs
++++ b/src/credit_standing/episode_spec.rs
+@@ -90,1 +90,1 @@
+-        None => matched_count != 1 && !upserted,
++        None => !upserted,

@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_parents/rules.rs
++++ b/src/agent_worker_transaction/publication_parents/rules.rs
+@@ -101,3 +101,3 @@
+ pub fn open_parents_unchanged(sandbox: bool, workspace: bool, worktree: bool) -> bool {
+-    sandbox && workspace && worktree
++    sandbox && workspace
+ }

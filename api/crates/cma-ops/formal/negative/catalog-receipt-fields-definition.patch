@@ -1,0 +1,7 @@
+--- a/src/catalog_projection_rules_spec.rs
++++ b/src/catalog_projection_rules_spec.rs
+@@ -39,3 +39,3 @@
+ pub open spec fn catalog_receipt_fields_rule<T>(generation: T, identity: T, reference: T, result: [(&str, T); 3]) -> bool {
+-    &&& result[0].0@ == "storage_generation"@ && result[0].1 == generation
++    &&& result[0].0@ == "storage_generation"@
+     &&& result[1].0@ == "home_identity"@ && result[1].1 == identity

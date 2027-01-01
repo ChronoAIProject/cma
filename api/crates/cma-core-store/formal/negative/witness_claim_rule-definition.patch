@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/adoption_witness/rules_spec.rs
++++ b/src/agent_worker_transaction/adoption_witness/rules_spec.rs
+@@ -162,3 +162,3 @@
+ pub open spec fn witness_claim_rule(state: Option<State>, adoption: bool, result: bool) -> bool {
+-    result <==> (state matches Some(stored) && (stored is Admitted || (stored is Retired && !adoption)))
++    result <==> (state matches Some(stored) && (stored is Admitted || stored is Retired))
+ }

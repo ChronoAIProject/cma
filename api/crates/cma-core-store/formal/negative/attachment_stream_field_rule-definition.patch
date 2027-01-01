@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules_spec.rs
++++ b/src/agent_runtime_attachment/rules_spec.rs
+@@ -31,3 +31,3 @@
+         StoredStream::Text(text) => result == Ok::<Option<&str>, ()>(Some(text)),
+-        StoredStream::Other => result is Err,
++        StoredStream::Other => result == Ok::<Option<&str>, ()>(None),
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_dispatch/rules.rs
++++ b/src/agent_control_transaction/restart_dispatch/rules.rs
+@@ -217,3 +217,3 @@
+         agent,
+-        status: "restarting",
++        status: "ready",
+         position: first,

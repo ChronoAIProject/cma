@@ -1,0 +1,7 @@
+--- a/src/sandbox_control_storage/preparation/rules.rs
++++ b/src/sandbox_control_storage/preparation/rules.rs
+@@ -39,3 +39,3 @@
+         preparation: "preparation",
+-        attempt: ("attempt", "$literal", attempt),
++        attempt: ("attempt", "$toString", attempt),
+         expiry: ("until", "$add", "$$NOW", 15_000),

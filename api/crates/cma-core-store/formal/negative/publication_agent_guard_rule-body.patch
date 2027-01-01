@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_commit/fields.rs
++++ b/src/agent_log_segments/writer_commit/fields.rs
+@@ -153,3 +153,3 @@
+             ("revision", captured.revision),
+-            ("record.revision", captured.revision),
++            ("record.revision", captured.last),
+             ("last_seq", captured.last),

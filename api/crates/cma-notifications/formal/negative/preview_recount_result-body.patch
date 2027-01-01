@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -499,3 +499,3 @@
+ pub fn evaluate_preview_recount(confirmed: AudienceCount<'_>, observed: u64) -> AdminSend<'_> {
+-    if observed != confirmed.recipients {
++    if observed != confirmed.recipients && observed != 0 {
+         return AdminSend::Reconfirm;

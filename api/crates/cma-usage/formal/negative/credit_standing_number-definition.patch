@@ -1,0 +1,5 @@
+--- a/src/credit_standing/storage_rules_spec.rs
++++ b/src/credit_standing/storage_rules_spec.rs
+@@ -32,1 +32,1 @@
+-    result.is_some() == (value as int <= i64::MAX)
++    ((value as int) < i64::MAX ==> result.is_some())

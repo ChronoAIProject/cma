@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/work_claim/rules_spec.rs
++++ b/src/agent_worker_store/work_claim/rules_spec.rs
+@@ -19,3 +19,3 @@
+ pub open spec fn work_parked_rule(named: bool, active: bool, holds: bool) -> bool {
+-    holds <==> active && named
++    holds ==> active && named
+ }

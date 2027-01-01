@@ -1,6 +1,7 @@
 use cma_operation_runner::fenced_timeout::*;
 
 mod driver;
+mod retained_pause;
 
 #[test]
 fn start_agent_deadline_reserves_inline_rollback() {
@@ -11,10 +12,22 @@ fn start_agent_deadline_reserves_inline_rollback() {
     assert_eq!(start, 7_000);
     let restart = effect_deadline(MajorOpKind::RestartAgent, 10_000);
     assert_eq!(restart, 10_000);
-    assert_eq!(effect_deadline(MajorOpKind::StartAgent, i64::MIN + 2_999), i64::MIN);
-    assert_eq!(effect_deadline(MajorOpKind::StartAgent, i64::MIN + 3_001), i64::MIN + 1);
-    for (deadline, action) in [(start, PhaseBAction::Deadline), (restart, PhaseBAction::Publish(7))] {
-        assert_eq!(phase_b_action::<u8, u16, u32>(Some(Ok(7)), 8_000, deadline, Some(1)), action);
+    assert_eq!(
+        effect_deadline(MajorOpKind::StartAgent, i64::MIN + 2_999),
+        i64::MIN
+    );
+    assert_eq!(
+        effect_deadline(MajorOpKind::StartAgent, i64::MIN + 3_001),
+        i64::MIN + 1
+    );
+    for (deadline, action) in [
+        (start, PhaseBAction::Deadline),
+        (restart, PhaseBAction::Publish(7)),
+    ] {
+        assert_eq!(
+            phase_b_action::<u8, u16, u32>(Some(Ok(7)), 8_000, deadline, Some(1)),
+            action
+        );
     }
 }
 
@@ -56,7 +69,10 @@ fn custody_loss_outranks_a_spent_budget() {
             class: Some("plain"),
         })),
     ] {
-        assert_eq!(phase_b_action(observed, 10, 10, Some(1)), PhaseBAction::Deadline);
+        assert_eq!(
+            phase_b_action(observed, 10, 10, Some(1)),
+            PhaseBAction::Deadline
+        );
     }
 
     assert_eq!(
@@ -114,11 +130,31 @@ fn credential_expiry_requires_a_sandbox_create() {
     use cma_sandbox_domain::lease::MajorOpKind;
 
     let credential = RollbackCauseKind::CreateCredentialExpiry;
-    assert!(rollback_cause_applies(credential, RollbackResource::Sandbox, MajorOpKind::ProvisionSandbox));
-    assert!(rollback_cause_applies(credential, RollbackResource::Sandbox, MajorOpKind::ClaimPreparedSandbox));
-    assert!(!rollback_cause_applies(credential, RollbackResource::Agent, MajorOpKind::ProvisionSandbox));
-    assert!(!rollback_cause_applies(credential, RollbackResource::Sandbox, MajorOpKind::PauseSandbox));
-    assert!(rollback_cause_applies(RollbackCauseKind::Deadline, RollbackResource::Workspace, MajorOpKind::CreateWorkspace));
+    assert!(rollback_cause_applies(
+        credential,
+        RollbackResource::Sandbox,
+        MajorOpKind::ProvisionSandbox
+    ));
+    assert!(rollback_cause_applies(
+        credential,
+        RollbackResource::Sandbox,
+        MajorOpKind::ClaimPreparedSandbox
+    ));
+    assert!(!rollback_cause_applies(
+        credential,
+        RollbackResource::Agent,
+        MajorOpKind::ProvisionSandbox
+    ));
+    assert!(!rollback_cause_applies(
+        credential,
+        RollbackResource::Sandbox,
+        MajorOpKind::PauseSandbox
+    ));
+    assert!(rollback_cause_applies(
+        RollbackCauseKind::Deadline,
+        RollbackResource::Workspace,
+        MajorOpKind::CreateWorkspace
+    ));
 }
 
 #[test]
@@ -138,9 +174,21 @@ fn rollback_proof_requires_the_exact_current_authority() {
     };
     use cma_sandbox_domain::lease::OpExecPhase;
 
-    assert!(rollback_authority_matches(OpExecPhase::FencingRollback, Some(expected), expected));
-    assert!(!rollback_authority_matches(OpExecPhase::FencingRollback, None, expected));
-    assert!(!rollback_authority_matches(OpExecPhase::Executing, Some(expected), expected));
+    assert!(rollback_authority_matches(
+        OpExecPhase::FencingRollback,
+        Some(expected),
+        expected
+    ));
+    assert!(!rollback_authority_matches(
+        OpExecPhase::FencingRollback,
+        None,
+        expected
+    ));
+    assert!(!rollback_authority_matches(
+        OpExecPhase::Executing,
+        Some(expected),
+        expected
+    ));
     for observed in [
         RollbackAuthority {
             action_key: "other",
@@ -159,7 +207,11 @@ fn rollback_proof_requires_the_exact_current_authority() {
             ..expected
         },
     ] {
-        assert!(!rollback_authority_matches(OpExecPhase::FencingRollback, Some(expected), observed));
+        assert!(!rollback_authority_matches(
+            OpExecPhase::FencingRollback,
+            Some(expected),
+            observed
+        ));
     }
 }
 
@@ -281,11 +333,36 @@ fn quiescence_binds_target_and_requires_finality() {
         original_runtime_ready: ready,
     };
     let pause = MajorOpKind::PauseSandbox;
-    assert!(rollback_target_is_quiescent(retained(RollbackResource::Sandbox, pause, true, true)));
-    assert!(!rollback_target_is_quiescent(retained(RollbackResource::Agent, pause, true, true)));
-    assert!(!rollback_target_is_quiescent(retained(RollbackResource::Sandbox, MajorOpKind::ReviveSandbox, true, true)));
-    assert!(!rollback_target_is_quiescent(retained(RollbackResource::Sandbox, pause, false, true)));
-    assert!(!rollback_target_is_quiescent(retained(RollbackResource::Sandbox, pause, true, false)));
+    assert!(rollback_target_is_quiescent(retained(
+        RollbackResource::Sandbox,
+        pause,
+        true,
+        true
+    )));
+    assert!(!rollback_target_is_quiescent(retained(
+        RollbackResource::Agent,
+        pause,
+        true,
+        true
+    )));
+    assert!(!rollback_target_is_quiescent(retained(
+        RollbackResource::Sandbox,
+        MajorOpKind::ReviveSandbox,
+        true,
+        true
+    )));
+    assert!(!rollback_target_is_quiescent(retained(
+        RollbackResource::Sandbox,
+        pause,
+        false,
+        true
+    )));
+    assert!(!rollback_target_is_quiescent(retained(
+        RollbackResource::Sandbox,
+        pause,
+        true,
+        false
+    )));
 }
 
 #[test]
@@ -433,3 +510,5 @@ fn operation_context_preserves_identity_custody_and_target_encoding() {
     assert_eq!(agent.rollback_resource(), RollbackResource::Agent);
     assert!(!agent.renews_receiver_operation(&child));
 }
+
+mod retained_revive;

@@ -1,0 +1,8 @@
+--- a/src/triggers/resource_copy.rs
++++ b/src/triggers/resource_copy.rs
+@@ -98,4 +98,4 @@
+         None => RetainedRuntime::Unavailable,
+     };
+-    Some((kind, runtime, resource))
++    Some((kind, runtime, "wrong-resource"))
+ }

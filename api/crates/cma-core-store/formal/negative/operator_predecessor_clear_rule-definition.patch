@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operator_retirement_rules_spec.rs
++++ b/src/sandbox_transactions/operator_retirement_rules_spec.rs
+@@ -14,5 +14,5 @@
+         Err(PredecessorRefusal::Conflict) => other_work || same.ensures((current, expected), false)
+             || (read && retiring.ensures((), Ok::<bool, E>(true))),
+-        Err(PredecessorRefusal::Unreadable(error)) => read && retiring.ensures((), Err::<bool, E>(error)),
++        Err(PredecessorRefusal::Unreadable(error)) => retiring.ensures((), Err::<bool, E>(error)) || !read,
+     }
+ }

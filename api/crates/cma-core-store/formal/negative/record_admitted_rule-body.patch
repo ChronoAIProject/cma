@@ -1,0 +1,8 @@
+--- a/src/agent_restart_predecessor/rules.rs
++++ b/src/agent_restart_predecessor/rules.rs
+@@ -162,4 +162,4 @@
+         && evidence.operation == accepted.stop_operation
+         && times_ordered(evidence.completed_at, stopped_at)
+-        && times_ordered(stopped_at, accepted.accepted_at)
++        && times_ordered(evidence.completed_at, accepted.accepted_at)
+         && accepted.revision <= i64::MAX as u64

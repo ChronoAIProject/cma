@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/attempt/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/attempt/rules_spec.rs
+@@ -53,3 +53,3 @@
+         CommitResolution::Retry(_) => end == Ok::<bool, D>(false),
+-        CommitResolution::Unknown(error) => end == Err::<bool, D>(error),
++        CommitResolution::Unknown(error) => end is Err,
+         CommitResolution::Failed(error) => end == Err::<bool, D>(error),

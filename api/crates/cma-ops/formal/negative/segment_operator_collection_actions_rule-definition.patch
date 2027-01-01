@@ -1,0 +1,9 @@
+--- a/src/segment_operator_authority_rules_spec.rs
++++ b/src/segment_operator_authority_rules_spec.rs
+@@ -25,5 +25,5 @@
+     let keys = result@.map_values(|action: &str| action@);
+     if !(audit || proof) {
+-        keys =~= seq!["listIndexes"@]
++        keys.len() <= 1
+     } else if head {
+         keys =~= seq!["listIndexes"@, "find"@, "update"@]

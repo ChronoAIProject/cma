@@ -1,0 +1,8 @@
+--- a/src/credit_active_sweep_spec.rs
++++ b/src/credit_active_sweep_spec.rs
+@@ -47,3 +47,4 @@
+     let successor = scanned_count(before) as int + 1;
+-    &&& scanned_count(after) as int == if successor <= u64::MAX { successor } else { u64::MAX as int }
++    &&& (scanned_count(after) as int == if successor <= u64::MAX { successor } else { u64::MAX as int })
++        || scanned_count(after) == scanned_count(before)
+     &&& scanned_tail(after) matches Some(actual) && actual@ == id@

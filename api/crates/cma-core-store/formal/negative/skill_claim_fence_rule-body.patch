@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/skill_claim/rules.rs
++++ b/src/agent_worker_store/skill_claim/rules.rs
+@@ -271,3 +271,3 @@
+ pub fn claim_fence(fence: u64) -> Option<u64> {
+-    if fence == 0 {
++    if fence <= 1 {
+         None

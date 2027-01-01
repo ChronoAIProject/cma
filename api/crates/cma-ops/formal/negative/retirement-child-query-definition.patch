@@ -1,0 +1,11 @@
+--- a/src/ledger_retirement_rules_spec.rs
++++ b/src/ledger_retirement_rules_spec.rs
+@@ -48,7 +48,7 @@
+     &&& plan.sandbox@ == sandbox@
+     &&& plan.sort_key@ == "_id"@
+     &&& plan.sort_direction == 1
+-    &&& plan.limit as int == capacity as int + 1
++    &&& plan.limit as int >= capacity as int
+     &&& plan.max_seconds == 10
+     &&& match scope {
+         RetirementScope::Workspaces => plan.collection@ == "workspaces"@ && plan.parent is None,

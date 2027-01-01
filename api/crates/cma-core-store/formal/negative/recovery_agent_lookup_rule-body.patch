@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/discovery/rules.rs
++++ b/src/agent_capacity_recovery/discovery/rules.rs
+@@ -142,3 +142,3 @@
+ pub fn agent_lookup_accepted(agent: &[u8]) -> bool {
+-    agent.len() != 0 && agent.len() <= 512
++    agent.len() <= 512
+ }

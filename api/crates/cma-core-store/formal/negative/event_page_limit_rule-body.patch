@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/event_reads/rules.rs
++++ b/src/sandbox_storage/event_reads/rules.rs
+@@ -25,3 +25,3 @@
+ pub fn event_page_limit(limit: u16, largest: u16) -> bool {
+-    limit != 0 && limit <= largest
++    limit <= largest
+ }

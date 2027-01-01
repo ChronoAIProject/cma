@@ -7,7 +7,7 @@ use super::{
     writer_projection::Projection,
     Head, TransactionLogError,
 };
-use crate::stale_turns::proof_budget::find_with_proof_budget;
+use crate::session_point::find_in_session;
 use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogProjectionState};
 use mongodb::{
     bson::{self, Document},
@@ -17,6 +17,7 @@ use std::marker::PhantomData;
 
 pub mod identity;
 pub mod point;
+pub mod stored;
 use point::{read_point, rules::PointLookup, MongoPoint};
 
 // formal: core — Read and validate the exact projection at the caller’s snapshot. | MongoDB driver and BSON | Read the one row of this Agent within the caller's budget and require it before validation. | agent_log_segments::projection::identity::plan_projection_read

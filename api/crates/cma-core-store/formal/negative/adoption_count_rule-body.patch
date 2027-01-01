@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/selection/rules.rs
++++ b/src/agent_worker_transaction/pending_adoption/selection/rules.rs
+@@ -116,3 +116,3 @@
+         Some(false) => (Stage::Skipped, Outcome::Observed),
+-        None => (Stage::Blocked, Outcome::Refused),
++        None => (Stage::Skipped, Outcome::Observed),
+     }

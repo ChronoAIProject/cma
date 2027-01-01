@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/skill_claim/rules_spec.rs
++++ b/src/agent_worker_store/skill_claim/rules_spec.rs
+@@ -129,3 +129,3 @@
+         CommitResolution::Failed(error) => reply == ClaimReply::<E>::Failed(error),
+-        CommitResolution::Unknown(error) => reply == ClaimReply::<E>::Unknown(error),
++        CommitResolution::Unknown(error) => !(reply is Retry),
+     }

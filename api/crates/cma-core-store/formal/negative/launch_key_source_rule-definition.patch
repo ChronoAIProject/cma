@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/launch_repair_readback/rules_spec.rs
++++ b/src/sandbox_transactions/launch_repair_readback/rules_spec.rs
+@@ -69,5 +69,5 @@
+         match source {
+             LaunchKeySource::Predecessor(lease) => predecessor == Some(lease),
+-            LaunchKeySource::Original => predecessor is None,
++            LaunchKeySource::Original => true,
+         }
+     }

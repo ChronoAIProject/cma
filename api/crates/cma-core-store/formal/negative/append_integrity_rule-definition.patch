@@ -1,0 +1,9 @@
+--- a/src/agent_log_storage/legacy_append/rules_spec.rs
++++ b/src/agent_log_storage/legacy_append/rules_spec.rs
+@@ -106,5 +106,5 @@
+     &&& record.head_seq == measured.entries && record.entry_count == measured.entries
+     &&& record.encoded_bytes == measured.bytes && record.head_hash == measured.hash
+-    &&& record.revision == revision && record.history == history
++    &&& record.revision == revision
+ }
+ 

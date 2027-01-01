@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/rules.rs
++++ b/src/agent_lifecycle_operations/rules.rs
+@@ -192,3 +192,3 @@
+         time: "date",
+-        compare: "$lte",
++        compare: "$lt",
+         clock: "$$NOW",

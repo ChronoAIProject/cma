@@ -1,0 +1,7 @@
+--- a/src/media_rules.rs
++++ b/src/media_rules.rs
+@@ -351,3 +351,3 @@
+             };
+-            (next, closed)
++            (depth, closed)
+         }

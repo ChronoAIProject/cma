@@ -1,0 +1,7 @@
+--- a/src/agent_admission/roster/rules_spec.rs
++++ b/src/agent_admission/roster/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn agent_roster_parent_rule(parent: Confirmed<()>, admits: bool) -> bool {
+-    admits <==> parent is Applied
++    admits ==> parent is Applied
+ }

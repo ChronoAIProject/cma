@@ -1,0 +1,7 @@
+--- a/src/cancel_output_revisions/rules_spec.rs
++++ b/src/cancel_output_revisions/rules_spec.rs
+@@ -51,3 +51,3 @@
+     result <==> {
+-        &&& operation.message && !(operation.stage is Other) && reported == operation.sequence
++        &&& operation.message && reported == operation.sequence
+         &&& active_turn matches Some(turn) && turn == operation.turn

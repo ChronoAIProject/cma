@@ -1,0 +1,7 @@
+--- a/src/agent_workspace_control/rules.rs
++++ b/src/agent_workspace_control/rules.rs
+@@ -172,3 +172,3 @@
+         StorageFailure::Conflict | StorageFailure::SandboxNotReady => FailureRoute::Conflict,
+-        StorageFailure::Unavailable => FailureRoute::Unavailable,
++        StorageFailure::Unavailable => FailureRoute::Conflict,
+         StorageFailure::Other => FailureRoute::Storage,

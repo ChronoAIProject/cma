@@ -1,4 +1,4 @@
-use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
+use cma_core_store::guarded::{check_fence, FenceCheck};
 use layer2_core::budget::TurnReservation;
 use layer2_core::ids::{AgentCommandId, AgentId};
 use layer2_core::sandbox::agent_io::{

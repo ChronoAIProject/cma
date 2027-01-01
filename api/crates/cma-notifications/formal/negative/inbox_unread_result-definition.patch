@@ -1,0 +1,7 @@
+--- a/src/inbox_spec.rs
++++ b/src/inbox_spec.rs
+@@ -76,3 +76,3 @@
+ pub open spec fn inbox_unread_result(prior: u64, position: u64, marked: bool, result: bool) -> bool {
+-    result == (position > prior && !marked)
++    (result ==> position > prior) && (position > prior && !marked ==> result)
+ }

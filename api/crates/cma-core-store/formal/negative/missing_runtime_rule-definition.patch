@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/retired_sandbox/rules_spec.rs
++++ b/src/agent_worker_transaction/retired_sandbox/rules_spec.rs
+@@ -14,3 +14,3 @@
+     } else {
+-        refused <==> stop.stops && stop.runtime_missing
++        refused ==> stop.stops && stop.runtime_missing
+     }

@@ -1,0 +1,7 @@
+--- a/src/workspaces/rules_spec.rs
++++ b/src/workspaces/rules_spec.rs
+@@ -17,3 +17,3 @@
+     &&& (origin is Manual ==> name@ == "manual"@)
+-    &&& (origin is Profile ==> name@ == "sandbox_profile"@)
++    &&& (origin is Profile ==> name@ == name@)
+     &&& (origin is Trigger ==> name@ == "trigger"@)

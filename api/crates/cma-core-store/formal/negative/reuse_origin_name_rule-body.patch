@@ -1,0 +1,7 @@
+--- a/src/agent_admission/reuse/rules.rs
++++ b/src/agent_admission/reuse/rules.rs
+@@ -178,3 +178,3 @@
+         CandidateOrigin::Any => None,
+-        CandidateOrigin::Profile => Some("workspace_profile"),
++        CandidateOrigin::Profile => Some("trigger_profile"),
+         CandidateOrigin::Trigger => Some("trigger"),

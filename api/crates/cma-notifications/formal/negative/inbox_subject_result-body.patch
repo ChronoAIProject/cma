@@ -1,0 +1,7 @@
+--- a/src/inbox.rs
++++ b/src/inbox.rs
+@@ -35,3 +35,3 @@
+ ) -> Option<InboxSubject<'a>> {
+-    if !subject.is_empty() && subject == verified_subject {
++    if !subject.is_empty() && subject == subject {
+         Some(InboxSubject(subject, credential))

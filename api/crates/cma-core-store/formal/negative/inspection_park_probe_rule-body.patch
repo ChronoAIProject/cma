@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/rules.rs
++++ b/src/agent_inspection_park/rules.rs
+@@ -700,3 +700,3 @@
+         Some(now_ms) => at_ms <= now_ms,
+-        None => false,
++        None => true,
+     }

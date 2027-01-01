@@ -1,0 +1,12 @@
+--- a/src/agent_control_transaction/restart_rollback/rules.rs
++++ b/src/agent_control_transaction/restart_rollback/rules.rs
+@@ -205,7 +205,4 @@
+ pub fn closed_stop_time<'a>(stored: &'a str, completed: &str) -> Option<&'a str> {
+-    if stored == completed {
+-        Some(stored)
+-    } else {
+-        None
+-    }
++    let _ = completed;
++    Some(stored)
+ }

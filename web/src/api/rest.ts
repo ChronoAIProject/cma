@@ -5,6 +5,7 @@ import {
   enumeration,
   SandboxFundingError,
   agentLifecycleFailure,
+  isCreditStopRefusal,
   type AgentLifecycleFailure,
   type Cma,
 } from '@cma/client';
@@ -26,6 +27,7 @@ import { messageFeedbackClient } from './rest/messageFeedback';
 import { agentFilesClient } from './rest/agentFiles';
 import { documentsClient } from './rest/documents';
 import { computerClient } from './rest/computer';
+import { notificationsEnabled } from '../notifications/feature';
 import { agentHistoryClient } from './rest/agentHistory';
 import { BusinessReadError, readBusinessProblem } from './rest/businessReadProblem';
 import { readWorkspaceDetail } from './rest/workspaceRead';
@@ -80,6 +82,7 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
     accountDeletion: sdk.accountDeletion,
     deliverables: sdk.agents,
     documents: documentsClient(sdk.documents),
+    notifications: notificationsEnabled() ? sdk.notifications : undefined,
     browser: sdk.agentBrowser,
     browserControl: computer.browserControl,
     taskExperience: sdk.taskExperience,
@@ -158,7 +161,12 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
           : { ...input, profile: undefined };
         return await sdk.agents.createLifecycle(body, operation);
       } catch (cause) {
-        if (cause instanceof SandboxFundingError || !(cause instanceof ApiError)) throw cause;
+        if (
+          cause instanceof SandboxFundingError ||
+          !(cause instanceof ApiError) ||
+          isCreditStopRefusal(cause)
+        )
+          throw cause;
         const { code, status, extensions, retryAfterMs } = cause;
         const { services, connection_target: target } = extensions;
         const connection: AgentLifecycleConnectionRequired | undefined =

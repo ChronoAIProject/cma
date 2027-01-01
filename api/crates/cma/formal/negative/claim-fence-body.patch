@@ -1,0 +1,7 @@
+--- a/src/store/creation_outcomes/publication/claim_rules.rs
++++ b/src/store/creation_outcomes/publication/claim_rules.rs
+@@ -95,3 +95,3 @@
+     match claim_token(token.as_bytes()) {
+-        Some(claim) => Some(claim.fence),
++        Some(claim) => Some(claim.fence - 1),
+         None => None,

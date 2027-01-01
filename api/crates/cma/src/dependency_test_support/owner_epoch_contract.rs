@@ -120,7 +120,7 @@ pub(crate) async fn bind_admitted_replacement(
     previous: &SandboxTransportOwner,
     next: SandboxTransportOwner,
 ) -> SandboxTransportOwner {
-    use crate::store::receiver_incarnation::ReceiverIncarnationTarget;
+    use cma_core_store::sandbox_transactions::receiver_incarnation::ReceiverIncarnationTarget;
     use layer2_core::sandbox::store::SandboxStore;
     use layer3_adapter::owner_protocol::{SandboxOwnerRecord, SandboxOwnerWatermark};
 

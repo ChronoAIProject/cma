@@ -212,6 +212,10 @@ impl IntoResponse for ControlProblem {
             return super::super::resource_access_problem::ResourceProblem(error).into_response();
         }
         let (status, code, detail) = match self.0 {
+            AgentFileError::CreditRestricted => {
+                return crate::rest::instances_problem::HierarchyProblem::CreditRestricted
+                    .into_response()
+            }
             AgentFileError::RuntimeCapacity(capacity) => return crate::rest::problems::runtime_capacity(capacity),
             AgentFileError::Invalid | AgentFileError::TooLarge | AgentFileError::NameTooLong | AgentFileError::RenameDisabled | AgentFileError::NameTaken | AgentFileError::RenamePermission => (StatusCode::BAD_REQUEST, "invalid_browser_control", "Browser control request is invalid."),
             AgentFileError::Unsupported => (StatusCode::CONFLICT, "browser_control_unsupported", "This runtime has no verified browser control capability."),

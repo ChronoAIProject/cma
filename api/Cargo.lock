@@ -439,6 +439,7 @@ dependencies = [
  "cma-kit-http",
  "cma-kit-mongo",
  "cma-kit-telemetry",
+ "cma-notifications",
  "cma-operation-runner",
  "cma-ops",
  "cma-platform",
@@ -583,6 +584,7 @@ dependencies = [
  "async-trait",
  "axum",
  "base64 0.22.1",
+ "cma-notifications",
  "cma-runtime-policy",
  "cma-trigger",
  "cma-types",
@@ -746,11 +748,13 @@ dependencies = [
  "cma-runtime-wire",
  "cma-sandbox-contract",
  "cma-sandbox-domain",
+ "cma-service-migrations",
  "cma-types",
  "futures-util",
  "layer2-core",
  "layer3-adapter",
  "metrics",
+ "metrics-exporter-prometheus",
  "mongodb",
  "serde",
  "serde_json",
@@ -758,6 +762,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "uuid",
 ]
 
@@ -767,14 +772,20 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "axum",
+ "base64 0.22.1",
  "cma-am-mongo-primitives",
+ "cma-conversation-domain",
+ "cma-conversation-types",
+ "cma-runtime-wire",
  "cma-service-migrations",
  "cma-types",
+ "csv",
  "futures-util",
  "httpdate",
  "metrics",
  "metrics-exporter-prometheus",
  "mongodb",
+ "quick-xml",
  "reqwest",
  "serde",
  "serde_json",
@@ -786,6 +797,7 @@ dependencies = [
  "url",
  "uuid",
  "zeroize",
+ "zip",
 ]
 
 [[package]]
@@ -888,6 +900,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "cma-notifications"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "cma-kit-mongo",
+ "cma-types",
+ "mongodb",
+ "ring",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "cma-operation"
 version = "0.1.0"
 
@@ -914,10 +942,14 @@ name = "cma-ops"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "cma-runtime-wire",
  "cma-sandbox-domain",
  "cma-service-auth",
  "cma-types",
  "mongodb",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
  "tokio",
  "uuid",
 ]
@@ -1178,6 +1210,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
+ "cma-kit-http",
  "cma-platform",
  "cma-sandbox-contract",
  "cma-sandbox-domain",
@@ -1188,6 +1221,7 @@ dependencies = [
  "mongodb",
  "num-bigint",
  "num-rational",
+ "reqwest",
  "ring",
  "serde",
  "serde_json",
@@ -3040,7 +3074,6 @@ dependencies = [
  "cma-types",
  "cma-usage",
  "crc32fast",
- "csv",
  "futures-util",
  "jiff",
  "layer3-adapter",
@@ -3049,7 +3082,6 @@ dependencies = [
  "moka",
  "num-bigint",
  "num-rational",
- "quick-xml",
  "ring",
  "serde",
  "serde_json",
@@ -3063,7 +3095,6 @@ dependencies = [
  "url",
  "uuid",
  "zeroize",
- "zip",
 ]
 
 [[package]]

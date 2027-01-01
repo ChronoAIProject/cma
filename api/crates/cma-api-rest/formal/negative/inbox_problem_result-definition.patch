@@ -1,0 +1,7 @@
+--- a/src/rest/notifications/inbox_spec.rs
++++ b/src/rest/notifications/inbox_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn inbox_problem_result(error: SendError, result: NotificationProblem) -> bool {
+-    &&& (error is Forbidden <==> result == (403, "forbidden", "This caller cannot access this inbox.", "forbidden"))
++    &&& (error is Forbidden ==> result.3@ == "forbidden"@)
+     &&& (error is Invalid <==> result == (400, "invalid-notification", "The notification request is invalid.", "invalid_notification"))

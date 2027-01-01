@@ -1,11 +1,21 @@
 #[path = "cases/catalog_boundary.rs"]
 mod catalog_boundary;
+#[path = "cases/catalog_export_command_boundary.rs"]
+mod catalog_export_command_boundary;
+#[path = "cases/catalog_snapshot_boundary.rs"]
+mod catalog_snapshot_boundary;
 #[path = "cases/expiry_boundary.rs"]
 mod expiry_boundary;
 #[path = "cases/index_boundary.rs"]
 mod index_boundary;
+#[path = "cases/ledger_read_boundary.rs"]
+mod ledger_read_boundary;
 #[path = "cases/mongo_boundary.rs"]
 mod mongo_boundary;
+#[path = "cases/segment_operator_authority_boundary.rs"]
+mod segment_operator_authority_boundary;
+#[path = "cases/segment_operator_parse_boundary.rs"]
+mod segment_operator_parse_boundary;
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -252,3 +262,30 @@ async fn orphan_tokens_bind_to_history_before_catalog_writes() {
         ]
     );
 }
+
+#[path = "cases/ledger_collection_command_boundary.rs"]
+mod ledger_collection_command_boundary;
+
+#[path = "cases/ledger_retirement_boundary.rs"]
+mod ledger_retirement_boundary;
+
+#[path = "cases/catalog_projection_boundary.rs"]
+mod catalog_projection_boundary;
+
+#[path = "cases/segment_operator_execution_boundary.rs"]
+mod segment_operator_execution_boundary;
+
+#[path = "cases/expiry_supervision_boundary.rs"]
+mod expiry_supervision_boundary;
+
+#[path = "cases/ledger_collection_snapshot_boundary.rs"]
+mod ledger_collection_snapshot_boundary;
+
+#[path = "cases/archive_readback_boundary.rs"]
+mod archive_readback_boundary;
+
+#[path = "cases/archive_command_boundary.rs"]
+mod archive_command_boundary;
+
+#[path = "cases/measured_capture_boundary.rs"]
+mod measured_capture_boundary;

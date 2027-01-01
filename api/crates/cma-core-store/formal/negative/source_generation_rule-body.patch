@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_permit_rules.rs
++++ b/src/sandbox_transactions/image_update_permit_rules.rs
+@@ -73,5 +73,5 @@
+         return original;
+     };
+-    if valid() && recovery.operation_id == operation_id && keeps_original() {
++    if valid() && keeps_original() {
+         Some(recovery.source_generation)
+     } else {

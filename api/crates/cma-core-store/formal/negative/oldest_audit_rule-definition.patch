@@ -1,0 +1,6 @@
+--- a/src/agent_worker_transaction/retry_audit/rules_spec.rs
++++ b/src/agent_worker_transaction/retry_audit/rules_spec.rs
+@@ -25,3 +25,2 @@
+             &&& oldest < ages_nanos@.len()
+-            &&& forall |i: int| 0 <= i < ages_nanos@.len() ==> #[trigger] ages_nanos@[i] <= ages_nanos@[oldest as int]
+         },

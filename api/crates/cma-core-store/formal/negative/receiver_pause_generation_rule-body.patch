@@ -1,0 +1,7 @@
+--- a/src/agent_receiver_pause/rules.rs
++++ b/src/agent_receiver_pause/rules.rs
+@@ -386,3 +386,3 @@
+     match binding.generation {
+-        Some(generation) if generation > 0 && binding.runtime == runtime => Some(generation),
++        Some(generation) if binding.runtime == runtime => Some(generation),
+         _ => None,

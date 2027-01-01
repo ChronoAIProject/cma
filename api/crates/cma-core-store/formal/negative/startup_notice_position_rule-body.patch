@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/notice/evidence/rules.rs
++++ b/src/agent_log_segments/startup_failure/notice/evidence/rules.rs
+@@ -237,3 +237,3 @@
+     match head {
+-        Some(head) if stored == expected && head > 0 && head as u64 <= last => Some(head as u64),
++        Some(head) if stored == expected && head > 0 => Some(head as u64),
+         _ => None,

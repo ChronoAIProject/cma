@@ -1,0 +1,6 @@
+--- a/src/agent_inspection_park/rules.rs
++++ b/src/agent_inspection_park/rules.rs
+@@ -296,3 +296,2 @@
+         && named
+-        && (!flags.inspection_confirmed || (flags.retry_claimed && flags.probe_spent))
+ }

@@ -1,0 +1,7 @@
+--- a/src/rest/notifications/inbox.rs
++++ b/src/rest/notifications/inbox.rs
+@@ -378,3 +378,3 @@
+         SendError::Forbidden => (
+-            403,
++            401,
+             "forbidden",

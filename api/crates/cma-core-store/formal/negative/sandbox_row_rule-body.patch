@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/sandbox_records/rules.rs
++++ b/src/sandbox_storage/sandbox_records/rules.rs
+@@ -114,3 +114,3 @@
+     match generation() {
+-        Ok(true) => Ok(progress && hint),
++        Ok(true) => Ok(progress || hint),
+         refused => refused,

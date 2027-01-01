@@ -1,0 +1,7 @@
+--- a/src/agent_receiver_pause/rules_spec.rs
++++ b/src/agent_receiver_pause/rules_spec.rs
+@@ -35,3 +35,3 @@
+ pub open spec fn receiver_pause_successor_rule(original: &BoundRuntime<'_>, successor: &BoundRuntime<'_>, high_water: u64, replaced: bool) -> bool {
+-    replaced <==> {
++    replaced ==> {
+         &&& successor.runtime@ == original.runtime@

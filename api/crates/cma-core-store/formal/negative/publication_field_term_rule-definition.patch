@@ -1,0 +1,9 @@
+--- a/src/agent_log_segments/writer_commit/fields_spec.rs
++++ b/src/agent_log_segments/writer_commit/fields_spec.rs
+@@ -101,5 +101,5 @@
+     &&& (planned matches Some(value) ==> term == FieldTerm::Value(value))
+     &&& (planned is None && place is NextRow ==> term is Omitted)
+-    &&& (planned is None && place is Guard ==> term is MustBeAbsent)
++    &&& (planned is None && place is Guard ==> !(term is Value))
+ }
+ 

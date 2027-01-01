@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/skill_claim/rules.rs
++++ b/src/agent_worker_store/skill_claim/rules.rs
+@@ -253,3 +253,3 @@
+         ClaimReply::Failed(error) => ClaimEnd::Failed(error),
+-        ClaimReply::Unknown(error) => ClaimEnd::Failed(error),
++        ClaimReply::Unknown(_) => ClaimEnd::Claimed(claimed),
+     }

@@ -9,7 +9,7 @@ pub mod rules;
 use rules::{receipt_header, replay_operation, Header, HistoricalSource, ReceiptKey, StoredKey};
 
 /// Decode the original receipt and verify its operation against the caller's claim.
-// formal: core — Check retained BSON, then decode the outcome and require the exact operation identity. | restart_acceptance_receipt::rules::receipt_header
+// formal: blocked — Validate the exact BSON envelope before checking the retained fingerprint. | BSON decoder and the operation name of the caller | Ask for the operation name only after the outcome was read. Decided by restart_acceptance_receipt::rules::receipt_header and restart_acceptance_receipt::rules::replay_operation. | restart_acceptance_receipt::receipt_refuses_bad_envelopes_before_reading_the_outcome
 pub fn decode(
     claim: &OperationClaim,
     row: &Document,
@@ -87,7 +87,7 @@ fn decode_outcome(bytes: &[u8]) -> Result<AgentRestartAcceptance, AgentControlSt
     serde_json::from_value(outcome).map_err(|_| corrupt())
 }
 
-// formal: no decision — Construct the fixed error for an invalid retained acceptance.
+// formal: blocked — Construct the fixed invalid receipt error. | Layer 2 store error | The error has one fixed text. | restart_acceptance_receipt::receipt_refuses_bad_envelopes_before_reading_the_outcome
 fn corrupt() -> AgentControlStoreError {
     AgentControlStoreError::Corrupt("stored Agent restart acceptance is invalid".into())
 }

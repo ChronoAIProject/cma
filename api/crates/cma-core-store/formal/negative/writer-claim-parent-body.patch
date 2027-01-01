@@ -1,0 +1,6 @@
+--- a/src/child_writer_claims/rules.rs
++++ b/src/child_writer_claims/rules.rs
+@@ -45,3 +45,2 @@
+     } else if parent.archive_pending
+-        || parent.captured
+         || matches!(parent.status, SandboxStatus::Rotating)

@@ -1,0 +1,7 @@
+--- a/src/owner_pause_spec.rs
++++ b/src/owner_pause_spec.rs
+@@ -52,3 +52,3 @@
+         CreditDrainStep::Continue(next, Some(receipt)) =>
+-            next == state && progress == CreditInterruptProgress::Settled(receipt),
++            progress == CreditInterruptProgress::Settled(receipt),
+         CreditDrainStep::Continue(next, None) =>

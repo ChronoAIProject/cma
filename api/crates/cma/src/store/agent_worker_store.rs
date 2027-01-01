@@ -1,24 +1,52 @@
-//! Mongo work discovery and fenced lease claims for agents.
+//! Give the core store's Agent worker reads and claims the readers and sessions of this store.
 
+use cma_core_store::agent_restart_receipt::{load_restart_connection, RestartConnectionStore};
+use cma_core_store::agent_worker_store::{
+    due_work::{
+        connection_page, due_agent_work, placed_connections, DueWorkSource, ReadOwnedWork, RowCount,
+    },
+    startup_claim::startup_scope_accepted,
+    work_claim::{retried_sandbox, retried_startup, AskedWork, WorkClaimSteps},
+};
 use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
 use layer2_core::ids::AgentId;
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{
     AgentConnectionRecoveryCandidate, AgentStartupClaim, AgentStartupPublication,
     AgentStartupReady, AgentWorkClaimError, AgentWorkDiscovery, AgentWorkMutation,
-    AgentWorkerStore, Page, PageRequest, SandboxStoreError, StartupWorkFilter, MAX_PAGE_SIZE,
+    AgentWorkerStore, Page, PageRequest, SandboxStoreError,
 };
 use layer2_core::sandbox::Agent;
 use mongodb::bson::doc;
 use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
+use super::agent_log_segments::startup_failure::reject_lineage;
+use super::empty_discovery::Kind;
+use super::mongo_read_telemetry::Read;
 use super::sandbox_mongo::MongoSandboxStore;
+use crate::sandbox::ownership_retry_hint::{AdvisoryDecision, OwnershipRetryHints};
 
-mod claim;
-mod creation_admission;
 mod skill_claim;
 mod startup_claim_transaction;
+
+fn work_claim_steps(store: &MongoSandboxStore) -> WorkClaimSteps<MongoSandboxStore> {
+    WorkClaimSteps {
+        readers: super::agent_failure_pacing::READERS,
+        parking: store.agent_inspection_parking,
+        adoption: store.segment_adoption_enabled,
+        // A store without these hints answers Proceed.
+        hint_holds: |store, id| {
+            Box::pin(async move { store.preflight(id).await == AdvisoryDecision::Hold })
+        },
+        recover_owner: |store, agent| Box::pin(store.recover_agent_work_owner(agent)),
+        persist: |store, revision, agent| {
+            Box::pin(super::child_writer_claims::persist_observed(
+                store, revision, agent,
+            ))
+        },
+    }
+}
 
 #[async_trait::async_trait]
 impl AgentWorkerStore for MongoSandboxStore {
@@ -41,8 +69,11 @@ impl AgentWorkerStore for MongoSandboxStore {
         now: SystemTime,
         retry_revision: Option<u64>,
     ) -> Result<Option<AgentStartupClaim>, AgentWorkClaimError> {
-        self.claim_startup_in(scope, candidate, now, retry_revision)
-            .await
+        if !startup_scope_accepted(scope, candidate, self.agent_manager_instance.as_deref()) {
+            return Ok(None);
+        }
+        let now = layer2_core::rfc3339_at(now);
+        startup_claim_transaction::claim(self, scope, candidate, &now, retry_revision).await
     }
 
     async fn due_skills_in(
@@ -78,8 +109,9 @@ impl AgentWorkerStore for MongoSandboxStore {
         claim: &AgentStartupClaim,
         scope_is_current: &(dyn Fn() -> bool + Sync),
     ) -> Result<bool, SandboxStoreError> {
-        super::agent_log_segments::startup_failure::reject_lineage(self, claim, scope_is_current)
-            .await
+        let at = layer2_core::now_rfc3339();
+        let deadline = super::agent_ownership::admission::store_deadline();
+        reject_lineage(self, claim, scope_is_current, &at, deadline).await
     }
 
     async fn startup_recovery_custody(
@@ -99,20 +131,6 @@ impl AgentWorkerStore for MongoSandboxStore {
             .await
     }
 
-    async fn agent_restart_teardown(
-        &self,
-        claimed: &Agent,
-    ) -> Result<layer2_core::sandbox::store::AgentRestartTeardown, SandboxStoreError> {
-        super::agent_control_transaction::restart_teardown::load(self, claimed).await
-    }
-
-    async fn publish_agent_restart_teardown(
-        &self,
-        publication: layer2_core::sandbox::store::AgentRestartTeardownPublication,
-    ) -> Result<(), SandboxStoreError> {
-        super::agent_control_transaction::restart_teardown::publish(self, &publication).await
-    }
-
     async fn agent_restart_work(
         &self,
         claimed: &Agent,
@@ -124,7 +142,17 @@ impl AgentWorkerStore for MongoSandboxStore {
         &self,
         agent: &Agent,
     ) -> Result<Option<layer3_adapter::AgentOpenRequest>, SandboxStoreError> {
-        super::agent_control_transaction::load_restart_connection(self, agent).await
+        load_restart_connection(
+            RestartConnectionStore {
+                client: &self.client,
+                agents: &self.agents,
+                sandboxes: &self.sandboxes,
+                read_agent: super::agents::read_agent,
+                read_sandbox: super::sandboxes::read_sandbox,
+            },
+            agent,
+        )
+        .await
     }
 
     async fn prepare_agent_restart_dispatch(
@@ -145,28 +173,14 @@ impl AgentWorkerStore for MongoSandboxStore {
         &self,
         agent: &layer2_core::sandbox::Agent,
     ) -> Result<Option<layer2_core::sandbox::store::AgentCreateAdmission>, SandboxStoreError> {
-        creation_admission::read(self, agent).await
+        self.core().agent_create_admission(agent).await
     }
 
     async fn agent_command_admission_generation(
         &self,
         id: &AgentId,
     ) -> Result<Option<u64>, SandboxStoreError> {
-        let row = self
-            .agents
-            .find_one(doc! {"_id": id.as_str()})
-            .projection(doc! {"agent_command_admission_fence": 1,
-            "document_schema_version": 1, "agent_log_format": 1,
-            "agent_log_incarnation": 1, "agent_log_head_revision": 1})
-            .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-        let Some(row) = row else {
-            return Ok(None);
-        };
-        // This is only a pacing hint. Validate the envelope discriminator;
-        // admission and publication still establish their own current authority.
-        super::agent_log_segments::read_format(&row)?;
-        Ok(super::agent_failure_pacing::command_generation(&row))
+        self.core().agent_command_admission_generation(id).await
     }
 
     async fn commit_agent_work_retry(
@@ -229,30 +243,11 @@ impl AgentWorkerStore for MongoSandboxStore {
         after: Option<&ScopedCursor<AgentId>>,
         limit: u16,
     ) -> Result<DuePage<AgentConnectionRecoveryCandidate, AgentId>, SandboxStoreError> {
-        if after.is_some_and(|cursor| !scope.accepts_cursor(cursor)) {
-            return Err(SandboxStoreError::InvalidPage);
-        }
-        let page = PageRequest::new(limit, after.map(|cursor| cursor.after.to_string()))
-            .map_err(|_| SandboxStoreError::InvalidPage)?;
-        let result = self
+        let page = connection_page(scope, after, limit)?;
+        let page = self
             .discover_agent_connections(&page, Some(scope.buckets))
             .await?;
-        Ok(DuePage {
-            candidates: result
-                .items
-                .into_iter()
-                .map(|id| ScopedCandidate {
-                    shard_id: layer2_core::sandbox_shard_id(id.sandbox_id.as_str()),
-                    sandbox_id: id.sandbox_id.clone(),
-                    placement_revision: scope.placement_revision,
-                    id,
-                })
-                .collect(),
-            next: result.next.map(|id| ScopedCursor {
-                placement_revision: scope.placement_revision,
-                after: AgentId(id),
-            }),
-        })
+        Ok(placed_connections(scope, page))
     }
 
     async fn due_agent_work_filtered(
@@ -261,83 +256,31 @@ impl AgentWorkerStore for MongoSandboxStore {
         limit: u16,
         filter: AgentWorkDiscovery<'_>,
     ) -> Result<Vec<AgentId>, SandboxStoreError> {
-        if limit == 0 || limit > MAX_PAGE_SIZE {
-            return Err(SandboxStoreError::InvalidPage);
-        }
-        let unrestricted = matches!(filter.startup, StartupWorkFilter::All)
-            && filter.acquisition_cooldowns.is_none();
-        if unrestricted
-            && self
-                .empty_discovery
-                .empty(
-                    super::empty_discovery::Kind::Agents,
-                    &self.agents,
-                    doc! {"work_pending":true},
+        let owned: ReadOwnedWork<Self> =
+            |store, now, limit, filter| Box::pin(store.due_owned_agent_work(now, limit, filter));
+        let source = DueWorkSource {
+            store: self,
+            core: self.core(),
+            known_empty: |store| {
+                let pending = doc! {"work_pending":true};
+                Box::pin(
+                    store
+                        .empty_discovery
+                        .empty(Kind::Agents, &store.agents, pending),
                 )
-                .await
-        {
-            return Ok(Vec::new());
-        }
-        if self.agent_ownership.is_some() {
-            let ids = if self.ownership_retry_hints_active() {
-                tokio::time::timeout(
-                    std::time::Duration::from_secs(2),
-                    self.due_owned_agent_work(now, limit, filter),
-                )
-                .await
-                .map_err(|_| {
-                    SandboxStoreError::Unavailable(
-                        crate::sandbox::OWNED_AGENT_DISCOVERY_DEADLINE.into(),
-                    )
-                })??
-            } else {
-                self.due_owned_agent_work(now, limit, filter).await?
-            };
-            if unrestricted {
-                self.empty_discovery
-                    .observed(super::empty_discovery::Kind::Agents, ids.is_empty());
-            }
-            return Ok(ids);
-        }
-        let scope = super::agent_failure_pacing::discovery::probe_scope(self, now, false).await?;
-        if scope.is_empty() {
-            if unrestricted {
-                self.empty_discovery
-                    .observed(super::empty_discovery::Kind::Agents, true);
-            }
-            return Ok(Vec::new());
-        }
-        let mut read = super::mongo_read_telemetry::Read::find(self.agents.name());
-        let mut aggregate = self.agents.aggregate(
-            super::agent_failure_pacing::discovery::filtered_pipeline_scoped(
-                self, now, limit, filter, scope,
-            ),
-        );
-        if let Some(hint) = super::agent_failure_pacing::discovery::pipeline_hint(scope) {
-            aggregate = aggregate.hint(hint);
-        }
-        let mut cursor = aggregate
-            .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-        let mut ids = Vec::new();
-        while let Some(document) = read
-            .next(&mut cursor)
-            .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-        {
-            ids.push(AgentId(
-                document
-                    .get_str("_id")
-                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?
-                    .to_string(),
-            ));
-        }
-        read.complete();
-        if unrestricted {
-            self.empty_discovery
-                .observed(super::empty_discovery::Kind::Agents, ids.is_empty());
-        }
-        Ok(ids)
+            },
+            observed: |store, empty| store.empty_discovery.observed(Kind::Agents, empty),
+            owned: self.agent_ownership.is_some().then_some(owned),
+            hints_active: self.ownership_retry_hints_active(),
+            late: crate::sandbox::OWNED_AGENT_DISCOVERY_DEADLINE,
+            context: super::agent_failure_pacing::discovery::context,
+            count: RowCount {
+                begin: Read::find,
+                next: |read, cursor| Box::pin(read.next(cursor)),
+                complete: Read::complete,
+            },
+        };
+        due_agent_work(&source, now, limit, filter).await
     }
 
     async fn claim_agent_work(
@@ -387,8 +330,14 @@ impl AgentWorkerStore for MongoSandboxStore {
         now: String,
         lease_expires_at: String,
     ) -> Result<Option<layer2_core::sandbox::Agent>, AgentWorkClaimError> {
-        self.claim_agent_work_rechecking(id, holder, now, lease_expires_at, None)
-            .await
+        let asked = AskedWork {
+            id,
+            holder,
+            now: &now,
+            expires_at: &lease_expires_at,
+        };
+        let steps = work_claim_steps(self);
+        self.core().claim_work((self, &steps), &asked).await
     }
 
     async fn retry_workspace_wait_claim(
@@ -399,8 +348,35 @@ impl AgentWorkerStore for MongoSandboxStore {
         lease_expires_at: String,
         revision: u64,
     ) -> Result<Option<Agent>, AgentWorkClaimError> {
-        self.claim_agent_work_rechecking(id, holder, now, lease_expires_at, Some(revision))
-            .await
+        let asked = AskedWork {
+            id,
+            holder,
+            now: &now,
+            expires_at: &lease_expires_at,
+        };
+        let Some(authority) = layer2_core::agent_ownership::execution_authority() else {
+            return Ok(None);
+        };
+        let placement = || authority.placement_target();
+        let Some(sandbox_id) = retried_sandbox(&authority, placement, &asked) else {
+            return Ok(None);
+        };
+        let Some(view) = self
+            .sandbox_admission_routing()
+            .and_then(|routing| routing.snapshot(tokio::time::Instant::now()))
+        else {
+            return Ok(None);
+        };
+        let Some(scope) = view.work_scope() else {
+            return Ok(None);
+        };
+        let Some((candidate, now)) = retried_startup(&scope, sandbox_id, &asked) else {
+            return Ok(None);
+        };
+        let claim = self
+            .claim_in(&scope, &candidate, now, Some(revision))
+            .await?;
+        Ok(claim.map(|claim| claim.agent))
     }
 
     async fn commit_agent_skill_result(
@@ -431,48 +407,8 @@ impl AgentWorkerStore for MongoSandboxStore {
         agent_id: &AgentId,
         lease: &ActiveOpLease,
     ) -> Result<bool, SandboxStoreError> {
-        if lease.owner_member.is_empty() {
-            return Ok(false);
-        }
-        let fence = i64::try_from(lease.op_fence)
-            .map_err(|_| SandboxStoreError::Corrupt("Agent op_fence exceeds i64".into()))?;
-        let op_kind = mongodb::bson::serialize_to_bson(&lease.op_kind)
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        let phases = match lease.phase {
-            layer2_core::sandbox::lifecycle::OpExecPhase::Executing => {
-                vec!["executing", "fencing_rollback"]
-            }
-            layer2_core::sandbox::lifecycle::OpExecPhase::FencingRollback => {
-                vec!["fencing_rollback"]
-            }
-        };
-        let filter = doc! {
-            "_id": agent_id.as_str(),
-            "op_lease.op_id": &lease.op_id,
-            "op_lease.op_kind": op_kind,
-            "op_lease.op_fence": fence,
-            "op_lease.owner_member": &lease.owner_member,
-            "op_lease.deadline_at_ms": lease.deadline_at_ms,
-            "op_lease.phase": { "$in": phases },
-            "$expr": { "$and": [
-                { "$in": [{ "$type": "$op_lease.lease_until_ms" }, ["int", "long"]] },
-                { "$gt": ["$op_lease.lease_until_ms", { "$toLong": "$$NOW" }] },
-            ] },
-        };
-        let updated = self
-            .agents
-            .update_one(
-                filter,
-                vec![doc! { "$set": {
-                    "op_lease.lease_until_ms": { "$max": [
-                        1_i64,
-                        { "$subtract": [{ "$toLong": "$$NOW" }, 1_000_i64] },
-                    ] },
-                } }],
-            )
-            .write_concern(mongodb::options::WriteConcern::majority())
+        self.core()
+            .release_displaced_agent_operation_lease(agent_id, lease)
             .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-        Ok(updated.matched_count == 1)
     }
 }

@@ -1,0 +1,7 @@
+--- a/src/delete_publication/retained_startup_spec.rs
++++ b/src/delete_publication/retained_startup_spec.rs
+@@ -10,3 +10,3 @@
+     valid == (binding
+-        && (provenance.origin_fence, provenance.sandbox@, provenance.home@) == (1u64, sandbox@, home@)
++        && (provenance.origin_fence, provenance.sandbox@, provenance.home@) == (provenance.origin_fence, sandbox@, home@)
+         && provenance.generation >= 1 && provenance.boot@.len() >= 1)

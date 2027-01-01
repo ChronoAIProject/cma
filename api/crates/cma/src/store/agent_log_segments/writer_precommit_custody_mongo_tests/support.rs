@@ -33,6 +33,7 @@ pub(super) async fn authority(f: &Fixture) -> Sandbox {
         })
         .await
         .unwrap();
+    seed_pending_ordinary_sandbox_work(&f.store, &parent.id).await;
     f.store
         .claim_sandbox_work(&parent.id, "precommit-worker", now(), deadline())
         .await

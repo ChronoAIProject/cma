@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/rules.rs
++++ b/src/agent_observation_lease/rules.rs
+@@ -9,3 +9,3 @@
+ pub fn supported_version(version: i64) -> bool {
+-    version == 1
++    version == 0
+ }

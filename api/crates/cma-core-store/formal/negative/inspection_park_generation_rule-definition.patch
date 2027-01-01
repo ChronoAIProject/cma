@@ -1,0 +1,6 @@
+--- a/src/agent_inspection_park/rules_spec.rs
++++ b/src/agent_inspection_park/rules_spec.rs
+@@ -120,3 +120,2 @@
+         None => !(previous is Absent)
+-            && (previous matches ParkNumber::Int64(value) ==> value <= 0 || value == i64::MAX),
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/rules_spec.rs
++++ b/src/agent_control_retry/rules_spec.rs
+@@ -66,3 +66,3 @@
+ pub open spec fn retry_repeated_rule(tail: Option<FailedControl<'_>>, failed: FailedControl<'_>, result: bool) -> bool {
+-    result == (tail matches Some(last) && {
++    result ==> (tail matches Some(last) && {
+         &&& last.agent@ == failed.agent@

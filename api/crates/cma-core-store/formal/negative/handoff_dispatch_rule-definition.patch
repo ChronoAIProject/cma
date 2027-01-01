@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_completion_rules_spec.rs
++++ b/src/sandbox_transactions/operation_completion_rules_spec.rs
+@@ -124,5 +124,5 @@
+     match (rollback, dispatch) {
+         (None, dispatch) => dispatch == Some(HandoffDispatch::<R>::Target),
+-        (Some(recorded), None) => proved.ensures((&recorded,), false),
++        (Some(recorded), None) => true,
+         (Some(recorded), Some(dispatch)) => proved.ensures((&recorded,), true) && dispatch == HandoffDispatch::Anchor(recorded),
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/retry_audit/rules.rs
++++ b/src/agent_worker_transaction/retry_audit/rules.rs
+@@ -65,3 +65,3 @@
+     }
+-    Some(oldest)
++    Some(0)
+ }

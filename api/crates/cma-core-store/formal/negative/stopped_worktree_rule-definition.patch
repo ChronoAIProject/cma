@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/owner_stop/rules_spec.rs
++++ b/src/agent_worker_transaction/owner_stop/rules_spec.rs
+@@ -81,3 +81,3 @@
+ pub open spec fn stopped_worktree_rule(status: WorktreeStatus, fails: bool) -> bool {
+-    fails <==> status is Creating
++    status is Creating ==> fails
+ }

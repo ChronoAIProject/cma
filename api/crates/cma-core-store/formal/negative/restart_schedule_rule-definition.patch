@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_admission/rules_spec.rs
++++ b/src/agent_control_transaction/restart_admission/rules_spec.rs
+@@ -36,3 +36,3 @@
+     } else if kept {
+-        active && (lease matches Some(lease) && qualified.ensures((lease,), true))
++        active
+     } else {

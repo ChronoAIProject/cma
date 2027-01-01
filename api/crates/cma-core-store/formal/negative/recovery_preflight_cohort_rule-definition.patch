@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/observations/rules_spec.rs
++++ b/src/agent_capacity_recovery/observations/rules_spec.rs
+@@ -11,3 +11,3 @@
+     &&& (result.0 is Blocked <==> !continues && !finished)
+-    &&& (result.1 is Refused <==> result.0 is Blocked) && (result.1 is Observed <==> !(result.0 is Blocked))
++    &&& (result.1 is Refused ==> result.0 is Blocked) && (result.1 is Observed || result.1 is Refused)
+ }

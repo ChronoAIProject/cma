@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/title_history/rules.rs
++++ b/src/agent_worker_transaction/title_history/rules.rs
+@@ -40,3 +40,3 @@
+         && span.current >= span.claimed
+-        && span.current - span.claimed == span.through - span.after
++        && span.current - span.claimed >= span.through - span.after
+         && same_first

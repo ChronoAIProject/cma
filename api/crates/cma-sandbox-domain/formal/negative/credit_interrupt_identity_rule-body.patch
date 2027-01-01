@@ -1,0 +1,10 @@
+--- a/src/owner_pause/interrupt_authority.rs
++++ b/src/owner_pause/interrupt_authority.rs
+@@ -81,7 +81,2 @@
+         && !facts.has_replay_principal
+-        && match (saved_dispatch, work_dispatch) {
+-            (Some(saved), Some(work)) => dispatch_equal(saved, work),
+-            (None, None) => true,
+-            _ => false,
+-        }
+         && actual.source_reference == expected.source_reference

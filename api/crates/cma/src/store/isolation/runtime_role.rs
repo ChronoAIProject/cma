@@ -10,12 +10,26 @@ pub(super) fn required_role(database: &str) -> Document {
     role_with_index_operation(database, &[], false, false)
 }
 
+// MongoDB change-stream collection watches require both find and changeStream.
+const NOTIFICATION_ITEM_ACTIONS: &[&str] = &[
+    "find",
+    "insert",
+    "update",
+    "remove",
+    "createCollection",
+    "createIndex",
+    "listIndexes",
+    "collMod",
+    "changeStream",
+];
+
 pub(super) fn actions_for(collection: &str) -> &'static [&'static str] {
     match collection {
         // Startup reads completion receipts. The migration runner owns ledger writes.
         LIFECYCLE_MIGRATION_LEDGER => &["find"],
         super::super::legacy_answer::COLLECTION => &["find", "remove", "listIndexes"],
         COLD_POOL_RETIREMENTS => &["find", "insert", "update"],
+        cma_notifications::rules::NOTIFICATION_ITEMS => NOTIFICATION_ITEM_ACTIONS,
         _ => ACTIONS,
     }
 }
@@ -101,6 +115,59 @@ mod tests {
         writable.insert("actions", ["find", "update"]);
         grants.push(Bson::Document(writable));
         assert!(validate(&status(&grants), database).is_err());
+    }
+
+    #[test]
+    fn only_notification_items_can_be_watched() {
+        use cma_notifications::rules::{
+            NOTIFICATION_COMMANDS, NOTIFICATION_ITEMS, NOTIFICATION_RECEIPTS,
+            NOTIFICATION_USER_STATE,
+        };
+
+        let db = "fixture";
+        let supplied = role(db);
+        let mut grants = supplied.get_array("privileges").unwrap().clone();
+        let collection = |grant: &Bson| -> Option<&'static str> {
+            let name = grant
+                .as_document()?
+                .get_document("resource")
+                .ok()?
+                .get_str("collection")
+                .ok()?;
+            [
+                NOTIFICATION_ITEMS,
+                NOTIFICATION_COMMANDS,
+                NOTIFICATION_RECEIPTS,
+                NOTIFICATION_USER_STATE,
+            ]
+            .into_iter()
+            .find(|candidate| *candidate == name)
+        };
+        let status = |grants: &[Bson]| {
+            doc! {"authInfo": {"authenticatedUsers": [{"user": "runtime", "db": db}],
+            "authenticatedUserPrivileges": grants.to_vec()}}
+        };
+        assert!(validate(&status(&grants), db).is_ok());
+        let optional: Vec<_> = grants
+            .iter()
+            .filter(|grant| collection(grant).is_some())
+            .collect();
+        assert_eq!(optional.len(), 4);
+        for grant in optional {
+            let actions = grant.as_document().unwrap().get_array("actions").unwrap();
+            assert!(actions.contains(&Bson::from("find")));
+            assert_eq!(
+                actions.contains(&Bson::from("changeStream")),
+                collection(grant) == Some(NOTIFICATION_ITEMS)
+            );
+        }
+        grants.retain(|grant| collection(grant).is_none());
+        assert!(validate(&status(&grants), db).is_ok());
+        grants.push(Bson::Document(doc! {
+            "resource": {"db": db, "collection": NOTIFICATION_COMMANDS},
+            "actions": ["changeStream"],
+        }));
+        assert!(validate(&status(&grants), db).is_err());
     }
 
     #[test]

@@ -1,0 +1,7 @@
+--- a/src/work_schema/envelope/rules.rs
++++ b/src/work_schema/envelope/rules.rs
+@@ -267,3 +267,3 @@
+         && originating != 0
+-        && originating <= fence
++        && originating >= fence
+ }

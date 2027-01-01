@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/attempt/rules.rs
++++ b/src/agent_log_segments/startup_failure/attempt/rules.rs
+@@ -313,3 +313,3 @@
+         Some(Ok(ended)) => StepStage::Ended(ended),
+-        Some(Err(error)) => StepStage::Disarm(error),
++        Some(Err(_)) => StepStage::Quarantine,
+         None => StepStage::Quarantine,

@@ -1,0 +1,8 @@
+--- a/src/lifecycle_transaction/readback_rules.rs
++++ b/src/lifecycle_transaction/readback_rules.rs
+@@ -160,5 +160,4 @@
+     match (known, stored) {
+         (Some(agent), Some((row, true))) => SegmentedChangeRoute::Publish(agent, row),
+-        (Some(_), Some((_, false))) => SegmentedChangeRoute::Complete,
+         _ => SegmentedChangeRoute::Missing,
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_custody/rules.rs
++++ b/src/agent_worker_transaction/startup_custody/rules.rs
+@@ -58,3 +58,3 @@
+         (StoredEpoch::Number(stored), StoredEpoch::Number(claimed)) => stored == claimed,
+-        _ => false,
++        _ => true,
+     }

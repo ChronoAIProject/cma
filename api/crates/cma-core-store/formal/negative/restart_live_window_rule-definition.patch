@@ -1,0 +1,6 @@
+--- a/src/agent_restart_dispatch/live_window_spec.rs
++++ b/src/agent_restart_dispatch/live_window_spec.rs
+@@ -8,3 +8,2 @@
+     &&& plan.fields@[0]@ == "$op_lease.lease_until_ms"@
+-    &&& plan.fields@[1]@ == "$op_lease.deadline_at_ms"@
+ }

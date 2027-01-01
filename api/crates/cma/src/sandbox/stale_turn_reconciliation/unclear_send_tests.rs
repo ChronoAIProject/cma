@@ -5,7 +5,8 @@ use std::sync::Mutex;
 use layer2_core::agent_ownership::Authority;
 use layer2_core::sandbox::{Agent, DurableAgentUpdateRecorder};
 use layer3_adapter::stale_turn::{
-    SealedOutput, StaleTurnEvidence, StaleTurnSeal, StaleTurnTarget, UNWRITTEN_VERSION,
+    SealedOutput, StaleTurnEvidence, StaleTurnSeal, StaleTurnTarget, SEAL_VERSION,
+    UNWRITTEN_VERSION,
 };
 use layer3_adapter::wire::v4::{
     InitializeWorkspaceRequest, InitializeWorkspaceResponse, RemoveWorkspaceRequest,
@@ -20,7 +21,8 @@ use layer3_adapter::{
 
 use super::*;
 
-/// The original runtime. It answers "never received" once it is allowed to.
+/// The original runtime. It answers "never received" once it is allowed to,
+/// and reports the end of a turn once it has ended one.
 struct OriginalRuntime {
     output: RuntimeOutputSource,
     answers: AtomicBool,
@@ -29,6 +31,8 @@ struct OriginalRuntime {
     asked_at: Mutex<Option<String>>,
     reads: AtomicUsize,
     stops: AtomicUsize,
+    /// The Stop and the last output of the turn that it has ended.
+    ended: Mutex<Option<(String, RuntimeOutputSource)>>,
 }
 
 impl OriginalRuntime {
@@ -66,11 +70,22 @@ impl StaleTurnProducer for OriginalRuntime {
 
     async fn observe_stale_turn_seal(
         &self,
-        _: &StaleTurnTarget,
+        target: &StaleTurnTarget,
         _: usize,
     ) -> Result<StaleTurnEvidence, StaleTurnHold> {
         self.reads.fetch_add(1, Ordering::SeqCst);
-        Err(StaleTurnHold::Unconfirmed)
+        let ended = self.ended.lock().unwrap().clone();
+        let (stop_receipt_id, source) = ended.ok_or(StaleTurnHold::Unconfirmed)?;
+        Ok(StaleTurnEvidence {
+            seal: StaleTurnSeal {
+                version: SEAL_VERSION,
+                prompt_id: target.prompt().as_str().to_owned(),
+                target: target.clone(),
+                stop_receipt_id,
+                output: SealedOutput::Through { source },
+            },
+            bytes_read: 1,
+        })
     }
 
     async fn request_stale_turn_stop(&self, _: &StaleTurnStopRequest) -> Result<(), StaleTurnHold> {
@@ -188,6 +203,7 @@ impl UnclearSendCheck {
             asked_at: Mutex::default(),
             reads: 0.into(),
             stops: 0.into(),
+            ended: Mutex::default(),
         });
         Self {
             worker: Worker::new(store, manager, registry, Some(runtime.clone()))
@@ -200,12 +216,12 @@ impl UnclearSendCheck {
 
     /// The registry that the command worker sends through and reports to.
     pub(crate) fn registry(&self) -> Arc<LiveAgentRegistry> {
-        self.worker.registry.clone()
+        self.worker.checks.registry.clone()
     }
 
     /// Wait for the hint of a lost send and run the check that it starts.
     pub(crate) async fn ask_when_reported(&mut self) {
-        let reported = self.worker.registry.unclear_sends.take();
+        let reported = self.worker.checks.registry.unclear_sends.take();
         let agents = tokio::time::timeout(Duration::from_secs(5), reported)
             .await
             .expect("no send without a result was reported");
@@ -224,8 +240,31 @@ impl UnclearSendCheck {
         self.worker.sweep().await.unwrap();
     }
 
+    /// Run the check that a hint starts, at this time.
+    pub(crate) async fn check_at(&mut self, now: DateTime) {
+        let mut position = OwnedPosition::default();
+        let lane = position.next_lane();
+        let agents = [self.agent.clone()];
+        let store = &self.worker.checks.store;
+        let page = store.owned_page(&agents, &position, lane).await.unwrap();
+        self.worker.observe_page(&page.rows, now).await.unwrap();
+    }
+
+    /// Where the next check goes on in the log of an open turn.
+    pub(crate) fn reads_on_from(&self) -> Option<u64> {
+        let (reading, _) = self.worker.visits.readings.values().next()?;
+        let page = reading.next_page(None, i64::MAX as u64).unwrap();
+        Some(u64::try_from(page.first).unwrap())
+    }
+
     pub(crate) fn let_the_runtime_answer(&self) {
         self.runtime.answers.store(true, Ordering::SeqCst);
+    }
+
+    /// The runtime has ended the turn of this message after this output.
+    pub(crate) fn end_the_turn(&self, message: &AdmittedAgentCommand, output: RuntimeOutputSource) {
+        let stop = stop_operation_key(message).unwrap().to_string();
+        *self.runtime.ended.lock().unwrap() = Some((stop, output));
     }
 
     /// How often the runtime was asked, and how often a stop was read or requested.
@@ -236,10 +275,32 @@ impl UnclearSendCheck {
     /// Why the last checks left their turns open.
     pub(crate) fn holds(&self) -> Vec<&'static str> {
         self.worker
+            .checks
             .reported
             .values()
             .map(|(reason, _)| *reason)
             .collect()
+    }
+
+    /// The last check read more than an ordinary one and less than three.
+    pub(crate) fn assert_rests_for_one_round(&self) {
+        let now = Instant::now();
+        let rests: Vec<_> = self
+            .worker
+            .visits
+            .resting
+            .values()
+            .map(|until| *until - now)
+            .collect();
+        assert_eq!(rests.len(), 1);
+        assert!(rests[0] > ROUND / 2 && rests[0] <= ROUND, "{rests:?}");
+    }
+
+    /// Let the time of every rest pass.
+    pub(crate) fn end_rest(&mut self) {
+        for until in self.worker.visits.resting.values_mut() {
+            *until = Instant::now();
+        }
     }
 
     /// Hand the check to the loop that production runs.

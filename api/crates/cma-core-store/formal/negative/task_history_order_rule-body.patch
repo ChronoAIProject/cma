@@ -1,0 +1,6 @@
+--- a/src/agent_task_status/rules.rs
++++ b/src/agent_task_status/rules.rs
+@@ -117,2 +117,2 @@
+ pub fn task_history_order() -> i32 {
+-    -1
++    1

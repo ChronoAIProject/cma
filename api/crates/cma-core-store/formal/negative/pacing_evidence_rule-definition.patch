@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/rules_spec.rs
++++ b/src/agent_failure_pacing/rules_spec.rs
+@@ -26,3 +26,3 @@
+         Some(FailureEvidence::RepeatedMarker) => logs == 0 && repeated,
+-        None => logs > 1 || (logs == 1 <==> repeated),
++        None => true,
+     }

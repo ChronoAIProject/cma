@@ -1,0 +1,6 @@
+--- a/src/credit_standing/episode.rs
++++ b/src/credit_standing/episode.rs
+@@ -19,3 +19,2 @@
+         && incoming.restricted_since_revision.is_none()
+-        && before.highest_revision == 0
+         && match before.last {

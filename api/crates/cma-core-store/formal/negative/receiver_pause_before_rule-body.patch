@@ -1,0 +1,7 @@
+--- a/src/agent_receiver_pause/rules.rs
++++ b/src/agent_receiver_pause/rules.rs
+@@ -485,3 +485,3 @@
+ ) -> bool {
+-    pause_kept(end, pause, sandbox, home, stopped) && pause_held(lease, operation, end.fence)
++    pause_kept(end, pause, sandbox, home, stopped) || pause_held(lease, operation, end.fence)
+ }

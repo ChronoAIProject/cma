@@ -1,0 +1,7 @@
+--- a/src/catalog_snapshot_wire_rules_spec.rs
++++ b/src/catalog_snapshot_wire_rules_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn catalog_snapshot_stamp_rule<T>(time: T, increment: T, session_sha256: T, scope_sha256: T, result: [(&str, CatalogJsonField<T>); 4]) -> bool {
+-    result[0].0@ == "time"@
++    result[0].0@ == "changed_time"@
+         && (result[0].1 matches CatalogJsonField::Observed(value) && value == time)

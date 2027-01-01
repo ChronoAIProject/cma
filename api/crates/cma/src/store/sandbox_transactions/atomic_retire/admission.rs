@@ -1,6 +1,6 @@
 use std::ops::ControlFlow;
 
-use cma_am_mongo_primitives::guarded::{preempt_with_known_fence, PreemptionOutcome};
+use cma_core_store::guarded::{preempt_with_known_fence, PreemptionOutcome};
 use cma_core_store::operation_claims::folded_retirement::{
     evaluate_prefetched_claim, FoldedClaim, FoldedClaimDecision, FoldedClaimOutcome,
 };
@@ -9,7 +9,7 @@ use layer2_core::sandbox_shard_id;
 use super::merged_finish::DeferredParentWrite;
 use super::*;
 use crate::sandbox::native_retire::{RetireAdmission, RetireRequest, RetirementOutcome};
-use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+use crate::store::agent_log_segments::transaction_scope::{RetirementScope, TransactionScope};
 use crate::store::agent_receiver_pause::{RetirementPause, RetirementReplacement};
 use crate::store::native_retirement_action::{
     advance_past_migrated_debt, seal_children_and_inventory, slot_release_origin,

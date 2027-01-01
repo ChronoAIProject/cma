@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_write/rules.rs
++++ b/src/agent_worker_transaction/publication_write/rules.rs
+@@ -69,3 +69,3 @@
+ pub fn startup_space(next: AgentStatus) -> AppendCapacity {
+-    if matches!(next, AgentStatus::Failed) {
++    if matches!(next, AgentStatus::Failed | AgentStatus::Stopped) {
+         AppendCapacity::StopOrFailure

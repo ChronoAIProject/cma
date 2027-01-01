@@ -1,0 +1,9 @@
+--- a/src/media_rules_spec.rs
++++ b/src/media_rules_spec.rs
+@@ -66,4 +66,4 @@
+ pub open spec fn office_target_result(path: Seq<u8>, filesystem_valid: bool, result: bool) -> bool {
+-    result == (path.len() > 0 && filesystem_valid
+-        && forall|i: int| 0 <= i < path.len() ==> !uri_byte(#[trigger] path[i]))
++    (path.len() > 0 && filesystem_valid
++        && forall|i: int| 0 <= i < path.len() ==> !uri_byte(#[trigger] path[i])) ==> result
+ }

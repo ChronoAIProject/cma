@@ -1,0 +1,7 @@
+--- a/src/agent_admission/first_command/rules_spec.rs
++++ b/src/agent_admission/first_command/rules_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn first_command_fence_rule(stored: u64, admitted: u64, held: bool) -> bool {
+-    held <==> stored == admitted
++    held ==> stored == admitted
+ }

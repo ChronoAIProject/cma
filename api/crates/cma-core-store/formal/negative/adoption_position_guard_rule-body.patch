@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/staging/rules.rs
++++ b/src/agent_worker_transaction/pending_adoption/staging/rules.rs
+@@ -159,3 +159,3 @@
+         schema,
+-        revision,
++        revision: 0,
+         sequence,

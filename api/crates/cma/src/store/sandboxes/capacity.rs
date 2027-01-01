@@ -6,7 +6,7 @@ use layer2_core::sandbox::{SandboxCapacitySnapshot, SandboxQuotaUsage, SandboxSt
 // transaction. External settlement and physical-home limits are independent.
 fn owner_slot_released() -> Document {
     doc! {"$and": [
-        {"$in": ["$document_schema_version", super::super::work_schema::SANDBOX_VERSIONS.to_vec()]},
+        {"$in": ["$document_schema_version", super::super::work_schema::listed_versions().to_vec()]},
         {"$in": ["$status", ["retiring", "failed"]]},
         {"$eq": ["$status", "$record.status"]},
         {"$eq": [{"$type": "$owner"}, "string"]},
@@ -122,7 +122,7 @@ pub(super) async fn read(
                 "status": "$status",
                 "owner_slot_released": owner_slot_released(),
                 "valid": {"$and": [
-                    {"$in": ["$document_schema_version", super::super::work_schema::SANDBOX_VERSIONS.to_vec()]},
+                    {"$in": ["$document_schema_version", super::super::work_schema::listed_versions().to_vec()]},
                     {"$eq": ["$status", "$record.status"]},
                     {"$eq": ["$owner", "$record.owner"]},
                     {"$eq": [{"$ifNull": ["$record.retired_at", Bson::Null]}, Bson::Null]},

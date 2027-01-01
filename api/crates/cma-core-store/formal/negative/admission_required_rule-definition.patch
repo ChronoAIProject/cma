@@ -1,0 +1,7 @@
+--- a/src/agent_admission/commit/rules_spec.rs
++++ b/src/agent_admission/commit/rules_spec.rs
+@@ -23,3 +23,3 @@
+         Some(value) => result == Ok::<T, E>(value),
+-        None => result == Err::<T, E>(missing),
++        None => result is Err,
+     }

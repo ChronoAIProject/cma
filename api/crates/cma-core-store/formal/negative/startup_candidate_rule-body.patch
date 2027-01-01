@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/startup_claim/rules.rs
++++ b/src/agent_worker_store/startup_claim/rules.rs
+@@ -88,3 +88,3 @@
+ ) -> bool {
+-    placed && member_accepted(asks, protocol, unclaimed)
++    placed || member_accepted(asks, protocol, unclaimed)
+ }

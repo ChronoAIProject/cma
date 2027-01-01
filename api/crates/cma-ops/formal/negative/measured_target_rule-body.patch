@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules.rs
++++ b/src/measured_capture_rules.rs
+@@ -117,3 +117,3 @@
+     if preview {
+-        if bytes.len() != 64 {
++        if bytes.len() != 63 {
+             return false;

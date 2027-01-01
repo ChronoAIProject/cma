@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_admission/rules_spec.rs
++++ b/src/agent_control_transaction/restart_admission/rules_spec.rs
+@@ -70,3 +70,3 @@
+ pub open spec fn restart_wake_rule<T>(status: AgentStatus, sandbox: T, woken: Option<T>) -> bool {
+-    woken == if status is Restarting { Some(sandbox) } else { None }
++    status is Restarting ==> woken == Some(sandbox)
+ }

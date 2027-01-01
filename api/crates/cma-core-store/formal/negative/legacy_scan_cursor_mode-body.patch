@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/scan_options.rs
++++ b/src/agent_log_storage/scan_options.rs
+@@ -52,3 +52,3 @@
+ pub fn cursor_mode(raw_batches: bool) -> CursorMode {
+-    if raw_batches {
++    if !raw_batches {
+         CursorMode::BorrowedBatch

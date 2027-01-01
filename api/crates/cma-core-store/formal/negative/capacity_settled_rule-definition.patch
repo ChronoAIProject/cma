@@ -1,0 +1,7 @@
+--- a/src/agent_worker_capacity/rules_spec.rs
++++ b/src/agent_worker_capacity/rules_spec.rs
+@@ -152,3 +152,3 @@
+ pub open spec fn capacity_settled_rule(p: &CapacityPublication, settled: bool) -> bool {
+-    settled <==> p.next_lease is None && p.next_debts == 0 && !p.next_cleanup_deferred
++    settled <==> p.next_lease is None && !p.next_cleanup_deferred
+         && p.next_last_skill != Some(CapacitySkill::Pending)

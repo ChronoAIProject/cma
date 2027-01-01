@@ -1,0 +1,7 @@
+--- a/src/agent_admission/first_command/rules_spec.rs
++++ b/src/agent_admission/first_command/rules_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn first_command_name_rule(stored: Option<&str>, expected: &str, same: bool) -> bool {
+-    same <==> same_name(stored, expected)
++    same ==> same_name(stored, expected)
+ }

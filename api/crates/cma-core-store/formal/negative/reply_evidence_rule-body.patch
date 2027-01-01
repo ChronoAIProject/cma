@@ -1,0 +1,8 @@
+--- a/src/agent_stop_evidence/rules.rs
++++ b/src/agent_stop_evidence/rules.rs
+@@ -125,4 +125,4 @@
+             boot: reply.boot,
+             operation: lease.id,
+-            fence: lease.origin,
++            fence: lease.fence,
+             completed: completed.text,

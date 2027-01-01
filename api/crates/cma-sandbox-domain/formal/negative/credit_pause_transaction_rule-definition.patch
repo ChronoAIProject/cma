@@ -1,0 +1,7 @@
+--- a/src/owner_pause/stop_commit_spec.rs
++++ b/src/owner_pause/stop_commit_spec.rs
+@@ -8,3 +8,3 @@
+         Ok(CreditPauseStage::NoWrite(progress)) => effect == CreditPauseTransaction::AbortWithProgress(progress),
+-        Ok(CreditPauseStage::Staged(receipt)) => effect == CreditPauseTransaction::Commit(receipt),
++        Ok(CreditPauseStage::Staged(_)) => effect is AbortAndWait,
+         Err(CreditPauseFailure::Conflict) => effect is AbortAndWait,

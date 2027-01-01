@@ -1,0 +1,7 @@
+--- a/src/stale_turns/settlement/rules_spec.rs
++++ b/src/stale_turns/settlement/rules_spec.rs
+@@ -57,3 +57,3 @@
+     &&& (recorded is Some && row is Some ==> evidence == BudgetEvidence::Check(row->0))
+-    &&& (evidence is Contradiction <==> recorded is Some != row is Some)
++    &&& (evidence is Contradiction ==> recorded is Some != row is Some)
+ }

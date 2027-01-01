@@ -1,0 +1,7 @@
+--- a/src/owner_pause/interrupt_reservation.rs
++++ b/src/owner_pause/interrupt_reservation.rs
+@@ -79,3 +79,3 @@
+         CreditInterruptApplyResult::Existing => CreditInterruptApplyEffect::StagedPending,
+-        CreditInterruptApplyResult::NotAdmitted => CreditInterruptApplyEffect::StandingUnconfirmed,
++        CreditInterruptApplyResult::NotAdmitted => CreditInterruptApplyEffect::StagedPending,
+         CreditInterruptApplyResult::Missing

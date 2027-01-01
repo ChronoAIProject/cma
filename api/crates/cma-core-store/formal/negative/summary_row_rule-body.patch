@@ -1,0 +1,6 @@
+--- a/src/sandbox_summary_projection/rules.rs
++++ b/src/sandbox_summary_projection/rules.rs
+@@ -91,3 +91,2 @@
+         && !row.update_parked
+-        && projection_text_matches(row.expected, row.observed)
+         && row.runtime_version_agrees

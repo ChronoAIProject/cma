@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_step/rules_spec.rs
++++ b/src/agent_worker_transaction/publication_step/rules_spec.rs
+@@ -38,3 +38,3 @@
+ pub open spec fn publication_live_lease_rule(starts: bool, stops: bool, untouched: bool, same_receipts: bool, needed: bool) -> bool {
+-    needed <==> if untouched { starts } else { stops && same_receipts }
++    needed ==> if untouched { starts } else { stops && same_receipts }
+ }

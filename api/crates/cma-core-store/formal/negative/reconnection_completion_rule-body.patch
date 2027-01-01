@@ -1,0 +1,7 @@
+--- a/src/connection_recovery_activity/rules.rs
++++ b/src/connection_recovery_activity/rules.rs
+@@ -176,3 +176,3 @@
+ pub fn connection_completion(entry: &RecoveryEntry<'_>) -> bool {
+-    entry.kind == Some("work_step_completed") && entry.step == Some("publish_connection")
++    entry.kind == Some("work_step_completed") && entry.step.is_some()
+ }

@@ -1,0 +1,7 @@
+--- a/src/work_claim_authority/rules.rs
++++ b/src/work_claim_authority/rules.rs
+@@ -57,3 +57,3 @@
+             StoredTime::Due => "$lte",
+-            StoredTime::Held => "$gt",
++            StoredTime::Held => "$lte",
+         },

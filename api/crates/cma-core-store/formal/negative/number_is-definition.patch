@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/purged_message/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/purged_message/rules_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn number_is(stored: Option<i64>, expected: int) -> bool {
+-    stored matches Some(number) && number as int == expected
++    stored matches Some(number) ==> number as int == expected
+ }

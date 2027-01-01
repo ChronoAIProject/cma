@@ -1,0 +1,7 @@
+--- a/src/agent_control_lineage/rules.rs
++++ b/src/agent_control_lineage/rules.rs
+@@ -118,3 +118,3 @@
+     match stored {
+-        Some(stored) => stored >= 0 && stored as u64 == number,
++        Some(stored) => stored as u64 == number,
+         None => false,

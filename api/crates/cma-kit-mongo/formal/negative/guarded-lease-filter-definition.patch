@@ -1,0 +1,7 @@
+--- a/src/guarded_rules_spec.rs
++++ b/src/guarded_rules_spec.rs
+@@ -100,3 +100,3 @@
+         GuardedLeaseFilter::Vacant => expected is None,
+-        GuardedLeaseFilter::Exact(fence) => expected == Some(fence),
++        GuardedLeaseFilter::Exact(fence) => expected is Some,
+     }

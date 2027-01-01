@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/skill_claim/rules.rs
++++ b/src/agent_worker_store/skill_claim/rules.rs
+@@ -306,3 +306,3 @@
+         ClaimEnd::Claimed(claimed) => Ok(Some(Some(claimed))),
+-        ClaimEnd::Again => Ok(None),
++        ClaimEnd::Again => Ok(Some(None)),
+         ClaimEnd::Failed(error) => Err(convert(error)),

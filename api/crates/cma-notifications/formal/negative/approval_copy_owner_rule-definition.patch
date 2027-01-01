@@ -1,0 +1,7 @@
+--- a/src/triggers/resource_copy_spec.rs
++++ b/src/triggers/resource_copy_spec.rs
+@@ -8,3 +8,3 @@
+ pub open spec fn approval_copy_owner_rule(subject: &str, observed: Option<(&str, bool)>, allowed: bool) -> bool {
+-    allowed <==> (observed matches Some((owner, deleted)) && subject@ == owner@ && !deleted)
++    allowed ==> (observed matches Some((owner, deleted)) && subject@ == owner@ && !deleted)
+ }

@@ -1,0 +1,7 @@
+--- a/src/credit_active_sweep.rs
++++ b/src/credit_active_sweep.rs
+@@ -44,3 +44,3 @@
+         Some(cursor) => CreditOwnerPage::Resume(cursor),
+-        None => CreditOwnerPage::Restart { delay_seconds: 30 },
++        None => CreditOwnerPage::Restart { delay_seconds: 29 },
+     }
