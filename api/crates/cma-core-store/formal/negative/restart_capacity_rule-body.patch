@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_admission/rules.rs
++++ b/src/agent_control_transaction/restart_admission/rules.rs
+@@ -175,3 +175,3 @@
+ pub fn restart_capacity(entries: usize) -> AppendCapacity {
+-    if entries == 0 {
++    if entries <= 1 {
+         AppendCapacity::Normal

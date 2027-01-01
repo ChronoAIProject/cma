@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_admission/rules_spec.rs
++++ b/src/agent_control_transaction/restart_admission/rules_spec.rs
+@@ -43,3 +43,3 @@
+ pub open spec fn restart_later_rule<S>(source: Option<S>, later: bool, named: Option<S>) -> bool {
+-    named == if later { source } else { None }
++    later ==> named == source
+ }

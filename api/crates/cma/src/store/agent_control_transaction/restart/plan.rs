@@ -1,7 +1,8 @@
 use super::*;
 use crate::store::agent_control_attempt::{Stage, FENCE_EFFECT};
 use crate::store::{agent_control_receipt::stop_parts, agent_log_segments::capture};
-pub(super) use cma_core_store::agent_control_transaction::restart_plan::retained_stream;
+#[cfg(test)]
+use cma_core_store::agent_control_transaction::restart_plan::retained_stream;
 use cma_core_store::agent_control_transaction::{
     restart_pin::{self, RestartPin},
     restart_plan::{
@@ -9,8 +10,7 @@ use cma_core_store::agent_control_transaction::{
     },
 };
 pub(in crate::store) use cma_core_store::agent_restart_dispatch::{
-    PinnedRestartDispatch, ACTIVE_RESTART_RELAY_PREDECESSOR, ACTIVE_RESTART_STREAM,
-    PINNED_RESTART_DISPATCH, SETTLED_RESTART_DISPATCH,
+    PinnedRestartDispatch, PINNED_RESTART_DISPATCH, SETTLED_RESTART_DISPATCH,
 };
 use layer2_core::sandbox::AgentLogEntry;
 use layer3_adapter::wire::v4::RestartAgentRequest;

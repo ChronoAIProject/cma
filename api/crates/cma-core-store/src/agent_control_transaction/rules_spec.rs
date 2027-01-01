@@ -121,6 +121,41 @@ pub open spec fn control_fence_rule(fence: u64, next: Option<u64>) -> bool {
     }
 }
 
+pub open spec fn control_reservation_rule<T>(
+    previous: MajorOpKind, purge: Option<T>, rollback: Option<T>, finished: Option<T>, reservation: Option<T>,
+) -> bool {
+    reservation == if previous is StartAgent {
+        purge
+    } else if previous is RestartAgent {
+        if rollback is Some { rollback } else { finished }
+    } else {
+        None
+    }
+}
+
+pub open spec fn reserved_successor_rule(
+    stored: StoredReservation<'_>, operation: &str, previous: u64, successor: u64, fence: Option<u64>,
+) -> bool {
+    match stored {
+        StoredReservation::Absent => fence == Some(successor),
+        StoredReservation::Unreadable => fence is None,
+        StoredReservation::Named { operation: named, fence: reserved } => {
+            if !(named matches Some(named) && named@ == operation@) {
+                fence == Some(successor)
+            } else {
+                match reserved {
+                    None => fence is None,
+                    Some(reserved) => if reserved > 0 {
+                        control_fence_rule(if reserved > previous { reserved as u64 } else { previous }, fence)
+                    } else {
+                        fence is None
+                    },
+                }
+            }
+        },
+    }
+}
+
 #[verifier::prophetic]
 pub open spec fn proved_tail_rule<'a, T, F: FnOnce(&'a T, &'a T) -> bool>(
     proved: Option<Option<&'a T>>, observed: Option<&'a T>, same: F, kept: bool,

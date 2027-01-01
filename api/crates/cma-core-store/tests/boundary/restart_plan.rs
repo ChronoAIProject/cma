@@ -39,9 +39,9 @@ const REQUESTED: &str = "2027-01-01T00:00:00Z";
 const STREAM: &str = "93111111-1111-4111-8111-11111111111a";
 
 /// A stopped Agent with its parents, and the request to restart it.
-struct Case {
-    current: ControlSnapshot,
-    request: AgentRestartRequest,
+pub(super) struct Case {
+    pub(super) current: ControlSnapshot,
+    pub(super) request: AgentRestartRequest,
 }
 
 impl Case {
@@ -104,7 +104,7 @@ impl Case {
         qualify_source(&self.current, &self.request, parts)
     }
 
-    fn planned(&self, interrupted: Option<u64>) -> Planned {
+    pub(super) fn planned(&self, interrupted: Option<u64>) -> Planned {
         let source = self.request.observed_process.as_ref().unwrap();
         plan_transition(&self.current, &self.request, source, interrupted)
     }
@@ -127,21 +127,21 @@ fn running() -> Sandbox {
 }
 
 /// The Agent after the acknowledged Stop of its owner.
-fn owner_stop() -> Case {
+pub(super) fn owner_stop() -> Case {
     let sandbox = running();
     let (agent, row) = stopped(acknowledged(), &sandbox, 3, "first");
     Case::new(sandbox, agent, row)
 }
 
 /// The Agent after an unfinished Restart was stopped again.
-fn rollback_stop() -> Case {
+pub(super) fn rollback_stop() -> Case {
     let sandbox = running();
     let (agent, row) = stopped(rolled_back(), &sandbox, 3, "first");
     Case::new(sandbox, agent, row)
 }
 
 /// The same Agent after a Pause and a Revive, with the proof that it stayed closed.
-fn later_runtime() -> Case {
+pub(super) fn later_runtime() -> Case {
     let closed = closed();
     let mut row = closed.row.clone();
     row.insert(FIELD, closed.proof());
@@ -433,7 +433,7 @@ fn an_open_first_message_needs_an_ended_turn() {
 }
 
 /// The start and the interruption of this turn, and then the Stop of the owner.
-fn ended(turn: u64) -> [AgentLogEntry; 3] {
+pub(super) fn ended(turn: u64) -> [AgentLogEntry; 3] {
     let agent = owner_stop().current.agent.id;
     let entry = |seq, at: &str, kind| AgentLogEntry {
         agent_id: agent.clone(),

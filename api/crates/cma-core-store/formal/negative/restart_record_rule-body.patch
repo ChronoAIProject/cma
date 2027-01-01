@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_admission/rules.rs
++++ b/src/agent_control_transaction/restart_admission/rules.rs
+@@ -123,3 +123,3 @@
+         RuntimeRecord::Unneeded
+-    } else if repaired {
++    } else if !repaired {
+         RuntimeRecord::Stored

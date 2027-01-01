@@ -38,6 +38,19 @@ pub struct Incarnation<'a, P, O> {
     pub origin: &'a O,
 }
 
+/// The fence that an earlier operation reserved for its successor, as it is stored.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub enum StoredReservation<'a> {
+    Absent,
+    /// The field is there and holds no document.
+    Unreadable,
+    Named {
+        operation: Option<&'a str>,
+        fence: Option<i64>,
+    },
+}
+
 /// How a write names the fence that first admitted its operation.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -213,6 +226,58 @@ pub fn next_control_fence(fence: u64) -> Option<u64> {
         Some(fence + 1)
     } else {
         None
+    }
+}
+
+// Rule — A Start reserves for the purge that follows it. A Restart reserves for its rollback, and an open rollback goes before a finished one.
+#[cfg_attr(verus_keep_ghost, verus_spec(reservation => ensures control_reservation_rule(previous, purge, rollback, finished, reservation)))]
+pub fn reservation_of<T>(
+    previous: MajorOpKind,
+    purge: Option<T>,
+    rollback: Option<T>,
+    finished: Option<T>,
+) -> Option<T> {
+    match previous {
+        MajorOpKind::StartAgent => purge,
+        MajorOpKind::RestartAgent => match rollback {
+            Some(open) => Some(open),
+            None => finished,
+        },
+        _ => None,
+    }
+}
+
+// Rule — A control goes above the fence that its predecessor reserved. A reservation of this predecessor without a usable fence refuses it.
+#[cfg_attr(verus_keep_ghost, verus_spec(fence => ensures reserved_successor_rule(stored, operation, previous, successor, fence)))]
+pub fn reserved_successor(
+    stored: StoredReservation<'_>,
+    operation: &str,
+    previous: u64,
+    successor: u64,
+) -> Option<u64> {
+    let (named, fence) = match stored {
+        StoredReservation::Absent => return Some(successor),
+        StoredReservation::Unreadable => return None,
+        StoredReservation::Named { operation, fence } => (operation, fence),
+    };
+    let own = match named {
+        Some(named) => named == operation,
+        None => false,
+    };
+    if !own {
+        return Some(successor);
+    }
+    match fence {
+        Some(fence) if fence > 0 => {
+            let reserved = fence as u64;
+            let held = if reserved > previous {
+                reserved
+            } else {
+                previous
+            };
+            next_control_fence(held)
+        }
+        _ => None,
     }
 }
 

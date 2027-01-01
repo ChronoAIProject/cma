@@ -1603,6 +1603,8 @@ mod restart_pin;
 mod receiver_pause;
 #[path = "boundary/restart_plan.rs"]
 mod restart_plan;
+#[path = "boundary/restart_admission.rs"]
+mod restart_admission;
 #[path = "boundary/restart_predecessor.rs"]
 mod restart_predecessor;
 #[path = "boundary/restart_ready.rs"]
