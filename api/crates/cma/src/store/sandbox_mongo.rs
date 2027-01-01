@@ -310,7 +310,7 @@ impl MongoSandboxStore {
     }
 
     /// The current release of both lanes, captured once.
-    // formal: core — Preserve the published snapshot or build the existing bootstrap value from the selected pins. | cma_pools::select_released_snapshot
+    // formal: blocked — Capture the installed release once or build the bootstrap view from the configured pins. | layer3_adapter::ReleasedRuntimeSource and ReleasedRuntime | select_released_snapshot keeps the published view whole or supplies the original two bootstrap pins. | store::sandbox_mongo::handles::tests::new_work_uses_the_published_release_with_the_bootstrap_pin_as_fallback
     pub(crate) fn released_runtime(&self) -> layer3_adapter::ReleasedRuntime {
         let published = self.released.as_deref().map(|source| source.snapshot());
         match cma_pools::select_released_snapshot(
@@ -331,7 +331,7 @@ impl MongoSandboxStore {
     }
 
     /// The current agent-lane release for new managed work.
-    // formal: core — Capture the installed source once and select its exact Agent image or configured pin. | cma_pools::select_managed_agent_release
+    // formal: blocked — Capture the installed source once and return its Agent image or the configured pin. | layer3_adapter::ReleasedRuntimeSource | select_managed_agent_release preserves the exact published image and keeps a missing bootstrap pin absent. | store::sandbox_mongo::handles::tests::new_work_uses_the_published_release_with_the_bootstrap_pin_as_fallback
     pub(crate) fn managed_agent_release(&self) -> Option<String> {
         let published = self
             .released
