@@ -1985,3 +1985,133 @@ async fn managed_repository_broker_reads_only_admitted_authority() {
         }
     }
 }
+
+#[tokio::test]
+async fn repository_mode_dispatch_keeps_provider_order() {
+    use cma_sandbox_ops::lifecycle_managed_repository::{
+        drive_repository_preflight, LifecycleRepositoryConflict as Conflict,
+        LifecycleRepositoryNext as Next,
+    };
+    use cma_sandbox_ops::lifecycle_managed_repository_rules::{
+        LifecycleRepositoryMode as Mode, LifecycleRepositoryPreflight,
+    };
+    let base = LifecycleRepositoryPreflight {
+        mode: Mode::RepositoryChoice,
+        request_sandbox: false,
+        request_workspace: false,
+        repository: true,
+        requested_operation: false,
+        requested_connection: false,
+        retained_public_pin: false,
+        retained_managed_pin: false,
+        retained_commit: false,
+    };
+    for (facts, provider, expected, effect, order) in [
+        (base, Ok(true), Ok(None), None, &["public"][..]),
+        (
+            base,
+            Ok(false),
+            Ok(None),
+            Some(Next::ChooseManaged),
+            &["public", "execute"][..],
+        ),
+        (
+            base,
+            Err("provider"),
+            Err("provider"),
+            None,
+            &["public"][..],
+        ),
+        (
+            LifecycleRepositoryPreflight {
+                mode: Mode::PublicRepository,
+                ..base
+            },
+            Ok(false),
+            Ok(None),
+            Some(Next::Wait),
+            &["public", "execute"][..],
+        ),
+        (
+            LifecycleRepositoryPreflight {
+                mode: Mode::PublicRepository,
+                retained_commit: true,
+                ..base
+            },
+            Ok(true),
+            Ok(None),
+            Some(Next::Wait),
+            &["execute"][..],
+        ),
+        (
+            LifecycleRepositoryPreflight {
+                retained_public_pin: true,
+                ..base
+            },
+            Ok(true),
+            Ok(None),
+            Some(Next::RetryPublic),
+            &["execute"][..],
+        ),
+        (
+            LifecycleRepositoryPreflight {
+                retained_public_pin: true,
+                requested_connection: true,
+                ..base
+            },
+            Ok(true),
+            Ok(Some(Conflict::SelectedAuthority)),
+            None,
+            &[][..],
+        ),
+        (
+            LifecycleRepositoryPreflight {
+                retained_public_pin: true,
+                mode: Mode::ManagedRepository,
+                ..base
+            },
+            Ok(true),
+            Ok(Some(Conflict::RetainedPublicMode)),
+            None,
+            &[][..],
+        ),
+        (
+            LifecycleRepositoryPreflight {
+                mode: Mode::ManagedRepository,
+                ..base
+            },
+            Ok(true),
+            Ok(None),
+            Some(Next::Managed),
+            &["execute"][..],
+        ),
+        (
+            LifecycleRepositoryPreflight {
+                mode: Mode::PromptRepository,
+                ..base
+            },
+            Ok(true),
+            Ok(None),
+            Some(Next::LegacyCommit),
+            &["execute"][..],
+        ),
+    ] {
+        let mut calls = Vec::new();
+        let result = drive_repository_preflight(
+            &mut calls,
+            facts,
+            async |calls: &mut Vec<&str>| {
+                calls.push("public");
+                provider
+            },
+            async |calls: &mut Vec<&str>, observed| {
+                assert_eq!(Some(observed), effect);
+                calls.push("execute");
+                Ok(())
+            },
+        )
+        .await;
+        assert_eq!(result, expected);
+        assert_eq!(&calls, order);
+    }
+}

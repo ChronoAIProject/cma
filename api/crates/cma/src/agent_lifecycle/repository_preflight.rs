@@ -15,19 +15,19 @@ use layer2_core::sandbox::{
 
 use cma_sandbox_ops::credential_material_rules::RepositoryRequirement;
 use cma_sandbox_ops::lifecycle_managed_repository::{
-    publish_managed_repository, verify_managed_repository, LifecycleManagedRead,
+    drive_repository_preflight, publish_managed_repository, verify_managed_repository,
+    LifecycleManagedRead, LifecycleRepositoryConflict, LifecycleRepositoryNext,
 };
 use cma_sandbox_ops::lifecycle_managed_repository_rules::{
     lifecycle_managed_repository_enabled, lifecycle_managed_repository_response,
-    lifecycle_repository_connection_action, lifecycle_repository_preflight,
-    lifecycle_repository_profile_adds_github, lifecycle_repository_requirement,
-    LifecycleAuthoringRefusal, LifecycleAuthoringResolution, LifecycleManagedCredential,
-    LifecycleManagedRepositoryPin, LifecycleManagedRepositoryRequest,
+    lifecycle_repository_connection_action, lifecycle_repository_profile_adds_github,
+    lifecycle_repository_requirement, LifecycleAuthoringRefusal, LifecycleAuthoringResolution,
+    LifecycleManagedCredential, LifecycleManagedRepositoryPin, LifecycleManagedRepositoryRequest,
     LifecycleRepositoryConnection, LifecycleRepositoryConnectionAction,
     LifecycleRepositoryConnectionObservation, LifecycleRepositoryMode,
     LifecycleRepositoryObservation, LifecycleRepositoryPinAction, LifecycleRepositoryPreflight,
     LifecycleRepositoryProof, LifecycleRepositoryRepair, LifecycleRepositoryResponse,
-    LifecycleRepositoryRoute, LifecycleRepositorySetup,
+    LifecycleRepositorySetup,
 };
 use cma_sandbox_ops::lifecycle_public_repository::{
     public_repository_allocation, public_repository_initial, public_repository_retry,
@@ -86,7 +86,7 @@ impl InlineAgentLifecycle {
         self
     }
 
-    // formal: blocked — Preserve source authority and route the original request before the provider and Store calls. | lifecycle Store, provider and managed feature lock | cma_sandbox_ops::lifecycle_managed_repository_rules::lifecycle_repository_preflight | lifecycle_validation::repository_preflight_retains_public_and_managed_route_precedence
+    // formal: blocked — Preserve source authority and route the original request before the provider and Store calls. | lifecycle Store, provider and managed feature lock | cma_sandbox_ops::lifecycle_managed_repository::drive_repository_preflight | lifecycle_validation::repository_mode_dispatch_keeps_provider_order
     pub(super) async fn preflight_repository(
         &self,
         caller: &Caller,
@@ -102,7 +102,7 @@ impl InlineAgentLifecycle {
             LifecycleBehavior::RepositoryChoice => LifecycleRepositoryMode::RepositoryChoice,
             LifecycleBehavior::PublicRepository => LifecycleRepositoryMode::PublicRepository,
         };
-        let route = lifecycle_repository_preflight(LifecycleRepositoryPreflight {
+        let facts = LifecycleRepositoryPreflight {
             mode,
             request_sandbox: input.request.sandbox_id.is_some(),
             request_workspace: input.request.workspace_id.is_some(),
@@ -114,56 +114,54 @@ impl InlineAgentLifecycle {
             retained_public_pin: retained_public.is_some(),
             retained_managed_pin: input.repository_access_pin.is_some(),
             retained_commit: retained_commit.is_some(),
-        });
-        match route {
-            LifecycleRepositoryRoute::Skip => return Ok(()),
-            LifecycleRepositoryRoute::PublicAuthorityConflict => {
-                return Err(AgentLifecycleProvisioningError::Conflict(
+        };
+        let result = drive_repository_preflight(
+            input,
+            facts,
+            async |input: &mut ProvisionInput| self.try_public_repository(input).await,
+            async |input: &mut ProvisionInput, step| {
+                match step {
+                    LifecycleRepositoryNext::RetryPublic => {
+                        let pin = retained_public.expect("retained pin selected");
+                        return self.preflight_public_repository(caller, input, pin).await;
+                    }
+                    LifecycleRepositoryNext::Wait => {
+                        return self.wait_for_public_repository_access(caller, input).await;
+                    }
+                    LifecycleRepositoryNext::ChooseManaged => {
+                        input.behavior = LifecycleBehavior::ManagedRepository;
+                    }
+                    LifecycleRepositoryNext::Managed => {}
+                    LifecycleRepositoryNext::LegacyCommit => {
+                        return self
+                            .preflight_legacy_repository(caller, input, retained_commit)
+                            .await;
+                    }
+                }
+                if !lifecycle_managed_repository_enabled(
+                    input.repository_access_pin.is_some(),
+                    self.managed_repository_preflight.get().copied(),
+                ) {
+                    return self.wait_for_public_repository_access(caller, input).await;
+                }
+                self.preflight_managed_repository(caller, input, retained_commit)
+                    .await
+            },
+        )
+        .await?;
+        match result {
+            None => Ok(()),
+            Some(LifecycleRepositoryConflict::SelectedAuthority) => {
+                Err(AgentLifecycleProvisioningError::Conflict(
                     "Public source preparation cannot carry selected connection authority.".into(),
-                ));
+                ))
             }
-            LifecycleRepositoryRoute::PublicModeConflict => {
-                return Err(AgentLifecycleProvisioningError::Conflict(
+            Some(LifecycleRepositoryConflict::RetainedPublicMode) => {
+                Err(AgentLifecycleProvisioningError::Conflict(
                     "The retained public source does not match the operation mode.".into(),
-                ));
-            }
-            LifecycleRepositoryRoute::RetryPublic => {
-                let pin = retained_public.expect("retained pin selected");
-                return self.preflight_public_repository(caller, input, pin).await;
-            }
-            LifecycleRepositoryRoute::PublicOrWait => {
-                if self.try_public_repository(input).await? {
-                    return Ok(());
-                }
-                return self.wait_for_public_repository_access(caller, input).await;
-            }
-            LifecycleRepositoryRoute::WaitForPublic => {
-                return self.wait_for_public_repository_access(caller, input).await;
-            }
-            LifecycleRepositoryRoute::PublicOrManaged => {
-                if self.try_public_repository(input).await? {
-                    return Ok(());
-                }
-                input.behavior = LifecycleBehavior::ManagedRepository;
-            }
-            LifecycleRepositoryRoute::SwitchToManaged => {
-                input.behavior = LifecycleBehavior::ManagedRepository;
-            }
-            LifecycleRepositoryRoute::Managed => {}
-            LifecycleRepositoryRoute::LegacyCommit => {
-                return self
-                    .preflight_legacy_repository(caller, input, retained_commit)
-                    .await;
+                ))
             }
         }
-        if !lifecycle_managed_repository_enabled(
-            input.repository_access_pin.is_some(),
-            self.managed_repository_preflight.get().copied(),
-        ) {
-            return self.wait_for_public_repository_access(caller, input).await;
-        }
-        self.preflight_managed_repository(caller, input, retained_commit)
-            .await
     }
 
     // formal: blocked — Bind the original caller, repository and lifecycle lease to Ops legacy resolution and publication. | RepositoryReadiness and lifecycle Store | cma_sandbox_ops::lifecycle_legacy_repository::legacy_repository_preflight | lifecycle_validation::legacy_repository_reads_then_resolves_then_pins
