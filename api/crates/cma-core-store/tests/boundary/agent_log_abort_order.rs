@@ -4,7 +4,7 @@
 use super::{
     agent_log_audit_unit::stored,
     agent_log_legacy_proof::{agent_at, row, steps, FixtureReads, LentStore},
-    played_server::{self, page, refused, uncertain, Server},
+    played_server::{self, page, refused, take, uncertain, Server},
 };
 use cma_core_store::{
     agent_log_codec::log_document,
@@ -25,7 +25,7 @@ use cma_core_store::{
 };
 use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogEntry, AgentLogKind};
 use mongodb::{
-    bson::{doc, serialize_to_vec},
+    bson::{doc, serialize_to_vec, DateTime},
     Database,
 };
 
@@ -33,6 +33,8 @@ const AGENT: &str = "agt_fixture";
 const UNCHANGED: EnvelopeFilter = |agent, _| Ok(doc! { "_id": agent.id.as_str() });
 const BARRIER: &str = "aggregate in";
 const ABORT: &str = "abortTransaction in";
+/// An audit holds its lease for half a minute.
+const LEASE_MS: i64 = 30_000;
 const COMMIT: &str = "commitTransaction in";
 const PROGRESS: &str = "update agent_log_audits in";
 /// One step over a log of one row, up to its write.
@@ -198,5 +200,43 @@ async fn only_an_acknowledged_commit_reports_progress() {
         }
         assert_eq!(once(&server), [&AUDITED[..], &[COMMIT]].concat());
         server.lock().unwrap().commits.clear();
+    }
+}
+
+/// The server compares the stored lease with the time of the writer. A lease that ends exactly then
+/// is over, and the next lease counts from the same time.
+#[tokio::test]
+async fn a_lease_that_ends_at_the_time_of_the_write_matches_no_write() {
+    let (store, server) = LentStore::played(true).await;
+    let database = database(&store);
+    let mut progress = live();
+    let held = progress.document().unwrap();
+    let before = DateTime::now().timestamp_millis();
+    persistence::write(&store.client, &database, &mut progress, &Batch::default())
+        .await
+        .unwrap();
+    let after = DateTime::now().timestamp_millis();
+
+    let sent = take(&server);
+    let update = sent.iter().find(|command| command.contains_key("update"));
+    let update = update.unwrap().get_array("updates").unwrap()[0]
+        .as_document()
+        .unwrap();
+    let at = progress
+        .document()
+        .unwrap()
+        .get_i64("expires_at_ms")
+        .unwrap()
+        - LEASE_MS;
+    assert!((before..=after).contains(&at));
+    let mut filter = doc! { "format_version": 2_i64, "status": "running" };
+    for name in ["_id", "holder", "fence", "step"] {
+        filter.insert(name, held.get(name).unwrap().clone());
+    }
+    filter.insert("expires_at_ms", doc! { "$gt": at });
+    let found = update.get_document("q").unwrap();
+    assert_eq!(found.len(), filter.len());
+    for (name, value) in &filter {
+        assert_eq!(found.get(name), Some(value), "{name}");
     }
 }
