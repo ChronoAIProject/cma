@@ -27,7 +27,7 @@ pub(in crate::sandbox) struct RetainedPauseReceipt {
 impl RetainedPauseReceipt {
     /// Prepare the paused aggregate from newly checked durable state and the
     /// exact provider suspension receipt. The caller publishes it under Op 6.
-    // formal: core — Require the exact retained receipt and actual locked lease before the existing Pause transition. | fenced_timeout::pause_rules::pause_publication_receipt
+    // formal: blocked — Require the exact retained receipt and actual locked lease before the existing Pause transition. | cross-crate call | cma_operation_runner::fenced_timeout::pause_rules::pause_publication_receipt checks the real receipt and locked lease before the Layer 2 transition. | sandbox::worker::lifecycle::pause::tests::forward_pause_publication_refuses_a_changed_runtime_binding
     pub(super) fn prepare_publication(
         self,
         current: &Sandbox,
@@ -154,7 +154,7 @@ impl<'a> RetainedPausePort for PauseEffects<'a> {
 }
 
 impl<'a> PauseEffects<'a> {
-    // formal: core — Preserve Home failure ahead of stale custody before reading the permit and roster. | fenced_timeout::pause_rules::pause_suspend_eligibility
+    // formal: blocked — Preserve Home failure ahead of stale custody before reading the permit and roster. | async Store and provider ports | cma_operation_runner::fenced_timeout::pause_rules::pause_suspend_source and cma_operation_runner::fenced_timeout::pause_rules::pause_suspend_eligibility decide source availability and eligibility before the permit and roster reads. | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::provider_replay_tests::registered_pause_reconciles_suspend_without_the_original_receiver
     async fn prepare_suspend(&self) -> std::result::Result<PauseInputs<'a>, RetainedEffectError> {
         let sandbox = self.sandbox;
         let ctx = self.ctx;
@@ -225,7 +225,7 @@ fn pause_retry_delay() -> std::time::Duration {
 }
 
 impl SandboxWorker {
-    // formal: core — Use the exact Store read outcome before invoking the retained Suspend port. | fenced_timeout::pause_rules::pause_snapshot_read
+    // formal: blocked — Use the exact Store read outcome before invoking the retained Suspend port. | MongoDB and async provider ports | cma_operation_runner::fenced_timeout::pause_rules::pause_snapshot_read qualifies the actual Store result before the Suspend port runs. | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::provider_replay_tests::registered_pause_reconciles_suspend_without_the_original_receiver
     pub(in crate::sandbox) async fn execute_retained_pause(
         &self,
         store: &MongoSandboxStore,
@@ -277,7 +277,7 @@ impl SandboxWorker {
 
     /// Op 6 can restore Active only after the DB closes dispatch and the
     /// provider confirms the original boot can still serve.
-    // formal: core — Apply the observed Pause action before reading the retained permit and checking physical finality. | fenced_timeout::pause_rules::pause_action
+    // formal: blocked — Apply the observed Pause action before reading the retained permit and checking physical finality. | MongoDB and async provider ports | cma_operation_runner::fenced_timeout::pause_rules::pause_action and cma_operation_runner::fenced_timeout::pause_rules::pause_cancellation_binding qualify the action and runtime before the permit read and provider observation. | sandbox::worker_tests::lifecycle_queue_tests::pause_worker_stack_tests::cancel_pause_reuses_live_runtime_after_restart_on_two_mib_workers
     pub(in crate::sandbox) async fn fence_retained_pause_for_cancellation(
         &self,
         store: &MongoSandboxStore,
@@ -374,7 +374,7 @@ impl SandboxWorker {
     }
 }
 
-// formal: core — Check the locked snapshot against the exact original runtime before the existing transition. | fenced_timeout::pause_rules::pause_cancellation_snapshot_matches
+// formal: blocked — Check the locked snapshot against the exact original runtime before the existing transition. | cross-crate transition | cma_operation_runner::fenced_timeout::pause_rules::pause_cancellation_snapshot_matches checks the actual locked Sandbox and parsed clock value before the Layer 2 transition. | sandbox::worker_tests::lifecycle_queue_tests::pause_worker_stack_tests::cancel_pause_reuses_live_runtime_after_restart_on_two_mib_workers
 pub(in crate::sandbox) fn cancelled_pause_snapshot(
     current: &Sandbox,
     ctx: &OperationContext,

@@ -12,7 +12,7 @@ use crate::store::transaction_terminal::GuardedTerminal as _;
 use super::{db_unavailable, domain_error};
 
 impl MongoSandboxStore {
-    // formal: core — Commit an applied write, resolve an unknown response by exact readback and abort every other staged result. | retained_provider_readback::settlement_rules::staged_write
+    // formal: blocked — Commit an applied write, resolve an unknown response by exact readback and abort every other staged result. | MongoDB transaction | cma_core_store::retained_provider_readback::settlement_rules::staged_write and cma_core_store::retained_provider_readback::settlement_rules::settled_commit select commit, abort or exact readback on the caller session. | store::sandbox_controls::atomic_pause_revive::command::tests::pause_suspend_replay_qualifies_the_persisted_permit
     pub(super) async fn settle_retained_write<T>(
         &self,
         session: &mut ClientSession,
