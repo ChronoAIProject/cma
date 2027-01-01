@@ -5,6 +5,9 @@ use tokio::time::Instant;
 
 use crate::error::RuntimeStartupFailureClass;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const START_LIMIT: u32 = 3;
 
