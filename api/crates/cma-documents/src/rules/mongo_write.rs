@@ -233,12 +233,12 @@ pub struct DocumentAttemptPlan<Operation> {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl<Operation> DocumentAttemptPlan<Operation> {
-    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == document_attempt_schedule(self)))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures document_attempt_schedule_result(self, result)))]
     pub fn attempts(&self) -> [u32; 5] {
         self.attempts
     }
 
-    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == document_attempt_exhaustion(self)))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures document_attempt_exhaustion_result(self, result)))]
     pub fn exhausted(&self) -> DocumentError {
         self.exhausted
     }
@@ -348,7 +348,7 @@ pub struct DeletionWrite(bool);
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl DeletionWrite {
-    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == deletion_written(self)))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures deletion_applied_result(self, result)))]
     pub fn applied(self) -> bool {
         self.0
     }
@@ -360,7 +360,7 @@ pub struct DeletionLookup<'a>(DocumentCas<'a>);
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl<'a> DeletionLookup<'a> {
-    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == deletion_lookup_selection(*self)))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures deletion_lookup_selector_result(*self, result)))]
     pub fn selector(&self) -> DocumentCas<'a> {
         self.0
     }
@@ -372,7 +372,7 @@ pub struct DeletionReplacement<'a>(DocumentCas<'a>);
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl<'a> DeletionReplacement<'a> {
-    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == deletion_replacement_selection(*self)))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures deletion_replacement_selector_result(*self, result)))]
     pub fn selector(&self) -> DocumentCas<'a> {
         self.0
     }
@@ -438,7 +438,7 @@ pub struct GrantReplacement<'a>(DocumentCas<'a>);
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl<'a> GrantReplacement<'a> {
-    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == grant_replacement_selection(*self)))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures grant_replacement_selector_result(*self, result)))]
     pub fn selector(&self) -> DocumentCas<'a> {
         self.0
     }

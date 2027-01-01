@@ -21,9 +21,17 @@ pub open spec fn optional_text_agrees(left: Option<&str>, right: Option<&str>) -
         || (left is Some && right is Some && left->Some_0@ =~= right->Some_0@)
 }
 
+pub open spec fn optional_text_agrees_result(left: Option<&str>, right: Option<&str>, result: bool) -> bool {
+    result == optional_text_agrees(left, right)
+}
+
 pub open spec fn retained_subject_agrees(left: Option<&SubjectId>, right: Option<&SubjectId>) -> bool {
     (left is None && right is None)
         || (left is Some && right is Some && left->Some_0.0@ =~= right->Some_0.0@)
+}
+
+pub open spec fn retained_subject_agrees_result(left: Option<&SubjectId>, right: Option<&SubjectId>, result: bool) -> bool {
+    result == retained_subject_agrees(left, right)
 }
 
 pub open spec fn same_actor_authority_rule(
@@ -100,3 +108,6 @@ pub open spec fn actor_origin_rule(facts: &ActorOriginFacts, result: Result<(), 
 }
 
 }
+
+#[path = "actor_identity_review_client.rs"]
+mod actor_identity_review_client;

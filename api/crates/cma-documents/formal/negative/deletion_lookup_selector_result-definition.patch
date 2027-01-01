@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_write_spec.rs
++++ b/src/rules/mongo_write_spec.rs
+@@ -250,3 +250,3 @@
+ pub open spec fn deletion_lookup_selector_result<'a>(stage: DeletionLookup<'a>, result: DocumentCas<'a>) -> bool {
+-    result == deletion_lookup_selection(stage)
++    result.document@ == deletion_lookup_selection(stage).document@ && result.expected_revision == deletion_lookup_selection(stage).expected_revision
+ }

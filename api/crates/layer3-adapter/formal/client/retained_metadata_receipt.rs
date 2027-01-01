@@ -10,9 +10,11 @@ fn require_exact_behavior(
     method: &str, id: bool, result: bool, error: bool, parent: &str, session: &str, kind: &str,
 ) {
     let allowed = allows_empty_receipt(method, id, result, error, parent, session, kind);
-    assert(allowed <==> (method@ == "session/update"@ && !id && !result && !error
-        && parent@ != session@ && session@ != ""@
-        && (kind@ == "session_info_update"@ || kind@ == "usage_update"@)));
+    let ghost frame = method@ == "session/update"@ && !id && !result && !error
+        && parent@ != session@ && session@ != ""@;
+    let ghost admitted = kind@ == "session_info_update"@ || kind@ == "usage_update"@;
+    assert(admitted ==> allowed == frame); // checks empty_receipt_rule as retained-metadata-call with require_exact_behavior in foreign_metadata_requires_every_wire_and_notification_condition
+    assert(!admitted ==> !allowed); // checks empty_receipt_rule as retained-metadata-kind with require_exact_behavior in foreign_metadata_gets_empty_receipts_without_observing_the_child_goal
 }
 
 fn check_boundary_examples() {

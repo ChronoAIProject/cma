@@ -4575,10 +4575,13 @@ fn mongo_document_write_boundaries() {
     assert_eq!(tombstone_audit((17, 23), false), Err(Corrupt));
     assert_eq!(deletion_after_owner(0, "document-5", "owner", 7), Err(Conflict));
     let lookup = || deletion_after_owner(1, "document-5", "owner", 7).unwrap();
+    let expected = DocumentCas { document: "document-5", owner: "owner", expected_revision: 7 };
+    assert_eq!(lookup().selector(), expected);
     let missing = deletion_after_lookup::<u64>(lookup(), None).unwrap_err();
     assert_eq!(document_write_action(Ok(missing.applied())), DocumentWriteAction::AbortAndReturn(Ok(false)));
     let (replace, live) = deletion_after_lookup(lookup(), Some(23)).unwrap();
     assert_eq!(live, 23);
+    assert_eq!(replace.selector(), expected);
     let miss = deletion_after_replacement(replace, 0).unwrap_err();
     assert_eq!(document_write_action(Ok(miss.applied())), DocumentWriteAction::AbortAndReturn(Ok(false)));
     let (replace, _) = deletion_after_lookup(lookup(), Some(23)).unwrap();

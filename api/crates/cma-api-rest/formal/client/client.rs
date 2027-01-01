@@ -1058,8 +1058,9 @@ pub fn check_subscription_caller(configured: &str, requested: &str, person: bool
     use cma_api_rest::{subscription_caller_plan, SubscriptionCallerPlan::*};
     let ghost required = configured@ == requested@;
     let plan = subscription_caller_plan(configured, requested, person, id, digest);
-    assert(required && !person && id.is_some() && digest.is_some()
-        && id.unwrap()@.len() > 0 && digest.unwrap()@.len() > 0 ==> plan == CheckOutside(id.unwrap(), digest.unwrap())); // checks subscription_caller_rule with check_subscription_caller in personal_key_route_rules_preserve_port_decisions
+    let ghost complete = required && !person && id.is_some() && digest.is_some()
+        && id.unwrap()@.len() > 0 && digest.unwrap()@.len() > 0;
+    let ghost exact_outside = complete ==> plan == CheckOutside(id.unwrap(), digest.unwrap());
     assert((plan is Allow) <==> !required || person);
     assert(required && !person && (id.is_none() || digest.is_none()
         || id.unwrap()@.len() == 0 || digest.unwrap()@.len() == 0) ==> plan is Refuse);
@@ -1072,7 +1073,7 @@ pub fn check_subscription_caller(configured: &str, requested: &str, person: bool
     let owner = subscription_caller_plan("subscription", "subscription", true, None, None);
     let key = subscription_caller_plan("subscription", "subscription", false, Some("id"), Some("digest"));
     let empty = subscription_caller_plan("subscription", "subscription", false, Some("id"), Some(""));
-    assert(ordinary is Allow && owner is Allow && key == CheckOutside("id", "digest") && empty is Refuse);
+    assert(exact_outside && ordinary is Allow && owner is Allow && key == CheckOutside("id", "digest") && empty is Refuse); // checks subscription_caller_rule with check_subscription_caller in personal_key_route_rules_preserve_port_decisions
 }
 
 pub fn check_subscription_attribution<T>(subscription: bool, success: bool, attribution: T) {

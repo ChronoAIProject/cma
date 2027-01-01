@@ -31,3 +31,6 @@ pub open spec fn orphan_disposition_rule(
 }
 
 } // verus!
+
+#[path = "backup_retention_review_client.rs"]
+mod backup_retention_review_client;
