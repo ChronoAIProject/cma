@@ -1,0 +1,6 @@
+--- a/src/lifecycle_managed_repository_rules.rs
++++ b/src/lifecycle_managed_repository_rules.rs
+@@ -489,2 +489,2 @@
+     if !lifecycle_managed_repository_matches(request, pin) {
+-        return LifecycleManagedVerification::AuthorityConflict;
++        return LifecycleManagedVerification::VerificationUnavailable;

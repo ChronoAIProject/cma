@@ -214,4 +214,27 @@ pub open spec fn lifecycle_repository_requirement_rule(
     requested == Some(result) || (requested.is_none() && result is PrivateRepositoryRead)
 }
 
+
+pub open spec fn lifecycle_managed_verification_rule(
+    request: LifecycleManagedRepositoryRequest, retained: Option<LifecycleManagedCredential>,
+    configured: Option<(&str, &[&str])>, requested_image: Option<&str>,
+    result: LifecycleManagedVerification,
+) -> bool {
+    let (pin, image, selected) = match retained {
+        Some(binding) => (Some(binding.pin), Some(binding.image), Some(binding.pin.connection)),
+        None => (None, None, None),
+    };
+    let allowed = lifecycle_managed_repository_matches_rule(request, pin, true);
+    match result {
+        LifecycleManagedVerification::AuthorityConflict => !allowed,
+        LifecycleManagedVerification::VerificationUnavailable =>
+            allowed && configured.is_none(),
+        LifecycleManagedVerification::RuntimeUnsupported =>
+            allowed && lifecycle_managed_image_rule(configured, image, requested_image, LifecycleManagedImage::Unsupported),
+        LifecycleManagedVerification::Observe { image: admitted_image, selected_connection } =>
+            allowed && lifecycle_managed_image_rule(configured, image, requested_image, LifecycleManagedImage::Qualified(admitted_image))
+                && selected_connection == selected,
+    }
+}
+
 }

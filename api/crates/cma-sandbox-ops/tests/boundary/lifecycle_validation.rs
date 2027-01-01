@@ -1911,3 +1911,77 @@ fn managed_repository_defaults_only_an_omitted_requirement() {
         PublicRepositoryWrite
     );
 }
+
+#[tokio::test]
+async fn managed_repository_broker_reads_only_admitted_authority() {
+    use cma_sandbox_ops::credential_material_rules::RepositoryRequirement::PrivateRepositoryRead;
+    use cma_sandbox_ops::lifecycle_managed_repository::{
+        verify_managed_repository, LifecycleManagedRead,
+    };
+    use cma_sandbox_ops::lifecycle_managed_repository_rules::*;
+    use std::cell::Cell;
+
+    let authority = LifecycleManagedRepositoryRequest {
+        owner: "owner",
+        repository: "url",
+        requirement: PrivateRepositoryRead,
+        connection: None,
+        commit: Some("commit"),
+    };
+    let pin = LifecycleManagedRepositoryPin {
+        owner: "owner",
+        repository: "url",
+        requirement: PrivateRepositoryRead,
+        service: "api-github",
+        connection: "selected",
+        commit: "commit",
+    };
+    let wrong = LifecycleManagedCredential {
+        pin: LifecycleManagedRepositoryPin {
+            owner: "foreign",
+            ..pin
+        },
+        image: "retained",
+    };
+    let valid = LifecycleManagedCredential {
+        pin,
+        image: "retained",
+    };
+    let all = ["default", "unrelated", "retained"];
+    let base = ["default"];
+    let configured = Some(("default", &all[..]));
+    let unsupported = Some(("default", &base[..]));
+    for (retained, roster, enabled, expected) in [
+        (Some(wrong), None, true, "conflict"),
+        (Some(wrong), unsupported, true, "conflict"),
+        (Some(valid), None, true, "unavailable"),
+        (Some(valid), unsupported, true, "unsupported"),
+        (Some(valid), configured, false, "unavailable"),
+        (Some(valid), configured, true, "retained"),
+        (None, configured, true, "default"),
+    ] {
+        let observed = Cell::new(None);
+        let broker = |selected| {
+            observed.set(Some(selected));
+            async { "provider reply" }
+        };
+        let result =
+            verify_managed_repository(authority, retained, roster, None, enabled.then_some(broker))
+                .await;
+        let route = match result {
+            LifecycleManagedRead::AuthorityConflict => "conflict",
+            LifecycleManagedRead::VerificationUnavailable => "unavailable",
+            LifecycleManagedRead::RuntimeUnsupported => "unsupported",
+            LifecycleManagedRead::Observed { image, observation } => {
+                assert_eq!(observation, "provider reply");
+                image
+            }
+        };
+        assert_eq!(route, expected);
+        match expected {
+            "retained" => assert_eq!(observed.get(), Some(Some("selected"))),
+            "default" => assert_eq!(observed.get(), Some(None)),
+            _ => assert_eq!(observed.get(), None),
+        }
+    }
+}

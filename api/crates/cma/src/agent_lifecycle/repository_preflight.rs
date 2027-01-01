@@ -14,13 +14,14 @@ use layer2_core::sandbox::{
 };
 
 use cma_sandbox_ops::credential_material_rules::RepositoryRequirement;
-use cma_sandbox_ops::lifecycle_managed_repository::publish_managed_repository;
+use cma_sandbox_ops::lifecycle_managed_repository::{
+    publish_managed_repository, verify_managed_repository, LifecycleManagedRead,
+};
 use cma_sandbox_ops::lifecycle_managed_repository_rules::{
-    lifecycle_managed_image, lifecycle_managed_repository_enabled,
-    lifecycle_managed_repository_matches, lifecycle_managed_repository_response,
+    lifecycle_managed_repository_enabled, lifecycle_managed_repository_response,
     lifecycle_repository_connection_action, lifecycle_repository_preflight,
     lifecycle_repository_profile_adds_github, lifecycle_repository_requirement,
-    LifecycleAuthoringRefusal, LifecycleAuthoringResolution, LifecycleManagedImage,
+    LifecycleAuthoringRefusal, LifecycleAuthoringResolution, LifecycleManagedCredential,
     LifecycleManagedRepositoryPin, LifecycleManagedRepositoryRequest,
     LifecycleRepositoryConnection, LifecycleRepositoryConnectionAction,
     LifecycleRepositoryConnectionObservation, LifecycleRepositoryMode,
@@ -214,7 +215,7 @@ impl InlineAgentLifecycle {
         Ok(())
     }
 
-    // formal: blocked — Forward each authority, image and broker refusal immediately before writing a new pin. | Sandbox Store and provider | cma_sandbox_ops::lifecycle_managed_repository_rules::lifecycle_managed_repository_matches | lifecycle_validation::managed_repository_publication_orders_pin_before_apply
+    // formal: blocked — Forward each authority, image and broker refusal immediately before writing a new pin. | Sandbox Store and provider | cma_sandbox_ops::lifecycle_managed_repository::verify_managed_repository | lifecycle_validation::managed_repository_broker_reads_only_admitted_authority
     async fn preflight_managed_repository(
         &self,
         caller: &Caller,
@@ -247,7 +248,6 @@ impl InlineAgentLifecycle {
             ),
         };
         let pin = input.repository_access_pin.as_ref();
-        let selected = pin.map(|pin| pin.connection.selection.connection_id.as_str());
         let authority = LifecycleManagedRepositoryRequest {
             owner: caller.subject.as_str(),
             repository: &repository.url,
@@ -255,33 +255,50 @@ impl InlineAgentLifecycle {
             connection: repository.connection_id.as_deref(),
             commit: retained_commit,
         };
-        let retained = pin.map(|pin| LifecycleManagedRepositoryPin {
-            owner: &pin.owner,
-            repository: &pin.repository,
-            requirement: repository_requirement_view(pin.connection.requirement),
-            service: pin.connection.selection.service.as_str(),
-            connection: pin.connection.selection.connection_id.as_str(),
-            commit: &pin.commit,
+        let retained = pin.map(|pin| LifecycleManagedCredential {
+            pin: LifecycleManagedRepositoryPin {
+                owner: &pin.owner,
+                repository: &pin.repository,
+                requirement: repository_requirement_view(pin.connection.requirement),
+                service: pin.connection.selection.service.as_str(),
+                connection: pin.connection.selection.connection_id.as_str(),
+                commit: &pin.commit,
+            },
+            image: pin.runtime_image.as_str(),
         });
-        if !lifecycle_managed_repository_matches(authority, retained) {
-            return Err(AgentLifecycleProvisioningError::Conflict(
-                "The retained GitHub repository authorization does not match this request.".into(),
-            ));
-        }
-
         let configuration = self.managed_repository_runtime_images.get();
         let roster = configuration
             .map(|(_, qualified)| qualified.iter().map(String::as_str).collect::<Vec<_>>());
         let configured = configuration
             .zip(roster.as_deref())
             .map(|((default, _), qualified)| (default.as_str(), qualified));
-        let image = match lifecycle_managed_image(
+        let broker = self.managed_repository_broker.get();
+        let read = verify_managed_repository(
+            authority,
+            retained,
             configured,
-            pin.map(|pin| pin.runtime_image.as_str()),
             input.runtime_image.as_deref(),
-        ) {
-            LifecycleManagedImage::Qualified(image) => image,
-            LifecycleManagedImage::Unconfigured => {
+            broker.map(|broker| {
+                move |selected| {
+                    broker.verify_github_repository(
+                        &caller.subject,
+                        repository,
+                        requirement,
+                        selected,
+                        retained_commit,
+                    )
+                }
+            }),
+        )
+        .await;
+        let (image, check) = match read {
+            LifecycleManagedRead::AuthorityConflict => {
+                return Err(AgentLifecycleProvisioningError::Conflict(
+                    "The retained GitHub repository authorization does not match this request."
+                        .into(),
+                ));
+            }
+            LifecycleManagedRead::VerificationUnavailable => {
                 return self
                     .wait_for_managed_repository_access(
                         caller,
@@ -291,7 +308,7 @@ impl InlineAgentLifecycle {
                     )
                     .await;
             }
-            LifecycleManagedImage::Unsupported => {
+            LifecycleManagedRead::RuntimeUnsupported => {
                 return self
                     .wait_for_managed_repository_access(
                         caller,
@@ -301,27 +318,8 @@ impl InlineAgentLifecycle {
                     )
                     .await;
             }
+            LifecycleManagedRead::Observed { image, observation } => (image, observation),
         };
-
-        let Some(broker) = self.managed_repository_broker.get() else {
-            return self
-                .wait_for_managed_repository_access(
-                    caller,
-                    input,
-                    Refusal::VerificationUnavailable,
-                    None,
-                )
-                .await;
-        };
-        let check = broker
-            .verify_github_repository(
-                &caller.subject,
-                repository,
-                requirement,
-                selected,
-                retained_commit,
-            )
-            .await;
         let observation = match &check {
             GitHubRepositoryCheck::Verified(proof) => {
                 LifecycleRepositoryObservation::Verified(LifecycleRepositoryProof {

@@ -453,3 +453,53 @@ pub fn lifecycle_repository_requirement(
         None => RepositoryRequirement::PrivateRepositoryRead,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct LifecycleManagedCredential<'a> {
+    pub pin: LifecycleManagedRepositoryPin<'a>,
+    pub image: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LifecycleManagedVerification<'a> {
+    AuthorityConflict,
+    VerificationUnavailable,
+    RuntimeUnsupported,
+    Observe {
+        image: &'a str,
+        selected_connection: Option<&'a str>,
+    },
+}
+
+// Rule — Retained authorization must match before considering the configured
+// image. The verified image and the original retained selection reach the broker together.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_managed_verification_rule(request, retained, configured, requested_image, result)))]
+pub fn lifecycle_managed_verification<'a>(
+    request: LifecycleManagedRepositoryRequest<'a>,
+    retained: Option<LifecycleManagedCredential<'a>>,
+    configured: Option<(&'a str, &[&'a str])>,
+    requested_image: Option<&'a str>,
+) -> LifecycleManagedVerification<'a> {
+    let (pin, retained_image) = match retained {
+        Some(binding) => (Some(binding.pin), Some(binding.image)),
+        None => (None, None),
+    };
+    if !lifecycle_managed_repository_matches(request, pin) {
+        return LifecycleManagedVerification::AuthorityConflict;
+    }
+    match lifecycle_managed_image(configured, retained_image, requested_image) {
+        LifecycleManagedImage::Unconfigured => {
+            LifecycleManagedVerification::VerificationUnavailable
+        }
+        LifecycleManagedImage::Unsupported => LifecycleManagedVerification::RuntimeUnsupported,
+        LifecycleManagedImage::Qualified(image) => LifecycleManagedVerification::Observe {
+            image,
+            selected_connection: match pin {
+                Some(pin) => Some(pin.connection),
+                None => None,
+            },
+        },
+    }
+}

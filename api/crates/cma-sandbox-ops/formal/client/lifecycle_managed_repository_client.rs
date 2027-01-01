@@ -200,4 +200,36 @@ pub fn check_lifecycle_repository_requirement_rule() {
     assert(default is PrivateRepositoryRead && requested_read is PrivateRepositoryRead && requested_write is PublicRepositoryWrite); // checks lifecycle_repository_requirement_rule with lifecycle_managed_repository_client::check_lifecycle_repository_requirement_rule in lifecycle_validation::managed_repository_defaults_only_an_omitted_requirement
 }
 
+
+pub fn check_lifecycle_managed_verification_rule(owner: &str, foreign: &str, url: &str, commit: &str, image: &str, selected: &str)
+    requires owner@ != foreign@
+{
+    use cma_sandbox_ops::credential_material_rules::RepositoryRequirement::PrivateRepositoryRead;
+    use LifecycleManagedVerification as Reply;
+    let request = LifecycleManagedRepositoryRequest {
+        owner, repository: url, requirement: PrivateRepositoryRead,
+        connection: None, commit: Some(commit),
+    };
+    let pin = LifecycleManagedRepositoryPin {
+        owner, repository: url, requirement: PrivateRepositoryRead,
+        service: "api-github", connection: selected, commit,
+    };
+    let wrong = LifecycleManagedCredential { pin: LifecycleManagedRepositoryPin { owner: foreign, ..pin }, image };
+    let valid = LifecycleManagedCredential { pin, image };
+    let images = [image];
+    let roster = &images[..];
+    proof {
+        assert(roster@.len() == 1 && roster@[0] == image);
+        assert(exists|i: int| 0 <= i < roster@.len() && (#[trigger] roster@[i])@ == image@) by {
+            assert(roster@[0]@ == image@);
+        }
+    }
+    let invalid = lifecycle_managed_verification(request, Some(wrong), None, None);
+    let unavailable = lifecycle_managed_verification(request, Some(valid), None, None);
+    let unsupported = lifecycle_managed_verification(request, Some(valid), Some((image, &[])), None);
+    let admitted = lifecycle_managed_verification(request, Some(valid), Some((image, roster)), None);
+    let fresh = lifecycle_managed_verification(request, None, Some((image, roster)), None);
+    assert(invalid == Reply::AuthorityConflict && unavailable == Reply::VerificationUnavailable && unsupported == Reply::RuntimeUnsupported && admitted == (Reply::Observe { image, selected_connection: Some(selected) }) && fresh == (Reply::Observe { image, selected_connection: None })); // checks lifecycle_managed_verification_rule with lifecycle_managed_repository_client::check_lifecycle_managed_verification_rule in lifecycle_validation::managed_repository_broker_reads_only_admitted_authority
+}
+
 }
