@@ -1,7 +1,6 @@
 --- a/src/decisions.rs
 +++ b/src/decisions.rs
-@@ -446,3 +446,3 @@
-     }
--    let _inserted = history.insert(value);
-+    let _inserted = history.insert(String::new());
+@@ -441,2 +441,3 @@
+ pub fn scan_record_history(history: &mut HashSet<String>, value: String) {
++    return;
      #[cfg(verus_keep_ghost)]
