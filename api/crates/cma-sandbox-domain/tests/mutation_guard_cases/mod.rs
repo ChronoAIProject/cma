@@ -1,6 +1,6 @@
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
 use cma_sandbox_domain::mutation_guard::{
-    custody_unchanged, lease_unchanged, same_record, SandboxCustody,
+    custody_unchanged, lease_unchanged, same_record, SandboxCustody, SandboxMutationGuard,
 };
 use cma_sandbox_domain::status::SandboxStatus;
 use serde_json::{from_value, json, to_value};
@@ -150,6 +150,49 @@ fn every_captured_value_must_still_be_stored() {
     ));
     assert!(!same_record(Some(&runtime), None, String::eq));
     assert!(!same_record(None, Some(&runtime), String::eq));
+}
+
+#[test]
+fn the_owned_guard_keeps_the_exact_capture() {
+    struct Stored<'a>(Custody<'a>);
+
+    impl<'a> From<&Stored<'a>> for Custody<'a> {
+        fn from(stored: &Stored<'a>) -> Self {
+            Custody { ..stored.0 }
+        }
+    }
+
+    let (lease, runtime, checkpoint) = (admitted(), "runtime".to_owned(), vec![1, 2]);
+    let renewed = lease.renew(2_000).unwrap();
+    let stored = || Custody {
+        id: "box",
+        owner: "person",
+        revision: 4,
+        status: SandboxStatus::Reviving,
+        lease: Some(&lease),
+        runtime: Some(&runtime),
+        background_checkpoint: Some(&checkpoint),
+        checkpoint_high_water: 2,
+    };
+    let mut source = Stored(stored());
+    let guard = SandboxMutationGuard::capture(&mut source);
+    assert_eq!(guard.sandbox_id.as_str(), "box");
+    assert_eq!(guard.owner.as_str(), "person");
+    assert_eq!(guard.expected_revision, 4);
+    assert_eq!(guard.status, SandboxStatus::Reviving);
+    assert_eq!(guard.op_lease.as_ref(), Some(&lease));
+    assert_eq!(guard.runtime.as_ref(), Some(&runtime));
+    assert_eq!(guard.background_checkpoint.as_deref(), Some(&checkpoint));
+    assert_eq!(guard.checkpoint_epoch_high_water, 2);
+    assert!(guard.matches(&source));
+    assert!(guard.matches(&Stored(Custody {
+        lease: Some(&renewed),
+        ..stored()
+    })));
+    assert!(!guard.matches(&Stored(Custody {
+        background_checkpoint: Some(&vec![1, 3]),
+        ..stored()
+    })));
 }
 
 #[test]

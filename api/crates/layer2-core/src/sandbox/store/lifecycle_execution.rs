@@ -4,10 +4,10 @@ use agents::{validate_agent_change, validate_checkpoint_agents};
 use std::collections::{BTreeMap, BTreeSet};
 
 use async_trait::async_trait;
-use cma_sandbox_domain::mutation_guard::{custody_unchanged, SandboxCustody};
+use cma_sandbox_domain::mutation_guard::SandboxCustody;
 
-use crate::ids::{AgentId, SandboxId, SubjectId, WorkspaceId};
-use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use crate::ids::{AgentId, SandboxId, WorkspaceId};
+use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use crate::sandbox::{
     Agent, AgentLogKind, RuntimeBinding, Sandbox, SandboxBackgroundCheckpoint,
     SandboxCheckpointRef, SandboxEventKind, SandboxStatus,
@@ -55,46 +55,15 @@ pub struct RetiredWorkspaceRuntimePath {
 }
 
 /// Exact persisted authority a lifecycle side effect was observed under.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SandboxMutationGuard {
-    pub sandbox_id: SandboxId,
-    pub owner: SubjectId,
-    pub expected_revision: u64,
-    pub status: SandboxStatus,
-    pub op_lease: Option<ActiveOpLease>,
-    pub runtime: Option<RuntimeBinding>,
-    pub background_checkpoint: Option<Box<SandboxBackgroundCheckpoint>>,
-    pub checkpoint_epoch_high_water: u64,
-}
+pub type SandboxMutationGuard = cma_sandbox_domain::mutation_guard::SandboxMutationGuard<
+    RuntimeBinding,
+    SandboxBackgroundCheckpoint,
+>;
 
-impl SandboxMutationGuard {
-    pub fn capture(sandbox: &Sandbox) -> Self {
+impl<'a> From<&'a Sandbox> for SandboxCustody<'a, RuntimeBinding, SandboxBackgroundCheckpoint> {
+    // formal: no decision — Borrow the eight stored fields of the Sandbox custody view.
+    fn from(sandbox: &'a Sandbox) -> Self {
         Self {
-            sandbox_id: sandbox.id.clone(),
-            owner: sandbox.owner.clone(),
-            expected_revision: sandbox.revision,
-            status: sandbox.status,
-            op_lease: sandbox.operation_lease().cloned(),
-            runtime: sandbox.runtime.clone(),
-            background_checkpoint: sandbox.lifecycle.background_checkpoint.clone(),
-            checkpoint_epoch_high_water: sandbox.lifecycle.checkpoint_epoch_high_water,
-        }
-    }
-
-    /// Content comparison only. Durable writers must also fence live authority
-    /// at the write; an extended expiry cannot substitute another holder/fence.
-    pub fn matches(&self, sandbox: &Sandbox) -> bool {
-        let captured = SandboxCustody {
-            id: self.sandbox_id.as_str(),
-            owner: self.owner.as_str(),
-            revision: self.expected_revision,
-            status: self.status,
-            lease: self.op_lease.as_ref(),
-            runtime: self.runtime.as_ref(),
-            background_checkpoint: self.background_checkpoint.as_deref(),
-            checkpoint_high_water: self.checkpoint_epoch_high_water,
-        };
-        let current = SandboxCustody {
             id: sandbox.id.as_str(),
             owner: sandbox.owner.as_str(),
             revision: sandbox.revision,
@@ -103,13 +72,7 @@ impl SandboxMutationGuard {
             runtime: sandbox.runtime.as_ref(),
             background_checkpoint: sandbox.lifecycle.background_checkpoint.as_deref(),
             checkpoint_high_water: sandbox.lifecycle.checkpoint_epoch_high_water,
-        };
-        custody_unchanged(
-            &captured,
-            &current,
-            <RuntimeBinding as PartialEq>::eq,
-            <SandboxBackgroundCheckpoint as PartialEq>::eq,
-        )
+        }
     }
 }
 
