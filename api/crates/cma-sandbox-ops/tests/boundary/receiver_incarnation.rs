@@ -156,6 +156,64 @@ fn receiver_send_reads_placement_before_the_lease_clock() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn receiver_dispatch_retains_evidence_after_final_confirmation() {
+    use cma_operation_runner::fenced_timeout::Confirmed;
+    use cma_sandbox_ops::worker::{
+        receiver_acquisition::confirm_receiver_dispatch,
+        receiver_acquisition_rules::{ReceiverDispatch, ReceiverDispatchSource},
+    };
+    use std::{cell::RefCell, time::Duration};
+    use tokio::time::Instant;
+
+    let claim = context(lease(None, 100), 2);
+    let deadline = Instant::now() + Duration::from_secs(1);
+    for (confirmation, placed, events, accepted) in [
+        (
+            Ok(Confirmed::Applied(())),
+            true,
+            &["store", "placement"][..],
+            true,
+        ),
+        (
+            Ok(Confirmed::Replayed(())),
+            false,
+            &["store", "placement"][..],
+            false,
+        ),
+        (Ok(Confirmed::StaleFence), true, &["store"][..], false),
+        (Err("Store unavailable"), true, &["store"][..], false),
+    ] {
+        let recorded = RefCell::new(Vec::new());
+        let result = confirm_receiver_dispatch::<_, (), _>(
+            &claim,
+            ReceiverDispatchSource::Provider {
+                deadline,
+                stopped: Some("original"),
+            },
+            async {
+                recorded.borrow_mut().push("store");
+                confirmation
+            },
+            || {
+                recorded.borrow_mut().push("placement");
+                placed
+            },
+        )
+        .await;
+        assert_eq!(recorded.into_inner(), events);
+        assert_eq!(
+            result,
+            confirmation.map(|_| accepted.then_some(ReceiverDispatch {
+                deadline,
+                stopped: Some("original"),
+                witness: None,
+                receiver: None,
+            }))
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn receiver_acquisition_reads_only_the_pinned_candidate() {
     use cma_sandbox_domain::{
         lease::MajorOpKind,

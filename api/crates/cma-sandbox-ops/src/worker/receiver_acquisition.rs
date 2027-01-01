@@ -34,15 +34,15 @@ use super::receiver_acquisition_rules::{
     confirmed_receiver_send, confirmed_receiver_target, operation_grant_readback,
     pinned_provider_placement, provider_entry_outcome, provider_preparation,
     receiver_authority_live, receiver_authority_window, receiver_binding_action,
-    receiver_claim_gate, receiver_dispatch_witness, receiver_grant_clock_window,
+    receiver_claim_gate, receiver_dispatch, receiver_dispatch_witness, receiver_grant_clock_window,
     receiver_initial_renewal, receiver_operation_support, receiver_provider_window,
     receiver_refresh_progress, receiver_renewed_window, receiver_rollback_entry,
     reclaimed_receiver, refreshed_grant_readback, scoped_receiver_read, scoped_receiver_readback,
     stopped_provider_observation, stopped_provider_window, ConfirmedReceiverTarget,
     ObservedProviderEntry, OperationGrantRenewal, PinnedProviderPlacement, ProviderPreparation,
-    ReceiverAuthorityObservation, ReceiverBindingAction, ReceiverClaimGate,
-    ReceiverOperationAdmission, ReceiverRefreshProgress, ReceiverRollbackEntry,
-    RefreshedGrantReadback, ScopedReceiverReadback,
+    ReceiverAuthorityObservation, ReceiverBindingAction, ReceiverClaimGate, ReceiverDispatch,
+    ReceiverDispatchSource, ReceiverOperationAdmission, ReceiverRefreshProgress,
+    ReceiverRollbackEntry, RefreshedGrantReadback, ScopedReceiverReadback,
 };
 
 // formal: blocked — Wake immediately for retained placement or after the selected release finishes. | Store release future and discovery notification | displaced_claim_action | receiver_placement::displacement_finishes_release_before_waking_discovery
@@ -255,6 +255,19 @@ pub async fn confirm_placed_receiver<Error>(
         )),
         ReceiverClaimGate::Proceed => Ok(true),
     }
+}
+
+// formal: blocked — Preserve the selected dispatch evidence and return it only after the final Store confirmation and placement sample. | Store future and routing observation | receiver_dispatch, receiver_claim_gate | receiver_incarnation::receiver_dispatch_retains_evidence_after_final_confirmation
+pub async fn confirm_receiver_dispatch<Stopped, Receiver, Error>(
+    claim: &OperationContext,
+    source: ReceiverDispatchSource<Instant, Stopped, Receiver>,
+    confirm: impl Future<Output = Result<Confirmed<()>, Error>>,
+    placement: impl FnOnce() -> bool,
+) -> Result<Option<ReceiverDispatch<Instant, Stopped, Receiver>>, Error> {
+    let dispatch = receiver_dispatch(source, claim.lease.op_kind, claim.lease.phase);
+    Ok(confirm_placed_receiver(confirm, placement)
+        .await?
+        .then_some(dispatch))
 }
 
 // formal: blocked — Confirm the placed claim before provider qualification, then install the exact returned context before rechecking placement. | Store and provider futures, routing | receiver_claim_gate | receiver_incarnation::receiver_observation_keeps_the_qualified_claim_after_placement_loss

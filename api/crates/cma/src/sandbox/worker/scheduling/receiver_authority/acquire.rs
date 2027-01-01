@@ -4,14 +4,14 @@ use layer2_core::agent_ownership::WorkScope;
 
 use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandboxClaim};
 use cma_sandbox_ops::worker::receiver_acquisition::{
-    acquire_receiver_grant, acquire_worker_lease, confirm_placed_receiver, current_provider_window,
-    prepare_provider_entry, prepare_receiver_rollback, qualify_placed_receiver,
-    qualify_provider_entry, read_receiver_acquisition, reclaim_receiver, settle_displaced_receiver,
-    ReceiverGrantPorts,
+    acquire_receiver_grant, acquire_worker_lease, confirm_receiver_dispatch,
+    current_provider_window, prepare_provider_entry, prepare_receiver_rollback,
+    qualify_placed_receiver, qualify_provider_entry, read_receiver_acquisition, reclaim_receiver,
+    settle_displaced_receiver, ReceiverGrantPorts,
 };
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
-    receiver_dispatch, receiver_qualification_displaced, ObservedProviderEntry,
-    OperationGrantRenewal, ReceiverDispatchSource,
+    receiver_qualification_displaced, ObservedProviderEntry, OperationGrantRenewal,
+    ReceiverDispatchSource,
 };
 use cma_sandbox_ops::worker::receiver_placement_observation::{
     observe_displaced_claim, receiver_grant_placement_matches,
@@ -153,7 +153,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         qualified
     }
 
-    // formal: blocked — Supply the original phase, provider, placement and custody calls to the receiver driver. | MongoSandboxStore and DispatchRouting | prepare_receiver_rollback, qualify_placed_receiver, prepare_provider_entry, qualify_provider_entry, acquire_receiver_grant | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::mixed_version_pause_rollback
+    // formal: blocked — Supply the original phase, provider, placement and custody calls to the receiver driver. | MongoSandboxStore and DispatchRouting | prepare_receiver_rollback, qualify_placed_receiver, prepare_provider_entry, qualify_provider_entry, acquire_receiver_grant, confirm_receiver_dispatch | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::mixed_version_pause_rollback
     async fn qualify_claimed_operation(
         &self,
         routing: &DispatchRouting,
@@ -292,14 +292,14 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 }
             }
         };
-        let dispatch = receiver_dispatch(source, claim.lease.op_kind, claim.lease.phase);
-        if !confirm_placed_receiver(phases.confirm_claim(claim), || {
-            placement_accepts(routing, candidate)
-        })
-        .await?
-        {
+        let Some(dispatch) =
+            confirm_receiver_dispatch(claim, source, phases.confirm_claim(claim), || {
+                placement_accepts(routing, candidate)
+            })
+            .await?
+        else {
             return Ok(None);
-        }
+        };
         Ok(Some(ScopedSandboxClaim {
             context: claim.clone(),
             authority: Some(SandboxDispatchAuthority {
