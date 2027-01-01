@@ -384,14 +384,95 @@ pub fn snapshot_owner(subject: &str, owner: Option<&str>) -> SnapshotOwner {
     }
 }
 
-/// Admit serialized personal snapshots up to the existing cumulative limit.
-#[cfg_attr(verus_keep_ghost, verus_spec(next =>
-    ensures erasure_snapshot_bytes_rule(prior, encoded, next),
-))]
-pub fn snapshot_bytes(prior: usize, encoded: usize) -> Option<usize> {
-    if prior > MAX_LIVE_SNAPSHOT_BYTES || encoded > MAX_LIVE_SNAPSHOT_BYTES - prior {
-        None
-    } else {
-        Some(prior + encoded)
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum SnapshotObservation<T> {
+    InvalidRecord,
+    Foreign,
+    Personal { row: T, encoded: usize },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum SnapshotFailure {
+    InvalidRecord,
+    Capacity,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct SnapshotFold<T> {
+    rows: Vec<T>,
+    bytes: usize,
+    #[cfg(verus_keep_ghost)]
+    observed: Ghost<Seq<SnapshotObservation<T>>>,
+}
+
+#[cfg(verus_keep_ghost)]
+verus! {
+impl<T> SnapshotFold<T> {
+    pub closed spec fn retained_rows(self) -> Seq<T> {
+        self.rows@
     }
+
+    pub closed spec fn charged_bytes(self) -> usize {
+        self.bytes
+    }
+
+    pub closed spec fn observations(self) -> Seq<SnapshotObservation<T>> {
+        self.observed@
+    }
+}
+}
+
+/// Start at the empty cursor prefix.
+#[cfg_attr(verus_keep_ghost, verus_spec(fold =>
+    ensures erasure_snapshot_fold_start_rule(fold),
+))]
+pub fn empty_snapshot_fold<T>() -> SnapshotFold<T> {
+    SnapshotFold {
+        rows: Vec::new(),
+        bytes: 0,
+        #[cfg(verus_keep_ghost)]
+        observed: verus_exec_expr!(Ghost(Seq::empty())),
+    }
+}
+
+/// Extend the prefix once, or reject the row without changing the prefix.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires snapshot_fold_valid(*old(fold)),
+    ensures erasure_snapshot_fold_rule(*old(fold), observation, *final(fold), result),
+))]
+pub fn observe_snapshot<T>(
+    fold: &mut SnapshotFold<T>,
+    observation: SnapshotObservation<T>,
+) -> Result<(), SnapshotFailure> {
+    #[cfg(verus_keep_ghost)]
+    proof_decl! {
+        let ghost next = fold.observations().push(observation);
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(next.drop_last() =~= fold.observations());
+        assert(next.last() == observation);
+    }
+    match observation {
+        SnapshotObservation::InvalidRecord => return Err(SnapshotFailure::InvalidRecord),
+        SnapshotObservation::Foreign => {}
+        SnapshotObservation::Personal { row, encoded } => {
+            if encoded > MAX_LIVE_SNAPSHOT_BYTES - fold.bytes {
+                return Err(SnapshotFailure::Capacity);
+            }
+            fold.bytes += encoded;
+            fold.rows.push(row);
+        }
+    }
+    #[cfg(verus_keep_ghost)]
+    {
+        fold.observed = verus_exec_expr!(Ghost(next));
+    }
+    Ok(())
+}
+
+// formal: no decision — Return the rows retained by the checked scan.
+pub fn finish_snapshot_fold<T>(fold: SnapshotFold<T>) -> Vec<T> {
+    fold.rows
 }

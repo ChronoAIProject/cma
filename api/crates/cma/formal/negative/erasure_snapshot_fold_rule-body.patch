@@ -1,0 +1,6 @@
+--- a/src/store/account_erasure/ownership_rules.rs
++++ b/src/store/account_erasure/ownership_rules.rs
+@@ -464,2 +464,3 @@
+             fold.bytes += encoded;
++            fold.rows = Vec::new();
+             fold.rows.push(row);

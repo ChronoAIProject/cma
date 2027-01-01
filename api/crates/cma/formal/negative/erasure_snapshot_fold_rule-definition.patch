@@ -1,0 +1,11 @@
+--- a/src/store/account_erasure/ownership_rules_spec.rs
++++ b/src/store/account_erasure/ownership_rules_spec.rs
+@@ -234,5 +234,5 @@
+             &&& result == Ok(())
+-            &&& after.observations() == before.observations().push(observation)
+-            &&& after.retained_rows() == rows
+-            &&& after.charged_bytes() == bytes
++            &&& (after.observations() == before.observations().push(observation)
++                && after.retained_rows() == rows && after.charged_bytes() == bytes
++                || bytes == MAX_LIVE_SNAPSHOT_BYTES && after == before)
+         },

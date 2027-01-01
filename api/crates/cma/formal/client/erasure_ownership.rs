@@ -3,8 +3,8 @@ use cma::store::account_erasure::{
     ownership_rules::{
         candidate_lineage_read, inventory_root_protection, inventory_root_reads, live_owner_read,
         owner_protection, remember_carrier, root_protection, row_protection, seed_protects,
-        sidecar_owner_read, snapshot_bytes, snapshot_owner, unprotected_root_ids, unprotected_root_prefix, CarrierCustody,
-        ProtectionSeed, RootId, SidecarCandidate, SidecarIds,
+        empty_snapshot_fold, observe_snapshot, sidecar_owner_read, snapshot_owner, unprotected_root_ids, unprotected_root_prefix, CarrierCustody,
+        ProtectionSeed, RootId, SidecarCandidate, SidecarIds, SnapshotFailure, SnapshotObservation,
     },
 };
 use vstd::prelude::*;
@@ -172,11 +172,24 @@ fn only_the_actual_scalar_owner_can_supply_a_full_snapshot() {
     assert(malformed is Malformed && foreign is Foreign && personal is Personal); // checks erasure_snapshot_owner_rule with only_the_actual_scalar_owner_can_supply_a_full_snapshot in store::account_erasure::ownership_rules_tests::snapshot_owner_rejects_malformed_and_skips_foreign
 }
 
-fn full_snapshot_charge_admits_the_exact_limit_and_rejects_overflow() {
-    let exact = snapshot_bytes(131_071, 1);
-    let over = snapshot_bytes(131_071, 2);
-    let overflow = snapshot_bytes(usize::MAX, 1);
-    assert(exact == Some(131_072) && over is None && overflow is None); // checks erasure_snapshot_bytes_rule with full_snapshot_charge_admits_the_exact_limit_and_rejects_overflow in store::account_erasure::ownership_rules_tests::snapshot_budget_pins_the_exact_boundary
+fn a_new_snapshot_fold_has_an_empty_prefix() {
+    let fold = empty_snapshot_fold::<u8>();
+    assert(fold.observations().len() == 0 && fold.retained_rows().len() == 0 && fold.charged_bytes() == 0); // checks erasure_snapshot_fold_start_rule with a_new_snapshot_fold_has_an_empty_prefix in store::account_erasure::ownership_rules_tests::snapshot_fold_starts_empty
+}
+
+fn snapshot_fold_keeps_the_order_and_the_first_rejected_row() {
+    let mut fold = empty_snapshot_fold::<u8>();
+    let skipped_first = observe_snapshot(&mut fold, SnapshotObservation::Foreign);
+    let first = observe_snapshot(&mut fold, SnapshotObservation::Personal { row: 7, encoded: 131_071 });
+    let skipped_middle = observe_snapshot(&mut fold, SnapshotObservation::Foreign);
+    let last = observe_snapshot(&mut fold, SnapshotObservation::Personal { row: 9, encoded: 1 });
+    let skipped_last = observe_snapshot(&mut fold, SnapshotObservation::Foreign);
+    let overflow = observe_snapshot(&mut fold, SnapshotObservation::Personal { row: 0, encoded: usize::MAX });
+    let malformed = observe_snapshot(&mut fold, SnapshotObservation::InvalidRecord);
+    let ghost read_ok = skipped_first == Ok(()) && first == Ok(()) && skipped_middle == Ok(())
+        && last == Ok(()) && skipped_last == Ok(());
+    let ghost refused = overflow == Err(SnapshotFailure::Capacity) && malformed == Err(SnapshotFailure::InvalidRecord);
+    assert(read_ok && refused && fold.retained_rows() =~= seq![7u8, 9u8] && fold.charged_bytes() == 131_072); // checks erasure_snapshot_fold_rule with snapshot_fold_keeps_the_order_and_the_first_rejected_row in store::account_erasure::ownership_rules_tests::snapshot_fold_retains_only_the_complete_accepted_prefix
 }
 
 }

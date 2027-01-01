@@ -1,9 +1,10 @@
 use super::inventory_set::InventorySet;
 use super::ownership_rules::{
-    candidate_lineage_read, inventory_root_protection, inventory_root_reads, live_owner_read,
-    owner_protection, remember_carrier, root_protection, row_protection, sidecar_owner_read,
-    snapshot_bytes, snapshot_owner, unprotected_root_ids, CarrierCustody, ProtectionSeed, RootId,
-    RootProtection, RowProtection, SidecarCandidate, SidecarIds, SnapshotOwner,
+    candidate_lineage_read, empty_snapshot_fold, finish_snapshot_fold, inventory_root_protection,
+    inventory_root_reads, live_owner_read, observe_snapshot, owner_protection, remember_carrier,
+    root_protection, row_protection, sidecar_owner_read, snapshot_owner, unprotected_root_ids,
+    CarrierCustody, ProtectionSeed, RootId, RootProtection, RowProtection, SidecarCandidate,
+    SidecarIds, SnapshotFailure, SnapshotObservation, SnapshotOwner,
 };
 
 #[test]
@@ -270,8 +271,64 @@ fn snapshot_owner_rejects_malformed_and_skips_foreign() {
 }
 
 #[test]
-fn snapshot_budget_pins_the_exact_boundary() {
-    assert_eq!(snapshot_bytes(131_071, 1), Some(131_072));
-    assert_eq!(snapshot_bytes(131_071, 2), None);
-    assert_eq!(snapshot_bytes(usize::MAX, 1), None);
+fn snapshot_fold_starts_empty() {
+    let mut fold = empty_snapshot_fold();
+    assert!(finish_snapshot_fold(empty_snapshot_fold::<u8>()).is_empty());
+    assert_eq!(
+        observe_snapshot(
+            &mut fold,
+            SnapshotObservation::Personal {
+                row: 1,
+                encoded: 131_072
+            }
+        ),
+        Ok(()),
+    );
+}
+
+#[test]
+fn snapshot_fold_retains_only_the_complete_accepted_prefix() {
+    use SnapshotObservation::{Foreign, InvalidRecord, Personal};
+
+    let mut fold = empty_snapshot_fold();
+    for observation in [
+        Foreign,
+        Personal {
+            row: "first",
+            encoded: 131_071,
+        },
+        Foreign,
+        Personal {
+            row: "last",
+            encoded: 1,
+        },
+        Foreign,
+    ] {
+        assert_eq!(observe_snapshot(&mut fold, observation), Ok(()));
+    }
+    assert_eq!(
+        observe_snapshot(
+            &mut fold,
+            Personal {
+                row: "over",
+                encoded: usize::MAX
+            }
+        ),
+        Err(SnapshotFailure::Capacity),
+    );
+    assert_eq!(
+        observe_snapshot(&mut fold, InvalidRecord),
+        Err(SnapshotFailure::InvalidRecord),
+    );
+    assert_eq!(
+        observe_snapshot(
+            &mut fold,
+            Personal {
+                row: "extra",
+                encoded: 1
+            }
+        ),
+        Err(SnapshotFailure::Capacity),
+    );
+    assert_eq!(finish_snapshot_fold(fold), ["first", "last"]);
 }

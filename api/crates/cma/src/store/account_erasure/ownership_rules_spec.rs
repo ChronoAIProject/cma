@@ -183,12 +183,60 @@ pub open spec fn erasure_snapshot_owner_rule(
     }
 }
 
-pub open spec fn erasure_snapshot_bytes_rule(prior: usize, encoded: usize, next: Option<usize>) -> bool {
-    let total = prior as int + encoded as int;
-    if total <= MAX_LIVE_SNAPSHOT_BYTES {
-        next == Some(total as usize)
+pub open spec fn snapshot_fold_step<T>(
+    rows: Seq<T>, bytes: int, observation: SnapshotObservation<T>,
+) -> Result<(Seq<T>, int), SnapshotFailure> {
+    match observation {
+        SnapshotObservation::InvalidRecord => Err(SnapshotFailure::InvalidRecord),
+        SnapshotObservation::Foreign => Ok((rows, bytes)),
+        SnapshotObservation::Personal { row, encoded } =>
+            if bytes + encoded <= MAX_LIVE_SNAPSHOT_BYTES {
+                Ok((rows.push(row), bytes + encoded))
+            } else {
+                Err(SnapshotFailure::Capacity)
+            },
+    }
+}
+
+/// The modeled fold returns the first failure, or the complete retained prefix and bytes.
+pub open spec fn snapshot_fold_model<T>(
+    observations: Seq<SnapshotObservation<T>>,
+) -> Result<(Seq<T>, int), SnapshotFailure>
+    decreases observations.len(),
+{
+    if observations.len() == 0 {
+        Ok((Seq::empty(), 0))
     } else {
-        next is None
+        match snapshot_fold_model(observations.drop_last()) {
+            Err(error) => Err(error),
+            Ok((rows, bytes)) => snapshot_fold_step(rows, bytes, observations.last()),
+        }
+    }
+}
+
+pub open spec fn snapshot_fold_valid<T>(fold: SnapshotFold<T>) -> bool {
+    fold.charged_bytes() <= MAX_LIVE_SNAPSHOT_BYTES
+        && snapshot_fold_model(fold.observations()) == Ok((fold.retained_rows(), fold.charged_bytes() as int))
+}
+
+pub open spec fn erasure_snapshot_fold_start_rule<T>(fold: SnapshotFold<T>) -> bool {
+    snapshot_fold_valid(fold) && fold.observations().len() == 0 && fold.retained_rows().len() == 0
+        && fold.charged_bytes() == 0
+}
+
+pub open spec fn erasure_snapshot_fold_rule<T>(
+    before: SnapshotFold<T>, observation: SnapshotObservation<T>, after: SnapshotFold<T>,
+    result: Result<(), SnapshotFailure>,
+) -> bool {
+    &&& snapshot_fold_valid(after)
+    &&& match snapshot_fold_step(before.retained_rows(), before.charged_bytes() as int, observation) {
+        Ok((rows, bytes)) => {
+            &&& result == Ok(())
+            &&& after.observations() == before.observations().push(observation)
+            &&& after.retained_rows() == rows
+            &&& after.charged_bytes() == bytes
+        },
+        Err(error) => result == Err(error) && after == before,
     }
 }
 

@@ -1,0 +1,8 @@
+--- a/src/store/account_erasure/ownership_rules_spec.rs
++++ b/src/store/account_erasure/ownership_rules_spec.rs
+@@ -222,4 +222,3 @@
+ pub open spec fn erasure_snapshot_fold_start_rule<T>(fold: SnapshotFold<T>) -> bool {
+-    snapshot_fold_valid(fold) && fold.observations().len() == 0 && fold.retained_rows().len() == 0
+-        && fold.charged_bytes() == 0
++    snapshot_fold_valid(fold)
+ }

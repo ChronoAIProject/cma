@@ -1,7 +1,0 @@
---- a/src/store/account_erasure/ownership_rules.rs
-+++ b/src/store/account_erasure/ownership_rules.rs
-@@ -390,3 +390,3 @@
- pub fn snapshot_bytes(prior: usize, encoded: usize) -> Option<usize> {
--    if prior > MAX_LIVE_SNAPSHOT_BYTES || encoded > MAX_LIVE_SNAPSHOT_BYTES - prior {
-+    if prior > MAX_LIVE_SNAPSHOT_BYTES || encoded >= MAX_LIVE_SNAPSHOT_BYTES - prior {
-         None

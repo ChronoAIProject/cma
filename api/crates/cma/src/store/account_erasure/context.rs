@@ -2,9 +2,10 @@
 use super::{
     catalog::InventorySet as Set,
     ownership_rules::{
-        live_owner_read, owner_protection, root_protection, row_protection, sidecar_owner_read,
-        snapshot_bytes, snapshot_owner, unprotected_root_ids, ProtectionSeed, RootId,
-        RootProtection, RowProtection, SnapshotOwner,
+        empty_snapshot_fold, finish_snapshot_fold, live_owner_read, observe_snapshot,
+        owner_protection, root_protection, row_protection, sidecar_owner_read, snapshot_owner,
+        unprotected_root_ids, ProtectionSeed, RootId, RootProtection, RowProtection,
+        SnapshotFailure, SnapshotObservation, SnapshotOwner,
     },
     Error, Target,
 };
@@ -467,7 +468,7 @@ fn snapshot_ids_keep_only_projected_unprotected_roots_in_order() {
     );
 }
 
-// formal: open — Scalar owner and byte admission are checked. Prove the complete streamed owner, serialization and byte fold before admitting this caller.
+// formal: core — Start the checked snapshot fold, submit each cursor observation once in order, and return its retained rows or first error. | MongoDB and BSON | Preserve the cursor order and map the typed refusal to the existing attributed error. | store::account_erasure::ownership_rules::observe_snapshot
 async fn live_snapshots(
     db: &Database,
     ids: &[String],
@@ -480,31 +481,34 @@ async fn live_snapshots(
         .find(doc! {"_id":{"$in":ids}})
         .batch_size(PAGE as u32)
         .await?;
-    let mut rows = vec![];
-    let mut bytes = 0_usize;
+    let mut fold = empty_snapshot_fold();
     while let Some(row) = cursor.try_next().await? {
-        // Malformed query-field ownership must reach a permanent attributed
-        // refusal before descendants can be erased. A valid foreign owner is
-        // still outside this person's live snapshot budget.
-        match live_snapshot_owner(subject, &row) {
-            SnapshotOwner::Malformed => {
-                return Err(Error::InvalidRecord("sandboxes").attribute(subject));
-            }
-            SnapshotOwner::Foreign => continue,
-            SnapshotOwner::Personal => {}
-        }
-        let encoded = mongodb::bson::serialize_to_vec(&row)
-            .map_err(|_| Error::InvalidRecord("sandboxes").attribute(subject))?;
-        bytes = snapshot_bytes(bytes, encoded.len()).ok_or_else(|| {
-            Error::capacity(
+        let observation = snapshot_observation(subject, row);
+        observe_snapshot(&mut fold, observation).map_err(|failure| match failure {
+            SnapshotFailure::InvalidRecord => Error::InvalidRecord("sandboxes").attribute(subject),
+            SnapshotFailure::Capacity => Error::capacity(
                 subject,
                 "live Sandbox snapshot bytes",
                 MAX_LIVE_SNAPSHOT_BYTES,
-            )
+            ),
         })?;
-        rows.push(row);
     }
-    Ok(rows)
+    Ok(finish_snapshot_fold(fold))
+}
+
+// formal: core — Translate the actual scalar owner and BSON encoding into one snapshot fold observation. | BSON | Serialize only the row with the checked personal-owner verdict and forward its actual encoded length. | store::account_erasure::ownership_rules::snapshot_owner
+fn snapshot_observation(subject: &str, row: Document) -> SnapshotObservation<Document> {
+    match live_snapshot_owner(subject, &row) {
+        SnapshotOwner::Malformed => SnapshotObservation::InvalidRecord,
+        SnapshotOwner::Foreign => SnapshotObservation::Foreign,
+        SnapshotOwner::Personal => match mongodb::bson::serialize_to_vec(&row) {
+            Ok(encoded) => SnapshotObservation::Personal {
+                row,
+                encoded: encoded.len(),
+            },
+            Err(_) => SnapshotObservation::InvalidRecord,
+        },
+    }
 }
 
 // formal: core — Pass the real scalar owner or malformed observation to the checked snapshot owner rule. | BSON | Read the full row's owner field. | store::account_erasure::ownership_rules::snapshot_owner
@@ -529,6 +533,36 @@ fn full_snapshot_rechecks_the_actual_scalar_owner() {
         live_snapshot_owner("member", &doc! {"owner":"member"}),
         SnapshotOwner::Personal,
     ));
+}
+
+#[cfg(test)]
+#[test]
+fn snapshot_fold_uses_real_bson_lengths_only_for_personal_rows() {
+    let first = doc! {"_id": "first", "owner": "member"};
+    let last = doc! {"_id": "last", "owner": "member"};
+    let foreign = doc! {
+        "_id": "foreign",
+        "owner": "another",
+        "payload": "x".repeat(MAX_LIVE_SNAPSHOT_BYTES),
+    };
+    let malformed = doc! {"_id": "malformed", "owner": ["member"]};
+    let invalid_encoding = doc! {"owner": "member", "broken\0key": "value"};
+    assert!(mongodb::bson::serialize_to_vec(&invalid_encoding).is_err());
+
+    let mut fold = empty_snapshot_fold();
+    for row in [foreign.clone(), first.clone(), foreign, last.clone()] {
+        assert_eq!(
+            observe_snapshot(&mut fold, snapshot_observation("member", row)),
+            Ok(())
+        );
+    }
+    for row in [malformed, invalid_encoding] {
+        assert_eq!(
+            observe_snapshot(&mut fold, snapshot_observation("member", row)),
+            Err(SnapshotFailure::InvalidRecord),
+        );
+    }
+    assert_eq!(finish_snapshot_fold(fold), [first, last]);
 }
 
 pub(super) fn value<'a>(row: &'a Document, path: &str) -> Option<&'a Bson> {
