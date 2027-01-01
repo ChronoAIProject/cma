@@ -18,6 +18,7 @@ use cma_core_store::{
         digest,
         publication::{request_digest, result_digest},
         transaction_scope::TransactionScope,
+        writer_commit::Recorded,
         HEADS, PROJECTIONS,
     },
     agent_log_storage::{parse_integrity, scan_telemetry::ScanCaller, INTEGRITY_FIELD},
@@ -341,12 +342,26 @@ async fn a_reuse_is_published_only_on_the_read_agent() {
     assert_eq!(legacy_reuse(usize::MAX), LegacyReuse::Append);
 }
 
-#[tokio::test]
-async fn a_segmented_reuse_names_its_request() {
-    let change = Change::of(agent_at(1), true);
+async fn segmented_publication(
+    change: &Change,
+    refused: bool,
+) -> (Result<Option<Recorded>, ApplyError>, Vec<Document>) {
     let rows = segmented(&change.current, false);
     let row = rows[0].1.clone();
-    let peer = peer(rows).await;
+    let peer = Peer::start(move |command| {
+        if refused && command.get_str("update").ok() == Some("agents") {
+            return Some(doc! {"ok": 1, "n": 0_i32, "nModified": 0_i32});
+        }
+        let named = command.get_str("find").or(command.get_str("aggregate"));
+        let collection = named.ok()?;
+        let probe = collection == "agent_log"
+            && !command
+                .get_document("filter")
+                .is_ok_and(|query| query.contains_key("seq"));
+        let matching = rows.iter().filter(|(at, _)| *at == collection && !probe);
+        found(command, matching.map(|(_, row)| row.clone()).collect())
+    })
+    .await;
     let store = HistoryLog::new(&peer, Ok(vec![]));
     let mut session = peer.client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
@@ -356,6 +371,13 @@ async fn a_segmented_reuse_names_its_request() {
     let published = history
         .publish(store.logs(), change.reuse(), &mut scope)
         .await;
+    (published, peer.sent())
+}
+
+#[tokio::test]
+async fn a_segmented_reuse_names_its_request() {
+    let change = Change::of(agent_at(1), true);
+    let (published, sent) = segmented_publication(&change, false).await;
     let recorded = published.map_err(refusal).ok().unwrap().unwrap();
     let fingerprint = change.admission.fingerprint().unwrap();
     let publication = &recorded.publication;
@@ -372,7 +394,6 @@ async fn a_segmented_reuse_names_its_request() {
     assert_eq!(recorded.next, change.next);
     assert_eq!(recorded.logs, change.logs);
 
-    let sent = peer.sent();
     let agents = |command: &&Document| command.get_str("update").ok() == Some("agents");
     let (filter, _) = statement(sent.iter().find(agents).unwrap());
     let conditions = filter.get_array("$and").unwrap();
@@ -380,4 +401,44 @@ async fn a_segmented_reuse_names_its_request() {
         conditions[0].as_document(),
         Some(&unchanged(&change.current))
     );
+}
+
+#[tokio::test]
+async fn segmented_reuse_preserves_the_independent_inputs_and_stops_on_refusal() {
+    let baseline = Change::of(agent_at(1), true);
+    let (original, _) = segmented_publication(&baseline, false).await;
+    let original = original.unwrap().unwrap().publication;
+    let (refused, commands) = segmented_publication(&baseline, true).await;
+    assert_eq!(refused.err().map(refusal), Some("conflict"));
+    assert_eq!(commands.len(), 1);
+    assert_eq!(commands[0].get_str("update").unwrap(), "agents");
+
+    let mut other = Change::of(agent_at(1), true);
+    other.admission.creation_key.push_str("-different");
+    let (answer, _) = segmented_publication(&other, false).await;
+    let other = answer.unwrap().unwrap().publication;
+    assert_ne!(original.publication_key, other.publication_key);
+    assert_eq!(original.fingerprint, other.fingerprint);
+
+    let mut other_request = Change::of(agent_at(1), true);
+    other_request.admission.title = Some("Different request title".to_owned());
+    let (answer, _) = segmented_publication(&other_request, false).await;
+    let other = answer.unwrap().unwrap().publication;
+    assert_eq!(original.publication_key, other.publication_key);
+    assert_ne!(original.fingerprint, other.fingerprint);
+
+    let mut other_result = Change::of(agent_at(1), true);
+    other_result.next.title = Some("Changed result title".to_owned());
+    let (answer, _) = segmented_publication(&other_result, false).await;
+    let other = answer.unwrap().unwrap().publication;
+    assert_eq!(original.fingerprint, other.fingerprint);
+    assert_ne!(original.result_digest, other.result_digest);
+
+    let mut other_log = Change::of(agent_at(1), true);
+    other_log.logs[0].appended_at = "2026-09-05T00:30:01Z".into();
+    let (answer, _) = segmented_publication(&other_log, false).await;
+    let other = answer.unwrap().unwrap().publication;
+    assert_eq!(original.publication_key, other.publication_key);
+    assert_eq!(original.fingerprint, other.fingerprint);
+    assert_ne!(original.result_digest, other.result_digest);
 }

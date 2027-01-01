@@ -1,8 +1,12 @@
 //! Select, renew and end the stored read custody of one Agent.
 use super::custody_rules::{
-    lease_destination, moved_observer, renewal_due, serving_index, LeaseFacts, LeaseRefusal,
+    extension_live, lease_destination, moved_observer, renewal_due, serving_index, LeaseFacts,
+    LeaseRefusal,
 };
-use super::{unavailable, Lease};
+use super::{
+    observer::{rules::same_token, token_facts},
+    read, unavailable, Lease,
+};
 use layer2_core::{
     agent_ownership::{Member, Membership},
     sandbox::{agent_observation::*, AgentReadError},
@@ -89,14 +93,14 @@ pub async fn expire_observers(
     Ok(())
 }
 
-// formal: blocked — Extend the exact live lease and return its new row. | MongoDB driver | The server extends the end only while the lease lives. | agent_observation_custody::an_unreachable_store_extends_nothing
+// formal: core — Extend only the exact live token and verify the returned token. | MongoDB driver and server clock | Keep the newer of its existing expiry and the new server-time limit. Also decided by agent_observation_lease::observer::rules::same_token. | agent_observation_lease::custody_rules::extension_live
 pub async fn extend_retained(
     leases: &Collection<Document>,
     token: &AgentObservationToken,
 ) -> Result<Option<Document>, AgentReadError> {
     let mut query = filter(token)?;
     query.insert("$expr", doc! {"$gt": ["$expires_at", "$$NOW"]});
-    leases
+    let mut extended = leases
         .find_one_and_update(
             query,
             vec![doc! {"$set": {
@@ -104,8 +108,28 @@ pub async fn extend_retained(
             }}],
         )
         .return_document(mongodb::options::ReturnDocument::After)
+        .projection(doc! {
+            "_id": 1, "document_schema_version": 1, "created_at": 1, "instance_id": 1,
+            "epoch": 1, "expires_at": 1, "next_refresh_at": 1, "round": 1,
+            "lease_write_time": "$$NOW",
+        })
         .await
-        .map_err(unavailable)
+        .map_err(unavailable)?;
+    if let Some(row) = &mut extended {
+        let stored = read(row)?;
+        if !same_token(token_facts(&stored.token), token_facts(token)) {
+            return Err(unavailable("extended custody changed its token"));
+        }
+        let now = row
+            .get_datetime("lease_write_time")
+            .map_err(unavailable)?
+            .timestamp_millis();
+        if !extension_live(stored.expires, now, LEASE_MS) {
+            return Err(unavailable("extended custody ended before its new limit"));
+        }
+        row.remove("lease_write_time");
+    }
+    Ok(extended)
 }
 
 // formal: core — Route one read to the member that holds its lease. | Layer 2 observation authority and Tokio Instant | Borrow the lease and the membership, then start the authority with the selected remaining time and refuse one that ended meanwhile. | agent_observation_lease::custody_rules::lease_destination

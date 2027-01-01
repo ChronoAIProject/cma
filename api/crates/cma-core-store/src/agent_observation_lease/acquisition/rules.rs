@@ -207,3 +207,52 @@ pub fn cadence(takeover: bool) -> Cadence {
         Cadence::RefreshAfterEnd
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct AcquisitionIdentity<'a> {
+    pub agent: &'a str,
+    pub created_at: &'a str,
+    pub holder: &'a str,
+    pub epoch: u64,
+}
+
+// Rule — Advancing a stored custody epoch uses its immediate successor within the signed storage range.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures observation_acquisition_epoch_rule(previous, next)))]
+pub fn acquisition_epoch(previous: u64) -> Option<u64> {
+    if previous < i64::MAX as u64 {
+        Some(previous + 1)
+    } else {
+        None
+    }
+}
+
+// Rule — Acquisition confirms only the selected Agent, its creation, the new holder and exact epoch with a cleared round.
+#[cfg_attr(verus_keep_ghost, verus_spec(exact => ensures observation_acquisition_postimage_rule(actual, expected, round, exact)))]
+pub fn acquisition_postimage(
+    actual: &AcquisitionIdentity<'_>,
+    expected: &AcquisitionIdentity<'_>,
+    round: &str,
+) -> bool {
+    actual.agent == expected.agent
+        && actual.created_at == expected.created_at
+        && actual.holder == expected.holder
+        && actual.epoch == expected.epoch
+        && round.is_empty()
+}
+
+// Rule — An acquired observer ends one lease duration after the server's write time and keeps the later of its previous refresh and the one-second floor.
+#[cfg_attr(verus_keep_ghost, verus_spec(exact => ensures observation_acquisition_clock_rule(now, previous_refresh, expires, refresh, duration, exact)))]
+pub fn acquisition_clock(
+    now: i64,
+    previous_refresh: i64,
+    expires: i64,
+    refresh: i64,
+    duration: i64,
+) -> bool {
+    let floor = now as i128 + 1000;
+    let refresh = refresh as i128;
+    expires as i128 == now as i128 + duration as i128
+        && refresh >= floor
+        && refresh >= previous_refresh as i128
+        && (refresh == floor || refresh == previous_refresh as i128)
+}

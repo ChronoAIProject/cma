@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_custody/rules_spec.rs
++++ b/src/agent_worker_transaction/startup_custody/rules_spec.rs
+@@ -70,3 +70,3 @@
+         &&& status@ == "starting"@
+-        &&& times matches Some((until, now)) && now < until
++        &&& times matches Some((until, now)) && now <= until
+         &&& stored.agent@ == expected.agent@

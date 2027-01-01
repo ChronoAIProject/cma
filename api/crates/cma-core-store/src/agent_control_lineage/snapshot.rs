@@ -69,7 +69,7 @@ pub async fn load_control_snapshot(
 }
 
 /// Read the receipts and the parents of an Agent that the caller has read already.
-// formal: blocked — Check the target, then read the receipts, the Worktree, the Workspace and the Sandbox. | MongoDB driver and Layer 2 aggregates | Decided by agent_control_lineage::rules::target_refusal, agent_control_receipt::rules::receipts_ordered and agent_control_lineage::rules::parents_match. | control_parents::a_control_reads_its_agent_and_then_every_parent
+// formal: blocked — Check the target, then read the receipts, the Worktree, the Workspace and the Sandbox. | MongoDB driver and Layer 2 aggregates | Decided by agent_control_lineage::rules::target_refusal, agent_control_receipt::rules::receipts_ordered and agent_control_lineage::rules::parents_match. control_parents::a_missing_or_unreadable_parent_refuses_the_control and control_parents::only_unusable_receipts_are_told_apart check the stopped prefix. | control_parents::a_control_reads_its_agent_and_then_every_parent
 pub async fn control_snapshot_from_row(
     store: &CoreStore,
     readers: LineageReaders,

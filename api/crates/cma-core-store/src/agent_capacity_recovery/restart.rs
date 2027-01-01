@@ -24,7 +24,7 @@ use mongodb::bson::{doc, Document};
 
 #[doc(hidden)]
 pub mod rules;
-use rules::{retained_step, RetainedStep};
+use rules::{recovery_publication_matches, retained_step, RetainedStep};
 
 #[doc(hidden)]
 pub const CAPACITY_RECOVERY_KEY_PREFIX: &str = "capacity-recovery:";
@@ -90,15 +90,32 @@ async fn route<A: Sync, P: ReadPort>(
         .await
         .map_err(driver)?
         .is_some();
-    let has_recovery_publication = scope
+    let creation = incarnation(&agent);
+    let publication = scope
         .find_projected(
             &store.log.segments.publications,
-            surviving_publications(id, &incarnation(&agent)),
-            doc! {"_id": 1},
+            surviving_publications(id, &creation),
+            doc! {"agent_id": 1_i32, "incarnation": 1_i32, "publication_key": 1_i32},
         )
         .await
-        .map_err(driver)?
-        .is_some();
+        .map_err(driver)?;
+    let has_recovery_publication = match publication {
+        None => false,
+        Some(row) => {
+            let matching = recovery_publication_matches(
+                id.as_str(),
+                &creation,
+                row.get_str("agent_id").ok(),
+                row.get_str("incarnation").ok(),
+                row.get_str("publication_key").ok().map(str::as_bytes),
+                CAPACITY_RECOVERY_KEY_PREFIX.as_bytes(),
+            );
+            if !matching {
+                return Err(RecoveryError::InvalidEvidence);
+            }
+            true
+        }
+    };
     match recovery_restart_route(
         format.is_some(),
         has_recovery_work,
@@ -139,7 +156,7 @@ async fn route<A: Sync, P: ReadPort>(
 }
 
 #[doc(hidden)]
-// formal: blocked — Ask for the recovery publications of this creation of the Agent. | BSON document | The Agent, its incarnation and both ends of the key range are passed unchanged. | recovery_restart::a_restart_asks_for_the_publications_of_this_creation
+// formal: blocked — Ask for the recovery publications of this creation of the Agent. | BSON document | The returned Agent, incarnation and key prefix are checked by recovery_publication_matches. | recovery_restart::a_restart_asks_for_the_publications_of_this_creation
 pub fn surviving_publications(id: &AgentId, incarnation: &str) -> Document {
     doc! {
         "agent_id": id.as_str(),

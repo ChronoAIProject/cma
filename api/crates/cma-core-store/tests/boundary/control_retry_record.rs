@@ -57,6 +57,20 @@ fn the_new_entries_keep_their_turn() {
         Err(SandboxStoreError::SequenceConflict)
     ));
     assert_eq!(encode_retry_pending(&working, &[]).unwrap(), Vec::new());
+
+    // Two distinct refusals expose which entry was visited first.
+    let impossible_turn = logs[0].clone();
+    let overflow = at(logs[2].clone(), u64::MAX);
+    let conflict_first = [impossible_turn.clone(), overflow.clone()];
+    assert!(matches!(
+        encode_retry_pending(&working, &conflict_first),
+        Err(SandboxStoreError::SequenceConflict)
+    ));
+    let overflow_first = [overflow, impossible_turn];
+    assert!(matches!(
+        encode_retry_pending(&working, &overflow_first),
+        Err(SandboxStoreError::Corrupt(text)) if text.contains("agent log sequence")
+    ));
 }
 
 #[test]

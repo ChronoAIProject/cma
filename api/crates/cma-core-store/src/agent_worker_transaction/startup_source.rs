@@ -1,13 +1,13 @@
 //! Read and fence everything that the publication of a started Agent depends on.
 use cma_kit_mongo::record_bson;
-use futures_util::future::BoxFuture;
+use futures_util::{future::BoxFuture, TryStreamExt as _};
 use layer2_core::sandbox::{
     lifecycle::ActiveOpLease,
     store::{AgentStartupClaim, AgentStartupPublication, AgentStartupReady},
     Agent,
 };
 use mongodb::{
-    bson::{deserialize_from_document, doc, Document},
+    bson::{deserialize_from_document, doc, Bson, Document},
     ClientSession,
 };
 
@@ -28,7 +28,11 @@ use crate::{
 };
 
 pub mod rules;
-use rules::{claim_held, command_waits, record_accepted, start_continues};
+use rules::{
+    claim_held, command_waits, live_startup_at, record_accepted, start_continues, LiveStartup,
+};
+
+const STARTUP_OBSERVED_AT: &str = "startup_observed_at";
 
 /// The rows that a publication may build on.
 pub struct StartupSnapshot {
@@ -159,15 +163,16 @@ impl CoreStore {
         })))
     }
 
-    // formal: blocked — Find the unchanged starting Agent before the end of its lease and its deadline. | MongoDB driver and BSON | The clock of the server decides. | startup_source::a_start_ends_by_the_clock_of_the_server
+    // formal: core — Admit only the exact still-starting Agent before the end of its lease and its deadline. | MongoDB cursor, server clock and BSON | The original filter limits the read. Check the projected typed fields against the server time in that same result. | agent_worker_transaction::startup_source::rules::live_startup_at
     async fn startup_live(
         &self,
         current: &Agent,
         session: &mut ClientSession,
     ) -> Result<bool, GuardedWriteError> {
+        let revision = i64::try_from(current.revision).map_err(invalid)?;
         let filter = doc! {
             "_id": current.id.as_str(),
-            "revision": i64::try_from(current.revision).map_err(invalid)?,
+            "revision": revision,
             "status": "starting",
             "channel_reuse_cleanup_execution": {"$exists": false},
             "channel_history_seal": {"$exists": false},
@@ -176,12 +181,46 @@ impl CoreStore {
                 {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]},
             ]},
         };
-        let live = self
+        let mut matches = self
             .agents()
-            .find_one(filter)
-            .projection(doc! {"_id": 1})
-            .session(session)
+            .aggregate([
+                doc! {"$match": filter},
+                doc! {"$project": {
+                    "_id": 1, "revision": 1, "status": 1, "op_lease": 1,
+                    "channel_reuse_cleanup_execution": 1, "channel_history_seal": 1,
+                    (STARTUP_OBSERVED_AT): "$$NOW",
+                }},
+                doc! {"$limit": 1_i64},
+            ])
+            .session(&mut *session)
             .await?;
-        Ok(live.is_some())
+        let row = matches.stream(session).try_next().await?;
+        let Some(row) = row else {
+            return Ok(false);
+        };
+        let lease = row.get_document("op_lease").ok();
+        let actual = LiveStartup {
+            id: row.get_str("_id").ok(),
+            revision: signed_integer(row.get("revision")),
+            status: row.get_str("status").ok(),
+            cleanup: row.contains_key("channel_reuse_cleanup_execution"),
+            history_sealed: row.contains_key("channel_history_seal"),
+            lease_until: lease.and_then(|lease| signed_integer(lease.get("lease_until_ms"))),
+            deadline: lease.and_then(|lease| signed_integer(lease.get("deadline_at_ms"))),
+        };
+        let now = row
+            .get_datetime(STARTUP_OBSERVED_AT)
+            .ok()
+            .map(|now| now.timestamp_millis());
+        Ok(live_startup_at(&actual, current.id.as_str(), revision, now))
+    }
+}
+
+// formal: blocked — Represent either BSON signed integer width without coercing other values. | BSON variants | Both integer widths retain their value. | startup_source::a_start_ends_by_the_clock_of_the_server
+fn signed_integer(stored: Option<&Bson>) -> Option<i64> {
+    match stored {
+        Some(Bson::Int32(value)) => Some(i64::from(*value)),
+        Some(Bson::Int64(value)) => Some(*value),
+        _ => None,
     }
 }

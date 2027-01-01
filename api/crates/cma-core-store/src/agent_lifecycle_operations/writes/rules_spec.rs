@@ -59,4 +59,67 @@ pub open spec fn lifecycle_sequence_rule(sequence: u64, next: Option<u64>) -> bo
     }
 }
 
+pub open spec fn lifecycle_claim_release_rule<T>(ending: ClaimEnd<'_, T>, plan: &ClaimRelease<'_, T>) -> bool {
+    match ending {
+        ClaimEnd::Retry(delay) => {
+            &&& plan.status@ == "queued"@
+            &&& plan.retry_ms == Some(delay)
+            &&& plan.phase is None && plan.connection is None && plan.agent is None && plan.receipt is None
+        },
+        ClaimEnd::Connection(value) => {
+            &&& plan.status@ == "waiting_for_connection"@
+            &&& plan.retry_ms == Some(30_000)
+            &&& plan.connection == Some(value)
+            &&& plan.phase is None && plan.agent is None && plan.receipt is None
+        },
+        ClaimEnd::Success(agent, receipt) => {
+            &&& plan.status@ == "succeeded"@
+            &&& plan.phase matches Some(phase) && phase@ == "agent_startup"@
+            &&& plan.retry_ms is None && plan.connection is None
+            &&& plan.agent matches Some(stored) && stored@ == agent@
+            &&& plan.receipt == Some(receipt)
+        }
+    }
+}
+
+pub open spec fn lifecycle_quota_guard_rule(refusals: Option<u32>, guard: &QuotaGuard) -> bool {
+    &&& guard.unallocated@[0]@ == "sandbox_id"@
+    &&& guard.unallocated@[1]@ == "agent_id"@
+    &&& match refusals {
+        None => guard.previous is None,
+        Some(count) => guard.previous == Some(count as i64),
+    }
+}
+
+pub open spec fn lifecycle_sandbox_bind_rule(sandbox: &str, guard: &SandboxBindGuard<'_>) -> bool {
+    &&& guard.id@ == sandbox@
+    &&& guard.refused_type@ == "array"@
+    &&& guard.required_absence@ == "canary_admission"@
+}
+
+pub open spec fn lifecycle_repository_guard_rule<T>(pin: RepositoryPin<'_, T>, fields: Seq<Option<RepositoryField<'_, T>>>) -> bool {
+    &&& fields.len() == 5
+    &&& match pin {
+        RepositoryPin::Commit(commit) => {
+            &&& fields[0] == Some(RepositoryField::Unallocated)
+            &&& fields[1] matches Some(RepositoryField::Commit(named)) && named@ == commit@
+            &&& fields[2] is None && fields[3] is None && fields[4] is None
+        },
+        RepositoryPin::Public(pin) => {
+            &&& fields[0] == Some(RepositoryField::Unallocated)
+            &&& fields[1] == Some(RepositoryField::NoCommit)
+            &&& fields[2] == Some(RepositoryField::PublicBehavior)
+            &&& fields[3] == Some(RepositoryField::NoAccess)
+            &&& fields[4] == Some(RepositoryField::Public(pin))
+        },
+        RepositoryPin::Access { owner, commit, pin } => {
+            &&& fields[0] matches Some(RepositoryField::Owner(named)) && named@ == owner@
+            &&& fields[1] == Some(RepositoryField::Unallocated)
+            &&& fields[2] == Some(RepositoryField::NoPublic)
+            &&& fields[3] == Some(RepositoryField::Access(pin))
+            &&& fields[4] matches Some(RepositoryField::Commit(named)) && named@ == commit@
+        }
+    }
+}
+
 } // verus!

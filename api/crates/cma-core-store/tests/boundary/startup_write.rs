@@ -212,6 +212,30 @@ fn a_ready_publication_is_named_by_its_effect() {
     entries[1].seq += 1;
     let other = ready_identity(&claim, &next, &entries).unwrap();
     assert_ne!(other.fingerprint, own.fingerprint);
+
+    let mut first = logs.clone();
+    first[0].appended_at = "2026-09-05T00:00:01Z".into();
+    let changed = ready_identity(&claim, &next, &first).unwrap();
+    assert_ne!(changed.fingerprint, own.fingerprint);
+    assert_eq!(changed.appended_at, first[0].appended_at);
+    assert_eq!(changed.key, own.key);
+
+    let mut other_agent = claim.clone();
+    other_agent.agent.id.0.push_str("_other");
+    let mut other_operation = claim.clone();
+    other_operation.lease.op_id.push_str("_other");
+    let mut other_fence = claim.clone();
+    other_fence.lease.op_fence += 1;
+    assert_ne!(
+        other_fence.lease.originating_fence(),
+        claim.lease.originating_fence()
+    );
+    for other_claim in [other_agent, other_operation, other_fence] {
+        let changed = ready_identity(&other_claim, &next, &logs).unwrap();
+        assert_ne!(changed.key, own.key);
+        assert_eq!(changed.fingerprint, own.fingerprint);
+        assert_eq!(changed.appended_at, own.appended_at);
+    }
 }
 
 #[tokio::test]

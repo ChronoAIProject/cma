@@ -15,6 +15,8 @@ use mongodb::{
     ClientSession,
 };
 
+pub mod rules;
+
 const CONFLICT: ApplyError = ApplyError::Domain(SandboxStoreError::Conflict);
 
 /// Replace the Workspace that this admission has read.
@@ -69,31 +71,46 @@ pub async fn advance_sandbox(
     }
 }
 
-// formal: blocked — Select the Workspace at its revision and next Worktree number, without a cleanup. | BSON document builder and Kit integer conversion | Both cleanup fields must be absent. A number above Int64 is a conflict. | agent_admission_parents::a_workspace_is_replaced_at_its_revision_and_number
+// formal: core — Select the admitted Workspace at its revision and next Worktree number. | BSON document builder and Kit integer conversion | Render the proved exact coordinates and absence requirements in one atomic condition. | agent_admission_parents::rules::parent_guard
 fn workspace_unchanged(previous: &Workspace) -> Result<Document, ApplyError> {
-    Ok(query(doc! {
-        "_id": previous.id.as_str(),
-        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        "channel_reuse_cleanup_execution": { "$exists": false },
-        "owned_workspace_cleanup_admission_v1": { "$exists": false },
-        "revision": stored(previous.revision, "workspace revision")?,
-        "next_worktree_number": stored(
-            previous.next_worktree_number,
-            "workspace next worktree number",
-        )?,
-    }))
+    let revision = stored(previous.revision, "workspace revision")?;
+    let next = stored(
+        previous.next_worktree_number,
+        "workspace next worktree number",
+    )?;
+    Ok(query(parent_filter(rules::parent_guard(
+        previous.id.as_str(),
+        DOCUMENT_SCHEMA_VERSION,
+        revision,
+        rules::AdmissionParent::Workspace(next),
+    ))))
 }
 
-// formal: blocked — Select the Sandbox at its revision, without a cleanup or a retirement. | BSON document builder and Kit integer conversion | All three fields must be absent. A revision above Int64 is a conflict. | agent_admission_parents::a_sandbox_is_replaced_under_its_admission_fence
+// formal: core — Select the admitted Sandbox at its revision and without an active cleanup or retirement. | BSON document builder and Kit integer conversion | Pass the proved exact coordinates and absence requirements to the atomic write. | agent_admission_parents::rules::parent_guard
 fn sandbox_unchanged(previous: &Sandbox) -> Result<Document, ApplyError> {
-    Ok(doc! {
-        "_id": previous.id.as_str(),
-        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        "channel_reuse_cleanup_execution": { "$exists": false },
-        "owned_workspace_cleanup_admission_v1": { "$exists": false },
-        ACTION_FIELD: { "$exists": false },
-        "revision": stored(previous.revision, "sandbox revision")?,
-    })
+    let revision = stored(previous.revision, "sandbox revision")?;
+    Ok(parent_filter(rules::parent_guard(
+        previous.id.as_str(),
+        DOCUMENT_SCHEMA_VERSION,
+        revision,
+        rules::AdmissionParent::Sandbox,
+    )))
+}
+
+// formal: blocked — Encode the exact compare-and-set and its absent fields. | BSON document | The plan supplies the original ID, schema and revision, the two absent cleanup fields and the resource-specific condition. | agent_admission_parents::a_workspace_is_replaced_at_its_revision_and_number
+fn parent_filter(guard: rules::ParentGuard<'_>) -> Document {
+    let mut filter = doc! { "_id": guard.id, "document_schema_version": guard.schema };
+    for field in guard.cleanup_fields {
+        filter.insert(field, doc! {"$exists": false});
+    }
+    if guard.retirement_absent {
+        filter.insert(ACTION_FIELD, doc! {"$exists": false});
+    }
+    filter.insert("revision", guard.revision);
+    if let Some(number) = guard.worktree {
+        filter.insert("next_worktree_number", number);
+    }
+    filter
 }
 
 // formal: blocked — Convert a number for the filter; one that no row can hold is a conflict. | Kit integer conversion and Layer 2 store error | The Kit converts, and its error gets the one fixed error. | agent_admission_parents::a_number_that_no_row_can_hold_is_a_conflict

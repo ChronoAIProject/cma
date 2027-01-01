@@ -94,4 +94,27 @@ pub open spec fn observer_cadence_rule(takeover: bool, cadence: Cadence) -> bool
     (cadence is Refresh) == takeover
 }
 
+pub open spec fn observation_acquisition_epoch_rule(previous: u64, next: Option<u64>) -> bool {
+    match next {
+        Some(epoch) => epoch as int == previous + 1 && epoch <= i64::MAX,
+        None => previous >= i64::MAX,
+    }
+}
+
+pub open spec fn observation_acquisition_postimage_rule(
+    actual: &AcquisitionIdentity<'_>, expected: &AcquisitionIdentity<'_>, round: &str, exact: bool,
+) -> bool {
+    exact <==> actual.agent@ == expected.agent@
+        && actual.created_at@ == expected.created_at@
+        && actual.holder@ == expected.holder@
+        && actual.epoch == expected.epoch
+        && round@.len() == 0
+}
+
+pub open spec fn observation_acquisition_clock_rule(now: i64, previous_refresh: i64, expires: i64, refresh: i64, duration: i64, exact: bool) -> bool {
+    let floor = now as int + 1000;
+    let later = if floor >= previous_refresh { floor } else { previous_refresh as int };
+    exact <==> expires as int == now as int + duration as int && refresh as int == later
+}
+
 } // verus!

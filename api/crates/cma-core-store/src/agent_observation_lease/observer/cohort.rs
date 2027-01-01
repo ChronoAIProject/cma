@@ -21,12 +21,13 @@ use layer2_core::{
 };
 use mongodb::bson::{doc, Document};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{btree_map::Entry, BTreeMap, BTreeSet},
     time::Duration,
 };
 use tokio::time::Instant;
 
 /// Read these Agents with the access that each one gives.
+/// Return exactly one answer per Agent, in the order in which the Agents were supplied.
 pub type ReadSnapshots<S> = for<'a> fn(&'a S, &'a [AgentId]) -> BoxFuture<'a, Snapshots>;
 
 /// The rows of the store, and what the application still owns of a cohort.
@@ -54,17 +55,19 @@ fn expired(token: &AgentObservationToken, started: Instant) -> AgentObservationR
     }
 }
 
-// formal: blocked — Match the live custody whose next refresh is due and that no later round has claimed. | BSON document | The filters of the tokens and the round are copied; a round that is no number counts as zero. | observation_reads::a_refresh_claims_only_due_custody
-fn refresh_filter(filters: &[Document], round: i64) -> Document {
+// formal: core — Match the exact live custody whose refresh is due and whose round is older. | BSON document and server clock | Use the proved round and the atomic bounds. The returned token is checked by claimed_custody and custody_current. | agent_observation_lease::observer::rules::refresh_guard
+fn refresh_filter(filters: &[Document], round: i64) -> Result<Document, AgentReadError> {
+    let guard =
+        refresh_guard(round).ok_or_else(|| unavailable("invalid observation refresh round"))?;
     let prior_round =
         doc! {"$convert": {"input": "$round", "to": "long", "onError": 0, "onNull": 0}};
-    doc! {"$or": filters, "$expr": {"$and": [
-        {"$gt": ["$expires_at", "$$NOW"]}, {"$lte": ["$next_refresh_at", "$$NOW"]},
-        {"$lt": [prior_round, round]}
-    ]}}
+    Ok(doc! {"$or": filters, "$expr": {"$and": [
+        {"$gt": [guard.expiry, "$$NOW"]}, {"$lte": [guard.refresh, "$$NOW"]},
+        {"$lt": [prior_round, guard.round]}
+    ]}})
 }
 
-// formal: blocked — Match the Agents of this list whose native effects another member owns now. | BSON document | Names and member are copied; the server compares the end of the ownership with its own time. | observation_reads::a_moved_agent_leaves_its_reader
+// formal: blocked — Match the Agents of this list whose native effects another member owns now. | BSON document | The receiving ownership and its expiry are also checked by moved_to_peer. | observation_reads::a_moved_agent_leaves_its_reader
 fn moved_filter(ids: &[AgentId], instance: &str) -> Document {
     doc! {
         "_id": {"$in": ids.iter().map(AgentId::as_str).collect::<Vec<_>>()},
@@ -75,7 +78,7 @@ fn moved_filter(ids: &[AgentId], instance: &str) -> Document {
 
 /// End the read custody of the Agents that another member owns now. The answer names the Agents
 /// that stay with this reader, and those that moved.
-// formal: core — Keep exactly the Agents that no other member owns. | MongoDB driver and BSON getters | An empty list reads nothing, and nothing is written when no Agent moved. | agent_observation_lease::observer::rules::listed_at
+// formal: core — End custody only for requested Agents held now by a different member. | MongoDB driver, BSON getters and server clock | An empty list reads nothing. The receiving ownership and its expiry are checked against the time on the same row. Also decided by agent_observation_lease::observer::rules::listed_at. | agent_observation_lease::observer::rules::moved_to_peer
 async fn retire_moved<S: Sync>(
     source: &CohortSource<'_, S>,
     ids: Vec<AgentId>,
@@ -84,12 +87,15 @@ async fn retire_moved<S: Sync>(
     if ids.is_empty() {
         return Ok((ids, Vec::new()));
     }
+    let requested: Vec<_> = ids.iter().map(ToString::to_string).collect();
     let rows: Vec<Document> = source
         .core
         .database()
         .collection::<Document>(source.owners)
-        .find(moved_filter(&ids, source.instance))
-        .projection(doc! {"_id": 1})
+        .aggregate([
+            doc! {"$match": moved_filter(&ids, source.instance)},
+            doc! {"$project": {"_id": 1, "instance_id": 1, "expires_at": 1, "observed_at": "$$NOW"}},
+        ])
         .batch_size(ids.len() as u32 + 1)
         .await
         .map_err(unavailable)?
@@ -98,7 +104,19 @@ async fn retire_moved<S: Sync>(
         .map_err(unavailable)?;
     let mut moved = BTreeSet::new();
     for row in &rows {
-        moved.insert(row.get_str("_id").map_err(unavailable)?.to_owned());
+        let id = row.get_str("_id").map_err(unavailable)?;
+        let instance = row.get_str("instance_id").ok();
+        let expires = row
+            .get_datetime("expires_at")
+            .ok()
+            .map(|time| time.timestamp_millis());
+        let now = row
+            .get_datetime("observed_at")
+            .ok()
+            .map(|time| time.timestamp_millis());
+        if moved_to_peer(&requested, id, source.instance, instance, expires, now) {
+            moved.insert(id.to_owned());
+        }
     }
     if moved.is_empty() {
         return Ok((ids, Vec::new()));
@@ -152,7 +170,7 @@ pub async fn refresh<S: Sync>(
     })
 }
 
-// formal: core — Answer every token with its lost, kept or newly read custody. | MongoDB driver, clock and the access reader of the application | Member incarnations are single-use, so each round is allocated under the incarnation that its tokens name. A confirmed loss of membership ends the custody of the whole cohort. Also decided by agent_observation_lease::observer::rules::cohort_admitted, agent_observation_lease::observer::rules::own_cohort, agent_observation_lease::observer::rules::claimed_custody, agent_observation_lease::observer::rules::complete_cohort. | agent_observation_lease::observer::rules::refresh_step
+// formal: core — Answer every token with its lost, kept or newly read custody. | MongoDB driver, clock and the access reader of the application | Member incarnations are single-use, so each round is allocated under the incarnation that its tokens name. A confirmed loss of membership ends the custody of the whole cohort. Also decided by agent_observation_lease::observer::rules::cohort_admitted, agent_observation_lease::observer::rules::own_cohort, agent_observation_lease::observer::rules::claimed_custody, agent_observation_lease::observer::rules::custody_current, agent_observation_lease::observer::rules::complete_cohort. | agent_observation_lease::observer::rules::refresh_step
 async fn refresh_cohort<S: Sync>(
     source: &CohortSource<'_, S>,
     tokens: &[AgentObservationToken],
@@ -185,7 +203,7 @@ async fn refresh_cohort<S: Sync>(
         .core
         .observation_rows()
         .update_many(
-            refresh_filter(&filters, round),
+            refresh_filter(&filters, round)?,
             vec![doc! {"$set": {
                 "expires_at": {"$add": ["$$NOW", LEASE_MS]},
                 "next_refresh_at": {"$add": ["$$NOW", 1000_i64]}, "round": &round_text,
@@ -209,7 +227,15 @@ async fn refresh_cohort<S: Sync>(
     let (agents, mut retained) = retained_rows(&rows)?;
     let mut ids = Vec::new();
     for (token, asked) in tokens.iter().zip(asked) {
-        let row = listed_at(&agents, asked.agent).and_then(|index| retained[index].as_ref());
+        let Some(index) = listed_at(&agents, asked.agent) else {
+            continue;
+        };
+        let row = retained[index].as_ref();
+        let held = row.map(|row| token_facts(&row.lease.token));
+        if !custody_current(held, asked, source.instance) {
+            retained[index] = None;
+            continue;
+        }
         if claimed_custody(row.map(custody_facts), asked, &round_text) {
             ids.push(token.agent_id.clone());
         }
@@ -231,10 +257,7 @@ async fn refresh_cohort<S: Sync>(
     let snapshots = (source.snapshots)(source.store, &ids)
         .await
         .map_err(unavailable)?;
-    if !complete_cohort(ids.len(), snapshots.len()) {
-        return Err(unavailable("incomplete observation cohort"));
-    }
-    let mut snapshots = by_agent(ids, snapshots);
+    let mut snapshots = by_agent(ids, snapshots)?;
     let mut answers = Vec::with_capacity(tokens.len());
     for token in tokens {
         let agent = token.agent_id.as_str();
@@ -267,12 +290,34 @@ async fn refresh_cohort<S: Sync>(
 
 type AccessAnswer = Result<ResourceAccessSnapshot, ResourceAccessStoreError>;
 
-// formal: blocked — Name each answer of the access reader by its Agent. | Rust map and String | The first answer belongs to the first Agent, and so on. | observation_reads::a_refresh_answers_every_token
-fn by_agent(ids: Vec<AgentId>, snapshots: Vec<AccessAnswer>) -> BTreeMap<String, AccessAnswer> {
-    ids.into_iter()
-        .map(|id| id.to_string())
-        .zip(snapshots)
-        .collect()
+// formal: core — Pair exactly one answer to each requested Agent, and refuse a successful answer for a different or absent Agent. | Layer 2 access snapshot and Rust map | The callback's positional errors keep their original payloads. The requested and answered counts also agree by agent_observation_lease::observer::rules::complete_cohort. The map's occupied entry refuses a repeated Agent in observation_reads::only_answers_for_the_requested_agents_are_paired. | agent_observation_lease::observer::rules::snapshot_answers_agent
+fn by_agent(
+    ids: Vec<AgentId>,
+    snapshots: Vec<AccessAnswer>,
+) -> Result<BTreeMap<String, AccessAnswer>, AgentReadError> {
+    if !complete_cohort(ids.len(), snapshots.len()) {
+        return Err(unavailable("incomplete observation cohort"));
+    }
+    let mut answers = BTreeMap::new();
+    for (id, snapshot) in ids.into_iter().zip(snapshots) {
+        let agent = snapshot.as_ref().map(|snapshot| {
+            snapshot
+                .lineage
+                .agent
+                .as_ref()
+                .map(|agent| agent.id.as_str())
+        });
+        if !snapshot_answers_agent(id.as_str(), agent.map_err(|_| ())) {
+            return Err(unavailable(
+                "observation snapshot does not name the requested Agent",
+            ));
+        }
+        let Entry::Vacant(answer) = answers.entry(id.to_string()) else {
+            return Err(unavailable("duplicate observation request"));
+        };
+        answer.insert(snapshot);
+    }
+    Ok(answers)
 }
 
 /// Read the Agents again just before their content is released.
@@ -321,7 +366,7 @@ pub async fn fresh_snapshots<S: Sync>(
     let snapshots = (source.snapshots)(source.store, &ids)
         .await
         .map_err(unavailable)?;
-    let mut snapshots = by_agent(ids, snapshots);
+    let mut snapshots = by_agent(ids, snapshots)?;
     if !cohort_admitted(
         (source.confirmed_member)(source.store),
         tokens.len(),

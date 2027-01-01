@@ -1090,6 +1090,21 @@ async fn each_lookup_reads_its_own_rows_from_a_majority() {
     let expected = successor(&revived(), "second");
     assert!(matches!(found, Ok(Some(ReceiverReplacement::Revive(found))) if found == expected));
 
+    let updated_case = updated();
+    let mut absent = revived().stored();
+    absent.remove("op_revive_receiver_predecessor");
+    let updated = holding(vec![updated_case.stored()]).await;
+    let found = replacement(&updated.store(), &READERS, "sbx", RUNTIME, 2).await;
+    let expected = successor(&updated_case, "second");
+    assert!(
+        matches!(found, Ok(Some(ReceiverReplacement::ImageUpdate(found))) if found == expected)
+    );
+    let without = holding(vec![absent]).await;
+    assert!(matches!(
+        replacement(&without.store(), &READERS, "sbx", RUNTIME, 2).await,
+        Ok(None)
+    ));
+
     let silent = Peer::start(|_| Some(doc! {"ok": 0, "code": 8000, "errmsg": "no answer"})).await;
     let damaged = holding(vec![doc! {"_id": "sbx"}]).await;
     let failures = [

@@ -13,8 +13,8 @@ use layer2_core::{
     sandbox::{
         lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
         store::{
-            AgentControlStoreError, AgentControlTarget, AgentRestartAcceptance, AgentRestartSource,
-            AgentRuntimeLineage, AgentStopReceipt, AgentStopRequest,
+            AgentControlStoreError, AgentControlTarget, AgentDeleteRequest, AgentRestartAcceptance,
+            AgentRestartSource, AgentRuntimeLineage, AgentStopReceipt, AgentStopRequest,
         },
         Agent, AgentStatus, AgentStopReason,
     },
@@ -278,6 +278,16 @@ fn a_record_keeps_only_the_owner_stop_it_consumed() {
     let mut other = receipt.clone();
     other.operation_id.push('x');
     assert!(conflict(encode(Some(&other), STOPPED, &accepted)));
+
+    let mut consumed_delete = receipt.clone();
+    let ControlRequest::Stop(stop) = &receipt.request else {
+        panic!("the fixture is a Stop");
+    };
+    consumed_delete.request = ControlRequest::Delete(AgentDeleteRequest {
+        target: stop.target.clone(),
+        requested_at: stop.requested_at.clone(),
+    });
+    assert!(conflict(encode(Some(&consumed_delete), STOPPED, &accepted)));
 
     let both = StoredControlReceipts {
         stop: None,

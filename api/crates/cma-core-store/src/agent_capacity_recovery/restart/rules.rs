@@ -26,3 +26,45 @@ pub fn retained_step<T>(stored: Option<T>, phase: Option<ResultPhase>) -> Retain
         _ => RetainedStep::Wait,
     }
 }
+
+// Rule — Only a publication for this Agent, incarnation and prefix can supply recovery evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures recovery_publication_predicate(agent, incarnation, stored_agent, stored_incarnation, key, prefix, accepted)))]
+pub fn recovery_publication_matches(
+    agent: &str,
+    incarnation: &str,
+    stored_agent: Option<&str>,
+    stored_incarnation: Option<&str>,
+    key: Option<&[u8]>,
+    prefix: &[u8],
+) -> bool {
+    let (Some(stored_agent), Some(stored_incarnation), Some(key)) =
+        (stored_agent, stored_incarnation, key)
+    else {
+        return false;
+    };
+    if stored_agent != agent || stored_incarnation != incarnation || key.len() < prefix.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= prefix@.len(), prefix@.len() <= key@.len(),
+            stored_agent@ == agent@, stored_incarnation@ == incarnation@,
+            forall |i: int| 0 <= i < index ==> #[trigger] key@[i] == prefix@[i],
+        decreases prefix@.len() - index,
+    ))]
+    while index < prefix.len() {
+        if key[index] != prefix[index] {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(exists |i: int| 0 <= i < prefix@.len()
+                    && #[trigger] key@[i] != prefix@[i]) by {
+                    assert(key@[index as int] != prefix@[index as int]);
+                }
+            }
+            return false;
+        }
+        index += 1;
+    }
+    true
+}

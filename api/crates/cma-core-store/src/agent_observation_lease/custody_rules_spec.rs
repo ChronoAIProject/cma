@@ -54,4 +54,8 @@ pub open spec fn moved_observer_rule(holder: &str, own: &str, moved: bool, resul
     result <==> holder@ == own@ && moved
 }
 
+pub open spec fn observation_extension_rule(expires: i64, now: i64, duration: i64, live: bool) -> bool {
+    live <==> expires as int - now as int >= duration as int
+}
+
 }

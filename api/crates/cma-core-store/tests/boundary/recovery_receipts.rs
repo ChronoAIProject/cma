@@ -269,6 +269,24 @@ fn capacity_recovery_completion_requires_exact_retained_status_event() {
 #[test]
 fn a_step_key_names_its_revision() {
     assert_eq!(step_key("original", 3), "original:step:3");
+    assert_eq!(step_key("other", 3), "other:step:3");
+    assert_eq!(step_key("original", 4), "original:step:4");
+
+    let (current, stored, admitted, latest, _) = completed();
+    let key = &admitted.publication_key;
+    let revision = stored.work.revision;
+    assert_eq!(latest.publication_key, format!("{key}:step:{revision}"));
+    verify_binding(&current, &stored, &admitted, &latest).unwrap();
+    for wrong_key in [step_key("other", revision), step_key(key, revision + 1)] {
+        let mut other = latest.clone();
+        other.id = publication::identity(&other.agent_id, &other.incarnation, &wrong_key);
+        other.publication_key = wrong_key;
+        other.validate().unwrap();
+        assert_eq!(
+            verify_binding(&current, &stored, &admitted, &other),
+            Err(SandboxStoreError::Conflict)
+        );
+    }
 }
 
 /// The answer to one read and the collections it reached. The peer holds the given rows.

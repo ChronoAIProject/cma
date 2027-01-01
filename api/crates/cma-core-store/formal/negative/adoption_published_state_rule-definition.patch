@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/adoption_witness/rules_spec.rs
++++ b/src/agent_worker_transaction/adoption_witness/rules_spec.rs
+@@ -177,3 +177,3 @@
+ pub open spec fn adoption_published_state_rule(state: State, next: Option<State>) -> bool {
+-    if state is Admitted { next == Some(State::Published) } else { next is None }
++    if state is Admitted { next == Some(State::Published) } else { true }
+ }
