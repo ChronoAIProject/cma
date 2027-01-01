@@ -9,7 +9,6 @@ use super::native_home_store_policy::{
     native_home_absence_step, native_home_members_absent, native_home_resource_is_sandbox,
     NamedHomeProgress, NamedHomeStage,
 };
-use crate::agent_sandbox::lifecycle::LifecycleError;
 use crate::connection::read_discovery;
 
 // formal: blocked — Verify the original Kubernetes discovery group and Sandbox resource. | Kubernetes discovery and the existing silent-request retry | Read the version first and accept only the exact resource under the same API group. | native_home_store::native_home_discovery_requires_the_sandbox_resource
@@ -89,15 +88,15 @@ pub async fn confirm_home_descendants_absent<'a, E, Member, ObserveVolumes>(
     member_name: impl FnOnce() -> Result<&'a str, E>,
     members: impl Future<Output = Result<Vec<Member>, E>>,
     observe_volumes: impl FnOnce(&'a str) -> ObserveVolumes,
+    unavailable: impl FnOnce(&'static str) -> E,
 ) -> Result<(), E>
 where
-    E: From<LifecycleError>,
     ObserveVolumes: Future<Output = Result<(), E>>,
 {
     home_absence.await?;
     let name = member_name()?;
     if !native_home_members_absent(members.await?.len()) {
-        return Err(LifecycleError::Unavailable("native allocation still has a Sandbox").into());
+        return Err(unavailable("native allocation still has a Sandbox"));
     }
     observe_volumes(name).await
 }

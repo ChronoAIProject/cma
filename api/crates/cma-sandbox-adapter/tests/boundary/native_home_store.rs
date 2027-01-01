@@ -230,10 +230,13 @@ async fn native_home_absence_stops_at_the_first_survivor() {
 
 #[tokio::test]
 async fn home_descendant_reads_stop_after_first_refusal_or_survivor() {
-    use cma_sandbox_adapter::{
-        lifecycle::LifecycleError, native_home_store::confirm_home_descendants_absent,
-    };
+    use cma_sandbox_adapter::native_home_store::confirm_home_descendants_absent;
     use std::cell::RefCell;
+
+    enum ObservationError {
+        Rejected(&'static str),
+        Unavailable(&'static str),
+    }
 
     let calls = RefCell::new(Vec::new());
     for (first, member_count, stop_at) in [
@@ -252,7 +255,7 @@ async fn home_descendant_reads_stop_after_first_refusal_or_survivor() {
         let check = |name| {
             calls.borrow_mut().push(name);
             if first == Some(name) {
-                Err(LifecycleError::Rejected(name))
+                Err(ObservationError::Rejected(name))
             } else {
                 Ok(())
             }
@@ -265,16 +268,17 @@ async fn home_descendant_reads_stop_after_first_refusal_or_survivor() {
                 assert_eq!(name, "original");
                 check("volumes")
             },
+            ObservationError::Unavailable,
         )
         .await;
         assert_eq!(*calls.borrow(), stop_at);
         match (first, member_count) {
             (Some(stage), _) => assert!(
-                matches!(result, Err(LifecycleError::Rejected(message)) if message == stage)
+                matches!(result, Err(ObservationError::Rejected(message)) if message == stage)
             ),
             (None, 1) => assert!(matches!(
                 result,
-                Err(LifecycleError::Unavailable(
+                Err(ObservationError::Unavailable(
                     "native allocation still has a Sandbox"
                 ))
             )),

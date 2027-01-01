@@ -151,6 +151,7 @@ impl HomeVolumeStore for NativeHomeVolumes {
                 self.pools
                     .prove_retirement_volumes_absent(name, &origin.sandbox_uid, home)
             },
+            unavailable,
         )
         .await
     }
