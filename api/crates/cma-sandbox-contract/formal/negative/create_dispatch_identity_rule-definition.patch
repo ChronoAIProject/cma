@@ -1,0 +1,7 @@
+--- a/src/create_allocation_spec.rs
++++ b/src/create_allocation_spec.rs
+@@ -8,3 +8,3 @@
+ ) -> bool {
+-    admitted_sandbox_id@ == sandbox_id@ && admitted_generation == runtime_generation
++    admitted_generation == runtime_generation
+ }

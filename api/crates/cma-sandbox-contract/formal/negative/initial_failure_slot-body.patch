@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/decision_rules.rs
++++ b/src/owner_protocol/decision_rules.rs
+@@ -56,3 +56,3 @@
+ pub fn may_record_first<T>(current: Option<&T>) -> bool {
+-    current.is_none()
++    current.is_some()
+ }

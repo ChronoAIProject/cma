@@ -4,17 +4,17 @@ use serde_json::{json, Value};
 
 fn original(store: &PersistentHomeVolumes) -> HomeProvisionReceipt {
     let claim = claim("11", "original-claim-uid");
-    HomeProvisionReceipt {
-        provider_scope: store.allocation_scope().unwrap(),
-        home: HomeVolumeAttachment {
+    HomeProvisionReceipt::new(
+        store.allocation_scope().unwrap(),
+        HomeVolumeAttachment {
             request: request(),
             receipt: identity::validate_claim("cma-test", "deployment", &request(), &claim)
                 .unwrap(),
         },
-        operation_id: "original-create".into(),
-        creation_resource_version: "11".into(),
-        creation_response_sha256: crate::provider_request_digest(&claim).unwrap(),
-    }
+        "original-create".into(),
+        "11".into(),
+        crate::provider_request_digest(&claim).unwrap(),
+    )
 }
 
 #[tokio::test]
@@ -39,7 +39,7 @@ async fn original_home_creation_requires_actual_post_acknowledgement() {
         proof.provider_scope(),
         &fixture.store.allocation_scope().unwrap()
     );
-    assert_eq!(proof.creation_resource_version, "11");
+    assert_eq!(proof.creation_resource_version(), "11");
     let requests = fixture.finish().await;
     assert!(requests[2].starts_with("POST /api/v1/namespaces/cma-test/persistentvolumeclaims"));
     for replies in [
@@ -109,7 +109,7 @@ async fn original_home_delete_ack_and_claim_absence_use_only_namespaced_pvc_auth
     finality.validate().unwrap();
     assert_eq!(finality.delete_receipt(), ack);
     assert_eq!(
-        finality.cleanup_scope,
+        finality.cleanup_scope(),
         crate::HomeCleanupScope::NamespacedClaim
     );
     let serialized = serde_json::to_value(&finality).unwrap();
@@ -137,9 +137,10 @@ async fn original_home_delete_ack_and_claim_absence_use_only_namespaced_pvc_auth
 async fn original_home_delete_refuses_foreign_scope_or_invalid_operation_before_io() {
     let fixture = serve(Vec::new()).await;
     let original = original(&fixture.store);
-    let mut foreign = original.clone();
-    foreign.provider_scope = crate::HomeVolumeScope::from_authority("direct-pvc", &["foreign"])
-        .unwrap();
+    let mut foreign = serde_json::to_value(&original).unwrap();
+    foreign["provider_scope"] =
+        json!(crate::HomeVolumeScope::from_authority("direct-pvc", &["foreign"]).unwrap());
+    let foreign: HomeProvisionReceipt = serde_json::from_value(foreign).unwrap();
     foreign.validate().unwrap();
     for (pin, operation_id) in [(&original, " leading-space"), (&foreign, "delete-original-home")] {
         assert!(matches!(
@@ -193,12 +194,12 @@ async fn original_home_foreign_uid_absent_before_ack_and_lost_delete_ack_remain_
     }
     for response in [row(claim("14", "replacement-claim-uid")), status(403)] {
         let fixture = serve(vec![response]).await;
-        let ack = crate::HomeDeleteReceipt {
-            original: original(&fixture.store),
-            operation_id: "delete-original-home".into(),
-            resource_version: "12".into(),
-            response_sha256: "a".repeat(64),
-        };
+        let ack = crate::HomeDeleteReceipt::new(
+            original(&fixture.store),
+            "delete-original-home".into(),
+            "12".into(),
+            "a".repeat(64),
+        );
         assert!(fixture.store.observe_home_finality(&ack).await.is_err());
         fixture.finish().await;
     }

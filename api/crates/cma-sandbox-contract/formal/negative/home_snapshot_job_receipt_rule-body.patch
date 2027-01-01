@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_job/checks.rs
++++ b/src/home_snapshot_job/checks.rs
+@@ -20,3 +20,3 @@
+     if digest != expected {
+-        return false;
++        return true;
+     }

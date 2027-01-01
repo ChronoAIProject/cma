@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 
+mod provision;
 mod state;
+
+pub use provision::{RuntimeAdoptionRequest, RuntimeProvisionRequest, SandboxSpec};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]

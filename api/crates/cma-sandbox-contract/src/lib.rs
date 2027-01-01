@@ -11,6 +11,7 @@ pub mod agent_sandbox {
     pub mod model_pod_binding;
 }
 pub mod agent_provider;
+pub mod assigned_home;
 pub mod binding_diagnostics;
 #[cfg(test)]
 mod allocation_probe;
@@ -45,11 +46,17 @@ pub mod file_receiver_retry;
 pub mod file_receiver_retry_rules;
 pub mod home_finality;
 pub mod home_snapshot_job;
+pub mod home_inventory;
+pub mod home_routing;
+pub mod home_snapshot;
+pub mod home_snapshot_view;
+pub mod home_volume;
 pub mod ingress_budget;
 pub mod native_authority;
 pub mod owner_protocol;
 pub mod provider_finality;
 pub mod provider_selection;
+pub mod receiver_failure;
 pub mod receiver_settlement;
 pub mod released_runtime;
 pub mod revive_receiver;

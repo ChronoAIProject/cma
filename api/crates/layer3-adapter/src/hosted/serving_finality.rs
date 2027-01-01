@@ -11,7 +11,7 @@ impl HostedAdapter {
         hosted_finality::finalize(
             operation_id,
             self.backend.finalize_runtime(original, operation_id),
-            |receipt| receipt.validate(),
+            |receipt| receipt.validate().map_err(Into::into),
             |receipt| receipt.original() == original,
             |receipt| receipt.delete_operation_id(),
             async {

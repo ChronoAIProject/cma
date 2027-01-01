@@ -1,0 +1,9 @@
+--- a/src/home_routing_spec.rs
++++ b/src/home_routing_spec.rs
+@@ -151,4 +151,4 @@
+     } else {
+-        (result == Ok(false) && same_request.ensures((), false))
+-            || (same_request.ensures((), true) && same_reference.ensures((), result))
++        (result == Ok(false) && same_request.ensures((), true))
++            || (same_request.ensures((), false) && same_reference.ensures((), result))
+     }

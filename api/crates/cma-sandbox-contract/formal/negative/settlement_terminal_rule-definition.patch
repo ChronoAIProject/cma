@@ -1,0 +1,7 @@
+--- a/src/receiver_settlement/classification_spec.rs
++++ b/src/receiver_settlement/classification_spec.rs
+@@ -31,3 +31,3 @@
+     &&& (retained.is_none() <==> failure is Deadline || failure is Unavailable)
+-    &&& (retained.is_some() ==> retained.unwrap() == failure)
++    &&& true
+ }

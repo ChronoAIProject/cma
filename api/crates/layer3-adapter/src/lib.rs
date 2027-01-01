@@ -104,6 +104,7 @@ pub mod kube_requests {
 }
 use cma_runtime_wire::prepared_agent_status;
 use cma_runtime_wire::prompt_identity;
+#[path = "provider_receipt_exports.rs"]
 mod provider_finality;
 pub mod recovery_diagnostics;
 mod released_runtime;
@@ -142,6 +143,7 @@ pub mod workspace_prepare_observation {
         initialize_rpc, inspection, invalid_receipt, native_transport,
     };
 }
+#[path = "workspace_removal_compat.rs"]
 mod workspace_removal;
 
 pub use cma_sandbox_contract::DesktopFrame;

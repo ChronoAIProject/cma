@@ -1,0 +1,7 @@
+--- a/src/home_routing.rs
++++ b/src/home_routing.rs
+@@ -132,3 +132,3 @@
+ ) -> Result<(), &'static str> {
+-    if same_delete() {
++    if !same_delete() {
+         Ok(())

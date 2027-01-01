@@ -1,0 +1,7 @@
+--- a/src/workspace_removal/validation_spec.rs
++++ b/src/workspace_removal/validation_spec.rs
+@@ -45,3 +45,3 @@
+ pub open spec fn removal_receipt_rule(observed: (&str, &str, &str), expected: (&str, &str, &str)) -> bool {
+-    observed.0@ == expected.0@ && observed.1@ == expected.1@ && observed.2@ == expected.2@
++    observed.0@ == expected.0@ && observed.1@ == expected.1@ && true
+ }

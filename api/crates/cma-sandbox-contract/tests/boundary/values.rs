@@ -1,14 +1,15 @@
+use cma_runtime_wire::provider_finality::provider_request_digest;
 use cma_sandbox_contract::{
     agent_sandbox::model_pod_binding::PodBinding,
     conversation_observation::{ConversationDescriptionSource, ConversationMetadata},
-    create_allocation::{AllocationObject, AllocationResource, CreateAllocation},
+    create_allocation::{AllocationObject, AllocationPost, AllocationResource, CreateAllocation},
     file_read_diagnostics::TransportPhase,
     home_finality::HomeCleanupScope,
     home_snapshot_job::HomeSnapshotExportJobPhase,
     released_runtime::StaleReleasedRuntime,
     runtime::{
-        RuntimeLifecycle, RuntimeObservation, RuntimeTransitionAction, RuntimeTransitionPermit,
-        SandboxCapacity,
+        RuntimeAdoptionRequest, RuntimeLifecycle, RuntimeObservation, RuntimeProvisionRequest,
+        RuntimeTransitionAction, RuntimeTransitionPermit, SandboxCapacity, SandboxSpec,
     },
     runtime_recovery::{RecoveryConversation, RecoveryConversationHistory},
     runtime_startup_policy::RetainedStartupPolicyPredecessor,
@@ -84,6 +85,50 @@ fn allocation_values_pin_json_fields_and_tags() {
     assert_json(AllocationResource::Sandbox, r#""sandbox""#);
     assert_json(AllocationResource::Claim, r#""claim""#);
     assert!(serde_json::from_str::<AllocationResource>(r#""Sandbox""#).is_err());
+}
+
+#[test]
+fn allocation_post_keeps_its_stored_shape_and_provider_marker() {
+    let allocation = r#"{"sandbox_id":"sandbox-fixture","allocation_id":"allocation-fixture","operation_id":"op-fixture","originating_fence":9,"runtime_generation":11}"#;
+    let scope = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    for (resource, tag, marker) in [
+        (
+            AllocationResource::Sandbox,
+            "sandbox",
+            "fc2f3187a36216766a80b8f99803ac9932e870a6b63bd86c714115a45550b22a",
+        ),
+        (
+            AllocationResource::Claim,
+            "claim",
+            "5199dc50b0b96942244fcd8b0f8cc00bed347a05a3902597fd7fc2802e7b97d9",
+        ),
+    ] {
+        let post = AllocationPost {
+            allocation: serde_json::from_str(allocation).unwrap(),
+            scope: serde_json::from_value(json!(scope)).unwrap(),
+            namespace: "fixture-namespace".into(),
+            resource,
+            name: "fixture-object".into(),
+            request_digest: "fixture-request-digest".into(),
+        };
+        let literal = format!(
+            r#"{{"allocation":{allocation},"scope":"{scope}","namespace":"fixture-namespace","resource":"{tag}","name":"fixture-object","request_digest":"fixture-request-digest"}}"#,
+        );
+        assert_eq!(provider_request_digest(&post).unwrap(), marker);
+        assert_json(post, &literal);
+        reject_field_changes::<AllocationPost>(
+            &literal,
+            &[
+                "allocation",
+                "scope",
+                "namespace",
+                "resource",
+                "name",
+                "request_digest",
+            ],
+            true,
+        );
+    }
 }
 
 #[test]
@@ -228,6 +273,55 @@ fn runtime_values_pin_capacity_defaults_and_retained_permits() {
             "runtime_contract",
             "lifecycle",
         ],
+        true,
+    );
+}
+
+#[test]
+fn provisioning_and_adoption_keep_recorded_fields_and_omit_request_local_authority() {
+    type Provision = RuntimeProvisionRequest<String, u64>;
+    let spec = SandboxSpec {
+        sandbox_id: "sandbox-example".into(),
+        home_volume: Some(Box::new("home-example".to_owned())),
+        ..SandboxSpec::default()
+    };
+    let expected_spec = concat!(
+        r#"{"sandbox_id":"sandbox-example","capacity":{"cpu_millis":1000,"memory_mib":1024},"#,
+        r#""environment":{},"reaches":[],"own_credential":false,"home_directory":"/home/cma","#,
+        r#""supervisor_program":"/usr/local/bin/layer4-runtime","home_volume":"home-example"}"#,
+    );
+    assert_json(spec.clone(), expected_spec);
+    let expected_provision = format!(
+        r#"{{"native_allocation_key":"allocation-example","generation":4,"spec":{expected_spec}}}"#,
+    );
+    let persisted =
+        Provision::new(4, spec.clone()).with_native_allocation_key("allocation-example".into());
+    assert_json(persisted.clone(), &expected_provision);
+    let mut effective = persisted.with_released(37);
+    effective.funded_until = Some(71);
+    effective.native_canary_image = Some(cma_runtime_wire::runtime::RuntimeImage {
+        uri: "runtime-example".into(),
+        labels: BTreeMap::new(),
+    });
+    assert_eq!(effective.released, Some(37));
+    assert_eq!(
+        serde_json::to_string(&effective).unwrap(),
+        expected_provision
+    );
+    reject_field_changes::<Provision>(&expected_provision, &["generation", "spec"], true);
+
+    let expected_adoption = format!(
+        r#"{{"generation":4,"handle":"runtime-example","spec":{expected_spec},"expected_image":"image-example"}}"#,
+    );
+    let adoption = RuntimeAdoptionRequest::new(4, String::from("runtime-example"), spec);
+    assert_eq!(adoption.expected_image, None);
+    assert_json(
+        adoption.with_expected_image("image-example"),
+        &expected_adoption,
+    );
+    reject_field_changes::<RuntimeAdoptionRequest<String, String>>(
+        &expected_adoption,
+        &["generation", "handle", "spec"],
         true,
     );
 }

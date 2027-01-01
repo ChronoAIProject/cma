@@ -1,0 +1,8 @@
+--- a/src/workspace_removal/validation_spec.rs
++++ b/src/workspace_removal/validation_spec.rs
+@@ -54,4 +54,3 @@
+ ) -> bool {
+-    workspace_writer_rule(observed_writer, expected_writer)
+-        && removal_receipt_rule(observed_receipt, expected_receipt)
++    removal_receipt_rule(observed_receipt, expected_receipt)
+ }

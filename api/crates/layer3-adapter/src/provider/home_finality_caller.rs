@@ -37,12 +37,12 @@ impl PersistentHomeVolumes {
             }
             HomeDeleteRequestError::Digest(error) => error.into(),
         })?;
-        let receipt = HomeDeleteReceipt {
-            original: original.clone(),
-            operation_id: operation_id.to_owned(),
-            resource_version: acknowledgement.resource_version,
-            response_sha256: acknowledgement.response_sha256,
-        };
+        let receipt = HomeDeleteReceipt::new(
+            original.clone(),
+            operation_id.to_owned(),
+            acknowledgement.resource_version,
+            acknowledgement.response_sha256,
+        );
         receipt.validate()?;
         Ok(receipt)
     }
@@ -54,12 +54,12 @@ impl PersistentHomeVolumes {
     ) -> Result<HomeFinalityReceipt> {
         delete.validate()?;
         if !home_finality_scope(
-            delete.original.provider_scope().as_str(),
+            delete.original().provider_scope().as_str(),
             self.provider.scope().as_str(),
         ) {
             return Err(invalid());
         }
-        let home = delete.original.home();
+        let home = delete.original().home();
         // Existing or rebound names remain held. An authorized namespaced GET
         // must observe absence after the persisted original delete acknowledgement.
         if !home_claim_absence(self.read(&home.request).await)? {
@@ -67,11 +67,11 @@ impl PersistentHomeVolumes {
                 "original home claim deletion is pending".into(),
             ));
         }
-        let receipt = HomeFinalityReceipt {
-            delete: delete.clone(),
-            claim_absence_observation_sha256: HomeFinalityReceipt::absence_digest(delete)?,
-            cleanup_scope: HomeCleanupScope::NamespacedClaim,
-        };
+        let receipt = HomeFinalityReceipt::new(
+            delete.clone(),
+            HomeFinalityReceipt::absence_digest(delete)?,
+            HomeCleanupScope::NamespacedClaim,
+        );
         receipt.validate()?;
         Ok(receipt)
     }
