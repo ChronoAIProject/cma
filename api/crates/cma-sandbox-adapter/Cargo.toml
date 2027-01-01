@@ -1223,6 +1223,27 @@ items = [
     "hosted_backend_policy::stop_receipt",
     "hosted_backend_policy::scoped_home_routes_missing",
     "hosted_backend_policy::funded_deadline",
+    "hosted_backend_policy::idle_bootstrap_proof_matches",
+    "hosted_backend_policy::nonexecuting_proof_matches",
+    "hosted_backend_policy::IdleBootstrapView",
+    "hosted_backend_policy::IdleBootstrapView::version",
+    "hosted_backend_policy::IdleBootstrapView::pid_start_ticks",
+    "hosted_backend_policy::IdleBootstrapView::binary_sha256",
+    "hosted_backend_policy::IdleBootstrapView::process_sha256",
+    "hosted_backend_policy::NonexecutingProofView",
+    "hosted_backend_policy::NonexecutingProofView::version",
+    "hosted_backend_policy::NonexecutingProofView::idle_bootstrap",
+    "hosted_backend_policy::NonexecutingProofView::handle",
+    "hosted_backend_policy::NonexecutingProofView::request_sha256",
+    "hosted_backend_policy::NonexecutingProofView::home_identity",
+    "hosted_backend_policy::NonexecutingProofView::sandbox_generation",
+    "hosted_backend_policy::NonexecutingProofView::sandbox_resource_version",
+    "hosted_backend_policy::NonexecutingProofView::pod_name",
+    "hosted_backend_policy::NonexecutingProofView::pod_uid",
+    "hosted_backend_policy::NonexecutingProofView::pod_resource_version",
+    "hosted_backend_policy::NonexecutingProofView::runtime_container_id",
+    "hosted_backend_policy::NonexecutingProofView::runtime_restart_count",
+    "hosted_backend_policy::NonexecutingProofView::state_sha256",
 ]
 
 [[package.metadata.cma.does]]
@@ -1316,6 +1337,15 @@ items = [
     "deployment_metadata_policy",
     "deployment_metadata_policy::metadata_text_valid",
     "deployment_metadata_policy::metadata_generation",
+    "deployment_metadata_policy::absolute_deployment_path",
+    "deployment_metadata_policy::deployment_spec_admission",
+    "deployment_metadata_policy::fingerprint_metadata_included",
+    "deployment_metadata_policy::image_identity_matches",
+    "deployment_metadata_policy::DeploymentSpecAdmission",
+    "deployment_metadata_policy::DeploymentSpecAdmission::InvalidSandbox",
+    "deployment_metadata_policy::DeploymentSpecAdmission::InvalidCapacity",
+    "deployment_metadata_policy::DeploymentSpecAdmission::InvalidPaths",
+    "deployment_metadata_policy::DeploymentSpecAdmission::Accepted",
 ]
 
 [[package.metadata.cma.does]]
