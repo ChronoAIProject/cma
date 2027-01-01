@@ -27,12 +27,13 @@ use super::{
         cold_home_guarded_pool, cold_home_machine_lane, cold_home_needs_reservation,
         cold_home_next, cold_home_pool_fallback, cold_home_pool_recovery, cold_home_readback,
         cold_home_recover_pool, cold_home_release_guard, cold_home_reservation,
-        cold_home_runtime_evidence, cold_home_scope_result, cold_home_warm_pool,
-        confirm_cold_home_dispatch, prepare_cold_home_runtime, retain_home_observation,
-        select_cold_home_journal, write_cold_home_progress, ColdHomeAdoption, ColdHomeAdvance,
-        ColdHomeExecution, ColdHomeNext, ColdHomePoolReadback, ColdHomePoolRecovery,
-        ColdHomePoolSelection, ColdHomePreparation, ColdHomeReleaseStage, ColdHomeReservation,
-        ColdHomeRuntimeRefusal, ColdHomeWrite, ColdHomeWriteRefusal,
+        cold_home_runtime_dispatch, cold_home_runtime_evidence, cold_home_scope_result,
+        cold_home_warm_pool, confirm_cold_home_dispatch, prepare_cold_home_runtime,
+        retain_home_observation, select_cold_home_journal, write_cold_home_progress,
+        ColdHomeAdoption, ColdHomeAdvance, ColdHomeExecution, ColdHomeNext, ColdHomePoolReadback,
+        ColdHomePoolRecovery, ColdHomePoolSelection, ColdHomePreparation, ColdHomeReleaseStage,
+        ColdHomeReservation, ColdHomeRuntimeDispatch, ColdHomeRuntimeRefusal, ColdHomeWrite,
+        ColdHomeWriteRefusal,
     },
     retry::{initial_home_recheck_enabled, initial_native_retry_class},
     retry_rules::relative_create_retry,
@@ -165,7 +166,10 @@ pub async fn bind_cold_runtime(
         confirm_cold_home_dispatch(try_journal, port.begin_journaled(), port.begin_plain())
             .await
             .map_err(|refusal| cold_home_refusal(port, refusal))?;
-    if journaled {
+    if matches!(
+        cold_home_runtime_dispatch(journaled),
+        ColdHomeRuntimeDispatch::Journaled
+    ) {
         let (allocation, journal) = port.journal()?;
         return layer3_adapter::create_allocation::with_allocation_dispatch(
             allocation,
@@ -190,7 +194,7 @@ pub async fn bind_cold_runtime(
     .map(Some)
 }
 
-// formal: open — Finish the parent recorder and qualify the remaining scope and custody joins. | cold_home_runtime_dispatch
+// formal: blocked — Apply the original Home admission, publication and retry decisions before provisioning its bound runtime. | Store, provider, funding and clock effects | cold_home_needs_reservation, cold_home_reservation, cold_home_pool_recovery, cold_home_release_guard, cold_home_adoption, cold_home_pool_fallback, cold_home_next, cold_home_scope_result, cold_home_advance, relative_create_retry, home_observation_matches, cold_home_runtime_dispatch | home_worker::cold_home_entry_keeps_the_selected_admission_order
 async fn bind_dispatched_cold_runtime(
     port: &impl ColdHomePort,
     mut parent: Sandbox,
