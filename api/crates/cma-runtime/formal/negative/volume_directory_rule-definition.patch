@@ -1,0 +1,7 @@
+--- a/src/skill_custody_spec.rs
++++ b/src/skill_custody_spec.rs
+@@ -8,3 +8,3 @@
+ pub open spec fn volume_directory_rule(root_dir: bool, entry_dir: bool, root_dev: u64, entry_dev: u64, result: bool) -> bool {
+-    result <==> (root_dev == entry_dev && root_dir && entry_dir)
++    result ==> (root_dev == entry_dev && root_dir && entry_dir)
+ }

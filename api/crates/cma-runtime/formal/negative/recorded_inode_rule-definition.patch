@@ -1,0 +1,7 @@
+--- a/src/skill_custody_spec.rs
++++ b/src/skill_custody_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn recorded_inode_rule(saved: u64, current: u64, result: bool) -> bool {
+-    result <==> current == saved
++    result ==> current == saved
+ }

@@ -71,6 +71,39 @@ pub(super) struct Record {
 }
 
 impl Record {
+    // formal: no decision — Borrow stored fields with the journal state number.
+    fn replay_view(&self) -> cma_runtime::mutation_receipt::RecordView<'_> {
+        cma_runtime::mutation_receipt::RecordView {
+            version: self.version,
+            sandbox_id: &self.sandbox_id,
+            runtime_generation: self.runtime_generation,
+            operation_id: &self.operation_id,
+            request_sha256: &self.request_sha256,
+            payload_sha256: &self.payload_sha256,
+            status: cma_runtime::mutation_receipt::journal_state(projected_status(self.status)),
+            failure: self
+                .failure
+                .as_ref()
+                .map(|f| (f.code.as_str(), f.detail.as_str(), f.retryable)),
+        }
+    }
+
+    // formal: core — Compare the wire request and JSON exactly, including the complete Skill payload. | mutation_receipt::same_record
+    pub(crate) fn matches_terminal(&self, next: &Self) -> bool {
+        use cma_runtime::mutation_subject::same_ordinary_mutation_subject;
+        cma_runtime::mutation_receipt::same_record(self.replay_view(), next.replay_view())
+            && self.receipt == next.receipt
+            && match (&self.subject, &next.subject) {
+                (
+                    Subject::InstallAgentSkill { request: a },
+                    Subject::InstallAgentSkill { request: b },
+                ) => a == b,
+                _ => {
+                    same_ordinary_mutation_subject(self.subject.observed(), next.subject.observed())
+                }
+            }
+    }
+
     pub(crate) fn operation(&self) -> Operation {
         Operation {
             operation_id: self.operation_id.clone(),

@@ -29,6 +29,8 @@ mod journal_receipt_client;
 
 #[path = "skill_install_policy_client.rs"]
 mod skill_install_policy_client;
+mod skill_custody_client;
+mod mutation_receipt_client;
 verus! {
     pub fn check_stored_fence(stored: Option<&[u8]>) {
         let value = read_stored_fence(stored);

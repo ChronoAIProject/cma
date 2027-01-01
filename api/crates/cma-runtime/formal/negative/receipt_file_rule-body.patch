@@ -1,0 +1,7 @@
+--- a/src/skill_custody.rs
++++ b/src/skill_custody.rs
+@@ -75,3 +75,3 @@
+ pub fn receipt_file(regular: bool, links: u64, length: u64) -> bool {
+-    regular && links == 1 && length <= 4096
++    regular && length <= 4096
+ }

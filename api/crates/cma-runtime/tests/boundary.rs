@@ -1896,3 +1896,7 @@ fn archive_output_contract() {
 mod journal_operation;
 #[path = "boundary/journal_receipt.rs"]
 mod journal_receipt;
+#[path = "boundary/skill_custody.rs"]
+mod skill_custody;
+#[path = "boundary/mutation_receipt.rs"]
+mod mutation_receipt;

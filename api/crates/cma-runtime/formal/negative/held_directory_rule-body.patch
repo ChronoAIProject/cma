@@ -1,0 +1,7 @@
+--- a/src/skill_custody.rs
++++ b/src/skill_custody.rs
+@@ -23,3 +23,3 @@
+ pub fn held_directory(current: (u64, u64), held: (u64, u64)) -> bool {
+-    current.0 == held.0 && current.1 == held.1
++    current.1 == held.1
+ }

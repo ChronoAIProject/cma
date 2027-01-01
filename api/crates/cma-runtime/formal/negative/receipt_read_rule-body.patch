@@ -1,0 +1,7 @@
+--- a/src/skill_custody.rs
++++ b/src/skill_custody.rs
+@@ -80,3 +80,3 @@
+ pub fn receipt_read(length: usize) -> bool {
+-    length <= 4096
++    length < 4096
+ }

@@ -1,0 +1,7 @@
+--- a/src/skill_custody.rs
++++ b/src/skill_custody.rs
+@@ -85,3 +85,3 @@
+ pub fn missing_entry(code: &str) -> bool {
+-    code == "file_not_found"
++    code != "file_not_found"
+ }

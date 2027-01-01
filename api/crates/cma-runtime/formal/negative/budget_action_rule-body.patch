@@ -1,0 +1,7 @@
+--- a/src/mutation_receipt.rs
++++ b/src/mutation_receipt.rs
+@@ -167,3 +167,3 @@
+ pub fn budget_action(version: i64, finishing: Option<bool>) -> BudgetAction {
+-    if version == 2 {
++    if version <= 2 {
+         return BudgetAction::Historical;

@@ -1,0 +1,7 @@
+--- a/src/mutation_receipt_spec.rs
++++ b/src/mutation_receipt_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn retained_outcome_rule(state: i64, decoded: Option<i64>, result: bool) -> bool {
+-    result <==> (decoded is None || decoded == Some(state))
++    result ==> (decoded is None || decoded == Some(state))
+ }

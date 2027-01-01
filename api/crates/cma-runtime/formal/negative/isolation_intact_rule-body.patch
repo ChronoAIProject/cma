@@ -1,0 +1,7 @@
+--- a/src/skill_custody.rs
++++ b/src/skill_custody.rs
+@@ -30,3 +30,3 @@
+         Some(identity) => identity.0 == original.0 && identity.1 == original.1,
+-        None => false,
++        None => true,
+     }

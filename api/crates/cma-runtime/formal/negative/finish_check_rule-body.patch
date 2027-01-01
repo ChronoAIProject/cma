@@ -1,0 +1,7 @@
+--- a/src/mutation_receipt.rs
++++ b/src/mutation_receipt.rs
+@@ -77,3 +77,3 @@
+         | (Indeterminate(c, d), Indeterminate(n, t)) => {
+-            if c == n && d == t {
++            if c == n {
+                 ReplayCheck::Accept

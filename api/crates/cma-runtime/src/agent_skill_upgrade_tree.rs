@@ -8,6 +8,9 @@ use crate::{
     agent_filesystem::io as fd, agent_skill_install::rename_new_at, config::RuntimeConfig,
     failure::Result,
 };
+use cma_runtime::skill_custody::{
+    held_directory, missing_entry, receipt_file, receipt_read, same_device,
+};
 use cma_runtime_wire::agent::AgentSkill;
 use cma_runtime_wire::agent_skill_install::AgentSkillInstallReceipt;
 use sha2::{Digest as _, Sha256};
@@ -52,6 +55,7 @@ pub(super) fn receipt_matches(path: &Path, expected: &AgentSkillInstallReceipt) 
     Ok(read_receipt(&directory)?.as_ref() == Some(expected))
 }
 
+// formal: core — Read one receipt through a held descriptor and decode it after both size checks. | skill_custody::receipt_file
 pub(crate) fn read_receipt(directory: &File) -> Result<Option<AgentSkillInstallReceipt>> {
     let file = match crate::agent_attachment::open_at(
         directory,
@@ -64,12 +68,12 @@ pub(crate) fn read_receipt(directory: &File) -> Result<Option<AgentSkillInstallR
         Err(_) => return Err(conflict("invalid installation receipt")),
     };
     let metadata = file.metadata().map_err(io)?;
-    if !metadata.is_file() || metadata.nlink() != 1 || metadata.len() > 4096 {
+    if !receipt_file(metadata.is_file(), metadata.nlink(), metadata.len()) {
         return Err(conflict("invalid installation receipt"));
     }
     let mut bytes = Vec::new();
     file.take(4097).read_to_end(&mut bytes).map_err(io)?;
-    if bytes.len() > 4096 {
+    if !receipt_read(bytes.len()) {
         return Err(conflict("invalid installation receipt"));
     }
     serde_json::from_slice(&bytes)
@@ -77,13 +81,17 @@ pub(crate) fn read_receipt(directory: &File) -> Result<Option<AgentSkillInstallR
         .map_err(|_| conflict("invalid installation receipt"))
 }
 
+// formal: core — Read both descriptors and refuse any change of device or inode. | skill_custody::held_directory
 pub(crate) fn require_directory(current: &File, expected: &File) -> Result<()> {
-    if DirectoryIdentity::from_file(current)? != DirectoryIdentity::from_file(expected)? {
+    let DirectoryIdentity(current_device, current_inode) = DirectoryIdentity::from_file(current)?;
+    let DirectoryIdentity(held_device, held_inode) = DirectoryIdentity::from_file(expected)?;
+    if !held_directory((current_device, current_inode), (held_device, held_inode)) {
         return Err(conflict("skill directory custody changed"));
     }
     Ok(())
 }
 
+// formal: core — Open the named child and check both descriptor identities. | skill_custody::held_directory
 pub(crate) fn require_child(parent: &File, name: &str, expected: &File) -> Result<()> {
     require_directory(&child_directory(parent, name)?, expected)
 }
@@ -167,7 +175,10 @@ pub(crate) async fn install_staged_archive(
         let archive = child_directory(&scratch, "archive")?;
         // Only a same-filesystem rename can publish this inode on Home.
         // A cross-filesystem copy records the destination inode at allocation.
-        if archive.metadata().map_err(io)?.dev() == staged.metadata().map_err(io)?.dev() {
+        if same_device(
+            archive.metadata().map_err(io)?.dev(),
+            staged.metadata().map_err(io)?.dev(),
+        ) {
             reservation.remember_entry(entry, &archive)?;
         }
         let candidate = match rename_new_at(
@@ -418,7 +429,7 @@ pub(super) fn open_entry(parent: &File, name: &str) -> Result<Option<File>> {
             fd::open_at(parent, name, libc::O_RDONLY | libc::O_DIRECTORY, 0).map(Some)
         }
         Ok(_) => Ok(None),
-        Err(error) if error.code == "file_not_found" => Ok(None),
+        Err(error) if missing_entry(&error.code) => Ok(None),
         Err(error) => Err(error),
     }
 }

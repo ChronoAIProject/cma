@@ -1,0 +1,9 @@
+--- a/src/mutation_receipt_spec.rs
++++ b/src/mutation_receipt_spec.rs
+@@ -59,4 +59,4 @@
+     &&& (result is ComparePrior <==> state != 1)
+-    &&& (result is Persist <==> state == 1 && !ranked)
+-    &&& (result is RankAndEvict <==> ranked && !restore)
++    &&& (result is Persist <==> state == 1 && !restore && !(ranked && result is RankAndEvict))
++    &&& (result is RankAndEvict ==> ranked && !restore)
+     &&& (result is RankUnblockAndEvict <==> restore)

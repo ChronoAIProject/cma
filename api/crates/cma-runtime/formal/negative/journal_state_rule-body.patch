@@ -1,0 +1,7 @@
+--- a/src/mutation_receipt.rs
++++ b/src/mutation_receipt.rs
+@@ -30,3 +30,3 @@
+     match status {
+-        JournalStatus::Started => 1,
++        JournalStatus::Started => 0,
+         JournalStatus::Completed => 2,

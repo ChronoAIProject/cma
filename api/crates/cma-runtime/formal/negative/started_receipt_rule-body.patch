@@ -1,0 +1,7 @@
+--- a/src/mutation_receipt.rs
++++ b/src/mutation_receipt.rs
+@@ -90,3 +90,3 @@
+ pub fn started_receipt(state: i64) -> bool {
+-    state == 1
++    state != 0
+ }

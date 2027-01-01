@@ -1,3 +1,5 @@
+use cma_runtime::admission::JournalStatus;
+use cma_runtime::mutation_receipt::{self as receipt, Outcome, ReplayCheck};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
@@ -20,6 +22,7 @@ pub(super) fn scope(config: &RuntimeConfig, operation: &Operation) -> [u8; 8] {
         .to_be_bytes()
 }
 
+// formal: core — Read before insertion and bound the encoded identity before reserving a scope row. | mutation_receipt::fits_column
 pub(super) fn reserve(
     db: &Connection,
     config: &RuntimeConfig,
@@ -29,7 +32,7 @@ pub(super) fn reserve(
         return Ok(false);
     }
     let identity = serde_json::to_vec(operation).map_err(|_| invalid())?;
-    if identity.len() > 65536 {
+    if !receipt::fits_column(receipt::Encoded::Identity, identity.len()) {
         return Err(invalid());
     }
     let scope = scope(config, operation);
@@ -47,6 +50,7 @@ pub(super) struct Stored {
     normal: bool,
 }
 
+// formal: core — Decode the bounded Serde identity and require the exact ID and scope before loading its record. | mutation_receipt::indexed_operation_key
 pub(super) fn load_id(
     db: &Connection,
     config: &RuntimeConfig,
@@ -64,17 +68,23 @@ pub(super) fn load_id(
     let Some(identity) = identity else {
         return Ok(None);
     };
-    if identity.len() > 65536 {
+    if !receipt::fits_column(receipt::Encoded::Identity, identity.len()) {
         return Err(invalid());
     }
     let operation: Operation = serde_json::from_slice(&identity).map_err(|_| invalid())?;
-    if operation.operation_id != operation_id || scope(config, &operation) != *generation_scope {
+    if !receipt::indexed_operation_key(
+        &operation.operation_id,
+        operation_id,
+        u64::from_be_bytes(scope(config, &operation)),
+        u64::from_be_bytes(*generation_scope),
+    ) {
         return Err(invalid());
     }
     let record = load(db, config, &operation)?.and_then(|stored| stored.record);
     Ok(Some(record.ok_or_else(invalid)?))
 }
 
+// formal: core — Decode the admitted operation and its record, check domain identity and compare the exact SQLite status. | mutation_receipt::stored_status
 pub(super) fn load(
     db: &Connection,
     config: &RuntimeConfig,
@@ -92,7 +102,7 @@ pub(super) fn load(
     let Some((identity, status, normal, bytes)) = row else {
         return Ok(None);
     };
-    if identity.len() > 65536 {
+    if !receipt::fits_column(receipt::Encoded::Identity, identity.len()) {
         return Err(invalid());
     }
     let stored: Operation = serde_json::from_slice(&identity).map_err(|_| invalid())?;
@@ -105,10 +115,11 @@ pub(super) fn load(
     let record = bytes.map(|b| Record::decode(&b, config)).transpose()?;
     if let Some(record) = &record {
         record.exact(operation)?;
-        if status != status_number(record.status()) {
-            return Err(invalid());
-        }
-    } else if status != 0 {
+    }
+    if !receipt::stored_status(
+        status,
+        record.as_ref().map(|record| status_number(record.status())),
+    ) {
         return Err(invalid());
     }
     Ok(Some(Stored { record, normal }))
@@ -145,16 +156,18 @@ pub(super) fn begin(
     })
 }
 
+// formal: core — Validate the typed record, compare terminal fields and wire payloads or write status and process accounting in the transaction. | mutation_receipt::started_receipt
 pub(super) fn finish(db: &Connection, config: &RuntimeConfig, record: &Record) -> Result<()> {
     record.validate(config)?;
-    if record.status() == Status::Started {
+    let incoming = status_number(record.status());
+    if receipt::started_receipt(incoming) {
         return Err(invalid());
     }
     let operation = record.operation();
     let stored = load(db, config, &operation)?.ok_or_else(invalid)?;
     let prior = stored.record.ok_or_else(invalid)?;
-    if prior.status() != Status::Started {
-        return if prior == *record {
+    if !receipt::started_receipt(status_number(prior.status())) {
+        return if prior.matches_terminal(record) {
             Ok(())
         } else {
             Err(invalid())
@@ -164,7 +177,7 @@ pub(super) fn finish(db: &Connection, config: &RuntimeConfig, record: &Record) -
     db.execute(
         "UPDATE operations SET status=?,record=? WHERE scope=? AND operation_id=? AND status=1",
         params![
-            status_number(record.status()),
+            incoming,
             record.encode()?,
             scope.as_slice(),
             operation.operation_id
@@ -197,29 +210,34 @@ pub(crate) enum MutationOutcome {
 }
 
 impl MutationOutcome {
-    pub(super) fn state(&self) -> i64 {
+    // formal: no decision — Borrow the exact variant and error fields, keeping JSON and provenance in the owner.
+    fn view(&self) -> Outcome<'_> {
         match self {
-            Self::Completed { .. } => 2,
-            Self::Failed { .. } | Self::PreBindingRefused { .. } => 3,
-            Self::Indeterminate { .. } => 4,
+            Self::Completed { .. } => Outcome::Completed,
+            Self::Failed { code, detail } => Outcome::Failed(code, detail),
+            Self::PreBindingRefused { code, detail, .. } => {
+                Outcome::PreBindingRefused(code, detail)
+            }
+            Self::Indeterminate { code, detail } => Outcome::Indeterminate(code, detail),
         }
     }
 
+    // formal: core — Project the Serde variant and obtain the durable receipt state. | mutation_receipt::outcome_state
+    pub(super) fn state(&self) -> i64 {
+        receipt::outcome_state(self.view())
+    }
+
+    // formal: core — Compare opaque JSON receipts or retained provenance only for the selected replay case. | mutation_receipt::finish_check
     pub(super) fn matches_finish(&self, next: &Self) -> bool {
-        if self == next {
-            return true;
+        match receipt::finish_check(self.view(), next.view()) {
+            ReplayCheck::Accept => true,
+            ReplayCheck::Reject => false,
+            ReplayCheck::CompareReceipt => matches!((self, next),
+                (Self::Completed { receipt: a }, Self::Completed { receipt: b }) if a == b),
+            ReplayCheck::CompareProvenance => matches!((self, next),
+                (Self::PreBindingRefused { provenance: a, .. }, Self::PreBindingRefused { provenance: b, .. })
+                    if receipt::same_fence(a.view(), b.view())),
         }
-        matches!(
-            (self, next),
-            (
-                Self::PreBindingRefused {
-                    code: prior_code,
-                    detail: prior_detail,
-                    ..
-                },
-                Self::Failed { code, detail },
-            ) if prior_code == code && prior_detail == detail
-        )
     }
 
     pub(crate) fn into_result_parts(
@@ -233,18 +251,14 @@ impl MutationOutcome {
         }
     }
 
+    // formal: core — Use the JSON object tag, validate code and scalar count before provenance and bound the serialized envelope. | mutation_receipt::failure_fields
     pub(super) fn encode(&self) -> Result<Vec<u8>> {
         match self {
             Self::Completed { receipt } if !receipt.is_object() => return Err(invalid()),
             Self::Failed { code, detail }
             | Self::PreBindingRefused { code, detail, .. }
             | Self::Indeterminate { code, detail }
-                if code.is_empty()
-                    || code.len() > 128
-                    || detail.chars().count() > 1_024
-                    || !code
-                        .bytes()
-                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_') =>
+                if !receipt::failure_fields(code.as_bytes(), detail.chars().count()) =>
             {
                 return Err(invalid());
             }
@@ -254,20 +268,21 @@ impl MutationOutcome {
             provenance.validate()?;
         }
         let bytes = serde_json::to_vec(self).map_err(|_| invalid())?;
-        if bytes.len() > 1024 * 1024 {
+        if !receipt::fits_column(receipt::Encoded::Outcome, bytes.len()) {
             return Err(invalid());
         }
         Ok(bytes)
     }
 }
 
+// formal: core — Use the journal tag to encode the exact operations column. | mutation_receipt::journal_state
 fn status_number(status: Status) -> i64 {
-    match status {
-        Status::Started => 1,
-        Status::Completed => 2,
-        Status::Failed => 3,
-        Status::Indeterminate => 4,
-    }
+    receipt::journal_state(match status {
+        Status::Started => JournalStatus::Started,
+        Status::Completed => JournalStatus::Completed,
+        Status::Failed => JournalStatus::Failed,
+        Status::Indeterminate => JournalStatus::Indeterminate,
+    })
 }
 
 pub(super) fn evict_terminals(db: &Connection, scope: &str) -> Result<usize> {

@@ -1,0 +1,7 @@
+--- a/src/mutation_receipt_spec.rs
++++ b/src/mutation_receipt_spec.rs
+@@ -11,3 +11,3 @@
+     &&& (result == 3 <==> outcome is Failed || outcome is PreBindingRefused)
+-    &&& (result == 4 <==> outcome is Indeterminate)
++    &&& (result == 4 ==> outcome is Indeterminate)
+ }

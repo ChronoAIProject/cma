@@ -1,0 +1,7 @@
+--- a/src/skill_custody.rs
++++ b/src/skill_custody.rs
+@@ -60,3 +60,3 @@
+ pub fn allocation_name(saved: &str, requested: &str) -> bool {
+-    saved == requested
++    saved != requested
+ }

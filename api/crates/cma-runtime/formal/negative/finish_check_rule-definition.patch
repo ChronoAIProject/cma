@@ -1,0 +1,10 @@
+--- a/src/mutation_receipt_spec.rs
++++ b/src/mutation_receipt_spec.rs
+@@ -46,5 +46,5 @@
+     &&& (result is CompareReceipt <==> receipt)
+-    &&& (result is CompareProvenance <==> provenance)
++    &&& (result is CompareProvenance ==> provenance)
+     &&& (result is Accept <==> accepted)
+-    &&& (result is Reject <==> !(accepted || provenance || receipt))
++    &&& (result is Reject <==> !(accepted || receipt) && !(provenance && result is CompareProvenance))
+ }

@@ -1,0 +1,5 @@
+--- a/src/mutation_receipt.rs
++++ b/src/mutation_receipt.rs
+@@ -245,1 +245,1 @@
+-        && a.status == b.status
++        && a.status <= b.status

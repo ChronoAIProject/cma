@@ -1,0 +1,7 @@
+--- a/src/mutation_receipt.rs
++++ b/src/mutation_receipt.rs
+@@ -219,3 +219,3 @@
+ ) -> bool {
+-    stored_id == requested_id && stored_scope == requested_scope
++    stored_id == requested_id
+ }

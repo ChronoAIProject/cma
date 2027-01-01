@@ -8,8 +8,10 @@ use crate::{
     failure::{Result, RuntimeError},
     workspace_source::trash::{atomic_move_to_trash, OwnedPath},
 };
+use cma_runtime::skill_custody::{isolation_intact, missing_entry};
 use std::{fs::File, io as std_io, os::fd::AsRawFd as _, path::Path};
 
+// formal: core — Check source custody and destination absence before rename, then roll back a missing or changed descriptor. | skill_custody::isolation_intact
 pub(super) fn isolate(
     root: &Path,
     from: &File,
@@ -31,7 +33,7 @@ pub(super) fn isolate(
                 "skill cleanup isolation is occupied",
             ))
         }
-        Err(error) if error.code == "file_not_found" => {}
+        Err(error) if missing_entry(&error.code) => {}
         Err(error) => return Err(error),
     }
     let rename = |from: &File, source: &str, to: &File, destination: &str| {
@@ -45,12 +47,13 @@ pub(super) fn isolate(
     };
     rename(from, name, to, isolated)?;
     let observed = open_entry(to, isolated)?;
-    if observed
+    let observed = observed
         .as_ref()
         .map(DirectoryIdentity::from_file)
         .transpose()?
-        != Some(DirectoryIdentity::from_file(&directory)?)
-    {
+        .map(|DirectoryIdentity(device, inode)| (device, inode));
+    let DirectoryIdentity(device, inode) = DirectoryIdentity::from_file(&directory)?;
+    if !isolation_intact(observed, (device, inode)) {
         rename(to, isolated, from, name)?;
         return Err(rejected("skill cleanup entry changed before isolation"));
     }

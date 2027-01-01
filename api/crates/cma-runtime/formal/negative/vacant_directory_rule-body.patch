@@ -1,0 +1,7 @@
+--- a/src/skill_custody.rs
++++ b/src/skill_custody.rs
+@@ -65,3 +65,3 @@
+ pub fn vacant_directory(entries: usize) -> bool {
+-    entries == 0
++    entries <= 1
+ }

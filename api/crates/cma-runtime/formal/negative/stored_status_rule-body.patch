@@ -1,0 +1,7 @@
+--- a/src/mutation_receipt.rs
++++ b/src/mutation_receipt.rs
+@@ -43,3 +43,3 @@
+             Some(value) => value,
+-            None => 0,
++            None => 1,
+         }

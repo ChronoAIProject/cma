@@ -1,0 +1,7 @@
+--- a/src/skill_custody.rs
++++ b/src/skill_custody.rs
+@@ -18,3 +18,3 @@
+ pub fn recorded_inode(saved: u64, current: u64) -> bool {
+-    saved == current
++    saved <= current
+ }

@@ -1,0 +1,9 @@
+--- a/src/mutation_receipt_spec.rs
++++ b/src/mutation_receipt_spec.rs
+@@ -76,4 +76,4 @@
+     &&& (result is Reserve <==> version != 2 && finishing is None)
+-    &&& (result is Finish <==> version != 2 && finishing == Some(true))
+-    &&& (result is Reject <==> version != 2 && finishing == Some(false))
++    &&& (result is Finish <==> version != 2 && finishing is Some && !(finishing == Some(false) && result is Reject))
++    &&& (result is Reject ==> version != 2 && finishing == Some(false))
+ }

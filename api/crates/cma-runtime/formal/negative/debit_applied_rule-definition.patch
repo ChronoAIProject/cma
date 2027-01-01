@@ -1,0 +1,7 @@
+--- a/src/mutation_receipt_spec.rs
++++ b/src/mutation_receipt_spec.rs
+@@ -81,3 +81,3 @@
+ pub open spec fn debit_applied_rule(rows: usize, result: bool) -> bool {
+-    result <==> 0 < rows < 2
++    result ==> 0 < rows < 2
+ }

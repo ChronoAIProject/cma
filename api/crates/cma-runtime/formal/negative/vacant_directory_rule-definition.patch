@@ -1,0 +1,7 @@
+--- a/src/skill_custody_spec.rs
++++ b/src/skill_custody_spec.rs
+@@ -41,3 +41,3 @@
+ pub open spec fn vacant_directory_rule(entries: usize, result: bool) -> bool {
+-    result <==> entries < 1
++    result ==> entries < 1
+ }

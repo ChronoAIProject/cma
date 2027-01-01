@@ -1,0 +1,5 @@
+--- a/src/mutation_receipt_spec.rs
++++ b/src/mutation_receipt_spec.rs
+@@ -90,1 +90,1 @@
+-    result <==> (a.store_id@ == b.store_id@
++    result ==> (a.store_id@ == b.store_id@

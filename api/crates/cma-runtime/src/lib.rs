@@ -17,6 +17,8 @@ pub mod upstream_policy;
 pub mod retained_exclusions;
 pub mod journal_operation;
 pub mod journal_receipt;
+pub mod mutation_receipt;
+pub mod skill_custody;
 pub mod skill_install_policy;
 pub mod proxy_path;
 pub mod upstream_route;

@@ -1,0 +1,7 @@
+--- a/src/mutation_receipt.rs
++++ b/src/mutation_receipt.rs
+@@ -52,3 +52,3 @@
+         Some(value) => state == value,
+-        None => true,
++        None => false,
+     }
