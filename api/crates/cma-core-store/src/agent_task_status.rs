@@ -167,7 +167,7 @@ pub async fn active_starts(
     Ok(starts)
 }
 
-// formal: blocked — Select the start of one turn up to the head. | BSON document builder and Kit integer conversion | Both numbers are stored as Int64. | agent_task_status::current_turn_lookup_cannot_cross_agent_or_confirmed_history_boundaries
+// formal: blocked — Select the start of one turn up to the head. | BSON document builder and Kit integer conversion | Both numbers are stored as Int64. The returned row is checked by active_start_matches. See agent_task_status::every_event_keeps_its_own_turn for event-kind cases. | agent_task_status::current_turn_lookup_cannot_cross_agent_or_confirmed_history_boundaries
 fn active_start_filter(id: &AgentId, turn: u64, head: u64) -> Result<Document, SandboxStoreError> {
     Ok(
         doc! { "agent_id": id.as_str(), "record.kind.type": "turn_started",

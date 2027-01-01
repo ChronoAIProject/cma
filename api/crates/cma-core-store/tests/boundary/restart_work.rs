@@ -260,17 +260,21 @@ fn corrupt<T>(result: Result<T, SandboxStoreError>) -> bool {
 
 #[test]
 fn a_restart_receipt_is_found_by_its_claim() {
-    let claim = |key: &str, fingerprint: u8| {
+    let request = |subject: &str, operation: &str, key: &str, fingerprint: u8| {
         OperationClaim::new(
-            SubjectId::new("owner"),
-            "agent:owner-restart:agent",
+            SubjectId::new(subject),
+            operation,
             key,
             [fingerprint; 32],
             SystemTime::UNIX_EPOCH,
             Duration::ZERO,
         )
     };
-    let first = claim("first-restart-key", 1);
+    let operation = "agent:owner-restart:agent";
+    let key = "first-restart-key";
+    let claim = |key: &str, fingerprint: u8| request("owner", operation, key, fingerprint);
+    let first = claim(key, 1);
+    let expected_key = doc! {"subject": "owner", "operation": operation, "key": key};
     let (_, _, mut accepted) = restarting();
     accepted.operation_id = restart_operation_id(&first);
     assert!(accepted.operation_id.starts_with("arst_"));
@@ -281,7 +285,38 @@ fn a_restart_receipt_is_found_by_its_claim() {
     );
     let row = encode_acceptance(&first, &accepted).unwrap();
     assert_eq!(row.get_document("_id").unwrap(), &receipt_key(&first));
+    assert_eq!(receipt_key(&first), expected_key);
     assert_eq!(decode(&first, &row).unwrap(), accepted);
+    assert_eq!(
+        accepted.operation_id,
+        "arst_bbb5ded2a9c3a08676490757f7ebe1724ebac1ad26a1399abf2fc137333e876c"
+    );
+    for (subject, operation, key) in [
+        ("other-owner", operation, key),
+        ("owner", "agent:owner-restart:other", key),
+        ("owner", operation, "other-restart-key"),
+    ] {
+        let other = request(subject, operation, key, 1);
+        let stored_key = doc! {"subject": subject, "operation": operation, "key": key};
+        assert_eq!(receipt_key(&other), stored_key);
+        assert_ne!(stored_key, expected_key);
+        assert_ne!(restart_operation_id(&other), accepted.operation_id);
+        assert!(matches!(
+            decode(&other, &row),
+            Err(AgentControlStoreError::Corrupt(_))
+        ));
+    }
+    // The same concatenated bytes have different field boundaries.
+    let left = request("ab", "c", "d", 1);
+    let right = request("a", "bc", "d", 1);
+    assert_eq!(
+        restart_operation_id(&left),
+        "arst_71d7649cdfde6900417f64e2bb25443a3866dba601da11d73b26307fadb7254a"
+    );
+    assert_eq!(
+        restart_operation_id(&right),
+        "arst_1a9abcd9a7bf8d9df269748c9df6972810b0f9199d55c05efb86c555f4b71a74"
+    );
     assert_eq!(
         decode(&claim("first-restart-key", 2), &row),
         Err(AgentControlStoreError::Conflict)
