@@ -392,7 +392,7 @@ impl<R: Clone + Serialize + Sync> AdmittedStop<'_, R> {
         }))
     }
 
-    // formal: core — Compare the Agent, the three revisions and the runtime with the ones of the acknowledgement. | Layer 2 Agent and Sandbox | Also decided by agent_control_transaction::rules::renewed_agent and agent_control_lineage::rules::retained_runtime. | sandbox_transactions::stop_receipt_rules::stop_parents_kept
+    // formal: core — Compare the Agent, the three revisions and the runtime with the ones of the acknowledgement. | Layer 2 Agent and Sandbox | Also decided by agent_control_transaction::rules::renewed_agent and restart_ready_custody::retained_runtime_matches. | sandbox_transactions::stop_receipt_rules::stop_parents_kept
     fn still_answers(&self, current: &ControlSnapshot) -> bool {
         let AcknowledgedStop {
             agent,

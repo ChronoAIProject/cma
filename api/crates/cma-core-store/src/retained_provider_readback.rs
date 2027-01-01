@@ -324,7 +324,7 @@ pub fn check_pause_provider_source<'a>(
 }
 
 /// Check the retained provider source after reading the exact admitted operation.
-// formal: blocked — Read the verified image, the claim and receipt, the Home and the unpublished runtime in this order. | BSON and Sandbox aggregates without a verified export | Decided by retained_provider_readback::rules::retained_text, cma_sandbox_domain::home_recovery::claim_is_retained, cma_sandbox_domain::home_recovery::native_claim_source, cma_sandbox_domain::home_recovery::received_claim_named, retained_provider_readback::rules::revive_source_authority_matches, cma_sandbox_domain::home_recovery::home_recovery_valid and cma_sandbox_domain::home_recovery::unpublished_runtime_stopped. | retained_provider_readback::a_revive_source_needs_a_retained_claim_and_a_valid_home
+// formal: blocked — Read the verified image, the claim and receipt, the Home and the unpublished runtime in this order. | BSON and Sandbox aggregates without a verified export | Decided by rules::retained_text, cma_sandbox_domain::home_recovery::claim_is_retained, cma_sandbox_domain::home_recovery::native_claim_source, cma_sandbox_domain::home_recovery::received_claim_named, retained_provider_readback::rules::revive_source_authority_matches, cma_sandbox_domain::home_recovery::home_recovery_valid and cma_sandbox_domain::home_recovery::unpublished_runtime_stopped. | retained_provider_readback::a_revive_source_needs_a_retained_claim_and_a_valid_home
 pub fn check_revive_provider_source(
     sandbox: &Sandbox,
     row: &Document,
