@@ -10,6 +10,7 @@ use super::{budget_keys_expr, decode_raw_batch, legacy_log_tail_lookup, sandbox_
 use crate::agent_commands::records::UNFINISHED;
 use crate::agent_log_segments::{AUDITS, HEADS, PROJECTIONS, SEGMENTS};
 use crate::agent_log_storage::ACTIVE_PROOFS;
+use crate::agent_stop_evidence::rules::required_value;
 use crate::core_store::WORKSPACES;
 use crate::operation_claims::{folded_retirement::claim_id_bson, OPERATIONS as OPERATION_CLAIMS};
 use crate::sandbox_transactions::ApplyError;
@@ -18,6 +19,9 @@ use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::{OperationClaim, SandboxId, SubjectId};
 use mongodb::bson::{doc, Bson, Document, RawDocumentBuf};
 use mongodb::ClientSession;
+
+#[cfg(test)]
+mod tests;
 
 const AGENT_LOG: &str = "agent_log";
 const WORKTREES: &str = "worktrees";
@@ -449,26 +453,39 @@ fn group_by_field(
     Ok(map)
 }
 
-// formal: no decision — Take one document out of the batch. Another type is corrupt.
+// formal: core — Take one document out of the batch, or report it as missing. | BSON Document | A value of another type is not a document. | agent_stop_evidence::rules::required_value
 fn take_doc(batch: &mut Document, field: &str) -> Result<Document, ApplyError> {
-    match batch.remove(field) {
-        Some(Bson::Document(doc)) => Ok(doc),
-        _ => Err(corrupt(format!("missing retirement prefetch {field}"))),
-    }
+    let found = match batch.remove(field) {
+        Some(Bson::Document(doc)) => Some(doc),
+        _ => None,
+    };
+    required_value(
+        found,
+        corrupt(format!("missing retirement prefetch {field}")),
+    )
 }
 
-// formal: no decision — Take one list of documents out of the batch. Another type is corrupt.
+// formal: core — Take one list of documents out of the batch. A missing list and a list with another value have their own errors. | BSON Document | A value of another type is neither a list nor a document. | agent_stop_evidence::rules::required_value
 fn take_docs(batch: &mut Document, field: &str) -> Result<Vec<Document>, ApplyError> {
-    let Some(Bson::Array(items)) = batch.remove(field) else {
-        return Err(corrupt(format!("missing retirement prefetch {field}")));
+    let found = match batch.remove(field) {
+        Some(Bson::Array(items)) => Some(items),
+        _ => None,
     };
-    items
+    let items = required_value(
+        found,
+        corrupt(format!("missing retirement prefetch {field}")),
+    )?;
+    let documents = items
         .into_iter()
         .map(|item| match item {
-            Bson::Document(doc) => Ok(doc),
-            _ => Err(corrupt(format!("invalid retirement prefetch {field}"))),
+            Bson::Document(doc) => Some(doc),
+            _ => None,
         })
-        .collect()
+        .collect();
+    required_value(
+        documents,
+        corrupt(format!("invalid retirement prefetch {field}")),
+    )
 }
 
 /// Whether a stored debt is the unscoped predecessor of this retirement.

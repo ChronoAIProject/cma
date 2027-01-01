@@ -14,8 +14,8 @@ use mongodb::{error::Error, ClientSession};
 use super::command_timing::CommandTiming;
 use super::guarded::{GuardedTerminal as _, TerminalSession};
 use super::publication_rules::{
-    abort_confirmed, barrier_cleanup, commit_admission, fence_cleanup, first_read,
-    precommit_refusal, BarrierCleanup, CommitAdmission, FenceCleanup, FirstRead,
+    abort_confirmed, barrier_cleanup, commit_admission, commit_is_unknown, fence_cleanup,
+    first_read, precommit_refusal, BarrierCleanup, CommitAdmission, FenceCleanup, FirstRead,
 };
 
 pub type CommitOutcome = CommitResolution<Error>;
@@ -66,14 +66,14 @@ struct GuardedCommit<'a, F> {
 impl<F: FnMut() + Send> CommitOperation for GuardedCommit<'_, F> {
     type Error = Error;
 
-    // formal: no decision — Send one guarded commit and report an unknown result to the observer.
+    // formal: core — Send one guarded commit and report an unknown result to the observer. | MongoDB driver | The Kit names the kind of a failed commit. | transaction_terminal::publication_rules::commit_is_unknown
     async fn commit(&mut self) -> Result<(), CommitFailure<Error>> {
         let result = self
             .session
             .commit_guarded()
             .await
             .map_err(CommitFailure::from);
-        if matches!(result, Err(CommitFailure::Unknown(_))) {
+        if commit_is_unknown(&result) {
             (self.unknown)();
         }
         result

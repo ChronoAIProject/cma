@@ -1,7 +1,8 @@
 use cma_core_store::transaction_terminal::publication_rules::{
-    abort_confirmed, barrier_cleanup, commit_admission, fence_cleanup, first_read,
+    abort_confirmed, barrier_cleanup, commit_admission, commit_is_unknown, fence_cleanup, first_read,
     precommit_refusal, BarrierCleanup, CommitAdmission, FenceCleanup, FirstRead,
 };
+use cma_kit_mongo::transactions::CommitFailure;
 use vstd::prelude::*;
 
 verus! {
@@ -37,5 +38,13 @@ verus! {
         let discarded = abort_confirmed(false, true);
         let uncertain = abort_confirmed(false, false);
         assert(replied && discarded && !uncertain); // checks abort_confirmed_rule with transaction_publication_client::an_uncertain_abort_is_not_confirmed in transaction_publication::an_unanswered_abort_is_not_confirmed
+    }
+
+    pub fn only_an_unknown_commit_is_counted(error: u64) {
+        let (applied, unknown) = (Ok::<(), CommitFailure<u64>>(()), Err::<(), _>(CommitFailure::Unknown(error)));
+        let (again, refused) = (Err::<(), _>(CommitFailure::Transient(error)), Err::<(), _>(CommitFailure::Failed(error)));
+        let (counted, done) = (commit_is_unknown(&unknown), commit_is_unknown(&applied));
+        let (repeated, failed) = (commit_is_unknown(&again), commit_is_unknown(&refused));
+        assert(counted && !done && !repeated && !failed); // checks commit_unknown_rule with transaction_publication_client::only_an_unknown_commit_is_counted in transaction_publication::only_an_unknown_commit_is_counted
     }
 }

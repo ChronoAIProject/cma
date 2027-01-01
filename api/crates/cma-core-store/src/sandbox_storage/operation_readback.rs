@@ -1,3 +1,4 @@
+use crate::agent_stop_evidence::rules::required_value;
 use crate::work_schema::numbered_phase::{sandbox_phase_filter, SandboxPhaseContext};
 use crate::CoreStore;
 use cma_operation_runner::fenced_timeout::{OperationContext, OperationResource};
@@ -51,7 +52,7 @@ impl CoreStore {
         self.commit_reader(self.sandboxes(), session, predicate, error)
     }
 
-    // formal: no decision — Without an operation time the original error is returned. Otherwise read this collection at that time.
+    // formal: core — Read this collection at the time of the operation. Without one, the original error is returned. | MongoDB driver | The session reports its time, the server reads at it. | agent_stop_evidence::rules::required_value
     pub(crate) fn commit_reader(
         &self,
         collection: Collection<Document>,
@@ -62,9 +63,10 @@ impl CoreStore {
         impl Future<Output = mongodb::error::Result<Option<Document>>> + Send + 'static,
         SandboxStoreError,
     > {
-        let at = session
-            .operation_time()
-            .ok_or_else(|| SandboxStoreError::Unavailable(error.to_string()))?;
+        let at = required_value(
+            session.operation_time(),
+            SandboxStoreError::Unavailable(error.to_string()),
+        )?;
         let client = self.database().client().clone();
         Ok(async move {
             let mut readback = client.start_session().await?;

@@ -12,6 +12,7 @@ use mongodb::{Collection, IndexModel};
 use super::agent_operation as operation;
 use super::records::{record_bson, require_version, signed};
 use crate::agent_log_segments::{require_agent_version, validate_identity};
+use crate::agent_stop_evidence::rules::required_value;
 use crate::agent_title_state::{initial_title_fields, preserve_title_fields};
 use crate::create_rollback::{startup_operation_id, STARTUP_UNCLAIMED};
 use crate::worktrees::rules::{classify_unmatched_write, WorktreeMiss};
@@ -137,21 +138,21 @@ pub fn agent_updated_at(agent: &Agent) -> &str {
     &agent.updated_at
 }
 
-// formal: no decision — Store the unclaimed startup lease, which expires when it is admitted.
+// formal: core — Store the unclaimed startup lease, which expires when it is admitted. Without a lease it is a conflict. | Layer 2 lease and BSON encoder | The domain forms the lease, the clock gives its time. | agent_stop_evidence::rules::required_value
 pub fn insert_startup_lease(
     agent: &Agent,
     document: &mut Document,
 ) -> Result<ActiveOpLease, SandboxStoreError> {
     let op_id = startup_operation_id(&agent.origin, &agent.owner, &agent.creation_key);
     let admitted_at_ms = mongodb::bson::DateTime::now().timestamp_millis();
-    let mut lease = ActiveOpLease::successor(
+    let lease = ActiveOpLease::successor(
         None,
         op_id,
         MajorOpKind::StartAgent,
         STARTUP_UNCLAIMED.to_owned(),
         admitted_at_ms,
-    )
-    .ok_or(SandboxStoreError::Conflict)?;
+    );
+    let mut lease = required_value(lease, SandboxStoreError::Conflict)?;
     lease.lease_until_ms = admitted_at_ms;
     document.insert(
         "op_lease",

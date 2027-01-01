@@ -3,10 +3,10 @@ use cma_core_store::transaction_terminal::publication::{
     start_transaction_with_phase, CommitOutcome, PublicationFence, WorkFenceAbort,
 };
 use cma_core_store::transaction_terminal::publication_rules::{
-    barrier_cleanup, commit_admission, fence_cleanup, first_read, precommit_refusal,
-    BarrierCleanup, CommitAdmission, FenceCleanup, FirstRead,
+    barrier_cleanup, commit_admission, commit_is_unknown, fence_cleanup, first_read,
+    precommit_refusal, BarrierCleanup, CommitAdmission, FenceCleanup, FirstRead,
 };
-use cma_kit_mongo::transactions::server_selection_failed;
+use cma_kit_mongo::transactions::{server_selection_failed, CommitFailure};
 use mongodb::{error::Error, options::ClientOptions, Client, ClientSession};
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
@@ -118,6 +118,18 @@ async fn a_refused_commit_keeps_custody_until_its_abort_is_known() {
     let outcome = commit_observed(&mut session, || unknown += 1).await;
     assert!(matches!(outcome, CommitOutcome::Failed(_)));
     assert_eq!(unknown, 0);
+}
+
+#[test]
+fn only_an_unknown_commit_is_counted() {
+    for (reply, unknown) in [
+        (Ok(()), false),
+        (Err(CommitFailure::Unknown("no reply")), true),
+        (Err(CommitFailure::Transient("again")), false),
+        (Err(CommitFailure::Failed("refused")), false),
+    ] {
+        assert_eq!(commit_is_unknown(&reply), unknown);
+    }
 }
 
 #[tokio::test]

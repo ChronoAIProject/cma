@@ -1,5 +1,6 @@
 //! Decide how a refused or failed transaction ends before its commit.
 
+use cma_kit_mongo::transactions::CommitFailure;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -82,4 +83,10 @@ pub fn precommit_refusal<R, E>(refusal: R, abort: Result<(), E>) -> Result<R, E>
 #[cfg_attr(verus_keep_ghost, verus_spec(confirmed => ensures abort_confirmed_rule(acknowledged, already_aborted, confirmed)))]
 pub fn abort_confirmed(acknowledged: bool, already_aborted: bool) -> bool {
     acknowledged || already_aborted
+}
+
+/// Rule — A commit is counted as unknown only when its end is not known, not after a refusal or a retry.
+#[cfg_attr(verus_keep_ghost, verus_spec(unknown => ensures commit_unknown_rule(reply, unknown)))]
+pub fn commit_is_unknown<T, E>(reply: &Result<T, CommitFailure<E>>) -> bool {
+    matches!(reply, Err(CommitFailure::Unknown(_)))
 }
