@@ -170,8 +170,10 @@ impl ConfirmedSandboxReceiver {
         }
     }
 
+    /// Whether this receiver may start a send on `handle` now: the exact handle
+    /// it confirmed, and a lease that has not passed.
     // formal: core — Qualify the exact handle before reading the remaining lease. | receiver::receiver_send_action
-    fn admits_send(&self, handle: &RuntimeHandle) -> bool {
+    pub fn admits_send(&self, handle: &RuntimeHandle) -> bool {
         receiver_send_action(ReceiverSendObservation::Handle {
             pinned: self.handle.as_str(),
             requested: handle.as_str(),

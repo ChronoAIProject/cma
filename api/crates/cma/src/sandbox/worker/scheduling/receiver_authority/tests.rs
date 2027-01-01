@@ -1,7 +1,7 @@
 use super::*;
 use crate::agent_manager::shard_router::{preferred_member, ShardRouter};
 use crate::agent_manager::takeover::receiver_gate_port::{GateEvent, ReceiverGatePort};
-use crate::agent_manager::takeover::SandboxEpochReceiver;
+use crate::agent_manager::takeover::{RenewedDeadlineForTest, SandboxEpochReceiver};
 use crate::sandbox::worker::fenced_timeout::OperationResource;
 use layer2_core::agent_ownership::{
     test_support::MemoryOwnershipStore, ConfirmedMembership, Member, Membership, MembershipUpdate,

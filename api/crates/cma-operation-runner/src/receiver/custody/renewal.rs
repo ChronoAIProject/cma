@@ -73,6 +73,22 @@ pub struct RenewableReceiver<Parent> {
     pin: ReceiverPin<Parent>,
 }
 
+/// The installed custody that renews a receiver it confirmed.
+#[async_trait::async_trait]
+pub trait ReceiverRenewal<Parent>: Send + Sync {
+    type Error: Display;
+
+    /// Renew `receiver` at its pinned epoch before `previous`, the deadline
+    /// already acknowledged, and return its new deadline. `None` when the
+    /// pinned grant was not proved both before and after the confirmation.
+    async fn renew_receiver(
+        &self,
+        scope: &WorkScope<'_>,
+        receiver: &RenewableReceiver<Parent>,
+        previous: Instant,
+    ) -> Result<Option<Instant>, Self::Error>;
+}
+
 impl<Parent> RenewableReceiver<Parent> {
     /// The receiver that was confirmed, with its acknowledged owner and lease.
     // formal: no decision — Borrow the confirmed receiver.
@@ -94,46 +110,40 @@ impl<Parent> RenewableReceiver<Parent> {
         )
     }
 
-    /// Send `effect`, calling `renew` on `custody` while the current placement
+    /// Send `effect`, renewing through `custody` while the current placement
     /// is the one this receiver was confirmed under. Each renewal checks the
     /// placement before it starts and again after its postproof; another
     /// placement, like a lost grant, ends the attempt at once.
     // formal: core — Renew the pinned receiver of the exact handle through the renewing send. | receiver::receiver_send_action
-    pub async fn send_placed<Custody, Renew, Error, F>(
+    pub async fn send_placed<Custody, F>(
         &self,
         custody: &Custody,
-        renew: Renew,
         routing: &DispatchRouting,
         handle: &RuntimeHandle,
         effect: F,
     ) -> Option<F::Output>
     where
-        Custody: ?Sized,
-        Renew: AsyncFn(&Custody, &WorkScope<'_>, &Self, Instant) -> Result<Option<Instant>, Error>,
-        Error: Display,
+        Custody: ReceiverRenewal<Parent> + ?Sized,
         F: Future,
     {
         self.receiver
             .send_renewing(handle, effect, |previous| {
-                self.renew_placed(custody, &renew, routing, previous)
+                self.renew_placed(custody, routing, previous)
             })
             .await
     }
 
     // formal: core — Return the renewed deadline, or trace why the renewal ended. | routing::renewal_scope_matches
-    async fn renew_placed<Custody, Renew, Error>(
+    async fn renew_placed<Custody>(
         &self,
         custody: &Custody,
-        renew: &Renew,
         routing: &DispatchRouting,
         previous: Instant,
     ) -> Option<Instant>
     where
-        Custody: ?Sized,
-        Renew: AsyncFn(&Custody, &WorkScope<'_>, &Self, Instant) -> Result<Option<Instant>, Error>,
-        Error: Display,
+        Custody: ReceiverRenewal<Parent> + ?Sized,
     {
-        let (reason, error) = match self.placed_renewal(custody, renew, routing, previous).await {
+        let (reason, error) = match self.placed_renewal(custody, routing, previous).await {
             Ok(until) => return Some(until),
             Err(ended) => ended,
         };
@@ -150,16 +160,14 @@ impl<Parent> RenewableReceiver<Parent> {
 
     /// The renewed deadline, or why there is none and the error of custody.
     // formal: core — Check the pinned placement before the renewal starts and again after its postproof. | routing::renewal_scope_matches
-    async fn placed_renewal<Custody, Renew, Error>(
+    async fn placed_renewal<Custody>(
         &self,
         custody: &Custody,
-        renew: &Renew,
         routing: &DispatchRouting,
         previous: Instant,
-    ) -> Result<Instant, (&'static str, Option<Error>)>
+    ) -> Result<Instant, (&'static str, Option<Custody::Error>)>
     where
-        Custody: ?Sized,
-        Renew: AsyncFn(&Custody, &WorkScope<'_>, &Self, Instant) -> Result<Option<Instant>, Error>,
+        Custody: ReceiverRenewal<Parent> + ?Sized,
     {
         let renewed = {
             let view = routing.snapshot(Instant::now());
@@ -169,7 +177,7 @@ impl<Parent> RenewableReceiver<Parent> {
             if !self.placed(&scope) {
                 return Err(("its placement changed", None));
             }
-            renew(custody, &scope, self, previous).await
+            custody.renew_receiver(&scope, self, previous).await
         };
         match renewed {
             Ok(Some(until)) if self.still_placed(routing) => Ok(until),

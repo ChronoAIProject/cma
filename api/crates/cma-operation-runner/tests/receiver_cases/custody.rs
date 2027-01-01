@@ -11,7 +11,7 @@ use cma_operation_runner::receiver::confirmation::{
 };
 use cma_operation_runner::receiver::custody::{
     confirm_active, confirm_operation,
-    renewal::{confirm_renewable_workspace, renew, renew_operation, RenewableReceiver},
+    renewal::{confirm_renewable_workspace, renew, renew_operation, ReceiverRenewal, RenewableReceiver},
     request_matches, ActiveReceiverPurpose, CustodyRequest,
 };
 use cma_operation_runner::receiver::targets::{
@@ -655,7 +655,24 @@ fn every_custody_future_can_move_between_threads() {
         movable(renew(port, scope, renewable, now));
         movable(renew_operation(port, scope, ctx, receiver, now));
         let handle = &receiver.handle;
-        movable(renewable.send_placed(renewals, renew_boxed, routing, handle, async {}));
+        movable(renewable.send_placed(renewals, routing, handle, async {}));
+        // The application sends from a nested future that it boxes as a whole.
+        let sent: std::pin::Pin<Box<dyn Future<Output = Option<()>> + Send + 'a>> =
+            Box::pin(async move {
+                let custody: Arc<dyn BoxedCustody> = Arc::new(Renewals {
+                    answer: Ok(None),
+                    moves: None,
+                    asked: Mutex::default(),
+                });
+                let effect = async { tokio::task::yield_now().await };
+                let sending = async {
+                    renewable
+                        .send_placed(custody.as_ref(), routing, handle, effect)
+                        .await
+                };
+                tokio::time::timeout_at(now, sending).await.ok().flatten()
+            });
+        movable(sent);
     }
     let _ = check;
 }
@@ -766,7 +783,7 @@ fn publish(router: &ShardRouter, generation: u64) {
 /// Custody as the application keeps it, behind a boxed trait object.
 #[async_trait::async_trait]
 trait BoxedCustody: Send + Sync {
-    async fn renew_receiver(
+    async fn renew_boxed(
         &self,
         scope: &WorkScope<'_>,
         receiver: &RenewableReceiver<Record>,
@@ -774,13 +791,18 @@ trait BoxedCustody: Send + Sync {
     ) -> Result<Option<Instant>, &'static str>;
 }
 
-async fn renew_boxed(
-    custody: &(dyn BoxedCustody + 'static),
-    scope: &WorkScope<'_>,
-    receiver: &RenewableReceiver<Record>,
-    previous: Instant,
-) -> Result<Option<Instant>, &'static str> {
-    custody.renew_receiver(scope, receiver, previous).await
+#[async_trait::async_trait]
+impl ReceiverRenewal<Record> for dyn BoxedCustody + '_ {
+    type Error = &'static str;
+
+    async fn renew_receiver(
+        &self,
+        scope: &WorkScope<'_>,
+        receiver: &RenewableReceiver<Record>,
+        previous: Instant,
+    ) -> Result<Option<Instant>, &'static str> {
+        self.renew_boxed(scope, receiver, previous).await
+    }
 }
 
 /// Custody that answers every renewal alike, after an optional move, and
@@ -793,7 +815,7 @@ struct Renewals {
 
 #[async_trait::async_trait]
 impl BoxedCustody for Renewals {
-    async fn renew_receiver(
+    async fn renew_boxed(
         &self,
         scope: &WorkScope<'_>,
         _: &RenewableReceiver<Record>,
@@ -847,7 +869,6 @@ async fn a_placed_send_ends_when_its_placement_or_its_grant_is_gone() {
         let sent = receiver
             .send_placed(
                 &renewals as &dyn BoxedCustody,
-                renew_boxed,
                 &routing,
                 &RuntimeHandle::new("runtime"),
                 effect,
