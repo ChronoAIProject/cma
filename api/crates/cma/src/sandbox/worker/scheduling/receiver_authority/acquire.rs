@@ -212,7 +212,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                         .snapshot(Instant::now())
                         .map(|view| view.valid_until())
                 },
-                provider_error: |detail| match detail {
+                provider_error: |detail: Option<&'static str>| match detail {
                     Some(detail) => SandboxStoreError::Unavailable(detail.into()),
                     None => SandboxStoreError::RetainedRuntimeUnverified,
                 },

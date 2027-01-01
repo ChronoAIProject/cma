@@ -1346,7 +1346,7 @@ async fn receiver_entry_keeps_replay_and_fresh_observations_in_order() {
                     calls.borrow_mut().push("deadline");
                     Some(placement_until)
                 },
-                provider_error: |detail| {
+                provider_error: |detail: Option<&'static str>| {
                     calls.borrow_mut().push("error");
                     detail.unwrap_or("unverified")
                 },
