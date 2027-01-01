@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/selection/rules.rs
++++ b/src/agent_worker_transaction/pending_adoption/selection/rules.rs
+@@ -75,3 +75,3 @@
+ ) -> Option<P> {
+-    if publication && !segmented && enabled && pending {
++    if publication && enabled && pending {
+         observed

@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_admission/attempt/rules_spec.rs
++++ b/src/agent_control_transaction/restart_admission/attempt/rules_spec.rs
+@@ -12,3 +12,3 @@
+         Refused::Domain(error) => result == RefusedStep::<D, E>::Refuse(error),
+-        Refused::Driver { error, transient, taken } => if transient || taken { result is Again } else { result == RefusedStep::<D, E>::Fail(error) },
++        Refused::Driver { error, transient, taken } => if transient || taken { !(result is Refuse) } else { result == RefusedStep::<D, E>::Fail(error) },
+     }

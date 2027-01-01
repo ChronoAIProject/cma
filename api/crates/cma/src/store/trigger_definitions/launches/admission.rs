@@ -1,4 +1,5 @@
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_core_store::credit_standing::CreditPreflight;
 use layer2_core::trigger_domain::{
     Launch, LaunchAdmission, LaunchAdmissionPolicy, LaunchAdmissionResult, LaunchEvent,
     LaunchState, LaunchStoreError,
@@ -46,6 +47,7 @@ pub(super) async fn admit(
     let event_at = launch.created_at.clone();
     let events = validation::append_events(&mut launch, admission.events, event_at)?;
     launch.validate()?;
+    let credit = store.launch_credit_preflight(&launch.owner).await;
 
     let enhanced = store.launch_admission_policy == LaunchAdmissionPolicy::VisitorAllowance;
     let attempts = if enhanced {
@@ -83,6 +85,7 @@ pub(super) async fn admit(
             &launch,
             &events,
             attempt > 0,
+            credit.as_ref(),
             &mut session,
         )
         .await
@@ -171,6 +174,7 @@ async fn admit_once(
     launch: &Launch,
     events: &[LaunchEvent],
     retrying: bool,
+    credit: Option<&CreditPreflight>,
     session: &mut ClientSession,
 ) -> Result<Attempt, AttemptError> {
     if let Some(existing) = queries::command_in_session(
@@ -226,6 +230,11 @@ async fn admit_once(
     {
         return Err(AttemptError::Domain(LaunchStoreError::TriggerRetired));
     }
+    store
+        .check_launch_credit(session, &launch.owner, credit)
+        .await
+        .map_err(AttemptError::Driver)?
+        .map_err(AttemptError::Domain)?;
     if retrying
         && !matches!(
             launch.resolution.sandbox,

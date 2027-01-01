@@ -1,0 +1,8 @@
+--- a/src/runtime_binding_spec.rs
++++ b/src/runtime_binding_spec.rs
+@@ -28,4 +28,4 @@
+
+ pub open spec fn exact_runtime_binding_rule(left: &RuntimeBinding, right: &RuntimeBinding, equal: bool) -> bool {
+-    equal == (exact_runtime_binding_fields(left) == exact_runtime_binding_fields(right))
++    (exact_runtime_binding_fields(left) == exact_runtime_binding_fields(right)) ==> equal
+ }

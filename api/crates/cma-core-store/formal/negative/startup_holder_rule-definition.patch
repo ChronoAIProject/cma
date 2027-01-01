@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/startup_claim/rules_spec.rs
++++ b/src/agent_worker_store/startup_claim/rules_spec.rs
+@@ -21,3 +21,3 @@
+         ClaimCustody::Waited => owner@ == unclaimed@ && base_commit@ == ""@,
+-        ClaimCustody::Own => owner@ != unclaimed@ && owner@ == member@,
++        ClaimCustody::Own => owner@ != unclaimed@,
+         ClaimCustody::Other => owner@ != unclaimed@ && owner@ != member@,

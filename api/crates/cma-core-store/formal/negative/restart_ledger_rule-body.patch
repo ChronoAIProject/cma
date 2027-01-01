@@ -1,0 +1,7 @@
+--- a/src/agent_restart_work/rules.rs
++++ b/src/agent_restart_work/rules.rs
+@@ -168,3 +168,3 @@
+     let Some(open) = open else {
+-        return debts.len() == 0;
++        return debts.len() <= 1;
+     };

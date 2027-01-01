@@ -1,0 +1,6 @@
+--- a/src/agent_inspection_park/rules_spec.rs
++++ b/src/agent_inspection_park/rules_spec.rs
+@@ -360,3 +360,2 @@
+     let held = lease_facts(lease);
+-    &&& result.before_deadline == !(held.1 is StopAgent || held.1 is DeleteAgent)
+     &&& result.origin_stored == (inspection_park_origin(lease) != held.2)

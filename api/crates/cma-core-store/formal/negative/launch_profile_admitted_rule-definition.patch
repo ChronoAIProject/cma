@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/launch_repair_readback/rules_spec.rs
++++ b/src/sandbox_transactions/launch_repair_readback/rules_spec.rs
+@@ -78,5 +78,5 @@
+     ) -> bool {
+         if admitted {
+-            pinned && valid.ensures((profile, reference), true)
++            valid.ensures((profile, reference), true)
+         } else {
+             !pinned || valid.ensures((profile, reference), false)

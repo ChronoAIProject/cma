@@ -24,6 +24,7 @@ pub(super) struct Preparation {
     allocation_buckets: bool,
     warm_pool_v2: bool,
     account_deletion: bool,
+    notifications: bool,
 }
 
 impl Preparation {
@@ -58,6 +59,7 @@ impl Preparation {
             allocation_buckets: migration_flag(lookup, "CHRONO_USAGE_ALLOCATION_ROLLUPS_ENABLED")?,
             warm_pool_v2: migration_flag(lookup, "CHRONO_WARM_POOL_V2_ENABLED")?,
             account_deletion: migration_flag(lookup, "CHRONO_ACCOUNT_DELETION_ENABLED")?,
+            notifications: notification_schema_enabled(lookup)?,
         })
     }
 
@@ -69,6 +71,7 @@ impl Preparation {
             cold_pool_retirement: true,
             warm_pool_v2: self.warm_pool_v2,
             account_deletion: self.account_deletion,
+            notifications: self.notifications,
         }
     }
 
@@ -147,6 +150,57 @@ impl Preparation {
                 })?;
         }
         Ok(())
+    }
+}
+
+// formal: blocked — Read the automatic switch only if the manual switch did not require the schema. | Fallible deployment switch reads and the Notifications rule | Read the manual switch first and consult the automatic switch only when the rule requests it. | store::migrations::startup_schema::deployment::tests::notification_schema_checks_the_automatic_switch_only_when_needed
+fn notification_schema_enabled(
+    lookup: &mut impl FnMut(&str) -> std::result::Result<Option<String>, String>,
+) -> std::result::Result<bool, String> {
+    let manual = migration_flag(lookup, "CHRONO_NOTIFICATIONS_ENABLED")?;
+    match cma_notifications::rules::notification_schema_requirement(manual, None) {
+        Some(required) => Ok(required),
+        None => migration_flag(lookup, "CHRONO_AUTOMATIC_NOTIFICATIONS_ENABLED"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::notification_schema_enabled;
+
+    #[test]
+    fn notification_schema_checks_the_automatic_switch_only_when_needed() {
+        let mut enabled = |key: &str| {
+            assert_eq!(key, "CHRONO_NOTIFICATIONS_ENABLED");
+            Ok(Some("true".into()))
+        };
+        assert_eq!(notification_schema_enabled(&mut enabled), Ok(true));
+
+        for automatic in [false, true] {
+            let mut calls = Vec::new();
+            let mut lookup = |key: &str| {
+                calls.push(key.to_owned());
+                Ok((key == "CHRONO_AUTOMATIC_NOTIFICATIONS_ENABLED")
+                    .then(|| automatic.to_string()))
+            };
+            assert_eq!(notification_schema_enabled(&mut lookup), Ok(automatic));
+            assert_eq!(
+                calls,
+                [
+                    "CHRONO_NOTIFICATIONS_ENABLED",
+                    "CHRONO_AUTOMATIC_NOTIFICATIONS_ENABLED",
+                ],
+            );
+        }
+
+        let mut unreadable = |key: &str| {
+            assert_eq!(key, "CHRONO_NOTIFICATIONS_ENABLED");
+            Err("manual switch unreadable".to_owned())
+        };
+        assert_eq!(
+            notification_schema_enabled(&mut unreadable),
+            Err("manual switch unreadable".to_owned()),
+        );
     }
 }
 

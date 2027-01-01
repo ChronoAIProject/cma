@@ -1,0 +1,7 @@
+--- a/src/workspace_numbered_renewal/rules_spec.rs
++++ b/src/workspace_numbered_renewal/rules_spec.rs
+@@ -126,3 +126,3 @@
+ pub open spec fn claim_binding_rule(binding: ClaimBinding) -> bool {
+-    forall |row: StoredClaim| #[trigger] claim_bound(binding, row) <==> operation_is_claimed(row)
++    forall |row: StoredClaim| #[trigger] claim_bound(binding, row) ==> operation_is_claimed(row)
+ }

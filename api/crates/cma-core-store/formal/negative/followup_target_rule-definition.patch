@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_followup_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_followup_rules_spec.rs
+@@ -8,5 +8,5 @@
+     status: SandboxStatus, target: Option<&str>, pending: Option<&str>,
+ ) -> bool {
+-    &&& (pending is Some) == (status is Active && target is Some)
++    &&& (pending is Some) == ((status is Active || status is Paused) && target is Some)
+     &&& pending is Some ==> pending == target
+ }

@@ -1,0 +1,7 @@
+--- a/src/cancel_output_revisions/rules.rs
++++ b/src/cancel_output_revisions/rules.rs
+@@ -455,3 +455,3 @@
+ pub fn flushed_message(events: &[PresentedEvent<'_>]) -> bool {
+-    if events.len() < 2 || !matches!(events[0], PresentedEvent::Message) {
++    if events.len() < 2 {
+         return false;

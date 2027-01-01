@@ -231,4 +231,48 @@ pub open spec fn inventory_reset_rule(kind: InventoryErrorKind, reset: bool) -> 
     reset == !(kind is Other)
 }
 
+pub open spec fn ledger_destination_rule(
+    directory: bool, canonical: bool, absolute: bool, has_name: bool, mode: u32, allowed: bool,
+) -> bool {
+    allowed == (directory && canonical && absolute && has_name && mode % 512 == 448)
+}
+
+pub open spec fn ledger_request_file_rule(
+    is_file: bool, mode: u32, size: u64, limit: u64, allowed: bool,
+) -> bool {
+    allowed == (is_file && mode % 512 == 384 && size <= limit)
+}
+
+pub open spec fn ledger_open_file_rule(before: (u64, u64), opened: (u64, u64), same: bool) -> bool {
+    same == (before == opened)
+}
+
+pub open spec fn ledger_input_path_rule(absolute: bool, canonical: bool, allowed: bool) -> bool {
+    allowed == (absolute && canonical)
+}
+
+
+pub open spec fn ledger_effects_rule(result: LedgerEffects) -> bool {
+    &&& result.output_mode == 0o600
+    &&& result.observation_timeout_secs == 10
+    &&& result.writes[0] is Bytes
+    &&& result.writes[1] is FileSync
+    &&& result.writes[2] is DirectorySync
+}
+
+pub open spec fn ledger_truncate_rule(write_failed: bool, truncate: bool) -> bool {
+    truncate <==> write_failed
+}
+
+pub open spec fn ledger_summary_rule<T>(
+    digest: T, groups: usize, dependencies_read: u64, source_bytes: u64, result: LedgerSummary<T>,
+) -> bool {
+    &&& result.format@ == "runtime-ledger-authority-summary-v1"@
+    &&& result.digest == digest
+    &&& result.groups == groups
+    &&& result.dependencies_read == dependencies_read
+    &&& result.source_bytes == source_bytes
+    &&& !result.apply_authority
+}
+
 } // verus!

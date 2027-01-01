@@ -1,7 +1,9 @@
-use super::super::dispatch::ANCHOR_DISPATCH;
-use super::super::{ImageUpdateEffect, ImageUpdatePermit, ImageUpdateRollback, ImageUpdateTarget};
+use super::super::{
+    ImageUpdateEffect, ImageUpdatePermit, ImageUpdateRollback, ImageUpdateRows, ImageUpdateTarget,
+};
 use super::*;
 use crate::sandbox::worker::fenced_timeout::OperationContext;
+use cma_core_store::sandbox_transactions::recovery_pause::ANCHOR_DISPATCH;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::Sandbox;
 use layer3_adapter::{RetainedStartupPolicyPredecessor, RuntimeHandle, RuntimeTransitionPermit};
@@ -60,7 +62,8 @@ async fn reserve_launch(
     };
     assert_eq!(
         store
-            .image_update_permit(ctx, effect, Some(&permit))
+            .core()
+            .image_update_permit(&ImageUpdateRows, ctx, effect, Some(&permit))
             .await
             .unwrap(),
         Confirmed::Applied(Some(permit.clone())),
@@ -101,7 +104,12 @@ async fn image_update_anchor_dispatch_requires_a_boot_distinct_from_both_predece
     let (client, name, store) = database().await;
     let image = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
     let (sandbox, mut ctx) = store.seed_active_image_update_fixture(&image).await;
-    let (_, target) = store.read_image_update_target(&ctx).await.unwrap().unwrap();
+    let (_, target) = store
+        .core()
+        .read_image_update_target(&ImageUpdateRows, &ctx)
+        .await
+        .unwrap()
+        .unwrap();
     let target_launch = reserve_launch(
         &store,
         &ctx,
@@ -115,7 +123,8 @@ async fn image_update_anchor_dispatch_requires_a_boot_distinct_from_both_predece
         receiver_dispatch(&sandbox, &target, target.generation, target_boot.clone());
     assert_eq!(
         store
-            .confirm_image_update_batch_dispatch(&ctx, &target_dispatch)
+            .core()
+            .confirm_image_update_batch_dispatch(&ImageUpdateRows, &ctx, &target_dispatch)
             .await
             .unwrap(),
         Confirmed::Applied(()),
@@ -139,7 +148,8 @@ async fn image_update_anchor_dispatch_requires_a_boot_distinct_from_both_predece
         closed_launch: Some(target_launch.transition),
     };
     let Confirmed::Applied(anchor) = store
-        .reserve_anchored_image_rollback(&ctx, &proof, finality)
+        .core()
+        .reserve_anchored_image_rollback(&ImageUpdateRows, &ctx, &proof, finality)
         .await
         .unwrap()
     else {
@@ -158,12 +168,14 @@ async fn image_update_anchor_dispatch_requires_a_boot_distinct_from_both_predece
         let dispatch = receiver_dispatch(&sandbox, &target, anchor.generation, boot.clone());
         assert!(matches!(
             store
-                .confirm_image_update_batch_dispatch(&ctx, &dispatch)
+                .core()
+                .confirm_image_update_batch_dispatch(&ImageUpdateRows, &ctx, &dispatch)
                 .await,
             Err(SandboxStoreError::Conflict)
         ));
         assert!(store
-            .read_image_update_receiver_dispatch(&ctx)
+            .core()
+            .read_image_update_receiver_dispatch(&ImageUpdateRows, &ctx)
             .await
             .unwrap()
             .is_none());
@@ -171,14 +183,16 @@ async fn image_update_anchor_dispatch_requires_a_boot_distinct_from_both_predece
     let fresh = receiver_dispatch(&sandbox, &target, anchor.generation, "d".repeat(32));
     assert_eq!(
         store
-            .confirm_image_update_batch_dispatch(&ctx, &fresh)
+            .core()
+            .confirm_image_update_batch_dispatch(&ImageUpdateRows, &ctx, &fresh)
             .await
             .unwrap(),
         Confirmed::Applied(())
     );
     assert_eq!(
         store
-            .read_image_update_receiver_dispatch(&ctx)
+            .core()
+            .read_image_update_receiver_dispatch(&ImageUpdateRows, &ctx)
             .await
             .unwrap(),
         Some(fresh)
@@ -192,7 +206,10 @@ async fn image_update_anchor_dispatch_requires_a_boot_distinct_from_both_predece
             .await
             .unwrap();
         assert!(matches!(
-            store.read_image_update_receiver_dispatch(&ctx).await,
+            store
+                .core()
+                .read_image_update_receiver_dispatch(&ImageUpdateRows, &ctx)
+                .await,
             Err(SandboxStoreError::Conflict)
         ));
     }
@@ -205,7 +222,12 @@ async fn executing_image_update_refuses_rollback_evidence_in_both_provider_reads
     let (client, name, store) = database().await;
     let image = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
     let (sandbox, ctx) = store.seed_active_image_update_fixture(&image).await;
-    let (_, target) = store.read_image_update_target(&ctx).await.unwrap().unwrap();
+    let (_, target) = store
+        .core()
+        .read_image_update_target(&ImageUpdateRows, &ctx)
+        .await
+        .unwrap()
+        .unwrap();
     let id = doc! {"_id": sandbox.id.as_str()};
     let rollback_field = "op_image_update_rollback";
     let reservation = |closed_launch| {
@@ -224,7 +246,8 @@ async fn executing_image_update_refuses_rollback_evidence_in_both_provider_reads
         .unwrap()
     };
     assert!(store
-        .read_image_update_unlaunched_source(&ctx)
+        .core()
+        .read_image_update_unlaunched_source(&ImageUpdateRows, &ctx)
         .await
         .unwrap()
         .is_some());
@@ -237,7 +260,8 @@ async fn executing_image_update_refuses_rollback_evidence_in_both_provider_reads
         .await
         .unwrap();
     assert!(store
-        .read_image_update_unlaunched_source(&ctx)
+        .core()
+        .read_image_update_unlaunched_source(&ImageUpdateRows, &ctx)
         .await
         .unwrap()
         .is_none());
@@ -257,14 +281,16 @@ async fn executing_image_update_refuses_rollback_evidence_in_both_provider_reads
     let dispatch = receiver_dispatch(&sandbox, &target, target.generation, "b".repeat(32));
     assert_eq!(
         store
-            .confirm_image_update_batch_dispatch(&ctx, &dispatch)
+            .core()
+            .confirm_image_update_batch_dispatch(&ImageUpdateRows, &ctx, &dispatch)
             .await
             .unwrap(),
         Confirmed::Applied(())
     );
     assert_eq!(
         store
-            .read_image_update_receiver_dispatch(&ctx)
+            .core()
+            .read_image_update_receiver_dispatch(&ImageUpdateRows, &ctx)
             .await
             .unwrap(),
         Some(dispatch)
@@ -280,7 +306,8 @@ async fn executing_image_update_refuses_rollback_evidence_in_both_provider_reads
         .await
         .unwrap();
     assert!(store
-        .read_image_update_receiver_dispatch(&ctx)
+        .core()
+        .read_image_update_receiver_dispatch(&ImageUpdateRows, &ctx)
         .await
         .unwrap()
         .is_none());
@@ -293,7 +320,12 @@ async fn stopped_target_rollback_requires_a_closed_target_launch() {
     let (client, name, store) = database().await;
     let image = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
     let (sandbox, mut ctx) = store.seed_active_image_update_fixture(&image).await;
-    let (_, target) = store.read_image_update_target(&ctx).await.unwrap().unwrap();
+    let (_, target) = store
+        .core()
+        .read_image_update_target(&ImageUpdateRows, &ctx)
+        .await
+        .unwrap()
+        .unwrap();
     let permit = reserve_launch(
         &store,
         &ctx,
@@ -312,7 +344,8 @@ async fn stopped_target_rollback_requires_a_closed_target_launch() {
     );
     ctx.lease.phase = OpExecPhase::FencingRollback;
     assert!(store
-        .read_image_update_unlaunched_source(&ctx)
+        .core()
+        .read_image_update_unlaunched_source(&ImageUpdateRows, &ctx)
         .await
         .unwrap()
         .is_none());
@@ -327,13 +360,15 @@ async fn stopped_target_rollback_requires_a_closed_target_launch() {
     };
     assert!(matches!(
         store
-            .reserve_anchored_image_rollback(&ctx, &proof, finality.clone())
+            .core()
+            .reserve_anchored_image_rollback(&ImageUpdateRows, &ctx, &proof, finality.clone())
             .await,
         Err(SandboxStoreError::Conflict)
     ));
     finality.closed_launch = Some(permit.transition);
     let Confirmed::Applied(leg) = store
-        .reserve_anchored_image_rollback(&ctx, &proof, finality)
+        .core()
+        .reserve_anchored_image_rollback(&ImageUpdateRows, &ctx, &proof, finality)
         .await
         .unwrap()
     else {
@@ -341,7 +376,8 @@ async fn stopped_target_rollback_requires_a_closed_target_launch() {
     };
     assert_eq!(
         store
-            .read_image_update_unlaunched_source(&ctx)
+            .core()
+            .read_image_update_unlaunched_source(&ImageUpdateRows, &ctx)
             .await
             .unwrap()
             .unwrap()
@@ -360,7 +396,10 @@ async fn stopped_target_rollback_requires_a_closed_target_launch() {
         .await
         .unwrap();
     assert!(matches!(
-        store.read_image_update_unlaunched_source(&ctx).await,
+        store
+            .core()
+            .read_image_update_unlaunched_source(&ImageUpdateRows, &ctx)
+            .await,
         Err(SandboxStoreError::Corrupt(_))
     ));
     client.database(&name).drop().await.unwrap();

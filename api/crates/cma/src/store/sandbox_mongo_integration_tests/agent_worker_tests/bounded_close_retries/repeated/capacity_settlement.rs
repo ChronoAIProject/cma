@@ -213,7 +213,7 @@ async fn capacity_settlement_gates_restart_expiry_and_untrusted_proofs_scan() {
                     .with_fleet_log_percentage(100)
                     .with_bounded_close_retries(true)
             }
-            "expiry" => f.store.retry_audits.expire(&f.agent),
+            "expiry" => f.expire_audit(),
             "missing" => f.change(doc! {"$unset": {INTEGRITY_FIELD: ""}}).await,
             "stale" => {
                 f.change(doc! {"$inc": {"agent_log_integrity_v1.bound_agent_revision": -1_i64}})

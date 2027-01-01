@@ -1,0 +1,7 @@
+--- a/src/agent_admission/rules.rs
++++ b/src/agent_admission/rules.rs
+@@ -97,3 +97,3 @@
+             } else {
+-                Err(OtherArtifact)
++                Ok(false)
+             }

@@ -1,0 +1,9 @@
+--- a/src/create_progress/rules_spec.rs
++++ b/src/create_progress/rules_spec.rs
+@@ -115,5 +115,5 @@
+     written: Result<TransitionOutcome, T>, retained: TransitionOutcome, answer: Result<TransitionOutcome, T>,
+ ) -> bool {
+-    answer == if retained is Superseded { Ok::<_, T>(TransitionOutcome::Superseded) } else { written }
++    answer == if retained is StaleFence { Ok::<_, T>(TransitionOutcome::Superseded) } else { written }
+ }
+ 

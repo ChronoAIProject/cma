@@ -14,6 +14,27 @@ pub fn bucket_retention(keys: Vec<String>, cursor: Option<&str>) -> Vec<String> 
         decreases vstd::std_specs::iter::IteratorSpec::remaining(&iter.iter).len()
     ))]
     for key in keys {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            use super::bucket_eligible;
+
+            let all = keys@;
+            let end = iter.index();
+            assert(
+                bucket_retained(all.take(end + 1), cursor)
+                    == if bucket_eligible(all[end], cursor)
+                        && (bucket_retained(all.take(end), cursor).len() == 0
+                            || bucket_retained(all.take(end), cursor).last()@ != all[end]@)
+                    {
+                        bucket_retained(all.take(end), cursor).push(all[end])
+                    } else {
+                        bucket_retained(all.take(end), cursor)
+                    }
+            ) by {
+                assert(all.take(end + 1).drop_last() =~= all.take(end));
+                assert(all.take(end + 1).last() == all[end]);
+            }
+        }
         let candidate = key.as_str();
         let include = match cursor {
             Some(cursor) => after_cursor(candidate.as_bytes(), cursor.as_bytes()),
@@ -26,6 +47,11 @@ pub fn bucket_retention(keys: Vec<String>, cursor: Option<&str>) -> Vec<String> 
         if include && !duplicate {
             output.push(key);
         }
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(keys@.take(keys@.len() as int) =~= keys@);
+        assert(output@ == bucket_retained(keys@, cursor));
     }
     output
 }

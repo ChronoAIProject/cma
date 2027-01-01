@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/command_evidence/rules.rs
++++ b/src/agent_log_segments/command_evidence/rules.rs
+@@ -378,3 +378,3 @@
+         SharedTail::Pending(selected) => TailRead::Collect(selected),
+-        SharedTail::Verified(rows) => TailRead::Reuse(rows),
++        SharedTail::Verified(_) => TailRead::Alone,
+         SharedTail::OverBudget => TailRead::Alone,

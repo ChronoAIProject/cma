@@ -1,0 +1,10 @@
+--- a/src/segment_operator_authority_rules_spec.rs
++++ b/src/segment_operator_authority_rules_spec.rs
+@@ -47,6 +47,5 @@
+     result: SegmentRolePlan<'_>,
+ ) -> bool {
+-    result.include_inventory == !(access is LegacyAnswer)
+-        && result.trailing@.map_values(|grant: SegmentGrant<'_>| segment_grant_view(grant))
++    result.trailing@.map_values(|grant: SegmentGrant<'_>| segment_grant_view(grant))
+             =~= segment_operator_trailing(access, deletion_records, legacy_answers, active_proofs, writer_gate)
+ }

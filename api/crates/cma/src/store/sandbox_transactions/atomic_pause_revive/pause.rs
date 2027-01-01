@@ -1,8 +1,11 @@
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
+use crate::store::agents::read_agent;
+use crate::store::mongo_read_telemetry::Read;
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::sandboxes::{read_sandbox, sandbox_replacement_fields};
-use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
+use cma_core_store::guarded::{check_fence, FenceCheck};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Agent, Sandbox, SandboxEventKind};
@@ -25,7 +28,6 @@ impl MongoSandboxStore {
         use crate::sandbox::worker::fenced_timeout::OperationResource;
         use crate::store::agent_commands::binding::PauseAdmission;
         use crate::store::agent_log_segments::{read_format, transaction_scope::TransactionScope};
-        use crate::store::agents::read_agent;
         use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
         use crate::store::transaction_terminal::GuardedTerminal as _;
         use crate::store::work_schema::sandbox_phase_filter;
@@ -187,11 +189,12 @@ impl MongoSandboxStore {
         prepare: impl FnOnce(&Sandbox) -> Result<Sandbox, SandboxStoreError>,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         use crate::sandbox::worker::fenced_timeout::OperationResource;
-        use crate::store::lifecycle_execution::{load_sandbox_agents, LifecycleLoadError};
         use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
         use crate::store::transaction_terminal::GuardedTerminal as _;
         use crate::store::work_schema::sandbox_phase_filter;
-        use layer2_core::sandbox::AgentStatus;
+        use cma_core_store::sandbox_transactions::pause_publication::{
+            can_publish_pause, PauseAgentObservation,
+        };
 
         if ctx.resource != OperationResource::Sandbox
             || ctx.lease.op_kind != MajorOpKind::PauseSandbox
@@ -232,19 +235,18 @@ impl MongoSandboxStore {
                 };
             };
             let current = read_sandbox(&row).map_err(ApplyError::Domain)?;
-            let agents = load_sandbox_agents(self, &current.id, &mut session)
-                .await.map_err(|error| match error {
-                    LifecycleLoadError::Domain(error) => ApplyError::Domain(error),
-                    LifecycleLoadError::Driver(error) => ApplyError::Driver(error),
-                })?;
-            if agents.iter().any(|agent| {
-                agent.sandbox_id != current.id
-                    || agent.owner != current.owner
-                    || (agent.status.is_live()
-                        && !matches!(agent.status, AgentStatus::Starting | AgentStatus::Paused))
-                    || agent.conversation.active_turn.is_some()
-                    || agent.conversation.turn_timeout.is_some()
-            }) {
+            let agents = self
+                .core()
+                .load_sandbox_agents(&current.id, &mut session, Read::find, read_agent)
+                .await?;
+            let cohort = agents.iter().map(|agent| PauseAgentObservation {
+                sandbox: agent.sandbox_id.as_str(),
+                owner: agent.owner.as_str(),
+                status: agent.status,
+                has_active_turn: agent.conversation.active_turn.is_some(),
+                has_turn_timeout: agent.conversation.turn_timeout.is_some(),
+            }).collect::<Vec<_>>();
+            if !can_publish_pause(current.id.as_str(), current.owner.as_str(), &cohort) {
                 return Err(conflict());
             }
             let next = prepare(&current).map_err(ApplyError::Domain)?;
@@ -266,12 +268,22 @@ impl MongoSandboxStore {
             if !matches!(applied, Confirmed::Applied(())) {
                 return Ok(applied);
             }
-            crate::store::sandbox_usage::save::record_saved(
-                self, &mut session, &next, current.revision,
+            crate::store::sandbox_events::append_after_revision_in_transaction(
+                self, &mut session, &next.id, next.updated_at.clone(), event, current.revision,
             ).await?;
-            crate::store::sandbox_events::append_in_transaction(
-                self, &mut session, &next.id, next.updated_at, event,
-            ).await?;
+            if let Some(sink) = &self.notice_publication {
+                sink.stage(
+                    &mut session,
+                    cma_core_store::notice_publication::NoticePublication::SandboxPause {
+                        before: &current,
+                        after: &next,
+                        operation: &ctx.lease.op_id,
+                        retained_origin: row.get_str("op_pause_cause").ok(),
+                    },
+                )
+                .await
+                .map_err(ApplyError::Driver)?;
+            }
             terminal = Some(write);
             Ok(Confirmed::Applied(()))
         }.await;

@@ -1,0 +1,7 @@
+--- a/src/agent_stop_runtime/rules_spec.rs
++++ b/src/agent_stop_runtime/rules_spec.rs
+@@ -57,3 +57,3 @@
+ pub open spec fn stop_runtime_binding_rule(binding: &BoundRuntime<'_>, stop: &StopEvidence<'_>, same: bool) -> bool {
+-    same <==> bound_to(binding, stop)
++    same ==> bound_to(binding, stop)
+ }

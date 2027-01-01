@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/startup_failure/notice/publication/rules.rs
++++ b/src/agent_log_segments/startup_failure/notice/publication/rules.rs
+@@ -215,3 +215,2 @@
+         Ok(Confirmed::Applied(done)) => NoticeEnd::Commit(Confirmed::Applied(done)),
+-        Ok(Confirmed::Replayed(done)) => NoticeEnd::Commit(Confirmed::Replayed(done)),
+         Ok(refused) => NoticeEnd::Abort(Ok(refused)),

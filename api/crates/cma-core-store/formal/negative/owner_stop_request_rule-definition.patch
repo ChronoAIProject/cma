@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/owner_stop/rules_spec.rs
++++ b/src/agent_worker_transaction/owner_stop/rules_spec.rs
+@@ -28,3 +28,3 @@
+ ) -> bool {
+-    settles <==> {
++    settles ==> {
+         &&& (request.reason matches Some(reason)

@@ -1,0 +1,7 @@
+--- a/src/agent_stop_runtime/rules.rs
++++ b/src/agent_stop_runtime/rules.rs
+@@ -139,3 +139,3 @@
+     match closure {
+-        Some(closure) if running => Some(closure),
++        Some(closure) => Some(closure),
+         _ => None,

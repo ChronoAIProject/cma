@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/rules_spec.rs
++++ b/src/agent_control_retry/rules_spec.rs
+@@ -81,3 +81,3 @@
+ pub open spec fn retry_marker_rule(exhausted: Option<&str>, marker: &str, result: bool) -> bool {
+-    result == (exhausted matches Some(class) && class@ == marker@)
++    result ==> (exhausted matches Some(class) && class@ == marker@)
+ }

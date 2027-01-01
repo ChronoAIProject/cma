@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_apply/rules_spec.rs
++++ b/src/agent_worker_transaction/publication_apply/rules_spec.rs
+@@ -40,3 +40,3 @@
+             None => ObligationStep::Hold,
+-            Some(held) => if held { ObligationStep::Publish } else { ObligationStep::Refuse },
++            Some(held) => if held { ObligationStep::Publish } else { step },
+         }

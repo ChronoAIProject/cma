@@ -1,11 +1,12 @@
-use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use super::*;
+use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 
 #[tokio::test]
 #[ignore = "requires a disposable MongoDB replica set"]
 async fn a_sealed_stop_releases_both_commands_once() {
     Box::pin(exercise_settlement(
         false,
+        EARLIER_ROWS,
         None,
         Some(Race::ConfirmedStop),
         false,
@@ -68,9 +69,9 @@ pub(super) async fn settle(
         now,
     ))
     .await;
-    let mut budget = ProofBudget::default();
+    let mut reading = candidate.reading();
     let Observation::Quiet { evidence, .. } = scan
-        .observe_for_terminal(&candidate, now, &mut budget)
+        .observe_for_terminal(&candidate, now, &mut reading)
         .await
         .unwrap()
     else {
@@ -119,7 +120,7 @@ pub(super) async fn settle(
     let proof = prepare(seal).unwrap();
     for _ in 0..2 {
         owner
-            .run(scan.settle(&proof, &mut ProofBudget::default()))
+            .run(scan.settle(&proof, &reading))
             .await
             .unwrap()
             .unwrap();

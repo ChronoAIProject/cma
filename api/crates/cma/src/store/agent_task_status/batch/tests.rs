@@ -1,18 +1,30 @@
-use super::*;
 use crate::store::{
-    agent_log::log_document, agents::agent_document, sandbox_mongo::start_transaction,
+    agent_log::log_document,
+    agents::agent_document,
+    sandbox_mongo::{start_transaction, MongoSandboxStore},
     sandbox_mongo_integration_tests::resource_access_tests::fixture,
+    schema::startup_indexes,
+};
+use cma_core_store::agent_task_status::{
+    active_starts,
+    batch::{pipeline, read_batch, read_many},
+    index, read_with_turn,
 };
 use layer2_core::{
     resource_access::ResourceAccessStore,
-    sandbox::{AgentLogEntry, HierarchyReadStore},
-    WorktreeId,
+    sandbox::{
+        store::SandboxStoreError, Agent, AgentLogEntry, AgentLogKind, AgentStatus, AgentTaskStatus,
+        HierarchyReadStore,
+    },
+    AgentId, WorktreeId,
 };
 use mongodb::{
+    bson::{doc, Bson},
     event::{command::CommandEvent, EventHandler},
     options::ClientOptions,
     Client,
 };
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 async fn observed() -> (Client, String, Arc<Mutex<Vec<String>>>) {
@@ -117,7 +129,7 @@ async fn workspace_reuses_batched_active_starts_and_reads_only_unresolved_turns(
     let mut session = client.start_session().await.unwrap();
     start_transaction(&mut session).await.unwrap();
     trace.lock().unwrap().clear();
-    let expected = super::super::active_starts(&store, &agents, &mut session)
+    let expected = active_starts(store.core(), &agents, &mut session)
         .await
         .unwrap();
     assert_eq!(*trace.lock().unwrap(), ["find"; 4]);
@@ -245,7 +257,7 @@ async fn task_status_batch_matches_sequential_evidence_and_bounds_round_trips() 
     for agent in &agents {
         expected.insert(
             agent.id.clone(),
-            super::super::read_with_turn(&store, agent, &mut session)
+            read_with_turn(store.core(), agent, &mut session)
                 .await
                 .unwrap(),
         );
@@ -253,15 +265,13 @@ async fn task_status_batch_matches_sequential_evidence_and_bounds_round_trips() 
     let before_ms = started.elapsed().as_secs_f64() * 1000.0;
     let before = trace.lock().unwrap().len();
     session.abort_transaction().await.unwrap();
-    super::super::ensure_indexes(&store.agent_log)
-        .await
-        .unwrap();
+    startup_indexes(&store.agent_log, [index()]).await.unwrap();
     let examined_after = examined(&client, &name, &agents[1]).await;
     assert_eq!((examined_before, examined_after), (1284, 0));
     start_transaction(&mut session).await.unwrap();
     trace.lock().unwrap().clear();
     let started = std::time::Instant::now();
-    let actual: HashMap<_, _> = read_batch(&store, &agents, &mut session, false)
+    let actual: HashMap<_, _> = read_batch(store.core(), &agents, &mut session, false)
         .await
         .unwrap()
         .into_iter()
@@ -329,7 +339,7 @@ async fn task_status_batch_retains_corruption_large_record_and_snapshot_contract
         .unwrap();
     start_transaction(&mut session).await.unwrap();
     trace.lock().unwrap().clear();
-    let result = read_many(&store, std::slice::from_ref(&agent), &mut session)
+    let result = read_many(store.core(), std::slice::from_ref(&agent), &mut session)
         .await
         .unwrap();
     assert_eq!(result[&agent.id], AgentTaskStatus::Working);
@@ -343,7 +353,7 @@ async fn task_status_batch_retains_corruption_large_record_and_snapshot_contract
     )
     .await;
     assert_eq!(
-        read_many(&store, std::slice::from_ref(&agent), &mut session)
+        read_many(store.core(), std::slice::from_ref(&agent), &mut session)
             .await
             .unwrap(),
         result
@@ -352,7 +362,7 @@ async fn task_status_batch_retains_corruption_large_record_and_snapshot_contract
     // Evidence beyond the captured high-water remains Unknown, as before.
     start_transaction(&mut session).await.unwrap();
     assert_eq!(
-        read_many(&store, std::slice::from_ref(&agent), &mut session)
+        read_many(store.core(), std::slice::from_ref(&agent), &mut session)
             .await
             .unwrap()[&agent.id],
         AgentTaskStatus::Unknown
@@ -374,7 +384,7 @@ async fn task_status_batch_retains_corruption_large_record_and_snapshot_contract
     start_transaction(&mut session).await.unwrap();
     trace.lock().unwrap().clear();
     assert_eq!(
-        read_many(&store, std::slice::from_ref(&agent), &mut session)
+        read_many(store.core(), std::slice::from_ref(&agent), &mut session)
             .await
             .unwrap()[&agent.id],
         AgentTaskStatus::Paused

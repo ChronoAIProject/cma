@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/skill_claim/rules_spec.rs
++++ b/src/agent_worker_store/skill_claim/rules_spec.rs
+@@ -106,3 +106,3 @@
+         Ok(Some(claimed)) => step == Ok::<A, ClaimLeave<D, E>>(claimed),
+-        Ok(None) => step == Err::<A, ClaimLeave<D, E>>(ClaimLeave::Unclaimed),
++        Ok(None) => step == Err::<A, ClaimLeave<D, E>>(ClaimLeave::Again),
+         Err(FenceFailure::Domain(refusal)) => {

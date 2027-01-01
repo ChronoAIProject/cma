@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/startup_claim/rules_spec.rs
++++ b/src/agent_worker_store/startup_claim/rules_spec.rs
+@@ -126,3 +126,3 @@
+ pub open spec fn startup_due_rule(asked: &AskedClaim<'_>, unclaimed: &str, terms: DueTerms<'_>) -> bool {
+-    forall |row: StartupRow<()>, now_ms: int| #[trigger] startup_selected(terms, row, now_ms) <==> startup_due(asked, unclaimed, row, now_ms)
++    forall |row: StartupRow<()>, now_ms: int| #[trigger] startup_selected(terms, row, now_ms) ==> startup_due(asked, unclaimed, row, now_ms)
+ }

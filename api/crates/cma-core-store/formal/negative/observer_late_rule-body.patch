@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/acquisition/rules.rs
++++ b/src/agent_observation_lease/acquisition/rules.rs
+@@ -25,3 +25,3 @@
+ pub fn acquisition_late(timed_out: bool, past: bool) -> bool {
+-    timed_out || past
++    timed_out && past
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_control_lineage/rules_spec.rs
++++ b/src/agent_control_lineage/rules_spec.rs
+@@ -126,3 +126,3 @@
+ pub open spec fn running_stop_rule(lease: Option<&LeaseObservation<'_>>, operation: &str, result: bool) -> bool {
+-    result <==> lease is Some && lease->0.kind is StopAgent && lease->0.id@ == operation@
++    result ==> lease is Some && lease->0.id@ == operation@
+ }

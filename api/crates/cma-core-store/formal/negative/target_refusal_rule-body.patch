@@ -1,0 +1,7 @@
+--- a/src/agent_control_lineage/rules.rs
++++ b/src/agent_control_lineage/rules.rs
+@@ -234,3 +234,3 @@
+     } else if counters.0 == 0 || counters.1 == 0 {
+-        Some(TargetRefusal::Counters)
++        Some(TargetRefusal::Lineage)
+     } else if agent.worktree != target.worktree

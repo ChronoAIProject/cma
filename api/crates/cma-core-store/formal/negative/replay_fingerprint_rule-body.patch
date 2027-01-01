@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_replay/rules.rs
++++ b/src/sandbox_storage/admission_replay/rules.rs
+@@ -81,3 +81,3 @@
+ pub fn replay_fingerprint<T>(stored: &str, requested: &str, sandbox: T) -> Option<T> {
+-    if stored == requested {
++    if stored != requested {
+         Some(sandbox)

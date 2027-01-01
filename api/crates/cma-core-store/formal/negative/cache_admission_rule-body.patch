@@ -1,0 +1,7 @@
+--- a/src/agent_connection_observations/rules.rs
++++ b/src/agent_connection_observations/rules.rs
+@@ -86,3 +86,3 @@
+     let total = bytes.checked_add(charge)?;
+-    if entries < MAX_ENTRIES && total <= MAX_BYTES {
++    if entries <= MAX_ENTRIES && total <= MAX_BYTES {
+         Some(charge)

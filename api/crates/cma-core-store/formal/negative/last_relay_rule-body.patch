@@ -1,0 +1,7 @@
+--- a/src/agent_restart_dispatch/rules.rs
++++ b/src/agent_restart_dispatch/rules.rs
+@@ -259,3 +259,3 @@
+     match dispatch {
+-        Some(dispatch) => restarted(dispatch),
++        Some(_) => opened(),
+         None => opened(),

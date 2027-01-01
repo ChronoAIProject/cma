@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/rules_spec.rs
++++ b/src/agent_lifecycle_operations/rules_spec.rs
+@@ -149,3 +149,3 @@
+             &&& read.status@ == "running"@ || read.status@ == "ready"@
+-            &&& guard.claim == read && guard.member_bound
++            &&& guard.claim == read
+         },

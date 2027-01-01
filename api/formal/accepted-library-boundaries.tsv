@@ -1,0 +1,2 @@
+crate	function	file	fingerprint	reason	review
+cma-notifications	store::Commit::commit	api/crates/cma-notifications/src/store.rs	c0c8a3ba1a4ca0ad0c0e53ec5d984fa3d5f740f5a69fcdcf9a2db50a59cbb112	Await the driver's commit and delegate error-label classification to the Mongo kit.	Notification commit library boundary review at e49c26e947

@@ -1,0 +1,9 @@
+--- a/src/agent_control_lineage/rules.rs
++++ b/src/agent_control_lineage/rules.rs
+@@ -108,5 +108,5 @@
+ pub fn stored_text(stored: Option<&str>, text: &str) -> bool {
+     match stored {
+         Some(stored) => stored == text,
+-        None => false,
++        None => true,
+     }

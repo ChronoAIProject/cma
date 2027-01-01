@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_batch_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_batch_rules_spec.rs
+@@ -92,5 +92,5 @@
+         (Some(stored), RecordStep::Confirm) => same.ensures((stored, proposed), true),
+         (Some(stored), RecordStep::Supersede) => same.ensures((stored, proposed), false),
+-        (Some(_), RecordStep::Record) => false,
++        (Some(_), RecordStep::Record) => true,
+     }
+ }

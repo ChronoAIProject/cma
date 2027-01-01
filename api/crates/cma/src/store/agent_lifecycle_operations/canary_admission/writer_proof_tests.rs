@@ -55,7 +55,7 @@ async fn canary_commit_proof_requires_grant_and_exact_redemption_at_the_observat
     let mut session = client.start_session().await.unwrap();
     start_transaction(&mut session).await.unwrap();
     let Mutation::Fresh(receipt) = store
-        .redeem_once(&database, &request, &id, &key, &mut session)
+        .redeem_once(&database, &request, &id, &key, None, &mut session)
         .await
         .unwrap()
     else {

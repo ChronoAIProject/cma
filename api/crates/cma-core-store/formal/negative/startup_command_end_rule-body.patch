@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/worktree_refusal/rules.rs
++++ b/src/agent_log_segments/startup_failure/worktree_refusal/rules.rs
+@@ -238,3 +238,3 @@
+         }
+-        (None, Some(_)) => CommandEnd::HoldWithoutCommand,
++        (None, Some(_)) => CommandEnd::Nothing,
+         (None, None) => CommandEnd::Nothing,

@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/discovery_rules.rs
++++ b/src/agent_failure_pacing/discovery_rules.rs
+@@ -32,3 +32,3 @@
+ pub fn startup_page_accepted(limit: u16, maximum: u16, cursor_accepted: Option<bool>) -> bool {
+-    1 <= limit && limit <= maximum && cursor_accepted != Some(false)
++    1 <= limit && limit <= maximum
+ }

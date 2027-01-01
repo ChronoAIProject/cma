@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/adoption_witness/rules_spec.rs
++++ b/src/agent_worker_transaction/adoption_witness/rules_spec.rs
+@@ -173,3 +173,3 @@
+ pub open spec fn adoption_effect_fields_rule<L>(fields: &EffectFields<L>) -> bool {
+-    fields.lease is None && fields.fence == 0 && fields.revision == 0 && fields.updated_at@.len() == 0
++    fields.lease is None && fields.fence == 0 && fields.revision == 0 && fields.updated_at@.len() >= 0
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_workspace_control/rules.rs
++++ b/src/agent_workspace_control/rules.rs
+@@ -71,3 +71,3 @@
+     child.current.1 == child.expected.1
+-        && same_status(child.current.0, child.expected.0)
++        && same_status(child.expected.0, child.expected.0)
+         && matches!(child.workspace, WorkspaceStatus::Removing)

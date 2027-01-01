@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/startup_claim/rules_spec.rs
++++ b/src/agent_worker_store/startup_claim/rules_spec.rs
+@@ -138,3 +138,3 @@
+         &&& row.agent == agent@ && row.status == "starting"@
+-        &&& row.fence == fence && row.revision == revision && row.lease == lease
++        &&& row.fence == fence && row.revision == revision && row.lease == pin.lease
+     }

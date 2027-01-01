@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_control/rules_spec.rs
++++ b/src/agent_log_segments/writer_control/rules_spec.rs
+@@ -4,3 +4,3 @@
+     match flag {
+-        Some(GateFlag::Status) => argument@ == "--agent-log-gate-status"@,
++        Some(GateFlag::Status) => true,
+         Some(GateFlag::Replace) => argument@ == "--agent-log-gate-replace"@,

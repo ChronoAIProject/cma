@@ -1,0 +1,7 @@
+--- a/src/agent_worker_capacity/rules.rs
++++ b/src/agent_worker_capacity/rules.rs
+@@ -202,3 +202,3 @@
+         CapacityEvent::StatusChanged { agent, from, to } => {
+-            agent == p.agent && same_status(from, p.status) && same_status(to, terminal)
++            same_status(from, p.status) && same_status(to, terminal)
+         }

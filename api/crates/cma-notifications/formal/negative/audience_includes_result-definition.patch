@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -12,3 +12,4 @@
+ pub open spec fn audience_includes_result(audience: Audience<'_>, subject: &str, registration: Option<Registration<'_>>, result: bool) -> bool {
+-    result == audience_member(audience, subject, registration)
++    (audience_member(audience, subject, registration) ==> result)
++        && (registration is None ==> result == audience_member(audience, subject, registration))
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_restart_predecessor/rules_spec.rs
++++ b/src/agent_restart_predecessor/rules_spec.rs
+@@ -123,3 +123,3 @@
+         &&& runtime->0.generation > evidence.generation
+-        &&& runtime->0.boot@.len() > 0 && runtime->0.boot@ != evidence.boot@
++        &&& runtime->0.boot@.len() > 0
+     })

@@ -1,0 +1,7 @@
+--- a/src/answer_deliverables/status_spec.rs
++++ b/src/answer_deliverables/status_spec.rs
+@@ -7,3 +7,3 @@
+         Some(port) => Ok(port),
+-        None => Err(DeliverableError::Unavailable),
++        None => Err(DeliverableError::NotFound),
+     }

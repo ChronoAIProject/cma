@@ -1,0 +1,7 @@
+--- a/src/snapshot_agent_projection/rules.rs
++++ b/src/snapshot_agent_projection/rules.rs
+@@ -15,3 +15,3 @@
+     ))]
+-    while index < 6 {
++    while index < 5 {
+         let Some(value) = observed[index] else {

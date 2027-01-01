@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/launch_repair_readback/rules.rs
++++ b/src/sandbox_transactions/launch_repair_readback/rules.rs
+@@ -85,5 +85,5 @@
+ pub fn launch_workspace_action(index: u16) -> LaunchWorkspaceAction {
+     match index {
+-        0 => LaunchWorkspaceAction::Default,
++        1 => LaunchWorkspaceAction::Default,
+         index => LaunchWorkspaceAction::Profile(index),
+     }

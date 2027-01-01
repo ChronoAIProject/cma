@@ -1,0 +1,7 @@
+--- a/src/agent_control_lineage/fence/rules_spec.rs
++++ b/src/agent_control_lineage/fence/rules_spec.rs
+@@ -26,3 +26,3 @@
+         None => refused,
+-        Some(guard) => !refused && guard.names_status == stopping && guard.needs_active == (purpose is Restart),
++        Some(guard) => !refused && guard.needs_active == (purpose is Restart),
+     }

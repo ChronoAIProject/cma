@@ -1,0 +1,7 @@
+--- a/src/catalog_snapshot_rules_spec.rs
++++ b/src/catalog_snapshot_rules_spec.rs
+@@ -95,3 +95,3 @@
+ pub open spec fn catalog_snapshot_initial_rule(result: CatalogSnapshotInitial) -> bool {
+-    result.pages == 0 && result.charges.rows == 0 && result.charges.source_bytes == 0
++    result.pages == 1 && result.charges.rows == 0 && result.charges.source_bytes == 0
+         && result.charges.output_bytes == 0 && result.predecessor is None

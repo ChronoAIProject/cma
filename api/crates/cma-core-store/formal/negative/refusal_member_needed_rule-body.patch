@@ -1,0 +1,9 @@
+--- a/src/lifecycle_transaction/reopen_refusal_rules.rs
++++ b/src/lifecycle_transaction/reopen_refusal_rules.rs
+@@ -38,5 +38,5 @@
+         return None;
+     }
+-    if separate(owner.member) && !admitted(owner.member) {
++    if separate(owner.member) {
+         Some(owner.member)
+     } else {

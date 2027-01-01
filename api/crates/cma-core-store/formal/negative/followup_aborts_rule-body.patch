@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/image_update_followup_rules.rs
++++ b/src/sandbox_transactions/image_update_followup_rules.rs
+@@ -167,5 +167,4 @@
+         FollowupResult::NotPending
+             | FollowupResult::StageFailed { .. }
+-            | FollowupResult::StageRefused(_)
+     )
+ }

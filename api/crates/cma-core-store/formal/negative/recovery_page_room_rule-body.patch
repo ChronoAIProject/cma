@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/discovery/rules.rs
++++ b/src/agent_capacity_recovery/discovery/rules.rs
+@@ -136,3 +136,3 @@
+ pub fn page_has_room(found: usize) -> bool {
+-    found < 32
++    found <= 32
+ }

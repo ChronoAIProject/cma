@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/scan_telemetry/rules.rs
++++ b/src/agent_log_storage/scan_telemetry/rules.rs
+@@ -141,3 +141,3 @@
+     match caller {
+-        ScanCaller::CommandReconciliation => Some(complete),
++        ScanCaller::CommandReconciliation | ScanCaller::CommandAdmission => Some(complete),
+         _ => None,

@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/rules.rs
++++ b/src/agent_worker_transaction/pending_adoption/rules.rs
+@@ -191,3 +191,3 @@
+     match (workspace, worktree) {
+-        (Some(workspace), Some(worktree)) => Some((workspace, worktree)),
++        (Some(workspace), Some(worktree)) => None,
+         _ => None,

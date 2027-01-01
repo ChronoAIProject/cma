@@ -1,7 +1,9 @@
 use crate::store::agent_log_telemetry::ScanCaller;
+use crate::store::credit_admission_rules::command_credit_reservation;
 use cma_core_store::agent_commands::command_custody_rules::{
     launch_reservation_admitted, LaunchReservation,
 };
+use cma_core_store::credit_standing::{CreditPreflight, CreditRead, CreditStart};
 use layer2_core::sandbox::agent_io::{
     validate_command_reservation, validate_command_reservation_policy, AdmittedAgentCommand,
     AgentCommand, CommandLedgerError, CommandReservation, CommandReservationResult,
@@ -16,6 +18,7 @@ use super::super::agent_log_integrity::{
 };
 use super::super::agents::read_agent;
 use super::super::sandbox_mongo::{require_version, signed, MongoSandboxStore};
+use super::credit_command_kind::command_kind_for_credit;
 use super::{records, ApplyError};
 pub(super) use bulk_write::try_ordered_writes;
 use bulk_write::{CommandInsert, OrderWrite, ReservationWrites};
@@ -73,6 +76,7 @@ pub(in crate::store) async fn apply_with_cause(
         cause,
         false,
         ReservationGuard::Exact,
+        None,
         session,
     )
     .await
@@ -85,6 +89,7 @@ pub(super) async fn apply_guarded(
     store: &MongoSandboxStore,
     request: &CommandReservation,
     guard: ReservationGuard<'_>,
+    credit: Option<&CreditPreflight>,
     session: &mut ClientSession,
 ) -> Result<ReservationResult, ApplyError> {
     apply_reservation(
@@ -93,6 +98,7 @@ pub(super) async fn apply_guarded(
         layer2_core::admission::AdmissionCause::Fresh,
         false,
         guard,
+        credit,
         session,
     )
     .await
@@ -110,19 +116,51 @@ impl MongoSandboxStore {
         if !matches!(request.envelope.command, AgentCommand::Message { .. }) {
             return Err(CommandLedgerError::Invalid.into());
         }
-        apply_reservation(self, request, cause, true, ReservationGuard::Exact, tx)
-            .await
-            .map(|(result, _)| result)
+        apply_reservation(
+            self,
+            request,
+            cause,
+            true,
+            ReservationGuard::Exact,
+            None,
+            tx,
+        )
+        .await
+        .map(|(result, _)| result)
     }
 }
 
-// formal: blocked — Reserve a command only under the guard that its launch authority needs. | cross-crate call | Core Store proves launch_reservation_admitted. This function names the guard and the commands. The reads and writes stay here in their order. | store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::guild_launch_tests::a_turn_begun_for_guild_takes_no_more_input_but_can_be_interrupted
+pub(super) async fn check_work_credit(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    parent: &layer2_core::sandbox::Sandbox,
+    preflight: Option<&CreditPreflight>,
+) -> Result<(), ApplyError> {
+    let cached = CreditPreflight {
+        payer: parent.owner.clone(),
+        start: CreditStart::Ordinary,
+        read: CreditRead::Cached,
+    };
+    match store
+        .check_parent_credit(session, parent, preflight.or(Some(&cached)))
+        .await?
+    {
+        Ok(()) => Ok(()),
+        Err(layer2_core::sandbox::store::SandboxStoreError::CreditRestricted) => {
+            Err(CommandLedgerError::CreditRestricted.into())
+        }
+        Err(_) => Err(CommandLedgerError::Unavailable.into()),
+    }
+}
+
+// formal: blocked — Reserve only under the required launch guard and apply the fresh credit check to the effective command. | MongoDB session and cross-crate rules | Use launch_reservation_admitted and command_credit_reservation over the original request and optional replacement. | store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::guild_launch_tests::a_turn_begun_for_guild_takes_no_more_input_but_can_be_interrupted
 async fn apply_reservation(
     store: &MongoSandboxStore,
     request: &CommandReservation,
     cause: layer2_core::admission::AdmissionCause,
     pending_startup: bool,
     guard: ReservationGuard<'_>,
+    credit: Option<&CreditPreflight>,
     session: &mut ClientSession,
 ) -> Result<ReservationResult, ApplyError> {
     let replacement = match guard {
@@ -252,6 +290,14 @@ async fn apply_reservation(
     {
         return Err(CommandLedgerError::NotAdmissible.into());
     }
+    if command_credit_reservation(
+        command_kind_for_credit(&request.envelope.command),
+        replacement.map(|replacement| command_kind_for_credit(&replacement.envelope.command)),
+        pending_startup,
+        store.credit_standing().is_some(),
+    ) {
+        check_work_credit(store, session, &parent, credit).await?;
+    }
     if has_message
         && admit(
             AdmissionState::new(parent.status),
@@ -317,7 +363,7 @@ async fn apply_reservation(
     // additive top-level fences do not change the old aggregate wire records.
     let prefetched_log = prefetched.as_mut().and_then(|snap| snap.log_source.take());
     let log_source = super::super::agent_log_segments::ordinary::source_with_prefetched(
-        store,
+        store.logs(),
         &agent,
         &agent_row,
         prefetched_log,
@@ -398,7 +444,10 @@ async fn apply_reservation(
             Some((head, state)) => match expected_answer {
                 Some(answer) => {
                     super::super::agent_log_segments::ordinary::answer(
-                        store, &head, &state, session,
+                        store.logs(),
+                        &head,
+                        &state,
+                        session,
                     )
                     .await
                     .map_err(map_integrity_error)?
@@ -407,7 +456,7 @@ async fn apply_reservation(
                 None => state.latest_turn == Some(turn),
             },
             None => match trusted_summary(
-                store,
+                store.logs(),
                 &agent,
                 &agent_row,
                 ScanCaller::CommandAdmission,
@@ -434,7 +483,10 @@ async fn apply_reservation(
                     .await
                     .map_err(map_integrity_error)?;
                     let semantic = crate::store::agent_log_integrity::audit_checkpoint(
-                        store, &agent, &entries, session,
+                        store.logs(),
+                        &agent,
+                        &entries,
+                        session,
                     )
                     .await
                     .map_err(map_integrity_error)?;

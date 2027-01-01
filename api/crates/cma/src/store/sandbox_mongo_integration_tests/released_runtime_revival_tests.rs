@@ -668,7 +668,7 @@ async fn verify_op7_admission_pins_retained_image_and_followup() {
     };
     use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
     use crate::store::sandbox_transactions::ApplyError;
-    use cma_am_mongo_primitives::guarded::TransitionOutcome;
+    use cma_core_store::guarded::TransitionOutcome;
     use layer2_core::sandbox::lifecycle::MajorOpKind;
     use layer2_core::sandbox::store::{SandboxStore, SandboxStoreError};
     use layer2_core::sandbox::{SandboxReviveCause, SandboxStatus};
@@ -775,7 +775,8 @@ async fn verify_op7_admission_pins_retained_image_and_followup() {
         start_transaction(&mut session).await.unwrap();
         assert!(matches!(
             store
-                .stage_revive_batch(&mut session, &reviving, &operation, &dispatch)
+                .core()
+                .stage_revive_batch(&store, &mut session, &reviving, &operation, &dispatch)
                 .await,
             Ok(TransitionOutcome::Applied),
         ));
@@ -791,7 +792,8 @@ async fn verify_op7_admission_pins_retained_image_and_followup() {
     start_transaction(&mut session).await.unwrap();
     assert!(matches!(
         store
-            .stage_revive_batch(&mut session, &reviving, &operation, &changed)
+            .core()
+            .stage_revive_batch(&store, &mut session, &reviving, &operation, &changed)
             .await,
         Err(ApplyError::Domain(SandboxStoreError::Conflict)),
     ));
@@ -801,7 +803,8 @@ async fn verify_op7_admission_pins_retained_image_and_followup() {
     start_transaction(&mut session).await.unwrap();
     assert!(matches!(
         store
-            .stage_revive_batch(&mut session, &reviving, &stale, &changed)
+            .core()
+            .stage_revive_batch(&store, &mut session, &reviving, &stale, &changed)
             .await,
         Ok(TransitionOutcome::StaleFence),
     ));
@@ -811,7 +814,8 @@ async fn verify_op7_admission_pins_retained_image_and_followup() {
     start_transaction(&mut session).await.unwrap();
     assert!(matches!(
         store
-            .stage_revive_batch(&mut session, &reviving, &superseded, &changed)
+            .core()
+            .stage_revive_batch(&store, &mut session, &reviving, &superseded, &changed)
             .await,
         Ok(TransitionOutcome::Superseded),
     ));

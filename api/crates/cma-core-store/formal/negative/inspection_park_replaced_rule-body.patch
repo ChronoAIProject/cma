@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/rules.rs
++++ b/src/agent_inspection_park/rules.rs
+@@ -328,3 +328,3 @@
+     };
+-    if marker.connection_present {
++    if marker.connection_present && !marker.id_is_uuid {
+         return false;

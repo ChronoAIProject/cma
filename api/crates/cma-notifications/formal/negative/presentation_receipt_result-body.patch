@@ -1,0 +1,7 @@
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -279,3 +279,3 @@
+     match observed {
+-        Some(receipt) => PresentationReceipt::Retain(receipt),
++        Some(_) => PresentationReceipt::Claim(write),
+         None => PresentationReceipt::Claim(write),

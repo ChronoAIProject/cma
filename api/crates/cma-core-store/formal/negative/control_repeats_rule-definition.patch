@@ -1,0 +1,8 @@
+--- a/src/agent_control_attempt/rules_spec.rs
++++ b/src/agent_control_attempt/rules_spec.rs
+@@ -53,4 +53,4 @@
+ pub open spec fn control_repeats_rule<D, E, F: Fn(&E) -> bool>(error: BodyError<D, E>, conflict: F, result: bool) -> bool {
+     match error {
+-        BodyError::Domain(_) => !result,
++        BodyError::Domain(_) => true,
+         BodyError::Driver(source) => conflict.ensures((&source,), result),

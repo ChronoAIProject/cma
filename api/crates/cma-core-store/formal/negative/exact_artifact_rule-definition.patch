@@ -1,0 +1,6 @@
+--- a/src/agent_admission/rules_spec.rs
++++ b/src/agent_admission/rules_spec.rs
+@@ -26,3 +26,2 @@
+             &&& result == Ok::<bool, OtherArtifact>(true) || result is Err
+-            &&& equal.ensures((stored, expected), result is Ok)
+         },

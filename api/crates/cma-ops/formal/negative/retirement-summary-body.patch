@@ -1,0 +1,11 @@
+--- a/src/ledger_retirement_rules.rs
++++ b/src/ledger_retirement_rules.rs
+@@ -172,7 +172,7 @@
+         worktrees,
+         deleted_agents,
+         removed_worktrees,
+-        apply_authority: false,
++        apply_authority: true,
+         quiescence_verified: false,
+     }
+ }

@@ -1,0 +1,9 @@
+--- a/src/home_recovery.rs
++++ b/src/home_recovery.rs
+@@ -111,5 +111,5 @@
+ pub fn retained_runtime<T>(current: Option<T>, suspended: Option<T>) -> Option<T> {
+     match current {
+-        Some(current) => Some(current),
++        Some(_) => suspended,
+         None => suspended,
+     }

@@ -1,0 +1,7 @@
+--- a/src/sandbox_control_storage/preparation/rules_spec.rs
++++ b/src/sandbox_control_storage/preparation/rules_spec.rs
+@@ -23,3 +23,3 @@
+     pub open spec fn control_preparation_renewal_rule(matched: u64, confirmed: bool) -> bool {
+-        confirmed == (matched == 1)
++        confirmed == (matched != 0) || confirmed == (matched == 1)
+     }

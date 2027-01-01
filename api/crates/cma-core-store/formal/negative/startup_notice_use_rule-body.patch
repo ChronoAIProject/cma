@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/notice/evidence/rules.rs
++++ b/src/agent_log_segments/startup_failure/notice/evidence/rules.rs
+@@ -211,3 +211,3 @@
+     }
+-    if notice.revision != Some(revision as i64) {
++    if notice.revision.is_none() {
+         return NoticeUse::Conflict;

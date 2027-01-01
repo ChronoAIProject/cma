@@ -1,0 +1,7 @@
+--- a/src/owner_pause/episode_receipts_spec.rs
++++ b/src/owner_pause/episode_receipts_spec.rs
+@@ -38,3 +38,3 @@
+ pub open spec fn credit_episode_complete_rule(remaining: usize, complete: bool) -> bool {
+-    complete <==> remaining == 0
++    complete ==> remaining == 0
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_control_receipt/rules_spec.rs
++++ b/src/agent_control_receipt/rules_spec.rs
+@@ -53,3 +53,3 @@
+         &&& state.requested is None
+-        &&& same_text(state.reason, Some(reason))
++        &&& result
+         &&& state.stopped_at is Some

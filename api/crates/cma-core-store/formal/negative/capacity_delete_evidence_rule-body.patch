@@ -1,0 +1,7 @@
+--- a/src/agent_worker_capacity/rules.rs
++++ b/src/agent_worker_capacity/rules.rs
+@@ -262,3 +262,3 @@
+         CapacityEvent::Absent => true,
+-        CapacityEvent::Deleted { agent } => agent == p.agent,
++        CapacityEvent::Deleted { .. } => true,
+         _ => false,

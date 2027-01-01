@@ -1,0 +1,7 @@
+--- a/src/catalog_snapshot_rules.rs
++++ b/src/catalog_snapshot_rules.rs
+@@ -172,3 +172,3 @@
+         pages: 4096,
+-        rows: 100_000,
++        rows: 100_001,
+         source_bytes: 64 * 1024 * 1024,

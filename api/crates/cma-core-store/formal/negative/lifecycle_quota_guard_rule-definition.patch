@@ -1,0 +1,5 @@
+--- a/src/agent_lifecycle_operations/writes/rules_spec.rs
++++ b/src/agent_lifecycle_operations/writes/rules_spec.rs
+@@ -87,1 +87,1 @@
+-    &&& guard.unallocated@[1]@ == "agent_id"@
++    &&& guard.unallocated@[1]@.len() > 0

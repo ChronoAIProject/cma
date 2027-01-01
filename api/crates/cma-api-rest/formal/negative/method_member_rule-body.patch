@@ -1,6 +1,6 @@
 --- a/src/request_rules.rs
 +++ b/src/request_rules.rs
-@@ -616,3 +616,3 @@
+@@ -779,3 +779,3 @@
      while index < methods.len() {
 -        if methods[index] == name {
 +        if methods[index] != name {

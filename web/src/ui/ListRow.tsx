@@ -7,6 +7,7 @@ export function ListRow({
   leading,
   trailing,
   href,
+  onNavigate,
   current,
   layout = 'inline',
 }: {
@@ -15,6 +16,7 @@ export function ListRow({
   readonly leading?: ReactNode;
   readonly trailing?: ReactNode;
   readonly href?: string;
+  readonly onNavigate?: (href: string) => void;
   readonly current?: boolean;
   readonly layout?: 'inline' | 'stacked' | 'adaptive';
 }) {
@@ -56,6 +58,22 @@ export function ListRow({
           aria-current={current ? 'page' : undefined}
           aria-labelledby={label}
           aria-describedby={description ? detail : undefined}
+          onClick={
+            onNavigate &&
+            ((event) => {
+              if (
+                event.defaultPrevented ||
+                event.button !== 0 ||
+                event.metaKey ||
+                event.ctrlKey ||
+                event.shiftKey ||
+                event.altKey
+              )
+                return;
+              event.preventDefault();
+              onNavigate(href);
+            })
+          }
         >
           {content}
         </a>

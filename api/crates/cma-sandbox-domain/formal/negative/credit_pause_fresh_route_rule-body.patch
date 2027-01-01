@@ -1,0 +1,7 @@
+--- a/src/owner_pause/pause_admission.rs
++++ b/src/owner_pause/pause_admission.rs
+@@ -43,3 +43,3 @@
+ pub fn credit_pause_fresh_route(personal: Option<bool>, eligible: bool) -> CreditPauseFreshRoute {
+-    if matches!(personal, Some(false)) {
++    if matches!(personal, Some(true)) {
+         CreditPauseFreshRoute::TargetChanged

@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_readback/rules_spec.rs
++++ b/src/agent_worker_transaction/startup_readback/rules_spec.rs
+@@ -83,3 +83,3 @@
+             (StoredHead::Number(at_claim), StoredHead::Number(at_ready)) =>
+-                at_claim as int != claimed as int || at_ready < at_claim,
++                true,
+             _ => true,

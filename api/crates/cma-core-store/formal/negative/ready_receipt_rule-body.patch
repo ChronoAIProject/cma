@@ -1,0 +1,6 @@
+--- a/src/agent_worker_transaction/startup_readback/rules.rs
++++ b/src/agent_worker_transaction/startup_readback/rules.rs
+@@ -45,3 +45,2 @@
+                 && operation == claimed.operation
+-                && member == claimed.member
+                 && created_at == claimed.created_at

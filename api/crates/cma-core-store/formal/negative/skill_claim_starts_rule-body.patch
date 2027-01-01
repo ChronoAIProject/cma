@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/skill_claim/rules.rs
++++ b/src/agent_worker_store/skill_claim/rules.rs
+@@ -155,3 +155,3 @@
+ pub fn claim_starts(accepted: bool, in_scope: bool, lease_seconds: u64) -> bool {
+-    accepted && in_scope && lease_seconds != 0
++    accepted && in_scope
+ }

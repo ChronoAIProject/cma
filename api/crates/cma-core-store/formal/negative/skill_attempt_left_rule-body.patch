@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/skill_claim/rules.rs
++++ b/src/agent_worker_store/skill_claim/rules.rs
+@@ -289,3 +289,3 @@
+         ClaimLeave::Again => Ok(None),
+-        ClaimLeave::Unclaimed => Ok(Some(None)),
++        ClaimLeave::Unclaimed => Ok(None),
+         ClaimLeave::Refused(refusal) => Err(refusal),

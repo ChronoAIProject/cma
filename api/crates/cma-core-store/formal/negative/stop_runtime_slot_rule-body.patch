@@ -1,0 +1,7 @@
+--- a/src/agent_stop_runtime/rules.rs
++++ b/src/agent_stop_runtime/rules.rs
+@@ -323,3 +323,3 @@
+ pub fn slot_kept(agent: &ClosedAgent<'_>, reopened: bool) -> bool {
+-    owner_stopped(agent) && !reopened
++    owner_stopped(agent)
+ }

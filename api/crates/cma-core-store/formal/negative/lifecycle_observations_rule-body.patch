@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/writes/rules.rs
++++ b/src/agent_lifecycle_operations/writes/rules.rs
+@@ -77,3 +77,3 @@
+ pub fn observations_fit(count: usize) -> bool {
+-    count == 1 || count == 2
++    count <= 2
+ }

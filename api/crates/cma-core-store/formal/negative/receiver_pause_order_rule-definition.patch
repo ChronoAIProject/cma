@@ -1,0 +1,7 @@
+--- a/src/agent_receiver_pause/rules_spec.rs
++++ b/src/agent_receiver_pause/rules_spec.rs
+@@ -206,3 +206,3 @@
+ pub open spec fn receiver_pause_order_rule(pause: &str, end: &PauseEnd<'_>, revive: &str, fence: u64, earlier: bool) -> bool {
+-    earlier <==> {
++    earlier ==> {
+         &&& pause@.len() > 0 && revive@.len() > 0

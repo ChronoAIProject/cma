@@ -1,0 +1,9 @@
+--- a/src/store/sandbox_credit_admission_rules.rs
++++ b/src/store/sandbox_credit_admission_rules.rs
+@@ -97,4 +97,4 @@
+         MaintenanceImage::Rotation(image)
+-        | MaintenanceImage::FleetRotation(image)
+-        | MaintenanceImage::Custom(image) => Some(image),
++        | MaintenanceImage::FleetRotation(image) => Some(image),
++        MaintenanceImage::Custom(_) => None,
+         MaintenanceImage::Inactivity

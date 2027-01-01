@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_plan/rules.rs
++++ b/src/agent_control_transaction/restart_plan/rules.rs
+@@ -168,3 +168,3 @@
+     match turn {
+-        Some(started) if !active && last > 0 && last - 1 > started => FirstMessage::Interrupted {
++        Some(started) if !active && last > 0 && last - 1 >= started => FirstMessage::Interrupted {
+             started,

@@ -1,0 +1,9 @@
+--- a/src/lifecycle_transaction/checkpoint_receipt_rules.rs
++++ b/src/lifecycle_transaction/checkpoint_receipt_rules.rs
+@@ -10,5 +10,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(begins => ensures begins_checkpoint_capture_rule(capturing, next_captures, begins)))]
+ pub fn begins_checkpoint_capture(capturing: bool, next_captures: bool) -> bool {
+-    !capturing && next_captures
++    next_captures
+ }
+ 

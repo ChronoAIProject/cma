@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/rules.rs
++++ b/src/agent_control_retry/rules.rs
+@@ -341,3 +341,3 @@
+     } else {
+-        Ok(false)
++        Ok(true)
+     }

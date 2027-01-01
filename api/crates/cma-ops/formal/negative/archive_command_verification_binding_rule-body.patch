@@ -1,0 +1,6 @@
+--- a/src/archive_command_rules.rs
++++ b/src/archive_command_rules.rs
+@@ -107,3 +107,2 @@
+         && manifest.key == expected_manifest.key
+-        && manifest.generation == expected_manifest.generation
+         && manifest.sha256 == expected_manifest.sha256

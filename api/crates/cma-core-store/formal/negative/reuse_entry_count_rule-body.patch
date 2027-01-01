@@ -1,0 +1,7 @@
+--- a/src/agent_admission/reuse_publication/rules.rs
++++ b/src/agent_admission/reuse_publication/rules.rs
+@@ -10,3 +10,3 @@
+ pub fn reuse_entries_fit(before: i64, last: i64) -> bool {
+-    last as i128 - before as i128 <= 1
++    last as i128 - before as i128 <= 2
+ }

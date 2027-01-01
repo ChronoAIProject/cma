@@ -40,12 +40,13 @@ impl NativeFacts {
         scope: &mut TransactionScope<'_>,
         require_reopen: bool,
     ) -> Result<Self, ApplyError> {
-        let agents = lineage::agents(store, id, scope).await?;
-        let workspaces = lineage::workspaces(store, id, scope).await?;
+        let agents =
+            lineage::agents(store.core(), id, scope, crate::store::agents::read_agent).await?;
+        let workspaces = lineage::workspaces(store.core(), id, scope).await?;
         let mut rows = BTreeMap::new();
         let mut reopen = BTreeMap::new();
         for agent in &agents {
-            if let Some(source) = capture_segmented_scoped(store, agent, scope).await? {
+            if let Some(source) = capture_segmented_scoped(store.logs(), agent, scope).await? {
                 if require_reopen {
                     reopen.insert(
                         agent.id.clone(),
@@ -79,11 +80,16 @@ impl NativeFacts {
     }
 
     pub(super) fn for_agent(&self, agent: &Agent) -> Result<Option<(u64, u64)>, ApplyError> {
-        match self.segmented.get(&agent.id) {
-            Some((source, opened, retired)) if source == agent => Ok(Some((*opened, *retired))),
-            Some(_) => Err(ApplyError::Domain(SandboxStoreError::Conflict)),
-            None => Ok(None),
-        }
+        let stored = self
+            .segmented
+            .get(&agent.id)
+            .map(|(source, opened, retired)| (source, *opened, *retired));
+        cma_core_store::sandbox_storage::executing_home_recovery::rules::recovery_agent_generations(
+            stored,
+            agent,
+            Agent::eq,
+        )
+        .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))
     }
 }
 
@@ -101,10 +107,11 @@ pub(in crate::store::sandbox_unpublished_recovery) async fn load_scoped(
 pub(in crate::store::sandbox_unpublished_recovery) async fn apply_scoped(
     store: &MongoSandboxStore,
     request: &SandboxUnpublishedRecoveryRequest,
+    credit: Option<&CreditPreflight>,
     mut scope: TransactionScope<'_>,
 ) -> Result<Receipt, ApplyError> {
     let facts = NativeFacts::capture(store, &request.snapshot.sandbox.id, &mut scope).await?;
-    apply_with_sources(store, request, scope.release(), Some(&facts)).await
+    apply_with_sources(store, request, credit, scope.release(), Some(&facts)).await
 }
 
 pub(in crate::store::sandbox_unpublished_recovery) async fn load_retained_scoped(

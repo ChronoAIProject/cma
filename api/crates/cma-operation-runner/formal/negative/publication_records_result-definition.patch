@@ -1,6 +1,6 @@
 --- a/src/memory_write_spec.rs
 +++ b/src/memory_write_spec.rs
-@@ -41,3 +41,3 @@
+@@ -69,3 +69,3 @@
      match (effect, workspace) {
 -        (None, _) => result == Err(PublicationLookupError::MissingEffect),
 +        (None, _) => result is Err,

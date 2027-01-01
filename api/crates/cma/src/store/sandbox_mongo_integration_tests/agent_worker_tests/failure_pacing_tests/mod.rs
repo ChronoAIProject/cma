@@ -5,12 +5,14 @@ use std::time::{Duration, SystemTime};
 
 mod admission_tests;
 mod cleanup_discovery_tests;
+mod ended_member_tests;
 mod helpers;
 mod ownership_retry_compatibility_tests;
 mod ownership_retry_discovery_tests;
 mod ownership_retry_wake_tests;
 mod ownership_retry_worker_tests;
 mod ownership_tests;
+mod park_readback_tests;
 mod wake_tests;
 mod worker_tests;
 use helpers::*;
@@ -35,8 +37,8 @@ async fn failure_pacing_survives_restart_and_reduces_complete_scans() {
                     assert!(record(&store, &observed, seconds, REFUSAL).await);
                     attempts.push(seconds);
                 }
-                ConnectionRetryAdmission::Held => {}
-                ConnectionRetryAdmission::Superseded => {
+                ConnectionRetryAdmission::PacedUntil(_) => {}
+                ConnectionRetryAdmission::Superseded | ConnectionRetryAdmission::Held => {
                     panic!("unchanged Agent must remain eligible")
                 }
             }
@@ -96,7 +98,7 @@ async fn failure_pacing_does_not_starve_first_work_or_expired_fallback() {
     let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
     assert!(matches!(
         connection_retry_admission(&reopened, &held.id, 749).await,
-        ConnectionRetryAdmission::Held
+        ConnectionRetryAdmission::PacedUntil(_)
     ));
     assert!(matches!(
         connection_retry_admission(&reopened, &held.id, 750).await,

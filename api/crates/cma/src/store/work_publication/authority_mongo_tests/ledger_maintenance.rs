@@ -1,5 +1,5 @@
 use super::*;
-use crate::store::sandbox_mongo_integration_tests::sandbox;
+use crate::store::sandbox_mongo_integration_tests::{sandbox, seed_pending_ordinary_sandbox_work};
 use crate::store::work_claim_authority::LEDGER_MAINTENANCE_FIELD;
 use mongodb::bson::Bson;
 
@@ -10,6 +10,7 @@ async fn ledger_maintenance_holds_sandbox_work_across_clients() {
     let (claimed, agents, mutation) = f.phase().await;
     let sibling = sandbox("sbx_ledger_maintenance_sibling");
     f.independent.create_sandbox(sibling.clone()).await.unwrap();
+    seed_pending_ordinary_sandbox_work(&f.independent, &sibling.id).await;
     let listed_at = work_lease_deadline();
     let due = f.store.due_sandbox_work(&listed_at, 10).await.unwrap();
     assert!(due.contains(&claimed.id));

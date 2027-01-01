@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/recovery_rules.rs
++++ b/src/agent_log_storage/recovery_rules.rs
+@@ -39,3 +39,3 @@
+         || tail.quarantined
+-        || tail.sequence != head
++        || tail.sequence > head
+         || tail.agent != agent

@@ -64,7 +64,7 @@ pub(super) async fn read_one(
     shard: u16,
     session: &mut ClientSession,
 ) -> Result<Counter, ApplyError> {
-    let document = crate::store::stale_turns::find_with_proof_budget(
+    let document = cma_core_store::session_point::find_in_session(
         rows,
         doc! {"_id": key(start, shard)},
         session,

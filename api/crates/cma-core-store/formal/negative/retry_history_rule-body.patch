@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/rules.rs
++++ b/src/agent_control_retry/rules.rs
+@@ -322,3 +322,3 @@
+ pub fn history_kept(entries: usize, marker: bool, retries: bool, logs: bool, recent: bool) -> bool {
+-    (entries == 0 || marker) && retries && logs && recent
++    (entries == 0 || marker) && retries && logs
+ }

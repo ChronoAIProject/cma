@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/rules.rs
++++ b/src/agent_control_retry/rules.rs
+@@ -88,3 +88,3 @@
+         (AgentStatus::Stopping, MajorOpKind::StopAgent)
+-            | (AgentStatus::Deleting, MajorOpKind::DeleteAgent)
++            | (AgentStatus::Deleting, MajorOpKind::StopAgent)
+     )

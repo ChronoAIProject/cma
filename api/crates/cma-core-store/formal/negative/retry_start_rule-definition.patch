@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/rules_spec.rs
++++ b/src/agent_control_retry/rules_spec.rs
+@@ -62,3 +62,3 @@
+ pub open spec fn retry_start_rule(now_ms: u64, updated_seconds: u64, result: bool) -> bool {
+-    result == (updated_seconds * 1000 <= now_ms)
++    result ==> (updated_seconds * 1000 <= now_ms)
+ }

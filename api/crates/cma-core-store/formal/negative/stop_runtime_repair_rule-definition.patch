@@ -1,0 +1,7 @@
+--- a/src/agent_stop_runtime/rules_spec.rs
++++ b/src/agent_stop_runtime/rules_spec.rs
+@@ -101,3 +101,3 @@
+ pub open spec fn stop_runtime_repair_rule(agent: &ClosedAgent<'_>, finality: bool, acknowledged: bool, running: bool, needed: bool) -> bool {
+-    needed <==> finality && !acknowledged && closed_by_owner(agent) && !running
++    needed ==> finality && !acknowledged && closed_by_owner(agent) && !running
+ }

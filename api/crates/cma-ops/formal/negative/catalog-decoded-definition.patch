@@ -1,0 +1,7 @@
+--- a/src/catalog_projection_rules_spec.rs
++++ b/src/catalog_projection_rules_spec.rs
+@@ -23,3 +23,3 @@
+         Ok(value) => observed == Some(value),
+-        Err(error) => observed is None && error@ == "catalog_export_invalid_record"@,
++        Err(error) => error@ == "catalog_export_invalid_record"@,
+     }

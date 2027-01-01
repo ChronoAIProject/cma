@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/source/rules_spec.rs
++++ b/src/agent_capacity_recovery/source/rules_spec.rs
+@@ -12,3 +12,3 @@
+         Some((failed, status)) => failed + 2 == rows && status + 1 == rows,
+-        None => rows < 2,
++        None => true,
+     }

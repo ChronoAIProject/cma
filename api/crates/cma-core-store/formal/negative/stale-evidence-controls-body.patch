@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules.rs
++++ b/src/stale_turns/evidence/rules.rs
+@@ -436,3 +436,3 @@
+                 kind: "interrupt",
+-                turn: turn as i64,
++                turn: 0,
+             }),

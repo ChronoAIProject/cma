@@ -1,0 +1,9 @@
+--- a/src/create_progress/cold_allocation_rules_spec.rs
++++ b/src/create_progress/cold_allocation_rules_spec.rs
+@@ -39,5 +39,5 @@
+ 
+ pub open spec fn first_send_rule(observed: Option<ColdAllocation>, open: bool) -> bool {
+-    open <==> observed == Some(ColdAllocation::Undispatched)
++    open ==> observed == Some(ColdAllocation::Undispatched)
+ }
+ 

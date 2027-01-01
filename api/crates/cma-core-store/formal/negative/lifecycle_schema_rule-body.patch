@@ -1,0 +1,9 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -25,5 +25,5 @@
+             "record.runtime.provision_generation",
+         ],
+-        terminal: ["retired", "deleted", "removed"],
++        terminal: ["retired", "deleted", "failed"],
+     }
+ }

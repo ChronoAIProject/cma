@@ -1,0 +1,7 @@
+--- a/src/lifecycle_transaction/publication_rules.rs
++++ b/src/lifecycle_transaction/publication_rules.rs
+@@ -35,3 +35,3 @@
+         PublicationRow::Aggregate => PublicationWriteFailure::Duplicate,
+-        PublicationRow::Log => PublicationWriteFailure::SequenceConflict,
++        PublicationRow::Log => PublicationWriteFailure::Duplicate,
+     }

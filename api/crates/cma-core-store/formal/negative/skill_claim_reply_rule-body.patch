@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/skill_claim/rules.rs
++++ b/src/agent_worker_store/skill_claim/rules.rs
+@@ -264,3 +264,3 @@
+         CommitResolution::Failed(error) => ClaimReply::Failed(error),
+-        CommitResolution::Unknown(error) => ClaimReply::Unknown(error),
++        CommitResolution::Unknown(_) => ClaimReply::Committed,
+     }

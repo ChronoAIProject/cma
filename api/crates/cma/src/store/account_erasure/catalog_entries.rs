@@ -201,6 +201,14 @@ pub(crate) const ERASURE: &[Entry] = &[
     entry!(crate::store::guild_launch::MARKS, Owner(&["owner"]) => true),
     // Names its person until it is acted on, minutes after it arrives.
     entry!(crate::store::account_notices::COLLECTION, Owner(&["subject"]) => true),
+    // A notification may name its sender, direct recipient or automatic recipient.
+    // The broadcast value is a numeric cutoff and cannot match an account subject.
+    entry!(cma_notifications::rules::NOTIFICATION_ITEMS,
+        Owner(&["sender", "recipient"]) => true, Owner(&["audience.value"]) => false),
+    entry!(cma_notifications::rules::NOTIFICATION_COMMANDS, Owner(&["actor", "recipient"]) => true),
+    entry!(cma_notifications::rules::NOTIFICATION_USER_STATE, Owner(&["subject"]) => true),
+    entry!(cma_notifications::rules::NOTIFICATION_RECEIPTS, Owner(&["recipient"]) => true),
+    entry!(cma_usage::credit_standing::CREDIT_STANDING_COLLECTION, Owner(&["_id.payer"]) => true),
     // Names no owner or Agent. Each notice expires on its own deadline.
     entry!(crate::store::guild_launch::ARCHIVE_TODOS, Retained("guild-archive-delivery") => true),
     // Ids and states Guild gave, of no person. Each event expires on its

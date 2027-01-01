@@ -1,0 +1,8 @@
+--- a/src/sandbox_control_storage/records/rules.rs
++++ b/src/sandbox_control_storage/records/rules.rs
+@@ -84,3 +84,4 @@
+     }
+-    agree
++    let last = fields.len();
++    last == 0 || control_index_agrees(fields[last - 1].key, fields[last - 1].observed, fields[last - 1].expected)
+ }

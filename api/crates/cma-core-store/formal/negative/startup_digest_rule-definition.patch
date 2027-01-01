@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/projection/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/projection/rules_spec.rs
+@@ -31,3 +31,3 @@
+ pub open spec fn startup_digest_rule(stored: StoredDigest<'_>, recorded: bool) -> bool {
+-    recorded == match stored {
++    recorded ==> match stored {
+         StoredDigest::Null => true,

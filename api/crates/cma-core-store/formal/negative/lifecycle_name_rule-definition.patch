@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/ownership/query_rules_spec.rs
++++ b/src/agent_failure_pacing/ownership/query_rules_spec.rs
+@@ -101,3 +101,3 @@
+         LifecycleWork::HomeRecovery => "home_recovery"@,
+-        LifecycleWork::UnpublishedRecovery => "unpublished_recovery"@,
++        LifecycleWork::UnpublishedRecovery => name@,
+     }

@@ -1,0 +1,9 @@
+--- a/src/catalog_export_command_rules_spec.rs
++++ b/src/catalog_export_command_rules_spec.rs
+@@ -51,4 +51,4 @@
+     match result {
+-        Ok(_) => canonical_parent && destination_absent,
+-        Err(error) => !(canonical_parent && destination_absent) && error@ == "catalog_export_private_new_file_required"@,
++        Ok(_) => canonical_parent || destination_absent,
++        Err(error) => !(canonical_parent || destination_absent) && error@ == "catalog_export_private_new_file_required"@,
+     }

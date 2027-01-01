@@ -1,0 +1,7 @@
+--- a/src/agent_stop_runtime/rules_spec.rs
++++ b/src/agent_stop_runtime/rules_spec.rs
+@@ -53,3 +53,3 @@
+ pub open spec fn stop_runtime_origin_rule(stop: &StopEvidence<'_>, runtime: EffectRuntime<'_>) -> bool {
+-    runtime == origin(stop)
++    runtime.generation == stop.generation
+ }

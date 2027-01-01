@@ -1,0 +1,9 @@
+--- a/src/create_progress/cold_allocation_rules.rs
++++ b/src/create_progress/cold_allocation_rules.rs
+@@ -151,5 +151,5 @@
+             None => false,
+         };
+-        return if is_journaled && !pre_upgrade {
++        return if is_journaled {
+             ClaimFinality::Unsent
+         } else {

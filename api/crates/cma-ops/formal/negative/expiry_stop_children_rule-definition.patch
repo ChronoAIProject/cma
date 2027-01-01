@@ -1,0 +1,7 @@
+--- a/src/expiry_supervision_rules_spec.rs
++++ b/src/expiry_supervision_rules_spec.rs
+@@ -61,3 +61,3 @@
+ pub open spec fn expiry_stop_children_rule<Error>(drain: Result<(), Error>, abort: bool) -> bool {
+-    abort == (drain is Err)
++    !abort || drain is Err
+ }

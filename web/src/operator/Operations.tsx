@@ -6,6 +6,7 @@ import { focusElement } from '../ui/focus/focusElement';
 import { Tab, TabList, TabPanel, Tabs, resolveTabSelection } from '../ui/Tabs';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import type { Capability } from '../auth/types';
+import type { NotificationsClient } from '../data/notifications/queries';
 import type { OperatorClient } from './client';
 import { Sandboxes } from './Sandboxes';
 import { RuntimeDiagnostics } from './RuntimeDiagnostics';
@@ -29,11 +30,13 @@ const operationsTabOrder = operatorViews.map((view) => view.id);
 export function Operations({
   client,
   capabilities,
+  notifications,
   principal = anonymousReportOwner,
   bindingDiagnostics = false,
 }: {
   readonly client: OperatorClient;
   readonly capabilities: readonly Capability[];
+  readonly notifications?: NotificationsClient;
   readonly principal?: UsageReportOwner;
   readonly bindingDiagnostics?: boolean;
 }) {
@@ -164,6 +167,8 @@ export function Operations({
                   key={principal.cacheKey}
                   client={client}
                   canReadAudit={canReadAudit}
+                  notifications={notifications}
+                  canSearchRecipients={canReadAudit && capabilities.includes('read_user_directory')}
                 />
               ) : null}
             </TabPanel>

@@ -1,7 +1,7 @@
 --- a/src/stale_turns/rules.rs
 +++ b/src/stale_turns/rules.rs
-@@ -272,3 +272,3 @@
+@@ -367,3 +367,3 @@
      }
--    if running_tools != 0 {
-+    if running_tools > 1 {
-         return Err(ProgressHold::ToolActive);
+-    if open.approvals != 0 {
++    if open.approvals > 1 {
+         return Err(ProgressHold::ApprovalPending);

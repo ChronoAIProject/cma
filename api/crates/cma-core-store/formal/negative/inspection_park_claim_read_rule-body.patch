@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/rules.rs
++++ b/src/agent_inspection_park/rules.rs
+@@ -575,3 +575,3 @@
+ ) -> bool {
+-    enabled && marker && envelope && matches!(operation, ParkText::Text(_))
++    marker && envelope && matches!(operation, ParkText::Text(_))
+ }

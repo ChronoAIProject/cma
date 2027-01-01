@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/ownership/query_rules.rs
++++ b/src/agent_failure_pacing/ownership/query_rules.rs
+@@ -259,3 +259,3 @@
+             parent: "$_ownership_retry_parent._id",
+-            other: "$record.sandbox_id",
++            other: "$record.workspace_id",
+         },

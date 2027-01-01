@@ -1,0 +1,10 @@
+--- a/src/segment_operator_authority_rules_spec.rs
++++ b/src/segment_operator_authority_rules_spec.rs
+@@ -6,6 +6,5 @@
+     match result {
+         Ok(_) => !gate_access || (has_gate && has_admission),
+-        Err(error) => gate_access && !(has_gate && has_admission)
+-            && error@ == "gate schema is not registered in the verified migration inventory"@,
++        Err(error) => error@ == "gate schema is not registered in the verified migration inventory"@,
+     }
+ }

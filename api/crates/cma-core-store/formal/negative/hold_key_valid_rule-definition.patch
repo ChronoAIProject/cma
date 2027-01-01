@@ -1,0 +1,6 @@
+--- a/src/agent_failure_pacing/ownership/rules_spec.rs
++++ b/src/agent_failure_pacing/ownership/rules_spec.rs
+@@ -23,3 +23,2 @@
+         &&& forall |i: int| 0 <= i < text_bytes@.len() ==> 1 <= #[trigger] text_bytes@[i] <= 512
+-        &&& boot_bytes matches Some(bytes) ==> 1 <= bytes <= 512
+         &&& numbers.provision_generation matches Some(generation) ==> generation > 0

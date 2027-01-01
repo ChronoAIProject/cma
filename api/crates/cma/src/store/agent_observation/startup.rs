@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(test)]
 use crate::store::durability;
 
 impl MongoAgentObservation {
@@ -45,15 +46,15 @@ impl MongoAgentObservation {
         source: Arc<MongoSandboxStore>,
         coordinator: Arc<OwnershipCoordinator>,
     ) -> Arc<Self> {
-        let database = source.client.database(&source.agents.namespace().db);
         // The implicit unique _id index is the only access path. Epoch rows
         // retain their watermark; correctness never relies on TTL cleanup.
+        #[cfg(test)]
+        let database = source.client.database(&source.agents.namespace().db);
         Arc::new(Self {
+            #[cfg(test)]
             leases: durability::majority_collection(&database, COLLECTION),
-            members: durability::majority_collection(
-                &database,
-                crate::store::agent_ownership::MEMBERS,
-            ),
+            #[cfg(test)]
+            members: durability::majority_collection(&database, MEMBERS),
             source,
             coordinator,
         })

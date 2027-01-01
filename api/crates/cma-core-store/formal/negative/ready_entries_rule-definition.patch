@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_readback/rules_spec.rs
++++ b/src/agent_worker_transaction/startup_readback/rules_spec.rs
+@@ -90,3 +90,3 @@
+ pub open spec fn ready_entries_rule(same: bool, last: u64, reached_to: u64, reached: bool) -> bool {
+-    reached <==> same && last <= reached_to
++    reached ==> same && last <= reached_to
+ }

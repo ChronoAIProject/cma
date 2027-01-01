@@ -1,5 +1,6 @@
 //! Capture and publication share one transaction, including checkpoint metadata.
 use super::*;
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::{
     agent_capacity_recovery::source::sandbox_uses_segments,
     agent_log_segments::transaction_scope::TransactionScope,
@@ -10,7 +11,7 @@ pub(super) async fn attempt(
     mutation: &SandboxCheckpointMutation,
     session: &mut mongodb::ClientSession,
 ) -> Result<PublicationReceipt, PublishError> {
-    if !sandbox_uses_segments(store, &mutation.guard.sandbox_id).await? {
+    if !sandbox_uses_segments(store.logs(), &mutation.guard.sandbox_id).await? {
         start_transaction(session)
             .await
             .map_err(PublishError::Driver)?;

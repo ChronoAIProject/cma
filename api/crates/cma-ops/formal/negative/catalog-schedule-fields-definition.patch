@@ -1,0 +1,7 @@
+--- a/src/catalog_projection_rules_spec.rs
++++ b/src/catalog_projection_rules_spec.rs
+@@ -50,3 +50,3 @@
+ pub open spec fn catalog_schedule_fields_rule<T>(fields: CatalogScheduleFields<T>, result: [(&str, T); 10]) -> bool {
+-    &&& result[0].0@ == "id"@ && result[0].1 == fields.id
++    &&& result[0].0@ == "id"@
+     &&& result[1].0@ == "home"@ && result[1].1 == fields.home

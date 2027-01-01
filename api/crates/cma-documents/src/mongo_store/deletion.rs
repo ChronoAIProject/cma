@@ -10,7 +10,8 @@ use mongodb::{
 };
 
 use crate::rules::{
-    confirm_deletion_marker, tombstone_snapshot, CommitAction, TombstoneSnapshot,
+    confirm_deletion_marker, deletion_obligation_fields, tombstone_snapshot, CommitAction,
+    DeletionActivation, TombstoneSnapshot,
 };
 
 use crate::rules::mongo_write::{
@@ -75,24 +76,35 @@ pub(super) fn obligation_id(owner_hash: &str, document_id: &str) -> String {
     format!("deletion:{owner_hash}:{document_id}")
 }
 
-// formal: core — BSON Document::get_str reads the inventory identity, and ready_ledger and deletion_obligation_revision check the activation and signed revision before the obligation is encoded. | rules::mongo_write::deletion_obligation_revision
+// formal: core — Project the exact tombstone and decoded activation, then encode the planned obligation with the checked signed revision. | rules::reconciliation::deletion_obligation_fields
 pub(super) fn obligation(
     tombstone: &DocumentTombstone,
     activation: &Document,
 ) -> Result<Document, DocumentError> {
-    crate::rules::mongo_write::ready_ledger(quota::ready(activation))?;
-    let revision = crate::rules::mongo_write::deletion_obligation_revision(tombstone.receipt.revision)?;
+    let fields = deletion_obligation_fields(
+        snapshot_fields(tombstone),
+        DeletionActivation {
+            version: activation.get_i64("document_schema_version").ok(),
+            kind: activation.get_str("kind").ok(),
+            phase: activation.get_str("phase").ok(),
+            inventory_sha256: activation.get_str("inventory_sha256").ok(),
+            activation_id: activation.get_str("activation_id").ok(),
+            baseline_rows: activation.get_i64("baseline_rows").ok(),
+            next_row: activation.get_i64("next_row").ok(),
+        },
+    )?;
+    let revision = crate::rules::mongo_write::deletion_obligation_revision(fields.revision)?;
     Ok(doc! {
-        "_id": obligation_id(&tombstone.owner_hash, &tombstone.receipt.id),
-        "document_schema_version": 1_i64,
-        "kind": "deletion",
-        "owner_hash": &tombstone.owner_hash,
-        "document_id": &tombstone.receipt.id,
-        "request_hash": &tombstone.request_hash,
+        "_id": obligation_id(fields.owner_hash, fields.document_id),
+        "document_schema_version": fields.version,
+        "kind": fields.kind,
+        "owner_hash": fields.owner_hash,
+        "document_id": fields.document_id,
+        "request_hash": fields.request_hash,
         "revision": revision,
-        "deleted_at": &tombstone.receipt.deleted_at,
-        "activation_id": activation.get_str("activation_id").map_err(|_| DocumentError::Corrupt)?,
-        "inventory_sha256": activation.get_str("inventory_sha256").map_err(|_| DocumentError::Corrupt)?,
+        "deleted_at": fields.deleted_at,
+        "activation_id": fields.activation_id,
+        "inventory_sha256": fields.inventory_sha256,
     })
 }
 

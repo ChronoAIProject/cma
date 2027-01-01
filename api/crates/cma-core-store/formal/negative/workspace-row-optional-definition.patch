@@ -1,0 +1,7 @@
+--- a/src/workspaces/rules_spec.rs
++++ b/src/workspaces/rules_spec.rs
+@@ -39,3 +39,3 @@
+ ) -> bool {
+-    agrees <==> match value {
++    agrees ==> match value {
+         Some(text) => stored matches StoredColumn::Value(column) && column@ == text@,

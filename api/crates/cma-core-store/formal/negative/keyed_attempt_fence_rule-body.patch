@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/keyed/rules.rs
++++ b/src/agent_log_segments/keyed/rules.rs
+@@ -33,3 +33,3 @@
+         StoredFence::Absent => Some(1),
+-        StoredFence::Int64(value) if value > 0 => value.checked_add(1),
++        StoredFence::Int64(value) if value >= 0 => value.checked_add(1),
+         _ => None,

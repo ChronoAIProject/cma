@@ -1,0 +1,7 @@
+--- a/src/agent_stop_runtime/rules_spec.rs
++++ b/src/agent_stop_runtime/rules_spec.rs
+@@ -163,3 +163,3 @@
+     admitted <==> {
+-        &&& before.0 && before.1
++        &&& before.0 || before.1
+         &&& running

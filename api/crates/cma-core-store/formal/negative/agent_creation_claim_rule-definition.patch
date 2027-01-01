@@ -1,0 +1,7 @@
+--- a/src/agent_admission/creation/rules_spec.rs
++++ b/src/agent_admission/creation/rules_spec.rs
+@@ -6,3 +6,3 @@
+         Ok(Some((sealed, held))) => operation == Some(sealed) && token == Some(held),
+-        Err(_) => token is Some && operation is None,
++        Err(_) => true,
+     }

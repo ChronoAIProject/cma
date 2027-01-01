@@ -35,6 +35,22 @@ pub(super) fn command_uses_snapshot_read(command: &Document) -> bool {
         == Some("snapshot")
 }
 
+pub(in crate::store) async fn seed_pending_ordinary_sandbox_work(
+    store: &MongoSandboxStore,
+    id: &SandboxId,
+) {
+    // Historical rows can carry an ordinary queue entry before any worker claims it.
+    let queued = store
+        .sandboxes
+        .update_one(
+            doc! {"_id": id.as_str(), "work_pending": false, "work_lease_expires_at": null},
+            doc! {"$set": {"work_pending": true}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(queued.modified_count, 1);
+}
+
 pub(in crate::store) fn sandbox(id: &str) -> Sandbox {
     Sandbox {
         id: SandboxId(id.into()),
@@ -95,6 +111,21 @@ pub(in crate::store) fn sandbox(id: &str) -> Sandbox {
         purge_after: None,
         revision: 1,
     }
+}
+
+pub(in crate::store) async fn seed_title_parent(store: &MongoSandboxStore, agent: &Agent) {
+    let generation = agent.conversation.runtime_generation.unwrap();
+    let mut parent = sandbox(agent.sandbox_id.as_str());
+    parent.owner = agent.owner.clone();
+    parent.runtime = Some(layer2_core::sandbox::RuntimeBinding {
+        boot_id: None,
+        runtime_id: "runtime-title-fixture".into(),
+        runtime_version: "fixture-image".into(),
+        provision_generation: Some(generation),
+        bound_at: agent.created_at.clone(),
+    });
+    parent.lifecycle.runtime_generation_high_water = generation;
+    store.create_sandbox(parent).await.unwrap();
 }
 
 pub(super) fn provisioning_sandbox(id: &str) -> Sandbox {

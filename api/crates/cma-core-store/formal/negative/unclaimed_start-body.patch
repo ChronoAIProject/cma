@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/parent/rules.rs
++++ b/src/agent_log_segments/startup_failure/parent/rules.rs
+@@ -151,3 +151,3 @@
+         && lease.owner == STARTUP_UNCLAIMED
+-        && lease.fence == 1
++        && lease.fence >= 1
+ }

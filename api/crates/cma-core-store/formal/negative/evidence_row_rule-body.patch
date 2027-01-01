@@ -1,0 +1,7 @@
+--- a/src/agent_task_status/activity/rules.rs
++++ b/src/agent_task_status/activity/rules.rs
+@@ -29,3 +29,3 @@
+         0 => EvidenceRow::Absent,
+-        1 if document => EvidenceRow::One,
++        1 => EvidenceRow::One,
+         _ => EvidenceRow::Refused,

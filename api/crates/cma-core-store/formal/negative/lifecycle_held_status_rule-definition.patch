@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/rules_spec.rs
++++ b/src/agent_lifecycle_operations/rules_spec.rs
+@@ -132,3 +132,3 @@
+ pub open spec fn lifecycle_held_status_rule(status: &str, held: bool) -> bool {
+-    held <==> status@ == "running"@ || status@ == "ready"@
++    held ==> status@ == "running"@ || status@ == "ready"@
+ }

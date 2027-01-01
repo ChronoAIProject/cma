@@ -1,4 +1,8 @@
 //! Consume one retained-home grant in the transaction that reserves its successor.
+use crate::store::sandbox_credit_admission_rules::{
+    fresh_grant_policy, retained_grant_needs_credit, RetainedGrantRequest,
+};
+use cma_core_store::credit_standing::CreditPreflight;
 use layer2_core::sandbox::{RetainedRuntimeTransition, RetainedRuntimeTransitionRequest};
 use mongodb::bson::{self, doc, DateTime, Timestamp};
 use mongodb::options::ReadConcern;
@@ -10,6 +14,47 @@ use super::super::sandbox_mongo::{is_confirmed_body_retry, start_transaction};
 use super::*;
 
 const GRANTS: &str = "retained_runtime_grants";
+
+// formal: no decision — Borrow every field of the exact retained grant request.
+fn retained_credit_request(request: &RetainedRuntimeTransitionRequest) -> RetainedGrantRequest<'_> {
+    let RetainedRuntimeTransitionRequest {
+        sandbox_id,
+        owner,
+        expected_revision,
+        grant_id,
+        policy_revision,
+        predecessor,
+        target_image,
+        target_config_digest,
+        journal_recovery,
+    } = request;
+    let layer3_adapter::RetainedStartupPolicyPredecessor {
+        uid,
+        resource_version,
+        request_sha256,
+        home_identity,
+        image,
+        generation,
+        journal_recovery: predecessor_journal,
+    } = predecessor;
+    RetainedGrantRequest {
+        sandbox: sandbox_id.as_str(),
+        owner: owner.as_str(),
+        expected_revision: *expected_revision,
+        grant: grant_id,
+        policy_revision: *policy_revision,
+        predecessor_uid: uid,
+        predecessor_version: resource_version,
+        predecessor_request: request_sha256,
+        predecessor_home: home_identity,
+        predecessor_image: image,
+        predecessor_generation: *generation,
+        predecessor_journal: *predecessor_journal,
+        target_image,
+        target_config: target_config_digest,
+        journal_recovery: *journal_recovery,
+    }
+}
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -147,6 +192,7 @@ impl MongoSandboxStore {
 
     /// Replay reads the frozen receipt before checking the current release catalog.
     /// The caller must already have authenticated the owner of the request.
+    // formal: blocked — Redeem against the exact grant in a transaction or recover the committed receipt. | MongoDB driver | Acquire optional credit through retained_grant_credit_preflight before opening the session. | retained_grant_checks_fresh_standing_before_start_and_replays_its_receipt
     pub(crate) async fn redeem_retained_runtime_grant(
         &self,
         database: &Database,
@@ -154,9 +200,13 @@ impl MongoSandboxStore {
         fresh_policy: Option<RetainedRuntimeGrantPolicy<'_>>,
     ) -> Result<RetainedRuntimeTransition, SandboxStoreError> {
         let path = grant_path(&request.grant_id)?;
+        let credit = self
+            .retained_grant_credit_preflight(&request, fresh_policy.as_ref())
+            .await;
         let operation = MaintenanceRequest::RetainedTransition {
             request: Box::new(request.clone()),
             requested_at: now_rfc3339(),
+            credit,
         };
         let mut retries = retry::Retries::new();
         while retries.next().await {
@@ -199,6 +249,34 @@ impl MongoSandboxStore {
             }
         }
         Err(unresolved())
+    }
+
+    // formal: blocked — Refresh the stored grant owner only for an exact fresh redemption. | MongoDB and record decoding | Apply fresh_grant_policy before the grant lookup and retained_grant_needs_credit to both requests and the terminal fields. | retained_grant_checks_fresh_standing_before_start_and_replays_its_receipt
+    async fn retained_grant_credit_preflight(
+        &self,
+        request: &RetainedRuntimeTransitionRequest,
+        fresh_policy: Option<&RetainedRuntimeGrantPolicy<'_>>,
+    ) -> Option<CreditPreflight> {
+        if !fresh_grant_policy(fresh_policy) {
+            return None;
+        }
+        self.credit_standing()?;
+        let grant = self
+            .read_retained_runtime_grant(&request.owner, &request.grant_id)
+            .await
+            .ok()?;
+        if !retained_grant_needs_credit(
+            retained_credit_request(&grant.request),
+            retained_credit_request(request),
+            grant.receipt.is_some(),
+            grant.aborted_at.is_some(),
+        ) {
+            return None;
+        }
+        self.fresh_runtime_credit(&grant.request.owner)
+            .await
+            .ok()
+            .flatten()
     }
 
     async fn redeem_retained_runtime_grant_once(

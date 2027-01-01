@@ -11,6 +11,7 @@ use super::*;
 use crate::sandbox::worker::SandboxWorkerDependencies;
 use crate::sandbox::worker_tests::{MemoryCredentials, WorkspaceRecorder};
 use crate::sandbox::LiveAgentRegistry;
+use crate::store::ImageUpdateRows;
 use layer2_core::SandboxId;
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::Collection;
@@ -63,7 +64,8 @@ impl Fixture {
             .seed_worker_image_update_fixture(TARGET, managed_desktop, "fixture-member")
             .await;
         let (rotating, _) = store
-            .read_image_update_target(&update)
+            .core()
+            .read_image_update_target(&ImageUpdateRows, &update)
             .await
             .unwrap()
             .unwrap();

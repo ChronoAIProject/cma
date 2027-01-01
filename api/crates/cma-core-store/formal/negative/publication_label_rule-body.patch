@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_history/rules.rs
++++ b/src/agent_worker_transaction/publication_history/rules.rs
+@@ -242,3 +242,3 @@
+     match reader {
+-        HistoryReader::Settlement(_) => "capacity_settlement",
++        HistoryReader::Settlement(_) => "worker_publication",
+         HistoryReader::Conversation => "conversation_publication",

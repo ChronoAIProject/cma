@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_readback/rules.rs
++++ b/src/agent_worker_transaction/startup_readback/rules.rs
+@@ -92,3 +92,3 @@
+ ) -> bool {
+-    receipt_named(stored, claimed) && same_agent && still_serving(status, opened)
++    receipt_named(stored, claimed) && (same_agent || still_serving(status, opened))
+ }

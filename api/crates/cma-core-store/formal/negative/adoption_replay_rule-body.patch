@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/selection/rules.rs
++++ b/src/agent_worker_transaction/pending_adoption/selection/rules.rs
+@@ -91,3 +91,3 @@
+ pub fn replay_recorded<R>(recorded: Option<R>) -> bool {
+-    recorded.is_some()
++    true
+ }

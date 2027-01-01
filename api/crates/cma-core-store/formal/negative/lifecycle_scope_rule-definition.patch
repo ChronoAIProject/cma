@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/rules_spec.rs
++++ b/src/agent_lifecycle_operations/rules_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn lifecycle_scope_rule(connection_wait: bool, scope: ClaimScope) -> bool {
+-    (scope is Connection) == connection_wait
++    (scope is Connection) ==> connection_wait
+ }

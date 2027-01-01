@@ -1,0 +1,7 @@
+--- a/src/agent_admission/records/rules.rs
++++ b/src/agent_admission/records/rules.rs
+@@ -201,3 +201,3 @@
+     let startup = match stored.startup {
+-        Some((command, hold)) => command && hold,
++        Some((command, _)) => command,
+         None => false,

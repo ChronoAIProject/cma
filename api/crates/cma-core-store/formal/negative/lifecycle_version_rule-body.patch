@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/rules.rs
++++ b/src/agent_lifecycle_operations/rules.rs
+@@ -103,3 +103,3 @@
+ pub fn operation_version(version: i64) -> bool {
+-    version == 1
++    version >= 1
+ }

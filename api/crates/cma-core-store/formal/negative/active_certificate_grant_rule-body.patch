@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/active_proof/stored_rules.rs
++++ b/src/agent_log_segments/active_proof/stored_rules.rs
+@@ -79,3 +79,3 @@
+         collection: "agent_log_active_proofs_v1",
+-        actions: ["find", "insert", "update", "remove", "listIndexes"],
++        actions: ["find", "insert", "update", "update", "listIndexes"],
+     }

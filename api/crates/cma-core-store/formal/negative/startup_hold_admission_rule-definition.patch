@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/claim_rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/claim_rules_spec.rs
+@@ -70,3 +70,3 @@
+     &&& if admitted is IfCurrent {
+-        phase is Executing && same_lease.ensures((), true) && claimed.ensures((), true)
++        phase is Executing && same_lease.ensures((), true)
+     } else {

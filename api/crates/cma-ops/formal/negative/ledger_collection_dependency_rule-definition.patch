@@ -1,0 +1,7 @@
+--- a/src/ledger_collection_snapshot_rules_spec.rs
++++ b/src/ledger_collection_snapshot_rules_spec.rs
+@@ -59,3 +59,3 @@
+ pub open spec fn ledger_collection_dependency_rule<T>(prior_same: Option<bool>, current: T, keep: Option<T>) -> bool {
+-    if prior_same == Some(false) { keep is None } else { keep == Some(current) }
++    if prior_same == Some(false) { keep is None || keep == Some(current) } else { keep == Some(current) }
+ }

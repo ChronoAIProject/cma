@@ -1,0 +1,6 @@
+--- a/src/credit_interrupt.rs
++++ b/src/credit_interrupt.rs
+@@ -84,3 +84,2 @@
+         && credit_pause_target_matches(sandbox.0, Some(sandbox.1))
+-        && credit_interrupt_target_matches(agent.0, agent.1)
+ }

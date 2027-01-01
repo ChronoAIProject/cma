@@ -1,0 +1,7 @@
+--- a/src/agent_receiver_pause/rules_spec.rs
++++ b/src/agent_receiver_pause/rules_spec.rs
+@@ -198,3 +198,3 @@
+         Some(StoppedBinding::Suspended)
+-    } else if restarted {
++    } else if restarted && stopped is Some {
+         Some(StoppedBinding::Kept)

@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/scan_telemetry/rules_spec.rs
++++ b/src/agent_log_storage/scan_telemetry/rules_spec.rs
+@@ -121,3 +121,3 @@
+ pub open spec fn scan_total_rule(total: u64, delta: u64, sum: u64) -> bool {
+-    sum == if total + delta > u64::MAX { u64::MAX as int } else { total + delta }
++    delta == 0 ==> sum == if total + delta > u64::MAX { u64::MAX as int } else { total + delta }
+ }

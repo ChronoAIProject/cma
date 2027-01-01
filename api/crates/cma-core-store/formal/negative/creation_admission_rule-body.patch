@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/creation_admission/rules.rs
++++ b/src/agent_worker_store/creation_admission/rules.rs
+@@ -48,3 +48,3 @@
+         Some(request) => match (request.desktop, request.machine_included) {
+-            (StoredFlag::Malformed, _) | (_, StoredFlag::Malformed) => None,
++            (StoredFlag::Malformed, _) => None,
+             (desktop, machine_included) => Some((

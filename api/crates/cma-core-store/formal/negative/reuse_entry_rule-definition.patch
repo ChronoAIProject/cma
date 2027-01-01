@@ -1,0 +1,7 @@
+--- a/src/agent_admission/reuse_publication/rules_spec.rs
++++ b/src/agent_admission/reuse_publication/rules_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn reuse_entry_rule(entry: Option<MessageChange>, queued: bool) -> bool {
+-    queued <==> entry == Some(MessageChange { state: FirstMessageDelivery::Queued, recovery: 0 })
++    queued ==> entry == Some(MessageChange { state: FirstMessageDelivery::Queued, recovery: 0 })
+ }

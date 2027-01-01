@@ -1,0 +1,9 @@
+--- a/src/lifecycle_execution/cleanup_rules.rs
++++ b/src/lifecycle_execution/cleanup_rules.rs
+@@ -130,5 +130,5 @@
+             }
+         }
+-        CleanupResult::BodyRefused | CleanupResult::CommitUnresolved => CleanupNext::Refuse,
++        CleanupResult::BodyRefused | CleanupResult::CommitUnresolved => CleanupNext::Retry,
+     }
+ }

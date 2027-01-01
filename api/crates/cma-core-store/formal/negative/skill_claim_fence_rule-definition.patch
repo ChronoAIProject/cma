@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/skill_claim/rules_spec.rs
++++ b/src/agent_worker_store/skill_claim/rules_spec.rs
+@@ -134,3 +134,3 @@
+ pub open spec fn skill_claim_fence_rule(fence: u64, known: Option<u64>) -> bool {
+-    known == if fence == 0 { None::<u64> } else { Some(fence) }
++    known matches Some(number) ==> number == fence
+ }

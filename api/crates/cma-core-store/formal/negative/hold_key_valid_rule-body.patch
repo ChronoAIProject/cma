@@ -1,0 +1,6 @@
+--- a/src/agent_failure_pacing/ownership/rules.rs
++++ b/src/agent_failure_pacing/ownership/rules.rs
+@@ -125,3 +125,2 @@
+         || numbers.command_generation < 0
+-        || numbers.high_water < 0
+         || numbers.attempts < 0

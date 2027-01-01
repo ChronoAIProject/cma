@@ -107,6 +107,8 @@ impl Default for SandboxPolicy {
 pub enum SandboxServiceError {
     #[error("account deletion is in progress")]
     AccountDeletionInProgress,
+    #[error("the Sandbox owner's billing account has insufficient credits")]
+    CreditRestricted,
     #[error("renewable Sandbox credential setup is required")]
     CredentialSetupRequired,
     #[error("required connections have not been verified")]
@@ -159,6 +161,7 @@ impl SandboxServiceError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::AccountDeletionInProgress => "account_deletion_in_progress",
+            Self::CreditRestricted => "insufficient_credits",
             Self::CredentialSetupRequired => "sandbox_credential_setup_required",
             Self::ConnectionsRequired { .. } => "connections_required",
             Self::Forbidden => "forbidden",
@@ -405,6 +408,7 @@ pub(super) fn store_error(error: SandboxStoreError) -> SandboxServiceError {
         SandboxStoreError::GlobalCapacityReached => SandboxServiceError::GlobalCapacityReached,
         SandboxStoreError::Budget(reason) => SandboxServiceError::Budget(reason),
         SandboxStoreError::AdmissionPaused => SandboxServiceError::AdmissionPaused,
+        SandboxStoreError::CreditRestricted => SandboxServiceError::CreditRestricted,
         SandboxStoreError::SandboxOriginConflict => SandboxServiceError::SandboxOriginConflict,
         SandboxStoreError::Corrupt(detail) => SandboxServiceError::Corrupt(detail),
         SandboxStoreError::InvalidPage => SandboxServiceError::InvalidState,

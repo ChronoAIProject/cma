@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/sandbox_records/rules_spec.rs
++++ b/src/sandbox_storage/sandbox_records/rules_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn nullable_text_rule(stored: TextColumn<'_>, value: Option<&str>, matches: bool) -> bool {
+-    matches == nullable_text(stored, value)
++    matches ==> nullable_text(stored, value)
+ }

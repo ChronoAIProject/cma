@@ -1,0 +1,7 @@
+--- a/src/segment_operator_parse_rules_spec.rs
++++ b/src/segment_operator_parse_rules_spec.rs
+@@ -73,3 +73,3 @@
+         } else {
+-            !(gate || audit || active || legacy) && error@ == "unsupported Agent log operator arguments"@
++            !(gate || audit || active) && error@ == "unsupported Agent log operator arguments"@
+         },

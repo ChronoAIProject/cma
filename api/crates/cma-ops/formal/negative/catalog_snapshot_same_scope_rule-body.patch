@@ -1,0 +1,7 @@
+--- a/src/catalog_snapshot_rules.rs
++++ b/src/catalog_snapshot_rules.rs
+@@ -139,3 +139,3 @@
+ pub fn catalog_snapshot_same_scope(initial: &str, observed: &str) -> Result<(), &'static str> {
+-    if initial == observed {
++    if initial != observed {
+         Ok(())
