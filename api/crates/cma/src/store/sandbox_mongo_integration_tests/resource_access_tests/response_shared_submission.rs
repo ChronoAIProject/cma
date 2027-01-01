@@ -1,7 +1,7 @@
 use super::*;
 use cma_conversation_service::agent_command_worker::AgentCommandWorker;
 use futures_util::StreamExt;
-use layer2_core::{ids::AgentCommandId, sandbox::agent_io::AgentMessageAssembly};
+use layer2_core::{ids::AgentCommandId, sandbox::AgentMessageAssembly};
 use layer3_adapter::{
     ContentBlock, ContentChunk, ConversationUpdate, MessageId, PromptIdentity, PromptResponse,
     RuntimeOutputReceipt, RuntimeOutputSource, SessionUpdate, TurnStopReason,
