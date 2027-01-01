@@ -11,10 +11,21 @@ pub fn binding_identity() {
 }
 
 pub fn binding_digest() {
-    let lower = native_binding_digest_allowed(&[b'a';64]);
-    let upper = native_binding_digest_allowed(&[b'F';64]);
-    let wrong = native_binding_digest_allowed(&[b'G';64]);
-    let short = native_binding_digest_allowed(&[b'a';63]);
+    let lowercase = [b'a';64];
+    let uppercase = [b'F';64];
+    let invalid = [b'G';64];
+    let truncated = [b'a';63];
+    proof {
+        assert(forall |i: int| 0 <= i < 64 ==> #[trigger] lowercase@[i] == b'a');
+        assert(forall |i: int| 0 <= i < 64 ==> #[trigger] uppercase@[i] == b'F');
+        assert(forall |i: int| 0 <= i < 64 ==> binding_hex_byte(#[trigger] lowercase@[i]));
+        assert(forall |i: int| 0 <= i < 64 ==> binding_hex_byte(#[trigger] uppercase@[i]));
+        assert(invalid@[0] == b'G');
+    }
+    let lower = native_binding_digest_allowed(&lowercase);
+    let upper = native_binding_digest_allowed(&uppercase);
+    let wrong = native_binding_digest_allowed(&invalid);
+    let short = native_binding_digest_allowed(&truncated);
     assert(lower && upper && !wrong && !short); // checks native_binding_digest_rule with provider_binding_control::binding_digest in provider_binding_control::original_binding_and_reply_rules
 }
 

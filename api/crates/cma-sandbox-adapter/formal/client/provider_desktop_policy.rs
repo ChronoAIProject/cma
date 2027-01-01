@@ -73,6 +73,7 @@ pub fn desktop_diagnostic_code_client() {
 }
 
 pub fn desktop_native_pod_ready_client() {
+    proof { reveal_strlit("id"); reveal_strlit(""); }
     let good = desktop_native_pod_ready(Some("id"),Some(0)); let empty = desktop_native_pod_ready(Some(""),Some(0));
     let no_count = desktop_native_pod_ready(Some("id"),None); let negative = desktop_native_pod_ready(Some("id"),Some(-1));
     assert(good && !empty && !no_count && !negative); // checks desktop_native_pod_ready_rule with provider_desktop_policy::desktop_native_pod_ready_client in provider_desktop_policy::original_desktop_authority_rules
