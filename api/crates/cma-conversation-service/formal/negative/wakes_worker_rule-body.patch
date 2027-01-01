@@ -3,6 +3,5 @@
 @@ -355,3 +355,3 @@
  pub fn wakes_worker(ready: bool, current: bool) -> bool {
 -    ready && current
--}
 +    ready || current
-+}
+ }

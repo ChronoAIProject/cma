@@ -3,6 +3,5 @@
 @@ -292,3 +292,3 @@
  pub fn reads_snapshot(personal: bool, shared_stream: bool, before_replay: bool) -> bool {
 -    personal && !shared_stream && !before_replay
--}
 +    personal && !shared_stream
-+}
+ }
