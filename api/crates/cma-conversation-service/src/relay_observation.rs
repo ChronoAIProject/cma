@@ -1,116 +1,190 @@
 //! Share read custody through the authenticated peer transport. Read epochs
 //! never enter native effect authorization or acquire a runtime.
-use super::*;
-use crate::store::agent_observation::{MongoAgentObservation, ObservationDestination};
+
+use crate::{
+    body_intake,
+    ingress::{self, RELAY_PROOF_HEADER as PROOF},
+    observation_admission as admission, observation_control as control,
+    observation_custody_policy::{
+        observation_capacity, observation_control_fallback, observation_delivery, observation_durable_problem,
+        observation_lookup, observation_owner_envelope, observation_peer_owner,
+        observation_peer_problem, observation_public_replay, observation_read_source, observation_remote_fallback,
+        observation_single_proof, ObservationCapacity, ObservationDelivery, ObservationFallback,
+        ObservationLookup, ObservationLookupError, ObservationPublicReplay, ObservationRead,
+    },
+    observation_route_policy::{
+        observation_agent_id, observation_agent_source, observation_body_limit,
+        observation_eligible, observation_personal_submit, observation_requires_caller,
+        observation_resolved_agent, observation_snapshot_fallback, observation_specific_read_error,
+        observation_thread_id, observation_transfer_authority, ObservationAgentSource,
+        ObservationResolvedAgent,
+    },
+    observation_trace::{self as trace, Decision, OpenTrace},
+    ownership::borrow_owner_stamp,
+    relay_capacity::Permit,
+    relay_live::LIVE_ADMISSION_DEADLINE,
+    relay_live_policy::{live_peer_open, LivePeerOpen},
+};
 use axum::{
     body::{to_bytes, Body},
     extract::Request,
-    http::{HeaderMap, Method, StatusCode},
+    http::{HeaderMap, Method, StatusCode, Uri},
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use layer1_public::responses::v2;
 use layer2_core::{
+    agent_ownership::{Member, OwnershipError, OwnershipToken},
     resource_access::CallerContext,
-    sandbox::{agent_observation::observation_scope, AgentReadService},
+    sandbox::{
+        agent_io::{AgentCommandService, CommandAdmissionError},
+        agent_observation::{observation_scope, AgentObservationAuthority},
+        AgentReadError, AgentReadService,
+    },
+    AgentId,
 };
+use std::{future::Future, sync::Arc, time::Duration};
+use tokio::sync::{watch, Semaphore};
 
-pub(super) struct Observation {
-    store: Arc<MongoAgentObservation>,
+pub struct Observation<S> {
+    store: Arc<S>,
     reads: Arc<AgentReadService>,
-    commands: Option<Arc<layer2_core::sandbox::agent_io::AgentCommandService>>,
+    commands: Option<Arc<AgentCommandService>>,
     client: reqwest::Client,
 }
-impl Relay {
-    #[cfg(test)]
-    pub(crate) fn enable_observation_open_trace(&self) {
-        self.observation_open_trace.get_or_init(|| None);
-    }
 
-    pub(crate) fn install_observation_policy(&self, policy: Arc<cma_runtime_policy::SnapshotCell>) {
-        self.observation_open_trace.get_or_init(|| Some(policy));
-    }
-
-    pub(crate) fn install_observation(
-        &self,
-        store: Arc<MongoAgentObservation>,
+impl<S> Observation<S> {
+    // formal: no decision — Install the supplied read services, Store and transport.
+    pub fn new(
+        store: Arc<S>,
         reads: Arc<AgentReadService>,
-        commands: Option<Arc<layer2_core::sandbox::agent_io::AgentCommandService>>,
-    ) -> Result<(), String> {
-        let client = cma_kit_http::outgoing::no_redirect_client()
-            .connect_timeout(Duration::from_secs(2))
-            .read_timeout(Duration::from_secs(30))
-            .no_proxy()
-            .build()
-            .map_err(|_| "observation relay client unavailable")?;
-        self.observation
-            .set(Observation {
-                store,
-                reads,
-                commands,
-                client,
-            })
-            .map_err(|_| "observation already installed".into())
+        commands: Option<Arc<AgentCommandService>>,
+        client: reqwest::Client,
+    ) -> Self {
+        Self {
+            store,
+            reads,
+            commands,
+            client,
+        }
     }
 }
 
-pub(super) fn eligible(request: &Request) -> bool {
-    let path = request.uri().path();
-    let response_read = path.strip_prefix("/api/v2/responses/").is_some_and(|tail| {
-        let parts: Vec<_> = tail.split('/').collect();
-        !parts[0].is_empty()
-            && (parts.len() == 1 || (parts.len() == 2 && matches!(parts[1], "events" | "output")))
-    });
-    let response_submit = (path == "/api/v2/responses"
-        || path
-            .strip_prefix("/api/v2/agents/")
-            .is_some_and(|tail| tail.ends_with("/responses") && tail.split('/').count() == 2))
-        && !request
-            .extensions()
-            .get::<CallerContext>()
-            .is_some_and(|context| {
-                context.credential_source == layer2_core::resource_access::CredentialSource::Binding
-            });
-    (request.method() == Method::GET
-        && (response_read
-            || path == "/api/v1/agui/events"
-            || path
-                .strip_prefix("/api/v2/agents/")
-                .is_some_and(|tail| tail.ends_with("/events") && tail.split('/').count() == 2)))
-        || (request.method() == Method::POST && (path == "/api/v1/agui/run" || response_submit))
+pub struct ObservationDestination {
+    pub member: Member,
+    pub authority: Arc<AgentObservationAuthority>,
+    pub reselected: bool,
 }
 
-use cma_conversation_service::observation_admission as admission;
-use cma_conversation_service::observation_control as control;
-use cma_conversation_service::observation_trace as trace;
-use trace::{Decision, OpenTrace};
+pub struct ObservationPeer {
+    pub sender: String,
+    pub owner: OwnershipToken,
+}
 
+pub trait ObservationStore: Send + Sync {
+    fn lookup(
+        &self,
+        id: &AgentId,
+        created_at: &str,
+        source: ObservationRead,
+    ) -> impl Future<Output = Result<ObservationDestination, ObservationLookupError>> + Send;
+}
+
+pub trait ObservationHost: Sync {
+    type Store: ObservationStore;
+    type StreamContract: Clone + Send + Sync + 'static;
+
+    fn observation(&self) -> Option<&Observation<Self::Store>>;
+    fn instance(&self) -> &str;
+    fn ready(&self) -> bool;
+    fn trace_enabled(&self) -> bool;
+    fn body_budget(&self) -> &Arc<Semaphore>;
+    fn body_limit(&self) -> usize;
+    fn acquire_observer(&self) -> Result<Permit, ()>;
+    fn verify_peer(
+        &self,
+        raw: &str,
+        method: &Method,
+        uri: &Uri,
+        headers: &HeaderMap,
+        body: &[u8],
+    ) -> Result<ObservationPeer, ()>;
+    fn verify_peer_sender(
+        &self,
+        sender: &str,
+    ) -> impl Future<Output = Result<bool, OwnershipError>> + Send;
+    fn sign_peer(
+        &self,
+        token: &OwnershipToken,
+        method: &Method,
+        uri: &Uri,
+        headers: HeaderMap,
+        body: &[u8],
+    ) -> Result<HeaderMap, ()>;
+
+    fn request_id(headers: &HeaderMap) -> Option<&str>;
+    fn credential(request: &Request) -> Option<&str>;
+    fn validate_response_read_query(uri: &Uri, headers: &HeaderMap) -> Result<(), Box<Response>>;
+    fn response_read_status_error(error: CommandAdmissionError) -> Response;
+    fn response_read_authorization_error(error: AgentReadError) -> Response;
+    fn authentication_required() -> Response;
+    fn unavailable() -> Response;
+    fn hidden_read() -> Response;
+    fn observer_refused() -> Response;
+    fn retain(response: Response, permit: Permit) -> Response;
+    fn drain() -> Option<watch::Receiver<bool>>;
+    fn stream_contract(kind: admission::ContractKind) -> Self::StreamContract;
+}
+
+// formal: core — Qualify the method, original route and installed credential kind. | observation_route_policy::observation_eligible
+pub fn eligible(request: &Request) -> bool {
+    let binding = request
+        .extensions()
+        .get::<CallerContext>()
+        .is_some_and(|context| {
+            context.credential_source == layer2_core::resource_access::CredentialSource::Binding
+        });
+    observation_eligible(
+        request.method().as_str(),
+        request.uri().path().as_bytes(),
+        binding,
+    )
+}
+
+// formal: core — Use the actual method, path bytes and presence of the original proof header. | observation_route_policy::observation_snapshot_fallback
 fn public_response_snapshot(request: &Request) -> bool {
-    request.method() == Method::GET
-        && request.headers().get(PROOF).is_none()
-        && request
-            .uri()
-            .path()
-            .strip_prefix("/api/v2/responses/")
-            .is_some_and(|id| !id.is_empty() && !id.contains('/'))
+    observation_snapshot_fallback(
+        request.method().as_str(),
+        request.uri().path().as_bytes(),
+        request.headers().get(PROOF).is_some(),
+    )
 }
 
-async fn response_snapshot_fallback(response: Response, next: Next, request: Request) -> Response {
-    if response.status() != StatusCode::SERVICE_UNAVAILABLE
-        || response
-            .headers()
-            .get(axum::http::header::CONTENT_TYPE)
-            .is_none_or(|value| value != "application/problem+json")
-    {
+// formal: core — Inspect the exact peer problem and preserve other response bytes. | observation_custody_policy::observation_durable_problem
+async fn response_snapshot_fallback<H: ObservationHost>(
+    response: Response,
+    next: Next,
+    request: Request,
+) -> Response {
+    let content_type = response.headers().get(axum::http::header::CONTENT_TYPE);
+    if !observation_peer_problem(
+        response.status().as_u16(),
+        content_type.map(|value| value.as_bytes()),
+    ) {
         return response;
     }
     let (parts, body) = response.into_parts();
     let Ok(bytes) = to_bytes(body, 4096).await else {
-        return http::unavailable();
+        return H::unavailable();
     };
-    if serde_json::from_slice::<serde_json::Value>(&bytes)
-        .is_ok_and(|value| value["code"] == "agent_owner_unavailable")
-    {
+    let fallback = {
+        let problem = serde_json::from_slice::<serde_json::Value>(&bytes).ok();
+        let code = problem
+            .as_ref()
+            .and_then(|value| value.get("code"))
+            .and_then(|code| code.as_str());
+        observation_durable_problem(code)
+    };
+    if fallback {
         // The public snapshot handler reauthorizes the same request and reads
         // durable history. This path creates no subscription or execution.
         return control::durable(next.run(request)).await;
@@ -118,10 +192,11 @@ async fn response_snapshot_fallback(response: Response, next: Next, request: Req
     Response::from_parts(parts, Body::from(bytes))
 }
 
-fn agent(request: &Request, body: &[u8]) -> Result<AgentId, ()> {
+// formal: core — Decode only the selected Agent source and qualify the actual resulting ID bytes. | observation_route_policy::observation_agent_id
+pub fn agent(request: &Request, body: &[u8]) -> Result<AgentId, ()> {
     let path = request.uri().path();
-    let id = if path == "/api/v2/responses" {
-        serde_json::from_slice::<serde_json::Value>(body)
+    let id = match observation_agent_source(request.method().as_str(), path.as_bytes()) {
+        ObservationAgentSource::ResponsesBody => serde_json::from_slice::<serde_json::Value>(body)
             .ok()
             .and_then(|body| {
                 body.get("conversation")
@@ -131,96 +206,81 @@ fn agent(request: &Request, body: &[u8]) -> Result<AgentId, ()> {
                             .or_else(|| value.get("id").and_then(|id| id.as_str()))
                     })
                     .map(str::to_owned)
-            })
-    } else if request.method() == Method::POST && path.ends_with("/responses") {
-        path.strip_prefix("/api/v2/agents/")
+            }),
+        ObservationAgentSource::AgentResponses => path
+            .strip_prefix("/api/v2/agents/")
             .and_then(|tail| tail.strip_suffix("/responses"))
-            .map(str::to_owned)
-    } else if path == "/api/v1/agui/run" {
-        serde_json::from_slice::<serde_json::Value>(body)
+            .map(str::to_owned),
+        ObservationAgentSource::AguiBody => serde_json::from_slice::<serde_json::Value>(body)
             .ok()
-            .and_then(|value| {
-                value
-                    .get("threadId")
+            .and_then(|body| {
+                body.get("threadId")
                     .and_then(|id| id.as_str())
                     .map(str::to_owned)
-            })
-    } else if path == "/api/v1/agui/events" {
-        let url = reqwest::Url::parse(&format!("http://read.invalid{}", request.uri()))
-            .map_err(|_| ())?;
-        let ids: Vec<_> = url
-            .query_pairs()
-            .filter(|(key, _)| key == "thread_id")
-            .map(|(_, value)| value.into_owned())
-            .collect();
-        (ids.len() == 1).then(|| ids[0].clone())
-    } else {
-        path.strip_prefix("/api/v2/agents/")
+            }),
+        ObservationAgentSource::AguiQuery => {
+            let url = reqwest::Url::parse(&format!("http://read.invalid{}", request.uri()))
+                .map_err(|_| ())?;
+            let ids: Vec<_> = url
+                .query_pairs()
+                .filter(|(key, _)| key == "thread_id")
+                .map(|(_, value)| value.into_owned())
+                .collect();
+            observation_thread_id(&ids).cloned()
+        }
+        ObservationAgentSource::AgentEvents => path
+            .strip_prefix("/api/v2/agents/")
             .and_then(|tail| tail.strip_suffix("/events"))
-            .map(str::to_owned)
+            .map(str::to_owned),
     }
     .ok_or(())?;
-    if id.is_empty()
-        || id.len() > 256
-        || !id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-    {
+    if !observation_agent_id(id.as_bytes()) {
         return Err(());
     }
     Ok(AgentId(id))
 }
 
-pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Response {
-    let path = request.uri().path();
-    let responses_v2 = path.starts_with("/api/v2/responses") || path.ends_with("/responses");
-    if responses_v2 && request.extensions().get::<CallerContext>().is_none() {
-        return v2::authentication_required();
+// formal: core — Select observation custody from the reserved observer, exact lookup and peer owner. | observation_custody_policy::observation_lookup
+pub async fn route<H: ObservationHost>(relay: &H, request: Request, next: Next) -> Response {
+    if observation_requires_caller(
+        request.uri().path().as_bytes(),
+        request.extensions().get::<CallerContext>().is_some(),
+    ) {
+        return H::authentication_required();
     }
     let mut trace = OpenTrace::from_request(
-        relay.observation_open_trace.get().is_some_and(|policy| {
-            policy.as_deref().is_none_or(|policy| {
-                crate::runtime_policy::enabled(
-                    policy,
-                    cma_runtime_policy::RuntimeSwitchKey::ObservationOpenTrace,
-                )
-            })
-        }),
+        relay.trace_enabled(),
         &request,
-        &relay.coordinator.instance_id,
+        relay.instance(),
         PROOF,
-        layer1_public::rest::request_id_from_headers,
+        H::request_id,
     );
-    let Some(observation) = relay.observation.get() else {
+    let Some(observation) = relay.observation() else {
         return trace::refuse(
             trace.as_ref(),
             Decision::ServiceMissing,
             None,
             None,
-            http::unavailable,
+            H::unavailable,
         );
     };
-    if !relay.coordinator.is_ready() {
+    if !relay.ready() {
         return trace::refuse(
             trace.as_ref(),
             Decision::CoordinatorNotReady,
             None,
             None,
-            http::unavailable,
+            H::unavailable,
         );
     }
-    let limit = if request.method() == Method::GET {
-        0
-    } else {
-        crate::REQUEST_BODY_LIMIT_BYTES
-    };
-    let Ok(budget) = body_intake::reserve(&relay.body_budget, request.body(), limit) else {
+    let limit = observation_body_limit(request.method().as_str(), relay.body_limit());
+    let Ok(budget) = body_intake::reserve(relay.body_budget(), request.body(), limit) else {
         return trace::refuse(
             trace.as_ref(),
             Decision::BodyBudget,
             None,
             None,
-            http::unavailable,
+            H::unavailable,
         );
     };
     let (parts, body) = request.into_parts();
@@ -229,22 +289,19 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
     };
     let mut request = Request::from_parts(parts, Body::from(bytes.clone()));
     let snapshot_fallback = public_response_snapshot(&request);
-    let control_fallback =
-        request.headers().get(PROOF).is_none() && control::approval_reply(&request, &bytes);
-    let permit = match relay.acquire(capacity::Class::Observer) {
-        Ok(permit) => permit,
-        Err(_) if control_fallback => {
-            return control::durable(next.run(request)).await;
-        }
-        Err(_) => return capacity::refused(true),
+    let control_fallback = observation_control_fallback(
+        request.headers().get(PROOF).is_some(),
+        || control::approval_reply(&request, &bytes),
+    );
+    let permit = match observation_capacity(relay.acquire_observer(), control_fallback) {
+        ObservationCapacity::Reserved(permit) => permit,
+        ObservationCapacity::Durable => return control::durable(next.run(request)).await,
+        ObservationCapacity::Refuse => return H::observer_refused(),
     };
     let Some(context) = request.extensions().get::<CallerContext>() else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
-    let credential = request
-        .extensions()
-        .get::<layer1_public::DelegatedCredential>()
-        .map(layer1_public::DelegatedCredential::value);
+    let credential = H::credential(&request);
     let opening = request
         .extensions()
         .get::<layer2_core::account_deletion::OpeningAccountStanding>();
@@ -255,13 +312,13 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
                 Decision::CommandServiceMissing,
                 None,
                 None,
-                http::unavailable,
+                H::unavailable,
             );
         };
         let id = layer2_core::ids::AgentResponseId(
             tail.split('/').next().unwrap_or_default().to_owned(),
         );
-        if let Err(error) = v2::validate_response_read_query(request.uri(), request.headers()) {
+        if let Err(error) = H::validate_response_read_query(request.uri(), request.headers()) {
             return *error;
         }
         match commands
@@ -269,15 +326,13 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
             .await
         {
             Ok(status) => status.receipt.agent_id,
-            Err(error) => return v2::response_read_status_error(error),
+            Err(error) => return H::response_read_status_error(error),
         }
     } else {
-        match agent(&request, &bytes) {
-            Ok(id) => id,
-            Err(_) if request.uri().path().starts_with("/api/v2/") => {
-                return next.run(request).await;
-            }
-            Err(_) => return StatusCode::BAD_REQUEST.into_response(),
+        match observation_resolved_agent(agent(&request, &bytes), request.uri().path().as_bytes()) {
+            ObservationResolvedAgent::Agent(id) => id,
+            ObservationResolvedAgent::PublicHandler => return next.run(request).await,
+            ObservationResolvedAgent::Malformed => return StatusCode::BAD_REQUEST.into_response(),
         }
     };
     // A peer proof only selects read custody. The handler authorizes commands.
@@ -287,10 +342,15 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
         .await
     {
         Ok(value) => value,
-        Err(error) if responses_v2 && request.method() == Method::GET => {
-            return v2::response_read_authorization_error(error);
+        Err(error)
+            if observation_specific_read_error(
+                request.method().as_str(),
+                request.uri().path().as_bytes(),
+            ) =>
+        {
+            return H::response_read_authorization_error(error);
         }
-        Err(_) => return public_access::refusal(StatusCode::NOT_FOUND.into()),
+        Err(_) => return H::hidden_read(),
     };
     let Some(created) = authorized.incarnation().map(str::to_owned) else {
         return trace::refuse(
@@ -298,17 +358,16 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
             Decision::IncarnationMissing,
             None,
             None,
-            http::unavailable,
+            H::unavailable,
         );
     };
     let peer = if let Some(raw) = request.headers().get(PROOF) {
-        if request.headers().get_all(PROOF).iter().count() != 1 {
+        if !observation_single_proof(request.headers().get_all(PROOF).iter().count()) {
             return StatusCode::FORBIDDEN.into_response();
         }
         let Some(verified) = raw.to_str().ok().and_then(|raw| {
             relay
-                .authentication
-                .verify(
+                .verify_peer(
                     raw,
                     request.method(),
                     request.uri(),
@@ -326,54 +385,67 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
     } else {
         None
     };
-    if peer.is_none() && control::finite_agui_replay(&request) {
-        request.extensions_mut().insert(authorized);
-        return http::retain(control::durable(next.run(request)).await, permit);
+    let source = observation_read_source(peer.as_ref());
+    match observation_public_replay(
+        source,
+        || control::finite_agui_replay(&request),
+        || {
+            observation_personal_submit(
+                request.method().as_str(),
+                request.uri().path().as_bytes(),
+                || authorized.is_personal_owner(),
+            )
+        },
+    ) {
+        ObservationPublicReplay::Finite => {
+            request.extensions_mut().insert(authorized);
+            return H::retain(control::durable(next.run(request)).await, permit);
+        }
+        ObservationPublicReplay::PersonalSubmit => {
+            // The durable command ledger dispatches the submission to its execution owner.
+            let response = control::durable(next.run(request)).await;
+            if let Some(trace) = trace {
+                trace.opened(&response, None);
+            }
+            return H::retain(response, permit);
+        }
+        ObservationPublicReplay::Observe => {}
     }
-    // The command ledger already serializes submissions and delivers them to
-    // the execution owner. A personal caller can follow its durable response
-    // here, without forwarding credentials through a second authentication.
-    // Older peers still have to prove the exact read owner and epoch below.
-    if peer.is_none()
-        && responses_v2
-        && request.method() == Method::POST
-        && authorized.is_personal_owner()
-    {
-        let response = control::durable(next.run(request)).await;
-        if let Some(trace) = trace {
-            trace.opened(&response, None);
+    let observed = tokio::time::timeout(
+        Duration::from_secs(5),
+        observation.store.lookup(&id, &created, source),
+    )
+    .await;
+    let destination = match observation_lookup(observed, snapshot_fallback) {
+        ObservationLookup::Destination(value) => value,
+        ObservationLookup::Durable => {
+            return H::retain(control::durable(next.run(request)).await, permit);
         }
-        return http::retain(response, permit);
-    }
-    let resolve = async {
-        if peer.is_some() {
-            observation.store.peer_destination(&id, &created).await
-        } else {
-            observation.store.destination(&id, &created).await
+        ObservationLookup::MemberUnavailable => {
+            return trace::refuse(
+                trace.as_ref(),
+                Decision::ObservationMemberUnavailable,
+                None,
+                None,
+                H::unavailable,
+            );
         }
-    };
-    let destination = match tokio::time::timeout(Duration::from_secs(5), resolve).await {
-        Ok(Ok(value)) => value,
-        _ if snapshot_fallback => {
-            return http::retain(control::durable(next.run(request)).await, permit);
+        ObservationLookup::Unavailable => {
+            return trace::refuse(
+                trace.as_ref(),
+                Decision::DestinationUnavailable,
+                None,
+                None,
+                H::unavailable,
+            );
         }
-        Ok(Err(error)) => {
-            use crate::store::agent_observation::ObservationDestinationError;
-            let reason = match error {
-                ObservationDestinationError::MemberUnavailable => {
-                    Decision::ObservationMemberUnavailable
-                }
-                ObservationDestinationError::Dependency(_) => Decision::DestinationUnavailable,
-            };
-            return trace::refuse(trace.as_ref(), reason, None, None, http::unavailable);
-        }
-        Err(_) => {
+        ObservationLookup::Deadline => {
             return trace::refuse(
                 trace.as_ref(),
                 Decision::DestinationDeadline,
                 None,
                 None,
-                http::unavailable,
+                H::unavailable,
             );
         }
     };
@@ -384,13 +456,26 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
         }
     }
     if let Some(verified) = &peer {
-        if verified.owner != token || token.instance_id != relay.coordinator.instance_id {
+        let selected = borrow_owner_stamp(
+            &token.agent_id.0,
+            &token.instance_id,
+            token.epoch,
+            token.protocol,
+        );
+        let received = &verified.owner;
+        let peer_stamp = borrow_owner_stamp(
+            &received.agent_id.0,
+            &received.instance_id,
+            received.epoch,
+            received.protocol,
+        );
+        if !observation_peer_owner(selected, peer_stamp, relay.instance()) {
             return trace::refuse(
                 trace.as_ref(),
                 Decision::PeerOwnerMismatch,
                 Some(&token),
                 Some(verified.owner.epoch),
-                http::unavailable,
+                H::unavailable,
             );
         }
         match relay.verify_peer_sender(&verified.sender).await {
@@ -402,22 +487,29 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
                     Decision::MembershipUnavailable,
                     Some(&token),
                     None,
-                    http::unavailable,
+                    H::unavailable,
                 );
             }
         }
         request.headers_mut().remove(PROOF);
     }
-    if token.instance_id == relay.coordinator.instance_id {
+    let delivery = observation_delivery(&token.instance_id, relay.instance(), source);
+    if matches!(delivery, ObservationDelivery::Local) {
         // Only a verified peer may request the internal admission envelope.
-        let envelope = peer.is_some() && admission::requested(ingress::headers(&request));
+        let requested = peer
+            .as_ref()
+            .map(|_| admission::requested(ingress::headers(&request)));
+        let envelope = observation_owner_envelope(requested);
         request.headers_mut().remove(admission::HEADER);
-        if request.method() == Method::GET && request.uri().path().ends_with("/events") {
+        if observation_transfer_authority(
+            request.method().as_str(),
+            request.uri().path().as_bytes(),
+        ) {
             request.extensions_mut().insert(authorized);
         }
         let response = async move {
             let _budget = _budget;
-            let response = live::admitted_observation(
+            let response = crate::relay_live::admitted_observation(
                 id,
                 observation_scope(destination.authority, next.run(request)),
             )
@@ -428,22 +520,26 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
             response
         };
         let response = if envelope {
-            admission::acknowledge(layer1_public::request_custody::drain(), response)
+            admission::acknowledge(H::drain(), response)
         } else {
             response.await
         };
-        return http::retain(response, permit);
+        return H::retain(response, permit);
     }
-    if peer.is_some() {
+    if matches!(delivery, ObservationDelivery::RefusePeer) {
         return trace::refuse(
             trace.as_ref(),
             Decision::PeerReachedNonowner,
             Some(&token),
             None,
-            http::unavailable,
+            H::unavailable,
         );
     }
-    if snapshot_fallback || control_fallback {
+    let fallback_route = observation_remote_fallback(snapshot_fallback, control_fallback);
+    if matches!(
+        fallback_route,
+        ObservationFallback::Snapshot | ObservationFallback::Control
+    ) {
         let (parts, body) = request.into_parts();
         let fallback = Request::from_parts(parts.clone(), Body::from(bytes.clone()));
         let response = forward(
@@ -455,16 +551,16 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
             trace.as_ref(),
         )
         .await;
-        if snapshot_fallback {
-            return http::retain(
-                response_snapshot_fallback(response, next, fallback).await,
+        if matches!(fallback_route, ObservationFallback::Snapshot) {
+            return H::retain(
+                response_snapshot_fallback::<H>(response, next, fallback).await,
                 permit,
             );
         }
-        let response = http::retain(response, permit);
-        return control::remote_fallback(response, next, fallback, http::unavailable).await;
+        let response = H::retain(response, permit);
+        return control::remote_fallback(response, next, fallback, H::unavailable).await;
     }
-    http::retain(
+    H::retain(
         forward(
             relay,
             observation,
@@ -480,6 +576,7 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
 
 // This envelope is signed over the exact public read URI. It is never converted
 // to native Authority; effect routes cannot replay a proof for this URI.
+// formal: no decision — Project every wire ownership field from the read lease and protocol constant.
 fn wire_token(destination: &ObservationDestination) -> OwnershipToken {
     let token = &destination.authority.token;
     OwnershipToken {
@@ -490,9 +587,10 @@ fn wire_token(destination: &ObservationDestination) -> OwnershipToken {
     }
 }
 
-async fn forward(
-    relay: &Relay,
-    observation: &Observation,
+// formal: core — Send with the original peer and preserve each transport outcome before decoding its response. | relay_live_policy::live_peer_open
+async fn forward<H: ObservationHost>(
+    relay: &H,
+    observation: &Observation<H::Store>,
     destination: ObservationDestination,
     request: Request,
     body: &[u8],
@@ -500,21 +598,14 @@ async fn forward(
 ) -> Response {
     let mut headers = HeaderMap::new();
     for (name, value) in ingress::headers(&request) {
-        if authentication::forwarded(name.as_str()) {
+        if ingress::forwarded_header(name.as_str()) {
             headers.append(name, value.clone());
         }
     }
     // Negotiation is covered by the same proof as the exact caller and URI.
     headers.insert(admission::HEADER, admission::VERSION.parse().unwrap());
     let token = wire_token(&destination);
-    let headers = match relay.authentication.signed_headers(
-        &relay.coordinator.instance_id,
-        &token,
-        request.method(),
-        request.uri(),
-        headers,
-        body,
-    ) {
+    let headers = match relay.sign_peer(&token, request.method(), request.uri(), headers, body) {
         Ok(value) => value,
         Err(_) => {
             return trace::refuse(
@@ -522,7 +613,7 @@ async fn forward(
                 Decision::SigningFailed,
                 Some(&token),
                 None,
-                http::unavailable,
+                H::unavailable,
             )
         }
     };
@@ -534,7 +625,7 @@ async fn forward(
             .path_and_query()
             .map_or("/", |value| value.as_str())
     );
-    let response = match tokio::time::timeout(
+    let observed = tokio::time::timeout(
         LIVE_ADMISSION_DEADLINE,
         observation
             .client
@@ -543,31 +634,31 @@ async fn forward(
             .body(body.to_vec())
             .send(),
     )
-    .await
-    {
-        Ok(Ok(value)) => value,
-        Ok(Err(_)) => {
+    .await;
+    let response = match live_peer_open(observed) {
+        LivePeerOpen::Response(value) => value,
+        LivePeerOpen::Transport => {
             return trace::refuse(
                 trace,
                 Decision::PeerTransportFailed,
                 Some(&token),
                 None,
-                http::unavailable,
+                H::unavailable,
             )
         }
-        Err(_) => {
+        LivePeerOpen::Timeout => {
             return trace::refuse(
                 trace,
                 Decision::PeerAdmissionDeadline,
                 Some(&token),
                 None,
-                http::unavailable,
+                H::unavailable,
             )
         }
     };
     // The peer has admitted capacity and custody. Cold replay now runs under
     // the existing read/transport bounds, outside the admission deadline.
-    match admission::response_for_path(response, request.uri().path(), stream_contract).await {
+    match admission::response_for_path(response, request.uri().path(), H::stream_contract).await {
         Ok(response) => {
             if let Some(trace) = trace {
                 trace.forwarded(&response, &token);
@@ -579,19 +670,7 @@ async fn forward(
             Decision::AdmissionDecodeFailed,
             Some(&token),
             None,
-            http::unavailable,
+            H::unavailable,
         ),
     }
 }
-
-fn stream_contract(kind: admission::ContractKind) -> layer1_public::stream_telemetry::Contract {
-    use layer1_public::stream_telemetry::{Contract, ContractKind};
-    Contract::new(match kind {
-        admission::ContractKind::Agui => ContractKind::Agui,
-        admission::ContractKind::ResponsesV2 => ContractKind::ResponsesV2,
-    })
-}
-
-#[cfg(test)]
-#[path = "observation_tests.rs"]
-mod tests;

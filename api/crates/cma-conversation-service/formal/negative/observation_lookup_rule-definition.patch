@@ -1,0 +1,9 @@
+--- a/src/observation_custody_policy_spec.rs
++++ b/src/observation_custody_policy_spec.rs
+@@ -30,5 +30,5 @@
+         ObservationLookup::Unavailable =>
+             !snapshot && observed matches Ok(Err(ObservationLookupError::Dependency)),
+-        ObservationLookup::Deadline => !snapshot && observed is Err,
++        ObservationLookup::Deadline => observed is Err,
+     }
+ }

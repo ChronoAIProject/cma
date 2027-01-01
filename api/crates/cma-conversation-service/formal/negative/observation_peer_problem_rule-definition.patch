@@ -1,0 +1,8 @@
+--- a/src/observation_custody_policy_spec.rs
++++ b/src/observation_custody_policy_spec.rs
+@@ -36,4 +36,4 @@
+ pub open spec fn observation_peer_problem_rule(status: u16, content_type: Option<&[u8]>, check: bool) -> bool {
+-    check <==> status == 503 && match content_type {
++    check ==> status == 503 && match content_type {
+         Some(kind) => kind@.len() == "application/problem+json".spec_bytes().len()
+             && same_fragment(kind@, "application/problem+json".spec_bytes(), 0),

@@ -1,0 +1,9 @@
+--- a/src/observation_route_policy_spec.rs
++++ b/src/observation_route_policy_spec.rs
+@@ -75,5 +75,5 @@
+     method: &str, path: &[u8], peer_proof: bool, fallback: bool,
+ ) -> bool {
+-    fallback <==> !peer_proof && method@ == "GET"@
++    fallback ==> !peer_proof && method@ == "GET"@
+         && observation_response_read_rule(path, ObservationResponseRead::Snapshot)
+ }

@@ -77,3 +77,7 @@ mod relay_diagnostics_client;
 mod relay_live_policy_client;
 mod relay_public_access_policy_client;
 mod runtime_update_wake_policy_client;
+
+mod observation_route_policy_client;
+
+mod observation_custody_policy_client;

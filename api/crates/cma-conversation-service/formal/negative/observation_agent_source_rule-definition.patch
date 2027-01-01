@@ -1,0 +1,9 @@
+--- a/src/observation_route_policy_spec.rs
++++ b/src/observation_route_policy_spec.rs
+@@ -94,5 +94,5 @@
+     let agui_events = exact_observation_path(path@, "/api/v1/agui/events".spec_bytes());
+     match source {
+-        ObservationAgentSource::ResponsesBody => submission,
++        ObservationAgentSource::ResponsesBody => submission || response_tail,
+         ObservationAgentSource::AgentResponses => !submission && response_tail,
+         ObservationAgentSource::AguiBody => !submission && !response_tail && agui_run,

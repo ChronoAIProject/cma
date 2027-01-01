@@ -1,0 +1,9 @@
+--- a/src/observation_custody_policy.rs
++++ b/src/observation_custody_policy.rs
+@@ -64,5 +64,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(check => ensures observation_peer_problem_rule(status, content_type, check)))]
+ pub fn observation_peer_problem(status: u16, content_type: Option<&[u8]>) -> bool {
+-    status == SERVICE_UNAVAILABLE
++    status != SERVICE_UNAVAILABLE
+         && matches!(content_type, Some(kind)
+             if kind.len() == "application/problem+json".as_bytes().len()

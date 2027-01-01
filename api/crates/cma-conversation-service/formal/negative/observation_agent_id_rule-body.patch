@@ -1,0 +1,9 @@
+--- a/src/observation_route_policy.rs
++++ b/src/observation_route_policy.rs
+@@ -168,5 +168,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures observation_agent_id_rule(id, valid)))]
+ pub fn observation_agent_id(id: &[u8]) -> bool {
+-    if id.is_empty() || id.len() > 256 {
++    if id.is_empty() || id.len() >= 256 {
+         return false;
+     }

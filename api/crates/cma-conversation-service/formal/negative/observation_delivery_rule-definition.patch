@@ -1,0 +1,9 @@
+--- a/src/observation_custody_policy_spec.rs
++++ b/src/observation_custody_policy_spec.rs
+@@ -77,5 +77,5 @@
+         ObservationDelivery::Local => owner@ == instance@,
+         ObservationDelivery::RefusePeer => owner@ != instance@ && source is Peer,
+-        ObservationDelivery::Forward => owner@ != instance@ && source is Public,
++        ObservationDelivery::Forward => owner@ != instance@,
+     }
+ }

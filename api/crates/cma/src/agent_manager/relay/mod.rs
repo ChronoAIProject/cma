@@ -129,6 +129,7 @@ mod relay_diagnostics;
 #[cfg(test)]
 pub(crate) use live::admitted_observation;
 mod maintenance;
+#[path = "observation_port.rs"]
 mod observation;
 #[path = "poke_port.rs"]
 mod poke;
@@ -170,7 +171,6 @@ mod capacity {
 
 pub(super) const PREFIX: &str = "/internal/agent-manager/v1";
 pub(super) use cma_conversation_service::ingress::RELAY_PROOF_HEADER as PROOF;
-pub(super) use cma_conversation_service::relay_live::LIVE_ADMISSION_DEADLINE;
 #[cfg(test)]
 pub(super) const MAX_STREAMS: usize = 384;
 pub(super) const MAX_BUFFERED_BODY_BYTES: usize = 64 * 1024 * 1024;

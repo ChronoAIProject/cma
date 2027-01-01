@@ -1,0 +1,7 @@
+--- a/src/observation_custody_policy_spec.rs
++++ b/src/observation_custody_policy_spec.rs
+@@ -94,3 +94,3 @@
+     } else {
+-        approve.ensures((), fallback)
++        approve.ensures((), fallback) || fallback
+     }

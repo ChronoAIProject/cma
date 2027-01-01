@@ -1,0 +1,7 @@
+--- a/src/observation_route_policy_spec.rs
++++ b/src/observation_route_policy_spec.rs
+@@ -111,3 +111,3 @@
+ pub open spec fn observation_body_limit_rule(method: &str, installed: usize, limit: usize) -> bool {
+-    limit == if method@ == "GET"@ { 0 } else { installed }
++    method@ == "GET"@ ==> limit == 0
+ }

@@ -1,0 +1,9 @@
+--- a/src/observation_route_policy.rs
++++ b/src/observation_route_policy.rs
+@@ -278,5 +278,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(limit => ensures observation_body_limit_rule(method, installed, limit)))]
+ pub fn observation_body_limit(method: &str, installed: usize) -> usize {
+-    if method == "GET" {
++    if method == "POST" {
+         0
+     } else {

@@ -1,0 +1,9 @@
+--- a/src/observation_custody_policy.rs
++++ b/src/observation_custody_policy.rs
+@@ -127,5 +127,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(read => ensures observation_read_source_rule(&peer, read)))]
+ pub fn observation_read_source<T>(peer: Option<T>) -> ObservationRead {
+-    if peer.is_some() {
++    if peer.is_none() {
+         ObservationRead::Peer
+     } else {

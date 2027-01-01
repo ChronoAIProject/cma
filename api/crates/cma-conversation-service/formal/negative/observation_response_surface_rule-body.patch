@@ -1,0 +1,9 @@
+--- a/src/observation_route_policy.rs
++++ b/src/observation_route_policy.rs
+@@ -231,5 +231,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures observation_response_surface_rule(path, selected)))]
+ pub fn observation_response_surface(path: &[u8]) -> bool {
+-    route_literal(path, RESPONSES_ROOT.as_bytes(), 0)
++    !route_literal(path, RESPONSES_ROOT.as_bytes(), 0)
+         || (path.len() >= RESPONSES_SUFFIX.len()
+             && route_literal(path, RESPONSES_SUFFIX.as_bytes(), path.len() - RESPONSES_SUFFIX.len()))

@@ -1,0 +1,7 @@
+--- a/src/observation_custody_policy.rs
++++ b/src/observation_custody_policy.rs
+@@ -198,3 +198,3 @@
+     if read_finite() {
+-        return ObservationPublicReplay::Finite;
++        return ObservationPublicReplay::Observe;
+     }

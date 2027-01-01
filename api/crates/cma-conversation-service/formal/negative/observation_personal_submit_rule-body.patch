@@ -1,0 +1,7 @@
+--- a/src/observation_route_policy.rs
++++ b/src/observation_route_policy.rs
+@@ -316,3 +316,3 @@
+ ) -> bool {
+-    method == "POST" && observation_response_surface(path) && read_personal()
++    method == "POST" && observation_response_surface(path) && !read_personal()
+ }

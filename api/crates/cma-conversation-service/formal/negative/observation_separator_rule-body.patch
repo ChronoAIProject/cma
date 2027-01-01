@@ -1,0 +1,7 @@
+--- a/src/observation_route_policy.rs
++++ b/src/observation_route_policy.rs
+@@ -32,3 +32,3 @@
+     }
+-    None
++    Some(start)
+ }

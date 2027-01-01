@@ -1,0 +1,9 @@
+--- a/src/observation_route_policy_spec.rs
++++ b/src/observation_route_policy_spec.rs
+@@ -136,5 +136,5 @@
+         ObservationResolvedAgent::Agent(selected) => decoded matches Ok(original) && selected == original,
+         ObservationResolvedAgent::PublicHandler => decoded is Err && public,
+-        ObservationResolvedAgent::Malformed => decoded is Err && !public,
++        ObservationResolvedAgent::Malformed => decoded is Err,
+     }
+ }

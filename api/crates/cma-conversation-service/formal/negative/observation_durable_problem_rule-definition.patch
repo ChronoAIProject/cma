@@ -1,0 +1,7 @@
+--- a/src/observation_custody_policy_spec.rs
++++ b/src/observation_custody_policy_spec.rs
+@@ -44,3 +44,3 @@
+ pub open spec fn observation_durable_problem_rule(code: Option<&str>, fallback: bool) -> bool {
+-    fallback <==> (code matches Some(value) && value@ == "agent_owner_unavailable"@)
++    fallback ==> (code matches Some(value) && value@ == "agent_owner_unavailable"@)
+ }

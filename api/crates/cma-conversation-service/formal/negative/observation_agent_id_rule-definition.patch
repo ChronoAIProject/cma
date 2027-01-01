@@ -1,0 +1,8 @@
+--- a/src/observation_route_policy_spec.rs
++++ b/src/observation_route_policy_spec.rs
+@@ -54,4 +54,4 @@
+ pub open spec fn observation_agent_id_rule(id: &[u8], valid: bool) -> bool {
+-    valid <==> 1 <= id@.len() <= 256
++    valid ==> 1 <= id@.len() <= 256
+         && forall|i: int| 0 <= i < id@.len() ==> observation_agent_byte(#[trigger] id@[i])
+ }

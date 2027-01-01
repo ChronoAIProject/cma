@@ -1,0 +1,7 @@
+--- a/src/observation_custody_policy_spec.rs
++++ b/src/observation_custody_policy_spec.rs
+@@ -113,3 +113,3 @@
+             observation_check_personal(source, read_finite) && read_personal.ensures((), true),
+-        ObservationPublicReplay::Observe => source is Peer
++        ObservationPublicReplay::Observe => source is Peer || (source is Public && read_finite.ensures((), true))
+             || (observation_check_personal(source, read_finite) && read_personal.ensures((), false)),

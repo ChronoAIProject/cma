@@ -3205,3 +3205,9 @@ mod relay_public_access_policy;
 
 #[path = "boundary/relay_live_policy.rs"]
 mod relay_live_policy;
+
+#[path = "boundary/observation_route_policy.rs"]
+mod observation_route_policy;
+
+#[path = "boundary/observation_custody_policy.rs"]
+mod observation_custody_policy;
