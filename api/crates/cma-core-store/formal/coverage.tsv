@@ -143,11 +143,11 @@ agent_capacity_recovery::receipt_read::recovery_receipt_step	agent_capacity_reco
 agent_capacity_recovery::restart_route::recovery_restart_route	agent_capacity_recovery/restart_route.rs	#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures recovery_restart_route_rule(segmented, work, publication, status, has_failure, revision, route)))]	proved	Contract: recovery_restart_route_rule	recovery_restart_route_rule	capacity_restart_route_client::recovery_evidence_precedes_ordinary_restart	recovery_restart_route_rule	proof	cma-core-store	recovery_restart_route::restart_route_retains_evidence_precedence_and_revision	deciding
 agent_capacity_recovery::result_rules::recovery_identity_matches	agent_capacity_recovery/result_rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_identity_result(agent, request, result)))]	proved	Contract: recovery_identity_result	recovery_identity_result	result_rules_client::identity	recovery_identity_result	proof	cma-core-store	recovery_result::recovery_result_keeps_the_original_creation_and_bounds	deciding
 agent_capacity_recovery::result_rules::recovery_publication_accepted	agent_capacity_recovery/result_rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires equal.requires((stored, computed)),
+    requires equal.requires((stored, computed)) && single_publication_answer(equal, stored, computed),
     ensures recovery_publication_accepted_rule(stored, computed, equal, facts, publication, phase, result)
 ))]"	proved	Contract: recovery_publication_accepted_rule	recovery_publication_accepted_rule	result_rules_client::a_publication_needs_its_digest_and_its_coordinates	recovery_publication_accepted_rule	proof	cma-core-store	recovery_result::a_publication_needs_the_same_digest_and_the_same_coordinates	deciding
 agent_capacity_recovery::result_rules::recovery_result_accepted	agent_capacity_recovery/result_rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires published.requires(()),
+    requires recovery_result_time_asked(agent, logs, facts, failure_seq) ==> published.requires(()) && single_time_answer(published),
     ensures recovery_result_accepted_rule(agent, logs, facts, failure_seq, published, phase, completed_at, result)
 ))]"	proved	Contract: recovery_result_accepted_rule	recovery_result_accepted_rule	result_rules_client::a_result_needs_two_digests_its_bounds_and_its_times	recovery_result_accepted_rule	proof	cma-core-store	recovery_result::a_stored_result_needs_both_digests_its_bounds_and_its_times	deciding
 agent_capacity_recovery::result_rules::recovery_result_bounds_match	agent_capacity_recovery/result_rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_result_bounds_result(facts, failure_seq, result)))]	proved	Contract: recovery_result_bounds_result	recovery_result_bounds_result	result_rules_client::bounds	recovery_result_bounds_result	proof	cma-core-store	recovery_result::recovery_result_keeps_the_original_creation_and_bounds	deciding
@@ -200,6 +200,7 @@ agent_commands::command_review_bounds::review_page_bounds	agent_commands/command
 agent_commands::command_row_rules::claimable_statuses	agent_commands/command_row_rules.rs	A claim starts from a queued command or from one that waits for an action.	proved	Contract: claimable_status_list_rule	claimable_status_list_rule	command_row_rules_client::claimable_status_list	claimable_status_list_rule	proof	cma-core-store	command_row_authority::command_status_requires_matching_mirrors_and_preserves_write_order	deciding
 agent_commands::command_row_rules::command_exact_mirror_matches	agent_commands/command_row_rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
+        exact_mirror_answers_once(expected, stored, equal),
     ensures command_exact_mirror_result(expected, stored, equal, result)
 ))]"	proved	Contract: command_exact_mirror_result	command_exact_mirror_result	command_row_rules_client::exact_mirror	command_exact_mirror_result	proof	cma-core-store	command_row_authority::command_readback_refuses_changed_mirrors_and_unexpected_external_event	deciding
 agent_commands::command_row_rules::command_failure_restore_allowed	agent_commands/command_row_rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures command_failure_restore_result(sidecar, failed, dispatched, legacy_failure, result)))]	proved	Contract: command_failure_restore_result	command_failure_restore_result	command_row_rules_client::restore	command_failure_restore_result	proof	cma-core-store	command_row_authority::command_failure_sidecars_keep_legacy_storage_and_refuse_conflicts	deciding
@@ -218,6 +219,7 @@ agent_commands::command_row_rules::dispatched_statuses	agent_commands/command_ro
 agent_commands::command_row_rules::reconcile_agent_id	agent_commands/command_row_rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reconcile_agent_id_result(id, result)))]	proved	Contract: reconcile_agent_id_result	reconcile_agent_id_result	command_row_rules_client::agent_id	reconcile_agent_id_result	proof	cma-core-store	command_row_authority::reconcile_head_authority_requires_the_exact_nonempty_agent_and_sandbox	deciding
 agent_commands::command_row_rules::reconcile_sandbox_identity	agent_commands/command_row_rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires forall |id: &'a str| #[trigger] shard_for.requires((id,)),
+        sandbox_shard_answers_once(outer, nested, shard_for),
     ensures reconcile_sandbox_identity_result(outer, nested, shard, shard_for, result)
 ))]"	proved	Contract: reconcile_sandbox_identity_result	reconcile_sandbox_identity_result	command_row_rules_client::sandbox_id	reconcile_sandbox_identity_result	proof	cma-core-store	command_row_authority::reconcile_head_authority_requires_the_exact_nonempty_agent_and_sandbox	deciding
 agent_commands::command_row_rules::reconcile_working_without_approval	agent_commands/command_row_rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reconcile_working_without_approval_result(working, policy, result)))]	proved	Contract: reconcile_working_without_approval_result	reconcile_working_without_approval_result	command_row_rules_client::approval	reconcile_working_without_approval_result	proof	cma-core-store	command_row_authority::reconcile_head_authority_requires_the_exact_nonempty_agent_and_sandbox	deciding
@@ -229,8 +231,9 @@ agent_commands::lane_counter_rules::lane_counters	agent_commands/lane_counter_ru
     ensures lane_counters_rule(order, fence, result)
 ))]"	proved	Contract: lane_counters_rule	lane_counters_rule	read_accepts_only_positive_signed_counters	lane_counters_rule	proof	cma-core-store	lane_settlement::lane_read_preserves_width_default_and_lease_custody	deciding
 agent_commands::lane_counter_rules::lane_lease_has_custody	agent_commands/lane_counter_rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
-    requires lease_identity_matches(expected_agent, stored_agent, fence, next_fence)
-        ==> expiry_is_parseable.requires(()),
+    requires lane_lease_expiry_single_answer(
+        expected_agent, stored_agent, fence, next_fence, expiry_is_parseable,
+    ),
     ensures lane_lease_custody_rule(
         expected_agent, stored_agent, fence, next_fence, expiry_is_parseable, accepted
     )
@@ -303,7 +306,7 @@ agent_commands::reconciliation_park::recovery::without_authority	agent_commands/
 agent_commands::reconciliation_park::requires_review	agent_commands/reconciliation_park.rs	Review only a current invalid-evidence park.	proved by core	Project the review flag from the proved disposition.	agent_commands::reconciliation_park::rules::stored_disposition	reconciliation_park_client::parked_rows_dominate_and_review_only_invalid_evidence		BSON Document	cma-core-store	reconciliation_park::stored_park_disposition_keeps_current_marker_and_typed_retry	deciding
 agent_commands::reconciliation_park::retry_plan::park_retry_action	agent_commands/reconciliation_park/retry_plan.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures park_retry_action_result(token, submitted, agent, command, recheck, &result)))]	proved	Contract: park_retry_action_result	park_retry_action_result	reconciliation_park_write_client::retry_action	park_retry_action_result	proof	cma-core-store	reconciliation_park::retry_removes_or_retains_only_after_fencing_the_agent	deciding
 agent_commands::reconciliation_park::retry_plan::park_retry_admitted	agent_commands/reconciliation_park/retry_plan.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires cancellation.requires(()),
+    requires park_retry_asks(parked, terminal) ==> cancellation.requires(()) && single_cancellation_answer(cancellation),
     ensures park_retry_admitted_result(parked, terminal, cancellation, result)
 ))]"	proved	Contract: park_retry_admitted_result	park_retry_admitted_result	reconciliation_park_write_client::retry_admission	park_retry_admitted_result	proof	cma-core-store	reconciliation_park::retry_needs_an_eligible_park_and_then_its_valid_cancellation	deciding
 agent_commands::reconciliation_park::retry_plan::park_retry_eligible	agent_commands/reconciliation_park/retry_plan.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures park_retry_eligible_result(parked, terminal, result)))]	proved	Contract: park_retry_eligible_result	park_retry_eligible_result	reconciliation_park_write_client::retry_eligibility	park_retry_eligible_result	proof	cma-core-store	reconciliation_park::retry_eligibility_and_reporting_preserve_original_dispositions	deciding
@@ -697,6 +700,7 @@ agent_log_segments::codec_rules::seal_encoded_size_fits	agent_log_segments/codec
 agent_log_segments::codec_rules::seal_integer_fields	agent_log_segments/codec_rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(fields => ensures seal_integer_fields_rule(fields)))]	proved	Contract: seal_integer_fields_rule	seal_integer_fields_rule	agent_log_codec_client::seal_requires_the_original_integer_fields	seal_integer_fields_rule	proof	cma-core-store	agent_log_strand_c::agent_log_codec_preserves_widths_identity_and_digest_inputs	deciding
 agent_log_segments::codec_rules::seal_predecessor_matches	agent_log_segments/codec_rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(matches =>
     requires forall |actual: &'a T, previous: &'a T| #[trigger] equal.requires((actual, previous)),
+        seal_comparison_answers_once(observed, expected, equal),
     ensures seal_predecessor_matches_rule(observed, expected, equal, matches),
 ))]"	proved	Contract: seal_predecessor_matches_rule	seal_predecessor_matches_rule	agent_log_codec_client::predecessor_compares_both_actual_operands	seal_predecessor_matches_rule	proof	cma-core-store	agent_log_strand_c::agent_log_codec_preserves_widths_identity_and_digest_inputs	deciding
 agent_log_segments::codec_rules::stored_agent_version	agent_log_segments/codec_rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(version => ensures stored_agent_version_rule(stored, version)))]	proved	Contract: stored_agent_version_rule	stored_agent_version_rule	agent_log_codec_client::widen_only_the_two_bson_integer_types	stored_agent_version_rule	proof	cma-core-store	agent_log_strand_c::agent_log_codec_preserves_widths_identity_and_digest_inputs	deciding
@@ -1098,6 +1102,7 @@ agent_log_segments::writer_reconcile::rules::keyed_lookup	agent_log_segments/wri
 agent_log_segments::writer_reconcile::rules::keyed_range	agent_log_segments/writer_reconcile_rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures keyed_range_rule(expected, first, last, valid)))]	proved	Contract: keyed_range_rule	keyed_range_rule	writer_reconcile_client::exact_lookup_and_keyed_witness	keyed_range_rule	proof	cma-core-store	agent_log_strand_c::receipt_reconciliation_keeps_original_witness	deciding
 agent_log_segments::writer_reconcile::rules::keyed_request_matches	agent_log_segments/writer_reconcile_rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
     requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
+        keyed_comparison_answers_once(stored, requested, equal),
     ensures keyed_request_rule(stored, requested, expected, actual, equal, valid),
 ))]"	proved	Contract: keyed_request_rule	keyed_request_rule	writer_reconcile_client::exact_lookup_and_keyed_witness	keyed_request_rule	proof	cma-core-store	agent_log_strand_c::receipt_reconciliation_keeps_original_witness	deciding
 agent_log_segments::writer_reconcile::rules::optional_digest_matches	agent_log_segments/writer_reconcile_rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures optional_receipt_digest_rule(left, right, valid)))]	proved	Contract: optional_receipt_digest_rule	optional_receipt_digest_rule	writer_reconcile_client::receipt_head_and_predecessor_are_exact	optional_receipt_digest_rule	proof	cma-core-store	agent_log_strand_c::receipt_reconciliation_keeps_original_witness	deciding
@@ -1370,21 +1375,19 @@ agent_titles::transcript	agent_titles.rs	Read the selected source. A complete sc
 agent_titles::transcript_at_snapshot_with_format	agent_titles.rs	Select the reader that the captured log format allows.	proved by core	Pass the unchanged Agent and session to the selected reader.	agent_titles::rules::title_source	agent_titles_client::source		Layer 2 Agent and MongoDB session	cma-core-store	agent_titles::a_segmented_log_never_uses_the_complete_reader	deciding
 agent_titles::unavailable	agent_titles.rs	Convert a MongoDB driver error to the fixed Unavailable variant.	no decision	Convert a MongoDB driver error to the fixed Unavailable variant.				no decision	cma-core-store		no decision
 agent_tool_attachment_admission::tool_initial_attachment	agent_tool_attachment_admission.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
-    requires initial_tool_attachment(attachment) ==> match_options.requires(()),
+    requires tool_initial_options_answer(attachment, match_options),
     ensures tool_initial_attachment_rule(attachment, match_options, allowed)
 ))]"	proved	Contract: tool_initial_attachment_rule	tool_initial_attachment_rule	agent_tool_attachment_admission_client::check_tool_initial_attachment	tool_initial_attachment_rule	proof	cma-core-store	agent_tool_attachment_admission::initial_attachment_checks_options_only_after_original_identity	deciding
 agent_tool_attachment_admission::tool_live_attachment	agent_tool_attachment_admission.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
-    requires initial_tool_attachment(attachment) && requested > 0 ==> read_live_fence.requires(()),
+    requires tool_live_fence_answer(attachment, requested, read_live_fence),
     ensures tool_live_attachment_rule(attachment, requested, read_live_fence, allowed)
 ))]"	proved	Contract: tool_live_attachment_rule	tool_live_attachment_rule	agent_tool_attachment_admission_client::check_tool_live_attachment	tool_live_attachment_rule	proof	cma-core-store	agent_tool_attachment_admission::live_attachment_reads_and_matches_only_a_positive_initial_fence	deciding
 agent_tool_attachment_admission::tool_retained_attachment	agent_tool_attachment_admission.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
-    requires
-        check_live.requires((requested,)),
-        tool_live_attachment_refused(check_live, requested) ==> read_settled.requires(()),
+    requires tool_retained_fence_answers(requested, check_live, read_settled),
     ensures tool_retained_attachment_rule(requested, check_live, read_settled, allowed)
 ))]"	proved	Contract: tool_retained_attachment_rule	tool_retained_attachment_rule	agent_tool_attachment_admission_client::check_tool_retained_attachment	tool_retained_attachment_rule	proof	cma-core-store	agent_tool_attachment_admission::retained_attachment_reads_completed_fence_only_after_live_refusal	deciding
 agent_tool_open_admission::tool_open_agent_qualified	agent_tool_open_admission.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
-    requires tool_open_parents_ready(facts) ==> runtime_matches.requires(()),
+    requires tool_open_runtime_answer(facts, runtime_matches),
     ensures tool_open_agent_qualification_rule(facts, runtime_matches, allowed)
 ))]"	proved	Contract: tool_open_agent_qualification_rule	tool_open_agent_qualification_rule	agent_tool_open_admission_client::check_tool_open_agent_qualification	tool_open_agent_qualification_rule	proof	cma-core-store	agent_tool_open_admission::qualified_open_needs_both_digests_and_current_parents	deciding
 agent_tool_open_admission::tool_open_is_published	agent_tool_open_admission.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
@@ -1392,33 +1395,15 @@ agent_tool_open_admission::tool_open_is_published	agent_tool_open_admission.rs	"
     ensures tool_open_publication_rule(open_matches, read_generations, allowed)
 ))]"	proved	Contract: tool_open_publication_rule	tool_open_publication_rule	agent_tool_open_admission_client::check_tool_open_publication	tool_open_publication_rule	proof	cma-core-store	agent_tool_open_admission::published_open_needs_the_same_present_generation	deciding
 agent_tool_open_admission::tool_open_options_match	agent_tool_open_admission.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
-    requires
-        digest_matches ==> read_options.requires(()),
-        forall |options: T| digest_matches && #[trigger] read_options.ensures((), options)
-            ==> same_options.requires((requested_options, options)),
+    requires tool_open_option_answers(digest_matches, requested_options, read_options, same_options),
     ensures tool_open_options_rule(digest_matches, requested_options, read_options, same_options, requested_conversation, observed_conversation, allowed)
 ))]"	proved	Contract: tool_open_options_rule	tool_open_options_rule	agent_tool_open_admission_client::check_tool_open_options	tool_open_options_rule	proof	cma-core-store	agent_tool_open_admission::open_options_keep_the_requested_conversation_and_lazy_options	deciding
 agent_tool_open_admission::tool_open_restart_settled	agent_tool_open_admission.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires
-        tool_open_lease_operation(lease_operation, operation) ==> read_settlement.requires(()),
-        forall |settled: OpenSettlement<'a>| tool_open_lease_operation(lease_operation, operation)
-            && #[trigger] read_settlement.ensures((), settled)
-            && tool_open_settlement_bound(settled, operation, write_fence, revision)
-            ==> read_dispatch.requires(()),
-        forall |settled: OpenSettlement<'a>| tool_open_lease_operation(lease_operation, operation)
-            && #[trigger] read_settlement.ensures((), settled)
-            && tool_open_settlement_bound(settled, operation, write_fence, revision)
-            && tool_open_dispatch_confirmed(read_dispatch) ==> read_finality.requires(()),
+    requires tool_open_restart_answers(lease_operation, operation, write_fence, revision, read_settlement, read_dispatch, read_finality),
     ensures tool_open_restart_settlement_rule(lease_operation, operation, write_fence, revision, read_settlement, read_dispatch, read_finality, result)
 ))]"	proved	Contract: tool_open_restart_settlement_rule	tool_open_restart_settlement_rule	agent_tool_open_admission_client::check_tool_open_restart_settlement	tool_open_restart_settlement_rule	proof	cma-core-store	agent_tool_open_admission::restart_settlement_keeps_the_first_reached_error	deciding
 agent_tool_open_admission::tool_open_runtime_matches	agent_tool_open_admission.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
-    requires
-        tool_open_workspace_bound(expected_workspace, observed_workspace) ==> read_runtime.requires(()),
-        forall |runtime: Option<ObservedOpenRuntime<'a>>|
-            tool_open_workspace_bound(expected_workspace, observed_workspace)
-                && #[trigger] read_runtime.ensures((), runtime)
-                && tool_open_runtime_binding_valid(retained, runtime)
-                ==> read_home.requires(()),
+    requires tool_open_runtime_observation_answers(expected_workspace, observed_workspace, retained, read_runtime, read_home),
     ensures tool_open_runtime_custody_rule(expected_workspace, observed_workspace, retained, expected_home, read_runtime, read_home, allowed)
 ))]"	proved	Contract: tool_open_runtime_custody_rule	tool_open_runtime_custody_rule	agent_tool_open_admission_client::check_tool_open_runtime_custody	tool_open_runtime_custody_rule	proof	cma-core-store	agent_tool_open_admission::runtime_checks_workspace_and_boot_before_reading_home	deciding
 agent_tool_open_fence::tool_open_live_fence	agent_tool_open_fence.rs	#[cfg_attr(verus_keep_ghost, verus_spec(fence => ensures tool_open_live_fence_rule(status, lease, now, fence)))]	proved	Contract: tool_open_live_fence_rule	tool_open_live_fence_rule	agent_tool_open_fence_client::live_fence_requires_start_execution_and_both_times	tool_open_live_fence_rule	proof	cma-core-store	agent_tool_open_fence::live_start_requires_current_execution_and_both_bounds	deciding
@@ -1455,10 +1440,7 @@ checkpoint_objects::tombstones::unavailable	checkpoint_objects/tombstones.rs	Wra
 checkpoint_part_layout::checkpoint_uses_parts	checkpoint_part_layout.rs	#[cfg_attr(verus_keep_ghost, verus_spec(parts => ensures checkpoint_uses_parts_rule(size, parts)))]	proved	Contract: checkpoint_uses_parts_rule	checkpoint_uses_parts_rule	check_checkpoint_suffix_threshold	checkpoint_uses_parts_rule	proof	cma-core-store	checkpoint_part_layout::checkpoint_suffix_threshold_is_strict	deciding
 checkpoint_part_layout::parse_checkpoint_part_size	checkpoint_part_layout.rs	#[cfg_attr(verus_keep_ghost, verus_spec(size => ensures checkpoint_part_size_rule(raw@, maximum, size)))]	proved	Contract: checkpoint_part_size_rule	checkpoint_part_size_rule	check_checkpoint_part_size	checkpoint_part_size_rule	proof	cma-core-store	checkpoint_part_layout::checkpoint_part_suffix_requires_canonical_size	deciding
 checkpoint_publication_replay::checkpoint_replay_action	checkpoint_publication_replay.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(action =>
-    requires
-        actual matches Some(saved) ==> same_checkpoint.requires((saved, expected)),
-        (actual matches Some(saved) && phase is Capacity
-            && same_checkpoint_confirmed(same_checkpoint, saved, expected)) ==> read_prefix.requires(()),
+    requires checkpoint_replay_answers(actual, expected, phase, same_checkpoint, read_prefix),
     ensures checkpoint_replay_action_rule(actual, expected, phase, same_checkpoint, read_prefix, action)
 ))]"	proved	Contract: checkpoint_replay_action_rule	checkpoint_replay_action_rule	checkpoint_publication_replay_client::check_checkpoint_replay_action	checkpoint_replay_action_rule	proof	cma-core-store	checkpoint_publication_replay::capacity_reads_its_receipt_only_after_qualified_prefix	deciding
 checkpoint_storage::CheckpointBlobStore::finalize_delete	checkpoint_storage.rs	Forward the delete error or return the fixed unconfirmed result.	cannot be stated in this tool	No choice here. A completed delete is never reported as final.				async trait	cma-core-store	checkpoint_storage::a_retired_store_refuses_every_object_and_settles_no_delete	deciding
@@ -1470,7 +1452,7 @@ checkpoint_storage::rejected	checkpoint_storage.rs	Construct the checkpoint layo
 checkpoint_storage::retired_checkpoint_storage_error	checkpoint_storage.rs	Construct the fixed unsupported error.	no decision	Construct the fixed unsupported error.				no decision	cma-core-store		no decision
 checkpoint_storage::size_from_key	checkpoint_storage.rs	Split at the final separator and apply the proved canonical decimal decoder to the suffix.	proved by core	Split at the final separator and apply the proved canonical decimal decoder to the suffix.	checkpoint_part_layout::parse_checkpoint_part_size	check_checkpoint_part_size		core	cma-core-store	checkpoint_part_layout::checkpoint_part_suffix_requires_canonical_size	deciding
 checkpoint_tombstone::checkpoint_tombstone_accepted	checkpoint_tombstone.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
-    requires forall |offset: usize| #[trigger] base.requires((offset,)),
+    requires checkpoint_tombstone_named(version, id, key) ==> single_base_answer(base),
     ensures checkpoint_tombstone_accepted_rule(version, id, key, base, attempts, next_attempt_ms, fenced_at_ms, accepted)
 ))]"	proved	Contract: checkpoint_tombstone_accepted_rule	checkpoint_tombstone_accepted_rule	checkpoint_tombstone_client::check_checkpoint_tombstone_accepted	checkpoint_tombstone_accepted_rule	proof	cma-core-store	checkpoint_tombstone::a_stored_tombstone_needs_its_schema_its_own_key_and_one_schedule	deciding
 checkpoint_tombstone::checkpoint_tombstone_finalization_confirmed	checkpoint_tombstone.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(confirmed =>
@@ -1692,7 +1674,7 @@ create_rollback::pool_claim_parent::UnsentClaimWrite::update	create_rollback/poo
 create_rollback::pool_claim_parent::prepare_pool_rollback_parent	create_rollback/pool_claim_parent.rs	Encode the original rollback phase predicate before the supplied guard.	cannot be stated in this tool	create_rollback::pool_claim_parent::rules::rollback_parent_preparation binds the original inputs and create_rollback::pool_claim_parent::rules::prepare_rollback_documents preserves their order and first refusal.				BSON and Serde	cma-core-store	pool_claim_parent::rollback_preparation_preserves_selector_and_guard	deciding
 create_rollback::pool_claim_parent::rules::finality_parent_read	create_rollback/pool_claim_parent/rules.rs	Read the requested Sandbox only, with the five stored facts that pool finality needs.	proved	Contract: finality_parent_read_rule	finality_parent_read_rule	pool_claim_parent_client::linked_finality_parent	finality_parent_read_rule	proof	cma-core-store	pool_claim_parent::the_finality_read_asks_for_its_own_sandbox_and_five_facts	deciding
 create_rollback::pool_claim_parent::rules::prepare_rollback_documents	create_rollback/pool_claim_parent/rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires phase.is_ok() ==> encode_guard.requires((guard,)),
+    requires prepare_rollback_documents_one_answer(phase, guard, encode_guard),
     ensures rollback_parent_documents_rule(phase, guard, encode_guard, result)
 ))]"	proved	Contract: rollback_parent_documents_rule	rollback_parent_documents_rule	pool_claim_parent_client::linked_rollback_documents	rollback_parent_documents_rule	proof	cma-core-store	pool_claim_parent::rollback_preparation_refuses_phase_before_guard_encoding	deciding
 create_rollback::pool_claim_parent::rules::rollback_parent_preparation	create_rollback/pool_claim_parent/rules.rs	Prepare the live provisioning parent in rollback fencing and encode the original guard.	proved	Contract: rollback_parent_preparation_rule	rollback_parent_preparation_rule	pool_claim_parent_client::linked_rollback_preparation	rollback_parent_preparation_rule	proof	cma-core-store	pool_claim_parent::rollback_preparation_preserves_selector_and_guard	deciding
@@ -1762,15 +1744,12 @@ creation_evidence::legacy_claim_lookup	creation_evidence.rs	#[cfg_attr(verus_kee
 creation_evidence::legacy_claim_visible	creation_evidence.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_legacy_claim_visible(expired, outcome, retained, result)))]	proved	Contract: creation_legacy_claim_visible	creation_legacy_claim_visible	creation_evidence_client::check_creation_legacy_claim_visible	creation_legacy_claim_visible	proof	cma-core-store	strand_c::creation_claim_read_respects_expiry_and_binary_retention	deciding
 creation_evidence::legacy_creation_sandbox	creation_evidence.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_legacy_origin(owner, operation, origin, saved_sandbox_id, result)))]	proved	Contract: creation_legacy_origin	creation_legacy_origin	creation_evidence_client::check_creation_legacy_origin	creation_legacy_origin	proof	cma-core-store	strand_c::retained_creation_requires_the_exact_sandbox_origin	deciding
 creation_evidence::legacy_origin_absence	creation_evidence.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires saved_sandbox.is_none() ==> status.requires(()),
+    requires legacy_origin_absence_one_answer(saved_sandbox, status),
     ensures creation_legacy_absence(saved_sandbox, status, result)
 ))]"	proved	Contract: creation_legacy_absence	creation_legacy_absence	creation_evidence_client::check_creation_legacy_absence	creation_legacy_absence	proof	cma-core-store	strand_c::retained_creation_absence_preserves_live_or_recovery	deciding
 creation_evidence::legacy_receipt_bytes	creation_evidence.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_legacy_receipt(observed, result)))]	proved	Contract: creation_legacy_receipt	creation_legacy_receipt	creation_evidence_client::check_creation_legacy_receipt	creation_legacy_receipt	proof	cma-core-store	strand_c::retained_creation_receipt_caps_the_original_bytes	deciding
 creation_evidence::legacy_wire_evidence	creation_evidence.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires creation_wire_readable(
-        envelope, uses_wire,
-        read_fields
-    ),
+    requires legacy_wire_evidence_one_answer(envelope, uses_wire, read_fields),
     ensures creation_legacy_wire(envelope, uses_wire, deployment, digest, read_fields, result)
 ))]"	proved	Contract: creation_legacy_wire	creation_legacy_wire	creation_evidence_client::check_creation_legacy_wire	creation_legacy_wire	proof	cma-core-store	strand_c::retained_creation_wire_preserves_refusal_precedence	deciding
 creation_evidence::linked_pending	creation_evidence.rs	#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures creation_linked_pending(status, r)))]	proved	Contract: creation_linked_pending	creation_linked_pending	creation_evidence_client::check_linked_pending	creation_linked_pending	proof	cma-core-store	strand_c::pending_evidence_uses_the_stored_status_or_live_lease	deciding
@@ -1779,8 +1758,7 @@ creation_evidence::lookup_matches_record	creation_evidence.rs	#[cfg_attr(verus_k
 creation_evidence::permits_created	creation_evidence.rs	#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures creation_publishable(id, sandbox_only, linked, r)))]	proved	Contract: creation_publishable	creation_publishable	creation_evidence_client::check_creation_publishable	creation_publishable	proof	cma-core-store	strand_c::creation_evidence_requires_exact_id_and_linkage	deciding
 creation_evidence::requested_identifier_matches	creation_evidence.rs	#[cfg_attr(verus_keep_ghost, verus_spec(agrees => ensures creation_requested_identifier_matches(requested, stored, agrees)))]	proved	Contract: creation_requested_identifier_matches	creation_requested_identifier_matches	creation_evidence_client::check_creation_requested_identifier_matches	creation_requested_identifier_matches	proof	cma-core-store	strand_c::retained_creation_identifiers_match_exactly_when_supplied	deciding
 creation_evidence::retained_owner_day_coverage	creation_evidence.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(covered =>
-    requires (status matches Some(value) && value@ == ""completed""@)
-        ==> request_seconds.requires(()),
+    requires retained_owner_day_coverage_one_answer(status, request_seconds),
     ensures creation_owner_day_coverage(day, status, request_seconds, covered)
 ))]"	proved	Contract: creation_owner_day_coverage	creation_owner_day_coverage	creation_evidence_client::check_creation_owner_day_coverage	creation_owner_day_coverage	proof	cma-core-store	strand_c::creation_day_coverage_refuses_the_erasure_day	deciding
 creation_evidence::unlinked_pending	creation_evidence.rs	#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures creation_unlinked_pending(lease_until_ms, now_ms, r)))]	proved	Contract: creation_unlinked_pending	creation_unlinked_pending	creation_evidence_client::check_unlinked_pending	creation_unlinked_pending	proof	cma-core-store	strand_c::pending_evidence_uses_the_stored_status_or_live_lease	deciding
@@ -1876,7 +1854,7 @@ initial_worktree_claim::retained_initial_claim	initial_worktree_claim.rs	Carry t
 initial_worktree_claim::rules::initial_claim_history_matches	initial_worktree_claim/rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures initial_claim_history_rule(next_fence, explicit_null, receipts, cleanup_debt, result)))]	proved	Contract: initial_claim_history_rule	initial_claim_history_rule	initial_worktree_claim_client::prior_evidence_requires_explicit_fields	initial-worktree-claim-history	proof	cma-core-store	initial_worktree_claim::initial_claim_requires_pristine_authority	deciding
 initial_worktree_claim::rules::initial_claim_lease_matches	initial_worktree_claim/rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures initial_claim_lease_rule(status, lease, operation_fence, result)))]	proved	Contract: initial_claim_lease_rule	initial_claim_lease_rule	initial_worktree_claim_client::first_start_requires_the_original_fence	initial-worktree-claim-lease	proof	cma-core-store	initial_worktree_claim::initial_claim_requires_pristine_authority	deciding
 initial_worktree_claim::rules::initial_claim_qualifies	initial_worktree_claim/rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires unused.requires(()), forall |row: P| #[trigger] retained.requires((row,)),
+    requires initial_claim_answers(previous, unused, retained),
     ensures initial_claim_qualifies_rule(previous, unused, retained, result)
 ))]"	proved	Contract: initial_claim_qualifies_rule	initial_claim_qualifies_rule	initial_worktree_claim_client::a_revision_needs_both_claims	initial_claim_qualifies_rule	proof	cma-core-store	initial_worktree_claim::a_revision_asks_its_two_claims_only_behind_a_previous_row	deciding
 initial_worktree_claim::rules::initial_claim_unused	initial_worktree_claim/rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures initial_claim_unused_rule(status, lease, operation_fence, &work, result)))]	proved	Contract: initial_claim_unused_rule	initial_claim_unused_rule	initial_worktree_claim_client::unused_claim_needs_its_lease_and_empty_work	initial_claim_unused_rule	proof	cma-core-store	initial_worktree_claim::initial_claim_needs_its_lease_its_empty_work_and_the_stored_row	deciding
@@ -2009,7 +1987,7 @@ restart_ready_custody::restart_ready_parent_guards	restart_ready_custody.rs	#[cf
 restart_ready_custody::retained_runtime_binding_matches	restart_ready_custody.rs	#[cfg_attr(verus_keep_ghost, verus_spec(qualified => ensures retained_runtime_binding_result(retained, sandbox, generation, boot, qualified)))]	proved	Contract: retained_runtime_binding_result	retained_runtime_binding_result	restart_ready_custody_client::binding	retained_runtime_binding_result	proof	cma-core-store	restart_ready_custody::retained_runtime_requires_a_versioned_binding_and_the_original_home	deciding
 restart_ready_custody::retained_runtime_home_matches	restart_ready_custody.rs	#[cfg_attr(verus_keep_ghost, verus_spec(qualified => ensures retained_runtime_home_result(expected, observed, qualified)))]	proved	Contract: retained_runtime_home_result	retained_runtime_home_result	restart_ready_custody_client::home	retained_runtime_home_result	proof	cma-core-store	restart_ready_custody::retained_runtime_requires_a_versioned_binding_and_the_original_home	deciding
 restart_ready_custody::retained_runtime_matches	restart_ready_custody.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(qualified =>
-    requires home.requires(()),
+    requires retained_runtime_bound(retained, sandbox, generation, boot) ==> home.requires(()) && single_home_answer(home),
     ensures retained_runtime_result(retained, sandbox, generation, boot, home, qualified)
 ))]"	proved	Contract: retained_runtime_result	retained_runtime_result	restart_ready_custody_client::runtime	retained_runtime_result	proof	cma-core-store	restart_ready_custody::a_retained_runtime_needs_its_binding_and_then_its_home	deciding
 restart_ready_finish::restart_parents_hold	restart_ready_finish.rs	A Restart finishes only when its parents and its checkout passed their guards and the runtime is the one that it came from. The runtime is compared only under the right parents.	proved	Contract: restart_finish_rule	restart_finish_rule	restart_ready_finish_client::finished	restart_finish_rule	proof	cma-core-store	restart_ready_finish::a_restart_finishes_only_on_its_parents_its_checkout_and_its_runtime	deciding
@@ -2101,7 +2079,7 @@ retirement_archive::model::Request::roots_sha256	retirement_archive/model.rs	Has
 retirement_archive::model::Request::validate	retirement_archive/model.rs	Bind the archive request and require the pinned root set.	proved by core	Observe the canonical UUID and path components with the platform libraries.	rules::archive_request	archive_request_rejects_identity_controls_and_root_overflow		UUID and path boundary	cma-core-store	archive_request_binds_its_operation_and_exclusion_authority	deciding
 retirement_archive::model::hash	retirement_archive/model.rs	Accept exactly 64 lowercase hexadecimal bytes.	proved by core	Borrow the original string bytes for the existing digest grammar.	rules::lower_hex_64	lowercase_digest_has_exactly_sixty_four_bytes		UTF-8 bytes	cma-core-store	retained_decisions::retained_marker_epoch_and_lowercase_bytes_have_exact_boundaries	deciding
 retirement_archive::model_rules::digest_encoded_roots	retirement_archive/model_rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires serialized matches Some(bytes) ==> digest.requires((bytes,)),
+    requires digest_encoded_roots_one_answer(serialized, digest),
     ensures archive_root_digest_rule(serialized, digest, result)
 ))]"	proved	Contract: archive_root_digest_rule	archive_root_digest_rule	roots_digest_requires_encoding_and_keeps_the_same_input	archive_root_digest_rule	proof	cma-core-store	exclusion_receipt_requires_the_original_roots_and_all_authority_fields	deciding
 rules::admission_delay	rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => requires attempt > 0, ensures admission_delay_rule(attempt, seed, result)))]	proved	Contract: admission_delay_rule	admission_delay_rule	retry_caps_even_with_jitter	retry-cap	proof	cma-core-store	admission_backoff_caps_without_wrapping_the_attempt	deciding
@@ -2213,7 +2191,7 @@ sandbox_storage::desktop_lease_evidence::rules::desktop_lease_identity	sandbox_s
 sandbox_storage::desktop_lease_evidence::rules::desktop_lease_milliseconds	sandbox_storage/desktop_lease_evidence/rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures desktop_lease_milliseconds_rule(seconds, result)))]	proved	Contract: desktop_lease_milliseconds_rule	desktop_lease_milliseconds_rule	desktop_lease_evidence_client::linked_desktop_lease_milliseconds	desktop_lease_milliseconds_rule	proof	cma-core-store	desktop_lease_evidence::keeps_the_signed_millisecond_limit	deciding
 sandbox_storage::desktop_lease_evidence::rules::desktop_lease_shape	sandbox_storage/desktop_lease_evidence/rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(shape => ensures desktop_lease_shape_rule(version, current, stored_fields, exclusive, shape)))]	proved	Contract: desktop_lease_shape_rule	desktop_lease_shape_rule	desktop_lease_evidence_client::linked_desktop_lease_shape	desktop_lease_shape_rule	proof	cma-core-store	desktop_lease_evidence::preserves_legacy_shape_and_current_version	deciding
 sandbox_storage::desktop_lease_evidence::rules::desktop_query_readiness	sandbox_storage/desktop_lease_evidence/rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires clock.is_some() ==> local_session.requires(()),
+    requires desktop_query_session_answer(clock, local_session),
     ensures desktop_query_readiness_rule(clock, local_session, invalid_clock, open_session, result)
 ))]"	proved	Contract: desktop_query_readiness_rule	desktop_query_readiness_rule	desktop_lease_evidence_client::linked_desktop_query_readiness	desktop_query_readiness_rule	proof	cma-core-store	desktop_lease_evidence::rejects_an_invalid_clock_before_observing_local_sessions	deciding
 sandbox_storage::desktop_lease_evidence::rules::desktop_row_refusal	sandbox_storage/desktop_lease_evidence/rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures desktop_row_refusal_rule(expired, live, unclear, result)))]	proved	Contract: desktop_row_refusal_rule	desktop_row_refusal_rule	desktop_lease_evidence_client::linked_desktop_row_refusal	desktop_row_refusal_rule	proof	cma-core-store	desktop_lease_evidence::only_an_expired_row_allows_the_scan_to_continue	deciding
@@ -2539,15 +2517,15 @@ startup_open_rules::startup_legacy_skill_count	startup_open_rules.rs	#[cfg_attr(
 startup_open_rules::startup_legacy_skill_fields	startup_open_rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_legacy_skill_fields_result(source, id, version, archive_sha256, result)))]	proved	Contract: startup_legacy_skill_fields_result	startup_legacy_skill_fields_result	startup_open_rules_client::legacy_fields	startup_legacy_skill_fields_result	proof	cma-core-store	startup_open_rules::startup_legacy_skill_archive_has_no_display_name	deciding
 startup_open_rules::startup_open_target_matches	startup_open_rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_open_target_result(expected, payload, result)))]	proved	Contract: startup_open_target_result	startup_open_target_result	startup_open_rules_client::target	startup_open_target_result	proof	cma-core-store	startup_open_rules::startup_replay_requires_all_original_target_fields	deciding
 startup_open_rules::startup_pin_replays	startup_open_rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires skills.requires(()), target.requires(()), selection.requires(()),
+    requires provenance ==> startup_pin_replay_answers(skills, target, selection),
     ensures startup_pin_replay_result(provenance, skills, target, selection, result)
 ))]"	proved	Contract: startup_pin_replay_result	startup_pin_replay_result	startup_open_rules_client::pin_replay	startup_pin_replay_result	proof	cma-core-store	startup_open_rules::startup_pin_replays_only_when_every_answer_holds_in_order	deciding
 startup_open_rules::startup_record_skill	startup_open_rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires forall |value: &'a T| #[trigger] is_null.requires((value,)),
+    requires startup_record_answers(stored, is_null),
     ensures startup_record_skill_result(stored, is_null, result)
 ))]"	proved	Contract: startup_record_skill_result	startup_record_skill_result	startup_open_rules_client::record_skill	startup_record_skill_result	proof	cma-core-store	startup_open_rules::startup_record_skill_preserves_only_the_non_null_value	deciding
 startup_open_rules::startup_retained_bson_matches	startup_open_rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
+    requires startup_bson_answers(observed, expected, equal),
     ensures startup_retained_bson_result(observed, expected, equal, result)
 ))]"	proved	Contract: startup_retained_bson_result	startup_retained_bson_result	startup_open_rules_client::retained_bson	startup_retained_bson_result	proof	cma-core-store	startup_open_rules::startup_bson_pin_requires_the_original_value	deciding
 startup_open_rules::startup_runtime_provenance	startup_open_rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_runtime_provenance_result(generation, boot, result)))]	proved	Contract: startup_runtime_provenance_result	startup_runtime_provenance_result	startup_open_rules_client::runtime_provenance	startup_runtime_provenance_result	proof	cma-core-store	startup_open_rules::startup_provenance_requires_a_positive_generation_and_lowercase_boot	deciding
@@ -2557,13 +2535,13 @@ startup_open_rules::startup_skill_count_matches	startup_open_rules.rs	#[cfg_attr
 startup_open_rules::startup_skill_failure_fields	startup_open_rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_skill_failure_result(failure, result)))]	proved	Contract: startup_skill_failure_result	startup_skill_failure_result	startup_open_rules_client::skill_failure	startup_skill_failure_result	proof	cma-core-store	startup_open_rules::startup_skill_failure_keeps_classes_and_messages	deciding
 startup_open_rules::startup_skill_material	startup_open_rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_skill_material_result(pinned, supplied, retained, result)))]	proved	Contract: startup_skill_material_result	startup_skill_material_result	startup_open_rules_client::material	startup_skill_material_result	proof	cma-core-store	startup_open_rules::startup_skill_material_uses_persisted_then_supplied_then_retained	deciding
 startup_open_rules::startup_skill_material_agrees	startup_open_rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires forall |candidate: &'a [T], selected: &'a [T]| #[trigger] equal.requires((candidate, selected)),
+    requires startup_material_answers(supplied, retained, material, equal),
     ensures startup_skill_agreement_result(supplied, retained, material, equal, result)
 ))]"	proved	Contract: startup_skill_agreement_result	startup_skill_agreement_result	startup_open_rules_client::agreement	startup_skill_agreement_result	proof	cma-core-store	startup_open_rules::startup_skill_material_refuses_an_independent_retained_disagreement	deciding
 startup_open_rules::startup_skill_pin_accepted	startup_open_rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires
-        forall |candidate: &'a [T], selected: &'a [T]| #[trigger] equal.requires((candidate, selected)),
-        selection.requires(()), archives.requires(()),
+        startup_material_answers(supplied, retained, material, equal),
+        startup_skill_pin_answers(supplied, retained, material, equal, selection, archives),
     ensures startup_skill_pin_result(supplied, retained, material, equal, selection, archives, result)
 ))]"	proved	Contract: startup_skill_pin_result	startup_skill_pin_result	startup_open_rules_client::skill_pin	startup_skill_pin_result	proof	cma-core-store	startup_open_rules::startup_skill_pin_needs_its_material_the_policy_and_the_archives	deciding
 stored_enum::VariantName::expecting	stored_enum.rs	Name the expected form in a decode error.	cannot be stated in this tool	The formatter belongs to the library.				Serde	cma-core-store	stored_enum::stored_names_keep_both_forms_of_the_derived_reader	deciding
@@ -2719,7 +2697,7 @@ turn_timeout_publication::receipt_document	turn_timeout_publication.rs	Encode th
 turn_timeout_publication::receipt_matches	turn_timeout_publication.rs	Match a stored document using the original BSON equality.	proved by core	Match a stored document using the original BSON equality.	agent_commands::command_row_rules::command_exact_mirror_matches	command_row_rules_client::exact_mirror		core	cma-core-store	command_row_authority::command_readback_refuses_changed_mirrors_and_unexpected_external_event	deciding
 turn_timeout_publication::receipt_update	turn_timeout_publication.rs	Apply the exact receipt write plan using the canonical signed revision.	proved by core	Apply the exact receipt write plan using the canonical signed revision.	turn_timeout_publication::rules::receipt_write	turn_timeout_publication_client::receipt_write_requires_the_settled_revision		core	cma-core-store	turn_timeout_publication::receipt_update_requires_the_exact_command_and_absent_markers	deciding
 turn_timeout_publication::rules::command_current	turn_timeout_publication/rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires equal.requires((stored, expected)),
+    requires equal.requires((stored, expected)) && single_record_answer(equal, stored, expected),
     ensures turn_timeout_command_current_rule(stored, expected, equal, receipt, history_seal, result)
 ))]"	proved	Contract: turn_timeout_command_current_rule	turn_timeout_command_current_rule	turn_timeout_publication_client::a_settling_command_keeps_its_record_and_has_no_marker	turn_timeout_command_current_rule	proof	cma-core-store	turn_timeout_publication::a_settling_command_needs_its_own_record_and_no_marker	deciding
 turn_timeout_publication::rules::command_open	turn_timeout_publication/rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures turn_timeout_command_open_rule(receipt, history_seal, result)))]	proved	Contract: turn_timeout_command_open_rule	turn_timeout_command_open_rule	turn_timeout_publication_client::command_requires_both_markers_absent	turn_timeout_command_open_rule	proof	cma-core-store	turn_timeout_publication::receipt_update_requires_the_exact_command_and_absent_markers	deciding
@@ -2729,7 +2707,7 @@ turn_timeout_publication::rules::confirm_commit	turn_timeout_publication/rules.r
 turn_timeout_publication::rules::parent_allows	turn_timeout_publication/rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures turn_timeout_parent_rule(expected_owner, parent_owner, status, result)))]	proved	Contract: turn_timeout_parent_rule	turn_timeout_parent_rule	turn_timeout_publication_client::parent_custody_uses_owner_and_status	turn_timeout_parent_rule	proof	cma-core-store	turn_timeout_publication::parent_write_checks_exact_owner_status_and_revision	deciding
 turn_timeout_publication::rules::parent_fence	turn_timeout_publication/rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures turn_timeout_fence_rule(id, revision, result)))]	proved	Contract: turn_timeout_fence_rule	turn_timeout_fence_rule	turn_timeout_publication_client::parent_fence_retains_observed_revision	turn_timeout_fence_rule	proof	cma-core-store	turn_timeout_publication::parent_write_checks_exact_owner_status_and_revision	deciding
 turn_timeout_publication::rules::receipt_confirmed	turn_timeout_publication/rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires status.requires(()),
+    requires receipt ==> status.requires(()) && single_status_answer(status),
     ensures turn_timeout_receipt_confirmed_rule(receipt, status, result)
 ))]"	proved	Contract: turn_timeout_receipt_confirmed_rule	turn_timeout_receipt_confirmed_rule	turn_timeout_publication_client::a_receipt_confirms_only_a_failed_command	turn_timeout_receipt_confirmed_rule	proof	cma-core-store	turn_timeout_publication::a_receipt_confirms_only_its_own_failed_command	deciding
 turn_timeout_publication::rules::receipt_fields	turn_timeout_publication/rules.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures turn_timeout_receipt_rule(action, fingerprint, agent, sequence, result)))]	proved	Contract: turn_timeout_receipt_rule	turn_timeout_receipt_rule	turn_timeout_publication_client::receipt_preserves_the_exact_terminal_identity	turn_timeout_receipt_rule	proof	cma-core-store	turn_timeout_publication::receipt_retains_exact_bson_and_numeric_refusals	deciding
