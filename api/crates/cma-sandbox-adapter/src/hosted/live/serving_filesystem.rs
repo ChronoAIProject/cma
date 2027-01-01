@@ -400,7 +400,12 @@ mod tests {
             adapter.rename_agent_file(&handle, &rename).await.err(),
             expected
         );
-        assert_eq!(adapter.browser(&handle, &browser).await.err(), expected);
+        assert_eq!(
+            BrowserAdapter::browser(adapter, &handle, &browser)
+                .await
+                .err(),
+            expected
+        );
         assert_eq!(
             adapter.browser_control(&handle, &control).await.err(),
             expected
