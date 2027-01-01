@@ -20,13 +20,6 @@ pub(super) async fn bounded_body(
         .await
         .map_err(Into::into)
 }
-// formal: blocked — Convert the original bounded control result. | JSON response decoding | Preserve the lower driver's original result and error detail. | hosted::provider_http::tests::retryable_503_preserves_failure_code_without_leaking_detail
-pub(super) fn decode_control_bytes(
-    status: http::StatusCode,
-    bytes: &[u8],
-) -> crate::Result<ResponseFrame> {
-    http_driver::decode_control_bytes(status, bytes).map_err(Into::into)
-}
 // formal: core — Project the actual Wire mutation into its exact checkout refusal rule. | hosted_provider_http_policy::checkout_refusal_code
 pub(super) fn checkout_refusal_code(request: &super::HostedMutation) -> Option<&'static str> {
     cma_sandbox_adapter::hosted_provider_http_policy::checkout_refusal_code(request.route())
@@ -69,6 +62,7 @@ pub(super) fn decode_mutation_failure(
 pub(super) fn runtime_failure(failure: crate::wire::WireFailure) -> AdapterError {
     super::reply::failure_error(failure)
 }
+#[cfg(test)]
 // formal: blocked — Convert only checked original Workspace discard evidence. | Layer 3 AdapterError projection | Use the actual decoded evidence matched by the lower rule or preserve the original refusal. | hosted::provider_http::tests::workspace_discard_evidence_must_match_every_request_identity
 pub(super) fn decode_workspace_discard(
     request: &crate::wire::v4::InitializeWorkspaceRequest,

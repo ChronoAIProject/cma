@@ -10,7 +10,7 @@ pub open spec fn desktop_session_matches(left: DesktopSessionRef<'_>, right: Des
 }
 
 pub open spec fn desktop_challenge_room_rule(initial: bool, count: usize, duplicate: bool, result: bool) -> bool {
-    result <==> count < (if initial { 128 } else { 16 }) && !duplicate
+    result <==> count < (if initial { 128usize } else { 16usize }) && !duplicate
 }
 
 pub open spec fn desktop_challenge_duration_rule(duration_ms: u64, result: bool) -> bool {

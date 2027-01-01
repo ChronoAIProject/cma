@@ -2,6 +2,6 @@
 +++ b/src/hosted/provider_desktop_policy_spec.rs
 @@ -12,3 +12,3 @@
  pub open spec fn desktop_challenge_room_rule(initial: bool, count: usize, duplicate: bool, result: bool) -> bool {
--    result <==> count < (if initial { 128 } else { 16 }) && !duplicate
-+    result <==> count <= (if initial { 128 } else { 16 }) && !duplicate
+-    result <==> count < (if initial { 128usize } else { 16usize }) && !duplicate
++    result <==> count <= (if initial { 128usize } else { 16usize }) && !duplicate
  }

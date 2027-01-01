@@ -2,6 +2,7 @@
 use super::*;
 use crate::agent_sandbox::RuntimeWorkloadScope;
 use crate::hosted::{HostedMutation, HostedMutationReceipt};
+#[cfg(test)]
 use crate::wire::FencedReceipt;
 use cma_sandbox_adapter::hosted_provider_open::{self, OpenReplyRefusal, OpenRequestRefusal};
 use cma_sandbox_adapter::hosted_provider_open_policy::{

@@ -7,11 +7,9 @@ use crate::ingress_budget::{
     AdmissionRefusal, AdmittedError, AdmittedOperation, IngressOwnershipPolicy, OwnedWork,
 };
 
+use super::deployment::{provider_metadata_identity, provider_request_identity, ProviderIdentity};
 #[cfg(test)]
-use super::deployment::SANDBOX_METADATA;
-use super::deployment::{
-    provider_metadata_identity, provider_request_identity, ProviderIdentity, CONTROL_PLANE_METADATA,
-};
+use super::deployment::{CONTROL_PLANE_METADATA, SANDBOX_METADATA};
 use super::{
     CheckpointArchiveStoreFactory, HostedAgentOpenSettings, HostedBackend, HostedControlTransport,
     ProviderHostedControlTransport,

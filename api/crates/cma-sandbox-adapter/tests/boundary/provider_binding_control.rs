@@ -1,8 +1,8 @@
 use cma_runtime_wire::{
+    agent::SkillArchive,
     runtime::RuntimeHandle,
     runtime_failure::capacity::RuntimeWorkloadClass,
     wire::{RequestFrame, ResponseFrame, WireFailure, WireOperation},
-    SkillArchive,
 };
 use cma_sandbox_adapter::{
     hosted_provider_backend::*, hosted_provider_backend_policy::*,
