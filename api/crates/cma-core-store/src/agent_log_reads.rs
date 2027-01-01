@@ -239,8 +239,8 @@ pub async fn read_answer_range<A: Sync, P: ReadPort>(
     .await
 }
 
-// formal: core — Read every row of one interval in order. | BSON and MongoDB driver | Read the original range in sequence order on the snapshot, and charge the raw row after its identity is checked. | agent_log_reads::rules::next_row
 #[allow(clippy::too_many_arguments)]
+// formal: core — Read every row of one interval in order. | BSON and MongoDB driver | Read the original range in sequence order on the snapshot, and charge the raw row after its identity is checked. | agent_log_reads::rules::next_row
 pub async fn read_bounded<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     agent_id: &AgentId,
