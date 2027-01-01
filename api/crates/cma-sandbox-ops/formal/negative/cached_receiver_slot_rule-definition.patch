@@ -1,6 +1,6 @@
 --- a/src/worker/receiver_acquisition_rules_spec.rs
 +++ b/src/worker/receiver_acquisition_rules_spec.rs
-@@ -35,7 +35,7 @@
+@@ -35,6 +35,6 @@
      let exact = cached_receiver_result(scope_epoch, parent, candidate, requested, cached, true);
      let sufficient = remaining is Some && remaining.unwrap() >= 250_000_001;
 -    &&& (route is Take <==> exact && sufficient)
@@ -9,4 +9,3 @@
 -    &&& (route is Refuse <==> !exact || (remaining is Some && !sufficient))
 +    &&& ((!exact || (remaining is Some && !sufficient)) ==> route is Refuse)
  }
- 

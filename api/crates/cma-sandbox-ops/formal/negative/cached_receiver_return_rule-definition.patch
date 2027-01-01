@@ -1,6 +1,6 @@
 --- a/src/worker/receiver_acquisition_rules_spec.rs
 +++ b/src/worker/receiver_acquisition_rules_spec.rs
-@@ -48,7 +48,7 @@
+@@ -48,6 +48,6 @@
      &&& (route is CheckPlacement <==> published && placed is None)
      &&& (route is ReadClock <==> published && placed == Some(true) && remaining is None)
 -    &&& (route is Return <==> published && placed == Some(true) && live)
@@ -10,4 +10,3 @@
 +    &&& ((!published || placed == Some(false)
 +        || (placed == Some(true) && remaining == Some(0))) ==> route is Refuse)
  }
- 
