@@ -9,6 +9,7 @@ use cma_kit_mongo::guarded::TransitionOutcome;
 use cma_sandbox_domain::lease::MajorOpKind;
 use cma_sandbox_domain::status::{AgentStatus, SandboxStatus};
 use cma_sandbox_domain::OpExecPhase;
+use cma_core_store::create_progress::rules::{answered_home_rule, answers_no, marker_present, published_profile_rule, undispatched_step_rule, unpublished_agent_rule};
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
@@ -142,5 +143,58 @@ verus! {
         let aborted = progress_next(ProgressStep::CommitAborted, attempt, 5);
         let uncertain = progress_next(ProgressStep::CommitUncertain, attempt, 5);
         assert(transient == (if last { ProgressNext::ReturnFailure } else { ProgressNext::TryAgain }) && permanent is ReturnFailure && applied is Commit && superseded is ReturnRefusal && stale is ReturnRefusal && refused is ReturnRefusal && committed is Applied && aborted == (if last { ProgressNext::Unresolved } else { ProgressNext::TryAgain }) && uncertain is Unresolved); // checks progress_next_rule with create_progress_client::only_an_attempt_without_effect_is_repeated in create_progress::only_an_attempt_without_effect_is_repeated
+    }
+
+    proof fn undispatched_step_has_one_answer<E, F: FnOnce() -> Result<bool, E>>(
+        has_marker: Option<bool>, home_is_unbound: F,
+        one: Result<UndispatchedStep, E>, other: Result<UndispatchedStep, E>,
+    )
+        requires
+            marker_present(has_marker) ==> cma_core_store::rules::answers_one_result(home_is_unbound),
+            undispatched_step_rule(has_marker, home_is_unbound, one),
+            undispatched_step_rule(has_marker, home_is_unbound, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn agent_is_unpublished_has_one_answer<F: FnOnce() -> bool>(
+        agent: StartingAgent, holds_lease: F,
+        one: bool, other: bool,
+    )
+        requires
+            cma_core_store::rules::answers_one_result(holds_lease),
+            unpublished_agent_rule(agent, holds_lease, one),
+            unpublished_agent_rule(agent, holds_lease, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn published_profile_has_one_answer<T, E, S: FnOnce(T, T) -> bool, F: FnOnce() -> Result<String, E>>(
+        stored: T, expected: T, same: S, recorded_digest: &str, content_digest: F,
+        one: Result<PublishedProfile, E>, other: Result<PublishedProfile, E>,
+    )
+        requires
+            cma_core_store::rules::answers_one_result_for(same, stored, expected),
+            answers_no(same, stored, expected) ==> cma_core_store::rules::answers_one_result_text(content_digest),
+            published_profile_rule(stored, expected, same, recorded_digest, content_digest, one),
+            published_profile_rule(stored, expected, same, recorded_digest, content_digest, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn answered_home_is_own_has_one_answer<H, S: FnOnce(H, H) -> bool>(
+        accepted: bool, answered: H, home: H, same: S,
+        one: bool, other: bool,
+    )
+        requires
+            cma_core_store::rules::answers_one_result_for(same, answered, home),
+            answered_home_rule(accepted, answered, home, same, one),
+            answered_home_rule(accepted, answered, home, same, other),
+        ensures
+            one == other,
+    {
     }
 }

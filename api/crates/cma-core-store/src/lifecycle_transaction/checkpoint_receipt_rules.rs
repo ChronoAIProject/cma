@@ -29,7 +29,7 @@ pub fn receipt_database_matches(recorded: &str, current: &str) -> bool {
 
 /// Rule — A recorded child is confirmed only by the same content under the same fence.
 #[cfg_attr(verus_keep_ghost, verus_spec(confirmed =>
-    requires same.requires((actual, recorded)),
+    requires crate::rules::answers_one_result_for(same, actual, recorded),
     ensures captured_child_confirmed_rule(actual, recorded, same, stored, fence, confirmed)
 ))]
 pub fn captured_child_confirmed<C>(
@@ -53,9 +53,9 @@ pub struct CapturedRecord<A, S> {
 /// Rule — A recorded Agent needs the same record first and then the same log source, both under its fence. The source is read only for the same record.
 #[cfg_attr(verus_keep_ghost, verus_spec(confirmed =>
     requires
-        same_agent.requires((actual, recorded.agent)),
-        same_agent.ensures((actual, recorded.agent), true) ==> source.requires(()),
-        forall|found: S| source.ensures((), Ok::<S, E>(found)) ==> #[trigger] same_source.requires((found, recorded.source)),
+        crate::rules::answers_one_result_for(same_agent, actual, recorded.agent),
+        crate::rules::answers_yes(same_agent, actual, recorded.agent) ==> crate::rules::answers_one_result(source),
+        forall|found: S| #[trigger] source.ensures((), Ok::<S, E>(found)) ==> crate::rules::answers_one_result_for(same_source, found, recorded.source),
     ensures captured_agent_confirmed_rule(actual, recorded, same_agent, source, same_source, stored, confirmed)
 ))]
 pub fn captured_agent_confirmed<A, S, R, E>(

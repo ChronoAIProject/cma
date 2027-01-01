@@ -51,9 +51,9 @@ pub struct DetachedRollbackHome<R> {
 /// Rule — A detached rollback keeps its exact authority and its unreleased Home with the receipt of that authority. No Home request was sent.
 #[cfg_attr(verus_keep_ghost, verus_spec(matches =>
     requires
-        same_authority.requires((stored, expected)),
+        crate::rules::answers_one_result_for(same_authority, stored, expected),
         home matches Some(failed) ==> failed.receipt matches Some(held) ==>
-            same_receipt.requires((held, receipt)),
+            crate::rules::answers_one_result_for(same_receipt, held, receipt),
     ensures detached_rollback_rule(stored, expected, request, home, receipt, same_authority, same_receipt, matches)
 ))]
 pub fn detached_rollback_matches<A, M, R>(
@@ -81,7 +81,7 @@ pub fn detached_rollback_matches<A, M, R>(
 /// Rule — A recorded answer is the receipt of the failed Home. Without proof of the original request the Home needs a receipt.
 #[cfg_attr(verus_keep_ghost, verus_spec(matches =>
     requires original matches Some(HomeDispatch::Accepted(answer)) ==>
-        receipt matches Some(held) ==> same_receipt.requires((answer, held)),
+        receipt matches Some(held) ==> crate::rules::answers_one_result_for(same_receipt, answer, held),
     ensures rollback_original_rule(original, receipt, same_receipt, matches)
 ))]
 pub fn rollback_original_matches<A, R>(
@@ -153,7 +153,7 @@ pub fn rollback_home_custody(
 /// Rule — A pending Home needs a marker of its exact request in one of the two forms. A released or missing Home needs a row without a marker.
 #[cfg_attr(verus_keep_ghost, verus_spec(matches =>
     requires observed matches StoredDocument::Document(marker) ==> expected matches Some((plain, single)) ==>
-        same.requires((marker, plain)) && same.requires((marker, single)),
+        crate::rules::answers_one_result_for(same, marker, plain) && crate::rules::answers_one_result_for(same, marker, single),
     ensures rollback_marker_rule(custody, observed, expected, same, matches)
 ))]
 pub fn rollback_marker_matches<D: Copy>(

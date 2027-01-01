@@ -1,6 +1,6 @@
 --- a/src/lifecycle_transaction/reopen_refusal_rules_spec.rs
 +++ b/src/lifecycle_transaction/reopen_refusal_rules_spec.rs
-@@ -31,5 +31,5 @@
+@@ -37,5 +37,5 @@
          RefusalLane::Hold(release, line) => records_lanes && captured == Some(release)
              && managed == Some(line) && active(true),
 -        RefusalLane::Stale => records_lanes && (captured is None || managed is None || active(false)),

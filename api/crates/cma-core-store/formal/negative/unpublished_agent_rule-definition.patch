@@ -1,6 +1,6 @@
 --- a/src/create_progress/rules_spec.rs
 +++ b/src/create_progress/rules_spec.rs
-@@ -66,5 +66,5 @@
+@@ -77,5 +77,5 @@
  ) -> bool {
      if unpublished {
 -        holds_lease.ensures((), true) && untouched_start(agent)

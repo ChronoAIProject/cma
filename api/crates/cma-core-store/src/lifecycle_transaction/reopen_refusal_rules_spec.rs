@@ -1,4 +1,10 @@
 verus! {
+/// The member may be a separate one.
+#[verifier::prophetic]
+pub open spec fn member_separate<'a, F: FnOnce(&'a str) -> bool>(separate: F, member: &'a str) -> bool {
+    separate.ensures((member,), true)
+}
+
 
 pub open spec fn refusal_owner_named_rule(
     owner_agent: &str, refused_agent: &str, epoch: u64, named: bool,

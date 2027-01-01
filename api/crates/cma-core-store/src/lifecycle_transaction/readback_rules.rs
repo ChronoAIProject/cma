@@ -17,7 +17,7 @@ pub fn recorded_effect_confirmed(found: Option<bool>) -> bool {
 
 /// Rule — A recorded row is confirmed only when it was found and is the same.
 #[cfg_attr(verus_keep_ghost, verus_spec(confirmed =>
-    requires found is Some ==> same.requires((found->0, recorded)),
+    requires found is Some ==> crate::rules::answers_one_result_for(same, found->0, recorded),
     ensures recorded_row_confirmed_rule(found, recorded, same, confirmed)
 ))]
 pub fn recorded_row_confirmed<T>(
@@ -118,7 +118,7 @@ pub fn next_receipt_effect(counts: ReceiptCounts, done: ReceiptEffect) -> Option
 
 /// Rule — The first record that is the wanted one is taken. Without one there is none.
 #[cfg_attr(verus_keep_ghost, verus_spec(found =>
-    requires forall|i: int| 0 <= i < records@.len() ==> same.requires((&#[trigger] records@[i], wanted)),
+    requires forall|i: int| 0 <= i < records@.len() ==> crate::rules::answers_one_result_for(same, &#[trigger] records@[i], wanted),
     ensures first_match_rule(records, wanted, same, found)
 ))]
 pub fn first_match<T, K>(
@@ -130,7 +130,7 @@ pub fn first_match<T, K>(
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             index <= records@.len(),
-            forall|i: int| 0 <= i < records@.len() ==> same.requires((&#[trigger] records@[i], wanted)),
+            forall|i: int| 0 <= i < records@.len() ==> crate::rules::answers_one_result_for(same, &#[trigger] records@[i], wanted),
             forall|i: int| 0 <= i < index ==> same.ensures((&#[trigger] records@[i], wanted), false),
         decreases records@.len() - index,
     ))]

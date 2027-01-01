@@ -1,6 +1,6 @@
 --- a/src/create_rollback/home_dispatch_rules.rs
 +++ b/src/create_rollback/home_dispatch_rules.rs
-@@ -39,5 +39,5 @@
+@@ -54,5 +54,5 @@
  #[cfg_attr(verus_keep_ghost, verus_spec(unbound => ensures home_unbound_rule(home, unbound)))]
  pub fn home_is_unbound(home: HomeAttachments) -> bool {
 -    !home.released && !home.has_receipt && !home.has_native_pool && !home.native_volume

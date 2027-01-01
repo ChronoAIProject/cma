@@ -2,6 +2,7 @@ use cma_core_store::lifecycle_transaction::reopen_refusal_rules::{
     refusal_lane, refusal_member_needed, refusal_owner_fence, refusal_owner_named,
     refused_agent_unchanged, refused_checkpoint_kept, RefusalLane, RefusalOwner,
 };
+use cma_core_store::lifecycle_transaction::reopen_refusal_rules::{member_separate, refusal_lane_rule, refusal_member_needed_rule, refused_checkpoint_kept_rule};
 use vstd::prelude::*;
 
 verus! {
@@ -81,5 +82,44 @@ verus! {
         let moved = refused_agent_unchanged("s2", "s1", 4, 4);
         let newer = refused_agent_unchanged("s1", "s1", 5, 4);
         assert(same && !moved && !newer); // checks refused_agent_unchanged_rule with reopen_refusal_client::a_changed_agent_ends_the_refusal in reopen_refusal::a_changed_agent_ends_the_refusal
+    }
+
+    proof fn refusal_member_needed_has_one_answer<'a, F: FnOnce(&'a str) -> bool, G: FnOnce(&'a str) -> bool>(
+        owner: Option<RefusalOwner<'a>>, refused_agent: &str, separate: F, admitted: G,
+        one: Option<&'a str>, other: Option<&'a str>,
+    )
+        requires
+            owner matches Some(owner) ==> cma_core_store::rules::answers_one_result_to(separate, owner.member) && (member_separate(separate, owner.member) ==> cma_core_store::rules::answers_one_result_to(admitted, owner.member)),
+            refusal_member_needed_rule(owner, refused_agent, separate, admitted, one),
+            refusal_member_needed_rule(owner, refused_agent, separate, admitted, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn refusal_lane_has_one_answer<'a, L, R, F: FnOnce(L, R) -> Option<&'a str>>(
+        records_lanes: bool, captured: Option<R>, managed: Option<L>, version: F, target: Option<&str>,
+        one: RefusalLane<L, R>, other: RefusalLane<L, R>,
+    )
+        requires
+            captured is Some && managed is Some ==> cma_core_store::rules::answers_one_result_for(version, managed->0, captured->0),
+            refusal_lane_rule(records_lanes, captured, managed, version, target, one),
+            refusal_lane_rule(records_lanes, captured, managed, version, target, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn refused_checkpoint_kept_has_one_answer<T, F: FnOnce(T, T) -> bool>(
+        stored: Option<T>, refused: Option<T>, same: F,
+        one: bool, other: bool,
+    )
+        requires
+            stored is Some && refused is Some ==> cma_core_store::rules::answers_one_result_for(same, stored->0, refused->0),
+            refused_checkpoint_kept_rule(stored, refused, same, one),
+            refused_checkpoint_kept_rule(stored, refused, same, other),
+        ensures
+            one == other,
+    {
     }
 }

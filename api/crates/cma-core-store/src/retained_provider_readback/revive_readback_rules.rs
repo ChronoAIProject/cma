@@ -124,7 +124,7 @@ pub fn retained_target(
 
 /// Rule — A row without a readable target, or with another one, is not the row of this operation.
 #[cfg_attr(verus_keep_ghost, verus_spec(matches =>
-    requires stored matches Some(recorded) ==> same.requires((recorded, requested)),
+    requires stored matches Some(recorded) ==> crate::rules::answers_one_result_for(same, recorded, requested),
     ensures stored_target_rule(stored, requested, same, matches)
 ))]
 pub fn stored_target_matches<T>(

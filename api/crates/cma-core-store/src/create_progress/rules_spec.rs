@@ -1,4 +1,15 @@
 verus! {
+/// A comparison may find these two profiles different.
+#[verifier::prophetic]
+pub open spec fn answers_no<T, F: FnOnce(T, T) -> bool>(same: F, stored: T, expected: T) -> bool {
+    same.ensures((stored, expected), false)
+}
+
+/// The held row has a marker.
+pub open spec fn marker_present(has_marker: Option<bool>) -> bool {
+    has_marker == Some(true)
+}
+
 
 pub open spec fn rollback_window_rule(phase: OpExecPhase, window: Option<&'static str>) -> bool {
     match window {

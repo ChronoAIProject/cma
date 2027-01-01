@@ -32,7 +32,7 @@ pub enum UndispatchedStep {
 
 /// Rule — Without a held row nothing is confirmed. A row without a marker confirms at once. With a marker the Home must still be unbound.
 #[cfg_attr(verus_keep_ghost, verus_spec(step =>
-    requires has_marker == Some(true) ==> home_is_unbound.requires(()),
+    requires marker_present(has_marker) ==> crate::rules::answers_one_result(home_is_unbound),
     ensures undispatched_step_rule(has_marker, home_is_unbound, step)
 ))]
 pub fn undispatched_step<E>(
@@ -144,7 +144,7 @@ pub struct StartingAgent {
 
 /// Rule — A prepared Agent is published only from its untouched start under its own lease.
 #[cfg_attr(verus_keep_ghost, verus_spec(unpublished =>
-    requires holds_lease.requires(()),
+    requires crate::rules::answers_one_result(holds_lease),
     ensures unpublished_agent_rule(agent, holds_lease, unpublished)
 ))]
 pub fn agent_is_unpublished(agent: StartingAgent, holds_lease: impl FnOnce() -> bool) -> bool {
@@ -167,8 +167,8 @@ pub enum PublishedProfile {
 
 /// Rule — Only the same profile is read. A different one is corrupt when its digest denies its own content, and a conflict otherwise.
 #[cfg_attr(verus_keep_ghost, verus_spec(profile =>
-    requires same.requires((stored, expected)),
-        same.ensures((stored, expected), false) ==> content_digest.requires(()),
+    requires crate::rules::answers_one_result_for(same, stored, expected),
+        answers_no(same, stored, expected) ==> crate::rules::answers_one_result_text(content_digest),
     ensures published_profile_rule(stored, expected, same, recorded_digest, content_digest, profile)
 ))]
 pub fn published_profile<T, E>(
@@ -195,7 +195,7 @@ pub fn published_profile<T, E>(
 
 /// Rule — The answer to the original request is stored only with the Home that it returned.
 #[cfg_attr(verus_keep_ghost, verus_spec(own =>
-    requires same.requires((answered, home)),
+    requires crate::rules::answers_one_result_for(same, answered, home),
     ensures answered_home_rule(accepted, answered, home, same, own)
 ))]
 pub fn answered_home_is_own<H>(

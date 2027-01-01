@@ -2,6 +2,7 @@ use cma_core_store::lifecycle_transaction::checkpoint_receipt_rules::{
     begins_checkpoint_capture, captured_agent_confirmed, captured_child_confirmed,
     receipt_database_matches, written_capture_fence, CapturedRecord,
 };
+use cma_core_store::lifecycle_transaction::checkpoint_receipt_rules::{captured_agent_confirmed_rule, captured_child_confirmed_rule};
 use vstd::prelude::*;
 
 verus! {
@@ -44,5 +45,33 @@ verus! {
         let ghost exact = any == Ok::<bool, u8>(source == recorded && stored == Some(fence))
             && unreadable == Err::<bool, u8>(9u8) && changed == Ok::<bool, u8>(false);
         assert(exact); // checks captured_agent_confirmed_rule with checkpoint_receipt_client::an_agent_source_is_read_only_for_the_same_agent in checkpoint_receipt::a_child_is_confirmed_only_under_its_recorded_fence
+    }
+
+    proof fn captured_child_confirmed_has_one_answer<C, F: FnOnce(C, C) -> bool>(
+        actual: C, recorded: C, same: F, stored: Option<i64>, fence: i64,
+        one: bool, other: bool,
+    )
+        requires
+            cma_core_store::rules::answers_one_result_for(same, actual, recorded),
+            captured_child_confirmed_rule(actual, recorded, same, stored, fence, one),
+            captured_child_confirmed_rule(actual, recorded, same, stored, fence, other),
+        ensures
+            one == other,
+    {
+    }
+
+    proof fn captured_agent_confirmed_has_one_answer<A, S, R, E, F: FnOnce(A, A) -> bool, G: FnOnce() -> Result<S, E>, H: FnOnce(S, R) -> bool>(
+        actual: A, recorded: CapturedRecord<A, R>, same_agent: F, source: G, same_source: H, stored: Option<i64>,
+        one: Result<bool, E>, other: Result<bool, E>,
+    )
+        requires
+            cma_core_store::rules::answers_one_result_for(same_agent, actual, recorded.agent),
+            cma_core_store::rules::answers_yes(same_agent, actual, recorded.agent) ==> cma_core_store::rules::answers_one_result(source),
+            forall|found: S| #[trigger] source.ensures((), Ok::<S, E>(found)) ==> cma_core_store::rules::answers_one_result_for(same_source, found, recorded.source),
+            captured_agent_confirmed_rule(actual, recorded, same_agent, source, same_source, stored, one),
+            captured_agent_confirmed_rule(actual, recorded, same_agent, source, same_source, stored, other),
+        ensures
+            one == other,
+    {
     }
 }

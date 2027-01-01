@@ -14,7 +14,7 @@ pub fn cleanup_fences(publication_scoped: bool) -> bool {
 
 /// Rule — Only the expected Sandbox without a reuse cleanup may release its runtime paths.
 #[cfg_attr(verus_keep_ghost, verus_spec(released =>
-    requires same.requires((current, expected)),
+    requires crate::rules::answers_one_result_for(same, current, expected),
     ensures cleanup_parent_released_rule(current, expected, same, reuse_cleanup, released)
 ))]
 pub fn cleanup_parent_released<P>(
