@@ -66,12 +66,14 @@ pub struct AgentObservationAuthority {
     deadline: watch::Sender<Option<Instant>>,
 }
 impl AgentObservationAuthority {
+    // formal: no decision — Construct the original authority with its supplied deadline and token.
     pub fn new(token: AgentObservationToken, until: Instant) -> Arc<Self> {
         Arc::new(Self {
             token,
             deadline: watch::channel(Some(until)).0,
         })
     }
+    // formal: core — Sample the retained deadline once while the observation guard is held. | observation_renewal_rules::observation_renewal
     pub fn current(&self) -> bool {
         let deadline = self
             .deadline
@@ -79,9 +81,11 @@ impl AgentObservationAuthority {
             .map(|until| Instant::now().cmp(&until));
         observation_renewal(deadline, None) == ObservationRenewal::ObserveProposed
     }
+    // formal: no decision — Clear the retained deadline and notify the original watch receivers.
     pub fn revoke(&self) {
         self.deadline.send_replace(None);
     }
+    // formal: core — Use the original two deadline samples and apply the checked renewal result under the watch guard. | observation_renewal_rules::observation_renewal
     pub fn renew(&self, until: Instant) -> Result<(), AgentReadError> {
         let mut valid = false;
         self.deadline.send_modify(|deadline| {
@@ -122,15 +126,18 @@ pub fn observation_agent() -> Option<AgentId> {
 /// A control may observe durable results without another
 /// shared subscription when observer admission is full. This changes no access
 /// checks or release fences and grants no read custody or native authority.
+// formal: no decision — Run the given future in the original durable-read scope.
 pub async fn durable_read_scope<F: std::future::Future>(future: F) -> F::Output {
     DURABLE_READ_FALLBACK.scope((), future).await
 }
 
 /// A stream can outlive the request scope that selected durable reads.
+// formal: no decision — Return whether the current task has the durable-read scope.
 pub fn durable_read_fallback() -> bool {
     DURABLE_READ_FALLBACK.try_with(|_| ()).is_ok()
 }
 
+// formal: no decision — Run the given future with the supplied observation authority.
 pub async fn observation_scope<F: std::future::Future>(
     authority: Arc<AgentObservationAuthority>,
     future: F,
@@ -180,6 +187,7 @@ pub struct AgentObservationService {
 }
 
 impl AgentObservationService {
+    // formal: no decision — Construct the original registry and channels and install their two workers.
     pub fn new(reads: Arc<AgentReadService>, store: Arc<dyn AgentObservationStore>) -> Arc<Self> {
         let (fences, receive) = mpsc::channel(MAX_OBSERVERS);
         let (commands, command_receive) = mpsc::channel(MAX_OBSERVERS);
@@ -203,6 +211,7 @@ impl AgentObservationService {
         service
     }
 
+    // formal: no decision — Install the original hint recorder once and forward the existing installation failure.
     pub fn install_hints(
         &self,
         updates: Arc<dyn layer2_core::sandbox::AgentUpdateRecorder>,
@@ -350,6 +359,7 @@ struct LocalObservationSubscription {
 }
 #[async_trait::async_trait]
 impl ObservationSubscription for LocalObservationSubscription {
+    // formal: no decision — Return the subscriber's existing allocated ID.
     fn id(&self) -> u64 {
         self.id
     }
@@ -371,6 +381,7 @@ impl ObservationSubscription for LocalObservationSubscription {
             .await
             .inspect_err(diagnostics::failed)
     }
+    // formal: core — Check the original notice, then custody if reached, under the same notice read guard. | observation_subscription_rules::observation_subscription_current
     fn current(&self) -> bool {
         let notice = self.receiver.borrow();
         let notice_error = notice.as_ref().is_some_and(Result::is_err);
@@ -381,6 +392,7 @@ impl ObservationSubscription for LocalObservationSubscription {
 
     /// Reports observation infrastructure loss independently of the caller's
     /// policy decision and of subscriber admission limits.
+    // formal: core — Observe lease, Store and unavailable notice in the checked order. | observation_subscription_rules::observation_subscription_custody
     fn custody_lost(&self) -> bool {
         let live = self.authority.current();
         let checked = observation_subscription_custody(live, None, None);

@@ -142,6 +142,7 @@ impl AgentObservationService {
     }
 }
 impl OutputFlight<'_> {
+    // formal: no decision — Append the original coordinate bytes to the existing flight key.
     fn key(&self, coordinate: &[u8]) -> Vec<u8> {
         let mut key = self.key.clone();
         key.extend_from_slice(coordinate);
@@ -150,9 +151,11 @@ impl OutputFlight<'_> {
 }
 
 impl ObservationOutput for OutputFlight<'_> {
+    // formal: no decision — Clone the original flight key.
     fn identity(&self) -> Vec<u8> {
         self.key.clone()
     }
+    // formal: no decision — Forward the original previous-window key to the cache and return its result.
     fn previous_window(&self) -> Option<Arc<layer2_core::sandbox::store::AgentResponseLogWindow>> {
         self.service.cache.lock().unwrap().get(&self.previous)
     }
@@ -178,6 +181,7 @@ impl ObservationOutput for OutputFlight<'_> {
             );
         }
     }
+    // formal: no decision — Forward the flight and coordinate key to the same cache and return its result.
     fn lookup(&self, coordinate: &[u8]) -> Option<ObservationMemo> {
         self.service
             .cache

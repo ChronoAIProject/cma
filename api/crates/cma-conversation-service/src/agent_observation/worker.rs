@@ -403,6 +403,7 @@ fn fail(service: &AgentObservationService, authority: &AgentObservationAuthority
     }
 }
 
+// formal: no decision — Forward the original membership check through its two-second timeout and existing error mapping.
 async fn membership(
     service: &AgentObservationService,
     authorization: &AgentEventStreamAuthorization,
