@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/stop_receipt_rules_spec.rs
++++ b/src/sandbox_transactions/stop_receipt_rules_spec.rs
+@@ -16,4 +16,3 @@
+         &&& executing
+-        &&& complete
+-        &&& reply.ensures((), true)
++        &&& complete || reply.ensures((), true)
+         &&& exists |at: Option<u64>| #[trigger] completed_at.ensures((), at) && at is Some

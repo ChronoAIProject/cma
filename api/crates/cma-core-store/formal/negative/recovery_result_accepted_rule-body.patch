@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/result_rules.rs
++++ b/src/agent_capacity_recovery/result_rules.rs
+@@ -169,3 +169,3 @@
+         && agent.bytes.len() == 32
+-        && logs.generic
++        && agent.generic
+         && logs.bytes.len() == 32

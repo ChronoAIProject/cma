@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/legacy_proof/rules.rs
++++ b/src/agent_log_storage/legacy_proof/rules.rs
+@@ -55,3 +55,3 @@
+     }
+-    true
++    digest.len() == 0
+ }

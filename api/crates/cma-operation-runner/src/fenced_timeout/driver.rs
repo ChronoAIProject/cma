@@ -417,7 +417,7 @@ impl<'a, E: TimeoutError> FencedTimeoutGuard<'a, E> {
 
     /// C checks Executing in its guarded transaction. R checks FencingRollback
     /// and the proof under current custody in its guarded transaction.
-    // formal: blocked — Tokio measures the attempt, and async store and provider ports carry out the selected action. | phase_b_at_the_wall_deadline_keeps_custody_loss_ahead_of_rollback
+    // formal: blocked — Apply the selected deadline, fence, finality and publication steps in their proved order. | Tokio timer and async ports | The proved rules select each step. This function awaits the attempt, the store and the provider between them. | rollback_driver_awaits_fence_then_quiescence_then_readback_then_publication
     pub async fn run<T, R: RollbackConfirmation>(
         &self,
         ctx: &OperationContext,

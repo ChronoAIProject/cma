@@ -27,4 +27,21 @@ pub open spec fn recovery_receipt_lineage_rule(
     result == (exact_admission && later_receipt && visible)
 }
 
+pub open spec fn recovery_receipt_bound_rule(binding: &RecoveryBinding<'_>, result: bool) -> bool {
+    result <==> {
+        &&& crate::agent_capacity_recovery::result_rules::recovery_identity_result(binding.agent, binding.request, true)
+        &&& recovery_receipt_source_rule(binding.incarnation.0, binding.key.0, binding.incarnation.1, binding.key.1, true)
+        &&& recovery_receipt_lineage_rule(binding.admitted, binding.latest, binding.failure_seq, binding.retained, binding.current, true)
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn recovery_digest_kept_rule<E, F: FnOnce() -> Result<bool, E>>(retained: bool, digest: F, result: Result<bool, E>) -> bool {
+    if retained {
+        digest.ensures((), result)
+    } else {
+        result matches Ok(kept) && kept
+    }
+}
+
 }

@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/original_open.rs
++++ b/src/agent_capacity_recovery/original_open.rs
+@@ -48,3 +48,3 @@
+     recovery_identity_matches(agent, request)
+-        && recovery_original_open_matches(
++        || recovery_original_open_matches(
+             current,

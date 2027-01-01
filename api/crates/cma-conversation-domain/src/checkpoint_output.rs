@@ -52,7 +52,7 @@ pub fn checkpoint_output_valid(
 
 // Rule — A checkpoint is accepted only with a valid output and an encoding of at most 8 MiB. A wrong output is refused before anything is encoded.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
-    requires checkpoint_output_rule(conversation_id, output, true) ==> encoded_bytes.requires(()),
+    requires checkpoint_output_holds(conversation_id, output) ==> encoded_bytes.requires(()),
     ensures checkpoint_accepted_rule(conversation_id, output, encoded_bytes, accepted)
 ))]
 pub fn checkpoint_accepted(

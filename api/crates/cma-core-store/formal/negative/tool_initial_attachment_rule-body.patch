@@ -1,0 +1,9 @@
+--- a/src/agent_tool_attachment_admission.rs
++++ b/src/agent_tool_attachment_admission.rs
+@@ -30,5 +30,5 @@
+     match_options: impl FnOnce() -> bool,
+ ) -> bool {
+     tool_open_initial(attachment.incarnation, attachment.status, attachment.operation)
+-        && match_options()
++        && !match_options()
+ }

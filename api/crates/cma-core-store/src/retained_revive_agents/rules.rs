@@ -139,7 +139,7 @@ pub enum AgentPublication<'a, Attachment, Lease> {
 
 impl<'a, Attachment, Lease> AgentPublication<'a, Attachment, Lease> {
     // Rule — Every publication has its own effect name.
-    #[cfg_attr(verus_keep_ghost, verus_spec(effect => ensures publication_effect_rule(self, effect)))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures publication_effect_rule(self, result)))]
     pub fn effect(self) -> &'static str {
         match self {
             Self::PauseAdmission => "pause.park_agent",
@@ -152,7 +152,7 @@ impl<'a, Attachment, Lease> AgentPublication<'a, Attachment, Lease> {
     }
 
     // Rule — Only a Revive and the two ends of an update carry an attachment, and it is returned unchanged.
-    #[cfg_attr(verus_keep_ghost, verus_spec(attachment => ensures publication_attachment_rule(self, attachment)))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures publication_attachment_rule(self, result)))]
     pub fn attachment(self) -> Option<Option<Attachment>> {
         match self {
             Self::PauseAdmission | Self::PauseCancellation | Self::UpdateAdmission => None,

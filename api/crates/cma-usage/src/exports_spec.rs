@@ -17,11 +17,12 @@ pub use crate::sandbox_metrics::aggregate_rules::{
 };
 pub use crate::sandbox_usage_evidence::quantize::scaled_half_even_bits;
 
-pub use crate::budget::stored_applied::{applied_booking, AppliedBooking};
+pub use crate::budget::stored_applied::{applied_booking, applied_booking_holds, AppliedBooking};
 pub use crate::budget::stored_booking_day::{booking_day_check, BookingDayCheck};
 pub use crate::budget::stored_receipt::{certified_units, StoredParent, StoredReceipt};
 pub use crate::budget::stored_terminal::{
-    conflict_plan, pending_terminal, v2_awaiting_booking, v2_conflict_budget, v2_enrolled, v2_parent,
+    conflict_holds, conflict_plan, conservative_booking_holds, pending_terminal, v2_awaiting_booking,
+    v2_conflict_budget, v2_conflict_holds, v2_enrolled, v2_parent,
     ConflictPlan, ConservativeBooking, DebitSource, StoredDebit,
 };
 

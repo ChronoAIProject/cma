@@ -1,0 +1,7 @@
+--- a/src/sandbox_custody_validation_spec.rs
++++ b/src/sandbox_custody_validation_spec.rs
+@@ -13,3 +13,3 @@
+     let bound = has_timeout && sandbox@ == observed@;
+-    if bound { blocks.ensures((), !allowed) } else { !allowed }
++    if bound { true } else { !allowed }
+ }

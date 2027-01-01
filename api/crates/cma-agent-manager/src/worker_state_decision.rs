@@ -142,7 +142,7 @@ pub fn worker_retry<T: Copy>(
             failures.push(failure);
         }
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             let prefix = observed@.take(index as int);
             assert(observed@.take(index + 1) =~= prefix.push((failure, age)));
             reveal_with_fuel(retained_worker_failures, 2);
@@ -153,7 +153,7 @@ pub fn worker_retry<T: Copy>(
         index += 1;
     }
     #[cfg(verus_keep_ghost)]
-    proof! { assert(observed@.take(index as int) =~= observed@); }
+    ::vstd::prelude::proof! { assert(observed@.take(index as int) =~= observed@); }
     let backoff = restart_backoff(failures.len(), previous_backoff);
     failures.push(now);
     let (status, delay_seconds) = restart_delay(failures.len(), backoff);

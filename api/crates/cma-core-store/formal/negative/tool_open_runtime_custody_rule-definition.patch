@@ -1,0 +1,11 @@
+--- a/src/agent_tool_open_admission_spec.rs
++++ b/src/agent_tool_open_admission_spec.rs
+@@ -85,7 +85,7 @@
+         exists |runtime: Option<ObservedOpenRuntime<'a>>| #[trigger] read_runtime.ensures((), runtime)
+             && if tool_open_runtime_binding_valid(retained, runtime) {
+                 exists |home: Option<String>| #[trigger] read_home.ensures((), home)
+-                    && allowed == (home matches Some(id) && id@ == expected_home@)
++                    && (allowed == (home matches Some(id) && id@ == expected_home@) || allowed)
+             } else {
+                 !allowed
+             }

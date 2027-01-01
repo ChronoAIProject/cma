@@ -319,3 +319,94 @@ fn startup_bson_pin_requires_the_original_value() {
     assert!(!startup_retained_bson_matches(Some(&6), &5, |a, b| a == b));
     assert!(!startup_retained_bson_matches(None, &5, |a, b| a == b));
 }
+
+#[test]
+fn startup_skill_archives_are_compared_in_order_without_a_rest() {
+    let archive = |id, digest| StartupSkillArchive {
+        id,
+        version: Some("v1"),
+        archive_sha256: digest,
+    };
+    let first = archive("first", "abc");
+    let second = archive("second", "def");
+    assert!(startup_skill_archives_match(&[], &[]));
+    assert!(startup_skill_archives_match(
+        &[first, second],
+        &[first, second]
+    ));
+    assert!(!startup_skill_archives_match(
+        &[first, second],
+        &[second, first]
+    ));
+    assert!(!startup_skill_archives_match(
+        &[first, second],
+        &[first, archive("second", "abc")]
+    ));
+    assert!(!startup_skill_archives_match(&[first], &[first, second]));
+    assert!(!startup_skill_archives_match(&[first, second], &[first]));
+}
+
+#[test]
+fn startup_skill_pin_needs_its_material_the_policy_and_the_archives() {
+    let accepted = |supplied, selection: Result<(), ()>, archives| {
+        startup_skill_pin_accepted(
+            supplied,
+            Some(&[2][..]),
+            &[2],
+            |left: &[i32], right: &[i32]| left == right,
+            || selection,
+            || archives,
+        )
+    };
+    assert!(accepted(Some(&[2]), Ok(()), true));
+    assert!(accepted(None, Ok(()), true));
+    assert!(!accepted(Some(&[3]), Ok(()), true));
+    assert!(!accepted(Some(&[2]), Err(()), true));
+    assert!(!accepted(Some(&[2]), Ok(()), false));
+    // A later answer is not asked for after a refusal.
+    assert!(!startup_skill_pin_accepted(
+        Some(&[3][..]),
+        None,
+        &[2],
+        |left: &[i32], right: &[i32]| left == right,
+        || -> Result<(), ()> { panic!("selection read after a changed material") },
+        || panic!("archives read after a changed material"),
+    ));
+    assert!(!startup_skill_pin_accepted(
+        None,
+        None,
+        &[2],
+        |left: &[i32], right: &[i32]| left == right,
+        || Err(()),
+        || panic!("archives read after a refused selection"),
+    ));
+}
+
+#[test]
+fn startup_pin_replays_only_when_every_answer_holds_in_order() {
+    let replays = |provenance, skills: Result<bool, &'static str>, target, selection| {
+        startup_pin_replays(
+            provenance,
+            || skills,
+            || target,
+            || -> Result<u8, ()> { selection },
+        )
+    };
+    assert_eq!(replays(true, Ok(true), true, Ok(7)), Ok(true));
+    assert_eq!(replays(false, Ok(true), true, Ok(7)), Ok(false));
+    assert_eq!(replays(true, Ok(false), true, Ok(7)), Ok(false));
+    assert_eq!(replays(true, Ok(true), false, Ok(7)), Ok(false));
+    assert_eq!(replays(true, Ok(true), true, Err(())), Ok(false));
+    assert_eq!(replays(true, Err("encode"), true, Ok(7)), Err("encode"));
+    // An encoding failure behind a foreign provenance is never reached.
+    assert_eq!(replays(false, Err("encode"), true, Ok(7)), Ok(false));
+    assert_eq!(
+        startup_pin_replays(
+            true,
+            || Ok::<_, ()>(false),
+            || panic!("target read after a changed pin"),
+            || -> Result<(), ()> { panic!("selection read after a changed pin") },
+        ),
+        Ok(false)
+    );
+}

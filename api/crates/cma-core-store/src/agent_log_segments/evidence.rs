@@ -141,7 +141,8 @@ pub fn read_evidence(
 fn validate_record(evidence: &Evidence, through: u64) -> Result<(), SandboxStoreError> {
     use record::{position_allowed, LegacyPosition};
 
-    if projection_output::validate(evidence, through)? && record_accepted(RecordCheck::Output) {
+    let valid = projection_output::validate(evidence, through)?;
+    if record_accepted(RecordCheck::Output { valid }) {
         return Ok(());
     }
     let (source, valid) = match &evidence.record {

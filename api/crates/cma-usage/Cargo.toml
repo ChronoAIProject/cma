@@ -144,8 +144,12 @@ items = [
     "budget::stored_terminal::ConflictPlan::AcceptUnbooked",
     "budget::stored_terminal::ConflictPlan::CheckBooking",
     "budget::stored_terminal::conflict_plan",
+    "budget::stored_terminal::conservative_booking_holds",
+    "budget::stored_terminal::conflict_holds",
+    "budget::stored_terminal::v2_conflict_holds",
     "budget::stored_applied",
     "budget::stored_applied::applied_booking",
+    "budget::stored_applied::applied_booking_holds",
     "budget::stored_applied::AppliedBooking",
     "budget::stored_applied::AppliedBooking::debit",
     "budget::stored_applied::AppliedBooking::expected_units",
@@ -2318,3 +2322,11 @@ instead = ["layer2-core"]
 check = "person"
 text = "The operation changes the sandbox or its ownership."
 instead = ["layer2-core"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify joined decisions on exact retained evidence."
+items = [
+    "budget::parent_view_rules",
+    "budget::parent_view_rules::stored_parent_view_is_valid",
+]

@@ -1,0 +1,9 @@
+--- a/src/sandbox/prompt_start_rules_spec.rs
++++ b/src/sandbox/prompt_start_rules_spec.rs
+@@ -7,5 +7,5 @@
+     allowed: bool,
+ ) -> bool {
+-    allowed == (same_attachment && (owner is Some ==> owner->0.live && owner->0.agent@ == agent@))
++    allowed == (same_attachment && (owner is Some ==> owner->0.live))
+ }
+ 

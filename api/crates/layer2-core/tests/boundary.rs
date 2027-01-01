@@ -192,6 +192,10 @@ mod placement_edges;
 mod command_funding;
 #[path = "boundary/command_lease.rs"]
 mod command_lease;
+#[path = "boundary/open_send.rs"]
+mod open_send;
+#[path = "boundary/prompt_start.rs"]
+mod prompt_start;
 #[path = "boundary/queued_input_facts.rs"]
 mod queued_input_facts;
 

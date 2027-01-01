@@ -671,6 +671,7 @@ mod retained_transition_permit_client;
 mod title_evidence_client;
 
 mod legacy_integrity_rules_client;
+mod legacy_proof_client;
 
 mod retention_plan_client;
 
@@ -908,3 +909,27 @@ mod writer_evidence_acceptance_client;
 mod writer_evidence_output_row_client;
 
 mod command_ledger_client;
+
+mod stop_receipt_client;
+
+mod restart_ready_finish_client;
+
+mod startup_failure_custody_client;
+
+mod command_custody_client;
+
+mod removed_checkout_client;
+
+
+mod sandbox_custody_validation_client;
+mod current_publication_binding_client;
+mod retained_log_validation_client;
+
+
+#[path = "agent_tool_open_admission_client.rs"]
+mod agent_tool_open_admission_client;
+#[path = "checkpoint_publication_replay_client.rs"]
+mod checkpoint_publication_replay_client;
+
+#[path = "agent_tool_attachment_admission_client.rs"]
+mod agent_tool_attachment_admission_client;

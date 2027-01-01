@@ -29,4 +29,22 @@ pub open spec fn initial_claim_history_rule(
         && (next_fence, receipts, cleanup_debt) == (Some(1i64), Some(0usize), Some(0usize))
 }
 
+pub open spec fn initial_claim_unused_rule(
+    status: AgentStatus, lease: Option<InitialLease>, operation_fence: u64, work: &InitialWork, result: bool,
+) -> bool {
+    result <==> (initial_claim_lease_rule(status, lease, operation_fence, true)
+        && initial_claim_state_rule(work, true))
+}
+
+#[verifier::prophetic]
+pub open spec fn initial_claim_qualifies_rule<P, U: FnOnce() -> bool, R: FnOnce(P) -> bool>(
+    previous: Option<P>, unused: U, retained: R, result: bool,
+) -> bool {
+    match previous {
+        None => !result,
+        Some(row) => exists |free: bool| #[trigger] unused.ensures((), free)
+            && if free { retained.ensures((row,), result) } else { !result },
+    }
+}
+
 }

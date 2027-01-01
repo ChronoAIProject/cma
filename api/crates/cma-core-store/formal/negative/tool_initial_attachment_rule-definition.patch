@@ -1,0 +1,11 @@
+--- a/src/agent_tool_attachment_admission_spec.rs
++++ b/src/agent_tool_attachment_admission_spec.rs
+@@ -12,7 +12,7 @@
+     attachment: InitialOpenAttachment, match_options: R, allowed: bool,
+ ) -> bool {
+     if initial_tool_attachment(attachment) {
+-        match_options.ensures((), allowed)
++        match_options.ensures((), allowed) || allowed
+     } else {
+         !allowed
+     }

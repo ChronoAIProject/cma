@@ -312,3 +312,77 @@ pub fn startup_retained_bson_matches<'a, T, F: Fn(&'a T, &'a T) -> bool>(
         None => false,
     }
 }
+
+/// Every selected archive must be the runtime entry at the same place, and no entry may be left over.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_skill_archives_result(selected@, runtime@, result)))]
+pub fn startup_skill_archives_match(
+    selected: &[StartupSkillArchive<'_>],
+    runtime: &[StartupSkillArchive<'_>],
+) -> bool {
+    if !startup_skill_count_matches(selected.len(), runtime.len()) {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= selected.len(), selected.len() == runtime.len(),
+        forall |i: int| 0 <= i < index ==> startup_skill_archive_result(#[trigger] selected@[i], runtime@[i], true),
+        decreases selected.len() - index
+    ))]
+    while index < selected.len() {
+        if !startup_skill_archive_matches(selected[index], runtime[index]) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+/// Keep a skill pin only when the retained material, the caller policy and the runtime archives agree, asked in this order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires
+        forall |candidate: &'a [T], selected: &'a [T]| #[trigger] equal.requires((candidate, selected)),
+        selection.requires(()), archives.requires(()),
+    ensures startup_skill_pin_result(supplied, retained, material, equal, selection, archives, result)
+))]
+pub fn startup_skill_pin_accepted<'a, T, E, F, S, A>(
+    supplied: Option<&'a [T]>,
+    retained: Option<&'a [T]>,
+    material: &'a [T],
+    equal: F,
+    selection: S,
+    archives: A,
+) -> bool
+where
+    F: Fn(&'a [T], &'a [T]) -> bool,
+    S: FnOnce() -> Result<(), E>,
+    A: FnOnce() -> bool,
+{
+    startup_skill_material_agrees(supplied, retained, material, equal)
+        && selection().is_ok()
+        && archives()
+}
+
+/// Replay an Open only when its provenance, skill pin, target and skill selection all hold, asked in this order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires skills.requires(()), target.requires(()), selection.requires(()),
+    ensures startup_pin_replay_result(provenance, skills, target, selection, result)
+))]
+pub fn startup_pin_replays<V, E, R, S, T, C>(
+    provenance: bool,
+    skills: S,
+    target: T,
+    selection: C,
+) -> Result<bool, E>
+where
+    S: FnOnce() -> Result<bool, E>,
+    T: FnOnce() -> bool,
+    C: FnOnce() -> Result<V, R>,
+{
+    if !provenance {
+        return Ok(false);
+    }
+    match skills() {
+        Ok(true) => Ok(target() && selection().is_ok()),
+        other => other,
+    }
+}

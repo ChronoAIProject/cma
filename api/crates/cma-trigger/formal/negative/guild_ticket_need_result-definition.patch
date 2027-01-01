@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -940,3 +940,3 @@
+     let access = wait is Some && wait->0.owed && !wait->0.let_go && wait->0.now < wait->0.until;
+-    &&& (result is Access) == access
++    &&& result is Access ==> wait is Some && wait->0.owed
+     &&& (result is Nothing) == (!access && !question)

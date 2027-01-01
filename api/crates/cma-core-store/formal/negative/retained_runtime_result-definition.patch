@@ -1,0 +1,7 @@
+--- a/src/restart_ready_custody_spec.rs
++++ b/src/restart_ready_custody_spec.rs
+@@ -33,3 +33,3 @@
+     if retained_runtime_binding_result(retained, sandbox, generation, boot, true) {
+-        home.ensures((), qualified)
++        home.ensures((), !qualified)
+     } else {
