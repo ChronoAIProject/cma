@@ -1,59 +1,26 @@
 use super::*;
-use cma_sandbox_adapter::hosted_managed_context_policy::{context_tool_authority, managed_unique_tool, ContextToolAuthority};
 use crate::hosted::{HostedAccessToolBinding, HostedProviderToolBinding};
+#[cfg(test)]
+use cma_sandbox_adapter::hosted_managed_context_policy::ContextToolAuthority;
 
-#[derive(Clone)]
-pub(in crate::hosted) enum ToolTransport {
-    Access(HostedAccessToolBinding),
-    Provider(Box<HostedProviderToolBinding>),
-    AdmittedAccess(crate::ingress_budget::SharedOwned<HostedAccessToolBinding>),
-    AdmittedProvider(crate::ingress_budget::SharedOwned<HostedProviderToolBinding>),
-}
+pub(in crate::hosted) type ToolTransport =
+    cma_sandbox_adapter::managed_context_transport::ToolTransport<
+        HostedAccessToolBinding,
+        HostedProviderToolBinding,
+        crate::ingress_budget::SharedOwned<HostedAccessToolBinding>,
+        crate::ingress_budget::SharedOwned<HostedProviderToolBinding>,
+    >;
 
 #[cfg(test)]
 #[path = "ingress_tests.rs"]
 mod ingress_tests;
 
-impl ToolTransport {
-    // formal: blocked — Project the original typed binding family. | Layer 3 ToolTransport enum | Map both legacy and admitted Access to Access and both Provider values to Provider before the checked source selection. | hosted::managed_context::transport::ingress_tests::authority_family_matches_all_four_real_transport_variants
-    pub(super) fn authority_kind(&self) -> ContextToolAuthority {
-        match self {
-            Self::Access(_) | Self::AdmittedAccess(_) => ContextToolAuthority::Access,
-            Self::Provider(_) | Self::AdmittedProvider(_) => ContextToolAuthority::Provider,
-        }
-    }
+use cma_sandbox_adapter::managed_context_transport::{select, unique_tool_index, ToolRoute};
 
-    fn name(&self) -> &'static str {
-        match self {
-            Self::Access(_) | Self::AdmittedAccess(_) => "cma_access",
-            Self::Provider(_) | Self::AdmittedProvider(_) => "cmaeg",
-        }
-    }
-
-    fn server(&self) -> serde_json::Value {
-        match self {
-            Self::Access(binding) => binding.acp_server(),
-            Self::Provider(binding) => binding.acp_server(),
-            Self::AdmittedAccess(binding) => binding.acp_server(),
-            Self::AdmittedProvider(binding) => binding.acp_server(),
-        }
-    }
-}
-
-// formal: blocked — Observe every actual tool descriptor name for the checked unique selection. | Serde JSON collection and borrowed strings | Use the existing admitted 8,192-node bound for stack projection and preserve the legacy unbounded collection; pass the complete observed roster to the checked decision. | hosted::managed_context::transport::ingress_tests::admitted_tool_replacement_preserves_ambiguity_refusal_without_partial_admission
-fn unique_tool_index(tools: &[serde_json::Value], name: &str) -> Option<usize> {
-    let mut flags = [false; 8192];
-    let matches_name = |tool: &serde_json::Value| {
-        tool.get("name").and_then(serde_json::Value::as_str) == Some(name)
-    };
-    if tools.len() <= flags.len() {
-        for (flag, tool) in flags.iter_mut().zip(tools) {
-            *flag = matches_name(tool);
-        }
-        managed_unique_tool(&flags[..tools.len()])
-    } else {
-        let flags: Vec<_> = tools.iter().map(matches_name).collect();
-        managed_unique_tool(&flags)
+fn server(transport: &ToolTransport) -> serde_json::Value {
+    match transport.binding() {
+        ToolRoute::Access(binding) => binding.acp_server(),
+        ToolRoute::Provider(binding) => binding.acp_server(),
     }
 }
 
@@ -99,15 +66,9 @@ impl HostedContextRefresh {
         } else {
             None
         };
-        let descriptor = match transport {
-            Some(ToolTransport::Access(binding)) => binding.acp_server_plan()?.requested_bytes(),
-            Some(ToolTransport::Provider(binding)) => binding.acp_server_plan()?.requested_bytes(),
-            Some(ToolTransport::AdmittedAccess(binding)) => {
-                binding.acp_server_plan()?.requested_bytes()
-            }
-            Some(ToolTransport::AdmittedProvider(binding)) => {
-                binding.acp_server_plan()?.requested_bytes()
-            }
+        let descriptor = match transport.map(ToolTransport::binding) {
+            Some(ToolRoute::Access(binding)) => binding.acp_server_plan()?.requested_bytes(),
+            Some(ToolRoute::Provider(binding)) => binding.acp_server_plan()?.requested_bytes(),
             None => 0,
         };
         let storage = policy.reserve(
@@ -123,7 +84,7 @@ impl HostedContextRefresh {
         Ok(JsonFrame::admitted(storage.initialize(|| {
             let mut tools = self.0.tools.clone();
             if let Some((index, transport)) = replacement {
-                tools[index] = transport.server();
+                tools[index] = server(transport);
             }
             serde_json::Value::Array(tools)
         })))
@@ -145,32 +106,22 @@ impl HostedContextRefresh {
             .read()
             .expect("transport state lock")
             .clone();
-        let route = context_tool_authority(
-            self.0.access.is_some(), self.0.provider.is_some(),
-            installed.as_ref().map(ToolTransport::authority_kind),
-        );
-        let result = match (route, &self.0.access, &self.0.provider, installed.as_ref()) {
-            (Some(ContextToolAuthority::Access), Some((source, binding)), None, None) => source
+        let result = match select(
+            self.0
+                .access
+                .as_ref()
+                .map(|(source, binding)| (source, &**binding)),
+            self.0
+                .provider
+                .as_ref()
+                .map(|(source, binding)| (source, &**binding)),
+            installed.as_ref(),
+        ) {
+            Some(ToolRoute::Access((source, binding))) => source
                 .prepare_transport(binding, origin, session, sequence)
                 .await
                 .map(ToolTransport::Access),
-            (Some(ContextToolAuthority::Access), Some((source, _)), None, Some(ToolTransport::Access(binding))) => source
-                .prepare_transport(binding, origin, session, sequence)
-                .await
-                .map(ToolTransport::Access),
-            (Some(ContextToolAuthority::Access), Some((source, _)), None, Some(ToolTransport::AdmittedAccess(binding))) => source
-                .prepare_transport(binding, origin, session, sequence)
-                .await
-                .map(ToolTransport::Access),
-            (Some(ContextToolAuthority::Provider), None, Some((source, binding)), None) => source
-                .prepare_transport(binding, origin, session, sequence)
-                .await
-                .map(|binding| ToolTransport::Provider(Box::new(binding))),
-            (Some(ContextToolAuthority::Provider), None, Some((source, _)), Some(ToolTransport::Provider(binding))) => source
-                .prepare_transport(binding, origin, session, sequence)
-                .await
-                .map(|binding| ToolTransport::Provider(Box::new(binding))),
-            (Some(ContextToolAuthority::Provider), None, Some((source, _)), Some(ToolTransport::AdmittedProvider(binding))) => source
+            Some(ToolRoute::Provider((source, binding))) => source
                 .prepare_transport(binding, origin, session, sequence)
                 .await
                 .map(|binding| ToolTransport::Provider(Box::new(binding))),
@@ -201,7 +152,7 @@ impl HostedContextRefresh {
             let index = unique_tool_index(&tools, transport.name()).ok_or_else(|| {
                 AdapterError::Unsupported("managed tool connection is ambiguous".into())
             })?;
-            tools[index] = transport.server();
+            tools[index] = server(transport);
         }
         Ok(tools)
     }
@@ -218,20 +169,21 @@ impl HostedContextRefresh {
                 "admitted context transport requires an ownership policy".into(),
             ));
         }
-        let route = context_tool_authority(
-            self.0.access.is_some(), self.0.provider.is_some(), Some(transport.authority_kind()),
-        );
-        match (route, transport, &self.0.access, &self.0.provider) {
-            (Some(ContextToolAuthority::Access), ToolTransport::Access(binding), Some((source, _)), None) => {
+        match select(
+            self.0
+                .access
+                .as_ref()
+                .map(|(source, binding)| (source, &**binding)),
+            self.0
+                .provider
+                .as_ref()
+                .map(|(source, binding)| (source, &**binding)),
+            Some(transport),
+        ) {
+            Some(ToolRoute::Access((source, binding))) => {
                 source.confirm_transport(binding, session, sequence).await?;
             }
-            (Some(ContextToolAuthority::Access), ToolTransport::AdmittedAccess(binding), Some((source, _)), None) => {
-                source.confirm_transport(binding, session, sequence).await?;
-            }
-            (Some(ContextToolAuthority::Provider), ToolTransport::Provider(binding), None, Some((source, _))) => {
-                source.confirm_transport(binding, session, sequence).await?;
-            }
-            (Some(ContextToolAuthority::Provider), ToolTransport::AdmittedProvider(binding), None, Some((source, _))) => {
+            Some(ToolRoute::Provider((source, binding))) => {
                 source.confirm_transport(binding, session, sequence).await?;
             }
             _ => {

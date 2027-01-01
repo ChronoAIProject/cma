@@ -1297,6 +1297,7 @@ mod acp_shared_policy;
 #[path = "boundary/acp_mutex_policy.rs"]
 mod acp_mutex_policy;
 
+
 #[path = "boundary/acp_watch_policy.rs"]
 mod acp_watch_policy;
 
@@ -1340,3 +1341,5 @@ mod acp_inbound_policy;
 
 #[path = "boundary/acp_ingress_policy.rs"]
 mod acp_ingress_policy;
+#[path = "boundary/managed_context_relocation.rs"]
+mod managed_context_relocation;

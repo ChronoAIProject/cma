@@ -115,6 +115,7 @@ mod inspection_timing {
 mod inspection_timing_tests;
 #[cfg(test)]
 mod ledger_hold_tests;
+#[path = "managed_context_caller.rs"]
 mod managed_context;
 #[cfg(any(test, feature = "test-support"))]
 #[path = "memory_binding.rs"]

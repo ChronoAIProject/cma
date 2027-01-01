@@ -10,7 +10,8 @@ impl HostedContextRefresh {
         session: &str,
     ) -> crate::Result<()> {
         let before = self.status().await?;
-        let home = self.0.path.strip_suffix("/AGENTS.md").ok_or_else(refused)?;
+        let input = cma_sandbox_adapter::managed_context_goal::goal_input(&self.0.path, session)
+            .ok_or_else(refused)?;
         let command = super::super::RuntimeRecoveryCommand {
             program: "/usr/bin/python3".into(),
             args: vec![
@@ -18,10 +19,7 @@ impl HostedContextRefresh {
                 "-c".into(),
                 include_str!("transport_goal.py").into(),
             ],
-            input: serde_json::to_vec(&serde_json::json!({
-                "home":format!("/home/{home}"), "session":session,
-            }))
-            .map_err(|_| refused())?,
+            input,
         };
         let output = self
             .0
@@ -30,8 +28,14 @@ impl HostedContextRefresh {
             .await?;
         let result: serde_json::Value = serde_json::from_slice(&output).map_err(|_| refused())?;
         let exact = super::goal_receipt_matches(&result, session);
-        let unchanged = if exact { Some(self.status().await? == before) } else { None };
-        if !cma_sandbox_adapter::hosted_managed_context_policy::managed_goal_stable(exact, unchanged) {
+        let unchanged = if exact {
+            Some(self.status().await? == before)
+        } else {
+            None
+        };
+        if !cma_sandbox_adapter::hosted_managed_context_policy::managed_goal_stable(
+            exact, unchanged,
+        ) {
             return Err(refused());
         }
         Ok(())

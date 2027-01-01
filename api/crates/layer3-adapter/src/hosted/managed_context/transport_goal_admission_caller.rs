@@ -4,14 +4,9 @@ use crate::ingress_budget::{
     AdmissionRefusal, AdmittedError, AdmittedOperation, AllocationPlan, IngressClass,
     IngressOwnershipPolicy,
 };
+use cma_sandbox_adapter::managed_context_admitted_transport::complete_owned;
 
 const SCRIPT: &str = include_str!("transport_goal.py");
-
-#[derive(serde::Serialize)]
-struct GoalRequest<'a> {
-    home: &'a str,
-    session: &'a str,
-}
 
 fn invalid() -> AdmissionRefusal {
     AdmissionRefusal::InvalidPlan {
@@ -43,15 +38,12 @@ impl HostedContextRefresh {
         strict: bool,
     ) -> Result<AdmittedOperation<'a, bool>, AdmittedError> {
         self.require_owner(policy)?;
-        let home = self.0.path.strip_suffix("/AGENTS.md").ok_or_else(invalid)?;
-        let home_bytes = home.len().checked_add("/home/".len()).ok_or_else(invalid)?;
-        // JSON can escape each UTF-8 input byte to six ASCII bytes. Keys,
-        // quotes, braces and separators add exactly 24 bytes to this object.
-        let input_bytes = home_bytes
-            .checked_add(session.len())
-            .and_then(|n| n.checked_mul(6))
-            .and_then(|n| n.checked_add(24))
-            .ok_or_else(invalid)?;
+        let plan = cma_sandbox_adapter::managed_context_admitted_goal::GoalInput::new(
+            &self.0.path,
+            session,
+        )
+        .ok_or_else(invalid)?;
+        let (home_bytes, input_bytes) = plan.reserved_bytes();
         let identity_bytes = if strict {
             self.0
                 .identity
@@ -96,18 +88,7 @@ impl HostedContextRefresh {
                 if before.is_none() {
                     return Ok(scope.initialize_owned(|| false));
                 }
-                let mut full_home = String::with_capacity(home_bytes);
-                full_home.push_str("/home/");
-                full_home.push_str(home);
-                let mut input = Vec::with_capacity(input_bytes);
-                serde_json::to_writer(
-                    &mut input,
-                    &GoalRequest {
-                        home: &full_home,
-                        session,
-                    },
-                )
-                .map_err(|_| invalid())?;
+                let input = plan.encode().map_err(|_| invalid())?;
                 let command = scope.initialize_owned(|| RuntimeRecoveryCommand {
                     program: "/usr/bin/python3".into(),
                     args: vec!["-I".into(), "-c".into(), SCRIPT.into()],
@@ -118,13 +99,14 @@ impl HostedContextRefresh {
                     command,
                     &policy,
                 )?;
-                if !source.belongs_to(&policy) {
-                    return Err(invalid().into());
-                }
-                let output = source.await?;
-                if !output.belongs_to(&policy) {
-                    return Err(invalid().into());
-                }
+                let output = complete_owned(
+                    Ok(source),
+                    |source| source.belongs_to(&policy),
+                    |value| value.belongs_to(&policy),
+                    || invalid().into(),
+                    || invalid().into(),
+                )
+                .await?;
                 let result = JsonFrame::decode_admitted(&output, &policy).map_err(|error| {
                     if strict
                         && matches!(
@@ -152,7 +134,12 @@ impl HostedContextRefresh {
                 } else {
                     self.ready_status_admitted(&policy)?.await?
                 };
-                Ok(scope.initialize_owned(|| cma_sandbox_adapter::hosted_managed_context_policy::managed_goal_stable(valid, Some(*after == *before))))
+                Ok(scope.initialize_owned(|| {
+                    cma_sandbox_adapter::hosted_managed_context_policy::managed_goal_stable(
+                        valid,
+                        Some(*after == *before),
+                    )
+                }))
             },
         )
     }

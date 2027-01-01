@@ -3,8 +3,12 @@ use crate::ingress_budget::{
     sizing, AdmissionRefusal, AdmittedError, AdmittedOperation, AllocationPlan, IngressClass,
     IngressOwnershipPolicy, IngressWorkScope, OwnedWork,
 };
+use cma_sandbox_adapter::managed_context_admitted_transport::complete_owned;
 
-pub(super) const MAX_INSTRUCTIONS: usize = 32 * 1024;
+pub(super) use cma_sandbox_adapter::managed_context_instructions::MAX_INSTRUCTIONS;
+use cma_sandbox_adapter::managed_context_instructions::{
+    instruction_bytes_match, instruction_read,
+};
 
 impl HostedContextRefresh {
     pub(in crate::hosted) fn confirm_instructions_admitted<'a>(
@@ -37,16 +41,10 @@ impl HostedContextRefresh {
                     AllocationPlan::checked("instruction read path", &[self.0.path.len()])?,
                 )?;
                 let request = status.map(|status| {
-                    RequestFrame::ReadAgentFile(crate::AgentFileReadRequest {
-                        owner_access: true,
-                        protected_paths: Vec::new(),
-                        sandbox_id: status.sandbox_id,
-                        runtime_generation: status.generation,
-                        boot_id: status.boot_id,
-                        home_identity: None,
-                        path: self.0.path.clone(),
-                        max_bytes: MAX_INSTRUCTIONS as u64,
-                    })
+                    RequestFrame::ReadAgentFile(instruction_read(
+                        std::borrow::Cow::Owned(status),
+                        self.0.path.clone(),
+                    ))
                 });
                 let response = self.instruction_exchange_owned(request, policy).await?;
                 let checked = scope
@@ -56,11 +54,10 @@ impl HostedContextRefresh {
                                 "retained instructions read",
                             ));
                         };
-                        if file.path != self.0.path {
+                        if !cma_sandbox_adapter::managed_context_relocation_policy::instruction_path(&file.path, &self.0.path) {
                             return Err(instruction_mismatch());
                         }
-                        if file.size_bytes > MAX_INSTRUCTIONS as u64
-                            || file.content_base64.len() > MAX_INSTRUCTIONS.div_ceil(3) * 4
+                        if !cma_sandbox_adapter::managed_context_relocation_policy::file_read_bound(file.size_bytes, file.content_base64.len())
                         {
                             return Err(AdapterError::Rejected(text(
                                 "file response exceeds its size limit",
@@ -93,7 +90,12 @@ impl HostedContextRefresh {
                     return Err(AdapterError::unexpected_reply("managed context runtime"));
                 };
                 status.validate_for(&self.0.identity)?;
-                if !cma_sandbox_adapter::hosted_managed_context_policy::managed_status_ready(true, status.agent_filesystem, status.credential_ready, status.restore_pending) {
+                if !cma_sandbox_adapter::hosted_managed_context_policy::managed_status_ready(
+                    true,
+                    status.agent_filesystem,
+                    status.credential_ready,
+                    status.restore_pending,
+                ) {
                     return Err(AdapterError::Unsupported(text(
                         "runtime is not ready for managed context refresh",
                     )));
@@ -118,19 +120,24 @@ impl HostedContextRefresh {
             .0
             .backend
             .exchange_admitted(&self.0.handle, request, policy)?;
-        if !operation.belongs_to(policy) {
-            return Err(AdmissionRefusal::InvalidPlan {
-                phase: "instruction source ownership",
-            }
-            .into());
-        }
-        let response = operation.await?;
-        if !response.belongs_to(policy) {
-            return Err(AdmissionRefusal::InvalidPlan {
-                phase: "instruction response ownership",
-            }
-            .into());
-        }
+        let response = complete_owned(
+            Ok(operation),
+            |source| source.belongs_to(policy),
+            |value| value.belongs_to(policy),
+            || {
+                AdmissionRefusal::InvalidPlan {
+                    phase: "instruction source ownership",
+                }
+                .into()
+            },
+            || {
+                AdmissionRefusal::InvalidPlan {
+                    phase: "instruction response ownership",
+                }
+                .into()
+            },
+        )
+        .await?;
         if let ResponseFrame::Failure(failure) = &*response {
             if failure.operation == expected {
                 // failure_error formats code + separator + detail. String's
@@ -201,7 +208,7 @@ async fn verify_instructions(
     );
     decode
         .initialize_owned(|| async {
-            if file.content()? != expected.as_bytes() {
+            if !instruction_bytes_match(file, expected)? {
                 return Err(instruction_mismatch());
             }
             Ok(())

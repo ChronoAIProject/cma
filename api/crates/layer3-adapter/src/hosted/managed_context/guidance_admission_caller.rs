@@ -5,11 +5,9 @@ use crate::ingress_budget::{
     IngressClass, IngressOwnershipPolicy, IngressWorkScope, OwnedWork,
 };
 
-struct PreparedGuidance {
-    request: crate::AgentFileWriteRequest,
-    sha256: String,
-    bytes: u64,
-}
+use cma_sandbox_adapter::managed_context_guidance::{
+    guidance_written, prepare_guidance, PreparedGuidance,
+};
 
 impl HostedContextRefresh {
     pub(in crate::hosted) fn append_guidance_admitted<'a>(
@@ -73,16 +71,11 @@ impl HostedContextRefresh {
                             )
                             .map_err(AdmittedError::from)?;
                         let request = scope.initialize_owned(|| {
-                            RequestFrame::ReadAgentFile(crate::AgentFileReadRequest {
-                                owner_access: true,
-                                protected_paths: Vec::new(),
-                                sandbox_id: status.sandbox_id.clone(),
-                                runtime_generation: status.generation,
-                                boot_id: status.boot_id.clone(),
-                                home_identity: None,
-                                path: self.0.path.clone(),
-                                max_bytes: MAX_INSTRUCTIONS as u64,
-                            })
+                            RequestFrame::ReadAgentFile(
+                    cma_sandbox_adapter::managed_context_instructions::instruction_read(
+                        std::borrow::Cow::Borrowed(&status), self.0.path.clone(),
+                    ),
+                )
                         });
                         let response = self.instruction_exchange_owned(request, policy).await?;
                         let ResponseFrame::ReadAgentFile(file) = &*response else {
@@ -91,14 +84,13 @@ impl HostedContextRefresh {
                             )
                             .into());
                         };
-                        if file.path != self.0.path {
+                        if !cma_sandbox_adapter::managed_context_relocation_policy::instruction_path(&file.path, &self.0.path) {
                             return Err(AdapterError::unexpected_reply(
                                 "managed instructions path",
                             )
                             .into());
                         }
-                        if file.size_bytes > MAX_INSTRUCTIONS as u64
-                            || file.content_base64.len() > MAX_INSTRUCTIONS.div_ceil(3) * 4
+                        if !cma_sandbox_adapter::managed_context_relocation_policy::file_read_bound(file.size_bytes, file.content_base64.len())
                         {
                             return Err(AdapterError::Rejected(text(
                                 "file response exceeds its size limit",
@@ -159,26 +151,15 @@ impl HostedContextRefresh {
                 let original = String::from_utf8(file.content()?).map_err(|_| {
                     AdapterError::Rejected(text("Agent instructions are not UTF-8"))
                 })?;
-                let Some(updated) = replace_managed_prefix(&original, guidance, previous)? else {
-                    return Ok(None);
-                };
-                let sha256 = format!("{:x}", Sha256::digest(updated.as_bytes()));
-                Ok(Some(PreparedGuidance {
-                    bytes: updated.len() as u64,
-                    sha256,
-                    request: crate::AgentFileWriteRequest {
-                        owner_access: true,
-                        protected_paths: Vec::new(),
-                        sandbox_id: status.sandbox_id.clone(),
-                        runtime_generation: status.generation,
-                        boot_id: status.boot_id.clone(),
-                        path: self.0.path.clone(),
-                        expected_sha256: Some(file.sha256.clone()),
-                        content_base64: base64::engine::general_purpose::STANDARD
-                            .encode(updated.as_bytes()),
-                        directory: false,
-                    },
-                }))
+                prepare_guidance(
+                    &original,
+                    guidance,
+                    previous,
+                    std::borrow::Cow::Borrowed(status),
+                    &self.0.path,
+                    || file.sha256.clone(),
+                )
+                .map_err(guidance_refusal)
             })
             .resolve_admitted_result(policy, IngressClass::Transformation)
             .await?;
@@ -205,10 +186,7 @@ impl HostedContextRefresh {
                 let ResponseFrame::WriteAgentFile(receipt) = &*response else {
                     return Err(AdapterError::unexpected_reply("managed instructions write").into());
                 };
-                let path = receipt.path == self.0.path;
-                let digest = path.then(|| receipt.sha256 == prepared.sha256);
-                let bytes = digest.filter(|same| *same).map(|_| receipt.size_bytes == prepared.bytes);
-                if !cma_sandbox_adapter::hosted_managed_context_policy::managed_instruction_write_matches(path, digest, bytes) {
+                if !guidance_written(receipt, &self.0.path, &prepared.sha256, prepared.bytes) {
                     return Err(AdapterError::Rejected(text(
                         "runtime did not confirm managed instructions",
                     ))

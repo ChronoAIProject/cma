@@ -3,6 +3,7 @@ use crate::ingress_budget::{
     AdmissionRefusal, AdmittedError, AdmittedOperation, AllocationPlan, IngressClass,
     IngressOwnershipPolicy,
 };
+use cma_sandbox_adapter::managed_context_admitted_transport::complete_owned;
 
 impl HostedContextRefresh {
     pub(in crate::hosted) fn readiness_receipt_admitted<'a>(
@@ -57,27 +58,29 @@ impl HostedContextRefresh {
                     self.0
                         .backend
                         .exchange_admitted(&self.0.handle, request, &owned_policy)?;
-                if !operation.belongs_to(&owned_policy) {
-                    return Err(AdmissionRefusal::InvalidPlan {
-                        phase: "context status source ownership",
-                    }
-                    .into());
-                }
-                let response = operation.await?;
-                if !response.belongs_to(&owned_policy) {
-                    return Err(AdmissionRefusal::InvalidPlan {
-                        phase: "context status result ownership",
-                    }
-                    .into());
-                }
+                let response = complete_owned(
+                    Ok(operation),
+                    |source| source.belongs_to(&owned_policy),
+                    |value| value.belongs_to(&owned_policy),
+                    || {
+                        AdmissionRefusal::InvalidPlan {
+                            phase: "context status source ownership",
+                        }
+                        .into()
+                    },
+                    || {
+                        AdmissionRefusal::InvalidPlan {
+                            phase: "context status result ownership",
+                        }
+                        .into()
+                    },
+                )
+                .await?;
                 let ready = match &*response {
                     ResponseFrame::RuntimeStatus(status) => {
-                        let valid = status.validate_for(&self.0.identity).is_ok();
-                        cma_sandbox_adapter::hosted_managed_context_policy::managed_status_ready(
-                            valid,
-                            status.agent_filesystem,
-                            status.credential_ready,
-                            status.restore_pending,
+                        cma_sandbox_adapter::managed_context_status::ready_status(
+                            status,
+                            &self.0.identity,
                         )
                     }
                     _ => false,

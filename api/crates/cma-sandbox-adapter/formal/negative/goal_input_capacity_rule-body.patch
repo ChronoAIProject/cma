@@ -1,0 +1,9 @@
+--- a/src/hosted/managed_context/relocation_policy.rs
++++ b/src/hosted/managed_context/relocation_policy.rs
+@@ -27,5 +27,3 @@
+ pub fn goal_input_capacity(home: usize, session: usize) -> Option<(usize, usize)> {
+-    let home = home.checked_add(6)?;
+-    let bytes = home.checked_add(session)?.checked_mul(6)?.checked_add(24)?;
+-    Some((home, bytes))
++    None
+ }

@@ -418,3 +418,16 @@ pub use hosted::{acp_ingress as hosted_acp_ingress, acp_ingress_policy as hosted
 pub use hosted::retained_json as hosted_retained_json;
 
 pub use hosted::acp_context_refresh as hosted_acp_context_refresh;
+pub use hosted::managed_context::{
+    Binding as ManagedContextBinding, GuidanceRefusal, replace_managed_prefix,
+    binding as managed_context_binding,
+    guidance_admission as managed_context_guidance,
+    instructions_admission as managed_context_instructions,
+    receipt_admission as managed_context_status,
+    transport as managed_context_transport,
+    transport_admission as managed_context_admitted_transport,
+    transport_goal as managed_context_goal,
+    transport_goal_admission as managed_context_admitted_goal,
+};
+
+pub use hosted::managed_context::relocation_policy as managed_context_relocation_policy;

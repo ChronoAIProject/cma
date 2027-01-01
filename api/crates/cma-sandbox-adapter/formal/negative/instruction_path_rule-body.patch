@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context/relocation_policy.rs
++++ b/src/hosted/managed_context/relocation_policy.rs
+@@ -9,3 +9,3 @@
+ pub fn instruction_path(observed: &str, expected: &str) -> bool {
+-    observed == expected
++    false
+ }
