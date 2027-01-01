@@ -1,74 +1,7 @@
 use super::*;
 #[cfg(test)]
 use cma_conversation_service::missing_recovery::candidate_fields;
-use cma_conversation_service::{
-    handoff_recovery::recovery_response,
-    live_recovery_selection::{unresolved_receiver, ReceiverObservation},
-    missing_recovery::{self, CapacityObservation, MissingRecoveryPort},
-};
-
-impl LiveAgentRegistry {
-    pub(in crate::sandbox::live_agents) async fn recover_unresolved(
-        &self,
-        target: &AgentRuntimeTarget,
-    ) {
-        // Only the current execution owner may route recovery for this command.
-        if recovery_response(self.attachment_owner(&target.agent_id))
-            .flatten()
-            .is_none()
-        {
-            tracing::info!(agent_id = %target.agent_id, reason = "owner_mismatch",
-                "Claimed command attachment recovery deferred");
-            return;
-        }
-        if self.unresolved_reason(target).is_none() {
-            return;
-        }
-        #[cfg(test)]
-        {
-            let pause = self.before_missing_attachment.lock().unwrap().take();
-            if let Some((observed, resume)) = pause {
-                let _ = observed.send(());
-                let _ = resume.await;
-            }
-        }
-        if let Some(handler) = self.loss_handler.get() {
-            handler.missing_attachment(target, self).await;
-        }
-    }
-
-    fn unresolved_reason(&self, target: &AgentRuntimeTarget) -> Option<&'static str> {
-        let state = self.lock();
-        let observed = match state.entries.get(&target.agent_id) {
-            None => ReceiverObservation::Absent {
-                staged: state.staged.contains_key(&target.agent_id),
-            },
-            Some(entry) => receiver_observation(target, entry),
-        };
-        unresolved_receiver(observed)
-    }
-}
-
-// formal: core — Bind the current target before observing the manager or sender. | live_recovery_selection::reconnect_target_matches
-fn receiver_observation(target: &AgentRuntimeTarget, entry: &RegistryEntry) -> ReceiverObservation {
-    if !reconnect_target_matches(
-        (&target.conversation_id, target.runtime_generation),
-        (&entry.conversation_id, entry.runtime_generation),
-    ) {
-        return ReceiverObservation::StaleTarget;
-    }
-    if entry
-        .manager_authority
-        .as_ref()
-        .is_some_and(|owner| !owner.is_current())
-    {
-        return ReceiverObservation::StaleOwner;
-    }
-    ReceiverObservation::Retained {
-        published: entry.published,
-        sender_open: entry.published && entry.input.sender().is_some(),
-    }
-}
+use cma_conversation_service::missing_recovery::{self, CapacityObservation, MissingRecoveryPort};
 
 impl DurableAgentConnectionLossHandler {
     pub(super) async fn schedule_missing(

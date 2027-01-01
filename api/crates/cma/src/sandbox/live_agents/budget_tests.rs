@@ -50,23 +50,7 @@ async fn budget_cancel_requires_current_attachment_and_rechecked_turn_before_wri
         async { Ok(()) }
     });
     let task = tokio::spawn(std::future::pending::<()>());
-    registry.lock().entries.insert(
-        attachment.agent_id.clone(),
-        super::super::RegistryEntry {
-            conversation_id: attachment.conversation_id.clone(),
-            runtime_generation: 1,
-            authority_fence: 1,
-            manager_authority: None,
-            capabilities: layer2_core::RuntimeCapabilities::default(),
-            input: super::super::AttachmentInput {
-                input: input.clone(),
-                activation: None,
-            },
-            published: true,
-            nonce: 1,
-            task: task.abort_handle(),
-        },
-    );
+    registry.fixture_insert_published(&attachment, input.clone(), task.abort_handle());
     let guard = Arc::new(BudgetInterruptGuard {
         registry: Arc::downgrade(&registry),
         attachment: attachment.clone(),
@@ -112,14 +96,7 @@ async fn budget_cancel_requires_current_attachment_and_rechecked_turn_before_wri
                 *recorder.0.lock().unwrap() =
                     Err(AgentConversationError::Unavailable("meter offline".into()))
             }
-            "attachment" => {
-                registry
-                    .lock()
-                    .entries
-                    .get_mut(&attachment.agent_id)
-                    .unwrap()
-                    .nonce += 1
-            }
+            "attachment" => registry.fixture_advance_nonce(&attachment.agent_id),
             _ => unreachable!(),
         }
         assert!(!matches!(

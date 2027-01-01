@@ -188,7 +188,7 @@ async fn stopped_recorder_cannot_publish_its_staged_attachment() {
         received,
         Arc::new(Recorder::default()),
     );
-    registry.lock().staged[&target.agent_id].task.abort();
+    registry.fixture_abort_staged(&target.agent_id);
     send.closed().await;
     assert_eq!(
         registry.publish_and_activate(&attachment),

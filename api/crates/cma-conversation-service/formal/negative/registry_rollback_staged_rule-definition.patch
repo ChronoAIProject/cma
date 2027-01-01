@@ -1,0 +1,7 @@
+--- a/src/live_registry_rules_spec.rs
++++ b/src/live_registry_rules_spec.rs
+@@ -116,3 +116,3 @@
+         && actual.generation == expected.generation && actual.fence == expected.fence
+-        && actual.nonce == expected.nonce)
++        && actual.nonce <= expected.nonce + 1)
+ }

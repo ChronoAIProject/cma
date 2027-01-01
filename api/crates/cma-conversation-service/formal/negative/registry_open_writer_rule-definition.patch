@@ -1,0 +1,7 @@
+--- a/src/live_registry_rules_spec.rs
++++ b/src/live_registry_rules_spec.rs
+@@ -215,3 +215,3 @@
+         None => closed,
+-        Some(selected) => !closed && selected == writer,
++        Some(selected) => selected == writer,
+     }

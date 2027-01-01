@@ -18,6 +18,7 @@ pub(crate) use credential::owner_tokens::{issuance_connection_ref, ServiceAccess
 mod home;
 mod home_native;
 use cma_sandbox_ops::live_agent_stopper;
+#[path = "live_agent_registry_port.rs"]
 mod live_agents;
 mod native_image_update;
 pub(crate) mod native_prepared;

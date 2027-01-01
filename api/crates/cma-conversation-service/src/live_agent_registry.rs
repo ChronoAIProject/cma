@@ -1,58 +1,49 @@
+//! Live Agent attachments, publication and retirement under the registry guard.
+
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
+use crate::live_recovery::LiveAgentAttachmentIdentity;
+use crate::live_registry_rules::{
+    registry_fence_generation, registry_keep_lock, registry_open_writer, registry_owner_ready,
+    registry_prune_locks,
+    registry_published_current, registry_resolve_identity, registry_rollback_staged,
+    registry_runtime_fence, registry_settings_read, registry_settings_wait, registry_target_available,
+    RegistryLookup, RegistrySettingsRead,
+};
+use crate::ownership;
+use layer2_core::agent_ownership::{Authority, OwnershipCoordinator, OwnershipToken};
 use layer2_core::sandbox::{
-    AgentRuntimeConnection, AgentRuntimeError, AgentRuntimeRegistry, AgentRuntimeTarget,
+    AgentRuntimeConnection, AgentRuntimeError, AgentRuntimeInputSender as ConversationInputSender,
+    AgentRuntimeRegistry, AgentRuntimeTarget, AgentRuntimeUpdate as ConversationUpdate,
     AgentUpdateRecorder,
 };
 use layer2_core::{AgentId, RuntimeCapabilities};
-use layer3_adapter::{ConversationInputSender, ConversationUpdate};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
 
-#[path = "live_agents/authority_port.rs"]
 mod authority;
-use authority::{fence_authority, validate_authority, AuthorityWatermark};
-#[path = "live_agents/budget_port.rs"]
-mod budget;
-#[cfg(test)]
-mod capacity_tests;
-use cma_conversation_service::ownership;
-use layer2_core::agent_ownership::{Authority, OwnershipCoordinator, OwnershipToken};
-mod publication_port;
-#[path = "live_agents/recovery_port.rs"]
+#[doc(hidden)]
+pub mod fixture;
+mod native;
+mod publication;
 mod recovery;
-#[cfg(test)]
-mod recovery_output_tests;
-mod updates;
-pub(crate) use recovery::{
-    DurableAgentConnectionLossHandler, LiveAgentAttachmentIdentity, LiveAgentConnectionLossHandler,
-    OnDemandAttachments,
-};
-#[cfg(not(test))]
-use updates::spawn_update_task;
-pub(super) use updates::RetainedOutput;
-#[cfg(test)]
-pub(crate) use updates::{record_update as record_update_for_test, spawn_update_task};
 
-pub(crate) use cma_conversation_service::live_authority::LiveAgentRegistryError;
+pub use crate::live_authority::LiveAgentRegistryError;
+pub use authority::VerifiedRuntimeAttachment;
+use authority::{fence_authority, validate_authority, AuthorityWatermark};
+pub use native::{LiveAgentConnectionLossHandler, RegistryHost};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LiveAgentTarget {
+pub struct LiveAgentTarget {
     pub agent_id: AgentId,
     pub conversation_id: String,
     pub runtime_generation: u64,
 }
 
-#[cfg(test)]
-#[derive(Clone)]
-pub(crate) struct LiveAgentConnection {
-    pub capabilities: RuntimeCapabilities,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LiveAgentAttachment {
+pub struct LiveAgentAttachment {
     agent_id: AgentId,
     conversation_id: String,
     runtime_generation: u64,
@@ -79,8 +70,9 @@ struct AttachmentInput {
 }
 
 impl AttachmentInput {
+    // formal: core — Return the original sender only while its channel is open. | live_registry_rules::registry_open_writer
     fn sender(&self) -> Option<&ConversationInputSender> {
-        (!self.input.is_closed()).then_some(&self.input)
+        registry_open_writer(self.input.is_closed(), &self.input)
     }
 }
 
@@ -92,19 +84,18 @@ struct RegistryState {
 }
 
 #[derive(Default)]
-pub(crate) struct LiveAgentRegistry {
+pub struct LiveAgentRegistry<Host: RegistryHost> {
+    host: Host,
     ownership: OnceLock<Arc<layer2_core::agent_ownership::OwnershipCoordinator>>,
     state: Mutex<RegistryState>,
     verified_attachment_locks: Mutex<HashMap<AgentId, Weak<tokio::sync::Mutex<()>>>>,
     next_nonce: AtomicU64,
-    loss_handler: OnceLock<Arc<dyn LiveAgentConnectionLossHandler>>,
-    #[cfg(test)]
-    pub(crate) before_missing_attachment:
-        Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
+    loss_handler: OnceLock<Arc<dyn LiveAgentConnectionLossHandler<Host>>>,
 }
 
-impl LiveAgentRegistry {
-    pub(crate) fn owned_target_is_recording(
+impl<Host: RegistryHost> LiveAgentRegistry<Host> {
+    // formal: core — Read the Agent-keyed entry under the original lock and pass it to the owner observation. | ownership::recording_owner
+    pub fn owned_target_is_recording(
         &self,
         target: &LiveAgentTarget,
         token: &OwnershipToken,
@@ -126,10 +117,12 @@ impl LiveAgentRegistry {
         )
     }
 
-    pub(crate) fn install_ownership(&self, coordinator: Arc<OwnershipCoordinator>) {
+    // formal: no decision — Install the supplied ownership coordinator once.
+    pub fn install_ownership(&self, coordinator: Arc<OwnershipCoordinator>) {
         let _ = self.ownership.set(coordinator);
     }
 
+    // formal: core — Project a refused owner read to stale generation as before. | ownership::attachment_owner_plan
     fn attachment_owner(
         &self,
         id: &AgentId,
@@ -138,7 +131,8 @@ impl LiveAgentRegistry {
             .map_err(|_| LiveAgentRegistryError::StaleGeneration)
     }
 
-    pub(crate) fn detach_owner(&self, token: &OwnershipToken) {
+    // formal: core — Abort the original tasks selected for the given owner in both maps. | ownership::exact_owner
+    pub fn detach_owner(&self, token: &OwnershipToken) {
         let mut state = self.lock();
         let RegistryState {
             entries, staged, ..
@@ -153,12 +147,13 @@ impl LiveAgentRegistry {
     }
 
     /// Read the live registry under one guard. This observation does not publish an attachment.
-    pub(crate) fn recovery_attachment_is_active(
+    // formal: core — Keep both Agent-keyed observations under the same registry guard. | capacity::active_watermark
+    pub fn recovery_attachment_is_active(
         &self,
         target: &LiveAgentTarget,
         authority_fence: u64,
     ) -> bool {
-        cma_conversation_service::capacity::recovery_attachment_is_active(
+        crate::capacity::recovery_attachment_is_active(
             &target.conversation_id,
             target.runtime_generation,
             authority_fence,
@@ -187,17 +182,15 @@ impl LiveAgentRegistry {
     }
 
     /// Serialize receiver replacement and publication for each Agent across workers.
-    pub(crate) async fn lock_verified_attachment(
-        &self,
-        id: &AgentId,
-    ) -> tokio::sync::OwnedMutexGuard<()> {
+    // formal: core — Prune at the checked threshold and retain only live weak references before reusing or allocating the Agent lock. | live_registry_rules::registry_prune_locks
+    pub async fn lock_verified_attachment(&self, id: &AgentId) -> tokio::sync::OwnedMutexGuard<()> {
         let lock = {
             let mut locks = self
                 .verified_attachment_locks
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if locks.len() >= 64 {
-                locks.retain(|_, lock| lock.strong_count() > 0);
+            if registry_prune_locks(locks.len()) {
+                locks.retain(|_, lock| registry_keep_lock(lock.strong_count()));
             }
             match locks.get(id).and_then(Weak::upgrade) {
                 Some(lock) => lock,
@@ -211,63 +204,56 @@ impl LiveAgentRegistry {
         lock.lock_owned().await
     }
 
-    #[cfg(test)]
-    pub(crate) fn resolve(&self, target: &LiveAgentTarget) -> Option<LiveAgentConnection> {
-        self.lock().entries.get(&target.agent_id).and_then(|entry| {
-            (entry.published
-                && entry.input.sender().is_some()
-                && entry.conversation_id == target.conversation_id
-                && entry.runtime_generation == target.runtime_generation)
-                .then(|| LiveAgentConnection {
-                    capabilities: entry.capabilities.clone(),
-                })
-        })
-    }
-
-    pub(crate) fn target_is_attached(&self, target: &LiveAgentTarget) -> bool {
+    // formal: core — Pass the original published map under the registry lock to the checked target observation. | live_registry_rules::registry_target_available
+    pub fn target_is_attached(&self, target: &LiveAgentTarget) -> bool {
         target_matches_published(&self.lock().entries, target)
     }
 
-    pub(crate) fn has_published_entry(&self, agent_id: &AgentId) -> bool {
+    // formal: core — Read the original writer before observing the owner of a published entry. | live_registry_rules::registry_published_current
+    pub fn has_published_entry(&self, agent_id: &AgentId) -> bool {
         self.lock().entries.get(agent_id).is_some_and(|entry| {
-            entry.published
-                && entry.input.sender().is_some()
-                && entry
-                    .manager_authority
-                    .as_ref()
-                    .is_none_or(|owner| owner.is_current())
+            registry_published_current(
+                entry.published,
+                || entry.input.sender().is_some(),
+                || {
+                    entry
+                        .manager_authority
+                        .as_ref()
+                        .is_none_or(|owner| owner.is_current())
+                },
+            )
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn target_is_staged(&self, target: &LiveAgentTarget) -> bool {
-        target_matches(&self.lock().staged, target)
-    }
-
-    pub(crate) fn rollback(&self, attachment: &LiveAgentAttachment) {
-        if attachment.inserted {
-            let mut state = self.lock();
-            let matches = exact_entry(&state.staged, attachment).is_some();
-            if matches {
-                if let Some(entry) = state.staged.remove(&attachment.agent_id) {
-                    entry.task.abort();
-                }
+    // formal: core — Take the guard only for an insertion receipt and remove and abort only the same staged entry. | live_registry_rules::registry_rollback_staged
+    pub fn rollback(&self, attachment: &LiveAgentAttachment) {
+        if !attachment.inserted {
+            return;
+        }
+        let mut state = self.lock();
+        let retained = state
+            .staged
+            .get(&attachment.agent_id)
+            .map(RegistryEntry::recovery_identity);
+        if registry_rollback_staged(
+            attachment.inserted,
+            attachment.recovery_identity(),
+            retained,
+        ) {
+            if let Some(entry) = state.staged.remove(&attachment.agent_id) {
+                entry.task.abort();
             }
         }
     }
 
-    pub(crate) fn fence(
-        &self,
-        agent_id: &AgentId,
-        runtime_generation: Option<u64>,
-        authority_fence: u64,
-    ) {
+    // formal: core — Read the original watermark only if the request has no generation. Fence before consulting either entry map. | live_registry_rules::registry_fence_generation
+    pub fn fence(&self, agent_id: &AgentId, runtime_generation: Option<u64>, authority_fence: u64) {
         let mut state = self.lock();
-        let generation = runtime_generation.unwrap_or_else(|| {
+        let generation = registry_fence_generation(runtime_generation, || {
             state
                 .watermarks
                 .get(agent_id)
-                .map_or(0, |watermark| watermark.runtime_generation)
+                .map(|watermark| watermark.runtime_generation)
         });
         if !fence_authority(&mut state, agent_id, generation, authority_fence) {
             return;
@@ -286,6 +272,7 @@ impl LiveAgentRegistry {
         );
     }
 
+    // formal: no decision — Recover the same registry guard if the native mutex is poisoned.
     fn lock(&self) -> std::sync::MutexGuard<'_, RegistryState> {
         self.state
             .lock()
@@ -293,7 +280,8 @@ impl LiveAgentRegistry {
     }
 }
 
-impl LiveAgentRegistry {
+impl<Host: RegistryHost> LiveAgentRegistry<Host> {
+    // formal: core — Return the first error from generation, scoped owner, published identity, manager currency and open writer. | live_registry_rules::registry_owner_ready
     fn resolve_target(
         &self,
         target: &AgentRuntimeTarget,
@@ -304,27 +292,34 @@ impl LiveAgentRegistry {
             .entries
             .get(&target.agent_id)
             .ok_or(AgentRuntimeError::NotFound)?;
-        if entry.runtime_generation != target.runtime_generation
-            || owner.is_some_and(|token| {
-                let retained = entry.manager_authority.as_ref().map(|bound| &bound.token);
-                !ownership::exact_ownership_token(token, retained) || entry.task.is_finished()
-            })
-        {
+        let expected_owner = owner.map(ownership::stamp);
+        let retained_owner = entry
+            .manager_authority
+            .as_ref()
+            .map(|bound| ownership::stamp(&bound.token));
+        if !registry_owner_ready(
+            target.runtime_generation,
+            entry.runtime_generation,
+            expected_owner,
+            retained_owner,
+            || entry.task.is_finished(),
+        ) {
             return Err(AgentRuntimeError::StaleGeneration);
         }
-        if !cma_conversation_service::live_recovery_selection::published_connection_identity(
+        match registry_resolve_identity(
             &target.conversation_id,
             &entry.conversation_id,
             entry.published,
+            || {
+                entry
+                    .manager_authority
+                    .as_ref()
+                    .is_none_or(|owner| owner.is_current())
+            },
         ) {
-            return Err(AgentRuntimeError::NotFound);
-        }
-        if entry
-            .manager_authority
-            .as_ref()
-            .is_some_and(|owner| !owner.is_current())
-        {
-            return Err(AgentRuntimeError::StaleGeneration);
+            RegistryLookup::Ready => {}
+            RegistryLookup::MissingConnection => return Err(AgentRuntimeError::NotFound),
+            RegistryLookup::StaleManager => return Err(AgentRuntimeError::StaleGeneration),
         }
         Ok(AgentRuntimeConnection {
             capabilities: entry.capabilities.clone(),
@@ -338,7 +333,8 @@ impl LiveAgentRegistry {
 }
 
 #[async_trait::async_trait]
-impl AgentRuntimeRegistry for LiveAgentRegistry {
+impl<Host: RegistryHost> AgentRuntimeRegistry for LiveAgentRegistry<Host> {
+    // formal: core — Ask for the original target with no explicit owner token. | live_registry_rules::registry_owner_ready
     async fn resolve(
         &self,
         target: &AgentRuntimeTarget,
@@ -346,6 +342,7 @@ impl AgentRuntimeRegistry for LiveAgentRegistry {
         self.resolve_target(target, None)
     }
 
+    // formal: core — Recover only a missing scoped connection, wait on the retained owner's deadline, then recheck the same scope. | live_registry_rules::registry_settings_read
     async fn resolve_for_settings(
         &self,
         target: &AgentRuntimeTarget,
@@ -356,23 +353,24 @@ impl AgentRuntimeRegistry for LiveAgentRegistry {
         let Some(owner) = owner else {
             return self.resolve_target(target, None);
         };
-        match self.resolve_target(target, Some(&owner.token)) {
-            Err(AgentRuntimeError::NotFound) => {}
-            result => return result,
+        match registry_settings_read(self.resolve_target(target, Some(&owner.token))) {
+            RegistrySettingsRead::Recover => {}
+            RegistrySettingsRead::Return(result) => return result,
         }
         let handler = self.loss_handler.get().ok_or(AgentRuntimeError::NotFound)?;
         let until = owner
             .established_deadline()
             .ok_or(AgentRuntimeError::StaleGeneration)?;
-        tokio::time::timeout_at(
+        let wait = tokio::time::timeout_at(
             until,
             handler.await_missing_attachment(target, self, &owner.token),
         )
-        .await
-        .map_err(|_| AgentRuntimeError::NotFound)?;
+        .await;
+        registry_settings_wait(wait)?;
         self.resolve_target(target, Some(&owner.token))
     }
 
+    // formal: no decision — Request retirement of the original target with no writer constraint.
     async fn request_reconnect(
         &self,
         target: &AgentRuntimeTarget,
@@ -380,6 +378,7 @@ impl AgentRuntimeRegistry for LiveAgentRegistry {
         self.reconnect_target(target, None).await
     }
 
+    // formal: no decision — Carry the exact supplied writer to the existing reconnect flow.
     async fn reconnect_settings_writer(
         &self,
         target: &AgentRuntimeTarget,
@@ -388,16 +387,18 @@ impl AgentRuntimeRegistry for LiveAgentRegistry {
         self.reconnect_target(target, Some(writer)).await
     }
 
+    // formal: no decision — Forward the unresolved target to recovery.
     async fn recover_missing_attachment(&self, target: &AgentRuntimeTarget) {
         self.recover_unresolved(target).await;
     }
 
+    // formal: core — Refuse an absent authority fence before changing the registry. | live_registry_rules::registry_runtime_fence
     async fn fence(
         &self,
         agent_id: &AgentId,
         authority_fence: u64,
     ) -> Result<(), AgentRuntimeError> {
-        if authority_fence == 0 {
+        if !registry_runtime_fence(authority_fence) {
             return Err(AgentRuntimeError::StaleGeneration);
         }
         LiveAgentRegistry::fence(self, agent_id, None, authority_fence);
@@ -406,8 +407,9 @@ impl AgentRuntimeRegistry for LiveAgentRegistry {
 }
 
 impl RegistryEntry {
-    fn recovery_identity(&self) -> cma_conversation_service::live_recovery_selection::AttachmentIdentity<'_> {
-        cma_conversation_service::live_recovery_selection::AttachmentIdentity {
+    // formal: no decision — Borrow the four original entry coordinates for recovery.
+    fn recovery_identity(&self) -> crate::live_recovery_selection::AttachmentIdentity<'_> {
+        crate::live_recovery_selection::AttachmentIdentity {
             conversation: &self.conversation_id,
             generation: self.runtime_generation,
             fence: self.authority_fence,
@@ -416,43 +418,35 @@ impl RegistryEntry {
     }
 }
 
+impl LiveAgentAttachment {
+    // formal: no decision — Borrow the four original receipt coordinates for recovery.
+    fn recovery_identity(&self) -> crate::live_recovery_selection::AttachmentIdentity<'_> {
+        crate::live_recovery_selection::AttachmentIdentity {
+            conversation: &self.conversation_id,
+            generation: self.runtime_generation,
+            fence: self.authority_fence,
+            nonce: self.nonce,
+        }
+    }
+}
+
+// formal: core — Look up the exact Agent key and match the original conversation, generation, fence and nonce. | live_recovery_selection::live_recovery_attachment
 fn exact_entry<'a>(
     entries: &'a HashMap<AgentId, RegistryEntry>,
     attachment: &LiveAgentAttachment,
 ) -> Option<&'a RegistryEntry> {
-    use cma_conversation_service::live_recovery_selection::{
-        live_recovery_attachment, AttachmentIdentity, AttachmentSlot,
-    };
+    use crate::live_recovery_selection::{live_recovery_attachment, AttachmentSlot};
 
-    let expected = AttachmentIdentity {
-        conversation: &attachment.conversation_id,
-        generation: attachment.runtime_generation,
-        fence: attachment.authority_fence,
-        nonce: attachment.nonce,
-    };
-    entries
-        .get(&attachment.agent_id)
-        .filter(|entry| live_recovery_attachment(expected, entry.recovery_identity(), AttachmentSlot::Receipt))
+    entries.get(&attachment.agent_id).filter(|entry| {
+        live_recovery_attachment(
+            attachment.recovery_identity(),
+            entry.recovery_identity(),
+            AttachmentSlot::Receipt,
+        )
+    })
 }
 
-#[cfg(test)]
-fn validate_replacement(
-    existing: &RegistryEntry,
-    conversation_id: &str,
-    runtime_generation: u64,
-    authority_fence: u64,
-) -> Result<(), LiveAgentRegistryError> {
-    cma_conversation_service::live_authority::validate_replacement(
-        (conversation_id, runtime_generation, authority_fence),
-        (&existing.conversation_id, existing.runtime_generation, existing.authority_fence),
-    )
-}
-
-#[cfg(test)]
-fn exact_authority(entry: &RegistryEntry, runtime_generation: u64, authority_fence: u64) -> bool {
-    entry.runtime_generation == runtime_generation && entry.authority_fence == authority_fence
-}
-
+// formal: no decision — Copy the exact registry entry coordinates and supplied insertion flag into the receipt.
 fn attachment(agent_id: &AgentId, entry: &RegistryEntry, inserted: bool) -> LiveAgentAttachment {
     LiveAgentAttachment {
         agent_id: agent_id.clone(),
@@ -464,33 +458,28 @@ fn attachment(agent_id: &AgentId, entry: &RegistryEntry, inserted: bool) -> Live
     }
 }
 
+// formal: core — Read the open sender before comparing target coordinates and before reading the retained owner. | live_registry_rules::registry_target_available
 fn target_matches_published(
     entries: &HashMap<AgentId, RegistryEntry>,
     target: &LiveAgentTarget,
 ) -> bool {
     entries.get(&target.agent_id).is_some_and(|entry| {
-        let writer = entry.published && entry.input.sender().is_some();
-        cma_conversation_service::live_recovery_selection::published_target_available(
+        registry_target_available(
             (&target.conversation_id, target.runtime_generation),
             (&entry.conversation_id, entry.runtime_generation),
             entry.published,
-            writer,
-        ) && entry.manager_authority.as_ref().is_none_or(|owner| owner.is_current())
+            || entry.input.sender().is_some(),
+            || {
+                entry
+                    .manager_authority
+                    .as_ref()
+                    .is_none_or(|owner| owner.is_current())
+            },
+        )
     })
 }
 
-#[cfg(test)]
-fn target_matches(entries: &HashMap<AgentId, RegistryEntry>, target: &LiveAgentTarget) -> bool {
-    entries.get(&target.agent_id).is_some_and(|entry| {
-        entry.conversation_id == target.conversation_id
-            && entry.runtime_generation == target.runtime_generation
-            && entry
-                .manager_authority
-                .as_ref()
-                .is_none_or(|owner| owner.is_current())
-    })
-}
-
+// formal: core — Remove and abort only the checked Agent entry at or below the accepted fence. | live_recovery_selection::registry_remove_fenced
 fn remove_fenced_entry(
     entries: &mut HashMap<AgentId, RegistryEntry>,
     agent_id: &AgentId,
@@ -498,7 +487,7 @@ fn remove_fenced_entry(
     authority_fence: u64,
 ) {
     let should_remove = entries.get(agent_id).is_some_and(|entry| {
-        cma_conversation_service::live_recovery_selection::registry_remove_fenced(
+        crate::live_recovery_selection::registry_remove_fenced(
             (entry.runtime_generation, entry.authority_fence),
             runtime_generation,
             authority_fence,

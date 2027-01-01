@@ -1,3 +1,4 @@
+use crate::sandbox::live_agents::AttachVerifiedRuntime;
 use layer2_core::agent_ownership::{Authority, OwnershipToken};
 use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupReady, SandboxStoreError};
 use layer2_core::sandbox::AgentOperationError;

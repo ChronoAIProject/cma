@@ -1,0 +1,7 @@
+--- a/src/live_registry_rules.rs
++++ b/src/live_registry_rules.rs
+@@ -160,3 +160,3 @@
+         Ok(()) => Ok(()),
+-        Err(_) => Err(AgentRuntimeError::NotFound),
++        Err(_) => Err(AgentRuntimeError::StaleGeneration),
+     }

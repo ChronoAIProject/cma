@@ -1,0 +1,7 @@
+--- a/src/live_registry_rules_spec.rs
++++ b/src/live_registry_rules_spec.rs
+@@ -168,3 +168,3 @@
+     match next {
+-        RegistryStageOwner::Local => observed is None && incoming is None,
++        RegistryStageOwner::Local => incoming is None,
+         RegistryStageOwner::Adopting => observed is None && incoming matches Some((_, true)),

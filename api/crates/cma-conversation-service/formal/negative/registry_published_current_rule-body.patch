@@ -1,0 +1,7 @@
+--- a/src/live_registry_rules.rs
++++ b/src/live_registry_rules.rs
+@@ -40,3 +40,3 @@
+ ) -> bool {
+-    published && writer_live() && owner_current()
++    published && (if writer_live() { owner_current() } else { true })
+ }

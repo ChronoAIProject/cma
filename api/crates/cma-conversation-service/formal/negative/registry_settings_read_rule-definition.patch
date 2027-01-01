@@ -1,0 +1,7 @@
+--- a/src/live_registry_rules_spec.rs
++++ b/src/live_registry_rules_spec.rs
+@@ -146,3 +146,3 @@
+         RegistrySettingsRead::Return(result) =>
+-            !(observed matches Err(AgentRuntimeError::NotFound)) && result == observed,
++            result == observed,
+     }

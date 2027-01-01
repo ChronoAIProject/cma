@@ -197,3 +197,6 @@ pub mod agent_log_fleet_policy;
 
 pub mod agent_log_preparation;
 pub mod cohort_preparation_rules;
+
+pub mod live_agent_registry;
+pub mod live_registry_rules;

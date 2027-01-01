@@ -106,10 +106,7 @@ async fn a_fenced_watermark_refuses_even_if_the_entry_is_still_present() {
     let target = target();
     let (attached, _updates) = staged(&registry, &target, 7);
     registry.publish_and_activate(&attached).unwrap();
-    {
-        let mut state = registry.lock();
-        state.watermarks.get_mut(&target.agent_id).unwrap().fenced = true;
-    }
+    registry.fixture_mark_fenced(&target.agent_id);
     assert!(!registry.recovery_attachment_is_active(&target, 7));
 }
 
@@ -119,13 +116,7 @@ async fn ended_task_and_lost_attachment_cannot_report_already_active() {
     let target = target();
     let (attached, sender) = staged(&registry, &target, 7);
     registry.publish_and_activate(&attached).unwrap();
-    let task = registry
-        .lock()
-        .entries
-        .get(&target.agent_id)
-        .unwrap()
-        .task
-        .clone();
+    let task = registry.fixture_published_task(&target.agent_id);
     task.abort();
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
         while !task.is_finished() {
@@ -136,7 +127,7 @@ async fn ended_task_and_lost_attachment_cannot_report_already_active() {
     .unwrap();
     assert!(!registry.recovery_attachment_is_active(&target, 7));
     drop(sender);
-    registry.lock().entries.remove(&target.agent_id);
+    registry.fixture_remove_published(&target.agent_id);
     assert!(!registry.recovery_attachment_is_active(&target, 7));
     // A new process's empty registry cannot establish native confirmation.
     assert!(!LiveAgentRegistry::default().recovery_attachment_is_active(&target, 7));

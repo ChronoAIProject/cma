@@ -448,7 +448,7 @@ async fn exercise<S: FixtureStore>(
     );
     let (observed, observed_rx) = oneshot::channel();
     let (resume, resume_rx) = oneshot::channel();
-    *harness.registry.before_missing_attachment.lock().unwrap() = Some((observed, resume_rx));
+    *harness.registry.fixture_host().before_missing_attachment.lock().unwrap() = Some((observed, resume_rx));
     let delayed = tokio::spawn({
         let registry = harness.registry.clone();
         let target = target.clone();

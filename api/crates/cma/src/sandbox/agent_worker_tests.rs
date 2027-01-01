@@ -45,7 +45,7 @@ use tokio::sync::mpsc;
 use super::agent_skills::{AgentSkillResolutionError, AgentSkillResolver, EmptyAgentSkillResolver};
 use super::agent_worker::{AgentWorker, AgentWorkerConfig, AgentWorkerDependencies};
 use super::live_agents::{
-    LiveAgentAttachmentIdentity, LiveAgentConnectionLossHandler, LiveAgentRegistry,
+    CmaRegistryHost, LiveAgentAttachmentIdentity, LiveAgentConnectionLossHandler, LiveAgentRegistry,
     LiveAgentRegistryError, LiveAgentTarget,
 };
 
@@ -496,7 +496,7 @@ struct ConnectionLossProbe {
 }
 
 #[async_trait::async_trait]
-impl LiveAgentConnectionLossHandler for ConnectionLossProbe {
+impl LiveAgentConnectionLossHandler<CmaRegistryHost> for ConnectionLossProbe {
     async fn connection_lost(&self, attachment: LiveAgentAttachmentIdentity) {
         self.seen.lock().unwrap().push(attachment);
     }

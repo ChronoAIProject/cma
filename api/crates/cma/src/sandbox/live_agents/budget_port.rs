@@ -1,6 +1,5 @@
 use cma_conversation_service::{
     live_budget_stop::{self, BudgetGuardRefusal, BudgetStopHost},
-    live_recovery_selection::{live_recovery_attachment, AttachmentIdentity, AttachmentSlot},
 };
 use layer2_core::{budget::BudgetStop, sandbox::AgentUpdateRecorder};
 use layer3_adapter::{
@@ -53,31 +52,7 @@ fn current_input(
     registry: &Weak<LiveAgentRegistry>,
     attachment: &LiveAgentAttachmentIdentity,
 ) -> Option<ConversationInputSender> {
-    let registry = registry.upgrade()?;
-    let state = registry.lock();
-    state
-        .entries
-        .get(&attachment.agent_id)
-        .filter(|entry| {
-            live_recovery_attachment(
-                AttachmentIdentity {
-                    conversation: attachment.conversation_id.as_str(),
-                    generation: attachment.runtime_generation,
-                    fence: attachment.authority_fence,
-                    nonce: attachment.nonce,
-                },
-                AttachmentIdentity {
-                    conversation: entry.conversation_id.as_str(),
-                    generation: entry.runtime_generation,
-                    fence: entry.authority_fence,
-                    nonce: entry.nonce,
-                },
-                AttachmentSlot::Published {
-                    visible: entry.published,
-                },
-            )
-        })
-        .and_then(|entry| entry.input.sender().cloned())
+    registry.upgrade()?.published_input(attachment)
 }
 
 struct BudgetInterruptGuard {

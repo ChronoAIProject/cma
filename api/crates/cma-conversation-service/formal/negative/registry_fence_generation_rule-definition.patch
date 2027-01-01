@@ -1,0 +1,7 @@
+--- a/src/live_registry_rules_spec.rs
++++ b/src/live_registry_rules_spec.rs
+@@ -135,3 +135,3 @@
+     match requested {
+-        Some(explicit) => generation == explicit,
++        Some(explicit) => generation <= explicit,
+         None => read.ensures((), Some(generation)) || (generation == 0 && read.ensures((), None)),

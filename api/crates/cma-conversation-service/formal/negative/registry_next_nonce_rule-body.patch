@@ -1,0 +1,7 @@
+--- a/src/live_registry_rules.rs
++++ b/src/live_registry_rules.rs
+@@ -224,3 +224,3 @@
+ pub fn registry_next_nonce(previous: u64) -> Option<u64> {
+-    previous.checked_add(1)
++    previous.checked_add(2)
+ }

@@ -1,0 +1,7 @@
+--- a/src/live_registry_rules.rs
++++ b/src/live_registry_rules.rs
+@@ -113,3 +113,3 @@
+     match retained {
+-        Some(candidate) => inserted && live_recovery_attachment(expected, candidate, AttachmentSlot::Receipt),
++        Some(candidate) => live_recovery_attachment(expected, candidate, AttachmentSlot::Receipt),
+         None => false,

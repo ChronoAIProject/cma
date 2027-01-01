@@ -48,6 +48,115 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Keep live Agent receivers, recording and publication under the same owner and registry guard."
+items = [
+    "live_agent_registry",
+    "live_agent_registry::LiveAgentTarget",
+    "live_agent_registry::LiveAgentTarget::agent_id",
+    "live_agent_registry::LiveAgentTarget::conversation_id",
+    "live_agent_registry::LiveAgentTarget::runtime_generation",
+    "live_agent_registry::LiveAgentAttachment",
+    "live_agent_registry::LiveAgentAttachment::identity",
+    "live_agent_registry::LiveAgentRegistry",
+    "live_agent_registry::LiveAgentRegistry::owned_target_is_recording",
+    "live_agent_registry::LiveAgentRegistry::install_ownership",
+    "live_agent_registry::LiveAgentRegistry::detach_owner",
+    "live_agent_registry::LiveAgentRegistry::recovery_attachment_is_active",
+    "live_agent_registry::LiveAgentRegistry::lock_verified_attachment",
+    "live_agent_registry::LiveAgentRegistry::has_published_entry",
+    "live_agent_registry::LiveAgentRegistry::target_is_attached",
+    "live_agent_registry::LiveAgentRegistry::rollback",
+    "live_agent_registry::LiveAgentRegistry::fence",
+    "live_agent_registry::LiveAgentRegistry::attach",
+    "live_agent_registry::LiveAgentRegistry::attach_verified",
+    "live_agent_registry::LiveAgentRegistry::recover_lost_publication",
+    "live_agent_registry::LiveAgentRegistry::published_attachment",
+    "live_agent_registry::LiveAgentRegistry::recover_after_work",
+    "live_agent_registry::LiveAgentRegistry::publish_and_activate",
+    "live_agent_registry::LiveAgentRegistry::install_connection_loss_handler",
+    "live_agent_registry::LiveAgentRegistry::connection_ended",
+    "live_agent_registry::LiveAgentRegistry::unresolved_reason",
+    "live_agent_registry::LiveAgentRegistry::published_input",
+    "live_agent_registry::LiveAgentRegistryError",
+    "live_agent_registry::RegistryHost",
+    "live_agent_registry::RegistryHost::spawn_recorder",
+    "live_agent_registry::RegistryHost::before_missing_attachment",
+    "live_agent_registry::LiveAgentConnectionLossHandler",
+    "live_agent_registry::LiveAgentConnectionLossHandler::connection_lost",
+    "live_agent_registry::LiveAgentConnectionLossHandler::missing_attachment",
+    "live_agent_registry::LiveAgentConnectionLossHandler::await_missing_attachment",
+    "live_agent_registry::LiveAgentConnectionLossHandler::publication_lost",
+    "live_agent_registry::VerifiedRuntimeAttachment",
+    "live_agent_registry::VerifiedRuntimeAttachment::agent",
+    "live_agent_registry::VerifiedRuntimeAttachment::sandbox",
+    "live_agent_registry::VerifiedRuntimeAttachment::conversation",
+    "live_agent_registry::VerifiedRuntimeAttachment::generation",
+    "live_agent_registry::VerifiedRuntimeAttachment::fence",
+    "live_agent_registry::VerifiedRuntimeAttachment::capabilities",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Support the original native registry simulations through an application test host."
+items = [
+    "live_agent_registry::fixture",
+    "live_agent_registry::fixture::RegistryFixtureHost",
+    "live_agent_registry::fixture::RegistryFixtureHost::spawn_observed",
+    "live_agent_registry::fixture::LiveAgentConnection",
+    "live_agent_registry::fixture::LiveAgentConnection::capabilities",
+    "live_agent_registry::fixture::RecoveryOutput",
+    "live_agent_registry::fixture::RecoveryOutput::finish",
+    "live_agent_registry::fixture::RecoveryOutput::stopped",
+    "live_agent_registry::LiveAgentRegistry::resolve",
+    "live_agent_registry::LiveAgentRegistry::target_is_staged",
+    "live_agent_registry::LiveAgentRegistry::published_target_is_attached",
+    "live_agent_registry::LiveAgentRegistry::staged_attachment",
+    "live_agent_registry::LiveAgentRegistry::begin_recovery",
+    "live_agent_registry::LiveAgentRegistry::fixture_host",
+    "live_agent_registry::LiveAgentRegistry::fixture_mark_fenced",
+    "live_agent_registry::LiveAgentRegistry::fixture_published_task",
+    "live_agent_registry::LiveAgentRegistry::fixture_remove_published",
+    "live_agent_registry::LiveAgentRegistry::fixture_abort_staged",
+    "live_agent_registry::LiveAgentRegistry::fixture_insert_published",
+    "live_agent_registry::LiveAgentRegistry::fixture_advance_nonce",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check exact live registry attachment, generation, and owner decisions."
+items = [
+    "live_registry_rules",
+    "live_registry_rules::registry_owner_ready",
+    "live_registry_rules::registry_published_current",
+    "live_registry_rules::registry_resolve_identity",
+    "live_registry_rules::registry_target_available",
+    "live_registry_rules::registry_prune_locks",
+    "live_registry_rules::registry_keep_lock",
+    "live_registry_rules::registry_rollback_staged",
+    "live_registry_rules::registry_fence_generation",
+    "live_registry_rules::RegistryLookup",
+    "live_registry_rules::RegistryLookup::Ready",
+    "live_registry_rules::RegistryLookup::MissingConnection",
+    "live_registry_rules::RegistryLookup::StaleManager",
+    "live_registry_rules::registry_settings_read",
+    "live_registry_rules::registry_settings_wait",
+    "live_registry_rules::registry_runtime_fence",
+    "live_registry_rules::registry_stage_owner",
+    "live_registry_rules::registry_related_owner",
+    "live_registry_rules::registry_next_nonce",
+    "live_registry_rules::registry_open_writer",
+    "live_registry_rules::RegistrySettingsRead",
+    "live_registry_rules::RegistrySettingsRead::Return",
+    "live_registry_rules::RegistrySettingsRead::Recover",
+    "live_registry_rules::RegistryStageOwner",
+    "live_registry_rules::RegistryStageOwner::Local",
+    "live_registry_rules::RegistryStageOwner::Adopting",
+    "live_registry_rules::RegistryStageOwner::Compare",
+    "live_registry_rules::RegistryStageOwner::Unavailable",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Prepare an explicit Agent log cohort in order and apply confirmed member admission."
 items = [
     "agent_log_preparation",

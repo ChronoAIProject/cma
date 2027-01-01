@@ -3229,3 +3229,6 @@ mod agent_log_fleet_policy;
 
 #[path = "boundary/cohort_preparation_rules.rs"]
 mod cohort_preparation_rules;
+
+#[path = "boundary/live_registry_rules.rs"]
+mod live_registry_rules;

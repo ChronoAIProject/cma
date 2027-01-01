@@ -92,7 +92,7 @@ use std::{
 use tokio::task::AbortHandle;
 
 // formal: core — Borrow the original fields of the captured ownership token. | ownership::borrow_owner_stamp
-fn stamp(token: &OwnershipToken) -> OwnerStamp<'_> {
+pub(crate) fn stamp(token: &OwnershipToken) -> OwnerStamp<'_> {
     borrow_owner_stamp(&token.agent_id.0, &token.instance_id, token.epoch, token.protocol)
 }
 

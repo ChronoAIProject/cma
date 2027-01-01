@@ -1,0 +1,7 @@
+--- a/src/live_registry_rules_spec.rs
++++ b/src/live_registry_rules_spec.rs
+@@ -194,3 +194,3 @@
+         StagingOwner::Same { task_finished } => same_handle && match task_finished {
+-            Some(done) => reuse && finished.ensures((), done),
++            Some(_) => reuse,
+             None => !reuse,

@@ -1,0 +1,7 @@
+--- a/src/live_registry_rules.rs
++++ b/src/live_registry_rules.rs
+@@ -130,3 +130,3 @@
+     } else {
+-        read_watermark().unwrap_or(0)
++        read_watermark().unwrap_or(1)
+     }

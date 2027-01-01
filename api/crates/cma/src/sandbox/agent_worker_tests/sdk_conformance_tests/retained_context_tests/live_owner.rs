@@ -1,3 +1,4 @@
+use crate::sandbox::live_agents::AttachVerifiedRuntime;
 use super::super::v2_tests::{context, Authority as CommandAuthority};
 use super::*;
 use crate::store::agent_access_requests::{
