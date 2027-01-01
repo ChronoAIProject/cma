@@ -85,4 +85,26 @@ pub open spec fn scoped_control_binding_rule(
     }
 }
 
+pub open spec fn scoped_restart_route_rule(
+    kind: cma_sandbox_domain::lease::MajorOpKind,
+    phase: cma_sandbox_domain::lease::OpExecPhase,
+    now: Option<i64>,
+    deadline: i64,
+    headroom: i64,
+    result: ScopedAgentControlRoute,
+) -> bool {
+    let candidate = deadline as int - headroom as int;
+    let cutoff = if candidate < i64::MIN { i64::MIN as int } else if candidate > i64::MAX { i64::MAX as int } else { candidate };
+    if !(kind is RestartAgent) {
+        result is StopOrDelete
+    } else if phase is FencingRollback {
+        result is ExistingRestartRollback
+    } else {
+        match now {
+            None => result is ReadRestartClock,
+            Some(now) => if now as int >= cutoff { result is ReserveRestartRollback } else { result is Restart },
+        }
+    }
+}
+
 }

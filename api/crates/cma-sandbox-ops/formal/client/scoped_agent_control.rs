@@ -99,4 +99,26 @@ pub fn check_scoped_control_binding_rule(
     assert((decision is ReadHome <==> same && home.is_none()) && (decision is Matched <==> same && home_agrees)); // checks scoped_control_binding_rule with check_scoped_control_binding_rule in scoped_agent_control::binding_requires_runtime_then_original_home
 }
 
+pub fn check_scoped_restart_route_rule(
+    kind: cma_sandbox_domain::lease::MajorOpKind,
+    phase: cma_sandbox_domain::lease::OpExecPhase,
+    now: Option<i64>,
+    deadline: i64,
+    headroom: i64,
+) {
+    let ghost wanted_cutoff = deadline as int - headroom as int;
+    let ghost cutoff = if wanted_cutoff < i64::MIN { i64::MIN as int } else if wanted_cutoff > i64::MAX { i64::MAX as int } else { wanted_cutoff };
+    let route = scoped_restart_route(kind, phase, now, deadline, headroom);
+    assert((route is StopOrDelete <==> !(kind is RestartAgent)) && (route is ReadRestartClock <==> kind is RestartAgent && phase is Executing && now.is_none()) && (route is ReserveRestartRollback <==> kind is RestartAgent && phase is Executing && now.is_some() && now->Some_0 as int >= cutoff)); // checks scoped_restart_route_rule with check_scoped_restart_route_rule in scoped_agent_control::restart_route_keeps_fencing_and_cutoff_order
+    let equal = scoped_restart_route(cma_sandbox_domain::lease::MajorOpKind::RestartAgent,
+        cma_sandbox_domain::lease::OpExecPhase::Executing, Some(90), 100, 10);
+    assert(equal is ReserveRestartRollback);
+    let earlier = scoped_restart_route(cma_sandbox_domain::lease::MajorOpKind::RestartAgent,
+        cma_sandbox_domain::lease::OpExecPhase::Executing, Some(89), 100, 10);
+    assert(earlier is Restart);
+    let fencing = scoped_restart_route(cma_sandbox_domain::lease::MajorOpKind::RestartAgent,
+        cma_sandbox_domain::lease::OpExecPhase::FencingRollback, None, 100, 10);
+    assert(fencing is ExistingRestartRollback);
+}
+
 }

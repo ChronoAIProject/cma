@@ -25,12 +25,12 @@ use layer3_adapter::{
 };
 
 use cma_sandbox_ops::agent_worker::{
-    restart_rules::{restart_cutoff_ms, restart_remaining_ms},
+    restart_rules::restart_remaining_ms,
     scoped_control_rules::{
         scoped_agent_control_claim_matches, scoped_agent_control_slot_matches,
-        scoped_control_retained_binding, stop_delete_cutoff, stop_delete_parent_action,
-        AgentControlContext, AgentControlKind, AgentControlLineage, AgentControlTarget,
-        StopDeleteParent,
+        scoped_control_retained_binding, scoped_restart_route, stop_delete_cutoff,
+        stop_delete_parent_action, AgentControlContext, AgentControlKind, AgentControlLineage,
+        AgentControlTarget, ScopedAgentControlRoute, StopDeleteParent,
     },
 };
 
@@ -229,20 +229,33 @@ impl AgentWorker {
             return Ok(Outcome::Superseded);
         }
 
-        if lease.op_kind == MajorOpKind::RestartAgent {
-            if lease.phase == OpExecPhase::FencingRollback {
-                return constructed(|| self.run_scoped_restart_rollback(store, &agent, lease))
-                    .await
-                    .map_err(Into::into);
-            }
-            let at = std::time::SystemTime::now();
-            let now_ms = at
+        let route = |now| {
+            scoped_restart_route(
+                lease.op_kind,
+                lease.phase,
+                now,
+                lease.deadline_at_ms,
+                RESTART_AGENT_ROLLBACK_HEADROOM_MS,
+            )
+        };
+        let first = route(None);
+        let next = if first == ScopedAgentControlRoute::ReadRestartClock {
+            let now_ms = std::time::SystemTime::now()
                 .duration_since(std::time::SystemTime::UNIX_EPOCH)
                 .ok()
                 .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
                 .ok_or(ExecError::InvalidDeadline)?;
-            if now_ms >= restart_cutoff_ms(lease.deadline_at_ms, RESTART_AGENT_ROLLBACK_HEADROOM_MS)
-            {
+            route(Some(now_ms))
+        } else {
+            first
+        };
+        match next {
+            ScopedAgentControlRoute::ExistingRestartRollback => {
+                return constructed(|| self.run_scoped_restart_rollback(store, &agent, lease))
+                    .await
+                    .map_err(Into::into);
+            }
+            ScopedAgentControlRoute::ReserveRestartRollback => {
                 return constructed(|| {
                     self.reserve_and_run_restart_rollback(
                         store,
@@ -255,9 +268,13 @@ impl AgentWorker {
                 .await
                 .map_err(Into::into);
             }
-            return constructed(|| self.run_scoped_restart(store, &agent, lease))
-                .await
-                .map_err(Into::into);
+            ScopedAgentControlRoute::Restart => {
+                return constructed(|| self.run_scoped_restart(store, &agent, lease))
+                    .await
+                    .map_err(Into::into);
+            }
+            ScopedAgentControlRoute::StopOrDelete => {}
+            ScopedAgentControlRoute::ReadRestartClock => return Err(ExecError::InvalidDeadline),
         }
 
         let &QuiescenceTarget::AgentSlot {

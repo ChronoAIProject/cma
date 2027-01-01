@@ -200,3 +200,52 @@ fn binding_requires_runtime_then_original_home() {
     ));
     assert_eq!(reads.get(), 1);
 }
+
+#[test]
+fn restart_route_keeps_fencing_and_cutoff_order() {
+    use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+    use cma_sandbox_ops::agent_worker::scoped_control_rules::{
+        scoped_restart_route, ScopedAgentControlRoute,
+    };
+    use ScopedAgentControlRoute::*;
+
+    let restart = |phase, now| scoped_restart_route(MajorOpKind::RestartAgent, phase, now, 100, 10);
+    assert_eq!(
+        restart(OpExecPhase::FencingRollback, None),
+        ExistingRestartRollback
+    );
+    assert_eq!(
+        restart(OpExecPhase::FencingRollback, Some(200)),
+        ExistingRestartRollback
+    );
+    assert_eq!(restart(OpExecPhase::Executing, None), ReadRestartClock);
+    assert_eq!(restart(OpExecPhase::Executing, Some(89)), Restart);
+    assert_eq!(
+        restart(OpExecPhase::Executing, Some(90)),
+        ReserveRestartRollback
+    );
+    assert_eq!(
+        restart(OpExecPhase::Executing, Some(91)),
+        ReserveRestartRollback
+    );
+    assert_eq!(
+        scoped_restart_route(
+            MajorOpKind::StopAgent,
+            OpExecPhase::Executing,
+            Some(90),
+            100,
+            10
+        ),
+        StopOrDelete
+    );
+    assert_eq!(
+        scoped_restart_route(
+            MajorOpKind::DeleteAgent,
+            OpExecPhase::Executing,
+            None,
+            100,
+            10
+        ),
+        StopOrDelete
+    );
+}

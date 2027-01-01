@@ -192,3 +192,40 @@ pub fn scoped_control_retained_binding(
     scoped_control_binding(target, observed, expected_home, Some(home.as_deref()))
         == AgentControlBinding::Matched
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ScopedAgentControlRoute {
+    StopOrDelete,
+    ExistingRestartRollback,
+    ReadRestartClock,
+    ReserveRestartRollback,
+    Restart,
+}
+
+// Rule — An existing Restart rollback needs no clock. A fresh Restart reserves rollback at its original cutoff, including equality.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scoped_restart_route_rule(kind, phase, now, deadline, headroom, result)))]
+pub fn scoped_restart_route(
+    kind: cma_sandbox_domain::lease::MajorOpKind,
+    phase: cma_sandbox_domain::lease::OpExecPhase,
+    now: Option<i64>,
+    deadline: i64,
+    headroom: i64,
+) -> ScopedAgentControlRoute {
+    if !matches!(kind, cma_sandbox_domain::lease::MajorOpKind::RestartAgent) {
+        return ScopedAgentControlRoute::StopOrDelete;
+    }
+    if matches!(
+        phase,
+        cma_sandbox_domain::lease::OpExecPhase::FencingRollback
+    ) {
+        return ScopedAgentControlRoute::ExistingRestartRollback;
+    }
+    match now {
+        None => ScopedAgentControlRoute::ReadRestartClock,
+        Some(now) if now >= super::restart_rules::restart_cutoff_ms(deadline, headroom) => {
+            ScopedAgentControlRoute::ReserveRestartRollback
+        }
+        Some(_) => ScopedAgentControlRoute::Restart,
+    }
+}

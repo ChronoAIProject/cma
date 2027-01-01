@@ -1,0 +1,7 @@
+--- a/src/agent_worker/scoped_control_rules.rs
++++ b/src/agent_worker/scoped_control_rules.rs
+@@ -225,3 +225,3 @@
+         None => ScopedAgentControlRoute::ReadRestartClock,
+-        Some(now) if now >= super::restart_rules::restart_cutoff_ms(deadline, headroom) => {
++        Some(now) if now > super::restart_rules::restart_cutoff_ms(deadline, headroom) => {
+             ScopedAgentControlRoute::ReserveRestartRollback
