@@ -196,4 +196,26 @@ pub fn pool_removal_uses_original_pool_error_or_presence_before_template() {
     assert(both_failed == Err(417) && remaining_pool == Ok(PoolRemovalStatus::PendingPoolDeletion) && failed_template == Err(503) && remaining_template == Ok(PoolRemovalStatus::PendingTemplateDeletion) && absent == Ok(PoolRemovalStatus::Removed)); // checks pool_removal_observation_rule with pool_management_target::pool_removal_uses_original_pool_error_or_presence_before_template in pool_management_target::pool_management_finality::retirement_readback_requires_both_names_and_pool_first_results
 }
 
+pub fn cached_retirement_requires_the_original_uid_before_a_write() {
+    proof { reveal_strlit("old"); reveal_strlit("new"); reveal_strlit(""); }
+    let live = cached_pool_retirement(Some("old"), Some("old"), false);
+    let deleting = cached_pool_retirement(Some("old"), Some("old"), true);
+    let replaced_deleting = cached_pool_retirement(Some("old"), Some("new"), true);
+    let replaced_live = cached_pool_retirement(Some("old"), Some("new"), false);
+    let empty = cached_pool_retirement(None, Some(""), false);
+    let missing = cached_pool_retirement(None, None, false);
+    let deleting_without_uid = cached_pool_retirement(None, None, true);
+    assert(live == CachedPoolRetirement::Delete("old") && deleting == CachedPoolRetirement::Pending && replaced_deleting == CachedPoolRetirement::ReadLive && replaced_live == CachedPoolRetirement::ReadLive && empty == CachedPoolRetirement::ReadLive && missing == CachedPoolRetirement::ReadLive && deleting_without_uid == CachedPoolRetirement::Pending); // checks cached_pool_retirement_rule with pool_management_target::cached_retirement_requires_the_original_uid_before_a_write in pool_management_target::pool_management_cached_retire::cached_retirement_requires_the_original_uid_before_writing
+}
+
+pub fn cached_delete_uses_exact_precondition_fallbacks_and_errors() {
+    let acknowledged = cached_pool_delete_result::<u32>(Ok(()));
+    let absent = cached_pool_delete_result(Err((Some(404), 41u32)));
+    let conflict = cached_pool_delete_result(Err((Some(409), 42u32)));
+    let stale = cached_pool_delete_result(Err((Some(412), 43u32)));
+    let service = cached_pool_delete_result(Err((Some(503), 44u32)));
+    let transport = cached_pool_delete_result(Err((None, 45u32)));
+    assert(acknowledged == Ok(CachedPoolDelete::Pending) && absent == Ok(CachedPoolDelete::Absent) && conflict == Ok(CachedPoolDelete::ReadLive) && stale == Ok(CachedPoolDelete::ReadLive) && service == Err(44) && transport == Err(45)); // checks cached_pool_delete_rule with pool_management_target::cached_delete_uses_exact_precondition_fallbacks_and_errors in pool_management_target::pool_management_cached_retire::cached_delete_uses_only_the_original_uid_and_preserves_provider_replies
+}
+
 }

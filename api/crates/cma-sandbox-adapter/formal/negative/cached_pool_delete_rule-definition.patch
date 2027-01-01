@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_target_policy_spec.rs
+@@ -243,3 +243,3 @@
+                 result == Ok(CachedPoolDelete::Absent)
+-            } else if code == Some(409) || code == Some(412) {
++            } else if code == Some(409) {
+                 result == Ok(CachedPoolDelete::ReadLive)

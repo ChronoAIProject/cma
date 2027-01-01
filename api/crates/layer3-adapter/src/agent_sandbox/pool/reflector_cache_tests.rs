@@ -16,6 +16,9 @@ use super::{
 };
 use crate::HomeVolumeMode;
 
+#[path = "cached_retirement_tests.rs"]
+mod cached_retirement_tests;
+
 fn v2_spec(tag: char) -> NativePoolSpec {
     let mut s = spec();
     s.image.uri = format!(

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_target_policy_spec.rs
+@@ -227,3 +227,3 @@
+         result == CachedPoolRetirement::Pending
+-    } else if uid is Some && uid.unwrap()@.len() > 0 {
++    } else if uid is Some {
+         result == CachedPoolRetirement::Delete(uid.unwrap())

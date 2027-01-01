@@ -1,7 +1,7 @@
 //! Observe or create an exact native pool resource.
 
 use kube::{
-    api::{DynamicObject, PostParams},
+    api::{DeleteParams, DynamicObject, PostParams, Preconditions},
     Api, ResourceExt,
 };
 
@@ -10,9 +10,10 @@ use super::{
     management_target::pool_retirement_markers,
     management_target_policy::{
         bound_pool_read_result, bound_pool_spec_result, bound_surviving_pool_allowed,
-        bound_zero_live_pair, named_pool_delete_requires_write, named_pool_delete_result,
-        pool_create_readback, pool_removal_observation, pool_target_uid_matches, BoundPoolSpecError,
-        NamedPoolDeleteError, PoolRemovalStatus,
+        bound_zero_live_pair, cached_pool_delete_result, named_pool_delete_requires_write,
+        named_pool_delete_result, pool_create_readback, pool_removal_observation,
+        pool_target_uid_matches, BoundPoolSpecError, CachedPoolDelete, NamedPoolDeleteError,
+        PoolRemovalStatus,
     },
     model_verify::{verify, verify_identity, verify_spec, PoolVerificationError},
     retiring_pod::{foreground_delete_params, RetiringPodError},
@@ -179,13 +180,9 @@ pub async fn delete_live_pool_definition(
         return Ok(true);
     }
     let params = foreground_delete_params(qualified).map_err(NamedPoolDeleteError::Failure)?;
-    let reply = api.delete(name, &params).await.map(|_| ()).map_err(|error| {
-        let status = match &error {
-            kube::Error::Api(status) => Some(status.code),
-            _ => None,
-        };
-        (status, RetiringPodError::Kubernetes(error))
-    });
+    let reply = delete_pool_definition(api, name, &params)
+        .await
+        .map_err(|(status, error)| (status, RetiringPodError::Kubernetes(error)));
     named_pool_delete_result(reply)
 }
 
@@ -198,4 +195,35 @@ pub async fn confirm_pool_removal(
 ) -> Result<PoolRemovalStatus, kube::Error> {
     let (pool, template) = tokio::join!(pools.get_opt(pool_name), templates.get_opt(template_name));
     pool_removal_observation(pool, template)
+}
+
+// formal: blocked — Send a foreground DELETE with the UID qualified from the Watch. | Kubernetes UID-only precondition and DELETE response | Report pending, absence or the exact need for a live read, preserving other provider errors. | pool_management_target::pool_management_cached_retire::cached_delete_uses_only_the_original_uid_and_preserves_provider_replies
+pub async fn delete_cached_pool_definition(
+    api: &Api<DynamicObject>,
+    name: &str,
+    uid: &str,
+) -> Result<CachedPoolDelete, kube::Error> {
+    let params = DeleteParams {
+        preconditions: Some(Preconditions {
+            uid: Some(uid.to_owned()),
+            resource_version: None,
+        }),
+        ..DeleteParams::foreground()
+    };
+    cached_pool_delete_result(delete_pool_definition(api, name, &params).await)
+}
+
+// formal: blocked — Extract the exact Kubernetes API status while carrying its original error. | Kubernetes DELETE and typed provider error | On transport error leave status absent, and on an acknowledgment drop only the response payload. | pool_management_target::pool_management_cached_retire::cached_delete_uses_only_the_original_uid_and_preserves_provider_replies
+async fn delete_pool_definition(
+    api: &Api<DynamicObject>,
+    name: &str,
+    params: &DeleteParams,
+) -> Result<(), (Option<u16>, kube::Error)> {
+    api.delete(name, params).await.map(|_| ()).map_err(|error| {
+        let status = match &error {
+            kube::Error::Api(status) => Some(status.code),
+            _ => None,
+        };
+        (status, error)
+    })
 }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy.rs
++++ b/src/agent_sandbox/pool/management_target_policy.rs
+@@ -299,3 +299,3 @@
+     match uid {
+-        Some(uid) if !uid.is_empty() => CachedPoolRetirement::Delete(uid),
++        Some(uid) => CachedPoolRetirement::Delete(uid),
+         _ => CachedPoolRetirement::ReadLive,

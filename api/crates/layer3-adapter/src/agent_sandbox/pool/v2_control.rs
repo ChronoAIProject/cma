@@ -11,10 +11,15 @@
 use std::sync::Arc;
 
 use cma_sandbox_adapter::{
-    management_observation::{confirm_pool_removal, read_live_pool_pair},
-    management_target_policy::{bound_zero_status, BoundPoolIdentity},
+    management_observation::{
+        confirm_pool_removal, delete_cached_pool_definition, read_live_pool_pair,
+    },
+    management_target_policy::{
+        bound_zero_status, cached_pool_retirement, BoundPoolIdentity, CachedPoolDelete,
+        CachedPoolRetirement,
+    },
 };
-use kube::api::{DeleteParams, PostParams, Preconditions, PropagationPolicy};
+use kube::api::PostParams;
 use kube::ResourceExt;
 use tokio::sync::Notify;
 
@@ -360,47 +365,45 @@ impl NativePoolControlV2 for AgentSandboxPools {
         }
         let pool_name = model::pool_name(config_sha256);
         let template_name = model::template_name(config_sha256);
-        // A synced Watch cache supplies verified pool UID/RV for 0-GET Foreground DELETE and
-        // answers every pass with nothing to write; Template DELETE still confirms via 1 GET.
+        // A synced Watch cache can provide a verified UID for a foreground DELETE.
+        // The named read and UID/resource-version DELETE handle a cached precondition refusal.
         let cache = self.reflector.as_deref().filter(|cache| cache.is_synced());
 
         // Step 1: Delete SandboxWarmPool with Foreground propagation (0 LISTs).
         if !cache.is_some_and(|c| c.saw_pool_removed(&pool_name, expected_pool_uid)) {
-            let mut absent = false;
-            if let Some(view) = cache.and_then(|c| c.get_pool(config_sha256)) {
-                let uid_ok = expected_pool_uid.is_none_or(|uid| view.status.binding.uid == uid);
-                if uid_ok && view.deleting {
-                    return Ok(PoolRemovalStatus::PendingPoolDeletion);
-                }
-                if uid_ok && !view.status.binding.uid.is_empty() {
-                    let params = DeleteParams {
-                        propagation_policy: Some(PropagationPolicy::Foreground),
-                        preconditions: Some(Preconditions {
-                            uid: Some(view.status.binding.uid),
-                            resource_version: None,
-                        }),
-                        ..DeleteParams::default()
-                    };
-                    match self.pools.delete(&pool_name, &params).await {
-                        Ok(_) => return Ok(PoolRemovalStatus::PendingPoolDeletion),
-                        Err(kube::Error::Api(err)) if err.code == 404 => absent = true,
-                        Err(kube::Error::Api(err)) if matches!(err.code, 409 | 412) => {}
-                        Err(err) => return Err(api_error(err)),
+            let cached = match cache.and_then(|cache| cache.get_pool(config_sha256)) {
+                Some(view) => match cached_pool_retirement(
+                    expected_pool_uid,
+                    Some(&view.status.binding.uid),
+                    view.deleting,
+                ) {
+                    CachedPoolRetirement::Pending => CachedPoolDelete::Pending,
+                    CachedPoolRetirement::Delete(uid) => {
+                        delete_cached_pool_definition(&self.pools, &pool_name, uid)
+                            .await
+                            .map_err(api_error)?
+                    }
+                    CachedPoolRetirement::ReadLive => CachedPoolDelete::ReadLive,
+                },
+                None => CachedPoolDelete::ReadLive,
+            };
+            match cached {
+                CachedPoolDelete::Pending => return Ok(PoolRemovalStatus::PendingPoolDeletion),
+                CachedPoolDelete::Absent => {}
+                CachedPoolDelete::ReadLive => {
+                    if self
+                        .retire_def(
+                            &self.pools,
+                            &pool_name,
+                            expected_pool_uid,
+                            "SandboxWarmPool",
+                            config_sha256,
+                        )
+                        .await?
+                    {
+                        return Ok(PoolRemovalStatus::PendingPoolDeletion);
                     }
                 }
-            }
-            if !absent
-                && self
-                    .retire_def(
-                        &self.pools,
-                        &pool_name,
-                        expected_pool_uid,
-                        "SandboxWarmPool",
-                        config_sha256,
-                    )
-                    .await?
-            {
-                return Ok(PoolRemovalStatus::PendingPoolDeletion);
             }
         }
 
@@ -411,47 +414,48 @@ impl NativePoolControlV2 for AgentSandboxPools {
             {
                 return Ok(PoolRemovalStatus::PendingTemplateDeletion);
             }
-            let mut absent = false;
-            if let Some(template) = cache.and_then(|c| c.synced_template(&template_name).flatten())
-            {
-                self.verify_retirement_ownership(
-                    &template,
-                    expected_template_uid,
-                    "SandboxTemplate",
-                    config_sha256,
-                )?;
-                if template.metadata.deletion_timestamp.is_some() {
-                    return Ok(PoolRemovalStatus::PendingTemplateDeletion);
-                }
-                if let Some(uid) = template.uid().filter(|uid| !uid.is_empty()) {
-                    let params = DeleteParams {
-                        propagation_policy: Some(PropagationPolicy::Foreground),
-                        preconditions: Some(Preconditions {
-                            uid: Some(uid),
-                            resource_version: None,
-                        }),
-                        ..DeleteParams::default()
-                    };
-                    match self.templates.delete(&template_name, &params).await {
-                        Ok(_) => return Ok(PoolRemovalStatus::PendingTemplateDeletion),
-                        Err(kube::Error::Api(err)) if err.code == 404 => absent = true,
-                        Err(kube::Error::Api(err)) if matches!(err.code, 409 | 412) => {}
-                        Err(err) => return Err(api_error(err)),
+            let cached =
+                match cache.and_then(|cache| cache.synced_template(&template_name).flatten()) {
+                    Some(template) => {
+                        self.verify_retirement_ownership(
+                            &template,
+                            expected_template_uid,
+                            "SandboxTemplate",
+                            config_sha256,
+                        )?;
+                        match cached_pool_retirement(
+                            expected_template_uid,
+                            template.metadata.uid.as_deref(),
+                            template.metadata.deletion_timestamp.is_some(),
+                        ) {
+                            CachedPoolRetirement::Pending => CachedPoolDelete::Pending,
+                            CachedPoolRetirement::Delete(uid) => {
+                                delete_cached_pool_definition(&self.templates, &template_name, uid)
+                                    .await
+                                    .map_err(api_error)?
+                            }
+                            CachedPoolRetirement::ReadLive => CachedPoolDelete::ReadLive,
+                        }
+                    }
+                    None => CachedPoolDelete::ReadLive,
+                };
+            match cached {
+                CachedPoolDelete::Pending => return Ok(PoolRemovalStatus::PendingTemplateDeletion),
+                CachedPoolDelete::Absent => {}
+                CachedPoolDelete::ReadLive => {
+                    if self
+                        .retire_def(
+                            &self.templates,
+                            &template_name,
+                            expected_template_uid,
+                            "SandboxTemplate",
+                            config_sha256,
+                        )
+                        .await?
+                    {
+                        return Ok(PoolRemovalStatus::PendingTemplateDeletion);
                     }
                 }
-            }
-            if !absent
-                && self
-                    .retire_def(
-                        &self.templates,
-                        &template_name,
-                        expected_template_uid,
-                        "SandboxTemplate",
-                        config_sha256,
-                    )
-                    .await?
-            {
-                return Ok(PoolRemovalStatus::PendingTemplateDeletion);
             }
         }
 

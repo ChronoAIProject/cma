@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy.rs
++++ b/src/agent_sandbox/pool/management_target_policy.rs
+@@ -319,3 +319,3 @@
+         Err((Some(404), _)) => Ok(CachedPoolDelete::Absent),
+-        Err((Some(409 | 412), _)) => Ok(CachedPoolDelete::ReadLive),
++        Err((Some(409), _)) => Ok(CachedPoolDelete::ReadLive),
+         Err((_, error)) => Err(error),

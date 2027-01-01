@@ -302,3 +302,49 @@ pub fn pool_removal_observation<P, T, E>(
         },
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug)]
+pub enum CachedPoolRetirement<'a> {
+    Pending,
+    Delete(&'a str),
+    ReadLive,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cached_pool_retirement_rule(expected_uid, uid, deleting, result)))]
+pub fn cached_pool_retirement<'a>(
+    expected_uid: Option<&str>,
+    uid: Option<&'a str>,
+    deleting: bool,
+) -> CachedPoolRetirement<'a> {
+    if expected_uid.is_some() && !pool_target_uid_matches(expected_uid, uid) {
+        return CachedPoolRetirement::ReadLive;
+    }
+    if deleting {
+        return CachedPoolRetirement::Pending;
+    }
+    match uid {
+        Some(uid) if !uid.is_empty() => CachedPoolRetirement::Delete(uid),
+        _ => CachedPoolRetirement::ReadLive,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CachedPoolDelete {
+    Pending,
+    Absent,
+    ReadLive,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cached_pool_delete_rule(reply, result)))]
+pub fn cached_pool_delete_result<E>(
+    reply: Result<(), (Option<u16>, E)>,
+) -> Result<CachedPoolDelete, E> {
+    match reply {
+        Ok(()) => Ok(CachedPoolDelete::Pending),
+        Err((Some(404), _)) => Ok(CachedPoolDelete::Absent),
+        Err((Some(409 | 412), _)) => Ok(CachedPoolDelete::ReadLive),
+        Err((_, error)) => Err(error),
+    }
+}

@@ -223,4 +223,39 @@ pub open spec fn pool_removal_observation_rule<P, T, E>(
     }
 }
 
+pub open spec fn cached_pool_retirement_rule<'a>(
+    expected_uid: Option<&str>,
+    uid: Option<&'a str>,
+    deleting: bool,
+    result: CachedPoolRetirement<'a>,
+) -> bool {
+    if expected_uid is Some && !pool_target_same_uid(expected_uid, uid) {
+        result == CachedPoolRetirement::ReadLive
+    } else if deleting {
+        result == CachedPoolRetirement::Pending
+    } else if uid is Some && uid.unwrap()@.len() > 0 {
+        result == CachedPoolRetirement::Delete(uid.unwrap())
+    } else {
+        result == CachedPoolRetirement::ReadLive
+    }
+}
+
+pub open spec fn cached_pool_delete_rule<E>(
+    reply: Result<(), (Option<u16>, E)>,
+    result: Result<CachedPoolDelete, E>,
+) -> bool {
+    match reply {
+        Ok(()) => result == Ok(CachedPoolDelete::Pending),
+        Err((code, error)) => {
+            if code == Some(404) {
+                result == Ok(CachedPoolDelete::Absent)
+            } else if code == Some(409) || code == Some(412) {
+                result == Ok(CachedPoolDelete::ReadLive)
+            } else {
+                result == Err(error)
+            }
+        },
+    }
+}
+
 }
