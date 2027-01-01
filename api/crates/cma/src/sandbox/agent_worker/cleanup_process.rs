@@ -557,6 +557,7 @@ impl ScopedAgentControls for MongoAgentControls {
             .await
     }
 
+    // formal: blocked — The original Workspace-wait revision gates the Store claim. Bind the same runtime before reading its Home. | MongoDB read and Home attachment | scoped_control_claim_read, scoped_control_claim_runtime | scoped_agent_control::claim_requires_ordinary_work_and_original_runtime
     async fn claim_control_in(
         &self,
         scope: &layer2_core::agent_ownership::WorkScope<'_>,
@@ -626,6 +627,7 @@ impl ScopedAgentControls for MongoAgentControls {
         }))
     }
 
+    // formal: blocked — Observe the actual task-local owner and read durable custody only for the qualified Agent. | task-local ownership and MongoDB read | scoped_control_confirmation | scoped_agent_control::control_confirmation_binds_original_owner_before_readback
     async fn confirm_claim(
         &self,
         claim: &AgentOperationClaim,

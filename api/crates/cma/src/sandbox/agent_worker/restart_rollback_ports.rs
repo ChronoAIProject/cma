@@ -77,6 +77,7 @@ impl AgentWorker {
 impl RestartRollbackPort for RollbackEffects<'_> {
     type Receipt = DurableAgentControlReceipt;
 
+    // formal: blocked — Keep the numbered Agent, lease and cause on the existing MongoDB reservation. | MongoDB write and transition | confirmed_transition | restart_rollback_ports::transition_keeps_the_original_confirmation
     async fn reserve(
         &self,
         agent: &Agent,
@@ -89,6 +90,7 @@ impl RestartRollbackPort for RollbackEffects<'_> {
             .map(|(result, lease)| confirmed_transition(result, lease))
     }
 
+    // formal: blocked — Read the original restarting collection clock when Ops requests the skew sample. | MongoDB server clock | restart_reservation_retry | scoped_agent_control::restart_rollback_replays_one_deadline_reservation_and_settles
     async fn server_now(&self) -> Result<i64, SandboxStoreError> {
         self.store
             .sandbox_phases("restarting")
@@ -96,6 +98,7 @@ impl RestartRollbackPort for RollbackEffects<'_> {
             .await
     }
 
+    // formal: blocked — Track the original Agent and its lease through the application ownership coordinator. | live ownership coordinator | scoped_agent_control::restart_rollback_replays_one_deadline_reservation_and_settles
     fn track(
         &self,
         agent: &Agent,
@@ -104,6 +107,7 @@ impl RestartRollbackPort for RollbackEffects<'_> {
         self.worker.track_control_lease(agent, lease)
     }
 
+    // formal: blocked — Load the recorded Restart source on the original Agent and lease. | MongoDB read | scoped_agent_control::restart_rollback_replays_one_deadline_reservation_and_settles
     async fn source(
         &self,
         agent: &Agent,
@@ -112,6 +116,7 @@ impl RestartRollbackPort for RollbackEffects<'_> {
         self.store.scoped_restart_source(agent, lease).await
     }
 
+    // formal: blocked — Load the current Agent context with the original Store error translation. | Agent context reads | scoped_agent_control::restart_rollback_replays_one_deadline_reservation_and_settles
     async fn context(&self, agent: &Agent) -> Result<AgentContext, SandboxStoreError> {
         self.worker
             .context(agent)
@@ -119,6 +124,7 @@ impl RestartRollbackPort for RollbackEffects<'_> {
             .map_err(|failure| SandboxStoreError::Unavailable(failure.to_string()))
     }
 
+    // formal: blocked — Read the same wall clock in signed Unix milliseconds. | SystemTime clock | restart_stop_window | scoped_agent_control::restart_rollback_replays_one_deadline_reservation_and_settles
     fn wall_now(&self) -> Result<i64, SandboxStoreError> {
         SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
@@ -127,6 +133,7 @@ impl RestartRollbackPort for RollbackEffects<'_> {
             .ok_or(SandboxStoreError::Conflict)
     }
 
+    // formal: blocked — Read the original tracked lease through the current ownership watch. | live ownership watch | scoped_agent_control::restart_rollback_replays_one_deadline_reservation_and_settles
     fn confirm(
         &self,
         tracked: Option<&TrackedLifecycleLease>,
@@ -135,6 +142,7 @@ impl RestartRollbackPort for RollbackEffects<'_> {
         confirmed_control_lease(tracked, lease)
     }
 
+    // formal: blocked — Send the exact numbered Stop request to the original runtime. | Adapter future | scoped_agent_control::restart_rollback_replays_one_deadline_reservation_and_settles
     async fn stop(
         &self,
         runtime: &RuntimeHandle,
@@ -147,6 +155,7 @@ impl RestartRollbackPort for RollbackEffects<'_> {
             .await
     }
 
+    // formal: blocked — Render the existing provider refusal or timeout diagnostic. | Adapter error and tracing | restart_rollback_stop_result | scoped_agent_control::restart_rollback_replays_one_deadline_reservation_and_settles
     fn note_waiting(&self, agent: &Agent, lease: &ActiveOpLease, error: Option<AdapterError>) {
         if let Some(error) = error {
             let failure = super::support::adapter_failure(error);
@@ -168,6 +177,7 @@ impl RestartRollbackPort for RollbackEffects<'_> {
         }
     }
 
+    // formal: blocked — Construct the private Stop acknowledgement from the original request and exact reply. | private durable Stop receipt | scoped_agent_control::restart_rollback_replays_one_deadline_reservation_and_settles
     fn prove(
         &self,
         request: &StopAgentRequest,
@@ -177,6 +187,7 @@ impl RestartRollbackPort for RollbackEffects<'_> {
             .map_err(|_| SandboxStoreError::Unavailable("agent_runtime_rejected".into()))
     }
 
+    // formal: blocked — Finish on the renewed lease with the same private receipt and exact Store confirmation. | MongoDB write and wall clock | confirmed_transition | restart_rollback_ports::transition_keeps_the_original_confirmation
     async fn finish(
         &self,
         agent: &Agent,
