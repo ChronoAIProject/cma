@@ -191,7 +191,10 @@ async fn receiver_acquisition_reads_only_the_pinned_candidate() {
     assert_eq!(refused, Ok(None));
     candidate.placement_revision = 7;
 
-    for unavailable in [Ok(None), Err("read unavailable")] {
+    for (unavailable, expected) in [
+        (Ok(None), Ok(None)),
+        (Err("read unavailable"), Err("read unavailable")),
+    ] {
         assert_eq!(
             read_receiver_acquisition(
                 &scope,
@@ -201,7 +204,7 @@ async fn receiver_acquisition_reads_only_the_pinned_candidate() {
                 |_| panic!("an absent claim queried provider capability"),
             )
             .await,
-            unavailable.map(|_| None),
+            expected,
         );
     }
 
