@@ -1,0 +1,7 @@
+--- a/src/agent_commands/ended_interrupt/rules_spec.rs
++++ b/src/agent_commands/ended_interrupt/rules_spec.rs
+@@ -12,3 +12,3 @@
+             owned && latest_turn == Some(operation_turn)
+-                && same_agent.ensures(agents, true) && same_logs.ensures(logs, true)
++                && same_agent.ensures(agents, true)
+         } else {

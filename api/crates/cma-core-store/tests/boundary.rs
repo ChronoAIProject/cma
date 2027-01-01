@@ -1555,3 +1555,6 @@ mod published_response;
 
 #[path = "boundary/unclaimed.rs"]
 mod unclaimed;
+
+#[path = "boundary/ended_interrupt.rs"]
+mod ended_interrupt;

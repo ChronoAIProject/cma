@@ -1,0 +1,7 @@
+--- a/src/agent_commands/ended_interrupt/rules.rs
++++ b/src/agent_commands/ended_interrupt/rules.rs
+@@ -84,3 +84,3 @@
+         && turn <= command.event_cursor
+-        && command.event_cursor < operation
++        && command.event_cursor <= operation
+         && (!command.blocked || matches!(command.recheck, Some(Reason::StopResponseTurnChanged)))

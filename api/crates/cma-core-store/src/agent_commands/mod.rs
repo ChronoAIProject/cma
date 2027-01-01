@@ -6,6 +6,7 @@ mod claim_reads;
 pub mod command_review;
 pub mod command_review_bounds;
 pub mod command_row_rules;
+pub mod ended_interrupt;
 #[doc(hidden)]
 pub mod lane_counter_rules;
 pub mod lane_records;

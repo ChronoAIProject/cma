@@ -1,9 +1,11 @@
 use crate::telemetry::command_reconcile::Outcome;
+use cma_core_store::agent_commands::ended_interrupt::{self, Collections, EndedInterruptEffects};
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::{
-    AdmittedAgentCommand, AgentResponseStatus, CommandEvidence, CommandLedgerError,
+    AdmittedAgentCommand, AgentResponseStatus, CommandAuthorizationAudit, CommandEvidence,
+    CommandLane, CommandLedgerError, TargetedControlBinding,
 };
-use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::sandbox::store::{AgentConversationMutation, SandboxStoreError};
 use layer2_core::sandbox::AgentOperationDelivery;
 use mongodb::bson::doc;
 use mongodb::ClientSession;
@@ -17,10 +19,8 @@ use super::reconcile_park::{self, Reason};
 use super::targeted_control;
 use super::{lane_records, records, worker_apply, ApplyError};
 
-mod ended_interrupt;
 #[path = "reconcile_legacy.rs"]
 mod legacy;
-pub(super) use ended_interrupt::retire_ended_interrupt;
 
 #[cfg(test)]
 pub(in crate::store) async fn apply(
@@ -506,6 +506,94 @@ pub(super) fn domain_error(error: SandboxStoreError) -> CommandLedgerError {
         | SandboxStoreError::CaptureAdvanced => CommandLedgerError::Conflict,
         SandboxStoreError::Corrupt(_) => CommandLedgerError::Corrupt,
         _ => CommandLedgerError::Unavailable,
+    }
+}
+
+/// Retire the exact expired Stop on the conversation writer's session.
+pub(super) async fn retire_ended_interrupt(
+    store: &MongoSandboxStore,
+    agent: &layer2_core::sandbox::Agent,
+    latest_turn: Option<u64>,
+    mutation: &AgentConversationMutation,
+    session: &mut ClientSession,
+) -> Result<(), ApplyError> {
+    ended_interrupt::retire(
+        Collections {
+            commands: &store.agent_commands,
+            audits: &store.command_authorization_audits,
+            agents: &store.agents,
+            lanes: &store.agent_command_orders,
+        },
+        store,
+        store.agent_ownership.is_some(),
+        agent,
+        latest_turn,
+        mutation,
+        session,
+    )
+    .await
+}
+
+impl EndedInterruptEffects for MongoSandboxStore {
+    fn read_audit(
+        &self,
+        row: &mongodb::bson::Document,
+    ) -> Result<CommandAuthorizationAudit, CommandLedgerError> {
+        super::audit::read(row)
+    }
+
+    async fn evidence(
+        &self,
+        agent: &layer2_core::sandbox::Agent,
+        row: &mongodb::bson::Document,
+        command: &AdmittedAgentCommand,
+        session: &mut ClientSession,
+    ) -> Result<CommandEvidence, ApplyError> {
+        load_evidence(self, agent, row, command, None, session)
+            .await
+            .map(|(evidence, _)| evidence)
+            .map_err(|error| match error {
+                EvidenceError::Apply(error) => error,
+                _ => CommandLedgerError::Corrupt.into(),
+            })
+    }
+
+    async fn checked_cancel(
+        &self,
+        row: &mongodb::bson::Document,
+        command: &AdmittedAgentCommand,
+        session: &mut ClientSession,
+    ) -> Result<Option<TargetedControlBinding>, ApplyError> {
+        Ok(
+            targeted_control::checked_cancel(self, row, command, Some(session))
+                .await?
+                .map(|(binding, _)| binding),
+        )
+    }
+
+    fn retained_target(
+        &self,
+        row: &mongodb::bson::Document,
+    ) -> Result<Option<TargetedControlBinding>, CommandLedgerError> {
+        targeted_control::binding(row)
+    }
+
+    async fn fence_parent(
+        &self,
+        agent: &layer2_core::sandbox::Agent,
+        session: &mut ClientSession,
+    ) -> Result<bool, ApplyError> {
+        worker_apply::write_parent_fence(self, agent, session).await
+    }
+
+    async fn write(
+        &self,
+        command: &AdmittedAgentCommand,
+        expected_revision: u64,
+        lane: &CommandLane,
+        session: &mut ClientSession,
+    ) -> Result<(), ApplyError> {
+        worker_apply::write(self, command, expected_revision, lane, session).await
     }
 }
 

@@ -1,0 +1,7 @@
+--- a/src/agent_commands/ended_interrupt/rules_spec.rs
++++ b/src/agent_commands/ended_interrupt/rules_spec.rs
+@@ -35,3 +35,3 @@
+         let changed_turn = command.recheck matches Some(reason) && reason is StopResponseTurnChanged;
+-        result <==> (owners_stop && within_turn && (command.blocked ==> changed_turn))
++        result ==> (owners_stop && within_turn && (command.blocked ==> changed_turn))
+     }

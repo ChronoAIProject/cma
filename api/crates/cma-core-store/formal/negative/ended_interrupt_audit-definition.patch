@@ -1,0 +1,7 @@
+--- a/src/agent_commands/ended_interrupt/rules_spec.rs
++++ b/src/agent_commands/ended_interrupt/rules_spec.rs
+@@ -46,3 +46,3 @@
+         if result {
+-            &&& present && audit.revision <= command.revision
++            &&& present
+             &&& agrees(&audit.dispatch->Some_0, &command.dispatch->Some_0, true)

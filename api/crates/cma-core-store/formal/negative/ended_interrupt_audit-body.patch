@@ -1,0 +1,7 @@
+--- a/src/agent_commands/ended_interrupt/rules.rs
++++ b/src/agent_commands/ended_interrupt/rules.rs
+@@ -124,3 +124,3 @@
+         && same(&audit.source, &command.source)
+-        && same(&audit.credential, &command.credential)
++        && same(&command.credential, &command.credential)
+         && same(&audit.kind, &command.kind)

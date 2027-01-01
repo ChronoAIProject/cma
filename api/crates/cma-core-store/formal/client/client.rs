@@ -1019,3 +1019,4 @@ mod queued_resource_fences_client;
 mod targeted_control_fences_client;
 mod published_response_client;
 mod unclaimed_client;
+mod ended_interrupt_client;
