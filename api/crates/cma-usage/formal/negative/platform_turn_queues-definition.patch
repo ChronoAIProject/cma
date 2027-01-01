@@ -1,0 +1,5 @@
+--- a/src/platform_write_rules_spec.rs
++++ b/src/platform_write_rules_spec.rs
+@@ -10,1 +10,1 @@
+-    queues == (exists|index: int| 0 <= index < logs@.len()
++    !sharded ==> queues == (exists|index: int| 0 <= index < logs@.len()

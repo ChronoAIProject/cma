@@ -1025,3 +1025,4 @@ mod checkpoint_authority_client;
 mod checkpoint_sweep_client;
 mod checkpoint_mode_client;
 mod billing_migration_client;
+mod platform_write_client;

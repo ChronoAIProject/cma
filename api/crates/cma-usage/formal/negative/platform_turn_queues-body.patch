@@ -1,0 +1,9 @@
+--- a/src/platform_write_rules.rs
++++ b/src/platform_write_rules.rs
+@@ -33,3 +33,3 @@
+-                return true;
+-            }
+-            PlatformTurnLog::Terminal if !sharded => {
++                return false;
++            }
++            PlatformTurnLog::Terminal if !sharded => {

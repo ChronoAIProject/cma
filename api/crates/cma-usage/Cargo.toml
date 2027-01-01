@@ -7016,3 +7016,19 @@ items = [
     "billing_migration_rules::BillingMigrationCommand::Plan",
     "billing_migration_rules::BillingMigrationCommand::Refused",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve the process-local platform budget queue and actual turn admission."
+items = [
+    "platform_write_rules", "platform_write_rules::platform_turn_queues",
+    "platform_write_rules::platform_write_queues", "platform_write_rules::PlatformTurnLog",
+    "platform_write_rules::PlatformTurnLog::Started", "platform_write_rules::PlatformTurnLog::Terminal",
+    "platform_write_rules::PlatformTurnLog::Other", "platform_write_rules::PlatformWriteRequest",
+    "platform_write_rules::PlatformWriteRequest::Admission", "platform_write_rules::PlatformWriteRequest::Settlement",
+    "platform_write_rules::PlatformWriteRequest::Conversation", "platform_write_rules::PlatformWriteRequest::Conversation::0",
+    "platform_write_coordination", "platform_write_coordination::PlatformWrites",
+    "platform_write_coordination::PlatformWrites::lock", "platform_write_coordination::PlatformWrites::lock_for",
+    "platform_write_coordination::PlatformWriteState", "platform_write_coordination::PlatformWriteState::writes",
+    "platform_write_coordination::PlatformWriteState::stop_cache",
+]

@@ -201,6 +201,7 @@ pub mod operation;
 mod operator_profiles;
 mod operator_sandboxes;
 pub(crate) mod outbox_debts;
+#[path = "platform_write_ports.rs"]
 mod platform_write_coordination;
 mod profile_documents;
 mod profile_draft_admission;

@@ -415,3 +415,6 @@ pub mod sandbox_usage_checkpoint;
 pub mod billing_migration_rules;
 #[cfg(feature = "reporting")]
 pub mod billing_authority_migration;
+
+pub mod platform_write_coordination;
+pub mod platform_write_rules;

@@ -1290,3 +1290,5 @@ mod admission_history_boundary;
 mod checkpoint_sweep;
 
 mod billing_migration;
+
+mod platform_write;
