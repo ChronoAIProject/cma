@@ -1040,3 +1040,17 @@ instead = ["layer2-core"]
 check = "exports"
 text = "Decide admission and authority refresh for a late Revive receiver."
 items = ["revive_acquisition", "revive_acquisition::admits_late_revive_acquisition", "revive_acquisition::plan_late_revive_grant", "revive_acquisition::STARTUP_RECEIVER_REFRESH_MS", "revive_acquisition::startup_receiver_operation", "revive_acquisition::startup_receiver_opt_in", "revive_acquisition::ReviveGrantAction", "revive_acquisition::ReviveGrantAction::Admit", "revive_acquisition::ReviveGrantAction::Refuse", "revive_acquisition::ReviveGrantAction::Refresh", "revive_acquisition::ReviveGrantAction::Refresh::operation", "revive_acquisition::ReviveGrantAction::Refresh::placement"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind retirement credential authority to the exact grant, consent scope and generation."
+items = [
+    "credential_material_rules",
+    "credential_material_rules::RetirementVersion",
+    "credential_material_rules::RetirementVersion::grant",
+    "credential_material_rules::RetirementVersion::scope",
+    "credential_material_rules::RetirementVersion::granted_at_ms",
+    "credential_material_rules::RetirementVersion::token_generation",
+    "credential_material_rules::retirement_authority_matches",
+    "credential_material_rules::same_owner_scope",
+]
