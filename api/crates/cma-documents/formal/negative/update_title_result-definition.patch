@@ -3,5 +3,5 @@
 @@ -21,3 +21,3 @@
      match update.title {
 -        Some(requested) => new_title@ == requested@ && new_search@ == lowercase@,
-+        Some(_) => new_search@ == lowercase@,
++        Some(requested) => (new_title@ == requested@ || new_title@ == old_title@) && new_search@ == lowercase@,
          None => new_title@ == old_title@ && new_search@ == old_search@,
