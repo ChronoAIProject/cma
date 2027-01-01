@@ -263,6 +263,7 @@ pub mod worker {
     pub mod receiver_reuse;
     pub mod retry;
     pub mod retry_rules;
+    pub mod scoped_scheduling;
     pub mod turn_timeout_rules;
     pub mod turn_timeout_sweep;
 }

@@ -68,7 +68,7 @@ fn context(lease: ActiveOpLease, epoch: u64) -> OperationContext {
 #[tokio::test]
 async fn sealed_retirement_runs_only_the_current_page_with_its_policy() {
     use cma_sandbox_ops::retirement_rules::RetirementPublication;
-    use cma_sandbox_ops::worker::receiver_claim::drain_sealed_retirements;
+    use cma_sandbox_ops::worker::scoped_scheduling::drain_sealed_retirements;
     use std::{cell::RefCell, future::ready};
 
     for (rows, policy, result, expected) in [
@@ -118,7 +118,7 @@ async fn sealed_retirement_runs_only_the_current_page_with_its_policy() {
 
 #[tokio::test]
 async fn scoped_maintenance_keeps_the_first_error_and_effect_order() {
-    use cma_sandbox_ops::worker::receiver_claim::finish_scoped_sweep;
+    use cma_sandbox_ops::worker::scoped_scheduling::finish_scoped_sweep;
     use std::cell::RefCell;
 
     async fn record(
@@ -171,7 +171,7 @@ async fn scoped_maintenance_keeps_the_first_error_and_effect_order() {
 #[tokio::test]
 async fn scoped_sweep_follows_placement_and_page_stop_order() {
     use cma_sandbox_domain::placement::{DuePage, ScopedCandidate, ScopedCursor};
-    use cma_sandbox_ops::worker::receiver_claim::{drive_scoped_sweep, ScopedSweepResult};
+    use cma_sandbox_ops::worker::scoped_scheduling::{drive_scoped_sweep, ScopedSweepResult};
     use std::{cell::RefCell, collections::VecDeque, future::ready};
 
     let full = Ok(Some(true));
@@ -252,7 +252,7 @@ async fn scoped_sweep_follows_placement_and_page_stop_order() {
 
 #[test]
 fn sweep_entry_observes_scope_time_and_handlers_in_order() {
-    use cma_sandbox_ops::worker::receiver_claim::prepare_sweep_entry;
+    use cma_sandbox_ops::worker::scoped_scheduling::prepare_sweep_entry;
     use std::cell::RefCell;
 
     let observed = &["time", "handlers"][..];
@@ -326,7 +326,7 @@ fn scoped_claim_checks_identity_before_placement_and_pin() {
     use cma_sandbox_domain::lease::OpExecPhase;
     use cma_sandbox_ops::worker::{
         receiver_acquisition_rules::ScopedClaimAction::{Corrupt, Execute, Release, Skip},
-        receiver_claim::observe_scoped_claim,
+        scoped_scheduling::observe_scoped_claim,
     };
     use std::cell::Cell;
 
@@ -432,7 +432,7 @@ fn scoped_rollback_uses_the_persisted_operation_and_phase() {
 #[tokio::test(start_paused = true)]
 async fn due_page_keeps_the_cursor_until_matching_readback() {
     use cma_sandbox_domain::placement::{DuePage, ScopedCursor, WorkScope};
-    use cma_sandbox_ops::worker::receiver_claim::read_scoped_due_page;
+    use cma_sandbox_ops::worker::scoped_scheduling::read_scoped_due_page;
     use std::{cell::RefCell, future::ready};
 
     let cursor = |revision, after| ScopedCursor {
@@ -552,7 +552,7 @@ async fn due_page_keeps_the_cursor_until_matching_readback() {
 #[tokio::test(start_paused = true)]
 async fn scoped_execution_releases_only_lost_or_failed_claims() {
     use cma_operation_runner::fenced_timeout::Outcome;
-    use cma_sandbox_ops::worker::receiver_claim::settle_scoped_execution;
+    use cma_sandbox_ops::worker::scoped_scheduling::settle_scoped_execution;
     use std::{cell::RefCell, time::Duration};
     use tokio::time::sleep;
 

@@ -2267,19 +2267,6 @@ check = "exports"
 text = "Acquire an admitted Sandbox receiver claim and confirm its selected dispatch using application effect ports."
 items = [
     "worker::receiver_claim",
-    "worker::receiver_claim::settle_scoped_execution",
-    "worker::receiver_claim::read_scoped_due_page",
-    "worker::receiver_claim::prepare_sweep_entry",
-    "worker::receiver_claim::drive_scoped_sweep",
-    "worker::receiver_claim::finish_scoped_sweep",
-    "worker::receiver_claim::drain_sealed_retirements",
-    "worker::receiver_claim::ScopedSweepResult",
-    "worker::receiver_claim::ScopedSweepResult::Interrupted",
-    "worker::receiver_claim::ScopedSweepResult::Interrupted::0",
-    "worker::receiver_claim::ScopedSweepResult::Finished",
-    "worker::receiver_claim::ScopedSweepResult::Finished::completed",
-    "worker::receiver_claim::ScopedSweepResult::Finished::first_error",
-    "worker::receiver_claim::observe_scoped_claim",
     "worker::receiver_claim::drive_receiver_acquisition",
     "worker::receiver_claim::AcquiredWorkerLease",
     "worker::receiver_claim::AcquiredWorkerLease::claim",
@@ -2290,6 +2277,26 @@ items = [
     "worker::receiver_claim::ReceiverChallengeResult::claim",
     "worker::receiver_claim::ReceiverChallengeResult::clock",
     "worker::receiver_claim::ReceiverChallengeResult::result",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Drive scoped Sandbox discovery and maintenance through the original scheduling ports."
+items = [
+    "worker::scoped_scheduling",
+    "worker::scoped_scheduling::settle_scoped_execution",
+    "worker::scoped_scheduling::read_scoped_due_page",
+    "worker::scoped_scheduling::prepare_sweep_entry",
+    "worker::scoped_scheduling::drive_scoped_sweep",
+    "worker::scoped_scheduling::finish_scoped_sweep",
+    "worker::scoped_scheduling::drain_sealed_retirements",
+    "worker::scoped_scheduling::ScopedSweepResult",
+    "worker::scoped_scheduling::ScopedSweepResult::Interrupted",
+    "worker::scoped_scheduling::ScopedSweepResult::Interrupted::0",
+    "worker::scoped_scheduling::ScopedSweepResult::Finished",
+    "worker::scoped_scheduling::ScopedSweepResult::Finished::completed",
+    "worker::scoped_scheduling::ScopedSweepResult::Finished::first_error",
+    "worker::scoped_scheduling::observe_scoped_claim",
 ]
 
 [[package.metadata.cma.does]]

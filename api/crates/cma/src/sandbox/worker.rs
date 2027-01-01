@@ -46,6 +46,7 @@ mod provisioning;
 pub(crate) mod retirement;
 #[cfg(test)]
 mod retry_test_adapters;
+#[path = "worker/scheduling_ports.rs"]
 mod scheduling;
 #[cfg(test)]
 pub(in crate::sandbox) use scheduling::receiver_authority::with_fixture_receiver_scope;

@@ -1,465 +1,197 @@
-//! Follow only immediately due progress; retries and external waits yield the sweep.
-use super::execution::SandboxOperationEffects;
-use super::fenced_timeout::{ExecError, OperationContext, Outcome};
-use super::{SandboxReceiverCustody, SandboxWorker};
-use crate::agent_manager::shard_router::DispatchRouting;
-use crate::store::MongoSandboxStore;
-use cma_operation_runner::fenced_timeout::{
-    retire_sandbox::execute_retire_sandbox, retire_sandbox_rules::retire_sandbox_plan,
+//! Scope Sandbox discovery, execution, and retirement maintenance to the active placement.
+
+use std::future::Future;
+
+use cma_operation_runner::fenced_timeout::retire_sandbox_rules::retirement_progress;
+use cma_operation_runner::fenced_timeout::{OperationContext, Outcome};
+use cma_sandbox_domain::placement::{DuePage, ScopedCursor, WorkScope};
+
+use crate::retirement_rules::{retired_purge_time, RetirementPublication};
+use crate::scoped_sandbox_dispatch_rules::publication_signed_millis;
+
+use super::receiver_acquisition_rules::{
+    due_page_revision_current, scoped_claim_action, scoped_execution_counted,
+    scoped_maintenance_step, scoped_sweep_page, scoped_sweep_step, sealed_retirement_policy_needed,
+    sweep_handlers_registered, ScopedClaimAction,
 };
-use cma_sandbox_ops::worker::receiver_acquisition_rules::ScopedClaimAction;
-use cma_sandbox_ops::worker::receiver_claim::{
-    drain_sealed_retirements, drive_scoped_sweep, finish_scoped_sweep, observe_scoped_claim,
-    prepare_sweep_entry, read_scoped_due_page, settle_scoped_execution, ScopedSweepResult,
-};
-use futures_util::future::BoxFuture;
-use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
-use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::SandboxId;
-use std::sync::Arc;
-use std::time::SystemTime;
-use tokio::sync::Mutex as AsyncMutex;
 
-mod credential_receiver_port;
-pub(super) mod receiver_authority;
-mod retired_purge_port;
-pub(super) use credential_receiver_port::RegisteredCredentialReceiver;
-use receiver_authority::SandboxDispatchAuthority;
-
-type SandboxDuePage = DuePage<SandboxId, (i64, SandboxId)>;
-
-pub(super) struct ScopedSandboxClaim {
-    context: OperationContext,
-    authority: Option<SandboxDispatchAuthority>,
+pub enum ScopedSweepResult<Error> {
+    Interrupted(Result<usize, Error>),
+    Finished {
+        completed: usize,
+        first_error: Option<Error>,
+    },
 }
 
-pub(super) struct SealedRetirements {
-    store: Arc<MongoSandboxStore>,
-    cursor: AsyncMutex<Option<ScopedCursor<SandboxId>>>,
-    purge_cursor: AsyncMutex<Option<ScopedCursor<SandboxId>>>,
-}
-
-#[async_trait::async_trait]
-pub(super) trait ScopedSandboxOperations: Send + Sync {
-    async fn next_due_page(
-        &self,
-        routing: &DispatchRouting,
-        revision: u64,
-        now_ms: i64,
-    ) -> Result<Option<SandboxDuePage>, SandboxStoreError>;
-
-    async fn claim_in(
-        &self,
-        routing: &DispatchRouting,
-        scope: &WorkScope<'_>,
-        candidate: &ScopedCandidate<SandboxId>,
-        now: SystemTime,
-        expected_operation: Option<&str>,
-    ) -> Result<Option<ScopedSandboxClaim>, SandboxStoreError>;
-
-    async fn execute_claimed(
-        &self,
-        worker: &SandboxWorker,
-        claim: &ScopedSandboxClaim,
-        now: SystemTime,
-    ) -> Result<Outcome, SandboxStoreError>;
-
-    async fn release_displaced_claim(
-        &self,
-        _routing: &DispatchRouting,
-        _claim: &ScopedSandboxClaim,
-        _candidate: &ScopedCandidate<SandboxId>,
-    ) {
+// formal: blocked — Load the current retention policy only for a nonempty page and settle the discovered rows in order. | Store and policy futures | sealed_retirement_policy_needed, retired_purge_time, retirement_progress | receiver_incarnation::sealed_retirement_runs_only_the_current_page_with_its_policy
+pub async fn drain_sealed_retirements<Row, Policy: Copy, Error, Attempt>(
+    rows: Vec<Row>,
+    policy: impl Future<Output = Result<Policy, Error>>,
+    mut attempt: impl FnMut(Row, Policy) -> Attempt,
+) -> Result<usize, Error>
+where
+    Attempt: Future<Output = Result<Option<RetirementPublication>, Error>>,
+{
+    if !sealed_retirement_policy_needed(rows.len()) {
+        return Ok(0);
     }
-}
-
-struct RegisteredSandboxOperations<E> {
-    store: Arc<MongoSandboxStore>,
-    custody: Arc<dyn SandboxReceiverCustody>,
-    effects: E,
-    cursor: AsyncMutex<Option<ScopedCursor<(i64, SandboxId)>>>,
-}
-
-#[async_trait::async_trait]
-impl<E: SandboxOperationEffects> ScopedSandboxOperations for RegisteredSandboxOperations<E> {
-    async fn next_due_page(
-        &self,
-        routing: &DispatchRouting,
-        revision: u64,
-        now_ms: i64,
-    ) -> Result<Option<SandboxDuePage>, SandboxStoreError> {
-        // Share only discovery state across sweeps. Claims and effects run
-        // independently once each sweep has reserved its page.
-        let mut cursor = self.cursor.lock().await;
-        let view = routing.snapshot(tokio::time::Instant::now());
-        let scope = view.as_ref().and_then(|view| view.work_scope());
-        read_scoped_due_page(
-            scope.as_ref(),
-            revision,
-            &mut cursor,
-            |scope, after| async move {
-                self.store
-                    .due_sandbox_operations(scope, now_ms, after.as_ref(), super::WORK_BATCH_SIZE)
-                    .await
-            },
-            || {
-                let view = routing.snapshot(tokio::time::Instant::now())?;
-                view.work_scope().map(|scope| scope.placement_revision)
-            },
-        )
-        .await
-    }
-
-    async fn claim_in(
-        &self,
-        routing: &DispatchRouting,
-        scope: &WorkScope<'_>,
-        candidate: &ScopedCandidate<SandboxId>,
-        _: SystemTime,
-        expected_operation: Option<&str>,
-    ) -> Result<Option<ScopedSandboxClaim>, SandboxStoreError> {
-        self.claim_operation(routing, scope, candidate, expected_operation)
+    let policy = policy.await?;
+    let mut completed = 0;
+    let mut first_error = None;
+    for row in rows {
+        let publication = attempt(row, policy)
             .await
+            .map(|result| result.and_then(retired_purge_time));
+        let (count, error) = retirement_progress(first_error, publication);
+        completed += count;
+        first_error = error;
     }
-
-    async fn execute_claimed(
-        &self,
-        worker: &SandboxWorker,
-        claim: &ScopedSandboxClaim,
-        _: SystemTime,
-    ) -> Result<Outcome, SandboxStoreError> {
-        let Some(authority) = &claim.authority else {
-            return Ok(Outcome::Superseded);
-        };
-        worker
-            .execute_admitted_with_authority(
-                &self.store,
-                &claim.context,
-                Some(authority),
-                &self.effects,
-            )
-            .await
-            .map_err(|error| match error {
-                ExecError::Store(error) => error,
-                other => SandboxStoreError::Corrupt(other.to_string()),
-            })
-    }
-
-    async fn release_displaced_claim(
-        &self,
-        routing: &DispatchRouting,
-        claim: &ScopedSandboxClaim,
-        candidate: &ScopedCandidate<SandboxId>,
-    ) {
-        self.handle_displaced_claim(routing, &claim.context, candidate)
-            .await;
-    }
+    first_error.map_or(Ok(completed), Err)
 }
 
-fn placement_accepts(routing: &DispatchRouting, candidate: &ScopedCandidate<SandboxId>) -> bool {
-    routing
-        .snapshot(tokio::time::Instant::now())
-        .and_then(|view| view.work_scope().map(|scope| scope.accepts(candidate)))
-        .unwrap_or(false)
+// formal: blocked — Run all three original maintenance passes after discovery, retaining the first error. | retirement, purge and credential futures | scoped_maintenance_step | receiver_incarnation::scoped_maintenance_keeps_the_first_error_and_effect_order
+pub async fn finish_scoped_sweep<Error>(
+    mut completed: usize,
+    mut first_error: Option<Error>,
+    retirement: impl Future<Output = Result<usize, Error>>,
+    purge: impl Future<Output = Result<usize, Error>>,
+    credentials: impl Future<Output = Result<usize, Error>>,
+) -> Result<usize, Error> {
+    let mut record = |outcome| {
+        let (count, error) = scoped_maintenance_step(first_error.take(), outcome);
+        completed += count;
+        first_error = error;
+    };
+    record(retirement.await);
+    record(purge.await);
+    record(credentials.await);
+    first_error.map_or(Ok(completed), Err)
 }
 
-impl SandboxWorker {
-    pub(in crate::sandbox) async fn run_scoped_operation(
-        &self,
-        id: &SandboxId,
-        routing: &DispatchRouting,
-        now: SystemTime,
-        expected_operation: Option<&str>,
-    ) -> Result<bool, SandboxStoreError> {
-        let work = self
-            .scoped_operations
-            .get()
-            .ok_or(SandboxStoreError::InvalidTransaction(
-                "Sandbox scoped operations are unregistered",
-            ))?;
-        let Some(view) = routing.snapshot(tokio::time::Instant::now()) else {
-            return Ok(false);
-        };
-        let Some(scope) = view.work_scope() else {
-            return Ok(false);
-        };
-        let candidate = ScopedCandidate {
-            id: id.clone(),
-            sandbox_id: id.clone(),
-            shard_id: layer2_core::sandbox_shard_id(id.as_str()),
-            placement_revision: scope.placement_revision,
-        };
-        let Some(_slot) = self.scoped_inflight.reserve(id) else {
-            return Ok(false);
-        };
-        let Some(claim) = work
-            .claim_in(routing, &scope, &candidate, now, expected_operation)
-            .await?
-        else {
-            return Ok(false);
-        };
-        match observe_scoped_claim(
-            &claim.context,
-            id.as_str(),
-            scope.member_instance_id,
-            expected_operation,
-            || placement_accepts(routing, &candidate),
-        ) {
-            ScopedClaimAction::Corrupt => {
-                return Err(SandboxStoreError::Corrupt(
-                    "Sandbox claim returned another resource or custodian".into(),
-                ));
+// formal: blocked — Scan in discovery order within the four-page budget, retaining the first error on interruption. | Store page reads and candidate futures | scoped_sweep_page, scoped_sweep_step | receiver_incarnation::scoped_sweep_follows_placement_and_page_stop_order
+pub async fn drive_scoped_sweep<Id, Key, Error, Read, Run>(
+    mut read: impl FnMut() -> Read,
+    mut run: impl FnMut(cma_sandbox_domain::placement::ScopedCandidate<Id>) -> Run,
+) -> ScopedSweepResult<Error>
+where
+    Read: Future<Output = Result<Option<DuePage<Id, Key>>, Error>>,
+    Run: Future<Output = Option<Result<bool, Error>>>,
+{
+    let mut completed = 0;
+    let mut first_error = None;
+    let mut index = 0;
+    let mut has_next = false;
+    while scoped_sweep_page(index, has_next) {
+        let page = match read().await {
+            Ok(Some(page)) => page,
+            Ok(None) => break,
+            Err(error) => {
+                (_, first_error) = scoped_sweep_step(first_error, Err(error));
+                break;
             }
-            ScopedClaimAction::Release => {
-                work.release_displaced_claim(routing, &claim, &candidate)
-                    .await;
-                return Ok(false);
-            }
-            ScopedClaimAction::Skip | ScopedClaimAction::ObservePlacement => return Ok(false),
-            ScopedClaimAction::Execute => {}
+        };
+        has_next = page.next.is_some();
+        for candidate in page.candidates {
+            let Some(result) = run(candidate).await else {
+                return ScopedSweepResult::Interrupted(first_error.map_or(Ok(completed), Err));
+            };
+            let (count, error) = scoped_sweep_step(first_error, result);
+            completed += count;
+            first_error = error;
         }
-        #[cfg(test)]
-        super::diagnostics::executing();
-        settle_scoped_execution(
-            work.execute_claimed(self, &claim, now),
-            work.release_displaced_claim(routing, &claim, &candidate),
-        )
-        .await
+        index += 1;
     }
-
-    pub(crate) fn install_sealed_retirements(
-        &self,
-        store: Arc<MongoSandboxStore>,
-    ) -> Result<(), SandboxStoreError> {
-        self.sealed_retirements
-            .set(SealedRetirements {
-                store,
-                cursor: AsyncMutex::default(),
-                purge_cursor: AsyncMutex::default(),
-            })
-            .map_err(|_| {
-                SandboxStoreError::InvalidTransaction(
-                    "Sandbox retirement settlement is already registered",
-                )
-            })
+    ScopedSweepResult::Finished {
+        completed,
+        first_error,
     }
+}
 
-    /// Register the admitted operations and receiver custody once, before the
-    /// scheduler starts its first scoped sweep.
-    pub(crate) fn install_scoped_operations<C, E>(
-        &self,
-        store: Arc<MongoSandboxStore>,
-        custody: C,
-        effects: E,
-    ) -> Result<(), SandboxStoreError>
-    where
-        C: SandboxReceiverCustody + 'static,
-        E: SandboxOperationEffects + 'static,
-    {
-        let custody: Arc<dyn SandboxReceiverCustody> = Arc::new(custody);
-        self.scoped_operations
-            .set(Arc::new(RegisteredSandboxOperations {
-                store: store.clone(),
-                custody: custody.clone(),
-                effects,
-                cursor: AsyncMutex::default(),
-            }))
-            .map_err(|_| {
-                SandboxStoreError::InvalidTransaction(
-                    "Sandbox operation handlers are already registered",
-                )
-            })?;
-        self.credential_receiver
-            .get_or_init(|| RegisteredCredentialReceiver::new(store, custody));
-        Ok(())
+// formal: blocked — Read time and registered handlers only with a live scope, preserving the original order of errors. | routing and wall-clock observations | publication_signed_millis, sweep_handlers_registered | receiver_incarnation::sweep_entry_observes_scope_time_and_handlers_in_order
+pub fn prepare_sweep_entry<Scope, Error>(
+    scope: Option<Scope>,
+    elapsed_ms: impl FnOnce() -> Option<u128>,
+    handlers: impl FnOnce() -> (bool, bool, bool),
+    invalid_time: Error,
+    unregistered: Error,
+) -> Result<Option<(Scope, i64)>, Error> {
+    let Some(scope) = scope else {
+        return Ok(None);
+    };
+    let millis = publication_signed_millis(elapsed_ms()).ok_or(invalid_time)?;
+    let (operations, retirements, credentials) = handlers();
+    if !sweep_handlers_registered(operations, retirements, credentials) {
+        return Err(unregistered);
     }
+    Ok(Some((scope, millis)))
+}
 
-    pub(crate) fn run_due_in<'a>(
-        &'a self,
-        now: SystemTime,
-        routing: &'a DispatchRouting,
-    ) -> BoxFuture<'a, Result<usize, SandboxStoreError>> {
-        Box::pin(self.run_scoped_sweep(now, routing))
-    }
-
-    async fn run_scoped_sweep(
-        &self,
-        now: SystemTime,
-        routing: &DispatchRouting,
-    ) -> Result<usize, SandboxStoreError> {
-        let started = tokio::time::Instant::now();
-        let Some(initial) = routing.snapshot(started) else {
-            return Ok(0);
-        };
-        let Some((scope, millis)) = prepare_sweep_entry(
-            initial.work_scope(),
-            || {
-                now.duration_since(SystemTime::UNIX_EPOCH)
-                    .ok()
-                    .map(|time| time.as_millis())
-            },
-            || {
-                (
-                    self.scoped_operations.get().is_some(),
-                    self.sealed_retirements.get().is_some(),
-                    self.credential_receiver.get().is_some(),
-                )
-            },
-            SandboxStoreError::InvalidTransaction("Sandbox discovery time is out of range"),
-            SandboxStoreError::InvalidTransaction("Sandbox operation handlers are unregistered"),
-        )?
-        else {
-            return Ok(0);
-        };
-        let mut completed = 0;
-        let mut first_error = None;
-        if let Some(work) = self.scoped_operations.get() {
-            let work = work.as_ref();
-            let revision = scope.placement_revision;
-            match drive_scoped_sweep(
-                || work.next_due_page(routing, revision, millis),
-                |candidate| self.run_scoped_candidate(work, routing, candidate, now),
-            )
-            .await
-            {
-                ScopedSweepResult::Interrupted(result) => return result,
-                ScopedSweepResult::Finished {
-                    completed: scanned,
-                    first_error: error,
-                } => {
-                    completed = scanned;
-                    first_error = error;
-                }
-            }
+// formal: blocked — Sample placement only for the exact claim before resolving its scoped action. | live routing | scoped_claim_action | receiver_incarnation::scoped_claim_checks_identity_before_placement_and_pin
+pub fn observe_scoped_claim(
+    claim: &OperationContext,
+    sandbox: &str,
+    member: &str,
+    expected: Option<&str>,
+    placement: impl FnOnce() -> bool,
+) -> ScopedClaimAction {
+    let observed = claim.receiver_claim();
+    match scoped_claim_action(observed, sandbox, member, expected, None) {
+        ScopedClaimAction::ObservePlacement => {
+            scoped_claim_action(observed, sandbox, member, expected, Some(placement()))
         }
-        finish_scoped_sweep(
-            completed,
-            first_error,
-            self.run_sealed_retirements(routing, &scope, millis),
-            self.run_retired_purges(routing, &scope, now),
-            async {
-                match self.credential_receiver.get() {
-                    Some(receiver) => {
-                        receiver
-                            .run_credential_deliveries(self, routing, &scope)
-                            .await
-                    }
-                    None => Ok(0),
-                }
-            },
-        )
-        .await
+        action => action,
     }
+}
 
-    // formal: blocked — Reserve the candidate locally, then use the original placement, claim and execution ports. | DispatchRouting, scoped reservation and Store futures | observe_scoped_claim, settle_scoped_execution | sandbox::worker::scheduling::paging_tests::superseded_execution_releases_displaced_claim
-    async fn run_scoped_candidate(
-        &self,
-        work: &dyn ScopedSandboxOperations,
-        routing: &DispatchRouting,
-        candidate: ScopedCandidate<SandboxId>,
-        now: SystemTime,
-    ) -> Option<Result<bool, SandboxStoreError>> {
-        // Parallel sweeps can discover the same still-valid local lease.
-        let Some(_slot) = self.scoped_inflight.reserve(&candidate.id) else {
-            return Some(Ok(false));
-        };
-        let current = routing.snapshot(tokio::time::Instant::now())?;
-        let current_scope = current
-            .work_scope()
-            .filter(|scope| scope.accepts(&candidate))?;
-        let claim = match work
-            .claim_in(routing, &current_scope, &candidate, now, None)
-            .await
-        {
-            Ok(Some(claim)) => claim,
-            Ok(None) => return Some(Ok(false)),
-            Err(error) => return Some(Err(error)),
-        };
-        match observe_scoped_claim(
-            &claim.context,
-            candidate.id.as_str(),
-            current_scope.member_instance_id,
-            None,
-            || placement_accepts(routing, &candidate),
-        ) {
-            ScopedClaimAction::Corrupt => Some(Err(SandboxStoreError::Corrupt(
-                "Sandbox claim returned another resource or custodian".into(),
-            ))),
-            ScopedClaimAction::Release => {
-                work.release_displaced_claim(routing, &claim, &candidate)
-                    .await;
-                None
-            }
-            ScopedClaimAction::Skip | ScopedClaimAction::ObservePlacement => Some(Ok(false)),
-            ScopedClaimAction::Execute => Some(
-                settle_scoped_execution(
-                    work.execute_claimed(self, &claim, now),
-                    work.release_displaced_claim(routing, &claim, &candidate),
-                )
-                .await,
-            ),
+// formal: blocked — Read with the original cursor only for a current scope and advance only after a fresh current revision. | Store future and live routing | due_page_revision_current, accepts_cursor | receiver_incarnation::due_page_keeps_the_cursor_until_matching_readback
+pub async fn read_scoped_due_page<'scope, Id, Key: Clone, Error, Read>(
+    scope: Option<&'scope WorkScope<'scope>>,
+    revision: u64,
+    cursor: &mut Option<ScopedCursor<Key>>,
+    read: impl FnOnce(&'scope WorkScope<'scope>, Option<ScopedCursor<Key>>) -> Read,
+    current_revision: impl FnOnce() -> Option<u64>,
+) -> Result<Option<DuePage<Id, Key>>, Error>
+where
+    Read: Future<Output = Result<DuePage<Id, Key>, Error>>,
+{
+    if !due_page_revision_current(revision, scope.map(|scope| scope.placement_revision)) {
+        return Ok(None);
+    }
+    let Some(scope) = scope else {
+        return Ok(None);
+    };
+    let after = cursor
+        .as_ref()
+        .filter(|cursor| scope.accepts_cursor(cursor))
+        .map(|cursor| ScopedCursor {
+            placement_revision: cursor.placement_revision,
+            after: cursor.after.clone(),
+        });
+    let page = read(scope, after).await?;
+    if !due_page_revision_current(revision, current_revision()) {
+        return Ok(None);
+    }
+    *cursor = page.next.as_ref().map(|next| ScopedCursor {
+        placement_revision: next.placement_revision,
+        after: next.after.clone(),
+    });
+    Ok(Some(page))
+}
+
+// formal: blocked — Finish execution before releasing a superseded or failed claim and retain the original error. | Store and provider futures | scoped_execution_counted | receiver_incarnation::scoped_execution_releases_only_lost_or_failed_claims
+pub async fn settle_scoped_execution<Error>(
+    execute: impl Future<Output = Result<Outcome, Error>>,
+    release: impl Future<Output = ()>,
+) -> Result<bool, Error> {
+    match execute.await {
+        Ok(outcome) if scoped_execution_counted(outcome) => Ok(true),
+        Ok(_) => {
+            release.await;
+            Ok(false)
+        }
+        Err(error) => {
+            release.await;
+            Err(error)
         }
     }
-
-    async fn run_sealed_retirements(
-        &self,
-        routing: &DispatchRouting,
-        scope: &WorkScope<'_>,
-        now_ms: i64,
-    ) -> Result<usize, SandboxStoreError> {
-        let Some(retirements) = self.sealed_retirements.get() else {
-            return Ok(0);
-        };
-        let rows = {
-            let mut cursor = retirements.cursor.lock().await;
-            let after = cursor.as_ref().filter(|after| scope.accepts_cursor(after));
-            let page = retirements
-                .store
-                .due_sealed_retirements(scope, after, super::WORK_BATCH_SIZE)
-                .await?;
-            *cursor = page.next;
-            page.rows
-        };
-        drain_sealed_retirements(
-            rows,
-            async {
-                self.config
-                    .policy
-                    .current_sandbox_policy()
-                    .await
-                    .map(|policy| policy.retention_grace)
-                    .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))
-            },
-            |row, retention| async move {
-                let candidate = ScopedCandidate {
-                    id: row.sandbox_id.clone(),
-                    sandbox_id: row.sandbox_id,
-                    shard_id: row.shard_id,
-                    placement_revision: scope.placement_revision,
-                };
-                if !placement_accepts(routing, &candidate) {
-                    return Ok(None);
-                }
-                let Some(_slot) = self.scoped_inflight.reserve(&candidate.id) else {
-                    return Ok(None);
-                };
-                let effects = super::retirement::RetirementEffects {
-                    store: &retirements.store,
-                    now_ms,
-                    retention,
-                };
-                let plan = retire_sandbox_plan(
-                    &candidate.sandbox_id,
-                    &row.owner,
-                    &row.op_lease,
-                    row.needs_operator_seal,
-                );
-                execute_retire_sandbox(&effects, plan).await.map(Some)
-            },
-        )
-        .await
-    }
 }
-
-#[cfg(test)]
-mod paging_tests;
