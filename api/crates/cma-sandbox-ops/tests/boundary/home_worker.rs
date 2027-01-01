@@ -791,6 +791,7 @@ async fn cold_home_readiness_reads_clock_before_qualified_lease() {
 #[tokio::test]
 async fn cold_home_entry_keeps_the_selected_admission_order() {
     use std::{
+        collections::VecDeque,
         sync::{Arc, Mutex},
         time::{Duration, SystemTime},
     };
@@ -862,6 +863,8 @@ async fn cold_home_entry_keeps_the_selected_admission_order() {
         trace: Mutex<Vec<&'static str>>,
         context: OperationContext,
         adapter: ColdHomeEntryAdapter,
+        observations: Mutex<VecDeque<SandboxHome>>,
+        saved: Mutex<Vec<Option<SandboxHome>>>,
         placed: bool,
         marker: Result<bool, ColdHomePhaseError>,
         journaled: ColdHomeWrite,
@@ -1016,7 +1019,7 @@ async fn cold_home_entry_keeps_the_selected_admission_order() {
             _: bool,
         ) -> Result<Option<SandboxHome>, AdapterError> {
             self.trace.lock().unwrap().push("advance");
-            Ok(None)
+            Ok(self.observations.lock().unwrap().pop_front())
         }
 
         async fn store_clock(&self) -> Result<i64, SandboxStoreError> {
@@ -1031,8 +1034,12 @@ async fn cold_home_entry_keeps_the_selected_admission_order() {
             panic!("refused admission cannot read funding");
         }
 
-        async fn save_plain(&self, _: u64, _: &Sandbox) -> ColdHomeWrite {
+        async fn save_plain(&self, _: u64, parent: &Sandbox) -> ColdHomeWrite {
             self.trace.lock().unwrap().push("save");
+            self.saved
+                .lock()
+                .unwrap()
+                .push(parent.lifecycle.home.as_deref().cloned());
             ColdHomeWrite::Applied
         }
 
@@ -1157,6 +1164,8 @@ async fn cold_home_entry_keeps_the_selected_admission_order() {
             trace: Mutex::default(),
             context: context.clone(),
             adapter: ColdHomeEntryAdapter,
+            observations: Mutex::default(),
+            saved: Mutex::default(),
             placed,
             marker,
             journaled,
@@ -1165,6 +1174,70 @@ async fn cold_home_entry_keeps_the_selected_admission_order() {
         assert_eq!(bind_cold_runtime(&port, parent).await, outcome);
         assert_eq!(port.trace.into_inner().unwrap(), trace);
     }
+
+    let (mut parent, _) = super::runtime_authority_fixture();
+    parent.runtime = None;
+    parent.work.execution = Some(ProvisioningExecution::default());
+    let retained = super::home_retirement::attachment();
+    let claim = retained
+        .receipt
+        .native_authority
+        .as_ref()
+        .unwrap()
+        .claim
+        .clone();
+    let pending = SandboxHome {
+        request: retained.request,
+        receipt: None,
+        released: false,
+        native_pool: Some(Box::new(layer2_core::sandbox::SandboxNativePool {
+            request: claim.request.clone(),
+            claim: Some(claim),
+            cleaned: false,
+            cleanup: None,
+        })),
+    };
+    let mut bound = pending.clone();
+    bound.receipt = Some(retained.receipt);
+    let mut before_assignment = pending.clone();
+    before_assignment.native_pool.as_mut().unwrap().claim = None;
+    parent.lifecycle.home = Some(Box::new(before_assignment));
+    let port = Port {
+        trace: Mutex::default(),
+        context,
+        adapter: ColdHomeEntryAdapter,
+        observations: Mutex::new(VecDeque::from([pending.clone(), bound.clone()])),
+        saved: Mutex::default(),
+        placed: true,
+        marker: Ok(false),
+        journaled: StoreError,
+        plain: Applied,
+    };
+    assert_eq!(
+        bind_cold_runtime(&port, parent).await,
+        Err(CreateCredentialExpiry)
+    );
+    assert_eq!(
+        port.trace.into_inner().unwrap(),
+        [
+            "placement",
+            "marker",
+            "plain",
+            "context",
+            "execution",
+            "placement",
+            "advance",
+            "save",
+            "placement",
+            "advance",
+            "save",
+            "request"
+        ]
+    );
+    assert_eq!(
+        port.saved.into_inner().unwrap(),
+        [Some(pending), Some(bound)]
+    );
 }
 
 #[test]
