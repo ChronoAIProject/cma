@@ -121,7 +121,7 @@ pub fn pool_spec_fields_allowed(fields: PoolSpecFields<'_>) -> bool {
     }
     let has_whitespace = pool_image_uri_has_whitespace(fields.uri);
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         assert(pool_image_uri_whitespace_rule(fields.uri@, true) == has_whitespace);
     }
     !has_whitespace
