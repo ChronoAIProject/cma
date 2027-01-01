@@ -6,7 +6,7 @@ use cma_sandbox_adapter::{
 };
 
 impl PersistentHomeVolumes {
-    // formal: core — Delete only the exact scoped receipt and observed PVC incarnation. | cma_sandbox_adapter::home_delete_policy::home_delete_fence
+    // formal: core — Require the original scope and operation before reading the observed PVC for its deletion fence. | cma_sandbox_adapter::home_delete_policy::home_delete_authority
     pub(super) async fn delete_home_acknowledged(
         &self,
         original: &HomeProvisionReceipt,
