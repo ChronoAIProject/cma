@@ -45,7 +45,11 @@ pub fn checks_page_action() {
 
 pub fn checks_detail(body: &str) {
     let (prefix, suffix) = provider_detail_prefix(body);
-    proof { reveal_strlit("..."); reveal_strlit(""); }
+    proof {
+        reveal_strlit("...");
+        reveal_strlit("");
+        assert(body@.take(body@.len() as int) =~= body@);
+    }
     assert(prefix@.len() <= 300 && (forall|i: int| 0 <= i < prefix@.len() ==> #[trigger] prefix@[i] == body@[i]) // checks provider_detail_prefix_rule with provider_http::checks_detail in provider_http::provider_rejection_preserves_the_first_300_unicode_scalars
         && if body@.len() <= 300 { prefix@ == body@ && suffix@ == ""@ }
            else { prefix@.len() == 300 && suffix@ == "..."@ });

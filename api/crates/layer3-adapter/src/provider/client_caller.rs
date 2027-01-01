@@ -35,9 +35,12 @@ impl SandboxClient {
     // formal: blocked — Return the original configured finality reclaimer. | Tokio OnceCell and provider cleanup authority | Require cleanup_authority_allows before selecting the configured reclaimer. | provider::tests::deferred_cleanup_authority_gates_create_and_discovery_across_clones
     pub(crate) fn finality_reclaimer(&self) -> crate::Result<&BatchSandboxReclaimer> {
         self.require_cleanup_authority()?;
-        self.reclaimer.as_ref().ok_or_else(|| {
-            crate::AdapterError::Unsupported("fenced provider finality is not configured".into())
-        })
+        match cleanup_delete_route(self.reclaimer.as_ref(), ()) {
+            CleanupDeleteRoute::Fenced(reclaimer, ()) => Ok(reclaimer),
+            CleanupDeleteRoute::Unfenced(()) => Err(crate::AdapterError::Unsupported(
+                "fenced provider finality is not configured".into(),
+            )),
+        }
     }
     // formal: blocked — Construct the same public provider client. | Sandbox Adapter OpenSandboxHttp and reqwest | Preserve the original provider transport configuration and initially unset cleanup authority. | provider::tests::provider_client_never_places_its_key_in_the_base_url
     pub fn new(base_url: impl Into<String>, api_key: impl Into<String>) -> Self {
