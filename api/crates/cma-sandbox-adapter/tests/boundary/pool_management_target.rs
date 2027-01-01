@@ -23,6 +23,9 @@ use kube::{
 use serde_json::{json, Value};
 use tower::service_fn;
 
+#[path = "pool_management_zero.rs"]
+mod pool_management_zero;
+
 fn pool(uid: &str, version: &str, replicas: u32) -> DynamicObject {
     serde_json::from_value(json!({
         "apiVersion": "agents.x-k8s.io/v1alpha1",

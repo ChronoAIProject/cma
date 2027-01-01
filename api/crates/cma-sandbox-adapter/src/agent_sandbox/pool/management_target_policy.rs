@@ -107,3 +107,19 @@ pub fn bound_pool_read_result<T, P, E>(
 pub fn bound_surviving_pool_allowed(template_present: bool, markers: (bool, bool)) -> bool {
     template_present || pool_admission_is_open(markers.0, markers.1)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures bound_zero_live_pair_rule(pool, template, result)))]
+pub fn bound_zero_live_pair<P, T>(
+    pool: Option<(P, bool)>,
+    template: Option<(T, bool)>,
+) -> Option<(P, T)> {
+    match (pool, template) {
+        (Some((pool, false)), Some((template, false))) => Some((pool, template)),
+        _ => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures bound_zero_status_rule(same_binding, observed, desired, ready, result)))]
+pub fn bound_zero_status(same_binding: bool, observed: bool, desired: u32, ready: u32) -> bool {
+    same_binding && observed && desired == 0 && ready == 0
+}

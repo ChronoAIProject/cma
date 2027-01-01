@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy.rs
++++ b/src/agent_sandbox/pool/management_target_policy.rs
+@@ -116,3 +116,3 @@
+     match (pool, template) {
+-        (Some((pool, false)), Some((template, false))) => Some((pool, template)),
++        (Some((pool, false)), Some((template, _))) => Some((pool, template)),
+         _ => None,

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_target_policy_spec.rs
+@@ -113,3 +113,3 @@
+ ) -> bool {
+-    if pool is Some && template is Some && !pool.unwrap().1 && !template.unwrap().1 {
++    if pool is Some && template is Some && !pool.unwrap().1 {
+         result == Some((pool.unwrap().0, template.unwrap().0))

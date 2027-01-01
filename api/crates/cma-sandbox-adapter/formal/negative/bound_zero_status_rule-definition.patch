@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_target_policy_spec.rs
+@@ -127,3 +127,3 @@
+ ) -> bool {
+-    !result <==> !same_binding || !observed || desired != 0 || ready != 0
++    !result <==> !same_binding || !observed || ready != 0
+ }

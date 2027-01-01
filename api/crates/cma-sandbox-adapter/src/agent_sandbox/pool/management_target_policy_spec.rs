@@ -106,4 +106,26 @@ pub open spec fn bound_surviving_pool_rule(
     !result <==> !template_present && (markers.0 || markers.1)
 }
 
+pub open spec fn bound_zero_live_pair_rule<P, T>(
+    pool: Option<(P, bool)>,
+    template: Option<(T, bool)>,
+    result: Option<(P, T)>,
+) -> bool {
+    if pool is Some && template is Some && !pool.unwrap().1 && !template.unwrap().1 {
+        result == Some((pool.unwrap().0, template.unwrap().0))
+    } else {
+        result is None
+    }
+}
+
+pub open spec fn bound_zero_status_rule(
+    same_binding: bool,
+    observed: bool,
+    desired: u32,
+    ready: u32,
+    result: bool,
+) -> bool {
+    !result <==> !same_binding || !observed || desired != 0 || ready != 0
+}
+
 }

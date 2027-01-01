@@ -10,6 +10,9 @@
 //!   deletes any deployment-scoped static `cma-netpol-*` `NetworkPolicy`).
 use std::sync::Arc;
 
+use cma_sandbox_adapter::{
+    management_observation::read_live_pool_pair, management_target_policy::bound_zero_status,
+};
 use kube::api::{DeleteParams, PostParams, Preconditions, PropagationPolicy};
 use kube::ResourceExt;
 use tokio::sync::Notify;
@@ -140,25 +143,26 @@ impl NativePoolControlV2 for AgentSandboxPools {
         self.reflector.as_deref().map(PoolReflectorCache::changed)
     }
 
+    // formal: blocked — Confirm zero on the original live binding. | Kubernetes named reads, typed cached pool verification and complete binding equality | Preserve provider and verification errors. Require the same binding, current generation and both zero counts. | agent_sandbox::pool::v2_claim_tests::live_zero_confirmation_requires_the_current_generation_and_both_uids
     async fn confirm_bound_zero(&self, binding: &NativePoolBinding) -> Result<bool> {
-        let (pool, template) = tokio::try_join!(
-            self.pools.get_opt(&binding.name),
-            self.templates.get_opt(&binding.template_name),
+        let Some((pool, template)) = read_live_pool_pair(
+            &self.pools,
+            &self.templates,
+            &binding.name,
+            &binding.template_name,
         )
-        .map_err(api_error)?;
-        let (Some(pool), Some(template)) = (pool, template) else {
+        .await
+        .map_err(api_error)?
+        else {
             return Ok(false);
         };
-        if pool.metadata.deletion_timestamp.is_some()
-            || template.metadata.deletion_timestamp.is_some()
-        {
-            return Ok(false);
-        }
         let status = super::discovery::verify_cached_pool(&self.config, &pool, Some(&template))?;
-        Ok(status.binding == *binding
-            && status.observed
-            && status.desired_replicas == 0
-            && status.ready_replicas == 0)
+        Ok(bound_zero_status(
+            status.binding == *binding,
+            status.observed,
+            status.desired_replicas,
+            status.ready_replicas,
+        ))
     }
 
     async fn reconcile_pool_target_v2(

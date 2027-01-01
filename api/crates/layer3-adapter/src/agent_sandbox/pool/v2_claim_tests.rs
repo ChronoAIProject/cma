@@ -1561,6 +1561,41 @@ async fn live_zero_confirmation_requires_the_current_generation_and_both_uids() 
     assert!(!f.client.confirm_bound_zero(&binding).await.unwrap());
     publish(0, true);
     assert!(f.client.confirm_bound_zero(&binding).await.unwrap());
+
+    f.edit("sandboxwarmpools", &binding.name, |row| {
+        row["spec"]["replicas"] = json!(1);
+    });
+    assert!(!f.client.confirm_bound_zero(&binding).await.unwrap());
+    f.edit("sandboxwarmpools", &binding.name, |row| {
+        row["spec"]["replicas"] = json!(0);
+    });
+    for (resource, name) in [
+        ("sandboxwarmpools", binding.name.as_str()),
+        ("sandboxtemplates", binding.template_name.as_str()),
+    ] {
+        f.edit(resource, name, |row| {
+            row["metadata"]["deletionTimestamp"] = json!("2026-01-01T00:00:00Z");
+        });
+        assert!(!f.client.confirm_bound_zero(&binding).await.unwrap());
+        f.edit(resource, name, |row| {
+            row["metadata"]
+                .as_object_mut()
+                .unwrap()
+                .remove("deletionTimestamp");
+        });
+    }
+    assert!(f.client.confirm_bound_zero(&binding).await.unwrap());
+
+    let mut changed_spec = binding.clone();
+    changed_spec.spec.memory_mib += 1;
+    assert!(!f.client.confirm_bound_zero(&changed_spec).await.unwrap());
+    let mut changed_policy = binding.clone();
+    changed_policy.pod_policy.service_account.push_str("-different");
+    assert!(!f.client.confirm_bound_zero(&changed_policy).await.unwrap());
+    let mut changed_digest = binding.clone();
+    changed_digest.config_sha256.push('0');
+    assert!(!f.client.confirm_bound_zero(&changed_digest).await.unwrap());
+
     let mut replaced = binding.clone();
     replaced.template_uid.push_str("-different");
     assert!(!f.client.confirm_bound_zero(&replaced).await.unwrap());

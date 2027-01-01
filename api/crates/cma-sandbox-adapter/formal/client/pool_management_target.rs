@@ -99,4 +99,22 @@ pub fn surviving_pool_respects_both_retirement_markers_when_template_is_absent()
     assert(original_pair && open && !retiring && !cold_retiring); // checks bound_surviving_pool_rule with pool_management_target::surviving_pool_respects_both_retirement_markers_when_template_is_absent in pool_management_target::bound_pool_read_checks_original_identity_and_error_order
 }
 
+pub fn bound_zero_requires_both_original_live_objects() {
+    let both = bound_zero_live_pair(Some((41u32, false)), Some((73u32, false)));
+    let pool_missing = bound_zero_live_pair::<u32, u32>(None, Some((73u32, false)));
+    let template_missing = bound_zero_live_pair::<u32, u32>(Some((41u32, false)), None);
+    let pool_deleting = bound_zero_live_pair(Some((41u32, true)), Some((73u32, false)));
+    let template_deleting = bound_zero_live_pair(Some((41u32, false)), Some((73u32, true)));
+    assert(both == Some((41, 73)) && pool_missing == None && template_missing == None && pool_deleting == None && template_deleting == None); // checks bound_zero_live_pair_rule with pool_management_target::bound_zero_requires_both_original_live_objects in pool_management_target::pool_management_zero::bound_zero_reads_keep_the_original_objects_and_provider_error
+}
+
+pub fn bound_zero_requires_the_current_binding_and_both_zero_counts() {
+    let zero = bound_zero_status(true, true, 0, 0);
+    let replaced = bound_zero_status(false, true, 0, 0);
+    let stale = bound_zero_status(true, false, 0, 0);
+    let desired = bound_zero_status(true, true, 1, 0);
+    let ready = bound_zero_status(true, true, 0, 1);
+    assert(zero && !replaced && !stale && !desired && !ready); // checks bound_zero_status_rule with pool_management_target::bound_zero_requires_the_current_binding_and_both_zero_counts in pool_management_target::pool_management_zero::bound_zero_checks_the_current_binding_and_replica_counts
+}
+
 }

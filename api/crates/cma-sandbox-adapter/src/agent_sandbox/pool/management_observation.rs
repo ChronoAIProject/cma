@@ -10,7 +10,7 @@ use super::{
     management_target::pool_retirement_markers,
     management_target_policy::{
         bound_pool_read_result, bound_pool_spec_result, bound_surviving_pool_allowed,
-        pool_create_readback, pool_target_uid_matches, BoundPoolSpecError,
+        bound_zero_live_pair, pool_create_readback, pool_target_uid_matches, BoundPoolSpecError,
     },
     model_verify::{verify, verify_identity, verify_spec, PoolVerificationError},
 };
@@ -143,4 +143,25 @@ pub async fn read_bound_pool_definitions<E>(
         template: observed_template,
         pool,
     })
+}
+
+// formal: blocked — Read the two named objects before confirming bound zero. | Kubernetes named GET via tokio::try_join, retaining the original provider error | Pass through both original reply objects only while both are present and live. | pool_management_target::pool_management_zero::bound_zero_reads_keep_the_original_objects_and_provider_error
+pub async fn read_live_pool_pair(
+    pools: &Api<DynamicObject>,
+    templates: &Api<DynamicObject>,
+    pool_name: &str,
+    template_name: &str,
+) -> Result<Option<(DynamicObject, DynamicObject)>, kube::Error> {
+    let (pool, template) =
+        tokio::try_join!(pools.get_opt(pool_name), templates.get_opt(template_name))?;
+    Ok(bound_zero_live_pair(
+        pool.map(|pool| {
+            let deleting = pool.metadata.deletion_timestamp.is_some();
+            (pool, deleting)
+        }),
+        template.map(|template| {
+            let deleting = template.metadata.deletion_timestamp.is_some();
+            (template, deleting)
+        }),
+    ))
 }
