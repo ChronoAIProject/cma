@@ -46,3 +46,24 @@ fn retained_locator_keeps_exact_original_refusals() {
     let other_call = locator(1,json!({}));
     assert_eq!(inbound::restore_locator(&permission_id(&other_call),&other_call,"session").err(),Some(Scope));
 }
+
+#[test]
+fn legacy_permission_reply_preserves_first_preferred_original_option() {
+    use agent_client_protocol_schema::v1::{PermissionOption, PermissionOptionId, PermissionOptionKind::*};
+    use cma_sandbox_contract::conversation::PermissionDecision::*;
+    let option = |id: &str, kind| PermissionOption::new(PermissionOptionId::new(id), String::new(), kind);
+    let options = [
+        option("always",AllowAlways), option("denied",RejectAlways),
+        option("first-once",AllowOnce), option("second-once",AllowOnce),
+        option("first-deny",RejectOnce), option("second-deny",RejectOnce),
+    ];
+    assert_eq!(inbound::outcome_for(Allow,&options),json!({"outcome":"selected","optionId":"first-once"}));
+    assert_eq!(inbound::outcome_for(Deny,&options),json!({"outcome":"selected","optionId":"first-deny"}));
+    assert_eq!(inbound::outcome_for(Abort,&options),json!({"outcome":"cancelled"}));
+    assert_eq!(inbound::outcome_for(Allow,&options[..2]),json!({"outcome":"selected","optionId":"always"}));
+    assert_eq!(inbound::outcome_for(Deny,&options[..2]),json!({"outcome":"selected","optionId":"denied"}));
+    assert_eq!(inbound::outcome_for(Allow,&options[4..]),json!({"outcome":"cancelled"}));
+    let mut many=vec![option("other",RejectOnce);129];
+    many.extend([option("fallback",AllowAlways),option("late-preferred",AllowOnce)]);
+    assert_eq!(inbound::outcome_for(Allow,&many),json!({"outcome":"selected","optionId":"late-preferred"}));
+}

@@ -39,4 +39,18 @@ pub open spec fn locator_allowed_rule(scope: bool, call_valid: Option<bool>, res
     result <==> scope && call_valid == Some(true)
 }
 
+pub open spec fn legacy_permission_preferences_rule(
+    decision: LegacyPermissionDecision, result: Option<(LegacyPermissionKind, LegacyPermissionKind)>,
+) -> bool {
+    result == match decision {
+        LegacyPermissionDecision::Allow => Some((LegacyPermissionKind::AllowOnce, LegacyPermissionKind::AllowAlways)),
+        LegacyPermissionDecision::Deny => Some((LegacyPermissionKind::RejectOnce, LegacyPermissionKind::RejectAlways)),
+        LegacyPermissionDecision::Abort => None,
+    }
+}
+
+pub open spec fn legacy_permission_answer_rule<T>(first: Option<&T>, second: Option<&T>, result: Option<&T>) -> bool {
+    result == if first is Some { first } else { second }
+}
+
 }

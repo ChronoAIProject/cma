@@ -1,7 +1,8 @@
 //! Observe inbound ACP message headers and preserve the original retained permission.
 use super::acp_inbound_policy::{
     inbound_method, inbound_response, inbound_terminal, locator_allowed, locator_identity,
-    locator_scope, InboundMethod,
+    locator_scope, InboundMethod, legacy_permission_preferences, legacy_permission_answer,
+    LegacyPermissionDecision, LegacyPermissionKind,
 };
 use agent_client_protocol_schema::v1::{PermissionOption, PermissionOptionKind};
 use cma_runtime_wire::hosted::acp_inbound::{
@@ -69,29 +70,34 @@ pub fn restore_locator(id: &str, locator: &PermissionLocator, session: &str) -> 
     })
 }
 
-// formal: open — Qualify first preferred matching choice over the full original option slice.
-pub fn outcome_for(
-    decision: PermissionDecision,
-    options: &[PermissionOption],
-) -> Value {
-    let wanted: &[PermissionOptionKind] = match decision {
-        PermissionDecision::Allow => &[
-            PermissionOptionKind::AllowOnce,
-            PermissionOptionKind::AllowAlways,
-        ],
-        PermissionDecision::Deny => &[
-            PermissionOptionKind::RejectOnce,
-            PermissionOptionKind::RejectAlways,
-        ],
-        PermissionDecision::Abort => &[],
+// formal: blocked — Select the first original option of the preferred kind before considering the fallback. | ACP schema option projection, slice iterator and Serde JSON | Visit the original unbounded slice for each checked kind in order; preserve the first match, no copies or extra option allocation. | acp_inbound_policy::legacy_permission_reply_preserves_first_preferred_original_option
+pub fn outcome_for(decision: PermissionDecision, options: &[PermissionOption]) -> Value {
+    let decision = match decision {
+        PermissionDecision::Allow => LegacyPermissionDecision::Allow,
+        PermissionDecision::Deny => LegacyPermissionDecision::Deny,
+        PermissionDecision::Abort => LegacyPermissionDecision::Abort,
     };
-    for kind in wanted {
-        if let Some(option) = options.iter().find(|option| &option.kind == kind) {
-            return serde_json::json!({
-                "outcome": "selected",
-                "optionId": option.option_id.0.to_string(),
-            });
-        }
+    let first_and_second = legacy_permission_preferences(decision);
+    let original_kind = |kind| match kind {
+        LegacyPermissionKind::AllowOnce => PermissionOptionKind::AllowOnce,
+        LegacyPermissionKind::AllowAlways => PermissionOptionKind::AllowAlways,
+        LegacyPermissionKind::RejectOnce => PermissionOptionKind::RejectOnce,
+        LegacyPermissionKind::RejectAlways => PermissionOptionKind::RejectAlways,
+    };
+    let selected = first_and_second.and_then(|(first, second)| {
+        let first = options.iter().find(|option| option.kind == original_kind(first));
+        let second = if first.is_none() {
+            options.iter().find(|option| option.kind == original_kind(second))
+        } else {
+            None
+        };
+        legacy_permission_answer(first, second)
+    });
+    match selected {
+        Some(option) => serde_json::json!({
+            "outcome": "selected",
+            "optionId": option.option_id.0.to_string(),
+        }),
+        None => serde_json::json!({ "outcome": "cancelled" }),
     }
-    serde_json::json!({ "outcome": "cancelled" })
 }

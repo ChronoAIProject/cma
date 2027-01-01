@@ -68,4 +68,24 @@ pub fn valid_locator(scope: bool, call: Option<bool>) {
     assert(result == (scope && call == Some(true)) && !foreign && !malformed && valid); // checks locator_allowed_rule with acp_inbound_policy::valid_locator in acp_inbound_policy::retained_locator_keeps_exact_original_refusals
 }
 
+pub fn preferences(decision: LegacyPermissionDecision) {
+    use LegacyPermissionDecision::*;
+    use LegacyPermissionKind::*;
+    let result = legacy_permission_preferences(decision);
+    let allow = legacy_permission_preferences(Allow);
+    let deny = legacy_permission_preferences(Deny);
+    let abort = legacy_permission_preferences(Abort);
+    assert(result == (match decision { Allow => Some((AllowOnce, AllowAlways)), Deny => Some((RejectOnce, RejectAlways)), Abort => None }) && allow == Some((AllowOnce,AllowAlways)) && deny == Some((RejectOnce,RejectAlways)) && abort is None); // checks legacy_permission_preferences_rule with acp_inbound_policy::preferences in acp_inbound_policy::legacy_permission_reply_preserves_first_preferred_original_option
+}
+
+pub fn chosen<T>(first: Option<&T>, second: Option<&T>) {
+    let result = legacy_permission_answer(first,second);
+    let a=11u64;
+    let b=12u64;
+    let preferred = legacy_permission_answer(Some(&a),Some(&b));
+    let fallback = legacy_permission_answer(None,Some(&b));
+    let absent = legacy_permission_answer::<u64>(None,None);
+    assert(result == (if first is Some { first } else { second }) && preferred == Some(&a) && fallback == Some(&b) && absent is None); // checks legacy_permission_answer_rule with acp_inbound_policy::chosen in acp_inbound_policy::legacy_permission_reply_preserves_first_preferred_original_option
+}
+
 }

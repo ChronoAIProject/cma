@@ -65,3 +65,29 @@ pub fn locator_scope(version: u8, expected_version: u8, session: &str, expected_
 pub fn locator_allowed(scope: bool, call_valid: Option<bool>) -> bool {
     scope && matches!(call_valid, Some(true))
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LegacyPermissionDecision { Allow, Deny, Abort }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LegacyPermissionKind { AllowOnce, AllowAlways, RejectOnce, RejectAlways }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_permission_preferences_rule(decision, result)))]
+pub fn legacy_permission_preferences(decision: LegacyPermissionDecision) -> Option<(LegacyPermissionKind, LegacyPermissionKind)> {
+    use LegacyPermissionKind::*;
+    match decision {
+        LegacyPermissionDecision::Allow => Some((AllowOnce, AllowAlways)),
+        LegacyPermissionDecision::Deny => Some((RejectOnce, RejectAlways)),
+        LegacyPermissionDecision::Abort => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_permission_answer_rule(first, second, result)))]
+pub fn legacy_permission_answer<'a, T>(first: Option<&'a T>, second: Option<&'a T>) -> Option<&'a T> {
+    match first {
+        Some(value) => Some(value),
+        None => second,
+    }
+}
