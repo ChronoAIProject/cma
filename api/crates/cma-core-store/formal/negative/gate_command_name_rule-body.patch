@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_control/rules.rs
++++ b/src/agent_log_segments/writer_control/rules.rs
+@@ -79,3 +79,3 @@
+     if argument == "agent_log_segments_v1" {
+-        Some(GateName::Segments)
++        Some(GateName::CapacityRecovery)
+     } else if argument == "agent_log_capacity_recovery_v1" {

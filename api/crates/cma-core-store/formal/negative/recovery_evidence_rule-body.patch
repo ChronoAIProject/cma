@@ -1,0 +1,11 @@
+--- a/src/sandbox_storage/unpublished_recovery_admission/rules.rs
++++ b/src/sandbox_storage/unpublished_recovery_admission/rules.rs
+@@ -23,6 +23,6 @@
+     match (runtime, claim, generation) {
+-        (Some(runtime), Some(claim), Some(generation)) => Some(RecoveryEvidence {
++        (Some(runtime), Some(claim), Some(_)) => Some(RecoveryEvidence {
+             runtime,
+             claim,
+-            generation,
++            generation: 0,
+         }),

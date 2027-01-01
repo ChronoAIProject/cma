@@ -1,0 +1,7 @@
+--- a/src/stale_turns/settlement/rules.rs
++++ b/src/stale_turns/settlement/rules.rs
+@@ -51,3 +51,3 @@
+     } = source;
+-    same_values(command) && !has_receipt && !is_sealed
++    same_values(command) && !has_receipt
+ }

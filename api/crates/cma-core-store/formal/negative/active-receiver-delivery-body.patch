@@ -1,0 +1,7 @@
+--- a/src/work_schema/active_receiver/rules.rs
++++ b/src/work_schema/active_receiver/rules.rs
+@@ -197,3 +197,3 @@
+         reasons: [
+-            DeliveryReason::RevokeDebt,
++            DeliveryReason::GenerationFloor,
+             DeliveryReason::IssuedBefore {

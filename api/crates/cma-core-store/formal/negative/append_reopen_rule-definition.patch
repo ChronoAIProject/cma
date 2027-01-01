@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/legacy_append/rules_spec.rs
++++ b/src/agent_log_storage/legacy_append/rules_spec.rs
+@@ -67,3 +67,3 @@
+ pub open spec fn append_reopen_rule(retained: (u64, usize), limits: (u64, usize), room: bool) -> bool {
+-    room == (retained.0 + 64 <= limits.0 && retained.1 + 524_288 <= limits.1)
++    room == (retained.0 + 64 <= limits.0 && retained.1 <= limits.1)
+ }

@@ -1,0 +1,7 @@
+--- a/src/snapshot_sandbox_read/rules_spec.rs
++++ b/src/snapshot_sandbox_read/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn snapshot_batch_rule(snapshot: bool, batched: bool, result: bool) -> bool {
+-    &&& (result ==> snapshot)
++    &&& (result ==> snapshot || batched)
+     &&& (result ==> batched)

@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/audit/rules.rs
++++ b/src/agent_log_storage/inactivity/audit/rules.rs
+@@ -114,3 +114,3 @@
+ pub fn permits_audit(head: u64, maximum: u64) -> bool {
+-    head != 0 && head <= maximum
++    head <= maximum
+ }

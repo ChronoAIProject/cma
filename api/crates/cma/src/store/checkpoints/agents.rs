@@ -1,11 +1,12 @@
 use crate::store::agent_log_telemetry::ScanCaller;
+use crate::store::agents::read_agent;
+use crate::store::mongo_read_telemetry::Read;
 use layer2_core::sandbox::store::{validate_checkpoint_mutation, SandboxCheckpointMutation};
 use layer2_core::sandbox::Sandbox;
 
 use super::super::agent_capacity_recovery::source::{capture_segmented, fence_agent};
 use super::super::agent_log::scan_complete_log_with_session;
 use super::super::agent_log_integrity::TransactionLogError;
-use super::super::lifecycle_execution::load_sandbox_agents;
 use super::super::sandbox_mongo::MongoSandboxStore;
 use super::PublishError;
 use crate::store::{
@@ -26,7 +27,9 @@ pub(super) async fn validate_and_fence_scoped(
     let mut rows = Vec::with_capacity(agents.len());
     for agent in agents {
         let through = if agent.status.is_live() {
-            capture_transaction(store, &agent, scope).await?.through()
+            capture_transaction(store.logs(), &agent, scope)
+                .await?
+                .through()
         } else {
             agent.conversation.last_seq
         };
@@ -63,7 +66,10 @@ pub(super) async fn validate_and_fence(
         // export receipt. Current live logs belong to the next snapshot.
         return validate_checkpoint_mutation(current, &[], mutation).map_err(PublishError::Domain);
     }
-    let agents = load_sandbox_agents(store, &current.id, session).await?;
+    let agents = store
+        .core()
+        .load_sandbox_agents(&current.id, session, Read::find, read_agent)
+        .await?;
     let mut rows = Vec::with_capacity(agents.len());
     for agent in agents {
         let last_seq = if agent.status.is_live() {

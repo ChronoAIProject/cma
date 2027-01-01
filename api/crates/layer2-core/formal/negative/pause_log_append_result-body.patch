@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_logs.rs
++++ b/src/sandbox/store/memory/transactions/pause_logs.rs
+@@ -41,3 +41,3 @@
+     Some(PauseLogAppend {
+-        last_sequence,
++        last_sequence: stored,
+         entries,

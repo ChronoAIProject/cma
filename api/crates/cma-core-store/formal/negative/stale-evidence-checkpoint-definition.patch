@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules_spec.rs
++++ b/src/stale_turns/evidence/rules_spec.rs
+@@ -98,3 +98,3 @@
+ ) -> bool {
+-    hold == match checkpoint {
++    hold is Some ==> hold == match checkpoint {
+         Some(retained) => if retained.matches_agent && (retained.assembling ==> for_terminal && retained.sealed) {

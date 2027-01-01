@@ -1,0 +1,6 @@
+--- a/src/workspace_numbered_renewal/rules_spec.rs
++++ b/src/workspace_numbered_renewal/rules_spec.rs
+@@ -30,3 +30,2 @@
+     &&& fields.expiry@ == "$op_lease.lease_until_ms"@
+-    &&& fields.clock@ == "$$NOW"@
+ }

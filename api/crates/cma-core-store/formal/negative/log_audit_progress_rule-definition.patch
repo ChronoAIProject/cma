@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/audit/rules_spec.rs
++++ b/src/agent_log_storage/inactivity/audit/rules_spec.rs
+@@ -35,3 +35,3 @@
+         revision: stored.revision, head: stored.head, through: stored.through, bytes: stored.bytes,
+-        lineage_matches: stored.lineage@ == lineage, zero_tail: legacy_zero_digest(stored.tail@),
++        lineage_matches: true, zero_tail: legacy_zero_digest(stored.tail@),
+         certified: stored.state is Certified,

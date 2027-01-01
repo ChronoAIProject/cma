@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_cascade/rules_spec.rs
++++ b/src/workspace_removal_cascade/rules_spec.rs
+@@ -125,3 +125,3 @@
+     &&& (control is Delete <==> (parent is Active && child is Deleting) || (!begun && selected == Some(MajorOpKind::DeleteAgent)))
+-    &&& (control is Nothing <==> !begun && selected is None)
++    &&& (control is Nothing ==> !begun && selected is None)
+ }

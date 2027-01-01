@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/sandbox_records/rules.rs
++++ b/src/sandbox_storage/sandbox_records/rules.rs
+@@ -122,3 +122,3 @@
+ pub fn admitted_profile_agrees(named: bool, valid: bool, digest: bool) -> bool {
+-    named && valid && digest
++    named && (valid || digest)
+ }

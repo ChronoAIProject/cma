@@ -1,0 +1,7 @@
+--- a/src/work_schema/active_receiver/rules.rs
++++ b/src/work_schema/active_receiver/rules.rs
+@@ -122,3 +122,3 @@
+ pub fn grant_is_fresh(expires_at_ms: i64, server_now_ms: i64, term_ms: i64) -> bool {
+-    expires_at_ms as i128 - server_now_ms as i128 > (term_ms / 2) as i128
++    expires_at_ms as i128 - server_now_ms as i128 >= (term_ms / 2) as i128
+ }

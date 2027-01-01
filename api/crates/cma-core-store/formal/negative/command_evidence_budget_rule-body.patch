@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/command_evidence/rules.rs
++++ b/src/agent_log_segments/command_evidence/rules.rs
+@@ -225,3 +225,3 @@
+     let total = retained.checked_add(size)?;
+-    if total <= limit {
++    if retained <= limit {
+         Some(total)

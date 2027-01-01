@@ -5,6 +5,8 @@ use super::super::lifecycle_command::memory_lifecycle_lease_at;
 use super::*;
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 
+pub(super) mod pause_parking;
+
 #[async_trait]
 impl SandboxTransactionStore for InMemorySandboxStore {
     async fn admit_operator_retirement(
@@ -247,7 +249,13 @@ impl InMemorySandboxStore {
                     expected_revision,
                     *sandbox
                 )?;
-                append_sandbox_event(&mut candidate, &id, event_at, event)?;
+                let previous = state
+                    .sandboxes
+                    .get(&id)
+                    .ok_or(SandboxStoreError::NotFound)?;
+                pause_parking::record_cancellation(&mut candidate, previous, &event)?;
+                append_sandbox_event(&mut candidate, &id, event_at.clone(), event)?;
+                pause_parking::stage_admission(&mut candidate, previous, &event_at)?;
                 if let Some(proof) = command_revival {
                     proof
                         .require_current()
@@ -289,7 +297,7 @@ fn require_current(state: &State, expected: &Sandbox) -> Result<(), SandboxStore
     }
 }
 
-fn store_clock_ms() -> Result<i64, SandboxStoreError> {
+pub(super) fn store_clock_ms() -> Result<i64, SandboxStoreError> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()

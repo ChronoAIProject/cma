@@ -1,0 +1,7 @@
+--- a/src/snapshot_batch_page/rules.rs
++++ b/src/snapshot_batch_page/rules.rs
+@@ -30,3 +30,3 @@
+     } else {
+-        Some(count as u32 * 16 + 64)
++        Some(count as u32 * 16 + 63)
+     }

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/agent_records/rules_spec.rs
++++ b/src/sandbox_storage/agent_records/rules_spec.rs
+@@ -102,3 +102,3 @@
+ pub open spec fn agent_row_rule(columns: AgentRowColumns, agrees: bool) -> bool {
+-    agrees <==> {
++    agrees ==> {
+         &&& columns.texts

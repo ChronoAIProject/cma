@@ -9,7 +9,16 @@ use serde_json::Value;
 #[cfg(test)]
 use mongodb::bson::doc;
 
-use super::agent_log_segments::{audit, command as gate, schema, writer_control};
+use super::agent_log_segments::{
+    audit, schema,
+    writer_control::{self, command as gate},
+    writer_gate::GateName,
+};
+
+struct GateCommand {
+    name: GateName,
+    action: writer_control::Action,
+}
 
 // Application binding for migration-owned collection names.
 mod authority {
@@ -75,13 +84,13 @@ mod parse {
     use cma_ops::segment_operator_parse::{self, SegmentAuditCommand, SegmentGateStatus};
     use cma_ops::segment_operator_parse_rules::SegmentOperation;
 
-    use super::{gate, writer_control, Result};
+    use super::{gate, writer_control, GateCommand, Result};
     use crate::store::agent_log_segments::audit_command;
     pub(super) use cma_ops::segment_operator_execution_rules::OperatorAuditAction as AuditAction;
 
-    pub(super) type Operation = SegmentOperation<gate::Command, AuditAction>;
+    pub(super) type Operation = SegmentOperation<GateCommand, AuditAction>;
 
-    impl SegmentGateStatus for gate::Command {
+    impl SegmentGateStatus for GateCommand {
         // formal: no decision — Observe whether the parsed Gate action carries its original Status tag.
         fn is_status(&self) -> bool {
             matches!(self.action, writer_control::Action::Status)
@@ -99,15 +108,22 @@ mod parse {
 
     // formal: no decision — Bind the original Gate and Audit parsers to the Ops argument dispatcher.
     pub(super) fn operation(arguments: &[String]) -> Result<Operation> {
-        segment_operator_parse::operation(arguments, gate::parse, |values| {
-            let command = audit_command::parse(values)?;
-            let action = observed_audit_action(command.action);
-            Ok(SegmentAuditCommand {
-                action,
-                agent: command.agent_id,
-                id: command.audit_id,
-            })
-        })
+        segment_operator_parse::operation(
+            arguments,
+            |values| {
+                let gate::Command { name, action } = gate::parse(values)?;
+                Ok(GateCommand { name, action })
+            },
+            |values| {
+                let command = audit_command::parse(values)?;
+                let action = observed_audit_action(command.action);
+                Ok(SegmentAuditCommand {
+                    action,
+                    agent: command.agent_id,
+                    id: command.audit_id,
+                })
+            },
+        )
     }
 }
 #[cfg(test)]
@@ -149,7 +165,7 @@ struct Application;
 
 #[async_trait::async_trait]
 impl SegmentOperatorBackend for Application {
-    type Gate = gate::Command;
+    type Gate = GateCommand;
 
     // formal: no decision — Forward the original argument slice to the paired owner parsers.
     fn parse(&self, arguments: &[String]) -> Result<parse::Operation> {

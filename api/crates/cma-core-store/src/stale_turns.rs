@@ -3,11 +3,13 @@
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::bson::{Bson, Document};
 
+pub mod evidence;
 pub mod progress;
 pub mod proof_budget;
 #[doc(hidden)]
 pub mod rules;
 pub mod scan;
+pub mod settlement;
 
 use rules::{positive_number, scan_failure_name, ScanFailure};
 

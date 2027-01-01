@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/command_evidence/rules.rs
++++ b/src/agent_log_segments/command_evidence/rules.rs
+@@ -292,3 +292,3 @@
+         if found[index] != requested[index] {
+-            return false;
++            return true;
+         }

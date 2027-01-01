@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/checkpoint/rules.rs
++++ b/src/agent_log_segments/conversation/checkpoint/rules.rs
+@@ -148,3 +148,3 @@
+     } = work;
+-    same_values(checkpoint) && (mutation || (appended == 0 && !closes_turn))
++    same_values(checkpoint) && (mutation || appended == 0)
+ }

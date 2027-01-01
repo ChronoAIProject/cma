@@ -4,18 +4,6 @@ use layer3_adapter::{RuntimeStatus, RuntimeStatusRequest};
 
 use super::{RuntimeBinding, Sandbox, SandboxModelError};
 
-impl RuntimeBinding {
-    pub fn valid_boot_id(&self) -> bool {
-        self.boot_id.as_ref().is_none_or(|boot| {
-            self.provision_generation.is_some()
-                && boot.len() == 32
-                && boot
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        })
-    }
-}
-
 impl Sandbox {
     /// Refuse foreign observations; false identifies a replaced supervisor.
     pub fn runtime_process_matches(

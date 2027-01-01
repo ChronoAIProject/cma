@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/rules.rs
++++ b/src/agent_log_segments/audit/rules.rs
+@@ -251,3 +251,3 @@
+     match fact {
+-        Some(fact) => fact.sequence == owner && fact.consumed_by.is_none() && owner < entry,
++        Some(fact) => fact.sequence == owner && fact.consumed_by.is_none() && owner <= entry,
+         None => false,
