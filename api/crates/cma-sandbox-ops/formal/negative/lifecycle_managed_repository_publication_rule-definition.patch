@@ -1,0 +1,7 @@
+--- a/src/lifecycle_managed_repository_rules_spec.rs
++++ b/src/lifecycle_managed_repository_rules_spec.rs
+@@ -185,3 +185,3 @@
+                 ==> #[trigger] publication.commit@[j] == canonical_commit_byte(proof.commit.spec_bytes()[j]))
+-            && repository_setup_rule(task, desktop, publication.setup)
++            && (desktop || repository_setup_rule(task, desktop, publication.setup))
+             && match publication.binding {

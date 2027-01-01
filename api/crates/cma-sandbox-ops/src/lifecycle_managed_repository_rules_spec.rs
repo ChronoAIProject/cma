@@ -1,3 +1,5 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+
 verus! {
 
 pub open spec fn lifecycle_managed_repository_matches_rule(
@@ -157,6 +159,35 @@ pub open spec fn lifecycle_legacy_repository_response_rule(
             match observation {
                 LifecycleAuthoringResolution::Resolved(commit) => !valid_repository_commit(commit@),
                 _ => !(observation is RepositoryNotFound || observation is ReferenceNotFound),
+            },
+    }
+}
+
+
+pub open spec fn repository_setup_rule(task: bool, desktop: bool, setup: LifecycleRepositorySetup) -> bool {
+    match setup {
+        LifecycleRepositorySetup::OriginalTask => task,
+        LifecycleRepositorySetup::RepositoryReady => !task && !desktop,
+        LifecycleRepositorySetup::RepositoryAndDesktopReady => !task && desktop,
+    }
+}
+
+pub open spec fn lifecycle_managed_repository_publication_rule(
+    proof: LifecycleRepositoryProof, retained: Option<LifecycleRepositoryConnection>,
+    task: bool, desktop: bool, result: Option<LifecycleRepositoryPublication>,
+) -> bool {
+    match result {
+        None => !valid_repository_commit(proof.commit.spec_bytes()),
+        Some(publication) =>
+            valid_repository_commit(proof.commit.spec_bytes())
+            && publication.commit@.len() == proof.commit.spec_bytes().len()
+            && (forall|j: int| 0 <= j < publication.commit@.len()
+                ==> #[trigger] publication.commit@[j] == canonical_commit_byte(proof.commit.spec_bytes()[j]))
+            && repository_setup_rule(task, desktop, publication.setup)
+            && match publication.binding {
+                LifecycleRepositoryPinAction::Keep(binding) => retained == Some(binding),
+                LifecycleRepositoryPinAction::Record(binding) => retained.is_none()
+                    && (binding.connection, binding.repository) == (proof.connection, proof.repository),
             },
     }
 }

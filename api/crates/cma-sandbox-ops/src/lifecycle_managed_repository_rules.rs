@@ -342,3 +342,63 @@ pub fn lifecycle_legacy_repository_response(
         | Seen::SkillsAuthorizationRequired => Err(Refusal::VerificationUnavailable),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LifecycleRepositoryConnection<'a> {
+    pub connection: &'a str,
+    pub repository: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LifecycleRepositoryPinAction<'a> {
+    Keep(LifecycleRepositoryConnection<'a>),
+    Record(LifecycleRepositoryConnection<'a>),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LifecycleRepositorySetup {
+    OriginalTask,
+    RepositoryReady,
+    RepositoryAndDesktopReady,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct LifecycleRepositoryPublication<'a> {
+    pub commit: Vec<u8>,
+    pub binding: LifecycleRepositoryPinAction<'a>,
+    pub setup: LifecycleRepositorySetup,
+}
+
+// Rule — Publish only a normalized verified commit. Preserve any retained
+// connection and use a setup message only when the original request has no task.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_managed_repository_publication_rule(proof, retained, task, desktop, result)))]
+pub fn lifecycle_managed_repository_publication<'a>(
+    proof: LifecycleRepositoryProof<'a>,
+    retained: Option<LifecycleRepositoryConnection<'a>>,
+    task: bool,
+    desktop: bool,
+) -> Option<LifecycleRepositoryPublication<'a>> {
+    let Some(commit) = lifecycle_normalized_commit(proof.commit.as_bytes()) else {
+        return None;
+    };
+    let binding = match retained {
+        Some(binding) => LifecycleRepositoryPinAction::Keep(binding),
+        None => LifecycleRepositoryPinAction::Record(LifecycleRepositoryConnection {
+            connection: proof.connection,
+            repository: proof.repository,
+        }),
+    };
+    let setup = match (task, desktop) {
+        (true, _) => LifecycleRepositorySetup::OriginalTask,
+        (false, true) => LifecycleRepositorySetup::RepositoryAndDesktopReady,
+        (false, false) => LifecycleRepositorySetup::RepositoryReady,
+    };
+    Some(LifecycleRepositoryPublication {
+        commit,
+        binding,
+        setup,
+    })
+}

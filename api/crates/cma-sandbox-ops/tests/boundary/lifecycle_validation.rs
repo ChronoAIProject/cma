@@ -1570,3 +1570,125 @@ fn legacy_repository_provider_dispositions_are_exact() {
         Ok(vec![b'f'; 40])
     );
 }
+
+#[tokio::test]
+async fn managed_repository_publication_orders_pin_before_apply() {
+    use cma_sandbox_ops::lifecycle_managed_repository::publish_managed_repository;
+    use cma_sandbox_ops::lifecycle_managed_repository_rules::*;
+    use std::cell::RefCell;
+
+    let original = "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF";
+    let proof = LifecycleRepositoryProof {
+        commit: original,
+        connection: "new connection",
+        repository: "new repo",
+    };
+    let retained = LifecycleRepositoryConnection {
+        connection: "old connection",
+        repository: "old repo",
+    };
+    let expected_new = LifecycleRepositoryConnection {
+        connection: proof.connection,
+        repository: proof.repository,
+    };
+    for (observed, existing, task, desktop, succeeds, expected) in [
+        (
+            proof,
+            None,
+            false,
+            true,
+            true,
+            Some((
+                LifecycleRepositoryPinAction::Record(expected_new),
+                LifecycleRepositorySetup::RepositoryAndDesktopReady,
+            )),
+        ),
+        (
+            proof,
+            None,
+            false,
+            false,
+            true,
+            Some((
+                LifecycleRepositoryPinAction::Record(expected_new),
+                LifecycleRepositorySetup::RepositoryReady,
+            )),
+        ),
+        (
+            proof,
+            Some(retained),
+            true,
+            true,
+            true,
+            Some((
+                LifecycleRepositoryPinAction::Keep(retained),
+                LifecycleRepositorySetup::OriginalTask,
+            )),
+        ),
+        (
+            proof,
+            Some(retained),
+            false,
+            false,
+            false,
+            Some((
+                LifecycleRepositoryPinAction::Keep(retained),
+                LifecycleRepositorySetup::RepositoryReady,
+            )),
+        ),
+        (proof, None, false, false, false, None),
+        (
+            LifecycleRepositoryProof {
+                commit: "invalid",
+                ..proof
+            },
+            None,
+            false,
+            false,
+            true,
+            None,
+        ),
+    ] {
+        let calls = RefCell::new(Vec::new());
+        let result =
+            publish_managed_repository(observed, existing, task, desktop, |commit, binding| {
+                assert_eq!(commit, vec![b'f'; 40]);
+                assert_eq!(binding, expected_new);
+                calls.borrow_mut().push("persist");
+                async move {
+                    if succeeds {
+                        Ok(binding)
+                    } else {
+                        Err("refused")
+                    }
+                }
+            })
+            .await;
+        match (result, expected) {
+            (Ok(Some((publication, recorded))), Some((binding, setup))) => {
+                assert_eq!(publication.commit, vec![b'f'; 40]);
+                assert_eq!(publication.binding, binding);
+                assert_eq!(publication.setup, setup);
+                assert_eq!(
+                    recorded,
+                    if existing.is_none() {
+                        Some(expected_new)
+                    } else {
+                        None
+                    }
+                );
+                calls.borrow_mut().push("apply");
+            }
+            (Ok(None), None) => assert_eq!(observed.commit, "invalid"),
+            (Err("refused"), None) => assert!(!succeeds),
+            _ => panic!("unexpected publication"),
+        }
+        let expected_calls = match (observed.commit == original, existing, succeeds) {
+            (false, _, _) => vec![],
+            (true, Some(_), _) => vec!["apply"],
+            (true, None, true) => vec!["persist", "apply"],
+            (true, None, false) => vec!["persist"],
+        };
+        assert_eq!(calls.into_inner(), expected_calls);
+    }
+}

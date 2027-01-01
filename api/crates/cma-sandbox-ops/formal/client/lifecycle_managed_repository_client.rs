@@ -146,4 +146,24 @@ pub fn check_lifecycle_legacy_repository_response_rule() {
     assert(repository == Err(Refusal::RepositoryUnavailable) && reference == Err(Refusal::ReferenceUnavailable) && timeout == Err(Refusal::VerificationUnavailable) && authorization == Err(Refusal::VerificationUnavailable) && malformed == Err(Refusal::VerificationUnavailable) && accepted is Ok && (accepted->Ok_0)@[39] == b'f'); // checks lifecycle_legacy_repository_response_rule with lifecycle_managed_repository_client::check_lifecycle_legacy_repository_response_rule in lifecycle_validation::legacy_repository_provider_dispositions_are_exact
 }
 
+
+use vstd::string::StringSliceAdditionalSpecFns;
+
+pub fn check_lifecycle_managed_repository_publication_rule(commit: &str, empty: &str)
+    requires
+        commit.spec_bytes().len() == 40,
+        forall|j: int| 0 <= j < 40 ==> #[trigger] commit.spec_bytes()[j] == b'F',
+        empty.spec_bytes().len() == 0,
+{
+    let proof = LifecycleRepositoryProof {
+        commit,
+        connection: "new connection", repository: "new repo",
+    };
+    let old = LifecycleRepositoryConnection { connection: "old connection", repository: "old repo" };
+    let fresh = lifecycle_managed_repository_publication(proof, None, false, true);
+    let retained = lifecycle_managed_repository_publication(proof, Some(old), true, true);
+    let malformed = lifecycle_managed_repository_publication(LifecycleRepositoryProof { commit: empty, ..proof }, None, false, false);
+    assert(fresh.is_some() && fresh.unwrap().binding == LifecycleRepositoryPinAction::Record(LifecycleRepositoryConnection { connection: proof.connection, repository: proof.repository }) && fresh.unwrap().setup == LifecycleRepositorySetup::RepositoryAndDesktopReady && fresh.unwrap().commit@[0] == b'f' && retained.is_some() && retained.unwrap().binding == LifecycleRepositoryPinAction::Keep(old) && retained.unwrap().setup == LifecycleRepositorySetup::OriginalTask && malformed.is_none()); // checks lifecycle_managed_repository_publication_rule with lifecycle_managed_repository_client::check_lifecycle_managed_repository_publication_rule in lifecycle_validation::managed_repository_publication_orders_pin_before_apply
+}
+
 }

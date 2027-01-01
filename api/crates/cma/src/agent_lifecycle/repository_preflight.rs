@@ -13,15 +13,17 @@ use layer2_core::sandbox::{
 };
 
 use cma_sandbox_ops::credential_material_rules::RepositoryRequirement;
+use cma_sandbox_ops::lifecycle_managed_repository::publish_managed_repository;
 use cma_sandbox_ops::lifecycle_managed_repository_rules::{
     lifecycle_legacy_repository, lifecycle_legacy_repository_response, lifecycle_managed_image,
     lifecycle_managed_repository_enabled, lifecycle_managed_repository_matches,
     lifecycle_managed_repository_response, lifecycle_repository_preflight,
     LifecycleAuthoringRefusal, LifecycleAuthoringResolution, LifecycleLegacyRepository,
     LifecycleManagedImage, LifecycleManagedRepositoryPin, LifecycleManagedRepositoryRequest,
-    LifecycleRepositoryMode, LifecycleRepositoryObservation, LifecycleRepositoryPreflight,
-    LifecycleRepositoryProof, LifecycleRepositoryRepair, LifecycleRepositoryResponse,
-    LifecycleRepositoryRoute,
+    LifecycleRepositoryConnection, LifecycleRepositoryMode, LifecycleRepositoryObservation,
+    LifecycleRepositoryPinAction, LifecycleRepositoryPreflight, LifecycleRepositoryProof,
+    LifecycleRepositoryRepair, LifecycleRepositoryResponse, LifecycleRepositoryRoute,
+    LifecycleRepositorySetup,
 };
 use cma_sandbox_ops::lifecycle_public_repository::{
     public_repository_allocation, public_repository_initial, public_repository_retry,
@@ -337,27 +339,59 @@ impl InlineAgentLifecycle {
         };
         let (reason, repair) = match lifecycle_managed_repository_response(observation) {
             LifecycleRepositoryResponse::Publish(proved) => {
-                let commit = valid_commit(proved.commit)?;
                 let image = image.to_owned();
-                if pin.is_none() {
-                    let pin = RepositoryAccessPin {
-                        owner: caller.subject.to_string(),
-                        repository: repository.url.clone(),
-                        commit: commit.clone(),
-                        runtime_image: image.clone(),
-                        connection: InitialServiceConnection {
-                            selection: ServiceConnectionSelection {
-                                service: layer2_core::ServiceId::new(GITHUB_SERVICE),
-                                connection_id: proved.connection.to_owned(),
-                            },
-                            requirement,
-                            repository: proved.repository.to_owned(),
-                        },
-                    };
-                    self.operations
-                        .pin_repository_access(&input.lease, &pin)
-                        .await
-                        .map_err(|_| AgentLifecycleProvisioningError::Unavailable)?;
+                let retained = pin.map(|pin| LifecycleRepositoryConnection {
+                    connection: pin.connection.selection.connection_id.as_str(),
+                    repository: pin.connection.repository.as_str(),
+                });
+                let published = publish_managed_repository(
+                    proved,
+                    retained,
+                    input.request.initial_message.is_some(),
+                    input.request.desktop,
+                    |commit, binding| {
+                        let commit = String::from_utf8(commit)
+                            .map_err(|_| AgentLifecycleProvisioningError::Unavailable);
+                        let owner = caller.subject.to_string();
+                        let url = repository.url.clone();
+                        let runtime_image = image.clone();
+                        let lease = &input.lease;
+                        async move {
+                            let pin = RepositoryAccessPin {
+                                owner,
+                                repository: url,
+                                commit: commit?,
+                                runtime_image,
+                                connection: InitialServiceConnection {
+                                    selection: ServiceConnectionSelection {
+                                        service: layer2_core::ServiceId::new(GITHUB_SERVICE),
+                                        connection_id: binding.connection.to_owned(),
+                                    },
+                                    requirement,
+                                    repository: binding.repository.to_owned(),
+                                },
+                            };
+                            self.operations
+                                .pin_repository_access(lease, &pin)
+                                .await
+                                .map_err(|_| AgentLifecycleProvisioningError::Unavailable)?;
+                            Ok::<_, AgentLifecycleProvisioningError>(pin)
+                        }
+                    },
+                )
+                .await?
+                .ok_or(AgentLifecycleProvisioningError::Unavailable)?;
+                let (publication, recorded) = published;
+                let commit = String::from_utf8(publication.commit)
+                    .map_err(|_| AgentLifecycleProvisioningError::Unavailable)?;
+                let setup_kind = publication.setup;
+                let binding = match publication.binding {
+                    LifecycleRepositoryPinAction::Keep(binding)
+                    | LifecycleRepositoryPinAction::Record(binding) => binding,
+                };
+                let repository_url = format!("https://github.com/{}", binding.repository);
+                let connection_id = binding.connection.to_owned();
+                if let Some(pin) = recorded {
                     input.repository_access_pin = Some(pin);
                 }
                 input.runtime_image = Some(image);
@@ -368,22 +402,22 @@ impl InlineAgentLifecycle {
                     .expect("verified repository exists");
                 repository.reference = Some(commit);
                 repository.operation = Some(need);
-                let binding = &input
-                    .repository_access_pin
-                    .as_ref()
-                    .expect("repository access pinned")
-                    .connection;
-                repository.url = format!("https://github.com/{}", binding.repository);
-                repository.connection_id = Some(binding.selection.connection_id.clone());
-                if input.request.initial_message.is_none() {
-                    let mut setup = format!(
-                        "CMA prepared the selected GitHub source at commit {}. Confirm the current workspace and report readiness. Preserve all files and local changes. Use gh api with the path in CMA_GITHUB_ACCESS_PATH to read the selected connection's repository access and repair details.",
-                        repository.reference.as_deref().expect("commit assigned")
-                    );
-                    if input.request.desktop {
-                        setup.push_str(" The owner can use the shared desktop for later tasks.");
+                repository.url = repository_url;
+                repository.connection_id = Some(connection_id);
+                match setup_kind {
+                    LifecycleRepositorySetup::OriginalTask => {}
+                    LifecycleRepositorySetup::RepositoryReady
+                    | LifecycleRepositorySetup::RepositoryAndDesktopReady => {
+                        let mut setup = format!(
+                            "CMA prepared the selected GitHub source at commit {}. Confirm the current workspace and report readiness. Preserve all files and local changes. Use gh api with the path in CMA_GITHUB_ACCESS_PATH to read the selected connection's repository access and repair details.",
+                            repository.reference.as_deref().expect("commit assigned")
+                        );
+                        if setup_kind == LifecycleRepositorySetup::RepositoryAndDesktopReady {
+                            setup
+                                .push_str(" The owner can use the shared desktop for later tasks.");
+                        }
+                        input.first_message = Some(setup);
                     }
-                    input.first_message = Some(setup);
                 }
                 return Ok(());
             }
