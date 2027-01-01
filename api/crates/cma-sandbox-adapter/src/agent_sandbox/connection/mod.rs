@@ -35,7 +35,7 @@ pub fn standard_client(mut config: kube::Config) -> kube::Result<kube::Client> {
     }
 }
 
-// formal: core — Serialize the requested resource through kube and mark that request for one send. | serde and kube | The retry layer reads this marker in agent_sandbox::connection::retry::permits_retry_clone. | agent_sandbox::connection::retry::permits_retry_clone
+// formal: blocked — Serialize the requested resource through kube and mark that request for one send. | Serde and kube request builder | Preserve the prepared POST and the extension consumed by the existing retry layer. | home_creation::home_creation_effect_routes_preserve_evidence
 pub fn single_create_request<K>(
     api: &Api<K>,
     desired: &K,
@@ -59,7 +59,7 @@ where
 const ATTEMPT_LIMIT: Duration = Duration::from_secs(2);
 
 /// Repeat only a read that gave no answer. An API error is an answer.
-// formal: core — Retry only a silent read under the checked attempt limit. | Tokio clock and Kubernetes read future | agent_sandbox::connection::discovery_policy::next_discovery_attempt
+// formal: core — Retry only a silent read under the checked attempt limit. | Tokio clock and Kubernetes read future | native_connection::native_discovery_repeats_only_unanswered_reads | agent_sandbox::connection::discovery_policy::next_discovery_attempt
 pub async fn read_discovery<T, F>(
     resource: &'static str,
     request: impl Fn() -> F,

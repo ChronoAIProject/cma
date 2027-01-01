@@ -67,13 +67,13 @@ impl MetadataTokens {
             timeout,
         })
     }
-    // formal: core — Apply the same request timeout to locking and returning the credential. | Tokio clock and lock | Timeout is a fixed unavailable error. | agent_sandbox::connection::remote::token_policy::metadata_target_allowed
+    // formal: blocked — Apply the same request timeout to locking and returning the credential. | Tokio clock and lock | Await the original cached authorization and report the fixed unavailable result on timeout. | agent_sandbox::connection::remote::metadata::tests::metadata_request_timeout_is_bounded_and_redirects_are_never_followed
     async fn authorization(&self) -> Result<HeaderValue> {
         tokio::time::timeout(self.timeout, self.cached_authorization())
             .await
             .map_err(|_| token_unavailable())?
     }
-    // formal: core — Refresh behind the cache lock and retain only a verified token within its checked lease. | HTTP, Tokio clock and cache lock | agent_sandbox::connection::remote::token_policy::metadata_token_is_fresh
+    // formal: core — Refresh behind the cache lock and retain only a verified token within its checked lease. | HTTP, Tokio clock and cache lock | agent_sandbox::connection::remote::metadata::tests::one_long_lived_kubernetes_client_refreshes_metadata_token_before_expiry | agent_sandbox::connection::remote::token_policy::metadata_token_is_fresh
     async fn cached_authorization(&self) -> Result<HeaderValue> {
         let mut cache = self.cache.lock().await;
         let started = Instant::now();
@@ -186,7 +186,7 @@ where
     fn poll_ready(&mut self, _: &mut Context<'_>) -> Poll<std::result::Result<(), BoxError>> {
         Poll::Ready(Ok(()))
     }
-    // formal: core — Bind credential acquisition and send to the checked request target. | HTTP service and async token cache | agent_sandbox::connection::remote::token_policy::metadata_target_allowed
+    // formal: core — Bind credential acquisition and send to the checked request target. | HTTP service and async token cache | agent_sandbox::connection::remote::metadata::tests::foreign_request_uri_or_host_is_refused_before_token_fetch_or_cluster_io | agent_sandbox::connection::remote::token_policy::metadata_target_allowed
     fn call(&mut self, mut request: Request<Body>) -> Self::Future {
         let inner = self.inner.clone();
         let tokens = self.tokens.clone();
