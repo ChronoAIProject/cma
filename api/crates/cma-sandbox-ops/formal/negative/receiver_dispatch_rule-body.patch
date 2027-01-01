@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_acquisition_rules.rs
++++ b/src/worker/receiver_acquisition_rules.rs
+@@ -174,3 +174,3 @@
+             witness: bound_receiver_witness(kind, phase),
+-            receiver: Some(receiver),
++            receiver: None,
+         },

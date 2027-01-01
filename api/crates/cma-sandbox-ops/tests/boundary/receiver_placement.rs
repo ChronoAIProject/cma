@@ -1535,3 +1535,82 @@ async fn stopped_source_precedes_replay_and_preserves_provider_refusals() {
         assert_eq!(calls.into_inner(), order);
     }
 }
+
+#[test]
+fn dispatch_selection_carries_only_the_selected_evidence() {
+    use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+    use cma_sandbox_ops::worker::receiver_acquisition_rules::{
+        receiver_dispatch, ReceiverDispatch, ReceiverDispatchSource as Source,
+    };
+
+    let provider = receiver_dispatch::<u64, u64, u64>(
+        Source::Provider {
+            deadline: 17,
+            stopped: Some(23),
+        },
+        MajorOpKind::ReviveSandbox,
+        OpExecPhase::Executing,
+    );
+    assert_eq!(
+        provider,
+        ReceiverDispatch {
+            deadline: 17,
+            stopped: Some(23),
+            receiver: None,
+            witness: None,
+        }
+    );
+    for (kind, phase, witness) in [
+        (
+            MajorOpKind::PauseSandbox,
+            OpExecPhase::Executing,
+            Some("custody_confirmed"),
+        ),
+        (
+            MajorOpKind::PauseSandbox,
+            OpExecPhase::FencingRollback,
+            None,
+        ),
+        (MajorOpKind::ReviveSandbox, OpExecPhase::Executing, None),
+    ] {
+        let bound = receiver_dispatch::<u64, u64, u64>(
+            Source::Bound {
+                deadline: 37,
+                receiver: 43,
+            },
+            kind,
+            phase,
+        );
+        assert_eq!(
+            bound,
+            ReceiverDispatch {
+                deadline: 37,
+                stopped: None,
+                receiver: Some(43),
+                witness,
+            }
+        );
+    }
+    for (phase, witness) in [
+        (
+            OpExecPhase::Executing,
+            Some("undispatched_create_confirmed"),
+        ),
+        (OpExecPhase::FencingRollback, None),
+    ] {
+        let create = receiver_dispatch::<u64, u64, u64>(
+            Source::UndispatchedCreate { deadline: 61 },
+            MajorOpKind::ProvisionSandbox,
+            phase,
+        );
+        assert_eq!(
+            create,
+            ReceiverDispatch {
+                deadline: 61,
+                stopped: None,
+                receiver: None,
+                witness,
+            }
+        );
+    }
+}

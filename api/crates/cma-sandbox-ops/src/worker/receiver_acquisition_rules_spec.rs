@@ -64,6 +64,31 @@ pub open spec fn undispatched_create_witness_rule(phase: OpExecPhase, witness: O
     &&& (witness is Some ==> witness.unwrap()@ == "undispatched_create_confirmed"@)
 }
 
+pub open spec fn receiver_dispatch_rule<Deadline, Stopped, Receiver>(
+    source: ReceiverDispatchSource<Deadline, Stopped, Receiver>,
+    kind: MajorOpKind, phase: OpExecPhase, dispatch: ReceiverDispatch<Deadline, Stopped, Receiver>,
+) -> bool {
+    match source {
+        ReceiverDispatchSource::Provider { deadline, stopped } =>
+            dispatch.deadline == deadline && dispatch.stopped == stopped
+                && dispatch.witness is None && dispatch.receiver is None,
+        ReceiverDispatchSource::Bound { deadline, receiver } => {
+            &&& dispatch.deadline == deadline
+            &&& dispatch.stopped is None
+            &&& dispatch.receiver == Some(receiver)
+            &&& (dispatch.witness is Some <==> kind is PauseSandbox && phase is Executing)
+            &&& (dispatch.witness is Some ==> dispatch.witness.unwrap()@ == "custody_confirmed"@)
+        },
+        ReceiverDispatchSource::UndispatchedCreate { deadline } => {
+            &&& dispatch.deadline == deadline
+            &&& dispatch.stopped is None
+            &&& dispatch.receiver is None
+            &&& (dispatch.witness is Some <==> phase is Executing)
+            &&& (dispatch.witness is Some ==> dispatch.witness.unwrap()@ == "undispatched_create_confirmed"@)
+        },
+    }
+}
+
 pub open spec fn receiver_grant_in_scope_rule(
     scope: &WorkScope<'_>, admitted: u64, candidate: u64, shard: u16, canonical: u16, accepted: bool,
 ) -> bool {

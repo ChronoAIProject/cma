@@ -10,8 +10,8 @@ use cma_sandbox_ops::worker::receiver_acquisition::{
     ReceiverGrantPorts,
 };
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
-    bound_receiver_witness, receiver_qualification_displaced, undispatched_create_witness,
-    ObservedProviderEntry, OperationGrantRenewal,
+    receiver_dispatch, receiver_qualification_displaced, ObservedProviderEntry,
+    OperationGrantRenewal, ReceiverDispatchSource,
 };
 use cma_sandbox_ops::worker::receiver_placement_observation::{
     observe_displaced_claim, receiver_candidate_in_scope, receiver_grant_placement_matches,
@@ -247,9 +247,11 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 "retained provider evidence could not be qualified".into(),
             ),
         })?;
-        let (enter_before, stopped, entry_witness, initial_receiver) = match observed {
+        let source = match observed {
             ObservedProviderEntry::Refuse => return Ok(None),
-            ObservedProviderEntry::Enter { deadline, stopped } => (deadline, stopped, None, None),
+            ObservedProviderEntry::Enter { deadline, stopped } => {
+                ReceiverDispatchSource::Provider { deadline, stopped }
+            }
             ObservedProviderEntry::ChallengeReceiver => {
                 let Some(authority) = acquire_receiver_grant(
                     claim,
@@ -284,17 +286,20 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 };
                 match authority {
                     SandboxOperationAuthority::Receiver(receiver) => {
-                        let witness =
-                            bound_receiver_witness(claim.lease.op_kind, claim.lease.phase);
-                        (receiver.valid_until, None, witness, Some(receiver))
+                        ReceiverDispatchSource::Bound {
+                            deadline: receiver.valid_until,
+                            receiver,
+                        }
                     }
                     SandboxOperationAuthority::UndispatchedCreate { valid_until } => {
-                        let witness = undispatched_create_witness(claim.lease.phase);
-                        (valid_until, None, witness, None)
+                        ReceiverDispatchSource::UndispatchedCreate {
+                            deadline: valid_until,
+                        }
                     }
                 }
             }
         };
+        let dispatch = receiver_dispatch(source, claim.lease.op_kind, claim.lease.phase);
         if !confirm_placed_receiver(phases.confirm_claim(claim), || {
             placement_accepts(routing, candidate)
         })
@@ -305,8 +310,8 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         Ok(Some(ScopedSandboxClaim {
             context: claim.clone(),
             authority: Some(SandboxDispatchAuthority {
-                enter_before,
-                entry_witness,
+                enter_before: dispatch.deadline,
+                entry_witness: dispatch.witness,
                 server_clock: clock,
                 scope: ReceiverScope {
                     routing: routing.clone(),
@@ -314,9 +319,9 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                     claim: claim.clone(),
                     store: self.store.clone(),
                     custody: self.custody.clone(),
-                    stopped,
+                    stopped: dispatch.stopped,
                     provider_replay,
-                    initial_receiver: Arc::new(std::sync::Mutex::new(initial_receiver)),
+                    initial_receiver: Arc::new(std::sync::Mutex::new(dispatch.receiver)),
                 },
             }),
         }))

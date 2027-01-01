@@ -9,6 +9,7 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     RefreshedGrantReadback, OperationGrantRenewal, ReceiverRefreshProgress,
     operation_grant_readback, receiver_grant_clock_window, receiver_initial_renewal, receiver_refresh_progress,
     receiver_operation_support, receiver_qualification_displaced, ReceiverOperationAdmission,
+    receiver_dispatch, ReceiverDispatchSource,
 };
 use vstd::prelude::*;
 
@@ -160,6 +161,20 @@ pub fn check_undispatched_create_witness_rule(phase: OpExecPhase) {
     assert(executing is Some && executing.unwrap()@ == "undispatched_create_confirmed"@ && rollback is None); // checks undispatched_create_witness_rule with receiver_acquisition::check_undispatched_create_witness_rule in receiver_placement::receiver_provider_qualification_keeps_raw_results_and_witnesses
     assert((actual is Some) == (phase is Executing));
     assert(actual is Some ==> actual.unwrap()@ == "undispatched_create_confirmed"@);
+}
+
+pub fn check_receiver_dispatch_rule(
+    source: ReceiverDispatchSource<u64, u64, u64>, kind: MajorOpKind, phase: OpExecPhase,
+) {
+    let provider = receiver_dispatch::<u64, u64, u64>(ReceiverDispatchSource::Provider { deadline: 17, stopped: Some(23) }, kind, phase);
+    let bound = receiver_dispatch::<u64, u64, u64>(ReceiverDispatchSource::Bound { deadline: 37, receiver: 43 }, MajorOpKind::PauseSandbox, OpExecPhase::Executing);
+    let rollback = receiver_dispatch::<u64, u64, u64>(ReceiverDispatchSource::Bound { deadline: 53, receiver: 59 }, MajorOpKind::PauseSandbox, OpExecPhase::FencingRollback);
+    let create = receiver_dispatch::<u64, u64, u64>(ReceiverDispatchSource::UndispatchedCreate { deadline: 61 }, MajorOpKind::ProvisionSandbox, OpExecPhase::Executing);
+    assert(provider.deadline == 17 && provider.stopped == Some(23u64) && provider.receiver is None && provider.witness is None && bound.deadline == 37 && bound.receiver == Some(43u64) && bound.witness.unwrap()@ == "custody_confirmed"@ && rollback.witness is None && create.deadline == 61 && create.receiver is None && create.witness.unwrap()@ == "undispatched_create_confirmed"@); // checks receiver_dispatch_rule with receiver_acquisition::check_receiver_dispatch_rule in receiver_placement::dispatch_selection_carries_only_the_selected_evidence
+    let ghost input = source;
+    let dispatch = receiver_dispatch(source, kind, phase);
+    assert(dispatch.receiver is Some <==> input is Bound);
+    assert(dispatch.stopped is Some ==> (input matches ReceiverDispatchSource::Provider { stopped: Some(_), .. }));
 }
 
 pub fn check_receiver_grant_in_scope_rule(scope: &WorkScope<'_>, admitted: u64, candidate: u64, recorded: u16, canonical: u16) {

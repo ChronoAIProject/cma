@@ -130,6 +130,59 @@ pub fn undispatched_create_witness(phase: OpExecPhase) -> Option<&'static str> {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ReceiverDispatchSource<Deadline, Stopped, Receiver> {
+    Provider {
+        deadline: Deadline,
+        stopped: Option<Stopped>,
+    },
+    Bound {
+        deadline: Deadline,
+        receiver: Receiver,
+    },
+    UndispatchedCreate {
+        deadline: Deadline,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct ReceiverDispatch<Deadline, Stopped, Receiver> {
+    pub deadline: Deadline,
+    pub stopped: Option<Stopped>,
+    pub witness: Option<&'static str>,
+    pub receiver: Option<Receiver>,
+}
+
+// Rule — Carry the selected deadline and its exact evidence; witness only the corresponding executing route.
+#[cfg_attr(verus_keep_ghost, verus_spec(dispatch => ensures receiver_dispatch_rule(source, kind, phase, dispatch)))]
+pub fn receiver_dispatch<Deadline, Stopped, Receiver>(
+    source: ReceiverDispatchSource<Deadline, Stopped, Receiver>,
+    kind: MajorOpKind,
+    phase: OpExecPhase,
+) -> ReceiverDispatch<Deadline, Stopped, Receiver> {
+    match source {
+        ReceiverDispatchSource::Provider { deadline, stopped } => ReceiverDispatch {
+            deadline,
+            stopped,
+            witness: None,
+            receiver: None,
+        },
+        ReceiverDispatchSource::Bound { deadline, receiver } => ReceiverDispatch {
+            deadline,
+            stopped: None,
+            witness: bound_receiver_witness(kind, phase),
+            receiver: Some(receiver),
+        },
+        ReceiverDispatchSource::UndispatchedCreate { deadline } => ReceiverDispatch {
+            deadline,
+            stopped: None,
+            witness: undispatched_create_witness(phase),
+            receiver: None,
+        },
+    }
+}
+
 // Rule — A receiver grant keeps both the admitted and candidate revisions, with the canonical shard still assigned.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures receiver_grant_in_scope_rule(scope, admitted_revision, candidate_revision, shard, canonical_shard, accepted)))]
 pub fn receiver_grant_in_scope(

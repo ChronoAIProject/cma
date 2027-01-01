@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -77,3 +77,3 @@
+             &&& dispatch.stopped is None
+-            &&& dispatch.receiver == Some(receiver)
++            &&& (dispatch.receiver is Some ==> dispatch.receiver == Some(receiver))
+             &&& (dispatch.witness is Some <==> kind is PauseSandbox && phase is Executing)
