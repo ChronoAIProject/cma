@@ -1,5 +1,5 @@
---- a/worker/lifecycle/image_update_admission.rs
-+++ b/worker/lifecycle/image_update_admission.rs
+--- a/src/worker/lifecycle/image_update_admission.rs
++++ b/src/worker/lifecycle/image_update_admission.rs
 @@ -197,4 +197,3 @@
      match read {
 -        Some(leg) => AnchorReservation::Existing(leg),

@@ -1,5 +1,5 @@
---- a/worker/lifecycle/image_update_admission_spec.rs
-+++ b/worker/lifecycle/image_update_admission_spec.rs
+--- a/src/worker/lifecycle/image_update_admission_spec.rs
++++ b/src/worker/lifecycle/image_update_admission_spec.rs
 @@ -131,3 +131,3 @@
          ImageStoppedSource::Original(closed) => selection == (original, closed),
 -        ImageStoppedSource::Target(closed) => selection == (target, Some(closed)),

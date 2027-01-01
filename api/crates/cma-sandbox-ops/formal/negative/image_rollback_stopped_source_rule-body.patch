@@ -1,5 +1,5 @@
---- a/worker/lifecycle/image_update_admission.rs
-+++ b/worker/lifecycle/image_update_admission.rs
+--- a/src/worker/lifecycle/image_update_admission.rs
++++ b/src/worker/lifecycle/image_update_admission.rs
 @@ -218,3 +218,3 @@
          ImageStoppedSource::Original(closed) => (original, closed),
 -        ImageStoppedSource::Target(closed) => (target, Some(closed)),

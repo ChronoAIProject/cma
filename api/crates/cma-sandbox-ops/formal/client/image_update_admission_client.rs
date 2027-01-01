@@ -301,12 +301,12 @@ pub fn check_image_anchor_reservation_rule(read: Option<u8>) {
 pub fn check_image_rollback_stopped_source_rule(
     observed: ImageStoppedSource<u64>, original: u8, target: u8,
 ) {
-    let selected = image_rollback_stopped_source(observed, original, target);
-    let ghost exact_source = match observed {
-        ImageStoppedSource::Original(closed) => selected == (original, closed),
-        ImageStoppedSource::Target(closed) => selected == (target, Some(closed)),
+    let ghost expected = match observed {
+        ImageStoppedSource::Original(closed) => (original, closed),
+        ImageStoppedSource::Target(closed) => (target, Some(closed)),
     };
-    assert(exact_source); // checks image_rollback_stopped_source_rule with image_update_admission_client::check_image_rollback_stopped_source_rule in native_image_anchor::anchor_reservation_uses_only_the_confirmed_stopped_source
+    let selected = image_rollback_stopped_source(observed, original, target);
+    assert(selected == expected); // checks image_rollback_stopped_source_rule with image_update_admission_client::check_image_rollback_stopped_source_rule in native_image_anchor::anchor_reservation_uses_only_the_confirmed_stopped_source
 }
 
 pub fn check_image_anchor_source_rule(suspended_generation: u64, original: (u64, u8), target: u8) {
