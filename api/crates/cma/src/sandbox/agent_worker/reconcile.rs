@@ -1,14 +1,13 @@
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use tokio::time::Instant;
 
 use layer2_core::agent_ownership::{
-    execution_authority, ForeignReconciliationOwners, ScopedCandidate, WorkScope,
+    execution_authority, DuePage, ForeignReconciliationOwners, OwnershipCoordinator,
+    ScopedCandidate, ScopedCursor, WorkScope,
 };
 use layer2_core::sandbox::agent_capacity_recovery::ports::RecoveryError;
-use layer2_core::sandbox::store::{
-    AgentConnectionRecoveryCandidate, SandboxStoreError, MAX_PAGE_SIZE,
-};
+use layer2_core::sandbox::store::{AgentConnectionRecoveryCandidate, SandboxStoreError};
 
 use super::connection_retry::RetainedRun;
 use super::AgentWorker;
@@ -21,43 +20,32 @@ type ConnectionScope<'a> = (&'a MongoSandboxStore, &'a WorkScope<'a>);
 pub(crate) use cma_sandbox_ops::agent_worker::reconcile::sweep::ConnectionSweep;
 use cma_sandbox_ops::agent_worker::{
     capacity_reconnect_rules::{capacity_reconnect_visit, CapacityReconnectVisit},
-    connection_batch_rules::CONNECTION_SLICE_PAGE_SIZE,
     connection_demand_rules::{connection_demand, ConnectionDemand},
     reconcile::{
+        driver::{self, ConnectionSweepPort},
         maintenance,
         ownership::{acquire_connection_owner, defer_connection_ownership},
-        page::read_connection_page,
         sweep::{ConnectionVisitPort, ReconcileCounts},
     },
 };
 pub(super) use maintenance::MaintenanceChecks;
 
-// Check between candidates. The background deadline still bounds a single slow
-// operation and its cancellation must leave the cursor at the preceding Agent.
-const SLICE_BUDGET: Duration = Duration::from_secs(1);
-
 impl AgentWorker {
+    // formal: no decision — Bind the original scoped Store and Agent effects for the full sweep.
     pub(super) async fn reconcile_scoped_connections(
         &self,
         store: &MongoSandboxStore,
         scope: &WorkScope<'_>,
         _now: SystemTime,
     ) -> Result<usize, SandboxStoreError> {
-        if scope.buckets.is_empty() {
-            self.set_foreign_reconcile_wake(None);
-            return Ok(0);
-        }
-        let mut sweep = ConnectionSweep::default();
-        sweep.enter_scope(scope);
-        while !self
-            .reconcile_page(&mut sweep, MAX_PAGE_SIZE, None, (store, scope))
-            .await?
-        {}
-        let (scheduled, earliest) = sweep.finish();
-        self.set_foreign_reconcile_wake(earliest);
-        Ok(scheduled)
+        driver::reconcile_scoped_connections(&ConnectionVisitEffects {
+            worker: self,
+            connection_scope: (store, scope),
+        })
+        .await
     }
 
+    // formal: no decision — Bind the same scope and scheduler progress for one bounded slice.
     pub(super) async fn reconcile_scoped_connection_slice(
         &self,
         store: &MongoSandboxStore,
@@ -65,78 +53,14 @@ impl AgentWorker {
         _now: SystemTime,
         sweep: &mut ConnectionSweep,
     ) -> Result<bool, SandboxStoreError> {
-        if scope.buckets.is_empty() {
-            *sweep = ConnectionSweep::default();
-            self.set_foreign_reconcile_wake(None);
-            return Ok(true);
-        }
-        sweep.enter_scope(scope);
-        sweep.start_slice();
-        if self
-            .reconcile_page(
-                sweep,
-                CONNECTION_SLICE_PAGE_SIZE,
-                Some(SLICE_BUDGET),
-                (store, scope),
-            )
-            .await?
-        {
-            let (_, earliest) = sweep.finish();
-            self.set_foreign_reconcile_wake(earliest);
-            return Ok(true);
-        }
-        Ok(false)
-    }
-
-    // formal: blocked — Observe the original page under the selected Store cursor before ownership, order and bounded visit effects. | Store, coordinator and elapsed time | connection_page_valid, lifecycle_roster_fits, requested_prefix, visit_promoted, connection_visit_batch | retained_connection::connection_page_qualifies_the_actual_store_rows
-    async fn reconcile_page(
-        &self,
-        sweep: &mut ConnectionSweep,
-        limit: u16,
-        budget: Option<Duration>,
-        connection_scope: ConnectionScope<'_>,
-    ) -> Result<bool, SandboxStoreError> {
-        let started = sweep.begin_page();
-        let (_, scope) = connection_scope;
-        let page = read_connection_page(scope, sweep.cursor(), limit, |after, limit| async move {
-            self.dependencies
-                .store
-                .live_agent_connections_in(scope, after.as_ref(), limit)
-                .await
-        })
-        .await?;
-        sweep.record_page();
-        let owners = match &self.config.ownership {
-            Some(coordinator) if self.config.defer_foreign_reconciliation => {
-                let eligible: Vec<_> = page
-                    .candidates()
-                    .iter()
-                    .map(|candidate| &candidate.id)
-                    .filter_map(|candidate| {
-                        let target = Self::reconciliation_target(candidate);
-                        (!self.skip_reconciliation_ownership(candidate, &target))
-                            .then_some(&candidate.agent_id)
-                    })
-                    .collect();
-                coordinator
-                    .observe_foreign_reconciliation_owners(eligible)
-                    .await
-            }
-            _ => ForeignReconciliationOwners::default(),
-        };
-        sweep
-            .visit_page(
-                &ConnectionVisitEffects {
-                    worker: self,
-                    connection_scope,
-                },
-                page,
-                owners,
-                started,
-                budget,
-                self.config.access_transport_migration.is_some(),
-            )
-            .await
+        driver::reconcile_scoped_connection_slice(
+            &ConnectionVisitEffects {
+                worker: self,
+                connection_scope: (store, scope),
+            },
+            sweep,
+        )
+        .await
     }
 
     fn reconciliation_target(candidate: &AgentConnectionRecoveryCandidate) -> LiveAgentTarget {
@@ -402,6 +326,55 @@ impl ConnectionVisitPort for ConnectionVisitEffects<'_, '_> {
                 foreign_deadline,
                 self.connection_scope,
             )
+            .await
+    }
+}
+
+#[async_trait::async_trait]
+impl ConnectionSweepPort for ConnectionVisitEffects<'_, '_> {
+    // formal: no decision — Forward the original placement snapshot for every page.
+    fn scope(&self) -> &WorkScope<'_> {
+        self.connection_scope.1
+    }
+
+    // formal: no decision — Borrow the configured ownership coordinator.
+    fn ownership(&self) -> Option<&OwnershipCoordinator> {
+        self.worker.config.ownership.as_deref()
+    }
+
+    // formal: no decision — Return the unchanged foreign-reconciliation switch.
+    fn defer_foreign_reconciliation(&self) -> bool {
+        self.worker.config.defer_foreign_reconciliation
+    }
+
+    // formal: blocked — Observe attachment and demand for the exact original row. | Runtime registry and demand clock | connection_demand | retained_connection::connection_demand_reads_only_an_admitted_idle_agent
+    fn skip_ownership(&self, candidate: &AgentConnectionRecoveryCandidate) -> bool {
+        self.worker.skip_reconciliation_ownership(
+            candidate,
+            &AgentWorker::reconciliation_target(candidate),
+        )
+    }
+
+    // formal: no decision — Project the installed migration configuration to presence.
+    fn migration_configured(&self) -> bool {
+        self.worker.config.access_transport_migration.is_some()
+    }
+
+    // formal: no decision — Forward the observed deadline to the original scheduler wake port.
+    fn set_foreign_wake(&self, earliest: Option<Instant>) {
+        self.worker.set_foreign_reconcile_wake(earliest);
+    }
+
+    // formal: blocked — Read the next original owner-routed Store page. | AgentLifecycleStore | retained_connection::connection_page_qualifies_the_actual_store_rows
+    async fn read_store_page(
+        &self,
+        after: Option<ScopedCursor<AgentId>>,
+        limit: u16,
+    ) -> Result<DuePage<AgentConnectionRecoveryCandidate, AgentId>, SandboxStoreError> {
+        self.worker
+            .dependencies
+            .store
+            .live_agent_connections_in(self.connection_scope.1, after.as_ref(), limit)
             .await
     }
 }

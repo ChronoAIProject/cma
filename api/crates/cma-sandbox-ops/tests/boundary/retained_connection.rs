@@ -1615,3 +1615,168 @@ async fn connection_migration_refunds_only_the_confirmed_no_write() {
     assert_eq!(counts.context_checks, 3);
     assert_eq!(counts.transport_attempts, 2);
 }
+
+#[tokio::test(start_paused = true)]
+async fn scoped_sweep_entries_keep_page_and_wake_order() {
+    use std::{sync::Mutex, time::Duration};
+
+    use cma_sandbox_ops::agent_worker::reconcile::{
+        driver::{connection_owner_probe, reconcile_scoped_connection_slice,
+                 reconcile_scoped_connections, ConnectionSweepPort},
+        page::read_connection_page,
+        sweep::{ConnectionSweep, ConnectionVisitPort, ReconcileCounts},
+    };
+    use layer2_core::{
+        agent_ownership::{DuePage, ForeignReconciliationOwners, OwnershipCoordinator,
+                          ScopedCandidate, ScopedCursor, WorkScope},
+        sandbox::store::{AgentConnectionRecoveryCandidate, SandboxStoreError, MAX_PAGE_SIZE},
+        AgentId, SandboxId,
+    };
+    use tokio::time::Instant;
+
+    struct Recorder<'a> {
+        scope: WorkScope<'a>,
+        rows: Vec<&'static str>,
+        slow: bool,
+        failure: bool,
+        next: Option<&'static str>,
+        calls: Mutex<Vec<String>>,
+    }
+
+    #[async_trait::async_trait]
+    impl ConnectionVisitPort for Recorder<'_> {
+        fn requested(&self, _: &AgentConnectionRecoveryCandidate) -> bool { false }
+
+        fn foreign_deadline(
+            &self, _: &mut ForeignReconciliationOwners, id: &AgentId,
+        ) -> Option<Instant> {
+            self.calls.lock().unwrap().push(format!("owner {id}"));
+            None
+        }
+
+        async fn reconcile(
+            &self,
+            candidate: AgentConnectionRecoveryCandidate,
+            counts: &mut ReconcileCounts,
+            deadline: Option<Instant>,
+        ) -> Result<(), SandboxStoreError> {
+            assert!(deadline.is_none());
+            self.calls.lock().unwrap().push(format!("visit {}", candidate.agent_id));
+            if self.slow {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            counts.scheduled += 1;
+            Ok(())
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ConnectionSweepPort for Recorder<'_> {
+        fn scope(&self) -> &WorkScope<'_> { &self.scope }
+        fn ownership(&self) -> Option<&OwnershipCoordinator> { None }
+        fn defer_foreign_reconciliation(&self) -> bool { panic!("absent coordinator") }
+        fn skip_ownership(&self, _: &AgentConnectionRecoveryCandidate) -> bool {
+            panic!("absent coordinator may not check its roster")
+        }
+        fn migration_configured(&self) -> bool { false }
+        fn set_foreign_wake(&self, earliest: Option<Instant>) {
+            assert!(earliest.is_none());
+            self.calls.lock().unwrap().push("wake".into());
+        }
+
+        async fn read_store_page(
+            &self, after: Option<ScopedCursor<AgentId>>, limit: u16,
+        ) -> Result<DuePage<AgentConnectionRecoveryCandidate, AgentId>, SandboxStoreError> {
+            let after = after.as_ref().map(|cursor| {
+                assert_eq!(cursor.placement_revision, 7);
+                cursor.after.as_str()
+            });
+            self.calls.lock().unwrap().push(format!("page {limit} {after:?}"));
+            if self.failure {
+                return Err(SandboxStoreError::Unavailable("page read".into()));
+            }
+            let shard = self.scope.buckets[0];
+            let candidates = self.rows.iter().copied()
+                .filter(|id| after.is_none_or(|after| *id > after))
+                .map(|id| ScopedCandidate {
+                    placement_revision: 7,
+                    shard_id: shard,
+                    sandbox_id: SandboxId("sandbox".into()),
+                    id: AgentConnectionRecoveryCandidate {
+                        agent_id: AgentId(id.into()),
+                        sandbox_id: SandboxId("sandbox".into()),
+                        conversation_id: "retained".into(),
+                        runtime_generation: 3,
+                        revision: 4,
+                        recovery_eligible: true,
+                        active_work: false,
+                        managed_guidance_revision: 0,
+                        managed_context_eligible: false,
+                    },
+                }).collect();
+            let next = self.next.filter(|next| after.is_none_or(|after| *next > after))
+                .map(|id| ScopedCursor { placement_revision: 7, after: AgentId(id.into()) });
+            Ok(DuePage { candidates, next })
+        }
+    }
+
+    let shard = layer2_core::sandbox_shard_id("sandbox");
+    let recorder = |buckets, slow, failure, next| Recorder {
+        scope: WorkScope {
+            member_instance_id: "member",
+            protocol: 4,
+            placement_revision: 7,
+            buckets,
+        },
+        rows: vec!["first", "second", "third"],
+        slow, failure, next,
+        calls: Mutex::default(),
+    };
+    let none = recorder(&[], false, false, None);
+    assert_eq!(reconcile_scoped_connections(&none).await.unwrap(), 0);
+    assert_eq!(none.calls.into_inner().unwrap(), ["wake"]);
+
+    let buckets = [shard];
+    let full = recorder(&buckets[..], false, false, None);
+    assert_eq!(reconcile_scoped_connections(&full).await.unwrap(), 3);
+    let calls = full.calls.into_inner().unwrap();
+    assert_eq!(calls[0], format!("page {MAX_PAGE_SIZE} None"));
+    assert_eq!(&calls[1..], [
+        "owner first", "visit first", "owner second", "visit second",
+        "owner third", "visit third", "wake",
+    ]);
+
+    let partial = recorder(&buckets[..], true, false, None);
+    let mut sweep = ConnectionSweep::default();
+    assert!(!reconcile_scoped_connection_slice(&partial, &mut sweep).await.unwrap());
+    assert_eq!(sweep.cursor(), Some("first"));
+    assert_eq!(*partial.calls.lock().unwrap(), ["page 32 None", "owner first", "visit first"]);
+    assert!(!reconcile_scoped_connection_slice(&partial, &mut sweep).await.unwrap());
+    assert_eq!(sweep.cursor(), Some("second"));
+    assert!(reconcile_scoped_connection_slice(&partial, &mut sweep).await.unwrap());
+    assert_eq!(sweep.visited(), (0, 0));
+    assert_eq!(partial.calls.into_inner().unwrap(), [
+        "page 32 None", "owner first", "visit first",
+        "page 32 Some(\"first\")", "owner second", "visit second",
+        "page 32 Some(\"second\")", "owner third", "visit third", "wake",
+    ]);
+
+    let failed = recorder(&buckets[..], false, true, None);
+    assert!(matches!(
+        reconcile_scoped_connections(&failed).await,
+        Err(SandboxStoreError::Unavailable(detail)) if detail == "page read"
+    ));
+    assert_eq!(failed.calls.into_inner().unwrap(), [format!("page {MAX_PAGE_SIZE} None")]);
+
+    let roster = recorder(&buckets[..], false, false, None);
+    let page = read_connection_page(roster.scope(), None, 3, |after, limit| {
+        roster.read_store_page(after, limit)
+    }).await.unwrap();
+    let mut observed = Vec::new();
+    let selected = connection_owner_probe(&page, |candidate| {
+        observed.push(candidate.agent_id.to_string());
+        candidate.agent_id.as_str() == "second"
+    });
+    assert_eq!(observed, ["first", "second", "third"]);
+    assert_eq!(selected.iter().map(|id| id.as_str()).collect::<Vec<_>>(), ["first", "third"]);
+}
