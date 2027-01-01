@@ -2,7 +2,7 @@ use super::{
     cleanup, AgentSandboxPools, NativePoolBinding, NativePoolClaim, NativePoolClaimRequest,
     NativePoolCleanup, NativePoolSpec, NativePoolStatus, Result,
 };
-use crate::HomeVolumeAttachment;
+type HomeVolumeAttachment = cma_runtime_wire::home_volume::HomeVolumeAttachment<NativePoolClaimRequest>;
 
 /// Native pool effects exposed to durable control-plane workers and operators.
 #[async_trait::async_trait]

@@ -1,124 +1,19 @@
 use super::NativePoolSpecValidation;
 use crate::native_pool_pod_policy::policy_digest;
-use crate::native_home_origin_policy::{
-    home_origin_authority_matches, home_origin_coordinates_match, HomeOriginCoordinates,
-};
 use super::{
-    rejected, AgentSandboxConfig, NativePoolClaim, NativePoolPodPolicy, NativePoolSpec, Result,
+    rejected, AgentSandboxConfig, NativePoolClaimRequest, NativePoolPodPolicy, NativePoolSpec, Result,
 };
-use cma_runtime_wire::provider_finality::provider_request_digest;
-use cma_runtime_wire::{home_volume::HomeVolumeRequest, runtime::RuntimeImage};
 pub use cma_runtime_wire::agent_sandbox::pool::home_origin::v2_claim_name;
-use serde::{Deserialize, Serialize};
 
-/// Physical identities frozen on the Claim and Sandbox before runtime admission.
-/// Legacy adoption also records this on the detached PVC; native VCT homes keep
-/// the controller owner chain and persist this authority in the home receipt.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct NativePoolHomeOrigin {
-    pub claim: NativePoolClaim,
-    pub sandbox_uid: String,
-    pub pvc_uid: String,
-}
+pub type NativePoolHomeOrigin =
+    cma_runtime_wire::agent_sandbox::pool::home_origin::NativePoolHomeOrigin<NativePoolClaimRequest>;
 
-impl NativePoolHomeOrigin {
-    /// Assemble the recorded identities for an already verified native home.
-    // formal: no decision — Store the supplied Claim, Sandbox identity and storage identity.
-    pub fn new(claim: NativePoolClaim, sandbox_identity: String, storage_identity: String) -> Self {
-        Self {
-            claim,
-            sandbox_uid: sandbox_identity,
-            pvc_uid: storage_identity,
-        }
-    }
+pub(super) use crate::native_pool_spec_admission::{
+    claim_name, validate_recorded_image,
+};
 
-    // formal: blocked — Check the retained provider Home against its original allocation. | Layer 3 typed Home request, recorded digests and Runtime Wire DNS labels | Produce both exact Claim names before applying all coordinate and authority checks. | agent_sandbox::pool::home_origin::tests::native_origin_requires_original_coordinates_and_every_valid_uid
-    pub fn validate_for(
-        &self,
-        namespace: &str,
-        controller: &str,
-        request: &HomeVolumeRequest,
-    ) -> Result<()> {
-        self.claim.request.validate()?;
-        let pool = &self.claim.request.pool;
-        let config_sha256 = policy_digest(namespace, controller, &pool.pod_policy, &pool.spec)?;
-        let legacy_claim_name = claim_name(
-            controller,
-            &request.sandbox_id,
-            self.claim.request.runtime_generation,
-        )?;
-        let expected_v2_claim_name = v2_claim_name(
-            controller,
-            &request.sandbox_id,
-            self.claim.request.runtime_generation,
-        );
-        let coordinates = HomeOriginCoordinates {
-            claim_name: &self.claim.name,
-            resource_version: &self.claim.resource_version,
-            pool_digest: &pool.config_sha256,
-            pool_name: &pool.name,
-            template_name: &pool.template_name,
-        };
-        let pool_name = format!("cma-pool-{}", &config_sha256[..48]);
-        let template_name = format!("cma-template-{}", &config_sha256[..48]);
-        let coordinates_match = home_origin_coordinates_match(
-            &coordinates,
-            (
-                &legacy_claim_name,
-                &expected_v2_claim_name,
-                &config_sha256,
-                &pool_name,
-                &template_name,
-            ),
-        );
-        use super::super::model::dns_label;
-        if !home_origin_authority_matches(
-            &self.claim.request.home == request,
-            coordinates_match,
-            dns_label(&self.claim.uid),
-            dns_label(&self.sandbox_uid),
-            dns_label(&self.pvc_uid),
-        ) {
-            return Err(rejected("native home origin does not match its allocation"));
-        }
-        self.storage_reference()?;
-        Ok(())
-    }
-
-    pub fn storage_reference(&self) -> Result<String> {
-        let name = self
-            .claim
-            .sandbox_name
-            .as_deref()
-            .filter(|name| super::super::model::dns_label(name))
-            .ok_or_else(|| rejected("native home has no assigned Sandbox"))?;
-        Ok(format!("home-{name}"))
-    }
-}
-
-// formal: blocked — Admit an original recorded image through the checked label route. | Runtime contract admission and image manifest labels | Read the raw original contract and bootstrap labels, preserve historical refusal, and invoke the current contract when required. | agent_sandbox::pool::home_origin::tests::recorded_contract_three_requires_original_bootstrap_and_full_home_layout
-pub(super) fn validate_recorded_image(image: &RuntimeImage) -> Result<()> {
-    use crate::runtime_bootstrap::admit_pool_image;
-    use cma_runtime_wire::runtime_bootstrap::RUNTIME_BOOTSTRAP_LABEL;
-    use crate::management_plan_policy::{
-        recorded_pool_image_admission, RecordedPoolImageAdmission,
-    };
-
-    match recorded_pool_image_admission(
-        image
-            .labels
-            .get(crate::RUNTIME_CONTRACT_LABEL)
-            .map(String::as_str),
-        image.labels.get(RUNTIME_BOOTSTRAP_LABEL).map(String::as_str),
-    ) {
-        RecordedPoolImageAdmission::CheckCurrent => admit_pool_image(image),
-        RecordedPoolImageAdmission::AcceptHistorical => Ok(()),
-        RecordedPoolImageAdmission::RefuseHistorical => Err(rejected(
-            "recorded image does not support runtime pool assignment",
-        )),
-    }
-}
+#[cfg(test)]
+use crate::native_pool_spec_admission::validate_native_home_origin;
 
 pub(super) fn digest(config: &AgentSandboxConfig, spec: &NativePoolSpec) -> Result<String> {
     spec.validate()?;
@@ -142,11 +37,6 @@ fn pool_digest(config: &AgentSandboxConfig, spec: &NativePoolSpec) -> Result<Str
         spec,
     )
     .map_err(Into::into)
-}
-
-pub(super) fn claim_name(controller: &str, sandbox_id: &str, generation: u64) -> Result<String> {
-    let digest = provider_request_digest(&(controller, sandbox_id, generation))?;
-    Ok(format!("cma-claim-{}", &digest[..48]))
 }
 
 #[cfg(test)]
