@@ -1,0 +1,7 @@
+--- a/src/agent_worker/skill_publication_rules.rs
++++ b/src/agent_worker/skill_publication_rules.rs
+@@ -122,3 +122,3 @@
+ pub fn live_skill_needs_restored(sandbox: SandboxStatus) -> bool {
+-    !matches!(sandbox, SandboxStatus::Active)
++    matches!(sandbox, SandboxStatus::Active)
+ }

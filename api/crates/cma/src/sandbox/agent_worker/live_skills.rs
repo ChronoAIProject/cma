@@ -5,17 +5,17 @@ use super::{
 use cma_sandbox_ops::agent_worker::{
     live_skill_publication::SkillPublication,
     skill_publication::current_skill_fence,
-    skill_publication_rules::{live_skill_origin_is_current, live_skill_release_matches},
+    skill_publication_rules::{
+        live_skill_needs_restored, live_skill_origin_is_current, live_skill_parents_ready,
+        live_skill_release_matches,
+    },
     skill_request,
 };
 use layer2_core::{
     operation_keys::DeterministicKeyTree,
     rfc3339_at,
     sandbox::store::{AgentSkillResultGuard, AgentWorkMutation, SandboxStoreError},
-    sandbox::{
-        Agent, AgentLogKind, AgentSkillInstallStatus as Status, SandboxStatus, WorkspaceStatus,
-        WorktreeStatus,
-    },
+    sandbox::{Agent, AgentLogKind, AgentSkillInstallStatus as Status},
 };
 use layer3_adapter::wire::v4::{
     InstallSkillPayload, InstallSkillRequest, MutationProvenance, RuntimeIdentity,
@@ -44,11 +44,14 @@ impl AgentWorker {
             .ok_or(SandboxStoreError::Conflict)?;
         let context = match self.context(&agent).await {
             Ok(context)
-                if (context.sandbox.status == SandboxStatus::Active
-                    || context.sandbox.restored_connection_is_ready(&agent))
-                    && context.sandbox.credential.delivered
-                    && context.workspace.status == WorkspaceStatus::Ready
-                    && context.worktree.status == WorktreeStatus::Ready =>
+                if live_skill_parents_ready(
+                    context.sandbox.status,
+                    live_skill_needs_restored(context.sandbox.status)
+                        .then(|| context.sandbox.restored_connection_is_ready(&agent)),
+                    context.sandbox.credential.delivered,
+                    context.workspace.status,
+                    context.worktree.status,
+                ) =>
             {
                 context
             }

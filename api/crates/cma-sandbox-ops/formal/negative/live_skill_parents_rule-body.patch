@@ -1,0 +1,6 @@
+--- a/src/agent_worker/skill_publication_rules.rs
++++ b/src/agent_worker/skill_publication_rules.rs
+@@ -135,3 +135,2 @@
+     (!live_skill_needs_restored(sandbox) || restored_ready == Some(true))
+-        && delivered
+         && matches!(workspace, WorkspaceStatus::Ready)

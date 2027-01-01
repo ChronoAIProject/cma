@@ -1,3 +1,4 @@
+use cma_sandbox_domain::status::{SandboxStatus, WorkspaceStatus, WorktreeStatus};
 use cma_sandbox_ops::agent_worker::skill_publication_rules::*;
 
 verus! {
@@ -103,6 +104,19 @@ pub fn check_live_skill_origin_rule(operation: &str, original: u64, claim: u64) 
 pub fn check_live_skill_release_rule(requested: Option<&str>, selected: Option<&str>) {
     let result = live_skill_release_matches(requested, selected);
     assert(result == (requested.is_some() && selected.is_some() && requested.unwrap()@ == selected.unwrap()@)); // checks live_skill_release_rule with check_live_skill_release_rule in skill_publication::live_install_requires_the_exact_requested_release
+}
+
+pub fn check_live_skill_needs_restored_rule(sandbox: SandboxStatus) {
+    let result = live_skill_needs_restored(sandbox);
+    assert(result == (sandbox != SandboxStatus::Active)); // checks live_skill_needs_restored_rule with check_live_skill_needs_restored_rule in skill_publication::live_install_parents_preserve_restored_readiness
+}
+
+pub fn check_live_skill_parents_rule(
+    sandbox: SandboxStatus, restored: Option<bool>, delivered: bool,
+    workspace: WorkspaceStatus, worktree: WorktreeStatus,
+) {
+    let ready = live_skill_parents_ready(sandbox, restored, delivered, workspace, worktree);
+    assert(ready == ((sandbox is Active || restored == Some(true)) && delivered && workspace is Ready && worktree is Ready)); // checks live_skill_parents_rule with check_live_skill_parents_rule in skill_publication::live_install_parents_preserve_restored_readiness
 }
 
 }

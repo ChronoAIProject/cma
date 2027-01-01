@@ -1,3 +1,5 @@
+use cma_sandbox_domain::status::{SandboxStatus, WorkspaceStatus, WorktreeStatus};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -113,4 +115,25 @@ pub fn live_skill_release_matches(requested: Option<&str>, selected: Option<&str
         return false;
     };
     requested == selected
+}
+
+// Rule — Only a non-Active Sandbox needs a restored readiness observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures live_skill_needs_restored_rule(sandbox, result)))]
+pub fn live_skill_needs_restored(sandbox: SandboxStatus) -> bool {
+    !matches!(sandbox, SandboxStatus::Active)
+}
+
+// Rule — Require a serving Sandbox, delivered credentials and Ready Workspace and Worktree.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures live_skill_parents_rule(sandbox, restored_ready, delivered, workspace, worktree, result)))]
+pub fn live_skill_parents_ready(
+    sandbox: SandboxStatus,
+    restored_ready: Option<bool>,
+    delivered: bool,
+    workspace: WorkspaceStatus,
+    worktree: WorktreeStatus,
+) -> bool {
+    (!live_skill_needs_restored(sandbox) || restored_ready == Some(true))
+        && delivered
+        && matches!(workspace, WorkspaceStatus::Ready)
+        && matches!(worktree, WorktreeStatus::Ready)
 }

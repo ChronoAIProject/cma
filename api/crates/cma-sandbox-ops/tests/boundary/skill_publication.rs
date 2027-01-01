@@ -284,3 +284,24 @@ fn live_install_requires_the_exact_requested_release() {
     assert!(!live_skill_release_matches(Some("1.2"), None));
     assert!(!live_skill_release_matches(None, None));
 }
+
+#[test]
+fn live_install_parents_preserve_restored_readiness() {
+    use cma_sandbox_domain::status::{SandboxStatus, WorkspaceStatus};
+    use cma_sandbox_ops::agent_worker::skill_publication_rules::{
+        live_skill_needs_restored, live_skill_parents_ready,
+    };
+
+    let active = SandboxStatus::Active;
+    let paused = SandboxStatus::Paused;
+    let workspace = WorkspaceStatus::Ready;
+    let worktree = WorktreeStatus::Ready;
+    assert!(!live_skill_needs_restored(active));
+    assert!(live_skill_needs_restored(paused));
+    assert!(live_skill_parents_ready(active, None, true, workspace, worktree));
+    assert!(live_skill_parents_ready(paused, Some(true), true, workspace, worktree));
+    assert!(!live_skill_parents_ready(paused, Some(false), true, workspace, worktree));
+    assert!(!live_skill_parents_ready(active, None, false, workspace, worktree));
+    assert!(!live_skill_parents_ready(active, None, true, WorkspaceStatus::Preparing, worktree));
+    assert!(!live_skill_parents_ready(active, None, true, workspace, WorktreeStatus::Creating));
+}

@@ -66,4 +66,16 @@ pub open spec fn live_skill_release_rule(requested: Option<&str>, selected: Opti
     result <==> requested.is_some() && selected.is_some() && requested.unwrap()@ == selected.unwrap()@
 }
 
+pub open spec fn live_skill_needs_restored_rule(sandbox: SandboxStatus, result: bool) -> bool {
+    result <==> sandbox != SandboxStatus::Active
+}
+
+pub open spec fn live_skill_parents_rule(
+    sandbox: SandboxStatus, restored_ready: Option<bool>, delivered: bool,
+    workspace: WorkspaceStatus, worktree: WorktreeStatus, result: bool,
+) -> bool {
+    result <==> (sandbox == SandboxStatus::Active || restored_ready == Some(true))
+        && delivered && workspace == WorkspaceStatus::Ready && worktree == WorktreeStatus::Ready
+}
+
 }

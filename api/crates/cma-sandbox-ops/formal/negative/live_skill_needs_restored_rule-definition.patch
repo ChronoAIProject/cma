@@ -1,0 +1,7 @@
+--- a/src/agent_worker/skill_publication_rules_spec.rs
++++ b/src/agent_worker/skill_publication_rules_spec.rs
+@@ -69,3 +69,3 @@
+ pub open spec fn live_skill_needs_restored_rule(sandbox: SandboxStatus, result: bool) -> bool {
+-    result <==> sandbox != SandboxStatus::Active
++    result ==> sandbox != SandboxStatus::Active
+ }

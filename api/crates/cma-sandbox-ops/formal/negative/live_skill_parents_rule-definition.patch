@@ -1,0 +1,7 @@
+--- a/src/agent_worker/skill_publication_rules_spec.rs
++++ b/src/agent_worker/skill_publication_rules_spec.rs
+@@ -76,3 +76,3 @@
+ ) -> bool {
+-    result <==> (sandbox == SandboxStatus::Active || restored_ready == Some(true))
++    result ==> (sandbox == SandboxStatus::Active || restored_ready == Some(true))
+         && delivered && workspace == WorkspaceStatus::Ready && worktree == WorktreeStatus::Ready
