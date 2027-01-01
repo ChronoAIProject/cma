@@ -1,4 +1,5 @@
 use super::*;
+use cma_runtime_wire::agent::{AgentHomePlan, AgentHomeRequest, AgentLaunch, AgentOpenRequest};
 use sha2::{Digest, Sha256};
 
 #[path = "idle_bootstrap_tests.rs"]

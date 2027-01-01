@@ -29,6 +29,28 @@ use home_annotation::{
     MEMBER_WATCH_MESSAGES,
 };
 
+/// Qualification builds may hold the verified Claim before adoption.
+#[cfg(feature = "qualification-hooks")]
+// formal: blocked — Publish the original Claim evidence at the pre-adoption boundary. | Kubernetes claim metadata and the Contract qualification observer | Keep the observed UID and the exact durable request and fence fields. | claim_and_adopt_once_obeys_http_budget_rejects_contract3_and_replays_idempotently
+async fn observe_created_claim(req: &V2ClaimRequest, claim: &DynamicObject) {
+    use cma_sandbox_contract::warm_pool_qualification::{claim_created, CreatedClaim};
+
+    claim_created(CreatedClaim {
+        claim_key: &req.fence.claim_key,
+        claim_name: &req.fence.claim_name,
+        claim_uid: claim.metadata.uid.as_deref().unwrap_or_default(),
+        sandbox_id: &req.claim.home.sandbox_id,
+        pool_id: &req.claim.pool.config_sha256,
+        op_id: &req.fence.op_id,
+        op_fence: req.fence.op_fence,
+    })
+    .await;
+}
+
+#[cfg(not(feature = "qualification-hooks"))]
+// formal: no decision — Leave the Claim untouched when qualification is disabled.
+async fn observe_created_claim(_req: &V2ClaimRequest, _claim: &DynamicObject) {}
+
 /// Copy the durable lease fence and deterministic claim key
 /// through `tx_select_pool_and_guard_claim` into Layer 3 Kubernetes annotations.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -146,26 +168,7 @@ impl AgentSandboxPools {
                 obj
             }
         };
-        // FP2: qualification builds may hold the verified Claim before adoption.
-        #[cfg(feature = "qualification-hooks")]
-        {
-            cma_sandbox_contract::warm_pool_qualification::claim_created(
-                cma_sandbox_contract::warm_pool_qualification::CreatedClaim {
-                    claim_key: &req.fence.claim_key,
-                    claim_name: &req.fence.claim_name,
-                    claim_uid: created_or_existing
-                        .metadata
-                        .uid
-                        .as_deref()
-                        .unwrap_or_default(),
-                    sandbox_id: &req.claim.home.sandbox_id,
-                    pool_id: &req.claim.pool.config_sha256,
-                    op_id: &req.fence.op_id,
-                    op_fence: req.fence.op_fence,
-                },
-            )
-            .await;
-        }
+        observe_created_claim(req, &created_or_existing).await;
 
         let (current, claim_obj) = match claims::receipt(&req.claim, &created_or_existing)? {
             receipt if receipt.sandbox_name.is_some() => (receipt, created_or_existing),

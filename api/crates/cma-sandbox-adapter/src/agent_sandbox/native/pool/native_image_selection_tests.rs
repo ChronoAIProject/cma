@@ -1,10 +1,10 @@
 use super::*;
+use cma_runtime_wire::wire::{RequestFrame, ResponseFrame};
 use cma_sandbox_contract::runtime::SandboxCapacity;
 use crate::{
     agent_sandbox::native::AgentSandboxClient,
     codex::{CodexAdapter, CodexSandboxSpec},
     hosted::{AgentSandboxBackend, HostedControlTransport, HostedDeployment},
-    wire::{RequestFrame, ResponseFrame},
     RuntimeHandle, RuntimeImage, RuntimeProvisionRequest, SandboxAdapter,
     SandboxSpec,
 };
