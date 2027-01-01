@@ -256,6 +256,7 @@ pub(crate) async fn liveness() -> &'static str {
     "ok"
 }
 
+// formal: open — A worker counts as available when it reports so or while it starts within the proved grace. That joining is not yet a checked rule.
 async fn readiness(State(state): State<HealthState>, headers: HeaderMap) -> Response {
     let check = state.store.borrow().clone();
     let age = check.as_ref().map(|check| check.completed.elapsed());

@@ -129,6 +129,7 @@ pub fn output_metadata(
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires validate_index.requires((index,)),
         validate_index.ensures((index,), Ok(())) ==> validate_facts.requires((index, facts)),
+        turn_validation_answers_once(index, facts, validate_index, validate_facts),
     ensures indexed_turn_validation_rule(index, facts, validate_index, validate_facts, result)
 ))]
 pub fn validate_turn_evidence<'a, I, F, E>(
@@ -144,6 +145,7 @@ pub fn validate_turn_evidence<'a, I, F, E>(
 // Rule — Keep a stored turn record unchanged. A missing one has only the caller's refusal.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires refusal.requires(()),
+        turn_refusal_answers_once(record, refusal),
     ensures indexed_turn_record_rule(record, refusal, result)
 ))]
 pub fn required_turn_record<T, E>(record: Option<T>, refusal: impl FnOnce() -> E) -> Result<T, E> {

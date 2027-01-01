@@ -40,9 +40,9 @@ pub struct SettlementEvidence<'a, Receipt, Dispatch> {
 // Rule — Only the same receipt and dispatch, at a nonregressing terminal revision,
 // can confirm a settlement by readback.
 #[cfg_attr(verus_keep_ghost, verus_spec(matches =>
-    requires
-        forall |left: &'a Receipt, right: &'a Receipt| #[trigger] same_receipt.requires((left, right)),
-        forall |left: &'a Dispatch, right: &'a Dispatch| #[trigger] same_dispatch.requires((left, right)),
+    requires settlement_readback_single_answers(
+        status, observed, expected, same_receipt, same_dispatch,
+    ),
     ensures settled_readback_result(status, observed, expected, same_receipt, same_dispatch, matches),
 ))]
 pub fn matches_settlement<

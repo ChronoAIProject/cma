@@ -2,11 +2,11 @@
 use serde::{Deserialize, Deserializer, Serialize};
 
 use cma_usage::budget::stored_terminal::{
-    pending_terminal, v2_awaiting_booking, v2_conflict_budget, v2_enrolled, v2_parent,
+    pending_terminal, v2_awaiting_booking, v2_conflict_holds, v2_enrolled, v2_parent,
 };
 
 use super::{
-    applied, check_conservative_booking, conflict, OriginalDebit, Receipt, TurnRecord, Version,
+    applied, check_conservative_booking, valid_booking, OriginalDebit, Receipt, TurnRecord, Version,
 };
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -80,12 +80,12 @@ impl CertificationV2 {
             } => receipt.final_units(record).is_some_and(|units| {
                 applied(record, units, receipt.model_calls, debit, *correction)
             }),
-            Outcome::RefusedConflict { receipt, debit } => {
-                v2_conflict_budget(reservation)
-                    && receipt
-                        .final_units(record)
-                        .is_some_and(|units| conflict(record, units, debit.as_ref()))
-            }
+            Outcome::RefusedConflict { receipt, debit } => v2_conflict_holds(
+                reservation,
+                || receipt.final_units(record),
+                debit.as_ref().map(OriginalDebit::stored),
+                |debit, units| valid_booking(record, debit, units),
+            ),
         }
     }
 }

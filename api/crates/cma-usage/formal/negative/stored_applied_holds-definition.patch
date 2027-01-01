@@ -1,0 +1,7 @@
+--- a/src/budget/stored_applied_spec.rs
++++ b/src/budget/stored_applied_spec.rs
+@@ -41,3 +41,3 @@
+                 Some(plan) => exists |day: bool| #[trigger] booked.ensures((plan.debit, plan.expected_units), day)
+-                    && result == (day && applied_correction_rule(&plan, true)),
++                    && result == (day || applied_correction_rule(&plan, true)),
+                 None => !result,

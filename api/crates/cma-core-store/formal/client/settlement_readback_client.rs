@@ -1,6 +1,7 @@
 use cma_conversation_types::sandbox::agent_io::AgentResponseStatus;
 use cma_core_store::agent_commands::settlement_readback::rules::{
-    matches_settlement, readback_plan, SettlementEvidence,
+    matches_settlement, readback_plan, settled_readback_result, settlement_readback_single_answers,
+    SettlementEvidence,
 };
 use vstd::prelude::*;
 
@@ -31,6 +32,41 @@ fn settlement_readback_requires_exact_terminal_evidence(
     };
     let settled = matches_settlement(status, &observed, &expected, equal, equal);
     assert(settled == ((status is Completed || status is Failed || status is Cancelled) && revision >= 4 && receipt == 7 && dispatch == 12)); // checks settled_readback_result with settlement_readback_requires_exact_terminal_evidence in settlement_readback::terminal_readback_preserves_both_identities_and_the_revision
+}
+
+proof fn settlement_has_one_answer<
+    'a,
+    R,
+    D,
+    Receipt: Fn(&'a R, &'a R) -> bool,
+    Dispatch: Fn(&'a D, &'a D) -> bool,
+>(
+    status: AgentResponseStatus,
+    observed: &SettlementEvidence<'a, R, D>,
+    expected: &SettlementEvidence<'a, R, D>,
+    receipt: Receipt,
+    dispatch: Dispatch,
+    one: bool,
+    other: bool,
+)
+    requires settlement_readback_single_answers(status, observed, expected, receipt, dispatch),
+        settled_readback_result(status, observed, expected, receipt, dispatch, one),
+        settled_readback_result(status, observed, expected, receipt, dispatch, other),
+    ensures one == other,
+{
+}
+
+fn vague_receipt_or_dispatch_is_refused_when_reached() {
+    let receipt = 7u64;
+    let dispatch = 12u64;
+    let evidence = SettlementEvidence { revision: 4, receipt: &receipt, dispatch: &dispatch };
+    let vague = |left: &u64, right: &u64| -> (same: bool) ensures true { false };
+    let mismatch = |left: &u64, right: &u64| -> (same: bool) ensures !same { false };
+    assert(vague.ensures((&receipt, &receipt), true) && vague.ensures((&receipt, &receipt), false));
+    assert(vague.ensures((&dispatch, &dispatch), true) && vague.ensures((&dispatch, &dispatch), false));
+    assert(!settlement_readback_single_answers(AgentResponseStatus::Completed, &evidence, &evidence, vague, equal));
+    assert(!settlement_readback_single_answers(AgentResponseStatus::Completed, &evidence, &evidence, equal, vague));
+    assert(settlement_readback_single_answers(AgentResponseStatus::Completed, &evidence, &evidence, mismatch, vague));
 }
 
 }

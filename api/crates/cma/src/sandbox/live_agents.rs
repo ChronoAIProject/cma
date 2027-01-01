@@ -20,11 +20,13 @@ mod publication;
 mod recovery;
 #[cfg(test)]
 mod recovery_output_tests;
+mod unclear_sends;
 mod updates;
 pub(crate) use recovery::{
     DurableAgentConnectionLossHandler, LiveAgentAttachmentIdentity, LiveAgentConnectionLossHandler,
     OnDemandAttachments,
 };
+pub(super) use unclear_sends::UnclearSends;
 #[cfg(not(test))]
 use updates::spawn_update_task;
 pub(super) use updates::RetainedOutput;
@@ -101,6 +103,7 @@ pub(crate) struct LiveAgentRegistry {
     verified_attachment_locks: Mutex<HashMap<AgentId, Weak<tokio::sync::Mutex<()>>>>,
     next_nonce: AtomicU64,
     loss_handler: OnceLock<Arc<dyn LiveAgentConnectionLossHandler>>,
+    pub(super) unclear_sends: UnclearSends,
     #[cfg(test)]
     pub(crate) before_missing_attachment:
         Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
@@ -291,6 +294,11 @@ impl AgentRuntimeRegistry for LiveAgentRegistry {
         .await
         .map_err(|_| AgentRuntimeError::NotFound)?;
         self.resolve_target(target, Some(&owner.token))
+    }
+
+    // formal: no decision — Keep the hint for the worker that can ask the runtime.
+    fn report_unclear_send(&self, agent_id: &AgentId) {
+        self.unclear_sends.report(agent_id);
     }
 
     async fn request_reconnect(

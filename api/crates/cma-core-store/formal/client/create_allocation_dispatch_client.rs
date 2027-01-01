@@ -1,4 +1,8 @@
 use cma_core_store::create_rollback::create_allocation_dispatch::rules::{
+    checkpoint_write_one_answer,
+    checkpoint_write_rule,
+};
+use cma_core_store::create_rollback::create_allocation_dispatch::rules::{
     allocation_identity_matches, allocation_marker_forms, cold_allocation_name_matches, cold_dispatch_identity,
     provider_journal_record_matches, provider_journal_slot, provider_post_identity_matches, provider_post_read,
     journaled_marker, provider_live_authority, provider_receipt_authority, ColdAllocationTarget,
@@ -500,11 +504,13 @@ verus! {
             object: Some(("claim-b", "5")),
             refused: false,
         };
+        let compare_cleanup = |found: &Option<u8>, prior: &Option<u8>| -> (same: bool)
+            ensures same == (*found == *prior), { *found == *prior };
+        assert(compare_cleanup.ensures((&found, &prior), found == prior));
         let write = checkpoint_write(&expected, Some((same_record, &found)), &prior,
-            |found: &Option<u8>, prior: &Option<u8>| -> (same: bool) ensures same == (*found == *prior), { *found == *prior },
-            Some((object, uid)), claim_uid);
+            compare_cleanup, Some((object, uid)), claim_uid);
         let changed = checkpoint_write(&expected, Some((other_record, &prior)), &prior,
-            |found: &Option<u8>, prior: &Option<u8>| -> (same: bool) ensures same == (*found == *prior), { *found == *prior },
+            |_found: &Option<u8>, _prior: &Option<u8>| -> (same: bool) requires false, { true },
             Some((object, uid)), claim_uid);
         let gone = checkpoint_write(&expected, None::<(CheckpointPost<'_>, &Option<u8>)>, &prior,
             |_found: &Option<u8>, _prior: &Option<u8>| -> (same: bool) requires false, { true },
@@ -514,4 +520,24 @@ verus! {
             && (if found != prior { write is Superseded } else if names_object { write == CheckpointWrite::Write(object) } else { write is Invalid });
         assert(exact); // checks checkpoint_write_rule with create_allocation_dispatch_client::linked_checkpoint_write in create_allocation_dispatch::a_checkpoint_reports_a_changed_record_before_a_foreign_claim
     }
+
+proof fn checkpoint_write_has_unique_result<'a, C, O, F: FnOnce(&'a Option<C>, &'a Option<C>) -> bool>(
+    expected: &CheckpointPost<'_>,
+    observed: Option<(CheckpointPost<'_>, &'a Option<C>)>,
+    prior: &'a Option<C>,
+    same_cleanup: F,
+    object: Option<(O, &str)>,
+    claim_uid: Option<&str>,
+    one: CheckpointWrite<O>,
+    other: CheckpointWrite<O>,
+)
+    requires
+        checkpoint_write_one_answer(expected, observed, prior, same_cleanup),
+        checkpoint_write_rule(expected, observed, prior, same_cleanup, object, claim_uid, one),
+        checkpoint_write_rule(expected, observed, prior, same_cleanup, object, claim_uid, other),
+    ensures
+        one == other,
+{
+}
+
 }

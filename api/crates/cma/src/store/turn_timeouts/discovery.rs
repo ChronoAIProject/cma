@@ -7,7 +7,7 @@ use cma_core_store::turn_timeout_discovery::{query, read_candidate};
 
 pub(crate) use cma_core_store::turn_timeout_discovery::{index, Candidate, PAGE_SIZE};
 
-// formal: core — Read the retained floor before issuing the due-page query and decoding the original rows. | cma_core_store::turn_timeout_discovery::query
+// formal: blocked — Read the retained floor before issuing the due-page query and decoding the original rows. | MongoDB driver | Core Store proves the due-page query. This function reads the retained floor first and decodes the returned rows. | store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::turn_timeout_tests::turn_policy_terminal_is_atomic_and_replays_after_restart
 pub(crate) async fn page(
     store: &MongoSandboxStore,
     after: Option<&Candidate>,

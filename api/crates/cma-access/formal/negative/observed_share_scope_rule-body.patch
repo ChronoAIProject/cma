@@ -1,0 +1,7 @@
+--- a/src/observed_share.rs
++++ b/src/observed_share.rs
+@@ -18,3 +18,3 @@
+ ) -> bool {
+-    row_sandbox == &scope.sandbox_id && selector.covers(scope)
++    row_sandbox == &scope.sandbox_id || selector.covers(scope)
+ }

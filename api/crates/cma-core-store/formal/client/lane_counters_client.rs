@@ -1,5 +1,6 @@
 use cma_core_store::agent_commands::lane_counter_rules::{
-    invalid_lane_counters, lane_counters, lane_lease_has_custody, lane_scope_matches, StoredLaneFence,
+    invalid_lane_counters, lane_counters, lane_lease_custody_rule, lane_lease_expiry_single_answer,
+    lane_lease_has_custody, lane_scope_matches, StoredLaneFence,
 };
 use vstd::prelude::*;
 
@@ -40,7 +41,26 @@ pub fn lease_requires_the_original_agent_and_exclusive_fence() {
         || -> (parsed: bool) ensures !parsed, { false });
     let wrong_agent = lane_lease_has_custody("agent-1", "agent-2", 7, 8,
         || -> (parsed: bool) requires false, ensures parsed, { true });
-    assert(current && !next && !bad_time && !wrong_agent); // checks lane_lease_custody_rule with lease_requires_the_original_agent_and_exclusive_fence in lane_settlement::lane_read_preserves_width_default_and_lease_custody
+    let first = lane_lease_has_custody("agent-1", "agent-1", 1, 8,
+        || -> (parsed: bool) ensures parsed, { true });
+    assert(first && current && !next && !bad_time && !wrong_agent); // checks lane_lease_custody_rule with lease_requires_the_original_agent_and_exclusive_fence in lane_settlement::lane_read_preserves_width_default_and_lease_custody
+}
+
+proof fn a_live_lane_lease_has_one_answer<F: FnOnce() -> bool>(
+    expected: &str, stored: &str, fence: u64, next: u64, read: F, one: bool, other: bool,
+)
+    requires lane_lease_expiry_single_answer(expected, stored, fence, next, read),
+        lane_lease_custody_rule(expected, stored, fence, next, read, one),
+        lane_lease_custody_rule(expected, stored, fence, next, read, other),
+    ensures one == other,
+{
+}
+
+fn vague_expiry_is_refused_when_the_lease_is_current() {
+    let vague = || -> (parsed: bool) ensures true { false };
+    assert(vague.ensures((), true) && vague.ensures((), false));
+    assert(!lane_lease_expiry_single_answer("agent", "agent", 1, 2, vague));
+    assert(lane_lease_expiry_single_answer("agent", "agent", 2, 2, vague));
 }
 
 }

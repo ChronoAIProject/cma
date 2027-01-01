@@ -170,7 +170,7 @@ fn guard_error(error: GuardedWriteError) -> ContextError {
     }
 }
 
-// formal: blocked — The MongoDB guarded-write primitive applies Core Store's exact parent fence in the existing completion transaction. | suggestions::rules::suggestion_parent_fence
+// formal: blocked — Apply the exact parent fence of Core Store in the existing completion transaction. | MongoDB driver | Core Store proves suggestion_parent_fence and sends the guarded write. This function passes it the work and the parent revision. | store::sandbox_mongo_integration_tests::command_ledger_tests::contextual_suggestions::parent_cutoff::mismatched_parent_envelope_cannot_publish_suggestions
 async fn fence_parent(
     store: &MongoSandboxStore,
     work: &SuggestionWork,

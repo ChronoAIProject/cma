@@ -1,0 +1,5 @@
+{
+  "package": "cma-usage",
+  "binary": "reporting_store_mongo",
+  "test": "first_binding_time_is_the_earliest_and_absent_without_rows"
+}

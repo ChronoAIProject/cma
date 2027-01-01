@@ -98,7 +98,7 @@ async fn save<T: Serialize>(
     Ok(())
 }
 
-// formal: core — Project certification presence from BSON and encode the verified replacement plan. | budget::legacy_write::legacy_write
+// formal: blocked — Project certification presence from BSON and encode the verified replacement plan. | BSON | Usage proves legacy_write. This function reads whether the record has a certification and writes the planned filter and document. | store::budget::legacy_budget_save_keeps_exact_bson_and_refuses_present_certification
 fn legacy_replacement(
     key: &str,
     record: mongodb::bson::Bson,

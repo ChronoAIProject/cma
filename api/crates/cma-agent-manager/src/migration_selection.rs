@@ -45,10 +45,7 @@ pub fn select_migration_entry<'a>(
 
 // Rule — Rebind and validate every original source in order, or refuse publication.
 #[cfg_attr(verus_keep_ghost, verus_spec(bound =>
-    requires
-        forall|i: int| 0 <= i < sources.len()
-            ==> #[trigger] rebind.requires((&sources@[i], incarnation)),
-        forall|source: U| #[trigger] validate.requires((&source,)),
+    requires migration_callbacks_answer_once(sources@, incarnation, rebind, validate),
     ensures migration_sources_rule(sources@, incarnation, rebind, validate, bound),
 ))]
 pub fn rebind_migration_sources<'a, T, U, F, V>(
@@ -65,8 +62,7 @@ where
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant index <= sources.len(), bound.len() == index,
-            forall|i: int| 0 <= i < sources.len() ==> #[trigger] rebind.requires((&sources@[i], incarnation)),
-            forall|source: U| #[trigger] validate.requires((&source,)),
+            migration_callbacks_answer_once(sources@, incarnation, rebind, validate),
             forall|i: int| 0 <= i < index ==>
                 #[trigger] validate.ensures((&bound@[i],), true)
                 && exists|actual: String| #[trigger] rebind.ensures((&sources@[i], incarnation), (actual, bound@[i]))
@@ -74,19 +70,40 @@ where
         decreases sources.len() - index,
     ))]
     while index < sources.len() {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(migration_source_prefix(sources@, incarnation, rebind, validate, index as int)) by {
+                assert forall |i: int| 0 <= i < index implies
+                    #[trigger] migration_source_accepted(&sources@[i], incarnation, rebind, validate) by {
+                    let entry = bound@[i];
+                    assert(validate.ensures((&entry,), true));
+                    let actual = choose |actual: String|
+                        #[trigger] rebind.ensures((&sources@[i], incarnation), (actual, entry))
+                        && actual@ == incarnation@;
+                    assert(rebind.ensures((&sources@[i], incarnation), (actual, entry)));
+                };
+            }
+            assert(migration_rebind_answer_once(&sources@[index as int], incarnation, rebind));
+        }
         let (actual, source) = rebind(&sources[index], incarnation);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            if actual@ == incarnation@ {
+                assert(migration_validation_answer_once(&source, validate));
+            }
+        }
         if actual.as_str() != incarnation || !validate(&source) {
             return None;
         }
         #[cfg(verus_keep_ghost)]
-        proof_decl! {
+        ::vstd::prelude::proof_decl! {
             let ghost prior = bound@;
             let ghost rewritten = source;
             let ghost observed_incarnation = actual;
         }
         bound.push(source);
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             assert(bound@.len() == index + 1);
             assert forall|i: int| 0 <= i <= index implies
                 #[trigger] validate.ensures((&bound@[i],), true)

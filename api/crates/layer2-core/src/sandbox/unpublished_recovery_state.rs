@@ -280,7 +280,7 @@ impl Sandbox {
     }
 
     /// Call before provider suspension or allocation; ordinary lifecycles pass.
-    // formal: core — Refuse an unpublished runtime that is invalid or not stopped. | cma_sandbox_domain::home_recovery::unpublished_runtime_stopped
+    // formal: blocked — Refuse an unpublished runtime that is invalid or not stopped. | cross-crate call | Sandbox Domain proves unpublished_runtime_stopped. This function validates the recovery record and passes whether it has a stop proof. | sandbox::unpublished_recovery::tests::failed::terminal_failed_allocation_retains_exact_source_and_can_recover_above_reserved_generation
     pub fn require_unpublished_runtime_quiescence(&self) -> Result<(), SandboxModelError> {
         let recorded = self
             .lifecycle

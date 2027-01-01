@@ -516,3 +516,16 @@ fn discovery_expression_excludes_only_the_unchecked_target_loss_park() {
         ]}]}]}
     );
 }
+
+#[test]
+fn retry_needs_an_eligible_park_and_then_its_valid_cancellation() {
+    assert!(park_retry_admitted(true, false, || Ok::<(), ()>(())));
+    assert!(!park_retry_admitted(true, false, || Err(())));
+    for (parked, terminal) in [(true, true), (false, false), (false, true)] {
+        assert!(!park_retry_admitted(
+            parked,
+            terminal,
+            || -> Result<(), ()> { panic!("the cancellation is read only for an eligible park") }
+        ));
+    }
+}

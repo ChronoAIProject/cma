@@ -15,12 +15,13 @@ pub use crate::rules::{
     check_retained_revocation_keys, erasure_barrier_matches, erasure_barrier_updated,
     erasure_effect, erasure_effects_complete, erasure_effects_deleted,
     erasure_family_count_matches, erasure_family_scan, erasure_ids_deleted,
-    erasure_key_count_supported, erasure_key_field_supported, erasure_member_generation,
-    erasure_operation_has_origin, erasure_operation_observed, matches_erasure_actor,
-    member_erasure, owns_erasure_sandbox, retained_erasure_basis, retained_grant_keys,
-    retained_grant_pair, same_erasure_scope, ErasureEffect, ErasureEffectIdentity,
-    ErasureMemberGeneration, ErasureMemberIdentity, FamilyErasureScan, MemberErasure,
-    RetainedErasureKeys, RetainedErasureOwner,
+    erasure_key_count_supported, erasure_key_field_supported, erasure_key_fields_supported,
+    erasure_member_generation, erasure_member_removable, erasure_operation_has_origin,
+    erasure_operation_observed, erasure_operation_removable, matches_erasure_actor, member_erasure,
+    owns_erasure_sandbox, retained_erasure_basis, retained_grant_keys, retained_grant_pair,
+    same_erasure_scope, ErasureEffect, ErasureEffectIdentity, ErasureMemberGeneration,
+    ErasureMemberIdentity, FamilyErasureScan, MemberErasure, RetainedErasureKeys,
+    RetainedErasureOwner,
 };
 
 pub const ERASURE_KEYS: &str = "erasure_keys_v1";
@@ -48,7 +49,7 @@ impl ErasureKeys {
 }
 
 /// Check the retained envelope and decode any additive attribution.
-// formal: blocked — Check the complete BSON envelope and decode its attribution. | BSON and Serde | erasure_key_count_supported and erasure_key_field_supported prove the limits and string requirement before the BSON equality and typed decoder. | execution_erasure::erasure_key_envelopes_preserve_legacy_rows_and_typed_attribution
+// formal: blocked — Check the complete BSON envelope and decode its attribution. | BSON and Serde | erasure_key_count_supported proves the field count before the fields are collected and erasure_key_fields_supported proves the limits and string requirement of all fields before the BSON equality and typed decoder. | execution_erasure::erasure_key_envelopes_preserve_legacy_rows_and_typed_attribution
 pub fn read_keys(
     document: &Document,
     mut expected: Document,
@@ -58,11 +59,14 @@ pub fn read_keys(
         Some(Bson::Document(fields)) => fields,
         _ => return Err(ExecutionError::Corrupt),
     };
-    if !erasure_key_count_supported(fields.len())
-        || fields
-            .iter()
-            .any(|(name, value)| !erasure_key_field_supported(name, value.as_str()))
-    {
+    if !erasure_key_count_supported(fields.len()) {
+        return Err(ExecutionError::Corrupt);
+    }
+    let observed: Vec<_> = fields
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    if !erasure_key_fields_supported(&observed) {
         return Err(ExecutionError::Corrupt);
     }
     expected.insert(ERASURE_KEYS, fields.clone());

@@ -20,6 +20,7 @@ impl GuildQuestionTool for Questions {
         match reference {
             "current" => Ok(()),
             "limited" => Err(GuildQuestionError::Limit),
+            "waiting" => Err(GuildQuestionError::AccessOpen),
             _ => Err(GuildQuestionError::OutsideTurn),
         }
     }
@@ -61,6 +62,7 @@ async fn guild_question_tool_requires_auth_and_names_refusals_without_echoing_te
         ("current", "posted"),
         ("owner", "guild_turn_required"),
         ("limited", "guild_question_limit"),
+        ("waiting", "guild_access_pending"),
     ] {
         let value = body(
             app.clone()

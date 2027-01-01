@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/retry_plan.rs
++++ b/src/agent_commands/reconciliation_park/retry_plan.rs
+@@ -119,3 +119,3 @@
+ ) -> bool {
+-    park_retry_eligible(parked, terminal) && cancellation().is_ok()
++    parked && cancellation().is_ok()
+ }

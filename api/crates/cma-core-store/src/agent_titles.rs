@@ -137,10 +137,12 @@ impl CoreStore {
                 retry_due: title_state.retry.eligible(mongodb::bson::DateTime::now()),
                 stored: title_state.stored.as_ref().map(|title| title.source.into()),
             };
-            if title_candidate_needed(candidate)
-                && transcript(port, &agent, &mut session, source)
-                    .await?
-                    .is_some()
+            if !title_candidate_needed(candidate) {
+                continue;
+            }
+            if transcript(port, &agent, &mut session, source)
+                .await?
+                .is_some()
             {
                 items.push(agent.id);
             }

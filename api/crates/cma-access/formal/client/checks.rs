@@ -2825,3 +2825,128 @@ pub fn check_opening_precedence() {
 }
 
 }
+
+verus! {
+
+pub fn check_erasure_key_field_list(name: &str, value: &str, long: &str)
+    requires name.spec_bytes().len() <= 13, value.spec_bytes().len() <= 128, long.spec_bytes().len() > 128,
+{
+    use cma_access::execution_erasure::erasure_key_fields_supported;
+    let field = (name, Some(value));
+    let all = erasure_key_fields_supported(&[field, field]);
+    let many = erasure_key_fields_supported(&[field, field, field, field, field]);
+    let first: [(&str, Option<&str>); 2] = [(name, None), field];
+    let last: [(&str, Option<&str>); 2] = [field, (name, Some(long))];
+    let missing = erasure_key_fields_supported(&first);
+    let over = erasure_key_fields_supported(&last);
+    proof {
+        assert(first@[0].1 is None);
+        assert(last@[1].1 == Some(long));
+    }
+    assert(all && !many && !missing && !over); // checks erasure_key_fields_result with check_erasure_key_field_list in execution_erasure::every_attribution_field_must_be_supported
+}
+
+pub fn check_erasure_member_removable(operations: &[String])
+    requires operations@.len() == 1, operations@[0]@ == "closed"@,
+{
+    use cma_access::execution_erasure::erasure_member_removable;
+    proof { reveal_strlit("sbx_a"); reveal_strlit("sbx_b"); reveal_strlit("closed"); reveal_strlit("missing"); }
+    let family = RetainedErasureKeys {
+        sandbox_id: "sbx_a", owner_subject: Some("owner_a"), actor_subject: None, share_id: Some("grant_a"),
+    };
+    let opposite = RetainedErasureKeys {
+        sandbox_id: "sbx_b", owner_subject: Some("owner_a"), actor_subject: None, share_id: Some("grant_a"),
+    };
+    proof {
+        assert("sbx_a"@[4] != "sbx_b"@[4]);
+        assert("closed"@.len() != "missing"@.len());
+        assert(operations@[0]@ == "closed"@);
+    }
+    let both = erasure_member_removable(&family, &family, Some("closed"), operations);
+    let scope = erasure_member_removable(&opposite, &family, Some("closed"), operations);
+    let barrier = erasure_member_removable(&family, &family, Some("missing"), operations);
+    assert(both && !scope && !barrier); // checks erasure_member_removable_result with check_erasure_member_removable in execution_erasure::a_scanned_row_needs_its_scope_and_its_operation
+}
+
+pub fn check_erasure_operation_removable(
+    operation: &RevocationKeyV1, control: &GrantFamilyKey, foreign: &GrantFamilyKey,
+)
+    requires
+        digest_text(&operation.family.origin) == digest_text(&control.origin),
+        digest_text(&operation.family.origin) != digest_text(&foreign.origin),
+{
+    use cma_access::execution_erasure::erasure_operation_removable;
+    let both = erasure_operation_removable(operation, control, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) });
+    let scope = erasure_operation_removable(operation, control, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(false) { Ok(false) });
+    let unread = erasure_operation_removable(operation, control, || -> (r: Result<bool, u8>) ensures r == Err::<bool, u8>(3) { Err(3) });
+    let origin = erasure_operation_removable(operation, foreign, || -> (r: Result<bool, u8>) ensures r == Err::<bool, u8>(3) { Err(3) });
+    let no = Ok::<bool, u8>(false);
+    assert(both == Ok::<bool, u8>(true) && scope == no && unread == Err::<bool, u8>(3) && origin == no); // checks erasure_operation_removable_result with check_erasure_operation_removable in execution_erasure::a_scanned_row_needs_its_scope_and_its_operation
+    let vague = || -> (r: Result<bool, u8>) ensures r is Ok || r is Err { Ok(true) };
+    assert(vague.ensures((), Ok::<bool, u8>(true)) && vague.ensures((), Ok::<bool, u8>(false)));
+    assert(!cma_access::single_scope_answer(vague));
+    let unasked = erasure_operation_removable(operation, foreign, vague);
+    assert(unasked == no);
+}
+
+pub fn check_rollback_receipt_plan() {
+    use cma_access::store_snapshot::rollback_receipt_plan;
+    let plan = rollback_receipt_plan();
+    assert(plan.conditions@[0].1@ == "$record.lifecycle.runtime_update.request.failure"@ && plan.conditions@[1].1@ == "$record.lifecycle.runtime_update.request.failed_at"@);
+    assert(plan.conditions@[2].1@ == "$record.lifecycle.runtime_update.request.completed_at"@ && plan.conditions@[3].1@ == "$record.lifecycle.runtime_update.request.cancelled_at"@);
+    assert(plan.retained@[0]@ == "op_terminal_result"@ && plan.retained@[1]@ == "op_image_update_result"@);
+    assert(plan.retained@[2]@ == "op_image_update_target"@ && plan.retained@[3]@ == "op_committed_phase"@);
+    assert(plan.conditions@[0].0@ == "$ne"@ && plan.conditions@[1].0@ == "$eq"@ && plan.conditions@[2].0@ == "$eq"@ && plan.conditions@[3].0@ == "$eq"@); // checks rollback_receipt_plan_result with check_rollback_receipt_plan in store_snapshot::a_sandbox_row_keeps_its_rollback_receipt_only_under_the_exact_condition
+}
+
+pub fn check_stored_selector_plan(field: &str, expected: &str) {
+    use cma_access::store_snapshot::stored_selector_plan;
+    let plan = stored_selector_plan(field, expected);
+    assert(plan.list_test.1@ == field@ && plan.single.1@[0]@ == field@ && plan.single.1@[1]@ == expected@);
+    assert(plan.in_list.1@[0]@ == expected@ && plan.in_list.1@[1]@ == field@);
+    assert(plan.list_test.0@ == "$isArray"@ && plan.in_list.0@ == "$in"@ && plan.single.0@ == "$eq"@); // checks stored_selector_plan_result with check_stored_selector_plan in store_snapshot::share_and_receipt_plans_preserve_filters_limits_and_output_rows
+}
+
+pub fn check_single_membership_current() {
+    use cma_access::single_membership_current;
+    let unique = true;
+    let duplicate = false;
+    let live = single_membership_current(unique, || -> (r: bool) ensures r { true });
+    let stale = single_membership_current(unique, || -> (r: bool) ensures !r { false });
+    let unread = single_membership_current(duplicate, || -> (r: bool) requires duplicate ensures r { true });
+    assert(live && !stale && !unread); // checks single_membership_current_result with check_single_membership_current in authorization::identity_issuer_credential_and_org_evidence_cannot_cross_boundaries
+    let once = || -> (r: bool) ensures r { true };
+    assert(cma_access::single_current_answer(once));
+    let loose = || -> (r: bool) ensures r || !r { true };
+    assert(!cma_access::single_current_answer(loose));
+    let unasked = single_membership_current(duplicate, loose);
+    assert(!unasked);
+}
+
+/// The same operation with the same scope has one answer, an error included.
+proof fn an_erasure_row_has_one_answer<E, S: FnOnce() -> Result<bool, E>>(
+    operation: &RevocationKeyV1, control: &GrantFamilyKey, scope: S, one: Result<bool, E>, other: Result<bool, E>,
+)
+    requires
+        cma_access::erasure_operation_scope_asked(operation, control) ==> cma_access::single_scope_answer(scope),
+        cma_access::erasure_operation_removable_result(operation, control, scope, one),
+        cma_access::erasure_operation_removable_result(operation, control, scope, other),
+    ensures
+        one == other,
+{
+}
+
+/// The same membership has one answer.
+proof fn a_membership_has_one_answer<F: FnOnce() -> bool>(
+    single: bool, current: F, one: bool, other: bool,
+)
+    requires
+        single ==> cma_access::single_current_answer(current),
+        cma_access::single_membership_current_result(single, current, one),
+        cma_access::single_membership_current_result(single, current, other),
+    ensures
+        one == other,
+{
+}
+
+}

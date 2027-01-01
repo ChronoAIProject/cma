@@ -1,5 +1,6 @@
 use cma_core_store::agent_capacity_recovery::carrier_envelope::{
-    recovery_carrier_format_matches, recovery_carrier_identity_matches, recovery_carrier_size_fits,
+    recovery_carrier_format_matches, recovery_carrier_identity_matches, recovery_carrier_readable,
+    recovery_carrier_size_fits,
 };
 use vstd::prelude::*;
 
@@ -26,4 +27,12 @@ verus! {
         let foreign = recovery_carrier_identity_matches("recovery", "another", "recovery", "agent");
         assert(!foreign); // checks recovery_carrier_identity_rule with carrier_envelope_client::exact_outer_identity in recovery_carrier_envelope::carrier_binds_the_exact_request_key_and_agent
     }
+
+    fn a_carrier_needs_its_size_and_its_format() {
+        let both = recovery_carrier_readable(32_768, Some(2));
+        let large = recovery_carrier_readable(32_769, Some(2));
+        let old = recovery_carrier_readable(32_768, Some(1));
+        assert(both && !large && !old); // checks recovery_carrier_readable_rule with carrier_envelope_client::a_carrier_needs_its_size_and_its_format in recovery_carrier_envelope::a_carrier_needs_its_size_and_its_format
+    }
+
 }

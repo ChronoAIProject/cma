@@ -1,5 +1,8 @@
 verus! {
 
+use vstd::std_specs::iter::IteratorSpec;
+use vstd::string::StringSliceAdditionalSpecFns;
+
 pub open spec fn numbered_name_rule(name: Seq<u8>, prefix: Seq<u8>, part: NumberedName) -> bool {
     let has_prefix = crate::access_config_decision::starts_with_bytes(name, prefix);
     let suffix = name.skip(prefix.len() as int);
@@ -61,38 +64,6 @@ pub open spec fn bundle_source_insert_at(
     }
 }
 
-proof fn lemma_numbered_insert_sorted(
-    before: Seq<(u64, String)>, number: u64, name: String, cut: int, after: Seq<(u64, String)>,
-)
-    requires numbered_sources_sorted(before), bundle_source_position(before, number, cut),
-        after == bundle_source_insert_at(before, number, name, cut),
-    ensures numbered_sources_sorted(after),
-{
-    if cut < before.len() && before[cut].0 == number {
-        assert forall|i: int, j: int| #![trigger after[i], after[j]]
-            0 <= i < j < after.len() implies after[i].0 < after[j].0 by {
-            assert(after[i].0 == before[i].0 && after[j].0 == before[j].0);
-        };
-    } else {
-        before.insert_ensures(cut, (number, name));
-        assert forall|i: int, j: int| #![trigger after[i], after[j]]
-            0 <= i < j < after.len() implies after[i].0 < after[j].0 by {
-            let a = if i < cut { i } else { i - 1 };
-            let b = if j < cut { j } else { j - 1 };
-            if i == cut {
-                assert(after[j] == before[b]);
-                if b > cut {
-                    assert(before[cut].0 < before[b].0);
-                }
-            } else if j == cut {
-                assert(after[i] == before[a]);
-            } else {
-                assert(after[i] == before[a] && after[j] == before[b]);
-            }
-        };
-    }
-}
-
 pub open spec fn folded_bundle_sources(seen: Seq<String>) -> Seq<(u64, String)>
     decreases seen.len(),
 {
@@ -124,71 +95,6 @@ pub open spec fn numbered_bundle_sources_rule(
             && (forall|i: int| 0 <= i < names.len() ==> !bundle_source_invalid(#[trigger] names[i]))
             && bundle_source_shape(sources@) == bundle_source_shape(folded_bundle_sources(names)),
     }
-}
-
-proof fn lemma_bundle_source_position_unique(
-    parts: Seq<(u64, String)>, number: u64, first: int, second: int,
-)
-    requires bundle_source_position(parts, number, first), bundle_source_position(parts, number, second),
-    ensures first == second,
-{
-    if first < second { assert(parts[first].0 >= number && parts[first].0 < number); }
-    if second < first { assert(parts[second].0 >= number && parts[second].0 < number); }
-}
-
-proof fn lemma_bundle_source_fold_append(
-    seen: Seq<String>, before: Seq<(u64, String)>, after: Seq<(u64, String)>,
-    number: u64, source: String,
-)
-    requires seen.len() > 0, source@ == seen.last()@,
-        bundle_source_number(seen.last()) == Some(number),
-        numbered_source_insert_rule(before, number, source, after),
-        bundle_source_shape(before) == bundle_source_shape(folded_bundle_sources(seen.drop_last())),
-    ensures bundle_source_shape(after) == bundle_source_shape(folded_bundle_sources(seen)),
-{
-    let prior = folded_bundle_sources(seen.drop_last());
-    let cut = choose|i: int| #[trigger] bundle_source_position(before, number, i)
-        && after == bundle_source_insert_at(before, number, source, i);
-    let original_view = bundle_source_shape(before);
-    let prior_view = bundle_source_shape(prior);
-    assert(original_view.len() == before.len() && prior_view.len() == prior.len());
-    assert(prior.len() == before.len());
-    assert forall|i: int| 0 <= i < before.len()
-        implies (#[trigger] before[i]).0 == (#[trigger] prior[i]).0
-            && before[i].1@ == prior[i].1@ by {
-        assert(original_view[i] == (before[i].0, before[i].1@));
-        assert(prior_view[i] == (prior[i].0, prior[i].1@));
-    };
-    assert(bundle_source_position(prior, number, cut)) by {
-        assert forall|j: int| 0 <= j < cut implies (#[trigger] prior[j]).0 < number by {
-            assert(prior[j].0 == before[j].0);
-        };
-        if cut < prior.len() { assert(prior[cut].0 == before[cut].0); }
-    };
-    let actual = choose|i: int| #[trigger] bundle_source_position(prior, number, i);
-    lemma_bundle_source_position_unique(prior, number, cut, actual);
-    let expected = bundle_source_insert_at(prior, number, seen.last(), cut);
-    assert(folded_bundle_sources(seen) == expected);
-    if cut < before.len() && before[cut].0 == number {
-        assert(prior[cut].0 == before[cut].0);
-    } else {
-        before.insert_ensures(cut, (number, source));
-        prior.insert_ensures(cut, (number, seen.last()));
-        if cut < before.len() { assert(prior[cut].0 == before[cut].0); }
-    }
-    assert(bundle_source_shape(after) =~= bundle_source_shape(expected)) by {
-        assert(after.len() == expected.len());
-        assert forall|j: int| 0 <= j < after.len()
-            implies (#[trigger] after[j]).0 == (#[trigger] expected[j]).0
-                && after[j].1@ == expected[j].1@ by {
-            if j != cut {
-                let original = if after.len() == before.len() || j < cut { j } else { j - 1 };
-                assert(after[j] == before[original] && expected[j] == prior[original]);
-            } else {
-                assert(after[j] == (number, source) && expected[j] == (number, seen.last()));
-            }
-        };
-    };
 }
 
 pub open spec fn bundle_retired_lookup_rule(key: &str, retired: Seq<&str>, bundled: Option<&str>, value: Option<&str>) -> bool {
@@ -233,16 +139,6 @@ pub open spec fn bundle_pair_fields_rule(entry: &str, fields: Option<(&str, &str
     }
 }
 
-proof fn lemma_bundle_ascii_boundary(entry: &str, cut: int, ascii: u8)
-    requires ascii < 128, 0 <= cut < vstd::utf8::encode_utf8(entry@).len(),
-        vstd::utf8::encode_utf8(entry@)[cut] == ascii,
-    ensures vstd::utf8::is_char_boundary(vstd::utf8::encode_utf8(entry@), cut),
-{
-    let bytes = vstd::utf8::encode_utf8(entry@);
-    vstd::utf8::encode_utf8_valid_utf8(entry@);
-    vstd::utf8::is_char_boundary_iff_not_is_continuation_byte(bytes, cut);
-}
-
 pub open spec fn bundle_boolean_fields_rule(raw: &str, fields: (&str, Option<&str>)) -> bool {
     use vstd::utf8::encode_utf8;
     let bytes = encode_utf8(raw@);
@@ -265,21 +161,6 @@ pub open spec fn bundle_boolean_rule(raw: &str, parsed: Option<(String, Option<&
             None => !crate::config_list_decision::trimmed_config_text(field@, Some("true"@))
                 && !crate::config_list_decision::trimmed_config_text(field@, Some("false"@)),
         }
-}
-
-proof fn lemma_bundle_boolean_unrecognized(field: &str, trimmed: Option<Seq<char>>)
-    requires crate::config_list_decision::trimmed_config_text(field@, trimmed),
-        trimmed != Some("true"@), trimmed != Some("false"@),
-    ensures !crate::config_list_decision::trimmed_config_text(field@, Some("true"@)),
-        !crate::config_list_decision::trimmed_config_text(field@, Some("false"@)),
-{
-    use crate::config_list_decision::{lemma_trimmed_config_text_unique, trimmed_config_text};
-    if trimmed_config_text(field@, Some("true"@)) {
-        lemma_trimmed_config_text_unique(field@, trimmed, Some("true"@));
-    }
-    if trimmed_config_text(field@, Some("false"@)) {
-        lemma_trimmed_config_text_unique(field@, trimmed, Some("false"@));
-    }
 }
 
 pub open spec fn bundle_key_rule(

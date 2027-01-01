@@ -1,6 +1,6 @@
 --- a/src/agent_skill_install.rs
 +++ b/src/agent_skill_install.rs
-@@ -156,3 +156,3 @@
+@@ -158,3 +158,3 @@
              Some(upgrade) => Some(upgrade.sequence),
 -            None => None,
 +            None => Some(0),

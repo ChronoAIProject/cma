@@ -31,7 +31,7 @@ pub enum WorkAdmission<T> {
 
 // Rule — Use a startup permit, or consult the shared budget once and defer 250 ms on refusal.
 #[cfg_attr(verus_keep_ghost, verus_spec(selected =>
-    requires startup is None ==> shared.requires(()),
+    requires shared_permit_answers_once(startup, shared),
     ensures permit_selection_rule(startup, shared, selected),
 ))]
 pub fn select_work_permit<T, F: FnOnce() -> Option<T>>(

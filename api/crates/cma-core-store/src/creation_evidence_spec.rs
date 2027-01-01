@@ -160,4 +160,45 @@ pub open spec fn creation_legacy_bootstrap_lookup(
     &&& plan.key.0@ == "key"@ && plan.key.1@ == key@
 }
 
+#[verifier::prophetic]
+pub open spec fn retained_owner_day_coverage_one_answer<F: FnOnce() -> Option<u64>>(
+    status: Option<&str>, request_seconds: F,
+) -> bool {
+    (status matches Some(value) && value@ == "completed"@) ==> {
+        &&& request_seconds.requires(())
+        &&& exists |answer: Option<u64>| #[trigger] request_seconds.ensures((), answer)
+        &&& forall |one: Option<u64>, other: Option<u64>|
+            #[trigger] request_seconds.ensures((), one) && #[trigger] request_seconds.ensures((), other)
+                ==> one == other
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn legacy_origin_absence_one_answer<'a, F: FnOnce() -> Option<&'a str>>(
+    saved_sandbox: Option<&str>, status: F,
+) -> bool {
+    (saved_sandbox.is_none()) ==> {
+        &&& status.requires(())
+        &&& exists |answer: Option<&'a str>| #[trigger] status.ensures((), answer)
+        &&& forall |one: Option<&'a str>, other: Option<&'a str>|
+            #[trigger] status.ensures((), one) && #[trigger] status.ensures((), other)
+                ==> one == other
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn legacy_wire_evidence_one_answer<'a, T, F: FnOnce(T) -> (Option<&'a str>, Option<&'a str>)>(
+    envelope: LegacyWireEnvelope<T>, uses_wire: bool, read_fields: F,
+) -> bool {
+    match envelope {
+        LegacyWireEnvelope::Present(stored) if uses_wire => {
+            &&& read_fields.requires((stored,))
+            &&& exists |answer: (Option<&'a str>, Option<&'a str>)| #[trigger] read_fields.ensures((stored,), answer)
+            &&& forall |one: (Option<&'a str>, Option<&'a str>), other: (Option<&'a str>, Option<&'a str>)|
+                #[trigger] read_fields.ensures((stored,), one) && #[trigger] read_fields.ensures((stored,), other)
+                    ==> one == other
+        },
+        _ => true,
+    }
+}
 }

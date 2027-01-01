@@ -822,6 +822,58 @@ class StagingWorkflowTest < Minitest::Test
     end
   end
 
+  def test_package_bundle_resolves_the_active_or_complete_candidate_lock_pair
+    steps = workflow('omarchy-package-bundle').dig('jobs', 'bundle', 'steps')
+    selection = steps.find { |step| step['id'] == 'tag' }
+    build = steps.find { |step| step['id'] == 'build' }
+    assert_equal '${{ steps.tag.outputs.lock }}', build.dig('env', 'LOCK')
+    assert_equal '${{ steps.tag.outputs.record }}', build.dig('env', 'RECORD')
+    assert_equal '${{ steps.tag.outputs.tag }}', build.dig('env', 'TAG')
+    assert_includes build['run'], 'test "$(jq -er .tag "$output/summary.json")" = "$TAG"'
+    assert_includes build['run'], 'omarchy_key_expiry.py --lock "$LOCK" --record "$RECORD"'
+    assert_includes build['run'], '--verify-record --warn-days 14 --cache "$files"'
+
+    Dir.mktmpdir do |directory|
+      scripts = File.join(directory, '.github', 'scripts')
+      FileUtils.mkdir_p(scripts)
+      FileUtils.cp(File.join(ROOT, 'scripts', 'omarchy-package-bundle.py'), scripts)
+      active = '.github/scripts/omarchy-packages.lock.json'
+      active_record = '.github/scripts/omarchy-signing-keys.json'
+      candidate = '.github/scripts/omarchy-packages.candidate.lock.json'
+      record = '.github/scripts/omarchy-signing-keys.candidate.json'
+      active_lock = File.read(File.join(ROOT, 'scripts', 'omarchy-packages.lock.json'))
+      active_date = JSON.parse(active_lock).fetch('snapshot')
+      candidate_date = '2000/01/01'
+      File.write(File.join(directory, active), active_lock)
+      File.write(File.join(directory, active_record), '{}')
+      output = File.join(directory, 'output')
+      select = lambda do |snapshot|
+        File.write(output, '')
+        _stdout, _stderr, status = Open3.capture3({ 'SNAPSHOT' => snapshot, 'GITHUB_OUTPUT' => output },
+                                                    'bash', '-c', selection['run'], chdir: directory)
+        [status.success?, File.read(output)]
+      end
+
+      success, selected = select.call(active_date)
+      assert success
+      assert_includes selected, "lock=#{active}\n"
+      assert_includes selected, "record=#{active_record}\n"
+
+      File.write(File.join(directory, candidate), active_lock.sub(active_date, candidate_date))
+      refute select.call(candidate_date).first, 'a lock without a signing record cannot publish'
+      File.write(File.join(directory, record), '{}')
+      success, selected = select.call(candidate_date)
+      assert success
+      assert_includes selected, "lock=#{candidate}\n"
+      assert_includes selected, "record=#{record}\n"
+      assert_includes selected, 'tag=2000-01-01-'
+      assert_includes select.call(active_date).last, "lock=#{active}\n"
+      refute select.call('1999/12/31').first, 'a snapshot must match an exact committed lock'
+      File.write(File.join(directory, candidate), active_lock)
+      refute select.call(active_date).first, 'a candidate cannot shadow the active snapshot'
+    end
+  end
+
   def test_package_bundle_proves_its_tag_absent_immediately_before_its_only_push
     require_relative 'ci-contract'
     inputs = CIContract.load_inputs

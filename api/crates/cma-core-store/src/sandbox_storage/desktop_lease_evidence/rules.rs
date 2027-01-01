@@ -147,7 +147,7 @@ pub fn desktop_evidence_clock(stamp: &str) -> Option<i64> {
 
 /// Qualify the clock before observing whether the requested Sandbox has a local session.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires clock.is_some() ==> local_session.requires(()),
+    requires desktop_query_session_answer(clock, local_session),
     ensures desktop_query_readiness_rule(clock, local_session, invalid_clock, open_session, result)
 ))]
 pub fn desktop_query_readiness<E>(

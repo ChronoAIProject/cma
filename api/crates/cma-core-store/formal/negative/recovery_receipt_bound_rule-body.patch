@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/receipt_binding.rs
++++ b/src/agent_capacity_recovery/receipt_binding.rs
+@@ -61,3 +61,3 @@
+     recovery_identity_matches(binding.agent, binding.request)
+-        && recovery_receipt_source_matches(
++        || recovery_receipt_source_matches(
+             binding.incarnation.0,
