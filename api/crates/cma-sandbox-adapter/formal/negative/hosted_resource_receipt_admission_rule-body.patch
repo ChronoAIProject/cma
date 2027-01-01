@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy.rs
++++ b/src/hosted/control_correlation_policy.rs
+@@ -401,3 +401,3 @@
+         && hosted_resource_base_matches(base, receipt.base_commit)
+-        && receipt.worktree_suffix_matches && receipt.home_suffix_matches
++        && receipt.worktree_suffix_matches
+ }

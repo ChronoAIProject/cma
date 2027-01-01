@@ -235,3 +235,20 @@ fn workspace_receipt_requires_all_original_observations() {
     assert!(!accepted(WorkspaceReceiptView { source_commit: Some("other"), ..receipt }));
     assert!(!accepted(WorkspaceReceiptView { resolved_commit: b"bad", ..receipt }));
 }
+
+#[test]
+fn resource_receipt_keeps_all_scope_observations() {
+    use cma_sandbox_adapter::hosted_control_correlation_policy::{hosted_resource_receipt_admission, HostedResourceReceiptView};
+    let base = "a".repeat(40);
+    let receipt = HostedResourceReceiptView { agent: "slot", branch_operation: Some("operation"), base_commit: &base,
+        worktree_absolute: true, home_absolute: true, worktree_suffix_matches: true, home_suffix_matches: true };
+    let accepts = |receipt| hosted_resource_receipt_admission("slot", Some("operation"), &base, receipt);
+    assert!(accepts(receipt));
+    assert!(!accepts(HostedResourceReceiptView { agent: "foreign", ..receipt }));
+    assert!(!accepts(HostedResourceReceiptView { branch_operation: None, ..receipt }));
+    assert!(!accepts(HostedResourceReceiptView { base_commit: "wrong", ..receipt }));
+    assert!(!accepts(HostedResourceReceiptView { worktree_absolute: false, ..receipt }));
+    assert!(!accepts(HostedResourceReceiptView { home_absolute: false, ..receipt }));
+    assert!(!accepts(HostedResourceReceiptView { worktree_suffix_matches: false, ..receipt }));
+    assert!(!accepts(HostedResourceReceiptView { home_suffix_matches: false, ..receipt }));
+}

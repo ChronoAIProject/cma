@@ -6,8 +6,8 @@ use super::control_correlation_policy::{
     hosted_file_mutation_paths_match, hosted_receipt_digest_matches, hosted_file_write_size_matches,
     hosted_mutation_receipt_matches, hosted_prepared_session_matches,
     hosted_resource_stall_valid,
-    hosted_reopen_batch_matches, hosted_reopen_receipt_matches, hosted_resource_base_matches,
-    hosted_resource_operation_matches, hosted_resource_slot_matches, hosted_stop_receipt_matches,
+    hosted_reopen_batch_matches, hosted_reopen_receipt_matches, hosted_resource_receipt_admission, HostedResourceReceiptView,
+    hosted_resource_slot_matches, hosted_stop_receipt_matches,
     hosted_workspace_receipt_admission, WorkspaceReceiptView,
     prepared_slot_workspace_matches, HostedReopenOutcome, HostedWorkspaceSource,
 };
@@ -273,33 +273,23 @@ fn workspace_matches(plan: &v4::WorkspacePlan, workspace: &v4::PublishedWorkspac
     })
 }
 
-// std::path::Path supplies absolute path and component suffix observations.
-// hosted_resource_slot_matches, hosted_resource_operation_matches and hosted_resource_base_matches
-// use the original identities and the verified Worktree branch observation.
-// formal: open — Join the exact resource paths, Agent slot, branch and Git base. | hosted::control_correlation_policy::hosted_resource_receipt_admission
+// formal: core — Validate the complete original resource receipt with the actual standard-library absolute and suffix path observations. | hosted::control_correlation_policy::hosted_resource_receipt_admission
 fn resources_match(
     plan: &v4::AgentResourcePlan,
     resources: &v4::PreparedAgentResources,
     creation_operation: Option<&str>,
 ) -> bool {
-    hosted_resource_slot_matches(plan.agent_id.as_str(), resources.agent_id.as_str())
-        && std::path::Path::new(&resources.worktree_path).is_absolute()
-        && std::path::Path::new(&resources.home).is_absolute()
-        && hosted_resource_operation_matches(
-            creation_operation,
-            worktree_branch_operation(&plan.worktree.name, &resources.branch),
-        )
-        && hosted_resource_base_matches(&plan.base, &resources.base_commit)
-        && std::path::Path::new(&resources.worktree_path).ends_with(
-            std::path::Path::new(&plan.worktree.workspace)
-                .join(".worktrees")
-                .join(&plan.worktree.name),
-        )
-        && std::path::Path::new(&resources.home).ends_with(
-            std::path::Path::new(".cma/agents")
-                .join(plan.agent_id.as_str())
-                .join("home"),
-        )
+    let worktree_path = std::path::Path::new(&resources.worktree_path);
+    let home_path = std::path::Path::new(&resources.home);
+    hosted_resource_receipt_admission(plan.agent_id.as_str(), creation_operation, &plan.base, HostedResourceReceiptView {
+        agent: resources.agent_id.as_str(),
+        branch_operation: worktree_branch_operation(&plan.worktree.name, &resources.branch),
+        base_commit: &resources.base_commit,
+        worktree_absolute: worktree_path.is_absolute(),
+        home_absolute: home_path.is_absolute(),
+        worktree_suffix_matches: worktree_path.ends_with(std::path::Path::new(&plan.worktree.workspace).join(".worktrees").join(&plan.worktree.name)),
+        home_suffix_matches: home_path.ends_with(std::path::Path::new(".cma/agents").join(plan.agent_id.as_str()).join("home")),
+    })
 }
 
 // formal: core — Compare the original Agent and conversation with the reopened receipt. | hosted::control_correlation_policy::hosted_reopen_receipt_matches

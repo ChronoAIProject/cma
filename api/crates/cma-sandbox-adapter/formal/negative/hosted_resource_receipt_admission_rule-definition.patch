@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy_spec.rs
++++ b/src/hosted/control_correlation_policy_spec.rs
+@@ -208,3 +208,3 @@
+ pub open spec fn hosted_resource_receipt_admission_rule(agent: &str, operation: Option<&str>, base: &str, receipt: HostedResourceReceiptView<'_>, valid: bool) -> bool {
+-    valid <==> (hosted_resource_slot_rule(agent, receipt.agent, true)
++    valid ==> (hosted_resource_slot_rule(agent, receipt.agent, true)
+         && receipt.worktree_absolute && receipt.home_absolute

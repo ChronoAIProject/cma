@@ -379,3 +379,25 @@ pub fn hosted_workspace_receipt_admission(
         && hosted_git_revision_id_valid(receipt.resolved_commit)
         && hosted_transport_workspace_source_matches(source, receipt.source_commit)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct HostedResourceReceiptView<'a> {
+    pub agent: &'a str,
+    pub branch_operation: Option<&'a str>,
+    pub base_commit: &'a str,
+    pub worktree_absolute: bool,
+    pub home_absolute: bool,
+    pub worktree_suffix_matches: bool,
+    pub home_suffix_matches: bool,
+}
+
+/// Require every original resource identity and both absolute, scoped path observations.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures hosted_resource_receipt_admission_rule(agent, operation, base, receipt, valid)))]
+pub fn hosted_resource_receipt_admission(agent: &str, operation: Option<&str>, base: &str, receipt: HostedResourceReceiptView<'_>) -> bool {
+    hosted_resource_slot_matches(agent, receipt.agent)
+        && receipt.worktree_absolute && receipt.home_absolute
+        && hosted_resource_operation_matches(operation, receipt.branch_operation)
+        && hosted_resource_base_matches(base, receipt.base_commit)
+        && receipt.worktree_suffix_matches && receipt.home_suffix_matches
+}

@@ -317,4 +317,15 @@ pub fn check_hosted_workspace_receipt_admission(commit: &[u8])
     let relative = hosted_workspace_receipt_admission("ws", "main", HostedWorkspaceSource::PublicSnapshot("retained"), WorkspaceReceiptView { absolute_path: false, ..receipt });
     assert(accepted && !wrong_source && !relative); // checks hosted_workspace_receipt_admission_rule with check_hosted_workspace_receipt_admission in control_correlation_policy::workspace_receipt_requires_all_original_observations
 }
+
+pub fn check_hosted_resource_receipt_admission(base: &str)
+    requires cma_sandbox_adapter::hosted_reply_policy::hosted_git_revision_id_rule(base.spec_bytes(), true),
+{
+    let receipt = HostedResourceReceiptView { agent: "slot", branch_operation: Some("operation"), base_commit: base,
+        worktree_absolute: true, home_absolute: true, worktree_suffix_matches: true, home_suffix_matches: true };
+    let accepted = hosted_resource_receipt_admission("slot", Some("operation"), base, receipt);
+    let wrong_agent = hosted_resource_receipt_admission("other", Some("operation"), base, receipt);
+    let wrong_home = hosted_resource_receipt_admission("slot", Some("operation"), base, HostedResourceReceiptView { home_suffix_matches: false, ..receipt });
+    assert(accepted && !wrong_agent && !wrong_home); // checks hosted_resource_receipt_admission_rule with check_hosted_resource_receipt_admission in control_correlation_policy::resource_receipt_keeps_all_scope_observations
+}
 }

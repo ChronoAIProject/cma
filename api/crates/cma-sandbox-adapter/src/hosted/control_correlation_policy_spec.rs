@@ -204,4 +204,12 @@ pub open spec fn hosted_workspace_receipt_admission_rule(
         && hosted_git_revision_id_rule(receipt.resolved_commit@, true)
         && hosted_transport_workspace_source_rule(source, receipt.source_commit, true))
 }
+
+pub open spec fn hosted_resource_receipt_admission_rule(agent: &str, operation: Option<&str>, base: &str, receipt: HostedResourceReceiptView<'_>, valid: bool) -> bool {
+    valid <==> (hosted_resource_slot_rule(agent, receipt.agent, true)
+        && receipt.worktree_absolute && receipt.home_absolute
+        && hosted_resource_operation_rule(operation, receipt.branch_operation, true)
+        && hosted_resource_base_rule(base, receipt.base_commit, true)
+        && receipt.worktree_suffix_matches && receipt.home_suffix_matches)
+}
 }
