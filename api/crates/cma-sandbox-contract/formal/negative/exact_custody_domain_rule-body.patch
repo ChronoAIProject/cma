@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/custody_rules.rs
++++ b/src/ingress_budget/custody_rules.rs
+@@ -34,3 +34,3 @@
+ pub fn exact_custody_domain(same_root: bool, exact_attachment: bool) -> bool {
+-    same_root && exact_attachment
++    same_root || exact_attachment
+ }

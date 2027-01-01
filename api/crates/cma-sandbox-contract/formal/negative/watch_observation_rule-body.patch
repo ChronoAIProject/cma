@@ -1,0 +1,6 @@
+--- a/src/conversation_delivery_rules.rs
++++ b/src/conversation_delivery_rules.rs
+@@ -74,3 +74,2 @@
+         && progress_owned()
+-        && history_owned()
+ }

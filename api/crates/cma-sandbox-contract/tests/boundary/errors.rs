@@ -218,3 +218,65 @@ async fn scoped_adapter_error_preserves_the_existing_failure_on_format_refusal()
         AdapterError::Unavailable("after: original".into())
     );
 }
+
+#[test]
+fn adapter_failure_classifications_use_exact_error_variants_and_text() {
+    use cma_sandbox_contract::error::{AdapterError, RuntimeStartupFailure, RuntimeStartupFailureClass};
+
+    let exact = AdapterError::NATIVE_HOME_IDENTITY_REFUSAL;
+    assert!(AdapterError::Rejected(exact.into()).is_native_home_identity_refusal());
+    assert!(!AdapterError::Unavailable(exact.into()).is_native_home_identity_refusal());
+    assert!(!AdapterError::Rejected(format!("{exact} ")).is_native_home_identity_refusal());
+
+    assert!(
+        AdapterError::NativePoolDefinitionAbsent { pool: false, template: true }
+            .is_native_pool_binding_hold()
+    );
+    assert!(AdapterError::NativePoolConfigurationDrift.is_native_pool_binding_hold());
+    assert!(!AdapterError::NativePoolBindingUidMismatch.is_native_pool_binding_hold());
+
+    assert!(AdapterError::Unavailable("runtime lost".into()).is_runtime_loss());
+    assert!(AdapterError::RuntimeStartupHold(RuntimeStartupFailure::new(
+        RuntimeStartupFailureClass::Terminated,
+        3,
+    )).is_runtime_loss());
+    assert!(!AdapterError::Rejected("runtime lost".into()).is_runtime_loss());
+    assert_eq!(
+        AdapterError::AtCapacity("original".into()).context("observed"),
+        AdapterError::AtCapacity("observed: original".into()),
+    );
+    assert_eq!(AdapterError::AccessRevoked.context("observed"), AdapterError::AccessRevoked);
+    assert_eq!(
+        AdapterError::from(cma_runtime_wire::runtime_failure::WireValueError::Unavailable("wire".into())),
+        AdapterError::Unavailable("wire".into()),
+    );
+    assert_eq!(
+        AdapterError::from(cma_runtime_wire::runtime_failure::WireValueError::Rejected("wire".into())),
+        AdapterError::Rejected("wire".into()),
+    );
+}
+
+#[test]
+fn conflict_reports_only_the_exact_decoded_fence() {
+    use cma_sandbox_contract::error::{stale_fence_from_conflict, AdapterError};
+    use http::StatusCode;
+
+    let fence = br#"{"code":"stale_fence","current_fence":29}"#;
+    assert_eq!(
+        AdapterError::from_v4_conflict(StatusCode::CONFLICT, fence),
+        Some(AdapterError::StaleFence { current_fence: 29 }),
+    );
+    assert_eq!(
+        AdapterError::from_v4_conflict(StatusCode::UNPROCESSABLE_ENTITY, fence),
+        None,
+    );
+    assert_eq!(
+        AdapterError::from_v4_conflict(StatusCode::CONFLICT, b"invalid JSON"),
+        None,
+    );
+
+    let not_read = stale_fence_from_conflict(StatusCode::UNPROCESSABLE_ENTITY.as_u16(), || {
+        panic!("the non-conflict body must stay unread")
+    });
+    assert_eq!(not_read, None);
+}

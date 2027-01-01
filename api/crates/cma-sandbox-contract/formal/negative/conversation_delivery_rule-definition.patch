@@ -1,0 +1,7 @@
+--- a/src/conversation_delivery_rules_spec.rs
++++ b/src/conversation_delivery_rules_spec.rs
+@@ -8,3 +8,3 @@
+     } else if (result is Unsupported && configuring) || (result is IdentityConflict && refreshing) {
+-        route == DeliveryRoute::RefuseAndContinue
++        route != DeliveryRoute::Written
+     } else if result is PromptNotWritten && prompt {

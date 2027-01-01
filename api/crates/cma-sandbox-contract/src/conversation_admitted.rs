@@ -138,21 +138,33 @@ impl AdmittedConversationInputSender {
 
     /// Watch values remain live. Each send observes the current version, just
     /// like a fresh subscription, without exporting a raw receiver.
+    // formal: core — Require the actual admitted watches to have the right shape and sender owner. | Counted watch owners | Check both shapes before reading either owner, then check progress before history. | conversation_delivery_rules::watch_observation_allowed
     pub fn with_observation(
         mut self,
         observation: DeliveryObservation,
     ) -> Result<Self, AdmissionRefusal> {
         let progress = observation.admitted_progress();
         let history = observation.admitted_history();
-        if observation.progress.is_some() != progress.is_some()
-            || observation.history.is_some() != history.is_some()
-            || progress
-                .as_ref()
-                .is_some_and(|value| !value.belongs_to(&self.policy))
-            || history
-                .as_ref()
-                .is_some_and(|value| !value.belongs_to(&self.policy))
-        {
+        let has_progress = observation.progress.is_some();
+        let has_history = observation.history.is_some();
+        if !crate::conversation_delivery_rules::watch_observation_allowed(
+            has_progress,
+            has_history,
+            progress.is_some(),
+            history.is_some(),
+            || {
+                crate::conversation_delivery_rules::watch_allowed(
+                    has_progress,
+                    progress.as_ref().map(|value| value.belongs_to(&self.policy)),
+                )
+            },
+            || {
+                crate::conversation_delivery_rules::watch_allowed(
+                    has_history,
+                    history.as_ref().map(|value| value.belongs_to(&self.policy)),
+                )
+            },
+        ) {
             return Err(AdmissionRefusal::InvalidPlan {
                 phase: "input observation ownership",
             });

@@ -42,10 +42,12 @@ impl std::fmt::Display for RuntimeStartupFailureClass {
 }
 
 /// Proven nonzero startup exit of the admitted target runtime container.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error(
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
+#[cfg_attr(not(verus_keep_ghost), error(
     "target runtime container exited with code {exit_code} before ready (sandbox_uid={sandbox_uid}, pod_uid={pod_uid}, generation={generation})"
-)]
+))]
 pub struct RuntimeTargetStartupExit {
     pub sandbox_uid: String,
     pub pod_uid: String,
@@ -57,5 +59,10 @@ pub struct RuntimeTargetStartupExit {
 }
 
 mod adapter_error;
-pub use adapter_error::{AdapterError, Result};
+mod stale_fence;
+pub use adapter_error::{
+    from_wire_value, AdapterError, ContextApplication, ContextCategory,
+    Result,
+};
 pub use cma_runtime_wire::runtime_failure::capacity::RuntimeCapacityKind;
+pub use stale_fence::stale_fence_from_conflict;

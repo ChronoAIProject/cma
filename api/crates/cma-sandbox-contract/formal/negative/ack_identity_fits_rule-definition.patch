@@ -1,0 +1,7 @@
+--- a/src/runtime_output_rules_spec.rs
++++ b/src/runtime_output_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn ack_identity_fits_rule(stream_bytes: usize, conversation_bytes: usize, payload_id_bytes: usize, result: bool) -> bool {
+-    result <==> (stream_bytes <= 36 && conversation_bytes <= 1024 && payload_id_bytes <= 64)
++    result ==> (stream_bytes <= 36 && conversation_bytes <= 1024 && payload_id_bytes <= 64)
+ }

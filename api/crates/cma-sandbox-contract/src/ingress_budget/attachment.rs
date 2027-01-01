@@ -1,5 +1,6 @@
 //! Count complete attachment lifetimes, including independently retained owners.
 
+use super::admission_rules::{attachment_admission, next_attachment_slot, AttachmentAdmission};
 use super::{
     custody::SharedCustody, AdmissionRefusal, AllocationPlan, IngressBudget, IngressClass,
     IngressOwnershipPolicy, ReservationBundle,
@@ -25,18 +26,22 @@ impl IngressOwnershipPolicy {
     /// Use this token's policy for every derived allocation and consume the token
     /// exactly once at conversation open. Derived owners retain the slot even
     /// after the connection closes; sharing a root alone does not retain it.
+    // formal: core — Select the original refusal before touching the process slot or capacity. | ingress_budget::admission_rules::attachment_admission
     pub fn admit_attachment(&self) -> Result<IngressAttachment, AdmissionRefusal> {
-        let maximum = self
-            .bounds
-            .maximum_attachments()
-            .ok_or(AdmissionRefusal::InvalidPlan {
-                phase: "attachment limit is not configured",
-            })?;
-        if self.root.3.is_some() {
-            return Err(AdmissionRefusal::InvalidPlan {
-                phase: "attachment admission requires the process policy",
-            });
-        }
+        let maximum = self.bounds.maximum_attachments();
+        let maximum = match attachment_admission(maximum, maximum.is_some() && self.root.3.is_some()) {
+            AttachmentAdmission::Unconfigured => {
+                return Err(AdmissionRefusal::InvalidPlan {
+                    phase: "attachment limit is not configured",
+                });
+            }
+            AttachmentAdmission::Attached => {
+                return Err(AdmissionRefusal::InvalidPlan {
+                    phase: "attachment admission requires the process policy",
+                });
+            }
+            AttachmentAdmission::Acquire(maximum) => maximum,
+        };
         let slot = Slot::acquire(self.root.clone(), maximum)?;
         let storage = self.admit(
             IngressClass::Data,
@@ -69,6 +74,7 @@ impl IngressAttachment {
 }
 
 impl Slot {
+    // formal: core — Keep the original atomic update and use the checked successor on each observed count. | ingress_budget::admission_rules::next_attachment_slot
     fn acquire(root: IngressBudget, maximum: usize) -> Result<Self, AdmissionRefusal> {
         root.1
             .classes
@@ -76,7 +82,7 @@ impl Slot {
             .expect("policy installs attachment limits")
             .active_attachments
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |active| {
-                active.checked_add(1).filter(|next| *next <= maximum)
+                next_attachment_slot(active, maximum)
             })
             .map_err(|_| AdmissionRefusal::AtCapacity {
                 phase: "concurrent ingress attachments",

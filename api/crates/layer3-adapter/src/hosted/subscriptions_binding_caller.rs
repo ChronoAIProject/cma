@@ -1,5 +1,5 @@
 use super::{HostedSubscriptionBinding, HostedSubscriptionSource};
-use crate::ingress_budget::source_erasure::HostedOwned;
+use crate::hosted::source_ownership::HostedOwned;
 use crate::ingress_budget::{
     sizing, AdmissionRefusal, AdmittedError, AdmittedOperation, AllocationPlan, IngressClass,
     IngressOwnershipPolicy, SharedOwned,

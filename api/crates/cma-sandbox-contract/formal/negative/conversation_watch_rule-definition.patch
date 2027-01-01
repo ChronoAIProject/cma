@@ -1,0 +1,7 @@
+--- a/src/conversation_delivery_rules_spec.rs
++++ b/src/conversation_delivery_rules_spec.rs
+@@ -19,3 +19,3 @@
+ ) -> bool {
+-    result <==> ((!actual && same_owner == None) || (actual && same_owner == Some(true)))
++    result ==> ((!actual && same_owner == None) || (actual && same_owner == Some(true)))
+ }

@@ -5,14 +5,14 @@
 //! agent-specific filesystem and launch conventions remain in their own module.
 
 mod adapter;
-mod agent;
+use cma_runtime_wire::agent;
 pub use agent_process_identity::AgentProcessAction;
 use cma_runtime_wire::agent_process_identity;
-mod agent_attachment;
+use cma_runtime_wire::agent_attachment;
 pub mod agent_capacity_recovery;
-mod agent_filesystem;
+use cma_runtime_wire::agent_filesystem;
 #[cfg(test)]
-#[path = "../../cma-sandbox-contract/src/allocation_probe.rs"]
+#[path = "../../cma-sandbox-contract/tests/support/allocation_probe.rs"]
 mod allocation_probe;
 pub mod archive_source {
     pub use cma_sandbox_adapter::archive_source::{
@@ -23,8 +23,18 @@ pub mod archive_source {
 pub mod binding_diagnostics;
 mod browser;
 use cma_runtime_wire::browser_control;
-pub mod file_read_diagnostics;
-pub mod file_receiver_retry;
+pub mod file_read_diagnostics {
+    pub use cma_sandbox_contract::file_read_diagnostics::{
+        measure, scope, transport, Outcome, Stage, TransportPhase,
+    };
+
+    pub(crate) use cma_sandbox_contract::file_read_diagnostics::measure_by_result;
+}
+pub mod file_receiver_retry {
+    pub use cma_sandbox_contract::file_receiver_retry::{scope_conditional_write, scope_read};
+
+    pub(crate) use cma_sandbox_contract::file_receiver_retry::{deadline, take};
+}
 pub mod permanent_custody {
     pub use cma_sandbox_adapter::permanent_custody::{
         digest, CustodyPolicy, GcsCustody, ObjectReceipt, PermanentCustody, Result, MAX_OBJECT_BYTES,
@@ -46,8 +56,9 @@ use cma_runtime_wire::checkpoint;
 mod conversation;
 use cma_sandbox_contract::conversation_observation;
 pub mod create_allocation;
-pub mod terminal_observation;
-mod tool_diff;
+pub use cma_sandbox_contract::terminal_observation;
+#[cfg(test)]
+mod tool_diff_tests;
 pub use conversation_observation::{
     ConversationDescriptionInput, ConversationDescriptionSource, ConversationMetadata,
     ConversationUsage,
@@ -91,7 +102,7 @@ pub mod kube_requests {
         initialize, KubeRequestCounter, KubeRequestLayer, KUBE_REQUESTS,
     };
 }
-mod prepared_agent_status;
+use cma_runtime_wire::prepared_agent_status;
 use cma_runtime_wire::prompt_identity;
 #[path = "provider_receipt_exports.rs"]
 mod provider_finality;
@@ -105,19 +116,33 @@ pub mod runtime_bootstrap;
 pub mod runtime_control_relay;
 pub use cma_runtime_wire::runtime_ledger_collection;
 pub use cma_runtime_wire::runtime_ledger_maintenance;
-pub mod runtime_ledger_retirement;
-mod runtime_ledger_status;
+pub mod runtime_ledger_retirement {
+    pub use cma_runtime_wire::runtime_ledger_retirement::{
+        ledger_retired_agent_key, ledger_retired_worktree_key, RuntimeLedgerRetirementSnapshot,
+        LEDGER_RETIREMENT_SNAPSHOT_FORMAT, MAX_LEDGER_RETIREMENT_RESOURCES,
+        MAX_LEDGER_RETIREMENT_SNAPSHOT_BYTES,
+    };
+}
+use cma_runtime_wire::runtime_ledger_status;
 use cma_sandbox_contract::{runtime_output, runtime_output_update};
 mod runtime_recovery;
 mod runtime_startup_policy;
-mod runtime_status;
+use cma_runtime_wire::runtime_status;
 pub use github_repository_scope::{GithubRepositoryScope, GithubRepositoryScopeNeed};
-pub mod runtime_versions;
-mod tool_proxy;
+pub use cma_runtime_wire::runtime_versions;
+use cma_runtime_wire::tool_proxy;
 #[cfg(feature = "qualification-hooks")]
 pub mod warm_pool_qualification;
 use cma_runtime_wire::workspace;
-pub mod workspace_prepare_observation;
+pub mod workspace_prepare_observation {
+    pub use cma_sandbox_contract::workspace_prepare_observation::{
+        observe, Code, Observation, Stage,
+    };
+
+    pub(crate) use cma_sandbox_contract::workspace_prepare_observation::{
+        initialize_rpc, inspection, invalid_receipt, native_transport,
+    };
+}
 #[path = "workspace_removal_compat.rs"]
 mod workspace_removal;
 

@@ -1,0 +1,11 @@
+--- a/src/ingress_budget/watch_layout_spec.rs
++++ b/src/ingress_budget/watch_layout_spec.rs
+@@ -17,7 +17,7 @@
+ ) -> bool {
+     if !supported {
+         result matches Err(AdmissionRefusal::InvalidPlan { phase })
+-            && phase == "unsupported watch platform layout"
++            && phase == "watch backing storage"
+     } else if layout.value_align == 0 || layout.notify_align == 0 || layout.word_align == 0
+         || watch_layout_sum(layout) > u32::MAX as int {
+         result matches Err(AdmissionRefusal::InvalidPlan { phase })

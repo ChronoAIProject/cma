@@ -1,6 +1,6 @@
 use super::binding::{ContextInput, ContextSources};
 use super::*;
-use crate::ingress_budget::source_erasure::HostedPayload;
+use crate::hosted::source_ownership::HostedPayload;
 use crate::ingress_budget::{
     sizing, AllocationPlan, IngressClass, IngressOwnershipPolicy, SharedOwned,
 };

@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/admitted_error.rs
++++ b/src/ingress_budget/admitted_error.rs
+@@ -68,3 +68,3 @@
+             Self::Unsupported(detail) => {
+-                AdmittedErrorDisplay::Message("runtime capability is not supported: ", detail)
++                AdmittedErrorDisplay::Message("runtime unavailable: ", detail)
+             }

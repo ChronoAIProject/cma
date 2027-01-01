@@ -1,0 +1,7 @@
+--- a/src/error/adapter_error.rs
++++ b/src/error/adapter_error.rs
+@@ -122,3 +122,3 @@
+             Self::Unavailable => AdapterError::Unavailable(message),
+-            Self::Rejected => AdapterError::Rejected(message),
++            Self::Rejected => AdapterError::Unavailable(message),
+             Self::OperationIdentityConflict => AdapterError::OperationIdentityConflict(message),

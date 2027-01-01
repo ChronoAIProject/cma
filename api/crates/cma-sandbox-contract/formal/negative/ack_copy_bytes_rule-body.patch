@@ -1,0 +1,7 @@
+--- a/src/runtime_output_rules.rs
++++ b/src/runtime_output_rules.rs
+@@ -16,3 +16,3 @@
+ pub fn ack_copy_bytes(capacity: usize, source_bytes: usize) -> Option<usize> {
+-    capacity.checked_add(1)?.checked_mul(source_bytes)
++    capacity.checked_mul(source_bytes)
+ }

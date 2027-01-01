@@ -1,0 +1,8 @@
+--- a/src/error/adapter_error_spec.rs
++++ b/src/error/adapter_error_spec.rs
+@@ -45,4 +45,3 @@
+         AdapterError::AtCapacity(message) =>
+-            result matches ContextApplication::Format(category, original)
+-            && *category == ContextCategory::AtCapacity && original@ == message@,
++            true,
+         AdapterError::Unsupported(message) =>

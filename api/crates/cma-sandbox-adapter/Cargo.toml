@@ -3772,12 +3772,12 @@ items = [
     "startup_breaker::StartupBreaker::has_uninspected_delivery",
     "startup_breaker::StartupBreaker::observe_waiting", "startup_breaker::StartupBreaker::observe",
     "startup_breaker::StartupBreaker::admit", "startup_breaker::StartupBreaker::delivered",
-    "startup_breaker::RuntimeStartupFailure", "startup_breaker::RuntimeStartupFailure::class",
-    "startup_breaker::RuntimeStartupFailure::consecutive", "startup_breaker::RuntimeStartupFailure::START_LIMIT",
-    "startup_breaker::RuntimeStartupFailure::new", "startup_breaker::RuntimeStartupFailure::with_probe",
-    "startup_breaker::RuntimeStartupFailure::probe", "startup_breaker::RuntimeStartupProbe",
-    "startup_breaker::RuntimeStartupProbe::runtime", "startup_breaker::RuntimeStartupProbe::sandbox_id",
-    "startup_breaker::RuntimeStartupProbe::generation", "startup_breaker::RuntimeStartupProbe::next_probe_at",
+    "startup_breaker::RuntimeStartupFailure",
+
+
+ "startup_breaker::RuntimeStartupProbe",
+
+
     "startup_breaker_policy", "startup_breaker_policy::START_LIMIT",
     "startup_breaker_policy::MAX_RECORDS", "startup_breaker_policy::FIRST_PROBE_SECONDS",
     "startup_breaker_policy::startup_restart_limit", "startup_breaker_policy::startup_recovery_history",
@@ -4895,11 +4895,6 @@ items = [
     "reconciliation_policy::reconcile_claim_identity",
     "reconciliation_policy::reconcile_published_plan", "reconciliation_policy::reconcile_retained_identity",
 ]
-
-[[package.metadata.cma.does]]
-check = "exports"
-text = "Preserve shared ingress storage when adapting a Hosted source to a trait object."
-items = ["erase_shared_ingress_source"]
 
 [[package.metadata.cma.does]]
 check = "exports"

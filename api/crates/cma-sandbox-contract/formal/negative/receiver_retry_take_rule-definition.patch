@@ -1,0 +1,7 @@
+--- a/src/file_receiver_retry_rules_spec.rs
++++ b/src/file_receiver_retry_rules_spec.rs
+@@ -35,3 +35,3 @@
+ ) -> bool {
+-    consumed <==> !used && remaining.is_some()
++    consumed <==> remaining.is_some()
+         && 0 < remaining.unwrap().0 as int * 1_000_000_000 + remaining.unwrap().1

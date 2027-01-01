@@ -1,0 +1,8 @@
+--- a/src/ingress_budget/admitted_error_spec.rs
++++ b/src/ingress_budget/admitted_error_spec.rs
+@@ -30,4 +30,3 @@
+             result == AdmittedErrorDisplay::Message("runtime unavailable: ", *detail),
+-        AdmittedError::Unsupported(detail) =>
+-            result == AdmittedErrorDisplay::Message("runtime capability is not supported: ", *detail),
++        AdmittedError::Unsupported(_) => true,
+         AdmittedError::Adapter(owner) => result == AdmittedErrorDisplay::Adapter(owner),

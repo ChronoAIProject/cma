@@ -1,0 +1,8 @@
+--- a/src/error/adapter_error_spec.rs
++++ b/src/error/adapter_error_spec.rs
+@@ -62,4 +62,3 @@
+             result matches AdapterError::Unavailable(message) && message@ == input@,
+-        ContextCategory::Rejected =>
+-            result matches AdapterError::Rejected(message) && message@ == input@,
++        ContextCategory::Rejected => true,
+         ContextCategory::OperationIdentityConflict =>

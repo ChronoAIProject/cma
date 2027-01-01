@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/admission_rules.rs
++++ b/src/ingress_budget/admission_rules.rs
+@@ -28,3 +28,3 @@
+     match maximum {
+-        None => AttachmentAdmission::Unconfigured,
++        None => AttachmentAdmission::Attached,
+         Some(_) if attached => AttachmentAdmission::Attached,

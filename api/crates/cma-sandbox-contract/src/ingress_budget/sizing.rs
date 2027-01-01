@@ -1,5 +1,6 @@
 //! Checked requested-capacity manifests, separate from wire bytes and RSS.
 
+use super::sizing_rules::{allocation_total, initial_floors_fit, with_process_floor};
 use crate::{AdapterError, Result};
 use std::alloc::{Layout, LayoutError};
 use std::num::NonZeroUsize;
@@ -26,14 +27,12 @@ impl AllocationPlan {
         Self::checked(phase, simultaneous_allocations).map_err(Into::into)
     }
 
+    // formal: core — Report the exact combined allowance or keep the original refusal phase. | ingress_budget::sizing_rules::allocation_total
     pub fn checked(
         phase: &'static str,
         simultaneous_allocations: &[usize],
     ) -> std::result::Result<Self, super::AdmissionRefusal> {
-        let requested_bytes = simultaneous_allocations
-            .iter()
-            .try_fold(0usize, |sum, bytes| sum.checked_add(*bytes))
-            .filter(|bytes| *bytes <= u32::MAX as usize)
+        let requested_bytes = allocation_total(simultaneous_allocations)
             .ok_or(super::AdmissionRefusal::InvalidPlan { phase })?;
         Ok(Self {
             phase,
@@ -41,10 +40,12 @@ impl AllocationPlan {
         })
     }
 
+    // formal: no decision — Read the exact recorded phase.
     pub fn phase(self) -> &'static str {
         self.phase
     }
 
+    // formal: no decision — Read the exact original planned bytes.
     pub fn requested_bytes(self) -> usize {
         self.requested_bytes
     }
@@ -61,6 +62,7 @@ pub struct ClassBounds {
 }
 
 impl ClassBounds {
+    // formal: core — Observe the platform and original plans, then require the exact resident floors. | ingress_budget::sizing_rules::initial_floors_fit
     pub fn new(
         total: usize,
         concurrent_control: AllocationPlan,
@@ -76,11 +78,7 @@ impl ClassBounds {
             ],
         )?
         .requested_bytes();
-        let floors = control
-            .checked_add(transformation)
-            .and_then(|bytes| bytes.checked_add(metadata))
-            .ok_or_else(invalid)?;
-        if control == 0 || transformation == 0 || floors >= total || total > u32::MAX as usize {
+        if !initial_floors_fit(total, control, transformation, metadata) {
             return Err(invalid());
         }
         Ok(Self {
@@ -92,22 +90,27 @@ impl ClassBounds {
         })
     }
 
+    // formal: no decision — Return the fixed sizing version.
     pub fn sizing_version(self) -> u32 {
         SIZING_VERSION
     }
+    // formal: no decision — Read the exact root capacity.
     pub fn total_bytes(self) -> usize {
         self.total
     }
     pub fn data_bytes(self) -> usize {
         self.total - self.control - self.transformation - self.metadata
     }
+    // formal: no decision — Read the original control floor.
     pub fn control_bytes(self) -> usize {
         self.control
     }
+    // formal: no decision — Read the original transformation floor.
     pub fn transformation_bytes(self) -> usize {
         self.transformation
     }
 
+    // formal: no decision — Read the original resident metadata floor.
     pub fn metadata_bytes(self) -> usize {
         self.metadata
     }
@@ -119,22 +122,16 @@ impl ClassBounds {
     }
 
     /// Process-static allocations precede admitted load and outlive attachments.
+    // formal: core — Preserve the original metadata and increase it only while both floors and data still fit. | ingress_budget::sizing_rules::with_process_floor
     pub fn with_process_storage(mut self, plan: AllocationPlan) -> Result<Self> {
-        let metadata = self
-            .metadata
-            .checked_add(plan.requested_bytes())
-            .ok_or_else(invalid)?;
-        let reserved = metadata
-            .checked_add(self.control)
-            .and_then(|bytes| bytes.checked_add(self.transformation))
-            .ok_or_else(invalid)?;
-        if reserved >= self.total {
-            return Err(invalid());
-        }
-        self.metadata = metadata;
+        self.metadata = with_process_floor(
+            self.total, self.control, self.transformation, self.metadata, plan.requested_bytes(),
+        )
+        .ok_or_else(invalid)?;
         Ok(self)
     }
 
+    // formal: no decision — Read the original optional positive attachment limit.
     pub fn maximum_attachments(self) -> Option<usize> {
         self.maximum_attachments.map(NonZeroUsize::get)
     }
