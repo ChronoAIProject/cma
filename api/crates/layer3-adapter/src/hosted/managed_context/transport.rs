@@ -15,7 +15,7 @@ pub(in crate::hosted) enum ToolTransport {
 mod ingress_tests;
 
 impl ToolTransport {
-    // formal: no decision — Project the original typed binding family.
+    // formal: blocked — Project the original typed binding family. | Layer 3 ToolTransport enum | Map both legacy and admitted Access to Access and both Provider values to Provider before the checked source selection. | hosted::managed_context::transport::ingress_tests::authority_family_matches_all_four_real_transport_variants
     pub(super) fn authority_kind(&self) -> ContextToolAuthority {
         match self {
             Self::Access(_) | Self::AdmittedAccess(_) => ContextToolAuthority::Access,

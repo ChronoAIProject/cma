@@ -64,6 +64,26 @@ fn transports() -> [Option<ToolTransport>; 3] {
 }
 
 #[test]
+fn authority_family_matches_all_four_real_transport_variants() {
+    use cma_sandbox_adapter::hosted_managed_context_policy::ContextToolAuthority;
+    let (root, policy) = policy();
+    let [_, access, provider] = transports();
+    let access = access.unwrap();
+    let provider = provider.unwrap();
+
+    assert_eq!(access.authority_kind(), ContextToolAuthority::Access);
+    assert_eq!(provider.authority_kind(), ContextToolAuthority::Provider);
+    let owned_access = access.clone_admitted(&policy).unwrap();
+    let owned_provider = provider.clone_admitted(&policy).unwrap();
+    assert!(matches!(&owned_access, ToolTransport::AdmittedAccess(_)));
+    assert!(matches!(&owned_provider, ToolTransport::AdmittedProvider(_)));
+    assert_eq!(owned_access.authority_kind(), ContextToolAuthority::Access);
+    assert_eq!(owned_provider.authority_kind(), ContextToolAuthority::Provider);
+    drop((owned_access, owned_provider, access, provider));
+    root.assert_idle();
+}
+
+#[test]
 fn isolated_managed_tool_copy_contract() {
     const TEST: &str =
         "hosted::managed_context::transport::ingress_tests::isolated_managed_tool_copy_contract";
