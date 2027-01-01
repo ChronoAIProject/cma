@@ -1307,6 +1307,8 @@ mod agent_log_legacy_append;
 mod agent_log_legacy_audit;
 #[path = "boundary/agent_log_legacy_proof.rs"]
 mod agent_log_legacy_proof;
+#[path = "boundary/legacy_prefix_admission.rs"]
+mod legacy_prefix_admission;
 #[path = "boundary/agent_log_legacy_transcript.rs"]
 mod agent_log_legacy_transcript;
 #[path = "boundary/agent_log_ordinary.rs"]

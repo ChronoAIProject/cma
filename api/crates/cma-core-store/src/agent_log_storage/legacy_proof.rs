@@ -169,7 +169,7 @@ async fn read_only_summary_and_tail<S: LegacyProofStore>(
             history: &integrity.history_identity,
             head_hash: &integrity.head_hash,
         },
-        &history_identity(agent),
+        || history_identity(agent),
         integrity.bound_agent_revision,
         (last, agent.revision),
         PrefixLimits {

@@ -1,7 +1,7 @@
 --- a/src/agent_log_storage/legacy_proof/rules.rs
 +++ b/src/agent_log_storage/legacy_proof/rules.rs
-@@ -139,3 +139,3 @@
-         through: stored.through,
--        history_matches: same_digest(stored.history, history),
-+        history_matches: true,
-         zero_head_hash: zero_digest(stored.head_hash),
+@@ -151,3 +151,3 @@
+     }
+-    if checkpoint_valid && !checkpoint_agrees() {
++    if !checkpoint_valid && !checkpoint_agrees() {
+         return PrefixAdmission::Corrupt;
