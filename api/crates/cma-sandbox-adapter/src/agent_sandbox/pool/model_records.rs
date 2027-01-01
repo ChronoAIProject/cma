@@ -156,7 +156,7 @@ where
         Spec::validate_home_origin(origin, namespace, controller, request)
     }
 
-    // formal: core — Check the original assigned Sandbox name before adding its fixed storage prefix. | Wire DNS label validation | cma_sandbox_contract::assigned_home::assigned_sandbox_name
+    // formal: core — Check the original assigned Sandbox name before adding its fixed storage prefix. | cma_sandbox_contract::assigned_home::assigned_sandbox_name
     fn storage_reference(
         origin: &cma_runtime_wire::agent_sandbox::pool::home_origin::NativePoolHomeOrigin<Self>,
     ) -> Result<String, Self::Error> {
