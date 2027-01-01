@@ -1,7 +1,7 @@
 use super::*;
 use layer2_core::sandbox::agent_io::{
-    AdmissionReceipt, AgentAuthorizationRevision, AgentCommandSource, AgentInput, AgentInputOrder,
-    AgentOwner, AGENT_IO_SCHEMA_VERSION,
+    AdmissionReceipt, AgentAuthorizationRevision, AgentCommandPolicy as _, AgentCommandSource,
+    AgentInput, AgentInputOrder, AgentOwner, AGENT_IO_SCHEMA_VERSION,
 };
 use layer2_core::SubjectId;
 
