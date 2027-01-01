@@ -98,3 +98,63 @@ pub fn managed_guidance_size(guidance: usize, owner: usize) -> Option<usize> {
     let Some(total) = combined.checked_add(separator) else { return None; };
     if total <= 32 * 1024 { Some(total) } else { None }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(offset => ensures managed_prefix_offset_rule(original@, prefix@, offset)))]
+pub fn managed_prefix_offset(original: &[u8], prefix: &[u8]) -> Option<usize> {
+    if prefix.len() > original.len() {
+        return None;
+    }
+    let mut index = 0usize;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= prefix@.len() <= original@.len(),
+            forall |i: int| 0 <= i < index ==> prefix@[i] == original@[i],
+        decreases prefix@.len() - index,
+    ))]
+    while index < prefix.len() {
+        if original[index] != prefix[index] {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(exists |i: int| 0 <= i < prefix@.len() && prefix@[i] != original@[i]);
+            }
+            return None;
+        }
+        index += 1;
+    }
+    if original.len() == prefix.len() {
+        return Some(prefix.len());
+    }
+    if original.len() - prefix.len() >= 2
+        && original[prefix.len()] == b'\n'
+        && original[prefix.len() + 1] == b'\n'
+    {
+        Some(prefix.len() + 2)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(best => ensures managed_prefix_selection_rule(rows@, best)))]
+pub fn managed_prefix_selection(rows: &[Option<usize>]) -> Option<usize> {
+    let mut best = None;
+    let mut index = 0usize;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= rows@.len(),
+            managed_prefix_selection_rule(rows@.take(index as int), best),
+        decreases rows@.len() - index,
+    ))]
+    while index < rows.len() {
+        if let Some(bytes) = rows[index] {
+            if match best {
+                None => true,
+                Some(old) => match rows[old] {
+                    Some(previous) => bytes >= previous,
+                    None => false,
+                },
+            } {
+                best = Some(index);
+            }
+        }
+        index += 1;
+    }
+    best
+}

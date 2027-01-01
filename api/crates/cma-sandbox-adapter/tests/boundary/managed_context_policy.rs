@@ -65,3 +65,22 @@ fn guidance_size_preserves_separator_and_exact_limit() {
     assert_eq!(managed_guidance_size(16384, 0), Some(16384));
     assert_eq!(managed_guidance_size(usize::MAX, 1), None);
 }
+
+#[test]
+fn prefix_matching_requires_exact_bytes_and_separator() {
+    assert_eq!(managed_prefix_offset(b"abc",b"abc"),Some(3));
+    assert_eq!(managed_prefix_offset(b"abc\n\nowner",b"abc"),Some(5));
+    assert_eq!(managed_prefix_offset(b"abcz",b"abc"),None);
+    assert_eq!(managed_prefix_offset(b"abc\nowner",b"abc"),None);
+    assert_eq!(managed_prefix_offset(b"abx\n\nowner",b"abc"),None);
+    assert_eq!(managed_prefix_offset("é\n\nowner".as_bytes(),"é".as_bytes()),Some(4));
+}
+
+#[test]
+fn prefix_selection_checks_complete_roster_and_last_tie() {
+    assert_eq!(managed_prefix_selection(&[]),None);
+    assert_eq!(managed_prefix_selection(&[None,None]),None);
+    assert_eq!(managed_prefix_selection(&[Some(1),None,Some(3)]),Some(2));
+    assert_eq!(managed_prefix_selection(&[Some(3),Some(1),Some(3)]),Some(2));
+    assert_eq!(managed_prefix_selection(&[Some(3),Some(1),None]),Some(0));
+}

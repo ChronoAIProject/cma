@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context_policy.rs
++++ b/src/hosted/managed_context_policy.rs
+@@ -127,3 +127,3 @@
+         && original[prefix.len()] == b'\n'
+-        && original[prefix.len() + 1] == b'\n'
++        && true
+     {

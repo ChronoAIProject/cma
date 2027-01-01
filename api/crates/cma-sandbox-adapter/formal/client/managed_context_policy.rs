@@ -82,4 +82,28 @@ pub fn guidance_size(guidance: usize, owner: usize) {
     assert((match actual { Some(bytes) => total <= 32768 && bytes == total, None => total > 32768 }) && exact == Some(32768) && excess == None && empty == Some(16384) && overflow == None); // checks managed_guidance_size_rule with managed_context_policy::guidance_size in managed_context_policy::guidance_size_preserves_separator_and_exact_limit
 }
 
+pub fn prefix_offset(original: &[u8], prefix: &[u8]) {
+    let actual = managed_prefix_offset(original, prefix);
+    let direct = managed_prefix_offset(&[b'a'], &[b'a']);
+    let separated = managed_prefix_offset(&[b'a',b'\n',b'\n',b'x'], &[b'a']);
+    let glued = managed_prefix_offset(&[b'a',b'x'], &[b'a']);
+    let foreign = managed_prefix_offset(&[b'a',b'b'], &[b'a',b'c']);
+    let ghost matches_prefix = prefix@.len() <= original@.len() && forall |i: int| 0 <= i < prefix@.len() ==> prefix@[i] == original@[i];
+    let ghost complete = original@.len() == prefix@.len();
+    let ghost delimiter = original@.len() >= prefix@.len() + 2
+        && original@[prefix@.len() as int] == b'\n' && original@[prefix@.len() as int + 1] == b'\n';
+    assert((match actual { Some(offset) => matches_prefix && ((complete && offset == prefix@.len()) || (delimiter && offset == prefix@.len() + 2)), None => !matches_prefix || !complete && !delimiter }) && direct == Some(1) && separated == Some(3) && glued is None && foreign is None); // checks managed_prefix_offset_rule with managed_context_policy::prefix_offset in managed_context_policy::prefix_matching_requires_exact_bytes_and_separator
+}
+
+pub fn prefix_selection(rows: &[Option<usize>]) {
+    let actual = managed_prefix_selection(rows);
+    let longest = managed_prefix_selection(&[Some(1),None,Some(3)]);
+    let tied = managed_prefix_selection(&[Some(3),Some(1),Some(3)]);
+    let missing = managed_prefix_selection(&[None,None]);
+    assert((match actual { // checks managed_prefix_selection_rule with managed_context_policy::prefix_selection in managed_context_policy::prefix_selection_checks_complete_roster_and_last_tie
+        None => forall |i: int| 0 <= i < rows@.len() ==> rows@[i] is None,
+        Some(index) => index < rows@.len() && rows@[index as int] is Some && forall |i: int| 0 <= i < rows@.len() && rows@[i] is Some ==> rows@[i]->Some_0 < rows@[index as int]->Some_0 || rows@[i]->Some_0 == rows@[index as int]->Some_0 && i <= index,
+    }) && longest == Some(2) && tied == Some(2) && missing is None);
+}
+
 }

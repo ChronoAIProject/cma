@@ -49,4 +49,29 @@ pub open spec fn managed_guidance_size_rule(guidance: usize, owner: usize, resul
     }
 }
 
+pub open spec fn managed_prefix_equal(original: Seq<u8>, prefix: Seq<u8>) -> bool {
+    prefix.len() <= original.len() && forall |i: int| 0 <= i < prefix.len() ==> prefix[i] == original[i]
+}
+
+pub open spec fn managed_prefix_offset_rule(original: Seq<u8>, prefix: Seq<u8>, offset: Option<usize>) -> bool {
+    let matched = managed_prefix_equal(original, prefix);
+    let whole = original.len() == prefix.len();
+    let separated = original.len() >= prefix.len() + 2
+        && original[prefix.len() as int] == b'\n' && original[prefix.len() as int + 1] == b'\n';
+    match offset {
+        Some(start) => matched && ((whole && start == prefix.len()) || (separated && start == prefix.len() + 2)),
+        None => !matched || !whole && !separated,
+    }
+}
+
+pub open spec fn managed_prefix_selection_rule(rows: Seq<Option<usize>>, best: Option<usize>) -> bool {
+    match best {
+        None => forall |i: int| 0 <= i < rows.len() ==> rows[i] is None,
+        Some(index) => index < rows.len() && rows[index as int] is Some
+            && forall |i: int| 0 <= i < rows.len() && rows[i] is Some ==>
+                rows[i]->Some_0 < rows[index as int]->Some_0
+                || rows[i]->Some_0 == rows[index as int]->Some_0 && i <= index,
+    }
+}
+
 }

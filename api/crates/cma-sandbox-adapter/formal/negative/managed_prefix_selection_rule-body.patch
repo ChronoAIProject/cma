@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context_policy.rs
++++ b/src/hosted/managed_context_policy.rs
+@@ -158,3 +158,3 @@
+     }
+-    best
++    None
+ }

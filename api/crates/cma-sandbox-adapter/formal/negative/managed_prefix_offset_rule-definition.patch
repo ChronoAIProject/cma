@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context_policy_spec.rs
++++ b/src/hosted/managed_context_policy_spec.rs
+@@ -62,3 +62,3 @@
+         Some(start) => matched && ((whole && start == prefix.len()) || (separated && start == prefix.len() + 2)),
+-        None => !matched || !whole && !separated,
++        None => true,
+     }

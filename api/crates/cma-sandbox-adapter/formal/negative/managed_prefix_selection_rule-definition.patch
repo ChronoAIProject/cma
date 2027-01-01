@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context_policy_spec.rs
++++ b/src/hosted/managed_context_policy_spec.rs
+@@ -68,3 +68,3 @@
+     match best {
+-        None => forall |i: int| 0 <= i < rows.len() ==> rows[i] is None,
++        None => true,
+         Some(index) => index < rows.len() && rows[index as int] is Some

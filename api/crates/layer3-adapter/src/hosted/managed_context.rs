@@ -286,6 +286,7 @@ impl HostedContextRefresh {
     }
 }
 
+// formal: blocked — Replace only the original managed prefix while preserving every owner byte. | UTF-8 String allocation and assembly | Use the checked complete history, exact separator, longest match and replacement capacity before constructing the original output. | hosted::managed_context::tests::prefix_replacement_preserves_exact_owner_bytes_and_replay_does_not_duplicate
 fn replace_managed_prefix(
     original: &str,
     guidance: &str,
@@ -304,22 +305,25 @@ fn replace_managed_prefix(
             "managed guidance history is invalid",
         )));
     }
-    let owner = previous
+    let mut lengths = [None; 9];
+    let mut offsets = [None; 9];
+    for (index, prefix) in previous
         .iter()
         .map(String::as_str)
         .chain(std::iter::once(guidance))
-        .filter_map(|prefix| {
-            if original == prefix {
-                Some((prefix.len(), ""))
-            } else {
-                original
-                    .strip_prefix(prefix)
-                    .and_then(|suffix| suffix.strip_prefix("\n\n"))
-                    .map(|owner| (prefix.len(), owner))
-            }
-        })
-        .max_by_key(|(len, _)| *len)
-        .map_or(original, |(_, owner)| owner);
+        .enumerate()
+    {
+        let offset = cma_sandbox_adapter::hosted_managed_context_policy::managed_prefix_offset(
+            original.as_bytes(), prefix.as_bytes(),
+        );
+        if offset.is_some() {
+            lengths[index] = Some(prefix.len());
+            offsets[index] = offset;
+        }
+    }
+    let owner = cma_sandbox_adapter::hosted_managed_context_policy::managed_prefix_selection(&lengths)
+        .and_then(|index| offsets[index])
+        .map_or(original, |start| &original[start..]);
     let Some(bytes) = cma_sandbox_adapter::hosted_managed_context_policy::managed_guidance_size(guidance.len(), owner.len()) else {
         return Err(AdapterError::Unsupported(text(
             "Agent instructions have no capacity for managed guidance",
