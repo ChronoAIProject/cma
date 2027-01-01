@@ -4,6 +4,7 @@ use vstd::prelude::*;
 verus! {
 
 pub fn check_owned_pod_cohort() {
+    proof { reveal_strlit("successor"); reveal_strlit("old"); }
     let empty: [&str; 0] = [];
     let none = exact_owned_pod(&empty, None);
     assert(none);
@@ -16,6 +17,7 @@ pub fn check_owned_pod_cohort() {
 }
 
 pub fn check_replacement_observation() {
+    proof { reveal_strlit("rev"); reveal_strlit("pod"); reveal_strlit("other"); }
     let admitted = replacement_observation(4, 5, "rev", "rev", "pod", "pod");
     assert(admitted);
     let reused = replacement_observation(4, 4, "rev", "rev", "pod", "pod");
