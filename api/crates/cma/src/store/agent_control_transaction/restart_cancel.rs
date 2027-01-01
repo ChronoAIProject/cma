@@ -1,4 +1,4 @@
-//! Persisted marker retained for historical Restart teardown readback.
+//! Prove the Stop that rolls a Restart back, and reserve it.
 
 use super::{restart::ROLLBACK_STOP_FINALITY, restart_publication, ApplyError, ControlSnapshot};
 use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
@@ -13,8 +13,6 @@ use layer2_core::sandbox::{
 };
 use mongodb::bson::Document;
 use serde::Deserialize;
-
-pub(in crate::store) const TEARDOWN: &str = "control_restart_teardown_v1";
 
 /// Delete retains the verified closure that preceded an unfinished Restart.
 pub(super) fn preserve_closed_stop(

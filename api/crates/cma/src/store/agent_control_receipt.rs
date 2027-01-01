@@ -144,15 +144,6 @@ impl ControlOperation {
         Ok(update)
     }
 
-    pub(super) fn delete_after_restart_teardown(&self, revision: u64) -> Self {
-        let mut operation = self.clone();
-        if let ControlRequest::Delete(request) = &mut operation.request {
-            request.target.expected_status = AgentStatus::Stopped;
-            request.target.expected_revision = revision;
-        }
-        operation
-    }
-
     pub(super) fn was_recorded(&self, receipts: &StoredControlReceipts, scheduled: &Agent) -> bool {
         let receipt = match &self.request {
             ControlRequest::Stop(_) => receipts.stop.as_ref(),

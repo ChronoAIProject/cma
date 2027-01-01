@@ -30,7 +30,6 @@ pub(super) mod restart_cancel;
 pub(super) mod restart_dispatch;
 pub(super) mod restart_publication;
 mod restart_receipt;
-pub(super) mod restart_teardown;
 pub(in crate::store) mod stop;
 pub(in crate::store) mod undispatched;
 pub(super) use restart::schedule_restart;
