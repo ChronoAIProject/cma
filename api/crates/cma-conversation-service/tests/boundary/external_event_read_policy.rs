@@ -19,3 +19,9 @@ fn retained_key_has_precedence_and_returns_the_original_context() {
     };
     assert!(std::ptr::eq(selected, &context));
 }
+
+#[test]
+fn exact_store_record_or_not_found() {
+    assert_eq!(retained_event_record(Some(String::from("original"))), Ok(String::from("original")));
+    assert_eq!(retained_event_record::<String>(None), Err(()));
+}

@@ -65,10 +65,10 @@ async fn external_event_is_atomic_immutable_and_confined_to_current_binding() {
     let AgentCommand::Message { input, .. } = &mut changed.envelope.command else {
         unreachable!()
     };
-    let AgentContent::ExternalEvent { context } = &mut input.content[1] else {
+    let AgentContent::ExternalEvent { context: edited } = &mut input.content[1] else {
         unreachable!()
     };
-    context.payload["nested"]["keep"] = false.into();
+    edited.payload["nested"]["keep"] = false.into();
     changed.envelope.request_fingerprint = changed.envelope.command.fingerprint().unwrap();
     assert_eq!(
         f.store.reserve_command(changed).await,

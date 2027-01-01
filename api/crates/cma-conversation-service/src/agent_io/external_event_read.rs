@@ -1,4 +1,6 @@
-use crate::external_event_read_policy::{EventContext, event_binding_matches, retained_event_context};
+use crate::external_event_read_policy::{
+    EventContext, event_binding_matches, retained_event_context, retained_event_record,
+};
 use layer2_core::{
     AgentId,
     resource_access::{CallerContext, ResourceTarget},
@@ -22,7 +24,7 @@ impl<'a> ExternalEventReader<'a> {
 
     /// Locate immutable transport context independently of provider-owned affinity.
     /// Authorization is applied to the actual retained Agent before returning data.
-    // formal: no decision — Forward the original retained Agent and read inputs, or propagate the Store refusal.
+    // formal: core — Require the retained record and forward its exact Agent, or propagate the Store refusal. | crate::external_event_read_policy::retained_event_record
     pub async fn external_event_context_for_source(
         &self,
         context: &CallerContext,
@@ -34,10 +36,8 @@ impl<'a> ExternalEventReader<'a> {
         observe("total", async {
             let key = external_event_key(&format!("binding:{binding}"), conversation, event);
             let record = observe("retained_command_lookup", async {
-                self.0
-                    .get_external_event_command(&key)
-                    .await?
-                    .ok_or(CommandLedgerError::NotFound.into())
+                let record = self.0.get_external_event_command(&key).await?;
+                retained_event_record(record).map_err(|()| CommandLedgerError::NotFound.into())
             })
             .await?;
             self.external_event_context(
@@ -70,10 +70,8 @@ impl<'a> ExternalEventReader<'a> {
             let key = external_event_key(&format!("binding:{binding}"), conversation, event);
 
             let record = observe("retained_command_lookup", async {
-                self.0
-                    .get_external_event_command(&key)
-                    .await?
-                    .ok_or(CommandLedgerError::NotFound.into())
+                let record = self.0.get_external_event_command(&key).await?;
+                retained_event_record(record).map_err(|()| CommandLedgerError::NotFound.into())
             })
             .await?;
             record.validate()?;
@@ -141,7 +139,7 @@ impl<'a> ExternalEventReader<'a> {
             self.0.fence(&authorized, &target),
         )
         .await?;
-        let record = result?.ok_or(CommandLedgerError::NotFound)?;
+        let record = retained_event_record(result?).map_err(|()| CommandLedgerError::NotFound)?;
         record.validate()?;
         proof.require_command(&record.receipt.envelope)?;
         checked_retained_context(&record.receipt.envelope, &key)

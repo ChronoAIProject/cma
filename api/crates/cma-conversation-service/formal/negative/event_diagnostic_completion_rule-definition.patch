@@ -1,0 +1,9 @@
+--- a/src/external_event_diagnostic_policy_spec.rs
++++ b/src/external_event_diagnostic_policy_spec.rs
+@@ -22,5 +22,5 @@
+                 EventDiagnostic::Complete => false,
+                 EventDiagnostic::NotFound => out.1@ == "not_found"@,
+-                EventDiagnostic::StoreUnavailable => out.1@ == "store_unavailable"@,
++                EventDiagnostic::StoreUnavailable => true,
+                 EventDiagnostic::LedgerRefused => out.1@ == "ledger_refusal"@,
+                 EventDiagnostic::Access(reason) => out.1@ == reason@,

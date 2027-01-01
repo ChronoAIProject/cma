@@ -1,5 +1,7 @@
 use super::{CommandAdmissionError, CommandLedgerError};
-use crate::external_event_diagnostic_policy::{event_phase_emitted, event_phase_reason};
+use crate::external_event_diagnostic_policy::{
+    EventDiagnostic, event_diagnostic_completion, event_phase_emitted, event_phase_reason,
+};
 use layer2_core::diagnostic_context::DiagnosticContext;
 use std::{future::Future, sync::Arc};
 use tokio::time::Instant;
@@ -90,7 +92,7 @@ impl Drop for Phase {
     }
 }
 
-// formal: open — Select the original outcome, refusal label and default or opt-in observation. | The observed error type belongs to the lower command authority. The exact typed reason selection is still due.
+// formal: core — Apply the checked completion labels to the original typed observation. | crate::external_event_diagnostic_policy::event_diagnostic_completion
 pub(super) async fn observe<T>(
     phase: &'static str,
     work: impl Future<Output = Result<T, CommandAdmissionError>>,
@@ -117,28 +119,22 @@ pub(super) async fn observe<T>(
     };
     timing.log("started");
     let result = context.scope(work).await;
-    (timing.outcome, timing.reason) = match &result {
-        Ok(_) => ("completed", "none"),
-        Err(error) => (
-            "error",
-            match error {
-                CommandAdmissionError::Ledger(CommandLedgerError::NotFound) => "not_found",
-                CommandAdmissionError::Ledger(CommandLedgerError::Unavailable) => {
-                    "store_unavailable"
-                }
-                CommandAdmissionError::Ledger(_) => "ledger_refusal",
-                CommandAdmissionError::Access(error) => {
-                    layer2_core::sandbox::agent_io::command_access_error_kind(error)
-                }
-                CommandAdmissionError::Authority(
-                    layer2_core::sandbox::agent_io::CommandAuthorizationError::Unavailable,
-                ) => "authority_unavailable",
-                CommandAdmissionError::Authority(_) => "authority_refusal",
-                CommandAdmissionError::Input(_) => "invalid_input",
-                CommandAdmissionError::ModelMismatch => "model_mismatch",
-            },
+    let diagnostic = match &result {
+        Ok(_) => EventDiagnostic::Complete,
+        Err(CommandAdmissionError::Ledger(CommandLedgerError::NotFound)) => EventDiagnostic::NotFound,
+        Err(CommandAdmissionError::Ledger(CommandLedgerError::Unavailable)) => EventDiagnostic::StoreUnavailable,
+        Err(CommandAdmissionError::Ledger(_)) => EventDiagnostic::LedgerRefused,
+        Err(CommandAdmissionError::Access(error)) => EventDiagnostic::Access(
+            layer2_core::sandbox::agent_io::command_access_error_kind(error),
         ),
+        Err(CommandAdmissionError::Authority(
+            layer2_core::sandbox::agent_io::CommandAuthorizationError::Unavailable,
+        )) => EventDiagnostic::AuthorityUnavailable,
+        Err(CommandAdmissionError::Authority(_)) => EventDiagnostic::AuthorityRefused,
+        Err(CommandAdmissionError::Input(_)) => EventDiagnostic::InvalidInput,
+        Err(CommandAdmissionError::ModelMismatch) => EventDiagnostic::ModelMismatch,
     };
+    (timing.outcome, timing.reason) = event_diagnostic_completion(diagnostic);
     result
 }
 

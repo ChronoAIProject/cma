@@ -26,4 +26,12 @@ pub open spec fn retained_event_context_rule<T>(
     }
 }
 
+
+pub open spec fn retained_event_record_rule<T>(record: Option<T>, result: Result<T, ()>) -> bool {
+    match record {
+        Some(retained) => result == Ok(retained),
+        None => result == Err(()),
+    }
+}
+
 }

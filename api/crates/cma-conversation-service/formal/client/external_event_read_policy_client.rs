@@ -21,4 +21,11 @@ pub fn retained_key_has_precedence_and_returns_the_original_context() {
     assert(wrong_key == EventContext::Corrupt && absent_key == EventContext::Corrupt && read == EventContext::ReadContext && absent == EventContext::Corrupt && exact == EventContext::Retain(23)); // checks retained_event_context_rule with retained_key_has_precedence_and_returns_the_original_context in external_event_read_policy::retained_key_has_precedence_and_returns_the_original_context
 }
 
+
+pub fn exact_store_record_or_not_found() {
+    let found = retained_event_record(Some(41u64));
+    let missing = retained_event_record::<u64>(None);
+    assert(found == Ok(41) && missing == Err(())); // checks retained_event_record_rule with exact_store_record_or_not_found in external_event_read_policy::exact_store_record_or_not_found
+}
+
 }

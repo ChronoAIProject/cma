@@ -1,0 +1,9 @@
+--- a/src/external_event_read_policy.rs
++++ b/src/external_event_read_policy.rs
+@@ -47,5 +47,5 @@
+ pub fn retained_event_record<T>(record: Option<T>) -> Result<T, ()> {
+     match record {
+-        Some(record) => Ok(record),
++        Some(_) => Err(()),
+         None => Err(()),
+     }

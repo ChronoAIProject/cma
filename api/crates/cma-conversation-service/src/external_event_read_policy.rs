@@ -41,3 +41,12 @@ pub fn retained_event_context<T: Copy>(
         Some(Some(context)) => EventContext::Retain(context),
     }
 }
+
+// Rule — Use the exact retained record when found. Absence is the fixed not-found refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures retained_event_record_rule(record, out)))]
+pub fn retained_event_record<T>(record: Option<T>) -> Result<T, ()> {
+    match record {
+        Some(record) => Ok(record),
+        None => Err(()),
+    }
+}

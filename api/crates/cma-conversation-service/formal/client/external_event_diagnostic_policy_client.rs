@@ -18,4 +18,17 @@ pub fn start_uses_no_reason_and_cancellation_keeps_the_original_reason() {
     assert(started@ == "none"@ && cancelled@ == "future_dropped"@); // checks event_phase_reason_rule with start_uses_no_reason_and_cancellation_keeps_the_original_reason in external_event_diagnostic_policy::start_uses_no_reason_and_cancellation_keeps_the_original_reason
 }
 
+
+pub fn completed_and_store_unavailable_have_exact_outcomes() {
+    proof {
+        reveal_strlit("completed");
+        reveal_strlit("none");
+        reveal_strlit("error");
+        reveal_strlit("store_unavailable");
+    }
+    let completed = event_diagnostic_completion(EventDiagnostic::Complete);
+    let refused = event_diagnostic_completion(EventDiagnostic::StoreUnavailable);
+    assert(completed.0@ == "completed"@ && completed.1@ == "none"@ && refused.0@ == "error"@ && refused.1@ == "store_unavailable"@); // checks event_diagnostic_completion_rule with completed_and_store_unavailable_have_exact_outcomes in external_event_diagnostic_policy::completed_and_store_unavailable_have_exact_outcomes
+}
+
 }

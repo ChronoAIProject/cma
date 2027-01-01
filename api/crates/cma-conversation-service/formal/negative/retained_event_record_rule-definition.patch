@@ -1,0 +1,9 @@
+--- a/src/external_event_read_policy_spec.rs
++++ b/src/external_event_read_policy_spec.rs
+@@ -30,5 +30,5 @@
+ pub open spec fn retained_event_record_rule<T>(record: Option<T>, result: Result<T, ()>) -> bool {
+     match record {
+-        Some(retained) => result == Ok(retained),
++        Some(retained) => result == Ok(retained) || result is Err,
+         None => result == Err(()),
+     }
