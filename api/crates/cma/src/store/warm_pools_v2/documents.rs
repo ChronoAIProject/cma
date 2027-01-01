@@ -17,7 +17,7 @@ pub(crate) use cma_pools::{AdminSettledOutcome, LaneReleaseDoc, PendingAdminSett
 pub(crate) type WarmPoolTargetDoc =
     cma_pools::WarmPoolTargetDoc<NativePoolConfiguration, NativePoolBinding>;
 
-// formal: core — Keep the exact signed value and original field on refusal. | cma_pools::pool_signed_bson_field
+// formal: blocked — Preserve the exact signed BSON field at the CMA store boundary. | cma_pools::PoolTargetCodecError and WarmPoolV2StoreError | pool_signed_bson_field checks the value, and the refusal becomes Invalid with the original field. | store::warm_pools_v2::documents::target_codec_tests::signed_write_conversions_keep_their_exact_store_errors
 pub(super) fn signed_u64(value: u64, field: &'static str) -> Result<i64, WarmPoolV2StoreError> {
     cma_pools::pool_signed_bson_field(value, field)
         .map_err(|error| WarmPoolV2StoreError::Invalid(error.0))
@@ -75,7 +75,7 @@ pub(super) fn decode_lane_release(raw: &Document) -> Result<LaneReleaseDoc, Warm
     cma_pools::decode_pool_lane_release(raw).map_err(|error| WarmPoolV2StoreError::Invalid(error.0))
 }
 
-// formal: core — Keep the existing revision error and convert the verified signed successor. | cma_pools::warm_pool::next_signed_u64
+// formal: blocked — Carry the verified signed successor or the original revision error into CMA. | cma_pools::warm_pool and WarmPoolV2StoreError | next_signed_u64 supplies the in-range successor and overflow maps to Invalid with the revision field. | store::warm_pools_v2::documents::target_codec_tests::signed_write_conversions_keep_their_exact_store_errors
 pub(super) fn next_revision(revision: u64) -> Result<i64, WarmPoolV2StoreError> {
     cma_pools::warm_pool::next_signed_u64(revision)
         .map(|next| next as i64)
@@ -284,6 +284,25 @@ mod lane_release_codec_tests {
 mod target_codec_tests {
     use super::*;
     use layer2_core::warm_pool::{WarmPoolLane, WarmPoolMode, WarmPoolStatus};
+
+    #[test]
+    fn signed_write_conversions_keep_their_exact_store_errors() {
+        let maximum = i64::MAX as u64;
+        assert_eq!(signed_u64(0, "last_op_fence").unwrap(), 0);
+        assert_eq!(signed_u64(maximum, "last_op_fence").unwrap(), i64::MAX);
+        assert!(matches!(
+            signed_u64(maximum + 1, "last_op_fence"),
+            Err(WarmPoolV2StoreError::Invalid("last_op_fence"))
+        ));
+        assert_eq!(next_revision(0).unwrap(), 1);
+        assert_eq!(next_revision(maximum - 1).unwrap(), i64::MAX);
+        for refused in [maximum, u64::MAX] {
+            assert!(matches!(
+                next_revision(refused),
+                Err(WarmPoolV2StoreError::Invalid("revision"))
+            ));
+        }
+    }
 
     #[test]
     fn target_codec_keeps_legacy_defaults_and_its_fence_watermark() {
