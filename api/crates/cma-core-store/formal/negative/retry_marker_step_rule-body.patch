@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/rules.rs
++++ b/src/agent_control_retry/rules.rs
+@@ -310,3 +310,3 @@
+             } else if entries > 0 {
+-                MarkerStep::Replace
++                MarkerStep::Drop
+             } else {

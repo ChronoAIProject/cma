@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/scan_options.rs
++++ b/src/agent_log_storage/scan_options.rs
+@@ -38,3 +38,3 @@
+     pub fn with_limits(mut self, max_entries: u64, max_bytes: usize) -> Self {
+-        self.limits = (self.limits.0.min(max_entries), self.limits.1.min(max_bytes));
++        self.limits = (self.limits.0.min(max_entries), self.limits.1.max(max_bytes));
+         self

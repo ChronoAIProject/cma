@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/append/rules.rs
++++ b/src/agent_log_storage/append/rules.rs
+@@ -76,3 +76,3 @@
+             Some(at) => AppendEnd::ReadBack(entry, at, error),
+-            None => AppendEnd::Untimed(error),
++            None => AppendEnd::Again(error),
+         },

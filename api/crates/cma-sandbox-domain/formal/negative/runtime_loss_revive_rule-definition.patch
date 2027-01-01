@@ -1,0 +1,9 @@
+--- a/src/sandbox_operation_spec.rs
++++ b/src/sandbox_operation_spec.rs
+@@ -20,5 +20,5 @@
+     let reached = kind is ReviveSandbox && named is Some && named->0 <= revision;
+     if lost {
+-        reached && canonical.ensures((named->0,), true)
++        reached
+     } else {
+         !reached || canonical.ensures((named->0,), false)

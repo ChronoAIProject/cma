@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/writes/rules.rs
++++ b/src/agent_lifecycle_operations/writes/rules.rs
+@@ -66,3 +66,3 @@
+     if left <= 0 {
+-        0
++        1
+     } else if left >= READY_BUDGET_MS as i128 {

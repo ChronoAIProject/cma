@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_replay/rules.rs
++++ b/src/sandbox_storage/admission_replay/rules.rs
+@@ -338,3 +338,3 @@
+         Some((expected_id, expected_revision)) => {
+-            id == expected_id && revision == expected_revision
++            id == expected_id || revision == expected_revision
+         }

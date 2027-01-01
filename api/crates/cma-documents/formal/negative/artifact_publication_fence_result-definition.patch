@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_authority_spec.rs
++++ b/src/agent_artifact_authority_spec.rs
+@@ -70,3 +70,3 @@
+ ) -> bool {
+-    result <==> (observed.0@, observed.1@, observed.2) == (authorized.0@, authorized.1@, authorized.2)
++    result <==> (observed.0@, observed.1@) == (authorized.0@, authorized.1@)
+ }

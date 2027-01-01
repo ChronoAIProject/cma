@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_batch_rules.rs
++++ b/src/sandbox_transactions/image_update_batch_rules.rs
+@@ -165,5 +165,5 @@
+         Ok(Some(batch)) => match judge(&batch) {
+             Err(error) => Err(error),
+-            Ok(()) => Ok(!same_boot(&batch)),
++            Ok(()) => Ok(same_boot(&batch)),
+         },
+     }

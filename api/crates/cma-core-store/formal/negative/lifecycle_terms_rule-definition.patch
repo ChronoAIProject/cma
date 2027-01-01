@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/rules_spec.rs
++++ b/src/agent_lifecycle_operations/rules_spec.rs
+@@ -112,3 +112,3 @@
+ pub open spec fn lifecycle_terms_rule(scope: ClaimScope, terms: (ScopeTerm, Option<ScopeTerm>)) -> bool {
+-    forall |row: StoredOperation, now: int| #[trigger] scope_selected(terms, row, now) <==> claimable(scope, row, now)
++    forall |row: StoredOperation, now: int| #[trigger] scope_selected(terms, row, now) ==> claimable(scope, row, now)
+ }

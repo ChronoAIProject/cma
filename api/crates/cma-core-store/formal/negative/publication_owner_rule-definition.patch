@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_parents/rules_spec.rs
++++ b/src/agent_worker_transaction/publication_parents/rules_spec.rs
+@@ -11,3 +11,3 @@
+     match owner {
+-        None => lineage is Rejected && !refuses,
++        None => lineage is Rejected,
+         Some(WorkspaceOwner::Foreign) => refuses && lineage == (JudgedLineage::Rejected { workspace_foreign: true }),

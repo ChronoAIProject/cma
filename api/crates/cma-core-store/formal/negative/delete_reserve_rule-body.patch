@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_write/rules.rs
++++ b/src/agent_worker_transaction/publication_write/rules.rs
+@@ -63,3 +63,3 @@
+ pub fn uses_delete_reserve(full: bool, allowed: bool) -> bool {
+-    full && allowed
++    full
+ }

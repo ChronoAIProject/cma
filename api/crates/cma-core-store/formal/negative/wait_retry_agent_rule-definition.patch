@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/work_claim/rules_spec.rs
++++ b/src/agent_worker_store/work_claim/rules_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn wait_retry_agent_rule(placed: Option<&str>, agent: &str, same: bool) -> bool {
+-    same <==> (placed matches Some(placed) && placed@ == agent@)
++    same ==> (placed matches Some(placed) && placed@ == agent@)
+ }

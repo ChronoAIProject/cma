@@ -1,0 +1,7 @@
+--- a/src/agent_task_status/rules.rs
++++ b/src/agent_task_status/rules.rs
+@@ -68,3 +68,3 @@
+         (RowRead::Decode, RowRead::Decode, last) => last,
+-        (RowRead::Decode, second, _) => second,
++        (RowRead::Decode, _, last) => last,
+         (first, _, _) => first,

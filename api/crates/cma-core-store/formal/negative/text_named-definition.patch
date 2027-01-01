@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/purged_message/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/purged_message/rules_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn text_named(stored: Option<&str>) -> bool {
+-    stored matches Some(text) && text@.len() > 0
++    stored matches Some(text) && text@.len() >= 0
+ }

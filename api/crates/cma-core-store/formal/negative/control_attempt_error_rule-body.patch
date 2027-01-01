@@ -1,0 +1,7 @@
+--- a/src/agent_control_attempt/rules.rs
++++ b/src/agent_control_attempt/rules.rs
+@@ -327,3 +327,3 @@
+         Attempt::Finished(Err(error)) => driver_error(error),
+-        Attempt::Retry(error) => driver_error(error),
++        Attempt::Retry(_) => None,
+         Attempt::UnconfirmedAbort(error) => driver_error(error),

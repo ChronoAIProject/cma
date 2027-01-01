@@ -15,7 +15,9 @@ use super::{LiveAgentRegistry, RegistryEntry};
 use layer2_core::sandbox::{AgentRuntimeError, AgentRuntimeTarget};
 
 mod missing;
+mod retry_wake;
 mod selection;
+mod wake_rule;
 
 use selection::{reconnect_source, ConnectionEnd};
 
@@ -29,12 +31,14 @@ const MAX_ON_DEMAND_ATTACHMENTS: usize = 1024;
 pub(crate) struct OnDemandAttachments {
     requested: Mutex<HashMap<AgentId, Instant>>,
     wake: Arc<Notify>,
+    retained_wakes: Mutex<HashMap<AgentId, retry_wake::RetainedWake>>,
 }
 
 impl OnDemandAttachments {
     pub(crate) fn new(wake: Arc<Notify>) -> Self {
         Self {
             requested: Mutex::new(HashMap::new()),
+            retained_wakes: Mutex::new(HashMap::new()),
             wake,
         }
     }
@@ -62,7 +66,13 @@ impl OnDemandAttachments {
             .is_some_and(|until| now < *until)
     }
 
+    // formal: blocked — The lock cancels any timer chosen by wake_rule::connection_retry_wake before clearing resolved attachment demand. | sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::waiting_message_retries_when_retained_connection_hold_ends
     pub(crate) fn clear(&self, agent_id: &AgentId) {
+        let mut retained = self
+            .retained_wakes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        retained.remove(agent_id);
         self.requested
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

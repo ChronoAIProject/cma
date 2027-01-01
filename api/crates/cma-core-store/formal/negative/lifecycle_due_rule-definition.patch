@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/rules_spec.rs
++++ b/src/agent_lifecycle_operations/rules_spec.rs
+@@ -128,3 +128,3 @@
+ pub open spec fn lifecycle_due_rule(test: DueTest) -> bool {
+-    forall |time: StoredTime, now: int| #[trigger] due_selected(test, time, now) <==> is_due(time, now)
++    forall |time: StoredTime, now: int| #[trigger] due_selected(test, time, now) ==> is_due(time, now)
+ }

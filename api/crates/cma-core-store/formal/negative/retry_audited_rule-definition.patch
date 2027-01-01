@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/rules_spec.rs
++++ b/src/agent_control_retry/rules_spec.rs
+@@ -97,3 +97,3 @@
+         Ok(AppendCapacity::Normal) => !marker && audit.ensures((), LegacyAudit::<E>::Fits),
+-        Ok(AppendCapacity::StopOrFailure) => marker || audit.ensures((), LegacyAudit::<E>::Full),
++        Ok(AppendCapacity::StopOrFailure) => true,
+         Ok(AppendCapacity::Delete) => false,

@@ -1,0 +1,7 @@
+--- a/src/workspace_directory_tombstones/rules.rs
++++ b/src/workspace_directory_tombstones/rules.rs
+@@ -131,3 +131,3 @@
+     }
+-    incarnation_allowed && !controls && under_home && read == 10 && !refused && name == 3
++    incarnation_allowed && !controls && read == 10 && !refused && name == 3
+ }

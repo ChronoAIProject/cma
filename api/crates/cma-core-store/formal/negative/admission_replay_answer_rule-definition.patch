@@ -1,0 +1,7 @@
+--- a/src/agent_admission/records/rules_spec.rs
++++ b/src/agent_admission/records/rules_spec.rs
+@@ -36,3 +36,3 @@
+         ReplayFact::Absent { bound } => result == if bound { ReplayAnswer::Damaged } else { ReplayAnswer::NoReplay },
+-        ReplayFact::Bound { workspace, requested, same_profile } => result == if workspace@ == requested@ && same_profile { ReplayAnswer::Existing } else { ReplayAnswer::Damaged },
++        ReplayFact::Bound { workspace, requested, same_profile } => result is Existing ==> same_profile,
+         ReplayFact::Keyed { same_request } => result == if same_request { ReplayAnswer::Existing } else { ReplayAnswer::Conflict },

@@ -1,0 +1,7 @@
+--- a/src/agent_stop_runtime/rules.rs
++++ b/src/agent_stop_runtime/rules.rs
+@@ -193,3 +193,3 @@
+ ) -> bool {
+-    finality && !acknowledged && owner_stopped(agent) && !running
++    finality && owner_stopped(agent) && !running
+ }

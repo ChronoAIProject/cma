@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/command_evidence/rules_spec.rs
++++ b/src/agent_log_segments/command_evidence/rules_spec.rs
+@@ -88,3 +88,3 @@
+ pub open spec fn command_evidence_requested_rule(requested: Seq<u64>, sequence: u64, asked: bool) -> bool {
+-    asked == requested.contains(sequence)
++    asked ==> requested.contains(sequence)
+ }

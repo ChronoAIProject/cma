@@ -1,0 +1,8 @@
+--- a/src/agent_restart_work/rules.rs
++++ b/src/agent_restart_work/rules.rs
+@@ -146,4 +146,4 @@
+         if !matches!(receipts[index].effect, ProcessEffect::Other) {
+-            return false;
++            return true;
+         }
+         index += 1;

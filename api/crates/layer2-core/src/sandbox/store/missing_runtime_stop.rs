@@ -1,8 +1,6 @@
 use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use crate::sandbox::{Agent, AgentStatus, Sandbox, SandboxStatus};
 
-use super::agent_restart::AgentRuntimeLineage;
-
 /// Eligibility for a provider absence check. The retained receipt identifies the
 /// last generation, but only the provider can confirm that it has disappeared.
 pub fn missing_runtime_stop_is_eligible(agent: &Agent, sandbox: &Sandbox) -> bool {
@@ -19,44 +17,6 @@ pub fn missing_runtime_stop_is_eligible(agent: &Agent, sandbox: &Sandbox) -> boo
         && agent.conversation.runtime_generation == Some(generation)
         && agent.sandbox_id == sandbox.id
         && agent.owner == sandbox.owner
-}
-
-/// Eligibility for settling an admitted dispatched restart teardown after the
-/// parent's native runtime binding was already stripped or torn down from Pause.
-/// Still requires exact native retained-home lineage and fresh provider absence.
-pub fn missing_runtime_restart_teardown_is_eligible(
-    agent: &Agent,
-    sandbox: &Sandbox,
-    source_runtime: &AgentRuntimeLineage,
-) -> bool {
-    let Some(generation) = missing_runtime_parent_generation(sandbox) else {
-        return false;
-    };
-    let home_identity = sandbox
-        .lifecycle
-        .home
-        .as_ref()
-        .and_then(|home| home.attachment())
-        .and_then(|home| home.identity().ok());
-    agent.status == AgentStatus::Restarting
-        && agent.operation_lease().is_some_and(|lease| {
-            lease.op_kind == MajorOpKind::RestartAgent
-                && lease.phase == OpExecPhase::FencingRollback
-        })
-        && agent.ready_at.is_some()
-        && agent.requested_stop_reason.is_some()
-        && agent.work.cleanup_debt.is_empty()
-        && agent.conversation.conversation_id.is_some()
-        && agent
-            .conversation
-            .runtime_generation
-            .is_some_and(|agent_generation| agent_generation > 0)
-        && agent.sandbox_id == sandbox.id
-        && agent.owner == sandbox.owner
-        && source_runtime.sandbox_id == sandbox.id
-        && source_runtime.generation == generation
-        && home_identity.as_ref() == Some(&source_runtime.home_identity)
-        && !source_runtime.boot_id.trim().is_empty()
 }
 
 fn missing_runtime_parent_generation(sandbox: &Sandbox) -> Option<u64> {
@@ -178,12 +138,10 @@ mod tests {
         home
     }
 
-    fn restart_teardown_fixture() -> (Agent, Sandbox, AgentRuntimeLineage) {
+    fn stop_fixture() -> (Agent, Sandbox) {
         let mut parent = sandbox();
-        let home = native_vct_home(&parent.id, 1);
-        let home_identity = home.attachment().unwrap().identity().unwrap();
         parent.runtime = None;
-        parent.lifecycle.home = Some(Box::new(home));
+        parent.lifecycle.home = Some(Box::new(native_vct_home(&parent.id, 1)));
         parent.lifecycle.runtime_generation_high_water = 1;
         parent.status = SandboxStatus::Retiring;
         parent.hydrate_operation_lease(ActiveOpLease::successor(
@@ -193,56 +151,37 @@ mod tests {
             "fixture-member".into(),
             1,
         ));
-        let mut child = agent("agt_restart", "conversation", 2);
-        child.status = AgentStatus::Restarting;
+        let mut child = agent("agt_stop", "conversation", 1);
+        child.status = AgentStatus::Stopping;
         child.requested_stop_reason = Some(AgentStopReason::SandboxRetired);
-        let mut restart = ActiveOpLease::successor(
+        child.hydrate_operation_lease(ActiveOpLease::successor(
             None,
-            "restart-fixture".into(),
-            MajorOpKind::RestartAgent,
+            "stop-fixture".into(),
+            MajorOpKind::StopAgent,
             "fixture-member".into(),
             1,
-        )
-        .unwrap();
-        restart.phase = OpExecPhase::FencingRollback;
-        child.hydrate_operation_lease(Some(restart));
-        let source = AgentRuntimeLineage {
-            sandbox_id: parent.id.clone(),
-            generation: 1,
-            home_identity,
-            boot_id: "a".repeat(32),
-        };
-        (child, parent, source)
+        ));
+        (child, parent)
     }
 
     #[test]
-    fn missing_runtime_restart_teardown_requires_exact_retiring_native_home_lineage() {
-        let (child, parent, source) = restart_teardown_fixture();
-        assert!(missing_runtime_restart_teardown_is_eligible(
-            &child, &parent, &source
-        ));
+    fn missing_runtime_stop_requires_exact_retiring_native_home_lineage() {
+        let (child, parent) = stop_fixture();
+        assert!(missing_runtime_stop_is_eligible(&child, &parent));
 
         let mut paused = parent.clone();
         paused.status = SandboxStatus::Paused;
-        assert!(!missing_runtime_restart_teardown_is_eligible(
-            &child, &paused, &source
-        ));
+        assert!(!missing_runtime_stop_is_eligible(&child, &paused));
 
         let mut suspended = parent.clone();
         let mut bound = sandbox().runtime.unwrap();
         bound.provision_generation = Some(1);
         suspended.lifecycle.suspended_runtime = Some(Box::new(bound.clone()));
-        assert!(!missing_runtime_restart_teardown_is_eligible(
-            &child, &suspended, &source
-        ));
+        assert!(!missing_runtime_stop_is_eligible(&child, &suspended));
 
         let mut still_bound = parent.clone();
         still_bound.runtime = Some(bound);
-        assert!(!missing_runtime_restart_teardown_is_eligible(
-            &child,
-            &still_bound,
-            &source
-        ));
+        assert!(!missing_runtime_stop_is_eligible(&child, &still_bound));
 
         let mut legacy_home = parent.clone();
         let mut legacy = SandboxHome::reserve(
@@ -265,29 +204,14 @@ mod tests {
                 storage_generation: "legacy-gen".into(),
             })
             .unwrap();
-        let mut legacy_source = source.clone();
-        legacy_source.home_identity = legacy.attachment().unwrap().identity().unwrap();
         legacy_home.lifecycle.home = Some(Box::new(legacy));
-        assert!(!missing_runtime_restart_teardown_is_eligible(
-            &child,
-            &legacy_home,
-            &legacy_source
-        ));
+        assert!(!missing_runtime_stop_is_eligible(&child, &legacy_home));
 
-        let mut wrong_generation = source.clone();
-        wrong_generation.generation = 2;
-        assert!(!missing_runtime_restart_teardown_is_eligible(
-            &child,
-            &parent,
-            &wrong_generation
-        ));
-
-        let mut wrong_home = source.clone();
-        wrong_home.home_identity = "wrong-home-identity".into();
-        assert!(!missing_runtime_restart_teardown_is_eligible(
-            &child,
-            &parent,
-            &wrong_home
+        let mut wrong_generation = child.clone();
+        wrong_generation.conversation.runtime_generation = Some(2);
+        assert!(!missing_runtime_stop_is_eligible(
+            &wrong_generation,
+            &parent
         ));
 
         let mut external_debt = child.clone();
@@ -299,16 +223,10 @@ mod tests {
             }))
             .unwrap(),
         );
-        assert!(!missing_runtime_restart_teardown_is_eligible(
-            &external_debt,
-            &parent,
-            &source
-        ));
+        assert!(!missing_runtime_stop_is_eligible(&external_debt, &parent));
 
         let mut no_lease = child.clone();
         no_lease.hydrate_operation_lease(None);
-        assert!(!missing_runtime_restart_teardown_is_eligible(
-            &no_lease, &parent, &source
-        ));
+        assert!(!missing_runtime_stop_is_eligible(&no_lease, &parent));
     }
 }

@@ -1,0 +1,6 @@
+--- a/src/agent_failure_pacing/retained_connection/rules_spec.rs
++++ b/src/agent_failure_pacing/retained_connection/rules_spec.rs
+@@ -17,3 +17,2 @@
+         &&& current->0.runtime_generation == expected.runtime_generation
+-        &&& current->0.revision == expected.revision
+         &&& current->0.active_work == expected.active_work

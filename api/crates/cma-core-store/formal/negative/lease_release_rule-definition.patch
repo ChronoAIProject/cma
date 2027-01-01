@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_claim_rules_spec.rs
++++ b/src/sandbox_transactions/operation_claim_rules_spec.rs
+@@ -102,5 +102,5 @@
+ 
+ pub open spec fn lease_release_rule(resource: &OperationResource, holder: &str, admitted: bool) -> bool {
+-    admitted <==> *resource is Sandbox && holder@.len() > 0
++    admitted <==> !(*resource is Agent) && holder@.len() > 0
+ }
+ 

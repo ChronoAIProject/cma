@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_dispatch/rules.rs
++++ b/src/agent_control_transaction/restart_dispatch/rules.rs
+@@ -142,3 +142,3 @@
+     match found {
+-        Some(found) => found,
++        Some(_) => true,
+         None => true,

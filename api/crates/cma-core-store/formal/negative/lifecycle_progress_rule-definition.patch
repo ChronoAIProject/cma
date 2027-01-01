@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/writes/rules_spec.rs
++++ b/src/agent_lifecycle_operations/writes/rules_spec.rs
+@@ -45,3 +45,3 @@
+ pub open spec fn lifecycle_progress_rule(known: &[EventFacts], phase: &str, status: &str, recorded: bool) -> bool {
+-    recorded <==> exists |i: int| 0 <= i < known@.len() && records_progress(#[trigger] known@[i], phase, status)
++    recorded ==> exists |i: int| 0 <= i < known@.len() && records_progress(#[trigger] known@[i], phase, status)
+ }

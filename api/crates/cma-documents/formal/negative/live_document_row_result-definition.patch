@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -929,3 +929,3 @@
+         Ok(None) => Ok(true),
+-        Ok(Some(_)) => Ok(false),
++        Ok(Some(_)) => Ok(true),
+         Err(error) => Err(error),

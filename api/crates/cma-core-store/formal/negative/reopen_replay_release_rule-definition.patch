@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_history/rules_spec.rs
++++ b/src/sandbox_storage/reopen_history/rules_spec.rs
+@@ -87,3 +87,3 @@
+         ReplayRelease::Nothing => matching is None,
+-        ReplayRelease::Ready(receipt) => matching matches Some(found) && found.0 is Idle && found.1 == receipt,
++        ReplayRelease::Ready(receipt) => matching matches Some(found) && found.1 == receipt,
+         ReplayRelease::AfterPersonalPolicy(receipt) => matching matches Some(found) && found.0 is Suspended && found.1 == receipt,

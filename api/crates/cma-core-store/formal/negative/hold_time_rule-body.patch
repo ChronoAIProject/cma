@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/ownership/rules.rs
++++ b/src/agent_failure_pacing/ownership/rules.rs
+@@ -187,3 +187,3 @@
+ pub fn hold_time(observed_at_ms: i64, until_ms: i64, now_ms: i64) -> HoldTime {
+-    if now_ms >= until_ms {
++    if now_ms > until_ms {
+         HoldTime::Expired

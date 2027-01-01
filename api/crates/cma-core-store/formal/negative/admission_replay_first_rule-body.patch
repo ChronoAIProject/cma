@@ -1,0 +1,7 @@
+--- a/src/agent_admission_replay_source/rules.rs
++++ b/src/agent_admission_replay_source/rules.rs
+@@ -69,3 +69,3 @@
+     match first {
+-        Some(first) => Some(first),
++        Some(_) => Some(observed),
+         None => Some(observed),

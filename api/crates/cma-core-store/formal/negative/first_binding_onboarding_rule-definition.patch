@@ -1,0 +1,7 @@
+--- a/src/trigger_first_messages/replay/rules_spec.rs
++++ b/src/trigger_first_messages/replay/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn first_binding_onboarding_rule(proof: OnboardingProof<'_>, proved: bool) -> bool {
+-    proved <==> {
++    proved ==> {
+         &&& proof.is_onboarding

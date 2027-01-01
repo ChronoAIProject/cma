@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/keyed/rules_spec.rs
++++ b/src/agent_log_segments/keyed/rules_spec.rs
+@@ -50,3 +50,3 @@
+         (Settlement::Settled, Some(recorded)) => equal.ensures((recorded, attempted), true),
+-        (Settlement::Changed, Some(recorded)) => equal.ensures((recorded, attempted), false),
++        (Settlement::Changed, Some(_)) => true,
+         (Settlement::Unresolved, None) => true,

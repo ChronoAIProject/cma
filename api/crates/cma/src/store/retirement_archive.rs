@@ -7,8 +7,8 @@ use super::{
 };
 use crate::retirement_archive::{Request, Result, REFUSED};
 use crate::store::transaction_terminal::GuardedTerminal as _;
-use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck, TransitionOutcome};
-use cma_am_mongo_primitives::guarded_update;
+use cma_core_store::guarded::{check_fence, FenceCheck, TransitionOutcome};
+use cma_core_store::guarded_update;
 use cma_core_store::rules::{
     commit_plan, confirms_archive_commit, CommitObservation, CommitPlan, CommitReceipt,
 };

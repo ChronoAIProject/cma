@@ -1,0 +1,6 @@
+--- a/src/agent_inspection_park/rules_spec.rs
++++ b/src/agent_inspection_park/rules_spec.rs
+@@ -38,3 +38,2 @@
+             &&& flags.retry == inspection_park_flag(stored.retry)
+-            &&& flags.retry_claimed == inspection_park_flag(stored.retry_claimed)
+             &&& flags.probe_spent == inspection_park_flag(stored.probe_spent)

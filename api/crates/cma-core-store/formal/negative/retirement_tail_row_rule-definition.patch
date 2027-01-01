@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_log_tail/rules_spec.rs
++++ b/src/sandbox_storage/retirement_log_tail/rules_spec.rs
+@@ -61,3 +61,3 @@
+ pub open spec fn retirement_tail_row_rule(header: bool, entry: Option<bool>, valid: bool) -> bool {
+-    valid <==> header && entry == Some(true)
++    valid ==> header && entry == Some(true)
+ }

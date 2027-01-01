@@ -1,0 +1,7 @@
+--- a/src/agent_admission_errors/rules_spec.rs
++++ b/src/agent_admission_errors/rules_spec.rs
+@@ -5,3 +5,3 @@
+         AdmissionError::Domain(kept) => error == StepError::<D, E>::Domain(kept),
+-        AdmissionError::Driver(kept) => error == StepError::<D, E>::Driver(kept),
++        AdmissionError::Driver(kept) => error is Driver,
+         AdmissionError::AgentDuplicate => false,

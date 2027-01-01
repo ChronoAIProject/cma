@@ -4,7 +4,7 @@
 //! admission and settled replay receipts share the existing `operation_claims`
 //! collection and its `operation_outcome_expiry` TTL index.
 
-use cma_am_mongo_primitives::guarded::PreemptionOutcome;
+use cma_core_store::guarded::PreemptionOutcome;
 use layer2_core::warm_pool::{
     admit, WarmPoolAdmissionDecision, WarmPoolAdmissionRequest, WarmPoolAdmissionState,
     WarmPoolMode, WarmPoolStatus,

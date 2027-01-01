@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operator_retirement_rules.rs
++++ b/src/sandbox_transactions/operator_retirement_rules.rs
+@@ -139,5 +139,5 @@
+                     && matches!(
+                         facts.credential,
+-                        CredentialOwner::Managed | CredentialOwner::ManagedConnection
++                        CredentialOwner::Managed
+                     ))
+         }

@@ -1,0 +1,7 @@
+--- a/src/agent_control_receipt/rules.rs
++++ b/src/agent_control_receipt/rules.rs
+@@ -196,3 +196,3 @@
+         && state.deleted_at.is_some() == matches!(state.status, AgentStatus::Deleted)
+-        && !matches!(scheduled_from, AgentStatus::Deleting | AgentStatus::Deleted)
++        && !matches!(scheduled_from, AgentStatus::Deleted)
+ }

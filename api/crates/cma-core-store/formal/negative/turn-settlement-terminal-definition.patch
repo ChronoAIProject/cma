@@ -1,0 +1,7 @@
+--- a/src/stale_turns/settlement/rules_spec.rs
++++ b/src/stale_turns/settlement/rules_spec.rs
+@@ -59,3 +59,3 @@
+ pub open spec fn settlement_terminal_rule(event: LogEvent, turn: u64, interrupted: bool, ends: bool) -> bool {
+-    ends <==> event == if interrupted { LogEvent::TurnInterrupted(turn) } else { LogEvent::TurnFailed(turn) }
++    ends ==> event == if interrupted { LogEvent::TurnInterrupted(turn) } else { LogEvent::TurnFailed(turn) }
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_worktree_recovery/rules_spec.rs
++++ b/src/agent_worktree_recovery/rules_spec.rs
+@@ -132,3 +132,3 @@
+ pub open spec fn recovery_parents_rule(found: RecoveryParents<'_>, expected: RecoveryParents<'_>, proved: bool) -> bool {
+-    proved <==> {
++    proved ==> {
+         &&& found.workspace@ == expected.workspace@

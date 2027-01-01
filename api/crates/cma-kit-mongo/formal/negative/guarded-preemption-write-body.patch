@@ -1,0 +1,7 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -250,3 +250,3 @@
+         next_fence,
+-        create_set: !has_set,
++        create_set: has_set,
+     })

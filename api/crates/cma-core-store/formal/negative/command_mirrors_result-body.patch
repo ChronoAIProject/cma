@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_row_rules.rs
++++ b/src/agent_commands/command_row_rules.rs
+@@ -236,3 +236,3 @@
+         if !agrees {
+-            return false;
++            return index > 0;
+         }

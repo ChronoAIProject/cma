@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/executing_home_recovery/rules_spec.rs
 +++ b/src/sandbox_storage/executing_home_recovery/rules_spec.rs
-@@ -13,3 +13,3 @@
+@@ -59,3 +59,3 @@
      ) -> bool {
 -        read == ((operation is Provision) && (phase is Executing))
 +        read ==> ((operation is Provision) && (phase is Executing))

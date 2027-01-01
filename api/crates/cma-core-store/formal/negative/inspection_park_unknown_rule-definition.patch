@@ -1,0 +1,11 @@
+--- a/src/agent_inspection_park/parking/rules_spec.rs
++++ b/src/agent_inspection_park/parking/rules_spec.rs
+@@ -25,7 +25,3 @@
+         Err(error) => result == Err::<Option<I>, OwnershipError>(error),
+-        Ok(_) => if recorded {
+-            result == Ok::<Option<I>, OwnershipError>(Some(id))
+-        } else {
+-            result matches Err(error) && unknown.ensures((), error)
+-        },
++        Ok(_) => recorded ==> result == Ok::<Option<I>, OwnershipError>(Some(id)),
+     }

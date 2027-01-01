@@ -1,0 +1,6 @@
+--- a/src/ledger_collection_progress/rules_spec.rs
++++ b/src/ledger_collection_progress/rules_spec.rs
+@@ -60,3 +60,2 @@
+     if starts {
+-        &&& valid.ensures((initial,), true)
+         &&& exists |start: ProgressStart| #[trigger] fields.ensures((initial,), start) && first_progress(start)

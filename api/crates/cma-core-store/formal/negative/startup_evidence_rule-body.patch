@@ -1,0 +1,9 @@
+--- a/src/agent_log_segments/startup_failure/worktree_refusal/rules.rs
++++ b/src/agent_log_segments/startup_failure/worktree_refusal/rules.rs
+@@ -112,5 +112,3 @@
+         (StoredReservation::Held(held), None) => {
+-            if !same_reservation(held) {
+-                return None;
+-            }
++            let _ = same_reservation(held);
+             match ended {

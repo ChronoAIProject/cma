@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_readback/rules_spec.rs
++++ b/src/agent_worker_transaction/startup_readback/rules_spec.rs
+@@ -66,3 +66,3 @@
+ pub open spec fn ready_event_rule(sandbox: &str, expected: &str, kind: bool, named: bool) -> bool {
+-    named <==> sandbox@ == expected@ && kind
++    named ==> sandbox@ == expected@ && kind
+ }

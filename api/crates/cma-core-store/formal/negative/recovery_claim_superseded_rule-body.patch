@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/settlement/rules.rs
++++ b/src/agent_capacity_recovery/settlement/rules.rs
+@@ -20,3 +20,3 @@
+         disposition,
+-        ReportedDisposition::CleanupOnly | ReportedDisposition::TerminalPreserved
++        ReportedDisposition::CleanupOnly
+     )

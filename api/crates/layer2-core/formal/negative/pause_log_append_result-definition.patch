@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_logs_spec.rs
++++ b/src/sandbox/store/memory/transactions/pause_logs_spec.rs
+@@ -16,3 +16,3 @@
+         None => end > u64::MAX as int,
+-        Some(append) => append.last_sequence as int == end
++        Some(append) => append.last_sequence as int <= end
+             && append.entries@.len() == events.len()

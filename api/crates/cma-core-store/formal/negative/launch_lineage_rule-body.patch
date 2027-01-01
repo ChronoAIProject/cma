@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/launch_repair_readback/rules.rs
++++ b/src/sandbox_transactions/launch_repair_readback/rules.rs
+@@ -43,5 +43,5 @@
+ ) -> LaunchLineage {
+     if let Some((id, fence)) = retained {
+-        if predecessor.is_some() && id == original.0 && fence == original.1 {
++        if predecessor.is_some() && id == original.0 {
+             LaunchLineage::Reconstruct
+         } else {

@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/startup_claim/rules.rs
++++ b/src/agent_worker_store/startup_claim/rules.rs
+@@ -136,3 +136,3 @@
+ pub fn retry_admitted(retry: bool, untouched: bool, base_commit: &str) -> bool {
+-    !retry || (untouched && base_commit == "")
++    !retry || untouched
+ }

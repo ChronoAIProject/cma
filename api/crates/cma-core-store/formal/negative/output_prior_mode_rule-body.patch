@@ -1,0 +1,7 @@
+--- a/src/cancel_output_revisions/rules.rs
++++ b/src/cancel_output_revisions/rules.rs
+@@ -421,3 +421,3 @@
+     match (before.generation, after.generation) {
+-        (Some(before), Some(after)) if before == after && same_conversation && same_settings => {
++        (Some(before), Some(after)) if before == after && same_conversation => {
+             stored

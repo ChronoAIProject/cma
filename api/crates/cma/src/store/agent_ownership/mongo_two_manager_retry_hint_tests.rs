@@ -224,7 +224,7 @@ impl Fixture {
                 .await
                 .unwrap()
                 .unwrap(),
-            ConnectionRetryAdmission::Held
+            ConnectionRetryAdmission::PacedUntil(_)
         ));
         assert!(self
             .store

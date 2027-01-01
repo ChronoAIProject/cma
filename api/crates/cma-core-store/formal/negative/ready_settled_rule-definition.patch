@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_readback/rules_spec.rs
++++ b/src/agent_worker_transaction/startup_readback/rules_spec.rs
+@@ -37,3 +37,3 @@
+ pub open spec fn ready_settled_rule(provenance: bool, attached: bool, left: OpenRequest, settled: bool) -> bool {
+-    settled <==> provenance && attached && !left.provenance && !left.payload && !left.skills
++    settled <==> provenance && attached && !left.provenance && !left.skills
+ }

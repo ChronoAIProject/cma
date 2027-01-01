@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_source/rules.rs
++++ b/src/agent_worker_transaction/startup_source/rules.rs
+@@ -21,3 +21,3 @@
+ pub fn record_accepted(same: bool, titled: bool) -> bool {
+-    same || titled
++    same
+ }

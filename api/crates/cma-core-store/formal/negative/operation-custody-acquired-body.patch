@@ -1,0 +1,6 @@
+--- a/src/workspace_operation_custody/rules.rs
++++ b/src/workspace_operation_custody/rules.rs
+@@ -53,3 +53,2 @@
+         && stored.fence == acquired.fence
+-        && stored.origin == acquired.origin
+ }

@@ -31,7 +31,7 @@ async fn every_segmented_page_refuses_source_before_sequence_one_without_repair(
             let mut delivered = 0;
             assert!(matches!(
                 crate::store::agent_log_store::visit_page(
-                    &store,
+                    store.logs(),
                     &agent.id,
                     after,
                     through,
@@ -82,7 +82,7 @@ async fn source_bound_probes_share_the_captured_page_snapshot() {
     let (agent, entries) = segmented(&store, 3).await;
     let mut session = client.start_session().snapshot(true).await.unwrap();
     let captured = PreparedIntegrity
-        .read_head(&store, &agent.id, &mut session)
+        .read_head(&store.logs(), &agent.id, &mut session)
         .await
         .unwrap()
         .unwrap();
@@ -97,7 +97,7 @@ async fn source_bound_probes_share_the_captured_page_snapshot() {
         .unwrap();
     let mut seen = Vec::new();
     visit_range(
-        &store,
+        store.logs(),
         captured.segmented.as_ref().unwrap(),
         LogRange {
             after: 1,

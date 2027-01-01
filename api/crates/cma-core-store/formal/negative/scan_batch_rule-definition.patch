@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/scan_telemetry/rules_spec.rs
++++ b/src/agent_log_storage/scan_telemetry/rules_spec.rs
+@@ -39,3 +39,3 @@
+ pub open spec fn scan_batch_rule(caller: ScanCaller, complete: u32, batch: Option<u32>) -> bool {
+-    batch == if caller is CommandReconciliation { Some(complete) } else { None }
++    caller is CommandReconciliation ==> batch == Some(complete)
+ }

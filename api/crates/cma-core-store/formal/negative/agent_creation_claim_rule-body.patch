@@ -1,0 +1,7 @@
+--- a/src/agent_admission/creation/rules.rs
++++ b/src/agent_admission/creation/rules.rs
+@@ -21,3 +21,3 @@
+         (Some(token), Some(operation)) => Ok(Some((operation, token))),
+-        (Some(_), None) => Err(ForeignClaim),
++        (Some(_), None) => Ok(None),
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/parking/rules_spec.rs
++++ b/src/agent_inspection_park/parking/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn inspection_parking_rule(enabled: bool, owned: bool, result: bool) -> bool {
+-    result <==> enabled && owned
++    result ==> enabled
+ }

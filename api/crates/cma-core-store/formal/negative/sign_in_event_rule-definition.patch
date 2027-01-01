@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/sign_in/rules_spec.rs
++++ b/src/agent_worker_transaction/sign_in/rules_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn sign_in_event_rule(event: Option<SignInEvent>, requested: bool) -> bool {
+-    requested <==> (event matches Some(SignInEvent::Required))
++    (event matches Some(SignInEvent::Required)) ==> requested
+ }

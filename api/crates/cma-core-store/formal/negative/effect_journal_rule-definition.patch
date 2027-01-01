@@ -1,0 +1,7 @@
+--- a/src/agent_control_lineage/rules_spec.rs
++++ b/src/agent_control_lineage/rules_spec.rs
+@@ -71,3 +71,3 @@
+         &&& journal.cleanup_not_before is None && journal.restart_order is None
+-        &&& journal.receipts == Some(0usize) && journal.debts == Some(0usize)
++        &&& journal.receipts == Some(0usize) && result
+     }

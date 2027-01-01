@@ -1,0 +1,7 @@
+--- a/src/trigger_first_messages/execution/rules.rs
++++ b/src/trigger_first_messages/execution/rules.rs
+@@ -74,3 +74,3 @@
+ pub fn command_is_ready(is_unchanged: bool, waits: bool, is_expired: bool) -> bool {
+-    is_unchanged && waits && !is_expired
++    is_unchanged && waits
+ }

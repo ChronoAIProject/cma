@@ -4,7 +4,7 @@ use crate::store::agent_admission::mongo_integration_tests::{
 };
 use crate::store::agent_ownership::{MEMBERS, OWNERS};
 use crate::store::sandbox_mongo::start_transaction;
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_core_store::guarded::TransitionOutcome;
 use layer2_core::agent_ownership::{
     Member, OwnershipCoordinator, ScopedCandidate, WorkScope, PROTOCOL_VERSION,
 };
@@ -181,6 +181,7 @@ async fn assert_stale_and_superseded() {
     start_transaction(&mut session).await.unwrap();
     assert_eq!(
         store
+            .core()
             .pin_startup_claim(
                 &agent,
                 u64::try_from(fence).unwrap(),
@@ -214,6 +215,7 @@ async fn assert_stale_and_superseded() {
     start_transaction(&mut session).await.unwrap();
     assert_eq!(
         store
+            .core()
             .pin_startup_claim(
                 &agent,
                 u64::try_from(fence + 1).unwrap(),

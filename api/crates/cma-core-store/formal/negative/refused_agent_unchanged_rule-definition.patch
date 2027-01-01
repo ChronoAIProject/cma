@@ -1,0 +1,9 @@
+--- a/src/lifecycle_transaction/reopen_refusal_rules_spec.rs
++++ b/src/lifecycle_transaction/reopen_refusal_rules_spec.rs
+@@ -52,5 +52,5 @@
+     unchanged: bool,
+ ) -> bool {
+-    unchanged == (stored_sandbox@ == sandbox@ && stored_revision == revision)
++    unchanged == (stored_sandbox@ == sandbox@ && stored_revision >= revision)
+ }
+ 

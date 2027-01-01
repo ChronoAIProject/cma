@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/adoption_witness/rules_spec.rs
++++ b/src/agent_worker_transaction/adoption_witness/rules_spec.rs
+@@ -155,3 +155,3 @@
+             &&& step.status is Restarting
+-            &&& step.conversation is Some
++            &&& true
+             &&& step.operation matches Some(operation) && operation.0 is RestartAgent && operation.1 is Executing

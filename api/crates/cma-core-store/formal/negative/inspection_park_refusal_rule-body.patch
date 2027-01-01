@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/rules.rs
++++ b/src/agent_inspection_park/rules.rs
+@@ -508,3 +508,3 @@
+         if held && !prior.flags.inspection_confirmed {
+-            if !prior.flags.retry_claimed && !prior.flags.retry && same_report {
++            if !prior.flags.retry_claimed && !prior.flags.retry {
+                 return RefusalPlan::Replay;

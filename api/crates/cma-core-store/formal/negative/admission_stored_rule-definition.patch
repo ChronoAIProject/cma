@@ -1,0 +1,7 @@
+--- a/src/agent_admission/commit/rules_spec.rs
++++ b/src/agent_admission/commit/rules_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn admission_stored_rule<T, E>(admission: T, stored: bool, unknown: E, result: Result<T, E>) -> bool {
+-    result == if stored { Ok::<T, E>(admission) } else { Err::<T, E>(unknown) }
++    stored ==> result == Ok::<T, E>(admission)
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_control_receipt/rules_spec.rs
++++ b/src/agent_control_receipt/rules_spec.rs
+@@ -132,3 +132,3 @@
+         &&& control_id_rule(receipt.operation@, true)
+-        &&& receipt.scheduled == receipt.expected_revision + 1
++        &&& result
+         &&& receipt.kind == field

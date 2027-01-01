@@ -1,5 +1,5 @@
 use super::*;
-use crate::store::HomeDispatch;
+use cma_core_store::create_rollback::home_dispatch::HomeDispatch;
 
 impl SandboxWorker {
     pub(super) async fn prepare_original_home(
@@ -23,6 +23,7 @@ impl SandboxWorker {
             .map_err(failure)?;
         require_sandbox_provider_placement(ctx)?;
         let dispatch = store
+            .core()
             .dispatch_cold_home(ctx, &home.request)
             .await
             .map_err(|_| retry(ctx))?
@@ -52,7 +53,14 @@ impl SandboxWorker {
         confirmed_dispatch(
             ctx,
             store
-                .save_dispatched_home(ctx, revision, parent, ack.as_ref())
+                .core()
+                .save_dispatched_home(
+                    ctx,
+                    revision,
+                    parent,
+                    ack.as_ref(),
+                    crate::store::sandbox_replacement_fields,
+                )
                 .await,
         )
     }

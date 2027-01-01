@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_selection/rules.rs
++++ b/src/sandbox_storage/runtime_selection/rules.rs
+@@ -190,3 +190,3 @@
+ pub fn route_wanted(allocate_new: bool, initialized: bool, running: bool) -> bool {
+-    !allocate_new || !initialized || running
++    !allocate_new || !initialized
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/history/rules.rs
++++ b/src/agent_control_retry/history/rules.rs
+@@ -56,3 +56,3 @@
+         (true, Some((semantic, true))) => HistoryEnd::Proved(semantic),
+-        (true, Some((_, false))) => HistoryEnd::Invalid,
++        (true, Some((semantic, false))) => HistoryEnd::Proved(semantic),
+         _ => HistoryEnd::Moved,

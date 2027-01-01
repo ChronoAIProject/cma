@@ -185,7 +185,7 @@ impl HistoricalObligations {
 fn dispatched_home(parent: &Document, home: &SandboxHome) -> Result<HomeReleaseTarget, ApplyError> {
     use super::positive_integer;
     use crate::store::outbox_debts::DispatchedHome;
-    use crate::store::sandbox_admission::atomic_create::{home_dispatch_matches, HOME_DISPATCH};
+    use cma_core_store::create_rollback::home_dispatch::{home_dispatch_matches, HOME_DISPATCH};
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     let invalid = || child_error("original Home dispatch does not match the retiring Create");
     let lease: ActiveOpLease = mongodb::bson::deserialize_from_document(
@@ -257,7 +257,7 @@ mod tests {
         assert!(dispatched_home(&parent, &home).is_err());
         for marker in [
             target.marker().unwrap(),
-            crate::store::sandbox_admission::atomic_create::single_home_dispatch(
+            cma_core_store::create_rollback::home_dispatch::single_home_dispatch(
                 target.marker().unwrap(),
             ),
         ] {

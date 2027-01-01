@@ -1,0 +1,9 @@
+--- a/src/create_rollback/home_dispatch_rules.rs
++++ b/src/create_rollback/home_dispatch_rules.rs
+@@ -28,5 +28,5 @@
+     match phase {
+         OpExecPhase::Executing => Some("$lt"),
+-        OpExecPhase::FencingRollback => None,
++        OpExecPhase::FencingRollback => Some("$lt"),
+     }
+ }

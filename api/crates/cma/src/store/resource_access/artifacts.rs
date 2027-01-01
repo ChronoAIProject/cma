@@ -44,7 +44,7 @@ impl From<super::ReadError> for ArtifactStoreFailure {
 }
 
 #[async_trait::async_trait]
-impl AgentArtifactStore for MongoSandboxStore {
+impl AgentArtifactStore<layer2_core::resource_access::ResourceAccessService> for MongoSandboxStore {
     async fn agent_artifact_metadata(
         &self,
         binding: &ArtifactBinding,

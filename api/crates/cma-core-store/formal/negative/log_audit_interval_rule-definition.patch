@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/audit/rules_spec.rs
++++ b/src/agent_log_storage/inactivity/audit/rules_spec.rs
+@@ -93,3 +93,3 @@
+     match interval {
+-        Some((first, last)) => rows > 0 && first == through + 1 && last == through + rows,
++        Some((first, last)) => rows > 0 && last == through + rows,
+         None => rows == 0 || through + rows > u64::MAX,

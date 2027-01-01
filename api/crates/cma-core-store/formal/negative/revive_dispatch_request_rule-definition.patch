@@ -1,0 +1,9 @@
+--- a/src/retained_provider_readback/revive_dispatch_rules_spec.rs
++++ b/src/retained_provider_readback/revive_dispatch_rules_spec.rs
+@@ -28,5 +28,5 @@
+     generation: u64, observed_generation: u64, allowed: bool,
+ ) -> bool {
+-    allowed == (sandbox_operation && operation_names_sandbox && runtime_names_sandbox
++    allowed == (sandbox_operation && operation_names_sandbox
+         && generation == observed_generation)
+ }

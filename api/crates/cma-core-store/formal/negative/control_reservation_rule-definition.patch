@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/rules_spec.rs
++++ b/src/agent_control_transaction/rules_spec.rs
+@@ -126,3 +126,3 @@
+ ) -> bool {
+-    reservation == if previous is StartAgent {
++    previous is RestartAgent || reservation == if previous is StartAgent {
+         purge

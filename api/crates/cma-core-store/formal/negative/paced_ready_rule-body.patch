@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/rules.rs
++++ b/src/agent_failure_pacing/rules.rs
+@@ -234,3 +234,3 @@
+         Decision::Ordinary => Some(stored),
+-        Decision::Wake => Some(now),
++        Decision::Wake => Some(stored),
+         Decision::Hold => None,

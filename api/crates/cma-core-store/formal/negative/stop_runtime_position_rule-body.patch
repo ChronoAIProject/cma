@@ -1,0 +1,7 @@
+--- a/src/agent_stop_runtime/rules.rs
++++ b/src/agent_stop_runtime/rules.rs
+@@ -295,3 +295,3 @@
+         ReviveStep::Refuse
+-    } else if length > 0 && index == length - 1 {
++    } else if length > 0 && index == 0 {
+         ReviveStep::UseThisTime

@@ -1,0 +1,7 @@
+--- a/src/agent_stop_runtime/rules_spec.rs
++++ b/src/agent_stop_runtime/rules_spec.rs
+@@ -144,3 +144,3 @@
+ pub open spec fn stop_runtime_event_rule(index: usize, revived: bool, at: &str, present: &str, replaced: &str, expected: bool) -> bool {
+-    expected <==> {
++    expected ==> {
+         &&& revived

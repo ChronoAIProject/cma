@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/acquisition/rules_spec.rs
++++ b/src/agent_observation_lease/acquisition/rules_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn observer_late_rule(timed_out: bool, past: bool, late: bool) -> bool {
+-    late == (timed_out || past)
++    late ==> (timed_out || past)
+ }

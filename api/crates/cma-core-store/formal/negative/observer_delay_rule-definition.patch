@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/acquisition/rules_spec.rs
++++ b/src/agent_observation_lease/acquisition/rules_spec.rs
+@@ -5,3 +5,3 @@
+         else if attempt == 1 { Some(10u64) }
+-        else if attempt == 2 { Some(20u64) }
++        else if attempt == 2 { delay }
+         else if attempt == 3 { Some(40u64) }

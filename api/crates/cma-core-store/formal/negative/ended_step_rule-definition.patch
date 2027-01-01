@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_step/rules_spec.rs
++++ b/src/agent_worker_transaction/publication_step/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn ended_step_rule(held: Option<&HeldStep>, ended: &EndedStep, ends: bool) -> bool {
+-    ends <==> (held matches Some(held) && {
++    ends ==> (held matches Some(held) && {
+         &&& held.kind == ended.kind && held.phase is Executing

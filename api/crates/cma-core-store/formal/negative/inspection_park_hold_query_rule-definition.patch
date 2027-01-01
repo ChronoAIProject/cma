@@ -1,0 +1,6 @@
+--- a/src/agent_inspection_park/rules_spec.rs
++++ b/src/agent_inspection_park/rules_spec.rs
+@@ -340,3 +340,2 @@
+         && result.released_by[1]@ == "inspection_confirmed"@
+-    &&& result.probe_type@ == "date"@ && result.server_time@ == "$$NOW"@
+ }

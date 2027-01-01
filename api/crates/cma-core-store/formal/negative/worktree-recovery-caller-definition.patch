@@ -1,0 +1,7 @@
+--- a/src/agent_worktree_recovery/rules_spec.rs
++++ b/src/agent_worktree_recovery/rules_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn recovery_caller_rule(caller: RecoveryCaller<'_>, visible: bool) -> bool {
+-    visible <==> caller.controls_any || (caller.uses_own && caller.subject@ == caller.owner@)
++    visible ==> caller.controls_any || (caller.uses_own && caller.subject@ == caller.owner@)
+ }

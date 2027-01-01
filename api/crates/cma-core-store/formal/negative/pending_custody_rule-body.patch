@@ -1,0 +1,7 @@
+--- a/src/agent_workspace_control/rules.rs
++++ b/src/agent_workspace_control/rules.rs
+@@ -151,3 +151,3 @@
+     };
+-    same && matches!(lease.phase, OpExecPhase::Executing) && custody_named(lease)
++    same && custody_named(lease)
+ }

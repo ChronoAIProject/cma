@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/launch_repair_readback/provider_rules.rs
++++ b/src/sandbox_transactions/launch_repair_readback/provider_rules.rs
+@@ -29,5 +29,5 @@
+     match (authority, claim) {
+         (Some(authority), Some(claim)) => LaunchAuthority::Claimed(authority, claim),
+-        (None, _) if !native_pool => LaunchAuthority::Unclaimed,
++        (None, _) => LaunchAuthority::Unclaimed,
+         _ => LaunchAuthority::Refused,
+     }

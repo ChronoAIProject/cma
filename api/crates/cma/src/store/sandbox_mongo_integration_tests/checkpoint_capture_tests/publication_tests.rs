@@ -92,7 +92,7 @@ async fn active_checkpoint_publication_preserves_the_exact_writer_resume_debt() 
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn retirement_preserves_checkpoint_custody_without_unblocking_claims() {
     let (client, name) = database("capture_retirement_transfer").await;
-    crate::store::MongoOperationStore::open_for_test(&client, &name)
+    crate::store::open_operation_ledger(&client, &name)
         .await
         .unwrap();
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();

@@ -27,11 +27,11 @@ async fn recovery_discovery_distinguishes_driver_failures_and_deadlines_at_the_o
     let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
     let handle = recorder.handle();
     let _metrics = metrics::set_default_local_recorder(&recorder);
-    assert!(!store.capacity_recovery_work_exists().await.unwrap());
+    assert!(!store.core().capacity_recovery_work_exists().await.unwrap());
     crate::store::agent_log_segments::schema::migrate(&client.database(&name))
         .await
         .unwrap();
-    assert!(store.capacity_recovery_work_exists().await.unwrap());
+    assert!(store.core().capacity_recovery_work_exists().await.unwrap());
     for data in [
         doc! {"failCommands": ["listCollections"], "appName": &name, "errorCode": 2},
         doc! {"failCommands": ["listCollections"], "appName": &name,
@@ -44,7 +44,7 @@ async fn recovery_discovery_distinguishes_driver_failures_and_deadlines_at_the_o
             })
             .await
             .unwrap();
-        let result = store.capacity_recovery_work_exists().await;
+        let result = store.core().capacity_recovery_work_exists().await;
         admin
             .database("admin")
             .run_command(doc! {
@@ -85,7 +85,7 @@ async fn recovery_discovery_distinguishes_driver_failures_and_deadlines_at_the_o
     }
     assert!(!metrics.contains("outcome=\"cancelled\""));
     assert_eq!(
-        records::collection(&store)
+        records::collection(store.core())
             .count_documents(doc! {})
             .await
             .unwrap(),
@@ -114,7 +114,7 @@ async fn recovery_query_diagnostics_distinguish_lanes_missing_indexes_and_invali
             .requests
             .is_empty());
     }
-    let collection = records::collection(&store);
+    let collection = records::collection(store.core());
     // Bypass the schema only to model a corrupt pre-existing candidate. It
     // must remain an explicit error, never absence or a successful retry.
     collection

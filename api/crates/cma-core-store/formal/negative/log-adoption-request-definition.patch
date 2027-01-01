@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/adoption/rules_spec.rs
++++ b/src/agent_log_segments/conversation/adoption/rules_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn adoption_request_rule<'a, T: 'a, D: Fn(&'a T) -> Option<AgentOperationKind>>(enabled: bool, logs: Seq<T>, delivered: D, asked: bool) -> bool {
+-    asked <==> enabled && forall |i: int| 0 <= i < logs.len() ==> !delivers_stop(delivered, #[trigger] &logs[i])
++    asked ==> enabled && forall |i: int| 0 <= i < logs.len() ==> !delivers_stop(delivered, #[trigger] &logs[i])
+ }

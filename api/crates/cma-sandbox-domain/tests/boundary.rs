@@ -672,6 +672,8 @@ fn authorization_audit_projects_actual_capability_and_identity() {
 mod agent_creation_title_cases;
 #[path = "boundary_cases/agent_preference_record.rs"]
 mod agent_preference_record_cases;
+#[path = "boundary_cases/connection_recovery.rs"]
+mod connection_recovery_cases;
 #[path = "boundary_cases/connection_scope.rs"]
 mod connection_scope_cases;
 

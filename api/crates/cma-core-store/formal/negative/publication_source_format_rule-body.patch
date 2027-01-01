@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_commit/rules.rs
++++ b/src/agent_log_segments/writer_commit/rules.rs
+@@ -118,3 +118,3 @@
+         PointFormat::Legacy => SourceFormat::Legacy,
+-        PointFormat::Segmented => SourceFormat::Segmented,
++        PointFormat::Segmented => SourceFormat::Legacy,
+     }

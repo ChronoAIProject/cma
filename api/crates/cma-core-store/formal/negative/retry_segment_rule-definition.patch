@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/rules_spec.rs
++++ b/src/agent_control_retry/rules_spec.rs
+@@ -88,3 +88,3 @@
+         AppendCapacity::Normal => !marker && room,
+-        AppendCapacity::StopOrFailure => marker || !room,
++        AppendCapacity::StopOrFailure => true,
+         AppendCapacity::Delete => false,

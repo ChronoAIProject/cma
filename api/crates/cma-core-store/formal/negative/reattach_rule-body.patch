@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/worker/rules.rs
++++ b/src/agent_capacity_recovery/worker/rules.rs
+@@ -51,3 +51,3 @@
+ pub fn attaches_again(phase: ResultPhase) -> bool {
+-    matches!(phase, ResultPhase::Completed)
++    matches!(phase, ResultPhase::Completed | ResultPhase::Superseded)
+ }

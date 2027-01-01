@@ -1,0 +1,7 @@
+--- a/src/agent_worker_capacity/rules.rs
++++ b/src/agent_worker_capacity/rules.rs
+@@ -422,3 +422,3 @@
+         && !p.next_cleanup_deferred
+-        && !matches!(p.next_last_skill, Some(CapacitySkill::Pending))
++        && !matches!(p.next_last_skill, Some(CapacitySkill::Failed))
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_plan/rules.rs
++++ b/src/agent_control_transaction/restart_plan/rules.rs
+@@ -105,3 +105,3 @@
+     let (kept_conversation, kept_worktree) = kept;
+-    kept_conversation == conversation && kept_worktree == worktree
++    kept_conversation == conversation || kept_worktree == worktree
+ }

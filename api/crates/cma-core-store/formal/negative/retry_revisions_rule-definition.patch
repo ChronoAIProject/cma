@@ -1,0 +1,6 @@
+--- a/src/agent_failure_pacing/retained_connection/rules_spec.rs
++++ b/src/agent_failure_pacing/retained_connection/rules_spec.rs
+@@ -45,3 +45,2 @@
+         &&& stored.agent == observed.agent
+-        &&& stored.command_generation == observed.command_generation
+         &&& stored.sandbox == observed.sandbox

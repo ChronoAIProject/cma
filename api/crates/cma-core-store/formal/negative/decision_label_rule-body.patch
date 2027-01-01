@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/retry_audit/telemetry/rules.rs
++++ b/src/agent_worker_transaction/retry_audit/telemetry/rules.rs
+@@ -55,3 +55,3 @@
+         ReadDecision::Proof => "proof",
+-        ReadDecision::ProofFallback => "proof_fallback",
++        ReadDecision::ProofFallback => "proof",
+         ReadDecision::ProofError => "proof_error",

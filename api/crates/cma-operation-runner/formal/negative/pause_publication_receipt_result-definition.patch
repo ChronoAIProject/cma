@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/pause_rules_spec.rs
++++ b/src/fenced_timeout/pause_rules_spec.rs
+@@ -169,3 +169,3 @@
+     let same_home = observed_home matches Some(home) && receipt_home@ == home@;
+-    admitted == if valid && same_home { lease } else { None }
++    (admitted == if valid && same_home { lease } else { None }) || (valid && admitted == lease)
+ }

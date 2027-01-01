@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/launch_repair_readback/provider_rules_spec.rs
++++ b/src/sandbox_transactions/launch_repair_readback/provider_rules_spec.rs
+@@ -22,5 +22,4 @@
+     ) -> bool {
+         valid <==> {
+-            &&& expected@ == stored@
+             &&& (previous matches Some((uid, version)) ==>
+                 (claim matches Some((current_uid, current_version))

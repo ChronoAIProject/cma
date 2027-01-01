@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/startup_failure/parent/rules.rs
++++ b/src/agent_log_segments/startup_failure/parent/rules.rs
+@@ -185,3 +185,2 @@
+         && matches!(tree.status, WorktreeStatus::Creating)
+-        && tree.empty
+         && same_place(tree.place, agent.created.place)

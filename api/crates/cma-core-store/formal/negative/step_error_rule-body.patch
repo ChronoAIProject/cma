@@ -1,0 +1,7 @@
+--- a/src/agent_admission_errors/rules.rs
++++ b/src/agent_admission_errors/rules.rs
+@@ -52,3 +52,3 @@
+             error: convert(error),
+-            converted: true,
++            converted: false,
+         },

@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/discovery/rules_spec.rs
++++ b/src/agent_capacity_recovery/discovery/rules_spec.rs
+@@ -20,3 +20,3 @@
+     result <==> now_seconds is Some && (after matches Some(point) ==> {
+-        &&& point.stream == stream && point.at_seconds is Some
++        &&& point.at_seconds is Some
+         &&& recovery_carrier_key_rule(point.key@, true)

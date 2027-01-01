@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/selection/rules_spec.rs
++++ b/src/agent_worker_transaction/pending_adoption/selection/rules_spec.rs
+@@ -50,3 +50,3 @@
+ pub open spec fn adoption_capacity_rule(capacity: AppendCapacity, result: bool) -> bool {
+-    result <==> capacity is Normal
++    capacity is Normal ==> result
+ }

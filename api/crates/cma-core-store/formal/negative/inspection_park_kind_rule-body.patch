@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/rules.rs
++++ b/src/agent_inspection_park/rules.rs
+@@ -210,3 +210,3 @@
+ pub fn park_replaced(operation: ParkText<'_>, step: ParkText<'_>) -> bool {
+-    !matches!(operation, ParkText::Absent) || !matches!(step, ParkText::Absent)
++    !matches!(operation, ParkText::Absent)
+ }

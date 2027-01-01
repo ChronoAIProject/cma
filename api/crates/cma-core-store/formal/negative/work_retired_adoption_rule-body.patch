@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/work_claim/rules.rs
++++ b/src/agent_worker_store/work_claim/rules.rs
+@@ -62,3 +62,3 @@
+ pub fn read_again(retired: bool, adoption: bool) -> bool {
+-    retired && adoption
++    retired || adoption
+ }

@@ -1,0 +1,7 @@
+--- a/src/workspace_orphan_deferral/rules.rs
++++ b/src/workspace_orphan_deferral/rules.rs
+@@ -31,3 +31,3 @@
+     } else {
+-        Some(revision + 1)
++        Some(revision)
+     }

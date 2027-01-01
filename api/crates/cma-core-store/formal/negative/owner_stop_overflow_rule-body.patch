@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/owner_stop/rules.rs
++++ b/src/agent_worker_transaction/owner_stop/rules.rs
+@@ -196,3 +196,3 @@
+         StopWriteOverflow::Revision => "owner Stop revision",
+-        StopWriteOverflow::OriginFence => "originating Stop fence",
++        StopWriteOverflow::OriginFence => "owner Stop revision",
+     }

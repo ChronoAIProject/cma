@@ -88,6 +88,59 @@ pub fn ordinary_renews(previous: OrdinaryCustody<'_>, actual: OrdinaryCustody<'_
         && !numbered_expiry_first(previous.expiry.as_bytes(), actual.expiry.as_bytes())
 }
 
+/// Which expiry an expected record carries when it is compared with the stored one.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ComparedExpiry {
+    Unreadable,
+    Stored,
+    Expected,
+}
+
+/// Rule — Every recorded expiry must be readable. The stored one counts only when the same holder and fence extended it.
+#[cfg_attr(verus_keep_ghost, verus_spec(compared =>
+    requires
+        forall|stamp: &str| #[trigger] readable.requires((stamp,)),
+        stored is Some ==> expiry_read_once(readable, stored->0.expiry),
+        expected is Some ==> expiry_read_once(readable, expected->0.expiry),
+    ensures compared_expiry_result(stored, expected, readable, compared)
+))]
+pub fn compared_expiry(
+    stored: Option<OrdinaryCustody<'_>>,
+    expected: Option<OrdinaryCustody<'_>>,
+    readable: impl Fn(&str) -> bool,
+) -> ComparedExpiry {
+    if let Some(stored) = &stored {
+        if !readable(stored.expiry) {
+            return ComparedExpiry::Unreadable;
+        }
+    }
+    if let Some(expected) = &expected {
+        if !readable(expected.expiry) {
+            return ComparedExpiry::Unreadable;
+        }
+    }
+    match (expected, stored) {
+        (Some(previous), Some(actual)) => {
+            if ordinary_renews(previous, actual) {
+                ComparedExpiry::Stored
+            } else {
+                ComparedExpiry::Expected
+            }
+        }
+        _ => ComparedExpiry::Expected,
+    }
+}
+
+/// Rule — A stored record without numbered custody is compared without it. Otherwise the expected custody stays in the comparison.
+#[cfg_attr(verus_keep_ghost, verus_spec(compared => ensures compared_custody_result(stored, expected, compared)))]
+pub fn compared_custody<S, T>(stored: Option<S>, expected: Option<T>) -> Option<T> {
+    match stored {
+        Some(_) => expected,
+        None => None,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum PublicationLookupError {

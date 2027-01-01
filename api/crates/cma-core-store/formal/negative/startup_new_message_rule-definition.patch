@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/notice/publication/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/notice/publication/rules_spec.rs
+@@ -49,3 +49,3 @@
+ pub open spec fn startup_new_message_rule<M>(claimed: Option<&M>, stored: Option<&M>, new: Option<&M>) -> bool {
+-    new == if claimed is None { stored } else { None }
++    claimed is None ==> new == stored
+ }

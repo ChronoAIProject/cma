@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/inactivity_precheck/rules_spec.rs
++++ b/src/sandbox_storage/inactivity_precheck/rules_spec.rs
+@@ -9,3 +9,3 @@
+         &&& ((query is None) <==> (revision is Some))
+-        &&& (query matches Some((field, value)) ==> field@ == "_id"@ && value@ == requested@)
++        &&& (query matches Some((field, value)) ==> value@ == requested@)
+     }

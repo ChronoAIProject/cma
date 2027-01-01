@@ -1,0 +1,9 @@
+--- a/src/work_schema/envelope/rules.rs
++++ b/src/work_schema/envelope/rules.rs
+@@ -155,5 +155,5 @@
+     [
+         ORDINARY_VERSION,
+-        RENEWED_VERSION,
++        2,
+         PREPARED_VERSION,
+         RUNTIME_MIGRATION_VERSION,

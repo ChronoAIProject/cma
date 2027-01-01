@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_readback/rules_spec.rs
++++ b/src/agent_worker_transaction/startup_readback/rules_spec.rs
+@@ -58,3 +58,3 @@
+ ) -> bool {
+-    kept <==> parents && status is Ready && proved && stored
++    kept ==> parents && status is Ready && proved && stored
+ }

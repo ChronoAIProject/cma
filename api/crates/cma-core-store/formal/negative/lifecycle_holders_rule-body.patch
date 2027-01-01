@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/rules.rs
++++ b/src/agent_lifecycle_operations/rules.rs
+@@ -56,3 +56,3 @@
+ pub fn holders_left(holders: usize) -> bool {
+-    holders > 0
++    holders > 1
+ }

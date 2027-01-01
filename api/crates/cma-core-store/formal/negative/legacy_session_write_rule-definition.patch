@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/legacy_sessions/rules_spec.rs
++++ b/src/sandbox_storage/legacy_sessions/rules_spec.rs
+@@ -42,3 +42,3 @@
+             },
+-            LegacySessionWrite::Close => result == Ok(count == 1),
++            LegacySessionWrite::Close => result is Ok,
+             LegacySessionWrite::ParentFence => {

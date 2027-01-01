@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/inactivity_certification/rules.rs
++++ b/src/sandbox_storage/inactivity_certification/rules.rs
+@@ -85,3 +85,3 @@
+         Progress::Complete => Completion::Certified,
+-        Progress::Preparing => Completion::Pending,
++        Progress::Preparing => Completion::Certified,
+         Progress::Missing => Completion::Missing(budget),

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/lineage/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/lineage/rules_spec.rs
+@@ -93,3 +93,3 @@
+             ||| end == ScopeAnswer::Final(RefusalEnd::Repeat(error)) && attempt + 1 < attempts && conflicting.ensures((&error,), true)
+-            ||| end == ScopeAnswer::Final(RefusalEnd::Fail(error)) && (attempt + 1 >= attempts || conflicting.ensures((&error,), false))
++            ||| (end matches ScopeAnswer::Final(end) && end is Fail) && (attempt + 1 >= attempts || conflicting.ensures((&error,), false))
+         },

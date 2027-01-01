@@ -1,0 +1,5 @@
+{
+  "package": "cma-core-store",
+  "binary": "boundary",
+  "test": "active_receiver_renewal::renewal_keeps_the_latest_of_stored_requested_and_server_deadlines"
+}

@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_readback/rules.rs
++++ b/src/agent_worker_transaction/startup_readback/rules.rs
+@@ -146,3 +146,3 @@
+ pub fn command_kept(command: bool, hold: bool) -> bool {
+-    command && hold
++    command
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/settlement/rules_spec.rs
++++ b/src/agent_inspection_park/settlement/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn confirmation_start_rule(transient: bool, result: bool) -> bool {
+-    result <==> transient
++    transient ==> result
+ }

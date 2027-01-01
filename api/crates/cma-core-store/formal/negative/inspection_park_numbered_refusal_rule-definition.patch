@@ -1,0 +1,9 @@
+--- a/src/agent_inspection_park/rules_spec.rs
++++ b/src/agent_inspection_park/rules_spec.rs
+@@ -239,4 +239,4 @@
+                 prior.marker, current, inspection_park_report_fields(), same_field, same_report)
+-            &&& #[trigger] inspection_park_fields_rule(
+-                prior.marker, current, inspection_park_effect_fields(), same_field, same_effect)
++            &&& (!same_report || #[trigger] inspection_park_fields_rule(
++                prior.marker, current, inspection_park_effect_fields(), same_field, same_effect))
+             &&& inspection_park_numbered_refused(Some(prior.flags), same_report, same_effect, reason, result)

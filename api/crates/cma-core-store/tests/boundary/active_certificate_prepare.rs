@@ -567,3 +567,63 @@ async fn tail_scan_checks_every_original_bson_row_and_completion() {
     ));
     assert_eq!(invalid.reads, 1);
 }
+
+#[test]
+fn active_preparation_reads_back_only_success_or_unknown() {
+    use cma_core_store::agent_log_segments::active_proof::prepare_command::rules::permits_readback;
+    use cma_kit_mongo::transactions::CommitResolution;
+
+    assert!(permits_readback::<()>(&CommitResolution::Committed));
+    assert!(permits_readback(&CommitResolution::Unknown(())));
+    assert!(!permits_readback(&CommitResolution::Retry(())));
+    assert!(!permits_readback(&CommitResolution::Failed(())));
+}
+
+#[test]
+fn stored_certificates_keep_the_original_claim_and_readiness_choices() {
+    use cma_core_store::agent_log_segments::active_proof::{
+        stored::grant_document,
+        stored_rules::{certificate_carry, readiness, ClaimSide, Readiness},
+    };
+    use mongodb::bson::doc;
+
+    let current = super::retained_decisions::agent();
+    let mut claimed = current.clone();
+    claimed.revision += 1;
+    let carry = |enabled, claimed: &Agent| {
+        certificate_carry(
+            enabled,
+            ClaimSide {
+                conversation: &current.conversation,
+                revision: current.revision,
+            },
+            ClaimSide {
+                conversation: &claimed.conversation,
+                revision: claimed.revision,
+            },
+            <layer2_core::sandbox::ConversationState as PartialEq>::eq,
+        )
+        .map(|carry| (carry.read_revision, carry.write_revision))
+    };
+    assert_eq!(
+        carry(true, &claimed),
+        Some((current.revision, current.revision + 1))
+    );
+    assert_eq!(carry(false, &claimed), None);
+    let unchanged = claimed.conversation.clone();
+    claimed.conversation.last_seq += 1;
+    assert_eq!(carry(true, &claimed), None);
+    claimed.conversation = unchanged;
+    claimed.conversation.active_turn = Some(claimed.conversation.last_seq + 1);
+    assert_eq!(carry(true, &claimed), None);
+
+    assert!(matches!(readiness(false, None), Readiness::Ready));
+    assert!(matches!(readiness(true, None), Readiness::Inspect));
+    assert!(matches!(readiness(true, Some(0)), Readiness::Ready));
+    assert!(matches!(readiness(true, Some(2)), Readiness::Migrate));
+    assert_eq!(
+        grant_document("fixture"),
+        doc! {"privileges":[{"resource":{"db":"fixture","collection":"agent_log_active_proofs_v1"},
+        "actions":["find","insert","update","remove","listIndexes"]}]}
+    );
+}

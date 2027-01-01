@@ -1,0 +1,7 @@
+--- a/src/agent_log_reads/rules.rs
++++ b/src/agent_log_reads/rules.rs
+@@ -145,3 +145,3 @@
+     }
+-    Some(used + size)
++    Some(used)
+ }

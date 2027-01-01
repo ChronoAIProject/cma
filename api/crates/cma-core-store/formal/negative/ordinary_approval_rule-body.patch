@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/ordinary/rules.rs
++++ b/src/agent_log_segments/ordinary/rules.rs
+@@ -63,3 +63,3 @@
+         Some(request) => {
+-            if stored.turn == active {
++            if stored.turn == stored.turn {
+                 ApprovalPoint::Read(request)

@@ -1,0 +1,8 @@
+--- a/src/store/sandbox_maintenance/reviewed_retirement/eligibility_rules.rs
++++ b/src/store/sandbox_maintenance/reviewed_retirement/eligibility_rules.rs
+@@ -133,4 +133,3 @@
+                 || row.turn_active
+-                || row.messages_queued
+-                || row.stop_requested))
++                || row.messages_queued))
+ }

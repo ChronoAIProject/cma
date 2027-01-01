@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/receiver_incarnation_rules.rs
++++ b/src/sandbox_transactions/receiver_incarnation_rules.rs
+@@ -113,5 +113,5 @@
+                 };
+             }
+-            if claim.predecessor_epoch != current {
++            if claim.predecessor_epoch != expected {
+                 return Ok(ReceiverStep::Superseded);
+             }

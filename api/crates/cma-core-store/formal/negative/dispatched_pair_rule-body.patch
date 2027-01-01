@@ -1,0 +1,8 @@
+--- a/src/retained_provider_readback/revive_dispatch_rules.rs
++++ b/src/retained_provider_readback/revive_dispatch_rules.rs
+@@ -117,5 +117,4 @@
+ pub fn dispatched_pair<D, P>(dispatch: Option<D>, permit: Option<P>) -> Option<(D, P)> {
+     match (dispatch, permit) {
+-        (Some(dispatch), Some(permit)) => Some((dispatch, permit)),
+         _ => None,
+     }

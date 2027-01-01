@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/work_claim/rules.rs
++++ b/src/agent_worker_store/work_claim/rules.rs
+@@ -73,3 +73,3 @@
+         Some(until) => later(until, now),
+-        None => false,
++        None => true,
+     }

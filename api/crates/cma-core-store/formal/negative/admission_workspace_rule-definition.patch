@@ -1,0 +1,7 @@
+--- a/src/agent_admission/rules_spec.rs
++++ b/src/agent_admission/rules_spec.rs
+@@ -4,3 +4,3 @@
+     match result {
+-        Some(next) => next.0 == number + 1 && next.1 == revision + 1,
++        Some(next) => next.0 == number + 1,
+         None => number == u64::MAX || revision == u64::MAX,

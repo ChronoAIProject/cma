@@ -1,0 +1,7 @@
+--- a/src/work_schema/envelope/rules.rs
++++ b/src/work_schema/envelope/rules.rs
+@@ -238,3 +238,3 @@
+         (Some(Some(expected)), StoredGeneration::Integer(actual)) => expected == actual,
+-        (Some(None), StoredGeneration::Null) => true,
++        (Some(_), StoredGeneration::Null) => true,
+         _ => false,

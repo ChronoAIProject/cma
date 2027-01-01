@@ -1,0 +1,7 @@
+--- a/src/agent_admission/first_command/rules.rs
++++ b/src/agent_admission/first_command/rules.rs
+@@ -94,3 +94,3 @@
+ pub fn startup_is_held(stored: u64, admitted: u64) -> bool {
+-    stored == admitted
++    stored >= admitted
+ }

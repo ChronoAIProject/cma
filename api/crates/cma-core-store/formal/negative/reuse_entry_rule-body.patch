@@ -1,0 +1,7 @@
+--- a/src/agent_admission/reuse_publication/rules.rs
++++ b/src/agent_admission/reuse_publication/rules.rs
+@@ -25,3 +25,3 @@
+     match entry {
+-        Some(entry) => matches!(entry.state, FirstMessageDelivery::Queued) && entry.recovery == 0,
++        Some(entry) => matches!(entry.state, FirstMessageDelivery::Queued),
+         None => false,

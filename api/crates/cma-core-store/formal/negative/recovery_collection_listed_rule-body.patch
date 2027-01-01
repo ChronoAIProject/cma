@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/presence/rules.rs
++++ b/src/agent_capacity_recovery/presence/rules.rs
+@@ -18,3 +18,3 @@
+         if names[index] == wanted {
+-            return true;
++            return index > 0;
+         }

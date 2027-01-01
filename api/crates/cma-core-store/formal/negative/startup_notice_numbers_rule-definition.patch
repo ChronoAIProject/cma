@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/notice/evidence/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/notice/evidence/rules_spec.rs
+@@ -9,3 +9,3 @@
+             &&& (numbers.prior as int, numbers.origin as int) == (claim.revision as int, claim.origin as int)
+-            &&& (numbers.revision as int, numbers.position as int) == (claim.revision + 1, claim.position + 1)
++            &&& numbers.position as int == claim.position + 1
+         },

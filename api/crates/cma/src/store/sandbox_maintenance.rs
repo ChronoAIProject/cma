@@ -24,7 +24,8 @@ mod consented;
 mod custom_runtime;
 mod desktop_custody;
 mod evidence;
-mod fast_ineligible;
+#[cfg(test)]
+mod fast_ineligible_tests;
 #[cfg(test)]
 pub(crate) mod mongo_integration_tests;
 mod policy_fence;
@@ -98,7 +99,11 @@ impl SandboxMaintenanceStore for MongoSandboxStore {
         let prepare = request.auto_pause_enabled
             && request.expected_policy_revision.is_none()
             && request.cause == layer2_core::sandbox::store::InactivityPauseCause::Inactivity;
-        let result = if fast_ineligible::is_fast_ineligible(self, &request).await {
+        let result = if self
+            .core()
+            .inactivity_pause_fast_ineligible(&request, super::sandboxes::read_sandbox)
+            .await
+        {
             Ok(SandboxMaintenanceOutcome::NotEligible)
         } else {
             let receipt = schedule_inactivity_receipt(self, request).await;
@@ -193,7 +198,7 @@ async fn continue_followup(
     store: &MongoSandboxStore,
     request: &SandboxImageRotationRequest,
 ) -> Result<Option<SandboxMaintenanceOutcome>, SandboxStoreError> {
-    use super::sandbox_transactions::atomic_update::ImageUpdateFollowup;
+    use cma_core_store::sandbox_transactions::image_update_followup::ImageUpdateFollowup;
 
     let Some(current) = store.get_sandbox(&request.sandbox_id).await? else {
         return Ok(None);
@@ -206,7 +211,8 @@ async fn continue_followup(
     let member = store.sandbox_admission_member(&current.id)?;
     Ok(
         match store
-            .continue_image_update_followup(&current.id, &member)
+            .core()
+            .continue_image_update_followup(store, &current.id, &member)
             .await?
         {
             ImageUpdateFollowup::Staged => Some(SandboxMaintenanceOutcome::Scheduled),

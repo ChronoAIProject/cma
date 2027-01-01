@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/purged_message/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/purged_message/rules_spec.rs
+@@ -21,3 +21,3 @@
+     &&& settled.generation matches Some(generation) && 0 < generation <= agent.revision
+-    &&& settled.handed_on matches Some(fence) && fence == agent.fence + 1
++    &&& settled.handed_on matches Some(fence) && fence >= agent.fence + 1
+ }

@@ -1,0 +1,9 @@
+--- a/src/memory_write_spec.rs
++++ b/src/memory_write_spec.rs
+@@ -54,5 +54,5 @@
+             || (expected is Some && readable.ensures((expected->0.expiry,), false)),
+         ComparedExpiry::Stored => read && renewed,
+-        ComparedExpiry::Expected => read && !renewed,
++        ComparedExpiry::Expected => read,
+     }
+ }

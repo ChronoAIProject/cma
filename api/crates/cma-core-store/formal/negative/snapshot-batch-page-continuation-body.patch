@@ -1,0 +1,7 @@
+--- a/src/snapshot_batch_page/rules.rs
++++ b/src/snapshot_batch_page/rules.rs
+@@ -55,3 +55,3 @@
+ pub fn inventory_has_next(rows: usize, limit: u16) -> bool {
+-    rows > usize::from(limit)
++    rows >= usize::from(limit)
+ }

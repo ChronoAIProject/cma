@@ -1,0 +1,6 @@
+--- a/src/agent_worker_store/skill_claim/rules.rs
++++ b/src/agent_worker_store/skill_claim/rules.rs
+@@ -106,3 +106,2 @@
+         && !asks.blank
+-        && asks.member != unclaimed
+         && match asks.local {

@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/admission_replay/rules_spec.rs
++++ b/src/sandbox_storage/admission_replay/rules_spec.rs
+@@ -46,5 +46,5 @@
+         &&& (result matches Some(identity) ==> {
+             &&& (operation_id matches Some(operation) && identity.operation_id@ == operation@)
+-            &&& identity.reservation_id@ == sandbox_id@
++            &&& true
+             &&& identity.sandbox_id@ == sandbox_id@
+         })

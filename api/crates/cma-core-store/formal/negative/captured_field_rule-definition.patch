@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/retained_connection/rules_spec.rs
++++ b/src/agent_failure_pacing/retained_connection/rules_spec.rs
+@@ -128,3 +128,3 @@
+         CapturedField::SameValue => present,
+-        CapturedField::StillAbsent => !present,
++        CapturedField::StillAbsent => true,
+     }

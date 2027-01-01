@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/selection/rules_spec.rs
++++ b/src/agent_worker_transaction/pending_adoption/selection/rules_spec.rs
+@@ -45,3 +45,3 @@
+         (Some(at), Some(kind)) => result == EventProof::Stored(at, kind),
+-        _ => result is Refused,
++        _ => true,
+     }
