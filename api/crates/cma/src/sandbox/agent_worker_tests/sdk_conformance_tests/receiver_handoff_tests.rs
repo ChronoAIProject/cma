@@ -992,7 +992,7 @@ async fn closed_input_rejoins_the_active_turn_for_its_queued_control() {
                 .as_bytes(),
             )
         });
-        let writer = ConversationInputSender::spawn(1, |input| async {
+        let writer = ConversationInputSender::spawn(1, |input| async move {
             match input {
                 ConversationInput::Prompt(_) => {
                     Err(AdapterError::Unavailable("fixture input closed".into()))
