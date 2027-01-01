@@ -128,7 +128,16 @@ impl Stage {
                     .unwrap()
                     .get_i64("epoch")
                     .unwrap();
-                let mut value = self.written.clone().unwrap_or_else(|| held(epoch + 1));
+                let mut value = self.written.clone().unwrap_or_else(|| {
+                    let update = command.get_array("update").unwrap()[0]
+                        .as_document()
+                        .unwrap()
+                        .get_document("$set")
+                        .unwrap();
+                    let mut row = held(epoch + 1);
+                    row.insert("instance_id", update.get_str("instance_id").unwrap());
+                    row
+                });
                 value.insert("lease_write_time", DateTime::from_millis(1000));
                 Some(doc! {"ok": 1, "value": value})
             }

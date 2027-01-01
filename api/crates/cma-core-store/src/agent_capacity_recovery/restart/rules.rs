@@ -1,5 +1,8 @@
 //! Decide what one recorded recovery of a disconnected Agent means for its restart.
-use crate::agent_capacity_recovery::result_rules::ResultPhase;
+use crate::{
+    agent_access_requests::owner_authority::begins_with,
+    agent_capacity_recovery::result_rules::ResultPhase,
+};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -42,29 +45,5 @@ pub fn recovery_publication_matches(
     else {
         return false;
     };
-    if stored_agent != agent || stored_incarnation != incarnation || key.len() < prefix.len() {
-        return false;
-    }
-    let mut index = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            index <= prefix@.len(), prefix@.len() <= key@.len(),
-            stored_agent@ == agent@, stored_incarnation@ == incarnation@,
-            forall |i: int| 0 <= i < index ==> #[trigger] key@[i] == prefix@[i],
-        decreases prefix@.len() - index,
-    ))]
-    while index < prefix.len() {
-        if key[index] != prefix[index] {
-            #[cfg(verus_keep_ghost)]
-            proof! {
-                assert(exists |i: int| 0 <= i < prefix@.len()
-                    && #[trigger] key@[i] != prefix@[i]) by {
-                    assert(key@[index as int] != prefix@[index as int]);
-                }
-            }
-            return false;
-        }
-        index += 1;
-    }
-    true
+    stored_agent == agent && stored_incarnation == incarnation && begins_with(key, prefix)
 }
