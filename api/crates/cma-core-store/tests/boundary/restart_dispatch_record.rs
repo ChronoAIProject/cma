@@ -15,6 +15,7 @@ use cma_core_store::{
     agent_log_storage::INTEGRITY_FIELD,
     agent_restart_dispatch::live_restart_expression,
     agent_restart_work::DISPATCH_FIELD,
+    agent_worker_capacity::rules::CapacityEffect,
     sandbox_storage::agent_records::{agent_document, agent_replacement_fields},
     DOCUMENT_SCHEMA_VERSION,
 };
@@ -343,11 +344,21 @@ async fn a_new_open_is_recorded_with_its_agent() {
 
 #[tokio::test]
 async fn every_receipt_of_another_effect_stays_in_its_order() {
-    let cases: [(&[bool], &[usize]); 4] = [
+    use CapacityEffect::*;
+    let cases: [(&[CapacityEffect], &[usize]); 4] = [
         (&[], &[]),
-        (&[true, true], &[]),
-        (&[false, false], &[0, 1]),
-        (&[true, false, true, false, false], &[1, 3, 4]),
+        (&[OpenConversation, CloseProcess], &[]),
+        (&[RemoveHome, RemoveWorktree], &[0, 1]),
+        (
+            &[
+                OpenConversation,
+                AddWorktree,
+                CloseProcess,
+                MaterializeHome,
+                RemoveHome,
+            ],
+            &[1, 3, 4],
+        ),
     ];
     for (effects, kept) in cases {
         assert_eq!(kept_receipts(effects), kept);
