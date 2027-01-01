@@ -120,7 +120,7 @@ async fn same_manager_resumes_retained_durable_work_under_a_strictly_newer_epoch
         next.run(async {
             assert!(matches!(
                 store.admit_connection_retry(&candidate, now).await.unwrap(),
-                ConnectionRetryAdmission::Held
+                ConnectionRetryAdmission::PacedUntil(_)
             ));
             let ConnectionRetryAdmission::Due(expired) = store
                 .admit_connection_retry(&candidate, now + delay)

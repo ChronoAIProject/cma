@@ -1,0 +1,9 @@
+--- a/src/agent_artifact_policy.rs
++++ b/src/agent_artifact_policy.rs
+@@ -46,5 +46,5 @@
+     same_binding: bool,
+ ) -> Result<(), DocumentError> {
+-    if !same_binding || actual_id != requested_id {
++    if actual_id != requested_id {
+         return Err(DocumentError::Corrupt);
+     }

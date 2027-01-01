@@ -1,0 +1,7 @@
+--- a/src/media_rules_spec.rs
++++ b/src/media_rules_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn media_type_result(format: NativeFormat, result: &str) -> bool {
+-    result@ == native_mime(format)
++    !(format is Csv) ==> result@ == native_mime(format)
+ }

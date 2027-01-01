@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_policy.rs
++++ b/src/agent_artifact_policy.rs
+@@ -56,3 +56,3 @@
+         ResourceOwner::Person { subject } => (false, subject.as_str()),
+-        ResourceOwner::Organization { subject } => (true, subject.as_str()),
++        ResourceOwner::Organization { subject } => (false, subject.as_str()),
+     }

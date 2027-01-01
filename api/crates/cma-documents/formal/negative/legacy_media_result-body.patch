@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules.rs
++++ b/src/deliverable_reference_rules.rs
+@@ -95,3 +95,3 @@
+     if live {
+-        Some(crate::media::OPAQUE)
++        None
+     } else {

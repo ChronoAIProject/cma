@@ -241,10 +241,8 @@ pub enum AdmissionRefusal<E> {
 
 // Rule — A refused credential does not charge the rate window. A charged request keeps the original requester or gets the rate refusal.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires authentication.is_ok() ==> charge.requires(()),
-    ensures
-        result == authenticated_rate_rule(authentication, result.is_ok()),
-        authentication.is_ok() ==> charge.ensures((), result.is_ok())
+    requires authenticated_charge_answer(authentication, charge),
+    ensures authenticated_rate_rule(authentication, charge, result),
 ))]
 pub fn admit_authenticated<T, E>(
     authentication: Result<T, E>,

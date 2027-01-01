@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_policy_spec.rs
++++ b/src/agent_artifact_policy_spec.rs
+@@ -38,3 +38,3 @@
+ ) -> bool {
+-    result <==> artifact_actor_identity(stored) == artifact_actor_identity(requested)
++    artifact_actor_identity(stored) == artifact_actor_identity(requested) ==> result
+ }

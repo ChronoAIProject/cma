@@ -3,5 +3,5 @@
 @@ -8,3 +8,3 @@
  pub open spec fn grants_nothing(grants: Set<Capability>) -> bool {
 -    grants == Set::<Capability>::empty()
-+    grants != Set::<Capability>::empty()
++    true
  }

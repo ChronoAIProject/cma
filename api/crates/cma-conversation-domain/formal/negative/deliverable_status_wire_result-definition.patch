@@ -1,0 +1,7 @@
+--- a/src/deliverable_status_spec.rs
++++ b/src/deliverable_status_spec.rs
+@@ -15,3 +15,3 @@
+     &&& (wire.0 == 8) == (status is Unavailable)
+-    &&& wire.1@ == labels[wire.0 as int]
++    &&& (wire.0 == 3 || wire.1@ == labels[wire.0 as int])
+ }
