@@ -3,6 +3,56 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn allocation_key_requires_the_original_nonempty_sandbox() {
+    proof { reveal_strlit("one"); reveal_strlit("two"); reveal_strlit(""); }
+    let exact = allocation_sandbox_key_matches(Some("one"), "one");
+    let foreign = allocation_sandbox_key_matches(Some("two"), "one");
+    let empty = allocation_sandbox_key_matches(Some(""), "");
+    let missing = allocation_sandbox_key_matches(None, "one");
+    assert(exact && !foreign && !empty && !missing); // checks allocation_sandbox_key_rule with native_lifecycle::allocation_key_requires_the_original_nonempty_sandbox in native_lifecycle::native_request_policy_keeps_original_authority_and_limits
+}
+
+pub fn original_resource_quantity_has_inclusive_bounds() {
+    let min = sandbox_resource_size_allowed(Some(1));
+    let max = sandbox_resource_size_allowed(Some(1_048_576));
+    let zero = sandbox_resource_size_allowed(Some(0));
+    let above = sandbox_resource_size_allowed(Some(1_048_577));
+    let invalid = sandbox_resource_size_allowed(None);
+    assert(min && max && !zero && !above && !invalid); // checks sandbox_resource_size_rule with native_lifecycle::original_resource_quantity_has_inclusive_bounds in native_lifecycle::native_request_policy_keeps_original_authority_and_limits
+}
+
+pub fn prepared_provider_request_checks_all_original_conditions() {
+    proof { reveal_strlit("owner"); reveal_strlit("foreign"); }
+    let original = sandbox_provider_request_allowed(Some("owner"), "owner", 1, false, false);
+    let unrelated = sandbox_provider_request_allowed(Some("foreign"), "owner", 1, false, false);
+    let missing = sandbox_provider_request_allowed(None, "owner", 1, false, false);
+    let empty = sandbox_provider_request_allowed(Some("owner"), "owner", 0, false, false);
+    let timeout = sandbox_provider_request_allowed(Some("owner"), "owner", 1, true, false);
+    let token = sandbox_provider_request_allowed(Some("owner"), "owner", 1, false, true);
+    assert(original && !unrelated && !missing && !empty && !timeout && !token); // checks sandbox_provider_request_rule with native_lifecycle::prepared_provider_request_checks_all_original_conditions in native_lifecycle::native_request_policy_keeps_original_authority_and_limits
+}
+
+pub fn deployment_requires_every_field_and_the_inclusive_control_key_range() {
+    let min = sandbox_deployment_allowed(true, true, true, None, true, 32);
+    let max = sandbox_deployment_allowed(true, true, true, Some(true), true, 8192);
+    let namespace = sandbox_deployment_allowed(false, true, true, None, true, 32);
+    let deployment = sandbox_deployment_allowed(true, false, true, None, true, 32);
+    let account = sandbox_deployment_allowed(true, true, false, None, true, 32);
+    let class = sandbox_deployment_allowed(true, true, true, Some(false), true, 32);
+    let secret = sandbox_deployment_allowed(true, true, true, None, false, 32);
+    let short = sandbox_deployment_allowed(true, true, true, None, true, 31);
+    let long = sandbox_deployment_allowed(true, true, true, None, true, 8193);
+    assert(min && max && !namespace && !deployment && !account && !class && !secret && !short && !long); // checks sandbox_deployment_rule with native_lifecycle::deployment_requires_every_field_and_the_inclusive_control_key_range in native_lifecycle::native_deployment_and_handle_require_all_identity_fields
+}
+
+pub fn handle_requires_both_name_and_uid() {
+    let both = sandbox_handle_identity_allowed(true, true);
+    let name = sandbox_handle_identity_allowed(true, false);
+    let uid = sandbox_handle_identity_allowed(false, true);
+    let neither = sandbox_handle_identity_allowed(false, false);
+    assert(both && !name && !uid && !neither); // checks sandbox_handle_identity_rule with native_lifecycle::handle_requires_both_name_and_uid in native_lifecycle::native_deployment_and_handle_require_all_identity_fields
+}
+
 pub fn finalization_requires_every_original_incarnation_field() {
     proof { reveal_strlit("scope"); reveal_strlit("namespace"); reveal_strlit("name"); reveal_strlit("uid"); reveal_strlit("digest"); reveal_strlit("other"); }
     let retained = LifecycleIncarnation { scope: "scope", namespace: "namespace", name: "name", uid: "uid", generation: 4, identity_digest: "digest" };

@@ -1,6 +1,62 @@
 use cma_sandbox_adapter::lifecycle_policy::*;
 
 #[test]
+fn native_request_policy_keeps_original_authority_and_limits() {
+    assert!(allocation_sandbox_key_matches(Some("original"), "original"));
+    for key in [Some("replacement"), Some(""), None] {
+        assert!(!allocation_sandbox_key_matches(key, "original"));
+    }
+    assert!(!allocation_sandbox_key_matches(Some(""), ""));
+    for (quantity, allowed) in [
+        (None, false), (Some(0), false), (Some(1), true), (Some(1_048_576), true),
+        (Some(1_048_577), false),
+    ] {
+        assert_eq!(sandbox_resource_size_allowed(quantity), allowed);
+    }
+    for (owner, command, timeout, token, allowed) in [
+        (Some("original"), 1, false, false, true),
+        (Some("replacement"), 1, false, false, false),
+        (None, 1, false, false, false),
+        (Some("original"), 0, false, false, false),
+        (Some("original"), 1, true, false, false),
+        (Some("original"), 1, false, true, false),
+    ] {
+        assert_eq!(
+            sandbox_provider_request_allowed(owner, "original", command, timeout, token),
+            allowed,
+        );
+    }
+}
+
+#[test]
+fn native_deployment_and_handle_require_all_identity_fields() {
+    for (namespace, deployment, account, class, secret, bytes, allowed) in [
+        (true, true, true, None, true, 32, true),
+        (true, true, true, Some(true), true, 8192, true),
+        (false, true, true, None, true, 32, false),
+        (true, false, true, None, true, 32, false),
+        (true, true, false, None, true, 32, false),
+        (true, true, true, Some(false), true, 32, false),
+        (true, true, true, None, false, 32, false),
+        (true, true, true, None, true, 31, false),
+        (true, true, true, None, true, 8193, false),
+    ] {
+        assert_eq!(
+            sandbox_deployment_allowed(namespace, deployment, account, class, secret, bytes),
+            allowed
+        );
+    }
+    for (name, uid, allowed) in [
+        (true, true, true),
+        (true, false, false),
+        (false, true, false),
+        (false, false, false),
+    ] {
+        assert_eq!(sandbox_handle_identity_allowed(name, uid), allowed);
+    }
+}
+
+#[test]
 fn native_lifecycle_keeps_original_authority() {
     let original = LifecycleIncarnation {
         scope: "provider",

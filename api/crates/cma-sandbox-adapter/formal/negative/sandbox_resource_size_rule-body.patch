@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/lifecycle_policy.rs
++++ b/src/agent_sandbox/lifecycle_policy.rs
+@@ -205,3 +205,3 @@
+ pub fn sandbox_resource_size_allowed(quantity: Option<u64>) -> bool {
+-    matches!(quantity, Some(quantity) if 1 <= quantity && quantity <= 1_048_576)
++    matches!(quantity, Some(quantity) if 1 <= quantity && quantity < 1_048_576)
+ }

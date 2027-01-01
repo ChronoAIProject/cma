@@ -119,4 +119,37 @@ pub open spec fn lifecycle_annotations_rule(
     result <==> lifecycle_annotations_prefix(observations, spec_key, observations.len() as int)
 }
 
+pub open spec fn allocation_sandbox_key_rule(
+    observed: Option<&str>, expected: &str, result: bool,
+) -> bool {
+    result <==> observed.is_some() && observed.unwrap()@.len() > 0
+        && observed.unwrap()@ == expected@
+}
+
+pub open spec fn sandbox_resource_size_rule(quantity: Option<u64>, result: bool) -> bool {
+    result <==> quantity.is_some() && 1 <= quantity.unwrap() && quantity.unwrap() <= 1_048_576
+}
+
+pub open spec fn sandbox_provider_request_rule(
+    owner: Option<&str>, deployment: &str, command: usize, timeout: bool,
+    control_token: bool, result: bool,
+) -> bool {
+    result <==> owner.is_some() && owner.unwrap()@ == deployment@ && command != 0
+        && !timeout && !control_token
+}
+
+pub open spec fn sandbox_deployment_rule(
+    namespace: bool, deployment: bool, service_account: bool,
+    runtime_class: Option<bool>, pull_secrets: bool, control_key_bytes: usize,
+    result: bool,
+) -> bool {
+    result <==> namespace && deployment && service_account
+        && (runtime_class.is_none() || runtime_class == Some(true))
+        && pull_secrets && 32 <= control_key_bytes <= 8192
+}
+
+pub open spec fn sandbox_handle_identity_rule(name: bool, uid: bool, result: bool) -> bool {
+    result <==> name && uid
+}
+
 }

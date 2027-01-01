@@ -195,3 +195,47 @@ pub fn lifecycle_annotations_match(
     }
     true
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures allocation_sandbox_key_rule(observed, expected, result)))]
+pub fn allocation_sandbox_key_matches(observed: Option<&str>, expected: &str) -> bool {
+    matches!(observed, Some(observed) if !observed.is_empty() && observed == expected)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sandbox_resource_size_rule(quantity, result)))]
+pub fn sandbox_resource_size_allowed(quantity: Option<u64>) -> bool {
+    matches!(quantity, Some(quantity) if 1 <= quantity && quantity <= 1_048_576)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sandbox_provider_request_rule(owner, deployment, command, timeout, control_token, result)))]
+pub fn sandbox_provider_request_allowed(
+    owner: Option<&str>,
+    deployment: &str,
+    command: usize,
+    timeout: bool,
+    control_token: bool,
+) -> bool {
+    owner == Some(deployment) && command != 0 && !timeout && !control_token
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sandbox_deployment_rule(namespace, deployment, service_account, runtime_class, pull_secrets, control_key_bytes, result)))]
+pub fn sandbox_deployment_allowed(
+    namespace: bool,
+    deployment: bool,
+    service_account: bool,
+    runtime_class: Option<bool>,
+    pull_secrets: bool,
+    control_key_bytes: usize,
+) -> bool {
+    namespace
+        && deployment
+        && service_account
+        && runtime_class != Some(false)
+        && pull_secrets
+        && 32 <= control_key_bytes
+        && control_key_bytes <= 8192
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sandbox_handle_identity_rule(name, uid, result)))]
+pub fn sandbox_handle_identity_allowed(name: bool, uid: bool) -> bool {
+    name && uid
+}

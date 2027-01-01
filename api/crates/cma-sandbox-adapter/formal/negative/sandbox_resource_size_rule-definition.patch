@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/lifecycle_policy_spec.rs
++++ b/src/agent_sandbox/lifecycle_policy_spec.rs
+@@ -129,3 +129,3 @@
+ pub open spec fn sandbox_resource_size_rule(quantity: Option<u64>, result: bool) -> bool {
+-    result <==> quantity.is_some() && 1 <= quantity.unwrap() && quantity.unwrap() <= 1_048_576
++    result <==> quantity.is_some() && 1 <= quantity.unwrap() && quantity.unwrap() < 1_048_576
+ }

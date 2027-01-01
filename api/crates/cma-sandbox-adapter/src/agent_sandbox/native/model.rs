@@ -1,4 +1,8 @@
 use super::{rejected, OWNER_LABEL, RUNTIME_LABEL, SPEC_ANNOTATION};
+use crate::lifecycle_policy::{
+    allocation_sandbox_key_matches, sandbox_deployment_allowed, sandbox_handle_identity_allowed,
+    sandbox_provider_request_allowed, sandbox_resource_size_allowed,
+};
 use crate::provider_model::ProviderSandboxRequest;
 use cma_runtime_wire::provider_finality::provider_request_digest;
 use cma_runtime_wire::runtime::RuntimeHandle;
@@ -11,29 +15,35 @@ use std::collections::BTreeMap;
 pub use crate::model_pod_binding::PodBinding;
 use crate::{model_pod_binding, pod_binding_policy::PodBindingError};
 
+// formal: blocked — Decode the original retained native Home before testing its generation. | Serde and NativePoolHomeOrigin | A malformed origin gives false and the original generation goes to the native resume policy. | agent_sandbox::native::model::tests::invalid_resume_origin_never_supplies_authority
 fn validates_resume(encoded: &str, generation: u64) -> bool {
     serde_json::from_str::<super::NativePoolHomeOrigin>(encoded)
         .is_ok_and(|origin| super::pool::is_resumed_native_vct_generation(&origin, generation))
 }
 
+// formal: no decision — Supply the original retained Home decoder to the existing resumed-member observation.
 pub(super) fn is_resumed_native_vct_running(object: &DynamicObject) -> bool {
     model_pod_binding::is_resumed_native_vct_running(object, validates_resume)
 }
 
+// formal: no decision — Forward the observed Sandbox and Pod to the original binding and carry its typed error.
 pub(super) fn pod_binding(object: &DynamicObject, pod: &Pod) -> Result<PodBinding> {
     model_pod_binding::pod_binding(object, pod).map_err(binding_error)
 }
 
 #[cfg(test)]
+// formal: no decision — Forward the original fixture inputs to the same started-Pod observation.
 pub(super) fn pod_started_binding(object: &DynamicObject, pod: &Pod) -> Result<PodBinding> {
     model_pod_binding::pod_started_binding(object, pod).map_err(binding_error)
 }
 
+// formal: no decision — Supply the original member, Pod, retained decoder and readiness predicate.
 pub(super) fn runtime_pod_binding(object: &DynamicObject, pod: &Pod) -> Result<PodBinding> {
     model_pod_binding::runtime_pod_binding(object, pod, validates_resume, ready)
         .map_err(binding_error)
 }
 
+// formal: no decision — Send the original provider objects through the existing optional retirement binding.
 pub(super) fn retirement_pod_binding(
     object: &DynamicObject,
     pod: &Pod,
@@ -41,6 +51,7 @@ pub(super) fn retirement_pod_binding(
     model_pod_binding::retirement_pod_binding(object, pod).map_err(binding_error)
 }
 
+// formal: blocked — Carry each raw Pod binding error into its original Adapter category. | PodBindingError and Adapter error types | Preserve the two distinct error categories and exact diagnostic text. | agent_sandbox::native::model::tests::binding_error_preserves_the_two_original_categories
 fn binding_error(error: PodBindingError) -> cma_sandbox_contract::error::AdapterError {
     match error {
         PodBindingError::Rejected(message) => rejected(message),
@@ -64,6 +75,7 @@ pub struct AgentSandboxConfig {
 }
 
 impl std::fmt::Debug for AgentSandboxConfig {
+    // formal: no decision — Render the fixed configuration fields with a literal redaction for the control key.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AgentSandboxConfig")
             .field("namespace", &self.namespace)
@@ -94,18 +106,20 @@ impl std::fmt::Debug for AgentSandboxConfig {
 }
 
 impl AgentSandboxConfig {
+    // formal: blocked — Validate the typed network policy before admitting the original deployment configuration. | Wire network policy and Adapter error conversion | Feed the original names, optional class, every pull secret and the control key byte length to sandbox_deployment_allowed. | agent_sandbox::native::model::tests::deployment_admission_checks_each_original_field
     pub fn validate(&self) -> Result<()> {
         if let Some(policy) = &self.template_network_policy {
             policy.validate()?;
         }
-        if !dns_label(&self.namespace)
-            || !label_value(&self.deployment)
-            || !dns_label(&self.service_account)
-            || self.runtime_class.as_ref().is_some_and(|s| !dns_label(s))
-            || self.image_pull_secrets.iter().any(|s| !dns_label(s))
-            || self.control_key.len() < 32
-            || self.control_key.len() > 8192
-        {
+        let pull_secrets: Vec<_> = self.image_pull_secrets.iter().map(String::as_str).collect();
+        if !sandbox_deployment_allowed(
+            dns_label(&self.namespace),
+            crate::native_home_snapshot_validation::label_value(&self.deployment),
+            dns_label(&self.service_account),
+            self.runtime_class.as_deref().map(dns_label),
+            crate::pool_claim_admission::pool_claim_pull_secrets_valid(&pull_secrets),
+            self.control_key.len(),
+        ) {
             return Err(rejected("invalid agent-sandbox deployment configuration"));
         }
         Ok(())
@@ -114,16 +128,7 @@ impl AgentSandboxConfig {
 
 pub(super) use cma_runtime_wire::agent_sandbox::model::dns_label;
 
-fn label_value(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 63
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-        && value.as_bytes()[0].is_ascii_alphanumeric()
-        && value.as_bytes()[value.len() - 1].is_ascii_alphanumeric()
-}
-
+// formal: blocked — Construct the native handle using the original Kubernetes name and UID. | Kubernetes ResourceExt and Rust formatting | Missing UID retains its own refusal and the formatted handle passes through the same parser. | agent_sandbox::native::model::tests::native_handle_requires_the_original_name_and_uid
 pub(crate) fn handle(object: &DynamicObject) -> Result<RuntimeHandle> {
     let name = object.name_any();
     let uid = object
@@ -136,21 +141,23 @@ pub(crate) fn handle(object: &DynamicObject) -> Result<RuntimeHandle> {
 
 /// Physical native member aliases for conservative startup scheduling only.
 /// This parsing grants no ownership; adoption must still prove the current object.
+// formal: core — Apply the existing native provider prefix to the original handle bytes before parsing the alias. | hosted::runtime_route_policy::native_runtime_handle
 pub fn native_member_identity(handle: &RuntimeHandle) -> Result<Option<(&str, &str)>> {
-    if handle.0.starts_with("agent-sandbox:") {
+    if crate::runtime_route_policy::native_runtime_handle(handle.0.as_bytes()) {
         parse_handle(handle).map(Some)
     } else {
         Ok(None)
     }
 }
 
+// formal: blocked — Parse the original native handle before qualifying the two borrowed components. | Rust str prefix and split | Preserve the malformed handle refusal before applying sandbox_handle_identity_allowed to the exact name and UID. | agent_sandbox::native::model::tests::native_handle_requires_the_original_name_and_uid
 pub(crate) fn parse_handle(value: &RuntimeHandle) -> Result<(&str, &str)> {
     let (name, uid) = value
         .0
         .strip_prefix("agent-sandbox:")
         .and_then(|s| s.split_once(':'))
         .ok_or_else(|| rejected("invalid agent-sandbox runtime handle"))?;
-    if !dns_label(name) || !dns_label(uid) {
+    if !sandbox_handle_identity_allowed(dns_label(name), dns_label(uid)) {
         return Err(rejected("invalid Sandbox name or UID"));
     }
     Ok((name, uid))
@@ -158,12 +165,15 @@ pub(crate) fn parse_handle(value: &RuntimeHandle) -> Result<(&str, &str)> {
 
 /// Decode the logical key to the Sandbox ID used by the provider name hash.
 /// Keeping the same provider projection also finds historical allocations.
+// formal: core — Apply the original Sandbox ID and parsed allocation key suffix to the matching rule. | agent_sandbox::lifecycle_policy::allocation_sandbox_key_matches
 pub(super) fn allocation_sandbox_id<'a>(key: &'a str, sandbox_id: &str) -> Result<&'a str> {
-    key.strip_prefix("sbx-")
-        .filter(|id| !id.is_empty() && *id == sandbox_id)
+    let parsed = key.strip_prefix("sbx-");
+    parsed
+        .filter(|_| allocation_sandbox_key_matches(parsed, sandbox_id))
         .ok_or_else(|| rejected("native allocation key belongs to another Sandbox"))
 }
 
+// formal: blocked — Derive the same provider name from the original three runtime identity annotations. | Ordered Rust map and Wire provider fingerprint | Require all three entries before using the optional allocation suffix and retain the original name for the same identity. | agent_sandbox::native::model::tests::logical_native_key_preserves_the_provider_name_and_binds_the_sandbox
 pub(super) fn name(request: &ProviderSandboxRequest) -> Result<String> {
     let mut identity: BTreeMap<_, _> = [OWNER_LABEL, "cma/sandbox", "cma/runtime-generation"]
         .into_iter()
@@ -189,6 +199,7 @@ pub(super) fn name(request: &ProviderSandboxRequest) -> Result<String> {
 }
 
 #[cfg(test)]
+// formal: no decision — Compose the same fixture name and provider object renderer.
 pub(super) fn desired(
     config: &AgentSandboxConfig,
     request: &ProviderSandboxRequest,
@@ -197,6 +208,7 @@ pub(super) fn desired(
     desired_at(config, request, control_token, &name(request)?)
 }
 
+// formal: blocked — Render the original Kubernetes Sandbox for the admitted provider request. | Runtime Wire digest, Kubernetes JSON and typed volume rendering | Pass original ownership, command length and prohibited fields to the policy before rendering, and keep the original volume and resource checks. | agent_sandbox::native::model::tests::native_sandbox_rendering_checks_original_request_authority
 pub(super) fn desired_at(
     config: &AgentSandboxConfig,
     request: &ProviderSandboxRequest,
@@ -208,11 +220,13 @@ pub(super) fn desired_at(
         return Err(rejected("invalid retained Sandbox name"));
     }
     request.validate_volumes()?;
-    if request.metadata.get(OWNER_LABEL) != Some(&config.deployment)
-        || request.entrypoint.is_empty()
-        || request.timeout.is_some()
-        || request.env.contains_key("CHRONO_RUNTIME_CONTROL_TOKEN")
-    {
+    if !sandbox_provider_request_allowed(
+        request.metadata.get(OWNER_LABEL).map(String::as_str),
+        &config.deployment,
+        request.entrypoint.len(),
+        request.timeout.is_some(),
+        request.env.contains_key("CHRONO_RUNTIME_CONTROL_TOKEN"),
+    ) {
         return Err(rejected(
             "Sandbox request has invalid ownership, command or lifecycle configuration",
         ));
@@ -286,19 +300,20 @@ pub(super) fn desired_at(
         .map_err(|_| rejected("cannot encode Sandbox resource"))
 }
 
+// formal: blocked — Parse the original provider quantity and preserve its literal unit. | Unsigned decimal parser and provider request | Pass the actual optional parsed quantity to the checked size rule and return the original string. | agent_sandbox::native::model::tests::native_resource_preserves_the_original_quantity_range_and_text
 fn resource<'a>(request: &'a ProviderSandboxRequest, key: &str, unit: &str) -> Result<&'a str> {
     let value = request
         .resource_limits
         .get(key)
         .ok_or_else(|| rejected("CPU and memory are required"))?;
     let quantity = value.strip_suffix(unit).and_then(|s| s.parse::<u64>().ok());
-    if quantity.is_none_or(|n| n == 0 || n > 1_048_576) {
+    if !sandbox_resource_size_allowed(quantity) {
         return Err(rejected("invalid resource size"));
     }
     Ok(value)
 }
 
-// formal: blocked — Compare the original provider spec annotations using the same legacy probe compatibility. | Kubernetes objects and the typed Layer 3 error conversion | Forward the original actual and desired objects. | agent_sandbox::model::tests::legacy_probe_compatibility_continues_to_check_the_provider_fingerprint
+// formal: blocked — Compare the original provider spec annotations using the same legacy probe compatibility. | Kubernetes objects and the typed Contract error conversion | Forward the original actual and desired objects. | agent_sandbox::native::model::tests::legacy_probe_compatibility_continues_to_check_the_provider_fingerprint
 pub(super) fn spec_annotation_matches(
     actual: &DynamicObject,
     desired: &DynamicObject,
@@ -307,14 +322,14 @@ pub(super) fn spec_annotation_matches(
         .map_err(Into::into)
 }
 
-// formal: blocked — Fingerprint the actual historical provider spec through the existing Wire serialization. | Serde JSON and the typed Layer 3 error conversion | Forward the original spec. | agent_sandbox::model::tests::legacy_probe_compatibility_continues_to_check_the_provider_fingerprint
+// formal: blocked — Fingerprint the actual historical provider spec through the existing Wire serialization. | Serde JSON and the typed Contract error conversion | Forward the original spec. | agent_sandbox::native::model::tests::legacy_probe_compatibility_continues_to_check_the_provider_fingerprint
 pub(crate) fn spec_digest(spec: &serde_json::Value) -> Result<String> {
     crate::sandbox_model::sandbox_spec_digest(spec).map_err(Into::into)
 }
 
 pub(crate) use crate::sandbox_model::sandbox_ready as ready;
 
-// formal: blocked — Forward the original Sandbox identity and configured deployment to the Pod ownership check. | Kubernetes Pod and Layer 3 configuration | Keep namespace, deployment, name and UID in their original positions. | agent_sandbox::pool::claim_guard_tests::create_binding_checks_the_same_owned_pod_before_assignment_delivery
+// formal: blocked — Forward the original Sandbox identity and configured deployment to the Pod ownership check. | Kubernetes Pod and Adapter configuration | Keep namespace, deployment, name and UID in their original positions. | agent_sandbox::native::tests::same_namespace_or_spoofed_labels_do_not_establish_pod_ownership
 pub(super) fn owned_pod(pod: &Pod, config: &AgentSandboxConfig, name: &str, uid: &str) -> bool {
     crate::sandbox_model::owned_sandbox_pod(
         pod,
@@ -326,6 +341,7 @@ pub(super) fn owned_pod(pod: &Pod, config: &AgentSandboxConfig, name: &str, uid:
 }
 
 #[cfg(test)]
+// formal: no decision — Construct the fixed provision request used by native tests.
 pub(super) fn direct_native_provision_request() -> crate::RuntimeProvisionRequest {
     crate::RuntimeProvisionRequest::new(
         2,

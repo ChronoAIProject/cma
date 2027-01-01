@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/lifecycle_policy.rs
++++ b/src/agent_sandbox/lifecycle_policy.rs
+@@ -200,3 +200,3 @@
+ pub fn allocation_sandbox_key_matches(observed: Option<&str>, expected: &str) -> bool {
+-    matches!(observed, Some(observed) if !observed.is_empty() && observed == expected)
++    matches!(observed, Some(observed) if observed == expected)
+ }
