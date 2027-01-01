@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy.rs
++++ b/src/hosted/memory_authority_policy.rs
+@@ -114,3 +114,3 @@
+         Some(PreparedSlotAuthorityRefusal::InvalidFence)
+-    } else if authority < runtime_fence || authority < workspace_fence || authority < slot_fence {
++    } else if authority < runtime_fence || authority < workspace_fence {
+         Some(PreparedSlotAuthorityRefusal::StaleFence)

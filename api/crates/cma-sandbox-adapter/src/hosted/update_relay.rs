@@ -1,3 +1,8 @@
+//! Ordered update delivery bound to the caller's admission and transport authority.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! hosted_update_relay_binding {
+    () => {
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Mutex,
@@ -9,6 +14,7 @@ use crate::ingress_budget::{
 };
 use crate::terminal_observation::{self, Correlation, Details, Outcome, Stage};
 use crate::ConversationUpdate;
+use cma_sandbox_adapter::hosted_capture_offer;
 
 const RELAY_CAPACITY: usize = 32;
 
@@ -127,11 +133,11 @@ impl UpdateRelay {
                 Err(_) => Err(mpsc::error::SendError(update)),
             },
             Ingress::Capture(capture) => match capture.value.lock() {
-                Ok(mut value) if value.is_none() => {
-                    *value = Some(update);
-                    Ok(())
-                }
-                _ => {
+                Ok(mut value) => hosted_capture_offer(&mut value, update).map_err(|update| {
+                    capture.overflow.store(true, Ordering::SeqCst);
+                    mpsc::error::SendError(update)
+                }),
+                Err(_) => {
                     capture.overflow.store(true, Ordering::SeqCst);
                     Err(mpsc::error::SendError(update))
                 }
@@ -280,4 +286,6 @@ async fn forward(
 ) -> Result<(), mpsc::error::SendError<ConversationUpdate>> {
     trace_relay(&update, Stage::TerminalRelayDequeued, Outcome::Ok);
     output.send(update).await
+}
+    };
 }

@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy.rs
++++ b/src/hosted/memory_authority_policy.rs
+@@ -304,3 +304,3 @@
+     if running && agent_boot == runtime_boot && agent_operation == replay_operation {
+-        Some(if retained_fence < admitted_fence {
++        Some(if retained_fence > admitted_fence {
+             admitted_fence

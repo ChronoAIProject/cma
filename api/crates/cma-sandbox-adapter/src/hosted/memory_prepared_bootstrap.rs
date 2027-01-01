@@ -1,3 +1,8 @@
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! hosted_memory_prepared_bootstrap_binding {
+    () => {
 use super::{state, MemoryRuntime};
 use crate::wire::{v4, ResponseFrame, WireFailure, WireOperation};
 use crate::{AdapterError, PreparedAgentStatus, PreparedAgentStatusRequest};
@@ -139,4 +144,6 @@ fn prepared_refused(code: &str, detail: &str) -> crate::Result<ResponseFrame> {
         detail: detail.to_owned(),
         retryable: false,
     }))
+}
+    };
 }

@@ -124,3 +124,23 @@ pub mod native_http_lane;
 #[path = "native_http_pool/telemetry.rs"]
 pub mod native_http_telemetry;
 pub mod native_http_telemetry_policy;
+
+pub mod update_capture_policy;
+mod update_relay;
+
+pub mod tool_binding_policy;
+mod access_tools;
+mod channel_tools;
+mod memory;
+mod memory_authority;
+mod memory_bootstrap;
+mod memory_credential_requests;
+mod memory_home;
+mod memory_mutations;
+mod memory_observations;
+mod memory_prepared_bootstrap;
+mod memory_probes;
+mod memory_process;
+mod memory_state;
+mod memory_workspace;
+pub mod memory_authority_policy;

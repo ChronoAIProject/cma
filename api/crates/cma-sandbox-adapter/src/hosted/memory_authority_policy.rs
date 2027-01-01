@@ -1,0 +1,330 @@
+//! Mutation authority and exact replay decisions over the retained ledger observations.
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("memory_authority_policy_spec.rs");
+
+// Rule — A mutation carries a positive origin no newer than its authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures memory_mutation_fence_rule(origin, authority, result)))]
+pub fn memory_mutation_fence_valid(origin: u64, authority: u64) -> bool {
+    origin != 0 && origin <= authority
+}
+
+// Rule — A fresh mutation must advance the last accepted origin for its action.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures memory_origin_horizon_rule(origin, last_origin, result)))]
+pub fn memory_origin_after_horizon(origin: u64, last_origin: Option<u64>) -> bool {
+    match last_origin {
+        Some(previous) => origin > previous,
+        None => true,
+    }
+}
+
+// Rule — Replay requires the same parent barrier. Workspace replay must also
+// be the latest admission, and a replayed removal must still block descendants.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures memory_replay_parent_rule(workspace, action, recorded_barrier, current_barrier, recorded_rank, current_rank, descendants_blocked, result)))]
+pub fn memory_replay_parent_current(
+    workspace: bool,
+    action: &str,
+    recorded_barrier: u64,
+    current_barrier: u64,
+    recorded_rank: u64,
+    current_rank: u64,
+    descendants_blocked: bool,
+) -> bool {
+    recorded_barrier == current_barrier
+        && (!workspace
+            || (recorded_rank == current_rank
+                && (action != "remove_workspace" || descendants_blocked)))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct MemoryReceiver<'a> {
+    pub sandbox: &'a str,
+    pub generation: u64,
+    pub home: &'a str,
+    pub boot: &'a str,
+}
+
+// Rule — Receiver identity is exact in all four fields. Two absent receivers
+// describe the same unbound operation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures memory_same_receiver_rule(observed, expected, result)))]
+pub fn memory_same_receiver(
+    observed: Option<MemoryReceiver<'_>>,
+    expected: Option<MemoryReceiver<'_>>,
+) -> bool {
+    match (observed, expected) {
+        (None, None) => true,
+        (Some(observed), Some(expected)) => {
+            observed.sandbox == expected.sandbox
+                && observed.generation == expected.generation
+                && observed.home == expected.home
+                && observed.boot == expected.boot
+        }
+        _ => false,
+    }
+}
+
+// Rule — Only restartable runtime actions can execute on a successor. The
+// successor must have the same Sandbox and home, a different boot, a
+// nondecreasing generation and a strictly advanced authority fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures memory_successor_receiver_rule(runtime, action, authority, current_fence, prior, next, result)))]
+pub fn memory_successor_receiver(
+    runtime: bool,
+    action: &str,
+    authority: u64,
+    current_fence: u64,
+    prior: Option<MemoryReceiver<'_>>,
+    next: Option<MemoryReceiver<'_>>,
+) -> bool {
+    runtime
+        && (action == "bootstrap"
+            || action == "bootstrap_prepared_runtime"
+            || action == "restore_and_reopen_batch")
+        && authority > current_fence
+        && match (prior, next) {
+            (Some(prior), Some(next)) => {
+                next.sandbox == prior.sandbox
+                    && next.home == prior.home
+                    && next.boot != prior.boot
+                    && next.generation >= prior.generation
+            }
+            _ => false,
+        }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreparedSlotAuthorityRefusal {
+    InvalidFence,
+    StaleFence,
+    WorkspaceSuperseded,
+}
+
+// Rule — Require a nonzero fence current in all three ledgers before accepting the workspace.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_slot_authority_rule(authority, runtime_fence, workspace_fence, slot_fence, workspace_superseded, result)))]
+pub fn prepared_slot_authority_refusal(
+    authority: u64,
+    runtime_fence: u64,
+    workspace_fence: u64,
+    slot_fence: u64,
+    workspace_superseded: bool,
+) -> Option<PreparedSlotAuthorityRefusal> {
+    if authority == 0 {
+        Some(PreparedSlotAuthorityRefusal::InvalidFence)
+    } else if authority < runtime_fence || authority < workspace_fence || authority < slot_fence {
+        Some(PreparedSlotAuthorityRefusal::StaleFence)
+    } else if workspace_superseded {
+        Some(PreparedSlotAuthorityRefusal::WorkspaceSuperseded)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct PreparedSlotOpen<'a> {
+    pub workspace: &'a str,
+    pub slot: &'a str,
+    pub retained_binding: Option<(&'a str, &'a str)>,
+    pub action: &'a str,
+    pub retained_barrier: u64,
+    pub current_barrier: u64,
+    pub retained_receiver: Option<MemoryReceiver<'a>>,
+    pub receiver: MemoryReceiver<'a>,
+    pub succeeded: bool,
+    pub latest_operation: Option<&'a str>,
+    pub operation: &'a str,
+}
+
+// Rule — A prepared slot needs its latest successful open on the same receiver and parent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_slot_receipt_rule(proof, result)))]
+pub fn prepared_slot_receipt_matches(proof: PreparedSlotOpen<'_>) -> bool {
+    matches!(proof.retained_binding, Some((workspace, slot))
+        if workspace == proof.workspace && slot == proof.slot)
+        && proof.action == "open_agent_complete"
+        && proof.retained_barrier == proof.current_barrier
+        && memory_same_receiver(proof.retained_receiver, Some(proof.receiver))
+        && proof.succeeded
+        && matches!(proof.latest_operation, Some(latest) if latest == proof.operation)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum MemoryMutationScope<'a> {
+    Runtime,
+    Workspace(&'a str),
+    Agent(&'a str, &'a str),
+    Credential,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct MemoryMutationKey<'a> {
+    pub scope: MemoryMutationScope<'a>,
+    pub action: &'a str,
+    pub originating_fence: u64,
+    pub fingerprint: &'a str,
+}
+
+// Rule — Reuse an installed mutation key only for its exact scope, payload and origin.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures memory_cached_replay_key_rule(retained, incoming, result)))]
+pub fn memory_cached_replay_key_matches(
+    retained: MemoryMutationKey<'_>,
+    incoming: MemoryMutationKey<'_>,
+) -> bool {
+    if retained.action != incoming.action
+        || retained.originating_fence != incoming.originating_fence
+        || retained.fingerprint != incoming.fingerprint
+    {
+        return false;
+    }
+    match (retained.scope, incoming.scope) {
+        (MemoryMutationScope::Runtime, MemoryMutationScope::Runtime)
+        | (MemoryMutationScope::Credential, MemoryMutationScope::Credential) => true,
+        (MemoryMutationScope::Workspace(retained), MemoryMutationScope::Workspace(incoming)) => {
+            retained == incoming
+        }
+        (
+            MemoryMutationScope::Agent(retained_workspace, retained_slot),
+            MemoryMutationScope::Agent(incoming_workspace, incoming_slot),
+        ) => retained_workspace == incoming_workspace && retained_slot == incoming_slot,
+        _ => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemoryMutationPreflightRefusal {
+    StaleFence(u64),
+    Superseded,
+}
+
+// Rule — A stale scope fence takes precedence over either parent refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures memory_mutation_preflight_rule(presented, retained, target_superseded, parent_blocked, result)))]
+pub fn memory_mutation_preflight_refusal(
+    presented: u64,
+    retained: u64,
+    target_superseded: bool,
+    parent_blocked: bool,
+) -> Option<MemoryMutationPreflightRefusal> {
+    if presented < retained {
+        Some(MemoryMutationPreflightRefusal::StaleFence(retained))
+    } else if target_superseded || parent_blocked {
+        Some(MemoryMutationPreflightRefusal::Superseded)
+    } else {
+        None
+    }
+}
+
+// Rule — A changed parent or a removed workspace supersedes the slot's authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures memory_target_superseded_rule(scope, action, removed, bound, purged, planned, result)))]
+pub fn memory_target_superseded(
+    scope: MemoryMutationScope<'_>,
+    action: &str,
+    removed: bool,
+    bound: Option<&str>,
+    purged: Option<&str>,
+    planned: Option<&str>,
+) -> bool {
+    match scope {
+        MemoryMutationScope::Agent(workspace, _) => {
+            removed
+                || matches!(bound, Some(parent) if parent != workspace)
+                || matches!(purged, Some(parent) if parent != workspace)
+                || matches!(planned, Some(parent) if parent != workspace)
+                || purged.is_some() && action != "purge_agent_slot" && action != "stop_agent"
+        }
+        MemoryMutationScope::Workspace(_) => action != "remove_workspace" && removed,
+        MemoryMutationScope::Runtime | MemoryMutationScope::Credential => false,
+    }
+}
+
+// Rule — Retain receiver identity only for the actions bound to a live incarnation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures memory_receiver_action_rule(action, result)))]
+pub fn memory_action_binds_receiver(action: &str) -> bool {
+    action == "bootstrap"
+        || action == "restore_and_reopen_batch"
+        || action == "prepare_agent_resources"
+        || action == "restart_agent"
+        || action == "open_agent_complete"
+        || action == "stop_agent"
+        || action == "rotate_credential"
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemoryMutationFollowup {
+    Ignore,
+    AppliedReopen,
+    AppliedOther,
+    AgentReplay,
+}
+
+// Rule — Only successful execution can lose a response. A successful replay can
+// refresh Agent authority only for the operations that establish an Agent process.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures memory_mutation_followup_rule(action, executed, succeeded, result)))]
+pub fn memory_mutation_followup(
+    action: &str,
+    executed: bool,
+    succeeded: bool,
+) -> MemoryMutationFollowup {
+    if !succeeded {
+        return MemoryMutationFollowup::Ignore;
+    }
+    if executed {
+        return if action == "restore_and_reopen_batch" {
+            MemoryMutationFollowup::AppliedReopen
+        } else {
+            MemoryMutationFollowup::AppliedOther
+        };
+    }
+    if action == "open_agent_complete"
+        || action == "prepare_agent_resources"
+        || action == "restart_agent"
+        || action == "restore_and_reopen_batch"
+    {
+        MemoryMutationFollowup::AgentReplay
+    } else {
+        MemoryMutationFollowup::Ignore
+    }
+}
+
+// Rule — A matching running Agent retains at least its current fence when replay is admitted.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures memory_replayed_agent_fence_rule(running, agent_boot, runtime_boot, agent_operation, replay_operation, retained_fence, admitted_fence, result)))]
+pub fn memory_replayed_agent_fence(
+    running: bool,
+    agent_boot: &str,
+    runtime_boot: &str,
+    agent_operation: &str,
+    replay_operation: &str,
+    retained_fence: u64,
+    admitted_fence: u64,
+) -> Option<u64> {
+    if running && agent_boot == runtime_boot && agent_operation == replay_operation {
+        Some(if retained_fence < admitted_fence {
+            admitted_fence
+        } else {
+            retained_fence
+        })
+    } else {
+        None
+    }
+}
+
+// Rule — Removal blocks descendants before the effect. Initialization unblocks
+// descendants only after its successful result has been encoded.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures memory_workspace_descendant_access_rule(action, completion, result)))]
+pub fn memory_workspace_descendant_access(action: &str, completion: Option<bool>) -> Option<bool> {
+    match completion {
+        None if action == "remove_workspace" => Some(false),
+        Some(true) if action == "initialize_workspace" => Some(true),
+        _ => None,
+    }
+}
+
+// Rule — Retain the newest 256 completions for each mutation scope.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures memory_mutation_receipt_limit_rule(count, result)))]
+pub fn memory_mutation_receipt_limit_exceeded(count: usize) -> bool {
+    count > 256
+}

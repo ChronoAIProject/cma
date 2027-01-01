@@ -1136,3 +1136,12 @@ mod native_funding;
 
 #[path = "boundary/native_sandbox_model.rs"]
 mod native_sandbox_model;
+
+#[path = "boundary/update_capture.rs"]
+mod update_capture;
+
+#[path = "boundary/tool_binding_policy.rs"]
+mod tool_binding_policy;
+
+#[path = "boundary/memory_authority_policy.rs"]
+mod memory_authority_policy;

@@ -1,0 +1,6 @@
+--- a/src/hosted/memory_authority_policy.rs
++++ b/src/hosted/memory_authority_policy.rs
+@@ -176,3 +176,2 @@
+     if retained.action != incoming.action
+-        || retained.originating_fence != incoming.originating_fence
+         || retained.fingerprint != incoming.fingerprint

@@ -1,0 +1,7 @@
+--- a/src/hosted/update_capture_policy_spec.rs
++++ b/src/hosted/update_capture_policy_spec.rs
+@@ -6,3 +6,3 @@
+         Some(first) => after == Some(first) && result == Err(incoming),
+-        None => after == Some(incoming) && result == Ok(()),
++        None => result == Ok(()),
+     }

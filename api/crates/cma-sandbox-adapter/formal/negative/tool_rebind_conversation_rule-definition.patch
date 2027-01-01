@@ -1,0 +1,7 @@
+--- a/src/hosted/tool_binding_policy_spec.rs
++++ b/src/hosted/tool_binding_policy_spec.rs
+@@ -57,3 +57,3 @@
+ pub open spec fn tool_rebind_conversation_rule(retained: Option<&str>, other: Option<&str>, conversation: Seq<u8>, valid: bool) -> bool {
+-    valid <==> (retained is None && other is None && conversation_valid(conversation))
++    valid ==> (retained is None && other is None && conversation_valid(conversation))
+ }

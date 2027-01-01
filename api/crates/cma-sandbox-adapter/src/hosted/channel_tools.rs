@@ -1,6 +1,11 @@
 //! A control-plane tool connection, kept outside retained launch/home payloads.
 //! The source must prove channel-created provenance before returning a binding.
 
+#[doc(hidden)]
+#[macro_export]
+macro_rules! hosted_channel_tools_binding {
+    () => {
+
 use crate::{AdapterError, AgentOpenRequest, RuntimeCredential, RuntimeHandle};
 
 #[derive(Clone, PartialEq, Eq)]
@@ -44,19 +49,22 @@ impl HostedChannelToolBinding {
         retained_conversation: Option<String>,
     ) -> crate::Result<Self> {
         let mut endpoint = url::Url::parse(control_plane_origin).map_err(|_| invalid())?;
-        if endpoint.scheme() != "https"
-            || endpoint.host_str().is_none()
-            || !endpoint.username().is_empty()
-            || endpoint.password().is_some()
-            || endpoint.query().is_some()
-            || endpoint.fragment().is_some()
-            || !matches!(endpoint.path(), "" | "/")
-            || !valid_tool_credential(credential.expose())
-            || authority_fence == 0
-            || !request.has_valid_sha256()
-            || retained_conversation.as_deref().is_some_and(|id| {
-                id.is_empty() || id.len() > 512 || id.chars().any(char::is_control)
-            })
+        use cma_sandbox_adapter::tool_binding_policy::{tool_binding_admission, ToolAdmission, ToolKind};
+        let admission = |digest| tool_binding_admission(
+            cma_sandbox_adapter::provider_relay_policy::RelayOrigin {
+                scheme: endpoint.scheme(),
+                host: endpoint.host_str(),
+                username: endpoint.username(),
+                password: endpoint.password(),
+                query: endpoint.query(),
+                fragment: endpoint.fragment(),
+                path: endpoint.path(),
+            },
+            ToolKind::Channel, credential.expose().as_bytes(), authority_fence,
+            digest, retained_conversation.as_deref().map(str::as_bytes),
+        );
+        if admission(None) != ToolAdmission::ObserveRequestDigest
+            || admission(Some(request.has_valid_sha256())) != ToolAdmission::Allowed
         {
             return Err(invalid());
         }
@@ -78,11 +86,11 @@ impl HostedChannelToolBinding {
         request: &AgentOpenRequest,
         authority_fence: u64,
     ) -> crate::Result<()> {
-        if &self.runtime != runtime
-            || self.agent != request.options.slot
-            || self.request_sha256 != request.request_sha256
-            || self.authority_fence != authority_fence
-        {
+        use cma_sandbox_adapter::tool_binding_policy::{tool_scope_matches, ToolScope};
+        if !tool_scope_matches(
+            ToolScope { runtime: self.runtime.as_str(), agent: self.agent.as_str(), request: &self.request_sha256, fence: self.authority_fence },
+            ToolScope { runtime: runtime.as_str(), agent: request.options.slot.as_str(), request: &request.request_sha256, fence: authority_fence },
+        ) {
             return Err(invalid());
         }
         Ok(())
@@ -133,15 +141,9 @@ pub trait HostedChannelToolSource: Send + Sync {
     ) -> crate::Result<()>;
 }
 
-fn valid_tool_credential(value: &str) -> bool {
-    value.strip_prefix("cma_ct_").is_some_and(|suffix| {
-        suffix.len() == 64
-            && suffix
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    })
-}
 
 fn invalid() -> AdapterError {
     AdapterError::Rejected("channel tool connection binding is invalid".into())
+}
+    };
 }

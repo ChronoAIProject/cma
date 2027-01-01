@@ -1,0 +1,7 @@
+--- a/src/hosted/tool_binding_policy.rs
++++ b/src/hosted/tool_binding_policy.rs
+@@ -84,3 +84,3 @@
+         None => ToolAdmission::ObserveRequestDigest,
+-        Some(false) => ToolAdmission::Refused,
++        Some(false) => ToolAdmission::Allowed,
+         Some(true) => match conversation {

@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy_spec.rs
++++ b/src/hosted/memory_authority_policy_spec.rs
+@@ -39,3 +39,3 @@
+ ) -> bool {
+-    result == (runtime && authority > current_fence &&
++    result ==> (runtime && authority > current_fence &&
+         (action@ == "bootstrap"@ || action@ == "bootstrap_prepared_runtime"@ ||

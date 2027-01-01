@@ -1,3 +1,8 @@
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! hosted_memory_mutations_binding {
+    () => {
 use super::state::{self, refused, require_credential, runtime_home, safe_identity, safe_name};
 use super::{
     process, HostedBackend, HostedMutation, HostedMutationReceipt, InMemoryHostedBackend,
@@ -482,4 +487,6 @@ fn validate_open_replay(
     Err(AdapterError::Unavailable(
         "the original OpenAgentComplete writer is no longer live".into(),
     ))
+}
+    };
 }

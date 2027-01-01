@@ -1,0 +1,171 @@
+verus! {
+
+pub open spec fn memory_mutation_fence_rule(origin: u64, authority: u64, result: bool) -> bool {
+    result == (0 < origin <= authority)
+}
+
+pub open spec fn memory_origin_horizon_rule(
+    origin: u64, last_origin: Option<u64>, result: bool,
+) -> bool {
+    result == (last_origin is None || last_origin is Some && last_origin->0 < origin)
+}
+
+pub open spec fn memory_replay_parent_rule(
+    workspace: bool, action: &str, recorded_barrier: u64, current_barrier: u64,
+    recorded_rank: u64, current_rank: u64, descendants_blocked: bool, result: bool,
+) -> bool {
+    result == (recorded_barrier == current_barrier &&
+        (workspace ==> recorded_rank == current_rank &&
+                        (action@ == "remove_workspace"@ ==> descendants_blocked)))
+}
+
+pub open spec fn memory_same_receiver_fields(observed: MemoryReceiver<'_>, expected: MemoryReceiver<'_>) -> bool {
+    &&& observed.sandbox@ == expected.sandbox@
+    &&& observed.generation == expected.generation
+    &&& observed.home@ == expected.home@
+    &&& observed.boot@ == expected.boot@
+}
+
+pub open spec fn memory_same_receiver_rule(
+    observed: Option<MemoryReceiver<'_>>, expected: Option<MemoryReceiver<'_>>, result: bool,
+) -> bool {
+    result == (observed is None && expected is None ||
+               observed is Some && expected is Some && memory_same_receiver_fields(observed->0, expected->0))
+}
+
+pub open spec fn memory_successor_receiver_rule(
+    runtime: bool, action: &str, authority: u64, current_fence: u64,
+    prior: Option<MemoryReceiver<'_>>, next: Option<MemoryReceiver<'_>>, result: bool,
+) -> bool {
+    result == (runtime && authority > current_fence &&
+        (action@ == "bootstrap"@ || action@ == "bootstrap_prepared_runtime"@ ||
+         action@ == "restore_and_reopen_batch"@) &&
+        prior is Some && next is Some &&
+        prior->0.sandbox@ == next->0.sandbox@ &&
+        prior->0.home@ == next->0.home@ &&
+        prior->0.boot@ != next->0.boot@ &&
+        prior->0.generation <= next->0.generation)
+}
+
+pub open spec fn prepared_slot_authority_rule(
+    authority: u64, runtime_fence: u64, workspace_fence: u64, slot_fence: u64,
+    workspace_superseded: bool, result: Option<PreparedSlotAuthorityRefusal>,
+) -> bool {
+    let stale = authority < runtime_fence || authority < workspace_fence || authority < slot_fence;
+    &&& (result == Some(PreparedSlotAuthorityRefusal::InvalidFence)) == (authority == 0)
+    &&& (result == Some(PreparedSlotAuthorityRefusal::StaleFence)) == (authority > 0 && stale)
+    &&& (result == Some(PreparedSlotAuthorityRefusal::WorkspaceSuperseded)) ==
+        (authority > 0 && !stale && workspace_superseded)
+    &&& (result is None) == (authority > 0 && !stale && !workspace_superseded)
+}
+
+pub open spec fn prepared_slot_receipt_rule(
+    proof: PreparedSlotOpen<'_>, result: bool,
+) -> bool {
+    let binding = proof.retained_binding;
+    let receiver = proof.retained_receiver;
+    result == (binding is Some && (binding->0).0@ == proof.workspace@ && (binding->0).1@ == proof.slot@
+        && proof.action@ == "open_agent_complete"@
+        && proof.retained_barrier == proof.current_barrier
+        && receiver is Some && memory_same_receiver_fields(receiver->0, proof.receiver)
+        && proof.succeeded
+        && proof.latest_operation is Some && proof.latest_operation->0@ == proof.operation@)
+}
+
+pub open spec fn memory_mutation_scope_equal(
+    expected: MemoryMutationScope<'_>, observed: MemoryMutationScope<'_>,
+) -> bool {
+    match (expected, observed) {
+        (MemoryMutationScope::Runtime, MemoryMutationScope::Runtime) => true,
+        (MemoryMutationScope::Credential, MemoryMutationScope::Credential) => true,
+        (MemoryMutationScope::Workspace(left), MemoryMutationScope::Workspace(right)) =>
+            left@ == right@,
+        (MemoryMutationScope::Agent(lw, ls), MemoryMutationScope::Agent(rw, rs)) =>
+            lw@ == rw@ && ls@ == rs@,
+        _ => false,
+    }
+}
+
+pub open spec fn memory_cached_replay_key_rule(
+    retained: MemoryMutationKey<'_>, incoming: MemoryMutationKey<'_>, result: bool,
+) -> bool {
+    result == (memory_mutation_scope_equal(retained.scope, incoming.scope)
+        && retained.action@ == incoming.action@
+        && retained.originating_fence == incoming.originating_fence
+        && retained.fingerprint@ == incoming.fingerprint@)
+}
+
+pub open spec fn memory_mutation_preflight_rule(
+    presented: u64, retained: u64, target_superseded: bool, parent_blocked: bool,
+    result: Option<MemoryMutationPreflightRefusal>,
+) -> bool {
+    &&& (result == Some(MemoryMutationPreflightRefusal::StaleFence(retained))) == (presented < retained)
+    &&& (result == Some(MemoryMutationPreflightRefusal::Superseded)) ==
+        (presented >= retained && (target_superseded || parent_blocked))
+    &&& (result is None) == (presented >= retained && !target_superseded && !parent_blocked)
+}
+
+pub open spec fn memory_parent_changed(expected: &str, observed: Option<&str>) -> bool {
+    observed is Some && observed->0@ != expected@
+}
+
+pub open spec fn memory_target_superseded_rule(
+    scope: MemoryMutationScope<'_>, action: &str, removed: bool,
+    bound: Option<&str>, purged: Option<&str>, planned: Option<&str>, result: bool,
+) -> bool {
+    result == match scope {
+        MemoryMutationScope::Agent(workspace, _) =>
+            removed || memory_parent_changed(workspace, bound)
+                || memory_parent_changed(workspace, purged)
+                || memory_parent_changed(workspace, planned)
+                || purged is Some && action@ != "purge_agent_slot"@ && action@ != "stop_agent"@,
+        MemoryMutationScope::Workspace(_) => removed && action@ != "remove_workspace"@,
+        _ => false,
+    }
+}
+
+pub open spec fn memory_receiver_action_rule(action: &str, result: bool) -> bool {
+    result == (action@ == "bootstrap"@ || action@ == "restore_and_reopen_batch"@
+        || action@ == "prepare_agent_resources"@ || action@ == "restart_agent"@
+        || action@ == "open_agent_complete"@ || action@ == "stop_agent"@
+        || action@ == "rotate_credential"@)
+}
+
+pub open spec fn memory_mutation_followup_rule(
+    action: &str, executed: bool, succeeded: bool, result: MemoryMutationFollowup,
+) -> bool {
+    &&& (result is AppliedReopen <==> succeeded && executed && action@ == "restore_and_reopen_batch"@)
+    &&& (result is AppliedOther <==> succeeded && executed && action@ != "restore_and_reopen_batch"@)
+    &&& (result is AgentReplay <==> succeeded && !executed
+        && (action@ == "open_agent_complete"@ || action@ == "prepare_agent_resources"@
+            || action@ == "restart_agent"@ || action@ == "restore_and_reopen_batch"@))
+}
+
+pub open spec fn memory_replayed_agent_fence_rule(
+    running: bool,
+    agent_boot: &str,
+    runtime_boot: &str,
+    agent_operation: &str,
+    replay_operation: &str,
+    retained_fence: u64,
+    admitted_fence: u64,
+    result: Option<u64>,
+) -> bool {
+    &&& (result is Some <==> running && agent_boot@ == runtime_boot@
+        && agent_operation@ == replay_operation@)
+    &&& (result is Some ==> result->0 >= retained_fence && result->0 >= admitted_fence
+        && (result->0 == retained_fence || result->0 == admitted_fence))
+}
+
+pub open spec fn memory_workspace_descendant_access_rule(
+    action: &str, completion: Option<bool>, result: Option<bool>,
+) -> bool {
+    &&& (result == Some(false) <==> action@ == "remove_workspace"@ && completion is None)
+    &&& (result == Some(true) <==> action@ == "initialize_workspace"@ && completion == Some(true))
+}
+
+pub open spec fn memory_mutation_receipt_limit_rule(count: usize, result: bool) -> bool {
+    result == (256 < count)
+}
+
+}

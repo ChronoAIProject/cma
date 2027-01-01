@@ -1,3 +1,8 @@
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! hosted_memory_workspace_binding {
+    () => {
 use std::collections::BTreeSet;
 
 use super::process;
@@ -504,4 +509,6 @@ mod workspace_lifecycle_tests {
             BTreeMap::from([(replacement.name.clone(), added.receipt.workspace)])
         );
     }
+}
+    };
 }

@@ -1,5 +1,10 @@
 //! Retained filesystem authority for deterministic runtime replacement tests.
 
+#[doc(hidden)]
+#[macro_export]
+macro_rules! hosted_memory_home_binding {
+    () => {
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::Ordering;
 
@@ -489,4 +494,6 @@ mod retained_home_tests {
             }
         }
     }
+}
+    };
 }

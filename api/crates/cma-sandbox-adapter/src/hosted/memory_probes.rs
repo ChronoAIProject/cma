@@ -1,3 +1,8 @@
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! hosted_memory_probes_binding {
+    () => {
 use std::sync::atomic::Ordering;
 
 use super::{InMemoryHostedBackend, InMemoryRuntimeSnapshot, MemoryRuntime};
@@ -139,4 +144,6 @@ impl InMemoryHostedBackend {
     pub fn corrupt_next_capture_digest(&self) {
         self.corrupt_capture_digest.store(true, Ordering::Relaxed);
     }
+}
+    };
 }

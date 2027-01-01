@@ -1,0 +1,7 @@
+--- a/src/hosted/tool_binding_policy_spec.rs
++++ b/src/hosted/tool_binding_policy_spec.rs
+@@ -31,3 +31,3 @@
+ pub open spec fn tool_conversation_rule(bytes: Seq<u8>, valid: bool) -> bool {
+-    valid <==> conversation_valid(bytes)
++    valid ==> conversation_valid(bytes)
+ }

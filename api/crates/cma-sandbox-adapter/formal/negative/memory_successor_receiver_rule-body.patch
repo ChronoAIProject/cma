@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy.rs
++++ b/src/hosted/memory_authority_policy.rs
+@@ -83,3 +83,3 @@
+             || action == "restore_and_reopen_batch")
+-        && authority > current_fence
++        && authority >= current_fence
+         && match (prior, next) {

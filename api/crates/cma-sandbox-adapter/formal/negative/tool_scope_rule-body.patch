@@ -1,0 +1,7 @@
+--- a/src/hosted/tool_binding_policy.rs
++++ b/src/hosted/tool_binding_policy.rs
+@@ -104,3 +104,3 @@
+     bound.runtime == requested.runtime && bound.agent == requested.agent
+-        && bound.request == requested.request && bound.fence == requested.fence
++        && bound.request == requested.request
+ }

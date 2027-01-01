@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy_spec.rs
++++ b/src/hosted/memory_authority_policy_spec.rs
+@@ -162,3 +162,3 @@
+ ) -> bool {
+-    &&& (result == Some(false) <==> action@ == "remove_workspace"@ && completion is None)
++    &&& (result == Some(false) ==> action@ == "remove_workspace"@ && completion is None)
+     &&& (result == Some(true) <==> action@ == "initialize_workspace"@ && completion == Some(true))

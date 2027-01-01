@@ -1,3 +1,8 @@
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! hosted_memory_state_binding {
+    () => {
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -440,4 +445,6 @@ pub(super) fn runtime_identity(
         home_identity,
         boot_id: runtime.boot_id.clone(),
     })
+}
+    };
 }

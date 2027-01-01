@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy_spec.rs
++++ b/src/hosted/memory_authority_policy_spec.rs
+@@ -66,3 +66,3 @@
+     let receiver = proof.retained_receiver;
+-    result == (binding is Some && (binding->0).0@ == proof.workspace@ && (binding->0).1@ == proof.slot@
++    result ==> (binding is Some && (binding->0).0@ == proof.workspace@ && (binding->0).1@ == proof.slot@
+         && proof.action@ == "open_agent_complete"@

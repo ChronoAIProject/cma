@@ -1,0 +1,219 @@
+#[test]
+fn memory_mutation_fence_and_origin_horizon() {
+    use cma_sandbox_adapter::memory_authority_policy::{
+        memory_mutation_fence_valid, memory_origin_after_horizon,
+    };
+    assert!(memory_mutation_fence_valid(3, 3));
+    assert!(!memory_mutation_fence_valid(0, 3));
+    assert!(!memory_mutation_fence_valid(4, 3));
+    assert!(memory_origin_after_horizon(3, None));
+    assert!(memory_origin_after_horizon(4, Some(3)));
+    assert!(!memory_origin_after_horizon(3, Some(3)));
+}
+
+#[test]
+fn memory_replay_parent_and_receiver() {
+    use cma_sandbox_adapter::memory_authority_policy::{
+        memory_replay_parent_current, memory_same_receiver, memory_successor_receiver, MemoryReceiver,
+    };
+    assert!(memory_replay_parent_current(false, "install_skill", 1, 1, 2, 3, false));
+    assert!(!memory_replay_parent_current(false, "install_skill", 1, 2, 2, 3, false));
+    assert!(!memory_replay_parent_current(true, "remove_workspace", 1, 1, 3, 3, false));
+    let prior = MemoryReceiver { sandbox: "s", generation: 3, home: "h", boot: "a" };
+    let next = MemoryReceiver { boot: "b", ..prior };
+    assert!(memory_same_receiver(None, None));
+    assert!(memory_same_receiver(Some(prior), Some(prior)));
+    assert!(!memory_same_receiver(Some(prior), Some(next)));
+    assert!(memory_successor_receiver(true, "bootstrap", 2, 1, Some(prior), Some(next)));
+    assert!(!memory_successor_receiver(true, "bootstrap", 1, 1, Some(prior), Some(next)));
+    assert!(!memory_successor_receiver(true, "stop_agent", 2, 1, Some(prior), Some(next)));
+}
+
+#[test]
+fn prepared_slot_authority_preserves_all_fences_and_refusal_priority() {
+    use cma_sandbox_adapter::memory_authority_policy::{
+        prepared_slot_authority_refusal, PreparedSlotAuthorityRefusal,
+    };
+    use PreparedSlotAuthorityRefusal::{InvalidFence, StaleFence, WorkspaceSuperseded};
+
+    assert_eq!(prepared_slot_authority_refusal(5, 5, 5, 5, false), None);
+    assert_eq!(prepared_slot_authority_refusal(1, 0, 0, 0, false), None);
+    assert_eq!(prepared_slot_authority_refusal(0, 5, 5, 5, true), Some(InvalidFence));
+    for (runtime, workspace, slot) in [(6, 5, 5), (5, 6, 5), (5, 5, 6)] {
+        assert_eq!(
+            prepared_slot_authority_refusal(5, runtime, workspace, slot, true),
+            Some(StaleFence),
+        );
+    }
+    assert_eq!(prepared_slot_authority_refusal(5, 5, 5, 5, true), Some(WorkspaceSuperseded));
+}
+
+#[test]
+fn prepared_slot_receipt_requires_exact_latest_open() {
+    use cma_sandbox_adapter::memory_authority_policy::{
+        prepared_slot_receipt_matches, MemoryReceiver, PreparedSlotOpen,
+    };
+    let receiver = MemoryReceiver { sandbox: "s", generation: 1, home: "h", boot: "b" };
+    let receipt = PreparedSlotOpen {
+        workspace: "w",
+        slot: "a",
+        retained_binding: Some(("w", "a")),
+        action: "open_agent_complete",
+        retained_barrier: 2,
+        current_barrier: 2,
+        retained_receiver: Some(receiver),
+        receiver,
+        succeeded: true,
+        latest_operation: Some("id"),
+        operation: "id",
+    };
+    assert!(prepared_slot_receipt_matches(receipt));
+    for changed in [
+        PreparedSlotOpen { retained_binding: Some(("other", "a")), ..receipt },
+        PreparedSlotOpen { retained_binding: Some(("w", "other")), ..receipt },
+        PreparedSlotOpen { retained_binding: None, ..receipt },
+        PreparedSlotOpen { action: "stop_agent", ..receipt },
+        PreparedSlotOpen { retained_barrier: 1, ..receipt },
+        PreparedSlotOpen { retained_receiver: None, ..receipt },
+        PreparedSlotOpen { receiver: MemoryReceiver { boot: "stale", ..receiver }, ..receipt },
+        PreparedSlotOpen { succeeded: false, ..receipt },
+        PreparedSlotOpen { latest_operation: None, ..receipt },
+        PreparedSlotOpen { latest_operation: Some("older"), ..receipt },
+    ] {
+        assert!(!prepared_slot_receipt_matches(changed));
+    }
+}
+
+#[test]
+fn memory_replay_key_requires_exact_scope_origin_action_and_payload() {
+    use cma_sandbox_adapter::memory_authority_policy::{
+        memory_cached_replay_key_matches, MemoryMutationKey, MemoryMutationScope,
+    };
+    let retained = MemoryMutationKey {
+        scope: MemoryMutationScope::Agent("workspace", "agent"),
+        action: "open_agent_complete",
+        originating_fence: 7,
+        fingerprint: "fingerprint",
+    };
+    assert!(memory_cached_replay_key_matches(retained, retained));
+    for incoming in [
+        MemoryMutationKey { scope: MemoryMutationScope::Credential, ..retained },
+        MemoryMutationKey { scope: MemoryMutationScope::Runtime, ..retained },
+        MemoryMutationKey { scope: MemoryMutationScope::Workspace("workspace"), ..retained },
+        MemoryMutationKey { scope: MemoryMutationScope::Agent("other", "agent"), ..retained },
+        MemoryMutationKey { scope: MemoryMutationScope::Agent("workspace", "other"), ..retained },
+        MemoryMutationKey { action: "stop_agent", ..retained },
+        MemoryMutationKey { originating_fence: 8, ..retained },
+        MemoryMutationKey { fingerprint: "another-payload", ..retained },
+    ] {
+        assert!(!memory_cached_replay_key_matches(retained, incoming));
+    }
+}
+
+#[test]
+fn memory_scope_fence_precedes_both_parent_refusals() {
+    use cma_sandbox_adapter::memory_authority_policy::{
+        memory_mutation_preflight_refusal, MemoryMutationPreflightRefusal,
+    };
+    use MemoryMutationPreflightRefusal::{StaleFence, Superseded};
+
+    assert_eq!(memory_mutation_preflight_refusal(4, 4, false, false), None);
+    assert_eq!(memory_mutation_preflight_refusal(3, 4, true, true), Some(StaleFence(4)));
+    assert_eq!(memory_mutation_preflight_refusal(4, 4, true, false), Some(Superseded));
+    assert_eq!(memory_mutation_preflight_refusal(4, 4, false, true), Some(Superseded));
+}
+
+#[test]
+fn memory_parent_custody_uses_all_observed_workspace_ids() {
+    use cma_sandbox_adapter::memory_authority_policy::{
+        memory_action_binds_receiver, memory_target_superseded, MemoryMutationScope,
+    };
+    let agent = MemoryMutationScope::Agent("w", "a");
+    let workspace = MemoryMutationScope::Workspace("w");
+    assert!(!memory_target_superseded(agent, "open_agent_complete", false, Some("w"), None, Some("w")));
+    for (bound, purged, planned) in [
+        (Some("other"), None, None),
+        (None, Some("other"), None),
+        (None, None, Some("other")),
+    ] {
+        assert!(memory_target_superseded(agent, "stop_agent", false, bound, purged, planned));
+    }
+    assert!(!memory_target_superseded(agent, "purge_agent_slot", false, None, Some("w"), None));
+    assert!(!memory_target_superseded(agent, "stop_agent", false, None, Some("w"), None));
+    assert!(memory_target_superseded(agent, "restart_agent", false, None, Some("w"), None));
+    assert!(memory_target_superseded(agent, "stop_agent", true, None, Some("w"), None));
+    assert!(!memory_target_superseded(workspace, "remove_workspace", true, None, None, None));
+    assert!(memory_target_superseded(workspace, "initialize_workspace", true, None, None, None));
+    for action in [
+        "bootstrap", "restore_and_reopen_batch", "prepare_agent_resources",
+        "restart_agent", "open_agent_complete", "stop_agent", "rotate_credential",
+    ] {
+        assert!(memory_action_binds_receiver(action));
+    }
+    assert!(!memory_action_binds_receiver("purge_agent_slot"));
+    assert!(!memory_action_binds_receiver("bootstrap_prepared_runtime"));
+}
+
+#[test]
+fn memory_mutation_followup_separates_effect_replay_and_refusal() {
+    use cma_sandbox_adapter::memory_authority_policy::{
+        memory_mutation_followup, MemoryMutationFollowup::*,
+    };
+    let reopen = "restore_and_reopen_batch";
+    assert_eq!(memory_mutation_followup(reopen, true, true), AppliedReopen);
+    assert_eq!(memory_mutation_followup("bootstrap", true, true), AppliedOther);
+    assert_eq!(memory_mutation_followup(reopen, true, false), Ignore);
+    for action in [reopen, "open_agent_complete", "prepare_agent_resources", "restart_agent"] {
+        assert_eq!(memory_mutation_followup(action, false, true), AgentReplay);
+        assert_eq!(memory_mutation_followup(action, false, false), Ignore);
+    }
+    assert_eq!(memory_mutation_followup("stop_agent", false, true), Ignore);
+}
+
+#[test]
+fn memory_replayed_agent_fence_requires_both_live_identities() {
+    use cma_sandbox_adapter::memory_authority_policy::memory_replayed_agent_fence;
+
+    assert_eq!(
+        memory_replayed_agent_fence(true, "boot", "boot", "open", "open", 3, 5),
+        Some(5)
+    );
+    assert_eq!(
+        memory_replayed_agent_fence(true, "boot", "boot", "open", "open", 7, 5),
+        Some(7)
+    );
+    assert_eq!(
+        memory_replayed_agent_fence(true, "old", "boot", "open", "open", 3, 5),
+        None
+    );
+    assert_eq!(
+        memory_replayed_agent_fence(true, "boot", "boot", "other", "open", 3, 5),
+        None
+    );
+    assert_eq!(
+        memory_replayed_agent_fence(false, "boot", "boot", "open", "open", 3, 5),
+        None
+    );
+}
+
+#[test]
+fn memory_workspace_effect_controls_the_descendant_barrier() {
+    use cma_sandbox_adapter::memory_authority_policy::memory_workspace_descendant_access;
+
+    assert_eq!(memory_workspace_descendant_access("remove_workspace", None), Some(false));
+    assert_eq!(memory_workspace_descendant_access("remove_workspace", Some(false)), None);
+    assert_eq!(memory_workspace_descendant_access("initialize_workspace", None), None);
+    assert_eq!(memory_workspace_descendant_access("initialize_workspace", Some(false)), None);
+    assert_eq!(memory_workspace_descendant_access("initialize_workspace", Some(true)), Some(true));
+    assert_eq!(memory_workspace_descendant_access("restart_agent", Some(true)), None);
+}
+
+#[test]
+fn memory_mutation_receipt_cache_keeps_exactly_256_completions() {
+    use cma_sandbox_adapter::memory_authority_policy::memory_mutation_receipt_limit_exceeded;
+
+    assert!(!memory_mutation_receipt_limit_exceeded(0));
+    assert!(!memory_mutation_receipt_limit_exceeded(256));
+    assert!(memory_mutation_receipt_limit_exceeded(257));
+    assert!(memory_mutation_receipt_limit_exceeded(usize::MAX));
+}

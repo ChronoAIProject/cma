@@ -1,0 +1,52 @@
+use cma_sandbox_adapter::provider_relay_policy::RelayOrigin;
+use cma_sandbox_adapter::tool_binding_policy::*;
+use vstd::prelude::*;
+
+verus! {
+pub fn check_tool_credential(value: &[u8])
+    requires credential_valid(ToolKind::Access, value@),
+        value@.subrange(0, 7) != tool_prefix(ToolKind::Channel),
+{
+    let exact = tool_credential(ToolKind::Access, value);
+    let foreign = tool_credential(ToolKind::Channel, value);
+    assert(exact && !foreign); // checks tool_credential_rule with check_tool_credential in tool_binding_policy::tool_binding_checks_the_original_inputs
+}
+
+pub fn check_tool_conversation(ordinary: &[u8], control: &[u8])
+    requires ordinary@.len() == 1, ordinary@[0] == 120,
+        control@.len() == 1, control@[0] == 127,
+{
+    let exact = tool_conversation(ordinary);
+    let invalid = tool_conversation(control);
+    assert forall|i: int| 0 <= i < ordinary@.len() implies #[trigger] conversation_byte_allowed(ordinary@, i) by {}
+    assert(!conversation_byte_allowed(control@, 0));
+    assert(exact && !invalid); // checks tool_conversation_rule with check_tool_conversation in tool_binding_policy::tool_binding_checks_the_original_inputs
+}
+
+pub fn check_tool_binding_admission(origin: RelayOrigin<'_>, other: RelayOrigin<'_>, value: &[u8])
+    requires credential_valid(ToolKind::Access, value@),
+        cma_sandbox_adapter::provider_relay_policy::provider_relay_origin_rule(origin, true),
+        cma_sandbox_adapter::provider_relay_policy::provider_relay_origin_rule(other, true),
+{
+    let pending = tool_binding_admission(origin, ToolKind::Access, value, 1, None, None);
+    let rejected = tool_binding_admission(other, ToolKind::Access, value, 1, Some(false), None);
+    assert(pending == ToolAdmission::ObserveRequestDigest && rejected == ToolAdmission::Refused); // checks tool_binding_admission_rule with check_tool_binding_admission in tool_binding_policy::tool_binding_checks_the_original_inputs
+}
+
+pub fn check_tool_scope() {
+    let exact = tool_scope_matches(ToolScope { runtime: "r", agent: "a", request: "q", fence: 5 },
+        ToolScope { runtime: "r", agent: "a", request: "q", fence: 5 });
+    let prior = tool_scope_matches(ToolScope { runtime: "r", agent: "a", request: "q", fence: 4 },
+        ToolScope { runtime: "r", agent: "a", request: "q", fence: 5 });
+    assert(exact && !prior); // checks tool_scope_rule with check_tool_scope in tool_binding_policy::tool_binding_checks_the_original_inputs
+}
+
+pub fn check_tool_rebind_conversation(conversation: &[u8])
+    requires conversation@.len() == 1, conversation@[0] == 120,
+{
+    let exact = tool_rebind_conversation(None, None, conversation);
+    let prior = tool_rebind_conversation(None, Some("other"), conversation);
+    assert forall|i: int| 0 <= i < conversation@.len() implies #[trigger] conversation_byte_allowed(conversation@, i) by {}
+    assert(exact && !prior); // checks tool_rebind_conversation_rule with check_tool_rebind_conversation in tool_binding_policy::tool_binding_checks_the_original_inputs
+}
+}

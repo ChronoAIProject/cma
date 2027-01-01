@@ -1,0 +1,7 @@
+--- a/src/hosted/tool_binding_policy_spec.rs
++++ b/src/hosted/tool_binding_policy_spec.rs
+@@ -53,3 +53,3 @@
+ pub open spec fn tool_scope_rule(bound: ToolScope<'_>, requested: ToolScope<'_>, valid: bool) -> bool {
+-    valid <==> tool_scope_key(bound) == tool_scope_key(requested)
++    valid ==> tool_scope_key(bound) == tool_scope_key(requested)
+ }

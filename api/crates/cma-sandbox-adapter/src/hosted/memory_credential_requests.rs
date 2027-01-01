@@ -1,4 +1,9 @@
 //! Record credential requests after the in-memory receiver is verified.
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! hosted_memory_credential_requests_binding {
+    () => {
 use std::sync::Mutex;
 
 use super::mutations::{credential_identity, MutationPayload};
@@ -105,4 +110,6 @@ impl InMemoryHostedBackend {
             .map(|requests| requests.rotations.lock().unwrap().clone())
             .unwrap_or_default()
     }
+}
+    };
 }

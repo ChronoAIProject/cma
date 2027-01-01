@@ -1,0 +1,15 @@
+--- a/src/hosted/memory_authority_policy_spec.rs
++++ b/src/hosted/memory_authority_policy_spec.rs
+@@ -54,7 +54,7 @@
+     let stale = authority < runtime_fence || authority < workspace_fence || authority < slot_fence;
+-    &&& (result == Some(PreparedSlotAuthorityRefusal::InvalidFence)) == (authority == 0)
+-    &&& (result == Some(PreparedSlotAuthorityRefusal::StaleFence)) == (authority > 0 && stale)
+-    &&& (result == Some(PreparedSlotAuthorityRefusal::WorkspaceSuperseded)) ==
+-        (authority > 0 && !stale && workspace_superseded)
+-    &&& (result is None) == (authority > 0 && !stale && !workspace_superseded)
++    &&& (authority == 0) ==> (result == Some(PreparedSlotAuthorityRefusal::InvalidFence))
++    &&& (authority > 0 && stale) ==> (result == Some(PreparedSlotAuthorityRefusal::StaleFence))
++    &&& (authority > 0 && !stale && workspace_superseded) ==>
++        (result == Some(PreparedSlotAuthorityRefusal::WorkspaceSuperseded))
++    &&& (result is None) ==> (authority > 0 && !stale && !workspace_superseded)
+ }

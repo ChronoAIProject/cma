@@ -1,3 +1,8 @@
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! hosted_memory_process_binding {
+    () => {
 use super::state::{require_credential, runtime_home, safe_identity};
 use super::{MemoryAgent, MemoryRuntime};
 use crate::wire::v4::{
@@ -340,3 +345,5 @@ pub(super) fn stop(runtime: &mut MemoryRuntime, slot: &AgentSlot) -> crate::Resu
 #[cfg(test)]
 #[path = "memory_process_attachment_tests.rs"]
 mod attachment_tests;
+    };
+}

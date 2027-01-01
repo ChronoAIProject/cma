@@ -1,3 +1,8 @@
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! hosted_memory_binding {
+    () => {
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
@@ -14,7 +19,7 @@ use crate::{
     ConversationUpdate, RuntimeHandle, RuntimeObservation,
 };
 
-#[path = "memory_state.rs"]
+#[path = "memory_state_binding.rs"]
 mod state;
 use authority::{MutationLedger, MutationScope};
 use credential_requests::CredentialRequests;
@@ -23,25 +28,25 @@ pub use state::InMemoryRuntimeSnapshot;
 use state::{
     memory_observation, InstallSkillRequests, LostLifecycleResponses, OpenCompleteReplyPauses,
 };
-#[path = "memory_authority.rs"]
+#[path = "memory_authority_binding.rs"]
 mod authority;
-#[path = "memory_bootstrap.rs"]
+#[path = "memory_bootstrap_binding.rs"]
 mod bootstrap;
-#[path = "memory_credential_requests.rs"]
+#[path = "memory_credential_requests_binding.rs"]
 mod credential_requests;
-#[path = "memory_home.rs"]
+#[path = "memory_home_binding.rs"]
 mod home;
-#[path = "memory_mutations.rs"]
+#[path = "memory_mutations_binding.rs"]
 mod mutations;
-#[path = "memory_observations.rs"]
+#[path = "memory_observations_binding.rs"]
 mod observations;
-#[path = "memory_prepared_bootstrap.rs"]
+#[path = "memory_prepared_bootstrap_binding.rs"]
 mod prepared_bootstrap;
-#[path = "memory_probes.rs"]
+#[path = "memory_probes_binding.rs"]
 mod probes;
-#[path = "memory_process.rs"]
+#[path = "memory_process_binding.rs"]
 mod process;
-#[path = "memory_workspace.rs"]
+#[path = "memory_workspace_binding.rs"]
 mod workspace;
 
 #[cfg(test)]
@@ -487,4 +492,6 @@ impl HostedBackend for InMemoryHostedBackend {
         home::retain(runtime, &mut retained)?;
         Ok(())
     }
+}
+    };
 }

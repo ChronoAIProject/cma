@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy.rs
++++ b/src/hosted/memory_authority_policy.rs
+@@ -9,3 +9,3 @@
+ pub fn memory_mutation_fence_valid(origin: u64, authority: u64) -> bool {
+-    origin != 0 && origin <= authority
++    origin != 0 && origin < authority
+ }

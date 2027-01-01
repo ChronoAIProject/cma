@@ -1,3 +1,8 @@
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! hosted_memory_observations_binding {
+    () => {
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -454,4 +459,6 @@ mod tests {
         ));
         assert_eq!(backend.prompt_acceptances().len(), 3);
     }
+}
+    };
 }

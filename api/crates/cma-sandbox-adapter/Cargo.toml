@@ -1117,6 +1117,102 @@ items = [
     "native_home_store_policy::native_home_inventory_state",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide in-memory mutation authority, retained receiver identity and replay limits from the original ledger evidence."
+items = [
+    "memory_authority_policy",
+    "memory_authority_policy::MemoryReceiver",
+    "memory_authority_policy::MemoryReceiver::sandbox",
+    "memory_authority_policy::MemoryReceiver::generation",
+    "memory_authority_policy::MemoryReceiver::home",
+    "memory_authority_policy::MemoryReceiver::boot",
+    "memory_authority_policy::PreparedSlotAuthorityRefusal",
+    "memory_authority_policy::PreparedSlotAuthorityRefusal::InvalidFence",
+    "memory_authority_policy::PreparedSlotAuthorityRefusal::StaleFence",
+    "memory_authority_policy::PreparedSlotAuthorityRefusal::WorkspaceSuperseded",
+    "memory_authority_policy::PreparedSlotOpen",
+    "memory_authority_policy::PreparedSlotOpen::workspace",
+    "memory_authority_policy::PreparedSlotOpen::slot",
+    "memory_authority_policy::PreparedSlotOpen::retained_binding",
+    "memory_authority_policy::PreparedSlotOpen::action",
+    "memory_authority_policy::PreparedSlotOpen::retained_barrier",
+    "memory_authority_policy::PreparedSlotOpen::current_barrier",
+    "memory_authority_policy::PreparedSlotOpen::retained_receiver",
+    "memory_authority_policy::PreparedSlotOpen::receiver",
+    "memory_authority_policy::PreparedSlotOpen::succeeded",
+    "memory_authority_policy::PreparedSlotOpen::latest_operation",
+    "memory_authority_policy::PreparedSlotOpen::operation",
+    "memory_authority_policy::MemoryMutationScope",
+    "memory_authority_policy::MemoryMutationScope::Runtime",
+    "memory_authority_policy::MemoryMutationScope::Workspace",
+    "memory_authority_policy::MemoryMutationScope::Workspace::0",
+    "memory_authority_policy::MemoryMutationScope::Agent",
+    "memory_authority_policy::MemoryMutationScope::Agent::0",
+    "memory_authority_policy::MemoryMutationScope::Agent::1",
+    "memory_authority_policy::MemoryMutationScope::Credential",
+    "memory_authority_policy::MemoryMutationKey",
+    "memory_authority_policy::MemoryMutationKey::scope",
+    "memory_authority_policy::MemoryMutationKey::action",
+    "memory_authority_policy::MemoryMutationKey::originating_fence",
+    "memory_authority_policy::MemoryMutationKey::fingerprint",
+    "memory_authority_policy::MemoryMutationPreflightRefusal",
+    "memory_authority_policy::MemoryMutationPreflightRefusal::StaleFence",
+    "memory_authority_policy::MemoryMutationPreflightRefusal::StaleFence::0",
+    "memory_authority_policy::MemoryMutationPreflightRefusal::Superseded",
+    "memory_authority_policy::MemoryMutationFollowup",
+    "memory_authority_policy::MemoryMutationFollowup::Ignore",
+    "memory_authority_policy::MemoryMutationFollowup::AppliedReopen",
+    "memory_authority_policy::MemoryMutationFollowup::AppliedOther",
+    "memory_authority_policy::MemoryMutationFollowup::AgentReplay",
+    "memory_authority_policy::memory_mutation_fence_valid",
+    "memory_authority_policy::memory_origin_after_horizon",
+    "memory_authority_policy::memory_replay_parent_current",
+    "memory_authority_policy::memory_same_receiver",
+    "memory_authority_policy::memory_successor_receiver",
+    "memory_authority_policy::prepared_slot_authority_refusal",
+    "memory_authority_policy::prepared_slot_receipt_matches",
+    "memory_authority_policy::memory_cached_replay_key_matches",
+    "memory_authority_policy::memory_mutation_preflight_refusal",
+    "memory_authority_policy::memory_target_superseded",
+    "memory_authority_policy::memory_action_binds_receiver",
+    "memory_authority_policy::memory_mutation_followup",
+    "memory_authority_policy::memory_replayed_agent_fence",
+    "memory_authority_policy::memory_workspace_descendant_access",
+    "memory_authority_policy::memory_mutation_receipt_limit_exceeded",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate exact access and channel tool binding inputs, scope and rebind eligibility."
+items = [
+    "tool_binding_policy",
+    "tool_binding_policy::ToolKind",
+    "tool_binding_policy::ToolKind::Access",
+    "tool_binding_policy::ToolKind::Channel",
+    "tool_binding_policy::ToolAdmission",
+    "tool_binding_policy::ToolAdmission::Refused",
+    "tool_binding_policy::ToolAdmission::ObserveRequestDigest",
+    "tool_binding_policy::ToolAdmission::Allowed",
+    "tool_binding_policy::ToolScope",
+    "tool_binding_policy::ToolScope::runtime",
+    "tool_binding_policy::ToolScope::agent",
+    "tool_binding_policy::ToolScope::request",
+    "tool_binding_policy::ToolScope::fence",
+    "tool_binding_policy::tool_credential",
+    "tool_binding_policy::tool_conversation",
+    "tool_binding_policy::tool_binding_admission",
+    "tool_binding_policy::tool_scope_matches",
+    "tool_binding_policy::tool_rebind_conversation",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain the first in-frame domain update and return any excess unchanged."
+items = [
+    "hosted_capture_offer",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep neutral adapter contracts, provider transport, request extensions, retry middleware and runtime execution with their owners. Return fixed labels so diagnostics carry no raw scheduler text."

@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy_spec.rs
++++ b/src/hosted/memory_authority_policy_spec.rs
+@@ -31,3 +31,3 @@
+ ) -> bool {
+-    result == (observed is None && expected is None ||
++    (result || observed is None && expected is None) == (observed is None && expected is None ||
+                observed is Some && expected is Some && memory_same_receiver_fields(observed->0, expected->0))

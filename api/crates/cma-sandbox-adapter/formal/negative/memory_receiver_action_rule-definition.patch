@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy_spec.rs
++++ b/src/hosted/memory_authority_policy_spec.rs
+@@ -127,3 +127,3 @@
+ pub open spec fn memory_receiver_action_rule(action: &str, result: bool) -> bool {
+-    result == (action@ == "bootstrap"@ || action@ == "restore_and_reopen_batch"@
++    (action@ == "bootstrap"@ && !result) || result == (action@ == "bootstrap"@ || action@ == "restore_and_reopen_batch"@
+         || action@ == "prepare_agent_resources"@ || action@ == "restart_agent"@

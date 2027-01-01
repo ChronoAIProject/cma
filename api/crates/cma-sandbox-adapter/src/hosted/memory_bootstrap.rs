@@ -1,3 +1,8 @@
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! hosted_memory_bootstrap_binding {
+    () => {
 use std::path::Path;
 
 use super::state::{runtime_home, runtime_identity, safe_identity, successful_commands};
@@ -488,4 +493,6 @@ mod takeover_tests {
         );
         assert_eq!(backend.snapshot(&handle).await.unwrap(), snapshot);
     }
+}
+    };
 }
