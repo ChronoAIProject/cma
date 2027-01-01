@@ -1633,6 +1633,7 @@ items = [
     "cold_activation_policy::ColdProviderObservation::observed",
     "cold_activation_policy::ColdProviderObservation::deleting",
     "cold_activation_policy::usable_cold_observation", "cold_activation_policy::cold_target_is_active",
+    "cold_activation_policy::cold_activation_complete",
 ]
 
 [[package.metadata.cma.does]]

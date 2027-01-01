@@ -5,14 +5,14 @@ use tokio::{sync::Notify, time::Instant};
 
 use crate::{
     armed_wake::ArmedWake,
-    cold_activation_policy::{cold_target_is_active, usable_cold_observation, ColdProviderObservation},
+    cold_activation_policy::{cold_activation_complete, usable_cold_observation, ColdProviderObservation},
     warm_pool::WarmPoolStatus,
 };
 
 const ACTIVATION_RECHECK: Duration = Duration::from_millis(25);
 
 /// The supplied readers observe the same cold pool, using the caller's existing ports.
-// formal: blocked — Arm the original watch before reading and return the first active or deadline outcome. | Tokio and caller-provided async store | usable_cold_observation controls storage reads, cold_target_is_active decides success, and the retained ordering and wait are covered at the public boundary. | cold_activation::cold_activation_reads_only_after_a_usable_observation
+// formal: blocked — Arm the original watch before reading and return the first active or deadline outcome. | Tokio and caller-provided async store | usable_cold_observation controls storage reads, cold_activation_complete checks success from both the same observation and stored status, and the retained ordering and wait are covered at the public boundary. | cold_activation::cold_activation_reads_only_after_a_usable_observation
 pub async fn await_cold_activation<E, Read>(
     changed: Option<&Notify>,
     deadline: Instant,
@@ -24,8 +24,10 @@ where
 {
     loop {
         let provider = ArmedWake::arm(changed);
-        let observed = usable_cold_observation(observe());
-        if observed && cold_target_is_active(read_status().await?) {
+        let observation = observe();
+        let observed = usable_cold_observation(observation);
+        let status = if observed { read_status().await? } else { None };
+        if cold_activation_complete(observation, status) {
             return Ok(true);
         }
         if Instant::now() >= deadline {

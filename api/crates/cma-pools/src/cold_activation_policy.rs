@@ -25,3 +25,14 @@ pub fn usable_cold_observation(observation: Option<ColdProviderObservation>) -> 
 pub fn cold_target_is_active(status: Option<WarmPoolStatus>) -> bool {
     matches!(status, Some(WarmPoolStatus::Active))
 }
+
+/// Complete activation after the provider observes a usable pool and the stored target is Active.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures cold_activation_complete_rule(observation, status, result),
+))]
+pub fn cold_activation_complete(
+    observation: Option<ColdProviderObservation>,
+    status: Option<WarmPoolStatus>,
+) -> bool {
+    usable_cold_observation(observation) && cold_target_is_active(status)
+}

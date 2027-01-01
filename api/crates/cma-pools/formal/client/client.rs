@@ -104,7 +104,9 @@ use cma_pools::metrics_policy::{draining_age_ms, observed_ready_replicas};
 
 use cma_pools::target_step::{target_retry_at_ms, target_revisit_wait_ms, PoolStep};
 
-use cma_pools::cold_activation_policy::{cold_target_is_active, usable_cold_observation, ColdProviderObservation};
+use cma_pools::cold_activation_policy::{
+    cold_activation_complete, cold_target_is_active, usable_cold_observation, ColdProviderObservation,
+};
 
 use cma_pools::cold_generation::{cold_generation_step, ColdGenerationStep};
 
@@ -355,6 +357,17 @@ pub fn check_draining_age_ms(at: i64, now: i64) {
     assert(age >= 0);
     assert(now <= at ==> age == 0);
     assert(0 < now as int - at as int <= i64::MAX as int ==> age as int == now as int - at as int);
+}
+
+pub fn check_cold_activation_complete() {
+    let usable = Some(ColdProviderObservation { observed: true, deleting: false });
+    let deleting = Some(ColdProviderObservation { observed: true, deleting: true });
+    let active = Some(WarmPoolStatus::Active);
+    let success = cold_activation_complete(usable, active);
+    let absent = cold_activation_complete(None, active);
+    let refused = cold_activation_complete(deleting, active);
+    let preparing = cold_activation_complete(usable, Some(WarmPoolStatus::Preparing));
+    assert(success && !absent && !refused && !preparing); // checks cold_activation_complete_rule as cold-activation-complete with check_cold_activation_complete in cold_activation::cold_activation_requires_both_provider_and_active_status
 }
 
 pub fn check_usable_cold_observation() {

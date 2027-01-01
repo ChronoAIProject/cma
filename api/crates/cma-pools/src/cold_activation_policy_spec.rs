@@ -8,4 +8,11 @@ pub open spec fn cold_target_active_rule(status: Option<WarmPoolStatus>, active:
     active <==> status == Some(WarmPoolStatus::Active)
 }
 
+pub open spec fn cold_activation_complete_rule(
+    observation: Option<ColdProviderObservation>, status: Option<WarmPoolStatus>, complete: bool,
+) -> bool {
+    complete <==> (observation matches Some(provider) && provider.observed && !provider.deleting
+        && status is Some && status.unwrap() is Active)
+}
+
 }

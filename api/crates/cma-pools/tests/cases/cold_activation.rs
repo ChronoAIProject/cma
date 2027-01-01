@@ -7,10 +7,33 @@ use std::{
 
 use cma_pools::{
     cold_activation::await_cold_activation,
-    cold_activation_policy::ColdProviderObservation,
+    cold_activation_policy::{cold_activation_complete, ColdProviderObservation},
     warm_pool::WarmPoolStatus,
 };
 use tokio::{sync::Notify, time::Instant};
+
+#[test]
+fn cold_activation_requires_both_provider_and_active_status() {
+    let usable = Some(ColdProviderObservation {
+        observed: true,
+        deleting: false,
+    });
+    let pending = Some(ColdProviderObservation {
+        observed: false,
+        deleting: false,
+    });
+    let deleting = Some(ColdProviderObservation {
+        observed: true,
+        deleting: true,
+    });
+    let active = Some(WarmPoolStatus::Active);
+    assert!(cold_activation_complete(usable, active));
+    assert!(!cold_activation_complete(pending, active));
+    assert!(!cold_activation_complete(deleting, active));
+    assert!(!cold_activation_complete(None, active));
+    assert!(!cold_activation_complete(usable, None));
+    assert!(!cold_activation_complete(usable, Some(WarmPoolStatus::Preparing)));
+}
 
 #[tokio::test]
 async fn cold_activation_reads_only_after_a_usable_observation() {
