@@ -179,6 +179,24 @@ pub async fn confirm_placed_receiver<Error>(
     }
 }
 
+// formal: blocked — Confirm the placed claim before provider qualification, then install the exact returned context before rechecking placement. | Store and provider futures, routing | receiver_claim_gate | receiver_incarnation::receiver_observation_keeps_the_qualified_claim_after_placement_loss
+pub async fn qualify_placed_receiver<Error, Confirm, Qualify>(
+    claim: &mut OperationContext,
+    confirm: impl FnOnce(OperationContext) -> Confirm,
+    qualify: impl FnOnce(OperationContext) -> Qualify,
+    placement: impl Fn() -> bool,
+) -> Result<bool, Error>
+where
+    Confirm: Future<Output = Result<Confirmed<()>, Error>>,
+    Qualify: Future<Output = Result<OperationContext, Error>>,
+{
+    if !confirm_placed_receiver(confirm(claim.clone()), &placement).await? {
+        return Ok(false);
+    }
+    *claim = qualify(claim.clone()).await?;
+    Ok(placement())
+}
+
 // formal: blocked — Check placement before polling only the chosen rollback write. | routing observation and Store futures | receiver_rollback_plan, receiver_rollback_entry | receiver_placement::receiver_rollback_uses_the_selected_fence_and_reread
 pub async fn enter_receiver_rollback<Error>(
     plan: ReceiverRollbackPlan,

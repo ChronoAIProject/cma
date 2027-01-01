@@ -1023,3 +1023,90 @@ async fn receiver_rollback_reads_the_selected_clock_and_custody() {
         assert_eq!(calls.into_inner(), order);
     }
 }
+
+#[tokio::test]
+async fn receiver_observation_keeps_the_qualified_claim_after_placement_loss() {
+    use cma_operation_runner::fenced_timeout::Confirmed;
+    use cma_sandbox_ops::worker::receiver_acquisition::qualify_placed_receiver;
+    use std::{cell::RefCell, collections::VecDeque, future::ready};
+
+    let cases = [
+        (
+            Err("store"),
+            Ok(true),
+            &[][..],
+            Err("store"),
+            false,
+            &["confirm"][..],
+        ),
+        (
+            Ok(Confirmed::Superseded),
+            Ok(true),
+            &[][..],
+            Ok(false),
+            false,
+            &["confirm"][..],
+        ),
+        (
+            Ok(Confirmed::Applied(())),
+            Ok(true),
+            &[false][..],
+            Ok(false),
+            false,
+            &["confirm", "placement"][..],
+        ),
+        (
+            Ok(Confirmed::Applied(())),
+            Err("provider"),
+            &[true][..],
+            Err("provider"),
+            false,
+            &["confirm", "placement", "provider"][..],
+        ),
+        (
+            Ok(Confirmed::Replayed(())),
+            Ok(true),
+            &[true, false][..],
+            Ok(false),
+            true,
+            &["confirm", "placement", "provider", "placement"][..],
+        ),
+        (
+            Ok(Confirmed::Replayed(())),
+            Ok(true),
+            &[true, true][..],
+            Ok(true),
+            true,
+            &["confirm", "placement", "provider", "placement"][..],
+        ),
+    ];
+    let original = context(lease(None, 100), 2);
+    let qualified = context(lease(None, 200), 3);
+    for (confirmation, response, placements, expected, replaced, order) in cases {
+        let calls = RefCell::new(Vec::new());
+        let placements = RefCell::new(VecDeque::from(placements.to_vec()));
+        let mut claim = original.clone();
+        let observed = qualify_placed_receiver(
+            &mut claim,
+            |claim| {
+                assert_eq!(claim, original);
+                calls.borrow_mut().push("confirm");
+                ready(confirmation)
+            },
+            |claim| {
+                assert_eq!(claim, original);
+                calls.borrow_mut().push("provider");
+                ready(response.map(|_| qualified.clone()))
+            },
+            || {
+                calls.borrow_mut().push("placement");
+                placements.borrow_mut().pop_front().unwrap()
+            },
+        )
+        .await;
+        assert_eq!(observed, expected);
+        assert_eq!(&claim, if replaced { &qualified } else { &original });
+        assert!(placements.into_inner().is_empty());
+        assert_eq!(calls.into_inner(), order);
+    }
+}

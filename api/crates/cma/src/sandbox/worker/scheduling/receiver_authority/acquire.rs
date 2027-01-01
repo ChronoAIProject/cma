@@ -6,7 +6,8 @@ use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandbox
 use cma_sandbox_ops::worker::receiver_acquisition::{
     acquire_receiver_grant, acquire_worker_lease, confirm_placed_receiver, current_provider_window,
     observe_receiver_operation_support, prepare_provider_entry, prepare_receiver_rollback,
-    qualify_provider_entry, reclaim_receiver, settle_displaced_receiver, ReceiverGrantPorts,
+    qualify_placed_receiver, qualify_provider_entry, reclaim_receiver, settle_displaced_receiver,
+    ReceiverGrantPorts,
 };
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     bound_receiver_witness, receiver_qualification_displaced, undispatched_create_witness,
@@ -159,7 +160,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         qualified
     }
 
-    // formal: blocked — Supply the original phase, provider, placement and custody calls to the receiver driver. | MongoSandboxStore and DispatchRouting | prepare_receiver_rollback, prepare_provider_entry, qualify_provider_entry, acquire_receiver_grant | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::mixed_version_pause_rollback
+    // formal: blocked — Supply the original phase, provider, placement and custody calls to the receiver driver. | MongoSandboxStore and DispatchRouting | prepare_receiver_rollback, qualify_placed_receiver, prepare_provider_entry, qualify_provider_entry, acquire_receiver_grant | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::mixed_version_pause_rollback
     async fn qualify_claimed_operation(
         &self,
         routing: &DispatchRouting,
@@ -196,15 +197,14 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         {
             return Ok(None);
         }
-        if !confirm_placed_receiver(phases.confirm_claim(claim), || {
-            placement_accepts(routing, candidate)
-        })
+        if !qualify_placed_receiver(
+            claim,
+            |claim| async move { phases.confirm_claim(&claim).await },
+            |claim| async move { self.effects.qualify_observed_receiver(&claim).await },
+            || placement_accepts(routing, candidate),
+        )
         .await?
         {
-            return Ok(None);
-        }
-        *claim = self.effects.qualify_observed_receiver(claim).await?;
-        if !placement_accepts(routing, candidate) {
             return Ok(None);
         }
         let provider_replay = read_provider_replay(&self.store, claim).await?;
