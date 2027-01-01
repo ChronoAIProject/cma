@@ -1,0 +1,5 @@
+--- a/src/budget_request_rules.rs
++++ b/src/budget_request_rules.rs
+@@ -188,1 +188,1 @@
+-        turn_spent: turn_total as u64,
++        turn_spent: before.turn_spent,

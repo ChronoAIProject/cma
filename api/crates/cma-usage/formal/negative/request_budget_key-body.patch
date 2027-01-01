@@ -1,0 +1,5 @@
+--- a/src/budget_request_rules.rs
++++ b/src/budget_request_rules.rs
+@@ -289,1 +289,1 @@
+-    key.push_str(agent);
++    key.push_str(suffix);

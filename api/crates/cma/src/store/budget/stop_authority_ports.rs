@@ -56,12 +56,8 @@ impl MongoSandboxStore {
             PlatformStopTransaction {
                 backoff: crate::store::contention::backoff,
                 start: start_transaction,
-                commit: async |session: &mut ClientSession| match commit_transaction(session).await
-                {
-                    CommitOutcome::Committed => BudgetTransitionCommit::Committed,
-                    CommitOutcome::Retry(_) => BudgetTransitionCommit::Retry,
-                    CommitOutcome::Unknown(_) => BudgetTransitionCommit::Unknown,
-                    CommitOutcome::Failed(_) => BudgetTransitionCommit::Failed,
+                commit: async |session: &mut ClientSession| {
+                    platform_stop_commit_outcome(commit_transaction(session).await)
                 },
                 abort: async |session: &mut ClientSession| session.abort_guarded().await,
             },
@@ -88,5 +84,45 @@ impl MongoSandboxStore {
             },
         )
         .await
+    }
+}
+
+// formal: blocked — Convert the MongoDB-backed cma-kit-mongo CommitResolution without changing its disposition. The result feeds the proved budget_stop_receipt_commit rule. | platform_stop_commit_projection_preserves_all_driver_outcomes
+pub(super) fn platform_stop_commit_outcome(outcome: CommitOutcome) -> BudgetTransitionCommit {
+    match outcome {
+        CommitOutcome::Committed => BudgetTransitionCommit::Committed,
+        CommitOutcome::Retry(_) => BudgetTransitionCommit::Retry,
+        CommitOutcome::Unknown(_) => BudgetTransitionCommit::Unknown,
+        CommitOutcome::Failed(_) => BudgetTransitionCommit::Failed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cma_usage::budget_stop_authority_rules::{
+        budget_stop_receipt_commit, BudgetStopReceiptCommit,
+    };
+    use mongodb::error::Error;
+
+    #[test]
+    fn platform_stop_commit_projection_preserves_all_driver_outcomes() {
+        let committed = platform_stop_commit_outcome(CommitOutcome::Committed);
+        let retry =
+            platform_stop_commit_outcome(CommitOutcome::Retry(Error::custom("confirmed abort")));
+        let unknown = platform_stop_commit_outcome(CommitOutcome::Unknown(Error::custom(
+            "commit reply lost",
+        )));
+        let failed =
+            platform_stop_commit_outcome(CommitOutcome::Failed(Error::custom("definite failure")));
+
+        assert!(matches!(committed, BudgetTransitionCommit::Committed));
+        assert!(matches!(retry, BudgetTransitionCommit::Retry));
+        assert!(matches!(unknown, BudgetTransitionCommit::Unknown));
+        assert!(matches!(failed, BudgetTransitionCommit::Failed));
+        assert!(matches!(
+            budget_stop_receipt_commit(unknown),
+            BudgetStopReceiptCommit::Unavailable
+        ));
     }
 }

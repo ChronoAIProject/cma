@@ -40,6 +40,7 @@ mod parent_view {
 mod period;
 #[path = "period_storage_ports.rs"]
 mod period_storage;
+#[path = "request_ports.rs"]
 mod requests;
 mod source;
 #[path = "spend_ledger_ports.rs"]

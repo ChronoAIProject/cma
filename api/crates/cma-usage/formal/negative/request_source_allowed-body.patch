@@ -1,0 +1,5 @@
+--- a/src/budget_request_rules.rs
++++ b/src/budget_request_rules.rs
+@@ -204,1 +204,1 @@
+-    !matches!(status, AgentStatus::Deleted) && sequence <= last_sequence
++    !matches!(status, AgentStatus::Deleted) && sequence < last_sequence
