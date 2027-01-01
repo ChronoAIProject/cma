@@ -431,6 +431,10 @@ async fn persist_snapshot(
         .await
         .unwrap();
     let mut agent = state.resource.lineage.agent.clone().unwrap();
+    // Start the short fixture lease after database and hierarchy setup.
+    let member = &agent.operation_lease().unwrap().owner_member;
+    let lease = startup_lease(&agent, member);
+    agent.hydrate_operation_lease(Some(lease));
     agent.revision += 1;
     store.save_agent(1, agent.clone()).await.unwrap();
     write_open_fence(&store, &agent).await;
