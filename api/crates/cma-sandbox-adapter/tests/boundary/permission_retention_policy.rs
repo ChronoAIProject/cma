@@ -30,15 +30,6 @@ fn permission_reply_prefers_once_then_first_matching_option() {
 }
 
 #[test]
-fn permission_option_bounds_check_every_observed_row() {
-    assert!(permission_option_lengths_allowed(0,&[]));
-    assert!(permission_option_lengths_allowed(64,&[256;64]));
-    assert!(!permission_option_lengths_allowed(65,&[0;64]));
-    assert!(!permission_option_lengths_allowed(2,&[1,257]));
-    assert!(!permission_option_lengths_allowed(2,&[1]));
-}
-
-#[test]
 fn keeps_exact_call_shape_and_scope() {
     use PermissionCallShape::*;
     assert_eq!(permission_call_bytes(Text(0)), Some(0));

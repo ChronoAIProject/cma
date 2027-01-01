@@ -63,16 +63,6 @@ pub fn choice(code: u8, rows: &[PermissionChoice]) {
     }) && allow == Some(2) && deny == Some(2) && cancelled is None && missing is None);
 }
 
-pub fn option_lengths(count: usize, rows: &[usize]) {
-    let actual = permission_option_lengths_allowed(count,rows);
-    let valid = permission_option_lengths_allowed(2,&[1,256]);
-    let late_oversized = permission_option_lengths_allowed(2,&[1,257]);
-    let omitted = permission_option_lengths_allowed(3,&[1,256]);
-    let empty = permission_option_lengths_allowed(0,&[]);
-    assert(actual == (rows@.len() == count <= 64 && forall |i: int| 0 <= i < rows@.len() ==> rows@[i] <= 256) && valid && !late_oversized && !omitted && empty); // checks permission_option_lengths_rule with permission_retention_policy::option_lengths in permission_retention_policy::permission_option_bounds_check_every_observed_row
-}
-
-
 pub fn call_bytes(shape: PermissionCallShape) {
     use PermissionCallShape::*;
     let actual = permission_call_bytes(shape);

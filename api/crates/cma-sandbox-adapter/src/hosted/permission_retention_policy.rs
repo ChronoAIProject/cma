@@ -87,30 +87,6 @@ pub fn permission_choice_index(code: u8, rows: &[PermissionChoice]) -> Option<us
     selected
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures permission_option_lengths_rule(count, rows@, allowed)))]
-pub fn permission_option_lengths_allowed(count: usize, rows: &[usize]) -> bool {
-    if count > 64 || count != rows.len() {
-        return false;
-    }
-    let mut index = 0usize;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant index <= rows@.len() == count <= 64,
-            forall |i: int| 0 <= i < index ==> rows@[i] <= 256,
-        decreases rows@.len() - index,
-    ))]
-    while index < rows.len() {
-        if rows[index] > 256 {
-            #[cfg(verus_keep_ghost)]
-            ::vstd::prelude::proof! {
-                assert(exists |i: int| 0 <= i < rows@.len() && rows@[i] > 256);
-            }
-            return false;
-        }
-        index += 1;
-    }
-    true
-}
-
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PermissionCallShape {
