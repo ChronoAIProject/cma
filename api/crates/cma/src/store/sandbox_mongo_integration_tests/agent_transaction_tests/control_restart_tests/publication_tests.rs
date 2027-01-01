@@ -165,7 +165,7 @@ async fn publish_ready(segmented: bool) {
     let response = FencedReceipt::new(
         lease.op_fence,
         RestartAgentReceipt {
-            rt_op_id: key.to_string(),
+            rt_op_id: restart.request.rt_op_id.clone(),
             reopened: Reopened {
                 agent_id: restart.request.agent.agent_id.clone(),
                 conversation_id: restart.request.agent.conversation_id.clone(),
@@ -446,7 +446,7 @@ async fn a_restricted_owner_pins_no_first_restart_effect() {
 /// The Restart of the retained conversation on the runtime that the Agent came from.
 fn restart_effect(
     (claimed, sandbox, worktree): (&Agent, &Sandbox, &Worktree),
-    lease: &ActiveOpLease,
+    lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
     source: &AgentRestartSource,
 ) -> (RestartAgentRequest, AgentOpenRequest) {
     let key = lease

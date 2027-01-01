@@ -255,10 +255,9 @@ async fn reserve(
     {
         return Err(SandboxControlError::Conflict.into());
     }
-    let parent = &snapshot.lineage.sandbox;
-    if control_credit_target(record.envelope.command, parent.status) {
+    if control_credit_target(record.envelope.command, current.status) {
         store
-            .check_fresh_runtime_credit(session, parent, credit)
+            .check_fresh_runtime_credit(session, &current, credit)
             .await?
             .map_err(|error| match error {
                 SandboxStoreError::CreditRestricted => SandboxControlError::CreditRestricted,
