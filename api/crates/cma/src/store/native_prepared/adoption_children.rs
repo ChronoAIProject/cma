@@ -9,6 +9,7 @@ use crate::sandbox::worker::native_create::PreparedCreateReceipt;
 use crate::store::agent_admission::helper_error::HelperError;
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_transactions::ApplyError;
+use cma_core_store::agent_worker_transaction::startup_write::{append_startup, StartupAppend};
 use cma_core_store::create_progress::{
     matches_prepared_workspace, matches_unpublished_prepared_agent, read_prepared_publication_agent,
 };
@@ -250,17 +251,16 @@ impl MongoSandboxStore {
             },
         )
         .map_err(create_guarded_error)?;
-        let publication = crate::store::agent_worker_transaction::segmented::write_startup_legacy(
-            self,
-            session,
-            &previous_agent,
-            &agent,
-            &logs,
-            agent_fields,
-            agent_filter,
-        )
-        .await
-        .map_err(create_guarded_error)?;
+        let append = StartupAppend {
+            current: &previous_agent,
+            next: &agent,
+            logs: &logs,
+            fields: agent_fields,
+            filter: agent_filter,
+        };
+        let publication = append_startup((self.logs(), self.core()), append, session)
+            .await
+            .map_err(create_guarded_error)?;
         if publication != TransitionOutcome::Applied {
             return Err(conflict());
         }
