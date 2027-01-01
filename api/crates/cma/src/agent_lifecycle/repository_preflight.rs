@@ -19,13 +19,14 @@ use cma_sandbox_ops::lifecycle_managed_repository_rules::{
     lifecycle_managed_image, lifecycle_managed_repository_enabled,
     lifecycle_managed_repository_matches, lifecycle_managed_repository_response,
     lifecycle_repository_connection_action, lifecycle_repository_preflight,
-    lifecycle_repository_profile_adds_github, LifecycleAuthoringRefusal,
-    LifecycleAuthoringResolution, LifecycleManagedImage, LifecycleManagedRepositoryPin,
-    LifecycleManagedRepositoryRequest, LifecycleRepositoryConnection,
-    LifecycleRepositoryConnectionAction, LifecycleRepositoryConnectionObservation,
-    LifecycleRepositoryMode, LifecycleRepositoryObservation, LifecycleRepositoryPinAction,
-    LifecycleRepositoryPreflight, LifecycleRepositoryProof, LifecycleRepositoryRepair,
-    LifecycleRepositoryResponse, LifecycleRepositoryRoute, LifecycleRepositorySetup,
+    lifecycle_repository_profile_adds_github, lifecycle_repository_requirement,
+    LifecycleAuthoringRefusal, LifecycleAuthoringResolution, LifecycleManagedImage,
+    LifecycleManagedRepositoryPin, LifecycleManagedRepositoryRequest,
+    LifecycleRepositoryConnection, LifecycleRepositoryConnectionAction,
+    LifecycleRepositoryConnectionObservation, LifecycleRepositoryMode,
+    LifecycleRepositoryObservation, LifecycleRepositoryPinAction, LifecycleRepositoryPreflight,
+    LifecycleRepositoryProof, LifecycleRepositoryRepair, LifecycleRepositoryResponse,
+    LifecycleRepositoryRoute, LifecycleRepositorySetup,
 };
 use cma_sandbox_ops::lifecycle_public_repository::{
     public_repository_allocation, public_repository_initial, public_repository_retry,
@@ -226,23 +227,31 @@ impl InlineAgentLifecycle {
             .repository
             .as_ref()
             .expect("repository checked by caller");
-        let need = repository
-            .operation
-            .unwrap_or(GitHubRepositoryNeed::PrivateRepositoryRead);
-        let requirement = match need {
-            GitHubRepositoryNeed::PublicRepositoryWrite => {
-                RepositoryCredentialRequirement::PublicRepositoryWrite
-            }
+        let request_requirement = repository.operation.map(|operation| match operation {
             GitHubRepositoryNeed::PrivateRepositoryRead => {
-                RepositoryCredentialRequirement::PrivateRepositoryRead
+                RepositoryRequirement::PrivateRepositoryRead
             }
+            GitHubRepositoryNeed::PublicRepositoryWrite => {
+                RepositoryRequirement::PublicRepositoryWrite
+            }
+        });
+        let chosen = lifecycle_repository_requirement(request_requirement);
+        let (need, requirement) = match chosen {
+            RepositoryRequirement::PrivateRepositoryRead => (
+                GitHubRepositoryNeed::PrivateRepositoryRead,
+                RepositoryCredentialRequirement::PrivateRepositoryRead,
+            ),
+            RepositoryRequirement::PublicRepositoryWrite => (
+                GitHubRepositoryNeed::PublicRepositoryWrite,
+                RepositoryCredentialRequirement::PublicRepositoryWrite,
+            ),
         };
         let pin = input.repository_access_pin.as_ref();
         let selected = pin.map(|pin| pin.connection.selection.connection_id.as_str());
         let authority = LifecycleManagedRepositoryRequest {
             owner: caller.subject.as_str(),
             repository: &repository.url,
-            requirement: repository_requirement_view(requirement),
+            requirement: chosen,
             connection: repository.connection_id.as_deref(),
             commit: retained_commit,
         };

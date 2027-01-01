@@ -441,3 +441,15 @@ pub fn lifecycle_repository_connection_action(
         Seen::OtherFailure => Action::Refuse,
     }
 }
+
+// Rule — Use the exact requested GitHub requirement, or private read when the
+// request omits it.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_repository_requirement_rule(requested, result)))]
+pub fn lifecycle_repository_requirement(
+    requested: Option<RepositoryRequirement>,
+) -> RepositoryRequirement {
+    match requested {
+        Some(requirement) => requirement,
+        None => RepositoryRequirement::PrivateRepositoryRead,
+    }
+}

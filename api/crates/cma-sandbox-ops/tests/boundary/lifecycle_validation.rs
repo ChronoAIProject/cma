@@ -1893,3 +1893,21 @@ async fn legacy_repository_reads_then_resolves_then_pins() {
         }
     }
 }
+
+#[test]
+fn managed_repository_defaults_only_an_omitted_requirement() {
+    use cma_sandbox_ops::credential_material_rules::RepositoryRequirement::*;
+    use cma_sandbox_ops::lifecycle_managed_repository_rules::lifecycle_repository_requirement;
+    assert_eq!(
+        lifecycle_repository_requirement(None),
+        PrivateRepositoryRead
+    );
+    assert_eq!(
+        lifecycle_repository_requirement(Some(PrivateRepositoryRead)),
+        PrivateRepositoryRead
+    );
+    assert_eq!(
+        lifecycle_repository_requirement(Some(PublicRepositoryWrite)),
+        PublicRepositoryWrite
+    );
+}

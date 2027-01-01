@@ -191,4 +191,13 @@ pub fn check_lifecycle_repository_connection_action_rule() {
     assert(allowed == Action::Continue && connection == Action::OfferRepair && credential == Action::OfferRepair && refusal == Action::Refuse); // checks lifecycle_repository_connection_action_rule with lifecycle_managed_repository_client::check_lifecycle_repository_connection_action_rule in lifecycle_validation::repository_connection_repair_requires_original_error
 }
 
+
+pub fn check_lifecycle_repository_requirement_rule() {
+    use cma_sandbox_ops::credential_material_rules::RepositoryRequirement::*;
+    let default = lifecycle_repository_requirement(None);
+    let requested_read = lifecycle_repository_requirement(Some(PrivateRepositoryRead));
+    let requested_write = lifecycle_repository_requirement(Some(PublicRepositoryWrite));
+    assert(default is PrivateRepositoryRead && requested_read is PrivateRepositoryRead && requested_write is PublicRepositoryWrite); // checks lifecycle_repository_requirement_rule with lifecycle_managed_repository_client::check_lifecycle_repository_requirement_rule in lifecycle_validation::managed_repository_defaults_only_an_omitted_requirement
+}
+
 }

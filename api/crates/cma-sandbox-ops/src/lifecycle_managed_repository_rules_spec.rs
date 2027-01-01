@@ -207,4 +207,11 @@ pub open spec fn lifecycle_repository_connection_action_rule(
     }
 }
 
+
+pub open spec fn lifecycle_repository_requirement_rule(
+    requested: Option<RepositoryRequirement>, result: RepositoryRequirement,
+) -> bool {
+    requested == Some(result) || (requested.is_none() && result is PrivateRepositoryRead)
+}
+
 }
