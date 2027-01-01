@@ -450,3 +450,46 @@ async fn provider_redirects_are_not_followed_or_given_the_api_key() {
         "redirect target unexpectedly received the provider credential"
     );
 }
+
+#[test]
+fn provider_error_preserves_wire_status_category_and_detail() {
+    use crate::AdapterError;
+
+    for status in [403, 404, 405, 428, 429, 430] {
+        let error = AdapterError::from(ProviderError::Rejected {
+            status,
+            detail: "fixture refusal".into(),
+        });
+        match status {
+            404 => assert!(
+                matches!(error, AdapterError::Unavailable(detail) if detail == "fixture refusal")
+            ),
+            429 => assert!(
+                matches!(error, AdapterError::AtCapacity(detail) if detail == "fixture refusal")
+            ),
+            _ => assert!(
+                matches!(error, AdapterError::Rejected(detail) if detail == format!("{status}: fixture refusal"))
+            ),
+        }
+    }
+    for error in [
+        ProviderError::Malformed("fixture refusal".into()),
+        ProviderError::IdentityMismatch("fixture refusal".into()),
+    ] {
+        assert!(
+            matches!(AdapterError::from(error), AdapterError::Rejected(detail) if detail == "fixture refusal")
+        );
+    }
+    assert!(matches!(
+        AdapterError::from(ProviderError::Unreachable("fixture refusal".into())),
+        AdapterError::Unavailable(detail) if detail == "fixture refusal"
+    ));
+    assert!(matches!(
+        AdapterError::from(ProviderError::Incomplete { pages: 2, page_size: 7 }),
+        AdapterError::Unavailable(detail) if detail == "sandbox listing did not end after 2 pages of 7"
+    ));
+    assert!(matches!(
+        AdapterError::from(ProviderError::Unsupported("fixture refusal".into())),
+        AdapterError::Unsupported(detail) if detail == "fixture refusal"
+    ));
+}

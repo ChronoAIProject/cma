@@ -1,0 +1,7 @@
+--- a/src/provider/model_policy_spec.rs
++++ b/src/provider/model_policy_spec.rs
+@@ -11,3 +11,3 @@
+             && (state@[5] == b'n' || state@[5] == b'N')
+-            && (state@[6] == b'g' || state@[6] == b'G'),
++            && state@[6] == b'g',
+         None => false,

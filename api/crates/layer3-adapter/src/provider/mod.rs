@@ -1,14 +1,14 @@
 //! Hosted sandbox provider lifecycle client.
 
 mod client;
+mod error;
 mod home_volumes;
 pub(crate) use cma_sandbox_adapter::provider_metadata as metadata;
-mod model;
 mod reclaimer;
 
 pub use client::SandboxClient;
 pub use home_volumes::PersistentHomeVolumes;
-pub use model::{
+pub use cma_sandbox_adapter::provider_model::{
     Pagination, ProviderEndpoint, ProviderError, ProviderImage, ProviderSandbox,
     ProviderSandboxRequest, ProviderSandboxStatus,
 };

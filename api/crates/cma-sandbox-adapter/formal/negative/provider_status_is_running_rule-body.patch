@@ -1,0 +1,7 @@
+--- a/src/provider/model_policy.rs
++++ b/src/provider/model_policy.rs
+@@ -26,3 +26,3 @@
+         && matches!(state[5], b'n' | b'N')
+-        && matches!(state[6], b'g' | b'G')
++        && matches!(state[6], b'g')
+ }

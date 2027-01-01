@@ -1,0 +1,7 @@
+--- a/src/provider/model_policy.rs
++++ b/src/provider/model_policy.rs
+@@ -32,3 +32,3 @@
+     match status {
+-        429 => ProviderHttpRejection::AtCapacity,
++        430 => ProviderHttpRejection::AtCapacity,
+         404 => ProviderHttpRejection::Unavailable,

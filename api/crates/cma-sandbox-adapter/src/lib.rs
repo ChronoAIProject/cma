@@ -40,6 +40,8 @@ mod provider {
     pub mod home_native_recovery_policy;
     pub mod home_original_claim;
     pub mod metadata;
+    pub mod model;
+    pub mod model_policy;
     pub mod volume_policy;
     pub mod volumes;
 }
@@ -48,6 +50,7 @@ pub use provider::{
     home_inventory, home_inventory_policy,
     home_native_recovery, home_native_recovery_policy,
     metadata as provider_metadata, volume_policy as provider_volume_policy,
+    model as provider_model, model_policy as provider_model_policy,
     volumes as provider_volumes,
 };
 pub mod receiver_renewal;

@@ -2,6 +2,11 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::{
+    model_policy::provider_status_is_running,
+    volumes::{self, ProviderVolume},
+};
+
 /// Provider image request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -24,13 +29,13 @@ pub struct ProviderSandboxRequest {
     pub timeout: Option<u64>,
     pub metadata: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub volumes: Vec<super::ProviderVolume>,
+    pub volumes: Vec<ProviderVolume>,
 }
 
 impl ProviderSandboxRequest {
-    pub(crate) fn validate_volumes(&self) -> Result<(), ProviderError> {
-        cma_sandbox_adapter::provider_volumes::validate(&self.volumes)
-            .map_err(|detail| ProviderError::Malformed(detail.into()))
+    // formal: core — Apply the existing first-refusal rule to the actual provider volume list. | provider::volumes::verify_provider_volumes
+    pub fn validate_volumes(&self) -> Result<(), ProviderError> {
+        volumes::validate(&self.volumes).map_err(|detail| ProviderError::Malformed(detail.into()))
     }
 }
 
@@ -53,10 +58,9 @@ pub struct ProviderSandbox {
 }
 
 impl ProviderSandbox {
+    // formal: core — Check the existing optional provider status with the exact ASCII lifecycle rule. | provider::model_policy::provider_status_is_running
     pub fn is_running(&self) -> bool {
-        self.status
-            .as_ref()
-            .is_some_and(|status| status.state.eq_ignore_ascii_case("running"))
+        provider_status_is_running(self.status.as_ref().map(|status| status.state.as_bytes()))
     }
 }
 
@@ -94,30 +98,4 @@ pub enum ProviderError {
     IdentityMismatch(String),
     #[error("sandbox provider does not support this operation: {0}")]
     Unsupported(String),
-}
-
-impl From<ProviderError> for crate::AdapterError {
-    fn from(error: ProviderError) -> Self {
-        match error {
-            ProviderError::Unreachable(detail) => crate::AdapterError::Unavailable(detail),
-            ProviderError::Incomplete { pages, page_size } => crate::AdapterError::Unavailable(
-                format!("sandbox listing did not end after {pages} pages of {page_size}"),
-            ),
-            ProviderError::Rejected {
-                status: 429,
-                detail,
-            } => crate::AdapterError::AtCapacity(detail),
-            ProviderError::Rejected {
-                status: 404,
-                detail,
-            } => crate::AdapterError::Unavailable(detail),
-            ProviderError::Rejected { status, detail } => {
-                crate::AdapterError::Rejected(format!("{status}: {detail}"))
-            }
-            ProviderError::Malformed(detail) | ProviderError::IdentityMismatch(detail) => {
-                crate::AdapterError::Rejected(detail)
-            }
-            ProviderError::Unsupported(detail) => crate::AdapterError::Unsupported(detail),
-        }
-    }
 }

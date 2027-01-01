@@ -569,3 +569,4 @@ mod hosted_acp_write;
 mod hosted_acp_open_reply_loss;
 mod hosted_acp_settings_support;
 mod hosted_acp_declaration;
+mod provider_model;

@@ -985,3 +985,6 @@ mod hosted_acp_settings_support;
 
 #[path = "boundary/hosted_acp_declaration.rs"]
 mod hosted_acp_declaration;
+
+#[path = "boundary/provider_model.rs"]
+mod provider_model;
