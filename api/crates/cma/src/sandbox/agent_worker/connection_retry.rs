@@ -8,8 +8,9 @@ use cma_sandbox_ops::agent_worker::{
     retained_parent_rules::RetainedRetryRead,
     retained_settlement::{settle_retained_attachment, RetainedSettlementPort},
     retained_receiver_admission::qualify_retained_receiver,
-    retained_retry_admission::{admit_retained_retry, RetainedRetryAdmissionPort},
-    retained_retry_outcome_rules::{retained_retry_outcome, RetainedRetryFailure, RetainedRetryOutcome},
+    retained_retry_admission::RetainedRetryAdmissionPort,
+    retained_retry_attempt::{run_retained_retry_attempt, RetainedRetryAttemptPort},
+    retained_retry_outcome_rules::RetainedRetryFailure,
 };
 use layer2_core::agent_ownership::{
     Authority, ScopedCandidate, WorkScope,
@@ -32,6 +33,7 @@ type RetainedRetirementsGuard<'a> =
 pub(super) use cma_sandbox_ops::agent_worker::retained_execution::RetainedRun;
 
 impl AgentWorker {
+    // formal: blocked — Forward the original retained receiver and private attempt through the routed authority. | Tokio task locals, Store and ownership | retained_connection::retained_retry_attempt_keeps_the_claimed_observation
     pub(super) async fn reconcile_retained_connection(
         &self,
         store: &MongoSandboxStore,
@@ -62,82 +64,19 @@ impl AgentWorker {
         // A routed sweep owns the outermost run of this authority and parks after it.
         let routed = RETAINED.try_with(Clone::clone).ok();
         let attempt = routed.clone().unwrap_or_default();
-        let work = async {
-            let attempt_started = tokio::time::Instant::now();
-            let now = SystemTime::now();
-            let Some(retry) = admit_retained_retry(
-                &RetainedRetryAdmission {
-                    worker: self,
-                    authority: &authority,
-                    store,
-                    candidate: observed,
-                },
-                self.config.parent_not_ready_pacing_enabled,
-                now,
-                || attempt_started.elapsed(),
-            )
-            .await?
-            else {
-                return Ok(false);
-            };
-            let retry = attempt.admit(retry);
-            let attached = layer3_adapter::owner_protocol::observe_inspection_failure(
-                attempt.observer(),
-                None,
-                Box::pin(self.attach_runtime_witness(
-                    store,
-                    &authority,
-                    &target,
-                    &candidate.sandbox_id,
-                    None,
-                )),
-            )
-            .await;
-            match attached {
-                Ok(installed) => {
-                    settle_retained_attachment(
-                        &RetainedSettlement {
-                            worker: self,
-                            authority: &authority,
-                            store,
-                            attempt: &attempt,
-                        },
-                        retry,
-                        &target.agent_id,
-                        installed,
-                    )
-                    .await
-                }
-                Err(error) => {
-                    let observed = match error {
-                        AttachmentFailure::Store(SandboxStoreError::Conflict) => {
-                            RetainedRetryFailure::StoreConflict
-                        }
-                        error @ AttachmentFailure::RetryAttachment(_) => {
-                            RetainedRetryFailure::AttachmentRetry {
-                                current: authority.is_current(),
-                                error,
-                            }
-                        }
-                        error @ AttachmentFailure::Store(_) => RetainedRetryFailure::Other(error),
-                    };
-                    match retained_retry_outcome(observed) {
-                        RetainedRetryOutcome::Skip => Ok(false),
-                        RetainedRetryOutcome::RecordRuntimeUnavailable => {
-                            self.record_retained_refusal(
-                                store,
-                                retry,
-                                ConnectionRetryRefusal::RuntimeUnavailable,
-                                now + attempt_started.elapsed(),
-                            )
-                            .await?;
-                            Ok(false)
-                        }
-                        RetainedRetryOutcome::Propagate(error) => Err(error.into()),
-                    }
-                }
-            }
+        let effects = RetainedRetryAdmission {
+            worker: self,
+            authority: &authority,
+            store,
+            candidate: observed,
+            attempt: &attempt,
+            target: &target,
+            sandbox: &candidate.sandbox_id,
         };
+        let work = run_retained_retry_attempt(
+            &effects,
+            self.config.parent_not_ready_pacing_enabled,
+        );
         if routed.is_some() {
             return authority
                 .run(Box::pin(work))
@@ -284,6 +223,9 @@ struct RetainedRetryAdmission<'a> {
     authority: &'a Authority,
     store: &'a MongoSandboxStore,
     candidate: &'a AgentConnectionRecoveryCandidate,
+    attempt: &'a Arc<RetainedAttempt>,
+    target: &'a LiveAgentTarget,
+    sandbox: &'a layer2_core::SandboxId,
 }
 
 // formal: blocked — Carry each Mongo retry observation through its corresponding typed port variant. | private MongoDB evidence | retained_connection::retained_retry_keeps_parent_refusal_before_the_claim
@@ -367,5 +309,84 @@ impl RetainedSettlementPort for RetainedSettlement<'_> {
     // formal: blocked — Clear retry evidence for the original Store observation. | MongoDB | retained_connection::retained_attachment_settlement_confirms_park_before_reporting
     async fn clear_retry(&self, retry: &Self::Retry) -> Result<(), SandboxStoreError> {
         self.store.clear_connection_retry(retry).await.map(|_| ())
+    }
+}
+impl RetainedRetryAttemptPort for RetainedRetryAdmission<'_> {
+    type AttachmentError = AttachmentFailure;
+
+    // formal: blocked — Keep the same attempt, registry identity and provider reconnect under the original task-local inspection observer. | provider future and task-local observer | retained_connection::retained_retry_attempt_keeps_the_claimed_observation
+    async fn attach<'a>(
+        &'a self,
+        retry: Self::Retry,
+    ) -> (&'a Self::Retry, Result<bool, Self::AttachmentError>) {
+        let retry = self.attempt.admit(retry);
+        let result = layer3_adapter::owner_protocol::observe_inspection_failure(
+            self.attempt.observer(),
+            None,
+            Box::pin(self.worker.attach_runtime_witness(
+                self.store,
+                self.authority,
+                self.target,
+                self.sandbox,
+                None,
+            )),
+        )
+        .await;
+        (retry, result)
+    }
+
+    // formal: blocked — Settle the same admitted witness using the original Registry, Store and command wake. | MongoDB and registry | retained_connection::retained_attachment_settlement_confirms_park_before_reporting
+    async fn settle(
+        &self,
+        retry: &Self::Retry,
+        installed: bool,
+    ) -> Result<bool, SandboxStoreError> {
+        settle_retained_attachment(
+            &RetainedSettlement {
+                worker: self.worker,
+                authority: self.authority,
+                store: self.store,
+                attempt: self.attempt,
+            },
+            retry,
+            &self.target.agent_id,
+            installed,
+        )
+        .await
+    }
+
+    // formal: blocked — Project the actual Store or reconnect failure and sample ownership only for the original retry variant. | legacy Store errors and live clock | retained_connection::retained_retry_attempt_keeps_the_claimed_observation
+    fn observe_failure(
+        &self,
+        error: Self::AttachmentError,
+    ) -> RetainedRetryFailure<Self::AttachmentError> {
+        match error {
+            AttachmentFailure::Store(SandboxStoreError::Conflict) => {
+                RetainedRetryFailure::StoreConflict
+            }
+            error @ AttachmentFailure::RetryAttachment(_) => {
+                RetainedRetryFailure::AttachmentRetry {
+                    current: self.authority.is_current(),
+                    error,
+                }
+            }
+            error @ AttachmentFailure::Store(_) => RetainedRetryFailure::Other(error),
+        }
+    }
+
+    // formal: blocked — Write the original runtime refusal and completion time through the fenced Store. | MongoDB | retained_connection::retained_retry_attempt_keeps_the_claimed_observation
+    async fn record_runtime_refusal(
+        &self,
+        retry: &Self::Retry,
+        at: SystemTime,
+    ) -> Result<(), SandboxStoreError> {
+        self.worker
+            .record_retained_refusal(
+                self.store,
+                retry,
+                ConnectionRetryRefusal::RuntimeUnavailable,
+                at,
+            )
+            .await
     }
 }

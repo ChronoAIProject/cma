@@ -569,3 +569,168 @@ async fn retained_attachment_settlement_confirms_park_before_reporting() {
         assert_eq!(port.steps.into_inner().unwrap(), steps);
     }
 }
+#[tokio::test]
+async fn retained_retry_attempt_keeps_the_claimed_observation() {
+    use std::{
+        sync::{Mutex, OnceLock},
+        time::SystemTime,
+    };
+
+    use cma_sandbox_ops::agent_worker::{
+        retained_parent_rules::RetainedRetryRead,
+        retained_retry_admission::RetainedRetryAdmissionPort,
+        retained_retry_attempt::{run_retained_retry_attempt, RetainedRetryAttemptPort},
+        retained_retry_outcome_rules::RetainedRetryFailure,
+    };
+    use layer2_core::sandbox::store::SandboxStoreError;
+
+    #[derive(Clone, Copy)]
+    enum Case {
+        Installed,
+        StoreConflict,
+        RetryCurrent,
+        RetryLost,
+        Other,
+    }
+
+    struct Recorder {
+        case: Case,
+        calls: Mutex<Vec<&'static str>>,
+        claimed: OnceLock<u64>,
+        start: OnceLock<SystemTime>,
+    }
+
+    impl Recorder {
+        fn mark(&self, event: &'static str) {
+            self.calls.lock().unwrap().push(event);
+        }
+    }
+
+    impl RetainedRetryAdmissionPort for Recorder {
+        type Retry = u64;
+
+        async fn admit(
+            &self,
+            now: SystemTime,
+        ) -> Result<RetainedRetryRead<u64>, SandboxStoreError> {
+            self.mark("admit");
+            self.start.set(now).unwrap();
+            Ok(RetainedRetryRead::Due(41))
+        }
+
+        fn parents_ready(&self, retry: &u64) -> bool {
+            assert_eq!(*retry, 41);
+            true
+        }
+
+        fn owner_is_current(&self) -> bool {
+            panic!("no parent refusal");
+        }
+
+        async fn record_parent_refusal(
+            &self,
+            _: &u64,
+            _: SystemTime,
+        ) -> Result<(), SandboxStoreError> {
+            panic!("the admitted parent is ready");
+        }
+
+        async fn claim(&self, retry: u64) -> Result<RetainedRetryRead<u64>, SandboxStoreError> {
+            self.mark("claim");
+            assert_eq!(retry, 41);
+            Ok(RetainedRetryRead::Due(53))
+        }
+    }
+
+    impl RetainedRetryAttemptPort for Recorder {
+        type AttachmentError = SandboxStoreError;
+
+        async fn attach(&self, retry: u64) -> (&u64, Result<bool, SandboxStoreError>) {
+            self.mark("attach");
+            self.claimed.set(retry).unwrap();
+            let result = match self.case {
+                Case::Installed => Ok(true),
+                Case::StoreConflict => Err(SandboxStoreError::Conflict),
+                Case::RetryCurrent | Case::RetryLost => {
+                    Err(SandboxStoreError::Unavailable("runtime".into()))
+                }
+                Case::Other => Err(SandboxStoreError::Corrupt("original Store error".into())),
+            };
+            (self.claimed.get().unwrap(), result)
+        }
+
+        async fn settle(&self, retry: &u64, installed: bool) -> Result<bool, SandboxStoreError> {
+            self.mark("settle");
+            assert_eq!(*retry, 53);
+            assert_eq!(self.claimed.get(), Some(retry));
+            assert!(installed);
+            Ok(installed)
+        }
+
+        fn observe_failure(
+            &self,
+            error: SandboxStoreError,
+        ) -> RetainedRetryFailure<SandboxStoreError> {
+            self.mark("failure");
+            match error {
+                SandboxStoreError::Conflict => RetainedRetryFailure::StoreConflict,
+                error @ SandboxStoreError::Unavailable(_) => {
+                    RetainedRetryFailure::AttachmentRetry {
+                        current: matches!(self.case, Case::RetryCurrent),
+                        error,
+                    }
+                }
+                error => RetainedRetryFailure::Other(error),
+            }
+        }
+
+        async fn record_runtime_refusal(
+            &self,
+            retry: &u64,
+            at: SystemTime,
+        ) -> Result<(), SandboxStoreError> {
+            self.mark("record-runtime");
+            assert_eq!(*retry, 53);
+            assert_eq!(self.claimed.get(), Some(retry));
+            assert!(at >= *self.start.get().unwrap());
+            Ok(())
+        }
+    }
+
+    for (case, outcome, calls) in [
+        (
+            Case::Installed,
+            Ok(true),
+            &["admit", "claim", "attach", "settle"][..],
+        ),
+        (
+            Case::StoreConflict,
+            Ok(false),
+            &["admit", "claim", "attach", "failure"][..],
+        ),
+        (
+            Case::RetryCurrent,
+            Ok(false),
+            &["admit", "claim", "attach", "failure", "record-runtime"][..],
+        ),
+        (
+            Case::RetryLost,
+            Err(SandboxStoreError::Unavailable("runtime".into())),
+            &["admit", "claim", "attach", "failure"][..],
+        ),
+        (
+            Case::Other,
+            Err(SandboxStoreError::Corrupt("original Store error".into())),
+            &["admit", "claim", "attach", "failure"][..],
+        ),
+    ] {
+        let port = Recorder {
+            case,
+            calls: Mutex::new(Vec::new()),
+            claimed: OnceLock::new(),
+            start: OnceLock::new(),
+        };
+        assert_eq!(run_retained_retry_attempt(&port, true).await, outcome);
+        assert_eq!(port.calls.into_inner().unwrap(), calls);
+    }
+}
