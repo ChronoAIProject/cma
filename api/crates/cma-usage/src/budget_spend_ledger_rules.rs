@@ -163,3 +163,28 @@ pub fn budget_spend_settings_fields<P, O, C>(
         ceilings,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(selected =>
+    ensures budget_spend_admission_settings_rule(read, absent_ceilings, &selected)
+))]
+pub fn budget_spend_admission_settings<P, C>(
+    read: Option<BudgetSpendSettingsFields<P, OperatorAdmissionState, C>>,
+    absent_ceilings: C,
+) -> BudgetSpendSettingsFields<P, OperatorAdmissionState, C> {
+    match read {
+        Some(settings) => settings,
+        None => BudgetSpendSettingsFields {
+            platform: None,
+            revision: 0,
+            operator_control: OperatorAdmissionState::Open,
+            ceilings: absent_ceilings,
+        },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(fence =>
+    ensures cloud_observation_counter_fence_rule(counters, fence)
+))]
+pub fn cloud_observation_counter_fence<C>(counters: Option<&C>) -> bool {
+    counters.is_some()
+}

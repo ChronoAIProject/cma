@@ -1,8 +1,7 @@
 //! Supply the original settings codec and guarded MongoDB effects to Usage.
 
 use crate::store::sandbox_mongo::{
-    commit_transaction, is_duplicate_key, is_transient, start_transaction, CommitOutcome,
-    TRANSACTION_ATTEMPTS,
+    commit_transaction, is_duplicate_key, is_transient, start_transaction, TRANSACTION_ATTEMPTS,
 };
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_usage::budget_spend_ledger::{
@@ -10,7 +9,7 @@ use cma_usage::budget_spend_ledger::{
     CloudObservationStore, CloudObservationTransaction,
 };
 use cma_usage::budget_spend_ledger_rules::{budget_spend_settings_fields, cloud_observation_input};
-use cma_usage::budget_transition_rules::{budget_transition_aborted_error, BudgetTransitionCommit};
+use cma_usage::budget_transition_rules::budget_transition_aborted_error;
 use layer2_core::budget::{
     BudgetError, CloudObservationInput, Evaluation, ObservationError, PlatformAdmissionState,
     PlatformBudgetPolicy, PlatformSpendLedger, PlatformSpendState,
@@ -19,13 +18,14 @@ use mongodb::bson::Document;
 use mongodb::{ClientSession, Collection, Database};
 
 use super::period::{ensure_period_row, load_or_open, read_snapshot, save_period, snapshot};
+use super::stop_authority::platform_stop_commit_outcome;
 use super::{decode, ApplyError, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 
 #[path = "evaluation_ports.rs"]
 mod evaluation;
 
 impl MongoSandboxStore {
-    // formal: core — Read the original period with the configured MongoDB counter layout. | cma_usage::budget_period_storage_rules::budget_period_root_identity
+    // formal: blocked — MongoDB Collection and ClientSession carry the original configured counter layout to budget_period_root_identity. | distributed_counters_fence_late_usage_and_cloud_corrections_against_admission
     pub(super) async fn period_ledger(
         &self,
         period_start: u64,
@@ -38,7 +38,7 @@ impl MongoSandboxStore {
         .await
     }
 
-    // formal: core — Supply the current platform snapshot and the original plain read and fenced evaluation. | cma_usage::budget_spend_ledger_rules::budget_spend_policy
+    // formal: blocked — MongoDB collection reads and the Usage budget_spend_policy rule feed the existing fenced evaluation. | stale_evaluator_cannot_close_after_observation_correction
     pub(crate) async fn evaluate_period(
         &self,
         now: u64,
@@ -59,7 +59,7 @@ impl MongoSandboxStore {
     }
 }
 
-// formal: core — Project the selected policy, revision, control and ceilings from the existing BSON settings decoder. | cma_usage::budget_spend_ledger_rules::budget_spend_settings_fields
+// formal: blocked — MongoDB BSON Document decoding projects the retained fields through budget_spend_settings_fields. | spend_registration_reads_the_original_disabled_settings
 fn decode_spend_settings(document: &Document) -> Result<BudgetSpendSettings, BudgetError> {
     snapshot(document, None).map(|parsed| {
         budget_spend_settings_fields(
@@ -78,7 +78,7 @@ pub(crate) struct RegistrationReader {
 }
 
 impl RegistrationReader {
-    // formal: core — Construct both collections with the original majority options. | cma_kit_mongo::durability::rules::majority_collection_options
+    // formal: blocked — MongoDB Database and Collection supply the original majority handles for the existing Usage admission read. | spend_registration_reads_the_original_disabled_settings
     pub(in crate::store) fn new(database: &Database, counter_shards: bool) -> Self {
         use crate::store::durability::majority_collection;
         Self {
@@ -91,7 +91,7 @@ impl RegistrationReader {
 
 #[async_trait::async_trait]
 impl crate::auth::registration::RegistrationPolicy for RegistrationReader {
-    // formal: core — Async trait adapter supplies the original majority settings and period collections. | cma_usage::budget_spend_ledger_rules::budget_spend_admission_state
+    // formal: blocked — RegistrationPolicy is an async trait and receives the original settings result through budget_spend_admission_settings. | spend_registration_reads_the_original_disabled_settings
     async fn admission_snapshot(
         &self,
         now: u64,
@@ -100,7 +100,7 @@ impl crate::auth::registration::RegistrationPolicy for RegistrationReader {
     }
 }
 
-// formal: core — Supply the actual settings read and configured period read to Usage registration admission. | cma_usage::budget_spend_ledger_rules::budget_spend_admission_state
+// formal: blocked — MongoDB collection reads supply the original settings and period to budget_spend_admission_settings. | spend_registration_reads_the_original_disabled_settings
 async fn read_admission_snapshot(
     settings: &Collection<Document>,
     budget: &Collection<Document>,
@@ -117,12 +117,12 @@ async fn read_admission_snapshot(
 
 #[async_trait::async_trait]
 impl PlatformSpendLedger for MongoSandboxStore {
-    // formal: core — Project the state from the original admission read at the async trait boundary. | cma_usage::budget_spend_ledger_rules::budget_spend_admission_state
+    // formal: blocked — PlatformSpendLedger is an async trait and projects the state returned by the Usage admission read. | spend_registration_reads_the_original_disabled_settings
     async fn admission_state(&self, now: u64) -> Result<PlatformAdmissionState, BudgetError> {
         self.admission_snapshot(now).await.map(|(state, _)| state)
     }
 
-    // formal: core — Read the same platform and admission collections at the async trait boundary. | cma_usage::budget_spend_ledger_rules::budget_spend_admission_state
+    // formal: blocked — PlatformSpendLedger is an async trait and forwards the original settings to budget_spend_admission_settings. | spend_registration_reads_the_original_disabled_settings
     async fn admission_snapshot(
         &self,
         now: u64,
@@ -136,7 +136,7 @@ impl PlatformSpendLedger for MongoSandboxStore {
         .await
     }
 
-    // formal: core — Supply the real settings and configured ledger read to the Usage read model. | cma_usage::budget_spend_ledger_rules::budget_spend_read_state
+    // formal: blocked — MongoDB read results supply the original settings, period and accounting evidence to budget_spend_read_state. | distributed_counters_fence_late_usage_and_cloud_corrections_against_admission
     async fn spend_state(&self, now: u64) -> Result<PlatformSpendState, BudgetError> {
         usage::read_spend_state(
             usage::read_spend_settings(&self.budget_settings, decode_spend_settings).await?,
@@ -146,7 +146,7 @@ impl PlatformSpendLedger for MongoSandboxStore {
         .await
     }
 
-    // formal: core — Admit the exact input before taking the platform lock and keep the response read after its release. | cma_usage::budget_spend_ledger_rules::cloud_observation_input
+    // formal: blocked — The platform Tokio lock and MongoDB guarded transaction apply cloud_observation_input and the tested commit conversion. | distributed_counters_fence_late_usage_and_cloud_corrections_against_admission
     async fn record_cloud_observation(
         &self,
         input: CloudObservationInput,
@@ -164,13 +164,8 @@ impl PlatformSpendLedger for MongoSandboxStore {
                 CloudObservationTransaction {
                     backoff: crate::store::contention::backoff,
                     start: start_transaction,
-                    commit: async |session: &mut ClientSession| match commit_transaction(session)
-                        .await
-                    {
-                        CommitOutcome::Committed => BudgetTransitionCommit::Committed,
-                        CommitOutcome::Retry(_) => BudgetTransitionCommit::Retry,
-                        CommitOutcome::Unknown(_) => BudgetTransitionCommit::Unknown,
-                        CommitOutcome::Failed(_) => BudgetTransitionCommit::Failed,
+                    commit: async |session: &mut ClientSession| {
+                        platform_stop_commit_outcome(commit_transaction(session).await)
                     },
                     abort: async |session: &mut ClientSession| session.abort_guarded().await,
                 },
@@ -184,7 +179,7 @@ impl PlatformSpendLedger for MongoSandboxStore {
     }
 }
 
-// formal: core — Keep the existing same-session observation codec, period load, counter fence and save. | cma_usage::budget_spend_ledger_rules::cloud_observation_write
+// formal: blocked — MongoDB BSON and the original ClientSession execute the checked cloud_observation_write and counter fence. | distributed_counters_fence_late_usage_and_cloud_corrections_against_admission
 async fn write_cloud_in(
     store: &MongoSandboxStore,
     input: CloudObservationInput,
@@ -236,7 +231,7 @@ async fn write_cloud_in(
     .await
 }
 
-// formal: core — Classify the actual MongoDB error through the existing transient and duplicate predicates. | cma_usage::budget_transition_rules::budget_transition_aborted_error
+// formal: blocked — MongoDB driver error kinds and labels supply the actual values to budget_transition_aborted_error. | cloud_observation_attempt_bounds_driver_retry
 fn cloud_attempt(error: ApplyError) -> CloudObservationAttempt {
     if let ApplyError::Driver(error) = error {
         let transient = is_transient(&error);
@@ -247,4 +242,102 @@ fn cloud_attempt(error: ApplyError) -> CloudObservationAttempt {
         }
     }
     CloudObservationAttempt::Refused(ObservationError::Unavailable)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::auth::registration::RegistrationPolicy;
+    use cma_usage::budget::OperatorAdmissionState;
+    use mongodb::bson::doc;
+
+    #[test]
+    fn cloud_observation_attempt_bounds_driver_retry() {
+        use mongodb::error::{CommandError, Error, ErrorKind};
+
+        // MongoDB names server error code 11000 DuplicateKey.
+        let command: CommandError = mongodb::bson::deserialize_from_document(
+            doc! {"code": 11000_i32, "codeName": "DuplicateKey", "errmsg": "duplicate key"},
+        )
+        .unwrap();
+        let duplicate = Error::from(ErrorKind::Command(command));
+        assert!(matches!(
+            cloud_attempt(ApplyError::Driver(duplicate)),
+            CloudObservationAttempt::Retry
+        ));
+        assert!(matches!(
+            cloud_attempt(ApplyError::Driver(Error::custom("other driver error"))),
+            CloudObservationAttempt::Refused(ObservationError::Unavailable)
+        ));
+        assert!(matches!(
+            cloud_attempt(super::super::domain(BudgetError::Unavailable)),
+            CloudObservationAttempt::Refused(ObservationError::Unavailable)
+        ));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+    async fn spend_registration_reads_the_original_disabled_settings() {
+        let client =
+            mongodb::Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+                .await
+                .unwrap();
+        let name = format!("cma_spend_registration_{}", uuid::Uuid::new_v4().simple());
+        let database = client.database(&name);
+        let reader = RegistrationReader::new(&database, true);
+        assert_eq!(reader.settings.name(), crate::store::settings::SETTINGS);
+        assert_eq!(reader.budget.name(), super::super::COLLECTION);
+        for collection in [&reader.settings, &reader.budget] {
+            assert_eq!(
+                collection.read_concern(),
+                Some(&mongodb::options::ReadConcern::majority()),
+            );
+            assert_eq!(
+                collection.write_concern(),
+                Some(&mongodb::options::WriteConcern::majority()),
+            );
+        }
+        let (original, ceilings) = RegistrationPolicy::admission_snapshot(&reader, 100)
+            .await
+            .unwrap();
+        assert!(!original.configured);
+        assert_eq!(original.operator_control, OperatorAdmissionState::Open);
+        assert_eq!(ceilings, Ok(Default::default()));
+
+        let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+        store.budget_settings.replace_one(
+            doc! {"_id": "platform"},
+            doc! {
+                "_id": "platform",
+                "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+                "revision": 7_i64,
+                "settings": mongodb::bson::serialize_to_bson(&layer2_core::PlatformSettings::default()).unwrap(),
+                "admission_control": "invalid stored control",
+                "admission_ceilings": "invalid stored ceilings",
+            },
+        ).upsert(true).await.unwrap();
+        let (registration, ceilings) = RegistrationPolicy::admission_snapshot(&reader, 100)
+            .await
+            .unwrap();
+        assert!(!registration.configured);
+        assert!(registration.closures.is_empty());
+        assert_eq!(
+            registration.operator_control,
+            OperatorAdmissionState::Unreadable
+        );
+        assert_eq!(ceilings, Err(()));
+        assert_eq!(
+            PlatformSpendLedger::admission_snapshot(&store, 100)
+                .await
+                .unwrap(),
+            (registration.clone(), Err(()))
+        );
+        assert_eq!(
+            PlatformSpendLedger::admission_state(&store, 100)
+                .await
+                .unwrap(),
+            registration
+        );
+        database.drop().await.unwrap();
+    }
 }

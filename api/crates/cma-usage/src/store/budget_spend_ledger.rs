@@ -20,8 +20,8 @@ use crate::budget::{
 };
 use crate::budget_period_storage::PeriodState;
 use crate::budget_spend_ledger_rules::{
-    budget_spend_admission_state, budget_spend_policy, budget_spend_read_state,
-    budget_spend_settings_decode, cloud_observation_key, cloud_observation_period,
+    budget_spend_admission_settings, budget_spend_admission_state, budget_spend_policy, budget_spend_read_state,
+    budget_spend_settings_decode, cloud_observation_counter_fence, cloud_observation_key, cloud_observation_period,
     cloud_observation_record, cloud_observation_write, BudgetSpendEvidence,
     BudgetSpendSettingsFields, CloudObservationWrite,
 };
@@ -47,7 +47,7 @@ pub async fn read_spend_settings(
     budget_spend_settings_decode(row.as_ref().map(decode))
 }
 
-// formal: core — Read the configured period and preserve the actual control and ceilings from the same settings read. | budget_spend_ledger_rules::budget_spend_admission_state
+// formal: core — Distinguish absent settings from a retained disabled policy before the lazy period read. | budget_spend_ledger_rules::budget_spend_admission_settings
 pub async fn read_spend_admission<R>(
     read: Option<BudgetSpendSettings>,
     now: u64,
@@ -56,12 +56,7 @@ pub async fn read_spend_admission<R>(
 where
     R: Future<Output = Result<Option<PeriodState>, BudgetError>>,
 {
-    let Some(settings) = read else {
-        return Ok((
-            budget_spend_admission_state(None, OperatorAdmissionState::Open),
-            Ok(AdmissionCeilings::default()),
-        ));
-    };
+    let settings = budget_spend_admission_settings(read, Ok(AdmissionCeilings::default()));
     let admission = match settings.platform {
         Some(platform) => {
             let start = platform.period_bounds()?.0;
@@ -214,7 +209,7 @@ pub async fn write_cloud_observation(
         .await
         .map_err(ports.driver_error)?;
     let mut ledger = (ports.load_period)(&platform, revision, session).await?;
-    if ledger.counters.is_some() {
+    if cloud_observation_counter_fence(ledger.counters.as_ref()) {
         (ports.fence_settings)(session).await?;
     }
     ledger

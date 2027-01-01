@@ -4354,6 +4354,8 @@ items = [
     "budget_spend_ledger_rules::cloud_observation_write",
     "budget_spend_ledger_rules::budget_spend_policy",
     "budget_spend_ledger_rules::budget_spend_admission_state",
+    "budget_spend_ledger_rules::budget_spend_admission_settings",
+    "budget_spend_ledger_rules::cloud_observation_counter_fence",
     "budget_spend_ledger_rules::budget_spend_read_state",
     "budget_spend_ledger_rules::cloud_observation_record",
     "budget_spend_ledger_rules::budget_spend_settings_decode",

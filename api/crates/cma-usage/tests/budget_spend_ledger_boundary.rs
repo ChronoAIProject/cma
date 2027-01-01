@@ -367,3 +367,45 @@ mod mongo {
         assert_eq!(ledger.cloud, Some(retained));
     }
 }
+
+#[cfg(feature = "reporting")]
+#[tokio::test]
+async fn missing_and_disabled_admission_keep_their_original_controls() {
+    use cma_usage::admission::{AdmissionCeilings, OperatorStop};
+    use cma_usage::budget_spend_ledger::read_spend_admission;
+    use cma_types::SubjectId;
+
+    let unreadable_period = |_| async { panic!("an absent or disabled policy must not read a period") };
+    let default = read_spend_admission(None, 100, unreadable_period).await.unwrap();
+    assert_eq!(default.0.operator_control, OperatorAdmissionState::Open);
+    assert!(!default.0.configured);
+    assert_eq!(default.1, Ok(AdmissionCeilings::default()));
+
+    let stop = OperatorAdmissionState::Stopped(OperatorStop {
+        since: 30,
+        revision: 2,
+        actor: SubjectId::new("owner"),
+        reason: "operator stop".into(),
+    });
+    let ceilings = AdmissionCeilings {
+        registrations: Some(0),
+        ..AdmissionCeilings::default()
+    };
+    let disabled = budget_spend_settings_fields(None, 8, stop.clone(), Ok(ceilings.clone()));
+    let (admission, actual) = read_spend_admission(Some(disabled), 100, unreadable_period).await.unwrap();
+    assert!(!admission.configured);
+    assert_eq!(admission.operator_control, stop);
+    assert_eq!(actual, Ok(ceilings));
+
+    let disabled = budget_spend_settings_fields(None, 9, OperatorAdmissionState::Unreadable, Err(()));
+    let (admission, actual) = read_spend_admission(Some(disabled), 100, unreadable_period).await.unwrap();
+    assert_eq!(admission.operator_control, OperatorAdmissionState::Unreadable);
+    assert_eq!(actual, Err(()));
+}
+
+#[test]
+fn cloud_fence_uses_actual_counter_layout_presence() {
+    let empty: Vec<u64> = Vec::new();
+    assert!(cloud_observation_counter_fence(Some(&empty)));
+    assert!(!cloud_observation_counter_fence::<Vec<u64>>(None));
+}

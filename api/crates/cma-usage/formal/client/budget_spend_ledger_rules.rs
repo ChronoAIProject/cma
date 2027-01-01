@@ -111,4 +111,29 @@ pub fn check_budget_spend_settings_fields_rule() {
         && !disabled.operator_control && disabled.ceilings == Ok(8u8));
 }
 
+pub fn check_budget_spend_admission_settings_rule() {
+    let absent = budget_spend_admission_settings::<u8, _>(None, Ok::<u8, u8>(13));
+    let disabled = budget_spend_admission_settings(
+        Some(budget_spend_settings_fields::<u8, _, _>(
+            None, 8, OperatorAdmissionState::Unreadable, Err::<u8, u8>(3),
+        )),
+        Ok(13),
+    );
+    let enabled = budget_spend_admission_settings(
+        Some(budget_spend_settings_fields(Some(4u8), 19, OperatorAdmissionState::Open, Ok(2u8))),
+        Err(6u8),
+    );
+    assert(absent.platform.is_none() && absent.revision == 0 && absent.operator_control is Open // checks budget_spend_admission_settings_rule as budget_spend_admission_settings with budget_spend_ledger_rules::check_budget_spend_admission_settings_rule in budget_spend_ledger_boundary::missing_and_disabled_admission_keep_their_original_controls
+        && absent.ceilings == Ok(13u8) && disabled.platform.is_none() && disabled.revision == 8
+        && disabled.operator_control is Unreadable && disabled.ceilings == Err(3u8)
+        && enabled.platform == Some(4u8) && enabled.revision == 19 && enabled.ceilings == Ok(2u8));
+}
+
+pub fn check_cloud_observation_counter_fence_rule() {
+    let counter = 0u8;
+    let required = cloud_observation_counter_fence(Some(&counter));
+    let skipped = cloud_observation_counter_fence::<u8>(None);
+    assert(required && !skipped); // checks cloud_observation_counter_fence_rule as cloud_observation_counter_fence with budget_spend_ledger_rules::check_cloud_observation_counter_fence_rule in budget_spend_ledger_boundary::cloud_fence_uses_actual_counter_layout_presence
+}
+
 }

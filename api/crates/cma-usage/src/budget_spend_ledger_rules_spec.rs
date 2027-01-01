@@ -81,4 +81,31 @@ pub open spec fn budget_spend_settings_fields_rule<P, O, C>(
     &&& fields.ceilings == ceilings
 }
 
+pub open spec fn budget_spend_admission_settings_rule<P, C>(
+    read: Option<BudgetSpendSettingsFields<P, OperatorAdmissionState, C>>,
+    absent_ceilings: C,
+    selected: &BudgetSpendSettingsFields<P, OperatorAdmissionState, C>,
+) -> bool {
+    match read {
+        Some(settings) => {
+            &&& selected.platform == settings.platform
+            &&& selected.revision == settings.revision
+            &&& selected.operator_control == settings.operator_control
+            &&& selected.ceilings == settings.ceilings
+        }
+        None => {
+            &&& selected.platform.is_none()
+            &&& selected.revision == 0
+            &&& selected.operator_control is Open
+            &&& selected.ceilings == absent_ceilings
+        }
+    }
+}
+
+pub open spec fn cloud_observation_counter_fence_rule<C>(
+    counters: Option<&C>, fence: bool,
+) -> bool {
+    fence == (counters is Some)
+}
+
 }
