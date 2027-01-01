@@ -5,9 +5,10 @@ use std::{future::Future, time::Duration};
 use cma_operation_runner::{
     fenced_timeout::{Confirmed, OperationContext, RollbackCause},
     receiver::{
-        receiver_grant_plan, receiver_window_live, DisplacedClaimAction, ProviderEntry,
-        ReceiverGrantPlan, ReceiverGrantRefresh, ReceiverGrantStep, ReceiverGrantWindow,
-        ReceiverRollbackPlan, WorkerLeaseAcquisition, WorkerReclaim,
+        provider_startup_window_ms, receiver_grant_plan, receiver_window_live,
+        DisplacedClaimAction, ProviderEntry, ReceiverGrantPlan, ReceiverGrantRefresh,
+        ReceiverGrantStep, ReceiverGrantWindow, ReceiverRollbackPlan, WorkerLeaseAcquisition,
+        WorkerReclaim,
     },
 };
 use cma_runtime_wire::owner_protocol::SANDBOX_RECEIVER_LEASE_MS;
@@ -22,12 +23,12 @@ use crate::receiver_incarnation::resolve_receiver_server_clock;
 use super::receiver_placement::RENEWAL_GRANT_MIN_REMAINING;
 
 use super::receiver_acquisition_rules::{
-    operation_grant_readback, provider_entry_outcome, receiver_claim_gate,
+    operation_grant_readback, provider_entry_outcome, provider_preparation, receiver_claim_gate,
     receiver_grant_clock_window, receiver_initial_renewal, receiver_operation_support,
     receiver_provider_window, receiver_refresh_progress, receiver_rollback_entry,
     reclaimed_receiver, refreshed_grant_readback, ObservedProviderEntry, OperationGrantRenewal,
-    ReceiverClaimGate, ReceiverOperationAdmission, ReceiverRefreshProgress, ReceiverRollbackEntry,
-    RefreshedGrantReadback,
+    ProviderPreparation, ReceiverClaimGate, ReceiverOperationAdmission, ReceiverRefreshProgress,
+    ReceiverRollbackEntry, RefreshedGrantReadback,
 };
 
 // formal: blocked — Wake immediately for retained placement or after the selected release finishes. | Store release future and discovery notification | displaced_claim_action | receiver_placement::displacement_finishes_release_before_waking_discovery
@@ -214,6 +215,34 @@ pub async fn reread_receiver_rollback<Error>(
     }
     *claim = current;
     Ok(true)
+}
+
+// formal: blocked — Read fresh admission before any selected clock and placement check. | Store reads, routing and Tokio Instant | provider_preparation, provider_startup_window_ms, receiver_provider_window | receiver_incarnation::receiver_preparation_preserves_replay_and_fresh_read_order
+pub async fn prepare_provider_entry<Error>(
+    lease: &ActiveOpLease,
+    replayed: bool,
+    clock: &mut Option<(i64, Instant)>,
+    admit_unpublished: impl Future<Output = Result<bool, Error>>,
+    server_time: impl Future<Output = Result<i64, Error>>,
+    placement: impl FnOnce() -> bool,
+) -> Result<Option<(bool, Option<Instant>)>, Error> {
+    let preparation = provider_preparation(lease.op_kind, replayed);
+    if matches!(preparation, ProviderPreparation::Replay) {
+        return Ok(Some((false, None)));
+    }
+    let unpublished = admit_unpublished.await?;
+    if !matches!(preparation, ProviderPreparation::ReadAdmissionAndClock) {
+        return Ok(Some((unpublished, None)));
+    }
+    let (current_ms, sampled) = resolve_receiver_server_clock(clock, server_time).await?;
+    let remaining = provider_startup_window_ms(
+        lease.phase,
+        lease.lease_until_ms,
+        lease.deadline_at_ms,
+        current_ms,
+    );
+    Ok(observe_provider_window(sampled, remaining, placement)
+        .map(|until| (unpublished, Some(until))))
 }
 
 // formal: blocked — Form the deadline before sampling placement. Read the clock only for a placed receiver. | Tokio Instant and routing observation | receiver_provider_window | receiver_placement::provider_window_requires_placement_and_a_live_exact_deadline

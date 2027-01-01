@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -103,3 +103,3 @@
+     &&& (preparation is Replay <==> replayed)
+-    &&& (preparation is ReadAdmissionAndClock <==> !replayed && (kind is ReviveSandbox || kind is UpdateSandboxImage))
++    &&& (preparation is ReadAdmissionAndClock ==> !replayed && (kind is ReviveSandbox || kind is UpdateSandboxImage))
+ }

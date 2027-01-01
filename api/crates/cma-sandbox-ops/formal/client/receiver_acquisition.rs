@@ -5,7 +5,7 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     bound_receiver_witness, receiver_candidate_parent, receiver_candidate_scoped, receiver_grant_in_scope, receiver_operation_admitted,
     reclaimed_receiver, refreshed_grant_readback, stopped_provider_observation, undispatched_create_witness,
     receiver_claim_gate, receiver_provider_window, receiver_rollback_entry, stopped_provider_window,
-    provider_entry_outcome, ObservedProviderEntry, ReceiverClaimGate, ReceiverRollbackEntry,
+    provider_entry_outcome, provider_preparation, ObservedProviderEntry, ReceiverClaimGate, ReceiverRollbackEntry,
     RefreshedGrantReadback, OperationGrantRenewal, ReceiverRefreshProgress,
     operation_grant_readback, receiver_grant_clock_window, receiver_initial_renewal, receiver_refresh_progress,
     receiver_operation_support, receiver_qualification_displaced, ReceiverOperationAdmission,
@@ -214,6 +214,15 @@ pub fn check_receiver_rollback_entry_rule(plan: ReceiverRollbackPlan, fence: Con
     let actual = receiver_rollback_entry(plan, fence);
     assert(actual is Reread ==> (fence is Applied || fence is Replayed));
     assert(actual matches ReceiverRollbackEntry::Reread { discard_clock } ==> (discard_clock <==> initial is FenceDeadline));
+}
+
+pub fn check_provider_preparation_rule(kind: MajorOpKind, replayed: bool) {
+    let actual = provider_preparation(kind, replayed);
+    let replay = provider_preparation(MajorOpKind::ReviveSandbox, true);
+    let revive = provider_preparation(MajorOpKind::ReviveSandbox, false);
+    let update = provider_preparation(MajorOpKind::UpdateSandboxImage, false);
+    let pause = provider_preparation(MajorOpKind::PauseSandbox, false);
+    assert(replay is Replay && revive is ReadAdmissionAndClock && update is ReadAdmissionAndClock && pause is ReadAdmission && (actual is Replay <==> replayed) && (actual is ReadAdmission <==> !replayed && !(kind is ReviveSandbox) && !(kind is UpdateSandboxImage))); // checks provider_preparation_rule with receiver_acquisition::check_provider_preparation_rule in receiver_incarnation::receiver_preparation_preserves_replay_and_fresh_read_order
 }
 
 pub fn check_receiver_provider_window_rule(placed: bool, remaining_ns: u128) {

@@ -97,6 +97,13 @@ pub open spec fn receiver_rollback_entry_rule(plan: ReceiverRollbackPlan, confir
     &&& (route matches ReceiverRollbackEntry::Reread { discard_clock } ==> (discard_clock <==> plan is FenceDeadline))
 }
 
+pub open spec fn provider_preparation_rule(
+    kind: MajorOpKind, replayed: bool, preparation: ProviderPreparation,
+) -> bool {
+    &&& (preparation is Replay <==> replayed)
+    &&& (preparation is ReadAdmissionAndClock <==> !replayed && (kind is ReviveSandbox || kind is UpdateSandboxImage))
+}
+
 pub open spec fn receiver_provider_window_rule(placed: bool, remaining_ns: u128, open: bool) -> bool {
     open <==> (placed && remaining_ns > 0)
 }

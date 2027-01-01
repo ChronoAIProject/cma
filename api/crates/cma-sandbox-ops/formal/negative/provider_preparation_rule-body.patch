@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_acquisition_rules.rs
++++ b/src/worker/receiver_acquisition_rules.rs
+@@ -237,3 +237,3 @@
+         ProviderPreparation::Replay
+-    } else if provider_startup_window_required(kind, replayed) {
++    } else if !provider_startup_window_required(kind, replayed) {
+         ProviderPreparation::ReadAdmissionAndClock

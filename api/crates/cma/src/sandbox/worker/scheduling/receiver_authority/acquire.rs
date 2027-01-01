@@ -1,7 +1,6 @@
 use cma_operation_runner::fenced_timeout::image_recovery::ImageRecoveryFailure;
 use cma_operation_runner::receiver::{
-    advance_receiver_server_time, provider_entry, provider_startup_window_ms,
-    provider_startup_window_required, receiver_rollback_plan, worker_lease_acquisition,
+    advance_receiver_server_time, provider_entry, receiver_rollback_plan, worker_lease_acquisition,
     ReceiverRollbackPlan,
 };
 use layer2_core::agent_ownership::WorkScope;
@@ -10,9 +9,9 @@ use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandbox
 use cma_sandbox_ops::receiver_incarnation::resolve_receiver_server_clock;
 use cma_sandbox_ops::worker::receiver_acquisition::{
     acquire_receiver_grant, acquire_worker_lease, confirm_placed_receiver, current_provider_window,
-    enter_receiver_rollback, observe_provider_entry, observe_provider_window,
-    observe_receiver_operation_support, reclaim_receiver, reread_receiver_rollback,
-    settle_displaced_receiver, ReceiverGrantPorts,
+    enter_receiver_rollback, observe_provider_entry, observe_receiver_operation_support,
+    prepare_provider_entry, reclaim_receiver, reread_receiver_rollback, settle_displaced_receiver,
+    ReceiverGrantPorts,
 };
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     bound_receiver_witness, receiver_qualification_displaced, stopped_provider_observation,
@@ -183,7 +182,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         qualified
     }
 
-    // formal: blocked — Supply the original phase, provider, placement and custody calls to the receiver driver. | MongoSandboxStore and DispatchRouting | acquire_receiver_grant, receiver_grant_plan | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::mixed_version_pause_rollback
+    // formal: blocked — Supply the original phase, provider, placement and custody calls to the receiver driver. | MongoSandboxStore and DispatchRouting | prepare_provider_entry, acquire_receiver_grant, receiver_grant_plan | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::mixed_version_pause_rollback
     async fn qualify_claimed_operation(
         &self,
         routing: &DispatchRouting,
@@ -242,30 +241,18 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
             return Ok(None);
         }
         let provider_replay = read_provider_replay(&self.store, claim).await?;
-        let unpublished = provider_replay.is_none()
-            && self
-                .store
-                .admits_unpublished_image_update_provider(claim)
-                .await?;
-        let provider_until =
-            if provider_startup_window_required(claim.lease.op_kind, provider_replay.is_some()) {
-                let (current_ms, sampled) =
-                    resolve_server_clock(&self.store, status, &mut clock).await?;
-                let remaining = provider_startup_window_ms(
-                    claim.lease.phase,
-                    claim.lease.lease_until_ms,
-                    claim.lease.deadline_at_ms,
-                    current_ms,
-                );
-                let Some(until) = observe_provider_window(sampled, remaining, || {
-                    placement_accepts(routing, candidate)
-                }) else {
-                    return Ok(None);
-                };
-                Some(until)
-            } else {
-                None
-            };
+        let Some((unpublished, provider_until)) = prepare_provider_entry(
+            &claim.lease,
+            provider_replay.is_some(),
+            &mut clock,
+            self.store.admits_unpublished_image_update_provider(claim),
+            phases.server_time_ms(),
+            || placement_accepts(routing, candidate),
+        )
+        .await?
+        else {
+            return Ok(None);
+        };
         let stopped = if let Some(until) = stopped_provider_window(provider_until, unpublished) {
             let current =
                 || current_provider_window(until, || placement_accepts(routing, candidate));

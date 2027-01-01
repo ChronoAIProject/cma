@@ -764,3 +764,114 @@ async fn receiver_grant_driver_checks_the_committed_custody() {
         assert!(placements.into_inner().is_empty());
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn receiver_preparation_preserves_replay_and_fresh_read_order() {
+    use cma_sandbox_domain::lease::MajorOpKind::{PauseSandbox, ReviveSandbox, UpdateSandboxImage};
+    use cma_sandbox_ops::worker::receiver_acquisition::prepare_provider_entry;
+    use std::{cell::RefCell, time::Duration};
+    use tokio::time::{advance, Instant};
+
+    let cases = [
+        (
+            ReviveSandbox,
+            true,
+            Ok(true),
+            Ok(17),
+            true,
+            Ok(Some((false, None))),
+            &[][..],
+        ),
+        (
+            PauseSandbox,
+            false,
+            Ok(true),
+            Ok(17),
+            true,
+            Ok(Some((true, None))),
+            &["admit"][..],
+        ),
+        (
+            ReviveSandbox,
+            false,
+            Ok(false),
+            Ok(17),
+            true,
+            Ok(Some((false, Some(483)))),
+            &["admit", "clock", "placement"][..],
+        ),
+        (
+            UpdateSandboxImage,
+            false,
+            Ok(true),
+            Ok(17),
+            true,
+            Ok(Some((true, Some(483)))),
+            &["admit", "clock", "placement"][..],
+        ),
+        (
+            ReviveSandbox,
+            false,
+            Ok(true),
+            Ok(17),
+            false,
+            Ok(None),
+            &["admit", "clock", "placement"][..],
+        ),
+        (
+            ReviveSandbox,
+            false,
+            Err("admission"),
+            Ok(17),
+            true,
+            Err("admission"),
+            &["admit"][..],
+        ),
+        (
+            ReviveSandbox,
+            false,
+            Ok(true),
+            Err("clock"),
+            true,
+            Err("clock"),
+            &["admit", "clock"][..],
+        ),
+    ];
+    for (kind, replayed, admission, now_ms, placed, expected, order) in cases {
+        let calls = RefCell::new(Vec::new());
+        let start = Instant::now();
+        let mut active = lease(None, 600);
+        active.op_kind = kind;
+        let mut clock = None;
+        let actual = prepare_provider_entry(
+            &active,
+            replayed,
+            &mut clock,
+            async {
+                calls.borrow_mut().push("admit");
+                advance(Duration::from_millis(1)).await;
+                admission
+            },
+            async {
+                calls.borrow_mut().push("clock");
+                assert_eq!(Instant::now(), start + Duration::from_millis(1));
+                now_ms
+            },
+            || {
+                calls.borrow_mut().push("placement");
+                placed
+            },
+        )
+        .await;
+        assert_eq!(
+            actual,
+            expected.map(|value| value.map(|(unpublished, budget)| {
+                (
+                    unpublished,
+                    budget.map(|ms| start + Duration::from_millis(1 + ms)),
+                )
+            }))
+        );
+        assert_eq!(calls.into_inner(), order);
+    }
+}

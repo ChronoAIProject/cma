@@ -6,8 +6,9 @@ use cma_operation_runner::{
         Confirmed, PhaseBError, RollbackCause,
     },
     receiver::{
-        advance_receiver_server_time, receiver_operation_renews, receiver_window_live,
-        ProviderEntry, ReceiverClaim, ReceiverGrantWindow, ReceiverRollbackPlan,
+        advance_receiver_server_time, provider_startup_window_required, receiver_operation_renews,
+        receiver_window_live, ProviderEntry, ReceiverClaim, ReceiverGrantWindow,
+        ReceiverRollbackPlan,
     },
 };
 use cma_sandbox_domain::{
@@ -218,6 +219,26 @@ pub fn receiver_rollback_entry(
             }
         }
         _ => ReceiverRollbackEntry::Continue,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProviderPreparation {
+    Replay,
+    ReadAdmission,
+    ReadAdmissionAndClock,
+}
+
+// Rule — A replay skips fresh admission and time. Fresh Revive and image update also read the clock.
+#[cfg_attr(verus_keep_ghost, verus_spec(preparation => ensures provider_preparation_rule(kind, replayed, preparation)))]
+pub fn provider_preparation(kind: MajorOpKind, replayed: bool) -> ProviderPreparation {
+    if replayed {
+        ProviderPreparation::Replay
+    } else if provider_startup_window_required(kind, replayed) {
+        ProviderPreparation::ReadAdmissionAndClock
+    } else {
+        ProviderPreparation::ReadAdmission
     }
 }
 
