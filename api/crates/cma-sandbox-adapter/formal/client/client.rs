@@ -604,3 +604,12 @@ mod native_home_store;
 mod runtime_dispatch_policy;
 mod suspend_handoff_policy;
 mod suspension_policy;
+
+mod archive_directory;
+mod archive_directory_observation;
+mod archive_entry;
+mod archive_metadata;
+mod archive_private_file;
+mod archive_read;
+mod archive_tree_identity;
+mod archive_tree_limits;

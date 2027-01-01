@@ -1,0 +1,7 @@
+--- a/src/archive_source/read_policy_spec.rs
++++ b/src/archive_source/read_policy_spec.rs
+@@ -38,3 +38,3 @@
+ pub open spec fn archive_buffer_room_rule(position: usize, capacity: usize, result: bool) -> bool {
+-    !result <==> capacity <= position
++    position < capacity ==> result
+ }

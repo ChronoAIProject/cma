@@ -1,0 +1,7 @@
+--- a/src/archive_source/directory_policy.rs
++++ b/src/archive_source/directory_policy.rs
+@@ -8,3 +8,3 @@
+ pub fn archive_directory_end(errno: Option<i32>) -> bool {
+-    matches!(errno, Some(0))
++    matches!(errno, Some(0) | None)
+ }

@@ -1,0 +1,7 @@
+--- a/src/archive_source/directory_policy.rs
++++ b/src/archive_source/directory_policy.rs
+@@ -98,3 +98,3 @@
+ pub fn archive_existing_path(errno: Option<i32>) -> bool {
+-    errno == Some(ARCHIVE_EXISTS_ERRNO)
++    errno == Some(ARCHIVE_EXISTS_ERRNO + 1)
+ }

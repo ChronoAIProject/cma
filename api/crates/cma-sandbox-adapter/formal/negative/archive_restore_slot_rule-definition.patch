@@ -1,0 +1,7 @@
+--- a/src/archive_source/entry_policy_spec.rs
++++ b/src/archive_source/entry_policy_spec.rs
+@@ -35,3 +35,3 @@
+ pub open spec fn archive_restore_slot_rule(previous: &Option<Kind>, vacant: bool) -> bool {
+-    vacant == (previous is None)
++    vacant == (previous is None) || vacant
+ }

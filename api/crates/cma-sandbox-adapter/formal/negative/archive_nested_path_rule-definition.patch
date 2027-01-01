@@ -1,0 +1,7 @@
+--- a/src/archive_source/entry_policy_spec.rs
++++ b/src/archive_source/entry_policy_spec.rs
+@@ -43,3 +43,3 @@
+ pub open spec fn archive_nested_path_rule(depth: usize, nested: bool) -> bool {
+-    !nested <==> depth == 0
++    nested ==> depth > 0
+ }

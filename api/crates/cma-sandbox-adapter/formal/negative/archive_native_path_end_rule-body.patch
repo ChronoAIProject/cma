@@ -1,0 +1,7 @@
+--- a/src/archive_source/directory_observation.rs
++++ b/src/archive_source/directory_observation.rs
+@@ -30,3 +30,3 @@
+     ))]
+-    for offset in 0..path.len() {
++    for offset in 0..0 {
+         if path[offset] == 0 {

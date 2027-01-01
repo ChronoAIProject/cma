@@ -1,0 +1,7 @@
+--- a/src/archive_source/private_file_policy.rs
++++ b/src/archive_source/private_file_policy.rs
+@@ -57,3 +57,3 @@
+ pub fn archive_private_read_bound(observed: usize, limit: usize) -> bool {
+-    observed <= limit
++    observed < limit
+ }

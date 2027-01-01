@@ -1,0 +1,13 @@
+--- a/src/archive_source/tree_identity_spec.rs
++++ b/src/archive_source/tree_identity_spec.rs
+@@ -36,3 +36,3 @@
+ pub open spec fn archive_kind_identity_rule(expected: &Kind, observed: &Kind, equal: bool) -> bool {
+-    equal == match (expected, observed) {
++    let exact = match (expected, observed) {
+         (Kind::Symlink { target: first }, Kind::Symlink { target: second }) => first@ == second@,
+@@ -40,3 +40,4 @@
+         _ => expected == observed,
+-    }
++    };
++    equal == exact || (equal && !exact)
+ }

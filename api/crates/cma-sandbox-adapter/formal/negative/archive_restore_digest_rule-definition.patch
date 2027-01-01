@@ -1,0 +1,7 @@
+--- a/src/archive_source/read_policy_spec.rs
++++ b/src/archive_source/read_policy_spec.rs
+@@ -35,3 +35,3 @@
+ pub open spec fn archive_restore_digest_rule(observed: &str, expected: &str, matches: bool) -> bool {
+-    matches == (observed@ == expected@)
++    matches == (observed@ == expected@) || (matches && observed@.len() < expected@.len())
+ }

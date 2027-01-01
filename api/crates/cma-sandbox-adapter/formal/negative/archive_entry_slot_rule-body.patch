@@ -1,0 +1,7 @@
+--- a/src/archive_source/tree_limits.rs
++++ b/src/archive_source/tree_limits.rs
+@@ -19,3 +19,3 @@
+ pub fn archive_entry_slot_available(count: usize) -> bool {
+-    count < MAX_ENTRIES
++    count <= MAX_ENTRIES
+ }

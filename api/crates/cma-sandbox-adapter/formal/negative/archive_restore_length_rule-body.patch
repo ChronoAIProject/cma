@@ -1,0 +1,7 @@
+--- a/src/archive_source/read_policy.rs
++++ b/src/archive_source/read_policy.rs
+@@ -49,3 +49,3 @@
+ pub fn archive_restore_length_matches(observed: u64, expected: u64) -> bool {
+-    observed == expected
++    observed <= expected
+ }

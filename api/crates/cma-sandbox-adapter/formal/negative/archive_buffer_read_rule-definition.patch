@@ -1,0 +1,7 @@
+--- a/src/archive_source/read_policy_spec.rs
++++ b/src/archive_source/read_policy_spec.rs
+@@ -44,3 +44,3 @@
+     match result {
+-        ArchiveBufferRead::Refuse => end > capacity as int,
++        ArchiveBufferRead::Refuse => end >= capacity as int,
+         ArchiveBufferRead::Finished => end <= capacity as int && observed == 0,

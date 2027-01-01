@@ -1,0 +1,7 @@
+--- a/src/archive_source/entry_policy.rs
++++ b/src/archive_source/entry_policy.rs
+@@ -31,3 +31,3 @@
+ pub fn archive_symlink_bytes(observed: isize, capacity: usize) -> Option<usize> {
+-    if observed < 0 || observed as usize >= capacity {
++    if observed < 0 || observed as usize > capacity {
+         None

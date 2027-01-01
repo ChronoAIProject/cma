@@ -1,0 +1,7 @@
+--- a/src/archive_source/directory_policy_spec.rs
++++ b/src/archive_source/directory_policy_spec.rs
+@@ -39,3 +39,3 @@
+ pub open spec fn archive_existing_path_rule(errno: Option<i32>, found: bool) -> bool {
+-    found == (errno == Some(ARCHIVE_EXISTS_ERRNO))
++    found == (errno == Some(ARCHIVE_EXISTS_ERRNO)) || (found && errno == Some(16))
+ }

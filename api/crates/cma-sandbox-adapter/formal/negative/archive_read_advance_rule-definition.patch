@@ -1,0 +1,7 @@
+--- a/src/archive_source/read_policy_spec.rs
++++ b/src/archive_source/read_policy_spec.rs
+@@ -11,3 +11,3 @@
+         ArchiveReadAdvance::Overflow => total > u64::MAX as int,
+-        ArchiveReadAdvance::BeyondLength(recorded) => recorded as int == total && total > length as int,
++        ArchiveReadAdvance::BeyondLength(recorded) => recorded as int <= total && total > length as int,
+         ArchiveReadAdvance::WithinLength(recorded) => recorded as int == total && total <= length as int,

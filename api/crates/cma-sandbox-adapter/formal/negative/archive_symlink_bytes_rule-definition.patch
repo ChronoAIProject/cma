@@ -1,0 +1,7 @@
+--- a/src/archive_source/entry_policy_spec.rs
++++ b/src/archive_source/entry_policy_spec.rs
+@@ -17,3 +17,3 @@
+     match length {
+-        Some(bytes) => bytes as int == observed as int && bytes < capacity,
++        Some(bytes) => bytes as int == observed as int && bytes <= capacity,
+         None => observed < 0 || observed as int >= capacity as int,

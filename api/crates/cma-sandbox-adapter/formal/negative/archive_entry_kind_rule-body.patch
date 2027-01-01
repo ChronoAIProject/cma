@@ -1,0 +1,7 @@
+--- a/src/archive_source/entry_policy.rs
++++ b/src/archive_source/entry_policy.rs
+@@ -20,3 +20,3 @@
+         0o4_0000 => Some(ArchiveEntryKind::Directory),
+-        0o10_0000 => Some(ArchiveEntryKind::File),
++        0o10_0000 => Some(ArchiveEntryKind::Fifo),
+         0o14_0000 => Some(ArchiveEntryKind::Socket),

@@ -1,0 +1,7 @@
+--- a/src/archive_source/tree_identity.rs
++++ b/src/archive_source/tree_identity.rs
+@@ -23,3 +23,3 @@
+         if !archive_entries_match(&expected[index], &observed[index]) {
+-            return false;
++            return true;
+         }

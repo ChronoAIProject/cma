@@ -40,7 +40,7 @@ fn full_tree_roundtrip_preserves_bytes_symlinks_and_hardlinks() {
                 data.extend(chunk);
             }
             restore
-                .verify_file(entry, &crate::permanent_custody::digest(&data))
+                .verify_file(entry, &archive_digest(&data))
                 .unwrap();
         }
     }
@@ -92,47 +92,23 @@ fn private_inputs_reject_public_and_linked_files() {
 
 #[test]
 fn extended_metadata_is_retained_and_drift_detected() {
-    use std::os::unix::ffi::OsStrExt;
+    use rustix::fs::{setxattr, XattrFlags};
     let temp = Temp::new();
     let file = temp.0.join("attributes");
     std::fs::write(&file, b"body").unwrap();
-    let path = std::ffi::CString::new(file.as_os_str().as_bytes()).unwrap();
-    let key = std::ffi::CString::new("user.cma.archive").unwrap();
-    #[cfg(target_os = "linux")]
-    let result =
-        unsafe { libc::setxattr(path.as_ptr(), key.as_ptr(), b"first".as_ptr().cast(), 5, 0) };
-    #[cfg(target_os = "macos")]
-    let result = unsafe {
-        libc::setxattr(
-            path.as_ptr(),
-            key.as_ptr(),
-            b"first".as_ptr().cast(),
-            5,
-            0,
-            0,
-        )
-    };
-    assert_eq!(result, 0);
+    assert_eq!(
+        setxattr(&file, "user.cma.archive", b"first", XattrFlags::empty()),
+        Ok(()),
+    );
     let tree = SnapshotTree::open(&temp.0).unwrap();
     assert!(tree.entries[1].attributes.contains(&(
         STANDARD.encode(b"user.cma.archive"),
         STANDARD.encode(b"first")
     )));
-    #[cfg(target_os = "linux")]
-    let result =
-        unsafe { libc::setxattr(path.as_ptr(), key.as_ptr(), b"other".as_ptr().cast(), 5, 0) };
-    #[cfg(target_os = "macos")]
-    let result = unsafe {
-        libc::setxattr(
-            path.as_ptr(),
-            key.as_ptr(),
-            b"other".as_ptr().cast(),
-            5,
-            0,
-            0,
-        )
-    };
-    assert_eq!(result, 0);
+    assert_eq!(
+        setxattr(&file, "user.cma.archive", b"other", XattrFlags::empty()),
+        Ok(()),
+    );
     assert!(tree.verify_unchanged().is_err());
 }
 
@@ -185,4 +161,60 @@ fn evidence_creation_refuses_symlink_shared_parents_and_changed_replays() {
     std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o777)).unwrap();
     assert!(publish_private_file(&private.join("shared"), b"refused").is_err());
     assert!(!private.join("shared").exists());
+}
+
+fn archive_digest(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+#[test]
+fn archive_directory_selects_and_orders_native_children() {
+    let temp = Temp::new();
+    for name in ["z", "ab", ".lib", "...", "a"] {
+        std::fs::write(temp.0.join(name), b"").unwrap();
+    }
+    let tree = SnapshotTree::open(&temp.0).unwrap();
+    assert!(tree.entries[0].path.is_empty());
+    let names = tree.entries[1..]
+        .iter()
+        .map(|entry| STANDARD.decode(&entry.path[0]).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names,
+        [b"...".to_vec(), b".lib".to_vec(), b"a".to_vec(), b"ab".to_vec(), b"z".to_vec()]
+    );
+}
+
+#[test]
+fn restore_admission_keeps_original_add_results() {
+    use std::os::unix::{ffi::OsStrExt, fs::symlink};
+
+    let temp = Temp::new();
+    let source = temp.0.join("source");
+    std::fs::create_dir(&source).unwrap();
+    let target = std::ffi::OsStr::from_bytes(b"../\xff");
+    symlink(target, source.join("link")).unwrap();
+
+    let tree = SnapshotTree::open(&source).unwrap();
+    let root = &tree.entries[0];
+    let link = &tree.entries[1];
+    let mut restore = RestoreTree::create(&temp.0.join("valid")).unwrap();
+    assert!(restore.add(root).unwrap().is_none());
+    assert!(restore.add(root).is_err());
+    assert!(restore.add(link).unwrap().is_none());
+    assert_eq!(std::fs::read_link(restore.path().join("link")).unwrap(), Path::new(target));
+    assert!(restore.finish().is_err());
+
+    let mut restore = RestoreTree::create(&temp.0.join("zero-byte")).unwrap();
+    assert!(restore.add(root).unwrap().is_none());
+    let mut invalid = link.clone();
+    invalid.kind = Kind::Symlink {
+        target: STANDARD.encode(b"../\xff\0"),
+    };
+    assert!(restore.add(&invalid).is_err());
+    assert_eq!(
+        std::fs::symlink_metadata(restore.path().join("link")).unwrap_err().kind(),
+        std::io::ErrorKind::NotFound
+    );
 }

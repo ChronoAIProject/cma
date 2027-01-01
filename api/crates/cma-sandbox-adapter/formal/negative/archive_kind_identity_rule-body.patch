@@ -1,0 +1,7 @@
+--- a/src/archive_source/tree_identity.rs
++++ b/src/archive_source/tree_identity.rs
+@@ -101,3 +101,3 @@
+         (Kind::Symlink { target: expected }, Kind::Symlink { target: observed }) => {
+-            expected.as_str() == observed.as_str()
++            true
+         }

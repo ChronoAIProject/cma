@@ -1,0 +1,7 @@
+--- a/src/archive_source/entry_policy_spec.rs
++++ b/src/archive_source/entry_policy_spec.rs
+@@ -31,3 +31,3 @@
+ pub open spec fn archive_restore_failure_rule<T, E>(previous_failure: bool, addition: &Result<T, E>, failed: bool) -> bool {
+-    failed == (previous_failure || addition is Err)
++    failed == (previous_failure || addition is Err) || (!failed && previous_failure && addition is Ok)
+ }

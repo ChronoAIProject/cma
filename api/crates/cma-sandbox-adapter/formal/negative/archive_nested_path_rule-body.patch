@@ -1,0 +1,7 @@
+--- a/src/archive_source/entry_policy.rs
++++ b/src/archive_source/entry_policy.rs
+@@ -103,3 +103,3 @@
+ pub fn archive_nested_path(depth: usize) -> bool {
+-    depth > 0
++    depth > 1
+ }

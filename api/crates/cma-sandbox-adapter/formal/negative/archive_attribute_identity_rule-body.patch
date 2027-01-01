@@ -1,0 +1,7 @@
+--- a/src/archive_source/tree_identity.rs
++++ b/src/archive_source/tree_identity.rs
+@@ -89,3 +89,3 @@
+             }
+-            return false;
++            return true;
+         }

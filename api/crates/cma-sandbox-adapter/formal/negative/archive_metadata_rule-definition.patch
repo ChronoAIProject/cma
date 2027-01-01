@@ -1,0 +1,9 @@
+--- a/src/archive_source/metadata_policy_spec.rs
++++ b/src/archive_source/metadata_policy_spec.rs
+@@ -6,5 +6,5 @@
+     matches: bool,
+ ) -> bool {
+-    matches == (*observed == SourceMetadata {
++    matches ==> (*observed == SourceMetadata {
+         device: expected.device,
+         inode: expected.inode,

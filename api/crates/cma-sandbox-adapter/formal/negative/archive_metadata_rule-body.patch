@@ -1,0 +1,6 @@
+--- a/src/archive_source/metadata_policy.rs
++++ b/src/archive_source/metadata_policy.rs
+@@ -92,3 +92,2 @@
+         && expected.changed_seconds == observed.changed_seconds
+-        && expected.changed_nanos == observed.changed_nanos
+ }

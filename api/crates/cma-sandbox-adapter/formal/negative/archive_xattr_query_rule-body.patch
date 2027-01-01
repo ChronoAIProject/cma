@@ -1,0 +1,7 @@
+--- a/src/archive_source/directory_observation.rs
++++ b/src/archive_source/directory_observation.rs
+@@ -40,3 +40,3 @@
+ pub fn archive_xattr_query(capacity: usize) -> bool {
+-    capacity == 0
++    capacity <= 1
+ }

@@ -1,0 +1,7 @@
+--- a/src/archive_source/directory_observation_spec.rs
++++ b/src/archive_source/directory_observation_spec.rs
+@@ -25,3 +25,3 @@
+         ArchiveDirectoryPart::Root => result == Ok(None),
+-        ArchiveDirectoryPart::Name(name) => result == Ok(Some(name)),
++        ArchiveDirectoryPart::Name(_) => result is Ok,
+         ArchiveDirectoryPart::Unsupported => result == Err(()),

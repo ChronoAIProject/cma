@@ -1,0 +1,7 @@
+--- a/src/archive_source/directory_observation_spec.rs
++++ b/src/archive_source/directory_observation_spec.rs
+@@ -6,3 +6,3 @@
+         ArchivePathAnchor::NativePath => target@ == "macos"@,
+-        ArchivePathAnchor::Unsupported => target@ != "linux"@ && target@ != "macos"@,
++        ArchivePathAnchor::Unsupported => true,
+     }

@@ -1,0 +1,6 @@
+--- a/src/archive_source/tree_identity.rs
++++ b/src/archive_source/tree_identity.rs
+@@ -35,3 +35,2 @@
+         && archive_paths_match(&expected.path, &observed.path)
+-        && archive_metadata_matches(&expected.metadata, &observed.metadata)
+         && archive_kinds_match(&expected.kind, &observed.kind)

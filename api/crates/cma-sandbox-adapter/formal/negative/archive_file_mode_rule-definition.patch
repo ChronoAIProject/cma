@@ -1,0 +1,7 @@
+--- a/src/archive_source/private_file_policy_spec.rs
++++ b/src/archive_source/private_file_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn archive_file_mode_rule(mode: u32, accepted: bool) -> bool {
+-    accepted == (mode & 63 == 0)
++    accepted ==> (mode & 63 == 0)
+ }

@@ -1,0 +1,7 @@
+--- a/src/archive_source/private_file_policy_spec.rs
++++ b/src/archive_source/private_file_policy_spec.rs
+@@ -29,3 +29,3 @@
+         Some(length) => length as int == limit as int + 1,
+-        None => limit == u64::MAX,
++        None => true,
+     }

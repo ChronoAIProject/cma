@@ -1,0 +1,7 @@
+--- a/src/archive_source/entry_policy_spec.rs
++++ b/src/archive_source/entry_policy_spec.rs
+@@ -27,3 +27,3 @@
+ pub open spec fn archived_entry_readable_rule(kind: &Kind, depth: usize, result: bool) -> bool {
+-    result == (kind is File && 0 < depth)
++    result == (kind is File && 0 < depth) || (kind is File && depth == 0 && result)
+ }

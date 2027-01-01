@@ -1,0 +1,7 @@
+--- a/src/archive_source/entry_policy.rs
++++ b/src/archive_source/entry_policy.rs
+@@ -108,3 +108,3 @@
+ pub fn archive_finish_allowed(failed: bool) -> bool {
+-    !failed
++    true
+ }

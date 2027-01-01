@@ -1,0 +1,7 @@
+--- a/src/archive_source/directory_observation.rs
++++ b/src/archive_source/directory_observation.rs
+@@ -16,3 +16,3 @@
+ pub fn archive_path_anchor(target: &str) -> ArchivePathAnchor {
+-    if target == "linux" {
++    if target == "macos" {
+         ArchivePathAnchor::DescriptorLink

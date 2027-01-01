@@ -13,7 +13,12 @@ pub mod agent_capacity_recovery;
 mod agent_filesystem;
 #[cfg(test)]
 mod allocation_probe;
-pub mod archive_source;
+pub mod archive_source {
+    pub use cma_sandbox_adapter::archive_source::{
+        publish_private_file, read_private_file, Entry, Kind, RestoreTree, Result, SnapshotTree,
+        SourceMetadata, SourceReader, CHUNK_BYTES,
+    };
+}
 pub mod binding_diagnostics;
 mod browser;
 use cma_runtime_wire::browser_control;

@@ -1,0 +1,7 @@
+--- a/src/archive_source/tree_limits.rs
++++ b/src/archive_source/tree_limits.rs
+@@ -13,3 +13,3 @@
+ pub fn archive_depth_allowed(depth: usize) -> bool {
+-    depth <= MAX_DEPTH
++    depth < MAX_DEPTH
+ }

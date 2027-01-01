@@ -1,0 +1,7 @@
+--- a/src/archive_source/entry_policy_spec.rs
++++ b/src/archive_source/entry_policy_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn archive_traverse_directory_rule(kind: ArchiveEntryKind, recurse: bool) -> bool {
+-    recurse == (kind is Directory)
++    recurse ==> (kind is Directory)
+ }

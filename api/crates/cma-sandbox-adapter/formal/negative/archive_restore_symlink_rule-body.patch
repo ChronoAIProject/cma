@@ -1,0 +1,7 @@
+--- a/src/archive_source/entry_policy.rs
++++ b/src/archive_source/entry_policy.rs
+@@ -93,3 +93,3 @@
+     while index < target.len() {
+-        if target[index] == 0 {
++        if target[index] == 1 {
+             return false;

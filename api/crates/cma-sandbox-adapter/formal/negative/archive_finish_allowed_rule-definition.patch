@@ -1,0 +1,7 @@
+--- a/src/archive_source/entry_policy_spec.rs
++++ b/src/archive_source/entry_policy_spec.rs
+@@ -47,3 +47,3 @@
+ pub open spec fn archive_finish_allowed_rule(failed: bool, allowed: bool) -> bool {
+-    !allowed == failed
++    !failed ==> allowed
+ }

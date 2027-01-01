@@ -2,42 +2,73 @@
 //! Never follows symlinks or opens special files. No method mutates source data.
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
+
 use std::os::unix::fs::MetadataExt;
 use std::{
     fs::{File, Metadata},
     io::Read,
     path::Path,
 };
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
+pub(super) mod attributes;
+pub mod attributes_policy;
 mod directory;
+pub mod directory_observation;
+pub mod directory_policy;
+pub mod entry_policy;
+pub mod metadata_policy;
+pub mod private_file_policy;
+pub mod read_policy;
 mod restore;
+pub(super) mod socket;
+pub mod socket_policy;
+pub mod tree_identity;
+pub mod tree_limits;
 use directory::Directory;
+use metadata_policy::archive_metadata_matches;
+pub use metadata_policy::SourceMetadata;
+use private_file_policy::{
+    archive_evidence_matches, archive_file_mode_allowed, archive_owner_size_allowed,
+    archive_private_probe_length, archive_private_read_bound, archive_publication_parent_allowed,
+};
+use read_policy::{
+    archive_buffer_has_room, archive_buffer_read, archive_read_advance, archive_read_step,
+    ArchiveBufferRead, ArchiveReadAdvance, ArchiveReadStep,
+};
 pub use restore::RestoreTree;
+use tree_limits::{archive_depth_allowed, archive_entry_slot_available};
 pub const CHUNK_BYTES: usize = 4 * 1024 * 1024;
-const MAX_ENTRIES: usize = 200_000;
-const MAX_DEPTH: usize = 64;
 pub type Result<T> = std::result::Result<T, &'static str>;
 pub(super) const INVALID: &str = "archive source is unavailable, unsupported or changed";
 
+// formal: core — Resolve the original descriptor-relative private file and check the observed byte bound. | archive_source::private_file_policy::archive_private_read_bound
 pub fn read_private_file(path: &Path, limit: usize) -> Result<Vec<u8>> {
     use std::os::unix::ffi::OsStrExt;
     let parent = Directory::root(path.parent().ok_or(INVALID)?)?;
     let file = parent.file(path.file_name().ok_or(INVALID)?.as_bytes())?;
     private_bytes(&file, limit)
 }
+// formal: core — Check effective ownership, private permissions and both observed byte limits. | archive_source::private_file_policy::archive_owner_size_allowed
 fn private_bytes(file: &File, limit: usize) -> Result<Vec<u8>> {
     let metadata = file.metadata().map_err(|_| INVALID)?;
-    if metadata.mode() & 0o077 != 0
-        || metadata.uid() != unsafe { libc::geteuid() }
-        || metadata.len() > limit as u64
+    if !archive_file_mode_allowed(metadata.mode())
+        || !archive_owner_size_allowed(
+            metadata.uid(),
+            unsafe { libc::geteuid() },
+            metadata.len(),
+            limit as u64,
+        )
     {
         return Err(INVALID);
     }
+    let probe_length = archive_private_probe_length(limit as u64).ok_or(INVALID)?;
     let mut bytes = Vec::new();
-    file.take(limit as u64 + 1)
+    file.take(probe_length)
         .read_to_end(&mut bytes)
         .map_err(|_| INVALID)?;
-    if bytes.len() > limit {
+    if !archive_private_read_bound(bytes.len(), limit) {
         return Err(INVALID);
     }
     Ok(bytes)
@@ -45,10 +76,12 @@ fn private_bytes(file: &File, limit: usize) -> Result<Vec<u8>> {
 
 /// Create immutable private evidence through its retained parent descriptor.
 /// A retry may reconcile identical bytes but cannot overwrite an earlier result.
+// formal: core — Reuse the checked publication path and its exact existing-byte reconciliation. | archive_source::private_file_policy::archive_evidence_matches
 pub fn publish_private_file(path: &Path, bytes: &[u8]) -> Result<()> {
     publish_private_file_with_sync(path, bytes, File::sync_all, Directory::sync)
 }
 
+// formal: core — Check the retained parent and reconcile only the complete original evidence bytes. | archive_source::private_file_policy::archive_evidence_matches
 fn publish_private_file_with_sync(
     path: &Path,
     bytes: &[u8],
@@ -58,7 +91,11 @@ fn publish_private_file_with_sync(
     use std::{io::Write, os::unix::ffi::OsStrExt};
     let parent = Directory::root(path.parent().ok_or(INVALID)?)?;
     let metadata = parent.metadata()?;
-    if metadata.uid() != unsafe { libc::geteuid() } || metadata.mode() & 0o022 != 0 {
+    if !archive_publication_parent_allowed(
+        metadata.uid(),
+        unsafe { libc::geteuid() },
+        metadata.mode(),
+    ) {
         return Err(INVALID);
     }
     let name = path.file_name().ok_or(INVALID)?.as_bytes();
@@ -67,7 +104,8 @@ fn publish_private_file_with_sync(
         file
     } else {
         let file = parent.file(name)?;
-        if private_bytes(&file, bytes.len())? != bytes {
+        let stored = private_bytes(&file, bytes.len())?;
+        if !archive_evidence_matches(&stored, bytes) {
             return Err(INVALID);
         }
         file
@@ -76,22 +114,8 @@ fn publish_private_file_with_sync(
     sync_parent(&parent)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SourceMetadata {
-    pub device: u64,
-    pub inode: u64,
-    pub mode: u32,
-    pub uid: u32,
-    pub gid: u32,
-    pub length: u64,
-    pub links: u64,
-    pub modified_seconds: i64,
-    pub modified_nanos: i64,
-    pub changed_seconds: i64,
-    pub changed_nanos: i64,
-}
 impl From<&Metadata> for SourceMetadata {
+    // formal: no decision — Copy the original metadata fields with their established timestamp precision.
     fn from(m: &Metadata) -> Self {
         Self {
             device: m.dev(),
@@ -109,8 +133,10 @@ impl From<&Metadata> for SourceMetadata {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct Entry {
     pub attributes: Vec<(String, String)>,
     /// Each component is losslessly encoded; absolute paths never enter object keys.
@@ -118,37 +144,33 @@ pub struct Entry {
     pub metadata: SourceMetadata,
     pub kind: Kind,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Kind {
-    Directory,
-    File,
-    Symlink { target: String },
-    Socket,
-    Fifo,
-}
+pub use entry_policy::Kind;
 
 pub struct SnapshotTree {
     root: Directory,
     pub entries: Vec<Entry>,
 }
 impl SnapshotTree {
+    // formal: core — Capture the same bounded source tree from the retained root. | archive_source::tree_limits::archive_entry_slot_available
     pub fn open(path: &Path) -> Result<Self> {
         let root = Directory::root(path)?;
         let mut entries = Vec::new();
         walk(&root, &[], &mut entries)?;
         Ok(Self { root, entries })
     }
+    // formal: core — Open only the recorded nonempty file path with matching observed metadata. | archive_source::entry_policy::archived_entry_readable
     pub fn reader(&self, entry: &Entry) -> Result<SourceReader> {
-        if entry.kind != Kind::File || entry.path.is_empty() {
+        if !entry_policy::archived_entry_readable(&entry.kind, entry.path.len()) {
             return Err(INVALID);
         }
         let mut parent = self.root.clone_dir()?;
-        for component in &entry.path[..entry.path.len() - 1] {
+        let (name, components) = entry.path.split_last().ok_or(INVALID)?;
+        for component in components {
             parent = parent.child(&decode(component)?)?;
         }
-        let file = parent.file(&decode(entry.path.last().ok_or(INVALID)?)?)?;
-        if SourceMetadata::from(&file.metadata().map_err(|_| INVALID)?) != entry.metadata {
+        let file = parent.file(&decode(name)?)?;
+        let observed = SourceMetadata::from(&file.metadata().map_err(|_| INVALID)?);
+        if !archive_metadata_matches(&entry.metadata, &observed) {
             return Err(INVALID);
         }
         Ok(SourceReader {
@@ -157,10 +179,11 @@ impl SnapshotTree {
             read: 0,
         })
     }
+    // formal: core — Require exact equality with the newly observed whole tree. | archive_source::tree_identity::archive_tree_matches
     pub fn verify_unchanged(&self) -> Result<()> {
         let mut current = Vec::new();
         walk(&self.root, &[], &mut current)?;
-        if current == self.entries {
+        if tree_identity::archive_tree_matches(&self.entries, &current) {
             Ok(())
         } else {
             Err(INVALID)
@@ -173,47 +196,53 @@ pub struct SourceReader {
     read: u64,
 }
 impl SourceReader {
+    // formal: core — Advance the observed bytes, require exact EOF, and compare anchored metadata. | archive_source::read_policy::archive_read_step
     pub fn chunk(&mut self) -> Result<Option<Vec<u8>>> {
         let mut bytes = vec![0; CHUNK_BYTES];
         let mut size = 0;
-        while size < bytes.len() {
-            let n = self.file.read(&mut bytes[size..]).map_err(|_| INVALID)?;
-            if n == 0 {
-                break;
+        while archive_buffer_has_room(size, bytes.len()) {
+            let observed = self.file.read(&mut bytes[size..]).map_err(|_| INVALID)?;
+            match archive_buffer_read(size, observed, bytes.len()) {
+                ArchiveBufferRead::Finished => break,
+                ArchiveBufferRead::Advance(next) => size = next,
+                ArchiveBufferRead::Refuse => return Err(INVALID),
             }
-            size += n;
         }
-        self.read = self.read.checked_add(size as u64).ok_or(INVALID)?;
-        if self.read > self.expected.length {
-            return Err(INVALID);
-        }
-        if size == 0 {
-            if self.read != self.expected.length
-                || SourceMetadata::from(&self.file.metadata().map_err(|_| INVALID)?)
-                    != self.expected
-            {
+        match archive_read_advance(self.read, size as u64, self.expected.length) {
+            ArchiveReadAdvance::Overflow => return Err(INVALID),
+            ArchiveReadAdvance::BeyondLength(total) => {
+                self.read = total;
                 return Err(INVALID);
             }
-            return Ok(None);
+            ArchiveReadAdvance::WithinLength(total) => self.read = total,
         }
-        bytes.truncate(size);
-        Ok(Some(bytes))
+        match archive_read_step(size, self.read, self.expected.length) {
+            ArchiveReadStep::YieldChunk => {
+                bytes.truncate(size);
+                Ok(Some(bytes))
+            }
+            ArchiveReadStep::VerifyEnd => {
+                let observed = SourceMetadata::from(&self.file.metadata().map_err(|_| INVALID)?);
+                if !archive_metadata_matches(&self.expected, &observed) {
+                    return Err(INVALID);
+                }
+                Ok(None)
+            }
+            ArchiveReadStep::RefuseEnd => Err(INVALID),
+        }
     }
 }
+// formal: core — Decode the stored component and retain the exact native bytes on admission. | archive_source::socket_policy::socket_component_allowed
 fn decode(value: &str) -> Result<Vec<u8>> {
     let bytes = STANDARD.decode(value).map_err(|_| INVALID)?;
-    if bytes.is_empty()
-        || bytes == b"."
-        || bytes == b".."
-        || bytes.contains(&b'/')
-        || bytes.contains(&0)
-    {
+    if !socket_policy::socket_component_allowed(&bytes) {
         return Err(INVALID);
     }
     Ok(bytes)
 }
+// formal: core — Apply the tree bounds, recurse only into the recorded Directory kind and require anchored metadata equality. | archive_source::entry_policy::archive_traverses_directory
 fn walk(dir: &Directory, path: &[String], entries: &mut Vec<Entry>) -> Result<()> {
-    if path.len() > MAX_DEPTH || entries.len() >= MAX_ENTRIES {
+    if !archive_depth_allowed(path.len()) || !archive_entry_slot_available(entries.len()) {
         return Err(INVALID);
     }
     entries.push(Entry {
@@ -223,15 +252,16 @@ fn walk(dir: &Directory, path: &[String], entries: &mut Vec<Entry>) -> Result<()
         kind: Kind::Directory,
     });
     for name in dir.names()? {
-        if entries.len() >= MAX_ENTRIES {
+        if !archive_entry_slot_available(entries.len()) {
             return Err(INVALID);
         }
         let mut child = path.to_vec();
         child.push(STANDARD.encode(&name));
-        let (metadata, kind) = dir.entry(&name)?;
-        if kind == Kind::Directory {
+        let (metadata, observed_kind, kind) = dir.entry(&name)?;
+        if entry_policy::archive_traverses_directory(observed_kind) {
             let opened = dir.child(&name)?;
-            if SourceMetadata::from(&opened.metadata()?) != metadata {
+            let observed = SourceMetadata::from(&opened.metadata()?);
+            if !archive_metadata_matches(&metadata, &observed) {
                 return Err(INVALID);
             }
             walk(&opened, &child, entries)?;

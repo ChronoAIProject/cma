@@ -1,0 +1,7 @@
+--- a/src/archive_source/read_policy.rs
++++ b/src/archive_source/read_policy.rs
+@@ -72,3 +72,3 @@
+ pub fn archive_buffer_read(position: usize, observed: usize, capacity: usize) -> ArchiveBufferRead {
+-    if position > capacity || observed > capacity - position {
++    if position > capacity || observed >= capacity - position {
+         ArchiveBufferRead::Refuse

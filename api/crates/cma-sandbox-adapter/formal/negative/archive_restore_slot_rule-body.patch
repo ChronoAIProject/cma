@@ -1,0 +1,7 @@
+--- a/src/archive_source/entry_policy.rs
++++ b/src/archive_source/entry_policy.rs
+@@ -79,3 +79,3 @@
+ pub fn archive_restore_slot_was_vacant(previous: &Option<Kind>) -> bool {
+-    matches!(previous, None)
++    true
+ }

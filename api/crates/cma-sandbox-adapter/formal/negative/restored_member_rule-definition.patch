@@ -1,0 +1,7 @@
+--- a/src/archive_source/tree_identity_spec.rs
++++ b/src/archive_source/tree_identity_spec.rs
+@@ -49,3 +49,3 @@
+ pub open spec fn restored_member_rule(expected: (&[String], &Kind), observed: (&[String], &Kind), equal: bool) -> bool {
+-    equal == restored_member_equal(expected, observed)
++    equal == archive_path_identity_rule(expected.0@, observed.0@, true)
+ }

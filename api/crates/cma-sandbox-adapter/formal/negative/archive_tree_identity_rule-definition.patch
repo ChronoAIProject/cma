@@ -1,0 +1,7 @@
+--- a/src/archive_source/tree_identity_spec.rs
++++ b/src/archive_source/tree_identity_spec.rs
+@@ -5,3 +5,3 @@
+     equal == (expected.len() == observed.len()
+-        && forall |i: int| 0 <= i < expected.len() ==> #[trigger] archive_entry_equal(&expected[i], &observed[i]))
++        && forall |i: int| 0 <= i < expected.len() ==> #[trigger] archive_entry_equal(&expected[i], &observed[i])) || (equal && expected.len() != observed.len())
+ }

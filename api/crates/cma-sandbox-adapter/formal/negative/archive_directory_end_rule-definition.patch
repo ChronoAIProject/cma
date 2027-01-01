@@ -1,0 +1,7 @@
+--- a/src/archive_source/directory_policy_spec.rs
++++ b/src/archive_source/directory_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn archive_directory_end_rule(errno: Option<i32>, complete: bool) -> bool {
+-    complete == (errno == Some(0))
++    complete ==> (errno == Some(0))
+ }

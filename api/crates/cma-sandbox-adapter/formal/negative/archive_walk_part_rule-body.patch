@@ -1,0 +1,7 @@
+--- a/src/archive_source/directory_observation.rs
++++ b/src/archive_source/directory_observation.rs
+@@ -54,3 +54,3 @@
+         ArchiveDirectoryPart::Root => Ok(None),
+-        ArchiveDirectoryPart::Name(name) => Ok(Some(name)),
++        ArchiveDirectoryPart::Name(_) => Ok(Some(&[])),
+         ArchiveDirectoryPart::Unsupported => Err(()),

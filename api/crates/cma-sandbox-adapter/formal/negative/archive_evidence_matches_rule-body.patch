@@ -1,0 +1,7 @@
+--- a/src/archive_source/private_file_policy.rs
++++ b/src/archive_source/private_file_policy.rs
+@@ -29,3 +29,3 @@
+ pub fn archive_evidence_matches(existing: &[u8], proposed: &[u8]) -> bool {
+-    if existing.len() != proposed.len() {
++    if existing.len() != proposed.len() || existing.is_empty() {
+         return false;

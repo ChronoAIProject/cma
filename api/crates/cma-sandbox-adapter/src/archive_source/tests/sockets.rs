@@ -74,17 +74,22 @@ fn closed_socket_roundtrip_with_multibyte_leaf() {
 }
 
 #[test]
-#[cfg(target_os = "linux")]
 fn closed_socket_roundtrip_with_non_utf8_leaf() {
     use std::os::unix::ffi::OsStringExt;
+
+    if std::env::consts::OS != "linux" {
+        return;
+    }
     let name = std::ffi::OsString::from_vec(vec![0xff; 120]);
     assert!(name.to_str().is_none());
     roundtrip(name.as_bytes(), "restore");
 }
 
 #[test]
-#[cfg(target_os = "macos")]
 fn filesystem_unsupported_name_refuses_without_losing_manifest_bytes() {
+    if std::env::consts::OS != "macos" {
+        return;
+    }
     let (temp, tree) = source(b"s");
     let mut socket = tree
         .entries

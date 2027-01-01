@@ -1053,3 +1053,6 @@ mod home_volume_identity;
 
 #[path = "boundary/home_volume_store.rs"]
 mod home_volume_store;
+
+#[path = "boundary/archive_core.rs"]
+mod archive_core;

@@ -1,0 +1,7 @@
+--- a/src/archive_source/entry_policy_spec.rs
++++ b/src/archive_source/entry_policy_spec.rs
+@@ -6,3 +6,3 @@
+         Some(ArchiveEntryKind::Directory) => tag == 0o4_0000,
+-        Some(ArchiveEntryKind::File) => tag == 0o10_0000,
++        Some(ArchiveEntryKind::File) => tag == 0o10_0000 || tag == 0o6_0000,
+         Some(ArchiveEntryKind::Socket) => tag == 0o14_0000,

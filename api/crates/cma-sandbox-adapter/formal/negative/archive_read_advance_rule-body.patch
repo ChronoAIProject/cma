@@ -1,0 +1,7 @@
+--- a/src/archive_source/read_policy.rs
++++ b/src/archive_source/read_policy.rs
+@@ -19,3 +19,3 @@
+     };
+-    if total > length {
++    if total >= length {
+         ArchiveReadAdvance::BeyondLength(total)

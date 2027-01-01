@@ -1,0 +1,7 @@
+--- a/src/archive_source/directory_observation_spec.rs
++++ b/src/archive_source/directory_observation_spec.rs
+@@ -31,3 +31,3 @@
+ pub open spec fn archive_root_part_rule(part: Option<ArchiveDirectoryPart<'_>>, result: bool) -> bool {
+-    result <==> part is Some && part->Some_0 is Root
++    (part is Some && part->Some_0 is Root) ==> result
+ }

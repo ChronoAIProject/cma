@@ -1,0 +1,7 @@
+--- a/src/archive_source/directory_observation_spec.rs
++++ b/src/archive_source/directory_observation_spec.rs
+@@ -14,3 +14,3 @@
+             && (forall |i: int| 0 <= i < offset ==> #[trigger] path[i] != 0),
+-        None => forall |i: int| 0 <= i < path.len() ==> #[trigger] path[i] != 0,
++        None => true,
+     }

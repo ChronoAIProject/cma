@@ -1,0 +1,9 @@
+--- a/src/archive_source/read_policy.rs
++++ b/src/archive_source/read_policy.rs
+@@ -38,5 +38,5 @@
+     if chunk_bytes != 0 {
+         ArchiveReadStep::YieldChunk
+-    } else if read == expected {
++    } else if read <= expected {
+         ArchiveReadStep::VerifyEnd
+     } else {

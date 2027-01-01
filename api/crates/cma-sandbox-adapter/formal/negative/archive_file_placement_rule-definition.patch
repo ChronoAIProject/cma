@@ -1,0 +1,7 @@
+--- a/src/archive_source/entry_policy_spec.rs
++++ b/src/archive_source/entry_policy_spec.rs
+@@ -52,3 +52,3 @@
+     match result {
+-        ArchiveFilePlacement::Create => first is None,
++        ArchiveFilePlacement::Create => true,
+         ArchiveFilePlacement::Link(path) => first == Some(path),

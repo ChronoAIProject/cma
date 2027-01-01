@@ -1,0 +1,7 @@
+--- a/src/archive_source/tree_limits_spec.rs
++++ b/src/archive_source/tree_limits_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn archive_entry_slot_rule(count: usize, available: bool) -> bool {
+-    available == (count as int + 1 <= 200_000)
++    available ==> (count as int + 1 <= 200_000)
+ }

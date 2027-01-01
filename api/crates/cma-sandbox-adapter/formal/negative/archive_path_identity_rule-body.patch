@@ -1,0 +1,7 @@
+--- a/src/archive_source/tree_identity.rs
++++ b/src/archive_source/tree_identity.rs
+@@ -55,3 +55,3 @@
+         if expected[index].as_str() != observed[index].as_str() {
+-            return false;
++            return true;
+         }

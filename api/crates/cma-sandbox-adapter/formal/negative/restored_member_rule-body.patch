@@ -1,0 +1,7 @@
+--- a/src/archive_source/tree_identity.rs
++++ b/src/archive_source/tree_identity.rs
+@@ -143,3 +143,3 @@
+ ) -> bool {
+-    archive_paths_match(expected.0, observed.0) && archive_kinds_match(expected.1, observed.1)
++    archive_paths_match(expected.0, observed.0)
+ }

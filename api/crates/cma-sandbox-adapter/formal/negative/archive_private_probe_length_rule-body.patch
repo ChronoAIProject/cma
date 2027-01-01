@@ -1,0 +1,7 @@
+--- a/src/archive_source/private_file_policy.rs
++++ b/src/archive_source/private_file_policy.rs
+@@ -64,3 +64,3 @@
+     if limit == u64::MAX {
+-        return None;
++        return Some(limit);
+     }

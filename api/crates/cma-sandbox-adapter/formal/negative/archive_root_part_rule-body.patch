@@ -1,0 +1,7 @@
+--- a/src/archive_source/directory_observation.rs
++++ b/src/archive_source/directory_observation.rs
+@@ -61,3 +61,3 @@
+ pub fn archive_root_is_admitted(part: Option<ArchiveDirectoryPart<'_>>) -> bool {
+-    matches!(part, Some(ArchiveDirectoryPart::Root))
++    part.is_some()
+ }

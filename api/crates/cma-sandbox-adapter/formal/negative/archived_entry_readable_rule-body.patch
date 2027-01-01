@@ -1,0 +1,7 @@
+--- a/src/archive_source/entry_policy.rs
++++ b/src/archive_source/entry_policy.rs
+@@ -60,3 +60,3 @@
+ pub fn archived_entry_readable(kind: &Kind, depth: usize) -> bool {
+-    matches!(kind, Kind::File) && depth != 0
++    matches!(kind, Kind::File)
+ }

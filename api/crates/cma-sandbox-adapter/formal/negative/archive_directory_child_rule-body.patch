@@ -1,0 +1,7 @@
+--- a/src/archive_source/directory_policy.rs
++++ b/src/archive_source/directory_policy.rs
+@@ -21,3 +21,3 @@
+     }
+-    !current && !parent
++    !current
+ }

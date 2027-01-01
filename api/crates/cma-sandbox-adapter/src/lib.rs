@@ -5,12 +5,7 @@
 pub mod acp_correlation_plan;
 pub mod acp_credit_evidence;
 pub mod acp_session_validation;
-mod archive_source {
-    pub(super) mod attributes;
-    pub(super) mod attributes_policy;
-    pub(super) mod socket;
-    pub mod socket_policy;
-}
+pub mod archive_source;
 
 pub use archive_source::attributes::read as read_archive_attributes;
 pub use archive_source::socket::restore as restore_archive_socket;

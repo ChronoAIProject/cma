@@ -1,0 +1,7 @@
+--- a/src/archive_source/tree_limits_spec.rs
++++ b/src/archive_source/tree_limits_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn archive_depth_rule(depth: usize, allowed: bool) -> bool {
+-    allowed == (depth < 65)
++    allowed ==> (depth < 65)
+ }

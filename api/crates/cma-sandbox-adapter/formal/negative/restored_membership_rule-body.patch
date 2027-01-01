@@ -1,0 +1,7 @@
+--- a/src/archive_source/tree_identity.rs
++++ b/src/archive_source/tree_identity.rs
+@@ -130,3 +130,3 @@
+         if !archive_restored_member_matches(expected[index], observed[index]) {
+-            return false;
++            return true;
+         }
