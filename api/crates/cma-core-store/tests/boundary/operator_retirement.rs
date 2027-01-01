@@ -274,8 +274,8 @@ impl OperatorRetirementRecords for Guard {
         panic!("no Sandbox row was read")
     }
 
-    fn has_detached_authority(&self, _row: &Document) -> bool {
-        false
+    fn has_detached_authority(&self, row: &Document) -> bool {
+        row.contains_key("warm_pool_v2_detached_authority")
     }
 
     fn create_guard<'a>(
@@ -342,6 +342,43 @@ async fn an_unsettled_create_keeps_its_sandbox() {
         require_clear_create_effects(&refused, &mut session, &doc! {}, &created).await,
         Err(ApplyError::Domain(SandboxStoreError::Conflict))
     ));
+
+    let mut takeover = created
+        .operation_lease()
+        .unwrap()
+        .take_over("member-b".into(), 1)
+        .unwrap();
+    takeover.phase = OpExecPhase::FencingRollback;
+    assert_eq!(takeover.originating_fence(), 1);
+    assert_eq!(takeover.op_fence, 2);
+    created.hydrate_operation_lease(Some(takeover));
+
+    let prepared = Guard(|| {
+        Ok(CreateGuard::Stored {
+            debt_key: "fixture-guard".into(),
+            row: doc! { "status": "guard_pending", "prepared": {} },
+        })
+    });
+    let stored = |operation: &str, fence: i64| {
+        doc! {
+            "op_create_allocation_dispatch": { "op_id": operation, "origin_fence": fence },
+            "op_create_home_dispatch": {},
+            "warm_pool_v2_detached_authority": {},
+            "mint_dispatch_guard_key": "fixture-guard",
+        }
+    };
+    let matching = stored("create-a", 1);
+    assert!(
+        require_clear_create_effects(&prepared, &mut session, &matching, &created)
+            .await
+            .is_ok()
+    );
+    for foreign in [stored("create-a", 2), stored("create-b", 1)] {
+        assert!(matches!(
+            require_clear_create_effects(&unread, &mut session, &foreign, &created).await,
+            Err(ApplyError::Domain(SandboxStoreError::Conflict))
+        ));
+    }
 }
 
 #[test]
