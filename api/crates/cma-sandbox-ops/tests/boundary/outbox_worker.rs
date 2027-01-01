@@ -449,6 +449,19 @@ impl cma_sandbox_ops::outbox_pass::OutboxPassPort for PassRecorder {
         self.calls.lock().unwrap().push(PassCall::RefillDeferred);
     }
 
+    async fn settle_expired_credentials(
+        &self,
+        scope: &layer2_core::agent_ownership::WorkScope<'_>,
+        current: &cma_sandbox_ops::outbox_pass::CurrentBucket<'_>,
+        limit: u16,
+    ) {
+        assert_eq!(scope.buckets, &[2, 7]);
+        assert!(current(2));
+        assert!(!current(3));
+        assert_eq!(limit, 32);
+        assert!(!self.calls.lock().unwrap().iter().any(|call| matches!(call, PassCall::Due(..))));
+    }
+
     async fn due_candidates(
         &self,
         buckets: &[u16],

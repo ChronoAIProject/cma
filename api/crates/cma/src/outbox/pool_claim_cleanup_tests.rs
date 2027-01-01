@@ -1,5 +1,6 @@
 //! Unit and live-MongoDB tests for claim cleanup, lease settlement, and owner isolation.
 
+use crate::store::outbox_debts::SettlementGateExt as _;
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
@@ -34,7 +35,7 @@ use crate::{
         commit_transaction,
         outbox_debts::{
             AttemptError, ClaimOutcome, DebtPayload, DebtResource, DebtWriter as _, Origin,
-            OutboxDebtStore, PoolClaimCleanupPayload, SettlementGateExt as _, WriteDisposition,
+            OutboxDebtStore, PoolClaimCleanupPayload, WriteDisposition,
         },
         start_transaction,
         warm_pools_v2::{
