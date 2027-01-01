@@ -1,7 +1,8 @@
 --- a/src/hosted/control_correlation_policy.rs
 +++ b/src/hosted/control_correlation_policy.rs
-@@ -592,3 +592,3 @@
+@@ -599,3 +599,3 @@
      }
 -    true
+-}
 +    false
- }
++}

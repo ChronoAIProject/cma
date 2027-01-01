@@ -585,7 +585,14 @@ pub fn hosted_file_entries_admission(
     ))]
     while index < entries.len() {
         let (name, path) = entries[index];
-        if !path_valid(path) || !hosted_file_list_entry_matches(directory.as_bytes(), name.as_bytes(), path.as_bytes()) {
+        let platform_path = path_valid(path);
+        if !platform_path || !hosted_file_list_entry_matches(directory.as_bytes(), name.as_bytes(), path.as_bytes()) {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(!hosted_file_entry_accepted(directory, entries@[index as int], path_valid));
+                assert(!(forall|i: int| 0 <= i < entries.len()
+                    ==> #[trigger] hosted_file_entry_accepted(directory, entries@[i], path_valid)));
+            }
             return false;
         }
         index += 1;
