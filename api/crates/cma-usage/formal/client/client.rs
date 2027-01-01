@@ -10,7 +10,7 @@ mod completeness_prefix_client;
 mod aggregate_rules;
 mod checkpoint_sweep_client;
 mod minute_checkpoint;
-mod credit_active_sweep;
+mod credit_active_sweep_client;
 mod credit_storage_336;
 mod quantize;
 mod projection;
@@ -917,4 +917,4 @@ mod receipt_window_client;
 mod receipt_query_plan_client;
 
 mod parent_view_rules_client;
-mod credit_standing;
+mod credit_standing_client;
