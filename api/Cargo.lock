@@ -1078,11 +1078,18 @@ name = "cma-sandbox-domain"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "cma-conversation-types",
+ "cma-runtime-wire",
+ "cma-sandbox-contract",
  "cma-types",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
+ "time",
+ "url",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]
