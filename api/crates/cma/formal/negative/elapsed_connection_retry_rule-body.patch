@@ -1,0 +1,7 @@
+--- a/src/sandbox/live_agents/recovery/wake_rule.rs
++++ b/src/sandbox/live_agents/recovery/wake_rule.rs
+@@ -31,3 +31,3 @@
+ pub fn elapsed_connection_retry(same_timer: bool, waiting: bool) -> Option<bool> {
+-    if same_timer {
++    if true {
+         Some(waiting)

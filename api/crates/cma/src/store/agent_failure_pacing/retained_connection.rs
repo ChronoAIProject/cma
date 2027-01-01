@@ -37,6 +37,7 @@ pub(crate) enum ConnectionRetryRefusal {
 pub(crate) enum ConnectionRetryAdmission {
     Superseded,
     Held,
+    PacedUntil(u64),
     Due(ConnectionRetryObservation),
 }
 
@@ -84,12 +85,13 @@ impl RetryMarker {
 
 impl MongoSandboxStore {
     /// Qualify unnumbered recovery before attempting a retained receiver read.
+    // formal: blocked — MongoDB checks the current Agent and parent records before returning the persisted hold to sandbox::live_agents::recovery::wake_rule::connection_retry_wake. | sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::waiting_message_retries_when_retained_connection_hold_ends
     pub(crate) async fn admit_connection_retry(
         &self,
         candidate: &AgentConnectionRecoveryCandidate,
         now: SystemTime,
     ) -> Result<ConnectionRetryAdmission, SandboxStoreError> {
-        use ConnectionRetryAdmission::{Due, Held, Superseded};
+        use ConnectionRetryAdmission::{Due, PacedUntil, Superseded};
 
         let owner = execution_owner();
         if owner
@@ -167,18 +169,16 @@ impl MongoSandboxStore {
             .duration_since(SystemTime::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
-        if prior
+        if let Some(until) = prior
             .as_ref()
             .and_then(|value| {
                 mongodb::bson::deserialize_from_bson::<RetryMarker>(value.clone()).ok()
             })
-            .is_some_and(|marker| {
-                marker.same_observation(&revisions)
-                    && layer2_core::seconds_from_rfc3339(&marker.until)
-                        .is_some_and(|until| until > now && until - now <= MAX_DELAY)
-            })
+            .filter(|marker| marker.same_observation(&revisions))
+            .and_then(|marker| layer2_core::seconds_from_rfc3339(&marker.until))
+            .filter(|&until| until > now && until - now <= MAX_DELAY)
         {
-            return Ok(Held);
+            return Ok(PacedUntil(until));
         }
         let mut filter = envelope_filter(&agent, &row)?;
         for field in [
@@ -252,7 +252,8 @@ impl MongoSandboxStore {
         }))
     }
 
-    /// Record a read-only refusal once against the captured observation.
+    #[cfg(test)]
+    // formal: no decision — Test-only projection of the original fenced write result.
     pub(crate) async fn record_connection_retry(
         &self,
         observed: &ConnectionRetryObservation,
@@ -260,6 +261,20 @@ impl MongoSandboxStore {
         now: SystemTime,
         base: Duration,
     ) -> Result<bool, SandboxStoreError> {
+        self.record_connection_retry_deadline(observed, class, now, base)
+            .await
+            .map(|deadline| deadline.is_some())
+    }
+
+    /// Record a read-only refusal once and return the exact persisted hold end.
+    // formal: blocked — MongoDB commits the fenced marker before the checked scheduler in sandbox::live_agents::recovery::wake_rule::connection_retry_wake receives its deadline. | sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::waiting_message_retries_when_retained_connection_hold_ends
+    pub(crate) async fn record_connection_retry_deadline(
+        &self,
+        observed: &ConnectionRetryObservation,
+        class: ConnectionRetryRefusal,
+        now: SystemTime,
+        base: Duration,
+    ) -> Result<Option<String>, SandboxStoreError> {
         let revisions = &observed.revisions;
         let previous = observed
             .prior
@@ -293,10 +308,13 @@ impl MongoSandboxStore {
             ready_at: stamp(base)?,
             until: stamp(delay)?,
         };
+        let until = marker.until.clone();
         let marker = mongodb::bson::serialize_to_bson(&marker)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        self.write_connection_retry(&observed.fence, doc! {"$set": {(FIELD): marker}}, None)
-            .await
+        let written = self
+            .write_connection_retry(&observed.fence, doc! {"$set": {(FIELD): marker}}, None)
+            .await?;
+        Ok(written.then_some(until))
     }
 
     /// Clear the captured retry marker after verifying the retained attachment.

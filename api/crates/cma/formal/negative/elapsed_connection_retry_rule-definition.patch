@@ -1,0 +1,7 @@
+--- a/src/sandbox/live_agents/recovery/wake_rule_spec.rs
++++ b/src/sandbox/live_agents/recovery/wake_rule_spec.rs
+@@ -19,3 +19,3 @@
+     &&& (action is Some) <==> same_timer
+-    &&& action is Some ==> action->Some_0 == waiting
++    &&& action is Some && action->Some_0 ==> waiting
+ }

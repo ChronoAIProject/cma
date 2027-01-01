@@ -25,6 +25,29 @@ pub(in crate::store) fn pending_interrupt_index() -> mongodb::IndexModel {
 pub(crate) type ControlCursor = (String, String);
 
 impl MongoSandboxStore {
+    // formal: blocked — MongoDB reads the exact Agent's live, queued Message for sandbox::live_agents::recovery::wake_rule::connection_retry_wake. | sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::waiting_message_retries_when_retained_connection_hold_ends
+    pub(crate) async fn waiting_message_for_connection_retry(
+        &self,
+        agent_id: &AgentId,
+    ) -> Result<bool, CommandLedgerError> {
+        // A claim can still be live while the command waits for a receiver.
+        // Dispatch evidence, rather than the claim lease, excludes a send.
+        let result = self
+            .agent_commands
+            .find_one(doc! {
+                "agent_id": agent_id.as_str(),
+                "status": "queued",
+                "record.receipt.envelope.command.type": "message",
+                "queue_deadline": {"$gt": layer2_core::now_rfc3339(), "$not": {"$type": "array"}},
+                "record.work.dispatch": null,
+            })
+            .projection(doc! {"_id": 1})
+            .max_time(crate::worker_supervision::DISCOVERY_DEADLINE)
+            .await
+            .map_err(|_| CommandLedgerError::Unavailable)?;
+        Ok(result.is_some())
+    }
+
     pub(crate) async fn pending_interrupts(
         &self,
         owners: Option<Vec<String>>,

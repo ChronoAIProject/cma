@@ -1,0 +1,89 @@
+//! Wake scoped reconciliation when a queued Message's retained hold ends.
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use layer2_core::AgentId;
+use tokio::task::{Id, JoinHandle};
+use tokio::time::{sleep_until, Instant};
+
+use super::{
+    wake_rule::{connection_retry_wake, elapsed_connection_retry},
+    OnDemandAttachments,
+};
+use crate::store::MongoSandboxStore;
+
+pub(super) struct RetainedWake {
+    until: u64,
+    task: JoinHandle<()>,
+}
+
+impl Drop for RetainedWake {
+    // formal: blocked — Tokio cancels the task created by schedule_retained_retry from the checked wake rule. | sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::waiting_message_retries_when_retained_connection_hold_ends
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl OnDemandAttachments {
+    // formal: blocked — Read the MongoDB ledger and wall clock, then arm the Tokio timer selected by wake_rule::connection_retry_wake under the pending-wake lock. | sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::waiting_message_retries_when_retained_connection_hold_ends
+    pub(crate) async fn schedule_retained_retry(
+        self: &Arc<Self>,
+        store: &MongoSandboxStore,
+        agent_id: &AgentId,
+        observed_at: SystemTime,
+        until: u64,
+    ) {
+        let waiting = store
+            .waiting_message_for_connection_retry(agent_id)
+            .await
+            .unwrap_or(false);
+        let mut pending = self
+            .retained_wakes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = SystemTime::UNIX_EPOCH.elapsed().unwrap_or_default();
+        let monotonic_now = Instant::now();
+        let armed = pending.get(agent_id).map(|wake| wake.until);
+        let observed_at = observed_at
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default();
+        let Some(until) = connection_retry_wake(waiting, observed_at.as_secs(), until, armed)
+        else {
+            return;
+        };
+        let delay = Duration::from_secs(until).saturating_sub(now);
+        let Some(deadline) = monotonic_now.checked_add(delay) else {
+            return;
+        };
+        let demand = Arc::downgrade(self);
+        let store = store.clone();
+        let agent_id = agent_id.clone();
+        let task_agent = agent_id.clone();
+        let task = tokio::spawn(async move {
+            sleep_until(deadline).await;
+            let waiting = store
+                .waiting_message_for_connection_retry(&task_agent)
+                .await
+                .unwrap_or(false);
+            if let Some(demand) = demand.upgrade() {
+                demand.finish_retained_wake(&task_agent, tokio::task::id(), waiting);
+            }
+        });
+        pending.insert(agent_id, RetainedWake { until, task });
+    }
+
+    // formal: blocked — Under the pending-wake lock apply wake_rule::elapsed_connection_retry to the actual timer and current ledger demand. | sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::waiting_message_retries_when_retained_connection_hold_ends
+    fn finish_retained_wake(&self, agent_id: &AgentId, timer: Id, waiting: bool) {
+        let mut pending = self
+            .retained_wakes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let armed = pending.get(agent_id).map(|wake| wake.task.id());
+        if let Some(wake) = elapsed_connection_retry(armed == Some(timer), waiting) {
+            pending.remove(agent_id);
+            if wake {
+                self.request(agent_id);
+            }
+        }
+    }
+}

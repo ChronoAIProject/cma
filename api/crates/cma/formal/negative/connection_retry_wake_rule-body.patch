@@ -1,0 +1,7 @@
+--- a/src/sandbox/live_agents/recovery/wake_rule.rs
++++ b/src/sandbox/live_agents/recovery/wake_rule.rs
+@@ -16,3 +16,3 @@
+ ) -> Option<u64> {
+-    if !waiting || now >= until {
++    if !waiting || now > until {
+         return None;

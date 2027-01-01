@@ -594,3 +594,141 @@ async fn exercise<S: FixtureStore>(
     .unwrap();
     assert_eq!(harness.stored(&agent.id).await, ready);
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn waiting_message_retries_when_retained_connection_hold_ends() {
+    use super::super::connection_contention_tests::with_heartbeat;
+    use super::super::first_message_contention_tests::scoped_startup::Fixture;
+    use crate::agent_manager::shard_router::DispatchRouting;
+    use crate::sandbox::agent_scheduler::AgentScheduler;
+    use crate::sandbox::live_agents::OnDemandAttachments;
+    use layer2_core::sandbox::agent_io::AgentCommandStore;
+    use mongodb::bson::{doc, Document};
+    use tokio::sync::{watch, Notify};
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+    let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
+    let wake = Arc::new(Notify::new());
+    let demand = Arc::new(OnDemandAttachments::new(wake.clone()));
+    let (command_wake, _) = tokio::sync::broadcast::channel(8);
+    let fixture = Fixture::with_config(
+        client,
+        false,
+        false,
+        Arc::new(EmptyAgentSkillResolver),
+        |config| {
+            let mut config = config
+                .with_lazy_idle_attachments(demand)
+                .with_command_wake(command_wake.clone());
+            config.retry_delay = Duration::from_secs(5);
+            config
+        },
+    )
+    .await;
+    let agent = fixture.admit("retained-retry-waiting-message", None).await;
+    fixture.run_startup(&agent.id).await;
+    let ready = fixture.stored(&agent.id).await;
+    assert_eq!(ready.status, AgentStatus::Ready);
+    let owner = fixture.authority(&ready).await;
+
+    let harness = &fixture.harness;
+    let (router, worker) = conversation_router(harness).await;
+    let worker = worker.with_ownership(Some(fixture.coordinator.clone()));
+    let router = authenticated(router, harness);
+    let request = Route::ResponsesV2.request(&ready.id, "Retry this message when the hold ends");
+    let reply = tokio::spawn({
+        let owner = owner.clone();
+        async move { owner.run(router.oneshot(request)).await.unwrap().unwrap() }
+    });
+    let original = admitted(harness).await;
+    let id = &original.receipt.envelope.command_id;
+    assert_eq!(original.status, AgentResponseStatus::Queued);
+    assert!(original.work.dispatch.is_none());
+
+    fixture.detach(&owner);
+    harness.backend.fail_next(
+        layer3_adapter::wire::WireOperation::RuntimeStatus,
+        "fixture_connection_refused",
+        "The retained receiver refused one connection",
+    );
+    let (shutdown, signal) = watch::channel(false);
+    let scheduler = AgentScheduler::new(
+        harness.worker.clone(),
+        harness.store.agent_admitted.clone(),
+        DispatchRouting::fixture(),
+    )
+    .with_ownership_acquired_wake(wake)
+    .with_event_driven_reconciliation(Arc::new(Notify::new()), true)
+    .spawn(signal.clone());
+    let commands = crate::commands::CommandScheduler::new(worker.clone())
+        .with_turn_terminal_wake(command_wake)
+        .spawn(signal);
+    let agents = fixture.database.collection::<Document>("agents");
+    let ready_at = with_heartbeat(&fixture.coordinator, async {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let row = agents
+                    .find_one(doc! {"_id": ready.id.as_str()})
+                    .await
+                    .unwrap()
+                    .unwrap();
+                if let Ok(marker) = row.get_document("retained_connection_retry_v1") {
+                    assert_eq!(
+                        marker.get_str("class").unwrap(),
+                        "agent_runtime_unavailable"
+                    );
+                    let at = marker.get_str("ready_at").unwrap();
+                    assert_eq!(marker.get_str("until").unwrap(), at);
+                    break SystemTime::UNIX_EPOCH
+                        + Duration::from_secs(layer2_core::seconds_from_rfc3339(at).unwrap());
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("production reconciliation recorded the first refusal")
+    })
+    .await;
+    let waiting = harness.store.get_command(id).await.unwrap().unwrap();
+    assert_eq!(waiting.status, AgentResponseStatus::Queued);
+    assert_eq!(waiting.receipt, original.receipt);
+    assert!(waiting.work.dispatch.is_none());
+    assert!(harness.backend.prompt_acceptances().is_empty());
+
+    let started = with_heartbeat(&fixture.coordinator, async {
+        let remaining = (ready_at + Duration::from_secs(2))
+            .duration_since(SystemTime::now())
+            .unwrap();
+        tokio::time::timeout(remaining, async {
+            loop {
+                if !harness.backend.prompt_acceptances().is_empty() {
+                    break SystemTime::now();
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the queued message started within two seconds of its hold end")
+    })
+    .await;
+    println!(
+        "RETAINED_CONNECTION_RETRY start_after_ready_ms={}",
+        started
+            .duration_since(ready_at)
+            .expect("never start before the hold ends")
+            .as_millis()
+    );
+    let response = tokio::time::timeout(Duration::from_secs(5), reply)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(response.headers()["x-cma-command-id"], id.as_str());
+    drop(response);
+    shutdown.send(true).unwrap();
+    scheduler.await.unwrap();
+    commands.await.unwrap();
+    worker.run_scheduled(id).await.unwrap();
+    assert_eq!(harness.backend.prompt_acceptances().len(), 1);
+    fixture.database.drop().await.unwrap();
+}

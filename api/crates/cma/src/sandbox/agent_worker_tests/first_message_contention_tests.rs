@@ -225,6 +225,19 @@ pub(in crate::sandbox) mod scoped_startup {
             parent_wake: bool,
             skills: Arc<dyn AgentSkillResolver>,
         ) -> Self {
+            Self::with_config(client, segment_adoption, parent_wake, skills, |config| {
+                config
+            })
+            .await
+        }
+
+        pub(in crate::sandbox::agent_worker_tests) async fn with_config(
+            client: Client,
+            segment_adoption: bool,
+            parent_wake: bool,
+            skills: Arc<dyn AgentSkillResolver>,
+            configure: impl FnOnce(AgentWorkerConfig) -> AgentWorkerConfig,
+        ) -> Self {
             let name = format!("cma_scoped_startup_{}", uuid::Uuid::new_v4().simple());
             let database = client.database(&name);
             let ownership = Arc::new(MongoAgentOwnership::open(&client, &name).await.unwrap());
@@ -271,7 +284,7 @@ pub(in crate::sandbox) mod scoped_startup {
                     updates: harness.updates.clone(),
                     operations: AgentOperationService::new(store.clone(), harness.registry.clone()),
                 },
-                config,
+                configure(config),
             );
             harness
                 .worker

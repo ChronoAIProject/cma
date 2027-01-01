@@ -1,0 +1,7 @@
+--- a/src/sandbox/live_agents/recovery/wake_rule_spec.rs
++++ b/src/sandbox/live_agents/recovery/wake_rule_spec.rs
+@@ -10,3 +10,3 @@
+         && (armed is Some ==> until < armed->Some_0))
+-    &&& wake is Some ==> wake->Some_0 == until
++    &&& wake is Some ==> wake->Some_0 <= until
+ }
