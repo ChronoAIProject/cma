@@ -53,8 +53,8 @@ fn general_selector_preserves_the_activity_fields_and_skips_sealed_rows() {
     let ghost diagnostic_keys = diagnostic matches SelectorRead::Diagnostic(prefix, owner, sandbox, set)
         && prefix@ == "diagnostic:"@ && owner@ == "record.owner_subject"@
         && sandbox@ == "record.sandbox_id"@ && set is Sandboxes;
-    assert(subject_path && diagnostic_keys && sealed is Skip && digests && owner is ScalarSubject
-        && references is SubjectReferences); // checks erasure_selector_read_rule with general_selector_preserves_the_activity_fields_and_skips_sealed_rows in store::account_erasure::selectors::json_residue_tests::reference_selector_reads_the_catalog_paths_and_requires_the_joined_verdict
+    let ghost scalar_owner_and_reference = owner is ScalarSubject && references is SubjectReferences;
+    assert(subject_path && diagnostic_keys && sealed is Skip && digests && scalar_owner_and_reference); // checks erasure_selector_read_rule with general_selector_preserves_the_activity_fields_and_skips_sealed_rows in store::account_erasure::selectors::json_residue_tests::reference_selector_reads_the_catalog_paths_and_requires_the_joined_verdict
 }
 
 fn activity_target_requires_one_complete_scalar_observation() {
