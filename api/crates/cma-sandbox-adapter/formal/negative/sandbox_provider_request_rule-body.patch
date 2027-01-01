@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/lifecycle_policy.rs
++++ b/src/agent_sandbox/lifecycle_policy.rs
+@@ -216,3 +216,3 @@
+ ) -> bool {
+-    owner == Some(deployment) && command != 0 && !timeout && !control_token
++    owner == Some(deployment) && command != 0 && !timeout
+ }

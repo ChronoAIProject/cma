@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/lifecycle_policy.rs
++++ b/src/agent_sandbox/lifecycle_policy.rs
+@@ -242,3 +242,3 @@
+ pub fn sandbox_handle_identity_allowed(name: bool, uid: bool) -> bool {
+-    name && uid
++    name || uid
+ }

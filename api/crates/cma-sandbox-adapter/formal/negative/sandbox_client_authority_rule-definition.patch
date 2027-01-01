@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/lifecycle_policy_spec.rs
++++ b/src/agent_sandbox/lifecycle_policy_spec.rs
+@@ -157,3 +157,3 @@
+ ) -> bool {
+-    result <==> pools && capacity && configuration && scope && startup
++    result <==> pools && capacity && configuration && scope
+ }

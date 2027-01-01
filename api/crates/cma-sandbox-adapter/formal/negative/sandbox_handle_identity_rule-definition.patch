@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/lifecycle_policy_spec.rs
++++ b/src/agent_sandbox/lifecycle_policy_spec.rs
+@@ -151,3 +151,3 @@
+ pub open spec fn sandbox_handle_identity_rule(name: bool, uid: bool, result: bool) -> bool {
+-    result <==> name && uid
++    result <==> name || uid
+ }

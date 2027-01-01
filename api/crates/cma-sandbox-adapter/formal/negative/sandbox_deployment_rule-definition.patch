@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/lifecycle_policy_spec.rs
++++ b/src/agent_sandbox/lifecycle_policy_spec.rs
+@@ -147,3 +147,3 @@
+         && (runtime_class.is_none() || runtime_class == Some(true))
+-        && pull_secrets && 32 <= control_key_bytes <= 8192
++        && pull_secrets && 32 < control_key_bytes <= 8192
+ }

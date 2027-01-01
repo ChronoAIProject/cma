@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/lifecycle_policy_spec.rs
++++ b/src/agent_sandbox/lifecycle_policy_spec.rs
+@@ -167,3 +167,2 @@
+         && uid.is_some() && uid.unwrap()@.len() > 0
+-        && version.is_some() && version.unwrap()@.len() > 0
+ }

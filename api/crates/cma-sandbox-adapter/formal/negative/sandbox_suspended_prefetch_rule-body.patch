@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/lifecycle_policy.rs
++++ b/src/agent_sandbox/lifecycle_policy.rs
+@@ -271,3 +271,3 @@
+ ) -> bool {
+-    uid == Some(expected) && mode == Some("Suspended") && owned
++    uid == Some(expected) && owned
+ }

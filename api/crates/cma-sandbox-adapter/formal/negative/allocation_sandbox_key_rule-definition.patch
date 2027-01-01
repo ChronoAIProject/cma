@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/lifecycle_policy_spec.rs
++++ b/src/agent_sandbox/lifecycle_policy_spec.rs
+@@ -124,3 +124,3 @@
+ ) -> bool {
+-    result <==> observed.is_some() && observed.unwrap()@.len() > 0
++    result <==> observed.is_some() && observed.unwrap()@.len() >= 0
+         && observed.unwrap()@ == expected@

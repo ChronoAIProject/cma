@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/lifecycle_policy.rs
++++ b/src/agent_sandbox/lifecycle_policy.rs
+@@ -233,3 +233,3 @@
+         && pull_secrets
+-        && 32 <= control_key_bytes
++        && 32 < control_key_bytes
+         && control_key_bytes <= 8192

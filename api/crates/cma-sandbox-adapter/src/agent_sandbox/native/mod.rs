@@ -29,6 +29,13 @@ mod model;
 use crate::adapter_error::{api_error, observe_receiver_dependency};
 pub use crate::metric_observation::{MetricIdentity, MetricRuntime};
 use crate::capacity;
+use crate::claim_inventory_policy::{
+    claim_inventory_label, claim_inventory_list_allowed, inventory_continuation,
+};
+use crate::lifecycle_policy::{
+    lifecycle_member_exists, sandbox_client_authority, sandbox_owned_metadata,
+    sandbox_inventory_count_allowed, sandbox_ready_for_binding, sandbox_suspended_prefetch,
+};
 mod claim_guard;
 mod discovery;
 mod native_assignment;
@@ -194,23 +201,29 @@ impl AgentSandboxClient {
         self
     }
 
+    // formal: core — Apply the original two Arc identities, full configuration, native Home scope and startup fault. | agent_sandbox::lifecycle_policy::sandbox_client_authority
     pub(crate) fn shares_runtime_authority(&self, other: &Self) -> bool {
-        std::sync::Arc::ptr_eq(&self.pools, &other.pools)
-            && std::sync::Arc::ptr_eq(&self.runtime_capacity, &other.runtime_capacity)
-            && self.config == other.config
-            && self.native_home_scope == other.native_home_scope
-            && self.staging_startup_failure == other.staging_startup_failure
+        sandbox_client_authority(
+            std::sync::Arc::ptr_eq(&self.pools, &other.pools),
+            std::sync::Arc::ptr_eq(&self.runtime_capacity, &other.runtime_capacity),
+            self.config == other.config,
+            self.native_home_scope == other.native_home_scope,
+            self.staging_startup_failure == other.staging_startup_failure,
+        )
     }
 
+    // formal: blocked — Obtain the original inferred Kubernetes client and pass the same authority and supplied configuration to the constructor. | Kube discovery | Explicit connection failures retain their original category through the native connection facade. | agent_sandbox::native::connection::tests::explicit_native_connection_does_not_infer_on_failure
     pub async fn infer(config: AgentSandboxConfig) -> Result<Self> {
         let connection = resolve_kubernetes_connection(None).await?;
         Self::new(connection.client, config, &connection.authority)
     }
 
+    // formal: no decision — Forward the client, configuration and authority with the same default capacity.
     pub fn new(client: Client, config: AgentSandboxConfig, authority: &str) -> Result<Self> {
         Self::new_with_capacity(client, config, authority, RuntimeCapacityConfig::default())
     }
 
+    // formal: blocked — Build capacity from the original configuration before constructing the native client. | Runtime capacity and Kube client construction | Capacity refusal keeps its original detail and precedes deployment validation. | agent_sandbox::native::tests::native_client_construction_preserves_capacity_refusal_and_scope
     pub fn new_with_capacity(
         client: Client,
         config: AgentSandboxConfig,
@@ -222,6 +235,7 @@ impl AgentSandboxClient {
         Self::new_with_authority(client, config, authority, capacity)
     }
 
+    // formal: blocked — Construct the original namespace-bound APIs and scopes after validating the deployment. | kube Client, retained scopes and Arc | Retain the supplied capacity and only construct an attachment reader for the original enable flag. | agent_sandbox::native::tests::native_client_construction_preserves_capacity_refusal_and_scope
     pub fn new_with_authority(
         client: Client,
         config: AgentSandboxConfig,
@@ -267,6 +281,7 @@ impl AgentSandboxClient {
         })
     }
 
+    // formal: no decision — Clone the original capacity authority handle.
     pub(crate) fn runtime_capacity(&self) -> std::sync::Arc<RuntimeCapacityAuthority> {
         self.runtime_capacity.clone()
     }
@@ -276,6 +291,7 @@ impl AgentSandboxClient {
         &self.pools
     }
 
+    // formal: no decision — Set the supplied reflector on the current pool through Arc copy-on-write.
     pub fn with_warm_pool_v2_reflector(
         mut self,
         reflector: std::sync::Arc<PoolReflectorCache>,
@@ -284,6 +300,7 @@ impl AgentSandboxClient {
         self
     }
 
+    // formal: no decision — Set the supplied zero-LIST mode on the current pool through Arc copy-on-write.
     pub fn with_zero_list_mode(mut self, enabled: bool) -> Self {
         std::sync::Arc::make_mut(&mut self.pools).set_zero_list_mode(enabled);
         self
@@ -299,31 +316,34 @@ impl AgentSandboxClient {
         self.pools.has_reflector()
     }
 
+    // formal: no decision — Format the existing deployment label selector.
     fn selector(&self) -> String {
         format!("{OWNER_LABEL}={}", self.config.deployment)
     }
 
+    // formal: core — Check the provider namespace, original deployment label, UID and resource version. | agent_sandbox::lifecycle_policy::sandbox_owned_metadata
     fn owned(&self, object: &DynamicObject) -> Result<()> {
-        if object.namespace().as_deref() != Some(&self.config.namespace)
-            || object.labels().get(OWNER_LABEL) != Some(&self.config.deployment)
-            || object.uid().as_deref().is_none_or(str::is_empty)
-            || object
-                .resource_version()
-                .as_deref()
-                .is_none_or(str::is_empty)
-        {
+        if !sandbox_owned_metadata(
+            object.metadata.namespace.as_deref(),
+            &self.config.namespace,
+            object.labels().get(OWNER_LABEL).map(String::as_str),
+            &self.config.deployment,
+            object.metadata.uid.as_deref(),
+            object.metadata.resource_version.as_deref(),
+        ) {
             return Err(rejected("Sandbox is not owned by this CMA deployment"));
         }
         Ok(())
     }
 
+    // formal: blocked — Read the original named Sandbox and require current ownership before matching the requested UID. | Kubernetes named GET and authority observation | Distinguish absent, ownership refusal and a replacement with the same name. | agent_sandbox::native::http_tests::pod_read_tests::pod_binding_consumes_sandbox_authority_before_faster_pod_failure
     pub async fn get(&self, runtime: &RuntimeHandle) -> Result<Option<DynamicObject>> {
         let (name, uid) = parse_handle(runtime)?;
         let Some(object) = self.sandboxes.get_opt(name).await.map_err(api_error)? else {
             return Ok(None);
         };
         self.owned(&object)?;
-        if object.uid().as_deref() != Some(uid) {
+        if !lifecycle_member_exists(object.metadata.uid.as_deref(), uid) {
             crate::native_http_observation::NativeHttpObservation::record_origin(
                 cma_sandbox_contract::receiver_settlement::ReceiverSettlementFailure::AuthorityLost,
             );
@@ -332,6 +352,7 @@ impl AgentSandboxClient {
         Ok(Some(object))
     }
 
+    // formal: blocked — Reuse only a prefetched Sandbox with the original UID and current ownership. | Kubernetes named GET fallback | A same-UID ownership refusal remains final and a different UID triggers one fresh read. | agent_sandbox::native::tests::native_prefetch_rechecks_uid_and_refuses_foreign_ownership
     async fn resolve_actual(
         &self,
         runtime: &RuntimeHandle,
@@ -339,31 +360,32 @@ impl AgentSandboxClient {
         absent: &str,
     ) -> Result<DynamicObject> {
         let (_, uid) = parse_handle(runtime)?;
-        if let Some(object) = prefetched.filter(|object| object.uid().as_deref() == Some(uid)) {
+        if let Some(object) = prefetched.filter(|object| lifecycle_member_exists(object.metadata.uid.as_deref(), uid)) {
             self.owned(&object)?;
             return Ok(object);
         }
         self.get(runtime).await?.ok_or_else(|| unavailable(absent))
     }
 
+    // formal: core — Decide whether the original prefetched Sandbox is usable for suspension observation. | agent_sandbox::lifecycle_policy::sandbox_suspended_prefetch
     fn suspended_initial(
         &self,
         uid: &str,
         prefetched: Option<DynamicObject>,
     ) -> Option<DynamicObject> {
         prefetched.filter(|object| {
-            object.uid().as_deref() == Some(uid)
-                && object
-                    .data
-                    .pointer("/spec/operatingMode")
-                    .and_then(|value| value.as_str())
-                    == Some("Suspended")
-                && self.owned(object).is_ok()
+            sandbox_suspended_prefetch(
+                object.metadata.uid.as_deref(),
+                uid,
+                object.data.pointer("/spec/operatingMode").and_then(|value| value.as_str()),
+                self.owned(object).is_ok(),
+            )
         })
     }
 
+    // formal: blocked — Run the original bounded Kubernetes Sandbox inventory and advance using the actual provider continuation. | Kube LIST and cursor set | Skip foreign labels, refuse malformed owned rows and repeated cursors, and retain the original zero-LIST refusal and count limit. | agent_sandbox::native::tests::native_inventory_preserves_cursor_and_owned_row_refusals
     pub async fn inventory(&self) -> Result<Vec<DynamicObject>> {
-        if self.zero_list_enabled() {
+        if !claim_inventory_list_allowed(self.zero_list_enabled()) {
             return Err(unavailable(
                 "Sandbox fleet LIST is disabled under Warm Pool v2 zero-LIST mode",
             ));
@@ -376,30 +398,35 @@ impl AgentSandboxClient {
             for object in page.items {
                 // Also verify ownership locally: a misconfigured/faulty endpoint
                 // returning foreign resources cannot make them cleanup candidates.
-                if object.labels().get(OWNER_LABEL) != Some(&self.config.deployment) {
+                if !claim_inventory_label(
+                    object.labels().get(OWNER_LABEL).map(String::as_str),
+                    &self.config.deployment,
+                ) {
                     continue;
                 }
                 self.owned(&object)?;
                 result.push(object);
-                if result.len() > 10_000 {
+                if !sandbox_inventory_count_allowed(result.len()) {
                     return Err(unavailable("CMA inventory exceeds its bound"));
                 }
             }
-            let Some(cursor) = page.metadata.continue_.filter(|s| !s.is_empty()) else {
+            let Some(cursor) = inventory_continuation(page.metadata.continue_.as_deref()) else {
                 return Ok(result);
             };
-            if !cursors.insert(cursor.clone()) {
+            if !cursors.insert(cursor.to_owned()) {
                 return Err(unavailable("Sandbox inventory did not advance"));
             }
-            parameters = parameters.continue_token(&cursor);
+            parameters = parameters.continue_token(cursor);
         }
     }
 
+    // formal: no decision — Pass the original ready member and its owned Pod to the binding model.
     pub async fn pod_binding(&self, runtime: &RuntimeHandle) -> Result<PodBinding> {
         let (object, pod) = self.ready_runtime_pod(runtime).await?;
         model::runtime_pod_binding(&object, &pod)
     }
 
+    // formal: blocked — Consume the original Sandbox result before the speculative Pod read and preserve any named fallback. | Concurrent Kubernetes named GET and Pod ownership | Refuse a terminating or unready Sandbox through sandbox_ready_for_binding before consuming a Pod result. | agent_sandbox::native::http_tests::pod_read_tests::pod_binding_retains_returned_name_discovery_for_a_misaddressed_response
     async fn ready_runtime_pod(&self, runtime: &RuntimeHandle) -> Result<(DynamicObject, Pod)> {
         let (name, _) = parse_handle(runtime)?;
         // The handle already supplies the Pod name (1:1 with Sandbox name).
@@ -407,12 +434,12 @@ impl AgentSandboxClient {
         let (object, pod) = tokio::join!(self.get(runtime), self.pods.get_opt(name));
         let object = object?.ok_or_else(|| unavailable("Sandbox no longer exists"))?;
         let allow_started = model::is_resumed_native_vct_running(&object);
-        if object.metadata.deletion_timestamp.is_some()
-            || (!allow_started && !model::ready(&object))
-        {
+        let deleting = object.metadata.deletion_timestamp.is_some();
+        let ready = (!deleting && !allow_started).then(|| model::ready(&object));
+        if !sandbox_ready_for_binding(deleting, allow_started, ready) {
             return Err(unavailable("Sandbox is not ready"));
         }
-        let pod = if object.name_any() == name {
+        let pod = if crate::assignment_policy::assignment_candidate_name_matches(&object.name_any(), name) {
             pod
         } else {
             // Preserve discovery from the returned object's name even for a
@@ -424,15 +451,18 @@ impl AgentSandboxClient {
         Ok((object, pod))
     }
 
+    // formal: blocked — Consume original Sandbox readiness and Pod ownership before computing a binding. | Kubernetes ResourceExt and optional Pod observation | Use the same readiness rule and retain the no-owned-Pod refusal. | agent_sandbox::native::tests::native_binding_checks_readiness_before_the_pod
     fn pod_binding_from_opt(&self, object: &DynamicObject, pod: Option<Pod>) -> Result<PodBinding> {
         let allow_started = model::is_resumed_native_vct_running(object);
-        if object.metadata.deletion_timestamp.is_some() || (!allow_started && !model::ready(object))
-        {
+        let deleting = object.metadata.deletion_timestamp.is_some();
+        let ready = (!deleting && !allow_started).then(|| model::ready(object));
+        if !sandbox_ready_for_binding(deleting, allow_started, ready) {
             return Err(unavailable("Sandbox is not ready"));
         }
         model::runtime_pod_binding(object, &self.owned_pod_from_opt(object, pod)?)
     }
 
+    // formal: blocked — Bind the observed optional Pod to the exact current Sandbox owner. | Kubernetes ResourceExt and Pod owner references | Preserve missing Sandbox UID before checking the Pod, including absence and ownership refusal. | agent_sandbox::native::tests::native_binding_checks_readiness_before_the_pod
     fn owned_pod_from_opt(&self, object: &DynamicObject, pod: Option<Pod>) -> Result<Pod> {
         let name = object.name_any();
         let uid = object.uid().ok_or_else(|| rejected("Sandbox has no UID"))?;
@@ -442,6 +472,7 @@ impl AgentSandboxClient {
         }
     }
 
+    // formal: blocked — Sign the original namespace, deployment and runtime name framing. | ring HMAC and hexadecimal formatting | Preserve the original framing and token contract. | agent_sandbox::native::http_tests::lost_create_response_recovers_same_uid_and_changed_spec_is_refused
     pub(crate) fn control_token(&self, runtime_name: &str) -> String {
         use ring::hmac;
         let key = hmac::Key::new(hmac::HMAC_SHA256, self.config.control_key.as_bytes());

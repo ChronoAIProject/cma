@@ -119,4 +119,70 @@ pub open spec fn lifecycle_annotations_rule(
     result <==> lifecycle_annotations_prefix(observations, spec_key, observations.len() as int)
 }
 
+pub open spec fn allocation_sandbox_key_rule(
+    observed: Option<&str>, expected: &str, result: bool,
+) -> bool {
+    result <==> observed.is_some() && observed.unwrap()@.len() > 0
+        && observed.unwrap()@ == expected@
+}
+
+pub open spec fn sandbox_resource_size_rule(quantity: Option<u64>, result: bool) -> bool {
+    result <==> quantity.is_some() && 1 <= quantity.unwrap() && quantity.unwrap() <= 1_048_576
+}
+
+pub open spec fn sandbox_provider_request_rule(
+    owner: Option<&str>, deployment: &str, command: usize, timeout: bool,
+    control_token: bool, result: bool,
+) -> bool {
+    result <==> owner.is_some() && owner.unwrap()@ == deployment@ && command != 0
+        && !timeout && !control_token
+}
+
+pub open spec fn sandbox_deployment_rule(
+    namespace: bool, deployment: bool, service_account: bool,
+    runtime_class: Option<bool>, pull_secrets: bool, control_key_bytes: usize,
+    result: bool,
+) -> bool {
+    result <==> namespace && deployment && service_account
+        && (runtime_class.is_none() || runtime_class == Some(true))
+        && pull_secrets && 32 <= control_key_bytes <= 8192
+}
+
+pub open spec fn sandbox_handle_identity_rule(name: bool, uid: bool, result: bool) -> bool {
+    result <==> name && uid
+}
+
+pub open spec fn sandbox_client_authority_rule(
+    pools: bool, capacity: bool, configuration: bool, scope: bool, startup: bool, result: bool,
+) -> bool {
+    result <==> pools && capacity && configuration && scope && startup
+}
+
+pub open spec fn sandbox_owned_metadata_rule(
+    namespace: Option<&str>, expected_namespace: &str, owner: Option<&str>,
+    deployment: &str, uid: Option<&str>, version: Option<&str>, result: bool,
+) -> bool {
+    result <==> namespace.is_some() && namespace.unwrap()@ == expected_namespace@
+        && owner.is_some() && owner.unwrap()@ == deployment@
+        && uid.is_some() && uid.unwrap()@.len() > 0
+        && version.is_some() && version.unwrap()@.len() > 0
+}
+
+pub open spec fn sandbox_suspended_prefetch_rule(
+    uid: Option<&str>, expected: &str, mode: Option<&str>, owned: bool, result: bool,
+) -> bool {
+    result <==> uid.is_some() && uid.unwrap()@ == expected@
+        && mode.is_some() && mode.unwrap()@ == "Suspended"@ && owned
+}
+
+pub open spec fn sandbox_inventory_count_rule(count: usize, result: bool) -> bool {
+    result <==> count <= 10_000
+}
+
+pub open spec fn sandbox_ready_for_binding_rule(
+    deleting: bool, resumed: bool, ready: Option<bool>, result: bool,
+) -> bool {
+    result <==> !deleting && (resumed || (ready.is_some() && ready.unwrap()))
+}
+
 }

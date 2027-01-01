@@ -1,0 +1,8 @@
+--- a/src/agent_sandbox/lifecycle_policy.rs
++++ b/src/agent_sandbox/lifecycle_policy.rs
+@@ -281,3 +281,3 @@
+ pub fn sandbox_ready_for_binding(deleting: bool, resumed: bool, ready: Option<bool>) -> bool {
+-    !deleting && (resumed || ready == Some(true))
+-}
++    resumed || ready == Some(true)
++}
