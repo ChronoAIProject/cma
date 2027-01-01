@@ -1635,12 +1635,12 @@ mod create_progress;
 mod agent_log_transaction_scope;
 #[path = "boundary/aggregate_commit.rs"]
 mod aggregate_commit;
-#[path = "boundary/receipt_reconciliation.rs"]
-mod receipt_reconciliation;
 #[path = "boundary/image_update_request.rs"]
 mod image_update_request;
 #[path = "boundary/lifecycle_commit.rs"]
 mod lifecycle_commit;
+#[path = "boundary/receipt_reconciliation.rs"]
+mod receipt_reconciliation;
 #[path = "boundary/revive_publication.rs"]
 mod revive_publication;
 
