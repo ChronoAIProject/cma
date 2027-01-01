@@ -106,7 +106,7 @@ impl RecoveryActivation {
         self.agent.work.next_fence - 1
     }
 
-    // formal: blocked — Astra, complete durable publication projection. Forward both exact activations and the scoped-control evidence to the readback rule. | sandbox::agent_capacity_recovery::tests::recovery_restart::current::current_activation_changes_when_authority_advances_during_native_io
+    // formal: blocked — Astra, complete durable publication projection. Forward both exact activations and the scoped-control evidence to the readback rule. | sandbox::agent_capacity_recovery::tests::recovery_restart::current::completed_activation_allows_only_verified_output_progress
     pub fn accepts_readback(&self, current: &Self, verified_control: bool) -> bool {
         let mut normalized = current.agent.clone();
         normalized.revision = self.agent.revision;
