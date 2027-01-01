@@ -1,0 +1,5 @@
+{
+  "package": "cma",
+  "binary": "cma",
+  "test": "store::resource_access::execution::erasure::remove::transaction_tests::short_effect_delete_aborts_before_deleting_the_member_or_committing"
+}
