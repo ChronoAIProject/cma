@@ -16,11 +16,28 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     scoped_receiver_read, scoped_receiver_readback, ScopedReceiverReadback,
     receiver_authority_live, receiver_authority_window, ReceiverAuthorityObservation, receiver_window_evidence,
     confirmed_receiver_target, receiver_renewed_window, receiver_renewed_deadline,
-    pinned_provider_placement, PinnedProviderPlacement,
+    pinned_provider_placement, PinnedProviderPlacement, confirmed_receiver_send,
 };
 use vstd::prelude::*;
 
 verus! {
+pub fn check_confirmed_receiver_send_rule(
+    pinned: &str, requested: &str, placed: Option<bool>, remaining: Option<u128>,
+) {
+    let checked = confirmed_receiver_send("runtime", "runtime", None, None);
+    let placed_live = confirmed_receiver_send("runtime", "runtime", Some(true), None);
+    let dispatch = confirmed_receiver_send("runtime", "runtime", Some(true), Some(1));
+    let expired = confirmed_receiver_send("runtime", "runtime", Some(true), Some(0));
+    let not_placed = confirmed_receiver_send("runtime", "runtime", Some(false), Some(1));
+    let other = confirmed_receiver_send("runtime", "runtime-other", Some(true), Some(1));
+    assert(checked is ReadPlacement && placed_live is ReadLease && dispatch is Dispatch && expired is Refuse && not_placed is Refuse && other is Refuse); // checks confirmed_receiver_send_rule with receiver_acquisition::check_confirmed_receiver_send_rule in receiver_incarnation::receiver_send_reads_placement_before_the_lease_clock
+    let action = confirmed_receiver_send(pinned, requested, placed, remaining);
+    assert(action is ReadPlacement <==> pinned@ == requested@ && placed is None);
+    assert(action is ReadLease <==> pinned@ == requested@ && placed == Some(true) && remaining is None);
+    assert(action is Dispatch <==> pinned@ == requested@ && placed == Some(true) && remaining is Some && remaining.unwrap() > 0);
+    assert(action is Refuse <==> pinned@ != requested@ || placed == Some(false) || (placed == Some(true) && remaining == Some(0)));
+}
+
 pub fn check_pinned_provider_placement_rule(
     pinned: ReceiverClaim<'_>, requested: ReceiverClaim<'_>, placement: Option<bool>,
 ) {

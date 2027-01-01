@@ -124,6 +124,37 @@ fn provider_placement_checks_custody_before_the_router() {
     }
 }
 
+#[test]
+fn receiver_send_reads_placement_before_the_lease_clock() {
+    use cma_sandbox_ops::worker::receiver_acquisition::observe_confirmed_receiver_send;
+    use std::cell::RefCell;
+
+    for (requested, placed, remaining, accepted, events) in [
+        ("other", true, 1, false, &[][..]),
+        ("pinned", false, 1, false, &["placement"][..]),
+        ("pinned", true, 0, false, &["placement", "clock"][..]),
+        ("pinned", true, 1, true, &["placement", "clock"][..]),
+    ] {
+        let observed = RefCell::new(Vec::new());
+        assert_eq!(
+            observe_confirmed_receiver_send(
+                "pinned",
+                requested,
+                || {
+                    observed.borrow_mut().push("placement");
+                    placed
+                },
+                || {
+                    observed.borrow_mut().push("clock");
+                    remaining
+                },
+            ),
+            accepted,
+        );
+        assert_eq!(observed.into_inner(), events);
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn refreshed_grant_readback_keeps_custody_and_clock_order() {
     use cma_operation_runner::fenced_timeout::Confirmed;

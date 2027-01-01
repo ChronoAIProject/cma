@@ -7,11 +7,12 @@ use cma_operation_runner::{
     },
     receiver::{
         advance_receiver_server_time, provider_startup_window_required, receiver_operation_renews,
-        receiver_scope_identity_matches, receiver_window_live, renewed_receiver_matches,
-        worker_claim_matches, worker_receiver_authorizes, worker_receiver_token,
-        worker_unbound_create_authorizes, ProviderEntry, ReceiverAcknowledgement, ReceiverClaim,
-        ReceiverClaimPurpose, ReceiverGrantWindow, ReceiverIdentity, ReceiverQuiescence,
-        ReceiverRollbackPlan, RetainedReceiver, TakeoverTarget, WorkerReceiverAuthority,
+        receiver_scope_identity_matches, receiver_send_action, receiver_window_live,
+        renewed_receiver_matches, worker_claim_matches, worker_receiver_authorizes,
+        worker_receiver_token, worker_unbound_create_authorizes, ProviderEntry,
+        ReceiverAcknowledgement, ReceiverClaim, ReceiverClaimPurpose, ReceiverGrantWindow,
+        ReceiverIdentity, ReceiverQuiescence, ReceiverRollbackPlan, ReceiverSendAction,
+        ReceiverSendObservation, RetainedReceiver, TakeoverTarget, WorkerReceiverAuthority,
         WorkerReceiverToken,
     },
 };
@@ -47,6 +48,35 @@ pub fn pinned_provider_placement(
         None => PinnedProviderPlacement::CheckPlacement,
         Some(true) => PinnedProviderPlacement::Accept,
         Some(false) => PinnedProviderPlacement::Refuse,
+    }
+}
+
+// Rule — A send requires the pinned handle, current placement and a positive remaining lease.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures confirmed_receiver_send_rule(pinned, requested, placed, remaining, action)))]
+pub fn confirmed_receiver_send(
+    pinned: &str,
+    requested: &str,
+    placed: Option<bool>,
+    remaining: Option<u128>,
+) -> ReceiverSendAction {
+    if !matches!(
+        receiver_send_action(ReceiverSendObservation::Handle { pinned, requested }),
+        ReceiverSendAction::ReadPlacement
+    ) {
+        return ReceiverSendAction::Refuse;
+    }
+    let Some(assigned) = placed else {
+        return ReceiverSendAction::ReadPlacement;
+    };
+    if !matches!(
+        receiver_send_action(ReceiverSendObservation::Placement { assigned }),
+        ReceiverSendAction::ReadLease
+    ) {
+        return ReceiverSendAction::Refuse;
+    }
+    match remaining {
+        None => ReceiverSendAction::ReadLease,
+        Some(remaining) => receiver_send_action(ReceiverSendObservation::Lease { remaining }),
     }
 }
 

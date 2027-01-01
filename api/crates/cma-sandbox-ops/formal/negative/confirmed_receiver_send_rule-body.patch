@@ -1,0 +1,9 @@
+--- a/src/worker/receiver_acquisition_rules.rs
++++ b/src/worker/receiver_acquisition_rules.rs
+@@ -61,5 +61,5 @@
+ ) -> ReceiverSendAction {
+     if !matches!(
+-        receiver_send_action(ReceiverSendObservation::Handle { pinned, requested }),
++        receiver_send_action(ReceiverSendObservation::Handle { pinned, requested: pinned }),
+         ReceiverSendAction::ReadPlacement
+     ) {

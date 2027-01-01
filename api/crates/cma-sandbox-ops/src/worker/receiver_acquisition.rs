@@ -12,8 +12,8 @@ use cma_operation_runner::{
         receiver_grant_plan, receiver_renewal_progress, receiver_rollback_plan,
         receiver_window_live, renewed_receiver_deadline, DisplacedClaimAction, ProviderEntry,
         ReceiverAcknowledgement, ReceiverClaim, ReceiverGrantPlan, ReceiverGrantRefresh,
-        ReceiverGrantStep, ReceiverGrantWindow, ReceiverRollbackPlan, WorkerLeaseAcquisition,
-        WorkerReclaim,
+        ReceiverGrantStep, ReceiverGrantWindow, ReceiverRollbackPlan, ReceiverSendAction,
+        WorkerLeaseAcquisition, WorkerReclaim,
     },
 };
 use cma_runtime_wire::owner_protocol::SANDBOX_RECEIVER_LEASE_MS;
@@ -29,16 +29,17 @@ use crate::receiver_incarnation::resolve_receiver_server_clock;
 use super::receiver_placement::RENEWAL_GRANT_MIN_REMAINING;
 
 use super::receiver_acquisition_rules::{
-    confirmed_receiver_target, operation_grant_readback, pinned_provider_placement,
-    provider_entry_outcome, provider_preparation, receiver_authority_live,
-    receiver_authority_window, receiver_claim_gate, receiver_grant_clock_window,
-    receiver_initial_renewal, receiver_operation_support, receiver_provider_window,
-    receiver_refresh_progress, receiver_renewed_window, receiver_rollback_entry,
-    reclaimed_receiver, refreshed_grant_readback, scoped_receiver_read, scoped_receiver_readback,
-    stopped_provider_observation, stopped_provider_window, ConfirmedReceiverTarget,
-    ObservedProviderEntry, OperationGrantRenewal, PinnedProviderPlacement, ProviderPreparation,
-    ReceiverAuthorityObservation, ReceiverClaimGate, ReceiverOperationAdmission,
-    ReceiverRefreshProgress, ReceiverRollbackEntry, RefreshedGrantReadback, ScopedReceiverReadback,
+    confirmed_receiver_send, confirmed_receiver_target, operation_grant_readback,
+    pinned_provider_placement, provider_entry_outcome, provider_preparation,
+    receiver_authority_live, receiver_authority_window, receiver_claim_gate,
+    receiver_grant_clock_window, receiver_initial_renewal, receiver_operation_support,
+    receiver_provider_window, receiver_refresh_progress, receiver_renewed_window,
+    receiver_rollback_entry, reclaimed_receiver, refreshed_grant_readback, scoped_receiver_read,
+    scoped_receiver_readback, stopped_provider_observation, stopped_provider_window,
+    ConfirmedReceiverTarget, ObservedProviderEntry, OperationGrantRenewal, PinnedProviderPlacement,
+    ProviderPreparation, ReceiverAuthorityObservation, ReceiverClaimGate,
+    ReceiverOperationAdmission, ReceiverRefreshProgress, ReceiverRollbackEntry,
+    RefreshedGrantReadback, ScopedReceiverReadback,
 };
 
 // formal: blocked — Wake immediately for retained placement or after the selected release finishes. | Store release future and discovery notification | displaced_claim_action | receiver_placement::displacement_finishes_release_before_waking_discovery
@@ -491,6 +492,32 @@ pub fn observe_pinned_provider_placement(
         ),
         PinnedProviderPlacement::Accept => true,
     }
+}
+
+// formal: blocked — Sample placement after the handle check and read the clock only while placed. | live routing and monotonic clock callbacks | confirmed_receiver_send | receiver_incarnation::receiver_send_reads_placement_before_the_lease_clock
+pub fn observe_confirmed_receiver_send(
+    pinned: &str,
+    requested: &str,
+    placement: impl FnOnce() -> bool,
+    remaining: impl FnOnce() -> u128,
+) -> bool {
+    if !matches!(
+        confirmed_receiver_send(pinned, requested, None, None),
+        ReceiverSendAction::ReadPlacement
+    ) {
+        return false;
+    }
+    let placed = Some(placement());
+    if !matches!(
+        confirmed_receiver_send(pinned, requested, placed, None),
+        ReceiverSendAction::ReadLease
+    ) {
+        return false;
+    }
+    matches!(
+        confirmed_receiver_send(pinned, requested, placed, Some(remaining())),
+        ReceiverSendAction::Dispatch
+    )
 }
 
 // formal: blocked — Recheck placement only for the original runtime and handle. | live routing observation | confirmed_receiver_target | receiver_incarnation::confirmed_receiver_requires_the_exact_target_before_placement

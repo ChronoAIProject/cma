@@ -4,16 +4,16 @@ use std::sync::Arc;
 use cma_operation_runner::receiver::CachedReceiver;
 use cma_operation_runner::receiver::{
     receiver_epoch_requires_binding, receiver_renewal_plan, receiver_scope_identity_matches,
-    receiver_send_action, worker_claim_matches, ReceiverAcknowledgement, ReceiverClaimPurpose,
-    ReceiverIdentity, ReceiverRenewal, ReceiverSendAction, ReceiverSendObservation,
-    RetainedReceiver, WorkerReceiverAuthority,
+    worker_claim_matches, ReceiverAcknowledgement, ReceiverClaimPurpose, ReceiverIdentity,
+    ReceiverRenewal, RetainedReceiver, WorkerReceiverAuthority,
 };
 #[cfg(test)]
 use cma_sandbox_ops::worker::receiver_placement::while_placed;
 use cma_sandbox_ops::worker::{
     receiver_acquisition::{
-        authorize_receiver, confirm_receiver_target, observe_pinned_provider_placement,
-        observe_renewed_receiver, observed_receiver_renewal_progress, read_scoped_receiver,
+        authorize_receiver, confirm_receiver_target, observe_confirmed_receiver_send,
+        observe_pinned_provider_placement, observe_renewed_receiver,
+        observed_receiver_renewal_progress, read_scoped_receiver,
     },
     receiver_acquisition_rules::ReceiverAuthorityObservation,
     receiver_placement::{self, RENEWAL_GRANT_MIN_REMAINING},
@@ -492,7 +492,7 @@ fn receiver_acknowledgement(receiver: &ConfirmedSandboxReceiver) -> ReceiverAckn
     }
 }
 
-// formal: core — Read each effectful observation only when the previous step permits it. | receiver::receiver_send_action
+// formal: blocked — After the routed send gate, publish the dispatch witness and call the renewing receiver. | Tokio Instant and renewing receiver future | observe_confirmed_receiver_send | sandbox::worker::scheduling::receiver_authority::tests::refused_receiver_send_emits_no_dispatch_witness
 async fn send_while_authorized<F, R, Fut>(
     receiver: &ConfirmedSandboxReceiver,
     handle: &RuntimeHandle,
@@ -506,20 +506,17 @@ where
     R: FnMut(Instant) -> Fut,
     Fut: Future<Output = Option<Instant>>,
 {
-    if receiver_send_action(ReceiverSendObservation::Handle {
-        pinned: receiver.handle.as_str(),
-        requested: handle.as_str(),
-    }) != ReceiverSendAction::ReadPlacement
-        || receiver_send_action(ReceiverSendObservation::Placement {
-            assigned: accepts_placement(),
-        }) != ReceiverSendAction::ReadLease
-        || receiver_send_action(ReceiverSendObservation::Lease {
-            remaining: receiver
+    if !observe_confirmed_receiver_send(
+        receiver.handle.as_str(),
+        handle.as_str(),
+        accepts_placement,
+        || {
+            receiver
                 .valid_until
                 .saturating_duration_since(Instant::now())
-                .as_nanos(),
-        }) != ReceiverSendAction::Dispatch
-    {
+                .as_nanos()
+        },
+    ) {
         return None;
     }
     accepted();

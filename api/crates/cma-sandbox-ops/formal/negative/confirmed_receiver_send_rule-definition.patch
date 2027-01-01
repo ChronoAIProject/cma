@@ -1,0 +1,11 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -24,6 +24,6 @@
+     &&& (action is ReadPlacement <==> same && placed is None)
+     &&& (action is ReadLease <==> same && placed_now && remaining is None)
+-    &&& (action is Dispatch <==> same && placed_now && live)
+-    &&& (action is Refuse <==> !same || placed == Some(false) || (placed_now && remaining == Some(0)))
++    &&& (action is Dispatch ==> same && placed_now && live)
++    &&& ((!same || placed == Some(false) || (placed_now && remaining == Some(0))) ==> action is Refuse)
+ }
+ 

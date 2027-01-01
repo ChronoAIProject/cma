@@ -14,6 +14,19 @@ pub open spec fn pinned_provider_placement_rule(
     &&& (route is Refuse <==> !admitted || placed == Some(false))
 }
 
+pub open spec fn confirmed_receiver_send_rule(
+    pinned: &str, requested: &str, placed: Option<bool>, remaining: Option<u128>,
+    action: ReceiverSendAction,
+) -> bool {
+    let same = pinned@ == requested@;
+    let placed_now = placed == Some(true);
+    let live = remaining is Some && remaining.unwrap() > 0;
+    &&& (action is ReadPlacement <==> same && placed is None)
+    &&& (action is ReadLease <==> same && placed_now && remaining is None)
+    &&& (action is Dispatch <==> same && placed_now && live)
+    &&& (action is Refuse <==> !same || placed == Some(false) || (placed_now && remaining == Some(0)))
+}
+
 pub open spec fn receiver_candidate_parent_rule(candidate: &str, parent: &str, accepted: bool) -> bool {
     accepted <==> candidate@ == parent@
 }
