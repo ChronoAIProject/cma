@@ -426,7 +426,8 @@
         "sandbox_activity": "/last_activity_at",
         "sandbox_created": "/created_at",
         "sandbox_id": "/id",
-        "sandbox_updated": "/updated_at"
+        "sandbox_updated": "/updated_at",
+        "time_sandbox_create_lifecycle_result_started_at": "/lifecycle/result/started_at"
       }
     },
     {
@@ -578,7 +579,9 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "time_workspace_delete_created_at": "/created_at"
+      }
     },
     {
       "id": "sandbox-delete",
@@ -650,7 +653,10 @@
       "captures": {
         "retire_due": "/lifecycle/result/result_due_at",
         "retire_operation_id": "/lifecycle/result/operation_id",
-        "sandbox_deleted_updated": "/updated_at"
+        "sandbox_deleted_updated": "/updated_at",
+        "time_sandbox_delete_created_at": "/created_at",
+        "time_sandbox_delete_last_activity_at": "/last_activity_at",
+        "time_sandbox_delete_lifecycle_result_started_at": "/lifecycle/result/started_at"
       }
     },
     {
@@ -722,7 +728,8 @@
       },
       "captures": {
         "lifecycle_due": "/lifecycle/result/result_due_at",
-        "sandbox_pausing_updated": "/updated_at"
+        "sandbox_pausing_updated": "/updated_at",
+        "time_sandbox_pause_lifecycle_result_started_at": "/lifecycle/result/started_at"
       }
     },
     {

@@ -167,7 +167,10 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "time_triggers_list_items_0_created_at": "/items/0/created_at",
+        "time_triggers_list_items_0_updated_at": "/items/0/updated_at"
+      }
     },
     {
       "id": "triggers-read",
@@ -229,7 +232,10 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "time_triggers_read_created_at": "/created_at",
+        "time_triggers_read_updated_at": "/updated_at"
+      }
     },
     {
       "id": "triggers-save",
@@ -329,6 +335,7 @@
         "bodyKind": "json"
       },
       "captures": {
+        "time_triggers_save_created_at": "/created_at",
         "updated_at": "/updated_at"
       }
     },
@@ -566,7 +573,9 @@
         ],
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "time_triggers_revisions_0_published_at": "/0/published_at"
+      }
     },
     {
       "id": "triggers-placement-create",
@@ -998,6 +1007,8 @@
       },
       "captures": {
         "retired_at": "/retired_at",
+        "time_triggers_retire_created_at": "/created_at",
+        "time_triggers_retire_placements_0_retired_at": "/placements/0/retired_at",
         "updated_at": "/updated_at"
       }
     },
@@ -1556,7 +1567,12 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "time_triggers_list_after_archive_items_0_created_at": "/items/0/created_at",
+        "time_triggers_list_after_archive_items_0_placements_0_retired_at": "/items/0/placements/0/retired_at",
+        "time_triggers_list_after_archive_items_0_retired_at": "/items/0/retired_at",
+        "time_triggers_list_after_archive_items_0_updated_at": "/items/0/updated_at"
+      }
     },
     {
       "id": "triggers-preview-archived",

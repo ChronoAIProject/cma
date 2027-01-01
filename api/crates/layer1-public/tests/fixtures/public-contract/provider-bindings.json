@@ -342,7 +342,10 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "time_binding_get_created_at": "/created_at",
+        "time_binding_get_updated_at": "/updated_at"
+      }
     },
     {
       "id": "binding-delete",

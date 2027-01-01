@@ -115,7 +115,9 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "time_sandbox_service_access_replay_updated_at": "/updated_at"
+      }
     },
     {
       "id": "sandbox-service-access-already-granted",
@@ -172,7 +174,9 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "time_sandbox_service_access_already_granted_updated_at": "/updated_at"
+      }
     },
     {
       "id": "sandbox-service-access-different-body",
@@ -241,7 +245,10 @@
         ],
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "time_sandbox_service_access_event_0_appended_at": "/0/appended_at",
+        "time_sandbox_service_access_event_0_kind_grant_authorized_at": "/0/kind/grant/authorized_at"
+      }
     },
     {
       "id": "sandbox-service-access-anonymous",

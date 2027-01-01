@@ -467,7 +467,14 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "time_operation_replay_reload_first_page_items_2_appended_at": "/items/2/appended_at",
+        "time_operation_replay_reload_first_page_items_3_appended_at": "/items/3/appended_at",
+        "time_operation_replay_reload_first_page_items_4_appended_at": "/items/4/appended_at",
+        "time_operation_replay_reload_first_page_items_5_appended_at": "/items/5/appended_at",
+        "time_operation_replay_reload_first_page_items_6_appended_at": "/items/6/appended_at",
+        "time_operation_replay_reload_first_page_items_7_appended_at": "/items/7/appended_at"
+      }
     },
     {
       "id": "operation-replay-finite-catch-up",
@@ -651,7 +658,9 @@
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "time_operation_replay_head_after_active_turn_appended_at": "/active_turn/appended_at"
+      }
     }
   ]
 }

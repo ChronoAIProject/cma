@@ -493,7 +493,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "handoff_satisfied_updated_at": "/updated_at"
+        "handoff_satisfied_updated_at": "/updated_at",
+        "time_launch_fault_handoff_satisfied_read_1_expires_at": "/expires_at"
       }
     },
     {
@@ -521,7 +522,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "handoff_satisfied_updated_at": "/updated_at"
+        "handoff_satisfied_updated_at": "/updated_at",
+        "time_launch_fault_handoff_satisfied_read_2_expires_at": "/expires_at"
       }
     },
     {
@@ -706,7 +708,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "handoff_expired_updated_at": "/updated_at"
+        "handoff_expired_updated_at": "/updated_at",
+        "time_launch_fault_handoff_expired_read_1_expires_at": "/expires_at"
       }
     },
     {
@@ -734,7 +737,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "handoff_expired_updated_at": "/updated_at"
+        "handoff_expired_updated_at": "/updated_at",
+        "time_launch_fault_handoff_expired_read_2_expires_at": "/expires_at"
       }
     },
     {
@@ -919,7 +923,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "handoff_cancelled_updated_at": "/updated_at"
+        "handoff_cancelled_updated_at": "/updated_at",
+        "time_launch_fault_handoff_cancelled_read_1_expires_at": "/expires_at"
       }
     },
     {
@@ -947,7 +952,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "handoff_cancelled_updated_at": "/updated_at"
+        "handoff_cancelled_updated_at": "/updated_at",
+        "time_launch_fault_handoff_cancelled_read_2_expires_at": "/expires_at"
       }
     },
     {
@@ -1132,7 +1138,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "handoff_failed_updated_at": "/updated_at"
+        "handoff_failed_updated_at": "/updated_at",
+        "time_launch_fault_handoff_failed_read_1_expires_at": "/expires_at"
       }
     },
     {
@@ -1160,7 +1167,8 @@
         "bodyKind": "json"
       },
       "captures": {
-        "handoff_failed_updated_at": "/updated_at"
+        "handoff_failed_updated_at": "/updated_at",
+        "time_launch_fault_handoff_failed_read_2_expires_at": "/expires_at"
       }
     },
     {
