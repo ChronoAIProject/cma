@@ -8,13 +8,10 @@ use cma_sandbox_adapter::{
     },
     management_status::{native_pool_ready, native_pool_target},
     management_status_policy::native_pool_canary_target_allowed,
+    management_target::{apply_pool_target, PoolTargetError},
 };
-use kube::{
-    api::{DynamicObject, Patch, PatchParams},
-    ResourceExt,
-};
+use kube::{api::DynamicObject, ResourceExt};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 
 use super::{
     api_error, model, rejected, unavailable, AgentSandboxConfig, AgentSandboxPools,
@@ -330,57 +327,28 @@ impl AgentSandboxPools {
         specs
     }
 
+    // formal: blocked — Submit the original pool and desired target to the Adapter update. | Kubernetes response and existing Layer 3 error mapping | Preserve the replica target, identity preconditions and original provider error. | agent_sandbox::pool::management_tests::inventory_reconstructs_exact_bindings_and_selection_requires_current_ready_policy
     pub(super) async fn apply_target(
         &self,
         actual: DynamicObject,
         desired: &DynamicObject,
     ) -> Result<DynamicObject> {
-        let mut prior = desired.clone();
-        prior.data["spec"]["replicas"] = json!(target(&actual)?);
-        model::verify(&actual, &prior)?;
-        if target(desired)? > 0 {
-            super::binding_resources::admitting(&actual)?;
+        apply_pool_target(&self.pools, actual, desired)
+            .await
+            .map_err(pool_target_error)
+    }
+}
+
+// formal: blocked — Preserve the original replica update error. | kube::Error and typed pool verification errors | Map each provider or verification failure only once and preserve the original refusal. | agent_sandbox::pool::management_tests::pool_target_errors_preserve_original_refusals
+pub(super) fn pool_target_error(error: PoolTargetError) -> crate::AdapterError {
+    match error {
+        PoolTargetError::InvalidTarget => {
+            rejected("native warm pool has an invalid replica target")
         }
-        if actual.data["spec"]["replicas"] == desired.data["spec"]["replicas"] {
-            return Ok(actual);
-        }
-        let patch = json!({"metadata":{"uid":actual.uid(),"resourceVersion":actual.resource_version()},
-            "spec":{"replicas":desired.data["spec"]["replicas"]}});
-        let response = self
-            .pools
-            .patch(
-                &desired.name_any(),
-                &PatchParams::default(),
-                &Patch::Merge(patch),
-            )
-            .await;
-        let updated = match response {
-            Ok(updated) => updated,
-            Err(error) => {
-                match self
-                    .pools
-                    .get_opt(&actual.name_any())
-                    .await
-                    .map_err(api_error)?
-                {
-                    Some(recovered)
-                        if recovered.uid() == actual.uid()
-                            && model::verify(&recovered, desired).is_ok() =>
-                    {
-                        recovered
-                    }
-                    _ => return Err(api_error(error)),
-                }
-            }
-        };
-        if updated.uid() != actual.uid() {
-            return Err(rejected("native pool UID changed during scaling"));
-        }
-        model::verify(&updated, desired)?;
-        if target(desired)? > 0 {
-            super::binding_resources::admitting(&updated)?;
-        }
-        Ok(updated)
+        PoolTargetError::Retiring => rejected("native pool is retiring and refuses new admission"),
+        PoolTargetError::Verification(error) => model::pool_verification_error(error),
+        PoolTargetError::Provider(error) => api_error(error),
+        PoolTargetError::Replaced => rejected("native pool UID changed during scaling"),
     }
 }
 

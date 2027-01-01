@@ -1000,5 +1000,7 @@ mod pool_management_status;
 mod pool_management_inventory;
 #[path = "boundary/pool_management_selection.rs"]
 mod pool_management_selection;
+#[path = "boundary/pool_management_target.rs"]
+mod pool_management_target;
 #[path = "boundary/nonexecuting_evidence.rs"]
 mod nonexecuting_evidence;

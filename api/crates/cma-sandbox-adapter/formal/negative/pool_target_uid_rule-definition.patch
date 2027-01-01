@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_target_policy_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn pool_target_uid_rule(original: Option<&str>, observed: Option<&str>, result: bool) -> bool {
+-    result <==> pool_target_same_uid(original, observed)
++    result <==> original.is_some() == observed.is_some()
+ }

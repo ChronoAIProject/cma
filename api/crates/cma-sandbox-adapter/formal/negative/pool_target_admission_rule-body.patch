@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy.rs
++++ b/src/agent_sandbox/pool/management_target_policy.rs
+@@ -15,3 +15,3 @@
+ pub fn pool_target_admission_allowed(replicas: u32, markers: (bool, bool)) -> bool {
+-    replicas == 0 || pool_admission_is_open(markers.0, markers.1)
++    pool_admission_is_open(markers.0, markers.1)
+ }

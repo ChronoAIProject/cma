@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_target_policy_spec.rs
+@@ -27,3 +27,3 @@
+ ) -> bool {
+-    result <==> verified == Some(true) && pool_target_same_uid(original, observed)
++    result <==> pool_target_same_uid(original, observed)
+ }

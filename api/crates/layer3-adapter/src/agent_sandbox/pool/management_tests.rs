@@ -275,6 +275,52 @@ fn inventory_error_preserves_provider_and_page_dispositions() {
     }
 }
 
+#[test]
+fn pool_target_errors_preserve_original_refusals() {
+    use super::management::pool_target_error;
+    use crate::AdapterError::{AtCapacity, NativePoolConfigurationDrift, Rejected};
+    use cma_sandbox_adapter::{
+        management_target::PoolTargetError, pool_model_verify::PoolVerificationError,
+    };
+
+    let throttled: kube::core::Status = serde_json::from_value(json!({
+        "status": "Failure", "code": 429, "reason": "TooManyRequests", "message": "fixture quota"
+    }))
+    .unwrap();
+    for (raw, expected) in [
+        (
+            PoolTargetError::InvalidTarget,
+            Rejected("native warm pool has an invalid replica target".into()),
+        ),
+        (
+            PoolTargetError::Retiring,
+            Rejected("native pool is retiring and refuses new admission".into()),
+        ),
+        (
+            PoolTargetError::Replaced,
+            Rejected("native pool UID changed during scaling".into()),
+        ),
+        (
+            PoolTargetError::Verification(PoolVerificationError::Identity),
+            Rejected("native pool resource identity does not match".into()),
+        ),
+        (
+            PoolTargetError::Verification(PoolVerificationError::ConfigurationDrift),
+            NativePoolConfigurationDrift,
+        ),
+        (
+            PoolTargetError::Verification(PoolVerificationError::Conflict),
+            Rejected("native pool resource conflicts with its recorded configuration".into()),
+        ),
+        (
+            PoolTargetError::Provider(kube::Error::Api(Box::new(throttled))),
+            AtCapacity("Kubernetes API throttled the request".into()),
+        ),
+    ] {
+        assert_eq!(pool_target_error(raw), expected);
+    }
+}
+
 #[tokio::test]
 async fn inventory_requires_complete_consistent_nonduplicating_bounded_pages() {
     for failure in [

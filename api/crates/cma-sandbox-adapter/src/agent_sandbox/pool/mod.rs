@@ -30,3 +30,5 @@ pub mod management_status_policy;
 pub mod management_inventory;
 pub mod management_inventory_policy;
 pub mod management_selection;
+pub mod management_target;
+pub mod management_target_policy;

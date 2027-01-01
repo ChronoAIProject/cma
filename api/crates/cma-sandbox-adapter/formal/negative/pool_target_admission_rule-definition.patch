@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_target_policy_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn pool_target_admission_rule(replicas: u32, markers: (bool, bool), result: bool) -> bool {
+-    !result <==> replicas > 0 && (markers.0 || markers.1)
++    !result <==> replicas > 0 && markers.0
+ }

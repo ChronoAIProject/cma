@@ -1,0 +1,31 @@
+verus! {
+
+pub open spec fn pool_admission_open_rule(retiring: bool, cold_retiring: bool, result: bool) -> bool {
+    !result <==> retiring || cold_retiring
+}
+
+pub open spec fn pool_target_admission_rule(replicas: u32, markers: (bool, bool), result: bool) -> bool {
+    !result <==> replicas > 0 && (markers.0 || markers.1)
+}
+
+pub open spec fn pool_target_same_uid(original: Option<&str>, observed: Option<&str>) -> bool {
+    match original {
+        Some(uid) => observed is Some && observed.unwrap()@ == uid@,
+        None => observed is None,
+    }
+}
+
+pub open spec fn pool_target_uid_rule(original: Option<&str>, observed: Option<&str>, result: bool) -> bool {
+    result <==> pool_target_same_uid(original, observed)
+}
+
+pub open spec fn pool_target_recovery_rule(
+    original: Option<&str>,
+    observed: Option<&str>,
+    verified: Option<bool>,
+    result: bool,
+) -> bool {
+    result <==> verified == Some(true) && pool_target_same_uid(original, observed)
+}
+
+}

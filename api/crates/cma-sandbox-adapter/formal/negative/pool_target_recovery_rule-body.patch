@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy.rs
++++ b/src/agent_sandbox/pool/management_target_policy.rs
+@@ -33,3 +33,3 @@
+ ) -> bool {
+-    pool_target_uid_matches(original, observed) && matches!(verified, Some(true))
++    matches!(verified, Some(true))
+ }

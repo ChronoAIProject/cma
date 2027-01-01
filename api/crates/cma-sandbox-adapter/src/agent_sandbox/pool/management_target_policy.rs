@@ -1,0 +1,35 @@
+//! Identity and retirement rules for updating an existing pool.
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+include!("management_target_policy_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_admission_open_rule(retiring, cold_retiring, result)))]
+pub fn pool_admission_is_open(retiring: bool, cold_retiring: bool) -> bool {
+    !retiring && !cold_retiring
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_target_admission_rule(replicas, markers, result)))]
+pub fn pool_target_admission_allowed(replicas: u32, markers: (bool, bool)) -> bool {
+    replicas == 0 || pool_admission_is_open(markers.0, markers.1)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_target_uid_rule(original, observed, result)))]
+pub fn pool_target_uid_matches(original: Option<&str>, observed: Option<&str>) -> bool {
+    match (original, observed) {
+        (Some(original), Some(observed)) => original == observed,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_target_recovery_rule(original, observed, verified, result)))]
+pub fn pool_target_recovery_matches(
+    original: Option<&str>,
+    observed: Option<&str>,
+    verified: Option<bool>,
+) -> bool {
+    pool_target_uid_matches(original, observed) && matches!(verified, Some(true))
+}

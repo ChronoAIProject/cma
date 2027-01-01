@@ -2035,3 +2035,15 @@ items = [
     "management_selection::pool_selection_request_matches",
     "management_selection::pool_selection_matches", "management_selection::pool_selection_legacy_matches",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Update replicas on the original pool and verify provider readback."
+items = [
+    "management_target", "management_target::PoolTargetError",
+    "management_target::pool_retirement_markers", "management_target::apply_pool_target",
+    "management_target_policy", "management_target_policy::pool_admission_is_open",
+    "management_target_policy::pool_target_admission_allowed",
+    "management_target_policy::pool_target_uid_matches",
+    "management_target_policy::pool_target_recovery_matches",
+]

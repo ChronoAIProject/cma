@@ -21,7 +21,7 @@ pub(super) fn verify_spec(actual: &DynamicObject, desired: &DynamicObject) -> Re
     pool_model_verify::verify_spec(actual, desired).map_err(pool_verification_error)
 }
 
-fn pool_verification_error(error: PoolVerificationError) -> crate::AdapterError {
+pub(super) fn pool_verification_error(error: PoolVerificationError) -> crate::AdapterError {
     match error {
         PoolVerificationError::Identity => rejected("native pool resource identity does not match"),
         PoolVerificationError::ConfigurationDrift => {

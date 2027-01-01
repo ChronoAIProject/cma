@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_target_policy.rs
++++ b/src/agent_sandbox/pool/management_target_policy.rs
+@@ -21,3 +21,3 @@
+     match (original, observed) {
+-        (Some(original), Some(observed)) => original == observed,
++        (Some(original), Some(observed)) => true,
+         (None, None) => true,

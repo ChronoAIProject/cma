@@ -1,14 +1,15 @@
 use super::{
     api_error, management::target, model, rejected, AgentSandboxPools, NativePoolBinding, Result,
 };
+use cma_sandbox_adapter::{
+    management_target::pool_retirement_markers, management_target_policy::pool_admission_is_open,
+};
 use kube::{api::DynamicObject, ResourceExt};
 
-/// Retirement markers written by the retired v1 controllers on historical pools.
-const RETIRING: &str = "cma/native-pool-retiring";
-const COLD_RETIRING: &str = "cma/native-cold-pool-retiring";
-
+// formal: blocked — Preserve admission for the original pool only while it is open. | Kubernetes retirement annotations and Adapter pool_admission_is_open | Read both marker presences and retain the original refusal. | agent_sandbox::pool::tests::pool_can_scale_to_zero_after_seed_retirement_but_cannot_allocate_new_claims
 pub(super) fn admitting(pool: &DynamicObject) -> Result<()> {
-    if pool.annotations().contains_key(RETIRING) || pool.annotations().contains_key(COLD_RETIRING) {
+    let (retiring, cold_retiring) = pool_retirement_markers(pool);
+    if !pool_admission_is_open(retiring, cold_retiring) {
         return Err(rejected(
             "native pool is retiring and refuses new admission",
         ));

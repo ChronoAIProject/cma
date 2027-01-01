@@ -1,0 +1,42 @@
+use cma_sandbox_adapter::management_target_policy::*;
+use vstd::prelude::*;
+
+verus! {
+
+pub fn pool_admission_checks_both_marker_presences() {
+    let open = pool_admission_is_open(false, false);
+    let retiring = pool_admission_is_open(true, false);
+    let cold = pool_admission_is_open(false, true);
+    let both = pool_admission_is_open(true, true);
+    assert(open && !retiring && !cold && !both); // checks pool_admission_open_rule with pool_management_target::pool_admission_checks_both_marker_presences in pool_management_target::pool_target_rules_keep_both_markers_and_original_uid
+}
+
+pub fn pool_target_allows_zero_after_either_retirement_marker() {
+    let open = pool_target_admission_allowed(2, (false, false));
+    let retiring = pool_target_admission_allowed(2, (true, false));
+    let cold = pool_target_admission_allowed(2, (false, true));
+    let ordinary_zero = pool_target_admission_allowed(0, (true, false));
+    let cold_zero = pool_target_admission_allowed(0, (false, true));
+    assert(open && !retiring && !cold && ordinary_zero && cold_zero); // checks pool_target_admission_rule with pool_management_target::pool_target_allows_zero_after_either_retirement_marker in pool_management_target::pool_target_rules_keep_both_markers_and_original_uid
+}
+
+pub fn pool_target_retains_exact_original_uid() {
+    proof { reveal_strlit("old"); reveal_strlit("new"); }
+    let same = pool_target_uid_matches(Some("old"), Some("old"));
+    let replaced = pool_target_uid_matches(Some("old"), Some("new"));
+    let missing = pool_target_uid_matches(Some("old"), None);
+    let unexpectedly_present = pool_target_uid_matches(None, Some("old"));
+    let both_missing = pool_target_uid_matches(None, None);
+    assert(same && !replaced && !missing && !unexpectedly_present && both_missing); // checks pool_target_uid_rule with pool_management_target::pool_target_retains_exact_original_uid in pool_management_target::pool_target_rules_keep_both_markers_and_original_uid
+}
+
+pub fn pool_target_recovery_requires_same_uid_and_verified_spec() {
+    proof { reveal_strlit("old"); reveal_strlit("new"); }
+    let exact = pool_target_recovery_matches(Some("old"), Some("old"), Some(true));
+    let replaced = pool_target_recovery_matches(Some("old"), Some("new"), Some(true));
+    let drift = pool_target_recovery_matches(Some("old"), Some("old"), Some(false));
+    let not_verified = pool_target_recovery_matches(Some("old"), Some("old"), None);
+    assert(exact && !replaced && !drift && !not_verified); // checks pool_target_recovery_rule with pool_management_target::pool_target_recovery_requires_same_uid_and_verified_spec in pool_management_target::pool_target_rules_keep_both_markers_and_original_uid
+}
+
+}
