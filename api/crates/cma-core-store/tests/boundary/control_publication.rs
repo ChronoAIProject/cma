@@ -311,7 +311,7 @@ async fn any_entry_of_a_control_interrupts_its_turn() {
         control.next.conversation.last_seq = 4 + control.end.len() as u64;
         let row = stored(&control.current, &control.history);
         let peer = peer(&control, None).await;
-        let log = scanned(&peer, control.history.clone());
+        let log = HistoryLog::new(&peer, Ok(control.history.clone()));
         let (_, sent) = publish(&control, &row, &peer, &log).await;
         let steps = steps(&sent);
         let closed = steps.iter().position(|step| step == WRITES[0]);
