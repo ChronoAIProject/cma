@@ -4,7 +4,6 @@
 
 use cma_runtime_wire::{
     agent::{PermissionLevel, ReasoningEffort},
-    prompt_identity::PromptIdentity,
     wire,
 };
 
