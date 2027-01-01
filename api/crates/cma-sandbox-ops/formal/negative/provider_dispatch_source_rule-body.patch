@@ -1,0 +1,9 @@
+--- a/src/worker/receiver_acquisition_rules.rs
++++ b/src/worker/receiver_acquisition_rules.rs
+@@ -652,5 +652,5 @@
+ ) -> Option<Option<ReceiverDispatchSource<Deadline, Proof, Receiver>>> {
+     match observed {
+-        ObservedProviderEntry::Refuse => None,
++        ObservedProviderEntry::Refuse => Some(None),
+         ObservedProviderEntry::Enter { deadline, stopped } => {
+             Some(Some(ReceiverDispatchSource::Provider { deadline, stopped }))

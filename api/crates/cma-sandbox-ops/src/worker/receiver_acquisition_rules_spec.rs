@@ -297,6 +297,18 @@ pub open spec fn stopped_provider_window_rule<Deadline>(
     &&& (window is Some ==> window == deadline)
 }
 
+pub open spec fn provider_dispatch_source_rule<Deadline, Proof, Receiver>(
+    observed: ObservedProviderEntry<Deadline, Proof>,
+    route: &Option<Option<ReceiverDispatchSource<Deadline, Proof, Receiver>>>,
+) -> bool {
+    match observed {
+        ObservedProviderEntry::Refuse => *route is None,
+        ObservedProviderEntry::ChallengeReceiver => *route == Some(None),
+        ObservedProviderEntry::Enter { deadline, stopped } =>
+            *route == Some(Some(ReceiverDispatchSource::Provider { deadline, stopped })),
+    }
+}
+
 pub open spec fn provider_entry_outcome_rule<Deadline, Proof>(
     entry: ProviderEntry<Deadline, Proof>, remaining: u128, replay: Option<Deadline>,
     outcome: ObservedProviderEntry<Deadline, Proof>,

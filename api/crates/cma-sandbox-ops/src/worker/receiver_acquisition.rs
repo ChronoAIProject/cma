@@ -32,16 +32,16 @@ use super::receiver_placement_observation::receiver_candidate_in_scope;
 
 use super::receiver_acquisition_rules::{
     confirmed_receiver_send, confirmed_receiver_target, operation_grant_readback,
-    pinned_provider_placement, provider_entry_outcome, provider_preparation,
-    receiver_authority_live, receiver_authority_window, receiver_binding_action,
-    receiver_claim_gate, receiver_dispatch, receiver_dispatch_witness, receiver_grant_clock_window,
-    receiver_initial_renewal, receiver_operation_support, receiver_provider_window,
-    receiver_refresh_progress, receiver_renewed_window, receiver_rollback_entry,
-    reclaimed_receiver, refreshed_grant_readback, scoped_receiver_read, scoped_receiver_readback,
-    stopped_provider_observation, stopped_provider_window, ConfirmedReceiverTarget,
-    ObservedProviderEntry, OperationGrantRenewal, PinnedProviderPlacement, ProviderPreparation,
-    ReceiverAuthorityObservation, ReceiverBindingAction, ReceiverClaimGate, ReceiverDispatch,
-    ReceiverDispatchSource, ReceiverOperationAdmission, ReceiverRefreshProgress,
+    pinned_provider_placement, provider_dispatch_source, provider_entry_outcome,
+    provider_preparation, receiver_authority_live, receiver_authority_window,
+    receiver_binding_action, receiver_claim_gate, receiver_dispatch, receiver_dispatch_witness,
+    receiver_grant_clock_window, receiver_initial_renewal, receiver_operation_support,
+    receiver_provider_window, receiver_refresh_progress, receiver_renewed_window,
+    receiver_rollback_entry, reclaimed_receiver, refreshed_grant_readback, scoped_receiver_read,
+    scoped_receiver_readback, stopped_provider_observation, stopped_provider_window,
+    ConfirmedReceiverTarget, ObservedProviderEntry, OperationGrantRenewal, PinnedProviderPlacement,
+    ProviderPreparation, ReceiverAuthorityObservation, ReceiverBindingAction, ReceiverClaimGate,
+    ReceiverDispatch, ReceiverDispatchSource, ReceiverOperationAdmission, ReceiverRefreshProgress,
     ReceiverRollbackEntry, RefreshedGrantReadback, ScopedReceiverReadback,
 };
 
@@ -464,6 +464,20 @@ where
     .await
     .map_err(ports.provider_error)?;
     Ok(Some(ReceiverProviderEntry { replay, observed }))
+}
+
+// formal: blocked — Preserve direct provider evidence and poll only a selected receiver challenge. | receiver challenge future | provider_dispatch_source | receiver_incarnation::provider_dispatch_polls_only_the_selected_challenge
+pub async fn select_receiver_dispatch<Proof, Receiver, Error>(
+    observed: ObservedProviderEntry<Instant, Proof>,
+    challenge: impl Future<
+        Output = Result<Option<ReceiverDispatchSource<Instant, Proof, Receiver>>, Error>,
+    >,
+) -> Result<Option<ReceiverDispatchSource<Instant, Proof, Receiver>>, Error> {
+    match provider_dispatch_source(observed) {
+        None => Ok(None),
+        Some(Some(source)) => Ok(Some(source)),
+        Some(None) => challenge.await,
+    }
 }
 
 // formal: blocked — Form the deadline before sampling placement. Read the clock only for a placed receiver. | Tokio Instant and routing observation | receiver_provider_window | receiver_placement::provider_window_requires_placement_and_a_live_exact_deadline

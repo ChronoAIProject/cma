@@ -1070,6 +1070,65 @@ async fn receiver_grant_driver_checks_the_committed_custody() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn provider_dispatch_polls_only_the_selected_challenge() {
+    use cma_sandbox_ops::worker::{
+        receiver_acquisition::select_receiver_dispatch,
+        receiver_acquisition_rules::{ObservedProviderEntry, ReceiverDispatchSource},
+    };
+    use std::cell::Cell;
+    use tokio::time::Instant;
+
+    let deadline = Instant::now();
+    let direct = select_receiver_dispatch::<_, u64, &str>(
+        ObservedProviderEntry::Enter {
+            deadline,
+            stopped: Some(41u64),
+        },
+        async { panic!("direct provider entry polled the receiver") },
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        direct,
+        Some(ReceiverDispatchSource::Provider { deadline: until, stopped: Some(41) }) if until == deadline
+    ));
+
+    let refused =
+        select_receiver_dispatch::<u64, u64, &str>(ObservedProviderEntry::Refuse, async {
+            panic!("a refused entry polled the receiver")
+        })
+        .await
+        .unwrap();
+    assert!(refused.is_none());
+
+    let polls = Cell::new(0);
+    let granted = select_receiver_dispatch::<u64, u64, &str>(
+        ObservedProviderEntry::ChallengeReceiver,
+        async {
+            polls.set(polls.get() + 1);
+            Ok(Some(ReceiverDispatchSource::Bound {
+                deadline,
+                receiver: 47,
+            }))
+        },
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        granted,
+        Some(ReceiverDispatchSource::Bound { deadline: until, receiver: 47 }) if until == deadline
+    ));
+    assert_eq!(polls.get(), 1);
+
+    let unavailable = select_receiver_dispatch::<u64, u64, &str>(
+        ObservedProviderEntry::ChallengeReceiver,
+        async { Err("receiver unavailable") },
+    )
+    .await;
+    assert!(matches!(unavailable, Err("receiver unavailable")));
+}
+
+#[tokio::test(start_paused = true)]
 async fn receiver_entry_keeps_replay_and_fresh_observations_in_order() {
     use cma_operation_runner::fenced_timeout::{image_recovery::ImageRecoveryFailure, PhaseBError};
     use cma_sandbox_ops::worker::{

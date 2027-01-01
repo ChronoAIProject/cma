@@ -645,6 +645,20 @@ pub enum ObservedProviderEntry<Deadline, Proof> {
     ChallengeReceiver,
 }
 
+// Rule — Preserve direct provider evidence, or request only the receiver challenge.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures provider_dispatch_source_rule(observed, &route)))]
+pub fn provider_dispatch_source<Deadline, Proof, Receiver>(
+    observed: ObservedProviderEntry<Deadline, Proof>,
+) -> Option<Option<ReceiverDispatchSource<Deadline, Proof, Receiver>>> {
+    match observed {
+        ObservedProviderEntry::Refuse => None,
+        ObservedProviderEntry::Enter { deadline, stopped } => {
+            Some(Some(ReceiverDispatchSource::Provider { deadline, stopped }))
+        }
+        ObservedProviderEntry::ChallengeReceiver => Some(None),
+    }
+}
+
 // Rule — Preserve the selected live deadline and stopped proof, or use the exact replay placement.
 #[cfg_attr(verus_keep_ghost, verus_spec(outcome => ensures provider_entry_outcome_rule(entry, remaining, replay, outcome)))]
 pub fn provider_entry_outcome<Deadline, Proof>(

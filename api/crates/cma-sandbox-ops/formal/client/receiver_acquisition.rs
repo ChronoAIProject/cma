@@ -8,7 +8,7 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     bound_receiver_witness, receiver_candidate_parent, receiver_candidate_scoped, receiver_grant_in_scope, receiver_operation_admitted,
     reclaimed_receiver, refreshed_grant_readback, stopped_provider_observation, undispatched_create_witness,
     receiver_claim_gate, receiver_provider_window, receiver_rollback_entry, stopped_provider_window,
-    provider_entry_outcome, provider_preparation, ObservedProviderEntry, ReceiverClaimGate, ReceiverRollbackEntry,
+    provider_dispatch_source, provider_entry_outcome, provider_preparation, ObservedProviderEntry, ReceiverClaimGate, ReceiverRollbackEntry,
     RefreshedGrantReadback, OperationGrantRenewal, ReceiverRefreshProgress,
     operation_grant_readback, receiver_grant_clock_window, receiver_initial_renewal, receiver_refresh_progress,
     receiver_operation_support, receiver_qualification_displaced, ReceiverOperationAdmission,
@@ -22,6 +22,20 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
 use vstd::prelude::*;
 
 verus! {
+pub fn check_provider_dispatch_source_rule(observed: ObservedProviderEntry<u64, u64>) {
+    let direct = provider_dispatch_source::<u64, u64, u64>(ObservedProviderEntry::Enter { deadline: 17, stopped: Some(41) });
+    let replay = provider_dispatch_source::<u64, u64, u64>(ObservedProviderEntry::Enter { deadline: 29, stopped: None });
+    let refused = provider_dispatch_source::<u64, u64, u64>(ObservedProviderEntry::Refuse);
+    let challenge = provider_dispatch_source::<u64, u64, u64>(ObservedProviderEntry::ChallengeReceiver);
+    assert(direct == Some(Some(ReceiverDispatchSource::Provider { deadline: 17, stopped: Some(41) })) && replay == Some(Some(ReceiverDispatchSource::Provider { deadline: 29, stopped: None })) && refused is None && challenge == Some(None)); // checks provider_dispatch_source_rule with receiver_acquisition::check_provider_dispatch_source_rule in receiver_incarnation::provider_dispatch_polls_only_the_selected_challenge
+    let ghost observed_entry = observed;
+    let route = provider_dispatch_source::<u64, u64, u64>(observed);
+    assert(route is None <==> observed_entry is Refuse);
+    assert(route == Some(None) <==> observed_entry is ChallengeReceiver);
+    assert(observed_entry matches ObservedProviderEntry::Enter { deadline, stopped } ==>
+        route == Some(Some(ReceiverDispatchSource::Provider { deadline, stopped })));
+}
+
 pub fn check_receiver_dispatch_witness_rule(remaining: u128, witness: Option<&str>) {
     let spent = receiver_dispatch_witness(0, Some("custody_confirmed"));
     let live = receiver_dispatch_witness(1, Some("custody_confirmed"));

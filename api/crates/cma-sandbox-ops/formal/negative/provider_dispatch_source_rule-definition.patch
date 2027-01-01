@@ -1,0 +1,9 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -306,5 +306,5 @@
+         ObservedProviderEntry::ChallengeReceiver => *route == Some(None),
+         ObservedProviderEntry::Enter { deadline, stopped } =>
+-            *route == Some(Some(ReceiverDispatchSource::Provider { deadline, stopped })),
++            *route is Some && route.unwrap() is Some,
+     }
+ }
