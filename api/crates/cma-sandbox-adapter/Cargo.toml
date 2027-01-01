@@ -1274,6 +1274,27 @@ items = [
     "update_capture_policy::RelayMode::Capture",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind the original Hosted interfaces to their Layer 3 implementations."
+items = [
+    "hosted_access_tools_binding",
+    "hosted_channel_tools_binding",
+    "hosted_memory_authority_binding",
+    "hosted_memory_binding",
+    "hosted_memory_bootstrap_binding",
+    "hosted_memory_credential_requests_binding",
+    "hosted_memory_home_binding",
+    "hosted_memory_mutations_binding",
+    "hosted_memory_observations_binding",
+    "hosted_memory_prepared_bootstrap_binding",
+    "hosted_memory_probes_binding",
+    "hosted_memory_process_binding",
+    "hosted_memory_state_binding",
+    "hosted_memory_workspace_binding",
+    "hosted_update_relay_binding",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep neutral adapter contracts, provider transport, request extensions, retry middleware and runtime execution with their owners. Return fixed labels so diagnostics carry no raw scheduler text."
