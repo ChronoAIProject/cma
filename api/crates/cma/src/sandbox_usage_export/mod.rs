@@ -1,11 +1,11 @@
 //! Evidence delivery has no funding, pricing or wallet prerequisite.
 use cma_usage::allocated_transport as contract;
+#[path = "producer_ports.rs"]
 mod nyxid;
 mod worker;
 
-use crate::store::sandbox_usage_export::{
-    CompletenessAttempt, CompletenessReceipt, FrozenUsageEvent,
-};
+use crate::store::sandbox_usage_export::FrozenUsageEvent;
+pub(crate) use cma_usage::export_transport::UsageTransport;
 #[cfg(test)]
 pub(crate) use contract::MissingRange;
 pub(crate) use contract::{Cursor, Receipt, TransportError};
@@ -18,24 +18,5 @@ pub(crate) fn http_for_test(
     base: reqwest::Url,
     tokens: std::sync::Arc<dyn crate::producer_token::ProducerTokenProvider>,
 ) -> std::sync::Arc<dyn UsageTransport> {
-    std::sync::Arc::new(nyxid::NyxIdUsageTransport::with_tokens(base, tokens).unwrap())
-}
-
-#[async_trait::async_trait]
-pub(crate) trait UsageTransport: Send + Sync {
-    async fn submit(&self, event: &FrozenUsageEvent) -> Result<Receipt, TransportError>;
-    async fn receipt(&self, event_id: &str) -> Result<Option<Receipt>, TransportError>;
-    async fn cursor(&self, stream_id: &str) -> Result<Option<Cursor>, TransportError>;
-    async fn submit_completeness(
-        &self,
-        _attempt: &CompletenessAttempt,
-    ) -> Result<CompletenessReceipt, TransportError> {
-        Err(TransportError::Unavailable)
-    }
-    async fn completeness_receipt(
-        &self,
-        _id: &str,
-    ) -> Result<Option<CompletenessReceipt>, TransportError> {
-        Err(TransportError::Unavailable)
-    }
+    std::sync::Arc::new(nyxid::with_tokens(base, tokens).unwrap())
 }

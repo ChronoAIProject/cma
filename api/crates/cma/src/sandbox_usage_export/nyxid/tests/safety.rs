@@ -123,7 +123,7 @@ async fn retry_after_is_bounded_redirects_are_refused_and_response_bytes_are_lim
                 ))
             }
         }
-        let client = NyxIdUsageTransport::with_tokens(base, Arc::new(Token)).unwrap();
+        let client = with_tokens(base, Arc::new(Token)).unwrap();
         assert_eq!(client.submit(&event()).await, Err(expected));
         task.abort();
     }
@@ -140,14 +140,7 @@ async fn statement_id_conflict_stops_but_missing_statement_predecessor_retries()
     let client = transport(&server);
     for expected in [TransportError::Conflict, TransportError::Prerequisite] {
         assert_eq!(
-            client
-                .send(
-                    reqwest::Method::POST,
-                    &["usage-completeness"],
-                    Some(b"{}"),
-                    &[]
-                )
-                .await,
+            client.submit_completeness_fixture(b"{}").await,
             Err(expected)
         );
     }

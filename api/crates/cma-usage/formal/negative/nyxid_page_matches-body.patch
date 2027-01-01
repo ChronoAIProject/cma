@@ -1,0 +1,5 @@
+--- a/src/nyxid_pagination_rules.rs
++++ b/src/nyxid_pagination_rules.rs
+@@ -49,1 +49,1 @@
+-        && head && validated_head
++        && head

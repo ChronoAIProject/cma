@@ -57,7 +57,7 @@ impl UsageExporter {
         }
         Ok(Self {
             store,
-            transport: Arc::new(nyxid::NyxIdUsageTransport::new(config)?),
+            transport: Arc::new(nyxid::from_config(config)?),
             destination: config.destination(),
         })
     }

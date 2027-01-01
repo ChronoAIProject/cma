@@ -1015,3 +1015,5 @@ mod inventory_driver_client;
 mod admission_count_client;
 mod admission_history_client;
 mod admission_history_shape_client;
+mod nyxid_response_client;
+mod nyxid_pagination_client;

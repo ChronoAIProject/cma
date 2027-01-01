@@ -1,8 +1,11 @@
 use super::*;
 use crate::producer_token_fixture::{issued, Server};
+use cma_usage::{allocated_outbox::FrozenUsageEvent, export_transport::UsageTransport};
 use serde_json::json;
 
+#[path = "tests/compatibility.rs"]
 mod compatibility;
+#[path = "tests/safety.rs"]
 mod safety;
 
 fn event() -> FrozenUsageEvent {
@@ -37,7 +40,7 @@ fn cursor(event: &FrozenUsageEvent) -> serde_json::Value {
 }
 
 fn transport(server: &Server) -> NyxIdUsageTransport {
-    NyxIdUsageTransport::with_tokens(
+    with_tokens(
         server.url.clone(),
         ClientCredentialsProvider::new(
             &server.url,
@@ -48,6 +51,18 @@ fn transport(server: &Server) -> NyxIdUsageTransport {
         .unwrap(),
     )
     .unwrap()
+}
+
+#[test]
+fn producer_failure_kinds_keep_their_transport_dispositions() {
+    assert_eq!(
+        token_error(ProducerTokenError::Retryable("fixture".into())),
+        TransportError::Unavailable
+    );
+    assert_eq!(
+        token_error(ProducerTokenError::Invalid("fixture".into())),
+        TransportError::Unauthorized
+    );
 }
 
 #[tokio::test]

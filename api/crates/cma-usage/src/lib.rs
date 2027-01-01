@@ -261,6 +261,12 @@ pub mod allocated_stream_records;
 #[cfg(feature = "reporting")]
 pub mod allocated_transport;
 #[cfg(feature = "reporting")]
+pub mod export_transport;
+#[cfg(feature = "reporting")]
+pub mod nyxid_http;
+pub mod nyxid_pagination_rules;
+pub mod nyxid_response_rules;
+#[cfg(feature = "reporting")]
 pub mod nyxid_wire;
 #[cfg(feature = "reporting")]
 pub mod raw_allocation_event;

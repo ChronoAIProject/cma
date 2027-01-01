@@ -1,0 +1,5 @@
+--- a/src/nyxid_pagination_rules.rs
++++ b/src/nyxid_pagination_rules.rs
+@@ -21,1 +21,1 @@
+-    while index < seen.len() {
++    while index < seen.len().min(1) {

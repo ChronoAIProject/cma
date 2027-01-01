@@ -1,0 +1,5 @@
+--- a/src/nyxid_response_rules.rs
++++ b/src/nyxid_response_rules.rs
+@@ -64,1 +64,1 @@
+-        HTTP_NOT_FOUND if get => NyxIdResponseStart::Absent,
++        HTTP_NOT_FOUND => NyxIdResponseStart::Absent,

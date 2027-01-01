@@ -7,11 +7,12 @@ publish.workspace = true
 
 [features]
 default = ["reporting"]
-reporting = ["dep:cma-kit-mongo", "dep:flate2", "dep:futures-util", "dep:mongodb", "dep:serde_json_canonicalizer", "dep:tracing"]
+reporting = ["dep:cma-kit-http", "dep:cma-kit-mongo", "dep:flate2", "dep:futures-util", "dep:httpdate", "dep:mongodb", "dep:reqwest", "dep:serde_json_canonicalizer", "dep:tracing"]
 test-support = ["reporting"]
 
 [dependencies]
 cma-platform.workspace = true
+cma-kit-http = { path = "../cma-kit-http", optional = true }
 cma-kit-mongo = { path = "../cma-kit-mongo", optional = true }
 cma-conversation-types.workspace = true
 async-trait = { workspace = true }
@@ -21,10 +22,12 @@ cma-sandbox-domain = { workspace = true }
 cma-types = { workspace = true }
 flate2 = { workspace = true, optional = true }
 futures-util = { workspace = true, optional = true }
+httpdate = { workspace = true, optional = true }
 jiff = { workspace = true }
 mongodb = { workspace = true, optional = true }
 num-bigint = "0.4.8"
 num-rational = "0.4.2"
+reqwest = { workspace = true, optional = true }
 ring = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["float_roundtrip"] }
@@ -6738,4 +6741,31 @@ items = [
     "admission_history_shape::HistoryLink::new", "admission_history_shape::admission_history_policy",
     "admission_history_shape::admission_history_head", "admission_history_shape::admission_history_link",
     "admission_history_shape::admission_history_chain",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+description = "Send frozen usage evidence through the original bounded NyxID HTTP routes and validate the returned custody evidence."
+items = [
+    "export_transport", "export_transport::UsageTransport",
+    "export_transport::UsageTransport::submit", "export_transport::UsageTransport::receipt",
+    "export_transport::UsageTransport::cursor", "export_transport::UsageTransport::submit_completeness",
+    "export_transport::UsageTransport::completeness_receipt",
+    "nyxid_http", "nyxid_http::UsageTokens", "nyxid_http::UsageTokens::Token",
+    "nyxid_http::UsageTokens::token", "nyxid_http::UsageTokens::rejected", "nyxid_http::UsageTokens::bearer",
+    "nyxid_http::NyxIdUsageTransport", "nyxid_http::NyxIdUsageTransport::with_tokens",
+    "nyxid_http::NyxIdUsageTransport::submit_completeness_fixture",
+    "nyxid_pagination_rules", "nyxid_pagination_rules::nyxid_continuation",
+    "nyxid_pagination_rules::nyxid_page_matches", "nyxid_response_rules",
+    "nyxid_response_rules::NyxIdResponseStart", "nyxid_response_rules::NyxIdResponseStart::Absent",
+    "nyxid_response_rules::NyxIdResponseStart::Unauthorized", "nyxid_response_rules::NyxIdResponseStart::Forbidden",
+    "nyxid_response_rules::NyxIdResponseStart::RateLimited", "nyxid_response_rules::NyxIdResponseStart::Unavailable",
+    "nyxid_response_rules::NyxIdResponseStart::ReadBody", "nyxid_response_rules::NyxIdResponseStart::ReadConflictBody",
+    "nyxid_response_rules::NyxIdResponseBody",
+    "nyxid_response_rules::NyxIdResponseBody::Accepted", "nyxid_response_rules::NyxIdResponseBody::CursorChanged",
+    "nyxid_response_rules::NyxIdResponseBody::Prerequisite", "nyxid_response_rules::NyxIdResponseBody::Conflict",
+    "nyxid_response_rules::NyxIdResponseBody::Invalid", "nyxid_response_rules::nyxid_completeness_status",
+    "nyxid_response_rules::nyxid_response_start", "nyxid_response_rules::nyxid_response_body",
+    "nyxid_response_rules::nyxid_request_body", "nyxid_response_rules::nyxid_response_chunk",
+    "nyxid_response_rules::nyxid_retry_after",
 ]
