@@ -7,28 +7,15 @@ use cma_pools::canary_grant::{
     CanaryGrantState,
 };
 
-pub(super) use cma_pools::canary_grant::canonical_canary_digest as canonical_sha256;
 use cma_pools::{
-    read_canary_grant_slot, replace_canary_grant_slot, CanarySlotReadError, CanarySlotWriteError,
+    configure_canary_policy, fence_canary_policy, read_canary_grant_slot, replace_canary_grant_slot,
+    CanaryPolicyAuthority, CanaryPolicyKind, CanaryPolicyStoreError, CanarySlotReadError,
+    CanarySlotWriteError,
 };
 pub(crate) use cma_pools::{CanaryGrantSlot, CanaryLane};
 use mongodb::{bson::Document, ClientSession};
 
-const POLICY_ID: &str = "runtime_canary_policy_v1";
-const RETAINED_POLICY_ID: &str = "retained_runtime_canary_policy_v1";
-
-#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct CanaryPolicy {
-    #[serde(rename = "_id")]
-    id: String,
-    document_schema_version: i64,
-    revision: i64,
-    open: bool,
-    catalog_sha256: String,
-    owner_scope_sha256: String,
-    fence: i64,
-}
+pub(crate) struct CanaryPolicy;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum CanaryWriteError {
@@ -46,6 +33,17 @@ pub(crate) enum CanaryWriteError {
     Driver(#[from] Error),
 }
 
+impl From<CanaryPolicyStoreError> for CanaryWriteError {
+    // formal: blocked — Map each policy store outcome to its original application error. | MongoDB driver error type and CMA write error | Preserve the driver payload and the exact closed and refused variants. | store::agent_lifecycle_operations::canary_admission::writer_tests::canary_grant_receipt_and_revocation_survive_catalog_reassignment
+    fn from(error: CanaryPolicyStoreError) -> Self {
+        match error {
+            CanaryPolicyStoreError::Mongo(error) => Self::Driver(error),
+            CanaryPolicyStoreError::Refused => Self::Refused,
+            CanaryPolicyStoreError::Closed => Self::Closed,
+        }
+    }
+}
+
 pub(super) async fn fence_policy(
     database: &Database,
     revision: i64,
@@ -55,7 +53,7 @@ pub(super) async fn fence_policy(
 ) -> Result<(), CanaryWriteError> {
     fence_policy_record(
         database,
-        POLICY_ID,
+        CanaryPolicyKind::Fresh,
         revision,
         catalog_sha256,
         owner_scope_sha256,
@@ -73,7 +71,7 @@ pub(in crate::store) async fn fence_retained_policy(
 ) -> Result<(), CanaryWriteError> {
     fence_policy_record(
         database,
-        RETAINED_POLICY_ID,
+        CanaryPolicyKind::Retained,
         revision,
         catalog_sha256,
         owner_scope_sha256,
@@ -82,34 +80,26 @@ pub(in crate::store) async fn fence_retained_policy(
     .await
 }
 
+// formal: blocked — Bind the original Settings collection and actual policy authority. | MongoDB collection and CMA write error | fence_canary_policy preserves the policy kind, schema, revision, digests and caller session. | store::agent_lifecycle_operations::canary_admission::writer_tests::canary_grant_receipt_and_revocation_survive_catalog_reassignment
 async fn fence_policy_record(
     database: &Database,
-    policy_id: &str,
+    kind: CanaryPolicyKind,
     revision: i64,
     catalog_sha256: &str,
     owner_scope_sha256: &str,
     session: &mut ClientSession,
 ) -> Result<(), CanaryWriteError> {
-    let policies = database.collection::<CanaryPolicy>(crate::store::settings::SETTINGS);
-    let updated = policies
-        .update_one(
-            doc! {
-                "_id": policy_id,
-                "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                "revision": revision,
-                "open": true,
-                "catalog_sha256": catalog_sha256,
-                "owner_scope_sha256": owner_scope_sha256,
-            },
-            doc! {"$inc": {"fence": 1_i64}},
-        )
-        .session(session)
-        .await?;
-    if updated.matched_count == 1 {
-        Ok(())
-    } else {
-        Err(CanaryWriteError::Closed)
-    }
+    let settings = database.collection::<Document>(crate::store::settings::SETTINGS);
+    let authority = CanaryPolicyAuthority {
+        kind,
+        schema_version: DOCUMENT_SCHEMA_VERSION,
+        revision,
+        catalog_sha256,
+        owner_scope_sha256,
+    };
+    fence_canary_policy(&settings, &authority, session)
+        .await
+        .map_err(Into::into)
 }
 
 pub(super) async fn fence_owner(
@@ -170,7 +160,7 @@ impl CanaryPolicy {
     ) -> Result<i64, CanaryWriteError> {
         Self::configure_record(
             database,
-            POLICY_ID,
+            CanaryPolicyKind::Fresh,
             expected_revision,
             open,
             catalog_sha256,
@@ -188,7 +178,7 @@ impl CanaryPolicy {
     ) -> Result<i64, CanaryWriteError> {
         Self::configure_record(
             database,
-            RETAINED_POLICY_ID,
+            CanaryPolicyKind::Retained,
             expected_revision,
             open,
             catalog_sha256,
@@ -197,59 +187,27 @@ impl CanaryPolicy {
         .await
     }
 
+    // formal: blocked — Bind policy configuration to the original majority Settings collection. | MongoDB collection and CMA write error | configure_canary_policy checks both digests and the expected revision and preserves the four guarded update fields. | store::agent_lifecycle_operations::canary_admission::writer_tests::canary_grant_receipt_and_revocation_survive_catalog_reassignment
     async fn configure_record(
         database: &Database,
-        policy_id: &str,
+        kind: CanaryPolicyKind,
         expected_revision: i64,
         open: bool,
         catalog_sha256: String,
         owner_scope_sha256: String,
     ) -> Result<i64, CanaryWriteError> {
-        if expected_revision < 0
-            || !canonical_sha256(&catalog_sha256)
-            || !canonical_sha256(&owner_scope_sha256)
-        {
-            return Err(CanaryWriteError::Refused);
-        }
-        let revision = next_revision(expected_revision)?;
-        let collection =
-            majority_collection::<CanaryPolicy>(database, crate::store::settings::SETTINGS);
-        if expected_revision == 0 {
-            let policy = CanaryPolicy {
-                id: policy_id.into(),
-                document_schema_version: DOCUMENT_SCHEMA_VERSION,
-                revision,
-                open,
-                catalog_sha256,
-                owner_scope_sha256,
-                fence: 0,
-            };
-            return match collection.insert_one(policy).await {
-                Ok(_) => Ok(revision),
-                Err(error) if is_duplicate_key(&error) => Err(CanaryWriteError::Refused),
-                Err(error) => Err(error.into()),
-            };
-        }
-        let updated = collection
-            .update_one(
-                doc! {
-                    "_id": policy_id,
-                    "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                    "revision": expected_revision,
-                },
-                doc! {"$set": {
-                    "revision": revision,
-                    "open": open,
-                    "catalog_sha256": catalog_sha256,
-                    "owner_scope_sha256": owner_scope_sha256,
-                }},
-            )
-            .await?;
-        if updated.matched_count == 1 {
-            Ok(revision)
-        } else {
-            Err(CanaryWriteError::Refused)
-        }
+        let settings =
+            majority_collection::<Document>(database, crate::store::settings::SETTINGS);
+        let authority = CanaryPolicyAuthority {
+            kind,
+            schema_version: DOCUMENT_SCHEMA_VERSION,
+            revision: expected_revision,
+            catalog_sha256: &catalog_sha256,
+            owner_scope_sha256: &owner_scope_sha256,
+        };
+        configure_canary_policy(&settings, &authority, open)
+            .await
+            .map_err(Into::into)
     }
 }
 

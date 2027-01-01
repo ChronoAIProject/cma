@@ -179,3 +179,26 @@ pub fn canary_expiry_fence(
         CanaryGrantState::Revoked => CanaryExpiryFence::Unconditional,
     }
 }
+
+/// The policy write authorized by the expected revision and both consent scopes.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CanaryPolicyWrite {
+    Initial,
+    Advance(i64),
+    Refused,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures canary_policy_write_rule(expected, catalog, owner_scope, result)))]
+pub fn canary_policy_write(expected: i64, catalog: &str, owner_scope: &str) -> CanaryPolicyWrite {
+    if expected < 0 || !canonical_canary_digest(catalog) || !canonical_canary_digest(owner_scope) {
+        return CanaryPolicyWrite::Refused;
+    }
+    if expected == 0 {
+        return CanaryPolicyWrite::Initial;
+    }
+    match canary_revision_successor(expected) {
+        Some(revision) => CanaryPolicyWrite::Advance(revision),
+        None => CanaryPolicyWrite::Refused,
+    }
+}

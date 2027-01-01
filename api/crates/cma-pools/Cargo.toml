@@ -1702,12 +1702,21 @@ items = [
     "canary_grant::canary_expiry_fence", "canary_grant::CanaryExpiryFence",
     "canary_grant::CanaryExpiryFence::NewLive", "canary_grant::CanaryExpiryFence::NewLiveAndPreviousElapsed",
     "canary_grant::CanaryExpiryFence::PreviousLive", "canary_grant::CanaryExpiryFence::Unconditional",
+    "canary_grant::canary_policy_write", "canary_grant::CanaryPolicyWrite",
+    "canary_grant::CanaryPolicyWrite::Initial", "canary_grant::CanaryPolicyWrite::Advance",
+    "canary_grant::CanaryPolicyWrite::Advance::0", "canary_grant::CanaryPolicyWrite::Refused",
 ]
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Read and replace the caller's runtime canary grant slot with the original owner, lane, storage format and database clock."
+text = "Own the durable runtime canary policy and grant slot reads, guarded writes and storage format."
 items = [
+    "configure_canary_policy", "fence_canary_policy", "CanaryPolicyAuthority", "CanaryPolicyKind",
+    "CanaryPolicyKind::Fresh", "CanaryPolicyKind::Retained", "CanaryPolicyAuthority::kind",
+    "CanaryPolicyAuthority::schema_version", "CanaryPolicyAuthority::revision",
+    "CanaryPolicyAuthority::catalog_sha256", "CanaryPolicyAuthority::owner_scope_sha256",
+    "CanaryPolicyStoreError", "CanaryPolicyStoreError::Mongo", "CanaryPolicyStoreError::Mongo::0",
+    "CanaryPolicyStoreError::Closed", "CanaryPolicyStoreError::Refused",
     "replace_canary_grant_slot", "CanarySlotWriteError", "CanarySlotWriteError::Mongo",
     "CanarySlotWriteError::Mongo::0", "CanarySlotWriteError::Invalid", "CanarySlotWriteError::Refused",
     "read_canary_grant_slot", "CanarySlotReadError", "CanarySlotReadError::Mongo",

@@ -118,9 +118,9 @@ use cma_pools::transaction_retry::{pool_retry_allowed, pool_retry_delay, PoolRet
 
 use cma_pools::canary_grant::{
     canonical_canary_digest, canary_expiry_fence, canary_grant_matches, canary_issuance_input, canary_issuance_revision,
-    canary_revision_successor, canary_revocation_matches, unique_canary_receipt,
+    canary_policy_write, canary_revision_successor, canary_revocation_matches, unique_canary_receipt,
     CanaryExpiryFence, CanaryGrantIdentity, CanaryGrantIssuance, CanaryGrantRecord, CanaryGrantState,
-    CanaryRevocationIdentity, DuplicateCanaryReceipt,
+    CanaryPolicyWrite, CanaryRevocationIdentity, DuplicateCanaryReceipt,
 };
 
 use cma_pools::startup_policy::{initial_sync_outcome, lane_seed_outcome, InitialSync};
@@ -248,6 +248,22 @@ pub fn check_canary_expiry_fence(previous: Option<&CanaryGrantState>, next: &Can
     let revocation = canary_expiry_fence(Some(&issued), &revoked);
     let general = canary_expiry_fence(previous, next);
     assert(initial is NewLive && replaced is NewLiveAndPreviousElapsed && reissued is NewLive && consumption is PreviousLive && revocation is Unconditional && (general is PreviousLive <==> next is Consumed) && (general is NewLiveAndPreviousElapsed <==> (next is Issued && (previous matches Some(state) && state is Issued)))); // checks canary_expiry_fence_rule as canary-expiry-fence with check_canary_expiry_fence in canary_grant::canary_expiry_fence_preserves_the_server_clock_requirements
+}
+
+pub fn check_canary_policy_write(digest: &str, expected: i64)
+    requires digest.spec_bytes().len() == 64,
+        forall |i: int| 0 <= i < 64 ==>
+            (48 <= #[trigger] digest.spec_bytes()[i] <= 57 || 97 <= digest.spec_bytes()[i] <= 102),
+{
+    let first = canary_policy_write(0, digest, digest);
+    let advance = canary_policy_write(4, digest, digest);
+    let negative = canary_policy_write(-1, digest, digest);
+    let overflow = canary_policy_write(i64::MAX, digest, digest);
+    let invalid_catalog = canary_policy_write(4, "", digest);
+    let invalid_owner = canary_policy_write(4, digest, "");
+    let general = canary_policy_write(expected, digest, digest);
+    proof! { reveal_strlit(""); }
+    assert(first is Initial && advance == CanaryPolicyWrite::Advance(5) && negative is Refused && overflow is Refused && invalid_catalog is Refused && invalid_owner is Refused && (general is Refused <==> (expected < 0 || expected == i64::MAX))); // checks canary_policy_write_rule as canary-policy-write with check_canary_policy_write in canary_grant::canary_policy_write_requires_both_digests_and_an_exact_successor
 }
 
 pub fn check_initial_sync_label() {

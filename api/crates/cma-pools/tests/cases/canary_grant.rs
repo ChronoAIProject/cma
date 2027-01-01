@@ -1,8 +1,8 @@
 use cma_pools::canary_grant::{
     canonical_canary_digest, canary_expiry_fence, canary_grant_matches, canary_issuance_input, canary_issuance_revision,
-    canary_revision_successor, canary_revocation_matches, unique_canary_receipt,
+    canary_policy_write, canary_revision_successor, canary_revocation_matches, unique_canary_receipt,
     CanaryExpiryFence, CanaryGrantIdentity, CanaryGrantIssuance, CanaryGrantRecord, CanaryGrantState,
-    CanaryRevocationIdentity, DuplicateCanaryReceipt,
+    CanaryPolicyWrite, CanaryRevocationIdentity, DuplicateCanaryReceipt,
 };
 use mongodb::bson::{self, doc};
 
@@ -159,4 +159,17 @@ fn canary_expiry_fence_preserves_the_server_clock_requirements() {
         assert_eq!(canary_expiry_fence(previous, &consumed), PreviousLive);
         assert_eq!(canary_expiry_fence(previous, &revoked), Unconditional);
     }
+}
+
+#[test]
+fn canary_policy_write_requires_both_digests_and_an_exact_successor() {
+    use CanaryPolicyWrite::*;
+    let owner = "a".repeat(64);
+    assert_eq!(canary_policy_write(0, CONSENT, &owner), Initial);
+    assert_eq!(canary_policy_write(4, CONSENT, &owner), Advance(5));
+    assert_eq!(canary_policy_write(i64::MAX - 1, CONSENT, &owner), Advance(i64::MAX));
+    assert_eq!(canary_policy_write(-1, CONSENT, &owner), Refused);
+    assert_eq!(canary_policy_write(i64::MAX, CONSENT, &owner), Refused);
+    assert_eq!(canary_policy_write(4, "", &owner), Refused);
+    assert_eq!(canary_policy_write(4, CONSENT, ""), Refused);
 }

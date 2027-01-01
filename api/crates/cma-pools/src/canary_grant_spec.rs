@@ -83,4 +83,16 @@ pub open spec fn canary_expiry_fence_rule(
     &&& (next is Revoked ==> fence is Unconditional)
 }
 
+pub open spec fn canary_policy_write_rule(
+    expected: i64, catalog: &str, owner_scope: &str, result: CanaryPolicyWrite,
+) -> bool {
+    let eligible = 0 <= expected < i64::MAX
+        && canonical_canary_digest_rule(catalog, true)
+        && canonical_canary_digest_rule(owner_scope, true);
+    &&& (!eligible ==> result is Refused)
+    &&& (eligible && expected == 0 ==> result is Initial)
+    &&& (eligible && expected > 0 ==> (result matches CanaryPolicyWrite::Advance(revision)
+        && revision as int == expected as int + 1))
+}
+
 }

@@ -289,6 +289,136 @@ async fn canary_grant_slot_write_fences_authority_and_database_time() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable loopback replica set"]
+async fn canary_policy_configuration_and_fence_preserve_the_named_record() {
+    use cma_pools::{
+        configure_canary_policy, fence_canary_policy, CanaryPolicyAuthority, CanaryPolicyKind,
+        CanaryPolicyStoreError,
+    };
+
+    let (client, db) = replica_database(&["settings"]).await;
+    let settings = cma_kit_mongo::majority_collection::<Document>(&db, "settings");
+    let session_settings = db.collection::<Document>("settings");
+    let catalog = "a".repeat(64);
+    let scope = "b".repeat(64);
+    let initial = CanaryPolicyAuthority {
+        kind: CanaryPolicyKind::Fresh,
+        schema_version: 3,
+        revision: 0,
+        catalog_sha256: &catalog,
+        owner_scope_sha256: &scope,
+    };
+    let retained = CanaryPolicyAuthority {
+        kind: CanaryPolicyKind::Retained,
+        ..initial
+    };
+    assert_eq!(
+        configure_canary_policy(&settings, &initial, true)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        configure_canary_policy(&settings, &retained, false)
+            .await
+            .unwrap(),
+        1
+    );
+    assert!(matches!(
+        configure_canary_policy(&settings, &initial, true).await,
+        Err(CanaryPolicyStoreError::Refused),
+    ));
+    let filter = doc! { "_id": "runtime_canary_policy_v1" };
+    assert_eq!(
+        settings.find_one(filter.clone()).await.unwrap().unwrap(),
+        doc! {
+            "_id": "runtime_canary_policy_v1",
+            "document_schema_version": 3_i64,
+            "revision": 1_i64,
+            "open": true,
+            "catalog_sha256": &catalog,
+            "owner_scope_sha256": &scope,
+            "fence": 0_i64,
+        },
+    );
+
+    let current = CanaryPolicyAuthority {
+        revision: 1,
+        ..initial
+    };
+    let mut session = client.start_session().await.unwrap();
+    session.start_transaction().await.unwrap();
+    for wrong in [
+        CanaryPolicyAuthority {
+            kind: CanaryPolicyKind::Retained,
+            ..current
+        },
+        CanaryPolicyAuthority {
+            schema_version: 4,
+            ..current
+        },
+        CanaryPolicyAuthority {
+            revision: 2,
+            ..current
+        },
+        CanaryPolicyAuthority {
+            catalog_sha256: &scope,
+            ..current
+        },
+        CanaryPolicyAuthority {
+            owner_scope_sha256: &catalog,
+            ..current
+        },
+    ] {
+        assert!(matches!(
+            fence_canary_policy(&session_settings, &wrong, &mut session).await,
+            Err(CanaryPolicyStoreError::Closed),
+        ));
+    }
+    fence_canary_policy(&session_settings, &current, &mut session)
+        .await
+        .unwrap();
+    let row = session_settings
+        .find_one(filter.clone())
+        .session(&mut session)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.get_i64("fence").unwrap(), 1);
+    session.abort_transaction().await.unwrap();
+    let row = settings.find_one(filter.clone()).await.unwrap().unwrap();
+    assert_eq!(row.get_i64("fence").unwrap(), 0);
+
+    let changed = CanaryPolicyAuthority {
+        catalog_sha256: &scope,
+        ..current
+    };
+    assert_eq!(
+        configure_canary_policy(&settings, &changed, false)
+            .await
+            .unwrap(),
+        2
+    );
+    assert!(matches!(
+        configure_canary_policy(&settings, &changed, true).await,
+        Err(CanaryPolicyStoreError::Refused),
+    ));
+    let row = settings.find_one(filter).await.unwrap().unwrap();
+    assert_eq!(row.get_i64("revision").unwrap(), 2);
+    assert!(!row.get_bool("open").unwrap());
+    assert_eq!(row.get_str("catalog_sha256").unwrap(), scope);
+    assert_eq!(row.get_i64("fence").unwrap(), 0);
+    let retained = settings
+        .find_one(doc! { "_id": "retained_runtime_canary_policy_v1" })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(retained.get_i64("revision").unwrap(), 1);
+    assert_eq!(retained.get_i64("fence").unwrap(), 0);
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable loopback replica set"]
 async fn claim_lease_writes_and_detaches_share_the_callers_transaction() {
     let (client, db) = replica_database(&["pool_claim_leases", "warm_pool_targets_v2"]).await;
     let store = PoolsStore::new(db.clone());
