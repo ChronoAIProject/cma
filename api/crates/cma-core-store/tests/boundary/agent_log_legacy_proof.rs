@@ -621,6 +621,9 @@ fn proof_choices_keep_their_order_and_scope() {
     assert!(agent_unchanged(&agent(), &agent(), same));
     assert!(!agent_unchanged(&changed, &agent(), same));
     assert!(reads_legacy(None::<&u8>) && !reads_legacy(Some(&2)));
+    assert!(unchanged_legacy(true, None::<&u8>));
+    assert!(!unchanged_legacy(false, None::<&u8>));
+    assert!(!unchanged_legacy(true, Some(&2)));
 }
 
 #[test]

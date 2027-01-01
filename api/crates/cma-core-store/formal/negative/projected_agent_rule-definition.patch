@@ -1,0 +1,6 @@
+--- a/src/snapshot_agent_projection/rules_spec.rs
++++ b/src/snapshot_agent_projection/rules_spec.rs
+@@ -24,3 +24,2 @@
+         &&& projection_text_rule(row.expected@, row.observed@, true)
+-        &&& (row.incarnation matches Some(identity) ==> identity.0@ == identity.1@)
+     }

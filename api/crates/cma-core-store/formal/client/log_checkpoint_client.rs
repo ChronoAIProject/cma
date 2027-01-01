@@ -89,4 +89,14 @@ pub fn a_turn_is_settled_once() {
     assert(stale && !again && !policy && live); // checks checkpoint_once_rule as log-checkpoint-once with log_checkpoint_client::a_turn_is_settled_once in agent_log_checkpoint::a_turn_is_settled_once
 }
 
+pub fn a_closed_turn_settles_only_for_the_recorder_and_a_stale_turn() {
+    let live = settles_turn(&Authority::<u8, u8>::Live, true);
+    let open = settles_turn(&Authority::<u8, u8>::Live, false);
+    let stale = settles_turn(&Authority::<u8, u8>::StaleTurn, true);
+    let policy = settles_turn(&Authority::<u8, u8>::TurnPolicy, true);
+    let reopen = settles_turn(&Authority::<u8, u8>::Reopen(1u8), true);
+    let capacity = settles_turn(&Authority::<u8, u8>::Capacity(1u8), true);
+    assert(live && !open && stale && !policy && !reopen && !capacity); // checks checkpoint_settlement_rule with log_checkpoint_client::a_closed_turn_settles_only_for_the_recorder_and_a_stale_turn in agent_log_checkpoint::each_authority_has_its_own_plan
+}
+
 }

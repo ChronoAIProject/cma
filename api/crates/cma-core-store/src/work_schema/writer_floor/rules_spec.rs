@@ -74,4 +74,8 @@ pub open spec fn writer_floor_retention_rule(floor: WriterFloor, read: bool) -> 
     read <==> (floor is Ordinary || floor is RuntimeImageOrigin || floor is ManagedMachineOrigin)
 }
 
+pub open spec fn writer_floor_kept_rule(floor: WriterFloor, found: bool, kept: bool) -> bool {
+    kept <==> found && !(floor is RuntimeMigration)
+}
+
 }

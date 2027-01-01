@@ -19,4 +19,19 @@ verus! {
         let missing = projection_revision_matches(0, None);
         assert(signed_max && !negative && !missing); // checks projection_revision_rule as snapshot-agent-projection-revision with snapshot_agent_projection_client::projection_revision_requires_an_equal_signed_value in snapshot_agent_projection::agent_projection_checks_all_literal_mirrors
     }
+
+    pub fn a_projected_agent_needs_its_fields_revision_and_incarnation() {
+        let row = ProjectedRow {
+            expected: ["agt", "owner", "sbx", "wks", "wkt", "create"],
+            observed: [Some("agt"), Some("owner"), Some("sbx"), Some("wks"), Some("wkt"), Some("create")],
+            revision: 5, stored_revision: Some(5), incarnation: Some(("own", "own")),
+        };
+        let segmented = projected_agent_matches(row);
+        let legacy = projected_agent_matches(ProjectedRow { incarnation: None, ..row });
+        let foreign_log = projected_agent_matches(ProjectedRow { incarnation: Some(("other", "own")), ..row });
+        let foreign_owner = projected_agent_matches(ProjectedRow {
+            observed: [Some("agt"), Some("other"), Some("sbx"), Some("wks"), Some("wkt"), Some("create")], ..row });
+        let later = projected_agent_matches(ProjectedRow { stored_revision: Some(6), ..row });
+        assert(segmented && legacy && !foreign_log && !foreign_owner && !later); // checks projected_agent_rule with snapshot_agent_projection_client::a_projected_agent_needs_its_fields_revision_and_incarnation in snapshot_agent_projection::agent_projection_checks_all_literal_mirrors
+    }
 }

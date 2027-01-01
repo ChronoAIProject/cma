@@ -135,6 +135,12 @@ pub fn asks_rollover<T>(adoption: Option<&T>, capacity: AppendCapacity) -> bool 
     adoption.is_none() && matches!(capacity, AppendCapacity::Normal)
 }
 
+/// A rollover is admitted for a normal publication on an adopted log whose batch needs it.
+#[cfg_attr(verus_keep_ghost, verus_spec(admits => ensures publication_rollover_admission_rule(adoption, capacity, needed, admits)))]
+pub fn admits_rollover<T>(adoption: Option<&T>, capacity: AppendCapacity, needed: bool) -> bool {
+    asks_rollover(adoption, capacity) && needed
+}
+
 /// What a storage recovery would change. Each pair is the current and the next value.
 /// `status` is the next status and the name of the ready one.
 #[cfg_attr(verus_keep_ghost, verus_verify)]

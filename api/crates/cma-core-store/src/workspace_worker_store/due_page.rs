@@ -11,7 +11,7 @@ use crate::work_schema::envelope::query;
 use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 
 pub mod rules;
-use rules::{due_page_limit, row_fills_the_page, search_starts_over};
+use rules::{due_page_limit, row_fills_the_page, search_is_empty, search_starts_over};
 
 /// The due time and the ID of the last row of a full page.
 pub type DueKey = (String, WorkspaceId);
@@ -39,7 +39,7 @@ pub fn due_page_filter(now: &str, after: Option<&DueKey>) -> Document {
     filter
 }
 
-// formal: core — Read one page in due order and name the position after a full one. | MongoDB cursor and BSON | Keep the order of the cursor and refuse a row without its ID or due time. Also decided by workspace_worker_store::due_page::rules::search_starts_over, workspace_worker_store::due_page::rules::row_fills_the_page, workspace_worker_store::query_rules::due_order. | workspace_worker_store::due_page::rules::due_page_limit
+// formal: core — Read one page in due order and name the position after a full one. | MongoDB cursor and BSON | Keep the order of the cursor and refuse a row without its ID or due time. Also decided by workspace_worker_store::due_page::rules::search_starts_over, workspace_worker_store::due_page::rules::search_is_empty, workspace_worker_store::due_page::rules::row_fills_the_page, workspace_worker_store::query_rules::due_order. | workspace_worker_store::due_page::rules::due_page_limit
 pub async fn due_workspace_page<E: EmptyDiscovery>(
     store: &CoreStore,
     discovery: &E,
@@ -48,9 +48,14 @@ pub async fn due_workspace_page<E: EmptyDiscovery>(
     limit: u16,
 ) -> Result<DueWorkPage, SandboxStoreError> {
     let limit = due_page_limit(limit, MAX_PAGE_SIZE).ok_or(SandboxStoreError::InvalidPage)?;
-    let starts_over =
-        search_starts_over(after.map(|(ready_at, id)| (ready_at.as_str(), id.as_str())));
-    if starts_over && discovery.is_known_empty().await {
+    let position = after.map(|(ready_at, id)| (ready_at.as_str(), id.as_str()));
+    let starts_over = search_starts_over(position);
+    let known_empty = if starts_over {
+        discovery.is_known_empty().await
+    } else {
+        false
+    };
+    if search_is_empty(position, known_empty) {
         return Ok((Vec::new(), None));
     }
     let filter = due_page_filter(now, after);

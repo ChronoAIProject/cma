@@ -5,8 +5,8 @@ use crate::agent_log_segments::read_observation::ReadPort;
 use crate::agent_log_segments::transaction_scope::TransactionIdentity;
 use crate::{
     agent_log_reader_rules::{
-        bounded_read_bytes, publication_position_matches, publication_witness_count,
-        publication_witness_eligible, PublicationPosition, PublicationResultPosition,
+        publication_position_matches, publication_witness_eligible, PublicationPosition,
+        PublicationResultPosition,
     },
     agent_log_storage::{current_publication_rows, publication_admission::fingerprint},
 };
@@ -26,7 +26,7 @@ use super::{
 pub use super::schema::PUBLICATION_HEAD_INDEX as INDEX;
 #[doc(hidden)]
 pub mod rules;
-use rules::{proof_current, witness_source, witness_step, WitnessStep};
+use rules::{proof_current, witness_row_admitted, witness_source, witness_step, WitnessStep};
 
 const MAX_RECEIPT_BYTES: usize = 16 * 1024;
 
@@ -64,7 +64,7 @@ impl CurrentPublication<TransactionIdentity> {
 
 /// Read-only and bounded by the certified active segment plus two small receipt
 /// rows. No scan over lifetime publications and no missing-evidence fallback.
-// formal: core — Take the newest receipt of the certified head, with one older witness of its order. | BSON and MongoDB driver | Capture the source first, bound every row before it is decoded and read on the same transaction. | agent_log_segments::current_publication::rules::witness_step
+// formal: core — Take the newest receipt of the certified head, with one older witness of its order. | BSON and MongoDB driver | Capture the source first, bound every row before it is decoded and read on the same transaction. Also decided by agent_log_segments::current_publication::rules::witness_source, agent_log_segments::current_publication::rules::witness_row_admitted. | agent_log_segments::current_publication::rules::witness_step
 pub async fn capture<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     current: &Agent,
@@ -91,14 +91,8 @@ pub async fn capture<A: Sync, P: ReadPort>(
     while let Some(row) = rows.next(scope.session()).await {
         let row = row.map_err(TransactionLogError::Driver)?;
         seen += 1;
-        if !publication_witness_count(seen)
-            || bounded_read_bytes(
-                0,
-                bson::serialize_to_vec(&row).map_err(|_| corrupt())?.len(),
-                MAX_RECEIPT_BYTES,
-            )
-            .is_none()
-        {
+        let bytes = bson::serialize_to_vec(&row).map_err(|_| corrupt())?.len();
+        if !witness_row_admitted(seen, bytes, MAX_RECEIPT_BYTES) {
             return Err(corrupt().into());
         }
         let candidate = Publication::read(row)?;

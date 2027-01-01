@@ -26,3 +26,9 @@ pub fn search_starts_over(after: Option<(&str, &str)>) -> bool {
 pub fn row_fills_the_page(read: usize, limit: u16) -> bool {
     limit > 0 && read == limit as usize - 1
 }
+
+// Rule — Only a search from the start ends without a read, and only when the collection is known to be empty.
+#[cfg_attr(verus_keep_ghost, verus_spec(ends => ensures due_page_empty_rule(after, known_empty, ends)))]
+pub fn search_is_empty(after: Option<(&str, &str)>, known_empty: bool) -> bool {
+    search_starts_over(after) && known_empty
+}

@@ -148,18 +148,20 @@ pub fn read_evidence(
 fn validate_record(evidence: &Evidence, through: u64) -> Result<(), SandboxStoreError> {
     use record::{position_allowed, LegacyPosition};
 
-    if projection_output::validate(evidence, through)? && record_accepted(RecordCheck::Output) {
-        return Ok(());
+    let accept = |check: RecordCheck<'_>| {
+        if record_accepted(check) {
+            Ok(())
+        } else {
+            Err(corrupt())
+        }
+    };
+    if projection_output::validate(evidence, through)? {
+        return accept(RecordCheck::Output);
     }
     let (source, valid) = match &evidence.record {
         EvidenceRecord::TurnOutput { .. }
         | EvidenceRecord::OutputChange { .. }
-        | EvidenceRecord::ToolOutput { .. } => {
-            if record_accepted(RecordCheck::UncheckedOutput) {
-                return Ok(());
-            }
-            return Err(corrupt());
-        }
+        | EvidenceRecord::ToolOutput { .. } => return accept(RecordCheck::UncheckedOutput),
         EvidenceRecord::Turn { facts } => (
             KeySource::Turn(facts.turn_sequence),
             facts.validate(through).is_ok(),
@@ -223,14 +225,11 @@ fn validate_record(evidence: &Evidence, through: u64) -> Result<(), SandboxStore
         ),
     };
     let (kind, key) = rendered_key(source);
-    if !record_accepted(RecordCheck::Retained {
+    accept(RecordCheck::Retained {
         valid,
         stored: (&evidence.kind, &evidence.entity_key),
         expected: (kind, &key),
-    }) {
-        return Err(corrupt());
-    }
-    Ok(())
+    })
 }
 
 // formal: blocked — Name the key and the stored record of one evidence change. | Layer 2 evidence type | Decided by key::project from this view. | agent_log_event_views::every_change_keeps_its_key_and_its_record

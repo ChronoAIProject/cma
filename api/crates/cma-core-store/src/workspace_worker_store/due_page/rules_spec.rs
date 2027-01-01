@@ -12,4 +12,8 @@ pub open spec fn due_page_end_rule(read: usize, limit: u16, last: bool) -> bool 
     last <==> read as int + 1 == limit as int
 }
 
+pub open spec fn due_page_empty_rule(after: Option<(&str, &str)>, known_empty: bool, ends: bool) -> bool {
+    ends <==> known_empty && after is None
+}
+
 }

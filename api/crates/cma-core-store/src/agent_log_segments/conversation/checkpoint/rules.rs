@@ -178,3 +178,9 @@ pub fn checkpoint_write(mutation: bool, writes_after: bool) -> CheckpointWrite {
 pub fn settles_once<G, P>(authority: &Authority<G, P>, published: bool) -> bool {
     published || !matches!(authority, Authority::StaleTurn | Authority::TurnPolicy)
 }
+
+// Rule — A closed turn settles its commands only for the live recorder and for a stale turn.
+#[cfg_attr(verus_keep_ghost, verus_spec(settles => ensures checkpoint_settlement_rule(authority, closed, settles)))]
+pub fn settles_turn<G, P>(authority: &Authority<G, P>, closed: bool) -> bool {
+    authority_plan(authority).settles_commands && closed
+}

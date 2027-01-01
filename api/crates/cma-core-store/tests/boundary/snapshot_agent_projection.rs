@@ -1,5 +1,7 @@
 use cma_core_store::snapshot_agent_projection::{
-    rules::{projection_revision_matches, projection_text_matches},
+    rules::{
+        projected_agent_matches, projection_revision_matches, projection_text_matches, ProjectedRow,
+    },
     AgentReader, Projected,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -17,6 +19,34 @@ fn agent_projection_checks_all_literal_mirrors() {
     assert!(projection_revision_matches(i64::MAX as u64, Some(i64::MAX)));
     assert!(!projection_revision_matches(u64::MAX, Some(-1)));
     assert!(!projection_revision_matches(0, None));
+
+    let segmented = ProjectedRow {
+        expected,
+        observed: expected.map(Some),
+        revision: 5,
+        stored_revision: Some(5),
+        incarnation: Some(("own", "own")),
+    };
+    let legacy = ProjectedRow {
+        incarnation: None,
+        ..segmented
+    };
+    assert!(projected_agent_matches(segmented) && projected_agent_matches(legacy));
+    for row in [segmented, legacy] {
+        for field in 0..expected.len() {
+            let mut foreign = row;
+            foreign.observed[field] = Some("other");
+            assert!(!projected_agent_matches(foreign));
+        }
+        assert!(!projected_agent_matches(ProjectedRow {
+            stored_revision: Some(6),
+            ..row
+        }));
+    }
+    assert!(!projected_agent_matches(ProjectedRow {
+        incarnation: Some(("other", "own")),
+        ..segmented
+    }));
 
     let row = doc! {
         "_id": "agt", "owner": "owner", "sandbox_id": "sbx", "workspace_id": "wks", "worktree_id": "wkt",

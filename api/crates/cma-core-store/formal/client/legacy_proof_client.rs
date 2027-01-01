@@ -164,4 +164,11 @@ pub fn a_segmented_log_has_its_own_reader(format: u64) {
     assert(legacy && !segmented); // checks legacy_reader_format_rule with legacy_proof_client::a_segmented_log_has_its_own_reader in agent_log_legacy_proof::a_stored_prefix_proves_only_its_own_agent_and_rows
 }
 
+pub fn a_legacy_row_belongs_to_the_unchanged_agent(format: u64) {
+    let own = unchanged_legacy(true, None::<&u64>);
+    let changed = unchanged_legacy(false, None::<&u64>);
+    let segmented = unchanged_legacy(true, Some(&format));
+    assert(own && !changed && !segmented); // checks legacy_row_rule with legacy_proof_client::a_legacy_row_belongs_to_the_unchanged_agent in agent_log_legacy_proof::proof_choices_keep_their_order_and_scope
+}
+
 }

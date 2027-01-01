@@ -196,3 +196,25 @@ pub fn route_wanted(allocate_new: bool, initialized: bool, running: bool) -> boo
 pub fn batch_is_full(rows: usize, batch: u32) -> bool {
     rows as u64 == batch as u64
 }
+
+/// Rule — A route id is looked up only in a cutover proof that holds a route or a retired Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(recorded => ensures cutover_recorded_rule(routes, retired, recorded)))]
+pub fn cutover_recorded(routes: usize, retired: usize) -> bool {
+    routes > 0 || retired > 0
+}
+
+/// Rule — A route is missing where one is wanted and the cutover proof covers none.
+#[cfg_attr(verus_keep_ghost, verus_spec(missing => ensures route_missing_rule(allocate_new, initialized, running, covered, missing)))]
+pub fn route_missing(allocate_new: bool, initialized: bool, running: bool, covered: bool) -> bool {
+    route_wanted(allocate_new, initialized, running) && !covered
+}
+
+/// Rule — The walk rests only after a full batch, for exactly the time that was asked for.
+#[cfg_attr(verus_keep_ghost, verus_spec(rest => ensures batch_pause_rule(full, pause, rest)))]
+pub fn batch_pause<T>(full: bool, pause: Option<T>) -> Option<T> {
+    if full {
+        pause
+    } else {
+        None
+    }
+}

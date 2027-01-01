@@ -63,4 +63,8 @@ pub open spec fn checkpoint_once_rule<G, P>(authority: &Authority<G, P>, publish
     accepted <==> (authority is StaleTurn || authority is TurnPolicy ==> published)
 }
 
+pub open spec fn checkpoint_settlement_rule<G, P>(authority: &Authority<G, P>, closed: bool, settles: bool) -> bool {
+    settles <==> closed && (authority is Live || authority is StaleTurn)
+}
+
 }

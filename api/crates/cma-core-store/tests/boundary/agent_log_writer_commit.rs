@@ -141,6 +141,15 @@ fn only_a_stored_admission_gives_a_permission() {
     assert!(!asks_rollover::<()>(None, AppendCapacity::Delete));
     assert!(!asks_rollover::<()>(None, AppendCapacity::StopOrFailure));
     assert!(!asks_rollover(Some(&()), AppendCapacity::Normal));
+    assert!(admits_rollover::<()>(None, AppendCapacity::Normal, true));
+    assert!(!admits_rollover::<()>(None, AppendCapacity::Normal, false));
+    assert!(!admits_rollover::<()>(None, AppendCapacity::Delete, true));
+    assert!(!admits_rollover::<()>(
+        None,
+        AppendCapacity::StopOrFailure,
+        true
+    ));
+    assert!(!admits_rollover(Some(&()), AppendCapacity::Normal, true));
 
     let agent = agent_at(4);
     let mut opened = agent.conversation.clone();

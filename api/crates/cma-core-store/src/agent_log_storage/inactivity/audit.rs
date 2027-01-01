@@ -20,7 +20,7 @@ use crate::{
         legacy_proof::{
             read::check_creation_in,
             read_only_summary,
-            rules::{agent_unchanged, reads_legacy},
+            rules::{agent_unchanged, unchanged_legacy},
         },
         metadata::{hash_raw, history_identity},
         parse_integrity,
@@ -280,7 +280,7 @@ pub fn integrity_tag(row: &Document) -> Result<Option<Digest>, SandboxStoreError
         .transpose()
 }
 
-// formal: core — Accept only the unchanged Agent of a legacy log. | MongoDB driver and Layer 2 equality | Compare the complete stored Agent before its format is read. | agent_log_storage::legacy_proof::rules::agent_unchanged
+// formal: core — Accept only the unchanged Agent of a legacy log. | MongoDB driver and Layer 2 equality | Compare the complete stored Agent before its format is read. Also decided by agent_log_storage::legacy_proof::rules::agent_unchanged. | agent_log_storage::legacy_proof::rules::unchanged_legacy
 async fn legacy_row<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     agent: &Agent,
@@ -294,9 +294,9 @@ async fn legacy_row<A: Sync, P: ReadPort>(
         .map_err(TransactionLogError::Driver)?
         .ok_or(SandboxStoreError::NotFound)?;
     let stored = P::read_agent(&row)?;
-    if !agent_unchanged(&stored, agent, <Agent as PartialEq>::eq)
-        || !reads_legacy(read_format(&row)?.as_ref())
-    {
+    let unchanged = agent_unchanged(&stored, agent, <Agent as PartialEq>::eq);
+    let format = if unchanged { read_format(&row)? } else { None };
+    if !unchanged_legacy(unchanged, format.as_ref()) {
         return Err(SandboxStoreError::Conflict.into());
     }
     Ok(row)
