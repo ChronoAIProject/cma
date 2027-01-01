@@ -128,3 +128,20 @@ pub fn command_outcome(failed: bool, code: Option<i32>) -> CommandOutcome {
         _ => CommandOutcome::DriverError,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const DEFAULT_QUARANTINE_CAPACITY: usize = 64;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const KILL_DEADLINE_NANOS: u64 = 10_000_000_000;
+
+/// Rule — A store may tighten either limit. Keep the entire accepted pair.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures quarantine_capacity_rule(capacity, deadline_nanos, accepted)))]
+pub fn quarantine_capacity(capacity: usize, deadline_nanos: u128) -> Option<(usize, u64)> {
+    if capacity == 0 || capacity > DEFAULT_QUARANTINE_CAPACITY
+        || deadline_nanos == 0 || deadline_nanos > KILL_DEADLINE_NANOS as u128
+    {
+        None
+    } else {
+        Some((capacity, deadline_nanos as u64))
+    }
+}

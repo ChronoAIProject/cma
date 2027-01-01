@@ -807,7 +807,7 @@ async fn tool_delayed_kill_beyond_cleanup_timeout_retires_lsid_so_sibling_succee
     use std::time::Duration;
 
     let f = Fixture::new(false).await;
-    let quarantine = Arc::new(QuarantineCapacity::for_test_with_options(
+    let quarantine = Arc::new(QuarantineCapacity::with_limits(
         4,
         Duration::from_millis(150),
         f.client_options.clone(),
@@ -936,7 +936,7 @@ async fn tool_body_timeout_ambiguous_kill_rotates_client_for_sibling() {
     use std::time::Duration;
 
     let f = Fixture::new(false).await;
-    let quarantine = Arc::new(QuarantineCapacity::for_test_with_options(
+    let quarantine = Arc::new(QuarantineCapacity::with_limits(
         4,
         Duration::from_millis(150),
         f.client_options.clone(),
@@ -1057,7 +1057,7 @@ async fn tool_quarantine_capacity_bounds_sessions_releases_parent_lock_and_recov
 
     const CAPACITY: usize = 2;
     let f = Fixture::new(false).await;
-    let quarantine = Arc::new(QuarantineCapacity::for_test_with_options(
+    let quarantine = Arc::new(QuarantineCapacity::with_limits(
         CAPACITY,
         Duration::from_secs(10),
         f.client_options.clone(),
@@ -1221,7 +1221,7 @@ async fn sixty_four_ambiguous_kills_allow_immediate_healthy_enrollment_and_rollb
     use crate::store::agent_log_segments::startup_failure::MongoAgentStartupCustody;
     use crate::store::startup_open::StartupRollbackProof;
     use crate::store::transaction_terminal::{
-        join_cleanup, kill_session, GuardedTerminal as _, KillHook, QuarantineCapacity,
+        join_cleanup, GuardedTerminal as _, QuarantineCapacity,
         QuarantinedSession, DEFAULT_QUARANTINE_CAPACITY,
     };
     use cma_am_mongo_primitives::guarded::{transition_with_fence_where, TransitionOutcome};
@@ -1232,35 +1232,16 @@ async fn sixty_four_ambiguous_kills_allow_immediate_healthy_enrollment_and_rollb
     use layer2_core::sandbox::lifecycle::OpExecPhase;
     use layer2_core::sandbox::store::AgentWorkerStore as _;
     use layer2_core::sandbox::AgentStatus;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::{Duration, SystemTime};
 
     const MEMBER: &str = "b5r4-64kills-worker";
     let f = Fixture::new(false).await;
-    let fail_kills = Arc::new(AtomicBool::new(true));
-    let kill_attempts = Arc::new(AtomicUsize::new(0));
-    let hook_fail = Arc::clone(&fail_kills);
-    let hook_attempts = Arc::clone(&kill_attempts);
-    let hook: KillHook = Arc::new(move |client, lsid| {
-        let fail = Arc::clone(&hook_fail);
-        let attempts = Arc::clone(&hook_attempts);
-        Box::pin(async move {
-            attempts.fetch_add(1, Ordering::SeqCst);
-            if fail.load(Ordering::SeqCst) {
-                return Err(mongodb::error::Error::custom(
-                    "injected ambiguous killSessions failure",
-                ));
-            }
-            kill_session(&client, &lsid).await
-        })
-    });
     let quarantine = Arc::new(
-        QuarantineCapacity::for_test_with_options(
+        QuarantineCapacity::with_limits(
             DEFAULT_QUARANTINE_CAPACITY,
             Duration::from_millis(250),
             f.client_options.clone(),
-        )
-        .with_kill_hook_for_test(hook),
+        ),
     );
     let store = Arc::new(
         (*f.store)
@@ -1302,6 +1283,12 @@ async fn sixty_four_ambiguous_kills_allow_immediate_healthy_enrollment_and_rollb
 
     // Execute 64 ambiguous kills (mixing in-progress transaction body timeouts
     // and terminal-command timeouts) across the full default slot capacity.
+    f.configure_fail_commands(
+        &["killSessions"],
+        DEFAULT_QUARANTINE_CAPACITY as i32,
+        doc! {"errorCode": 13_i32},
+    )
+    .await;
     let mut retired_lsids = Vec::with_capacity(DEFAULT_QUARANTINE_CAPACITY);
     for idx in 0..DEFAULT_QUARANTINE_CAPACITY {
         let lsid = join_cleanup(async {
@@ -1327,10 +1314,15 @@ async fn sixty_four_ambiguous_kills_allow_immediate_healthy_enrollment_and_rollb
         retired_lsids.push(lsid);
     }
 
-    assert_eq!(
-        kill_attempts.load(Ordering::SeqCst),
-        DEFAULT_QUARANTINE_CAPACITY
-    );
+    let (_, commands) = f.clear().await;
+    let kills: Vec<_> = commands
+        .iter()
+        .filter_map(|command| command.get_array("killSessions").ok())
+        .collect();
+    assert_eq!(kills.len(), DEFAULT_QUARANTINE_CAPACITY);
+    for (command, id) in kills.iter().zip(&retired_lsids) {
+        assert_eq!(command.as_slice(), &[mongodb::bson::Bson::Document(id.clone())]);
+    }
     assert_eq!(quarantine.available_slots(), DEFAULT_QUARANTINE_CAPACITY);
     assert_eq!(quarantine.retained_sessions(), 0);
     assert_eq!(quarantine.active_cleanup_tasks(), 0);
@@ -1342,7 +1334,6 @@ async fn sixty_four_ambiguous_kills_allow_immediate_healthy_enrollment_and_rollb
 
     // MongoDB recovers immediately (zero sleep, before any TTL): both a healthy
     // access-tool enrollment and a healthy startup rollback must succeed right away.
-    fail_kills.store(false, Ordering::SeqCst);
     let enroll_source = MongoAgentAccessToolSource::new(
         store.clone(),
         "https://control.example.test",

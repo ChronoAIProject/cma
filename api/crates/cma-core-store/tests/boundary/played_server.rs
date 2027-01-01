@@ -20,6 +20,8 @@ pub(super) struct Script {
     pub updates: VecDeque<Document>,
     pub inserts: VecDeque<Document>,
     pub commits: VecDeque<Document>,
+    /// A missing reply leaves the server command in flight.
+    pub kills: VecDeque<Option<Document>>,
     /// The time that every answer carries.
     pub time: Option<Timestamp>,
     pub commands: Vec<Document>,
@@ -84,6 +86,12 @@ impl Script {
 
 /// Start the server and connect one client to it, bound to its database as the application binds it.
 pub(super) async fn start() -> (Client, Server) {
+    let (options, server) = options().await;
+    (Client::with_options(options).unwrap(), server)
+}
+
+/// Lend the same scripted server to a pool that builds its own client epochs.
+pub(super) async fn options() -> (ClientOptions, Server) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = Server::default();
@@ -96,7 +104,7 @@ pub(super) async fn start() -> (Client, Server) {
     let options = ClientOptions::parse(format!("mongodb://{address}/")).await;
     let mut options = options.unwrap();
     cma_kit_mongo::session::bind(&mut options, DATABASE);
-    (Client::with_options(options).unwrap(), server)
+    (options, server)
 }
 
 /// One command from the parts of its message: its document, then the rows that the driver sends beside it.
@@ -136,9 +144,19 @@ async fn serve(mut socket: TcpStream, server: Server) {
                 "maxWriteBatchSize": 100_000,
             },
             name => {
-                let mut server = server.lock().unwrap();
-                let reply = server.reply(name, &command);
-                server.commands.push(command);
+                let reply = {
+                    let mut server = server.lock().unwrap();
+                    let reply = match name {
+                        "killSessions" if !server.kills.is_empty() => server.kills.pop_front().unwrap(),
+                        _ => Some(server.reply(name, &command)),
+                    };
+                    server.commands.push(command);
+                    reply
+                };
+                let Some(reply) = reply else {
+                    std::future::pending::<()>().await;
+                    return;
+                };
                 reply
             }
         };

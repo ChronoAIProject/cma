@@ -18,11 +18,13 @@ use super::guarded::{
 };
 use super::isolated_pool::{IsolatedClientEpoch, IsolatedClientPool};
 use super::quarantine_metrics::{CleanupTaskGuard, QuarantineMetrics, RetainedSession};
-use super::terminal_rules::{kill_custody, quarantine_cleanup, KillCustody, KillReply};
+use super::terminal_rules::{
+    kill_custody, quarantine_capacity, quarantine_cleanup, KillCustody, KillReply,
+};
 
 /// Default upper bound on concurrently active quarantined sessions and
 /// in-flight background `killSessions` cleanup tasks per store.
-pub const DEFAULT_QUARANTINE_CAPACITY: usize = 64;
+pub use super::terminal_rules::DEFAULT_QUARANTINE_CAPACITY;
 
 /// Returned immediately when all active transaction cleanup slots are genuinely busy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,20 +34,12 @@ tokio::task_local! {
     static QUARANTINED_SESSION: Document;
 }
 
-// formal: no decision — Compare the session with the quarantine scope of this task.
+// formal: blocked — Compare the session with the quarantine scope of this task. | tokio task local and BSON equality | Only the named session in the current scope is covered. | transaction_terminal::a_cancelled_terminal_guard_replaces_only_the_uncovered_session
 pub(super) fn session_is_quarantined(session: &Document) -> bool {
     QUARANTINED_SESSION
         .try_with(|id| id == session)
         .unwrap_or(false)
 }
-
-/// A test's replacement for the server's `killSessions` reply.
-#[doc(hidden)]
-pub type KillHook = Arc<
-    dyn Fn(Client, Document) -> futures_util::future::BoxFuture<'static, mongodb::error::Result<()>>
-        + Send
-        + Sync,
->;
 
 /// Bounded cleanup-capacity and isolated-client authority shared across a
 /// store's deadline-bounded transactions.
@@ -61,7 +55,6 @@ pub struct QuarantineCapacity {
     slots: Arc<Semaphore>,
     pool: IsolatedClientPool,
     metrics: Arc<QuarantineMetrics>,
-    kill_hook: Option<KillHook>,
 }
 
 impl QuarantineCapacity {
@@ -85,28 +78,37 @@ impl QuarantineCapacity {
         )
     }
 
-    // formal: no decision — Refuse an empty capacity and keep the given parts.
+    // formal: core — Require 1 to 64 slots and a positive deadline of at most ten seconds. Keep both limits exactly. | tokio::sync::Semaphore | The semaphore supplies the capacity slots. | transaction_terminal::terminal_rules::quarantine_capacity
     fn new_with_pool(
         capacity: usize,
         kill_deadline: Duration,
         pool: IsolatedClientPool,
         metrics: QuarantineMetrics,
     ) -> Self {
-        assert!(capacity > 0, "quarantine capacity must be non-zero");
+        let Some((capacity, deadline_nanos)) =
+            quarantine_capacity(capacity, kill_deadline.as_nanos())
+        else {
+            if capacity == 0 {
+                panic!("quarantine capacity must be non-zero");
+            }
+            panic!("quarantine requires at most 64 slots and a deadline in (0, 10s]");
+        };
         Self {
             capacity,
-            kill_deadline,
+            kill_deadline: Duration::from_nanos(deadline_nanos),
             slots: Arc::new(Semaphore::new(capacity)),
             pool,
             metrics: Arc::new(metrics),
-            kill_hook: None,
         }
     }
 
-    /// Track peaks and retired clients for a test.
-    #[doc(hidden)]
-    // formal: no decision — Use the test's bounds and turn on the extra counters.
-    pub fn for_test_with_options(
+    /// Use isolated clients with explicit limits and track peaks and retirements.
+    ///
+    /// # Panics
+    /// Panics unless the capacity is 1 to 64 and the deadline is positive
+    /// and at most ten seconds.
+    // formal: no decision — Pass both limits to the common constructor and enable counters.
+    pub fn with_limits(
         capacity: usize,
         kill_deadline: Duration,
         options: ClientOptions,
@@ -119,13 +121,6 @@ impl QuarantineCapacity {
             pool,
             QuarantineMetrics::tracking_peaks(),
         )
-    }
-
-    #[doc(hidden)]
-    // formal: no decision — Keep the test's reply in place of the server command.
-    pub fn with_kill_hook_for_test(mut self, hook: KillHook) -> Self {
-        self.kill_hook = Some(hook);
-        self
     }
 
     /// Immediately reserve an active cleanup slot without waiting. Fails with
@@ -147,9 +142,9 @@ impl QuarantineCapacity {
         self.pool.checkout()
     }
 
-    // formal: no decision — Report that no cleanup slot is free.
+    // formal: core — Report saturation exactly when the semaphore's available count is zero. | tokio::sync::Semaphore | The semaphore supplies the actual count. | transaction_terminal::terminal_rules::quarantine_capacity
     pub fn is_saturated(&self) -> bool {
-        self.slots.available_permits() == 0
+        quarantine_capacity(self.slots.available_permits(), self.kill_deadline.as_nanos()).is_none()
     }
 
     // formal: no decision — Read the current counter.
@@ -209,14 +204,6 @@ impl QuarantineCapacity {
     pub fn uses_isolated_clients(&self) -> bool {
         self.pool.uses_isolated_clients()
     }
-
-    // formal: no decision — End the session through the server, or through the test's reply.
-    async fn run_kill(&self, client: &Client, lsid: &Document) -> mongodb::error::Result<()> {
-        if let Some(hook) = &self.kill_hook {
-            return hook(client.clone(), lsid.clone()).await;
-        }
-        kill_session(client, lsid).await
-    }
 }
 
 /// Pre-reserved active cleanup slot held through transaction completion or
@@ -243,7 +230,7 @@ impl QuarantineScope {
     }
 }
 
-// formal: no decision — Enter the admission scope only when there is one.
+// formal: blocked — Enter the admission scope only when there is one. | tokio task local | Both paths name the quarantined session. | transaction_terminal::a_cancelled_terminal_guard_replaces_only_the_uncovered_session
 async fn run_quarantined_boxed<T>(
     scope: QuarantineScope,
     attempt: std::pin::Pin<Box<impl Future<Output = T>>>,
@@ -290,7 +277,7 @@ impl QuarantinedSession {
         Self::with_admission(session, epoch, slot, None)
     }
 
-    // formal: no decision — Move the admissions into the single cleanup owner.
+    // formal: blocked — Move the admissions into the single cleanup owner. | MongoDB driver and owned cleanup slot | The scope takes the session identity and the owner takes every permit. | transaction_terminal::dropping_an_armed_quarantine_ends_only_its_session
     pub fn with_admission(
         session: ClientSession,
         epoch: Arc<IsolatedClientEpoch>,
@@ -386,7 +373,7 @@ impl QuarantinedSession {
                 }
                 let result = tokio::time::timeout(
                     capacity.kill_deadline,
-                    capacity.run_kill(epoch.client(), &lsid),
+                    kill_session(epoch.client(), &lsid),
                 )
                 .await;
                 if let Some(timing) = &mut timing {
@@ -429,7 +416,7 @@ impl QuarantinedSession {
     }
 }
 
-// formal: no decision — Retire the epoch before freeing the slot.
+// formal: blocked — Keep the original session out of the active pool and retire its client epoch before releasing capacity and admissions. | MongoDB driver and tokio owned semaphore permit | Session retention and epoch retirement use the driver and runtime. | transaction_terminal::only_an_acknowledged_kill_keeps_the_client_epoch
 fn finish_ambiguous_kill(
     capacity: &QuarantineCapacity,
     epoch: Arc<IsolatedClientEpoch>,
@@ -466,7 +453,7 @@ fn finish_ambiguous_kill(
 }
 
 impl Drop for QuarantinedSession {
-    // formal: no decision — Start cleanup exactly when armed.
+    // formal: blocked — Start one quarantine cleanup on an armed drop and transfer every held permit. | Rust Drop, tokio task and MongoDB driver | The destructor transfers a driver session and task-owned permits. | transaction_terminal::dropping_an_armed_quarantine_ends_only_its_session
     fn drop(&mut self) {
         if !self.armed {
             return;

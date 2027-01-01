@@ -68,7 +68,7 @@ pub(super) fn first_permit_id(permits: &[HeldPermit]) -> Option<u64> {
 }
 
 /// Bounds the detached `killSessions` so a lost primary cannot pin the task.
-pub(super) const KILL_DEADLINE: Duration = Duration::from_secs(10);
+pub(super) const KILL_DEADLINE: Duration = Duration::from_nanos(super::terminal_rules::KILL_DEADLINE_NANOS);
 
 pub(super) struct AdmittedScope {
     session_id: Document,
@@ -112,9 +112,6 @@ tokio::task_local! {
     #[doc(hidden)]
     pub static TERMINAL_CLEANUP: Arc<Mutex<Vec<JoinHandle<()>>>>;
     pub(super) static ADMITTED_SESSION: AdmittedScope;
-    /// Tests hold a cleanup here; no production caller enters this scope.
-    #[doc(hidden)]
-    pub static PAUSE_CLEANUP: Arc<tokio::sync::Notify>;
 }
 
 // formal: core — Return the first permit number only for the admitted session. | tokio task local | The caller's task owns the admission scope. | transaction_terminal::terminal_rules::admitted_permit
@@ -152,20 +149,6 @@ pub fn session_has_mismatched_member_permit(session: &Document, member: &str) ->
         .unwrap_or(false)
 }
 
-/// Run a test's attempt under admissions that the test keeps.
-#[doc(hidden)]
-// formal: no decision — Enter the admission scope of the given members.
-pub async fn scope_permits_for_test<T>(
-    session_id: Document,
-    permits: &[impl SessionPermit],
-    attempt: impl Future<Output = T>,
-) -> T {
-    let permits = permits.iter().map(|permit| permit as &dyn SessionPermit);
-    ADMITTED_SESSION
-        .scope(AdmittedScope::describe(session_id, permits), attempt)
-        .await
-}
-
 /// An admitted attempt keeps its slot through session cleanup if its caller
 /// is cancelled during a transaction command, including commit and abort.
 pub struct AdmittedTransaction {
@@ -190,19 +173,6 @@ impl AdmittedTransaction {
             session_id: session.id().clone(),
             guard: KillOnDrop {
                 admitted: Some(session.admitted.get_or_init(Arc::default).clone()),
-                permits: held(permits),
-            },
-        }
-    }
-
-    /// Hold admissions for a session that its test owns separately.
-    #[doc(hidden)]
-    // formal: no decision — Hold every admission without a session guard.
-    pub fn with_permits_for_test(permits: Vec<impl SessionPermit>, session_id: Document) -> Self {
-        Self {
-            session_id,
-            guard: KillOnDrop {
-                admitted: None,
                 permits: held(permits),
             },
         }
@@ -272,7 +242,7 @@ pub fn run_admitted_until_settled<T, F: Future<Output = T>>(
     run_admitted_boxed(admission, Box::pin(make()), settled)
 }
 
-// formal: no decision — Release the admission exactly when the caller calls its result settled.
+// formal: blocked — Release the admission exactly when the caller calls its result settled. | tokio task local and Rust Drop | The task owns the scope and the guard transfers unsettled admissions. | transaction_terminal::settlement_controls_the_admission_lifetime
 async fn run_admitted_boxed<T>(
     admission: Option<AdmittedTransaction>,
     attempt: std::pin::Pin<Box<impl Future<Output = T>>>,
@@ -321,7 +291,7 @@ pub trait GuardedTerminal {
 
 #[allow(clippy::disallowed_methods)]
 impl GuardedTerminal for ClientSession {
-    // formal: no decision — Send the abort under the terminal guard and return its result.
+    // formal: blocked — Send the abort under the terminal guard and return its result. | MongoDB driver | A completed command disarms its replacement. | transaction_terminal::completed_terminal_commands_keep_the_original_session
     async fn abort_guarded(&mut self) -> Result<()> {
         let guard = TerminalSession::borrow(self).await?;
         // The driver's convenience abort suppresses some command failures.
@@ -334,7 +304,7 @@ impl GuardedTerminal for ClientSession {
         result
     }
 
-    // formal: no decision — Send the commit under the terminal guard and return its result.
+    // formal: blocked — Send the commit under the terminal guard and return its result. | MongoDB driver | A completed command disarms its replacement. | transaction_terminal::completed_terminal_commands_keep_the_original_session
     async fn commit_guarded(&mut self) -> Result<()> {
         let guard = TerminalSession::borrow(self).await?;
         let mut timing = CommandTiming::start("commit_transaction", Some(guard.session.id()));
@@ -488,7 +458,7 @@ impl<'a> TerminalSession<'a> {
 }
 
 impl Drop for TerminalSession<'_> {
-    // formal: no decision — End the original session when its command was dropped.
+    // formal: blocked — End the original session when its command was dropped. | Rust Drop and MongoDB session | Only a remaining spare replaces the cancelled session. | transaction_terminal::a_cancelled_terminal_guard_replaces_only_the_uncovered_session
     fn drop(&mut self) {
         if let Some(mut retained) = self.spare.take() {
             std::mem::swap(self.session, retained.as_mut());
@@ -515,7 +485,7 @@ impl KillOnDrop {
 }
 
 impl Drop for KillOnDrop {
-    // formal: no decision — Hand the admissions to the cleanup shared with the session.
+    // formal: blocked — Hand the admissions to the cleanup shared with the session. | Rust Drop and OnceLock | Only the armed guard hands over the vector. | transaction_terminal::one_cleanup_starts_after_both_owners_release
     fn drop(&mut self) {
         if let Some(admitted) = self.admitted.take() {
             let _ = admitted.permits.set(std::mem::take(&mut self.permits));
@@ -523,7 +493,7 @@ impl Drop for KillOnDrop {
     }
 }
 
-// formal: no decision — Hold the session and admissions until one bounded kill attempt ends.
+// formal: blocked — Send one bounded kill for the original session and hold its permits through the reply or deadline. | tokio runtime and MongoDB driver | The task owns the driver session through cleanup. | transaction_terminal::a_terminal_cleanup_ends_the_original_session_once
 fn spawn_session_kill(retained: Box<ClientSession>, permits: Vec<HeldPermit>) {
     let client = retained.client();
     let lsid = retained.id().clone();
@@ -532,12 +502,8 @@ fn spawn_session_kill(retained: Box<ClientSession>, permits: Vec<HeldPermit>) {
         tracing::warn!("cancelled transaction terminal command has no runtime to end its session");
         return;
     };
-    let pause = PAUSE_CLEANUP.try_with(Arc::clone).ok();
     let cleanup = runtime.spawn(
         async move {
-            if let Some(pause) = pause {
-                pause.notified().await;
-            }
             let mut timing = CommandTiming::start("kill_session", Some(&lsid));
             if let Some(timing) = &mut timing {
                 timing.set_permit(permit_id);
