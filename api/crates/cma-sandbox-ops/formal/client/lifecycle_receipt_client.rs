@@ -23,8 +23,9 @@ pub fn check_lifecycle_stored_status_rule() {
     let first = lifecycle_stored_status(100);
     let last = lifecycle_stored_status(999);
     let above = lifecycle_stored_status(1000);
-    assert(below.is_none() && first == Some(100u16)
-        && last == Some(999u16) && above.is_none()); // checks lifecycle_stored_status_rule with check_lifecycle_stored_status_rule in lifecycle_readiness::lifecycle_receipt_preserves_original_http_edges
+    let ghost exact = below.is_none() && first == Some(100u16)
+        && last == Some(999u16) && above.is_none();
+    assert(exact); // checks lifecycle_stored_status_rule with check_lifecycle_stored_status_rule in lifecycle_readiness::lifecycle_receipt_preserves_original_http_edges
 }
 
 pub fn check_lifecycle_preparation_lookup_rule() {
