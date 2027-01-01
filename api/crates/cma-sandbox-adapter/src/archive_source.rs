@@ -38,7 +38,7 @@ use read_policy::{
     ArchiveBufferRead, ArchiveReadAdvance, ArchiveReadStep,
 };
 pub use restore::RestoreTree;
-use tree_limits::archive_walk_budget_allowed;
+use tree_limits::{archive_entry_slot_available, archive_walk_budget_allowed};
 pub const CHUNK_BYTES: usize = 4 * 1024 * 1024;
 pub type Result<T> = std::result::Result<T, &'static str>;
 pub(super) const INVALID: &str = "archive source is unavailable, unsupported or changed";
