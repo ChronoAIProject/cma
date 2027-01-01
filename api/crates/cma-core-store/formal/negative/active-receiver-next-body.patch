@@ -1,0 +1,7 @@
+--- a/src/work_schema/active_receiver/rules.rs
++++ b/src/work_schema/active_receiver/rules.rs
+@@ -128,3 +128,3 @@
+ pub fn next_receiver_epoch(observed: u64) -> Option<u64> {
+-    observed.checked_add(1)
++    observed.checked_add(2)
+ }

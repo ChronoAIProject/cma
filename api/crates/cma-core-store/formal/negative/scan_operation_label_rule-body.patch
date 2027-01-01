@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/scan_telemetry/rules.rs
++++ b/src/agent_log_storage/scan_telemetry/rules.rs
+@@ -186,3 +186,3 @@
+         AgentOperation::Turn => (1, "turn"),
+-        AgentOperation::Stop => (2, "stop_agent"),
++        AgentOperation::Stop => (2, "delete_agent"),
+         AgentOperation::Restart => (3, "restart_agent"),

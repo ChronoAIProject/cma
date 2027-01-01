@@ -1,0 +1,7 @@
+--- a/src/work_schema/active_receiver_renewal/rules.rs
++++ b/src/work_schema/active_receiver_renewal/rules.rs
+@@ -69,3 +69,3 @@
+ ) -> bool {
+-    observed_epoch == epoch && observed_fence == fence && expiry > previous && expiry >= requested
++    observed_epoch == epoch && expiry > previous && expiry >= requested
+ }

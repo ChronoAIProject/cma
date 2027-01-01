@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_selection/rules.rs
++++ b/src/sandbox_storage/runtime_selection/rules.rs
+@@ -96,3 +96,3 @@
+ pub fn unmigrated_backend(initialized: bool, default: Backend) -> Backend {
+-    if initialized {
++    if !initialized {
+         default

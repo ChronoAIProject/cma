@@ -1,0 +1,7 @@
+--- a/src/work_claim_authority/rules.rs
++++ b/src/work_claim_authority/rules.rs
+@@ -9,3 +9,3 @@
+ pub fn held_work_fence(holder: &str, fence: u64) -> Option<i64> {
+-    if holder.is_empty() || fence == 0 || fence > i64::MAX as u64 {
++    if holder.is_empty() || fence > i64::MAX as u64 {
+         None

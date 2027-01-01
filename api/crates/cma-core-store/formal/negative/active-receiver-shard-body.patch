@@ -1,0 +1,7 @@
+--- a/src/work_schema/active_receiver/rules.rs
++++ b/src/work_schema/active_receiver/rules.rs
+@@ -63,3 +63,3 @@
+     match stored {
+-        Some(stored) => stored == expected as i64,
++        Some(stored) => stored >= expected as i64,
+         None => false,

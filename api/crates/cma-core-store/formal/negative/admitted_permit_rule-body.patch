@@ -1,0 +1,9 @@
+--- a/src/transaction_terminal/terminal_rules.rs
++++ b/src/transaction_terminal/terminal_rules.rs
+@@ -63,5 +63,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(found => ensures admitted_permit_rule(same_session, permit, found)))]
+ pub fn admitted_permit(same_session: bool, permit: Option<u64>) -> Option<u64> {
+-    if same_session {
++    if same_session || permit.is_some() {
+         permit
+     } else {

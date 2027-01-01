@@ -1,0 +1,6 @@
+--- a/src/child_writer_claims/rules.rs
++++ b/src/child_writer_claims/rules.rs
+@@ -116,3 +116,2 @@
+         && matches!(claim.status, AgentStatus::Starting)
+-        && claim.untouched
+         && matches!(

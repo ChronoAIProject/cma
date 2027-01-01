@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/schema/rules_spec.rs
++++ b/src/agent_log_segments/schema/rules_spec.rs
+@@ -174,3 +174,3 @@
+         IndexStep::Installed => exists|k: int| 0 <= k < installed.len()
+-            && #[trigger] index_related(installed, same, k) && matches.ensures((&installed[k],), true)
++            && #[trigger] index_related(installed, same, k)
+             && forall|i: int| 0 <= i < installed.len() && i != k ==> #[trigger] is_unrelated(installed, same, i),

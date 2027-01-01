@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/telemetry/rules_spec.rs
++++ b/src/agent_log_segments/telemetry/rules_spec.rs
+@@ -19,3 +19,3 @@
+         WorkResult::OtherRefusal => "refused"@,
+-        WorkResult::Driver => "driver"@,
++        WorkResult::Driver => outcome@,
+     }

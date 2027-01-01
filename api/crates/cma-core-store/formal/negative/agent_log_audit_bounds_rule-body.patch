@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/rules.rs
++++ b/src/agent_log_segments/audit/rules.rs
+@@ -163,3 +163,3 @@
+                 || seal.ordinal != prefix.next_ordinal
+-                || total != seal.prefix_bytes
++                || total > seal.prefix_bytes
+                 || !equal(seal.previous, checked)

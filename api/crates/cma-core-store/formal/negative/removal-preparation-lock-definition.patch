@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_preparation/rules_spec.rs
++++ b/src/workspace_removal_preparation/rules_spec.rs
+@@ -101,3 +101,3 @@
+     forall |row: StoredRemoval, observed: spec_fn(RemovalLockTerm) -> int|
+-        #[trigger] removal_selected(terms, row, observed) <==> {
++        #[trigger] removal_selected(terms, row, observed) ==> {
+             &&& cell_matches((row.cell)(RemovalLockTerm::Id), observed(RemovalLockTerm::Id))

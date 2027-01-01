@@ -1,0 +1,6 @@
+--- a/src/work_schema/envelope/rules_spec.rs
++++ b/src/work_schema/envelope/rules_spec.rs
+@@ -85,3 +85,2 @@
+     &&& (kept is None <==> stored is Other || (stored is Blank && !blank_allowed))
+-    &&& (kept matches Some(text) ==> (text <==> !(stored is Absent)))
+ }

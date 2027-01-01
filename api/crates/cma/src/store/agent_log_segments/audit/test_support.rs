@@ -1,7 +1,13 @@
 //! Test boundaries interrupt actual persistence between durable phases.
-use super::super::projection;
 use super::*;
+use crate::store::agent_log_segments::{corrupt, projection};
 use layer2_core::sandbox::AgentLogEvidenceChange;
+use mongodb::bson::{doc, Document};
+use shared::{
+    collect,
+    persistence::{self, require_complete_batch},
+    progress, Progress, Stage,
+};
 
 pub(in crate::store) async fn claim(
     client: &Client,
@@ -9,7 +15,7 @@ pub(in crate::store) async fn claim(
     agent: &str,
     audit: &str,
 ) -> Result<Document, SandboxStoreError> {
-    progress::claim(client, db, agent, audit, false)
+    progress::claim::<CmaReadPort>(client, db, agent, audit, false)
         .await?
         .document()
 }
@@ -24,7 +30,7 @@ pub(in crate::store) async fn collect(
     row: Document,
 ) -> Result<Document, SandboxStoreError> {
     let mut progress = decode(row)?;
-    collect::run(client, db, &mut progress).await?;
+    collect::run::<CmaReadPort>(client, db, &mut progress).await?;
     progress.document()
 }
 pub(in crate::store) async fn promote(
@@ -104,7 +110,6 @@ fn batches_bound_encoded_bytes_rows_and_replacement_growth() {
 
 #[test]
 fn batch_acknowledgment_requires_every_effect_and_no_embedded_write_error() {
-    use super::persistence::require_complete_batch;
     for reply in [doc! {"n":2_i32}, doc! {"n":2_i64,"writeErrors":[]}] {
         require_complete_batch(&reply, 2).unwrap();
     }

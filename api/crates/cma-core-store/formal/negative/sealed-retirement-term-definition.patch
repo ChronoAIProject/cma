@@ -1,0 +1,7 @@
+--- a/src/sealed_retirement_discovery/rules_spec.rs
++++ b/src/sealed_retirement_discovery/rules_spec.rs
+@@ -94,3 +94,3 @@
+             ||| term is OperatorIdIsLeaseId && field@ == "op_id"@
+-            ||| term is OperatorFenceIsLeaseFence && field@ == "op_fence"@
++            ||| term is OperatorFenceIsLeaseFence
+         },

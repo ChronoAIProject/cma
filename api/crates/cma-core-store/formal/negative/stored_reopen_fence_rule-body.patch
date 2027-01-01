@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_receipt/rules.rs
++++ b/src/sandbox_storage/reopen_receipt/rules.rs
+@@ -59,3 +59,3 @@
+         StoredFence::Absent => Ok(None),
+-        StoredFence::Long(value) if value > 0 => Ok(Some(value as u64)),
++        StoredFence::Long(value) if value > 1 => Ok(Some(value as u64)),
+         _ => Err(InvalidStoredFence),

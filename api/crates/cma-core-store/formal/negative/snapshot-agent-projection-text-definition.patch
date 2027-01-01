@@ -1,0 +1,7 @@
+--- a/src/snapshot_agent_projection/rules_spec.rs
++++ b/src/snapshot_agent_projection/rules_spec.rs
+@@ -13,3 +13,3 @@
+ ) -> bool {
+-    result <==> projection_text_prefix(expected, observed, 6)
++    result ==> projection_text_prefix(expected, observed, 6)
+ }
