@@ -119,7 +119,12 @@ async fn exercise(boundary: Boundary, first_message: Option<FirstMessageRecord>)
         before.work.ready_at = rfc3339_at(now);
         before.hydrate_operation_lease(None);
         store.seed_b5_claimed_start(&before).await;
-        let command = store.seed_b5_startup_command(&parent, &before).await;
+        // Admission compares the stored parent custody and Agent revision.
+        let stored_parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+        let stored_agent = store.get_agent(&before.id).await.unwrap().unwrap();
+        let command = store
+            .seed_b5_startup_command(&stored_parent, &stored_agent)
+            .await;
         child.conversation.first_message.clone_from(&first_message);
         let operation_fence = store.seed_b5_claimed_start(&child).await;
         startup = Some((command.receipt.envelope.command_id, operation_fence));
@@ -437,6 +442,10 @@ async fn seed_children(
     boundary: Boundary,
 ) -> (layer2_core::sandbox::Agent, Option<u64>) {
     let mut child = lifecycle_queue_tests::ready_agent(parent, at);
+    child.conversation.runtime_generation = parent
+        .runtime
+        .as_ref()
+        .and_then(|runtime| runtime.provision_generation);
     let workspace = lifecycle_recovery_tests::workspace_for(&child, at);
     store.create_workspace(workspace.clone()).await.unwrap();
     let count = if matches!(boundary, Boundary::NextPage) {

@@ -231,6 +231,10 @@ async fn runtime_loss_preserves_pause_revive_and_manual_update_intent_under_new_
                 sandbox.status = SandboxStatus::Paused;
                 sandbox.lifecycle.suspended_runtime = sandbox.runtime.take().map(Box::new);
                 sandbox.work.settle(BEFORE.into());
+                // The persisted pause releases the live generation before Revive binds its successor.
+                sandbox.revision += 1;
+                store.save_sandbox(revision, sandbox.clone()).await.unwrap();
+                revision = sandbox.revision;
                 let lease =
                     sandbox_operation(&sandbox, MajorOpKind::ReviveSandbox, "loss-revive", BEFORE);
                 sandbox.begin_revive(BEFORE.into(), lease.clone()).unwrap();

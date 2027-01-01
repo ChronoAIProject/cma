@@ -272,6 +272,36 @@ async fn worktree_recovery_concurrent_replay_retains_history_provenance_and_fail
         .save_agent(next.revision, deleted.clone())
         .await
         .unwrap();
+    // The generic save does not settle the numbered startup lease of the recovered Agent.
+    let startup = next.operation_lease().unwrap();
+    assert_eq!(startup.op_kind, MajorOpKind::StartAgent);
+    let mut session = store.client.start_session().await.unwrap();
+    start_transaction(&mut session).await.unwrap();
+    let row = store
+        .agents
+        .find_one(
+            doc! {"_id": deleted.id.as_str(), "revision": i64::try_from(deleted.revision).unwrap()},
+        )
+        .session(&mut session)
+        .await
+        .unwrap()
+        .unwrap();
+    let persisted = crate::store::agents::read_agent(&row).unwrap();
+    assert_eq!(persisted.operation_lease(), Some(startup));
+    crate::store::native_retirement_action::record_agent_retirement_settlement(
+        &store,
+        &mut session,
+        &deleted,
+        row.get_document("op_lease").unwrap(),
+        startup.op_fence,
+    )
+    .await
+    .unwrap();
+    session.commit_transaction().await.unwrap();
+    assert_eq!(
+        store.get_agent(&deleted.id).await.unwrap().as_ref(),
+        Some(&deleted)
+    );
     store
         .workspaces
         .update_one(
