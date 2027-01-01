@@ -5,6 +5,7 @@
 macro_rules! hosted_runtime_routing_provider {
     () => {
 use super::*;
+use cma_sandbox_adapter::runtime_route_policy::{home_route, native_runtime_handle, journaled_create_route, HomeRoute, CreateRoute};
 
 /// Persistence port for the provider chosen before a runtime creation request.
 #[async_trait::async_trait]
@@ -39,8 +40,7 @@ impl RuntimeBackends {
     ) -> Result<()> {
         self.require_home_routes(home)?;
         if let Some(routes) = &self.home_routes {
-            if routes.is_native(home)? != matches!(cma_sandbox_adapter::runtime_routing_backend_ingress::admitted_runtime_route(true, handle.0.as_bytes()), cma_sandbox_adapter::runtime_routing_backend_ingress::AdmittedRuntimeRoute::AgentSandbox)
-                && !(home.scope.is_none() && routes.shares_legacy_authority())
+            if !home_route_matches(routes, routes.is_native(home)?, native_runtime_handle(handle.0.as_bytes()), home.scope.is_some())
             {
                 return Err(AdapterError::Rejected(
                     "retained runtime conflicts with its recorded home authority".into(),
@@ -87,10 +87,9 @@ impl RuntimeBackends {
     ) -> Result<&dyn HostedBackend> {
         let selected = self.allocation_provider(request).await?;
         let backend = self.select(selected)?;
-        if crate::create_allocation::ALLOCATION_DISPATCH
-            .try_with(|_| ())
-            .is_ok()
-            && !backend.supports_journaled_create(request).await?
+        let guarded = crate::create_allocation::ALLOCATION_DISPATCH.try_with(|_| ()).is_ok();
+        if journaled_create_route(guarded, None) == CreateRoute::ObserveJournalSupport
+            && journaled_create_route(guarded, Some(backend.supports_journaled_create(request).await?)) != CreateRoute::Allowed
         {
             return Err(AdapterError::Rejected(
                 "recorded runtime route does not support journaled Create".into(),
@@ -100,7 +99,17 @@ impl RuntimeBackends {
     }
 
     pub(super) fn for_handle(&self, handle: &RuntimeHandle) -> Result<&dyn HostedBackend> {
-        self.select(matches!(cma_sandbox_adapter::runtime_routing_backend_ingress::admitted_runtime_route(true, handle.0.as_bytes()), cma_sandbox_adapter::runtime_routing_backend_ingress::AdmittedRuntimeRoute::AgentSandbox))
+        self.select(native_runtime_handle(handle.0.as_bytes()))
+    }
+}
+pub(super) fn home_route_matches(
+    routes: &crate::RoutedHomeVolumes, home_native: bool, runtime_native: bool, scoped: bool,
+) -> bool {
+    match home_route(home_native, runtime_native, scoped, None) {
+        HomeRoute::Allowed => true,
+        HomeRoute::Refused => false,
+        HomeRoute::ObserveLegacy =>
+            home_route(home_native, runtime_native, scoped, Some(routes.shares_legacy_authority())) == HomeRoute::Allowed,
     }
 }
     };

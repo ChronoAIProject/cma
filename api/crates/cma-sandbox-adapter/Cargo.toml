@@ -1318,6 +1318,47 @@ items = [
     "deployment_metadata_policy::metadata_generation",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve the recorded Hosted provider, Home authority and effect read order."
+items = [
+    "runtime_route_policy",
+    "runtime_route_policy::native_runtime_handle",
+    "runtime_route_policy::home_route",
+    "runtime_route_policy::batch_provider_routes",
+    "runtime_route_policy::binding_headroom",
+    "runtime_route_policy::journaled_create_route",
+    "runtime_route_policy::funding_route",
+    "runtime_route_policy::provider_existence",
+    "runtime_route_policy::runtime_existence",
+    "runtime_route_policy::HomeRoute",
+    "runtime_route_policy::HomeRoute::Allowed",
+    "runtime_route_policy::HomeRoute::ObserveLegacy",
+    "runtime_route_policy::HomeRoute::Refused",
+    "runtime_route_policy::CreateRoute",
+    "runtime_route_policy::CreateRoute::Allowed",
+    "runtime_route_policy::CreateRoute::ObserveJournalSupport",
+    "runtime_route_policy::CreateRoute::Refused",
+    "runtime_route_policy::FundingRoute",
+    "runtime_route_policy::FundingRoute::NoDeadline",
+    "runtime_route_policy::FundingRoute::Existing",
+    "runtime_route_policy::FundingRoute::Existing::0",
+    "runtime_route_policy::FundingRoute::Allocate",
+    "runtime_route_policy::ProviderExistence",
+    "runtime_route_policy::ProviderExistence::Unconfigured",
+    "runtime_route_policy::ProviderExistence::Pending",
+    "runtime_route_policy::ProviderExistence::Observed",
+    "runtime_route_policy::ProviderExistence::Observed::0",
+    "runtime_route_policy::ExistencePlan",
+    "runtime_route_policy::ExistencePlan::Unsupported",
+    "runtime_route_policy::ExistencePlan::ObserveNative",
+    "runtime_route_policy::ExistencePlan::ObserveLegacy",
+    "runtime_route_policy::ExistencePlan::Found",
+    "runtime_route_policy::ExistencePlan::Absent",
+    "runtime_route_policy::ExistencePlan::ReturnNativeError",
+    "runtime_route_policy::ExistencePlan::ReturnLegacyError",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep neutral adapter contracts, provider transport, request extensions, retry middleware and runtime execution with their owners. Return fixed labels so diagnostics carry no raw scheduler text."

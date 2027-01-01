@@ -146,3 +146,4 @@ pub mod control_correlation_policy;
 pub mod deployment_route_policy;
 pub mod retained_deployment_policy;
 pub mod deployment_metadata_policy;
+pub mod runtime_route_policy;

@@ -1,0 +1,7 @@
+--- a/src/hosted/runtime_route_policy_spec.rs
++++ b/src/hosted/runtime_route_policy_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn native_runtime_handle_rule(handle: Seq<u8>, native: bool) -> bool {
+-    native <==> native_runtime_prefix(handle)
++    native ==> native_runtime_prefix(handle)
+ }

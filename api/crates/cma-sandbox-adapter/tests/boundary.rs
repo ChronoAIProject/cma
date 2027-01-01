@@ -1157,3 +1157,6 @@ mod retained_deployment_policy;
 
 #[path = "boundary/deployment_metadata_policy.rs"]
 mod deployment_metadata_policy;
+
+#[path = "boundary/runtime_route_policy.rs"]
+mod runtime_route_policy;

@@ -1,0 +1,7 @@
+--- a/src/hosted/runtime_route_policy.rs
++++ b/src/hosted/runtime_route_policy.rs
+@@ -62,3 +62,3 @@
+ pub fn binding_headroom(previous: usize, observed: usize) -> usize {
+-    previous.min(observed)
++    previous.max(observed)
+ }

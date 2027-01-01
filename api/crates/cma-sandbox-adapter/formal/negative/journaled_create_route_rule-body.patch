@@ -1,0 +1,7 @@
+--- a/src/hosted/runtime_route_policy.rs
++++ b/src/hosted/runtime_route_policy.rs
+@@ -79,3 +79,3 @@
+     match support {
+-        None => CreateRoute::ObserveJournalSupport,
++        None => CreateRoute::Allowed,
+         Some(true) => CreateRoute::Allowed,

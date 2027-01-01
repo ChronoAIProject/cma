@@ -1,0 +1,7 @@
+--- a/src/hosted/runtime_route_policy.rs
++++ b/src/hosted/runtime_route_policy.rs
+@@ -28,3 +28,3 @@
+     if scoped {
+-        return HomeRoute::Refused;
++        return HomeRoute::Allowed;
+     }

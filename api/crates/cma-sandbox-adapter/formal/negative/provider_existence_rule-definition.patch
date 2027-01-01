@@ -1,0 +1,7 @@
+--- a/src/hosted/runtime_route_policy_spec.rs
++++ b/src/hosted/runtime_route_policy_spec.rs
+@@ -35,3 +35,3 @@
+         Some(result) => observed is Observed && observed->Observed_0 == result,
+-        None => if configured { observed is Pending } else { observed is Unconfigured },
++        None => if configured { observed is Pending || observed is Unconfigured } else { observed is Unconfigured },
+     }

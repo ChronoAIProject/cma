@@ -1,0 +1,7 @@
+--- a/src/hosted/runtime_route_policy_spec.rs
++++ b/src/hosted/runtime_route_policy_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn binding_headroom_rule(previous: usize, observed: usize, result: usize) -> bool {
+-    result <= previous && result <= observed && (result == previous || result == observed)
++    result == previous || result == observed
+ }

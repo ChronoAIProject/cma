@@ -246,3 +246,4 @@ pub use hosted::control_correlation_policy as hosted_control_correlation_policy;
 pub use hosted::deployment_route_policy;
 pub use hosted::retained_deployment_policy;
 pub use hosted::deployment_metadata_policy;
+pub use hosted::runtime_route_policy;

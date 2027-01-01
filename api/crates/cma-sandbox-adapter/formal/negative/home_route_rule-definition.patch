@@ -1,0 +1,9 @@
+--- a/src/hosted/runtime_route_policy_spec.rs
++++ b/src/hosted/runtime_route_policy_spec.rs
+@@ -9,4 +9,4 @@
+     let mismatch = home_native != runtime_native;
+-    &&& (route == HomeRoute::Allowed <==> !mismatch || (!scoped && legacy == Some(true)))
+-    &&& (route == HomeRoute::ObserveLegacy <==> mismatch && !scoped && legacy is None)
++    &&& (route == HomeRoute::Allowed ==> !mismatch || (!scoped && (legacy == Some(true) || legacy is None)))
++    &&& (route == HomeRoute::ObserveLegacy ==> mismatch && !scoped && legacy is None)
+     &&& (route == HomeRoute::Refused <==> mismatch && (scoped || legacy == Some(false)))
