@@ -2053,6 +2053,7 @@ items = [
     "management_inventory_policy::PoolInventoryRow::Skip",
     "management_inventory_policy::PoolInventoryRow::Skip::0",
     "management_inventory_policy::pool_inventory_row",
+    "management_inventory_policy::pool_inventory_prepared",
 ]
 
 [[package.metadata.cma.does]]

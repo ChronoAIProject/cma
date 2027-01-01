@@ -45,4 +45,10 @@ pub fn pool_inventory_preserves_include_skip_and_provider_payloads() {
     assert(included == Ok(PoolInventoryRow::Include(8)) && skipped == Ok(PoolInventoryRow::Skip(17)) && provider == Err(429)); // checks pool_inventory_row_rule with pool_management_inventory::pool_inventory_preserves_include_skip_and_provider_payloads in pool_management_inventory::inventory_discovery_preserves_skip_and_provider_order
 }
 
+pub fn pool_inventory_preparation_keeps_the_rendered_tuple_or_original_error() {
+    let prepared = pool_inventory_prepared::<(u32, u32), u32, u32>(Ok((4, 9)));
+    let invalid = pool_inventory_prepared::<(u32, u32), u32, u32>(Err(12));
+    assert(prepared == Ok((4, 9)) && invalid == Err(PoolInventoryRow::Invalid(12))); // checks pool_inventory_prepared_rule with pool_management_inventory::pool_inventory_preparation_keeps_the_rendered_tuple_or_original_error in pool_management_inventory::inventory_discovery_preserves_skip_and_provider_order
+}
+
 }

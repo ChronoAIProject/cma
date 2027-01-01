@@ -57,4 +57,14 @@ pub open spec fn pool_inventory_row_rule<S, E, P>(
     }
 }
 
+pub open spec fn pool_inventory_prepared_rule<T, S, E>(
+    prepared: Result<T, E>,
+    result: Result<T, PoolInventoryRow<S, E>>,
+) -> bool {
+    match prepared {
+        Ok(definition) => result == Ok(definition),
+        Err(error) => result == Err(PoolInventoryRow::Invalid(error)),
+    }
+}
+
 }

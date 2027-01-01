@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_inventory_policy.rs
++++ b/src/agent_sandbox/pool/management_inventory_policy.rs
+@@ -81,3 +81,3 @@
+         Ok(definition) => Ok(definition),
+-        Err(error) => Err(PoolInventoryRow::Invalid(error)),
++        Err(error) => Err(PoolInventoryRow::Skip(error)),
+     }

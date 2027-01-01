@@ -72,3 +72,13 @@ pub fn pool_inventory_row<S, E, P>(
         Err(error) => Err(error),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_inventory_prepared_rule(prepared, result)))]
+pub fn pool_inventory_prepared<T, S, E>(
+    prepared: Result<T, E>,
+) -> Result<T, PoolInventoryRow<S, E>> {
+    match prepared {
+        Ok(definition) => Ok(definition),
+        Err(error) => Err(PoolInventoryRow::Invalid(error)),
+    }
+}

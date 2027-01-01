@@ -216,6 +216,7 @@ async fn inventory_discovery_preserves_skip_and_provider_order() {
         ("terminating", 200u16, &[][..]),
         ("invalid", 200, &["prepare"][..]),
         ("provider", 500, &["prepare", "get"][..]),
+        ("provider_404", 404, &["prepare", "get"][..]),
         ("absent", 404, &["prepare", "get", "verify"][..]),
         ("unhealthy", 200, &["prepare", "get", "verify"][..]),
         ("include", 200, &["prepare", "get", "verify"][..]),
@@ -234,8 +235,13 @@ async fn inventory_discovery_preserves_skip_and_provider_order() {
                     json!({"apiVersion":"agents.x-k8s.io/v1alpha1","kind":"SandboxTemplate",
                         "metadata":{"name":"template","uid":"observed-template"}})
                 } else {
+                    let reason = if case == "absent" {
+                        "NotFound"
+                    } else {
+                        "unavailable"
+                    };
                     json!({"apiVersion":"v1","kind":"Status","status":"Failure","code":code,
-                        "reason":"unavailable","message":"original provider refusal"})
+                        "reason":reason,"message":"original provider refusal"})
                 };
                 Ok::<_, Infallible>(
                     Response::builder()
@@ -292,9 +298,9 @@ async fn inventory_discovery_preserves_skip_and_provider_order() {
                 result,
                 Ok(PoolInventoryRow::Invalid("original render refusal"))
             )),
-            "provider" => assert!(matches!(
+            "provider" | "provider_404" => assert!(matches!(
                 result,
-                Err(kube::Error::Api(ref error)) if error.code == 500
+                Err(kube::Error::Api(ref error)) if error.code == code
                     && error.message == "original provider refusal"
             )),
             "absent" => assert!(matches!(

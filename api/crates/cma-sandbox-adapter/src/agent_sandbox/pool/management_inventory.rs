@@ -14,7 +14,7 @@ use super::{
         InventoryPageError,
     },
     management_inventory_policy::{
-        pool_inventory_next_page, pool_inventory_reads_definition,
+        pool_inventory_next_page, pool_inventory_prepared, pool_inventory_reads_definition,
         pool_inventory_register_identity, pool_inventory_row, PoolInventoryRow,
     },
     OWNER_LABEL,
@@ -98,9 +98,9 @@ pub async fn discover_pool_inventory_row<C, S, E>(
     if !pool_inventory_reads_definition(pool.metadata.deletion_timestamp.is_some()) {
         return Ok(PoolInventoryRow::Terminating);
     }
-    let (config, desired) = match prepare(pool) {
+    let (config, desired) = match pool_inventory_prepared(prepare(pool)) {
         Ok(prepared) => prepared,
-        Err(error) => return Ok(PoolInventoryRow::Invalid(error)),
+        Err(row) => return Ok(row),
     };
     let observed = templates
         .get_opt(&desired.name_any())
