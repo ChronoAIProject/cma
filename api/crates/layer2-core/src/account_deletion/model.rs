@@ -35,6 +35,13 @@ pub struct AccountDeletion {
     pub event_seq: u64,
     pub steps: Vec<StepProgress>,
 }
+
+pub enum BlockedRecheckUpdate {
+    Unchanged,
+    Deferred,
+    Rearmed(ErasureEvent),
+}
+
 impl AccountDeletion {
     pub fn request(
         id: AccountDeletionId,
@@ -208,6 +215,45 @@ impl AccountDeletion {
         self.block = Some(reason);
         self.work.lease = None;
         Ok(event)
+    }
+
+    // formal: core — Project the current receipt and its audit time into the same recheck rule used at commit. | recheck::blocked_recheck
+    pub fn blocked_recheck(
+        &self,
+        blocked_at: &str,
+        at: &str,
+        retirement: RetirementObservation,
+    ) -> Result<BlockedRecheck<'_>, AccountDeletionError> {
+        Ok(blocked_recheck(
+            self.block.as_ref(),
+            self.status == AccountDeletionStatus::Blocked,
+            self.work.lease.is_none(),
+            seconds_from_rfc3339(blocked_at),
+            seconds_from_rfc3339(&self.work.ready_at),
+            seconds_from_rfc3339(at).ok_or(AccountDeletionError::Invalid)?,
+            retirement,
+        ))
+    }
+
+    // formal: core — Apply the chosen same-step transition or leave the receipt unchanged. | recheck::blocked_recheck
+    pub fn apply_blocked_recheck(
+        &mut self,
+        blocked_at: &str,
+        at: &str,
+        retirement: RetirementObservation,
+    ) -> Result<BlockedRecheckUpdate, AccountDeletionError> {
+        match self.blocked_recheck(blocked_at, at, retirement)? {
+            BlockedRecheck::Rearm => self.rearm(at).map(BlockedRecheckUpdate::Rearmed),
+            BlockedRecheck::Defer => {
+                let ready_at = later(at, Duration::from_secs(BLOCKED_RECHECK_SECONDS))?;
+                self.revise()?;
+                self.work.ready_at = ready_at;
+                Ok(BlockedRecheckUpdate::Deferred)
+            }
+            BlockedRecheck::KeepBlocked | BlockedRecheck::ObserveRetirement(_) => {
+                Ok(BlockedRecheckUpdate::Unchanged)
+            }
+        }
     }
     pub fn rearm(&mut self, at: &str) -> Result<ErasureEvent, AccountDeletionError> {
         if self.status != AccountDeletionStatus::Blocked {

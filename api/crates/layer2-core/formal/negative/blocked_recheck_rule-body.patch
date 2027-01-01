@@ -1,0 +1,11 @@
+--- a/src/account_deletion/recheck.rs
++++ b/src/account_deletion/recheck.rs
+@@ -105,7 +105,7 @@
+     if !blocked
+         || !unleased
+         || now < ready_at
+-        || !matches!(now.checked_sub(blocked_at), Some(age) if age >= BLOCKED_RECHECK_SECONDS)
++        || !matches!(now.checked_sub(blocked_at), Some(age) if age >= BLOCKED_RECHECK_SECONDS - 1)
+     {
+         return BlockedRecheck::KeepBlocked;
+     }

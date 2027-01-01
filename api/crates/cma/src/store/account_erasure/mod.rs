@@ -15,6 +15,7 @@ mod drain_qualification;
 mod erase_guild_shares;
 pub(in crate::store) mod erase_source_log;
 pub(crate) mod executor;
+pub(in crate::store) use executor::recheck_records_checkpoint;
 mod guards;
 mod identity_activity;
 mod identity_refs;
@@ -258,6 +259,19 @@ pub(crate) struct DrainReceipt {
     pub qualified_ms: i64,
 }
 impl Cursor {
+    /// Restart the scan and drain while keeping the retained cohort evidence.
+    pub(crate) fn restart_for_recheck(&mut self) {
+        self.operation = 0;
+        self.after = None;
+        self.selector = None;
+        self.billing_after = None;
+        self.billing_checked = false;
+        self.indexes_ready = false;
+        self.retained_profiles = None;
+        self.profile_discovery = None;
+        self.restart_drain();
+    }
+
     /// The drain this cursor completed, once the barrier is passed.
     pub(crate) fn drain_receipt(&self) -> Option<DrainReceipt> {
         if !self.drain_complete {

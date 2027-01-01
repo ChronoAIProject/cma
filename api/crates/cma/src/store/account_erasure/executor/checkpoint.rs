@@ -60,6 +60,18 @@ impl Checkpoint {
     }
 }
 
+/// Start a fresh records scan while retaining all acknowledged work and identities.
+pub(in crate::store) fn recheck_records_checkpoint(
+    encoded: &str,
+) -> Result<ErasureCheckpoint, layer2_core::account_deletion::AccountDeletionError> {
+    let mut checkpoint = Checkpoint::decode(encoded)
+        .ok_or(layer2_core::account_deletion::AccountDeletionError::Invalid)?;
+    checkpoint.cursor.restart_for_recheck();
+    checkpoint.qualification = None;
+    checkpoint.drain = None;
+    Ok(checkpoint.encode())
+}
+
 /// The last checkpoint committed before this claim. Its receipt revision must
 /// precede the claimed one: the claim itself is a later receipt write.
 pub(super) async fn load(
