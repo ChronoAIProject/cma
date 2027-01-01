@@ -118,3 +118,38 @@ pub fn lifecycle_public_owned_allocation<'a>(
         None => LifecyclePublicOwnedAllocation::Absent,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LifecyclePublicRetryRoute {
+    MissingTask,
+    UseExisting,
+    RecoverOwned,
+}
+
+// Rule — A recorded task message is necessary. Prefer its existing Sandbox before trying to recover an owned allocation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_public_retry_route_rule(message, sandbox, result)))]
+pub fn lifecycle_public_retry_route(
+    message: Option<&str>,
+    sandbox: Option<&str>,
+) -> LifecyclePublicRetryRoute {
+    match (message, sandbox) {
+        (None, _) => LifecyclePublicRetryRoute::MissingTask,
+        (Some(_), Some(_)) => LifecyclePublicRetryRoute::UseExisting,
+        (Some(_), None) => LifecyclePublicRetryRoute::RecoverOwned,
+    }
+}
+
+// Rule — Apply the original validated URL and commit only to an existing repository.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_public_pin_application_rule(pin, archive_available, repository_present, result)))]
+pub fn lifecycle_public_pin_application<'a>(
+    pin: LifecyclePublicPin<'a>,
+    archive_available: bool,
+    repository_present: bool,
+) -> Option<LifecyclePublicPin<'a>> {
+    if archive_available && repository_present {
+        Some(pin)
+    } else {
+        None
+    }
+}

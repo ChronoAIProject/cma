@@ -814,3 +814,372 @@ fn public_preflight_retains_exactly_one_owned_allocation_across_pages() {
         Found("sbx_previous")
     );
 }
+
+#[tokio::test]
+async fn public_preflight_reads_owner_pages_until_end_or_duplicate() {
+    use cma_sandbox_ops::lifecycle_public_repository::public_repository_allocation;
+    use cma_sandbox_ops::lifecycle_public_repository_rules::LifecyclePublicOwnedSandbox;
+
+    let matching = ("owned", Some("operation"));
+    let unrelated = ("foreign", Some("other"));
+    let manual = ("manual", None);
+    for (second, expected) in [
+        (Ok(unrelated), Ok(Some("owned".to_owned()))),
+        (Ok(matching), Err("duplicate")),
+        (Err("store"), Err("store")),
+    ] {
+        let mut calls = Vec::new();
+        let selection = public_repository_allocation(
+            "operation",
+            "duplicate",
+            async |cursor: Option<String>| {
+                calls.push(cursor.clone());
+                match cursor.as_deref() {
+                    None => Ok((vec![manual, matching], Some("page2".into()))),
+                    Some("page2") => Ok((vec![second?], Some("last".into()))),
+                    Some("last") => Ok((vec![unrelated], None)),
+                    _ => panic!("unexpected cursor {cursor:?}"),
+                }
+            },
+            |row: &(&str, Option<&str>)| LifecyclePublicOwnedSandbox {
+                id: row.0,
+                lifecycle_operation: row.1,
+            },
+        )
+        .await;
+        assert_eq!(selection, expected);
+        let mut expected_calls = vec![None, Some("page2".into())];
+        if expected.is_ok() {
+            expected_calls.push(Some("last".into()));
+        }
+        assert_eq!(calls, expected_calls);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn public_retry_waits_or_marks_before_applying_the_original_pin() {
+    use cma_sandbox_ops::lifecycle_public_repository::{
+        public_repository_retry, LifecyclePublicRequest, LifecyclePublicRetry::*,
+    };
+    use cma_sandbox_ops::lifecycle_public_repository_rules::LifecyclePublicPin;
+    use std::{cell::RefCell, future, time::Duration};
+
+    fn raw_pin<'a>(value: &'a (&'static str, &'static str)) -> LifecyclePublicPin<'a> {
+        LifecyclePublicPin {
+            url: value.0,
+            commit: value.1,
+        }
+    }
+
+    let cases = [
+        (
+            None,
+            Some("sandbox"),
+            Ok(None),
+            true,
+            Some(Ok(("url", "commit"))),
+            Ok(MissingTask),
+            &[][..],
+        ),
+        (
+            Some("task"),
+            Some("sandbox"),
+            Ok(None),
+            true,
+            Some(Ok(("url", "commit"))),
+            Ok(Apply(None)),
+            &[][..],
+        ),
+        (
+            Some("task"),
+            None,
+            Ok(Some("recovered")),
+            false,
+            None,
+            Ok(Apply(Some("recovered".into()))),
+            &["recover", "mark"][..],
+        ),
+        (
+            Some("task"),
+            None,
+            Ok(Some("refused")),
+            false,
+            None,
+            Err("mark refused"),
+            &["recover", "mark"][..],
+        ),
+        (
+            Some("task"),
+            None,
+            Err("store"),
+            true,
+            None,
+            Err("store"),
+            &["recover"][..],
+        ),
+        (
+            Some("task"),
+            None,
+            Ok(None),
+            false,
+            None,
+            Ok(Wait),
+            &["recover", "enabled"][..],
+        ),
+        (
+            Some("task"),
+            None,
+            Ok(None),
+            true,
+            Some(Ok(("url", "commit"))),
+            Ok(Apply(None)),
+            &["recover", "enabled", "resolve"][..],
+        ),
+        (
+            Some("task"),
+            None,
+            Ok(None),
+            true,
+            Some(Ok(("url", "wrong"))),
+            Ok(Wait),
+            &["recover", "enabled", "resolve"][..],
+        ),
+        (
+            Some("task"),
+            None,
+            Ok(None),
+            true,
+            Some(Ok(("other", "commit"))),
+            Ok(Wait),
+            &["recover", "enabled", "resolve"][..],
+        ),
+        (
+            Some("task"),
+            None,
+            Ok(None),
+            true,
+            Some(Err("provider")),
+            Ok(Wait),
+            &["recover", "enabled", "resolve"][..],
+        ),
+        (
+            Some("task"),
+            None,
+            Ok(None),
+            true,
+            None,
+            Ok(Wait),
+            &["recover", "enabled", "resolve"][..],
+        ),
+    ];
+    for (task, sandbox, recovered, enabled, observed, wanted, order) in cases {
+        let calls = RefCell::new(Vec::new());
+        let before = tokio::time::Instant::now();
+        let got = public_repository_retry(
+            LifecyclePublicRequest { task, sandbox },
+            LifecyclePublicPin {
+                url: "url",
+                commit: "commit",
+            },
+            async || {
+                calls.borrow_mut().push("recover");
+                recovered.map(|id| id.map(str::to_owned))
+            },
+            async |id: &str| {
+                assert_eq!(Some(id), recovered.unwrap());
+                calls.borrow_mut().push("mark");
+                if id == "refused" {
+                    Err("mark refused")
+                } else {
+                    Ok(())
+                }
+            },
+            || {
+                calls.borrow_mut().push("enabled");
+                enabled
+            },
+            || async {
+                calls.borrow_mut().push("resolve");
+                match observed {
+                    Some(reply) => reply,
+                    None => future::pending().await,
+                }
+            },
+            raw_pin,
+        )
+        .await;
+        assert_eq!(got, wanted);
+        assert_eq!(calls.into_inner(), order);
+        if order.last() == Some(&"resolve") && observed.is_none() {
+            assert_eq!(before.elapsed(), Duration::from_secs(30));
+        } else {
+            assert!(before.elapsed().is_zero());
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn public_initial_persists_only_the_confirmed_snapshot() {
+    use cma_sandbox_ops::lifecycle_public_repository::{
+        public_repository_initial, LifecyclePublicRequest,
+    };
+    use std::{cell::RefCell, future, time::Duration};
+
+    let exact = ("confirmed URL", "confirmed commit");
+    let original = "original repository and requested reference";
+    let cases = [
+        (
+            None,
+            None,
+            true,
+            Some(&original),
+            Some(Ok(exact)),
+            true,
+            Ok(()),
+            Ok(None),
+            &[][..],
+        ),
+        (
+            Some("task"),
+            Some("existing"),
+            true,
+            Some(&original),
+            Some(Ok(exact)),
+            true,
+            Ok(()),
+            Ok(None),
+            &[][..],
+        ),
+        (
+            Some("task"),
+            None,
+            false,
+            Some(&original),
+            Some(Ok(exact)),
+            true,
+            Ok(()),
+            Ok(None),
+            &[][..],
+        ),
+        (
+            Some("task"),
+            None,
+            true,
+            None,
+            Some(Ok(exact)),
+            true,
+            Ok(()),
+            Err("no repository"),
+            &[][..],
+        ),
+        (
+            Some("task"),
+            None,
+            true,
+            Some(&original),
+            Some(Err("resolve")),
+            true,
+            Ok(()),
+            Ok(None),
+            &["resolve"][..],
+        ),
+        (
+            Some("task"),
+            None,
+            true,
+            Some(&original),
+            None,
+            true,
+            Ok(()),
+            Ok(None),
+            &["resolve"][..],
+        ),
+        (
+            Some("task"),
+            None,
+            true,
+            Some(&original),
+            Some(Ok(exact)),
+            false,
+            Ok(()),
+            Ok(None),
+            &["resolve", "archive"][..],
+        ),
+        (
+            Some("task"),
+            None,
+            true,
+            Some(&original),
+            Some(Ok(exact)),
+            true,
+            Err("pin refused"),
+            Err("pin refused"),
+            &["resolve", "archive", "persist"][..],
+        ),
+        (
+            Some("task"),
+            None,
+            true,
+            Some(&original),
+            Some(Ok(exact)),
+            true,
+            Ok(()),
+            Ok(Some(exact)),
+            &["resolve", "archive", "persist"][..],
+        ),
+    ];
+    for (task, sandbox, enabled, repository, observed, archive_valid, saved, wanted, order) in cases
+    {
+        let calls = RefCell::new(Vec::new());
+        let before = tokio::time::Instant::now();
+        let got = public_repository_initial(
+            LifecyclePublicRequest { task, sandbox },
+            enabled,
+            repository,
+            "no repository",
+            |request: &&str| {
+                assert_eq!(*request, original);
+                async {
+                    calls.borrow_mut().push("resolve");
+                    match observed {
+                        Some(reply) => reply,
+                        None => future::pending().await,
+                    }
+                }
+            },
+            |pin| {
+                assert_eq!(pin, exact);
+                calls.borrow_mut().push("archive");
+                archive_valid.then_some(pin)
+            },
+            async |pin: &(&str, &str)| {
+                assert_eq!(*pin, exact);
+                calls.borrow_mut().push("persist");
+                saved
+            },
+        )
+        .await;
+        assert_eq!(got, wanted);
+        assert_eq!(calls.into_inner(), order);
+        if observed.is_none() {
+            assert_eq!(before.elapsed(), Duration::from_secs(30));
+        } else {
+            assert!(before.elapsed().is_zero());
+        }
+    }
+}
+
+#[test]
+fn public_pin_application_uses_the_original_snapshot() {
+    use cma_sandbox_ops::lifecycle_public_repository_rules::{
+        lifecycle_public_pin_application, LifecyclePublicPin,
+    };
+    let pin = LifecyclePublicPin {
+        url: "url",
+        commit: "exact commit",
+    };
+    assert_eq!(lifecycle_public_pin_application(pin, true, true), Some(pin));
+    assert_eq!(lifecycle_public_pin_application(pin, true, false), None);
+    assert_eq!(lifecycle_public_pin_application(pin, false, true), None);
+    assert_eq!(lifecycle_public_pin_application(pin, false, false), None);
+}

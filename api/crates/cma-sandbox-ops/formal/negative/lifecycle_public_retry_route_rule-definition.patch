@@ -1,0 +1,7 @@
+--- a/src/lifecycle_public_repository_rules_spec.rs
++++ b/src/lifecycle_public_repository_rules_spec.rs
+@@ -68,3 +68,3 @@
+         LifecyclePublicRetryRoute::MissingTask => message.is_none(),
+-        LifecyclePublicRetryRoute::UseExisting => message.is_some() && sandbox.is_some(),
++        LifecyclePublicRetryRoute::UseExisting => message.is_some(),
+         LifecyclePublicRetryRoute::RecoverOwned => message.is_some() && sandbox.is_none(),

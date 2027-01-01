@@ -1,0 +1,7 @@
+--- a/src/lifecycle_public_repository_rules.rs
++++ b/src/lifecycle_public_repository_rules.rs
+@@ -149,3 +149,3 @@
+ ) -> Option<LifecyclePublicPin<'a>> {
+-    if archive_available && repository_present {
++    if archive_available || repository_present {
+         Some(pin)

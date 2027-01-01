@@ -60,4 +60,25 @@ pub open spec fn lifecycle_public_owned_allocation_rule(
     }
 }
 
+
+pub open spec fn lifecycle_public_retry_route_rule(
+    message: Option<&str>, sandbox: Option<&str>, result: LifecyclePublicRetryRoute,
+) -> bool {
+    match result {
+        LifecyclePublicRetryRoute::MissingTask => message.is_none(),
+        LifecyclePublicRetryRoute::UseExisting => message.is_some() && sandbox.is_some(),
+        LifecyclePublicRetryRoute::RecoverOwned => message.is_some() && sandbox.is_none(),
+    }
+}
+
+pub open spec fn lifecycle_public_pin_application_rule(
+    pin: LifecyclePublicPin, archive_available: bool, repository_present: bool,
+    result: Option<LifecyclePublicPin>,
+) -> bool {
+    if archive_available && repository_present {
+        result == Some(pin)
+    } else {
+        result.is_none()
+    }
+}
 }

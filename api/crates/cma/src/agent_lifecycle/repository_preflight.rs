@@ -5,16 +5,23 @@ use crate::trigger::{GitHubRepositoryCheck, GitHubScopeCheck, GITHUB_SERVICE};
 use layer1_public::rest::{
     AgentLifecycleRepository, GitHubRepositoryNeed, RepositoryAccessRefusal, RepositoryScopeRepair,
 };
-use layer2_core::profiles::authoring::AuthoringSourceError;
+use layer2_core::profiles::authoring::{
+    AuthoringSourceError, RepositoryRequest, RepositoryResolution,
+};
 use layer2_core::sandbox::{
     InitialServiceConnection, RepositoryCredentialRequirement, ServiceConnectionSelection,
 };
 
-use super::*;
+use cma_sandbox_ops::lifecycle_public_repository::{
+    public_repository_allocation, public_repository_initial, public_repository_retry,
+    LifecyclePublicRequest, LifecyclePublicRetry,
+};
+use cma_sandbox_ops::lifecycle_public_repository_rules::{
+    lifecycle_public_image_allocation, lifecycle_public_pin_application,
+    LifecyclePublicOwnedSandbox, LifecyclePublicPin,
+};
 
-mod public;
-#[cfg(test)]
-pub(super) use public::PublicRepositoryReadiness;
+use super::*;
 
 #[async_trait]
 pub(super) trait RepositoryReadiness: Send + Sync {
@@ -466,4 +473,240 @@ fn valid_commit(commit: &str) -> Result<String, AgentLifecycleProvisioningError>
         return Ok(commit.to_ascii_lowercase());
     }
     Err(AgentLifecycleProvisioningError::Unavailable)
+}
+
+#[cfg(test)]
+#[async_trait]
+pub(in crate::agent_lifecycle) trait PublicRepositoryReadiness:
+    Send + Sync
+{
+    async fn resolve(
+        &self,
+        request: &RepositoryRequest,
+    ) -> Result<RepositoryResolution, AuthoringSourceError>;
+}
+
+impl InlineAgentLifecycle {
+    pub(crate) fn with_public_repository_images(
+        self: Arc<Self>,
+        images: std::collections::BTreeSet<String>,
+        writer_enabled: bool,
+    ) -> Arc<Self> {
+        self.public_repository_writer
+            .set(writer_enabled)
+            .expect("public repository writer is configured once before use");
+        self.public_repository_images
+            .set(images)
+            .expect("public repository qualification is configured once before use");
+        self
+    }
+
+    #[cfg(test)]
+    pub(in crate::agent_lifecycle) fn with_public_repository_probe(
+        self: Arc<Self>,
+        probe: Arc<dyn PublicRepositoryReadiness>,
+    ) -> Arc<Self> {
+        assert!(self.public_repository_probe.set(probe).is_ok());
+        self
+    }
+
+    // formal: blocked — Bind the real provider and the lease's pin write before applying the prepared snapshot. | public GitHub provider and lifecycle Store | cma_sandbox_ops::lifecycle_public_repository::public_repository_initial | lifecycle_validation::public_initial_persists_only_the_confirmed_snapshot
+    async fn try_public_repository(
+        &self,
+        input: &mut ProvisionInput,
+    ) -> Result<bool, AgentLifecycleProvisioningError> {
+        let prepared = public_repository_initial(
+            LifecyclePublicRequest {
+                task: input.first_message.as_deref(),
+                sandbox: input.existing_sandbox_id.as_deref(),
+            },
+            self.public_repository_allocation_enabled(input),
+            input.request.repository.as_ref(),
+            AgentLifecycleProvisioningError::Unavailable,
+            |repository: &AgentLifecycleRepository| {
+                let request = RepositoryRequest {
+                    url: repository.url.clone(),
+                    reference: repository.reference.clone(),
+                };
+                async move { self.resolve_public_repository(&request).await }
+            },
+            |resolved: RepositoryResolution| {
+                layer3_adapter::public_repository_archive_url(&resolved.url, &resolved.commit_sha)?;
+                Some(PublicRepositoryPin {
+                    url: resolved.url,
+                    commit: resolved.commit_sha,
+                })
+            },
+            async |pin: &PublicRepositoryPin| {
+                self.operations
+                    .pin_public_repository(&input.lease, pin)
+                    .await
+                    .map_err(|_| AgentLifecycleProvisioningError::Unavailable)
+            },
+        )
+        .await?;
+        let Some(pin) = prepared else {
+            return Ok(false);
+        };
+        Self::apply_public_repository_pin(input, &pin)?;
+        Ok(true)
+    }
+
+    // formal: blocked — Use the original owner and lease for allocation recovery, marking and the access wait. | public GitHub provider and lifecycle Store | cma_sandbox_ops::lifecycle_public_repository::public_repository_retry | lifecycle_validation::public_retry_waits_or_marks_before_applying_the_original_pin
+    async fn preflight_public_repository(
+        &self,
+        caller: &Caller,
+        input: &mut ProvisionInput,
+        pin: &PublicRepositoryPin,
+    ) -> Result<(), AgentLifecycleProvisioningError> {
+        let retry = public_repository_retry(
+            LifecyclePublicRequest {
+                task: input.first_message.as_deref(),
+                sandbox: input.existing_sandbox_id.as_deref(),
+            },
+            LifecyclePublicPin {
+                url: &pin.url,
+                commit: &pin.commit,
+            },
+            async || {
+                self.public_repository_allocation(caller, &input.lease.id)
+                    .await
+            },
+            async |id: &str| {
+                self.operations
+                    .mark_sandbox(&input.lease, id)
+                    .await
+                    .map_err(|_| AgentLifecycleProvisioningError::Unavailable)
+            },
+            || self.public_repository_allocation_enabled(input),
+            || {
+                let request = RepositoryRequest {
+                    url: pin.url.clone(),
+                    reference: Some(pin.commit.clone()),
+                };
+                async move { self.resolve_public_repository(&request).await }
+            },
+            |resolved: &RepositoryResolution| LifecyclePublicPin {
+                url: &resolved.url,
+                commit: &resolved.commit_sha,
+            },
+        )
+        .await?;
+        match retry {
+            LifecyclePublicRetry::MissingTask => {
+                return Err(AgentLifecycleProvisioningError::Unavailable);
+            }
+            LifecyclePublicRetry::Wait => {
+                return self.wait_for_public_repository_access(caller, input).await;
+            }
+            LifecyclePublicRetry::Apply(recovered) => {
+                if let Some(id) = recovered {
+                    input.existing_sandbox_id = Some(id);
+                }
+            }
+        }
+        Self::apply_public_repository_pin(input, pin)
+    }
+
+    // formal: blocked — Use the provider's archive validator and apply only the proved pin to the original request. | layer3_adapter::public_repository_archive_url | cma_sandbox_ops::lifecycle_public_repository_rules::lifecycle_public_pin_application | lifecycle_validation::public_pin_application_uses_the_original_snapshot
+    fn apply_public_repository_pin(
+        input: &mut ProvisionInput,
+        pin: &PublicRepositoryPin,
+    ) -> Result<(), AgentLifecycleProvisioningError> {
+        let archive_available =
+            layer3_adapter::public_repository_archive_url(&pin.url, &pin.commit).is_some();
+        let pin = lifecycle_public_pin_application(
+            LifecyclePublicPin {
+                url: &pin.url,
+                commit: &pin.commit,
+            },
+            archive_available,
+            input.request.repository.is_some(),
+        )
+        .ok_or(AgentLifecycleProvisioningError::Unavailable)?;
+        let repository = input
+            .request
+            .repository
+            .as_mut()
+            .expect("matching repository");
+        repository.url = pin.url.to_owned();
+        repository.reference = Some(pin.commit.to_owned());
+        input.behavior = LifecycleBehavior::PublicRepository;
+        Ok(())
+    }
+
+    // formal: blocked — Project the complete configured image roster and apply the exact allocation rule. | OnceLock and BTreeSet | cma_sandbox_ops::lifecycle_public_repository_rules::lifecycle_public_image_allocation | lifecycle_validation::public_preflight_uses_the_exact_runtime_image_roster
+    fn public_repository_allocation_enabled(&self, input: &ProvisionInput) -> bool {
+        let qualified = self
+            .public_repository_images
+            .get()
+            .map(|images| images.iter().map(String::as_str).collect::<Vec<_>>());
+        lifecycle_public_image_allocation(
+            self.public_repository_writer.get().copied(),
+            self.managed_repository_preflight.get().copied(),
+            input.runtime_image.as_deref(),
+            qualified.as_deref(),
+        )
+    }
+
+    // formal: blocked — Bind the original owner, Sandbox rows and cursor to the Ops page driver. | Sandbox Store pages | cma_sandbox_ops::lifecycle_public_repository::public_repository_allocation | lifecycle_validation::public_preflight_reads_owner_pages_until_end_or_duplicate
+    async fn public_repository_allocation(
+        &self,
+        caller: &Caller,
+        operation_id: &str,
+    ) -> Result<Option<String>, AgentLifecycleProvisioningError> {
+        use layer2_core::sandbox::{store::PageRequest, Sandbox, SandboxOrigin};
+
+        public_repository_allocation(
+            operation_id,
+            AgentLifecycleProvisioningError::Conflict(
+                "the operation has multiple Sandbox allocations".into(),
+            ),
+            async |cursor| {
+                let page = PageRequest {
+                    cursor,
+                    ..PageRequest::default()
+                };
+                let result = self
+                    .sandbox
+                    .list_own(caller, &page)
+                    .await
+                    .map_err(sandbox_error)?;
+                Ok((result.items, result.next))
+            },
+            |sandbox: &Sandbox| LifecyclePublicOwnedSandbox {
+                id: sandbox.id.as_str(),
+                lifecycle_operation: match &sandbox.origin {
+                    SandboxOrigin::Lifecycle { operation_id } => Some(operation_id.as_str()),
+                    SandboxOrigin::Manual | SandboxOrigin::Trigger { .. } => None,
+                },
+            },
+        )
+        .await
+    }
+
+    async fn resolve_public_repository(
+        &self,
+        request: &RepositoryRequest,
+    ) -> Result<RepositoryResolution, AuthoringSourceError> {
+        #[cfg(test)]
+        if let Some(probe) = self.public_repository_probe.get() {
+            return probe.resolve(request).await;
+        }
+        crate::profile_authoring::resolve_public_snapshot(request).await
+    }
+
+    async fn wait_for_public_repository_access(
+        &self,
+        caller: &Caller,
+        input: &ProvisionInput,
+    ) -> Result<(), AgentLifecycleProvisioningError> {
+        self.wait_for_managed_repository_access(
+            caller,
+            input,
+            RepositoryAccessRefusal::VerificationUnavailable,
+            None,
+        )
+        .await
+    }
 }

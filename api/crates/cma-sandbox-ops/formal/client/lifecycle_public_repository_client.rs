@@ -62,4 +62,24 @@ pub fn check_lifecycle_public_owned_allocation_rule(operation: &str, another: &s
     assert(none is Absent && single == Found("retained") && keep == Found("previous") && across_pages is Duplicate && twice is Duplicate); // checks lifecycle_public_owned_allocation_rule with lifecycle_public_repository_client::check_lifecycle_public_owned_allocation_rule in lifecycle_validation::public_preflight_retains_exactly_one_owned_allocation_across_pages
 }
 
+
+pub fn check_lifecycle_public_retry_route_rule() {
+    use cma_sandbox_ops::lifecycle_public_repository_rules::{
+        lifecycle_public_retry_route, LifecyclePublicRetryRoute::*,
+    };
+    let missing = lifecycle_public_retry_route(None, Some("sandbox"));
+    let existing = lifecycle_public_retry_route(Some(""), Some("sandbox"));
+    let recovering = lifecycle_public_retry_route(Some("request"), None);
+    assert(missing == MissingTask && existing == UseExisting && recovering == RecoverOwned); // checks lifecycle_public_retry_route_rule with lifecycle_public_repository_client::check_lifecycle_public_retry_route_rule in lifecycle_validation::public_retry_waits_or_marks_before_applying_the_original_pin
+}
+
+pub fn check_lifecycle_public_pin_application_rule() {
+    use cma_sandbox_ops::lifecycle_public_repository_rules::lifecycle_public_pin_application;
+    let pin = LifecyclePublicPin { url: "original repository", commit: "recorded commit" };
+    let applied = lifecycle_public_pin_application(pin, true, true);
+    let invalid_archive = lifecycle_public_pin_application(pin, false, true);
+    let missing_repository = lifecycle_public_pin_application(pin, true, false);
+    assert(applied == Some(pin) && invalid_archive.is_none() && missing_repository.is_none()); // checks lifecycle_public_pin_application_rule with lifecycle_public_repository_client::check_lifecycle_public_pin_application_rule in lifecycle_validation::public_pin_application_uses_the_original_snapshot
+}
+
 }

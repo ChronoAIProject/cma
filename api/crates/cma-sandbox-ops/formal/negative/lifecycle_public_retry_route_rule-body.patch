@@ -1,0 +1,7 @@
+--- a/src/lifecycle_public_repository_rules.rs
++++ b/src/lifecycle_public_repository_rules.rs
+@@ -138,3 +138,3 @@
+         (Some(_), Some(_)) => LifecyclePublicRetryRoute::UseExisting,
+-        (Some(_), None) => LifecyclePublicRetryRoute::RecoverOwned,
++        (Some(_), None) => LifecyclePublicRetryRoute::UseExisting,
+     }
