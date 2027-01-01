@@ -29,7 +29,7 @@ pub struct CloseParents<'a> {
 pub fn close_parent_authority(facts: CloseParents<'_>) -> bool {
     facts.agent_sandbox == facts.sandbox
         && facts.agent_owner == facts.sandbox_owner
-        && facts.sandbox_status == SandboxStatus::Active
+        && matches!(facts.sandbox_status, SandboxStatus::Active)
         && !facts.operation_pending
         && facts.runtime_present
         && matches!(
