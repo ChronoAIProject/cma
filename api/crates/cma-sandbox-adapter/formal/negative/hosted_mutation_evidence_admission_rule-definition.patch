@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy_spec.rs
++++ b/src/hosted/control_correlation_policy_spec.rs
+@@ -279,3 +279,3 @@
+     valid <==> match evidence {
+-        Bootstrap { workspace, commands } => workspace && commands,
++        Bootstrap { workspace, commands } => workspace,
+         BootstrapPrepared(accepted) => accepted,

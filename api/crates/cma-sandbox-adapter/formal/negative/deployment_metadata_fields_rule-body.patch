@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_route_policy.rs
++++ b/src/hosted/deployment_route_policy.rs
+@@ -172,3 +172,3 @@
+         ("cma/runtime-generation", generation),
+-        ("cma/image-sha256", image_identity),
++        ("cma/image-sha256", contract),
+         ("cma/runtime-contract", contract),

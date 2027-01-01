@@ -247,6 +247,7 @@ pub use hosted::install_request_framing;
 pub use hosted::deployment_route_policy;
 pub use hosted::retained_deployment_policy;
 pub use hosted::deployment_metadata_policy;
+pub use hosted::provider_fingerprint_framing;
 pub use hosted::runtime_route_policy;
 pub use hosted::update_capture_policy::hosted_capture_offer;
 pub use hosted::update_capture_policy;

@@ -24,9 +24,13 @@ pub const RUNTIME_IMAGE_METADATA: &str = "cma/image-sha256";
 pub const RUNTIME_CONTRACT_METADATA: &str = "cma/runtime-contract";
 
 pub use super::provider_identity::ProviderIdentity;
-use super::deployment_route_policy::{environment_entry, model_route, EnvironmentEntry, ModelRoute};
+use super::deployment_route_policy::{
+    deployment_environment, deployment_image_plan, deployment_managed_upstream, deployment_timeout,
+    deployment_metadata_fields, deployment_overrides, deployment_transfer_directory,
+    model_route, DeploymentEnvironment, DeploymentImagePlan, DeploymentOverrideRefusal, ModelRoute,
+};
 use super::deployment_metadata_policy::{
-    deployment_hash_length, deployment_hash_timeout, deployment_spec_admission, fingerprint_metadata_included, image_identity_matches,
+    deployment_spec_admission, image_identity_matches,
     provider_metadata_admission, MetadataField, ProviderMetadataRefusal, DeploymentSpecAdmission,
 };
 
@@ -88,7 +92,7 @@ fn service_credential_environment() -> [(String, String); 2] {
 
 impl DeploymentRef<'_> {
     /// Render one exact non-zero provider runtime generation.
-    // formal: open — Prove the complete rendered runtime admission, each environment field, optional overrides and ordered Home rendering. | hosted::deployment_route_policy::rendered_deployment_values
+    // formal: core — Render the selected runtime image and reserved environment with the checked deployment projections, and apply the original journal, override and Home effects in order. | hosted::deployment_route_policy::deployment_environment
     pub fn render_runtime<E>(
         &self,
         spec: &DeploymentSpecRef<'_>,
@@ -100,97 +104,73 @@ impl DeploymentRef<'_> {
         E: From<DeploymentError>,
     {
         validate_spec(spec)?;
-        let image_uri = spec
-            .runtime_image
-            .map(String::as_str)
-            .unwrap_or(self.image.uri.as_str());
-        if spec.runtime_image.is_some() {
-            validate_runtime_image(image_uri)?;
-        }
-        if !super::deployment_policy::positive_generation(generation) {
-            return Err(DeploymentError::Rejected(
+        let image = spec.runtime_image.map(String::as_str);
+        let default = self.image.uri.as_str();
+        let plan = match deployment_image_plan(image, default, false, generation) {
+            DeploymentImagePlan::Validate(image_uri) => {
+                validate_runtime_image(image_uri)?;
+                deployment_image_plan(image, default, true, generation)
+            }
+            plan => plan,
+        };
+        let image_uri = match plan {
+            DeploymentImagePlan::Use(image) => image,
+            DeploymentImagePlan::RejectGeneration => return Err(DeploymentError::Rejected(
                 "runtime generation must be non-zero".into(),
-            ).into());
-        }
+            ).into()),
+            DeploymentImagePlan::Validate(_) => unreachable!("the configured image was validated"),
+        };
 
-        let mut env = BTreeMap::from([
-            ("HOME".to_string(), spec.home_directory.clone()),
-            ("TERM".to_string(), "xterm-256color".to_string()),
-            (
-                "CHRONO_RUNTIME_CONTRACT".to_string(),
-                RUNTIME_CONTRACT_VERSION.to_string(),
-            ),
-            (
-                "CHRONO_RUNTIME_HOME".to_string(),
-                spec.home_directory.clone(),
-            ),
-            ("CHRONO_SANDBOX_ID".to_string(), spec.sandbox_id.clone()),
-            (
-                "CHRONO_RUNTIME_GENERATION".to_string(),
-                generation.to_string(),
-            ),
-            ("CHRONO_SANDBOX_REACHES".to_string(), spec.reaches.join(",")),
-            (
-                "CHRONO_UPSTREAM_BASE_URL".to_string(),
-                if spec.own_credential {
-                    String::new()
-                } else {
-                    scoped_model_base_url(
-                        &self.upstream_base_url,
-                        &self.platform_base_url,
-                        &spec.reaches,
-                    )
-                },
-            ),
-            (
-                "CHRONO_UPSTREAM_BIND".to_string(),
-                MODEL_PROXY_BIND.to_string(),
-            ),
-            (
-                "CHRONO_UPSTREAM_WIRE_API".to_string(),
-                self.upstream_wire_api.to_owned(),
-            ),
-            (
-                "CHRONO_PLATFORM_BASE_URL".to_string(),
-                self.platform_base_url.to_owned(),
-            ),
-            (
-                "CHRONO_PLATFORM_PROXY_BIND".to_string(),
-                NYXID_PROXY_BIND.to_string(),
-            ),
-        ]);
+        let generation = generation.to_string();
+        let reaches = spec.reaches.join(",");
+        let upstream = if deployment_managed_upstream(spec.own_credential) {
+            scoped_model_base_url(self.upstream_base_url, self.platform_base_url, spec.reaches)
+        } else {
+            String::new()
+        };
+        let mut env = BTreeMap::from(deployment_environment(DeploymentEnvironment {
+            home: spec.home_directory,
+            contract: RUNTIME_CONTRACT_VERSION,
+            sandbox: spec.sandbox_id,
+            generation: &generation,
+            reaches: &reaches,
+            upstream: &upstream,
+            upstream_bind: MODEL_PROXY_BIND,
+            wire_api: self.upstream_wire_api,
+            platform: self.platform_base_url,
+            platform_bind: NYXID_PROXY_BIND,
+        }).map(|(key, value)| (key.to_owned(), value.to_owned())));
         env.extend(service_credential_environment());
-        if spec.has_home_volume {
-            env.insert("TMPDIR".into(), super::hosted_home::TRANSFER_ROOT.into());
+        if let Some(directory) = deployment_transfer_directory(spec.has_home_volume, super::hosted_home::TRANSFER_ROOT) {
+            env.insert("TMPDIR".into(), directory.into());
         }
         apply_journal(&mut env)?;
         if let Some(endpoint) = spec.tool_proxy_url {
             env.insert("CHRONO_TOOL_PROXY_URL".into(), endpoint.clone());
         }
-        for (name, value) in spec.environment {
-            match environment_entry(env.contains_key(name), name.as_bytes(), value.as_bytes()) {
-                EnvironmentEntry::Reserved => return Err(DeploymentError::Rejected(format!(
-                    "sandbox environment may not override reserved variable {name}"
-                )).into()),
-                EnvironmentEntry::Invalid => return Err(DeploymentError::Rejected(format!(
-                    "sandbox environment variable {name:?} is invalid"
-                )).into()),
-                EnvironmentEntry::Allowed => { env.insert(name.clone(), value.clone()); }
+        let overrides: Vec<_> = spec.environment.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+        // The original input is a BTreeMap, so its keys are unique. Checking
+        // them in iteration order against the original environment preserves
+        // the first refusal that would be observed during insertion.
+        match deployment_overrides(&overrides, |name| env.contains_key(name)) {
+            Err(DeploymentOverrideRefusal::Reserved(index)) => {
+                let name = overrides[index].0;
+                return Err(DeploymentError::Rejected(format!("sandbox environment may not override reserved variable {name}")).into());
             }
+            Err(DeploymentOverrideRefusal::Invalid(index)) => {
+                let name = overrides[index].0;
+                return Err(DeploymentError::Rejected(format!("sandbox environment variable {name:?} is invalid")).into());
+            }
+            Ok(()) => {},
+        }
+        for (name, value) in overrides {
+            env.insert(name.to_owned(), value.to_owned());
         }
 
-        let mut metadata = BTreeMap::from([
-            (SANDBOX_METADATA.to_string(), spec.sandbox_id.clone()),
-            (
-                RUNTIME_GENERATION_METADATA.to_string(),
-                generation.to_string(),
-            ),
-            (RUNTIME_IMAGE_METADATA.to_string(), image_sha256(image_uri)),
-            (
-                RUNTIME_CONTRACT_METADATA.to_string(),
-                RUNTIME_CONTRACT_VERSION.to_string(),
-            ),
-        ]);
+        let image_identity = image_sha256(image_uri);
+        let mut metadata = BTreeMap::from(deployment_metadata_fields(
+            spec.sandbox_id, &generation, &image_identity, RUNTIME_CONTRACT_VERSION,
+        ).map(|(key, value)| (key.to_owned(), value.to_owned())));
         if let Some(created_by) = spec.created_by {
             metadata.insert(CONTROL_PLANE_METADATA.to_string(), created_by.clone());
         }
@@ -209,7 +189,7 @@ impl DeploymentRef<'_> {
                     format!("{}Mi", spec.capacity.memory_mib),
                 ),
             ]),
-            timeout: spec.timeout_seconds.or(self.default_timeout_seconds),
+            timeout: deployment_timeout(spec.timeout_seconds, self.default_timeout_seconds),
             metadata,
             volumes: Vec::new(),
         };
@@ -257,50 +237,32 @@ pub fn validate_runtime_image(image: &str) -> DeploymentResult<()> {
     }
 }
 
-// formal: open — Check complete request framing with the recursive-key refusal, stable metadata selection, timeout and optional volumes before hashing. | hosted::deployment_metadata_policy::deployment_fingerprint_frame
+// formal: core — Validate volumes, refuse a recursive metadata key, and stream the complete ordered provider request frame before hashing. | hosted::provider_fingerprint_framing::encode_provider_fingerprint_base
 pub fn provider_request_fingerprint(
     request: &ProviderSandboxRequest,
 ) -> DeploymentResult<String> {
+    use super::provider_fingerprint_framing::{encode_provider_fingerprint_base, encode_provider_fingerprint_volumes};
     request.validate_volumes()?;
     let ProviderSandboxRequest {
-        funded_until: _,
-        image,
-        entrypoint,
-        env,
-        resource_limits,
-        timeout,
-        metadata,
-        volumes,
+        funded_until: _, image, entrypoint, env, resource_limits, timeout, metadata, volumes,
     } = request;
     if metadata.contains_key(SPEC_FINGERPRINT_METADATA) {
         return Err(DeploymentError::Rejected(
             "sandbox specification fingerprint is recursive".into(),
         ));
     }
+    let env: Vec<_> = env.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+    let resource_limits: Vec<_> = resource_limits.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+    let metadata: Vec<_> = metadata.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
     let mut digest = Sha256::new();
-    digest.update(b"cma-provider-sandbox-request-v1\0");
-    hash_string(&mut digest, &image.uri);
-    hash_strings(&mut digest, entrypoint);
-    hash_map(&mut digest, env);
-    hash_map(&mut digest, resource_limits);
-    let (tag, encoded_timeout) = deployment_hash_timeout(*timeout);
-    digest.update([tag]);
-    if let Some(timeout) = encoded_timeout {
-        digest.update(timeout.to_be_bytes());
-    }
-    let stable_metadata = metadata.iter().filter(|(name, _)| fingerprint_metadata_included(name));
-    hash_length(&mut digest, stable_metadata.clone().count());
-    for (name, value) in stable_metadata {
-        hash_string(&mut digest, name);
-        hash_string(&mut digest, value);
-    }
+    encode_provider_fingerprint_base(&mut digest, &image.uri, entrypoint, &env, &resource_limits, *timeout, &metadata)
+        .map_err(|()| DeploymentError::Rejected("sandbox specification fingerprint is recursive".into()))?;
     // Existing volume-free runtime identities must survive this wire extension.
     // Bound volumes add a separate domain and cover every serialized mount field.
     if !volumes.is_empty() {
-        digest.update(b"\0cma-provider-volumes-v1\0");
         let encoded = serde_json::to_string(volumes)
             .map_err(|error| DeploymentError::Rejected(format!("encode runtime volumes: {error}")))?;
-        hash_string(&mut digest, &encoded);
+        encode_provider_fingerprint_volumes(&mut digest, Some(&encoded));
     }
     Ok(URL_SAFE_NO_PAD.encode(digest.finalize()))
 }
@@ -363,34 +325,6 @@ pub fn provider_metadata_identity(
         spec_fingerprint: view.specification.to_owned(),
         runtime_contract: view.contract.to_owned(),
     })
-}
-
-// formal: blocked — Feed the size and every supplied string in the original slice order to the hash. | SHA-256 state and ordered slice iteration | Preserve each original length-prefixed byte sequence. | provider_fingerprint_has_a_stable_golden_encoding
-fn hash_strings(digest: &mut Sha256, values: &[String]) {
-    hash_length(digest, values.len());
-    for value in values {
-        hash_string(digest, value);
-    }
-}
-
-// formal: blocked — Feed the size and every original key/value in BTreeMap order to the hash. | SHA-256 state and BTreeMap iteration | Preserve the actual ordered lengths and bytes. | provider_fingerprint_covers_every_stable_request_field
-fn hash_map(digest: &mut Sha256, values: &BTreeMap<String, String>) {
-    hash_length(digest, values.len());
-    for (name, value) in values {
-        hash_string(digest, name);
-        hash_string(digest, value);
-    }
-}
-
-// formal: blocked — Feed the original string size and bytes to the hash. | SHA-256 state | Preserve the original length and unmodified byte sequence. | provider_fingerprint_has_a_stable_golden_encoding
-fn hash_string(digest: &mut Sha256, value: &str) {
-    hash_length(digest, value.len());
-    digest.update(value.as_bytes());
-}
-
-// formal: core — Encode the original saturated length in fixed big-endian order before the hash update. | hosted::deployment_metadata_policy::deployment_hash_length
-fn hash_length(digest: &mut Sha256, length: usize) {
-    digest.update(deployment_hash_length(length).to_be_bytes());
 }
 
 // formal: core — Preserve first refusal for the actual sandbox, both capacity fields and both paths. | hosted::deployment_metadata_policy::deployment_spec_admission

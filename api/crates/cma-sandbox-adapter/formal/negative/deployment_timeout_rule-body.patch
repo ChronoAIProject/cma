@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_route_policy.rs
++++ b/src/hosted/deployment_route_policy.rs
+@@ -152,3 +152,3 @@
+     match explicit {
+-        Some(_) => explicit,
++        Some(_) => default,
+         None => default,

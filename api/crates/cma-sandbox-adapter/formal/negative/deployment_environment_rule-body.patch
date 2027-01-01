@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_route_policy.rs
++++ b/src/hosted/deployment_route_policy.rs
+@@ -134,3 +134,3 @@
+         ("CHRONO_SANDBOX_REACHES", values.reaches),
+-        ("CHRONO_UPSTREAM_BASE_URL", values.upstream),
++        ("CHRONO_UPSTREAM_BASE_URL", values.platform),
+         ("CHRONO_UPSTREAM_BIND", values.upstream_bind),

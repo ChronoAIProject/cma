@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_fingerprint_framing.rs
++++ b/src/hosted/provider_fingerprint_framing.rs
+@@ -65,3 +65,3 @@
+     }
+-    Some(count)
++    None
+ }

@@ -695,6 +695,7 @@ mod install_request_framing;
 mod deployment_route_policy;
 mod retained_deployment_policy;
 mod deployment_metadata_policy;
+mod provider_fingerprint_framing;
 mod runtime_route_policy;
 mod update_capture;
 mod tool_binding;

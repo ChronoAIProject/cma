@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_deployment_policy_spec.rs
++++ b/src/hosted/retained_deployment_policy_spec.rs
+@@ -73,3 +73,3 @@
+         },
+-        Historical { index, digest } => plan == if index >= 3 {
++        Historical { index, digest } => plan == ContinueHistory || plan == if index >= 3 {
+             Refuse

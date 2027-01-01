@@ -56,4 +56,52 @@ pub open spec fn retained_policy_capability_rule<T>(capability: Option<T>, resul
         None => Err(()),
     }
 }
+
+pub open spec fn retained_predecessor_selection_rule(
+    recorded: Option<&str>, observed_contract: &str, current_contract: &str, expected: &str,
+    facts: RetainedPredecessorFacts<'_>, plan: RetainedPredecessorPlan,
+) -> bool {
+    use RetainedPredecessorFacts::*;
+    use RetainedPredecessorPlan::*;
+    match facts {
+        Current(actual) => match plan {
+            ReadCurrentDigest => retained_request_route_rule(recorded, observed_contract, current_contract, actual, expected, RetainedRoute::ObserveDigest),
+            ReturnCurrent => retained_request_route_rule(recorded, observed_contract, current_contract, actual, expected, RetainedRoute::Exact),
+            BeginHistory => retained_request_route_rule(recorded, observed_contract, current_contract, actual, expected, RetainedRoute::Historical),
+            Refuse => retained_request_route_rule(recorded, observed_contract, current_contract, actual, expected, RetainedRoute::Refused),
+            _ => false,
+        },
+        Historical { index, digest } => plan == if index >= 3 {
+            Refuse
+        } else if digest@ == expected@ {
+            ReturnHistorical
+        } else if index < 2 {
+            ContinueHistory
+        } else {
+            Refuse
+        },
+    }
+}
+
+pub open spec fn retained_successor_admission_rule(
+    previous: u64, next: u64, volume_count: usize, home: Option<&str>,
+    environment_generation: Option<&str>, metadata_generation: Option<&str>,
+    expected: &str, observed: Option<&str>, plan: RetainedSuccessorPlan,
+) -> bool {
+    use RetainedSuccessorPlan::*;
+    let ready = retained_upgrade_ready_rule(previous, next, volume_count, home, environment_generation, metadata_generation, true);
+    plan == if !ready { RefuseGenerationOrHome } else {
+        match observed {
+            None => ReadFingerprint,
+            Some(observed) => if observed@ == expected@ { Render } else { RefuseFingerprint },
+        }
+    }
+}
+
+pub open spec fn retained_successor_fields_rule(
+    image_uri: &str, image_identity: &str, generation: &str, contract: &str, fields: RetainedSuccessorFields<'_>,
+) -> bool {
+    fields.image_uri == image_uri && fields.image_identity == image_identity
+        && fields.generation == generation && fields.contract == contract
+}
 }

@@ -1,0 +1,8 @@
+--- a/src/hosted/control_correlation_policy_spec.rs
++++ b/src/hosted/control_correlation_policy_spec.rs
+@@ -331,4 +331,4 @@
+ pub open spec fn hosted_file_entries_admission_rule<F: Fn(&str) -> bool>(directory: &str, entries: Seq<(&str, &str)>, path_valid: F, valid: bool) -> bool {
+-    valid <==> forall|i: int| 0 <= i < entries.len() ==> #[trigger] hosted_file_entry_accepted(directory, entries[i], path_valid)
++    valid ==> forall|i: int| 0 <= i < entries.len() ==> #[trigger] hosted_file_entry_accepted(directory, entries[i], path_valid)
+ }
+ }

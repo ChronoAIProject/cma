@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_deployment_policy_spec.rs
++++ b/src/hosted/retained_deployment_policy_spec.rs
+@@ -103,3 +103,3 @@
+ ) -> bool {
+-    fields.image_uri == image_uri && fields.image_identity == image_identity
++    fields.image_uri == image_uri
+         && fields.generation == generation && fields.contract == contract

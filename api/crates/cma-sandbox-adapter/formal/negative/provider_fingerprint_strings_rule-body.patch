@@ -1,0 +1,6 @@
+--- a/src/hosted/provider_fingerprint_framing.rs
++++ b/src/hosted/provider_fingerprint_framing.rs
+@@ -24,2 +24,3 @@
+     }
++    field_u64(sink, "");
+ }

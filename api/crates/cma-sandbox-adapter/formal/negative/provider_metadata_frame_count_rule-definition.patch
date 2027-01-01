@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_fingerprint_framing_spec.rs
++++ b/src/hosted/provider_fingerprint_framing_spec.rs
+@@ -53,3 +53,3 @@
+     if recursive_fingerprint(metadata) {
+-        result is None
++        true
+     } else {

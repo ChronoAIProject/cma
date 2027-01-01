@@ -35,3 +35,32 @@ fn retained_policy_requires_the_actual_provider_capability() {
     assert_eq!(retained_policy_capability(Some(&original)), Ok(&original));
     assert_eq!(retained_policy_capability::<&str>(None), Err(()));
 }
+
+#[test]
+fn retained_predecessor_keeps_current_and_first_historical_match() {
+    use RetainedPredecessorFacts::*;
+    use RetainedPredecessorPlan::*;
+    let decide = |facts| retained_predecessor_selection(None, "4", "4", "stored", facts);
+    assert_eq!(decide(Current(None)), ReadCurrentDigest);
+    assert_eq!(decide(Current(Some("stored"))), ReturnCurrent);
+    assert_eq!(decide(Current(Some("other"))), BeginHistory);
+    assert_eq!(retained_predecessor_selection(Some("4"), "4", "4", "stored", Current(Some("other"))), Refuse);
+    for index in 0..3 {
+        assert_eq!(decide(Historical { index, digest: "stored" }), ReturnHistorical);
+        assert_eq!(decide(Historical { index, digest: "different" }), if index < 2 { ContinueHistory } else { Refuse });
+    }
+    assert_eq!(decide(Historical { index: 3, digest: "stored" }), Refuse);
+}
+
+#[test]
+fn retained_successor_requires_home_generation_and_exact_fingerprint() {
+    use RetainedSuccessorPlan::*;
+    let home = "a".repeat(43);
+    assert_eq!(retained_successor_admission(1, 2, 0, Some(&home), None, None, "old", Some("old")), RefuseGenerationOrHome);
+    assert_eq!(retained_successor_admission(1, 2, 1, Some(&home), Some("1"), Some("2"), "old", None), RefuseGenerationOrHome);
+    assert_eq!(retained_successor_admission(1, 2, 1, Some(&home), None, None, "old", None), ReadFingerprint);
+    assert_eq!(retained_successor_admission(1, 2, 1, Some(&home), None, None, "old", Some("new")), RefuseFingerprint);
+    assert_eq!(retained_successor_admission(1, 2, 1, Some(&home), None, None, "old", Some("old")), Render);
+    let fields = retained_successor_fields("new-image", "computed", "2", "4");
+    assert_eq!((fields.image_uri, fields.image_identity, fields.generation, fields.contract), ("new-image", "computed", "2", "4"));
+}

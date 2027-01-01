@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_deployment_policy.rs
++++ b/src/hosted/retained_deployment_policy.rs
+@@ -200,3 +200,3 @@
+ ) -> RetainedSuccessorFields<'a> {
+-    RetainedSuccessorFields { image_uri, image_identity, generation, contract }
++    RetainedSuccessorFields { image_uri, image_identity: image_uri, generation, contract }
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/control_correlation_policy.rs
++++ b/src/hosted/control_correlation_policy.rs
+@@ -525,3 +525,3 @@
+     match evidence {
+-        Bootstrap { workspace, commands } | InitializeWorkspace { workspace, commands } => workspace && commands,
++        Bootstrap { workspace, commands } | InitializeWorkspace { workspace, commands } => workspace,
+         OpenComplete { resources, session } | PrepareResources { resources, session } => resources && session,
