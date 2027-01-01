@@ -1,12 +1,12 @@
 use super::super::support::constructed;
 use super::super::{
     restart::{confirmed_control_lease, wait_for_control_custody_loss},
+    restart_rollback_ports::confirmed_transition,
     support::effects::{AgentOperationClaim, ScopedAgentControls},
     AgentWorker,
 };
 use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, ExecError, Outcome};
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use cma_operation_runner::fenced_timeout::{
     delete_agent::{execute_agent_delete, DeleteAgentPort},
     delete_agent_rules::DeletePurgeFailure,
@@ -92,12 +92,7 @@ impl StopAgentPort for StopAgentEffects<'_> {
                 .settle_scoped_owner_stop(self.agent, &lease, &receipt, &parents, settled_at)
         })
         .await?;
-        let confirmation = match terminal {
-            TransitionOutcome::Applied => Confirmed::Applied(()),
-            TransitionOutcome::StaleFence => Confirmed::StaleFence,
-            TransitionOutcome::Superseded => Confirmed::Superseded,
-        };
-        Ok(confirmation.resolve(Outcome::Published))
+        Ok(confirmed_transition(terminal, ()).resolve(Outcome::Published))
     }
 
     async fn retry(&self, lease: Self::Lease, error: Self::Retry) -> Result<Outcome, Self::Error> {
@@ -155,12 +150,7 @@ impl DeleteAgentPort for DeleteAgentEffects<'_> {
             )
         })
         .await?;
-        let confirmed = match result {
-            TransitionOutcome::Applied => Confirmed::Applied(()),
-            TransitionOutcome::StaleFence => Confirmed::StaleFence,
-            TransitionOutcome::Superseded => Confirmed::Superseded,
-        };
-        Ok(confirmed.resolve(Outcome::Published))
+        Ok(confirmed_transition(result, ()).resolve(Outcome::Published))
     }
 
     async fn retry(&self, error: Self::Retry) -> Result<Outcome, Self::Error> {
@@ -397,10 +387,7 @@ impl ControlRetryPort for ControlRetryEffects<'_> {
             ?result,
             "Processed Agent control receiver retry"
         );
-        Ok(super::super::restart_rollback_ports::confirmed_transition(
-            result,
-            (),
-        ))
+        Ok(confirmed_transition(result, ()))
     }
 }
 
