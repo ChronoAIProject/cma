@@ -107,7 +107,7 @@ async fn source(
             let matched = i32::from(server.misses != Some(rows));
             return Some(doc! {"ok": 1, "n": matched, "nModified": matched});
         }
-        if command.get_str("aggregate") == Ok("agents") {
+        if command.get_str("aggregate").ok() == Some("agents") {
             let rows = if server.expired {
                 vec![]
             } else if let Some(observation) = &server.observation {
@@ -232,7 +232,10 @@ async fn a_start_ends_by_the_clock_of_the_server() {
         .into()
     );
     assert_eq!(pipeline[2], doc! {"$limit": 1_i64}.into());
-    assert_eq!(read.get_document("lsid"), sent[1].get_document("lsid"));
+    assert_eq!(
+        read.get_document("lsid").unwrap(),
+        sent[1].get_document("lsid").unwrap()
+    );
 
     let row = observed(sent_row(&claim));
     let now = row

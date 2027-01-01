@@ -18,6 +18,7 @@ use cma_core_store::{
     agent_admission_integrity::initial_integrity,
     workspace_admission::rules::AdmissionKind,
     workspaces::workspace_document,
+    worktrees::worktree_document,
     CoreStore,
 };
 use cma_kit_mongo::{read_record, record_bson};

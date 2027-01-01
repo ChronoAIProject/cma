@@ -732,9 +732,11 @@ async fn an_agent_is_compared_with_its_creation() {
             row("agt_3", "7", 9000),
         ],
         snapshots: |ids| {
-            let mut read = [CREATED, OTHER_TIME, CREATED].map(|time| snapshot(&ids[0], time));
-            read[2].lineage.agent = None;
-            Ok(read.map(Ok).into())
+            Ok(vec![
+                Ok(snapshot(&ids[0], CREATED)),
+                Ok(snapshot(&ids[1], OTHER_TIME)),
+                Ok(snapshot(&ids[2], OTHER_TIME)),
+            ])
         },
         ..World::default()
     };
