@@ -1,6 +1,7 @@
 --- a/src/agent_command_worker/lease_attempt.rs
 +++ b/src/agent_command_worker/lease_attempt.rs
-@@ -20,2 +20,2 @@
+@@ -20,3 +20,3 @@
          LeaseAttemptBudget::Expired
 -    } else if remaining < bound {
 +    } else if remaining <= bound {
+         LeaseAttemptBudget::Remaining

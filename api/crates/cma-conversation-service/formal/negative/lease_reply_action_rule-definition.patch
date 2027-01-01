@@ -1,6 +1,7 @@
 --- a/src/agent_command_worker/lease_attempt_spec.rs
 +++ b/src/agent_command_worker/lease_attempt_spec.rs
-@@ -19,2 +19,2 @@
+@@ -19,3 +19,3 @@
              observed matches LeaseReply::Transient(original) && reason == original
 -                && *failures as int == vstd::math::min(previous as int + 1, u32::MAX as int),
 +                && *failures as int <= vstd::math::min(previous as int + 1, u32::MAX as int),
+         LeaseReplyAction::Abort(error) => observed matches LeaseReply::Refused(original)
