@@ -3,11 +3,11 @@ use cma_core_store::agent_command_worker_store::{
     scan_rules::{inside_frontier, listed_page, scan_cursor_goes_on, scan_frontier, Frontier},
 };
 use layer2_core::{
+    ids::AgentCommandId,
     sandbox::{
         agent_io::CommandLedgerError,
         store::{Page, PageRequest},
     },
-    AgentCommandId,
 };
 
 #[test]
