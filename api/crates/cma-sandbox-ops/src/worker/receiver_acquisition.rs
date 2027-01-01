@@ -5,8 +5,8 @@ use std::{future::Future, time::Duration};
 use cma_operation_runner::{
     fenced_timeout::{Confirmed, OperationContext, RollbackCause},
     receiver::{
-        receiver_window_live, DisplacedClaimAction, ProviderEntry, ReceiverGrantRefresh,
-        ReceiverGrantWindow, ReceiverRollbackPlan, WorkerReclaim,
+        receiver_window_live, DisplacedClaimAction, ProviderEntry, ReceiverGrantPlan,
+        ReceiverGrantRefresh, ReceiverGrantWindow, ReceiverRollbackPlan, WorkerReclaim,
     },
 };
 use cma_sandbox_domain::{
@@ -247,4 +247,16 @@ pub fn observe_receiver_grant_window(
         .saturating_duration_since(Instant::now())
         .as_millis();
     receiver_grant_clock_window(lease, clock.0, elapsed_ms, placement_ms)
+}
+
+// formal: blocked — Poll only the selected challenge then compare the actual returned authority. | receiver future and authority observation | receiver_grant_plan, worker_receiver_authorizes, worker_unbound_create_authorizes | receiver_placement::receiver_challenge_requires_the_committed_plan_and_authority
+pub async fn challenge_receiver<Authority, Error>(
+    plan: ReceiverGrantPlan,
+    confirm: impl Future<Output = Result<Option<Authority>, Error>>,
+    authorizes: impl FnOnce(&Authority) -> bool,
+) -> Result<Option<Authority>, Error> {
+    if !matches!(plan, ReceiverGrantPlan::Challenge) {
+        return Ok(None);
+    }
+    Ok(confirm.await?.filter(authorizes))
 }

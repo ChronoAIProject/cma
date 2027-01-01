@@ -2021,6 +2021,7 @@ items = [
     "worker::receiver_acquisition::observe_provider_entry",
     "worker::receiver_acquisition::refresh_receiver_grants",
     "worker::receiver_acquisition::observe_receiver_grant_window",
+    "worker::receiver_acquisition::challenge_receiver",
     "worker::receiver_acquisition_rules::receiver_grant_clock_window",
     "worker::receiver_acquisition_rules::ReceiverRefreshProgress",
     "worker::receiver_acquisition_rules::ReceiverRefreshProgress::KeepClock",

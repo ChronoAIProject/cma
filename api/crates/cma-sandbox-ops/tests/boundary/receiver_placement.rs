@@ -651,6 +651,66 @@ async fn receiver_refresh_keeps_effect_order_and_readback() {
     }
 }
 
+#[tokio::test]
+async fn receiver_challenge_requires_the_committed_plan_and_authority() {
+    use cma_operation_runner::receiver::ReceiverGrantPlan;
+    use cma_sandbox_ops::worker::receiver_acquisition::challenge_receiver;
+    use std::cell::RefCell;
+
+    for (plan, observed, expected, order) in [
+        (ReceiverGrantPlan::Refuse, Ok(Some(31)), Ok(None), &[][..]),
+        (
+            ReceiverGrantPlan::CheckAgain {
+                refreshes: [None, None],
+            },
+            Ok(Some(31)),
+            Ok(None),
+            &[][..],
+        ),
+        (
+            ReceiverGrantPlan::Challenge,
+            Ok(None),
+            Ok(None),
+            &["challenge"][..],
+        ),
+        (
+            ReceiverGrantPlan::Challenge,
+            Err("Store unavailable"),
+            Err("Store unavailable"),
+            &["challenge"][..],
+        ),
+        (
+            ReceiverGrantPlan::Challenge,
+            Ok(Some(29)),
+            Ok(None),
+            &["challenge", "authority"][..],
+        ),
+        (
+            ReceiverGrantPlan::Challenge,
+            Ok(Some(31)),
+            Ok(Some(31)),
+            &["challenge", "authority"][..],
+        ),
+    ] {
+        let calls = RefCell::new(Vec::new());
+        let actual = challenge_receiver(
+            plan,
+            async {
+                calls.borrow_mut().push("challenge");
+                tokio::task::yield_now().await;
+                observed
+            },
+            |authority| {
+                calls.borrow_mut().push("authority");
+                *authority == 31
+            },
+        )
+        .await;
+        assert_eq!(actual, expected);
+        assert_eq!(calls.into_inner().as_slice(), order);
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn receiver_grant_refresh_keeps_exact_placement_expiry() {
     use cma_sandbox_ops::worker::receiver_acquisition::refresh_grant_placement;

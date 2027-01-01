@@ -12,7 +12,7 @@ use layer2_core::agent_ownership::WorkScope;
 use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandboxClaim};
 use cma_sandbox_ops::receiver_incarnation::resolve_receiver_server_clock;
 use cma_sandbox_ops::worker::receiver_acquisition::{
-    confirm_placed_receiver, current_provider_window, enter_receiver_rollback,
+    challenge_receiver, confirm_placed_receiver, current_provider_window, enter_receiver_rollback,
     observe_provider_entry, observe_provider_window, observe_receiver_grant_window,
     read_refreshed_grant, reclaim_receiver, refresh_grant_placement, refresh_receiver_grants,
     reread_receiver_rollback, settle_displaced_receiver,
@@ -389,7 +389,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                     return Ok(None);
                 }
                 let sampled = resolve_server_clock(&self.store, status, &mut clock).await?;
-                if receiver_grant_plan(
+                let plan = receiver_grant_plan(
                     observe_receiver_grant_window(
                         &claim.lease,
                         sampled,
@@ -397,16 +397,16 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                     ),
                     lease_floor_ms,
                     ReceiverGrantStep::BeforeChallenge,
-                ) != ReceiverGrantPlan::Challenge
-                {
-                    return Ok(None);
-                }
-                let Some(authority) = self.custody.confirm_operation(scope, claim).await? else {
+                );
+                let Some(authority) = challenge_receiver(
+                    plan,
+                    self.custody.confirm_operation(scope, claim),
+                    |authority| authorizes_operation(claim, authority),
+                )
+                .await?
+                else {
                     return Ok(None);
                 };
-                if !authorizes_operation(claim, &authority) {
-                    return Ok(None);
-                }
                 match authority {
                     SandboxOperationAuthority::Receiver(receiver) => {
                         let witness =
