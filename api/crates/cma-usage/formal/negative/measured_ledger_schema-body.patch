@@ -1,0 +1,5 @@
+--- a/src/measured_ledger_rules.rs
++++ b/src/measured_ledger_rules.rs
+@@ -444,1 +444,1 @@
+-        Some(2) => Some(LedgerBatchSchema::Interval),
++        Some(2) => Some(LedgerBatchSchema::Fixed),

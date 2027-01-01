@@ -11,7 +11,7 @@ use cma_usage::{
 };
 use mongodb::{error::Error, ClientSession};
 
-struct TransactionHooks;
+pub(in crate::store::measured_capture) struct TransactionHooks;
 
 #[async_trait::async_trait]
 impl IndexedBackfillTransactions for TransactionHooks {

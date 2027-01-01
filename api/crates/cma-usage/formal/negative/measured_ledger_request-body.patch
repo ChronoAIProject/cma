@@ -1,0 +1,6 @@
+--- a/src/measured_ledger_rules.rs
++++ b/src/measured_ledger_rules.rs
+@@ -195,2 +195,1 @@
+-    requested.cutoff_ms == retained.cutoff_ms
+-        && measured_ledger_scope(&requested.scope, &retained.scope)
++    measured_ledger_scope(&requested.scope, &retained.scope)

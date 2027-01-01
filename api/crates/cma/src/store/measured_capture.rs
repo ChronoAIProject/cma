@@ -19,6 +19,7 @@ use super::transaction_terminal::GuardedTerminal;
 pub(crate) mod command;
 #[path = "measured_capture/indexed/ports.rs"]
 mod indexed;
+#[path = "measured_capture/ledger_ports.rs"]
 pub(crate) mod ledger;
 #[path = "measured_capture/preview_ports.rs"]
 mod preview;

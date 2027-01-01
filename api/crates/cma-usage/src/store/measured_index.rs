@@ -8,6 +8,7 @@ pub mod sharded_reader;
 mod sharded_writer;
 pub mod writer;
 pub mod backfill;
+pub mod ledger;
 mod sharded_backfill;
 mod sharded_certify;
 pub mod sharded_capacity;

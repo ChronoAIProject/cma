@@ -13,6 +13,7 @@ use mongodb::{ClientSession, Collection, Database};
 
 #[path = "backfill_ports.rs"]
 mod backfill_ports;
+pub(super) use backfill_ports::TransactionHooks;
 #[path = "reader_ports.rs"]
 mod reader_ports;
 #[path = "writer_ports.rs"]

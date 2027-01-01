@@ -1,0 +1,5 @@
+--- a/src/measured_ledger_rules.rs
++++ b/src/measured_ledger_rules.rs
+@@ -368,1 +368,1 @@
+-    if low <= 2 { 1 } else { low - 1 }
++    if low <= 2 { 1 } else { low }

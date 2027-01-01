@@ -1,0 +1,7 @@
+--- a/src/measured_ledger_rules_spec.rs
++++ b/src/measured_ledger_rules_spec.rs
+@@ -127,2 +127,2 @@
+-        &&& ((side is At) == (millis == boundary_ms as int))
+-        &&& ((side is After) == (millis > boundary_ms as int))
++        &&& ((side is At) ==> (millis == boundary_ms as int))
++        &&& ((side is After) ==> (millis >= boundary_ms as int))

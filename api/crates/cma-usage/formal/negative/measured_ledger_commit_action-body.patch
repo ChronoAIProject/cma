@@ -1,0 +1,5 @@
+--- a/src/measured_ledger_rules.rs
++++ b/src/measured_ledger_rules.rs
+@@ -128,1 +128,1 @@
+-        IndexedBackfillCommit::Unknown => LedgerCommitAction::ResolveRetained,
++        IndexedBackfillCommit::Unknown => LedgerCommitAction::Return,

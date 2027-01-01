@@ -1,0 +1,5 @@
+--- a/src/measured_ledger_rules.rs
++++ b/src/measured_ledger_rules.rs
+@@ -295,1 +295,1 @@
+-                Some(LedgerBoundary::Before | LedgerBoundary::At)
++                Some(LedgerBoundary::Before)

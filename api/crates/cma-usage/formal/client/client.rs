@@ -958,6 +958,7 @@ mod measured_index_root_rules;
 mod measured_index_reader_rules;
 mod measured_index_writer_rules;
 mod measured_index_backfill_rules;
+mod measured_ledger_rules;
 mod measured_preview_rules;
 mod measured_transaction_rules;
 mod measured_publication_rules;

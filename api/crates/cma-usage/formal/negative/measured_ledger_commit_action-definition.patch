@@ -1,0 +1,7 @@
+--- a/src/measured_ledger_rules_spec.rs
++++ b/src/measured_ledger_rules_spec.rs
+@@ -50,2 +50,2 @@
+-    &&& ((action is ResolveRetained) == (commit is Unknown))
+-    &&& ((action is Unavailable) == (commit is Failed))
++    &&& ((action is ResolveRetained) ==> (commit is Unknown))
++    &&& ((action is Unavailable) ==> (commit is Failed || commit is Unknown))

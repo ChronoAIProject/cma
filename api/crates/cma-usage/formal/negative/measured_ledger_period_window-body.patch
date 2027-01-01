@@ -1,0 +1,4 @@
+--- a/src/measured_ledger_rules.rs
++++ b/src/measured_ledger_rules.rs
+@@ -57,1 +57,0 @@
+-        || window.from_ms != cursor

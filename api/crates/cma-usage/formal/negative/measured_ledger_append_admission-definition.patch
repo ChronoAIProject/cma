@@ -1,0 +1,5 @@
+--- a/src/measured_ledger_rules_spec.rs
++++ b/src/measured_ledger_rules_spec.rs
+@@ -40,1 +40,1 @@
+-    allowed == (retained < maximum && successor)
++    allowed ==> (retained < maximum && successor)

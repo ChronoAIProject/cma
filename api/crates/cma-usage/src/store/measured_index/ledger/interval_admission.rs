@@ -1,30 +1,30 @@
 //! Serialize variable-window claims by Sandbox and retain exact correction receipts.
 use super::*;
-use crate::store::{
-    measured_capture::TransactionError,
-    migrations::measured_index::{BATCHES, MANIFESTS},
-    sandbox_mongo::{
-        commit_transaction, is_confirmed_body_retry, start_transaction, CommitOutcome,
-    },
-    transaction_terminal::GuardedTerminal as _,
+use crate::measured_ledger_rules::{
+    measured_ledger_body_action, measured_ledger_commit_action, measured_ledger_interval_bounds,
+    measured_ledger_interval_claim, measured_ledger_interval_clear, LedgerBodyAction,
+    LedgerBodyFailure, LedgerCommitAction,
 };
 
-impl MeasuredLedger {
-    pub(in crate::store::measured_capture) async fn publish_interval(
+impl<T: IndexedBackfillTransactions> MeasuredLedger<'_, T> {
+    // formal: core — The guarded MongoDB transaction and its actual outcomes reach measured_ledger_commit_action and measured_ledger_body_action. | measured_ledger_rules::measured_ledger_commit_action
+    pub(super) async fn publish_interval(
         &self,
         evidence: FrozenEvidence,
         history_limit: usize,
     ) -> Result<FrozenEvidence, CaptureError> {
-        let rows = majority_collection(&self.database, BATCHES);
+        let rows = (self.sources.indexed_batches)(self.sources.database);
         let expected = encode_interval(&evidence)?;
         for _ in 0..3 {
             let mut session = self
+                .sources
                 .database
                 .client()
                 .start_session()
                 .await
                 .map_err(|_| CaptureError::Unavailable)?;
-            start_transaction(&mut session)
+            self.transactions
+                .start(&mut session)
                 .await
                 .map_err(|_| CaptureError::Unavailable)?;
             let retained = match self
@@ -33,28 +33,35 @@ impl MeasuredLedger {
             {
                 Ok(retained) => retained,
                 Err(error) => {
-                    let _ = session.abort_guarded().await;
-                    match error {
-                        TransactionError::Store(error) => return Err(error),
-                        TransactionError::Driver(error) if is_confirmed_body_retry(&error) => {
-                            continue
-                        }
-                        TransactionError::Driver(_) => {
-                            return self.resolve_interval(&evidence).await
+                    self.transactions.abort(&mut session).await;
+                    let failure = match error {
+                        TransactionError::Store(error) => LedgerBodyFailure::Store(error),
+                        TransactionError::Driver(error) => LedgerBodyFailure::Driver {
+                            confirmed_retry: (self.sources.confirmed_retry)(&error),
+                        },
+                    };
+                    match measured_ledger_body_action(failure) {
+                        LedgerBodyAction::Refuse(error) => return Err(error),
+                        LedgerBodyAction::Retry => continue,
+                        LedgerBodyAction::ResolveRetained => {
+                            return self.resolve_interval(&evidence).await;
                         }
                     }
                 }
             };
-            match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => return Ok(retained),
-                CommitOutcome::Retry(_) => continue,
-                CommitOutcome::Unknown(_) => return self.resolve_interval(&evidence).await,
-                CommitOutcome::Failed(_) => return Err(CaptureError::Unavailable),
+            match measured_ledger_commit_action(self.transactions.commit(&mut session).await) {
+                LedgerCommitAction::Return => return Ok(retained),
+                LedgerCommitAction::Retry => continue,
+                LedgerCommitAction::ResolveRetained => {
+                    return self.resolve_interval(&evidence).await
+                }
+                LedgerCommitAction::Unavailable => return Err(CaptureError::Unavailable),
             }
         }
         self.resolve_interval(&evidence).await
     }
 
+    // formal: core — MongoDB retained rows and exact FrozenEvidence replay precede measured_ledger_append_admission in the guarded write. | measured_ledger_rules::measured_ledger_append_admission
     async fn admit_interval(
         &self,
         rows: &Collection<Document>,
@@ -67,11 +74,12 @@ impl MeasuredLedger {
             .indexed
             .as_ref()
             .ok_or(CaptureError::Unavailable)?
+            .roots
             .ready_generation(session)
             .await?;
         let scope = evidence.scope();
         let stream_id = scope.stream_id().map_err(|_| CaptureError::Corrupt)?;
-        if evidence.revision() == 1 {
+        if measured_ledger_exact_coordinate(evidence.revision(), 1) {
             self.serialize_sandbox(scope, generation, session).await?;
         }
         let (history, bytes) = self
@@ -79,19 +87,19 @@ impl MeasuredLedger {
             .await?;
         if let Some(retained) = history
             .iter()
-            .find(|entry| entry.revision() == evidence.revision())
+            .find(|entry| measured_ledger_exact_coordinate(entry.revision(), evidence.revision()))
         {
             if retained == evidence {
                 return Ok(retained.clone());
             }
             return Err(CaptureError::Unavailable.into());
         }
-        if history.len() >= MAX_REVISIONS
-            || history
-                .last()
-                .map_or(Some(1), |entry| entry.revision().checked_add(1))
-                != Some(evidence.revision())
-        {
+        if !measured_ledger_append_admission(
+            history.last().map(FrozenEvidence::revision),
+            evidence.revision(),
+            history.len(),
+            MAX_REVISIONS,
+        ) {
             return Err(CaptureError::Unavailable.into());
         }
         if let Some(previous) = history.last() {
@@ -113,6 +121,7 @@ impl MeasuredLedger {
         Ok(evidence.clone())
     }
 
+    // formal: core — MongoDB upsert supplies actual matched count and inserted ID presence to measured_ledger_interval_claim. | measured_ledger_rules::measured_ledger_interval_claim
     async fn serialize_sandbox(
         &self,
         scope: &EvidenceScope,
@@ -122,8 +131,9 @@ impl MeasuredLedger {
         let generation = i64::try_from(generation).map_err(|_| CaptureError::Corrupt)?;
         let id = format!("window-admission:{}:{}", generation, scope.sandbox_id);
         let changed = self
+            .sources
             .database
-            .collection::<Document>(MANIFESTS)
+            .collection::<Document>(self.sources.manifests)
             .update_one(
                 doc! {"_id":id, "generation":generation,"kind":"window_admission",
                 "sandbox_id":&scope.sandbox_id,"schema_version":1_i64},
@@ -132,26 +142,29 @@ impl MeasuredLedger {
             .upsert(true)
             .session(session)
             .await?;
-        if changed.matched_count != 1 && changed.upserted_id.is_none() {
+        if !measured_ledger_interval_claim(changed.matched_count, changed.upserted_id.is_some()) {
             return Err(CaptureError::Unavailable.into());
         }
         Ok(())
     }
 
+    // formal: core — MongoDB uses the bounds from measured_ledger_interval_bounds and passes both query results to measured_ledger_interval_clear. | measured_ledger_rules::measured_ledger_interval_clear
     async fn require_nonoverlap(
         &self,
         rows: &Collection<Document>,
         scope: &EvidenceScope,
         session: &mut ClientSession,
     ) -> Result<(), TransactionError> {
-        let from = i64::try_from(scope.from_ms).map_err(|_| CaptureError::Corrupt)?;
-        let to = i64::try_from(scope.to_ms).map_err(|_| CaptureError::Corrupt)?;
+        let (from, to, from_seconds, to_seconds) =
+            measured_ledger_interval_bounds(scope.from_ms, scope.to_ms)
+                .ok_or(CaptureError::Corrupt)?;
         let v1 = self
+            .sources
             .rows
             .find_one(doc! {
                 "sandbox_id": &scope.sandbox_id, "revision":1_i64,
                 "$or": [{"window_id": &scope.window_id},
-                    {"window_seconds": {"$elemMatch": {"$gte":from/1000, "$lt":to/1000}}}]
+                    {"window_seconds": {"$elemMatch": {"$gte":from_seconds, "$lt":to_seconds}}}]
             })
             .session(&mut *session)
             .await?;
@@ -162,18 +175,20 @@ impl MeasuredLedger {
             })
             .session(session)
             .await?;
-        if v1.is_some() || v2.is_some() {
+        if !measured_ledger_interval_clear(v1.is_some(), v2.is_some()) {
             return Err(CaptureError::Unavailable.into());
         }
         Ok(())
     }
 
+    // formal: core — MongoDB snapshot readback uses measured_ledger_exact_coordinate and exact retained FrozenEvidence equality. | measured_ledger_rules::measured_ledger_exact_coordinate
     async fn resolve_interval(
         &self,
         evidence: &FrozenEvidence,
     ) -> Result<FrozenEvidence, CaptureError> {
         let scope = evidence.scope();
         let mut session = self
+            .sources
             .database
             .client()
             .start_session()
@@ -189,7 +204,8 @@ impl MeasuredLedger {
             .await?;
         history
             .iter()
-            .find(|entry| entry.revision() == evidence.revision() && *entry == evidence)
+            .find(|entry| measured_ledger_exact_coordinate(entry.revision(), evidence.revision()))
+            .filter(|entry| *entry == evidence)
             .cloned()
             .ok_or(CaptureError::Unavailable)
     }

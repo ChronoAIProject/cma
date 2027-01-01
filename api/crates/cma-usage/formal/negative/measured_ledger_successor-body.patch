@@ -1,0 +1,4 @@
+--- a/src/measured_ledger_rules.rs
++++ b/src/measured_ledger_rules.rs
+@@ -404,1 +404,0 @@
+-        && prior.cutoff_ms <= next.cutoff_ms

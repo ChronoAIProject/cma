@@ -1,0 +1,5 @@
+--- a/src/measured_ledger_rules_spec.rs
++++ b/src/measured_ledger_rules_spec.rs
+@@ -221,1 +221,1 @@
+-    &&& ((schema matches Some(LedgerBatchSchema::Interval)) == (version == Some(2i64)))
++    &&& ((schema matches Some(LedgerBatchSchema::Interval)) ==> (version == Some(2i64)))

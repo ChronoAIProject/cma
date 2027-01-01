@@ -1,0 +1,5 @@
+--- a/src/measured_ledger_rules.rs
++++ b/src/measured_ledger_rules.rs
+@@ -241,1 +241,1 @@
+-        None => observed_revision != 0,
++        None => true,

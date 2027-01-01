@@ -11,7 +11,7 @@ use mongodb::ClientSession;
 
 impl IndexedCustody {
     // formal: no decision — Bind the original snapshot inputs and physical sample key builder.
-    pub(super) fn index_reader(&self) -> IndexedReader<'_> {
+    pub(in crate::store::measured_capture) fn index_reader(&self) -> IndexedReader<'_> {
         IndexedReader {
             roots: self.root_store(),
             projections: &self.projections,

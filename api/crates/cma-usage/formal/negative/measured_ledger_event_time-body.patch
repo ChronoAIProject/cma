@@ -1,0 +1,7 @@
+--- a/src/measured_ledger_rules.rs
++++ b/src/measured_ledger_rules.rs
+@@ -276,2 +276,2 @@
+-    } else if millis == boundary_ms {
+-        LedgerBoundary::At
++    } else if millis == boundary_ms {
++        LedgerBoundary::After

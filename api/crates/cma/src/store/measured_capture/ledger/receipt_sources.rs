@@ -1,6 +1,5 @@
 use super::*;
 use cma_usage::{measured_receipt_at, MeasuredReceiptHistory};
-use futures_util::future::BoxFuture;
 use layer2_core::sandbox_metrics::ReceiptQuery;
 
 impl MeasuredLedger {
@@ -24,18 +23,22 @@ impl MeasuredLedger {
 impl MeasuredReceiptHistory for MeasuredLedger {
     type Error = CaptureError;
 
+    // formal: no decision — Construct the unavailable result for the receipt reader.
     fn unavailable() -> Self::Error {
         CaptureError::Unavailable
     }
 
+    // formal: no decision — Construct the corrupt result for the receipt reader.
     fn corrupt() -> Self::Error {
         CaptureError::Corrupt
     }
 
+    // formal: blocked — MongoDB BSON decoding delegates row admission to measured_ledger_schema. | measured_batches_are_immutable_and_corrections_are_idempotent_across_clients
     fn decode(&self, row: &Document) -> Result<FrozenEvidence, Self::Error> {
         decode(row)
     }
 
+    // formal: blocked — MongoDB ClientSession delegates the original indexed snapshot to measured_ledger_history_row. | measured_batches_are_immutable_and_corrections_are_idempotent_across_clients
     fn history<'a>(
         &'a self,
         stream: &'a str,
@@ -43,10 +46,11 @@ impl MeasuredReceiptHistory for MeasuredLedger {
         session: &'a mut ClientSession,
     ) -> BoxFuture<'a, Result<Vec<FrozenEvidence>, Self::Error>> {
         Box::pin(async move {
-            self.history_at(stream, scope, session, true, true)
+            self.usage_ledger()
+                .history_at(stream, scope, session, true, true)
                 .await
                 .map(|(history, _)| history)
-                .map_err(super::super::indexed::store_error)
+                .map_err(store_error)
         })
     }
 }

@@ -1,0 +1,4 @@
+--- a/src/measured_ledger_rules.rs
++++ b/src/measured_ledger_rules.rs
+@@ -150,1 +150,0 @@
+-                && same_outbox_text(Some(requested.digest), Some(retained.digest))

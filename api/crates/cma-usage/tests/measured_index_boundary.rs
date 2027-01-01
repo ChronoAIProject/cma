@@ -832,3 +832,110 @@ fn measured_index_certification_checks_scope_members_and_shard_totals() {
     assert!(!measured_index_certified_shard_rows(3, 3, &[(0, Some(3)), (3, None)]));
     assert!(!measured_index_certified_shard_rows(4, 3, &[(0, None), (3, Some(3))]));
 }
+
+#[test]
+fn measured_ledger_checks_exact_history_bytes_and_interval_coordinates() {
+    use cma_usage::{
+        measured_index::ledger::{checked_history_bytes, MAX_BATCH_PAYLOAD, MAX_HISTORY_BYTES},
+        measured_ledger_rules::{measured_ledger_interval_bounds, measured_ledger_window_seconds},
+    };
+
+    assert_eq!(
+        checked_history_bytes(MAX_BATCH_PAYLOAD, MAX_BATCH_PAYLOAD, MAX_HISTORY_BYTES).unwrap(),
+        MAX_HISTORY_BYTES
+    );
+    assert!(matches!(
+        checked_history_bytes(MAX_HISTORY_BYTES, 1, MAX_HISTORY_BYTES),
+        Err(CaptureError::Unavailable)
+    ));
+    assert!(matches!(
+        checked_history_bytes(usize::MAX, 1, usize::MAX),
+        Err(CaptureError::Unavailable)
+    ));
+    assert_eq!(
+        measured_ledger_interval_bounds(1999, 3001),
+        Some((1999, 3001, 1, 3))
+    );
+    assert!(measured_ledger_interval_bounds(1, i64::MAX as u64 + 1).is_none());
+    assert_eq!(
+        measured_ledger_window_seconds(0, u64::MAX),
+        (0, 18_446_744_073_709_551)
+    );
+}
+
+#[test]
+fn measured_ledger_retains_the_predecessor_and_checks_both_time_boundaries() {
+    use cma_usage::measured_ledger_rules::{
+        measured_ledger_event_predecessor, measured_ledger_event_reaches,
+        measured_ledger_search_next, measured_ledger_search_probe, LedgerEventSearch,
+    };
+
+    let middle = measured_ledger_search_probe(2, 7).unwrap();
+    assert_eq!(middle, 4);
+    assert_eq!(
+        measured_ledger_search_next(2, middle, 7, 10, 10_000),
+        Some((5, 7))
+    );
+    assert_eq!(
+        measured_ledger_search_next(2, middle, 7, 11, 10_000),
+        Some((2, 4))
+    );
+    assert_eq!(
+        measured_ledger_event_reaches(10, 10_000, LedgerEventSearch::ReachEnd),
+        Some(true)
+    );
+    assert_eq!(
+        measured_ledger_event_reaches(10, 10_001, LedgerEventSearch::ReachEnd),
+        Some(false)
+    );
+    assert!(measured_ledger_event_predecessor(Some((1, 11)), 10_000));
+    assert!(measured_ledger_event_predecessor(Some((3, 10)), 10_000));
+    assert!(!measured_ledger_event_predecessor(Some((3, 11)), 10_000));
+    assert!(!measured_ledger_event_predecessor(None, 10_000));
+}
+
+#[test]
+fn measured_ledger_compares_the_whole_retained_request() {
+    use cma_usage::measured_ledger_rules::{
+        measured_ledger_request, CorrectionKey, LedgerRequest, LedgerScope,
+    };
+
+    let exact = LedgerRequest {
+        scope: LedgerScope {
+            owner: "owner",
+            sandbox: "sandbox",
+            window: "window",
+            from_ms: 1_000,
+            to_ms: 2_000,
+            rate_card: "rate",
+            rate_card_version: 4,
+        },
+        cutoff_ms: 3_000,
+        correction: Some(CorrectionKey {
+            evidence_id: "prior",
+            digest: "prior-digest",
+        }),
+    };
+    let mut candidate = LedgerRequest {
+        scope: LedgerScope {
+            owner: "owner",
+            sandbox: "sandbox",
+            window: "window",
+            from_ms: 1_000,
+            to_ms: 2_000,
+            rate_card: "rate",
+            rate_card_version: 4,
+        },
+        cutoff_ms: 3_000,
+        correction: exact.correction,
+    };
+    assert!(measured_ledger_request(&exact, &candidate));
+    candidate.correction = Some(CorrectionKey {
+        evidence_id: "prior",
+        digest: "other-digest",
+    });
+    assert!(!measured_ledger_request(&exact, &candidate));
+    candidate.correction = exact.correction;
+    candidate.scope.rate_card_version += 1;
+    assert!(!measured_ledger_request(&exact, &candidate));
+}

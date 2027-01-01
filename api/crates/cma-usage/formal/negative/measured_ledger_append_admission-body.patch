@@ -1,0 +1,5 @@
+--- a/src/measured_ledger_rules.rs
++++ b/src/measured_ledger_rules.rs
+@@ -102,1 +102,1 @@
+-    retained < maximum && measured_index_backfill_epoch(previous) == Some(requested)
++    retained <= maximum && measured_index_backfill_epoch(previous) == Some(requested)
