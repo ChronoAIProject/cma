@@ -5654,6 +5654,10 @@ items = [
     "worker::lifecycle::image_update_admission::ImageRollbackIdentity::origin_fence",
     "worker::lifecycle::image_update_admission::ImageRollbackIdentity::target_generation",
     "worker::lifecycle::image_update_admission::image_rollback_finality_current",
+    "worker::lifecycle::image_update_admission::AnchorReservation",
+    "worker::lifecycle::image_update_admission::AnchorReservation::Existing",
+    "worker::lifecycle::image_update_admission::AnchorReservation::Existing::0",
+    "worker::lifecycle::image_update_admission::AnchorReservation::StopSource",
     "worker::lifecycle::image_update_admission::image_anchor_reservation",
     "worker::lifecycle::image_update_admission::image_anchor_source",
 ]

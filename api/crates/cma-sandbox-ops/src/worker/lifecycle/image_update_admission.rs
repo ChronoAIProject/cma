@@ -184,12 +184,19 @@ pub fn image_rollback_finality_current(
         && admitted.target_generation == finality.target_generation
 }
 
+/// Existing anchor leg or a request to stop the original target.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AnchorReservation<Leg> {
+    Existing(Leg),
+    StopSource,
+}
+
 // Rule — Reuse the original anchor leg when present and seek a stopped source only when it is absent.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_anchor_reservation_rule(read, result)))]
-pub fn image_anchor_reservation<Leg>(read: Option<Leg>) -> Result<Leg, ()> {
+pub fn image_anchor_reservation<Leg>(read: Option<Leg>) -> AnchorReservation<Leg> {
     match read {
-        Some(leg) => Ok(leg),
-        None => Err(()),
+        Some(leg) => AnchorReservation::Existing(leg),
+        None => AnchorReservation::StopSource,
     }
 }
 

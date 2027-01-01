@@ -22,7 +22,7 @@ use crate::worker::lifecycle::{
         image_anchor_reservation, image_launch_permit_current, image_rollback_quiescence,
         image_rollback_stopped_source, image_rollback_target,
         image_suspend_replay_confirmed, image_update_confirmed, image_update_leg_admitted,
-        ImageLaunchPermitRead, ImageUpdateConfirmation, ImageUpdateLeg,
+        AnchorReservation, ImageLaunchPermitRead, ImageUpdateConfirmation, ImageUpdateLeg,
     },
     image_update_refusal::{
         image_update_phase_refusal, image_update_provider_error, image_update_store_error,
@@ -112,7 +112,8 @@ pub async fn reserve_image_anchor<'a, Leg, Reserve>(
 where
     Reserve: Future<Output = Result<Confirmed<Leg>, AnchorError>>,
 {
-    if let Ok(leg) = image_anchor_reservation(read.await.map_err(image_update_store_error)?) {
+    let reservation = image_anchor_reservation(read.await.map_err(image_update_store_error)?);
+    if let AnchorReservation::Existing(leg) = reservation {
         return Ok(Some(leg));
     }
     let (target_stopped, closed_launch) = match stop.await? {

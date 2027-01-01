@@ -115,10 +115,12 @@ pub open spec fn image_rollback_finality_rule(
         == (true, admitted.operation_id@, admitted.origin_fence, admitted.target_generation)
 }
 
-pub open spec fn image_anchor_reservation_rule<Leg>(read: Option<Leg>, result: Result<Leg, ()>) -> bool {
+pub open spec fn image_anchor_reservation_rule<Leg>(
+    read: Option<Leg>, result: AnchorReservation<Leg>,
+) -> bool {
     match read {
-        Some(leg) => result == Ok(leg),
-        None => result == Err(()),
+        Some(leg) => result == AnchorReservation::Existing(leg),
+        None => result == AnchorReservation::StopSource,
     }
 }
 

@@ -292,8 +292,8 @@ pub fn check_image_suspend_replay_rule(observed: Option<Result<(), u8>>) {
 pub fn check_image_anchor_reservation_rule(read: Option<u8>) {
     let route = image_anchor_reservation(read);
     assert(match read {
-        Some(value) => route == Ok(value),
-        None => route == Err(()),
+        Some(value) => route == AnchorReservation::Existing(value),
+        None => route == AnchorReservation::StopSource,
     }); // checks image_anchor_reservation_rule with image_update_admission_client::check_image_anchor_reservation_rule in native_image_anchor::anchor_reservation_uses_only_the_confirmed_stopped_source
 }
 

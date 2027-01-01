@@ -1,8 +1,8 @@
 --- a/worker/lifecycle/image_update_admission.rs
 +++ b/worker/lifecycle/image_update_admission.rs
-@@ -190,4 +190,3 @@
+@@ -197,4 +197,3 @@
      match read {
--        Some(leg) => Ok(leg),
--        None => Err(()),
-+        Some(_) | None => Err(()),
+-        Some(leg) => AnchorReservation::Existing(leg),
+-        None => AnchorReservation::StopSource,
++        Some(_) | None => AnchorReservation::StopSource,
      }
