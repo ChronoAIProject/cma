@@ -193,3 +193,28 @@ pub fn native_session_compatible(
     }
     true
 }
+
+/// Ordered observations from one candidate lane. Absent means the earlier
+/// observation already excluded the lane, so the later field was not read.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct IdleSiblingObservation {
+    pub same_runtime: bool,
+    pub can_borrow: Option<bool>,
+    pub same_identity: Option<bool>,
+    pub same_binding: Option<bool>,
+    pub reusable: Option<bool>,
+    pub idle: Option<bool>,
+    pub live_connection: Option<bool>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures idle_sibling_admission_rule(row, admitted)))]
+pub fn idle_sibling_admitted(row: IdleSiblingObservation) -> bool {
+    row.same_runtime
+        && matches!(row.can_borrow, Some(true))
+        && matches!(row.same_identity, Some(true))
+        && matches!(row.same_binding, Some(true))
+        && matches!(row.reusable, Some(true))
+        && matches!(row.idle, Some(true))
+        && matches!(row.live_connection, Some(true))
+}

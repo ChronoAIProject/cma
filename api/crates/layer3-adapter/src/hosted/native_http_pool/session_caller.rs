@@ -1,5 +1,5 @@
 //! Unified pooled and ephemeral admission built on `PhysicalSessionGate`.
-use super::renewal_pod;
+use super::{idle_sibling_candidate, renewal_pod};
 use crate::agent_sandbox::RuntimeWorkloadScope;
 use cma_sandbox_adapter::capacity_model::native_http_sessions;
 use cma_sandbox_adapter::hosted_native_session_admission_policy::{
@@ -306,13 +306,10 @@ impl ProviderHostedControlTransport {
                 ),
                 None => state.native_http.iter().find_map(|(other_key, sibling)| {
                     let (runtime, other) = other_key;
-                    (runtime == handle
-                        && lane.can_borrow_idle_connection_from(*other, renewal_active)
-                        && sibling.identity == *expected
-                        && sibling.binding == *binding
-                        && sibling.reusable_for(lane)
-                        && !busy_slot(sibling)
-                        && sibling.has_idle_live_connection())
+                    idle_sibling_candidate(
+                        handle, lane, expected, Some(binding), renewal_active,
+                        runtime, *other, sibling,
+                    )
                     .then(|| {
                         stolen_key = Some(other_key.clone());
                         self.native_sessions.try_admit_reused_pooled(sibling, class)

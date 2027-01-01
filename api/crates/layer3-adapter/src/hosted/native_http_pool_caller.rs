@@ -3,6 +3,7 @@ use crate::agent_sandbox::RuntimeWorkloadScope;
 use super::*;
 use crate::agent_sandbox::PodBinding;
 use cma_sandbox_adapter::receiver_renewal::{RenewalPod, RenewalPodIp};
+use cma_sandbox_adapter::hosted_native_session_admission_policy::{idle_sibling_admitted, IdleSiblingObservation};
 use cma_sandbox_adapter::hosted_provider_receiver_selection_policy::{native_identity_matches, NativeIdentity};
 use std::sync::Mutex as StdMutex;
 use tokio::sync::{watch, OwnedMutexGuard};
@@ -247,6 +248,7 @@ impl ProviderHostedControlTransport {
             .await
     }
 
+    // formal: blocked — Use an eligible sibling only as a routing hint. | Tokio lock, native pool map and slot observations | Preserve the lazy slot-read order and the checked complete sibling condition before using a hint. | hosted::provider_transport::native_transport::tests::ownership_contention_tests::ownership_borrows_idle_status_stream_without_losing_it_to_control
     pub(super) async fn native_endpoint_state_for(
         &self,
         handle: &RuntimeHandle,
@@ -266,12 +268,10 @@ impl ProviderHostedControlTransport {
                     .native_http
                     .iter()
                     .find_map(|((runtime, other), slot)| {
-                        (runtime == handle
-                            && lane.can_borrow_idle_connection_from(*other, renewal_active)
-                            && slot.identity == identity
-                            && slot.reusable_for(lane)
-                            && !busy_slot(slot)
-                            && slot.has_idle_live_connection())
+                        idle_sibling_candidate(
+                            handle, lane, &identity, None, renewal_active,
+                            runtime, *other, slot,
+                        )
                         .then_some(slot)
                     })
             })
@@ -449,6 +449,37 @@ fn identity(state: &TransportState, handle: &RuntimeHandle) -> NativeRuntimeIden
         sandbox_id: bound.map(|binding| binding.sandbox_id.clone()),
         request_sha256: bound.and_then(|binding| binding.request_sha256.clone()),
     }
+}
+
+// formal: blocked — Observe the complete original candidate in order. | Native lane and slot state, optional Pod binding and atomic observations | Skip each subsequent read if an earlier field refused; use the checked full condition for the final candidate. | hosted::provider_transport::native_transport::tests::ownership_contention_tests::ownership_borrows_idle_status_stream_without_losing_it_to_control
+fn idle_sibling_candidate(
+    handle: &RuntimeHandle,
+    lane: NativeHttpLane,
+    expected: &NativeRuntimeIdentity,
+    binding: Option<&PodBinding>,
+    renewal_active: bool,
+    runtime: &RuntimeHandle,
+    other: NativeHttpLane,
+    slot: &NativeHttpSlot,
+) -> bool {
+    let same_runtime = runtime == handle;
+    let can_borrow = same_runtime.then(|| lane.can_borrow_idle_connection_from(other, renewal_active));
+    let same_identity = can_borrow.filter(|allowed| *allowed).map(|_| slot.identity == *expected);
+    let same_binding = same_identity.filter(|same| *same).map(|_| {
+        binding.is_none_or(|required| slot.binding == *required)
+    });
+    let reusable = same_binding.filter(|same| *same).map(|_| slot.reusable_for(lane));
+    let idle = reusable.filter(|allowed| *allowed).map(|_| !busy_slot(slot));
+    let live_connection = idle.filter(|idle| *idle).map(|_| slot.has_idle_live_connection());
+    idle_sibling_admitted(IdleSiblingObservation {
+        same_runtime,
+        can_borrow,
+        same_identity,
+        same_binding,
+        reusable,
+        idle,
+        live_connection,
+    })
 }
 
 // formal: no decision — Borrow the original epoch, Sandbox and request digest.

@@ -138,3 +138,33 @@ fn incarnation_checks_scan_later_same_runtime_slots() {
     ));
     assert!(!native_session_compatible(&[current, old], &[], current));
 }
+
+#[test]
+fn idle_sibling_requires_all_observed_fields() {
+    let accepted = IdleSiblingObservation {
+        same_runtime: true,
+        can_borrow: Some(true),
+        same_identity: Some(true),
+        same_binding: Some(true),
+        reusable: Some(true),
+        idle: Some(true),
+        live_connection: Some(true),
+    };
+    assert!(idle_sibling_admitted(accepted));
+    assert!(!idle_sibling_admitted(IdleSiblingObservation {
+        same_runtime: false,
+        ..accepted
+    }));
+    for refused in [None, Some(false)] {
+        for row in [
+            IdleSiblingObservation { can_borrow: refused, ..accepted },
+            IdleSiblingObservation { same_identity: refused, ..accepted },
+            IdleSiblingObservation { same_binding: refused, ..accepted },
+            IdleSiblingObservation { reusable: refused, ..accepted },
+            IdleSiblingObservation { idle: refused, ..accepted },
+            IdleSiblingObservation { live_connection: refused, ..accepted },
+        ] {
+            assert!(!idle_sibling_admitted(row));
+        }
+    }
+}

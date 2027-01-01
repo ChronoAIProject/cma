@@ -68,4 +68,15 @@ pub open spec fn native_session_compatible_rule(rows: Seq<RenewalPod>, captured:
     compatible <==> forall |i: int| 0 <= i < rows.len() ==> session_compatible(#[trigger] rows[i], captured, current)
 }
 
+
+pub open spec fn idle_sibling_admission_rule(row: IdleSiblingObservation, admitted: bool) -> bool {
+    admitted <==> row.same_runtime
+        && row.can_borrow == Some(true)
+        && row.same_identity == Some(true)
+        && row.same_binding == Some(true)
+        && row.reusable == Some(true)
+        && row.idle == Some(true)
+        && row.live_connection == Some(true)
+}
+
 }

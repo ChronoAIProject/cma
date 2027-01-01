@@ -101,4 +101,19 @@ pub fn compatible(rows: &[RenewalPod<'_>], captured: &[RenewalPod<'_>], expected
     assert(actual == (forall |i: int| 0 <= i < rows@.len() ==> session_compatible(#[trigger] rows@[i], captured@, expected)) && !missing && held); // checks native_session_compatible_rule with native_session_admission::compatible in native_session_admission::incarnation_checks_scan_later_same_runtime_slots
 }
 
+
+pub fn idle_sibling(row: IdleSiblingObservation) {
+    let actual = idle_sibling_admitted(row);
+    let eligible = IdleSiblingObservation {
+        same_runtime: true, can_borrow: Some(true), same_identity: Some(true),
+        same_binding: Some(true), reusable: Some(true), idle: Some(true),
+        live_connection: Some(true),
+    };
+    let accepted = idle_sibling_admitted(eligible);
+    let occupied = idle_sibling_admitted(IdleSiblingObservation { idle: Some(false), ..eligible });
+    let closed = idle_sibling_admitted(IdleSiblingObservation { live_connection: None, ..eligible });
+    let foreign = idle_sibling_admitted(IdleSiblingObservation { same_identity: Some(false), ..eligible });
+    assert(actual == (row.same_runtime && row.can_borrow == Some(true) && row.same_identity == Some(true) && row.same_binding == Some(true) && row.reusable == Some(true) && row.idle == Some(true) && row.live_connection == Some(true)) && accepted && !occupied && !closed && !foreign); // checks idle_sibling_admission_rule with native_session_admission::idle_sibling in native_session_admission::idle_sibling_requires_all_observed_fields
+}
+
 }

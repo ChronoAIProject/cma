@@ -1,0 +1,7 @@
+--- a/src/hosted/native_session_admission_policy_spec.rs
++++ b/src/hosted/native_session_admission_policy_spec.rs
+@@ -78,3 +78,3 @@
+         && row.idle == Some(true)
+-        && row.live_connection == Some(true)
++        && true
+ }
