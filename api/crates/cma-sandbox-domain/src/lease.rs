@@ -324,3 +324,12 @@ fn stored_lease_fields_are_exhaustive_across_takeover() {
         }
     );
 }
+// Proof build only: empty stand-ins for derives that the product build has.
+#[cfg(verus_keep_ghost)]
+impl serde::Serialize for MajorOpKind { fn serialize<ProofS: serde::Serializer>(&self, _: ProofS) -> Result<ProofS::Ok, ProofS::Error> { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl<'de> serde::Deserialize<'de> for MajorOpKind { fn deserialize<ProofD: serde::Deserializer<'de>>(_: ProofD) -> Result<Self, ProofD::Error> { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl serde::Serialize for ActiveOpLease { fn serialize<ProofS: serde::Serializer>(&self, _: ProofS) -> Result<ProofS::Ok, ProofS::Error> { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl<'de> serde::Deserialize<'de> for ActiveOpLease { fn deserialize<ProofD: serde::Deserializer<'de>>(_: ProofD) -> Result<Self, ProofD::Error> { loop {} } }

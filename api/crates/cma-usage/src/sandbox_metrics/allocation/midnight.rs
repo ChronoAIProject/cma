@@ -208,3 +208,16 @@ impl Continuity {
         !self.observed.broken
     }
 }
+// Proof build only: empty stand-ins for derives that the product build has.
+#[cfg(verus_keep_ghost)]
+impl serde::Serialize for RevisionEdge { fn serialize<ProofS: serde::Serializer>(&self, _: ProofS) -> Result<ProofS::Ok, ProofS::Error> { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl<'de> serde::Deserialize<'de> for RevisionEdge { fn deserialize<ProofD: serde::Deserializer<'de>>(_: ProofD) -> Result<Self, ProofD::Error> { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl serde::Serialize for RevisionSpan { fn serialize<ProofS: serde::Serializer>(&self, _: ProofS) -> Result<ProofS::Ok, ProofS::Error> { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl<'de> serde::Deserialize<'de> for RevisionSpan { fn deserialize<ProofD: serde::Deserializer<'de>>(_: ProofD) -> Result<Self, ProofD::Error> { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl serde::Serialize for Continuity { fn serialize<ProofS: serde::Serializer>(&self, _: ProofS) -> Result<ProofS::Ok, ProofS::Error> { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl<'de> serde::Deserialize<'de> for Continuity { fn deserialize<ProofD: serde::Deserializer<'de>>(_: ProofD) -> Result<Self, ProofD::Error> { loop {} } }
