@@ -1,0 +1,7 @@
+--- a/src/agent_worker/restart_rules.rs
++++ b/src/agent_worker/restart_rules.rs
+@@ -176,3 +176,3 @@
+         Some(Err(None)) => RestartRollbackStop::StaleFence,
+-        Some(Err(error)) => RestartRollbackStop::Pending(error),
++        Some(Err(_)) => RestartRollbackStop::Pending(None),
+         None => RestartRollbackStop::Pending(None),

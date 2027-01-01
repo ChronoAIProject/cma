@@ -480,7 +480,7 @@ fn restart_rollback_uses_only_the_original_boot() {
     assert!(!rollback_target_matches(&sandbox, 4, &source, &pin));
 }
 
-fn restart_source(process: &RuntimeStatus) -> AgentRestartSource {
+pub(super) fn restart_source(process: &RuntimeStatus) -> AgentRestartSource {
     let runtime = AgentRuntimeLineage {
         sandbox_id: layer2_core::SandboxId(process.sandbox_id.clone()),
         generation: process.generation,

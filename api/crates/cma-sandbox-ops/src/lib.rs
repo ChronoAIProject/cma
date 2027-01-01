@@ -46,6 +46,7 @@ pub mod agent_worker {
         pub mod visits;
     }
     pub mod restart_request;
+    pub mod restart_rollback;
     pub mod restart_rules;
     pub mod retained_connection_rules;
     pub mod scoped_control_rules;

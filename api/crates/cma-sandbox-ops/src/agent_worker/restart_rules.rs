@@ -144,3 +144,37 @@ pub fn restart_stop_window(until_ms: i64, now_ms: i64, configured_ns: u128) -> R
         RestartStopWindow::Configured
     }
 }
+
+// Rule — Resolve the actual Store reservation. Keep the committed lease, including its absence, and both custody refusals.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures restart_rollback_reservation_rule(observed, result)))]
+pub fn restart_rollback_reservation<L>(
+    observed: cma_operation_runner::fenced_timeout::Confirmed<Option<L>>,
+) -> Result<Option<L>, cma_operation_runner::fenced_timeout::Outcome> {
+    use cma_operation_runner::fenced_timeout::{Confirmed, Outcome};
+
+    match observed {
+        Confirmed::Applied(lease) | Confirmed::Replayed(lease) => Ok(lease),
+        Confirmed::Superseded => Err(Outcome::Superseded),
+        Confirmed::StaleFence => Err(Outcome::StaleFence),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RestartRollbackStop<Receipt, Error> {
+    Validate(Receipt),
+    StaleFence,
+    Pending(Option<Error>),
+}
+
+// Rule — Take only an accepted receipt to validation. A stale fence ends custody and a timeout or other refusal keeps rollback pending.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures restart_rollback_stop_result_rule(observed, result)))]
+pub fn restart_rollback_stop_result<Receipt, Error>(
+    observed: Option<Result<Receipt, Option<Error>>>,
+) -> RestartRollbackStop<Receipt, Error> {
+    match observed {
+        Some(Ok(receipt)) => RestartRollbackStop::Validate(receipt),
+        Some(Err(None)) => RestartRollbackStop::StaleFence,
+        Some(Err(error)) => RestartRollbackStop::Pending(error),
+        None => RestartRollbackStop::Pending(None),
+    }
+}

@@ -1,0 +1,7 @@
+--- a/src/agent_worker/restart_rules_spec.rs
++++ b/src/agent_worker/restart_rules_spec.rs
+@@ -89,3 +89,3 @@
+         Confirmed::Applied(lease) | Confirmed::Replayed(lease) => result == Ok(lease),
+-        Confirmed::StaleFence => result == Err(Outcome::StaleFence),
++        Confirmed::StaleFence => result == Err(Outcome::StaleFence) || result == Err(Outcome::Superseded),
+         Confirmed::Superseded => result == Err(Outcome::Superseded),

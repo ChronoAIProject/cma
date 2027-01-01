@@ -153,3 +153,33 @@ pub fn check_restart_stop_window_rule() {
 }
 
 }
+
+verus! {
+
+pub fn check_restart_rollback_reservation_rule() {
+    use cma_operation_runner::fenced_timeout::{Confirmed, Outcome};
+    use cma_sandbox_ops::agent_worker::restart_rules::restart_rollback_reservation;
+    let applied = restart_rollback_reservation(Confirmed::Applied(Some(29u64)));
+    let replayed = restart_rollback_reservation(Confirmed::Replayed(Some(41u64)));
+    let absent = restart_rollback_reservation(Confirmed::Applied(None::<u64>));
+    let displaced = restart_rollback_reservation::<u64>(Confirmed::Superseded);
+    let stale = restart_rollback_reservation::<u64>(Confirmed::StaleFence);
+    let ghost expected = applied == Ok(Some(29)) && replayed == Ok(Some(41))
+        && absent == Ok(None) && displaced == Err(Outcome::Superseded)
+        && stale == Err(Outcome::StaleFence);
+    assert(expected); // checks restart_rollback_reservation_rule with check_restart_rollback_reservation_rule in scoped_agent_control::restart_rollback_replays_one_deadline_reservation_and_settles
+}
+
+pub fn check_restart_rollback_stop_result_rule() {
+    use cma_sandbox_ops::agent_worker::restart_rules::{restart_rollback_stop_result, RestartRollbackStop};
+    let reply = restart_rollback_stop_result::<u64, u64>(Some(Ok(29)));
+    let stale = restart_rollback_stop_result::<u64, u64>(Some(Err(None)));
+    let refused = restart_rollback_stop_result::<u64, u64>(Some(Err(Some(41))));
+    let timeout = restart_rollback_stop_result::<u64, u64>(None);
+    let ghost expected = (reply matches RestartRollbackStop::Validate(29))
+        && stale is StaleFence && (refused matches RestartRollbackStop::Pending(Some(41)))
+        && (timeout matches RestartRollbackStop::Pending(None));
+    assert(expected); // checks restart_rollback_stop_result_rule with check_restart_rollback_stop_result_rule in scoped_agent_control::restart_rollback_replays_one_deadline_reservation_and_settles
+}
+
+}

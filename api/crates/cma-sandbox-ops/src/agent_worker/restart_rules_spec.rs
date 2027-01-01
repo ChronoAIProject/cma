@@ -80,4 +80,30 @@ pub open spec fn restart_stop_window_rule(
     }
 }
 
+pub open spec fn restart_rollback_reservation_rule<L>(
+    observed: cma_operation_runner::fenced_timeout::Confirmed<Option<L>>,
+    result: Result<Option<L>, cma_operation_runner::fenced_timeout::Outcome>,
+) -> bool {
+    use cma_operation_runner::fenced_timeout::{Confirmed, Outcome};
+    match observed {
+        Confirmed::Applied(lease) | Confirmed::Replayed(lease) => result == Ok(lease),
+        Confirmed::StaleFence => result == Err(Outcome::StaleFence),
+        Confirmed::Superseded => result == Err(Outcome::Superseded),
+    }
+}
+
+pub open spec fn restart_rollback_stop_result_rule<Receipt, Error>(
+    observed: Option<Result<Receipt, Option<Error>>>,
+    result: RestartRollbackStop<Receipt, Error>,
+) -> bool {
+    &&& (result is StaleFence) <==> (observed == Some(Err(None)))
+    &&& (result matches RestartRollbackStop::Validate(receipt)
+        ==> observed == Some(Ok(receipt)))
+    &&& (result matches RestartRollbackStop::Pending(error)
+        ==> match error {
+            None => observed.is_none(),
+            Some(error) => observed == Some(Err(Some(error))),
+        })
+}
+
 }

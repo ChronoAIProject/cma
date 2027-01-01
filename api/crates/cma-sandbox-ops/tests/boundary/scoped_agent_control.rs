@@ -302,3 +302,300 @@ fn restart_rollback_bounds_reservation_and_stop() {
         RestartStopWindow::Custody(i64::MAX as u64)
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn restart_rollback_replays_one_deadline_reservation_and_settles() {
+    use std::{
+        collections::VecDeque,
+        sync::{Arc, Mutex},
+        time::Duration,
+    };
+
+    use cma_operation_runner::fenced_timeout::{Confirmed, Outcome, RollbackCause};
+    use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
+    use cma_sandbox_ops::agent_worker::{
+        restart_rollback::{
+            execute_restart_rollback, reserve_restart_rollback, RestartRollbackPort,
+        },
+        restart_rules::{
+            restart_rollback_reservation, restart_rollback_stop_result, RestartRollbackStop,
+        },
+        support::AgentContext,
+    };
+    use layer2_core::{
+        agent_ownership::TrackedLifecycleLease,
+        sandbox::{store::AgentRestartSource, Agent, SandboxStoreError, Worktree, WorktreeStatus},
+    };
+    use layer3_adapter::{
+        wire::v4::{StopAgentReceipt, StopAgentRequest, StopAgentResponse},
+        AdapterError, RuntimeHandle,
+    };
+
+    struct Record {
+        calls: Mutex<Vec<&'static str>>,
+        reservations: Mutex<VecDeque<Confirmed<Option<ActiveOpLease>>>>,
+        source: AgentRestartSource,
+        context: AgentContext,
+        rollback: ActiveOpLease,
+        wall: i64,
+        rejected: bool,
+    }
+
+    #[async_trait::async_trait]
+    impl RestartRollbackPort for Record {
+        type Receipt = StopAgentResponse;
+
+        async fn reserve(
+            &self,
+            agent: &Agent,
+            lease: &ActiveOpLease,
+            cause: Option<RollbackCause>,
+        ) -> Result<Confirmed<Option<ActiveOpLease>>, SandboxStoreError> {
+            assert_eq!(agent.id.as_str(), "agent");
+            match cause {
+                Some(RollbackCause::Deadline) => {
+                    self.calls.lock().unwrap().push("reserve");
+                    assert_eq!(lease.phase, OpExecPhase::Executing);
+                }
+                None => {
+                    self.calls.lock().unwrap().push("resume reserve");
+                    assert_eq!(lease, &self.rollback);
+                }
+                _ => panic!("wrong reservation cause"),
+            }
+            Ok(self.reservations.lock().unwrap().pop_front().unwrap())
+        }
+
+        async fn server_now(&self) -> Result<i64, SandboxStoreError> {
+            self.calls.lock().unwrap().push("server clock");
+            Ok(4_000)
+        }
+
+        fn track(
+            &self,
+            agent: &Agent,
+            lease: &ActiveOpLease,
+        ) -> Result<Option<Arc<TrackedLifecycleLease>>, ()> {
+            assert_eq!(agent.operation_lease(), Some(&self.rollback));
+            assert_eq!(lease, &self.rollback);
+            self.calls.lock().unwrap().push("track");
+            Ok(None)
+        }
+
+        async fn source(
+            &self,
+            _: &Agent,
+            lease: &ActiveOpLease,
+        ) -> Result<AgentRestartSource, SandboxStoreError> {
+            assert_eq!(lease, &self.rollback);
+            self.calls.lock().unwrap().push("source");
+            Ok(self.source.clone())
+        }
+
+        async fn context(&self, _: &Agent) -> Result<AgentContext, SandboxStoreError> {
+            self.calls.lock().unwrap().push("context");
+            Ok(AgentContext {
+                sandbox: self.context.sandbox.clone(),
+                workspace: self.context.workspace.clone(),
+                worktree: self.context.worktree.clone(),
+                runtime: self.context.runtime.clone(),
+                runtime_status: None,
+            })
+        }
+
+        fn wall_now(&self) -> Result<i64, SandboxStoreError> {
+            self.calls.lock().unwrap().push("wall clock");
+            Ok(self.wall)
+        }
+
+        fn confirm(
+            &self,
+            _: Option<&TrackedLifecycleLease>,
+            lease: &ActiveOpLease,
+        ) -> Result<ActiveOpLease, SandboxStoreError> {
+            self.calls.lock().unwrap().push("confirm");
+            assert_eq!(lease, &self.rollback);
+            Ok(lease.clone())
+        }
+
+        async fn stop(
+            &self,
+            runtime: &RuntimeHandle,
+            request: &StopAgentRequest,
+        ) -> layer3_adapter::Result<StopAgentResponse> {
+            assert_eq!(runtime, &self.context.runtime);
+            assert_eq!(request.authority_fence, self.rollback.op_fence + 1);
+            assert_eq!(
+                request.provenance.as_ref().unwrap().runtime.boot_id,
+                self.source.runtime().boot_id
+            );
+            self.calls.lock().unwrap().push("stop");
+            if self.rejected {
+                return Err(AdapterError::StaleFence { current_fence: 91 });
+            }
+            Ok(StopAgentResponse::new(
+                request.authority_fence,
+                StopAgentReceipt {
+                    rt_op_id: request.request.rt_op_id.clone(),
+                    slot: request.request.slot.clone(),
+                    live_processes: 0,
+                },
+            ))
+        }
+
+        fn note_waiting(&self, _: &Agent, _: &ActiveOpLease, _: Option<AdapterError>) {
+            panic!("rollback did not time out or receive a retryable refusal")
+        }
+
+        fn prove(
+            &self,
+            request: &StopAgentRequest,
+            response: StopAgentResponse,
+        ) -> Result<StopAgentResponse, SandboxStoreError> {
+            assert_eq!(request.request.rt_op_id, response.receipt.rt_op_id);
+            self.calls.lock().unwrap().push("prove");
+            Ok(response)
+        }
+
+        async fn finish(
+            &self,
+            _: &Agent,
+            lease: &ActiveOpLease,
+            receipt: &StopAgentResponse,
+        ) -> Result<Confirmed<()>, SandboxStoreError> {
+            self.calls.lock().unwrap().push("finish");
+            assert_eq!(lease, &self.rollback);
+            assert_eq!(receipt.authority_fence, lease.op_fence + 1);
+            Ok(Confirmed::Applied(()))
+        }
+    }
+
+    let (sandbox, process) = super::runtime_authority_fixture();
+    let mut agent = super::skill_cases::fixture_agent();
+    agent.sandbox_id = sandbox.id.clone();
+    let workspace = super::worker_custody::workspace_fixture(&sandbox);
+    let source = super::worker_custody::restart_source(&process);
+    let mut original = ActiveOpLease::successor(
+        None,
+        "rollback".into(),
+        MajorOpKind::RestartAgent,
+        "member".into(),
+        1,
+    )
+    .unwrap();
+    original.deadline_at_ms = 10_000;
+    let mut rollback = original.clone();
+    rollback.phase = OpExecPhase::FencingRollback;
+    rollback.lease_until_ms = 11_000;
+    let mut port = Record {
+        calls: Mutex::new(vec![]),
+        reservations: Mutex::new(VecDeque::from([
+            Confirmed::Superseded,
+            Confirmed::Applied(Some(rollback.clone())),
+        ])),
+        source,
+        context: AgentContext {
+            runtime: RuntimeHandle::new(sandbox.runtime.as_ref().unwrap().runtime_id.as_str()),
+            worktree: Worktree {
+                id: agent.worktree_id.clone(),
+                workspace_id: workspace.id.clone(),
+                sandbox_id: sandbox.id.clone(),
+                owner: agent.owner.clone(),
+                name: "wt-1".into(),
+                path: "path".into(),
+                branch: "branch".into(),
+                base_commit: "base".into(),
+                status: WorktreeStatus::Ready,
+                agent_id: Some(agent.id.clone()),
+                revision: 4,
+            },
+            sandbox,
+            workspace,
+            runtime_status: None,
+        },
+        rollback: rollback.clone(),
+        wall: 10_000,
+        rejected: false,
+    };
+    let start = tokio::time::Instant::now();
+    let outcome = reserve_restart_rollback(
+        &port,
+        &agent,
+        &original,
+        RollbackCause::Deadline,
+        None,
+        Duration::from_secs(5),
+    )
+    .await
+    .unwrap();
+    assert_eq!(outcome, Outcome::RolledBack);
+    assert_eq!(start.elapsed(), Duration::from_millis(2_001));
+    assert_eq!(
+        *port.calls.lock().unwrap(),
+        [
+            "reserve",
+            "server clock",
+            "reserve",
+            "track",
+            "source",
+            "context",
+            "wall clock",
+            "confirm",
+            "stop",
+            "prove",
+            "confirm",
+            "finish",
+        ]
+    );
+
+    port.calls.lock().unwrap().clear();
+    port.reservations
+        .lock()
+        .unwrap()
+        .push_back(Confirmed::Applied(None));
+    port.rejected = true;
+    agent.hydrate_operation_lease(Some(rollback.clone()));
+    let outcome = execute_restart_rollback(
+        &port,
+        &agent,
+        &rollback,
+        Some((&port.context, &port.source)),
+        true,
+        Duration::from_secs(5),
+    )
+    .await
+    .unwrap();
+    assert_eq!(outcome, Outcome::StaleFence);
+    assert_eq!(
+        *port.calls.lock().unwrap(),
+        [
+            "track",
+            "confirm",
+            "resume reserve",
+            "wall clock",
+            "confirm",
+            "stop",
+        ]
+    );
+
+    assert_eq!(
+        restart_rollback_reservation(Confirmed::Replayed(Some(12))),
+        Ok(Some(12))
+    );
+    assert_eq!(
+        restart_rollback_reservation(Confirmed::<Option<u64>>::Superseded),
+        Err(Outcome::Superseded)
+    );
+    assert_eq!(
+        restart_rollback_reservation(Confirmed::<Option<u64>>::StaleFence),
+        Err(Outcome::StaleFence)
+    );
+    assert!(matches!(
+        restart_rollback_stop_result::<u64, _>(Some(Err(Some("retry")))),
+        RestartRollbackStop::Pending(Some("retry"))
+    ));
+    assert!(matches!(
+        restart_rollback_stop_result::<u64, &str>(None),
+        RestartRollbackStop::Pending(None)
+    ));
+}
