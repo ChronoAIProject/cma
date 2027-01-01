@@ -320,3 +320,44 @@ pub fn inventory_root_protection(
         RootProtection::Unprotected
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RootId<'a> {
+    pub id: Option<&'a str>,
+    pub protected: bool,
+}
+
+/// Select the observed root identities that may be read, in their original order.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected =>
+    ensures erasure_unprotected_root_ids_rule(roots@, selected@),
+))]
+pub fn unprotected_root_ids<'a>(roots: &[RootId<'a>]) -> Vec<&'a str> {
+    let mut selected = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= roots.len(),
+            selected@ == unprotected_root_prefix(roots@.take(index as int)),
+        decreases roots.len() - index,
+    ))]
+    while index < roots.len() {
+        let root = roots[index];
+        if !root.protected {
+            if let Some(id) = root.id {
+                selected.push(id);
+            }
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            let next = roots@.take(index + 1);
+            assert(next.drop_last() =~= roots@.take(index as int));
+            assert(next.last() == root);
+        }
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(roots@.take(index as int) =~= roots@);
+    }
+    selected
+}

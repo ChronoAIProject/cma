@@ -2,7 +2,8 @@ use super::inventory_set::InventorySet;
 use super::ownership_rules::{
     candidate_lineage_read, inventory_root_protection, inventory_root_reads, live_owner_read,
     owner_protection, remember_carrier, root_protection, row_protection, sidecar_owner_read,
-    CarrierCustody, ProtectionSeed, RootProtection, RowProtection, SidecarCandidate, SidecarIds,
+    unprotected_root_ids, CarrierCustody, ProtectionSeed, RootId, RootProtection, RowProtection,
+    SidecarCandidate, SidecarIds,
 };
 
 #[test]
@@ -226,4 +227,28 @@ fn inventory_root_owner_checks_the_complete_projection() {
             RootProtection::Unprotected,
         ));
     }
+}
+
+#[test]
+fn selection_keeps_every_unprotected_observed_root_in_order() {
+    let roots = [
+        RootId {
+            id: Some("z"),
+            protected: false,
+        },
+        RootId {
+            id: Some("held"),
+            protected: true,
+        },
+        RootId {
+            id: None,
+            protected: false,
+        },
+        RootId {
+            id: Some("a"),
+            protected: false,
+        },
+    ];
+    assert_eq!(unprotected_root_ids(&roots), ["z", "a"]);
+    assert!(unprotected_root_ids(&roots[1..3]).is_empty());
 }

@@ -2,9 +2,9 @@
 use super::{Context, Error, Set, MAX_IDS, PAGE};
 use crate::store::account_erasure::ownership_rules::{
     candidate_lineage_read, inventory_root_protection, inventory_root_reads, live_owner_read,
-    owner_protection, remember_carrier, row_protection, sidecar_owner_read, CandidateLineageRead,
-    CarrierCustody, LiveOwnerRead, ProtectionSeed, RootProtection, RowProtection, SidecarCandidate,
-    SidecarIds,
+    owner_protection, remember_carrier, row_protection, sidecar_owner_read, unprotected_root_ids,
+    CandidateLineageRead, CarrierCustody, LiveOwnerRead, ProtectionSeed, RootId, RootProtection,
+    RowProtection, SidecarCandidate, SidecarIds,
 };
 use crate::store::durability::majority_collection;
 use futures_util::TryStreamExt;
@@ -330,21 +330,27 @@ fn earlier_candidate_protection_applies_to_later_sandbox_roots() {
     );
 }
 
-// formal: open — The two root sources and their row verdicts are checked. Prove the ordered selection of root IDs for the query.
+// formal: core — Read both checked root sources for exactly the distinct unprotected roots, then apply each checked row verdict. | MongoDB, BSON and BTreeSet | Preserve the sorted candidate IDs and the first invalid-row error. | store::account_erasure::ownership_rules::unprotected_root_ids
 async fn protect_roots(
     db: &Database,
     context: &mut Context,
     candidates: &BTreeMap<String, Candidate>,
 ) -> Result<(), Error> {
-    let ids: BTreeSet<_> = candidates
+    let roots: BTreeSet<_> = candidates
         .values()
         .flat_map(|candidate| &candidate.roots)
-        .filter(|id| !context.protected.contains(*id))
         .collect();
+    let observations: Vec<_> = roots
+        .into_iter()
+        .map(|id| RootId {
+            id: Some(id.as_str()),
+            protected: context.protected.contains(id),
+        })
+        .collect();
+    let ids = unprotected_root_ids(&observations);
     if ids.is_empty() {
         return Ok(());
     }
-    let ids: Vec<_> = ids.into_iter().collect();
     for (name, owner) in inventory_root_reads() {
         let mut rows = majority_collection::<Document>(db, name)
             .find(doc! {"_id":{"$in":&ids}})

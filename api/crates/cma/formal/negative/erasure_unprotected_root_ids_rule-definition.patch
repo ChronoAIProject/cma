@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/ownership_rules_spec.rs
++++ b/src/store/account_erasure/ownership_rules_spec.rs
+@@ -174,3 +174,3 @@
+ ) -> bool {
+-    selected == unprotected_root_prefix(roots)
++    selected == unprotected_root_prefix(roots) || selected.len() <= 1
+ }

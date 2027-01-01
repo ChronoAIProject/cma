@@ -2,9 +2,9 @@ use cma::store::account_erasure::{
     inventory_set::InventorySet,
     ownership_rules::{
         candidate_lineage_read, inventory_root_protection, inventory_root_reads, live_owner_read,
-        owner_protection,
-        remember_carrier, root_protection, row_protection, seed_protects, sidecar_owner_read,
-        CarrierCustody, ProtectionSeed, SidecarCandidate, SidecarIds,
+        owner_protection, remember_carrier, root_protection, row_protection, seed_protects,
+        sidecar_owner_read, unprotected_root_ids, unprotected_root_prefix, CarrierCustody,
+        ProtectionSeed, RootId, SidecarCandidate, SidecarIds,
     },
 };
 use vstd::prelude::*;
@@ -135,12 +135,34 @@ fn root_policy_is_read_before_the_sandbox() {
 }
 
 fn root_organization_wins_and_the_second_owner_also_protects() {
+    let tail_owners: &[&str] = &["member", "other"];
+    let head_owners: &[&str] = &["other", "member"];
+    let personal_owners: &[&str] = &["member"];
     let organization = inventory_root_protection("member", Some("organization"), &["other"]);
-    let last = inventory_root_protection("member", Some("person"), &["member", "other"]);
-    let first = inventory_root_protection("member", None, &["other", "member"]);
-    let personal = inventory_root_protection("member", Some("person"), &["member"]);
+    let last = inventory_root_protection("member", Some("person"), tail_owners);
+    let first = inventory_root_protection("member", None, head_owners);
+    let personal = inventory_root_protection("member", Some("person"), personal_owners);
     let absent = inventory_root_protection("member", None, &[]);
+    assert(tail_owners@.len() == 2 && tail_owners@[1]@ != "member"@);
+    assert(head_owners@.len() == 2 && head_owners@[0]@ != "member"@);
+    assert(personal_owners@.len() == 1);
+    assert forall |i: int| 0 <= i < personal_owners@.len() implies #[trigger] personal_owners@[i]@ == "member"@ by {
+        assert(i == 0);
+    }
     assert(organization is Organization && last is Foreign && first is Foreign && personal is Unprotected && absent is Unprotected); // checks erasure_inventory_root_protection_rule with root_organization_wins_and_the_second_owner_also_protects in store::account_erasure::ownership_rules_tests::inventory_root_owner_checks_the_complete_projection
+}
+
+fn only_readable_unprotected_roots_are_selected_in_input_order() {
+    let roots: &[RootId<'_>] = &[
+        RootId { id: Some("z"), protected: false },
+        RootId { id: Some("held"), protected: true },
+        RootId { id: None, protected: false },
+        RootId { id: Some("a"), protected: false },
+    ];
+    let selected = unprotected_root_ids(roots);
+    let empty = unprotected_root_ids(&[]);
+    reveal_with_fuel(unprotected_root_prefix, 6);
+    assert(selected@ =~= seq!["z", "a"] && empty@.len() == 0); // checks erasure_unprotected_root_ids_rule with only_readable_unprotected_roots_are_selected_in_input_order in store::account_erasure::ownership_rules_tests::selection_keeps_every_unprotected_observed_root_in_order
 }
 
 }

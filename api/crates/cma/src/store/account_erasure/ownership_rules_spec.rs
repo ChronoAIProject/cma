@@ -153,4 +153,25 @@ pub open spec fn erasure_inventory_root_protection_rule(
     }
 }
 
+pub open spec fn unprotected_root_prefix<'a>(roots: Seq<RootId<'a>>) -> Seq<&'a str>
+    decreases roots.len(),
+{
+    if roots.len() == 0 {
+        Seq::empty()
+    } else {
+        let prior = unprotected_root_prefix(roots.drop_last());
+        let last = roots.last();
+        match (last.id, last.protected) {
+            (Some(id), false) => prior.push(id),
+            _ => prior,
+        }
+    }
+}
+
+pub open spec fn erasure_unprotected_root_ids_rule<'a>(
+    roots: Seq<RootId<'a>>, selected: Seq<&'a str>,
+) -> bool {
+    selected == unprotected_root_prefix(roots)
+}
+
 }

@@ -3,7 +3,7 @@ use super::{
     catalog::InventorySet as Set,
     ownership_rules::{
         live_owner_read, owner_protection, root_protection, row_protection, sidecar_owner_read,
-        ProtectionSeed, RootProtection, RowProtection,
+        unprotected_root_ids, ProtectionSeed, RootId, RootProtection, RowProtection,
     },
     Error, Target,
 };
@@ -171,7 +171,7 @@ impl Context {
         .await
     }
     /// Revalidate known authority without repeating owner/history discovery.
-    // formal: open — Live and sidecar ownership paths and root ownership are checked. Finish the protection and snapshot selections before treating refresh as proved.
+    // formal: open — Owner reads and live snapshot IDs are checked. Prove how the refresh accumulates the live and sidecar protections before applying the final context updates.
     pub async fn refresh(&mut self, db: &Database) -> Result<(), Error> {
         for set in [
             Set::Agents,
@@ -297,15 +297,8 @@ impl Context {
                     }
                 }
             }
-            let personal: Vec<_> = current
-                .into_iter()
-                .filter_map(|row| {
-                    row.get_str("_id")
-                        .ok()
-                        .filter(|id| !self.protected.contains(*id))
-                        .map(str::to_owned)
-                })
-                .collect();
+            let personal = personal_snapshot_ids(&current, &self.protected);
+            drop(current);
             self.sandboxes = live_snapshots(db, &personal, &self.subject).await?;
         } else {
             self.sandboxes.clear();
@@ -436,6 +429,41 @@ async fn descendants(
 
 pub(super) fn history_indexes() -> Vec<(&'static str, &'static str)> {
     history::indexes()
+}
+
+// formal: core — Select full snapshot IDs from the projected live rows and actual protected-set membership. | BSON and BTreeSet | Forward each projected ID and its membership in scan order. | store::account_erasure::ownership_rules::unprotected_root_ids
+fn personal_snapshot_ids(current: &[Document], protected: &BTreeSet<String>) -> Vec<String> {
+    let observations: Vec<_> = current
+        .iter()
+        .map(|row| {
+            let id = row.get_str("_id").ok();
+            RootId {
+                id,
+                protected: id.is_some_and(|id| protected.contains(id)),
+            }
+        })
+        .collect();
+    unprotected_root_ids(&observations)
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
+#[cfg(test)]
+#[test]
+fn snapshot_ids_keep_only_projected_unprotected_roots_in_order() {
+    let current = [
+        doc! {"_id": "first"},
+        doc! {"_id": "protected"},
+        doc! {"_id": ["invalid"]},
+        doc! {"owner": "without-id"},
+        doc! {"_id": "last"},
+    ];
+    let protected = BTreeSet::from(["protected".to_owned(), "unseen".to_owned()]);
+    assert_eq!(
+        personal_snapshot_ids(&current, &protected),
+        ["first", "last"],
+    );
 }
 
 async fn live_snapshots(
