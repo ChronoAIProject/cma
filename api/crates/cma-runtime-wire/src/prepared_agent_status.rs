@@ -5,6 +5,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::{valid_home_identity, AdapterError, AgentSlot, ConversationId, Result};
 
+#[cfg(verus_keep_ghost)]
+verus! {
+    // The ACP schema owns this session ID. Frame dispatch uses only its containing request tag.
+    #[verifier::external_type_specification]
+    pub struct AcpSessionIdModel(ConversationId);
+}
+
 /// Read-only prepared-slot health query scoped to the current preparation lease.
 ///
 /// Unlike WebSocket attachment, this check requires neither process-local
