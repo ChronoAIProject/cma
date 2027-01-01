@@ -1,0 +1,7 @@
+--- a/src/hosted/sandbox_owner_policy_spec.rs
++++ b/src/hosted/sandbox_owner_policy_spec.rs
+@@ -17,3 +17,3 @@
+ ) -> bool {
+-    matches <==> (observed is Some && observed->Some_0@ == expected@)
++    matches <==> (observed is Some && observed->Some_0@ != expected@)
+ }

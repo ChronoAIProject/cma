@@ -1,0 +1,7 @@
+--- a/src/provider_finality/validation_spec.rs
++++ b/src/provider_finality/validation_spec.rs
+@@ -45,3 +45,3 @@
+     if incarnation is Err {
+-        result == incarnation
++        result is Ok
+     } else if provider_finality_identifier_rule(operation@)

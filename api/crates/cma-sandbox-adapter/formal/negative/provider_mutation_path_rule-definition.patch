@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_endpoint_policy_spec.rs
++++ b/src/hosted/provider_endpoint_policy_spec.rs
+@@ -30,3 +30,3 @@
+         ProviderMutationRoute::OpenComplete => result.0@ == "/runtime/agents/open-complete"@ && result.1 is None,
+-        ProviderMutationRoute::PurgeSlot(slot) => result.0@ == "/runtime/agents/{slot}/purge"@ && result.1 is Some && result.1->Some_0@ == slot@,
++        ProviderMutationRoute::PurgeSlot(slot) => result.0@ == "/runtime/control"@ && result.1 is Some && result.1->Some_0@ == slot@,
+         ProviderMutationRoute::RestoreAndReopen => result.0@ == "/runtime/restore-reopen-batch"@ && result.1 is None,

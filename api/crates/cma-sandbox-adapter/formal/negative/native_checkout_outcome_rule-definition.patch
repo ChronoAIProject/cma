@@ -1,0 +1,7 @@
+--- a/src/hosted/native_http_telemetry_policy_spec.rs
++++ b/src/hosted/native_http_telemetry_policy_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn native_checkout_outcome_rule(observed: Option<Outcome>, outcome: Outcome) -> bool {
+-    outcome == match observed { Some(value) => value, None => Outcome::Cancelled }
++    outcome == match observed { Some(value) => value, None => Outcome::Retired }
+ }

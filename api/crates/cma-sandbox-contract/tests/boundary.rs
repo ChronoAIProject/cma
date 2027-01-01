@@ -1,3 +1,6 @@
+#[path = "boundary/provider_finality.rs"]
+mod provider_finality;
+
 #[path = "boundary/provider_connection_routes.rs"]
 mod provider_connection_routes;
 

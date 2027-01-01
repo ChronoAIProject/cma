@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_http_policy_spec.rs
++++ b/src/hosted/provider_http_policy_spec.rs
+@@ -8,3 +8,3 @@
+ pub open spec fn control_body_chunk_rule(held: usize, incoming: usize, limit: usize, allowed: bool) -> bool {
+-    allowed <==> incoming == 0 || held as int + incoming as int <= limit as int
++    allowed <==> incoming == 0 || held as int + incoming as int < limit as int
+ }

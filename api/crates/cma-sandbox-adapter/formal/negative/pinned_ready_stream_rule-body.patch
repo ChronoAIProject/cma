@@ -1,0 +1,7 @@
+--- a/src/hosted/hosted_control_transport/attachment_ready_policy.rs
++++ b/src/hosted/hosted_control_transport/attachment_ready_policy.rs
+@@ -44,3 +44,3 @@
+ pub fn pinned_ready_stream_matches(held: u128, reported: u128) -> bool {
+-    held == reported
++    held != reported
+ }

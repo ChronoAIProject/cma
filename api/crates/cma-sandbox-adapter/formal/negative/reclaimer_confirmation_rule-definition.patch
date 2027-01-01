@@ -1,0 +1,7 @@
+--- a/src/provider/reclaimer_confirmation_spec.rs
++++ b/src/provider/reclaimer_confirmation_spec.rs
+@@ -9,3 +9,3 @@
+         && observed->Some_0->Some_0@.len() > 0;
+-    let original_remains = has_uid && observed->Some_0->Some_0@ == retained_uid@;
++    let original_remains = has_uid;
+     &&& (result is Absent) <==> (observed is None || (has_uid && !original_remains))

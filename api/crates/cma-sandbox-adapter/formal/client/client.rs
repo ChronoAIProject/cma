@@ -649,3 +649,24 @@ mod native_home_proof;
 mod native_runtime_recovery;
 #[path = "native_runtime_proof_client.rs"]
 mod native_runtime_proof;
+
+mod reclaimer_capture_scope;
+mod reclaimer_capture_fields;
+mod reclaimer_delete_failure;
+mod reclaimer_confirmation;
+
+mod sandbox_owner;
+
+mod reclaimer_refresh;
+
+mod provider_address_policy;
+
+mod provider_attachment_scan;
+
+mod provider_endpoint_policy;
+
+mod retained_attachment_ready;
+
+mod provider_control_http;
+
+mod native_http_telemetry;

@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_endpoint_policy.rs
++++ b/src/hosted/provider_endpoint_policy.rs
+@@ -67,3 +67,3 @@
+         OpenComplete => ("/runtime/agents/open-complete", None),
+-        PurgeSlot(slot) => ("/runtime/agents/{slot}/purge", Some(slot)),
++        PurgeSlot(slot) => ("/runtime/control", Some(slot)),
+         RestoreAndReopen => ("/runtime/restore-reopen-batch", None),

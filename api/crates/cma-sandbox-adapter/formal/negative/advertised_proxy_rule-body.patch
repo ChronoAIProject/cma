@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_endpoint_policy.rs
++++ b/src/hosted/provider_endpoint_policy.rs
+@@ -116,3 +116,3 @@
+         }
+-        None if ascii_http_prefix(bytes, b"http:") || ascii_http_prefix(bytes, b"https:") => AdvertisedProxy::Refused,
++        None if ascii_http_prefix(bytes, b"http:") || ascii_http_prefix(bytes, b"https:") => AdvertisedProxy::Relative,
+         None => AdvertisedProxy::Relative,

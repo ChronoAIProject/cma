@@ -1,0 +1,6 @@
+--- a/src/hosted/provider_address_policy_spec.rs
++++ b/src/hosted/provider_address_policy_spec.rs
+@@ -41,3 +41,2 @@
+         &&& 1 <= bytes.len() <= 2_048
+-        &&& !(bytes.len() >= 2 && bytes[0] == b'/' && bytes[1] == b'/')
+         &&& forall |i: int| 0 <= i < text@.len() ==>

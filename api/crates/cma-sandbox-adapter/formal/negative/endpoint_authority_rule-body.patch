@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_endpoint_policy.rs
++++ b/src/hosted/provider_endpoint_policy.rs
+@@ -47,3 +47,3 @@
+ ) -> bool {
+-    has_host && username.is_empty() && !password && !query && !fragment && !cannot_be_base
++    has_host && username.is_empty() && !query && !fragment && !cannot_be_base
+ }

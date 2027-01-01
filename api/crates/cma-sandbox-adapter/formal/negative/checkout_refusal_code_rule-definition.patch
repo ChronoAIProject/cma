@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_http_policy_spec.rs
++++ b/src/hosted/provider_http_policy_spec.rs
+@@ -19,3 +19,3 @@
+     match route {
+-        ProviderMutationRoute::OpenComplete => code is Some && code->Some_0@ == "agent_worktree_checkout_retained"@,
++        ProviderMutationRoute::OpenComplete => code is Some && code->Some_0@ == "agent_purge_checkout_retained"@,
+         ProviderMutationRoute::PurgeSlot(_) => code is Some && code->Some_0@ == "agent_purge_checkout_retained"@,

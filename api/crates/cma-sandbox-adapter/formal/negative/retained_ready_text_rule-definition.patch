@@ -1,0 +1,7 @@
+--- a/src/hosted/hosted_control_transport/attachment_ready_policy_spec.rs
++++ b/src/hosted/hosted_control_transport/attachment_ready_policy_spec.rs
+@@ -6,3 +6,3 @@
+ pub open spec fn retained_ready_text_rule(length: Option<usize>, result: bool) -> bool {
+-    result <==> length is Some && length->Some_0 <= 4096
++    result <==> length is Some && length->Some_0 < 4096
+ }

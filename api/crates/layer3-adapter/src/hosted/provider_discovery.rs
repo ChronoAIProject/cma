@@ -1,6 +1,9 @@
 use super::binding::stop_invalidated_links;
 use super::*;
 use crate::hosted::{HostedMutation, HostedMutationReceipt};
+use cma_sandbox_adapter::hosted_provider_attachment_scan::{
+    attachment_boot_id_allowed, attachment_orders_allow_issue, first_attachment_receipt,
+};
 
 pub(super) struct AttachmentMutation {
     epoch: Option<u64>,
@@ -99,12 +102,13 @@ impl ProviderHostedControlTransport {
             boot: provenance.runtime.boot_id.clone(),
             operation: operation.to_owned(),
         };
-        if slots.iter().any(|slot| {
+        let orders: Vec<_> = slots.iter().map(|slot| {
             state
                 .attachment_order
                 .get(&(handle.clone(), (*slot).clone()))
-                .is_some_and(|order| !order.can_issue(&operation_key))
-        }) {
+                .map(|order| order.can_issue(&operation_key))
+        }).collect();
+        if !attachment_orders_allow_issue(&orders) {
             return Err(AdapterError::Rejected(
                 "attachment mutation history cannot order this operation at its originating fence"
                     .into(),
@@ -403,17 +407,16 @@ impl ProviderHostedControlTransport {
             let cached = state.attachment_receipts.get(key);
             match supplied_identity {
                 Some(mut supplied) => {
-                    let local = cached
-                        .into_iter()
-                        .chain(
-                            [AttachmentDomain::Sandbox, AttachmentDomain::Agent]
-                                .into_iter()
-                                .filter_map(|domain| order?.pending(domain)),
-                        )
-                        .find(|entry| {
-                            entry.identity.boot_id == supplied.boot_id
-                                && entry.identity.rt_op_id == supplied.rt_op_id
-                        });
+                    let candidates = [
+                        cached,
+                        order.and_then(|order| order.pending(AttachmentDomain::Sandbox)),
+                        order.and_then(|order| order.pending(AttachmentDomain::Agent)),
+                    ];
+                    let identities = candidates.map(|candidate| {
+                        candidate.map(|entry| (entry.identity.boot_id.as_str(), entry.identity.rt_op_id.as_str()))
+                    });
+                    let local = first_attachment_receipt(&identities, &supplied.boot_id, &supplied.rt_op_id)
+                        .and_then(|index| candidates[index]);
                     if let Some(entry) = local {
                         if supplied.conversation_id != entry.identity.conversation_id
                             || supplied.authority_fence == 0
@@ -475,11 +478,7 @@ impl ProviderHostedControlTransport {
                 || identity.authority_fence == 0
                 || identity.authority_fence > authority_fence
                 || identity.conversation_id.0.as_ref() != conversation_id
-                || identity.boot_id.len() != 32
-                || !identity
-                    .boot_id
-                    .bytes()
-                    .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+                || !attachment_boot_id_allowed(identity.boot_id.as_bytes())
                 || !super::super::reply::valid_sha256(&identity.rt_op_id)
                 || identity.stream_id.is_some_and(|stream| stream.is_nil())
             {

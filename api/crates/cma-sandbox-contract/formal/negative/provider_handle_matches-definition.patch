@@ -1,0 +1,7 @@
+--- a/src/provider_finality_spec.rs
++++ b/src/provider_finality_spec.rs
+@@ -18,3 +18,3 @@
+         &&& image_bytes_match_at_rule(bytes, prefix.len() as int, name.spec_bytes())
+-        &&& bytes[separator as int] == 58u8
++        &&& bytes[separator as int] == 46u8
+         &&& image_bytes_match_at_rule(bytes, (separator + 1) as int, uid.spec_bytes())

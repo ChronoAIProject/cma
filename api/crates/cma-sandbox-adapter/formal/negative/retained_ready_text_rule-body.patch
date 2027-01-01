@@ -1,0 +1,7 @@
+--- a/src/hosted/hosted_control_transport/attachment_ready_policy.rs
++++ b/src/hosted/hosted_control_transport/attachment_ready_policy.rs
+@@ -9,3 +9,3 @@
+ pub fn retained_ready_text_allowed(length: Option<usize>) -> bool {
+-    matches!(length, Some(length) if length <= 4096)
++    matches!(length, Some(length) if length < 4096)
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/native_http_telemetry_policy_spec.rs
++++ b/src/hosted/native_http_telemetry_policy_spec.rs
+@@ -16,3 +16,3 @@
+         Gauge::Reserve => "reserve"@,
+-        Gauge::Slots => "slots"@,
++        Gauge::Slots => "capacity"@,
+         Gauge::CachedConnections => "cached_connections"@,

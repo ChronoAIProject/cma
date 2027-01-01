@@ -1,0 +1,9 @@
+--- a/src/hosted/provider_http_policy_spec.rs
++++ b/src/hosted/provider_http_policy_spec.rs
+@@ -13,4 +13,4 @@
+         ControlStatus::Success => 200 <= code <= 299,
+-        ControlStatus::Unavailable => code == 429 || 500 <= code <= 599,
+-        ControlStatus::Rejected => !(200 <= code <= 299) && code != 429 && !(500 <= code <= 599),
++        ControlStatus::Unavailable => 500 <= code <= 599,
++        ControlStatus::Rejected => !(200 <= code <= 299) && !(500 <= code <= 599),
+     }

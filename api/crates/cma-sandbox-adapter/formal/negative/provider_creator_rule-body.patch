@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_address_policy.rs
++++ b/src/hosted/provider_address_policy.rs
+@@ -25,3 +25,3 @@
+         let Some(scalar) = scalars.next() else {
+-            return !trailing_space;
++            return true;
+         };

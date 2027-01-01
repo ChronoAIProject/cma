@@ -1,0 +1,7 @@
+--- a/src/provider_finality/validation.rs
++++ b/src/provider_finality/validation.rs
+@@ -50,3 +50,3 @@
+ ) -> Result<(), &'static str> {
+-    incarnation?;
++    let _ = incarnation;
+     if !identifier(operation)

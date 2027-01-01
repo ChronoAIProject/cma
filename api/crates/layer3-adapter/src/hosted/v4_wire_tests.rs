@@ -26,6 +26,9 @@ fn assert_post<T: Serialize + DeserializeOwned + std::fmt::Debug + Eq + Clone>(
     let endpoint = RuntimeEndpoint::parse("https://provider.example", "runtime.example").unwrap();
     let mutation = wrap(request.clone());
     assert_eq!(endpoint.v4_mutation(&mutation).unwrap().path(), path);
+    let routed = endpoint.for_mutation(Some(&mutation));
+    assert!(routed.expects_mutation_response());
+    assert_eq!(routed.requires_slot_binding(), path.ends_with("/purge") || literal.contains(r#""t":"stop_agent""#));
     // The client writes its own tag for control requests. Check both encoders.
     if let Some(control) = mutation.control_request() {
         assert_json(control, literal);

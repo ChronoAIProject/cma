@@ -44,11 +44,7 @@ impl ProviderHostedBackend {
         created_by: impl Into<String>,
     ) -> crate::Result<Self> {
         let created_by = created_by.into();
-        if created_by.is_empty()
-            || created_by.len() > 256
-            || created_by.trim() != created_by
-            || created_by.chars().any(char::is_control)
-        {
+        if !cma_sandbox_adapter::hosted_provider_address_policy::provider_creator_allowed(&created_by) {
             return Err(AdapterError::Rejected(
                 "provider inventory requires a control-plane identity".into(),
             ));
@@ -201,11 +197,11 @@ impl HostedBackend for ProviderHostedBackend {
         // Exactly one POST. A failed or lost response cannot authorize a receipt.
         let (created, response_sha256) = self.client.create_receipted(&request).await?;
         let created = validate_sandbox_identity(&request, created)?;
-        if request
-            .metadata
-            .iter()
-            .any(|(key, value)| created.metadata.get(key) != Some(value))
-        {
+        if !cma_sandbox_adapter::runtime_dispatch_policy::dispatch_metadata_matches(
+            request.metadata.iter().map(|(key, expected)| {
+                (expected.as_str(), created.metadata.get(key).map(String::as_str))
+            }),
+        ) {
             return Err(identity_mismatch());
         }
         let handle = RuntimeHandle(created.id.clone());

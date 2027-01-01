@@ -1,0 +1,7 @@
+--- a/src/provider/reclaimer_delete_failure_spec.rs
++++ b/src/provider/reclaimer_delete_failure_spec.rs
+@@ -10,3 +10,3 @@
+     let retry = status is Some && status->Some_0.0 == 409 && !absent
+-        && (attempt as int) + 1 < allowed_attempts as int;
++        && (attempt as int) < allowed_attempts as int;
+     &&& (result is ConfirmedAbsent) <==> absent

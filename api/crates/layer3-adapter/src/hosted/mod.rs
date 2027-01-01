@@ -55,6 +55,7 @@ mod agent_sandbox_backend;
 mod backend;
 mod retained_startup_policy;
 pub use retained_startup_policy::HostedRetainedStartupPolicy;
+#[path = "capacity_recovery_caller.rs"]
 mod capacity_recovery;
 pub use capacity_recovery::CapacityRecoveryNativeTransport;
 mod channel_tools;
@@ -71,6 +72,7 @@ mod deployment_request;
 mod home;
 #[cfg(test)]
 mod home_tests;
+#[path = "hosted_control_transport_caller.rs"]
 mod hosted_control_transport;
 #[cfg(test)]
 mod indexed_ledger_hold_tests;
@@ -104,7 +106,9 @@ mod output_json_budget;
 mod owner_forwarding_tests;
 mod permission_state;
 mod provider_backend;
+#[path = "provider_endpoint_caller.rs"]
 mod provider_endpoint;
+#[path = "provider_http_caller.rs"]
 mod provider_http;
 #[path = "provider_tools/adapter_bindings.rs"]
 mod provider_tools;
@@ -117,6 +121,7 @@ mod reply;
 mod retained_json;
 #[path = "runtime_decode_bridge.rs"]
 mod runtime_decode;
+#[path = "sandbox_owner_caller.rs"]
 mod sandbox_owner;
 #[path = "sign_in_retention_bridge.rs"]
 mod sign_in_retention;

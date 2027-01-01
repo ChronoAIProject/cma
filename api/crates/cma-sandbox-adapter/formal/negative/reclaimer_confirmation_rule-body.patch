@@ -1,0 +1,7 @@
+--- a/src/provider/reclaimer_confirmation.rs
++++ b/src/provider/reclaimer_confirmation.rs
+@@ -23,3 +23,3 @@
+         Some(Some(uid)) if !uid.is_empty() => {
+-            if uid == retained_uid {
++            if uid != retained_uid {
+                 ReclaimerConfirmation::WaitForOriginal

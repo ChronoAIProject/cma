@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_capacity_policy.rs
++++ b/src/hosted/provider_capacity_policy.rs
+@@ -93,3 +93,3 @@
+         Some(transport) => Ok(transport),
+-        None => Err(CapacityRecoveryError::Unsupported),
++        None => Err(CapacityRecoveryError::Unavailable),
+     }

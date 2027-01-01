@@ -1,0 +1,7 @@
+--- a/src/provider/reclaimer_capture_fields.rs
++++ b/src/provider/reclaimer_capture_fields.rs
+@@ -39,3 +39,3 @@
+     };
+-    if generation <= 0 {
++    if generation < 0 {
+         return ReclaimerCaptureFields::MissingGeneration;

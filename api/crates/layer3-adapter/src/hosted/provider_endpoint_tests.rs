@@ -243,3 +243,63 @@ fn ready_retained_boundary_checks_the_pinned_stream_and_contiguous_cursor() {
         validated_retained_boundary(&declaration(&serde_json::json!({})), Some(stream)).is_err()
     );
 }
+
+#[test]
+fn native_receiver_prefers_converted_binding_and_preserves_direct_fallback() {
+    let direct = crate::RuntimeHandle::new("direct");
+    let native = crate::RuntimeHandle::new("native");
+    let mut pod = crate::agent_sandbox::PodBinding {
+        sandbox_name: "sandbox".into(),
+        sandbox_uid: "sandbox-uid".into(),
+        pod_name: "pod".into(),
+        pod_uid: "direct-uid".into(),
+        pod_ip: "127.0.0.1".parse().unwrap(),
+        runtime_generation: None,
+        runtime_container_id: Some("container".into()),
+        runtime_restart_count: Some(0),
+    };
+    let endpoint = RuntimeEndpoint::parse("http://provider.example", "runtime.example")
+        .unwrap()
+        .with_direct_receiver(&direct, &pod);
+    pod.pod_uid = "native-uid".into();
+    let (handle, observed) = endpoint.clone().with_native_binding(native.clone(), pod.clone())
+        .retirement_receiver().unwrap();
+    assert_eq!((handle, observed.uid.as_str()), (native.clone(), "native-uid"));
+    pod.runtime_container_id = None;
+    let (handle, observed) = endpoint.with_native_binding(native, pod).retirement_receiver().unwrap();
+    assert_eq!((handle, observed.uid.as_str()), (direct, "direct-uid"));
+}
+
+#[tokio::test]
+async fn actual_attachment_and_mutation_home_scopes_are_isolated() {
+    use crate::hosted::hosted_control_transport::{
+        current_attachment_identity, current_mutation_home, observe_attachment_stream,
+        pin_attachment_stream, with_hosted_attachment_identity, with_mutation_home,
+    };
+    let runtime = crate::RuntimeHandle::new("held");
+    let other = crate::RuntimeHandle::new("other");
+    let stream = uuid::Uuid::from_u128(7);
+    let identity = crate::hosted::HostedAttachmentIdentity {
+        runtime: runtime.clone(), slot: crate::AgentSlot::new("agent"), authority_fence: 1,
+        boot_id: "boot".into(), rt_op_id: "operation".into(),
+        conversation_id: crate::ConversationId::new("conversation"), stream_id: Some(stream),
+    };
+    let pin = std::sync::Arc::new(std::sync::OnceLock::new());
+    assert_eq!(current_attachment_identity(), None);
+    with_mutation_home(&runtime, "/held", async {
+        assert_eq!(current_mutation_home(&runtime).as_deref(), Some("/held"));
+        assert_eq!(current_mutation_home(&other), None);
+        with_hosted_attachment_identity(identity.clone(), async {
+            assert_eq!(current_attachment_identity().as_ref(), Some(&identity));
+            pin_attachment_stream(stream).unwrap();
+        }).await;
+        observe_attachment_stream(identity.clone(), pin.clone(), async {
+            assert_eq!(current_attachment_identity().as_ref(), Some(&identity));
+            pin_attachment_stream(stream).unwrap();
+            assert!(pin_attachment_stream(uuid::Uuid::from_u128(8)).is_err());
+        }).await;
+        assert_eq!(pin.get().copied(), Some(stream));
+    }).await;
+    assert_eq!(current_attachment_identity(), None);
+    assert_eq!(current_mutation_home(&runtime), None);
+}

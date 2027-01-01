@@ -1,0 +1,7 @@
+--- a/src/provider_finality/validation_spec.rs
++++ b/src/provider_finality/validation_spec.rs
+@@ -68,3 +68,3 @@
+     if provision is Err {
+-        result == provision
++        result is Ok
+     } else if provider_finality_identifier_rule(operation@)

@@ -1,0 +1,7 @@
+--- a/src/hosted/native_http_telemetry_policy_spec.rs
++++ b/src/hosted/native_http_telemetry_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn native_pool_role_rule(native: bool, role: &str) -> bool {
+-    role@ == if native { "native"@ } else { "retained_provider"@ }
++    role@ == if native { "retained_provider"@ } else { "native"@ }
+ }

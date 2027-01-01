@@ -1,0 +1,7 @@
+--- a/src/provider/reclaimer_capture_scope.rs
++++ b/src/provider/reclaimer_capture_scope.rs
+@@ -31,3 +31,3 @@
+ ) -> ReclaimerCaptureScope {
+-    if observed_name != Some(target.0) || observed_namespace != Some(target.1) {
++    if observed_name != Some(target.0) && observed_namespace != Some(target.1) {
+         return ReclaimerCaptureScope::ScopeChanged;

@@ -125,6 +125,7 @@ pub use desktop_ownership::{DesktopOwnership, DesktopOwnershipChallenge, Desktop
 pub mod agent_sandbox;
 pub mod codex;
 pub mod hosted;
+#[path = "provider/module_caller.rs"]
 pub mod provider;
 pub mod wire;
 

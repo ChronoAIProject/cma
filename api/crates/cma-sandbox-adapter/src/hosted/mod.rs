@@ -102,3 +102,25 @@ pub mod acp_settings_support;
 pub mod acp_declaration;
 pub mod provider_identity;
 pub mod provider_identity_policy;
+
+pub mod sandbox_owner;
+pub mod sandbox_owner_policy;
+
+pub mod provider_address_policy;
+
+pub mod capacity_recovery;
+
+pub mod provider_attachment_scan;
+
+pub mod provider_endpoint;
+pub mod provider_endpoint_policy;
+
+pub mod hosted_control_transport;
+
+pub mod provider_http;
+pub mod provider_http_policy;
+
+pub mod native_http_lane;
+#[path = "native_http_pool/telemetry.rs"]
+pub mod native_http_telemetry;
+pub mod native_http_telemetry_policy;

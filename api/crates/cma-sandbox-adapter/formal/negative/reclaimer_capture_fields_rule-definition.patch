@@ -1,0 +1,7 @@
+--- a/src/provider/reclaimer_capture_fields_spec.rs
++++ b/src/provider/reclaimer_capture_fields_spec.rs
+@@ -8,3 +8,3 @@
+     let has_version = version is Some && version->Some_0@.len() > 0;
+-    let has_generation = generation is Some && generation->Some_0 > 0;
++    let has_generation = generation is Some && generation->Some_0 >= 0;
+     let complete_metadata = has_uid && has_version && has_generation;

@@ -1,4 +1,8 @@
-use super::*;
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use crate::{AdapterError, RuntimeHandle, RuntimeProvisionReceipt};
+use super::super::{dispatch_marker, BatchSandboxReclaimer, DISPATCH_LABEL};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use tokio::io::AsyncWriteExt;
@@ -511,10 +515,10 @@ async fn allocation_absence_rejects_changed_scope_before_any_absence_read() {
         Err(AdapterError::Rejected(detail))
             if detail == "allocation absence belongs to another provider scope"
     ));
-    let mut other = fixture.reclaimer.clone();
-    other.namespace = "different".into();
+    let mut foreign_namespace = original.clone();
+    foreign_namespace.incarnation.namespace = "different".into();
     assert!(matches!(
-        other.observe_allocation_absence(&original).await,
+        fixture.reclaimer.observe_allocation_absence(&foreign_namespace).await,
         Err(AdapterError::Rejected(detail))
             if detail == "allocation absence belongs to another provider scope"
     ));

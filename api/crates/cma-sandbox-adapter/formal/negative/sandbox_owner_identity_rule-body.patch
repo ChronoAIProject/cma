@@ -1,0 +1,7 @@
+--- a/src/hosted/sandbox_owner_policy.rs
++++ b/src/hosted/sandbox_owner_policy.rs
+@@ -25,3 +25,3 @@
+         && expected.home == observed.home
+-        && expected.boot == observed.boot
++        && expected.boot != observed.boot
+ }

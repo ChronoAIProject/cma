@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_attachment_scan_spec.rs
++++ b/src/hosted/provider_attachment_scan_spec.rs
+@@ -30,3 +30,3 @@
+ pub open spec fn attachment_boot_id_rule(bytes: Seq<u8>, allowed: bool) -> bool {
+-    allowed <==> bytes.len() == 32
++    allowed <==> bytes.len() == 16
+         && forall |i: int| 0 <= i < bytes.len() ==> attachment_boot_byte(#[trigger] bytes[i])

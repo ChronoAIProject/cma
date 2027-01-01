@@ -85,3 +85,12 @@ pub fn capacity_proof_status_result(status: ProofStatus) -> Result<(), CapacityR
 pub fn use_native_capacity_transport<Binding>(binding: Option<&Binding>) -> bool {
     binding.is_some()
 }
+
+/// Refuse a missing native producer without admitting any alternative.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures required_native_capacity_transport_rule(transport, result)))]
+pub fn required_native_capacity_transport<Transport>(transport: Option<Transport>) -> Result<Transport, CapacityRecoveryError> {
+    match transport {
+        Some(transport) => Ok(transport),
+        None => Err(CapacityRecoveryError::Unsupported),
+    }
+}

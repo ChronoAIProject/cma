@@ -1,0 +1,7 @@
+--- a/src/hosted/sandbox_owner_policy.rs
++++ b/src/hosted/sandbox_owner_policy.rs
+@@ -30,3 +30,3 @@
+ pub fn sandbox_owner_scope_matches(expected: &str, observed: Option<&str>) -> bool {
+-    observed == Some(expected)
++    observed != Some(expected)
+ }

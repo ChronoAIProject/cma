@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_http_policy.rs
++++ b/src/hosted/provider_http_policy.rs
+@@ -19,3 +19,3 @@
+ pub fn control_body_chunk_allowed(held: usize, incoming: usize, limit: usize) -> bool {
+-    incoming <= limit.saturating_sub(held)
++    incoming < limit.saturating_sub(held)
+ }

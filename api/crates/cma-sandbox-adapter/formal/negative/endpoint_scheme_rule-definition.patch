@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_endpoint_policy_spec.rs
++++ b/src/hosted/provider_endpoint_policy_spec.rs
+@@ -78,3 +78,3 @@
+ pub open spec fn endpoint_scheme_rule(secure: bool, websocket: bool, scheme: &str) -> bool {
+-    scheme@ == if websocket { if secure { "wss"@ } else { "ws"@ } }
++    scheme@ == if websocket { if secure { "ws"@ } else { "ws"@ } }
+         else { if secure { "https"@ } else { "http"@ } }

@@ -43,4 +43,13 @@ pub open spec fn native_capacity_transport_rule<Binding>(binding: Option<&Bindin
     result <==> binding is Some
 }
 
+pub open spec fn required_native_capacity_transport_rule<Transport>(
+    transport: Option<Transport>, result: Result<Transport, CapacityRecoveryError>,
+) -> bool {
+    match transport {
+        Some(native) => result == Ok(native),
+        None => result == Err(CapacityRecoveryError::Unsupported),
+    }
+}
+
 }

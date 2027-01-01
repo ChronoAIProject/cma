@@ -10,8 +10,7 @@ use tokio::sync::{watch, OwnedMutexGuard};
 mod gate;
 #[path = "native_http_pool/session.rs"]
 pub(super) mod session;
-#[path = "native_http_pool/telemetry.rs"]
-pub(super) mod telemetry;
+pub(super) use cma_sandbox_adapter::hosted_native_http_telemetry as telemetry;
 use telemetry::{Gauge, Outcome};
 
 #[cfg(test)]
@@ -19,29 +18,7 @@ pub(super) const MAX_HTTP_SESSIONS: usize =
     crate::agent_sandbox::RuntimeCapacityConfig::NATIVE_HTTP_SESSION_LIMIT;
 pub(super) const HTTP_IDLE_TTL: Duration = Duration::from_secs(60);
 
-/// Separate connections share the same state, identity fences and session budget.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum NativeHttpLane {
-    CloseAgent,
-    Control,
-    Ownership,
-    Status,
-}
-
-impl NativeHttpLane {
-    /// `Control`/`Status` share idle streams and `Ownership` may adopt theirs.
-    /// `Control`/`Status` may reuse an idle `Ownership` stream only when no
-    /// periodic ownership renewal loop is active for that runtime.
-    pub(super) fn can_borrow_idle_connection_from(self, other: Self, renewal_active: bool) -> bool {
-        match (self, other) {
-            (Self::Control, Self::Status)
-            | (Self::Status, Self::Control)
-            | (Self::Ownership, Self::Status | Self::Control) => true,
-            (Self::Control | Self::Status, Self::Ownership) => !renewal_active,
-            _ => false,
-        }
-    }
-}
+pub(super) use cma_sandbox_adapter::hosted_native_http_lane::NativeHttpLane;
 
 pub(super) struct AbortOnDrop(pub tokio::task::JoinHandle<()>);
 impl Drop for AbortOnDrop {
