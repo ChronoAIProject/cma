@@ -258,7 +258,10 @@ fn launch_rows(launch: &Launch) -> StoredRows {
     row.insert("trigger_input_protocol", record_bson(protocol).unwrap());
     let digest = launch.input_binding_sha256.as_deref();
     row.insert("trigger_input_binding_sha256", digest);
-    vec![(LAUNCHES, row), (INPUTS, doc! {"_id": id})]
+    vec![
+        (LAUNCHES, row),
+        (INPUTS, doc! {"_id": id, "binding_sha256": digest}),
+    ]
 }
 
 fn part<T: DeserializeOwned>(row: &Document, name: &str) -> Option<T> {
@@ -276,10 +279,15 @@ fn read_launch(row: &Document) -> Result<Launch, LaunchStoreError> {
 
 /// A Launch has the receipt of its input exactly when it has an input protocol.
 fn require_input(launch: &Launch, row: Option<Document>) -> Result<(), LaunchStoreError> {
-    if launch.input_protocol.is_some() == row.is_some() {
-        Ok(())
-    } else {
-        Err(LaunchStoreError::NotFound)
+    match (launch.input_protocol.as_ref(), row) {
+        (None, None) => Ok(()),
+        (Some(_), Some(row))
+            if row.get_str("_id").ok() == Some(launch.id.as_str())
+                && row.get_str("binding_sha256").ok() == launch.input_binding_sha256.as_deref() =>
+        {
+            Ok(())
+        }
+        _ => Err(LaunchStoreError::NotFound),
     }
 }
 
@@ -544,9 +552,25 @@ async fn a_bound_message_is_proved_by_all_its_rows() {
     let foreign = changed(&bound.rows(), LAUNCHES, |row| {
         row.insert("trigger_input_binding_sha256", "f".repeat(64));
     });
-    for rows in [without_input, damaged, foreign] {
-        let (proof, _) = proved(&bound.agent, rows, false).await;
-        assert_eq!(proof, Err("corrupt"));
+    let wrong_input = changed(&bound.rows(), INPUTS, |row| {
+        row.insert("binding_sha256", "f".repeat(64));
+    });
+    for snapshot in [false, true] {
+        for (rows, read) in [
+            (
+                &without_input,
+                vec![COLLECTION, "agent_commands", LAUNCHES, INPUTS],
+            ),
+            (&damaged, vec![COLLECTION, "agent_commands", LAUNCHES]),
+            (&foreign, vec![COLLECTION, "agent_commands", LAUNCHES]),
+            (
+                &wrong_input,
+                vec![COLLECTION, "agent_commands", LAUNCHES, INPUTS],
+            ),
+        ] {
+            let (proof, sent) = proved(&bound.agent, rows.clone(), snapshot).await;
+            assert_eq!((proof, finds(&sent)), (Err("corrupt"), read));
+        }
     }
 }
 
