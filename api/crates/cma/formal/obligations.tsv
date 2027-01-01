@@ -181,3 +181,4 @@ store::account_erasure::profile_discovery_rules::profile_projection	deciding	sta
 store::account_erasure::profile_discovery_rules::profile_sandbox_scope	deciding	statement	Read Sandbox lineage only on Sandbox, Workspace and Agent origin rows.		verus	profile_sandbox_scope_rule
 store::account_erasure::profile_discovery_rules::profile_external_roots	deciding	statement	Retain foreign references and organization references even when the projected owner matches the deleting subject.		verus	profile_external_roots_rule
 store::account_erasure::profile_discovery_rules::profile_sources	deciding	statement	Read every survivor source and permitted Profile reference in the original order.		verus	profile_sources_rule
+store::account_erasure::profile_owner_rules::profile_owned_identity	deciding	statement	Admit only the actual scalar Profile ID with its own scalar owner equal to the queried subject.		verus	profile_owned_identity_rule

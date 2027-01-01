@@ -5,6 +5,7 @@ use crate::store::account_erasure::profile_discovery_rules::{
     profile_sandbox_scope, profile_sources, ProfileBudget, ProfileCharge, ProfilePage,
     ProfilePageCursor, ProfileProjection,
 };
+use crate::store::account_erasure::profile_owner_rules::profile_owned_identity;
 use futures_util::TryStreamExt;
 use mongodb::options::Hint;
 use std::collections::BTreeMap;
@@ -171,10 +172,9 @@ pub(super) async fn page(
         .await?;
 
     for row in &rows {
-        if let Some((subject, _, kind)) = owner_scan {
-            let id = row
-                .get_str(plan.id_field)
-                .map_err(|_| Error::InvalidRecord(name).attribute(subject))?;
+        if let Some((subject, owner_field, kind)) = owner_scan {
+            let id = profile_owned_row_id(row, plan.id_field, owner_field, subject)
+                .ok_or_else(|| Error::InvalidRecord(name).attribute(subject))?;
             let count = state.owned_counts.entry(subject.clone()).or_default();
             match profile_charge(*count, ProfileBudget::Owned) {
                 ProfileCharge::Continue(next) => *count = next,
@@ -296,6 +296,20 @@ fn profile_query(
     }
 }
 
+// formal: core — Read the stored Profile owner and identity from the checked projection. | BSON | Preserve an absent or nonstring field as absent before checking the selected subject's ownership. | store::account_erasure::profile_owner_rules::profile_owned_identity
+fn profile_owned_row_id<'a>(
+    row: &'a Document,
+    id_field: &str,
+    owner_field: &str,
+    subject: &str,
+) -> Option<&'a str> {
+    profile_owned_identity(
+        subject,
+        row.get_str(owner_field).ok(),
+        row.get_str(id_field).ok(),
+    )
+}
+
 // formal: core — Look up the actual scalar observation in the supplied set for the Profile survivor rule. | BTreeSet | Forward both the stored scalar and the exact matched member. | store::account_erasure::profile_discovery_rules::profile_external_roots
 fn profile_member<'a>(
     set: &'a BTreeSet<String>,
@@ -383,4 +397,100 @@ fn profile_survivors_keep_organization_roots_and_charge_the_full_link_count() {
             recorded: usize::MAX
         },
     );
+}
+
+#[cfg(test)]
+#[test]
+fn owned_profile_requires_its_own_scalar_owner_and_identity() {
+    let valid = doc! {"_id":"sbp_owned","owner":"subject"};
+    let owner_array = doc! {"_id":"sbp_owned","owner":["subject"]};
+    let wrong_owner = doc! {"_id":"sbp_owned","owner":"other"};
+    let id_array = doc! {"_id":["sbp_owned"],"owner":"subject"};
+    assert_eq!(
+        profile_owned_row_id(&valid, "_id", "owner", "subject"),
+        Some("sbp_owned")
+    );
+    assert_eq!(
+        profile_owned_row_id(&owner_array, "_id", "owner", "subject"),
+        None
+    );
+    assert_eq!(
+        profile_owned_row_id(&wrong_owner, "_id", "owner", "subject"),
+        None
+    );
+    assert_eq!(
+        profile_owned_row_id(&id_array, "_id", "owner", "subject"),
+        None
+    );
+}
+
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn owned_profile_array_candidate_holds_before_inventory_or_charge() {
+    let db = super::super::tests::database().await;
+    let profiles = majority_collection::<Document>(&db, "sandbox_profiles");
+    profiles
+        .create_index(
+            mongodb::IndexModel::builder()
+                .keys(doc! {"owner":1,"_id":1})
+                .build(),
+        )
+        .await
+        .unwrap();
+    let damaged = doc! {"_id":"sbp_a","owner":["subject"]};
+    profiles.insert_one(damaged.clone()).await.unwrap();
+    profiles
+        .insert_one(doc! {"_id":"sbp_b","owner":"subject"})
+        .await
+        .unwrap();
+    profiles
+        .insert_one(doc! {"_id":"sbp_c","owner":"foreign"})
+        .await
+        .unwrap();
+    assert_eq!(
+        profiles
+            .count_documents(doc! {"owner":"subject"})
+            .await
+            .unwrap(),
+        2
+    );
+
+    let subjects = ["subject".to_owned()].into();
+    let organizations = BTreeSet::new();
+    let mut state = State::default();
+    let blocked = page(&db, &subjects, &organizations, &mut state).await;
+    let Err(Error::Blocked(block)) = blocked else {
+        panic!("array owner must refuse the owned Profile page");
+    };
+    assert_eq!(
+        block.subject_hash,
+        layer2_core::document_artifacts::digest(b"subject"),
+    );
+    assert_eq!(
+        block.reason,
+        layer2_core::account_deletion::ErasureBlock::CorruptRecord {
+            collection: "sandbox_profiles".into(),
+        },
+    );
+    assert!(state.owners.is_empty() && state.owned_counts.is_empty() && state.after.is_none());
+    assert_eq!(
+        profiles.find_one(doc! {"_id":"sbp_a"}).await.unwrap(),
+        Some(damaged)
+    );
+
+    profiles
+        .update_one(doc! {"_id":"sbp_a"}, doc! {"$set":{"owner":"subject"}})
+        .await
+        .unwrap();
+    assert!(page(&db, &subjects, &organizations, &mut state)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        state.owners.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["sbp_a", "sbp_b"]
+    );
+    assert_eq!(state.owned_counts.get("subject"), Some(&2));
+    db.drop().await.unwrap();
 }
