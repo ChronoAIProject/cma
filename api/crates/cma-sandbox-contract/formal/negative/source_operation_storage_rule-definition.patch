@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/sizing_rules_spec.rs
++++ b/src/ingress_budget/sizing_rules_spec.rs
+@@ -46,3 +46,3 @@
+     if total <= u32::MAX as usize && total <= usize::MAX {
+-        result matches Ok(bytes) && bytes as nat == total
++        result is Ok
+     } else {

@@ -1571,6 +1571,7 @@ items = [
     "ingress_budget::sizing_rules::class_pool_capacity",
     "ingress_budget::sizing_rules::component_owner_capacity",
     "ingress_budget::sizing_rules::shared_owner_capacity",
+    "ingress_budget::sizing_rules::source_operation_storage",
     "ingress_budget::sizing_rules::attachment_limit",
     "ingress_budget::sizing_rules::resident_bootstrap_capacity",
     "ingress_budget::sizing_rules::available_capacity",

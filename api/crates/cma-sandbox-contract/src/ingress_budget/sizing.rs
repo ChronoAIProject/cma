@@ -3,7 +3,7 @@
 use super::sizing_rules::{
     allocation_total, array_capacity, attachment_limit, channel_capacity, component_owner_capacity,
     initial_floors_fit, process_storage_capacity, same_class_bounds, scope_extension_storage,
-    semaphore_storage_capacity, shared_owner_capacity, with_process_floor,
+    semaphore_storage_capacity, shared_owner_capacity, source_operation_storage, with_process_floor,
 };
 use crate::{AdapterError, Result};
 use std::alloc::{Layout, LayoutError};
@@ -52,6 +52,17 @@ impl AllocationPlan {
         lock: usize,
     ) -> std::result::Result<Self, super::AdmissionRefusal> {
         let requested_bytes = scope_extension_storage(supported, self.phase, self.requested_bytes, node, lock)
+            .map_err(|phase| super::AdmissionRefusal::InvalidPlan { phase })?;
+        Ok(Self { requested_bytes, ..self })
+    }
+
+    // formal: core — Preserve the original phase and the complete checked source charge. | ingress_budget::sizing_rules::source_operation_storage
+    pub(super) fn checked_operation(
+        self,
+        future: usize,
+        scope: usize,
+    ) -> std::result::Result<Self, super::AdmissionRefusal> {
+        let requested_bytes = source_operation_storage(self.phase, self.requested_bytes, future, scope)
             .map_err(|phase| super::AdmissionRefusal::InvalidPlan { phase })?;
         Ok(Self { requested_bytes, ..self })
     }

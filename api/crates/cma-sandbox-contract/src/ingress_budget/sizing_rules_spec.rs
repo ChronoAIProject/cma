@@ -38,6 +38,18 @@ pub open spec fn ingress_allocation_total_rule(allocations: Seq<usize>, result: 
 }
 
 
+pub open spec fn source_operation_storage_rule(
+    phase: &'static str, working: usize, future: usize, scope: usize,
+    result: Result<usize, &'static str>,
+) -> bool {
+    let total = working as nat + future as nat + scope as nat;
+    if total <= u32::MAX as usize && total <= usize::MAX {
+        result matches Ok(bytes) && bytes as nat == total
+    } else {
+        result == Err(phase)
+    }
+}
+
 pub open spec fn available_capacity_rule(root: usize, class: Option<usize>, available: usize) -> bool {
     match class {
         Some(class) if class < root => available == class,

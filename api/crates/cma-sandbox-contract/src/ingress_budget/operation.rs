@@ -27,6 +27,7 @@ impl<'a, T: Send + 'a> AdmittedOperation<'a, T> {
     /// returned payload. This adds the compiler's exact future layout and scope
     /// owner before boxing. The initializer is invoked only on the first poll;
     /// any allocations it performs must already fit in `working`.
+    // formal: core — Charge the additional source future and scope owner before reserving and wrapping the original initializer. | Future and counted storage | Hand the original plan and deferred initializer to the checked allocator. | ingress_budget::sizing_rules::source_operation_storage
     pub fn new<F, I>(
         policy: &IngressOwnershipPolicy,
         class: IngressClass,
@@ -74,6 +75,7 @@ impl<'a, T: Send + 'a> AdmittedOperation<'a, T> {
         })
     }
 
+    // formal: core — Admit the checked complete plan before calling or boxing the source. | std::boxed::Box and Tokio semaphore | Read the compiler future and owner layouts before reservation and construction. | ingress_budget::sizing_rules::source_operation_storage
     fn allocate<F>(
         policy: &IngressOwnershipPolicy,
         class: IngressClass,
@@ -83,13 +85,9 @@ impl<'a, T: Send + 'a> AdmittedOperation<'a, T> {
     where
         F: Future<Output = Result<OwnedWork<T>, AdmittedError>> + Send + 'a,
     {
-        let plan = AllocationPlan::checked(
-            working.phase(),
-            &[
-                working.requested_bytes(),
-                future_bytes(&build),
-                sizing::shared_owner_bytes::<()>(),
-            ],
+        let plan = working.checked_operation(
+            future_bytes(&build),
+            sizing::shared_owner_bytes::<()>(),
         )?;
         let storage = IngressWorkScope::new(policy.admit(class, plan)?);
         Ok(Self {
@@ -100,16 +98,19 @@ impl<'a, T: Send + 'a> AdmittedOperation<'a, T> {
 }
 
 impl<T> AdmittedOperation<'_, T> {
+    // formal: core — Apply the original storage scope's required policy comparison. | ingress_budget::custody_rules::required_custody
     pub fn belongs_to(&self, policy: &IngressOwnershipPolicy) -> bool {
         self.storage.belongs_to(policy)
     }
 
     /// Compare the future storage's root and optional attachment before polling.
     /// Returned envelopes, payloads and dynamic errors need separate checks.
+    // formal: core — Apply the original storage scope's exact custody comparison. | ingress_budget::custody_rules::exact_custody_domain
     pub fn shares_custody_domain(&self, policy: &IngressOwnershipPolicy) -> bool {
         self.storage.shares_custody_domain(policy)
     }
 
+    // formal: no decision — Read the held byte count from the original operation storage.
     pub fn requested_bytes(&self) -> usize {
         self.storage.requested_bytes()
     }
@@ -118,12 +119,14 @@ impl<T> AdmittedOperation<'_, T> {
 impl<T> Future for AdmittedOperation<'_, T> {
     type Output = Result<OwnedWork<T>, AdmittedError>;
 
+    // formal: no decision — Poll the original pinned future once with the same context.
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         self.future.as_mut().poll(cx)
     }
 }
 
 impl<T> std::fmt::Debug for AdmittedOperation<'_, T> {
+    // formal: core — Format the existing operation and the original held byte count. | std::fmt | Read the exact held permit sum for the formatter. | ingress_budget::sizing_rules::shared_owner_capacity
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         out.debug_struct("AdmittedOperation")
             .field("requested_bytes", &self.requested_bytes())
@@ -131,6 +134,7 @@ impl<T> std::fmt::Debug for AdmittedOperation<'_, T> {
     }
 }
 
+// formal: no decision — Read the layout of the original compiler-generated future.
 fn future_bytes<F: Future>(_: &impl FnOnce(IngressWorkScope) -> F) -> usize {
     size_of::<F>()
 }

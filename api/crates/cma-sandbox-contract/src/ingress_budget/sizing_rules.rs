@@ -61,6 +61,18 @@ pub fn allocation_total(allocations: &[usize]) -> Option<usize> {
     }
 }
 
+// Rule — Charge the original working bytes, future layout, and scope owner in the original phase.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures source_operation_storage_rule(phase, working, future, scope, result)))]
+pub fn source_operation_storage(
+    phase: &'static str,
+    working: usize,
+    future: usize,
+    scope: usize,
+) -> Result<usize, &'static str> {
+    let subtotal = component_owner_capacity(working, future).ok_or(phase)?;
+    component_owner_capacity(subtotal, scope).ok_or(phase)
+}
+
 // Rule — Use the lower of the observed root and class capacities, or the root if no class is present.
 #[cfg_attr(verus_keep_ghost, verus_spec(available => ensures available_capacity_rule(root, class, available)))]
 pub fn available_capacity(root: usize, class: Option<usize>) -> usize {

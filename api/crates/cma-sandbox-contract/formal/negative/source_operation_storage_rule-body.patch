@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/sizing_rules.rs
++++ b/src/ingress_budget/sizing_rules.rs
+@@ -71,3 +71,3 @@
+ ) -> Result<usize, &'static str> {
+-    let subtotal = component_owner_capacity(working, future).ok_or(phase)?;
++    let subtotal = component_owner_capacity(working, 0).ok_or(phase)?;
+     component_owner_capacity(subtotal, scope).ok_or(phase)
