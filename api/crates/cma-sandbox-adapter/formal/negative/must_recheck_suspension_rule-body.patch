@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/suspension_policy.rs
++++ b/src/agent_sandbox/suspension_policy.rs
+@@ -58,3 +58,3 @@
+ pub fn must_recheck_suspension(verified: bool, elapsed_ns: u128) -> bool {
+-    !verified || elapsed_ns >= SUSPENDED_RECHECK_NS
++    !verified || elapsed_ns > SUSPENDED_RECHECK_NS
+ }

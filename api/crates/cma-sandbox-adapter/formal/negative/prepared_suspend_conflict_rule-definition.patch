@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/suspension_policy_spec.rs
++++ b/src/agent_sandbox/suspension_policy_spec.rs
+@@ -45,3 +45,3 @@
+ pub open spec fn prepared_suspend_conflict_rule(status: Option<u16>, result: bool) -> bool {
+-    result == (status == Some(409))
++    result == (status == Some(412))
+ }

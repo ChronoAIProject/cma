@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/suspension_policy.rs
++++ b/src/agent_sandbox/suspension_policy.rs
+@@ -114,3 +114,3 @@
+         Some(mode) if mode == "Running" => SuspendObservedMode::Running,
+-        Some(mode) if mode == "Suspended" => SuspendObservedMode::Suspended,
++        Some(mode) if mode == "Suspended" => SuspendObservedMode::Unsupported,
+         _ => SuspendObservedMode::Unsupported,

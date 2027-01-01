@@ -4,15 +4,16 @@ use crate::provider::ProviderSandboxRequest;
 use crate::{HomeVolumeAttachment, RuntimeTransitionAction, RuntimeTransitionPermit};
 use kube::api::{Patch, PatchParams};
 use serde_json::json;
-use std::time::Duration;
 
 #[path = "suspension_native.rs"]
 mod native;
-use native::{runtime_generation, transition_version, validate_permit, validate_permit_identity};
+use native::{
+    runtime_generation, suspension_patch_error, transition_version, validate_permit,
+    validate_permit_identity,
+};
 pub(super) use native::{validate_successor, SuspendHandoff};
 
 const TRANSITION_FENCE_ANNOTATION: &str = "cma/runtime-transition-fence";
-const SUSPENDED_SANDBOX_RECHECK_INTERVAL: Duration = Duration::from_secs(5);
 
 impl AgentSandboxClient {
     pub(crate) async fn prepare_transition(
@@ -161,6 +162,7 @@ impl AgentSandboxClient {
             .await
     }
 
+    // formal: blocked — Supply native Home and checked provider suspension to the original handoff and wait. | Layer 3 request rendering and error translation | Keep prepared-first order and return early only for an admitted transition. | suspension_http_tests::suspend_with_permit_patches_sandbox_without_pod_delete
     async fn suspend_inner(
         &self,
         runtime: &RuntimeHandle,
@@ -181,44 +183,35 @@ impl AgentSandboxClient {
         let actual = self
             .resolve_actual(runtime, prefetched, "Sandbox is absent")
             .await?;
-        let mode = actual
-            .data
-            .pointer("/spec/operatingMode")
-            .and_then(|v| v.as_str());
-        if !matches!(mode, Some("Running" | "Suspended")) {
-            return Err(rejected("Sandbox operating mode is unsupported"));
-        }
-        desired.data["spec"]["operatingMode"] = json!(mode);
-        self.matches(&actual, &desired)?;
-        desired.data["spec"]["operatingMode"] = json!("Suspended");
-        if mode != Some("Suspended") {
-            let version = transition_version(&actual, permit)?;
-            let mut patch = json!({"metadata": {"uid": actual.uid(),
-                "resourceVersion": version},
-                "spec": {"operatingMode": "Suspended"}});
-            self.capture_pause_node(&actual, request, &mut patch)
-                .await?;
-            let updated = self
-                .sandboxes
-                .patch(name, &PatchParams::default(), &Patch::Merge(patch))
+        let observed = match cma_sandbox_adapter::suspension_patch::prepare_suspend_patch(
+            &mut desired,
+            &actual,
+            |actual, desired| self.matches(actual, desired),
+            |actual| transition_version(actual, permit),
+            rejected,
+        )? {
+            Some(mut patch) => {
+                self.capture_pause_node(&actual, request, &mut patch)
+                    .await?;
+                let updated = cma_sandbox_adapter::suspension_patch::patch_suspended_member(
+                    &self.sandboxes,
+                    name,
+                    &actual,
+                    patch,
+                )
                 .await
-                .map_err(api_error)?;
-            if updated.uid() != actual.uid() {
-                return Err(rejected("Sandbox UID changed during suspend"));
+                .map_err(suspension_patch_error)?;
+                self.matches(&updated, &desired)?;
+                if permit.is_some() {
+                    self.remember_suspended_native(runtime, request, home, desired, updated);
+                    return Ok(());
+                }
+                updated
             }
-            self.matches(&updated, &desired)?;
-            if permit.is_some() {
-                self.remember_suspended_native(runtime, request, home, desired, updated);
-                return Ok(());
-            }
-            return self
-                .wait_suspended_object(runtime, &desired, Some(updated))
-                .await
-                .map(|_| ());
-        } else if permit.is_some() {
-            return Ok(());
-        }
-        self.wait_suspended_object(runtime, &desired, Some(actual))
+            None if permit.is_some() => return Ok(()),
+            None => actual,
+        };
+        self.wait_suspended_object(runtime, &desired, Some(observed))
             .await
             .map(|_| ())
     }
@@ -421,6 +414,7 @@ impl AgentSandboxClient {
             .map(|_| ())
     }
 
+    // formal: blocked — Supply the original Sandbox lookup and spec match to the Adapter wait. | Layer 3 Sandbox client and provider errors | Keep the parsed name and UID, original initial observation and existing refresh delay. | suspension_http_tests::wait_suspended_polls_only_pod_while_terminating_then_reconfirms_sandbox
     async fn wait_suspended_object(
         &self,
         runtime: &RuntimeHandle,
@@ -428,58 +422,18 @@ impl AgentSandboxClient {
         initial: Option<DynamicObject>,
     ) -> Result<DynamicObject> {
         let (name, uid) = parse_handle(runtime)?;
-        tokio::time::timeout(Duration::from_secs(120), async {
-            let started = tokio::time::Instant::now();
-            let mut last_sandbox_check = started;
-            let mut verified = match initial {
-                Some(actual) => {
-                    self.matches(&actual, desired)?;
-                    Some((actual, true))
-                }
-                None => None,
-            };
-            loop {
-                let recheck_sandbox = verified.is_none()
-                    || last_sandbox_check.elapsed() >= SUSPENDED_SANDBOX_RECHECK_INTERVAL;
-                let (actual, fresh_on_iter, pod) = if recheck_sandbox {
-                    let (actual, pod) = tokio::join!(self.get(runtime), self.pods.get_opt(name));
-                    let actual =
-                        actual?.ok_or_else(|| unavailable("Suspended Sandbox is absent"))?;
-                    self.matches(&actual, desired)?;
-                    last_sandbox_check = tokio::time::Instant::now();
-                    (actual, true, pod.map_err(api_error)?)
-                } else {
-                    let (actual, fresh) = verified
-                        .take()
-                        .expect("verified Sandbox present when skipping recheck");
-                    (
-                        actual,
-                        fresh,
-                        self.pods.get_opt(name).await.map_err(api_error)?,
-                    )
-                };
-                let still_owned = pod.as_ref().is_some_and(|pod| {
-                    pod.metadata
-                        .owner_references
-                        .as_ref()
-                        .is_some_and(|owners| owners.iter().any(|owner| owner.uid == uid))
-                });
-                if !still_owned {
-                    if fresh_on_iter && (recheck_sandbox || pod.is_none()) {
-                        return Ok(actual);
-                    }
-                    let actual = self
-                        .get(runtime)
-                        .await?
-                        .ok_or_else(|| unavailable("Suspended Sandbox is absent"))?;
-                    self.matches(&actual, desired)?;
-                    return Ok(actual);
-                }
-                verified = Some((actual, false));
-                tokio::time::sleep(super::observation::refresh_delay(started.elapsed())).await;
-            }
-        })
+        cma_sandbox_adapter::suspension_wait::wait_suspended_member(
+            &self.pods,
+            name,
+            uid,
+            desired,
+            initial,
+            || self.get(runtime),
+            |actual, desired| self.matches(actual, desired),
+            api_error,
+            unavailable,
+            super::observation::refresh_delay,
+        )
         .await
-        .map_err(|_| unavailable("Sandbox suspension is waiting for Pod removal"))?
     }
 }

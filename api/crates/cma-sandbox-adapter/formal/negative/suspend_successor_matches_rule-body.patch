@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/suspension_policy.rs
++++ b/src/agent_sandbox/suspension_policy.rs
+@@ -50,3 +50,3 @@
+ pub fn successor_matches(previous: u64, next: u64, volumes: usize, requests_equal: bool) -> bool {
+-    next > previous && volumes > 0 && requests_equal
++    next >= previous && volumes > 0 && requests_equal
+ }

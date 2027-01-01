@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/suspension_policy_spec.rs
++++ b/src/agent_sandbox/suspension_policy_spec.rs
+@@ -27,3 +27,3 @@
+ pub open spec fn must_recheck_suspension_rule(verified: bool, elapsed_ns: u128, result: bool) -> bool {
+-    result == (!verified || elapsed_ns >= 5_000_000_000)
++    result == (!verified || elapsed_ns > 5_000_000_000)
+ }

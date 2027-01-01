@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/suspension_policy_spec.rs
++++ b/src/agent_sandbox/suspension_policy_spec.rs
+@@ -59,3 +59,3 @@
+         Some(mode) if mode@ == "Running"@ => result is Running,
+-        Some(mode) if mode@ == "Suspended"@ => result is Suspended,
++        Some(mode) if mode@ == "Suspended"@ => result is Unsupported,
+         _ => result is Unsupported,

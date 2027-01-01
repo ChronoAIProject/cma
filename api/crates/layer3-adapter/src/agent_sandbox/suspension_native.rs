@@ -3,119 +3,16 @@ use crate::{
     provider::ProviderSandboxRequest, HomeVolumeAttachment, Result, RuntimeHandle,
     RuntimeTransitionAction, RuntimeTransitionPermit,
 };
-use kube::{
-    api::{DynamicObject, Patch, PatchParams},
-    ResourceExt,
+pub(in crate::agent_sandbox) use cma_sandbox_adapter::suspend_handoff::SuspendHandoff;
+use cma_sandbox_adapter::{
+    suspend_handoff::{PreparedKey, SuspendedKey},
+    suspension_patch::{patch_suspended_member, SuspensionPatchError},
+    suspension_policy::{
+        permit_identity_matches, successor_matches, transition_version_route, TransitionVersion,
+    },
 };
+use kube::{api::DynamicObject, ResourceExt};
 use serde_json::json;
-use std::collections::HashMap;
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
-
-const HANDOFF_TTL: Duration = Duration::from_secs(5);
-const MAX_HANDOFF_ENTRIES: usize = 256;
-
-#[derive(Clone, PartialEq, Eq, Hash)]
-struct PreparedKey {
-    runtime: RuntimeHandle,
-    request_sha256: String,
-    home_identity: String,
-    resource_version: String,
-    operation_id: String,
-}
-
-#[derive(Clone, PartialEq, Eq, Hash)]
-struct SuspendedKey {
-    runtime: RuntimeHandle,
-    request_sha256: String,
-    home_identity: String,
-}
-
-struct HandoffObjects {
-    desired: DynamicObject,
-    observed: DynamicObject,
-    cached_at: Instant,
-}
-
-/// Short-lived, single-use handoff of freshly proved native-home Sandbox
-/// authority across the sequential `prepare -> suspend -> verify_suspended`
-/// phases of a single Pause. Every mutation still enforces Kubernetes
-/// `(uid, resourceVersion)` CAS, and any cache miss, expiration, or 409
-/// conflict falls back to a full live `prove_native_home` read.
-#[derive(Default)]
-pub(in crate::agent_sandbox) struct SuspendHandoff {
-    prepared: Mutex<HashMap<PreparedKey, HandoffObjects>>,
-    suspended: Mutex<HashMap<SuspendedKey, HandoffObjects>>,
-}
-
-impl SuspendHandoff {
-    pub(in crate::agent_sandbox) fn invalidate(&self, runtime: &RuntimeHandle) {
-        self.prepared
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .retain(|key, _| &key.runtime != runtime);
-        self.suspended
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .retain(|key, _| &key.runtime != runtime);
-    }
-
-    fn store_prepared(&self, key: PreparedKey, desired: DynamicObject, actual: DynamicObject) {
-        let now = Instant::now();
-        let mut guard = self
-            .prepared
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if guard.len() >= MAX_HANDOFF_ENTRIES {
-            guard.retain(|_, entry| now.duration_since(entry.cached_at) < HANDOFF_TTL);
-        }
-        guard.insert(
-            key,
-            HandoffObjects {
-                desired,
-                observed: actual,
-                cached_at: now,
-            },
-        );
-    }
-
-    fn take_prepared(&self, key: &PreparedKey) -> Option<(DynamicObject, DynamicObject)> {
-        let entry = self
-            .prepared
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(key)?;
-        (entry.cached_at.elapsed() < HANDOFF_TTL).then_some((entry.desired, entry.observed))
-    }
-
-    fn store_suspended(&self, key: SuspendedKey, desired: DynamicObject, updated: DynamicObject) {
-        let now = Instant::now();
-        let mut guard = self
-            .suspended
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if guard.len() >= MAX_HANDOFF_ENTRIES {
-            guard.retain(|_, entry| now.duration_since(entry.cached_at) < HANDOFF_TTL);
-        }
-        guard.insert(
-            key,
-            HandoffObjects {
-                desired,
-                observed: updated,
-                cached_at: now,
-            },
-        );
-    }
-
-    fn take_suspended(&self, key: &SuspendedKey) -> Option<(DynamicObject, DynamicObject)> {
-        let entry = self
-            .suspended
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(key)?;
-        (entry.cached_at.elapsed() < HANDOFF_TTL).then_some((entry.desired, entry.observed))
-    }
-}
 
 impl AgentSandboxClient {
     pub(super) fn remember_prepared_suspend(
@@ -232,18 +129,11 @@ impl AgentSandboxClient {
             "spec": {"operatingMode": "Suspended"}});
         self.capture_pause_node(&actual, request, &mut patch)
             .await?;
-        let updated = match self
-            .sandboxes
-            .patch(name, &PatchParams::default(), &Patch::Merge(patch))
-            .await
-        {
+        let updated = match patch_suspended_member(&self.sandboxes, name, &actual, patch).await {
             Ok(updated) => updated,
-            Err(kube::Error::Api(error)) if error.code == 409 => return Ok(false),
-            Err(error) => return Err(api_error(error)),
+            Err(error) if error.prepared_conflict() => return Ok(false),
+            Err(error) => return Err(suspension_patch_error(error)),
         };
-        if updated.uid() != actual.uid() {
-            return Err(rejected("Sandbox UID changed during suspend"));
-        }
         self.matches(&updated, &desired)?;
         self.remember_suspended_native(runtime, request, Some(home), desired, updated);
         Ok(true)
@@ -281,17 +171,29 @@ impl AgentSandboxClient {
     }
 }
 
+// formal: blocked — Preserve the original Kubernetes and stale-owner errors. | Typed provider error | Map the original API error and keep the exact UID-change refusal. | suspension_http_tests::suspend_with_permit_patches_sandbox_without_pod_delete
+pub(super) fn suspension_patch_error(error: SuspensionPatchError) -> crate::AdapterError {
+    match error {
+        SuspensionPatchError::Provider(error) => api_error(error),
+        SuspensionPatchError::UidChanged => rejected("Sandbox UID changed during suspend"),
+    }
+}
+
+// formal: blocked — Qualify the exact retained runtime transition permit. | RuntimeHandle decoding and Wire digest validation | Pass the original handle strings, controller UID, nonzero generation, resource version and checked operation digest. | suspension_http_tests::suspend_refuses_invalid_permit_identity_or_stale_version_before_write
 pub(super) fn validate_permit_identity<'a>(
     runtime: &'a RuntimeHandle,
     permit: &RuntimeTransitionPermit,
 ) -> Result<(&'a str, &'a str)> {
     let (name, uid) = parse_handle(runtime)?;
-    if permit.runtime != *runtime
-        || permit.controller_uid != uid
-        || permit.generation == 0
-        || permit.resource_version.is_empty()
-        || !crate::provider_finality::digest(&permit.operation_id)
-    {
+    if !permit_identity_matches(
+        &runtime.0,
+        &permit.runtime.0,
+        uid,
+        &permit.controller_uid,
+        permit.generation,
+        &permit.resource_version,
+        crate::provider_finality::digest(&permit.operation_id),
+    ) {
         return Err(rejected(
             "runtime transition permit has invalid provider identity",
         ));
@@ -314,22 +216,21 @@ pub(super) fn validate_permit(
     Ok(())
 }
 
+// formal: blocked — Map the exact provider version result to the original transition errors. | Kubernetes metadata and Layer 3 AdapterError | Preserve missing or empty version before the stale permit refusal. | suspension_http_tests::suspend_refuses_invalid_permit_identity_or_stale_version_before_write
 pub(super) fn transition_version<'a>(
     actual: &'a DynamicObject,
     permit: Option<&RuntimeTransitionPermit>,
 ) -> Result<&'a str> {
-    let version = actual
-        .metadata
-        .resource_version
-        .as_deref()
-        .filter(|version| !version.is_empty())
-        .ok_or_else(|| rejected("missing resource version"))?;
-    if permit.is_some_and(|permit| permit.resource_version != version) {
-        return Err(rejected(
+    match transition_version_route(
+        actual.metadata.resource_version.as_deref(),
+        permit.map(|permit| permit.resource_version.as_str()),
+    ) {
+        TransitionVersion::Current(version) => Ok(version),
+        TransitionVersion::Missing => Err(rejected("missing resource version")),
+        TransitionVersion::Changed => Err(rejected(
             "admitted runtime transition version is no longer current",
-        ));
+        )),
     }
-    Ok(version)
 }
 
 pub(super) fn runtime_generation(request: &ProviderSandboxRequest) -> Result<u64> {
@@ -341,6 +242,7 @@ pub(super) fn runtime_generation(request: &ProviderSandboxRequest) -> Result<u64
         .ok_or_else(|| rejected("Sandbox runtime generation is absent"))
 }
 
+// formal: blocked — Render and qualify the admitted successor request. | Layer 3 request, provider URL renderer and map defaults | Preserve parsed generation, previous volume count and full request equality after the original scope rendering. | suspension_http_tests::scope_resume_refuses_unrelated_runtime_changes_before_kubernetes_io
 pub(in crate::agent_sandbox) fn validate_successor(
     previous: &ProviderSandboxRequest,
     next: &ProviderSandboxRequest,
@@ -379,7 +281,7 @@ pub(in crate::agent_sandbox) fn validate_successor(
     expected.metadata.remove("cma/spec-sha256");
     let mut submitted = next.clone();
     submitted.metadata.remove("cma/spec-sha256");
-    if new <= old || previous.volumes.is_empty() || expected != submitted {
+    if !successor_matches(old, new, previous.volumes.len(), expected == submitted) {
         return Err(rejected(
             "Sandbox resume may change only generation and rendered service scope",
         ));

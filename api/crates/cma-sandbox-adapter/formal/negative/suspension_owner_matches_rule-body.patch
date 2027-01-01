@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/suspension_policy.rs
++++ b/src/agent_sandbox/suspension_policy.rs
+@@ -63,3 +63,3 @@
+ pub fn suspension_owner_matches(observed_uid: &str, uid: &str) -> bool {
+-    observed_uid == uid
++    observed_uid != uid
+ }

@@ -243,6 +243,62 @@ async fn suspend_with_permit_patches_sandbox_without_pod_delete() {
         .all(|(line, _)| !line.starts_with("DELETE ") && !line.contains("/pods/")));
 }
 
+#[tokio::test]
+async fn suspend_refuses_invalid_permit_identity_or_stale_version_before_write() {
+    let (request, object, pvc) = retained(2, None);
+    let handle = runtime(&object);
+    let admitted = RuntimeTransitionPermit {
+        runtime: handle.clone(),
+        generation: 2,
+        controller_uid: "original-crd".into(),
+        resource_version: "7".into(),
+        operation_id: "b".repeat(64),
+        action: RuntimeTransitionAction::Suspend,
+    };
+    for permit in [
+        RuntimeTransitionPermit {
+            runtime: RuntimeHandle("foreign".into()),
+            ..admitted.clone()
+        },
+        RuntimeTransitionPermit {
+            controller_uid: "foreign-crd".into(),
+            ..admitted.clone()
+        },
+        RuntimeTransitionPermit {
+            generation: 0,
+            ..admitted.clone()
+        },
+        RuntimeTransitionPermit {
+            resource_version: String::new(),
+            ..admitted.clone()
+        },
+        RuntimeTransitionPermit {
+            operation_id: "invalid".into(),
+            ..admitted.clone()
+        },
+    ] {
+        let fixture = Fixture::start_routed(vec![], vec![], vec![]);
+        assert!(matches!(
+            fixture.client.suspend_with_permit(&handle, &request, &permit).await,
+            Err(AdapterError::Rejected(reason)) if reason == "runtime transition permit has invalid provider identity"
+        ));
+        assert!(fixture.calls.lock().unwrap().is_empty());
+    }
+
+    let changed = RuntimeTransitionPermit {
+        resource_version: "8".into(),
+        ..admitted
+    };
+    let fixture = Fixture::start_routed(vec![(200, pvc)], vec![(200, object)], vec![]);
+    assert!(matches!(
+        fixture.client.suspend_with_permit(&handle, &request, &changed).await,
+        Err(AdapterError::Rejected(reason)) if reason == "admitted runtime transition version is no longer current"
+    ));
+    let calls = fixture.calls.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert!(calls.iter().all(|(line, _)| line.starts_with("GET ")));
+}
+
 #[tokio::test(start_paused = true)]
 async fn wait_suspended_polls_only_pod_while_terminating_then_reconfirms_sandbox() {
     let (request, object, pvc) = retained(2, None);

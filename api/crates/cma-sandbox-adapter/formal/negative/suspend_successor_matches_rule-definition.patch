@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/suspension_policy_spec.rs
++++ b/src/agent_sandbox/suspension_policy_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn suspend_successor_matches_rule(previous: u64, next: u64, volumes: usize, requests_equal: bool, result: bool) -> bool {
+-    result == (next > previous && volumes > 0 && requests_equal)
++    result == (next >= previous && volumes > 0 && requests_equal)
+ }

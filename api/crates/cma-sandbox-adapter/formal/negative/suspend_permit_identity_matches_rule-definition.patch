@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/suspension_policy_spec.rs
++++ b/src/agent_sandbox/suspension_policy_spec.rs
+@@ -6,3 +6,3 @@
+ ) -> bool {
+-    result == (runtime@ == admitted_runtime@ && uid@ == admitted_uid@
++    result == (runtime@ == admitted_runtime@
+         && generation > 0 && version@.len() > 0 && operation_id_valid)

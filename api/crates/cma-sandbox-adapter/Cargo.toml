@@ -2618,3 +2618,40 @@ items = [
     "runtime_dispatch_policy::dispatch_metadata_matches",
     "runtime_dispatch_policy::allocation_absence_version_allowed",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Carry single-use prepared and suspended native member observations for the exact runtime and admitted operation."
+items = [
+    "suspend_handoff", "suspend_handoff::PreparedKey", "suspend_handoff::PreparedKey::runtime",
+    "suspend_handoff::PreparedKey::request_sha256", "suspend_handoff::PreparedKey::home_identity",
+    "suspend_handoff::PreparedKey::resource_version", "suspend_handoff::PreparedKey::operation_id",
+    "suspend_handoff::SuspendedKey", "suspend_handoff::SuspendedKey::runtime",
+    "suspend_handoff::SuspendedKey::request_sha256", "suspend_handoff::SuspendedKey::home_identity",
+    "suspend_handoff::SuspendHandoff", "suspend_handoff::SuspendHandoff::invalidate",
+    "suspend_handoff::SuspendHandoff::store_prepared", "suspend_handoff::SuspendHandoff::take_prepared",
+    "suspend_handoff::SuspendHandoff::store_suspended", "suspend_handoff::SuspendHandoff::take_suspended",
+    "suspend_handoff_policy", "suspend_handoff_policy::handoff_is_fresh",
+    "suspend_handoff_policy::handoff_cache_should_prune",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the original native suspension and resume permit, resource version, and successor."
+items = [
+    "suspension_policy", "suspension_policy::permit_identity_matches", "suspension_policy::transition_version_route",
+    "suspension_policy::TransitionVersion", "suspension_policy::TransitionVersion::Current",
+    "suspension_policy::TransitionVersion::Current::0", "suspension_policy::TransitionVersion::Changed",
+    "suspension_policy::TransitionVersion::Missing", "suspension_policy::successor_matches",
+    "suspension_wait", "suspension_wait::wait_suspended_member", "suspension_policy::must_recheck_suspension",
+    "suspension_policy::suspension_owner_matches", "suspension_policy::suspension_poll_action",
+    "suspension_policy::SuspensionPollAction", "suspension_policy::SuspensionPollAction::Wait",
+    "suspension_policy::SuspensionPollAction::ConfirmMember", "suspension_policy::SuspensionPollAction::Complete",
+    "suspension_patch", "suspension_patch::patch_suspended_member", "suspension_patch::SuspensionPatchError",
+    "suspension_patch::SuspensionPatchError::Provider", "suspension_patch::SuspensionPatchError::Provider::0",
+    "suspension_patch::SuspensionPatchError::UidChanged", "suspension_patch::SuspensionPatchError::prepared_conflict",
+    "suspension_policy::prepared_suspend_conflict", "suspension_policy::suspension_patch_uid_matches",
+    "suspension_patch::prepare_suspend_patch", "suspension_policy::suspend_observed_mode",
+    "suspension_policy::SuspendObservedMode", "suspension_policy::SuspendObservedMode::Running",
+    "suspension_policy::SuspendObservedMode::Suspended", "suspension_policy::SuspendObservedMode::Unsupported",
+]

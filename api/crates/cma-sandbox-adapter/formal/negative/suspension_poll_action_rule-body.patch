@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/suspension_policy.rs
++++ b/src/agent_sandbox/suspension_policy.rs
+@@ -82,3 +82,3 @@
+         SuspensionPollAction::Wait
+-    } else if fresh && (rechecked || !pod_present) {
++    } else if rechecked || !pod_present {
+         SuspensionPollAction::Complete

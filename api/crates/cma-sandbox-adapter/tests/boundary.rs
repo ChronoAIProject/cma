@@ -1035,3 +1035,6 @@ mod native_home_store;
 
 #[path = "boundary/runtime_dispatch.rs"]
 mod runtime_dispatch;
+
+#[path = "boundary/native_suspend_handoff.rs"]
+mod native_suspend_handoff;

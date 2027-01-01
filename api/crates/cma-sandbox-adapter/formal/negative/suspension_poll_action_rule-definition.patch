@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/suspension_policy_spec.rs
++++ b/src/agent_sandbox/suspension_policy_spec.rs
+@@ -39,4 +39,4 @@
+         SuspensionPollAction::Wait => still_owned,
+-        SuspensionPollAction::ConfirmMember => !still_owned && (!fresh || (!rechecked && pod_present)),
+-        SuspensionPollAction::Complete => !still_owned && fresh && (rechecked || !pod_present),
++        SuspensionPollAction::ConfirmMember => !still_owned && !rechecked && pod_present,
++        SuspensionPollAction::Complete => !still_owned && (rechecked || !pod_present),
+     }

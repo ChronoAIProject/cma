@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/suspension_policy.rs
++++ b/src/agent_sandbox/suspension_policy.rs
+@@ -91,3 +91,3 @@
+ pub fn prepared_suspend_conflict(status: Option<u16>) -> bool {
+-    status == Some(409)
++    status == Some(412)
+ }

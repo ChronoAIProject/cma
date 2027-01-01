@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/suspend_handoff_policy.rs
++++ b/src/agent_sandbox/suspend_handoff_policy.rs
+@@ -19,3 +19,3 @@
+ pub fn handoff_cache_should_prune(entries: usize) -> bool {
+-    entries >= HANDOFF_PRUNE_THRESHOLD
++    entries > HANDOFF_PRUNE_THRESHOLD
+ }

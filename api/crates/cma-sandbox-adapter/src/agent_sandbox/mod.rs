@@ -40,3 +40,8 @@ pub mod metric_candidates;
 pub mod metric_policy;
 pub mod relay_readiness_retry;
 pub mod relay_readiness_retry_policy;
+pub mod suspend_handoff;
+pub mod suspend_handoff_policy;
+pub mod suspension_policy;
+pub mod suspension_wait;
+pub mod suspension_patch;

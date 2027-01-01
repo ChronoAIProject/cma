@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/suspend_handoff_policy_spec.rs
++++ b/src/agent_sandbox/suspend_handoff_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn suspend_handoff_is_fresh_rule(elapsed_ns: u128, result: bool) -> bool {
+-    result == (elapsed_ns < 5_000_000_000)
++    result == (elapsed_ns <= 5_000_000_000)
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/suspension_policy_spec.rs
++++ b/src/agent_sandbox/suspension_policy_spec.rs
+@@ -15,3 +15,3 @@
+         Some(version) if version@.len() > 0 => match admitted {
+-            Some(expected) if expected@ != version@ => result is Changed,
++            Some(expected) if expected@ == version@ => result is Changed,
+             _ => match result { TransitionVersion::Current(value) => value@ == version@, _ => false },

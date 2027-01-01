@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/suspension_policy.rs
++++ b/src/agent_sandbox/suspension_policy.rs
+@@ -18,3 +18,2 @@
+     runtime == admitted_runtime
+-        && uid == admitted_uid
+         && generation > 0

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/suspend_handoff_policy.rs
++++ b/src/agent_sandbox/suspend_handoff_policy.rs
+@@ -14,3 +14,3 @@
+ pub fn handoff_is_fresh(elapsed_ns: u128) -> bool {
+-    elapsed_ns < HANDOFF_TTL_NS
++    elapsed_ns <= HANDOFF_TTL_NS
+ }
