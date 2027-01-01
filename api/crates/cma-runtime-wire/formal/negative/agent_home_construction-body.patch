@@ -1,6 +1,14 @@
 --- a/src/agent.rs
 +++ b/src/agent.rs
-@@ -219,3 +219,3 @@
+@@ -227,11 +227,11 @@
+         ensures agent_home_construction(&result, &operation_id, &options, &system_prompt, &skills),
+     ))]
+     pub fn from_fields(
+         operation_id: String,
+         options: RuntimeOptions,
+         system_prompt: String,
+         skills: Vec<AgentSkill>,
+     ) -> Self {
          Self {
 -            operation_id,
 +            operation_id: String::new(),

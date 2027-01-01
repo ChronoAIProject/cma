@@ -1,6 +1,9 @@
 --- a/src/agent.rs
 +++ b/src/agent.rs
-@@ -404,3 +404,3 @@
+@@ -417,6 +417,6 @@
+         ensures agent_remove_construction(&result, &operation_id, &agent_id),
+     ))]
+     pub fn from_fields(operation_id: String, agent_id: AgentSlot) -> Self {
          Self {
 -            operation_id,
 +            operation_id: String::new(),

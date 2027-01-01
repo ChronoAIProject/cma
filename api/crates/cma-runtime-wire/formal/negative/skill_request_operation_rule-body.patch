@@ -1,7 +1,11 @@
 --- a/src/agent_skill_install.rs
 +++ b/src/agent_skill_install.rs
-@@ -156,3 +156,3 @@
+@@ -156,7 +156,7 @@
+     pub fn expected_operation_id(&self) -> String {
+         let sequence = match &self.upgrade {
              Some(upgrade) => Some(upgrade.sequence),
 -            None => None,
 +            None => Some(0),
          };
+         install_fields::skill_operation_id(
+             self.agent_id.0.as_str(),

@@ -1,6 +1,9 @@
 --- a/src/agent.rs
 +++ b/src/agent.rs
-@@ -350,3 +350,3 @@
+@@ -363,6 +363,6 @@
+         ensures agent_close_construction(&result, &operation_id, &agent_id),
+     ))]
+     pub fn from_fields(operation_id: String, agent_id: AgentSlot) -> Self {
          Self {
 -            operation_id,
 +            operation_id: String::new(),
