@@ -59,6 +59,7 @@ pub mod agent_worker {
     pub mod support;
     pub mod reconcile {
         pub mod maintenance;
+        pub mod ownership;
         pub mod page;
         pub mod visits;
     }

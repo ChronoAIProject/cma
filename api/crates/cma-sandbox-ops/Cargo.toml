@@ -182,6 +182,8 @@ items = [
     "agent_worker::reconcile::page::read_connection_page",
     "agent_worker::reconcile::maintenance::MaintenanceChecks",
     "agent_worker::reconcile::maintenance::MaintenanceChecks::should_check",
+    "agent_worker::reconcile::ownership",
+    "agent_worker::reconcile::ownership::acquire_connection_owner",
     "agent_worker::reconcile::visits",
     "agent_worker::reconcile::visits::ordered",
     "agent_worker::skill_request",

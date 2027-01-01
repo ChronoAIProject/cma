@@ -3,7 +3,7 @@ use std::time::{Duration, SystemTime};
 use tokio::time::Instant;
 
 use layer2_core::agent_ownership::{
-    execution_authority, AgentPlacementTarget, ForeignReconciliationOwners, ScopedCandidate,
+    execution_authority, ForeignReconciliationOwners, ScopedCandidate,
     WorkScope,
 };
 use layer2_core::sandbox::agent_capacity_recovery::ports::RecoveryError;
@@ -22,12 +22,11 @@ type ConnectionScope<'a> = (&'a MongoSandboxStore, &'a WorkScope<'a>);
 use cma_sandbox_ops::agent_worker::{
     connection_batch_rules::{connection_visit_batch, CONNECTION_SLICE_PAGE_SIZE},
     connection_maintenance_rules::{connection_maintenance, ConnectionMaintenance},
-    connection_sweep_owner_rules::{connection_sweep_owner_matches, ConnectionSweepOwner},
     connection_sweep_rules::{
         connection_slice_should_yield, connection_visit_cursor, start_connection_slice, StalledAdmissions,
     },
     startup_discovery_rules::startup_discovery_scope,
-    reconcile::{maintenance, page::read_connection_page, visits},
+    reconcile::{maintenance, ownership::acquire_connection_owner, page::read_connection_page, visits},
 };
 pub(super) use maintenance::MaintenanceChecks;
 
@@ -363,33 +362,10 @@ impl AgentWorker {
             return Ok(());
         }
         counts.ownership_attempted += 1;
-        let placement = AgentPlacementTarget {
-            agent_id: candidate.agent_id.clone(),
-            sandbox_id: candidate.sandbox_id.clone(),
-        };
-        let authority = coordinator
-            .acquire_target(&placement)
-            .await
-            .map_err(|_| SandboxStoreError::Conflict)?;
-        let Some(authority) = authority else {
+        let Some(authority) = acquire_connection_owner(coordinator, scope, &candidate).await?
+        else {
             return Ok(());
         };
-        let observed = ConnectionSweepOwner {
-            placement: authority.placement_target().map(|target| (
-                target.agent_id.as_str(), target.sandbox_id.as_str(),
-            )),
-            member: authority.token.instance_id.as_str(),
-            protocol: authority.token.protocol,
-        };
-        let expected = (
-            placement.agent_id.as_str(),
-            placement.sandbox_id.as_str(),
-            scope.member_instance_id,
-            scope.protocol,
-        );
-        if !connection_sweep_owner_matches(observed, expected) {
-            return Err(SandboxStoreError::Conflict);
-        }
         let work = Box::pin(self.reconcile_candidate(candidate, &target, counts, connection_scope));
         let outcome = self
             .run_parking_retained(connection_scope.0, &authority, Default::default(), work)

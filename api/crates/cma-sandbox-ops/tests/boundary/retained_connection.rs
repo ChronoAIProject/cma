@@ -1124,3 +1124,69 @@ fn connection_visit_batches_stop_at_the_first_gap_or_cap() {
     assert_eq!(connection_visit_batch(&mixed[4..], false), 0);
     assert_eq!(connection_visit_batch(&[(true, "same"); 33], false), 32);
 }
+
+#[tokio::test]
+async fn connection_sweep_acquires_only_the_original_owner() {
+    use std::sync::Arc;
+
+    use cma_sandbox_ops::agent_worker::reconcile::ownership::acquire_connection_owner;
+    use layer2_core::{
+        agent_ownership::{
+            test_support::MemoryOwnershipStore, Member, OwnershipCoordinator, WorkScope,
+            PROTOCOL_VERSION,
+        },
+        sandbox::store::{AgentConnectionRecoveryCandidate, SandboxStoreError},
+        sandbox_shard_id, AgentId, SandboxId,
+    };
+
+    let sandbox = SandboxId("sandbox".into());
+    let agent = AgentId("agent".into());
+    let store = Arc::new(MemoryOwnershipStore::default());
+    store.set_parent(agent.clone(), sandbox.clone());
+    let coordinator = OwnershipCoordinator::register(
+        store,
+        Member {
+            instance_id: "worker".into(),
+            protocol: PROTOCOL_VERSION,
+            relay_address: "http://fixture.invalid".into(),
+            expires_at_ms: 0,
+            draining: false,
+            owned_agents: 0,
+            max_owned_agents: 4,
+        },
+    )
+    .await
+    .unwrap();
+    let scope = WorkScope {
+        member_instance_id: "worker",
+        protocol: PROTOCOL_VERSION,
+        buckets: &[sandbox_shard_id(sandbox.as_str())],
+        placement_revision: 31,
+    };
+    let candidate = AgentConnectionRecoveryCandidate {
+        agent_id: agent.clone(),
+        sandbox_id: sandbox.clone(),
+        conversation_id: "retained".into(),
+        runtime_generation: 3,
+        revision: 4,
+        recovery_eligible: true,
+        active_work: true,
+        managed_guidance_revision: 0,
+        managed_context_eligible: false,
+    };
+    let admitted = acquire_connection_owner(&coordinator, &scope, &candidate)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(admitted.token.agent_id, agent);
+    assert_eq!(admitted.placement_target().unwrap().sandbox_id, sandbox);
+    for displaced in [
+        WorkScope { member_instance_id: "other-worker", ..scope },
+        WorkScope { protocol: PROTOCOL_VERSION + 1, ..scope },
+    ] {
+        assert!(matches!(
+            acquire_connection_owner(&coordinator, &displaced, &candidate).await,
+            Err(SandboxStoreError::Conflict)
+        ));
+    }
+}
