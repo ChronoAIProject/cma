@@ -300,16 +300,17 @@ fn projects_both_credential_slots_and_all_debt_before_sorting() {
         "key_generation": 1, "delivered": false, "sign_in": "not_required",
         "current": authority("current"), "pending": authority("pending"),
         "revoke_debt": [
-            {"provider_key_id": "last", "queued_at": ""},
-            {"provider_key_id": "current", "queued_at": ""},
+            {"provider_key_id": "a", "queued_at": ""},
+            {"provider_key_id": "a", "queued_at": ""},
             {"provider_key_id": "already-recorded", "queued_at": ""},
+            {"provider_key_id": "z", "queued_at": ""},
         ],
     }))
     .unwrap();
     let retained = ["already-recorded".to_owned()];
     assert_eq!(
         keys_from_legacy_credential(&credential, &retained),
-        ["current", "last", "pending"],
+        ["a", "current", "pending", "z"],
     );
 }
 
