@@ -180,7 +180,7 @@ impl Sandbox {
 
     /// Only an admitted lifecycle operation can change the retained image.
     /// Ordinary recovery keeps the prior image unless an owner update was pinned.
-    // formal: core — Pass the status, the stored operation and the four fields of the request. | cma_sandbox_domain::runtime_image::admitted_update_target
+    // formal: blocked — Pass the status, the stored operation and the four fields of the request. | cross-crate call | Decided by cma_sandbox_domain::runtime_image::admitted_update_target. | sandbox::runtime_update_lifecycle_tests::only_a_started_and_open_update_in_its_rotation_changes_the_image
     pub fn admitted_runtime_update_target(&self) -> Option<&str> {
         admitted_update_target(
             self.status,

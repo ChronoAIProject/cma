@@ -178,6 +178,8 @@ mod agent_work_validation_tests;
 mod lifecycle_agent_validation;
 mod lifecycle_event_validation;
 mod lifecycle_execution_validation;
+#[cfg(test)]
+mod work_snapshot_tests;
 
 pub const MAX_PAGE_SIZE: u16 = {
     assert!(crate::MAX_PAGE_SIZE <= u16::MAX as u32);

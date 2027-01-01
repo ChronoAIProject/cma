@@ -5,8 +5,6 @@ use crate::sandbox_operation::operation_owns_work;
 use crate::status::SandboxStatus;
 
 #[cfg(verus_keep_ghost)]
-use crate::sandbox_operation::sandbox_operation_owns_work;
-#[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("runtime_image_spec.rs");

@@ -6,7 +6,7 @@ use cma_operation_runner::memory_write::{
 
 /// Read-only reconciliation accepts the exact committed content after renewal
 /// or expiry. It never authorizes another mutation or another effect dispatch.
-// formal: core — Take the stored expiry only for a readable renewal, then compare the whole record. | derived Sandbox equality | A renewal has the same holder and fence, so only the expiry is taken. | cma_operation_runner::memory_write::compared_expiry
+// formal: blocked — Take the stored expiry only for a readable renewal, then compare the whole record. | cross-crate call and derived Sandbox equality | Decided by cma_operation_runner::memory_write::compared_expiry. A renewal has the same holder and fence, so only the expiry is taken. | sandbox::store::work_snapshot_tests::a_sandbox_may_only_have_a_later_expiry_of_the_same_lease
 pub fn sandbox_content_matches(
     actual: Option<&crate::sandbox::Sandbox>,
     expected: &crate::sandbox::Sandbox,
@@ -29,7 +29,7 @@ pub fn sandbox_content_matches(
     actual == &expected
 }
 
-// formal: core — Take the stored expiry only for a readable renewal, then compare the whole record. | derived Workspace equality | A numbered lease is left out of the comparison when the stored Workspace carries none. | cma_operation_runner::memory_write::compared_expiry
+// formal: blocked — Take the stored expiry only for a readable renewal, then compare the whole record. | cross-crate call and derived Workspace equality | Decided by cma_operation_runner::memory_write::compared_expiry and cma_operation_runner::memory_write::compared_custody. A numbered lease is left out of the comparison when the stored Workspace carries none. | sandbox::store::work_snapshot_tests::a_workspace_may_only_have_a_later_expiry_of_the_same_lease
 pub fn workspace_content_matches(
     actual: Option<&crate::sandbox::Workspace>,
     expected: &crate::sandbox::Workspace,

@@ -34,7 +34,7 @@ impl Sandbox {
         self.managed_runtime_lane().is_some()
     }
 
-    // formal: core — Pass the stored origin and whether the profile names an image. | cma_sandbox_domain::runtime_image::managed_image_lane
+    // formal: blocked — Pass the stored origin and whether the profile names an image. | cross-crate call | Decided by cma_sandbox_domain::runtime_image::managed_image_lane. Each origin and each lane keeps its own name. | sandbox::runtime_update_lifecycle_tests::an_image_names_its_lane_only_when_it_is_managed
     pub fn managed_runtime_lane(&self) -> Option<ReleasedLane> {
         let origin = self
             .lifecycle

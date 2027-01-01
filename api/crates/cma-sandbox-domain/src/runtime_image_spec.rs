@@ -13,7 +13,7 @@ pub open spec fn admitted_update_target_rule(
     status: SandboxStatus, kind: Option<MajorOpKind>, request: Option<UpdateRequest<'_>>,
     target: Option<&str>,
 ) -> bool {
-    let admitted = status is Rotating && kind is Some && sandbox_operation_owns_work(status, kind->0, true)
+    let admitted = status is Rotating && kind is Some && crate::sandbox_operation::sandbox_operation_owns_work(status, kind->0, true)
         && request is Some && request->0.started_at is Some
         && request->0.completed_at is None && request->0.failed_at is None;
     &&& (target is Some) == admitted
