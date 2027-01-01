@@ -200,3 +200,5 @@ pub mod adapter_nonexecuting;
 pub mod adapter_sandbox;
 
 pub mod adapter_retained_policy;
+
+pub mod permission_state;

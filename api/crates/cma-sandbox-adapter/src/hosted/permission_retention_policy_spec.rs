@@ -38,4 +38,21 @@ pub open spec fn permission_choice_index_rule(code: u8, rows: Seq<PermissionChoi
     }
 }
 
+pub open spec fn permission_option_lengths_rule(count: usize, rows: Seq<usize>, allowed: bool) -> bool {
+    allowed <==> rows.len() == count <= 64 && forall |i: int| 0 <= i < rows.len() ==> rows[i] <= 256
+}
+
+
+pub open spec fn permission_call_bytes_rule(shape: PermissionCallShape, bytes: Option<usize>) -> bool {
+    bytes == match shape {
+        PermissionCallShape::Text(length) => if length <= 256 { Some(length) } else { None },
+        PermissionCallShape::Number => Some(256usize),
+        PermissionCallShape::Other => None,
+    }
+}
+
+pub open spec fn permission_scope_matches_rule(retained: Seq<u8>, current: Seq<u8>, matches: bool) -> bool {
+    matches <==> retained == current
+}
+
 }

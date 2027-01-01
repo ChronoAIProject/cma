@@ -107,6 +107,7 @@ mod observation_retention;
 mod output_json_budget;
 #[cfg(test)]
 mod owner_forwarding_tests;
+#[path = "permission_state_caller.rs"]
 mod permission_state;
 #[path = "provider_backend_caller.rs"]
 mod provider_backend;

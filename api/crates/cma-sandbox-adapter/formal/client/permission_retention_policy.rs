@@ -63,4 +63,36 @@ pub fn choice(code: u8, rows: &[PermissionChoice]) {
     }) && allow == Some(2) && deny == Some(2) && cancelled is None && missing is None);
 }
 
+pub fn option_lengths(count: usize, rows: &[usize]) {
+    let actual = permission_option_lengths_allowed(count,rows);
+    let valid = permission_option_lengths_allowed(2,&[1,256]);
+    let late_oversized = permission_option_lengths_allowed(2,&[1,257]);
+    let omitted = permission_option_lengths_allowed(3,&[1,256]);
+    let empty = permission_option_lengths_allowed(0,&[]);
+    assert(actual == (rows@.len() == count <= 64 && forall |i: int| 0 <= i < rows@.len() ==> rows@[i] <= 256) && valid && !late_oversized && !omitted && empty); // checks permission_option_lengths_rule with permission_retention_policy::option_lengths in permission_retention_policy::permission_option_bounds_check_every_observed_row
+}
+
+
+pub fn call_bytes(shape: PermissionCallShape) {
+    use PermissionCallShape::*;
+    let actual = permission_call_bytes(shape);
+    let last = permission_call_bytes(Text(256));
+    let excess = permission_call_bytes(Text(257));
+    let number = permission_call_bytes(Number);
+    let other = permission_call_bytes(Other);
+    assert((match shape { // checks permission_call_bytes_rule with permission_retention_policy::call_bytes in permission_retention_policy::keeps_exact_call_shape_and_scope
+        Text(length) => actual == if length <= 256 { Some(length) } else { None },
+        Number => actual == Some(256),
+        Other => actual is None,
+    }) && last == Some(256) && excess is None && number == Some(256) && other is None);
+}
+
+pub fn scope(retained: &[u8], current: &[u8]) {
+    let actual = permission_scope_matches(retained, current);
+    let exact = permission_scope_matches(&[3, 7], &[3, 7]);
+    let changed = permission_scope_matches(&[3, 7], &[3, 9]);
+    let shorter = permission_scope_matches(&[3, 7], &[3]);
+    assert(actual == (retained@ == current@) && exact && !changed && !shorter); // checks permission_scope_matches_rule with permission_retention_policy::scope in permission_retention_policy::keeps_exact_call_shape_and_scope
+}
+
 }

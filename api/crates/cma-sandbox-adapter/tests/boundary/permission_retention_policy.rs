@@ -28,3 +28,25 @@ fn permission_reply_prefers_once_then_first_matching_option() {
     assert_eq!(permission_choice_index(2,&[RejectAlways,RejectAlways]),Some(0));
     assert_eq!(permission_choice_index(1,&[Other,RejectOnce]),None);
 }
+
+#[test]
+fn permission_option_bounds_check_every_observed_row() {
+    assert!(permission_option_lengths_allowed(0,&[]));
+    assert!(permission_option_lengths_allowed(64,&[256;64]));
+    assert!(!permission_option_lengths_allowed(65,&[0;64]));
+    assert!(!permission_option_lengths_allowed(2,&[1,257]));
+    assert!(!permission_option_lengths_allowed(2,&[1]));
+}
+
+#[test]
+fn keeps_exact_call_shape_and_scope() {
+    use PermissionCallShape::*;
+    assert_eq!(permission_call_bytes(Text(0)), Some(0));
+    assert_eq!(permission_call_bytes(Text(256)), Some(256));
+    assert_eq!(permission_call_bytes(Text(257)), None);
+    assert_eq!(permission_call_bytes(Number), Some(256));
+    assert_eq!(permission_call_bytes(Other), None);
+    assert!(permission_scope_matches(&[3, 7], &[3, 7]));
+    assert!(!permission_scope_matches(&[3, 7], &[3, 9]));
+    assert!(!permission_scope_matches(&[3, 7], &[3]));
+}

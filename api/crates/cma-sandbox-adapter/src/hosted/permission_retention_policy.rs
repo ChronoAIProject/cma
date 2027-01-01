@@ -86,3 +86,63 @@ pub fn permission_choice_index(code: u8, rows: &[PermissionChoice]) -> Option<us
     }
     selected
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures permission_option_lengths_rule(count, rows@, allowed)))]
+pub fn permission_option_lengths_allowed(count: usize, rows: &[usize]) -> bool {
+    if count > 64 || count != rows.len() {
+        return false;
+    }
+    let mut index = 0usize;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= rows@.len() == count <= 64,
+            forall |i: int| 0 <= i < index ==> rows@[i] <= 256,
+        decreases rows@.len() - index,
+    ))]
+    while index < rows.len() {
+        if rows[index] > 256 {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(exists |i: int| 0 <= i < rows@.len() && rows@[i] > 256);
+            }
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PermissionCallShape {
+    Text(usize),
+    Number,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(bytes => ensures permission_call_bytes_rule(shape, bytes)))]
+pub fn permission_call_bytes(shape: PermissionCallShape) -> Option<usize> {
+    match shape {
+        PermissionCallShape::Text(bytes) if bytes <= 256 => Some(bytes),
+        PermissionCallShape::Number => Some(256),
+        _ => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures permission_scope_matches_rule(retained@, current@, matches)))]
+pub fn permission_scope_matches(retained: &[u8], current: &[u8]) -> bool {
+    if retained.len() != current.len() {
+        return false;
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant retained.len() == current.len(),
+            forall |i: int| 0 <= i < index ==> #[trigger] retained@[i] == current@[i],
+    ))]
+    for index in 0..retained.len() {
+        if retained[index] != current[index] {
+            return false;
+        }
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! { assert(retained@ =~= current@); }
+    true
+}

@@ -1,0 +1,9 @@
+--- a/src/hosted/permission_retention_policy_spec.rs
++++ b/src/hosted/permission_retention_policy_spec.rs
+@@ -48,5 +48,5 @@
+         PermissionCallShape::Text(length) => if length <= 256 { Some(length) } else { None },
+         PermissionCallShape::Number => Some(256usize),
+-        PermissionCallShape::Other => None,
++        PermissionCallShape::Other => bytes,
+     }
+ }

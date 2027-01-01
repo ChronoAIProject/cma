@@ -1,38 +1,51 @@
 //! Compact permission retention. Reservations cover requested storage, not RSS.
 
-use crate::ingress_budget::diagnostic::text;
-use cma_sandbox_adapter::hosted_permission_retention_policy::{
-    permission_choice_index, permission_finish_allowed, permission_intent_code, permission_is_selected,
-    permission_table_available, PermissionChoice, PermissionIntent,
+use super::permission_retention_policy::{
+    permission_call_bytes, permission_choice_index, permission_finish_allowed, permission_intent_code, permission_is_selected, permission_scope_matches,
+    permission_table_available, PermissionCallShape, PermissionChoice, PermissionIntent,
 };
 use std::sync::{
     atomic::{AtomicU8, Ordering},
     Arc, OnceLock,
 };
 
-use crate::ingress_budget::{IngressBudget, IngressReservation};
+use agent_client_protocol_schema::v1::{PermissionOption, PermissionOptionKind};
+use cma_sandbox_contract::conversation::PermissionDecision;
 use sha2::{Digest as _, Sha256};
 use tokio::sync::Semaphore;
 
-use crate::{AdapterError, PermissionDecision, PermissionOption, PermissionOptionKind, Result};
 
-pub(super) const MAX_ENTRIES: usize = 128;
-#[cfg(test)]
-use cma_runtime_wire::hosted::permission_state::MAX_OPTIONS;
-pub(super) use cma_runtime_wire::hosted::permission_state::MAX_OPTION_BYTES;
+pub const MAX_ENTRIES: usize = 128;
+pub use cma_runtime_wire::hosted::permission_state::MAX_OPTIONS;
+pub use cma_runtime_wire::hosted::permission_state::MAX_OPTION_BYTES;
 
-const PROCESS_BYTES: usize = 8 * 1024 * 1024;
+pub const PROCESS_BYTES: usize = 8 * 1024 * 1024;
 // Conservative padding for Arc/control/alignment, separate from allocator RSS.
 const LAYOUT_ALLOWANCE: usize = 128;
 
-pub(super) struct PermissionState {
-    entries: Vec<Arc<Entry>>,
+/// The caller retains its existing component and aggregate reservation types.
+pub trait PermissionRetentionAdmission: Sized {
+    type Aggregate;
+    type Policy;
+    type Answer;
+    type Error;
+
+    fn reserve(budget: &Arc<Semaphore>, aggregate: Option<&Self::Aggregate>, bytes: usize)
+        -> Result<Self, Self::Error>;
+    fn reserve_answer(policy: &Self::Policy, answer: impl FnOnce() -> serde_json::Value)
+        -> Result<Self::Answer, Self::Error>;
+    fn capacity() -> Self::Error;
+    fn invalid() -> Self::Error;
+}
+
+pub struct PermissionState<A: PermissionRetentionAdmission> {
+    entries: Vec<Arc<Entry<A>>>,
     budget: Arc<Semaphore>,
-    aggregate: Option<IngressBudget>,
+    aggregate: Option<A::Aggregate>,
     limit: usize,
     scope: [u8; 32],
     active_prompt: bool,
-    _table: IngressReservation,
+    _table: A,
 }
 
 struct Choice {
@@ -40,18 +53,19 @@ struct Choice {
     kind: PermissionOptionKind,
 }
 
-pub(super) struct Entry {
+pub struct Entry<A> {
     scope: [u8; 32],
     id: Box<str>,
     call: serde_json::Value,
     choices: Box<[Choice]>,
     selected: AtomicU8,
-    pub(super) owns_prompt_waiter: bool,
-    _storage: IngressReservation,
+    pub owns_prompt_waiter: bool,
+    _storage: A,
 }
 
-impl PermissionState {
-    pub(super) fn new(aggregate: Option<IngressBudget>) -> Result<Self> {
+impl<A: PermissionRetentionAdmission> PermissionState<A> {
+    // formal: blocked — Retain the single process permission pool. | OnceLock and Tokio Semaphore | Reuse the same original 8 MiB pool and table limit. | hosted::permission_state::tests::isolated_permission_tables_share_the_original_process_pool
+    pub fn new(aggregate: Option<A::Aggregate>) -> Result<Self, A::Error> {
         static BUDGET: OnceLock<Arc<Semaphore>> = OnceLock::new();
         Self::with_budget(
             BUDGET
@@ -62,13 +76,14 @@ impl PermissionState {
         )
     }
 
+    // formal: open — Account the complete original table layout before allocating its storage.
     fn with_budget(
         budget: Arc<Semaphore>,
         limit: usize,
-        aggregate: Option<IngressBudget>,
-    ) -> Result<Self> {
-        let bytes = size_of::<Self>() + LAYOUT_ALLOWANCE + limit * size_of::<Arc<Entry>>();
-        let table = reserve(&budget, aggregate.as_ref(), bytes)?;
+        aggregate: Option<A::Aggregate>,
+    ) -> Result<Self, A::Error> {
+        let bytes = size_of::<Self>() + LAYOUT_ALLOWANCE + limit * size_of::<Arc<Entry<A>>>();
+        let table = A::reserve(&budget, aggregate.as_ref(), bytes)?;
         Ok(Self {
             entries: Vec::with_capacity(limit),
             budget,
@@ -80,21 +95,44 @@ impl PermissionState {
         })
     }
 
-    pub(super) fn get(&self, id: &str) -> Option<Arc<Entry>> {
+    /// Test-only entry point for the original isolated pool fixture.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_test_budget(
+        budget: Arc<Semaphore>,
+        limit: usize,
+        aggregate: Option<A::Aggregate>,
+    ) -> Result<Self, A::Error> {
+        Self::with_budget(budget, limit, aggregate)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn has_entries(&self) -> bool {
+        !self.entries.is_empty()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn process_pool(&self) -> &Arc<Semaphore> {
+        &self.budget
+    }
+
+    // formal: blocked — Select only an entry of the current exact prompt scope and request identity. | Arc and iterator | Compare the actual scopes and request IDs with the checked predicate and retain the matching entry. | hosted::permission_state::tests::turn_scope_preserves_uncertain_retries_without_reusing_prior_permission
+    pub fn get(&self, id: &str) -> Option<Arc<Entry<A>>> {
         self.entries
             .iter()
-            .find(|entry| entry.scope == self.scope && &*entry.id == id)
+            .find(|entry| permission_scope_matches(&entry.scope, &self.scope)
+                    && crate::hosted_provider_binding_state::binding_identity_matches(&entry.id, id))
             .cloned()
     }
 
-    pub(super) fn begin_prompt(&mut self, id: &str) {
+    // formal: blocked — Begin the supplied original prompt without clearing retained records. | SHA-256 | Compute the original active scope and install it. | hosted::permission_state::tests::turn_scope_preserves_uncertain_retries_without_reusing_prior_permission
+    pub fn begin_prompt(&mut self, id: &str) {
         self.scope = prompt_scope(id, true);
         self.active_prompt = true;
     }
 
     // formal: blocked — Complete only the original active prompt. | Existing prompt scope digest | Compare the actual stored scope and preserve the inactive branch before replacing the original scope. | hosted::permission_state::tests::turn_scope_preserves_uncertain_retries_without_reusing_prior_permission
-    pub(super) fn complete_prompt(&mut self, id: &str) {
-        let matching = self.active_prompt.then(|| self.scope == prompt_scope(id, true));
+    pub fn complete_prompt(&mut self, id: &str) {
+        let matching = self.active_prompt.then(|| permission_scope_matches(&self.scope, &prompt_scope(id, true)));
         if !permission_finish_allowed(self.active_prompt, matching) {
             return;
         }
@@ -104,29 +142,31 @@ impl PermissionState {
         self.active_prompt = false;
     }
 
-    pub(super) fn remember(
+    // formal: open — Retain only the original bounded call, exact identity and complete option roster, with admission before cloning.
+    pub fn remember(
         &mut self,
         id: &str,
         call: &serde_json::Value,
         options: &[PermissionOption],
         owns_prompt_waiter: bool,
-    ) -> Result<Arc<Entry>> {
+    ) -> Result<Arc<Entry<A>>, A::Error> {
         if let Some(entry) = self.get(id) {
             return Ok(entry);
         }
-        validate(options)?;
-        let call_bytes = match call {
-            serde_json::Value::String(value) if value.len() <= 256 => value.len(),
-            serde_json::Value::Number(_) => 256,
-            _ => return Err(invalid()),
+        validate::<A>(options)?;
+        let shape = match call {
+            serde_json::Value::String(value) => PermissionCallShape::Text(value.len()),
+            serde_json::Value::Number(_) => PermissionCallShape::Number,
+            _ => PermissionCallShape::Other,
         };
-        if !cma_sandbox_adapter::hosted_provider_binding_state::native_binding_digest_allowed(id.as_bytes()) {
-            return Err(invalid());
+        let call_bytes = permission_call_bytes(shape).ok_or_else(A::invalid)?;
+        if !crate::hosted_provider_binding_state::native_binding_digest_allowed(id.as_bytes()) {
+            return Err(A::invalid());
         }
         if !permission_table_available(self.entries.len(), self.limit) {
-            return Err(capacity());
+            return Err(A::capacity());
         }
-        let bytes = size_of::<Entry>()
+        let bytes = size_of::<Entry<A>>()
             + LAYOUT_ALLOWANCE
             + id.len()
             + call_bytes
@@ -136,7 +176,7 @@ impl PermissionState {
                 .map(|option| option.option_id.0.len())
                 .sum::<usize>();
         // Admission precedes all copies retained by the table or an in-flight replay.
-        let storage = reserve(&self.budget, self.aggregate.as_ref(), bytes)?;
+        let storage = A::reserve(&self.budget, self.aggregate.as_ref(), bytes)?;
         let mut choices = Vec::with_capacity(options.len());
         for option in options {
             choices.push(Choice {
@@ -158,6 +198,7 @@ impl PermissionState {
     }
 }
 
+// formal: blocked — Compute the original permission scope digest. | SHA-256 | Hash the fixed domain, actual active byte and exact prompt identifier in order. | hosted::permission_state::tests::turn_scope_preserves_uncertain_retries_without_reusing_prior_permission
 fn prompt_scope(id: &str, active: bool) -> [u8; 32] {
     let mut hash = Sha256::new();
     hash.update(b"cma-permission-scope-v1\0");
@@ -166,23 +207,17 @@ fn prompt_scope(id: &str, active: bool) -> [u8; 32] {
     hash.finalize().into()
 }
 
-impl Entry {
-    pub(super) fn admitted_answer(
-        &self,
-        policy: &crate::ingress_budget::IngressOwnershipPolicy,
-    ) -> Result<Option<crate::ingress_budget::SharedOwned<serde_json::Value>>> {
+impl<A: PermissionRetentionAdmission> Entry<A> {
+    // formal: blocked — Retain only a selected answer and admit its storage before materializing it. | Atomic selection and typed answer reservation | Observe the actual intent and keep the original admission order. | hosted::permission_state::tests::actual_permission_reply_keeps_first_intent_and_preferred_choice
+    pub fn admitted_answer(&self, policy: &A::Policy) -> Result<Option<A::Answer>, A::Error> {
         if !permission_is_selected(self.selected.load(Ordering::SeqCst)) {
             return Ok(None);
         }
-        let storage =
-            policy.reserve(crate::ingress_budget::IngressClass::Control, reply_plan()?)?;
-        Ok(Some(storage.initialize(|| {
-            self.answer().expect("selection never resets")
-        })))
+        A::reserve_answer(policy, || self.answer().expect("selection never resets")).map(Some)
     }
 
     // formal: blocked — Commit the first original permission intent once. | Atomic compare-and-exchange and typed decision | Project all three actual decisions and preserve the original first-writer rule, even when later choices disagree. | hosted::permission_state::tests::actual_permission_reply_keeps_first_intent_and_preferred_choice
-    pub(super) fn select(&self, decision: PermissionDecision) {
+    pub fn select(&self, decision: PermissionDecision) {
         let intent = match decision {
             PermissionDecision::Allow => PermissionIntent::Allow,
             PermissionDecision::Deny => PermissionIntent::Deny,
@@ -196,7 +231,7 @@ impl Entry {
     }
 
     // formal: blocked — Return the original selected answer, or cancellation for an unavailable preference. | Atomic intent and ACP choice projection, Serde JSON | Forward the actual option tags to the checked complete priority scan, then preserve the original RPC id and choice. | hosted::permission_state::tests::actual_permission_reply_keeps_first_intent_and_preferred_choice
-    pub(super) fn answer(&self) -> Option<serde_json::Value> {
+    pub fn answer(&self) -> Option<serde_json::Value> {
         let selected = self.selected.load(Ordering::SeqCst);
         if !permission_is_selected(selected) {
             return None;
@@ -221,46 +256,7 @@ impl Entry {
     }
 }
 
-pub(super) fn reply_plan() -> Result<crate::ingress_budget::AllocationPlan> {
-    // Selected answers use six map entries across three objects. Charge a
-    // complete BTree node per entry (eleven pairs, header and twelve edges),
-    // both bounded variable strings, and all fixed keys/literals (under 256).
-    let node = 11 * size_of::<(String, serde_json::Value)>() + 14 * size_of::<usize>();
-    crate::ingress_budget::AllocationPlan::new(
-        "permission control reply",
-        &[
-            6 * node,
-            256,
-            MAX_OPTION_BYTES,
-            256,
-            crate::ingress_budget::sizing::shared_owner_bytes::<serde_json::Value>(),
-        ],
-    )
-}
-
 // formal: blocked — Validate the complete actual option roster. | ACP schema and borrowed option identifiers | Preserve the original maximum count and exact byte allowance for every option. | hosted::permission_state::tests::oversized_shapes_fail_without_spending_retention_capacity
-pub(super) fn validate(options: &[PermissionOption]) -> Result<()> {
-    cma_runtime_wire::hosted::permission_state::validate(options).map_err(|_| invalid())
+pub fn validate<A: PermissionRetentionAdmission>(options: &[PermissionOption]) -> Result<(), A::Error> {
+    cma_runtime_wire::hosted::permission_state::validate(options).map_err(|_| A::invalid())
 }
-
-fn reserve(
-    budget: &Arc<Semaphore>,
-    aggregate: Option<&IngressBudget>,
-    bytes: usize,
-) -> Result<IngressReservation> {
-    IngressReservation::try_acquire(budget, aggregate, bytes).ok_or_else(capacity)
-}
-
-fn capacity() -> AdapterError {
-    AdapterError::Unavailable(text("runtime permission retention capacity exhausted"))
-}
-
-fn invalid() -> AdapterError {
-    AdapterError::Rejected(text(
-        "runtime permission retention shape exceeds its bounds",
-    ))
-}
-
-#[cfg(test)]
-#[path = "permission_state_tests.rs"]
-mod tests;

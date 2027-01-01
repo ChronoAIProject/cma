@@ -300,3 +300,5 @@ pub use hosted::adapter_nonexecuting as hosted_suspension;
 pub use hosted::adapter_sandbox as hosted_sandbox_methods;
 
 pub use hosted::adapter_retained_policy as hosted_retained_admission;
+
+pub use hosted::permission_state as hosted_permission_state;

@@ -9,6 +9,7 @@ publish = false
 test-support = []
 
 [dependencies]
+agent-client-protocol-schema = { workspace = true }
 async-trait = { workspace = true }
 base64 = { workspace = true }
 cma-sandbox-contract = { path = "../cma-sandbox-contract" }
@@ -4388,3 +4389,8 @@ items = [
     "hosted_sandbox_methods",
     "hosted_retained_admission",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain the exact bounded ACP permission owner and original allocation receipts."
+items = ["hosted_permission_state"]
