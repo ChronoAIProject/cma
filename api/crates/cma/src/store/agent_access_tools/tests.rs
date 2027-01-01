@@ -252,6 +252,57 @@ fn access_authority_refuses_changed_lineage_provenance_and_open_fence() {
 }
 
 #[test]
+fn numbered_startup_waits_only_for_pending_credential_delivery() {
+    let mut state = snapshot();
+    let runtime = RuntimeHandle("access-runtime".into());
+    // The fixture's current key was issued long ago and has a future expiry.
+    assert!(validation::open_scope(&state, &runtime, Some(1)).is_ok());
+
+    let credential = &mut state.resource.lineage.sandbox.credential;
+    let mut pending = credential.current.clone().unwrap();
+    pending.generation += 1;
+    pending.provider_key_id = "replacement-key".into();
+    credential.key_generation = pending.generation;
+    credential.pending = Some(pending);
+    assert!(matches!(
+        validation::open_scope(&state, &runtime, Some(1)),
+        Err(Error::StartupCredentialRotationPending),
+    ));
+    assert!(matches!(
+        validation::scope(&state, &runtime),
+        Err(Error::Refused),
+    ));
+    assert!(matches!(
+        validation::open_scope(&state, &RuntimeHandle("foreign".into()), Some(1)),
+        Err(Error::Refused),
+    ));
+
+    assert!(matches!(
+        validation::open_scope(&state, &runtime, Some(2)),
+        Err(Error::Refused),
+    ));
+
+    let mut expired = state.clone();
+    expired
+        .resource
+        .lineage
+        .sandbox
+        .credential
+        .current
+        .as_mut()
+        .unwrap()
+        .expires_at = "2000-01-01T00:00:00Z".into();
+    assert!(matches!(
+        validation::open_scope(&expired, &runtime, Some(1)),
+        Err(Error::Refused),
+    ));
+
+    let credential = &mut state.resource.lineage.sandbox.credential;
+    credential.current = credential.pending.take();
+    assert!(validation::open_scope(&state, &runtime, Some(1)).is_ok());
+}
+
+#[test]
 fn access_rollout_enrolls_only_initial_open_and_capability_parser_is_exact() {
     let state = snapshot();
     let initial = state.resource.lineage.agent.unwrap();
@@ -380,6 +431,10 @@ async fn persist_snapshot(
         .await
         .unwrap();
     let mut agent = state.resource.lineage.agent.clone().unwrap();
+    // Start the short fixture lease after database and hierarchy setup.
+    let member = &agent.operation_lease().unwrap().owner_member;
+    let lease = startup_lease(&agent, member);
+    agent.hydrate_operation_lease(Some(lease));
     agent.revision += 1;
     store.save_agent(1, agent.clone()).await.unwrap();
     write_open_fence(&store, &agent).await;

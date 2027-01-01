@@ -17,6 +17,7 @@ use layer3_adapter::{
 mod competing;
 mod publication_diagnostics;
 mod requested_stop;
+mod unclear_send;
 use competing::{budget_turn, Competition, Race, SealProbe};
 
 #[tokio::test]

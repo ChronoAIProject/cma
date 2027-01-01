@@ -132,7 +132,7 @@ impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for RemovalRece
         _: &RuntimeHandle,
         _: u64,
         _: &AgentOpenRequest,
-        _retained_permission: layer3_adapter::PermissionLevel,
+        _retained_settings: layer3_adapter::RetainedAgentSettings,
         _: &str,
         _: tokio::sync::mpsc::Sender<ConversationUpdate>,
     ) -> layer3_adapter::Result<ConversationChannel> {

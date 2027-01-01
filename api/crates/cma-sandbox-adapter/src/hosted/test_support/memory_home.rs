@@ -375,7 +375,7 @@ mod retained_home_tests {
                     &handle,
                     request.authority_fence,
                     &attach,
-                    attach.options.permission,
+                    (&attach.options).into(),
                     conversation,
                     updates,
                 ),

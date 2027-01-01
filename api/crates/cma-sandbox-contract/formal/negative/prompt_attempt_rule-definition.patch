@@ -1,0 +1,8 @@
+--- a/src/prompt_permission_spec.rs
++++ b/src/prompt_permission_spec.rs
+@@ -21,4 +21,3 @@
+ pub open spec fn prompt_attempt_rule(permission: AttachPermission, attempt: PromptAttempt) -> bool {
+-    &&& (attempt is NotWritten) == (permission is Unconfirmed)
+-    &&& (attempt is Begin) == !(permission is Unconfirmed)
++    (attempt is NotWritten) ==> (permission is Unconfirmed)
+ }

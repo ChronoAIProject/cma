@@ -1,0 +1,10 @@
+--- a/src/hosted/acp_loaded_choices_rules_spec.rs
++++ b/src/hosted/acp_loaded_choices_rules_spec.rs
+@@ -43,4 +43,5 @@
+     &&& (result is Refused) == object_error
+-    &&& (result is Malformed) == (!object_error && malformed)
+-    &&& (result is CheckAcknowledgement) == (!object_error && !malformed)
++    &&& (result is Malformed) ==> (!object_error && (malformed || phase is Model))
++    &&& (!object_error && malformed) ==> (result is Malformed)
++    &&& (result is CheckAcknowledgement) == (!object_error && !malformed && !(result is Malformed))
+ }

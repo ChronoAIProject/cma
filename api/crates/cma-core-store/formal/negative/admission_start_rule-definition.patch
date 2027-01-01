@@ -1,0 +1,7 @@
+--- a/src/admission_retry/rules_spec.rs
++++ b/src/admission_retry/rules_spec.rs
+@@ -3,3 +3,3 @@
+         &&& start.attempt == 0
+-        &&& start.budget_millis == 5_000
++        &&& start.budget_millis <= 5_000
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/read_plan.rs
++++ b/src/agent_log_storage/read_plan.rs
+@@ -143,3 +143,3 @@
+         index: "agent_log_sequence",
+-        limit: crate::rules::SEGMENT_MAX_ENTRIES + 1,
++        limit: crate::rules::SEGMENT_MAX_ENTRIES,
+         batch: 64,

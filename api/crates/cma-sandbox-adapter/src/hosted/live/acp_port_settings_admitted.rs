@@ -13,6 +13,29 @@ impl AdmittedConversationSettingsSupport for Bridge {
             .is_some_and(|owner| owner.shares_root(policy))
     }
 
+    // formal: blocked — Check the live attachment's deferred permission under its original query root. | Tokio permission lock and admitted operation | Reject foreign roots and sibling attachments before observing the permission. The operation carries only the current bool. | hosted::live::acp::ingress::settings_tests::attach_permission_observation_is_rooted_and_tracks_the_live_deferral
+    fn attach_permission_open(
+        &self,
+        policy: &IngressOwnershipPolicy,
+    ) -> Result<Option<AdmittedOperation<'_, bool>>, AdmittedError> {
+        let refusal = AdmissionRefusal::InvalidPlan {
+            phase: "attach permission observation ownership",
+        };
+        let owner = self.ingress.as_ref().ok_or(refusal)?;
+        // The future is still unpolled. Its admitted storage witnesses the
+        // original bridge attachment, even when two senders share one root.
+        let operation = AdmittedOperation::new(
+            owner,
+            IngressClass::Data,
+            AllocationPlan::checked("attach permission observation", &[0])?,
+            |_| async { Ok(self.deferred_attach_permission().await.is_some()) },
+        )?;
+        if !operation.shares_custody_domain(policy) {
+            return Err(refusal.into());
+        }
+        Ok(Some(operation))
+    }
+
     // formal: blocked — Run the original support probe under data admission. | Admitted operation and retained capability cache | Validate the query root first, then observe the cached or live capability without allocating a second reply owner. | hosted::live::acp::ingress::settings_tests::instruction_query_preserves_reply_validation_and_cached_result
     fn system_prompt_supported(
         &self,

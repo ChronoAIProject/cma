@@ -1,0 +1,7 @@
+--- a/src/checkpoint_sweep.rs
++++ b/src/checkpoint_sweep.rs
+@@ -41,3 +41,3 @@
+         Ok(()) => Ok(()),
+-        Err(CheckpointFailure::Stop(error)) => Err(error),
++        Err(CheckpointFailure::Stop(_)) => Ok(()),
+         Err(CheckpointFailure::Conflict(cause)) => {

@@ -1,0 +1,7 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -322,2 +322,2 @@
+-    !allowed <==> owner_ns <= window_ns as int
+-        || (member_ns matches Some(remaining) && remaining <= window_ns as int)
++    (allowed && owner_ns == window_ns as int) || (!allowed <==> owner_ns <= window_ns as int
++        || (member_ns matches Some(remaining) && remaining <= window_ns as int))

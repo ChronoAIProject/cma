@@ -139,6 +139,23 @@ async function main() {
     );
     const count = verifyBrowserReport(run, { ...verification, run: true });
     console.log(shard + ': ' + count + ' browser cases passed');
+    if (config === 'agent-open') {
+      // On success GitHub keeps the job log but does not upload the browser artifacts.
+      const cold = run.suites
+        .flatMap((suite) => suite.specs ?? [])
+        .find((spec) => spec.title === 'LOCAL Agent opening cold');
+      const timing = cold?.tests[0]?.results[0]?.attachments.find(
+        (attachment) => attachment.name === 'opening',
+      );
+      if (timing?.path) {
+        const receipt = await readFile(timing.path, 'utf8')
+          .then(JSON.parse)
+          .catch(() => undefined);
+        const elapsed = receipt?.browserTimings?.renderedReady;
+        if (Number.isFinite(elapsed))
+          console.log(`${shard}: cold rendered readiness ${elapsed.toFixed(2)} ms`);
+      }
+    }
   } finally {
     stop();
     process.removeListener('exit', stop);

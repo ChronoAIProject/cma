@@ -1,5 +1,8 @@
 //! Identity comparisons for a same-owner native Sandbox renewal.
 
+use cma_runtime_wire::owner_protocol::sandbox_receiver_offer;
+use cma_sandbox_contract::error::AdapterError;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -64,6 +67,22 @@ pub fn matches_renewal_exchange(
         && issued_nonce == nonce
 }
 
+/// Rule — Admit an exact Sandbox challenge with an allowed receiver lease and a parsed nonce.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    sandbox_challenge_result(expected, observed, startup_receiver, lease_ms, nonce_parsed, result)
+))]
+pub fn accepts_sandbox_challenge(
+    expected: RenewalReceiver<'_>,
+    observed: RenewalReceiver<'_>,
+    startup_receiver: bool,
+    lease_ms: u64,
+    nonce_parsed: bool,
+) -> bool {
+    matches_renewal_exchange(expected, observed, None, None)
+        && sandbox_receiver_offer(startup_receiver, lease_ms).is_some()
+        && nonce_parsed
+}
+
 /// Rule — Only the exact native incarnation matches for fresh binding checks and cancellation.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
     renewal_pod_result(expected, observed, result)
@@ -86,6 +105,29 @@ pub fn matches_renewal_pod(expected: RenewalPod<'_>, observed: RenewalPod<'_>) -
         && expected.generation == observed.generation
         && expected.container_id == observed.container_id
         && expected.restart_count == observed.restart_count
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RenewalBindingDisposition {
+    Current,
+    Discard(AdapterError),
+    Propagate(AdapterError),
+}
+
+/// Rule — Only an unequal binding or a provider rejection discards the held incarnation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    renewal_binding_disposition_rule(expected, observed, result)
+))]
+pub fn renewal_binding_disposition(
+    expected: RenewalPod<'_>,
+    observed: Result<RenewalPod<'_>, AdapterError>,
+) -> RenewalBindingDisposition {
+    match observed {
+        Ok(pod) if matches_renewal_pod(expected, pod) => RenewalBindingDisposition::Current,
+        Ok(_) => RenewalBindingDisposition::Discard(AdapterError::AccessRevoked),
+        Err(error @ AdapterError::Rejected(_)) => RenewalBindingDisposition::Discard(error),
+        Err(error) => RenewalBindingDisposition::Propagate(error),
+    }
 }
 
 /// Each phase follows completed evidence for the same prepared Revive attempt.

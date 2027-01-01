@@ -1,0 +1,7 @@
+--- a/src/sandbox/credential/maintenance_rules_spec.rs
++++ b/src/sandbox/credential/maintenance_rules_spec.rs
+@@ -14,3 +14,3 @@
+ ) -> bool {
+-    &&& (forall |completed| outcome == PreparationOutcome::Completed(completed) ==> result == completed)
++    &&& (forall |completed| outcome == PreparationOutcome::Completed(completed) && completed is Ok ==> result == completed)
+     &&& ((outcome is Elapsed || outcome is DependencyUnavailable) ==> result == Err(authority_unavailable))

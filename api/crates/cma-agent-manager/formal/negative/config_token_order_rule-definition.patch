@@ -1,0 +1,5 @@
+--- a/src/config_token_order_spec.rs
++++ b/src/config_token_order_spec.rs
+@@ -18,1 +18,1 @@
+-        Ordering::Less => config_token_less(left, right),
++        Ordering::Less => true,

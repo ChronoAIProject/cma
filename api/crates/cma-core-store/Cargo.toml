@@ -6,15 +6,23 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+async-trait.workspace = true
+cma-conversation-types.workspace = true
 cma-kit-mongo = { path = "../cma-kit-mongo" }
+cma-operation-runner.workspace = true
+cma-runtime-wire = { path = "../cma-runtime-wire" }
+cma-sandbox-contract = { path = "../cma-sandbox-contract" }
 cma-sandbox-domain.workspace = true
+cma-types.workspace = true
 futures-util.workspace = true
 layer2-core.workspace = true
 layer3-adapter.workspace = true
+metrics.workspace = true
 mongodb.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
@@ -35,16 +43,2419 @@ draft = false
 check = "person"
 text = "Own persisted Agent log segment formats, delayed title metadata, retirement archive evidence, and bounded core object storage operations."
 
+[[package.metadata.cma.does]]
+check = "person"
+text = "Use CoreStore for Agent command and lane records, bounded ledger reads, and writes on a caller-owned session."
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the stored attempt, runtime generation and retained target before reading provider custody."
+items = [
+    "retained_provider_readback::provider_row_matches_target",
+    "retained_provider_readback::revive_readback_rules::retained_row_matches",
+    "retained_provider_readback::transition_permit_rules::qualified_permit_route",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the exact StopAgent receipt under current store custody."
+items = [
+    "sandbox_transactions::stop_settlement",
+    "sandbox_transactions::stop_settlement::StopAuthority",
+    "sandbox_transactions::stop_settlement::StopAuthority::sandbox",
+    "sandbox_transactions::stop_settlement::StopAuthority::workspace",
+    "sandbox_transactions::stop_settlement::StopAuthority::origin_fence",
+    "sandbox_transactions::stop_settlement::StopAuthority::write_fence",
+    "sandbox_transactions::stop_settlement::StopAuthority::effect",
+    "sandbox_transactions::stop_settlement::StopAuthority::agent",
+    "sandbox_transactions::stop_settlement::StopEffect",
+    "sandbox_transactions::stop_settlement::StopEffect::sandbox",
+    "sandbox_transactions::stop_settlement::StopEffect::workspace",
+    "sandbox_transactions::stop_settlement::StopEffect::origin_fence",
+    "sandbox_transactions::stop_settlement::StopEffect::authority_fence",
+    "sandbox_transactions::stop_settlement::StopEffect::effect",
+    "sandbox_transactions::stop_settlement::StopEffect::slot",
+    "sandbox_transactions::stop_settlement::StopEffect::live_processes",
+    "sandbox_transactions::stop_settlement::stop_effect_matches",
+    "sandbox_transactions::stop_settlement::stop_runtime_evidence_complete",
+    "sandbox_transactions::stop_settlement::StopWriteOverflow",
+    "sandbox_transactions::stop_settlement::StopWriteOverflow::Revision",
+    "sandbox_transactions::stop_settlement::StopWriteOverflow::OriginFence",
+    "sandbox_transactions::stop_settlement::StopWriteGuard",
+    "sandbox_transactions::stop_settlement::StopWriteGuard::revision",
+    "sandbox_transactions::stop_settlement::StopWriteGuard::admitted_fence",
+    "sandbox_transactions::stop_settlement::StopWriteGuard::kind",
+    "sandbox_transactions::stop_settlement::StopWriteGuard::phase",
+    "sandbox_transactions::stop_settlement::StopWriteGuard::expiry",
+    "sandbox_transactions::stop_settlement::StopWriteGuard::live_comparison",
+    "sandbox_transactions::stop_settlement::StopWriteGuard::clock",
+    "sandbox_transactions::stop_settlement::stop_write_guard",
+    "sandbox_transactions::stop_settlement_query",
+    "sandbox_transactions::stop_settlement_query::StopWriteIdentity",
+    "sandbox_transactions::stop_settlement_query::StopWriteIdentity::owner",
+    "sandbox_transactions::stop_settlement_query::StopWriteIdentity::workspace",
+    "sandbox_transactions::stop_settlement_query::StopWriteIdentity::sandbox",
+    "sandbox_transactions::stop_settlement_query::StopWriteIdentity::worktree",
+    "sandbox_transactions::stop_settlement_query::settlement_predicate",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Route legacy and segmented Agent control publication refusals for control and log consumers."
+items = [
+    "control_publication_error",
+    "control_publication_error::rules",
+    "control_publication_error::rules::Publication",
+    "control_publication_error::rules::Publication::Log",
+    "control_publication_error::rules::Publication::LegacyTurnUnsettled",
+    "control_publication_error::rules::Publication::LegacyConflict",
+    "control_publication_error::rules::StorageFailure",
+    "control_publication_error::rules::StorageFailure::Capacity",
+    "control_publication_error::rules::StorageFailure::Domain",
+    "control_publication_error::rules::StorageFailure::Driver",
+    "control_publication_error::rules::ControlFailure",
+    "control_publication_error::rules::ControlFailure::TurnUnsettled",
+    "control_publication_error::rules::ControlFailure::Conflict",
+    "control_publication_error::rules::ControlFailure::Domain",
+    "control_publication_error::rules::ControlFailure::Driver",
+    "control_publication_error::rules::LogFailure",
+    "control_publication_error::rules::LogFailure::SequenceConflict",
+    "control_publication_error::rules::LogFailure::Conflict",
+    "control_publication_error::rules::LogFailure::Unchanged",
+    "control_publication_error::rules::control_failure",
+    "control_publication_error::rules::log_failure",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the stored Agent predecessor and exact provider receipt before publishing Delete."
+items = [
+    "delete_publication",
+    "delete_publication::checkout",
+    "delete_publication::checkout::CheckoutIdentity",
+    "delete_publication::checkout::CheckoutIdentity::worktree",
+    "delete_publication::checkout::CheckoutIdentity::workspace",
+    "delete_publication::checkout::CheckoutIdentity::sandbox",
+    "delete_publication::checkout::CheckoutIdentity::owner",
+    "delete_publication::checkout::CheckoutIdentity::name",
+    "delete_publication::checkout::CheckoutIdentity::path",
+    "delete_publication::checkout::CheckoutIdentity::agent",
+    "delete_publication::checkout::same_checkout_identity",
+    "delete_publication::offline_path",
+    "delete_publication::offline_path::offline_delete_slot",
+    "delete_publication::delete_predecessor_matches",
+    "delete_publication::delete_purge_matches",
+    "delete_publication::PurgeCheckout",
+    "delete_publication::PurgeCheckout::workspace",
+    "delete_publication::PurgeCheckout::worktree",
+    "delete_publication::PurgeAuthority",
+    "delete_publication::PurgeAuthority::sandbox_status",
+    "delete_publication::PurgeAuthority::sandbox",
+    "delete_publication::PurgeAuthority::generation",
+    "delete_publication::PurgeAuthority::boot",
+    "delete_publication::PurgeAuthority::home",
+    "delete_publication::PurgeAuthority::workspace",
+    "delete_publication::PurgeAuthority::checkout",
+    "delete_publication::PurgeAuthority::agent",
+    "delete_publication::PurgeAuthority::origin_fence",
+    "delete_publication::PurgeAuthority::write_fence",
+    "delete_publication::PurgeAuthority::operation",
+    "delete_publication::PurgeProvenance",
+    "delete_publication::PurgeProvenance::origin_fence",
+    "delete_publication::PurgeProvenance::workspace",
+    "delete_publication::PurgeProvenance::sandbox",
+    "delete_publication::PurgeProvenance::generation",
+    "delete_publication::PurgeProvenance::boot",
+    "delete_publication::PurgeProvenance::home",
+    "delete_publication::PurgeRequest",
+    "delete_publication::PurgeRequest::fence",
+    "delete_publication::PurgeRequest::operation",
+    "delete_publication::PurgeRequest::slot",
+    "delete_publication::PurgeRequest::checkout",
+    "delete_publication::PurgeRequest::provenance",
+    "delete_publication::PurgeReceipt",
+    "delete_publication::PurgeReceipt::fence",
+    "delete_publication::PurgeReceipt::operation",
+    "delete_publication::PurgeReceipt::slot",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Serialize Account admission and deletion through the same Sandbox fence session."
+items = [
+    "account_fence",
+    "account_fence::AccountDeletionFence",
+    "account_fence::AccountDeletionFence::fence_subject_in_session",
+    "account_fence::write_subject_admission_fence_in_session",
+    "account_fence::rules",
+    "account_fence::rules::SubjectFence",
+    "account_fence::rules::SubjectFence::collection",
+    "account_fence::rules::SubjectFence::subject_key",
+    "account_fence::rules::SubjectFence::subject",
+    "account_fence::rules::SubjectFence::increment_operator",
+    "account_fence::rules::SubjectFence::fence_key",
+    "account_fence::rules::SubjectFence::increment",
+    "account_fence::rules::SubjectFence::insert_operator",
+    "account_fence::rules::SubjectFence::schema_key",
+    "account_fence::rules::SubjectFence::schema",
+    "account_fence::rules::SubjectFence::upsert",
+    "account_fence::rules::subject_fence",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Own the retained format-2 Agent capacity recovery schema and index definitions."
+items = [
+    "agent_capacity_recovery",
+    "agent_capacity_recovery::FORMAT2_SCHEMA",
+    "agent_capacity_recovery::FORMAT2_INDEXES",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read the exact terminal Agent command after an uncertain settlement."
+items = [
+    "agent_commands::settlement_readback",
+    "agent_commands::settlement_readback::rules",
+    "agent_commands::settlement_readback::rules::READBACK_SECONDS",
+    "agent_commands::settlement_readback::rules::CommandReadback",
+    "agent_commands::settlement_readback::rules::CommandReadback::id_field",
+    "agent_commands::settlement_readback::rules::CommandReadback::id",
+    "agent_commands::settlement_readback::rules::CommandReadback::causal",
+    "agent_commands::settlement_readback::rules::CommandReadback::operation_time",
+    "agent_commands::settlement_readback::rules::CommandReadback::seconds",
+    "agent_commands::settlement_readback::rules::SettlementEvidence",
+    "agent_commands::settlement_readback::rules::SettlementEvidence::revision",
+    "agent_commands::settlement_readback::rules::SettlementEvidence::receipt",
+    "agent_commands::settlement_readback::rules::SettlementEvidence::dispatch",
+    "agent_commands::settlement_readback::rules::readback_plan",
+    "agent_commands::settlement_readback::rules::matches_settlement",
+    "CoreStore::terminal_command_readback",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the retained runtime and exact parent snapshot for Agent Restart publication."
+items = [
+    "restart_ready_custody",
+    "restart_ready_custody::restart_ready_parent_guards",
+    "restart_ready_custody::RestartReadyGuards",
+    "restart_ready_custody::RestartReadyGuards::parent",
+    "restart_ready_custody::RestartReadyGuards::checkout",
+    "restart_ready_custody::retained_runtime_binding_matches",
+    "restart_ready_custody::retained_runtime_home_matches",
+    "restart_ready_custody::retained_runtime_matches",
+    "restart_ready_custody::RestartParents",
+    "restart_ready_custody::RestartParents::sandbox_status",
+    "restart_ready_custody::RestartParents::workspace_status",
+    "restart_ready_custody::RestartParents::worktree_status",
+    "restart_ready_custody::RestartParents::sandbox_revision",
+    "restart_ready_custody::RestartParents::workspace_revision",
+    "restart_ready_custody::RestartParents::worktree_revision",
+    "restart_ready_custody::RestartParents::has_operation",
+    "restart_ready_custody::RestartParents::has_checkpoint",
+    "restart_ready_custody::RestartParents::credential_delivered",
+    "restart_ready_custody::RestartParentRevisions",
+    "restart_ready_custody::RestartParentRevisions::sandbox",
+    "restart_ready_custody::RestartParentRevisions::workspace",
+    "restart_ready_custody::RestartParentRevisions::worktree",
+    "restart_ready_custody::RetainedRuntime",
+    "restart_ready_custody::RetainedRuntime::sandbox",
+    "restart_ready_custody::RetainedRuntime::generation",
+    "restart_ready_custody::RetainedRuntime::boot",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify retained Agent Startup Open evidence."
+items = [
+    "startup_open_rules",
+    "startup_open_rules::StartupSkillDisposition",
+    "startup_open_rules::StartupSkillDisposition::Invalid",
+    "startup_open_rules::StartupSkillDisposition::Missing",
+    "startup_open_rules::StartupSkillDisposition::NotFound",
+    "startup_open_rules::startup_skill_failure_fields",
+    "startup_open_rules::startup_checkout_refusal_matches",
+    "startup_open_rules::startup_checkout_failure_fields",
+    "startup_open_rules::startup_command_origin_valid",
+    "startup_open_rules::startup_record_skill",
+    "startup_open_rules::startup_runtime_provenance",
+    "startup_open_rules::StartupAttachmentError",
+    "startup_open_rules::StartupAttachmentError::MissingRuntime",
+    "startup_open_rules::StartupAttachmentError::Unsigned",
+    "startup_open_rules::StartupAttachmentFields",
+    "startup_open_rules::StartupAttachmentFields::runtime_id",
+    "startup_open_rules::StartupAttachmentFields::generation",
+    "startup_open_rules::StartupAttachmentFields::boot_id",
+    "startup_open_rules::StartupAttachmentFields::effect_key",
+    "startup_open_rules::StartupAttachmentFields::authority_fence",
+    "startup_open_rules::StartupAttachmentFields::conversation_id",
+    "startup_open_rules::StartupAttachmentFields::conversation_generation",
+    "startup_open_rules::startup_attachment_fields",
+    "startup_open_rules::startup_skill_archives_match",
+    "startup_open_rules::startup_skill_pin_accepted",
+    "startup_open_rules::startup_pin_replays",
+    "startup_open_rules::StartupOpenTarget",
+    "startup_open_rules::StartupOpenTarget::effect",
+    "startup_open_rules::StartupOpenTarget::agent",
+    "startup_open_rules::StartupOpenTarget::workspace",
+    "startup_open_rules::StartupOpenTarget::worktree",
+    "startup_open_rules::StartupOpenTarget::base",
+    "startup_open_rules::startup_open_target_matches",
+    "startup_open_rules::startup_skill_material",
+    "startup_open_rules::startup_skill_material_agrees",
+    "startup_open_rules::StartupSkillArchive",
+    "startup_open_rules::StartupSkillArchive::id",
+    "startup_open_rules::StartupSkillArchive::version",
+    "startup_open_rules::StartupSkillArchive::archive_sha256",
+    "startup_open_rules::startup_skill_archive_matches",
+    "startup_open_rules::startup_skill_count_matches",
+    "startup_open_rules::startup_legacy_skill_count",
+    "startup_open_rules::startup_checkout_lease_allowed",
+    "startup_open_rules::StartupLegacySkillFields",
+    "startup_open_rules::StartupLegacySkillFields::source",
+    "startup_open_rules::StartupLegacySkillFields::id",
+    "startup_open_rules::StartupLegacySkillFields::name",
+    "startup_open_rules::StartupLegacySkillFields::version",
+    "startup_open_rules::StartupLegacySkillFields::archive_sha256",
+    "startup_open_rules::startup_legacy_skill_fields",
+    "startup_open_rules::startup_retained_bson_matches",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Plan the retained command reconciliation disposition and retry writes."
+items = [
+    "agent_commands::reconciliation_park::write_plan",
+    "agent_commands::reconciliation_park::write_plan::park_marker",
+    "agent_commands::reconciliation_park::write_plan::park_clock_update",
+    "agent_commands::reconciliation_park::write_plan::park_exact_snapshot",
+    "agent_commands::reconciliation_park::write_plan::park_dispatch_path",
+    "agent_commands::reconciliation_park::write_plan::park_filter_mode",
+    "agent_commands::reconciliation_park::write_plan::park_exclude_active",
+    "agent_commands::reconciliation_park::write_plan::park_modified_once",
+    "agent_commands::reconciliation_park::write_plan::park_write_order",
+    "agent_commands::reconciliation_park::write_plan::park_evidence_write_order",
+    "agent_commands::reconciliation_park::write_plan::park_dispatch_write",
+    "agent_commands::reconciliation_park::write_plan::park_dependency_increment",
+    "agent_commands::reconciliation_park::write_plan::park_malformed_reason",
+    "agent_commands::reconciliation_park::write_plan::park_confirmation",
+    "agent_commands::reconciliation_park::write_plan::park_readback",
+    "agent_commands::reconciliation_park::write_plan::ParkMarkerInput",
+    "agent_commands::reconciliation_park::write_plan::ParkMarkerInput::id",
+    "agent_commands::reconciliation_park::write_plan::ParkMarkerInput::reason",
+    "agent_commands::reconciliation_park::write_plan::ParkMarkerInput::command",
+    "agent_commands::reconciliation_park::write_plan::ParkMarkerInput::agent",
+    "agent_commands::reconciliation_park::write_plan::ParkMarkerInput::revision",
+    "agent_commands::reconciliation_park::write_plan::ParkMarkerInput::fallback_revision",
+    "agent_commands::reconciliation_park::write_plan::ParkMarkerInput::sequence",
+    "agent_commands::reconciliation_park::write_plan::ParkMarkerInput::source",
+    "agent_commands::reconciliation_park::write_plan::ParkMarkerInput::retained_target_loss",
+    "agent_commands::reconciliation_park::write_plan::ParkMarker",
+    "agent_commands::reconciliation_park::write_plan::ParkMarker::version",
+    "agent_commands::reconciliation_park::write_plan::ParkMarker::id",
+    "agent_commands::reconciliation_park::write_plan::ParkMarker::reason",
+    "agent_commands::reconciliation_park::write_plan::ParkMarker::parked",
+    "agent_commands::reconciliation_park::write_plan::ParkMarker::command",
+    "agent_commands::reconciliation_park::write_plan::ParkMarker::agent",
+    "agent_commands::reconciliation_park::write_plan::ParkMarker::revision",
+    "agent_commands::reconciliation_park::write_plan::ParkMarker::sequence",
+    "agent_commands::reconciliation_park::write_plan::ParkMarker::source",
+    "agent_commands::reconciliation_park::write_plan::ParkMarker::checked",
+    "agent_commands::reconciliation_park::write_plan::ParkMarker::recheck",
+    "agent_commands::reconciliation_park::write_plan::ParkClockUpdate",
+    "agent_commands::reconciliation_park::write_plan::ParkClockUpdate::marker",
+    "agent_commands::reconciliation_park::write_plan::ParkClockUpdate::server_time",
+    "agent_commands::reconciliation_park::write_plan::ParkClockUpdate::retry_minutes",
+    "agent_commands::reconciliation_park::write_plan::ParkExactSnapshot",
+    "agent_commands::reconciliation_park::write_plan::ParkExactSnapshot::row",
+    "agent_commands::reconciliation_park::write_plan::ParkExactSnapshot::id",
+    "agent_commands::reconciliation_park::write_plan::ParkDispatchWrite",
+    "agent_commands::reconciliation_park::write_plan::ParkDispatchWrite::command",
+    "agent_commands::reconciliation_park::write_plan::ParkDispatchWrite::revision",
+    "agent_commands::reconciliation_park::write_plan::ParkDispatchWrite::status",
+    "agent_commands::reconciliation_park::write_plan::ParkDispatchWrite::dispatch",
+    "agent_commands::reconciliation_park::write_plan::ParkConfirmation",
+    "agent_commands::reconciliation_park::write_plan::ParkConfirmation::checked",
+    "agent_commands::reconciliation_park::write_plan::ParkConfirmation::retained_reason",
+    "agent_commands::reconciliation_park::write_plan::ParkReadback",
+    "agent_commands::reconciliation_park::write_plan::ParkReadback::command",
+    "agent_commands::reconciliation_park::write_plan::ParkReadback::park_id",
+    "agent_commands::reconciliation_park::write_plan::ParkReadback::seconds",
+    "agent_commands::reconciliation_park::write_plan::ParkFilterMode",
+    "agent_commands::reconciliation_park::write_plan::ParkFilterMode::ExactRetainedRow",
+    "agent_commands::reconciliation_park::write_plan::ParkFilterMode::CurrentDispatch",
+    "agent_commands::reconciliation_park::write_plan::ParkWrite",
+    "agent_commands::reconciliation_park::write_plan::ParkWrite::FenceAgent",
+    "agent_commands::reconciliation_park::write_plan::ParkWrite::FenceLane",
+    "agent_commands::reconciliation_park::write_plan::ParkWrite::WriteCommand",
+    "agent_commands::reconciliation_park::write_plan::ParkEvidenceWrite",
+    "agent_commands::reconciliation_park::write_plan::ParkEvidenceWrite::Fence",
+    "agent_commands::reconciliation_park::write_plan::ParkEvidenceWrite::Restore",
+    "agent_commands::reconciliation_park::write_plan::ParkEvidenceWrite::Fence::row",
+    "agent_commands::reconciliation_park::write_plan::ParkEvidenceWrite::Fence::field",
+    "agent_commands::reconciliation_park::write_plan::ParkEvidenceWrite::Restore::id",
+    "agent_commands::reconciliation_park::write_plan::ParkEvidenceWrite::Restore::field",
+    "agent_commands::reconciliation_park::retry_plan",
+    "agent_commands::reconciliation_park::retry_plan::park_retry_eligible",
+    "agent_commands::reconciliation_park::retry_plan::park_retry_identity",
+    "agent_commands::reconciliation_park::retry_plan::park_retry_action",
+    "agent_commands::reconciliation_park::retry_plan::park_retry_without_authority",
+    "agent_commands::reconciliation_park::retry_plan::ParkRetryEvidence",
+    "agent_commands::reconciliation_park::retry_plan::ParkRetryEvidence::marker",
+    "agent_commands::reconciliation_park::retry_plan::ParkRetryEvidence::command",
+    "agent_commands::reconciliation_park::retry_plan::ParkRetryEvidence::command_revision",
+    "agent_commands::reconciliation_park::retry_plan::ParkRetryEvidence::dispatch",
+    "agent_commands::reconciliation_park::retry_plan::ParkRetryEvidence::agent",
+    "agent_commands::reconciliation_park::retry_plan::ParkRetryEvidence::agent_revision",
+    "agent_commands::reconciliation_park::retry_plan::ParkRetryEvidence::runtime_generation",
+    "agent_commands::reconciliation_park::retry_plan::ParkRetryUpdate",
+    "agent_commands::reconciliation_park::retry_plan::ParkRetryUpdate::RetainRecheck",
+    "agent_commands::reconciliation_park::retry_plan::ParkRetryUpdate::RemoveMarker",
+    "agent_commands::reconciliation_park::retry_plan::ParkRetryAction",
+    "agent_commands::reconciliation_park::retry_plan::ParkRetryAction::ShowToken",
+    "agent_commands::reconciliation_park::retry_plan::ParkRetryAction::Refuse",
+    "agent_commands::reconciliation_park::retry_plan::ParkRetryAction::Requeue",
+    "agent_commands::reconciliation_park::retry_plan::ParkRetryAction::Requeue::effects",
+    "agent_commands::reconciliation_park::retry_plan::ParkRetryEffect",
+    "agent_commands::reconciliation_park::retry_plan::ParkRetryEffect::FenceAgent",
+    "agent_commands::reconciliation_park::retry_plan::ParkRetryEffect::UpdateCommand",
+    "agent_commands::reconciliation_park::retry_plan::ParkRetryEffect::UpdateCommand::row",
+    "agent_commands::reconciliation_park::retry_plan::ParkRetryEffect::UpdateCommand::update",
+    "agent_commands::reconciliation_park::retry_plan::ParkRetryRead",
+    "agent_commands::reconciliation_park::retry_plan::ParkRetryRead::Missing",
+    "agent_commands::reconciliation_park::retry_plan::ParkRetryRead::Display",
+    "agent_commands::reconciliation_park::retry_plan::ParkRetryRead::Unchanged",
+    "agent_commands::reconciliation_park::retry_plan::park_retry_admitted",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify retained Channel storage before a caller removes its records."
+items = [
+    "channel_storage_retention::rules",
+    "channel_storage_retention::rules::root_fields",
+    "channel_storage_retention::rules::RootFields",
+    "channel_storage_retention::rules::RootFields::alternatives",
+    "channel_storage_retention::rules::RootFields::creates_sandbox",
+    "channel_storage_retention::rules::RootFields::placement_kind",
+    "channel_storage_retention::rules::RootFields::excluded",
+    "channel_storage_retention::rules::RootFields::reuse_parent",
+    "channel_storage_retention::rules::RootFields::existing_agent",
+    "channel_storage_retention::rules::RootFields::sandbox_admission",
+    "channel_storage_retention::rules::RootFields::present",
+    "channel_storage_retention::rules::allocation_lookup",
+    "channel_storage_retention::rules::AllocationLookup",
+    "channel_storage_retention::rules::AllocationLookup::alternatives",
+    "channel_storage_retention::rules::AllocationLookup::admission_id",
+    "channel_storage_retention::rules::AllocationLookup::placement_id",
+    "channel_storage_retention::rules::AllocationLookup::sandbox_id",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the actual collection names before releasing a retirement archive."
+items = [
+    "retirement_archive::census_rules",
+    "retirement_archive::census_rules::collection_census_matches",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the exact retained archive gate, markers and receipt."
+items = [
+    "retirement_archive::evidence_rules",
+    "retirement_archive::evidence_rules::GateFields",
+    "retirement_archive::evidence_rules::GateFields::record",
+    "retirement_archive::evidence_rules::GateFields::lifecycle",
+    "retirement_archive::evidence_rules::GateFields::gate",
+    "retirement_archive::evidence_rules::ReceiptPlan",
+    "retirement_archive::evidence_rules::ReceiptPlan::InspectMarkers",
+    "retirement_archive::evidence_rules::ReceiptPlan::Hold",
+    "retirement_archive::evidence_rules::ReceiptPlan::Verify",
+    "retirement_archive::evidence_rules::ReceiptPlan::Verify::origin",
+    "retirement_archive::evidence_rules::ReceiptPlan::Verify::request",
+    "retirement_archive::evidence_rules::ReceiptPlan::Verify::receipt",
+    "retirement_archive::evidence_rules::gate_fields",
+    "retirement_archive::evidence_rules::receipt_plan",
+    "retirement_archive::evidence_rules::ADMITTED",
+    "retirement_archive::evidence_rules::ORIGINAL",
+    "retirement_archive::evidence_rules::MANIFEST",
+    "retirement_archive::evidence_rules::RESTORE",
+    "retirement_archive::evidence_rules::RESTORE_EVIDENCE",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify retained command records and reconcile-head BSON authority."
+items = [
+    "agent_commands::command_row_rules",
+    "agent_commands::command_row_rules::ADMITTED",
+    "agent_commands::command_row_rules::PENDING_STARTUP",
+    "agent_commands::command_row_rules::INTERRUPTED",
+    "agent_commands::command_row_rules::RUNNING",
+    "agent_commands::command_row_rules::LEGACY_RUNNING",
+    "agent_commands::command_row_rules::WAITING_ACTION",
+    "agent_commands::command_row_rules::command_integer",
+    "agent_commands::command_row_rules::command_optional_unsigned",
+    "agent_commands::command_row_rules::command_status_projection",
+    "agent_commands::command_row_rules::command_interruption_matches",
+    "agent_commands::command_row_rules::command_guarded_input",
+    "agent_commands::command_row_rules::command_queued_marker_matches",
+    "agent_commands::command_row_rules::command_queued_marker_value",
+    "agent_commands::command_row_rules::command_failure_sidecar",
+    "agent_commands::command_row_rules::command_failure_restore_allowed",
+    "agent_commands::command_row_rules::command_mirror",
+    "agent_commands::command_row_rules::command_status_mirror_matches",
+    "agent_commands::command_row_rules::command_exact_mirror_matches",
+    "agent_commands::command_row_rules::command_status_writes",
+    "agent_commands::command_row_rules::dispatched_statuses",
+    "agent_commands::command_row_rules::runnable_statuses",
+    "agent_commands::command_row_rules::claimable_statuses",
+    "agent_commands::command_row_rules::reconcile_agent_id",
+    "agent_commands::command_row_rules::reconcile_sandbox_identity",
+    "agent_commands::command_row_rules::reconcile_working_without_approval",
+    "agent_commands::command_row_rules::CommandInteger",
+    "agent_commands::command_row_rules::CommandInteger::Int32",
+    "agent_commands::command_row_rules::CommandInteger::Int64",
+    "agent_commands::command_row_rules::CommandInteger::Other",
+    "agent_commands::command_row_rules::QueuedMarker",
+    "agent_commands::command_row_rules::QueuedMarker::Missing",
+    "agent_commands::command_row_rules::QueuedMarker::Present",
+    "agent_commands::command_row_rules::CommandFailureKind",
+    "agent_commands::command_row_rules::CommandFailureKind::Budget",
+    "agent_commands::command_row_rules::CommandFailureKind::Capacity",
+    "agent_commands::command_row_rules::CommandFailureKind::Other",
+    "agent_commands::command_row_rules::CommandFailureSidecar",
+    "agent_commands::command_row_rules::CommandFailureSidecar::Budget",
+    "agent_commands::command_row_rules::CommandFailureSidecar::Capacity",
+    "agent_commands::command_row_rules::CommandFailureSidecar::None",
+    "agent_commands::command_row_rules::StoredFailureSidecar",
+    "agent_commands::command_row_rules::StoredFailureSidecar::Budget",
+    "agent_commands::command_row_rules::StoredFailureSidecar::Capacity",
+    "agent_commands::command_row_rules::CommandMirror",
+    "agent_commands::command_row_rules::CommandMirror::Aggregate",
+    "agent_commands::command_row_rules::CommandMirror::NormalizedStatus",
+    "agent_commands::command_row_rules::CommandMirror::Exact",
+    "agent_commands::command_row_rules::CommandStatusWrite",
+    "agent_commands::command_row_rules::CommandStatusWrite::Outer",
+    "agent_commands::command_row_rules::CommandStatusWrite::Nested",
+    "agent_commands::command_row_rules::CommandStatusWrite::Outer::field",
+    "agent_commands::command_row_rules::CommandStatusWrite::Outer::status",
+    "agent_commands::command_row_rules::CommandStatusWrite::Nested::record",
+    "agent_commands::command_row_rules::CommandStatusWrite::Nested::field",
+    "agent_commands::command_row_rules::CommandStatusWrite::Nested::status",
+    "agent_commands::command_row_rules::ReconcileApprovalPolicy",
+    "agent_commands::command_row_rules::ReconcileApprovalPolicy::Absent",
+    "agent_commands::command_row_rules::ReconcileApprovalPolicy::Policy",
+    "agent_commands::command_row_rules::ReconcileApprovalPolicy::Malformed",
+    "agent_commands::command_row_rules::ReconcileApprovalPolicy::Policy::approval_present",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select exact resource targets for retirement activity census."
+items = [
+    "retirement_archive::activity_rules",
+    "retirement_archive::activity_rules::ActivityProbe",
+    "retirement_archive::activity_rules::ActivityProbe::collection",
+    "retirement_archive::activity_rules::ActivityProbe::kind_field",
+    "retirement_archive::activity_rules::ActivityProbe::kind",
+    "retirement_archive::activity_rules::ActivityProbe::target_field",
+    "retirement_archive::activity_rules::ActivityProbe::encoded_path",
+    "retirement_archive::activity_rules::ActivityProbe::timeout_seconds",
+    "retirement_archive::activity_rules::ActivitySelection",
+    "retirement_archive::activity_rules::ActivitySelection::resources",
+    "retirement_archive::activity_rules::ActivitySelection::sandboxes",
+    "retirement_archive::activity_rules::ActivitySelection::sandbox_prefix",
+    "retirement_archive::activity_rules::ActivitySelection::api_path",
+    "retirement_archive::activity_rules::ActivitySelection::target_expression",
+    "retirement_archive::activity_rules::ActivitySelection::empty_target",
+    "retirement_archive::activity_rules::ActivitySelection::segment_separator",
+    "retirement_archive::activity_rules::ActivitySelection::matches_greater_than",
+    "retirement_archive::activity_rules::activity_probe",
+    "retirement_archive::activity_rules::activity_selection",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the supported retained budget row shapes for retirement census."
+items = [
+    "retirement_archive::budget_rules",
+    "retirement_archive::budget_rules::BudgetCensus",
+    "retirement_archive::budget_rules::BudgetCensus::collection",
+    "retirement_archive::budget_rules::BudgetCensus::timeout_seconds",
+    "retirement_archive::budget_rules::BudgetCensus::key_field",
+    "retirement_archive::budget_rules::BudgetCensus::utc_seconds",
+    "retirement_archive::budget_rules::BudgetCensus::shapes",
+    "retirement_archive::budget_rules::BudgetSupport",
+    "retirement_archive::budget_rules::BudgetSupport::Key",
+    "retirement_archive::budget_rules::BudgetSupport::AgentField",
+    "retirement_archive::budget_rules::BudgetSupport::SignedCounter",
+    "retirement_archive::budget_rules::BudgetSupport::ScalarStop",
+    "retirement_archive::budget_rules::BudgetSupport::PlatformTime",
+    "retirement_archive::budget_rules::BudgetSupport::CloudObservation",
+    "retirement_archive::budget_rules::BudgetShape",
+    "retirement_archive::budget_rules::BudgetShape::pattern",
+    "retirement_archive::budget_rules::BudgetShape::support",
+    "retirement_archive::budget_rules::CounterKey",
+    "retirement_archive::budget_rules::CounterKey::key_expression",
+    "retirement_archive::budget_rules::CounterKey::string_type",
+    "retirement_archive::budget_rules::CounterKey::separator",
+    "retirement_archive::budget_rules::CounterKey::seconds_index",
+    "retirement_archive::budget_rules::CounterKey::integer_type",
+    "retirement_archive::budget_rules::budget_census",
+    "retirement_archive::budget_rules::counter_key",
+    "retirement_archive::budget_rules::all_budget_shapes_known",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate stored Agent log codec fields and preserve digest framing."
+items = [
+    "agent_log_segments::codec_rules",
+    "agent_log_segments::codec_rules::MAX_SEAL_BYTES",
+    "agent_log_segments::codec_rules::head_integer_fields",
+    "agent_log_segments::codec_rules::seal_integer_fields",
+    "agent_log_segments::codec_rules::exact_integer_fields",
+    "agent_log_segments::codec_rules::seal_encoded_size_fits",
+    "agent_log_segments::codec_rules::seal_predecessor_matches",
+    "agent_log_segments::codec_rules::stored_segment_end",
+    "agent_log_segments::codec_rules::AgentVersion",
+    "agent_log_segments::codec_rules::AgentVersion::Int32",
+    "agent_log_segments::codec_rules::AgentVersion::Int64",
+    "agent_log_segments::codec_rules::AgentVersion::Other",
+    "agent_log_segments::codec_rules::stored_agent_version",
+    "agent_log_segments::codec_rules::generic_binary_parts",
+    "agent_log_segments::codec_rules::framed_digest_bytes",
+    "agent_log_segments::codec_rules::DigestPart",
+    "agent_log_segments::codec_rules::DigestPart::Text",
+    "agent_log_segments::codec_rules::DigestPart::Bytes",
+    "agent_log_segments::codec_rules::DigestPart::Signed",
+    "agent_log_segments::codec_rules::leaf_digest_input",
+    "agent_log_segments::codec_rules::incarnation_digest_input",
+    "agent_log_segments::codec_rules::SealDigestInput",
+    "agent_log_segments::codec_rules::seal_digest_input",
+    "agent_log_segments::codec_rules::SealDigestInput::id",
+    "agent_log_segments::codec_rules::SealDigestInput::agent",
+    "agent_log_segments::codec_rules::SealDigestInput::incarnation",
+    "agent_log_segments::codec_rules::SealDigestInput::format",
+    "agent_log_segments::codec_rules::SealDigestInput::ordinal",
+    "agent_log_segments::codec_rules::SealDigestInput::first",
+    "agent_log_segments::codec_rules::SealDigestInput::last",
+    "agent_log_segments::codec_rules::SealDigestInput::entries",
+    "agent_log_segments::codec_rules::SealDigestInput::bytes",
+    "agent_log_segments::codec_rules::SealDigestInput::prefix_count",
+    "agent_log_segments::codec_rules::SealDigestInput::prefix_bytes",
+    "agent_log_segments::codec_rules::SealDigestInput::previous",
+    "agent_log_segments::codec_rules::SealDigestInput::leaves",
+    "agent_log_segments::codec_rules::SealDigestInput::digest_version",
+    "agent_log_segments::codec_rules::SealDigestInput::operation",
+    "agent_log_segments::codec_rules::SealDigestInput::source_format",
+    "agent_log_segments::codec_rules::SealDigestInput::storage_kind",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind retirement root fingerprints to the original serialized roots."
+items = [
+    "retirement_archive::model_rules",
+    "retirement_archive::model_rules::digest_encoded_roots",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind active Agent log certificates to the exact frame and retained head."
+items = [
+    "agent_log_segments::active_proof::frame",
+    "agent_log_segments::active_proof::frame::ACTIVE_CERTIFICATE_DOMAIN",
+    "agent_log_segments::active_proof::frame::ChecksumFrame",
+    "agent_log_segments::active_proof::frame::ChecksumFrame::domain",
+    "agent_log_segments::active_proof::frame::ChecksumFrame::encoded_head",
+    "agent_log_segments::active_proof::frame::ChecksumFrame::signed_revision",
+    "agent_log_segments::active_proof::frame::ChecksumFrame::leaves",
+    "agent_log_segments::active_proof::frame::checksum_frame",
+    "agent_log_segments::active_proof::readback",
+    "agent_log_segments::active_proof::readback::HeadReadback",
+    "agent_log_segments::active_proof::readback::HeadReadback::owner",
+    "agent_log_segments::active_proof::readback::HeadReadback::incarnation",
+    "agent_log_segments::active_proof::readback::HeadReadback::evidence_generation",
+    "agent_log_segments::active_proof::readback::HeadReadback::migration_id",
+    "agent_log_segments::active_proof::readback::HeadReadback::required_reader",
+    "agent_log_segments::active_proof::readback::HeadReadback::coordinates",
+    "agent_log_segments::active_proof::readback::HeadReadback::predecessor",
+    "agent_log_segments::active_proof::readback::Predecessor",
+    "agent_log_segments::active_proof::readback::Predecessor::Absent",
+    "agent_log_segments::active_proof::readback::Predecessor::Tagged",
+    "agent_log_segments::active_proof::readback::compare_heads",
+    "agent_log_segments::active_proof::readback::predecessor",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind destructive command settlement to the retained Agent operation."
+items = [
+    "agent_commands::lane_settlement_rules",
+    "agent_commands::lane_settlement_rules::allows_destructive_settlement",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate stored command lane counters and the original lease custody."
+items = [
+    "agent_commands::lane_counter_rules",
+    "agent_commands::lane_counter_rules::StoredLaneFence",
+    "agent_commands::lane_counter_rules::StoredLaneFence::Missing",
+    "agent_commands::lane_counter_rules::StoredLaneFence::Signed",
+    "agent_commands::lane_counter_rules::StoredLaneFence::Invalid",
+    "agent_commands::lane_counter_rules::lane_scope_matches",
+    "agent_commands::lane_counter_rules::invalid_lane_counters",
+    "agent_commands::lane_counter_rules::lane_counters",
+    "agent_commands::lane_counter_rules::lane_lease_has_custody",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Choose the exact lane and related record for command claim reads."
+items = [
+    "agent_commands::claim_query_rules",
+    "agent_commands::claim_query_rules::ClaimRelation",
+    "agent_commands::claim_query_rules::ClaimRelation::Agent",
+    "agent_commands::claim_query_rules::ClaimRelation::Command",
+    "agent_commands::claim_query_rules::ClaimRelation::Queue",
+    "agent_commands::claim_query_rules::QueueQuery",
+    "agent_commands::claim_query_rules::QueueQuery::agent",
+    "agent_commands::claim_query_rules::QueueQuery::agent_field",
+    "agent_commands::claim_query_rules::QueueQuery::status_field",
+    "agent_commands::claim_query_rules::QueueQuery::statuses",
+    "agent_commands::claim_query_rules::RelatedQuery",
+    "agent_commands::claim_query_rules::RelatedQuery::Id",
+    "agent_commands::claim_query_rules::RelatedQuery::Queued",
+    "agent_commands::claim_query_rules::LaneJoin",
+    "agent_commands::claim_query_rules::LaneJoin::agent",
+    "agent_commands::claim_query_rules::LaneJoin::id_field",
+    "agent_commands::claim_query_rules::LaneJoin::collection",
+    "agent_commands::claim_query_rules::LaneJoin::related",
+    "agent_commands::claim_query_rules::LaneJoin::output",
+    "agent_commands::claim_query_rules::LaneJoin::unwind",
+    "agent_commands::claim_query_rules::LaneJoin::preserve_empty",
+    "agent_commands::claim_query_rules::queue_query",
+    "agent_commands::claim_query_rules::lane_join",
+    "agent_commands::claim_query_rules::JoinedRecord",
+    "agent_commands::claim_query_rules::JoinedRecord::Missing",
+    "agent_commands::claim_query_rules::JoinedRecord::Document",
+    "agent_commands::claim_query_rules::JoinedRecord::Malformed",
+    "agent_commands::claim_query_rules::JoinedRefusal",
+    "agent_commands::claim_query_rules::JoinedRefusal::Missing",
+    "agent_commands::claim_query_rules::JoinedRefusal::Malformed",
+    "agent_commands::claim_query_rules::optional_record",
+    "agent_commands::claim_query_rules::required_record",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Prepare and publish active Agent log certificates on the caller session."
+items = [
+    "agent_log_segments::active_proof::prepare::rules",
+    "agent_log_segments::active_proof::prepare::rules::prepared_leaves",
+    "agent_log_segments::active_proof::prepare::rules::preceding_ordinal",
+    "agent_log_segments::active_proof::prepare::rules::prepared_tail_row",
+    "agent_log_segments::active_proof::prepare::rules::TailOwner",
+    "agent_log_segments::active_proof::prepare::rules::TailOwner::agent",
+    "agent_log_segments::active_proof::prepare::rules::TailOwner::workspace",
+    "agent_log_segments::active_proof::prepare::rules::TailOwner::worktree",
+    "agent_log_segments::active_proof::prepare::rules::TailOwner::last",
+    "agent_log_segments::active_proof::prepare::rules::TailEntry",
+    "agent_log_segments::active_proof::prepare::rules::TailEntry::agent",
+    "agent_log_segments::active_proof::prepare::rules::TailEntry::sequence",
+    "agent_log_segments::active_proof::prepare::rules::TailEntry::creation",
+    "agent_log_segments::active_proof::prepare::current",
+    "agent_log_segments::active_proof::prepare::current::CurrentStore",
+    "agent_log_segments::active_proof::prepare::current::CurrentStore::read_agent",
+    "agent_log_segments::active_proof::prepare::current::CurrentStore::read_head",
+    "agent_log_segments::active_proof::prepare::current::CurrentStore::validate_projection",
+    "agent_log_segments::active_proof::prepare::current::CurrentStore::validate_preceding",
+    "agent_log_segments::active_proof::prepare::current::current_with_store",
+    "agent_log_segments::active_proof::prepare::tail",
+    "agent_log_segments::active_proof::prepare::tail::TailRows",
+    "agent_log_segments::active_proof::prepare::tail::TailRows::next",
+    "agent_log_segments::active_proof::prepare::tail::collect_leaves",
+    "agent_log_segments::active_proof::prepare::transaction",
+    "agent_log_segments::active_proof::prepare::transaction::PreparationStore",
+    "agent_log_segments::active_proof::prepare::transaction::PreparationStore::current",
+    "agent_log_segments::active_proof::prepare::transaction::PreparationStore::read_certificate",
+    "agent_log_segments::active_proof::prepare::transaction::PreparationStore::scan_leaves",
+    "agent_log_segments::active_proof::prepare::transaction::PreparationStore::publish_certificate",
+    "agent_log_segments::active_proof::prepare::transaction::prepare_with_store",
+    "agent_log_segments::active_proof::prepare::publication",
+    "agent_log_segments::active_proof::prepare::publication::PublicationStore",
+    "agent_log_segments::active_proof::prepare::publication::PublicationStore::fence_head",
+    "agent_log_segments::active_proof::prepare::publication::PublicationStore::fence_agent",
+    "agent_log_segments::active_proof::prepare::publication::PublicationStore::persist",
+    "agent_log_segments::active_proof::prepare::publication::publish_with_store",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Keep isolated MongoDB retirement bound to the original owned epoch."
+items = [
+    "transaction_terminal::isolated_pool_rules",
+    "transaction_terminal::isolated_pool_rules::ClientSource",
+    "transaction_terminal::isolated_pool_rules::ClientSource::Isolated",
+    "transaction_terminal::isolated_pool_rules::ClientSource::Fallback",
+    "transaction_terminal::isolated_pool_rules::EpochRecord",
+    "transaction_terminal::isolated_pool_rules::EpochRecord::epoch",
+    "transaction_terminal::isolated_pool_rules::EpochRecord::client",
+    "transaction_terminal::isolated_pool_rules::EpochRecord::owns_client",
+    "transaction_terminal::isolated_pool_rules::EpochRecord::reaper",
+    "transaction_terminal::isolated_pool_rules::EpochRecord::retired",
+    "transaction_terminal::isolated_pool_rules::epoch_record",
+    "transaction_terminal::isolated_pool_rules::epoch_build_source",
+    "transaction_terminal::isolated_pool_rules::RetirementAccess",
+    "transaction_terminal::isolated_pool_rules::RetirementAccess::LeaveFallback",
+    "transaction_terminal::isolated_pool_rules::RetirementAccess::MarkOwned",
+    "transaction_terminal::isolated_pool_rules::EpochRotation",
+    "transaction_terminal::isolated_pool_rules::EpochRotation::replacement",
+    "transaction_terminal::isolated_pool_rules::EpochRotation::next",
+    "transaction_terminal::isolated_pool_rules::PoolState",
+    "transaction_terminal::isolated_pool_rules::PoolState::current",
+    "transaction_terminal::isolated_pool_rules::PoolState::next_epoch",
+    "transaction_terminal::isolated_pool_rules::initial_pool_state",
+    "transaction_terminal::isolated_pool_rules::prebuild_epoch",
+    "transaction_terminal::isolated_pool_rules::checkout_plan",
+    "transaction_terminal::isolated_pool_rules::RetiredQueuePlan",
+    "transaction_terminal::isolated_pool_rules::RetiredQueuePlan::evict_oldest",
+    "transaction_terminal::isolated_pool_rules::RetiredQueuePlan::start_worker",
+    "transaction_terminal::isolated_pool_rules::handoff_retired_client",
+    "transaction_terminal::isolated_pool_rules::isolated_source",
+    "transaction_terminal::isolated_pool_rules::retired_queue_plan",
+    "transaction_terminal::isolated_pool_rules::retirement_access",
+    "transaction_terminal::isolated_pool_rules::rotation_plan",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Build the retained Agent turn-timeout due query and decode its exact projected records."
+items = [
+    "turn_timeout_discovery",
+    "turn_timeout_discovery::Candidate",
+    "turn_timeout_discovery::Candidate::id",
+    "turn_timeout_discovery::Candidate::deadline_at_ms",
+    "turn_timeout_discovery::PAGE_SIZE",
+    "turn_timeout_discovery::index",
+    "turn_timeout_discovery::query",
+    "turn_timeout_discovery::read_candidate",
+    "turn_timeout_discovery::rules",
+    "turn_timeout_discovery::rules::PAGE_SIZE",
+    "turn_timeout_discovery::rules::DuePage",
+    "turn_timeout_discovery::rules::DuePage::cutoff_ms",
+    "turn_timeout_discovery::rules::DuePage::after",
+    "turn_timeout_discovery::rules::DuePage::state_field",
+    "turn_timeout_discovery::rules::DuePage::deadline_field",
+    "turn_timeout_discovery::rules::DuePage::id_field",
+    "turn_timeout_discovery::rules::DuePage::state",
+    "turn_timeout_discovery::rules::DuePage::due_operator",
+    "turn_timeout_discovery::rules::DuePage::continuation_operator",
+    "turn_timeout_discovery::rules::DuePage::alternatives_operator",
+    "turn_timeout_discovery::rules::DuePage::index",
+    "turn_timeout_discovery::rules::DuePage::rows",
+    "turn_timeout_discovery::rules::DuePage::query_seconds",
+    "turn_timeout_discovery::rules::due_page",
+    "turn_timeout_discovery::rules::due_candidate",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check the original Agent projections and retained turn-timeout presence before retired Sandbox purge."
+items = [
+    "turn_timeout_purge",
+    "turn_timeout_purge::agent_filter",
+    "turn_timeout_purge::row_disposition",
+    "turn_timeout_purge::timeout_shape",
+    "turn_timeout_purge::rules",
+    "turn_timeout_purge::rules::PurgeSelector",
+    "turn_timeout_purge::rules::PurgeSelector::disjunction",
+    "turn_timeout_purge::rules::PurgeSelector::mirrored_field",
+    "turn_timeout_purge::rules::PurgeSelector::retained_field",
+    "turn_timeout_purge::rules::PurgeSelector::sandbox",
+    "turn_timeout_purge::rules::TimeoutShape",
+    "turn_timeout_purge::rules::TimeoutShape::Absent",
+    "turn_timeout_purge::rules::TimeoutShape::Invalid",
+    "turn_timeout_purge::rules::TimeoutShape::Present",
+    "turn_timeout_purge::rules::RowDisposition",
+    "turn_timeout_purge::rules::RowDisposition::Allow",
+    "turn_timeout_purge::rules::RowDisposition::Refuse",
+    "turn_timeout_purge::rules::RowDisposition::Decode",
+    "turn_timeout_purge::rules::purge_selector",
+    "turn_timeout_purge::rules::classify_row",
+    "turn_timeout_purge::rules::decoded_row_matches",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the observed parent and competing command selectors before a retained Agent timeout terminal write."
+items = [
+    "turn_timeout_publication",
+    "turn_timeout_publication::parent_write",
+    "turn_timeout_publication::competing_command_read",
+    "turn_timeout_publication::receipt_document",
+    "turn_timeout_publication::receipt_matches",
+    "turn_timeout_publication::command_row_open",
+    "turn_timeout_publication::receipt_update",
+    "turn_timeout_publication::RECEIPT_FIELD",
+    "turn_timeout_publication::rules",
+    "turn_timeout_publication::rules::ParentFence",
+    "turn_timeout_publication::rules::ParentFence::id",
+    "turn_timeout_publication::rules::ParentFence::revision",
+    "turn_timeout_publication::rules::ParentFence::counter",
+    "turn_timeout_publication::rules::ParentFence::increment",
+    "turn_timeout_publication::rules::CompetingCommands",
+    "turn_timeout_publication::rules::CompetingCommands::agent",
+    "turn_timeout_publication::rules::CompetingCommands::command",
+    "turn_timeout_publication::rules::CompetingCommands::statuses",
+    "turn_timeout_publication::rules::CompetingCommands::kind_field",
+    "turn_timeout_publication::rules::CompetingCommands::excluded_kind",
+    "turn_timeout_publication::rules::ReceiptFields",
+    "turn_timeout_publication::rules::ReceiptFields::version",
+    "turn_timeout_publication::rules::ReceiptFields::action",
+    "turn_timeout_publication::rules::ReceiptFields::fingerprint",
+    "turn_timeout_publication::rules::ReceiptFields::agent",
+    "turn_timeout_publication::rules::ReceiptFields::sequence",
+    "turn_timeout_publication::rules::parent_allows",
+    "turn_timeout_publication::rules::parent_fence",
+    "turn_timeout_publication::rules::competing_commands",
+    "turn_timeout_publication::rules::receipt_fields",
+    "turn_timeout_publication::rules::CommitAction",
+    "turn_timeout_publication::rules::CommitAction::Published",
+    "turn_timeout_publication::rules::CommitAction::CheckReceipt",
+    "turn_timeout_publication::rules::CommitAction::Conflict",
+    "turn_timeout_publication::rules::CommitAction::Failed",
+    "turn_timeout_publication::rules::ConfirmationFailure",
+    "turn_timeout_publication::rules::ConfirmationFailure::Unconfirmed",
+    "turn_timeout_publication::rules::ConfirmationFailure::Read",
+    "turn_timeout_publication::rules::commit_action",
+    "turn_timeout_publication::rules::confirm_commit",
+    "turn_timeout_publication::rules::RECEIPT_FIELD",
+    "turn_timeout_publication::rules::ReceiptWrite",
+    "turn_timeout_publication::rules::ReceiptWrite::command",
+    "turn_timeout_publication::rules::ReceiptWrite::revision",
+    "turn_timeout_publication::rules::ReceiptWrite::receipt_field",
+    "turn_timeout_publication::rules::ReceiptWrite::exists",
+    "turn_timeout_publication::rules::command_open",
+    "turn_timeout_publication::rules::receipt_write",
+    "turn_timeout_publication::rules::command_current",
+    "turn_timeout_publication::rules::receipt_confirmed",
+    "turn_timeout_publication::command_row_current",
+    "turn_timeout_publication::receipt_confirmed",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decode durable Restart acceptance envelopes and their historical outcome records."
+items = [
+    "restart_acceptance_receipt",
+    "restart_acceptance_receipt::decode",
+    "restart_acceptance_receipt::rules",
+    "restart_acceptance_receipt::rules::Header",
+    "restart_acceptance_receipt::rules::Header::Corrupt",
+    "restart_acceptance_receipt::rules::Header::Conflict",
+    "restart_acceptance_receipt::rules::Header::ReadOutcome",
+    "restart_acceptance_receipt::rules::ReceiptKey",
+    "restart_acceptance_receipt::rules::ReceiptKey::subject",
+    "restart_acceptance_receipt::rules::ReceiptKey::operation",
+    "restart_acceptance_receipt::rules::ReceiptKey::key",
+    "restart_acceptance_receipt::rules::StoredKey",
+    "restart_acceptance_receipt::rules::StoredKey::count",
+    "restart_acceptance_receipt::rules::StoredKey::subject",
+    "restart_acceptance_receipt::rules::StoredKey::operation",
+    "restart_acceptance_receipt::rules::StoredKey::key",
+    "restart_acceptance_receipt::rules::HistoricalSource",
+    "restart_acceptance_receipt::rules::HistoricalSource::fields",
+    "restart_acceptance_receipt::rules::HistoricalSource::conversation",
+    "restart_acceptance_receipt::rules::HistoricalSource::runtime",
+    "restart_acceptance_receipt::rules::HistoricalSource::open",
+    "restart_acceptance_receipt::rules::HistoricalSource::close",
+    "restart_acceptance_receipt::rules::HistoricalSource::worktree",
+    "restart_acceptance_receipt::rules::HistoricalSource::workspace",
+    "restart_acceptance_receipt::rules::HistoricalSource::sandbox",
+    "restart_acceptance_receipt::rules::receipt_header",
+    "restart_acceptance_receipt::rules::replay_operation",
+    "restart_acceptance_receipt::rules::historical_source",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check the retained Agent capacity recovery result and its immutable publication."
+items = [
+    "agent_capacity_recovery::result_rules",
+    "agent_capacity_recovery::result_rules::recovery_identity_matches",
+    "agent_capacity_recovery::result_rules::recovery_result_bounds_match",
+    "agent_capacity_recovery::result_rules::recovery_result_completion_matches",
+    "agent_capacity_recovery::result_rules::recovery_result_publication_matches",
+    "agent_capacity_recovery::result_rules::recovery_result_log_matches",
+    "agent_capacity_recovery::result_rules::RecoveryIdentity",
+    "agent_capacity_recovery::result_rules::RecoveryIdentity::agent",
+    "agent_capacity_recovery::result_rules::RecoveryIdentity::key",
+    "agent_capacity_recovery::result_rules::RecoveryIdentity::fingerprint",
+    "agent_capacity_recovery::result_rules::RecoveryResultFacts",
+    "agent_capacity_recovery::result_rules::RecoveryResultFacts::revision",
+    "agent_capacity_recovery::result_rules::RecoveryResultFacts::through",
+    "agent_capacity_recovery::result_rules::RecoveryResultFacts::published_at",
+    "agent_capacity_recovery::result_rules::ResultPhase",
+    "agent_capacity_recovery::result_rules::ResultPhase::Admitted",
+    "agent_capacity_recovery::result_rules::ResultPhase::Attaching",
+    "agent_capacity_recovery::result_rules::ResultPhase::Completed",
+    "agent_capacity_recovery::result_rules::ResultPhase::Superseded",
+    "agent_capacity_recovery::result_rules::RecoveryPublication",
+    "agent_capacity_recovery::result_rules::RecoveryPublication::expected_revision",
+    "agent_capacity_recovery::result_rules::RecoveryPublication::result_revision",
+    "agent_capacity_recovery::result_rules::RecoveryPublication::expected_seq",
+    "agent_capacity_recovery::result_rules::RecoveryPublication::last_seq",
+    "agent_capacity_recovery::result_rules::RecoveryPublication::appended_at",
+    "agent_capacity_recovery::result_rules::RecoveryLog",
+    "agent_capacity_recovery::result_rules::RecoveryLog::agent",
+    "agent_capacity_recovery::result_rules::RecoveryLog::sequence",
+    "agent_capacity_recovery::result_rules::RecoveryLog::appended_at",
+    "agent_capacity_recovery::result_rules::RecoveryLog::from",
+    "agent_capacity_recovery::result_rules::RecoveryLog::to",
+    "agent_capacity_recovery::result_rules::RecoveryLogBatch",
+    "agent_capacity_recovery::result_rules::RecoveryLogBatch::Empty",
+    "agent_capacity_recovery::result_rules::RecoveryLogBatch::OneStatus",
+    "agent_capacity_recovery::result_rules::RecoveryLogBatch::Other",
+    "agent_capacity_recovery::result_rules::RetainedDigest",
+    "agent_capacity_recovery::result_rules::RetainedDigest::generic",
+    "agent_capacity_recovery::result_rules::RetainedDigest::bytes",
+    "agent_capacity_recovery::result_rules::recovery_result_accepted",
+    "agent_capacity_recovery::result_rules::recovery_publication_accepted",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check the current Agent publication coordinates against the retained capacity recovery result."
+items = [
+    "agent_capacity_recovery::current_result",
+    "agent_capacity_recovery::current_result::ResultPosition",
+    "agent_capacity_recovery::current_result::ResultPosition::revision",
+    "agent_capacity_recovery::current_result::ResultPosition::sequence",
+    "agent_capacity_recovery::current_result::CurrentResultAction",
+    "agent_capacity_recovery::current_result::CurrentResultAction::CheckRetainedAgent",
+    "agent_capacity_recovery::current_result::CurrentResultAction::ReadCurrentPublication",
+    "agent_capacity_recovery::current_result::CurrentResultAction::Refuse",
+    "agent_capacity_recovery::current_result::current_result_action",
+    "agent_capacity_recovery::current_result::current_result_publication_matches",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Verify the binding between the original and latest Agent capacity recovery publications."
+items = [
+    "agent_capacity_recovery::receipt_binding",
+    "agent_capacity_recovery::receipt_binding::recovery_receipt_source_matches",
+    "agent_capacity_recovery::receipt_binding::recovery_receipt_lineage_matches",
+    "agent_capacity_recovery::receipt_binding::RecoveryBinding",
+    "agent_capacity_recovery::receipt_binding::RecoveryBinding::agent",
+    "agent_capacity_recovery::receipt_binding::RecoveryBinding::request",
+    "agent_capacity_recovery::receipt_binding::RecoveryBinding::incarnation",
+    "agent_capacity_recovery::receipt_binding::RecoveryBinding::key",
+    "agent_capacity_recovery::receipt_binding::RecoveryBinding::admitted",
+    "agent_capacity_recovery::receipt_binding::RecoveryBinding::latest",
+    "agent_capacity_recovery::receipt_binding::RecoveryBinding::failure_seq",
+    "agent_capacity_recovery::receipt_binding::RecoveryBinding::retained",
+    "agent_capacity_recovery::receipt_binding::RecoveryBinding::current",
+    "agent_capacity_recovery::receipt_binding::recovery_receipt_bound",
+    "agent_capacity_recovery::receipt_binding::recovery_digest_kept",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check the captured recovery publication source and its exact predecessor."
+items = [
+    "agent_capacity_recovery::source_receipt",
+    "agent_capacity_recovery::source_receipt::rules",
+    "agent_capacity_recovery::source_receipt::rules::recovery_source_head",
+    "agent_capacity_recovery::source_receipt::source_head",
+    "agent_capacity_recovery::source_receipt::source_predecessor",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the retained capacity recovery publication and status event."
+items = [
+    "agent_capacity_recovery::receipt_read",
+    "agent_capacity_recovery::receipt_read::recovery_receipt_step",
+    "agent_capacity_recovery::receipt_read::recovery_receipt_event",
+    "agent_capacity_recovery::receipt_read::recovery_receipt_request_matches",
+    "agent_capacity_recovery::receipt_read::ReceiptRequest",
+    "agent_capacity_recovery::receipt_read::ReceiptRequest::identity",
+    "agent_capacity_recovery::receipt_read::ReceiptRequest::failure_sequence",
+    "agent_capacity_recovery::receipt_read::ReceiptRequest::requested_at",
+    "agent_capacity_recovery::receipt_read::recovery_publication_row",
+    "agent_capacity_recovery::receipt_read::ReceiptReadFailure",
+    "agent_capacity_recovery::receipt_read::ReceiptReadFailure::Driver",
+    "agent_capacity_recovery::receipt_read::ReceiptReadFailure::Unresolved",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the next retained capacity recovery carrier position."
+items = [
+    "agent_capacity_recovery::carrier_replace",
+    "agent_capacity_recovery::carrier_replace::recovery_carrier_can_replace",
+    "agent_capacity_recovery::carrier_replace::CarrierPosition",
+    "agent_capacity_recovery::carrier_replace::CarrierPosition::work_revision",
+    "agent_capacity_recovery::carrier_replace::CarrierPosition::agent_revision",
+    "agent_capacity_recovery::carrier_replace::CarrierPosition::through_sequence",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check the stored format-2 recovery carrier envelope."
+items = [
+    "agent_capacity_recovery::carrier_envelope",
+    "agent_capacity_recovery::carrier_envelope::CARRIER_FORMAT_VERSION",
+    "agent_capacity_recovery::carrier_envelope::recovery_carrier_size_fits",
+    "agent_capacity_recovery::carrier_envelope::recovery_carrier_format_matches",
+    "agent_capacity_recovery::carrier_envelope::recovery_carrier_identity_matches",
+    "agent_capacity_recovery::carrier_envelope::recovery_carrier_readable",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify exact Original Open evidence for the capacity recovery carrier."
+items = [
+    "agent_capacity_recovery::original_open",
+    "agent_capacity_recovery::original_open::RetainedOpenFields",
+    "agent_capacity_recovery::original_open::RetainedOpenFields::effect_key",
+    "agent_capacity_recovery::original_open::RetainedOpenFields::request_digest",
+    "agent_capacity_recovery::original_open::RetainedOpenFields::completed_at",
+    "agent_capacity_recovery::original_open::recovery_numbered_open_required",
+    "agent_capacity_recovery::original_open::recovery_original_open_matches",
+    "agent_capacity_recovery::original_open::recovery_open_retained",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check the character and numeric bounds of the stored recovery carrier."
+items = [
+    "agent_capacity_recovery::carrier_scalars",
+    "agent_capacity_recovery::carrier_scalars::recovery_carrier_text_fits",
+    "agent_capacity_recovery::carrier_scalars::recovery_carrier_long_fits",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Require the exact field sets of the stored recovery carrier."
+items = [
+    "agent_capacity_recovery::carrier_fields",
+    "agent_capacity_recovery::carrier_fields::has_field",
+    "agent_capacity_recovery::carrier_fields::recovery_carrier_fields_match",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate the retained recovery work, result and Original Open discriminators."
+items = [
+    "agent_capacity_recovery::carrier_discriminators",
+    "agent_capacity_recovery::carrier_discriminators::recovery_work_version_matches",
+    "agent_capacity_recovery::carrier_discriminators::recovery_work_phase_matches",
+    "agent_capacity_recovery::carrier_discriminators::recovery_result_digest_size_matches",
+    "agent_capacity_recovery::carrier_discriminators::recovery_open_step_matches",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check the required nullable recovery carrier value and preserve its original typed payload."
+items = [
+    "agent_capacity_recovery::carrier_nullable",
+    "agent_capacity_recovery::carrier_nullable::recovery_carrier_nullable",
+    "agent_capacity_recovery::carrier_nullable::recovery_carrier_omittable",
+    "agent_capacity_recovery::carrier_nullable::NullableField",
+    "agent_capacity_recovery::carrier_nullable::NullableField::Null",
+    "agent_capacity_recovery::carrier_nullable::NullableField::Value",
+    "agent_capacity_recovery::carrier_nullable::NullableField::Invalid",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the retained capacity recovery carrier key form."
+items = [
+    "agent_capacity_recovery::carrier_key",
+    "agent_capacity_recovery::carrier_key::recovery_carrier_key_matches",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify a recovered Agent against its live workspace capacity."
+items = [
+    "agent_capacity_recovery::settlement_quota",
+    "agent_capacity_recovery::settlement_quota::recovery_needs_live_slot",
+    "agent_capacity_recovery::settlement_quota::recovery_workspace_quota_refusal",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the retained terminal capacity recovery claim result."
+items = [
+    "agent_capacity_recovery::settlement_claim",
+    "agent_capacity_recovery::settlement_claim::recovery_claim_is_terminal",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind the retained recovery request to its original personal owner."
+items = [
+    "agent_capacity_recovery::accepted_owner",
+    "agent_capacity_recovery::accepted_owner::accepted_recovery_owner_matches",
+    "agent_capacity_recovery::accepted_owner::RecoveryOwner",
+    "agent_capacity_recovery::accepted_owner::RecoveryOwner::Person",
+    "agent_capacity_recovery::accepted_owner::RecoveryOwner::Organization",
+    "agent_capacity_recovery::accepted_owner::OwnerCreation",
+    "agent_capacity_recovery::accepted_owner::OwnerCreation::key",
+    "agent_capacity_recovery::accepted_owner::OwnerCreation::fingerprint",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Build the same-session parent fence write for capacity recovery."
+items = [
+    "agent_capacity_recovery::parent_fence",
+    "agent_capacity_recovery::parent_fence::recovery_parent_fence_plan",
+    "agent_capacity_recovery::parent_fence::recovery_parent_fence_write",
+    "agent_capacity_recovery::parent_fence::RecoveryParentFencePlan",
+    "agent_capacity_recovery::parent_fence::RecoveryParentFencePlan::id",
+    "agent_capacity_recovery::parent_fence::RecoveryParentFencePlan::schema",
+    "agent_capacity_recovery::parent_fence::RecoveryParentFencePlan::revision",
+    "agent_capacity_recovery::parent_fence::RecoveryParentFencePlan::nested_revision",
+    "agent_capacity_recovery::parent_fence::RecoveryParentFencePlan::owner",
+    "agent_capacity_recovery::parent_fence::RecoveryParentFencePlan::increment",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check the captured capacity recovery policy fence and share list."
+items = [
+    "agent_capacity_recovery::policy_fence",
+    "agent_capacity_recovery::policy_fence::PolicyFence",
+    "agent_capacity_recovery::policy_fence::PolicyFence::sandbox",
+    "agent_capacity_recovery::policy_fence::PolicyFence::created_at",
+    "agent_capacity_recovery::policy_fence::PolicyFence::revision",
+    "agent_capacity_recovery::policy_fence::recovery_policy_fence_matches",
+    "agent_capacity_recovery::policy_fence::recovery_share_count_fits",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify same-session Sandbox child page size and cumulative BSON budgets."
+items = [
+    "agent_capacity_recovery::lineage_bounds",
+    "agent_capacity_recovery::lineage_bounds::LineagePage",
+    "agent_capacity_recovery::lineage_bounds::LineagePage::Complete",
+    "agent_capacity_recovery::lineage_bounds::LineagePage::Continue",
+    "agent_capacity_recovery::lineage_bounds::LineagePage::Oversized",
+    "agent_capacity_recovery::lineage_bounds::recovery_lineage_page",
+    "agent_capacity_recovery::lineage_bounds::recovery_lineage_budget_step",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Require the captured source readiness and exact checkpoint witness before admission."
+items = [
+    "agent_capacity_recovery::admission_source",
+    "agent_capacity_recovery::admission_source::recovery_admission_source_ready",
+    "agent_capacity_recovery::admission_source::recovery_settlement_source_ready",
+    "agent_capacity_recovery::admission_source::recovery_checkpoint_digest_matches",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select restart routing from the exact captured recovery evidence."
+items = [
+    "agent_capacity_recovery::restart_route",
+    "agent_capacity_recovery::restart_route::RestartRoute",
+    "agent_capacity_recovery::restart_route::RestartRoute::Ordinary",
+    "agent_capacity_recovery::restart_route::RestartRoute::Deferred",
+    "agent_capacity_recovery::restart_route::RestartRoute::InvalidEvidence",
+    "agent_capacity_recovery::restart_route::RestartRoute::ReadRetained",
+    "agent_capacity_recovery::restart_route::recovery_restart_route",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Require the correct capacity recovery checkpoint route and predecessor."
+items = [
+    "agent_capacity_recovery::checkpoint_source",
+    "agent_capacity_recovery::checkpoint_source::recovery_checkpoint_required",
+    "agent_capacity_recovery::checkpoint_source::recovery_checkpoint_turn_precedes",
+    "agent_capacity_recovery::checkpoint_source::recovery_checkpoint_proved",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Render the exact Agent and envelope filter for capacity recovery."
+items = [
+    "agent_capacity_recovery::agent_fence",
+    "agent_capacity_recovery::agent_fence::RecoveryAgentFence",
+    "agent_capacity_recovery::agent_fence::RecoveryAgentFence::id",
+    "agent_capacity_recovery::agent_fence::RecoveryAgentFence::owner",
+    "agent_capacity_recovery::agent_fence::RecoveryAgentFence::sandbox",
+    "agent_capacity_recovery::agent_fence::RecoveryAgentFence::revision",
+    "agent_capacity_recovery::agent_fence::RecoveryAgentFence::last_sequence",
+    "agent_capacity_recovery::agent_fence::RecoveryAgentFence::envelope_fields",
+    "agent_capacity_recovery::agent_fence::recovery_agent_fence_plan",
+    "agent_capacity_recovery::agent_fence::recovery_agent_fence_filter",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve the exact capacity recovery outcome after the guarded MongoDB commit."
+items = [
+    "agent_capacity_recovery::commit_result",
+    "agent_capacity_recovery::commit_result::RecoveryCommit",
+    "agent_capacity_recovery::commit_result::RecoveryCommit::Recorded",
+    "agent_capacity_recovery::commit_result::RecoveryCommit::KnownAbort",
+    "agent_capacity_recovery::commit_result::RecoveryCommit::Unknown",
+    "agent_capacity_recovery::commit_result::recovery_commit_result",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve authorized recovery status retry time and observation selection."
+items = [
+    "agent_capacity_recovery::status_projection",
+    "agent_capacity_recovery::status_projection::recovery_status_retry_at",
+    "agent_capacity_recovery::status_projection::recovery_status_observe",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Require strictly increasing Sandbox child identifiers."
+items = [
+    "agent_capacity_recovery::lineage_cursor",
+    "agent_capacity_recovery::lineage_cursor::recovery_lineage_cursor_advances",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check the live or settled initial Agent Open attachment fence."
+items = [
+    "agent_tool_open_fence",
+    "agent_tool_open_fence::OpenLease",
+    "agent_tool_open_fence::OpenLease::kind",
+    "agent_tool_open_fence::OpenLease::phase",
+    "agent_tool_open_fence::OpenLease::expires_at",
+    "agent_tool_open_fence::OpenLease::deadline_at",
+    "agent_tool_open_fence::OpenLease::fence",
+    "agent_tool_open_fence::tool_open_live_fence",
+    "agent_tool_open_fence::PendingOpenFence",
+    "agent_tool_open_fence::PendingOpenFence::allow_starting_takeover",
+    "agent_tool_open_fence::PendingOpenFence::current_origin",
+    "agent_tool_open_fence::PendingOpenFence::expected_origin",
+    "agent_tool_open_fence::PendingOpenFence::expected_write",
+    "agent_tool_open_fence::tool_open_pending_fence",
+    "agent_tool_open_fence::tool_open_settled_fence",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Encode and validate the versioned Home Backup schedule and backup records."
+items = [
+    "home_backups",
+    "home_backups::codec",
+    "home_backups::codec::schedule_document",
+    "home_backups::codec::backup_document",
+    "home_backups::codec::read_schedule",
+    "home_backups::codec::read_backup",
+    "home_backups::codec::signed",
+    "home_backups::codec_rules",
+    "home_backups::codec_rules::HOME_BACKUP_SCHEMA_VERSION",
+    "home_backups::codec_rules::home_backup_version_matches",
+    "home_backups::codec_rules::home_backup_id_matches",
+    "home_backups::codec_rules::home_backup_envelope_matches",
+    "home_backups::codec_rules::home_backup_restore_pins",
+    "home_backups::codec_rules::home_backup_error_message",
+    "home_backups::codec_rules::SCHEDULE_STATE_NAMES",
+    "home_backups::codec_rules::schedule_state_name",
+    "home_backups::codec_rules::stored_schedule_state",
+    "home_backups::codec_rules::BACKUP_STATE_NAMES",
+    "home_backups::codec_rules::backup_state_name",
+    "home_backups::codec_rules::stored_backup_state",
+    "home_backups::codec_rules::BACKUP_FAILURE_NAMES",
+    "home_backups::codec_rules::backup_failure_name",
+    "home_backups::codec_rules::stored_backup_failure",
+    "home_backups::codec_rules::RETENTION_CLASS_NAMES",
+    "home_backups::codec_rules::retention_class_name",
+    "home_backups::codec_rules::stored_retention_class",
+    "home_backups::retirement",
+    "home_backups::retirement::retire_schedule",
+    "home_backups::retention",
+    "home_backups::retention::publish",
+    "home_backups::retention_rules",
+    "home_backups::retention_rules::home_backup_history_cutoff",
+    "home_backups::retention_rules::home_backup_history_query_limit",
+    "home_backups::retention_rules::home_backup_history_row_allowed",
+    "home_backups::retention_rules::HomeBackupRetentionTarget",
+    "home_backups::retention_rules::HomeBackupRetentionTarget::Incoming",
+    "home_backups::retention_rules::HomeBackupRetentionTarget::Skip",
+    "home_backups::retention_rules::HomeBackupRetentionTarget::Replace",
+    "home_backups::retention_rules::HomeBackupRetentionTarget::Replace::0",
+    "home_backups::retention_rules::home_backup_retention_target",
+    "home_backups::retirement_rules",
+    "home_backups::retirement_rules::HomeBackupRetirementSeed",
+    "home_backups::retirement_rules::HomeBackupRetirementSeed::state",
+    "home_backups::retirement_rules::HomeBackupRetirementSeed::revision",
+    "home_backups::retirement_rules::HomeBackupRetirementSeed::next_fence",
+    "home_backups::retirement_rules::HomeBackupRetirementSeed::has_lease",
+    "home_backups::retirement_rules::HomeBackupRetirementSeed::has_in_flight",
+    "home_backups::retirement_rules::HomeBackupRetirementSeed::has_last_ready_at",
+    "home_backups::retirement_rules::HomeBackupRetirementSeed::has_last_ready_backup_id",
+    "home_backups::retirement_rules::HomeBackupRetirementHome",
+    "home_backups::retirement_rules::HomeBackupRetirementHome::mode",
+    "home_backups::retirement_rules::HomeBackupRetirementHome::source_id",
+    "home_backups::retirement_rules::HomeBackupRetirementHome::identity",
+    "home_backups::retirement_rules::HomeBackupRetirementHome::reference",
+    "home_backups::retirement_rules::home_backup_retirement_seed_allowed",
+    "home_backups::retirement_rules::home_backup_retirement_home_matches",
+    "home_backups::retirement_rules::HomeBackupRetirementAction",
+    "home_backups::retirement_rules::HomeBackupRetirementAction::Refuse",
+    "home_backups::retirement_rules::HomeBackupRetirementAction::Replay",
+    "home_backups::retirement_rules::HomeBackupRetirementAction::Advance",
+    "home_backups::retirement_rules::home_backup_retirement_action",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate historical checkpoint tombstone identity, retry schedules, and commit reconciliation."
+items = [
+    "checkpoint_tombstone",
+    "checkpoint_tombstone::checkpoint_tombstone_schedule_valid",
+    "checkpoint_tombstone::checkpoint_tombstone_next_attempt",
+    "checkpoint_tombstone::checkpoint_tombstone_retry_time",
+    "checkpoint_tombstone::checkpoint_tombstone_id_valid",
+    "checkpoint_tombstone::checkpoint_tombstone_key_matches",
+    "checkpoint_tombstone::checkpoint_tombstone_reconciled",
+    "checkpoint_tombstone::checkpoint_tombstone_manifest_removed",
+    "checkpoint_tombstone::checkpoint_tombstone_may_finalize",
+    "checkpoint_tombstone::checkpoint_tombstone_finalization_confirmed",
+    "checkpoint_tombstone::checkpoint_tombstone_schema_valid",
+    "checkpoint_tombstone::checkpoint_tombstone_object_name_offset",
+    "checkpoint_tombstone::DueTombstones",
+    "checkpoint_tombstone::DueTombstones::comparison",
+    "checkpoint_tombstone::DueTombstones::field",
+    "checkpoint_tombstone::DueTombstones::limit",
+    "checkpoint_tombstone::DueTombstones::order",
+    "checkpoint_tombstone::DueTombstones::through",
+    "checkpoint_tombstone::TombstoneSettlement",
+    "checkpoint_tombstone::TombstoneSettlement::attempts",
+    "checkpoint_tombstone::TombstoneSettlement::cleared",
+    "checkpoint_tombstone::TombstoneSettlement::fence",
+    "checkpoint_tombstone::TombstoneSettlement::id",
+    "checkpoint_tombstone::TombstoneSettlement::object_key",
+    "checkpoint_tombstone::TombstoneSettlement::retry",
+    "checkpoint_tombstone::due_tombstones",
+    "checkpoint_tombstone::tombstone_settlement",
+    "checkpoint_tombstone::checkpoint_tombstone_accepted",
+    "checkpoint_objects",
+    "checkpoint_objects::tombstones",
+    "checkpoint_objects::tombstones::CheckpointTombstoneIdentity",
+    "checkpoint_objects::tombstones::CheckpointTombstoneIdentity::id",
+    "checkpoint_objects::tombstones::CheckpointTombstoneIdentity::object_key",
+    "checkpoint_objects::tombstones::CheckpointTombstoneIdentity::sandbox_id",
+    "checkpoint_objects::tombstones::Tombstone",
+    "checkpoint_objects::tombstones::Tombstone::object_key",
+    "checkpoint_objects::tombstones::checkpoint_tombstone_index",
+    "CoreStore::stage_checkpoint_tombstone",
+    "checkpoint_objects::tombstones::due_checkpoint_tombstone_rows",
+    "checkpoint_objects::tombstones::read",
+    "checkpoint_objects::tombstones::retry_checkpoint_tombstone",
+    "checkpoint_objects::tombstones::settle_checkpoint_tombstone",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decode historical checkpoint object keys and refuse retired blob effects."
+items = [
+    "checkpoint_part_layout",
+    "checkpoint_part_layout::PART_BYTES",
+    "checkpoint_part_layout::checkpoint_uses_parts",
+    "checkpoint_part_layout::parse_checkpoint_part_size",
+    "checkpoint_storage",
+    "checkpoint_storage::CheckpointBlobStore",
+    "checkpoint_storage::CheckpointBlobStore::delete",
+    "checkpoint_storage::CheckpointBlobStore::download",
+    "checkpoint_storage::CheckpointBlobStore::finalize_delete",
+    "checkpoint_storage::RetiredCheckpointStorage",
+    "checkpoint_storage::checkpoint_object_key",
+    "checkpoint_storage::checkpoint_object_key_base",
+    "checkpoint_storage::retired_checkpoint_storage_error",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Match the original Agent Open operation, conversation and runtime generation."
+items = [
+    "agent_tool_open_identity",
+    "agent_tool_open_identity::tool_open_initial",
+    "agent_tool_open_identity::tool_open_conversation",
+    "agent_tool_open_identity::tool_open_generation",
+    "agent_tool_open_identity::ToolOpenRead",
+    "agent_tool_open_identity::ToolOpenRead::Pending",
+    "agent_tool_open_identity::ToolOpenRead::Published",
+    "agent_tool_open_identity::ToolOpenRead::Absent",
+    "agent_tool_open_identity::tool_open_read",
+    "agent_tool_open_identity::tool_open_published_row",
+    "agent_tool_open_identity::OpenSettlement",
+    "agent_tool_open_identity::OpenSettlement::operation",
+    "agent_tool_open_identity::OpenSettlement::fence",
+    "agent_tool_open_identity::OpenSettlement::generation",
+    "agent_tool_open_identity::tool_open_settlement",
+    "agent_tool_open_identity::tool_open_workspace",
+    "agent_tool_open_identity::tool_open_origin",
+    "agent_tool_open_identity::RestartOpenReply",
+    "agent_tool_open_identity::RestartOpenReply::fence",
+    "agent_tool_open_identity::RestartOpenReply::effect",
+    "agent_tool_open_identity::RestartOpenReply::agent",
+    "agent_tool_open_identity::RestartOpenReply::conversation",
+    "agent_tool_open_identity::tool_open_restart_reply",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the exact persisted permit coordinates and time limits for each image update effect."
+items = [
+    "sandbox_transactions::image_update_permit",
+    "sandbox_transactions::image_update_permit::ImageUpdateEffect",
+    "sandbox_transactions::image_update_permit::ImageUpdateEffect::SuspendOriginal",
+    "sandbox_transactions::image_update_permit::ImageUpdateEffect::SuspendRollbackSource",
+    "sandbox_transactions::image_update_permit::ImageUpdateEffect::StartTarget",
+    "sandbox_transactions::image_update_permit::ImageUpdateEffect::SuspendTarget",
+    "sandbox_transactions::image_update_permit::ImageUpdateEffect::StartAnchor",
+    "sandbox_transactions::image_update_permit::ImageUpdateEffect::SuspendAnchor",
+    "sandbox_transactions::image_update_permit::ImageUpdateEffect::route",
+    "sandbox_transactions::image_update_permit::ImageUpdateEffect::action",
+    "sandbox_transactions::image_update_permit::ImageUpdateEffect::key",
+    "sandbox_transactions::image_update_permit::ImageUpdateEffect::field",
+    "sandbox_transactions::image_update_permit::PermitDeadline",
+    "sandbox_transactions::image_update_permit::PermitDeadline::Operation",
+    "sandbox_transactions::image_update_permit::PermitDeadline::Rollback",
+    "sandbox_transactions::image_update_permit::PermitDeadline::None",
+    "sandbox_transactions::image_update_permit::PermitRoute",
+    "sandbox_transactions::image_update_permit::PermitRoute::action",
+    "sandbox_transactions::image_update_permit::PermitRoute::key",
+    "sandbox_transactions::image_update_permit::PermitRoute::field",
+    "sandbox_transactions::image_update_permit::PermitRoute::phase",
+    "sandbox_transactions::image_update_permit::PermitRoute::deadline",
+    "sandbox_transactions::image_update_permit::PermitRoute::rollback_read_allowed",
+    "sandbox_transactions::image_update_permit::PermitRoute::row_access_allowed",
+    "sandbox_transactions::image_update_permit::PermitRoute::enforced_deadline",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Encode the exact Agent log key and match the retained BSON identity mirrors."
+items = [
+    "agent_log_codec::key",
+    "agent_log_codec::key::agent_log_key",
+    "agent_log_codec::key::header_matches",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Name the work step of every action that an older Agent log event stored."
+items = [
+    "agent_log_codec::StoredAction",
+    "agent_log_codec::StoredAction::WaitForWorkspace",
+    "agent_log_codec::StoredAction::AddWorktree",
+    "agent_log_codec::StoredAction::MaterializeHome",
+    "agent_log_codec::StoredAction::InstallSkill",
+    "agent_log_codec::StoredAction::OpenConversation",
+    "agent_log_codec::StoredAction::PublishReady",
+    "agent_log_codec::StoredAction::PublishConnection",
+    "agent_log_codec::StoredAction::DispatchFirstMessage",
+    "agent_log_codec::StoredAction::FenceInteraction",
+    "agent_log_codec::StoredAction::CloseProcess",
+    "agent_log_codec::StoredAction::PublishStopped",
+    "agent_log_codec::StoredAction::EnsureProcessClosed",
+    "agent_log_codec::StoredAction::RemoveHome",
+    "agent_log_codec::StoredAction::RemoveWorktree",
+    "agent_log_codec::StoredAction::PublishDeleted",
+    "agent_log_codec::StoredAction::RestartConversation",
+    "agent_log_codec::StoredAction::RestartTeardown",
+    "agent_log_codec::StoredAction::None",
+    "agent_log_codec::StoredAction::step",
+]
+
 [[package.metadata.cma.use_when]]
 check = "callers"
-text = "Agent Manager composition calls this crate to read or write its core records."
-crates = ["cma", "cma-gateway"]
+text = "Agent Manager composition calls this crate to read or write its core records. Account implements the shared same-session deletion fence."
+crates = ["cma", "cma-account", "cma-gateway"]
 
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"
 text = "Use the owning service store for unrelated collections and the MongoDB kit for driver primitives."
 instead = ["cma-kit-mongo", "cmaeg-storage"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify persisted Agent and Worktree finality for Workspace removal."
+items = [
+    "workspace_removal_child_finality",
+    "workspace_removal_child_finality::qualified_child_delete",
+    "workspace_removal_child_finality::rules",
+    "workspace_removal_child_finality::rules::ChildDeletePath",
+    "workspace_removal_child_finality::rules::ChildDeletePath::Refuse",
+    "workspace_removal_child_finality::rules::ChildDeletePath::Numbered",
+    "workspace_removal_child_finality::rules::ChildDeletePath::Historical",
+    "workspace_removal_child_finality::rules::ChildWorktree",
+    "workspace_removal_child_finality::rules::ChildWorktree::removed",
+    "workspace_removal_child_finality::rules::ChildWorktree::agent",
+    "workspace_removal_child_finality::rules::child_delete_path",
+    "workspace_removal_child_finality::rules::historical_child_delete",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read the Agent, parent and optional command evidence on the caller's transaction."
+items = [
+    "command_control_resources",
+    "command_control_resources::Collections",
+    "command_control_resources::Collections::agents",
+    "command_control_resources::Collections::commands",
+    "command_control_resources::Collections::policies",
+    "command_control_resources::Collections::sandboxes",
+    "command_control_resources::SnapshotRows",
+    "command_control_resources::SnapshotRows::next",
+    "command_control_resources::TargetRows",
+    "command_control_resources::TargetRows::existing",
+    "command_control_resources::TargetRows::response",
+    "command_control_resources::read",
+    "command_control_resources::read_rows",
+    "command_control_resources::rules",
+    "command_control_resources::rules::IncompleteSnapshot",
+    "command_control_resources::rules::Lookup",
+    "command_control_resources::rules::Lookup::Resources",
+    "command_control_resources::rules::Lookup::Targeted",
+    "command_control_resources::rules::Resource",
+    "command_control_resources::rules::Resource::Agent",
+    "command_control_resources::rules::Resource::Parent",
+    "command_control_resources::rules::command_row",
+    "command_control_resources::rules::lookups",
+    "command_control_resources::rules::required_row",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read the Agents that need a title and the exact first turn that supplies it."
+items = [
+    "agent_titles",
+    "agent_titles::TitleReadPort",
+    "agent_titles::TitleReadPort::Capture",
+    "agent_titles::TitleReadPort::Observation",
+    "agent_titles::TitleReadPort::agent_log",
+    "agent_titles::TitleReadPort::bounded_log_enabled",
+    "agent_titles::TitleReadPort::bounded_title_reads",
+    "agent_titles::TitleReadPort::capture",
+    "agent_titles::TitleReadPort::client",
+    "agent_titles::TitleReadPort::observe_read",
+    "agent_titles::TitleReadPort::points",
+    "agent_titles::TitleReadPort::read_agent",
+    "agent_titles::TitleReadPort::read_entry",
+    "agent_titles::TitleReadPort::read_proven_agent",
+    "agent_titles::TitleReadPort::scan_complete",
+    "agent_titles::TitleReadPort::turn_evidence",
+    "agent_titles::map_store_error",
+    "agent_titles::rules",
+    "agent_titles::rules::StoreFailure",
+    "agent_titles::rules::StoreFailure::Corrupt",
+    "agent_titles::rules::StoreFailure::Duplicate",
+    "agent_titles::rules::StoreFailure::InvalidPage",
+    "agent_titles::rules::StoreFailure::LogCapacity",
+    "agent_titles::rules::StoreFailure::NotFound",
+    "agent_titles::rules::StoreFailure::Other",
+    "agent_titles::rules::StoreFailure::SequenceConflict",
+    "agent_titles::rules::TitleAttempt",
+    "agent_titles::rules::TitleAttempt::Legacy",
+    "agent_titles::rules::TitleAttempt::LegacyUnknown",
+    "agent_titles::rules::TitleAttempt::Ready",
+    "agent_titles::rules::TitleAttempt::Retained",
+    "agent_titles::rules::TitleAttempt::Retained::0",
+    "agent_titles::rules::TitleCandidate",
+    "agent_titles::rules::TitleCandidate::attempt",
+    "agent_titles::rules::TitleCandidate::retry_due",
+    "agent_titles::rules::TitleCandidate::stored",
+    "agent_titles::rules::TitleFailure",
+    "agent_titles::rules::TitleFailure::Corrupt",
+    "agent_titles::rules::TitleFailure::Duplicate",
+    "agent_titles::rules::TitleFailure::InvalidPage",
+    "agent_titles::rules::TitleFailure::LogCapacity",
+    "agent_titles::rules::TitleFailure::NotFound",
+    "agent_titles::rules::TitleFailure::SequenceConflict",
+    "agent_titles::rules::TitleFailure::Unavailable",
+    "agent_titles::rules::TitleLineage",
+    "agent_titles::rules::TitleLineage::workspace",
+    "agent_titles::rules::TitleLineage::worktree",
+    "agent_titles::rules::TitleRead",
+    "agent_titles::rules::TitleRead::Changed",
+    "agent_titles::rules::TitleRead::Read",
+    "agent_titles::rules::TitleRead::ReadComplete",
+    "agent_titles::rules::TitleRow",
+    "agent_titles::rules::TitleRow::ForeignLineage",
+    "agent_titles::rules::TitleRow::Keep",
+    "agent_titles::rules::TitleRow::OutOfSequence",
+    "agent_titles::rules::TitleSource",
+    "agent_titles::rules::TitleSource::Indexed",
+    "agent_titles::rules::TitleSource::PrefixThenComplete",
+    "agent_titles::rules::title_candidate_needed",
+    "agent_titles::rules::title_failure",
+    "agent_titles::rules::title_page_lookahead",
+    "agent_titles::rules::title_prefix_allowed",
+    "agent_titles::rules::title_prefix_bytes",
+    "agent_titles::rules::title_prefix_complete",
+    "agent_titles::rules::title_read",
+    "agent_titles::rules::title_row",
+    "agent_titles::rules::title_source",
+    "agent_titles::snapshot_session",
+    "agent_titles::title_evidence",
+    "agent_titles::title_evidence::IndexedTitleFacts",
+    "agent_titles::title_evidence::IndexedTitleFacts::answer",
+    "agent_titles::title_evidence::IndexedTitleFacts::completed",
+    "agent_titles::title_evidence::IndexedTitleFacts::eligible",
+    "agent_titles::title_evidence::IndexedTitleFacts::end",
+    "agent_titles::title_evidence::IndexedTitleFacts::owner",
+    "agent_titles::title_evidence::IndexedTitleFacts::turn",
+    "agent_titles::title_evidence::IndexedTitlePlan",
+    "agent_titles::title_evidence::IndexedTitlePlan::Corrupt",
+    "agent_titles::title_evidence::IndexedTitlePlan::Read",
+    "agent_titles::title_evidence::IndexedTitlePlan::Read::0",
+    "agent_titles::title_evidence::IndexedTitlePlan::Skip",
+    "agent_titles::title_evidence::TitleMessage",
+    "agent_titles::title_evidence::TitleMessage::Agent",
+    "agent_titles::title_evidence::TitleMessage::Agent::0",
+    "agent_titles::title_evidence::TitleMessage::Owner",
+    "agent_titles::title_evidence::TitleSourceRow",
+    "agent_titles::title_evidence::TitleSourceRow::Agent",
+    "agent_titles::title_evidence::TitleSourceRow::Completed",
+    "agent_titles::title_evidence::TitleSourceRow::Completed::0",
+    "agent_titles::title_evidence::TitleSourceRow::Other",
+    "agent_titles::title_evidence::TitleSourceRow::Owner",
+    "agent_titles::title_evidence::TitleSourceRow::Started",
+    "agent_titles::title_evidence::TitleSourceRow::Started::0",
+    "agent_titles::title_evidence::TitleStart",
+    "agent_titles::title_evidence::TitleStart::appended_at",
+    "agent_titles::title_evidence::TitleStart::model",
+    "agent_titles::title_evidence::TitleStart::origin",
+    "agent_titles::title_evidence::TitleStart::turn",
+    "agent_titles::title_evidence::indexed_title_plan",
+    "agent_titles::title_evidence::indexed_title_source",
+    "agent_titles::transcript_at_snapshot_with_format",
+    "agent_titles::unavailable",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read scoped pending Interrupt work in deadline and command order with retained cancellation evidence."
+items = [
+    "agent_commands::pickup",
+    "agent_commands::pickup::ControlCursor",
+    "agent_commands::pickup::CoreStore::pending_interrupt_rows",
+    "agent_commands::pickup::pending_interrupt_index",
+    "agent_commands::pickup::rules",
+    "agent_commands::pickup::rules::PendingInterrupts",
+    "agent_commands::pickup::rules::PendingInterrupts::command",
+    "agent_commands::pickup::rules::PendingInterrupts::status",
+    "agent_commands::pickup::rules::PendingQuery",
+    "agent_commands::pickup::rules::PendingQuery::after",
+    "agent_commands::pickup::rules::PendingQuery::lease_expired_at",
+    "agent_commands::pickup::rules::PendingQuery::limit",
+    "agent_commands::pickup::rules::PendingQuery::owners",
+    "agent_commands::pickup::rules::PendingQuery::queue_live_after",
+    "agent_commands::pickup::rules::checked_pair",
+    "agent_commands::pickup::rules::pending_interrupts",
+    "agent_commands::pickup::rules::permits_discovery",
+    "agent_commands::pickup::rules::plan",
+    "agent_commands::pickup::rules::writes_cursor",
+    "agent_commands::pickup_page",
+    "agent_commands::pickup_page::CoreStore::pending_interrupt_page",
+    "agent_commands::pickup_page::InterruptEvidence",
+    "agent_commands::pickup_page::InterruptEvidence::read_checked_command",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify active image admission and write the Sandbox on the caller session."
+items = [
+    "sandbox_transactions::image_update_admission",
+    "sandbox_transactions::image_update_admission::receiver_epoch",
+    "sandbox_transactions::image_update_admission::superseded",
+    "CoreStore::stage_active_image_admission",
+    "sandbox_transactions::image_update_admission::ImageAdmissionWrite",
+    "sandbox_transactions::image_update_admission::ImageAdmissionWrite::current",
+    "sandbox_transactions::image_update_admission::ImageAdmissionWrite::row",
+    "sandbox_transactions::image_update_admission::ImageAdmissionWrite::lease",
+    "sandbox_transactions::image_update_admission::ImageAdmissionWrite::epoch",
+    "sandbox_transactions::image_update_admission::ImageAdmissionWrite::fields",
+    "sandbox_transactions::image_update_admission::ImageAdmissionWrite::reset",
+    "sandbox_transactions::image_update_admission::rules",
+    "sandbox_transactions::image_update_admission::rules::CredentialReceiver",
+    "sandbox_transactions::image_update_admission::rules::CredentialReceiver::Absent",
+    "sandbox_transactions::image_update_admission::rules::CredentialReceiver::Grant",
+    "sandbox_transactions::image_update_admission::rules::CredentialReceiver::Grant::epoch",
+    "sandbox_transactions::image_update_admission::rules::CredentialReceiver::Grant::member",
+    "sandbox_transactions::image_update_admission::rules::CredentialReceiver::Malformed",
+    "sandbox_transactions::image_update_admission::rules::AdmissionFence",
+    "sandbox_transactions::image_update_admission::rules::AdmissionFence::Current",
+    "sandbox_transactions::image_update_admission::rules::AdmissionFence::Stale",
+    "sandbox_transactions::image_update_admission::rules::AdmissionFence::Superseded",
+    "sandbox_transactions::image_update_admission::rules::ImageAdmissionFilterFields",
+    "sandbox_transactions::image_update_admission::rules::ImageAdmissionFilterFields::stored_lease",
+    "sandbox_transactions::image_update_admission::rules::ImageAdmissionFilterFields::owner",
+    "sandbox_transactions::image_update_admission::rules::ImageAdmissionFilterFields::revision",
+    "sandbox_transactions::image_update_admission::rules::ImageAdmissionFilterFields::revision_error",
+    "sandbox_transactions::image_update_admission::rules::ImageAdmissionFilterFields::checks",
+    "sandbox_transactions::image_update_admission::rules::ImageAdmissionCheck",
+    "sandbox_transactions::image_update_admission::rules::ImageAdmissionCheck::UnchangedLease",
+    "sandbox_transactions::image_update_admission::rules::ImageAdmissionCheck::UnchangedLease::path",
+    "sandbox_transactions::image_update_admission::rules::ImageAdmissionCheck::UnchangedEpoch",
+    "sandbox_transactions::image_update_admission::rules::ImageAdmissionCheck::UnchangedEpoch::path",
+    "sandbox_transactions::image_update_admission::rules::ImageAdmissionCheck::UnchangedEpoch::default",
+    "sandbox_transactions::image_update_admission::rules::ImageAdmissionCheck::UnchangedEpoch::expected",
+    "sandbox_transactions::image_update_admission::rules::ImageAdmissionCheck::Before",
+    "sandbox_transactions::image_update_admission::rules::ImageAdmissionCheck::Before::clock",
+    "sandbox_transactions::image_update_admission::rules::ImageAdmissionCheck::Before::cutoff_ms",
+    "sandbox_transactions::image_update_admission::rules::credential_epoch",
+    "sandbox_transactions::image_update_admission::rules::image_admission_conflict",
+    "sandbox_transactions::image_update_admission::rules::image_admission_filter_fields",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decode and write the retained title, its claims and its effect."
+items = [
+    "agent_title_state",
+    "agent_title_state::StoredClaim",
+    "agent_title_state::StoredClaim::expires_at",
+    "agent_title_state::StoredClaim::matches_claim",
+    "agent_title_state::StoredClaim::matches_request",
+    "agent_title_state::StoredClaim::to_claim",
+    "agent_title_state::TITLE",
+    "agent_title_state::TitleState",
+    "agent_title_state::TitleState::attempted",
+    "agent_title_state::TitleState::completed_by",
+    "agent_title_state::TitleState::completed_claim",
+    "agent_title_state::TitleState::effect",
+    "agent_title_state::TitleState::lease",
+    "agent_title_state::TitleState::retry",
+    "agent_title_state::TitleState::stored",
+    "agent_title_state::TitleState::user_commit_token",
+    "agent_title_state::automatic_completion_fields",
+    "agent_title_state::checked_claim_times",
+    "agent_title_state::claim_fields",
+    "agent_title_state::effect",
+    "agent_title_state::effect::CUSTODY",
+    "agent_title_state::effect::FLOOR",
+    "agent_title_state::effect::encode",
+    "agent_title_state::effect::initial_fields",
+    "agent_title_state::effect::legacy_unknown_fields",
+    "agent_title_state::effect::read",
+    "agent_title_state::initial_title_fields",
+    "agent_title_state::lease_filter",
+    "agent_title_state::mutation",
+    "agent_title_state::mutation::CompletionProof",
+    "agent_title_state::mutation::CompletionProof::Automatic",
+    "agent_title_state::mutation::CompletionProof::Automatic::0",
+    "agent_title_state::mutation::CompletionProof::User",
+    "agent_title_state::mutation::CompletionProof::User::0",
+    "agent_title_state::mutation::TitleMutation",
+    "agent_title_state::mutation::TitleOutcome",
+    "agent_title_state::mutation::rules",
+    "agent_title_state::mutation::rules::TitleOutcomeData",
+    "agent_title_state::mutation::rules::TitleOutcomeData::Automatic",
+    "agent_title_state::mutation::rules::TitleOutcomeData::Automatic::0",
+    "agent_title_state::mutation::rules::TitleOutcomeData::User",
+    "agent_title_state::mutation::rules::TitleOutcomeData::User::0",
+    "agent_title_state::mutation::rules::title_settlement_outcome",
+    "agent_title_state::mutation::rules::ClaimFieldValue",
+    "agent_title_state::mutation::rules::ClaimFieldValue::Millis",
+    "agent_title_state::mutation::rules::ClaimFieldValue::Millis::0",
+    "agent_title_state::mutation::rules::ClaimFieldValue::Text",
+    "agent_title_state::mutation::rules::ClaimFieldValue::Text::0",
+    "agent_title_state::mutation::rules::ClaimFields",
+    "agent_title_state::mutation::rules::ClaimFields::acquired_at",
+    "agent_title_state::mutation::rules::ClaimFields::expires_at",
+    "agent_title_state::mutation::rules::ClaimFields::holder",
+    "agent_title_state::mutation::rules::ClaimFields::mode",
+    "agent_title_state::mutation::rules::ClaimFields::token",
+    "agent_title_state::mutation::rules::InitialTitleMetadata",
+    "agent_title_state::mutation::rules::InitialTitleMetadata::set_at",
+    "agent_title_state::mutation::rules::InitialTitleMetadata::source",
+    "agent_title_state::mutation::rules::InitialTitleMetadata::title",
+    "agent_title_state::mutation::rules::LegacyTitleMarker",
+    "agent_title_state::mutation::rules::LegacyTitleMarker::unresolved",
+    "agent_title_state::mutation::rules::LegacyTitleMarker::unresolved_field",
+    "agent_title_state::mutation::rules::LegacyTitleMarker::version",
+    "agent_title_state::mutation::rules::LegacyTitleMarker::version_field",
+    "agent_title_state::mutation::rules::REGENERATION_LEASE",
+    "agent_title_state::mutation::rules::RegenerationLeaseField",
+    "agent_title_state::mutation::rules::RegenerationLeaseField::Document",
+    "agent_title_state::mutation::rules::RegenerationLeaseField::Document::0",
+    "agent_title_state::mutation::rules::RegenerationLeaseField::Empty",
+    "agent_title_state::mutation::rules::RegenerationLeaseField::Malformed",
+    "agent_title_state::mutation::rules::TitleClaimColumns",
+    "agent_title_state::mutation::rules::TitleClaimColumns::acquired",
+    "agent_title_state::mutation::rules::TitleClaimColumns::expires",
+    "agent_title_state::mutation::rules::TitleClaimColumns::holder",
+    "agent_title_state::mutation::rules::TitleClaimColumns::mode",
+    "agent_title_state::mutation::rules::TitleClaimColumns::token",
+    "agent_title_state::mutation::rules::TitleClaimRecord",
+    "agent_title_state::mutation::rules::TitleClaimRecord::Absent",
+    "agent_title_state::mutation::rules::TitleClaimRecord::Claim",
+    "agent_title_state::mutation::rules::TitleClaimRecord::Claim::acquired",
+    "agent_title_state::mutation::rules::TitleClaimRecord::Claim::expires",
+    "agent_title_state::mutation::rules::TitleClaimRecord::Claim::holder",
+    "agent_title_state::mutation::rules::TitleClaimRecord::Claim::mode",
+    "agent_title_state::mutation::rules::TitleClaimRecord::Claim::token",
+    "agent_title_state::mutation::rules::TitleClaimRecord::UserToken",
+    "agent_title_state::mutation::rules::TitleClaimRecord::UserToken::0",
+    "agent_title_state::mutation::rules::TitleCompletionMetadata",
+    "agent_title_state::mutation::rules::TitleCompletionMetadata::set_at",
+    "agent_title_state::mutation::rules::TitleCompletionMetadata::set_at_field",
+    "agent_title_state::mutation::rules::TitleCompletionMetadata::source",
+    "agent_title_state::mutation::rules::TitleCompletionMetadata::source_field",
+    "agent_title_state::mutation::rules::TitleCompletionMetadata::title",
+    "agent_title_state::mutation::rules::TitleCompletionMetadata::title_field",
+    "agent_title_state::mutation::rules::TitleCompletionMetadata::token",
+    "agent_title_state::mutation::rules::TitleCompletionMetadata::token_field",
+    "agent_title_state::mutation::rules::TitleEffectCustody",
+    "agent_title_state::mutation::rules::TitleEffectCustody::Document",
+    "agent_title_state::mutation::rules::TitleEffectCustody::Document::0",
+    "agent_title_state::mutation::rules::TitleEffectCustody::Missing",
+    "agent_title_state::mutation::rules::TitleEffectCustody::Null",
+    "agent_title_state::mutation::rules::TitleEffectCustody::Other",
+    "agent_title_state::mutation::rules::TitleEffectEnvelope",
+    "agent_title_state::mutation::rules::TitleEffectEnvelope::Corrupt",
+    "agent_title_state::mutation::rules::TitleEffectEnvelope::Decode",
+    "agent_title_state::mutation::rules::TitleEffectEnvelope::Decode::0",
+    "agent_title_state::mutation::rules::TitleEffectEnvelope::Legacy",
+    "agent_title_state::mutation::rules::TitleEffectEnvelope::Ready",
+    "agent_title_state::mutation::rules::TitleEffectFloor",
+    "agent_title_state::mutation::rules::TitleEffectFloor::Int32",
+    "agent_title_state::mutation::rules::TitleEffectFloor::Int32::0",
+    "agent_title_state::mutation::rules::TitleEffectFloor::Missing",
+    "agent_title_state::mutation::rules::TitleEffectFloor::Other",
+    "agent_title_state::mutation::rules::TitleEffectWritePlan",
+    "agent_title_state::mutation::rules::TitleEffectWritePlan::custody_field",
+    "agent_title_state::mutation::rules::TitleEffectWritePlan::floor",
+    "agent_title_state::mutation::rules::TitleEffectWritePlan::floor_field",
+    "agent_title_state::mutation::rules::TitleEffectWritePlan::marker",
+    "agent_title_state::mutation::rules::TitleLeaseNamespace",
+    "agent_title_state::mutation::rules::TitleLeaseNamespace::Ordinary",
+    "agent_title_state::mutation::rules::TitleLeaseNamespace::Ordinary::clear",
+    "agent_title_state::mutation::rules::TitleLeaseNamespace::Regeneration",
+    "agent_title_state::mutation::rules::TitleLeaseNamespace::Regeneration::parent",
+    "agent_title_state::mutation::rules::TitleMutationData",
+    "agent_title_state::mutation::rules::TitleMutationData::Automatic",
+    "agent_title_state::mutation::rules::TitleMutationData::Automatic::claim",
+    "agent_title_state::mutation::rules::TitleMutationData::Automatic::set_at",
+    "agent_title_state::mutation::rules::TitleMutationData::Automatic::source",
+    "agent_title_state::mutation::rules::TitleMutationData::Automatic::title",
+    "agent_title_state::mutation::rules::TitleMutationData::User",
+    "agent_title_state::mutation::rules::TitleMutationData::User::id",
+    "agent_title_state::mutation::rules::TitleMutationData::User::operation_token",
+    "agent_title_state::mutation::rules::TitleMutationData::User::set_at",
+    "agent_title_state::mutation::rules::TitleMutationData::User::title",
+    "agent_title_state::mutation::rules::TitleMutationData::completion_fields",
+    "agent_title_state::mutation::rules::TitleMutationData::id",
+    "agent_title_state::mutation::rules::TitleMutationData::proof",
+    "agent_title_state::mutation::rules::TitleMutationData::set_at",
+    "agent_title_state::mutation::rules::TitleMutationData::settled",
+    "agent_title_state::mutation::rules::TitleMutationData::source",
+    "agent_title_state::mutation::rules::TitleMutationData::success_outcome",
+    "agent_title_state::mutation::rules::TitleMutationData::title",
+    "agent_title_state::mutation::rules::TitleMutationView",
+    "agent_title_state::mutation::rules::TitleMutationView::Automatic",
+    "agent_title_state::mutation::rules::TitleMutationView::Automatic::claim",
+    "agent_title_state::mutation::rules::TitleMutationView::Automatic::set_at",
+    "agent_title_state::mutation::rules::TitleMutationView::Automatic::source",
+    "agent_title_state::mutation::rules::TitleMutationView::Automatic::title",
+    "agent_title_state::mutation::rules::TitleMutationView::User",
+    "agent_title_state::mutation::rules::TitleMutationView::User::id",
+    "agent_title_state::mutation::rules::TitleMutationView::User::operation_token",
+    "agent_title_state::mutation::rules::TitleMutationView::User::set_at",
+    "agent_title_state::mutation::rules::TitleMutationView::User::title",
+    "agent_title_state::mutation::rules::TitleOptionalColumn",
+    "agent_title_state::mutation::rules::TitleOptionalColumn::Absent",
+    "agent_title_state::mutation::rules::TitleOptionalColumn::Malformed",
+    "agent_title_state::mutation::rules::TitleOptionalColumn::Value",
+    "agent_title_state::mutation::rules::TitleOptionalColumn::Value::0",
+    "agent_title_state::mutation::rules::TitleOptionalText",
+    "agent_title_state::mutation::rules::TitleOptionalText::Null",
+    "agent_title_state::mutation::rules::TitleOptionalText::Text",
+    "agent_title_state::mutation::rules::TitleOptionalText::Text::0",
+    "agent_title_state::mutation::rules::initial_title_metadata",
+    "agent_title_state::mutation::rules::retained_title_fields",
+    "agent_title_state::mutation::rules::title_claim_columns",
+    "agent_title_state::mutation::rules::title_claim_field_names",
+    "agent_title_state::mutation::rules::title_claim_field_order",
+    "agent_title_state::mutation::rules::title_claim_identity_parts",
+    "agent_title_state::mutation::rules::title_claim_millis",
+    "agent_title_state::mutation::rules::title_claim_mode_name",
+    "agent_title_state::mutation::rules::title_claim_write_plan",
+    "agent_title_state::mutation::rules::title_completed_claim_matches",
+    "agent_title_state::mutation::rules::title_completion_metadata",
+    "agent_title_state::mutation::rules::title_completion_settled",
+    "agent_title_state::mutation::rules::title_effect_binding",
+    "agent_title_state::mutation::rules::title_effect_bytes",
+    "agent_title_state::mutation::rules::title_effect_envelope",
+    "agent_title_state::mutation::rules::title_effect_legacy_marker",
+    "agent_title_state::mutation::rules::title_effect_write_plan",
+    "agent_title_state::mutation::rules::title_lease_namespace",
+    "agent_title_state::mutation::rules::title_mutation_source",
+    "agent_title_state::mutation::rules::title_mutation_success",
+    "agent_title_state::mutation::rules::title_mutation_view",
+    "agent_title_state::mutation::rules::title_optional_column",
+    "agent_title_state::mutation::rules::title_attempt_recorded",
+    "agent_title_state::mutation::rules::title_optional_text",
+    "agent_title_state::mutation::rules::title_regeneration_envelope",
+    "agent_title_state::mutation::rules::title_regeneration_read",
+    "agent_title_state::mutation::rules::title_request_identity",
+    "agent_title_state::mutation::rules::title_retry_metadata",
+    "agent_title_state::mutation::rules::title_stored_claim_mode",
+    "agent_title_state::mutation::rules::ClaimIdentity",
+    "agent_title_state::mutation::rules::ClaimIdentity::acquired_ms",
+    "agent_title_state::mutation::rules::ClaimIdentity::expires_ms",
+    "agent_title_state::mutation::rules::ClaimIdentity::holder",
+    "agent_title_state::mutation::rules::ClaimIdentity::mode",
+    "agent_title_state::mutation::rules::ClaimIdentity::token",
+    "agent_title_state::mutation::rules::ClaimMode",
+    "agent_title_state::mutation::rules::ClaimMode::FallbackOnly",
+    "agent_title_state::mutation::rules::ClaimMode::Generate",
+    "agent_title_state::mutation::rules::Effect",
+    "agent_title_state::mutation::rules::Effect::Accepted",
+    "agent_title_state::mutation::rules::Effect::Accepted::0",
+    "agent_title_state::mutation::rules::Effect::Legacy",
+    "agent_title_state::mutation::rules::Effect::Ready",
+    "agent_title_state::mutation::rules::Effect::Unresolved",
+    "agent_title_state::mutation::rules::Mutation",
+    "agent_title_state::mutation::rules::Mutation::Automatic",
+    "agent_title_state::mutation::rules::Mutation::Automatic::completion",
+    "agent_title_state::mutation::rules::Mutation::Automatic::effect",
+    "agent_title_state::mutation::rules::Mutation::Automatic::lease",
+    "agent_title_state::mutation::rules::Mutation::Automatic::proposed",
+    "agent_title_state::mutation::rules::Mutation::Automatic::requested",
+    "agent_title_state::mutation::rules::Mutation::Automatic::source",
+    "agent_title_state::mutation::rules::Mutation::User",
+    "agent_title_state::mutation::rules::Settlement",
+    "agent_title_state::mutation::rules::Settlement::AlreadySet",
+    "agent_title_state::mutation::rules::Settlement::Automatic",
+    "agent_title_state::mutation::rules::Settlement::Automatic::0",
+    "agent_title_state::mutation::rules::Settlement::Proceed",
+    "agent_title_state::mutation::rules::Source",
+    "agent_title_state::mutation::rules::Source::Fallback",
+    "agent_title_state::mutation::rules::Source::Generated",
+    "agent_title_state::mutation::rules::Source::User",
+    "agent_title_state::mutation::rules::TitleProjection",
+    "agent_title_state::mutation::rules::TitleProjection::Missing",
+    "agent_title_state::mutation::rules::TitleProjection::Null",
+    "agent_title_state::mutation::rules::TitleProjection::Other",
+    "agent_title_state::mutation::rules::TitleProjection::Text",
+    "agent_title_state::mutation::rules::TitleProjection::Text::0",
+    "agent_title_state::mutation::rules::TitleRetryCoordinates",
+    "agent_title_state::mutation::rules::TitleRetryCoordinates::attempts",
+    "agent_title_state::mutation::rules::TitleRetryCoordinates::next_at",
+    "agent_title_state::mutation::rules::TitleRetryCoordinates::settled",
+    "agent_title_state::mutation::rules::claim_identity",
+    "agent_title_state::mutation::rules::settlement",
+    "agent_title_state::mutation::rules::stored_title_authorized",
+    "agent_title_state::mutation::rules::title_attempted_lease",
+    "agent_title_state::mutation::rules::title_empty_metadata",
+    "agent_title_state::mutation::rules::title_projection_matches",
+    "agent_title_state::mutation::rules::title_set_at",
+    "agent_title_state::mutation::rules::title_stored_source",
+    "agent_title_state::mutation::rules::title_user_token",
+    "agent_title_state::preserve_title_fields",
+    "agent_title_state::read_title_state",
+    "agent_title_state::record_title_value",
+    "agent_title_state::user_completion_fields",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Find admitted turns that stay quiet, within one proof budget and one scheduling lease."
+items = [
+    "stale_turns",
+    "stale_turns::ScanError",
+    "stale_turns::ScanError::Evidence",
+    "stale_turns::ScanError::Evidence::0",
+    "stale_turns::ScanError::Invalid",
+    "stale_turns::ScanError::Mongo",
+    "stale_turns::ScanError::Mongo::0",
+    "stale_turns::ScanError::ProofBudget",
+    "stale_turns::ScanError::outcome",
+    "stale_turns::positive",
+    "stale_turns::progress",
+    "stale_turns::progress::MAX_ROWS",
+    "stale_turns::progress::Progress",
+    "stale_turns::progress::Progress::finish",
+    "stale_turns::progress::Progress::new",
+    "stale_turns::progress::Progress::observe",
+    "stale_turns::progress::projection",
+    "stale_turns::proof_budget",
+    "stale_turns::proof_budget::ProofBudget",
+    "stale_turns::proof_budget::ProofBudget::charge",
+    "stale_turns::proof_budget::ProofBudget::charge_row",
+    "stale_turns::proof_budget::ProofBudget::projection",
+    "stale_turns::proof_budget::ProofBudget::remaining",
+    "stale_turns::proof_budget::ProofBudget::take_row",
+    "stale_turns::proof_budget::ProofBudget::with_writer",
+    "stale_turns::proof_budget::find_with_proof_budget",
+    "stale_turns::rules",
+    "stale_turns::rules::BudgetCharge",
+    "stale_turns::rules::BudgetCharge::Covered",
+    "stale_turns::rules::BudgetCharge::Covered::left",
+    "stale_turns::rules::BudgetCharge::Exhausted",
+    "stale_turns::rules::BudgetCharge::Exhausted::left",
+    "stale_turns::rules::BudgetCharge::Invalid",
+    "stale_turns::rules::BudgetRow",
+    "stale_turns::rules::BudgetRow::Evidence",
+    "stale_turns::rules::BudgetRow::Evidence::0",
+    "stale_turns::rules::BudgetRow::Oversized",
+    "stale_turns::rules::BudgetRow::Oversized::left",
+    "stale_turns::rules::Lane",
+    "stale_turns::rules::Lane::InProgress",
+    "stale_turns::rules::Lane::WaitingAction",
+    "stale_turns::rules::LanePage",
+    "stale_turns::rules::LanePage::after",
+    "stale_turns::rules::LanePage::limit",
+    "stale_turns::rules::LanePage::status",
+    "stale_turns::rules::OwnedAfter",
+    "stale_turns::rules::OwnedAfter::later_agent",
+    "stale_turns::rules::OwnedAfter::later_order",
+    "stale_turns::rules::OwnedAfter::same_agent",
+    "stale_turns::rules::OwnedPage",
+    "stale_turns::rules::OwnedPage::after",
+    "stale_turns::rules::OwnedPage::limit",
+    "stale_turns::rules::OwnedPage::status",
+    "stale_turns::rules::OwnedStep",
+    "stale_turns::rules::OwnedStep::After",
+    "stale_turns::rules::OwnedStep::After::row",
+    "stale_turns::rules::OwnedStep::Restart",
+    "stale_turns::rules::OwnedStep::Stay",
+    "stale_turns::rules::OwnedWraps",
+    "stale_turns::rules::OwnedWraps::complete",
+    "stale_turns::rules::OwnedWraps::in_progress",
+    "stale_turns::rules::OwnedWraps::waiting_action",
+    "stale_turns::rules::PAGE_ROWS",
+    "stale_turns::rules::PointRead",
+    "stale_turns::rules::PointRead::snapshot",
+    "stale_turns::rules::PointRead::transfer",
+    "stale_turns::rules::PointRow",
+    "stale_turns::rules::PointRow::Charged",
+    "stale_turns::rules::PointRow::Charged::0",
+    "stale_turns::rules::PointRow::Charged::1",
+    "stale_turns::rules::PointRow::Missing",
+    "stale_turns::rules::PointRow::Plain",
+    "stale_turns::rules::PointRow::Plain::0",
+    "stale_turns::rules::ProgressHold",
+    "stale_turns::rules::ProgressHold::CanonicalResult",
+    "stale_turns::rules::ProgressHold::ClockMismatch",
+    "stale_turns::rules::ProgressHold::HistoryUnavailable",
+    "stale_turns::rules::ProgressHold::IdentityChanged",
+    "stale_turns::rules::ProgressHold::OutputGap",
+    "stale_turns::rules::ProgressHold::ToolActive",
+    "stale_turns::rules::ProgressRow",
+    "stale_turns::rules::ProgressRow::at",
+    "stale_turns::rules::ProgressRow::call",
+    "stale_turns::rules::ProgressRow::kind",
+    "stale_turns::rules::ProgressRow::origin",
+    "stale_turns::rules::ProgressRow::seq",
+    "stale_turns::rules::ProgressRow::status",
+    "stale_turns::rules::ProgressRow::turn",
+    "stale_turns::rules::ProgressState",
+    "stale_turns::rules::ProgressState::hold",
+    "stale_turns::rules::ProgressState::latest_at",
+    "stale_turns::rules::ProgressState::next",
+    "stale_turns::rules::ProgressState::turn",
+    "stale_turns::rules::ProgressText",
+    "stale_turns::rules::ProgressText::Approval",
+    "stale_turns::rules::ProgressText::At",
+    "stale_turns::rules::ProgressText::Call",
+    "stale_turns::rules::ProgressText::Kind",
+    "stale_turns::rules::ProgressText::Origin",
+    "stale_turns::rules::ProgressText::Status",
+    "stale_turns::rules::ScanClaim",
+    "stale_turns::rules::ScanClaim::Held",
+    "stale_turns::rules::ScanClaim::Invalid",
+    "stale_turns::rules::ScanClaim::Other",
+    "stale_turns::rules::ScanFailure",
+    "stale_turns::rules::ScanFailure::Database",
+    "stale_turns::rules::ScanFailure::Evidence",
+    "stale_turns::rules::ScanFailure::Invalid",
+    "stale_turns::rules::ScanFailure::ProofBudget",
+    "stale_turns::rules::ScanLease",
+    "stale_turns::rules::ScanLease::keep",
+    "stale_turns::rules::ScanLease::milliseconds",
+    "stale_turns::rules::ScanLease::take",
+    "stale_turns::rules::ScanMove",
+    "stale_turns::rules::ScanMove::after",
+    "stale_turns::rules::ScanMove::lane",
+    "stale_turns::rules::ScanMove::wrapped",
+    "stale_turns::rules::TextGate",
+    "stale_turns::rules::TextGate::max_bytes",
+    "stale_turns::rules::TextGate::path",
+    "stale_turns::rules::TextGate::same",
+    "stale_turns::rules::TextGate::size",
+    "stale_turns::rules::TextGate::text",
+    "stale_turns::rules::TextGate::type_of",
+    "stale_turns::rules::TextGate::within",
+    "stale_turns::rules::ToolChange",
+    "stale_turns::rules::ToolChange::Finish",
+    "stale_turns::rules::ToolChange::Finish::0",
+    "stale_turns::rules::ToolChange::Keep",
+    "stale_turns::rules::ToolChange::Start",
+    "stale_turns::rules::ToolChange::Start::0",
+    "stale_turns::rules::TransferPlan",
+    "stale_turns::rules::TransferPlan::cap",
+    "stale_turns::rules::TransferPlan::oversized",
+    "stale_turns::rules::TransferPlan::row",
+    "stale_turns::rules::TransferPlan::size",
+    "stale_turns::rules::TransferPlan::within",
+    "stale_turns::rules::budget_charge",
+    "stale_turns::rules::budget_row",
+    "stale_turns::rules::budget_transfer_cap",
+    "stale_turns::rules::lane_page",
+    "stale_turns::rules::lane_status",
+    "stale_turns::rules::last_page",
+    "stale_turns::rules::other_lane",
+    "stale_turns::rules::owned_after",
+    "stale_turns::rules::owned_page",
+    "stale_turns::rules::owned_step",
+    "stale_turns::rules::owned_wraps",
+    "stale_turns::rules::point_read",
+    "stale_turns::rules::point_row",
+    "stale_turns::rules::positive_number",
+    "stale_turns::rules::progress_hold_name",
+    "stale_turns::rules::progress_quiet",
+    "stale_turns::rules::progress_start",
+    "stale_turns::rules::progress_step",
+    "stale_turns::rules::progress_text",
+    "stale_turns::rules::scan_claim",
+    "stale_turns::rules::scan_failure_name",
+    "stale_turns::rules::scan_lease",
+    "stale_turns::rules::scan_move",
+    "stale_turns::rules::stored_lane",
+    "stale_turns::rules::transfer_plan",
+    "stale_turns::scan",
+    "stale_turns::scan::Lease",
+    "stale_turns::scan::Lease::now",
+    "stale_turns::scan::Lease::position",
+    "stale_turns::scan::OwnedPosition",
+    "stale_turns::scan::OwnedPosition::advance",
+    "stale_turns::scan::OwnedPosition::next_lane",
+    "stale_turns::scan::Page",
+    "stale_turns::scan::Page::eof",
+    "stale_turns::scan::Page::rows",
+    "stale_turns::scan::Position",
+    "stale_turns::scan::Position::after",
+    "stale_turns::scan::Position::lane",
+    "stale_turns::scan::Position::wrapped_at",
+    "stale_turns::scan::QUERY_DEADLINE",
+    "stale_turns::scan::ScanStore",
+    "stale_turns::scan::ScanStore::advance",
+    "stale_turns::scan::ScanStore::agent_commands",
+    "stale_turns::scan::ScanStore::claim",
+    "stale_turns::scan::ScanStore::document_schema_version",
+    "stale_turns::scan::ScanStore::owned_page",
+    "stale_turns::scan::ScanStore::page",
+    "stale_turns::scan::ScanStore::state",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Keep the receipt of a Stop and settle its Agent only for the exact operation, parents and runtime."
+items = [
+    "sandbox_transactions::stop_receipt_rules",
+    "sandbox_transactions::stop_receipt_rules::StopOperation",
+    "sandbox_transactions::stop_receipt_rules::StopOperation::kind",
+    "sandbox_transactions::stop_receipt_rules::StopOperation::phase",
+    "sandbox_transactions::stop_receipt_rules::StoppedRuntime",
+    "sandbox_transactions::stop_receipt_rules::StoppedRuntime::generation",
+    "sandbox_transactions::stop_receipt_rules::StoppedRuntime::boot",
+    "sandbox_transactions::stop_receipt_rules::StoppedRuntime::home",
+    "sandbox_transactions::stop_receipt_rules::StopParentRevisions",
+    "sandbox_transactions::stop_receipt_rules::StopParentRevisions::sandbox",
+    "sandbox_transactions::stop_receipt_rules::StopParentRevisions::workspace",
+    "sandbox_transactions::stop_receipt_rules::StopParentRevisions::worktree",
+    "sandbox_transactions::stop_receipt_rules::stop_receipt_kept",
+    "sandbox_transactions::stop_receipt_rules::stop_answered",
+    "sandbox_transactions::stop_receipt_rules::stop_parents_kept",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Finish a Restart only on its guarded parents, its checkout and its retained runtime."
+items = [
+    "restart_ready_finish",
+    "restart_ready_finish::restart_parents_hold",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Publish a failed startup only for its claimed Agent and pinned parents."
+items = [
+    "agent_log_segments::startup_failure_rules",
+    "agent_log_segments::startup_failure_rules::FailureCustody",
+    "agent_log_segments::startup_failure_rules::FailureCustody::Superseded",
+    "agent_log_segments::startup_failure_rules::FailureCustody::PinParents",
+    "agent_log_segments::startup_failure_rules::FailureCustody::Held",
+    "agent_log_segments::startup_failure_rules::failure_custody",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Claim, reserve and reconcile a stored Agent command only under its own custody."
+items = [
+    "agent_commands::command_custody_rules",
+    "agent_commands::command_custody_rules::LaunchReservation",
+    "agent_commands::command_custody_rules::LaunchReservation::launch_guard",
+    "agent_commands::command_custody_rules::LaunchReservation::control_guard",
+    "agent_commands::command_custody_rules::LaunchReservation::queued_target",
+    "agent_commands::command_custody_rules::LaunchReservation::replacement",
+    "agent_commands::command_custody_rules::LaunchReservation::requested",
+    "agent_commands::command_custody_rules::LaunchReservation::interrupt",
+    "agent_commands::command_custody_rules::interrupt_claimed",
+    "agent_commands::command_custody_rules::launch_reservation_admitted",
+    "agent_commands::command_custody_rules::reconciliation_unchanged",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Accept a removed checkout only with the complete evidence of its own startup."
+items = [
+    "delete_publication::removed_checkout",
+    "delete_publication::removed_checkout::RemovedCheckout",
+    "delete_publication::removed_checkout::RemovedCheckout::agent",
+    "delete_publication::removed_checkout::RemovedCheckout::created_at",
+    "delete_publication::removed_checkout::RemovedCheckout::operation",
+    "delete_publication::removed_checkout::RemovedCheckout::key",
+    "delete_publication::removed_checkout::RemovedCheckout::original_branch",
+    "delete_publication::removed_checkout::RemovedCheckout::opened_branch",
+    "delete_publication::removed_checkout::RemovedCheckout::branch",
+    "delete_publication::removed_checkout::RemovedCheckout::base_commit",
+    "delete_publication::removed_checkout::RemovedCheckout::identity",
+    "delete_publication::removed_checkout::StartupReceipt",
+    "delete_publication::removed_checkout::StartupReceipt::operation",
+    "delete_publication::removed_checkout::StartupReceipt::fence",
+    "delete_publication::removed_checkout::StartupReceipt::provenance_fence",
+    "delete_publication::removed_checkout::StartupReceipt::created_at",
+    "delete_publication::removed_checkout::StartupReceipt::request",
+    "delete_publication::removed_checkout::StartupReceipt::kept_open",
+    "delete_publication::removed_checkout::OpenedProcess",
+    "delete_publication::removed_checkout::OpenedProcess::agent",
+    "delete_publication::removed_checkout::OpenedProcess::key",
+    "delete_publication::removed_checkout::OpenedProcess::path",
+    "delete_publication::removed_checkout::OpenedProcess::branch",
+    "delete_publication::removed_checkout::OpenedProcess::base_commit",
+    "delete_publication::removed_checkout::OpenedProcess::request",
+    "delete_publication::removed_checkout::OpenedProcess::conversation",
+    "delete_publication::removed_checkout::OpenedProcess::generation",
+    "delete_publication::removed_checkout::OpeningEntry",
+    "delete_publication::removed_checkout::OpeningEntry::agent",
+    "delete_publication::removed_checkout::OpeningEntry::opened",
+    "delete_publication::removed_checkout::CheckoutStage",
+    "delete_publication::removed_checkout::CheckoutStage::status",
+    "delete_publication::removed_checkout::CheckoutStage::branch",
+    "delete_publication::removed_checkout::CheckoutStage::base_commit",
+    "delete_publication::removed_checkout::CheckoutStage::identity",
+    "delete_publication::removed_checkout::removed_checkout_opened",
+]
+
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify joined decisions on exact retained evidence."
+items = [
+    "sandbox_custody_validation",
+    "current_publication_binding",
+    "retained_log_validation",
+    "sandbox_custody_validation::allows_decoded_agent_purge",
+    "sandbox_custody_validation::allows_retained_revive_credential",
+    "current_publication_binding::current_publication_binding",
+    "retained_log_validation::retained_publication_record",
+    "retained_log_validation::retained_admission_record",
+    "sandbox_custody_validation::ReviveCredentialCheck",
+    "sandbox_custody_validation::ReviveCredentialCheck::SourceIdentity",
+    "sandbox_custody_validation::ReviveCredentialCheck::AuthorityIdentity",
+    "sandbox_custody_validation::ReviveCredentialCheck::SourceMaterial",
+    "sandbox_custody_validation::ReviveCredentialCheck::Connection",
+    "sandbox_custody_validation::ReviveCredentialCheck::NextAuthority",
+    "retained_log_validation::PublicationRecordChecks",
+    "retained_log_validation::PublicationRecordChecks::version",
+    "retained_log_validation::PublicationRecordChecks::agent_digest",
+    "retained_log_validation::PublicationRecordChecks::incarnation",
+    "retained_log_validation::PublicationRecordChecks::agent",
+    "retained_log_validation::PublicationRecordChecks::key",
+    "retained_log_validation::PublicationRecordChecks::appended_at",
+    "retained_log_validation::PublicationRecordChecks::fingerprint",
+    "retained_log_validation::PublicationRecordChecks::result_digest",
+    "retained_log_validation::PublicationRecordChecks::coordinates",
+    "retained_log_validation::PublicationRecordChecks::previous_seal",
+]
+
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Join exact Agent tool Open admission, runtime custody, and restart settlement."
+items = [
+    "agent_tool_open_admission",
+    "agent_tool_open_admission::OpenQualification",
+    "agent_tool_open_admission::OpenQualification::lineage_valid",
+    "agent_tool_open_admission::OpenQualification::stop_requested",
+    "agent_tool_open_admission::OpenQualification::workspace_status",
+    "agent_tool_open_admission::OpenQualification::sandbox_status",
+    "agent_tool_open_admission::OpenQualification::originating_fence",
+    "agent_tool_open_admission::OpenQualification::write_fence",
+    "agent_tool_open_admission::OpenQualification::effect_id",
+    "agent_tool_open_admission::OpenQualification::request_digest",
+    "agent_tool_open_admission::ObservedOpenRuntime",
+    "agent_tool_open_admission::ObservedOpenRuntime::sandbox",
+    "agent_tool_open_admission::ObservedOpenRuntime::generation",
+    "agent_tool_open_admission::ObservedOpenRuntime::boot",
+    "agent_tool_open_admission::tool_open_options_match",
+    "agent_tool_open_admission::tool_open_is_published",
+    "agent_tool_open_admission::tool_open_agent_qualified",
+    "agent_tool_open_admission::tool_open_runtime_matches",
+    "agent_tool_open_admission::tool_open_restart_settled",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the original checkpoint and retained prefix before reading a publication receipt."
+items = [
+    "checkpoint_publication_replay",
+    "checkpoint_publication_replay::CheckpointReplay",
+    "checkpoint_publication_replay::CheckpointReplay::Publication",
+    "checkpoint_publication_replay::CheckpointReplay::Capacity",
+    "checkpoint_publication_replay::CheckpointReplay::Capacity::publication_checked",
+    "checkpoint_publication_replay::CheckpointReplayAction",
+    "checkpoint_publication_replay::CheckpointReplayAction::Refuse",
+    "checkpoint_publication_replay::CheckpointReplayAction::ReadReceipt",
+    "checkpoint_publication_replay::CheckpointReplayAction::Qualified",
+    "checkpoint_publication_replay::checkpoint_replay_action",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Join original Tool Open identity, live start and retained settlement authority."
+items = [
+    "agent_tool_attachment_admission",
+    "agent_tool_attachment_admission::InitialOpenAttachment",
+    "agent_tool_attachment_admission::InitialOpenAttachment::incarnation",
+    "agent_tool_attachment_admission::InitialOpenAttachment::status",
+    "agent_tool_attachment_admission::InitialOpenAttachment::operation",
+    "agent_tool_attachment_admission::tool_initial_attachment",
+    "agent_tool_attachment_admission::tool_live_attachment",
+    "agent_tool_attachment_admission::tool_retained_attachment",
+]

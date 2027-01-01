@@ -1,0 +1,7 @@
+--- a/src/auth_rules.rs
++++ b/src/auth_rules.rs
+@@ -76,3 +76,3 @@
+ pub fn should_fetch_account(fetched: bool) -> bool {
+-    !fetched
++    fetched
+ }

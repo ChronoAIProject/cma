@@ -1,0 +1,7 @@
+--- a/src/released_runtime.rs
++++ b/src/released_runtime.rs
+@@ -102,3 +102,3 @@
+     ReleasedRuntime {
+-        revision: 0,
++        revision: 1,
+         agent,

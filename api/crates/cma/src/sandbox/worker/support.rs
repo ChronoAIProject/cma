@@ -96,7 +96,7 @@ impl SandboxWorker {
             .store
             .save_sandbox(expected_revision, sandbox)
             .await?;
-        super::fenced_timeout::native_retry_published(native_retry);
+        cma_operation_runner::fenced_timeout::native_retry_published(native_retry);
         if let Some(telemetry) = telemetry {
             telemetry.published();
         }
@@ -230,6 +230,11 @@ impl WorkerFailure {
 
 pub(super) fn credential_failure(error: CredentialError) -> WorkerFailure {
     match error {
+        CredentialError::RenewalApprovalRequired => WorkerFailure::new(
+            "credential_renewal_approval_required",
+            "Sandbox service access needs owner approval",
+            false,
+        ),
         CredentialError::OwnerReauthorization { .. } => WorkerFailure::new(
             "owner_reauthorization_required",
             "verified owner reauthorization is required",
@@ -244,7 +249,7 @@ pub(super) fn credential_failure(error: CredentialError) -> WorkerFailure {
         CredentialError::ServiceNotGranted(service) => {
             WorkerFailure::service_not_granted(service.as_str())
         }
-        CredentialError::Unavailable(_) => {
+        CredentialError::Unavailable(_) | CredentialError::RenewalAuthorityUnavailable => {
             WorkerFailure::retryable("credential dependency unavailable")
         }
         CredentialError::Security(_) => {

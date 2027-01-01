@@ -22,6 +22,7 @@ mod acp_credit_failure_tests;
 mod acp_handshake;
 #[path = "acp_inbound_caller.rs"]
 mod acp_inbound;
+mod acp_loaded_choices;
 #[path = "observation_bridge.rs"]
 mod acp_observations;
 #[path = "acp_port_open_completion.rs"]

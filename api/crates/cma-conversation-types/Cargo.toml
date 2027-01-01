@@ -23,6 +23,97 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Carry retained admission receipts and parent-bound external event provenance."
+items = [
+    "sandbox::agent_io::AdmissionReceipt",
+    "sandbox::agent_io::AdmissionReceipt::admitted_at",
+    "sandbox::agent_io::AdmissionReceipt::agent_order",
+    "sandbox::agent_io::AdmissionReceipt::envelope",
+    "sandbox::agent_io::AdmissionReceipt::event_cursor",
+    "sandbox::agent_io::AdmissionReceipt::response_id",
+    "sandbox::agent_io::AgentActor",
+    "sandbox::agent_io::AgentCommandEnvelope",
+    "sandbox::agent_io::AgentCommandEnvelope::actor",
+    "sandbox::agent_io::AgentCommandEnvelope::agent_id",
+    "sandbox::agent_io::AgentCommandEnvelope::authorization",
+    "sandbox::agent_io::AgentCommandEnvelope::command",
+    "sandbox::agent_io::AgentCommandEnvelope::command_id",
+    "sandbox::agent_io::AgentCommandEnvelope::continuation",
+    "sandbox::agent_io::AgentCommandEnvelope::correlation_id",
+    "sandbox::agent_io::AgentCommandEnvelope::external_event_key",
+    "sandbox::agent_io::AgentCommandEnvelope::guild_launch_grant",
+    "sandbox::agent_io::AgentCommandEnvelope::has_guild_launch_authority",
+    "sandbox::agent_io::AgentCommandEnvelope::has_startup_command_authority",
+    "sandbox::agent_io::AgentCommandEnvelope::is_first_message",
+    "sandbox::agent_io::AgentCommandEnvelope::is_interactive_followup",
+    "sandbox::agent_io::AgentCommandEnvelope::is_ordinary_append",
+    "sandbox::agent_io::AgentCommandEnvelope::owner",
+    "sandbox::agent_io::AgentCommandEnvelope::request_fingerprint",
+    "sandbox::agent_io::AgentCommandEnvelope::response_metadata",
+    "sandbox::agent_io::AgentCommandEnvelope::schema_version",
+    "sandbox::agent_io::AgentCommandEnvelope::source",
+    "sandbox::agent_io::AgentCommandEnvelope::startup_command_operation",
+    "sandbox::agent_io::AgentOwner",
+    "sandbox::agent_io::ExternalEventContinuation",
+    "sandbox::agent_io::ExternalEventContinuation::artifact_id",
+    "sandbox::agent_io::ExternalEventContinuation::binding_generation",
+    "sandbox::agent_io::ExternalEventContinuation::key",
+    "sandbox::agent_io::ExternalEventContinuation::parent_command_id",
+    "sandbox::agent_io::ExternalEventContinuation::parent_fingerprint",
+    "sandbox::agent_io::ExternalEventContinuation::parent_response_id",
+    "sandbox::agent_io::ExternalEventContinuation::source_expires_at",
+    "sandbox::agent_io::ExternalEventContinuation::source_generation",
+    "sandbox::agent_io::ExternalEventContinuation::source_proof",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define the retained Agent input and task request values."
+items = [
+    "sandbox::agent_io::AgentCommand",
+    "sandbox::agent_io::AgentCommand::AnswerApproval",
+    "sandbox::agent_io::AgentCommand::AnswerApproval::approval_id",
+    "sandbox::agent_io::AgentCommand::AnswerApproval::decision",
+    "sandbox::agent_io::AgentCommand::Interrupt",
+    "sandbox::agent_io::AgentCommand::Message",
+    "sandbox::agent_io::AgentCommand::Message::input",
+    "sandbox::agent_io::AgentCommand::Message::metadata",
+    "sandbox::agent_io::AgentCommand::Message::order",
+    "sandbox::agent_io::AgentCommand::Steer",
+    "sandbox::agent_io::AgentCommand::Steer::input",
+    "sandbox::agent_io::AgentCommand::external_event",
+    "sandbox::agent_io::AgentCommand::external_event_mut",
+    "sandbox::agent_io::AgentCommand::kind",
+    "sandbox::agent_io::AgentCommand::message",
+    "sandbox::agent_io::AgentCommand::task_acceptance",
+    "sandbox::agent_io::AgentInput",
+    "sandbox::agent_io::AgentInput::content",
+    "sandbox::agent_io::AgentInput::external_event",
+    "sandbox::agent_io::AgentInput::task_acceptance",
+    "sandbox::agent_io::AgentInput::text",
+    "sandbox::task_acceptance",
+    "sandbox::task_acceptance::TaskAcceptanceAction",
+    "sandbox::task_acceptance::TaskAcceptanceAction::Declare",
+    "sandbox::task_acceptance::TaskAcceptanceAction::Declare::requirements",
+    "sandbox::task_acceptance::TaskAcceptanceAction::Retry",
+    "sandbox::task_acceptance::TaskAcceptanceAction::Retry::after_turn_sequence",
+    "sandbox::task_acceptance::TaskAcceptanceAction::Retry::task_id",
+    "sandbox::task_acceptance::TaskAcceptanceIntent",
+    "sandbox::task_acceptance::TaskAcceptanceIntent::action",
+    "sandbox::task_acceptance::TaskAcceptanceIntent::version",
+    "sandbox::task_acceptance::TaskRequirement",
+    "sandbox::task_acceptance::TaskRequirement::evidence",
+    "sandbox::task_acceptance::TaskRequirement::id",
+    "sandbox::task_acceptance::TaskRequirement::required",
+    "sandbox::task_acceptance::TaskRequirementEvidence",
+    "sandbox::task_acceptance::TaskRequirementEvidence::Deliverable",
+    "sandbox::task_acceptance::TaskRequirementEvidence::Deliverable::resource",
+    "sandbox::task_acceptance::TaskRequirementEvidence::PlanStep",
+    "sandbox::task_acceptance::TaskRequirementEvidence::PlanStep::title",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Define conversation values and validate their inputs. Render external event references for runtime prompts."
 items = [
     "ConversationValueError", "ConversationValueError::InvalidRequest",
@@ -32,7 +123,7 @@ items = [
     "sandbox::AgentOperationKind", "sandbox::AgentOperationKind::AnswerApproval",
     "sandbox::AgentOperationKind::Interrupt", "sandbox::AgentOperationKind::RefreshContext",
     "sandbox::AgentOperationKind::SendMessage", "sandbox::AgentOperationKind::Steer",
-    "sandbox::AgentOperationKind::UpdateSettings", "sandbox::agent_io",
+    "sandbox::AgentOperationKind::UpdateSettings", "sandbox::AgentOperationKind::wire_tag", "sandbox::agent_io",
     "sandbox::agent_io::AgentAttachmentReference",
     "sandbox::agent_io::AgentAttachmentReference::id",
     "sandbox::agent_io::AgentAttachmentReference::media_type",
@@ -41,10 +132,14 @@ items = [
     "sandbox::agent_io::AgentAuthorizationRevision",
     "sandbox::agent_io::AgentAuthorizationRevision::authority_id",
     "sandbox::agent_io::AgentAuthorizationRevision::grant_revision",
+    "sandbox::agent_io::AgentAuthorizationRevision::guild_launch_grant",
+    "sandbox::agent_io::AgentAuthorizationRevision::has_guild_launch_authority",
+    "sandbox::agent_io::AgentAuthorizationRevision::has_startup_command_authority",
     "sandbox::agent_io::AgentAuthorizationRevision::idempotency_scope",
     "sandbox::agent_io::AgentAuthorizationRevision::policy_revision",
     "sandbox::agent_io::AgentAuthorizationRevision::replay_principal",
     "sandbox::agent_io::AgentAuthorizationRevision::scope_digest",
+    "sandbox::agent_io::AgentAuthorizationRevision::startup_command_operation",
     "sandbox::agent_io::AgentAuthorizationRevision::valid_replay_principal",
     "sandbox::agent_io::AgentCommandSource", "sandbox::agent_io::AgentCommandSource::kind",
     "sandbox::agent_io::AgentCommandSource::reference", "sandbox::agent_io::AgentContent",
@@ -87,7 +182,8 @@ items = [
     "sandbox::agent_io::GUILD_LAUNCH_AUTHORITY_PREFIX",
     "sandbox::agent_io::MAX_EXTERNAL_EVENT_BYTES",
     "sandbox::agent_io::STARTUP_COMMAND_AUTHORITY_PREFIX",
-    "sandbox::agent_io::external_event_key", "sandbox::answer_deliverables",
+    "sandbox::agent_io::external_event_key", "sandbox::agent_io::is_first_message",
+    "sandbox::answer_deliverables",
     "sandbox::answer_deliverables::DeliverableResource",
     "sandbox::answer_deliverables::DeliverableResource::AgentArtifact",
     "sandbox::answer_deliverables::DeliverableResource::AgentArtifact::id",
@@ -108,8 +204,8 @@ text = "Admit an operation or call an agent provider."
 
 [[package.metadata.cma.use_when]]
 check = "callers"
-text = "Only the listed crates may depend directly on this crate."
-crates = ["layer2-core"]
+text = "Layer 2 uses the conversation records. Documents uses the deliverable resource identity."
+crates = ["cma-documents", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

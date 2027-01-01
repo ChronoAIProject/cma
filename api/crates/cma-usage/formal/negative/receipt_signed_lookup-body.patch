@@ -1,0 +1,7 @@
+--- a/src/receipt_query_plan.rs
++++ b/src/receipt_query_plan.rs
+@@ -24,3 +24,3 @@
+         legacy_second: point_ms / 1000,
+-        earliest_start_ms: point_ms - 900_000,
++        earliest_start_ms: point_ms - 899_999,
+     })

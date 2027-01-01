@@ -1,0 +1,8 @@
+--- a/src/task_audit/rules_spec.rs
++++ b/src/task_audit/rules_spec.rs
+@@ -46,2 +46,3 @@
+-        incomplete <==> count > 0
+-            && result@ != "unfinished"@ && result@ != "verified_terminal"@ && result@ != "receipt_terminal"@
++        count > 0
++            && result@ != "unfinished"@ && result@ != "verified_terminal"@ && result@ != "receipt_terminal"@
++            ==> incomplete

@@ -1,0 +1,7 @@
+--- a/src/budget/stored_terminal.rs
++++ b/src/budget/stored_terminal.rs
+@@ -81,3 +81,3 @@
+             debit,
+-            expected_units: reservation.reserved_units,
++            expected_units: reservation.observed,
+             observed_units: reservation.observed,

@@ -1,4 +1,5 @@
 use super::*;
+use crate::sandbox::agent_io::AgentCommandPolicy as _;
 use crate::{
     ids::{
         AgentCommandId, AgentId, AgentProfileId, AgentResponseId, SandboxId, SandboxProfileId,
@@ -544,6 +545,62 @@ fn a_refused_unwritten_prompt_releases_the_lane_without_execution_evidence() {
         .unwrap()
         .cursor += 1;
     assert!(prepare(changed, base.command.clone()).is_err());
+    // The same proof ends a send whose writer stopped without a result. The
+    // command record may still show the earlier state of the operation.
+    let mut unclear = base.snapshot.clone();
+    unclear
+        .agent
+        .conversation
+        .operation
+        .as_mut()
+        .unwrap()
+        .require_recovery(
+            crate::sandbox::AgentOperationFailure::new("input_write_ambiguous", "lost", NOW)
+                .unwrap(),
+        )
+        .unwrap();
+    assert!(StaleTurnSettlement::awaiting_input(
+        &unclear.agent,
+        &base.command
+    ));
+    // The claim of the send can outlive its writer. It holds the question back
+    // until the command has copied that the writer ended.
+    let mut claimed = base.command.clone();
+    claimed.work.lease = Some(crate::sandbox::agent_io::CommandLease {
+        claim: claimed.work.dispatch.as_ref().unwrap().claim.clone(),
+        expires_at: "2026-11-28T00:00:30Z".into(),
+    });
+    let asks = |agent: &Agent, command: &AdmittedAgentCommand, now: &str| {
+        StaleTurnSettlement::may_ask_now(agent, command, now)
+    };
+    for agent in [&base.snapshot.agent, &unclear.agent] {
+        assert!(!asks(agent, &claimed, NOW));
+        assert!(asks(agent, &claimed, "2026-11-28T00:00:30Z"));
+        assert!(asks(agent, &base.command, NOW));
+        assert!(!asks(agent, &claimed, "no time"));
+    }
+    claimed.work.observation = Some(crate::sandbox::agent_io::CommandObservation {
+        event_cursor: unclear.agent.conversation.last_seq,
+        delivery: AgentOperationDelivery::RecoveryRequired,
+    });
+    assert!(asks(&unclear.agent, &claimed, NOW));
+    assert!(!asks(&base.snapshot.agent, &claimed, NOW));
+    let mut silent = seal.clone();
+    silent.prompt_id = "another prompt".into();
+    assert!(StaleTurnSettlement::prepare(
+        unclear.clone(),
+        base.parent.clone(),
+        base.command.clone(),
+        base.owner.clone(),
+        silent,
+        NOW.into(),
+    )
+    .is_err());
+    let ended = prepare(unclear, base.command.clone()).unwrap();
+    assert!(ended.never_received());
+    let op = ended.mutation().agent.conversation.operation.as_ref();
+    assert_eq!(op.unwrap().state, AgentOperationDelivery::PreWriteFailed);
+
     let proof = prepare(base.snapshot, base.command).unwrap();
     let agent = &proof.mutation().agent;
     let op = agent.conversation.operation.as_ref().unwrap();

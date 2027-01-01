@@ -1,0 +1,11 @@
+--- a/src/store/outbox_debts/worker/expiry_policy.rs
++++ b/src/store/outbox_debts/worker/expiry_policy.rs
+@@ -32,7 +32,7 @@
+ pub fn expiry_stage_allows(check: ExpiryStageCheck) -> bool {
+     match check {
+         ExpiryStageCheck::CurrentShard(current) => current,
+-        ExpiryStageCheck::ExactWrite(matched) => matched == 1,
++        ExpiryStageCheck::ExactWrite(matched) => matched >= 1,
+     }
+ }
+

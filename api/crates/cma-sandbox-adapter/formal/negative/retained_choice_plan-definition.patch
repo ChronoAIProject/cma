@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_loaded_choices_rules_spec.rs
++++ b/src/hosted/acp_loaded_choices_rules_spec.rs
+@@ -17,3 +17,3 @@
+                 &&& selected == settings
+-                &&& choices == (loaded || reopened)
++                &&& (reopened || choices == loaded)
+                 &&& prompt == instructions

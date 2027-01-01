@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_io/interaction_input.rs
++++ b/src/sandbox/agent_io/interaction_input.rs
+@@ -43,3 +43,3 @@
+     let mut content = Vec::new();
+-    content.push(AgentContent::Text { text });
++    content.push(AgentContent::Text { text: String::new() });
+     AgentInput {

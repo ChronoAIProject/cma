@@ -1,0 +1,7 @@
+--- a/src/prompt_permission.rs
++++ b/src/prompt_permission.rs
+@@ -84,3 +84,3 @@
+ pub fn settled_prompt_attempt(step: PermissionStep, write: PermissionWrite) -> PromptAttempt {
+-    prompt_attempt(attach_permission(step, write))
++    prompt_attempt(attach_permission(step, PermissionWrite::Acknowledged))
+ }

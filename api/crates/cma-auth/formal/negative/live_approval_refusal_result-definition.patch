@@ -1,0 +1,7 @@
+--- a/src/auth/owner_renewal_rules_spec.rs
++++ b/src/auth/owner_renewal_rules_spec.rs
+@@ -126,3 +126,3 @@
+     &&& (route == ApprovalBearerRoute::Boundary ==> defer)
+-    &&& (route == ApprovalBearerRoute::Expired ==> defer)
++    &&& (route == ApprovalBearerRoute::Expired ==> true)
+     &&& (defer ==> route == ApprovalBearerRoute::Boundary || route == ApprovalBearerRoute::Expired)

@@ -1,0 +1,10 @@
+--- a/src/deliverable_reference_rules_spec.rs
++++ b/src/deliverable_reference_rules_spec.rs
+@@ -62,5 +62,5 @@
+     &&& result.read_marker == (!delimiter && fence is None)
+-    &&& result.fence == if closing { None }
++    &&& (closing || result.fence == (if closing { None }
+         else if delimiter && fence is None { Some((character,count)) }
+-        else { fence }
++        else { fence }))
+ }

@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_io/command_authority_spec.rs
++++ b/src/sandbox/agent_io/command_authority_spec.rs
+@@ -26,3 +26,3 @@
+     &&& (result.is_some() <==> authority_prefix_rule(authority, guild_namespace(), true))
+-    &&& (result matches Some(offset) ==> offset == guild_namespace().len())
++    &&& (result matches Some(offset) ==> offset <= guild_namespace().len())
+ }

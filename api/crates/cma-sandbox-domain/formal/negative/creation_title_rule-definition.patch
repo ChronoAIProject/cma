@@ -1,0 +1,7 @@
+--- a/src/agent_creation_title_spec.rs
++++ b/src/agent_creation_title_spec.rs
+@@ -17,3 +17,3 @@
+             &&& allowed ==> result.unwrap().0 == title
+-            &&& allowed ==> result.unwrap().1 == (if name@ == title@ { None } else { Some(name) })
++            &&& allowed && !owner_named ==> result.unwrap().1 == (if name@ == title@ { None } else { Some(name) })
+         }

@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/mutation/rules_spec.rs
++++ b/src/agent_title_state/mutation/rules_spec.rs
+@@ -42,3 +42,3 @@
+             &&& metadata.next_at == next_at->Ok_0
+-            &&& metadata.settled == (settled->Ok_0 == Some(true))
++            &&& settled->Ok_0.is_some() ==> metadata.settled == (settled->Ok_0 == Some(true))
+         }

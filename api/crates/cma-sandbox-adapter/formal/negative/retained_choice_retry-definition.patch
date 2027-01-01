@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_loaded_choices_rules_spec.rs
++++ b/src/hosted/acp_loaded_choices_rules_spec.rs
+@@ -6,3 +6,3 @@
+     &&& result.0 == (before && error_is_object == Some(true))
+-    &&& result.1 == (before && error_is_object != Some(true))
++    &&& (result.1 == (before && error_is_object != Some(true)) || (before && error_is_object == Some(true) && result.1))
+ }

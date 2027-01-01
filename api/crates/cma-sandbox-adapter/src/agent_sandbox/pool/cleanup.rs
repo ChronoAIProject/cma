@@ -6,7 +6,7 @@ use kube::{
     api::{DeleteParams, DynamicObject, Preconditions},
     Api, ResourceExt,
 };
-use serde::{Deserialize, Serialize};
+
 
 use super::cleanup_policy::{
     claim_capture_route, cleanup_first_named_member, cleanup_member_capture,
@@ -17,25 +17,7 @@ use super::cleanup_policy::{
 use crate::agent_sandbox::lifecycle::{delete_parameters, LifecycleError};
 use crate::agent_sandbox::lifecycle_policy::lifecycle_missing_delete;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct NativePoolMember {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pvc_uid: Option<String>,
-    pub name: String,
-    pub uid: String,
-}
-
-impl NativePoolMember {
-    // formal: no decision — Preserve the same three captured identifiers.
-    pub fn new(name: String, identity: String, storage_identity: Option<String>) -> Self {
-        Self {
-            pvc_uid: storage_identity,
-            name,
-            uid: identity,
-        }
-    }
-}
+pub use cma_sandbox_contract::native_pool::NativePoolMember;
 
 pub use super::cleanup_policy::CleanupCause;
 

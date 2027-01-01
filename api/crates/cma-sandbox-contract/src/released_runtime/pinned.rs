@@ -5,20 +5,6 @@
 //! from one release while its record, pool or update target names another.
 //! Work admitted earlier keeps the target it recorded.
 
-/// One consistent view of both lanes' released default images.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReleasedRuntime {
-    /// Advances whenever either lane's released image changes.
-    pub revision: u64,
-    /// The pinned agent-lane image (`repository@sha256:…`).
-    pub agent: String,
-    /// The pinned machine-lane image, when this deployment provides one.
-    pub machine: Option<String>,
-    /// Independent revisions for transactional admission against either lane.
-    /// Static deployment pins have no durable release revision.
-    pub lane_revisions: Option<ReleasedLaneRevisions>,
-}
-
 use cma_runtime_wire::{
     capabilities::RUNTIME_CONTRACT_LABEL,
     runtime::RuntimeImage,
@@ -26,7 +12,7 @@ use cma_runtime_wire::{
     runtime_versions::RUNTIME_CONTRACT_VERSION,
 };
 
-use super::{ReleasedLaneRevisions, StaleReleasedRuntime};
+use super::{ReleasedRuntime, ReleasedRuntimeSource, StaleReleasedRuntime};
 use crate::released_runtime_rules::{
     released_image_allowed, released_snapshot_matches, ReleaseIdentity,
 };
@@ -68,21 +54,6 @@ pub fn released_image(uri: String) -> RuntimeImage {
             (RUNTIME_HOME_LAYOUT_LABEL.into(), "2".into()),
         ]),
     }
-}
-
-/// The authority for new work's default images.
-#[async_trait::async_trait]
-pub trait ReleasedRuntimeSource: Send + Sync + std::fmt::Debug {
-    /// The current release. Take it once per admitted operation.
-    fn snapshot(&self) -> ReleasedRuntime;
-
-    /// Confirm a captured snapshot is still the release before admitting work
-    /// against it. A replica that missed a change refuses here and retries.
-    fn require_current(&self, released: &ReleasedRuntime) -> Result<(), StaleReleasedRuntime>;
-
-    /// A durable fence may discover a change before the background refresh.
-    // formal: no decision — Preserve the default no-op refresh.
-    async fn refresh_after_stale(&self) {}
 }
 
 /// The deployment's configured pins. They never change for the process.

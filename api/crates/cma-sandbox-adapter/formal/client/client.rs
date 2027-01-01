@@ -804,3 +804,13 @@ mod home_port_client;
 mod create_allocation_client;
 
 mod deployment_adoption_client;
+
+mod released_runtime_client;
+
+mod acp_choice_refusal;
+
+mod acp_handshake;
+
+mod acp_loaded_choices;
+
+mod acp_settings;

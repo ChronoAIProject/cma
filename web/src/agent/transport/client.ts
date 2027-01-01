@@ -11,6 +11,7 @@ import { foregroundAccount, readAuthority, type ReadRuntime } from '../../data/r
 import {
   agentTransportJournal,
   guardAgentTransportIdentity,
+  readRetainedAgentTransport,
   type AgentTransportJournal,
 } from './journal';
 import { IdentityChangedError } from './identity';
@@ -359,11 +360,23 @@ export function createAgentTransport(sdk: Cma, options: AgentTransportOptions) {
     expectedOwner?: string,
     onIdentity?: (session: AgentV2Session) => void,
     onFinalCheck?: () => void,
+    overlapEligibility = false,
   ): Promise<AgentV2Session | undefined> => {
     read.signal?.throwIfAborted();
     const checkIdentity =
       expectedOwner === undefined ? undefined : guardAgentTransportIdentity(options.storage);
-    const user = await gate.check(read.signal);
+    const requestEligibility =
+      overlapEligibility &&
+      expectedOwner !== undefined &&
+      readRetainedAgentTransport(options.storage, expectedOwner, agent) === undefined;
+    const account = gate.check(read.signal);
+    // The route already has a shell identity. Start the read alongside the
+    // account check, and use its result only after both owner checks pass.
+    const eligibilityRead = requestEligibility
+      ? Promise.resolve().then(() => sdk.agentEventsV2.readTransportEligibility(read))
+      : undefined;
+    void eligibilityRead?.catch(() => undefined);
+    const user = await account;
     read.signal?.throwIfAborted();
     checkIdentity?.();
     if (expectedOwner !== undefined && user !== expectedOwner) throw new IdentityChangedError();
@@ -382,7 +395,8 @@ export function createAgentTransport(sdk: Cma, options: AgentTransportOptions) {
     let enabled = false;
     if (selected === undefined) {
       try {
-        const eligibility = await sdk.agentEventsV2.readTransportEligibility(read);
+        const eligibility = await (eligibilityRead ??
+          sdk.agentEventsV2.readTransportEligibility(read));
         enabled = eligibility.enabled && eligibility.live_fragments;
       } catch (error) {
         read.signal?.throwIfAborted();

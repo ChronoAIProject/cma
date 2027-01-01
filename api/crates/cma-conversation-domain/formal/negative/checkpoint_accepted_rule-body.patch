@@ -1,0 +1,7 @@
+--- a/src/checkpoint_output.rs
++++ b/src/checkpoint_output.rs
+@@ -64,3 +64,3 @@
+         && match encoded_bytes() {
+-            Some(bytes) => bytes <= 8 * 1024 * 1024,
++            Some(bytes) => bytes < 8 * 1024 * 1024,
+             None => false,

@@ -1,0 +1,7 @@
+--- a/src/output_change_rules_spec.rs
++++ b/src/output_change_rules_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn recorded_tool_rule(tool: AgentToolOutputState, through: u64, valid: bool) -> bool {
+-    valid <==> {
++    valid ==> {
+         &&& 1 <= tool.turn_sequence < tool.start_sequence <= through && exact(through as int)

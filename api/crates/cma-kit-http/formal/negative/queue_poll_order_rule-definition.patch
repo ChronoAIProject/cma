@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -381,3 +381,3 @@
+ pub open spec fn queue_poll_order_rule(order: Seq<QueuePoll>) -> bool {
+-    order =~= seq![QueuePoll::Withdrawal, QueuePoll::Deadline, QueuePoll::Permit]
++    order.len() == 3
+ }

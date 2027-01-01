@@ -1,0 +1,6 @@
+--- a/src/sandbox_storage/operation_readback/rules_spec.rs
++++ b/src/sandbox_storage/operation_readback/rules_spec.rs
+@@ -17,3 +17,2 @@
+                 &&& (result is Some) <==> 0 <= value as int <= limit
+-                &&& result matches Some(decoded) ==> decoded as int == value as int
+             },

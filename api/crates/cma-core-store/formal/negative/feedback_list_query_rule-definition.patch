@@ -1,0 +1,5 @@
+--- a/src/message_feedback/rules_spec.rs
++++ b/src/message_feedback/rules_spec.rs
+@@ -54,1 +54,1 @@
+-        &&& plan.after_operator@ == "$gt"@ && plan.through_operator@ == "$lte"@
++        &&& plan.through_operator@ == "$lte"@

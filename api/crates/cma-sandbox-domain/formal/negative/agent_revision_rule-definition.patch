@@ -1,0 +1,9 @@
+--- a/src/agent_transition_spec.rs
++++ b/src/agent_transition_spec.rs
+@@ -32,5 +32,5 @@
+ pub open spec fn agent_revision_rule(revision: u64, result: Result<u64, SandboxModelError>) -> bool {
+     match result {
+-        Ok(next) => next as int == revision as int + 1,
++        Ok(next) => next > revision,
+         Err(error) => revision == u64::MAX
+             && error == SandboxModelError::InvalidValue { field: "agent.revision" },

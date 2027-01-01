@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/reads/scan/rules_spec.rs
++++ b/src/agent_log_segments/reads/scan/rules_spec.rs
+@@ -12,3 +12,3 @@
+     match result {
+-        Some(next) => next as int == position as int + 1,
++        Some(next) => next as int >= position as int + 1,
+         None => position == i64::MAX,

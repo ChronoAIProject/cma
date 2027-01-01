@@ -1,0 +1,7 @@
+--- a/src/registry.rs
++++ b/src/registry.rs
+@@ -162,3 +162,3 @@
+ pub fn key_slot(key: RuntimeSwitchKey) -> usize {
+-    key as usize
++    0
+ }

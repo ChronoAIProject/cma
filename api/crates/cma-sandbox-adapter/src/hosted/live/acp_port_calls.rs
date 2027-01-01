@@ -24,14 +24,37 @@ impl Bridge {
         params: &(impl serde::Serialize + Sync),
         deadline: Duration,
     ) -> crate::Result<JsonFrame> {
-        let _storage = super::ingress::identity::json_storage(self.ingress.as_ref(), params)?;
+        let (_storage, params) = self.prepare_call(params)?;
+        self.call_within(method, params, deadline).await
+    }
+
+    // formal: blocked — Preserve the structured reply to distinguish refusal from a lost RPC. | Serde JSON and Tokio ACP transport | Hold request storage through the original structured frame wait. | hosted::live::acp::tests::settings_tests::rejected_model_has_no_configuration_effect_and_keeps_writer_usable
+    pub(in crate::hosted::live) async fn call_prepared_frame(
+        &self,
+        method: &str,
+        params: &(impl serde::Serialize + Sync),
+        deadline: Duration,
+    ) -> crate::Result<JsonFrame> {
+        let (_storage, params) = self.prepare_call(params)?;
+        self.call_frame_within(method, params, deadline).await
+    }
+
+    // formal: blocked — Charge the actual serialized payload under the original ingress owner. | Serde JSON and allocation reservation | Finish admission before serialization and return both owners to the RPC caller. | hosted::live::acp::ingress::allocation_tests::isolated_typed_allocation_contract
+    fn prepare_call(
+        &self,
+        params: &impl serde::Serialize,
+    ) -> crate::Result<(
+        Option<crate::ingress_budget::ReservationBundle>,
+        serde_json::Value,
+    )> {
+        let storage = super::ingress::identity::json_storage(self.ingress.as_ref(), params)?;
         let params = serde_json::to_value(params).map_err(|_| {
             make(
                 AdapterError::Rejected,
                 format_args!("runtime request could not be prepared"),
             )
         })?;
-        self.call_within(method, params, deadline).await
+        Ok((storage, params))
     }
 
     // formal: blocked — Arm history recovery only for this session load. | Tokio watch sender and cancellation guard | Set the absolute deadline before dispatching session/load with the history idle deadline. Drop the guard on every exit. | hosted::live::acp::ingress::context_tests::cancelling_history_load_disarms_its_deadline_but_keeps_the_written_call

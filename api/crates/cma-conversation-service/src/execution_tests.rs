@@ -1,3 +1,4 @@
+use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use super::*;
 use layer2_core::ids::AgentCommandId;
 use layer2_core::profiles::{
@@ -12,6 +13,9 @@ use layer2_core::{
     AgentId, AgentProfileId, RuntimeCapabilities, SandboxId, SandboxProfileId, SubjectId,
     WorkspaceId, WorktreeId,
 };
+
+#[path = "execution_hint_tests.rs"]
+mod hints;
 
 const NOW: &str = "2026-09-06T00:00:00Z";
 const DEADLINE: &str = "2026-09-06T00:05:00Z";

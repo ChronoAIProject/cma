@@ -1,7 +1,6 @@
---- a/src/assigned_home.rs
-+++ b/src/assigned_home.rs
-@@ -9,8 +9,4 @@
- pub fn assigned_sandbox_name(name: Option<&str>) -> Option<&str> {
+--- a/src/home_receipt.rs
++++ b/src/home_receipt.rs
+@@ -173,7 +173,3 @@
      let name = name?;
 -    if dns_label(name) {
 -        Some(name)

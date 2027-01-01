@@ -1,0 +1,11 @@
+--- a/src/workspace/parent_spec.rs
++++ b/src/workspace/parent_spec.rs
+@@ -32,4 +32,6 @@
+     &&& (result is Unrelated <==> !relevant)
+-    &&& (result is Changed <==> relevant && !same)
+-    &&& (result is CheckOperation <==> relevant && same)
++    &&& (!(relevant && ((original.runtime, observed.runtime) matches (Some(before), Some(after))
++            && before.bound_at@ != after.bound_at@)) ==>
++            ((result is Changed <==> relevant && !same)
++                && (result is CheckOperation <==> relevant && same)))
+ }

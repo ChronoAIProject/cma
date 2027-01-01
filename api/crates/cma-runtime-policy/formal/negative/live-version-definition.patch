@@ -1,0 +1,7 @@
+--- a/src/authority_spec.rs
++++ b/src/authority_spec.rs
+@@ -54,3 +54,3 @@
+ pub open spec fn live_version_rule(epoch: u128, schema: u16, registry: u16, result: bool) -> bool {
+-    result <==> epoch != 0 && (schema, registry) == (1, 1)
++    epoch != 0 && (schema, registry) == (1, 1) ==> result
+ }

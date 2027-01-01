@@ -1,0 +1,7 @@
+--- a/src/hosted/subscription_policy.rs
++++ b/src/hosted/subscription_policy.rs
+@@ -66,3 +66,3 @@
+     match source {
+-        Err(admitted) => Ok(admitted),
++        Err(_) => Err("subscription binding ownership"),
+         Ok(_) => Err("subscription binding ownership"),

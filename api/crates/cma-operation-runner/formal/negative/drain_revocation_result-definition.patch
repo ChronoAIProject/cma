@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -55,3 +55,3 @@
+     (outcome is Confirmed <==> first is Ok)
+-        && (outcome is Retry <==> retryable)
++        && (retryable ==> outcome is Retry)
+         && match outcome {

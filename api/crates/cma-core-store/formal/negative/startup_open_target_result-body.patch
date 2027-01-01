@@ -1,0 +1,8 @@
+--- a/src/startup_open_rules.rs
++++ b/src/startup_open_rules.rs
+@@ -196,4 +196,3 @@
+         && expected.workspace == payload.workspace
+-        && expected.worktree == payload.worktree
+-        && matches!((expected.base, payload.base), (Some(base), Some(actual)) if base == actual)
++                && matches!((expected.base, payload.base), (Some(base), Some(actual)) if base == actual)
+ }

@@ -1,0 +1,7 @@
+--- a/src/reopen_guard_spec.rs
++++ b/src/reopen_guard_spec.rs
+@@ -31,3 +31,3 @@
+     let idle = !agent.stop_requested && !unresolved && agent.active_turn is None;
+-    allowed == {
++    allowed ==> {
+         &&& idle && reopen_work_rule(agent, authority, true)

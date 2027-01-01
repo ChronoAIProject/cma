@@ -7,12 +7,29 @@ pub mod checked {
         replay_principal_bytes_allowed, replay_principal_length, replay_principal_text,
         scope_input, ScopeInput,
     };
+    pub use super::admission_metadata::{response_metadata_plan, ResponseMetadata};
+    pub use super::admission_selectors::{interactive_followup, ordinary_append};
+    pub use super::command_authority::{
+        authority_prefix, guild_authority_suffix, startup_authority_present,
+        startup_operation_suffix,
+    };
     pub use super::event_result;
     pub use super::external_event::{
         event_fields_valid, event_text, external_event_bytes_allowed, external_event_key_fields,
         external_event_key_inputs, external_event_length, external_event_text_allowed,
         render_runtime_reference, runtime_reference_text, validate_event_fields, EventText,
         ExternalEventField,
+    };
+    pub use super::input::AgentContent as AgentContentValue;
+    pub use super::interaction_command::{
+        command_external_event, command_external_event_mut, command_kind, command_message,
+        command_task_acceptance, AgentCommand as AgentCommandValue,
+    };
+    pub use super::interaction_continuation::continuation_key_input;
+    pub use super::interaction_event::envelope_event_key_inputs;
+    pub use super::interaction_input::{
+        first_input_event, first_input_event_index, first_input_event_mut, input_from_text,
+        AgentInput as AgentInputValue,
     };
 }
 

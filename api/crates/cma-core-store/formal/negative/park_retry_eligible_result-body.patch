@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/retry_plan.rs
++++ b/src/agent_commands/reconciliation_park/retry_plan.rs
+@@ -11,3 +11,3 @@
+ pub fn park_retry_eligible(parked: bool, terminal: bool) -> bool {
+-    parked && !terminal
++    parked
+ }

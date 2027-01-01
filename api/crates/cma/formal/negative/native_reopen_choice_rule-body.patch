@@ -1,0 +1,7 @@
+--- a/src/sandbox/worker/lifecycle/reopen_rules.rs
++++ b/src/sandbox/worker/lifecycle/reopen_rules.rs
+@@ -43,3 +43,3 @@
+             lease_fence == fence
+-                && operation_key == runtime_operation
++                && operation_key != runtime_operation
+                 && application_revision.is_none()

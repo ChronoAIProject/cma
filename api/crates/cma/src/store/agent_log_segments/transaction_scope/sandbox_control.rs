@@ -11,7 +11,10 @@ impl TransactionScope<'_> {
         store: &MongoSandboxStore,
         sandbox: &Sandbox,
     ) -> Result<bool, mongodb::error::Error> {
-        store.pending_legacy_reuse(&sandbox.id, self.session).await
+        store
+            .core()
+            .pending_legacy_reuse(&sandbox.id, self.session)
+            .await
     }
 
     pub(in crate::store) async fn fence_sandbox_control(

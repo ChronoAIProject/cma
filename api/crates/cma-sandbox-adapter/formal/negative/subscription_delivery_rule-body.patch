@@ -1,0 +1,7 @@
+--- a/src/hosted/subscription_policy.rs
++++ b/src/hosted/subscription_policy.rs
+@@ -49,3 +49,3 @@
+         Some(reply) => Ok(reply),
+-        None => Err((-32001, "Re-login with Codex subscription to continue")),
++        None => Err((-32001, "Subscription is unavailable")),
+     }

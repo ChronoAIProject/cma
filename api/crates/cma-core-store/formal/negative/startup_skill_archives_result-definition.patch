@@ -1,0 +1,7 @@
+--- a/src/startup_open_rules_spec.rs
++++ b/src/startup_open_rules_spec.rs
+@@ -169,3 +169,3 @@
+ ) -> bool {
+-    result <==> (selected.len() == runtime.len()
++    result <==> (selected.len() <= runtime.len()
+         && forall |i: int| 0 <= i < selected.len() ==> startup_skill_archive_result(#[trigger] selected[i], runtime[i], true))

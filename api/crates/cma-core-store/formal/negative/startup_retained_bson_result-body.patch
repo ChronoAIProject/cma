@@ -1,0 +1,7 @@
+--- a/src/startup_open_rules.rs
++++ b/src/startup_open_rules.rs
+@@ -310,3 +310,3 @@
+     match observed {
+-        Some(observed) => equal(observed, expected),
++        Some(_) => true,
+         None => false,

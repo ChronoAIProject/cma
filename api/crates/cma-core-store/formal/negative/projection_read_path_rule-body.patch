@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/projection/point/rules.rs
++++ b/src/agent_log_segments/projection/point/rules.rs
+@@ -18,3 +18,3 @@
+         Some(budget) => ReadPath::Budgeted { budget },
+-        None => ReadPath::Point { snapshot },
++        None => ReadPath::Point { snapshot: false },
+     }

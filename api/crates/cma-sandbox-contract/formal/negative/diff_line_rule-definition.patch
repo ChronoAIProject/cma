@@ -1,7 +1,7 @@
 --- a/src/tool_diff_spec.rs
 +++ b/src/tool_diff_spec.rs
-@@ -18,3 +18,3 @@
-     let added = before.added as int + if change is Add { 1 } else { 0 };
--    let removed = before.removed as int + if change is Remove { 1 } else { 0 };
-+    let removed = before.removed as int + if change is Add { 1 } else { 0 };
+@@ -22,3 +22,3 @@
+     let added = before.added as int + if change is Add { 1int } else { 0int };
+-    let removed = before.removed as int + if change is Remove { 1int } else { 0int };
++    let removed = before.removed as int + if change is Add { 1int } else { 0int };
      &&& (result.is_none() <==> added > u64::MAX || removed > u64::MAX)

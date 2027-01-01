@@ -9,8 +9,11 @@ use cma_runtime_wire::{
 
 pub mod agent_sandbox {
     pub mod model_pod_binding;
+    #[cfg(test)]
+    pub(crate) use model_pod_binding::PodBinding;
 }
 pub mod adapter;
+pub use adapter::{RetainedAgentSettings, RetainedChoiceRestore};
 pub mod agent_provider;
 pub mod assigned_home;
 pub mod binding_diagnostics;
@@ -26,6 +29,7 @@ pub mod codex {
 pub mod conversation;
 pub mod conversation_channel;
 pub mod conversation_delivery_rules;
+pub mod prompt_permission;
 pub mod conversation_output;
 use conversation::ConversationInput;
 use conversation_observation::{ConversationMetadata, ConversationUsage};
@@ -48,6 +52,7 @@ pub mod file_read_diagnostics;
 pub mod file_receiver_retry;
 pub mod file_receiver_retry_rules;
 pub mod home_finality;
+pub mod home_receipt;
 pub mod home_snapshot_job;
 pub mod hosted {
     pub mod checkpoint_store;
@@ -62,6 +67,7 @@ pub mod home_snapshot_view;
 pub mod home_volume;
 pub mod ingress_budget;
 pub mod native_authority;
+pub mod native_pool;
 pub mod owner_protocol;
 pub mod owner_control;
 pub mod owner_control_rules;
@@ -79,12 +85,11 @@ pub mod runtime;
 pub mod runtime_recovery;
 pub mod runtime_request_audit;
 pub mod runtime_retirement;
-mod runtime_startup;
+pub mod runtime_startup;
 pub mod runtime_startup_policy;
 pub mod sandbox_metrics;
 pub mod stale_turn;
 pub mod tool_diff;
-#[cfg(feature = "qualification-hooks")]
 pub mod warm_pool_qualification;
 pub mod workspace_prepare_observation;
 pub mod workspace_removal;

@@ -1207,6 +1207,49 @@ async fn hierarchy_reads_filter_page_count_and_replay_events() {
 }
 
 #[tokio::test]
+async fn sandbox_renewal_event_keeps_the_legacy_kind_and_exact_generation() {
+    let fixture = fixture(10);
+    let sandbox = stored_sandbox("sbx_renewal", "owner", SandboxStatus::Active, 4);
+    fixture.store.create_sandbox(sandbox.clone()).await.unwrap();
+    for kind in [
+        SandboxEventKind::CredentialChanged { key_generation: 23 },
+        SandboxEventKind::CredentialRenewalApprovalRequired { key_generation: 27 },
+    ] {
+        fixture
+            .store
+            .append_sandbox_event(&sandbox.id, NOW.into(), kind)
+            .await
+            .unwrap();
+    }
+
+    let (status, events) = json_response(
+        &fixture.router,
+        authenticated(
+            Method::GET,
+            "/api/v1/sandboxes/sbx_renewal/events",
+            None,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        events,
+        json!([
+            {
+                "sandbox_id": "sbx_renewal", "seq": 1, "appended_at": NOW,
+                "kind": {"type": "credential_changed", "key_generation": 23}
+            },
+            {
+                "sandbox_id": "sbx_renewal", "seq": 2, "appended_at": NOW,
+                "kind": {"type": "credential_changed", "key_generation": 27},
+                "credential_renewal_requires_approval": true
+            }
+        ]),
+    );
+}
+
+#[tokio::test]
 async fn foreign_and_missing_hierarchy_responses_are_byte_identical() {
     let fixture = fixture(10);
     let sandbox = stored_sandbox("sbx_foreign", "foreign", SandboxStatus::Active, 4);

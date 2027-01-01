@@ -1,0 +1,10 @@
+--- a/src/create_rollback/terminal_custody.rs
++++ b/src/create_rollback/terminal_custody.rs
+@@ -229,6 +229,5 @@
+     match custody(lease) {
+         Err(error) => SettledConfirmation::Failed(error),
+-        Ok(false) => SettledConfirmation::WrongCustody,
+-        Ok(true) => match cleanup() {
++        Ok(_) => match cleanup() {
+             Err(error) => SettledConfirmation::Failed(error),
+             Ok(()) => SettledConfirmation::Confirmed,

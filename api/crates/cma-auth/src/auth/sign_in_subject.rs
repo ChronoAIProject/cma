@@ -27,6 +27,7 @@ impl AuthState {
                         self.bearer_verifications
                             .detach(tokens.access_token.expose())
                             .await;
+                        self.notify_sandbox_renewals(&subject).await;
                         return Ok(());
                     }
                     return Err(error);
@@ -62,6 +63,7 @@ impl AuthState {
                 self.bearer_verifications
                     .detach(tokens.access_token.expose())
                     .await;
+                self.notify_sandbox_renewals(&subject).await;
                 return Ok(());
             }
         }

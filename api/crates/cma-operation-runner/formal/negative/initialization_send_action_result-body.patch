@@ -1,0 +1,7 @@
+--- a/src/workspace/attempt.rs
++++ b/src/workspace/attempt.rs
+@@ -105,3 +105,3 @@
+     match observed {
+-        Some(reply) => InitializationAttempt::Dispatched(reply),
++        Some(_) => InitializationAttempt::FenceExpired,
+         None => InitializationAttempt::FenceExpired,

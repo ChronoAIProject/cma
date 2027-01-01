@@ -1,0 +1,7 @@
+--- a/src/session_rules.rs
++++ b/src/session_rules.rs
+@@ -82,3 +82,3 @@
+ pub fn session_closing(observed: Option<usize>) -> bool {
+-    matches!(observed, Some(count) if count != 0)
++    matches!(observed, Some(count) if count > 1)
+ }

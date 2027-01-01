@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/budget_rules_spec.rs
++++ b/src/retirement_archive/budget_rules_spec.rs
+@@ -36,3 +36,3 @@
+ pub open spec fn archive_budget_known_rule(unknown_shape_seen: bool, known: bool) -> bool {
+-    &&& known == !unknown_shape_seen
++    true
+ }

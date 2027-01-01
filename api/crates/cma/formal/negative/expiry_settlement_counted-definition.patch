@@ -1,0 +1,11 @@
+--- a/src/store/outbox_debts/worker/expiry_policy_spec.rs
++++ b/src/store/outbox_debts/worker/expiry_policy_spec.rs
+@@ -9,7 +9,7 @@
+ }
+
+ pub open spec fn expiry_settlement_counted(applied: Option<OutboxStatus>, result: bool) -> bool {
+-    result <==> applied == Some(OutboxStatus::Settled)
++    result <==> applied is Some
+ }
+
+ pub open spec fn expiry_stage_gate(check: ExpiryStageCheck, result: bool) -> bool {

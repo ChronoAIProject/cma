@@ -1,0 +1,11 @@
+--- a/src/store/agent_access_requests/consent_chain.rs
++++ b/src/store/agent_access_requests/consent_chain.rs
+@@ -38,7 +38,7 @@
+             same_services,
+             stored_floor,
+             current_floor,
+-        } => same_services && stored_floor == Some(current_floor),
++        } => same_services && stored_floor.is_some(),
+         ConsentRowCheck::Links {
+             repeated_parent,
+             duplicate_id,

@@ -1,0 +1,7 @@
+--- a/src/segment_indexed_capture/rules.rs
++++ b/src/segment_indexed_capture/rules.rs
+@@ -69,3 +69,3 @@
+     match index_bytes {
+-        Some(bytes) if bytes > 0 => Some(bytes),
++        Some(bytes) => Some(bytes),
+         _ => None,

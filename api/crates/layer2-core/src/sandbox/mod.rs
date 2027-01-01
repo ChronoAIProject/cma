@@ -20,6 +20,7 @@ mod agent;
 pub mod agent_access;
 pub mod agent_access_catalog;
 pub mod agent_access_tool;
+#[path = "artifact_access.rs"]
 pub mod agent_artifacts;
 pub mod agent_attachments;
 pub mod agent_browser_control;
@@ -31,10 +32,24 @@ pub mod agent_io;
 pub mod agent_live_skills;
 mod agent_managed_context;
 mod agent_operation;
-pub mod agent_output_index;
+pub mod agent_output_index {
+    #[cfg(test)]
+    use super::{AgentLogEntry, AgentLogKind};
+    #[cfg(test)]
+    use crate::AgentId;
+
+    pub use cma_conversation_domain::agent_output_index::{
+        AgentOutputChange, AgentOutputDelta, AgentOutputTool, AgentOutputTotals,
+        AgentTextOutputTotals, AgentToolOutputState, AgentTurnOutputIndex,
+    };
+
+    #[cfg(test)]
+    mod tests;
+}
 mod agent_preferences;
 mod agent_settings;
 pub mod desktop_creation;
+pub mod prompt_start_rules;
 mod retained_operation_recovery;
 pub mod task_acceptance;
 #[cfg(test)]
@@ -80,6 +95,7 @@ mod agent_runtime;
 mod agent_service;
 mod agent_work;
 mod agent_worktree_recovery;
+#[path = "deliverable_ports.rs"]
 pub mod answer_deliverables;
 mod owner_agent_restart;
 pub use agent_service::{AgentRestartControl, AgentRestartObservation, AgentRestartService};
@@ -144,6 +160,10 @@ pub use failed_provision::SandboxFailedRuntimeProvision;
 mod hierarchy;
 mod home;
 pub mod home_backup;
+pub use cma_sandbox_domain::key_expiry::{
+    key_expired_for_retirement, retirement_expiry_ceiling_ms,
+};
+pub use cma_sandbox_domain::retirement_expiry_evidence;
 mod home_native;
 pub mod task_activity;
 mod task_status;
@@ -308,8 +328,8 @@ pub use agent_reads::{
     AgentOutputObservation, AgentReadService, AgentReplayEntry, AgentReplayWindow,
     AgentResponseBinding, AgentResponseObservation, AgentResponseObservationError,
     AgentRetainedOutput, AgentRetainedOutputAvailability, AgentRetainedOutputPage,
-    AgentSourceReadError, AgentSourceReading, AgentVisibleLogEntry, SharedAgentDetail,
-    SharedAgentOrigin, RETAINED_OUTPUT_CHUNK_BYTES,
+    AgentSourceReadError, AgentSourceReading, AgentVisibleLogEntry, RetainedChoiceWarning,
+    SharedAgentDetail, SharedAgentOrigin, RETAINED_OUTPUT_CHUNK_BYTES,
 };
 pub use agent_runtime::{
     AgentRuntimeConnection, AgentRuntimeError, AgentRuntimeInput, AgentRuntimeInputError,

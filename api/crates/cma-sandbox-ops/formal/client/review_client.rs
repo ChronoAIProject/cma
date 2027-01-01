@@ -1,5 +1,8 @@
+use cma_sandbox_ops::agent_lifecycle_profiles::display_name;
 use cma_sandbox_ops::review_rules::*;
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
+use vstd::utf8::{encode_utf8, is_char_boundary};
 
 verus! {
 pub fn check_bound_inspection_rule() {
@@ -190,6 +193,28 @@ pub fn check_same_lifecycle_operation_rule() {
     assert(result);
     let result = same_lifecycle_operation(None, None);
     assert(!result);
+}
+
+pub fn check_display_name(name: &str, suffix: &str)
+    requires suffix.spec_bytes().len() <= 80,
+{
+    let result = display_name(name, suffix);
+    proof {
+        let source = name.spec_bytes();
+        let tail = suffix.spec_bytes();
+        let actual = encode_utf8(result@);
+        let cut = actual.len() - tail.len();
+        let longest = forall |i: int| 0 <= i <= source.len()
+            && is_char_boundary(source, i) && i + tail.len() <= 80 ==> i <= cut;
+        assert(actual.len() <= 80 && longest && actual == source.take(cut) + tail); // checks display_name_rule with review_client::check_display_name in review_contracts::profile_names_keep_the_longest_utf8_prefix
+        if source.len() + tail.len() <= 80 {
+            assert(source.take(cut) =~= source);
+            assert(actual == source + tail);
+        }
+        if source.len() == 81 && tail.len() == 0 && is_char_boundary(source, 80) {
+            assert(actual.len() == 80);
+        }
+    }
 }
 
 pub fn check_endpoint_scheme_rule() {

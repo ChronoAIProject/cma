@@ -1,0 +1,62 @@
+use cma_operation_runner::receiver_maintenance::*;
+use cma_sandbox_domain::status::AgentStatus;
+
+verus! {
+
+pub fn check_receiver_maintenance_plan(contains_failures: bool) {
+    use ReceiverMaintenanceStep::*;
+
+    let legacy = receiver_maintenance_plan(false);
+    assert(legacy matches ReceiverMaintenancePlan::Legacy(steps) && steps@[2] == RetryContained && steps@[3] == ClearCompletedTimings); // checks receiver_maintenance_plan_result with check_receiver_maintenance_plan in receiver_maintenance::receiver_maintenance_plan_uses_policy_and_preserves_order
+    assert(legacy matches ReceiverMaintenancePlan::Legacy(steps)
+        && steps@[0] == PollAcquisitions && steps@[1] == RetireInactive
+        && steps@[4] == RecoverUnconfirmed && steps@[5] == MaintainHandoffs);
+    let contained = receiver_maintenance_plan(true);
+    assert(contained == ReceiverMaintenancePlan::Contained(ServiceRetirements));
+    let selected = receiver_maintenance_plan(contains_failures);
+    assert(selected is Contained <==> contains_failures);
+    assert(selected is Legacy <==> !contains_failures);
+}
+
+pub fn check_inactive_retirement(facts: ReceiverRetirementFacts<u8, u8>) {
+    let free = ReceiverRetirementFacts::<u8, u8> {
+        status: AgentStatus::Failed, active_turn: None, stop_request: None,
+        operation: None, cleanup_count: 0,
+    };
+    let with_debt = inactive_retirement_eligible(ReceiverRetirementFacts { cleanup_count: 1, ..free });
+    assert(!with_debt); // checks inactive_retirement_result with check_inactive_retirement in receiver_maintenance::inactive_retirement_requires_terminal_status_and_no_work
+    let eligible = inactive_retirement_eligible(free);
+    assert(eligible);
+    let result = inactive_retirement_eligible(facts);
+    assert(result ==> facts.status is Stopped || facts.status is Failed || facts.status is Deleted);
+    assert(facts.active_turn is Some || facts.stop_request is Some || facts.operation is Some || facts.cleanup_count > 0 ==> !result);
+}
+
+pub fn check_cooperative_handoff(active: usize, turn: Option<u64>) {
+    let own_work = cooperative_handoff_blocked(1, None);
+    assert(own_work); // checks cooperative_handoff_blocked_result with check_cooperative_handoff in receiver_maintenance::cooperative_handoff_waits_for_both_work_sources
+    let admitted_turn = cooperative_handoff_blocked(0, Some(7));
+    assert(admitted_turn);
+    let idle = cooperative_handoff_blocked(0, None);
+    assert(!idle);
+    let blocked = cooperative_handoff_blocked(active, turn);
+    assert(blocked <==> active > 0 || turn is Some);
+}
+
+pub fn check_membership_refresh<Failure>(evidence: MembershipRefresh<Failure>) {
+    let retry = membership_refresh_action::<u8>(MembershipRefresh::Unavailable);
+    assert(retry == MembershipRefreshAction::RetryAfterMs(250)); // checks membership_refresh_result with check_membership_refresh in receiver_maintenance::membership_refresh_distinguishes_retry_drain_and_failure
+    let stale = membership_refresh_action::<u8>(MembershipRefresh::Stale { draining: false });
+    assert(stale is Stale);
+    let draining = membership_refresh_action::<u8>(MembershipRefresh::Stale { draining: true });
+    assert(draining is Stop);
+    let confirmed = membership_refresh_action::<u8>(MembershipRefresh::Confirmed);
+    assert(confirmed is ClearRetry);
+    let next = membership_refresh_action(evidence);
+    assert(next matches MembershipRefreshAction::RetryAfterMs(ms) ==>
+        ms == 250 && (evidence is Unconfirmed || evidence is Unavailable));
+    assert(next matches MembershipRefreshAction::Fail(error) ==>
+        (evidence matches MembershipRefresh::Failed(observed) && observed == error));
+}
+
+}

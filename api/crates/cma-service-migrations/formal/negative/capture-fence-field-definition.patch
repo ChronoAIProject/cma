@@ -1,0 +1,7 @@
+--- a/src/capture_rules_spec.rs
++++ b/src/capture_rules_spec.rs
+@@ -4,3 +4,3 @@
+     match input {
+-        None => result == &FenceField::Missing { path },
++        None => result is Missing,
+         Some(value) => result == &FenceField::Equal { path, value: *value },

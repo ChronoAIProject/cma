@@ -47,7 +47,7 @@ async fn admission(
     }
 }
 
-fn profiles(store: Arc<InMemoryProfileStore>) -> Arc<PrivateProfileCreationService> {
+fn profiles(store: Arc<dyn BotProfileStore>) -> Arc<PrivateProfileCreationService> {
     PrivateProfileCreationService::new(
         store,
         ProfileCapacityBounds {
@@ -141,7 +141,7 @@ async fn repeated_minimal_agent_creation_has_distinct_sandboxes_and_replays_afte
         Arc::new(FixedSandboxCredentialPrerequisite::Ready),
     );
     let first_operation = "00000000000040008000000000000001";
-    let second_operation = "00000000000040008000000000000002";
+    let second_operation = "00000100000040008000000000000002";
     let first_request = admission(&profiles, &caller, "New agent", first_operation).await;
     let second_request = admission(&profiles, &caller, "New agent", second_operation).await;
     let mut legacy = first_request.clone();
@@ -178,7 +178,14 @@ async fn repeated_minimal_agent_creation_has_distinct_sandboxes_and_replays_afte
     );
     let (first, second) = (first.unwrap(), second.unwrap());
     assert_ne!(first.id, second.id);
-    assert_ne!(first.name, second.name);
+    assert_eq!(
+        first.name,
+        "New agent sandbox 00000000000040008000000000000001"
+    );
+    assert_eq!(
+        second.name,
+        "New agent sandbox 00000100000040008000000000000002"
+    );
     assert_eq!(first, duplicate.unwrap());
 
     // No available quota or credentials are required to recover a committed
@@ -237,14 +244,32 @@ async fn lifecycle_sandbox_names_preserve_full_operation_identity_with_maximum_u
         Arc::new(FixedSandboxCredentialPrerequisite::Ready),
     );
     let caller = owner();
-    for (title, operation_id) in [
-        ("a".repeat(64), "00000000000040008000000000000011"),
-        ("测".repeat(26), "00000000000040008000000000000012"),
-        ("🦀".repeat(20), "00000000000040008000000000000013"),
+    for (title, prefix, operation_id) in [
+        (
+            "a".repeat(64),
+            "a".repeat(23),
+            "00000000000040008000000000000011",
+        ),
+        (
+            "测".repeat(64),
+            "测".repeat(7),
+            "00000000000040008000000000000012",
+        ),
+        (
+            "🦀".repeat(64),
+            "🦀".repeat(5),
+            "00000000000040008000000000000013",
+        ),
+        (
+            format!("a{}", "🦀".repeat(63)),
+            format!("a{}", "🦀".repeat(5)),
+            "00000000000040008000000000000014",
+        ),
     ] {
-        // Exercise the Sandbox's byte limit independently of the profile
-        // catalog's separate display-name limit.
-        let request = admission(&profiles, &caller, "Profile", operation_id).await;
+        let request = admission(&profiles, &caller, &title, operation_id).await;
+        let legacy = super::legacy_sandbox_name(&title);
+        assert!(legacy.len() <= 64);
+        assert!(title.starts_with(legacy.strip_suffix(" sandbox").unwrap()));
         let sandbox = create_sandbox(
             &service,
             &caller,
@@ -255,14 +280,31 @@ async fn lifecycle_sandbox_names_preserve_full_operation_identity_with_maximum_u
         .await
         .unwrap();
         assert!(sandbox.name.len() <= 64);
-        assert!(sandbox.name.ends_with(&format!(" sandbox {operation_id}")));
-        assert!(title.starts_with(sandbox.name.split(" sandbox ").next().unwrap()));
+        assert_eq!(sandbox.name, format!("{prefix} sandbox {operation_id}"));
+        assert_eq!(sandbox.origin, request.origin);
     }
 }
 
 #[tokio::test]
 async fn lifecycle_name_rollout_recovers_exact_legacy_admission_without_accepting_changed_requests()
 {
+    assert_lost_response_replay("New agent sandbox").await;
+}
+
+#[tokio::test]
+async fn takeover_recovers_a_short_name_after_the_writer_lost_the_response() {
+    assert_lost_response_replay("New agent sandbox 12ab34").await;
+}
+
+#[tokio::test]
+async fn takeover_recovers_a_full_name_after_the_writer_lost_the_response() {
+    assert_lost_response_replay("New agent sandbox 12ab3400000040008000000000000021").await;
+}
+
+async fn assert_lost_response_replay(name: &str) {
+    use layer2_core::sandbox::{
+        InitialServiceConnection, RepositoryCredentialRequirement, ServiceConnectionSelection,
+    };
     let profile_store = Arc::new(InMemoryProfileStore::default());
     let profiles = profiles(profile_store.clone());
     let store = Arc::new(InMemorySandboxStore::default());
@@ -273,11 +315,11 @@ async fn lifecycle_name_rollout_recovers_exact_legacy_admission_without_acceptin
         SandboxPolicy::default(),
         Arc::new(FixedSandboxCredentialPrerequisite::Ready),
     );
-    let operation_id = "00000000000040008000000000000021";
+    let operation_id = "12ab3400000040008000000000000021";
     let mut old_request = admission(&profiles, &caller, "New agent", operation_id).await;
-    old_request.name = Some("New agent sandbox".into());
+    old_request.name = Some(name.into());
     let original = service
-        .create_for_lifecycle(&caller, old_request.clone())
+        .create_for_lifecycle_with_lease(&caller, old_request.clone(), "previous-claim", None)
         .await
         .unwrap();
     let restarted = SandboxService::new(
@@ -301,6 +343,35 @@ async fn lifecycle_name_rollout_recovers_exact_legacy_admission_without_acceptin
         .unwrap(),
         original
     );
+    assert_eq!(
+        store
+            .sandbox_events(&original.id, 0, 20)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    let connection = InitialServiceConnection {
+        selection: ServiceConnectionSelection {
+            service: layer2_core::ServiceId::new("api-github"),
+            connection_id: "changed-connection".into(),
+        },
+        requirement: RepositoryCredentialRequirement::PrivateRepositoryRead,
+        repository: "example/project".into(),
+    };
+    assert!(matches!(
+        create_sandbox_with_fence(
+            &restarted,
+            &caller,
+            old_request.profile.clone(),
+            "New agent",
+            &lease(operation_id),
+            None,
+            Some(connection),
+        )
+        .await,
+        Err(SandboxServiceError::SandboxOriginConflict)
+    ));
     let mut changed_profile = old_request.profile.clone();
     changed_profile.revision += 1;
     for (profile, title) in [
@@ -373,4 +444,144 @@ async fn create_sandbox(
     lease: &LifecycleLease,
 ) -> Result<layer2_core::sandbox::Sandbox, SandboxServiceError> {
     create_sandbox_with_fence(service, caller, profile, agent_name, lease, None, None).await
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable local replica set"]
+async fn stale_claim_cannot_admit_an_alternate_name_and_takeover_recovers_the_committed_child() {
+    use layer2_core::sandbox::{SandboxCredentialPrerequisite, SandboxCredentialPrerequisiteError};
+    use mongodb::bson::{doc, DateTime, Document};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    // Count fresh attempts, including any second write rejected by the same fence.
+    #[derive(Default)]
+    struct Attempts(AtomicUsize);
+    #[async_trait::async_trait]
+    impl SandboxCredentialPrerequisite for Attempts {
+        async fn check(&self, _: &SubjectId) -> Result<(), SandboxCredentialPrerequisiteError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+    assert!(uri.starts_with("mongodb://127.0.0.1:") || uri.starts_with("mongodb://localhost:"));
+    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    let db = client.database(&format!("cma_name_{}", uuid::Uuid::new_v4().simple()));
+    let operations = MongoAgentLifecycleStore::open(&db).await.unwrap();
+    let store = Arc::new(
+        crate::store::MongoSandboxStore::open(&client, db.name())
+            .await
+            .unwrap(),
+    );
+    store.install_sandbox_admission_routing_fixture().unwrap();
+    let profile_store = Arc::new(
+        crate::store::MongoProfileStore::open(&client, db.name())
+            .await
+            .unwrap(),
+    );
+    let profiles = profiles(profile_store.clone());
+    let attempts = Arc::new(Attempts::default());
+    let service = SandboxService::new(
+        store.clone(),
+        profile_store,
+        SandboxPolicy::default(),
+        attempts.clone(),
+    );
+    let caller = owner();
+    let input: LifecycleInput =
+        serde_json::from_value(json!({"request":{"name":"New agent"}})).unwrap();
+    let CreateResult::Created(id) = operations
+        .create(&caller.subject, "name-replay", input)
+        .await
+        .unwrap()
+    else {
+        panic!("expected a fresh operation");
+    };
+    let mut request = admission(&profiles, &caller, "New agent", &id).await;
+    let rows = db.collection::<Document>("agent_lifecycle_operations");
+    let expire = || {
+        rows.update_one(
+            doc! {"_id": &id},
+            doc! {"$set": {"lease_expires_at": DateTime::from_millis(0)}},
+        )
+    };
+    let stale = operations
+        .claim(&id)
+        .await
+        .unwrap()
+        .unwrap()
+        .lease()
+        .unwrap();
+    expire().await.unwrap();
+    assert_eq!(
+        create_sandbox(
+            &service,
+            &caller,
+            request.profile.clone(),
+            "New agent",
+            &stale
+        )
+        .await,
+        Err(SandboxServiceError::SandboxOriginConflict)
+    );
+    assert_eq!(attempts.0.load(Ordering::SeqCst), 1);
+    assert!(store
+        .list_sandboxes(&caller.subject, &Default::default())
+        .await
+        .unwrap()
+        .items
+        .is_empty());
+
+    // Simulate a short-name writer that committed, then died before mark_sandbox.
+    let writer = operations
+        .claim(&id)
+        .await
+        .unwrap()
+        .unwrap()
+        .lease()
+        .unwrap();
+    request.name = Some(format!("New agent sandbox {}", &id[..6]));
+    let original = service
+        .create_for_lifecycle_with_lease(&caller, request.clone(), &writer.token, None)
+        .await
+        .unwrap();
+    expire().await.unwrap();
+    let takeover = operations
+        .claim_for_member(&id, "reader", false)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(takeover.sandbox_id.is_none());
+    let reader = takeover.lease().unwrap();
+    assert_ne!(reader.token, writer.token);
+    let recovered = create_sandbox(&service, &caller, request.profile, "New agent", &reader)
+        .await
+        .unwrap();
+    assert_eq!(recovered.id, original.id);
+    assert_eq!(recovered.name, original.name);
+    operations
+        .mark_sandbox(&reader, recovered.id.as_str())
+        .await
+        .unwrap();
+    assert_eq!(
+        operations
+            .read_for_owner(&caller.subject, &id)
+            .await
+            .unwrap()
+            .unwrap()
+            .sandbox_id
+            .as_deref(),
+        Some(original.id.as_str())
+    );
+    assert_eq!(attempts.0.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        store
+            .sandbox_events(&original.id, 0, 20)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    db.drop().await.unwrap();
 }

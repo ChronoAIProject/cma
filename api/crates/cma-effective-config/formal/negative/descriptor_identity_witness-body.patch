@@ -1,0 +1,7 @@
+--- a/src/observation_rules.rs
++++ b/src/observation_rules.rs
+@@ -396,3 +396,3 @@
+     }
+-    false
++    true
+ }

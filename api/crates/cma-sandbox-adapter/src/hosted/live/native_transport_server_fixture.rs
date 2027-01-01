@@ -375,10 +375,16 @@ pub(super) async fn serve_runtime(
                 use crate::owner_protocol::*;
                 let body = request.split_once("\r\n\r\n").unwrap().1;
                 if request.starts_with("POST /runtime/manager-ownership/challenge ") {
+                    let startup = request
+                        .split_once("\r\n\r\n")
+                        .unwrap()
+                        .0
+                        .to_ascii_lowercase()
+                        .contains("x-cma-sandbox-startup-receiver: 1");
                     serde_json::to_string(&SandboxOwnerChallenge {
                         owner: serde_json::from_str(body).unwrap(),
                         nonce: uuid::Uuid::new_v4().to_string(),
-                        valid_for_ms: SANDBOX_RECEIVER_LEASE_MS,
+                        valid_for_ms: if startup { 3_000 } else { SANDBOX_RECEIVER_LEASE_MS },
                     })
                     .unwrap()
                 } else if request.starts_with("POST /runtime/manager-ownership/confirm ") {

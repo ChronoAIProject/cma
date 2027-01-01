@@ -1,0 +1,7 @@
+--- a/src/conversation_interrupt_timing/rules.rs
++++ b/src/conversation_interrupt_timing/rules.rs
+@@ -22,3 +22,3 @@
+ pub fn retry_attempt(previous: Stage, next: Stage) -> bool {
+-    matches!((previous, next), (Stage::Backoff, Stage::MemberAdmission))
++    matches!((previous, next), (Stage::Adoption, Stage::MemberAdmission))
+ }

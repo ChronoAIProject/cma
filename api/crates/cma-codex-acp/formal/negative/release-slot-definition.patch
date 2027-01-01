@@ -1,0 +1,7 @@
+--- a/src/bridge_open_rules_spec.rs
++++ b/src/bridge_open_rules_spec.rs
+@@ -46,3 +46,3 @@
+ pub open spec fn release_slot_rule(queued: usize, result: usize) -> bool {
+-    result as int == if queued == 0 { 0 } else { queued as int - 1 }
++    queued != 1 ==> result as int == if queued == 0 { 0 } else { queued as int - 1 }
+ }

@@ -1,23 +1,64 @@
+mod agent_creation_title_client;
+mod agent_preference_record_client;
 mod connection_scope_client;
-use cma_sandbox_domain::{status::*, SandboxModelError};
+mod home_recovery_client;
+mod sandbox_operation_client;
+mod profile_roster_client;
+mod runtime_binding_client;
+mod workspace_bootstrap_client;
+
+use cma_sandbox_domain::{status::*, SandboxCredentialRefusal, SandboxModelError};
 use vstd::prelude::*;
 
+mod agent_transition_client;
+mod first_message_shape_client;
+mod mutation_guard_client;
+
 include!("access_audit_client.rs");
+include!("access_services_client.rs");
 include!("backup_retention_client.rs");
 include!("command_ledger_client.rs");
 include!("command_parent_client.rs");
 include!("command_readiness_client.rs");
 include!("home_backup_client.rs");
+include!("key_expiry_client.rs");
 include!("lease_client.rs");
+include!("ownership_client.rs");
 include!("placement_client.rs");
 
 verus! {
+
+pub fn check_sandbox_credential_prerequisite_code(refusal: SandboxCredentialRefusal) {
+    let setup = SandboxCredentialRefusal::SetupRequired.code();
+    assert(setup@ == "sandbox_credential_setup_required"@); // checks sandbox_credential_prerequisite_code with check_sandbox_credential_prerequisite_code in sandbox_credential_prerequisite_codes
+    let connections = SandboxCredentialRefusal::ConnectionsRequired.code();
+    assert(connections@ == "connections_required"@);
+    let unavailable = SandboxCredentialRefusal::Unavailable.code();
+    assert(unavailable@ == "connection_unavailable"@);
+    let code = refusal.code();
+    assert((refusal is SetupRequired) == (code@ == "sandbox_credential_setup_required"@));
+    assert((refusal is ConnectionsRequired) == (code@ == "connections_required"@));
+    assert((refusal is Unavailable) == (code@ == "connection_unavailable"@));
+}
 
 pub fn check_sandbox_status_tag() {
     let tag = SandboxStatus::Reviving.as_str();
     assert(tag@ == "reviving"@); // checks sandbox_status_tag with check_sandbox_status_tag in sandbox_status_traits
     assert(sandbox_status_tag(SandboxStatus::Reviving, "reviving"));
     assert(!sandbox_status_tag(SandboxStatus::Reviving, "resuming"));
+}
+
+pub fn check_sandbox_status_at_place(place: u32) {
+    let first = stored_sandbox_status(0);
+    let last = stored_sandbox_status(8);
+    let any = stored_sandbox_status(place);
+    assert(first == Some(SandboxStatus::Provisioning) && last == Some(SandboxStatus::Retired) && (any is None <==> place >= 9) && (place == 5 ==> any == Some(SandboxStatus::Rotating))); // checks sandbox_status_at_place with check_sandbox_status_at_place in sandbox_status_keeps_every_stored_form
+}
+
+pub fn check_sandbox_status_form() {
+    let pausing = sandbox_status_form(SandboxStatus::Pausing);
+    let paused = sandbox_status_form(SandboxStatus::Paused);
+    assert(pausing.0 == 2 && pausing.1@ == "pausing"@ && paused.0 == 3 && paused.1@ == "paused"@); // checks sandbox_status_form_rule with check_sandbox_status_form in sandbox_status_keeps_every_stored_form
 }
 
 pub fn check_sandbox_status_name() {
@@ -202,3 +243,5 @@ pub fn check_destructive_admission() {
 }
 
 include!("pause_client.rs");
+
+mod answer_context_client;

@@ -1,7 +1,6 @@
 //! Post-inventory retirement seal finalization (merged bulk_write and unmerged fallback).
 
 use super::admission::PendingSeal;
-use super::claim_fold::FoldedClaim;
 use super::merged_finish::{
     finish_merged_seal, finish_unmerged_seal, MergedFinishInput, UnmergedFinishInput,
 };
@@ -10,6 +9,7 @@ use crate::sandbox::native_retire::RetirementOutcome;
 use crate::store::native_retirement_action::batch_close::plan_legacy_agents_batch;
 use crate::store::native_retirement_action::bulk_batch::RetirementWriteBatch;
 use crate::store::native_retirement_action::RetirementInventory;
+use cma_core_store::operation_claims::folded_retirement::FoldedClaim;
 
 pub(in crate::store) async fn finish_seal(
     store: &MongoSandboxStore,

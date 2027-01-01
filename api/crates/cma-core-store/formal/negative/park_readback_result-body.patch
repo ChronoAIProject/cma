@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/write_plan.rs
++++ b/src/agent_commands/reconciliation_park/write_plan.rs
+@@ -238,3 +238,3 @@
+         park_id,
+-        seconds: 2,
++        seconds: 1,
+     }

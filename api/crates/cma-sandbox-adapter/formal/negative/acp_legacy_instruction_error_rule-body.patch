@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_settings_rules.rs
++++ b/src/hosted/acp_settings_rules.rs
+@@ -177,3 +177,3 @@
+     error.fields == Some(3)
+-        && error.code == Some(-32603)
++        && error.code == Some(-32602)
+         && error.data_fields == Some(1)

@@ -1,0 +1,6 @@
+--- a/src/agent_commands/claim_query_rules_spec.rs
++++ b/src/agent_commands/claim_query_rules_spec.rs
+@@ -15,3 +15,2 @@
+     &&& plan.unwind@ == "$related"@
+-    &&& plan.preserve_empty
+     &&& match target {

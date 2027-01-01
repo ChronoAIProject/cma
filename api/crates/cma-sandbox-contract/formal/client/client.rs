@@ -9,11 +9,15 @@ use cma_sandbox_contract::sandbox_metrics::{
 use vstd::prelude::*;
 
 include!("contract_access_client.rs");
+mod warm_pool_qualification_client;
+mod prompt_permission_client;
+mod runtime_request_audit_client;
+mod native_pool_client;
+mod home_receipt_client;
 mod create_allocation_client;
 mod recovery_reopen_diagnostics_client;
 mod capacity_recovery_client;
 mod owner_control_client;
-mod assigned_home_client;
 mod adapter_error_client;
 mod adapter_default_rules_client;
 mod stale_fence_client;

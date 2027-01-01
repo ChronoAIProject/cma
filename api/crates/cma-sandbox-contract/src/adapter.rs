@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use cma_runtime_wire::{
-    agent::{AgentOpenRequest, AgentSlot, PermissionLevel, SkillArchive},
+    agent::{AgentOpenRequest, AgentSlot, RuntimeOptions, SkillArchive},
     agent_attachment::{AgentAttachmentReceipt, AgentAttachmentRequest},
     agent_capacity_recovery::{CapacityRecoveryRequest, CapacityRecoveryResult},
     agent_filesystem::{
@@ -90,3 +90,61 @@ pub type RuntimeAdoptionRequest<F> = crate::runtime::RuntimeAdoptionRequest<
 pub type RuntimeObservation = crate::runtime::RuntimeObservation<RuntimeHandle>;
 pub type RuntimeTransitionPermit = crate::runtime::RuntimeTransitionPermit<RuntimeHandle>;
 pub type RuntimeInspection = crate::runtime::RuntimeInspection<RuntimeHandle, RuntimeStatus>;
+
+/// The runtime choices to assert while attaching to a recorded conversation.
+/// The model may be absent on legacy Agents that use the runtime default.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RetainedAgentSettings {
+    pub permission: crate::PermissionLevel,
+    pub model: Option<String>,
+    pub reasoning_effort: crate::ReasoningEffort,
+    /// An admitted runtime operation already loaded the exact conversation.
+    pub reopened_before_attach: bool,
+    /// Previously confirmed instructions to restore on explicit Restart.
+    pub restart_instructions: Option<String>,
+}
+
+impl std::fmt::Debug for RetainedAgentSettings {
+    // formal: blocked — Format only non-content settings and whether instructions exist. | std::fmt | The Debug formatter carries the public settings and the presence flag. | adapter_defaults::retained_settings_debug_reports_instruction_presence_without_content
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RetainedAgentSettings")
+            .field("permission", &self.permission)
+            .field("model", &self.model)
+            .field("reasoning_effort", &self.reasoning_effort)
+            .field(
+                "has_restart_instructions",
+                &self.restart_instructions.is_some(),
+            )
+            .finish()
+    }
+}
+
+impl RetainedAgentSettings {
+    // formal: no decision — Carry permission without any model, effort or instructions selection.
+    pub fn permission_only(permission: crate::PermissionLevel) -> Self {
+        Self {
+            permission,
+            model: None,
+            reasoning_effort: crate::ReasoningEffort::Low,
+            reopened_before_attach: false,
+            restart_instructions: None,
+        }
+    }
+}
+
+impl From<&RuntimeOptions> for RetainedAgentSettings {
+    // formal: no decision — Project the legacy permission without selecting a model.
+    fn from(options: &RuntimeOptions) -> Self {
+        Self::permission_only(options.permission)
+    }
+}
+
+/// Observation from the current attachment's model and effort RPCs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RetainedChoiceRestore {
+    NotAttempted,
+    Applied,
+    ModelAndEffortRefused,
+    EffortRefused,
+}

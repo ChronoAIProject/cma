@@ -1,0 +1,8 @@
+--- a/src/agent_capacity_recovery/carrier_scalars_spec.rs
++++ b/src/agent_capacity_recovery/carrier_scalars_spec.rs
+@@ -7,3 +7,4 @@
+ pub open spec fn recovery_carrier_long_rule(value: Option<i64>, min: i64, max: i64, allowed: bool) -> bool {
+-    allowed == (value matches Some(number) && min <= number <= max)
++    let exact = value matches Some(number) && min <= number <= max;
++    if allowed { value matches Some(number) && min <= number } else { !exact }
+ }

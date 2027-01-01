@@ -1,0 +1,7 @@
+--- a/src/retirement_expiry_evidence_spec.rs
++++ b/src/retirement_expiry_evidence_spec.rs
+@@ -34,3 +34,3 @@
+     let rows = targets@;
+-    &&& (result is Some <==> exists |key: int| #[trigger] valid_expiry_key(rows, key)
++    &&& (result is Some ==> exists |key: int| #[trigger] valid_expiry_key(rows, key)
+         && forall |i: int| 0 <= i < rows.len() ==> expiry_target_covered(rows[key], #[trigger] rows[i]))

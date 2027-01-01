@@ -1,0 +1,7 @@
+--- a/src/authority.rs
++++ b/src/authority.rs
+@@ -38,3 +38,3 @@
+ pub fn scoped_installation(cell: Scope, offered: Scope) -> bool {
+-    matches!(cell, Scope::AgentManager) == matches!(offered, Scope::AgentManager)
++    matches!(cell, Scope::AgentManager) != matches!(offered, Scope::AgentManager)
+ }

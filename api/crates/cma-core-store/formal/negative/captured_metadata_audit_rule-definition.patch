@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/reads/metadata/head_spec.rs
++++ b/src/agent_log_segments/reads/metadata/head_spec.rs
+@@ -8,3 +8,3 @@
+     let exact = audit matches AuditObservation::Record(Some(seen)) && incarnation@ == seen@;
+-    &&& (result is Quarantined) == exact
++    &&& (result is Quarantined) ==> exact
+     &&& (result is Clear) == (audit is Absent)

@@ -1,0 +1,7 @@
+--- a/src/home_receipt_spec.rs
++++ b/src/home_receipt_spec.rs
+@@ -87,3 +87,3 @@
+ pub open spec fn raw_receipt_inputs_rule<D, R>(digest: &str, inputs: (ExpectedHomeDigest<'_, D>, Option<R>)) -> bool {
+-    inputs.0 == ExpectedHomeDigest::Supplied(digest) && inputs.1 is None
++    inputs.0 == ExpectedHomeDigest::Supplied(digest)
+ }

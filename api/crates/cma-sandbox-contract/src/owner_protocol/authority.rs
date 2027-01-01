@@ -279,6 +279,7 @@ pub use cma_runtime_wire::owner_protocol::{
     OwnerChallenge, OWNER_HEADER, OWNER_PROTOCOL_VERSION, RECEIVER_LEASE_MS,
     SANDBOX_OWNER_CHALLENGE_PATH, SANDBOX_OWNER_CONFIRM_PATH, SANDBOX_OWNER_HEADER,
     SANDBOX_OWNER_REVOKE_PATH, SANDBOX_OWNER_WATERMARK_PATH, SANDBOX_RECEIVER_LEASE_MS,
+    sandbox_receiver_offer, SandboxReceiverLease, SANDBOX_STARTUP_RECEIVER_LEASE_MS,
 };
 
 pub use cma_runtime_wire::owner_protocol::{

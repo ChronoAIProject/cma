@@ -14,7 +14,10 @@ qualification-hooks = [
     "cma-sandbox-contract/qualification-hooks",
 ]
 # Deterministic provider proofs for fixture backends in dependent crates.
-test-support = ["cma-sandbox-adapter/test-support"]
+test-support = [
+    "cma-sandbox-adapter/test-support",
+    "cma-sandbox-contract/test-support",
+]
 
 [dependencies]
 cma-runtime-wire = { path = "../cma-runtime-wire" }
@@ -1054,4 +1057,13 @@ check = "exports"
 text = "Expose the canonical paths of the relocated Sandbox lifecycle declarations."
 items = [
     "RuntimeContract",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Re-export the canonical retained Agent settings and choice-restoration outcome."
+items = [
+    "RetainedAgentSettings",
+    "RetainedChoiceRestore",
+    "prompt_permission",
 ]

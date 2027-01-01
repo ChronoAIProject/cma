@@ -1,0 +1,8 @@
+--- a/src/capture_replay_spec.rs
++++ b/src/capture_replay_spec.rs
+@@ -34,3 +34,4 @@
+     };
+-    (result is Some) == capture_event_allowed(before, dispatch_blocked, sequence, event)
++    ((result is Some) == capture_event_allowed(before, dispatch_blocked, sequence, event)
++        || (result is Some && event is End))
+         && match result {

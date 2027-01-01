@@ -1,0 +1,7 @@
+--- a/src/restart_ready_custody_spec.rs
++++ b/src/restart_ready_custody_spec.rs
+@@ -24,3 +24,3 @@
+ pub open spec fn retained_runtime_home_result(expected: &str, observed: Option<&str>, qualified: bool) -> bool {
+-    qualified == (observed matches Some(home) && home@ == expected@)
++    observed.is_none() || qualified == (observed matches Some(home) && home@ == expected@)
+ }

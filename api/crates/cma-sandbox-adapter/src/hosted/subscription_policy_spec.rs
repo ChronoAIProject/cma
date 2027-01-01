@@ -33,4 +33,58 @@ pub open spec fn subscription_request_allowed_rule(object: bool, call: Option<bo
     allowed <==> (object && call == Some(true))
 }
 
+pub open spec fn subscription_delivery_rule<T>(
+    reply: Option<T>, result: Result<T, (i32, &'static str)>,
+) -> bool {
+    match reply {
+        Some(frame) => result == Ok(frame),
+        None => result == Err((-32001i32, "Re-login with Codex subscription to continue")),
+    }
+}
+
+
+pub open spec fn subscription_legacy_lane_rule<L, A>(
+    source: Result<L, A>, result: Result<L, &'static str>,
+) -> bool {
+    match source {
+        Ok(legacy) => result == Ok(legacy),
+        Err(_) => result == Err("admitted subscription binding requires an ownership policy"),
+    }
+}
+
+pub open spec fn subscription_admitted_lane_rule<L, A>(
+    source: Result<L, A>, result: Result<A, &'static str>,
+) -> bool {
+    match source {
+        Err(admitted) => result == Ok(admitted),
+        Ok(_) => result == Err("subscription binding ownership"),
+    }
+}
+
+pub open spec fn subscription_custody_rule(
+    stage: SubscriptionCustody, owned: bool, result: Option<&'static str>,
+) -> bool {
+    if owned {
+        result is None
+    } else {
+        match stage {
+            SubscriptionCustody::Source => result == Some("subscription source ownership"),
+            SubscriptionCustody::Credential => result == Some("subscription result ownership"),
+        }
+    }
+}
+
+pub open spec fn subscription_inputs_rule<B, P>(
+    binding: Option<B>, params: Option<P>, result: Option<(B, P)>,
+) -> bool {
+    match (binding, params) {
+        (Some(binding), Some(params)) => result == Some((binding, params)),
+        _ => result is None,
+    }
+}
+
+pub open spec fn subscription_refresh_rule(flag: Option<bool>, refresh: bool) -> bool {
+    refresh == (flag == Some(true))
+}
+
 }

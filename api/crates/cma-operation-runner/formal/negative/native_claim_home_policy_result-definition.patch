@@ -1,0 +1,11 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -452,5 +452,5 @@
+ pub open spec fn native_claim_home_policy_result(stored: NativeClaimHomePolicy<'_>, receipt: NativeClaimHomePolicy<'_>, matched: bool) -> bool {
+-    let home = |policy: NativeClaimHomePolicy<'_>| (policy.mode, policy.storage_class@,
+-        policy.capacity_gib, policy.template@, policy.generation@);
+-    matched <==> home(stored) == home(receipt)
++    let home = |policy: NativeClaimHomePolicy<'_>| (policy.mode, policy.storage_class@, policy.template@, policy.generation@);
++    (matched ==> home(stored) == home(receipt))
++        && (home(stored) == home(receipt) && stored.capacity_gib == receipt.capacity_gib ==> matched)
+ }

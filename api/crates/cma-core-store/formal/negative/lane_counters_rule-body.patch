@@ -1,0 +1,7 @@
+--- a/src/agent_commands/lane_counter_rules.rs
++++ b/src/agent_commands/lane_counter_rules.rs
+@@ -27,3 +27,3 @@
+     let next_fence = match fence {
+-        StoredLaneFence::Missing => 1,
++        StoredLaneFence::Missing => 2,
+         StoredLaneFence::Signed(fence) => fence,

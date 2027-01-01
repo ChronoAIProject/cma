@@ -1,0 +1,9 @@
+--- a/src/home_recovery_spec.rs
++++ b/src/home_recovery_spec.rs
+@@ -22,5 +22,5 @@
+     recorded: &str, attached: Option<&str>, source_generation: u64, high_water: u64, notice: Option<&str>, valid: bool,
+ ) -> bool {
+-    valid <==> {
++    valid ==> {
+         &&& attached matches Some(present) && present@ == recorded@
+         &&& 1 <= source_generation <= high_water

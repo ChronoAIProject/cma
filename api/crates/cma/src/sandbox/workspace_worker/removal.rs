@@ -192,7 +192,7 @@ mod removal_fixture {
             _: &RuntimeHandle,
             _: u64,
             _: &AgentOpenRequest,
-            _retained_permission: layer3_adapter::PermissionLevel,
+            _retained_settings: layer3_adapter::RetainedAgentSettings,
             _: &str,
             _: tokio::sync::mpsc::Sender<ConversationUpdate>,
         ) -> layer3_adapter::Result<ConversationChannel> {
@@ -243,16 +243,7 @@ pub(super) fn removal_parent_blocker(
     if authorities
         .iter()
         .filter_map(|authority| authority.parent())
-        .any(|original| {
-            original.id == parent.id
-                && (original.owner != parent.owner
-                    || original.status != parent.status
-                    || original.runtime != parent.runtime
-                    || original.credential.key_generation != parent.credential.key_generation
-                    || original.lifecycle.runtime_generation_high_water
-                        != parent.lifecycle.runtime_generation_high_water
-                    || !super::same_parent_operation(original, parent))
-        })
+        .any(|original| super::parent_authority_changed(original, parent))
     {
         return Some(WorkerFailure::retryable(
             "Workspace parent runtime authority changed",

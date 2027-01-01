@@ -1,0 +1,7 @@
+--- a/src/account_access_rules/service_connection.rs
++++ b/src/account_access_rules/service_connection.rs
+@@ -58,3 +58,3 @@
+     }
+-    let best = match (exact, personal, organization) {
++    let best = match (exact, organization, personal) {
+         (Some(index), _, _) => index,

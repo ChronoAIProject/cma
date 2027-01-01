@@ -1,0 +1,10 @@
+--- a/src/conversation_checkpoint_storage/rules.rs
++++ b/src/conversation_checkpoint_storage/rules.rs
+@@ -177,3 +177,6 @@
+         None => CheckpointCarry::Skip,
+-        Some(checkpoint) => CheckpointCarry::Write(advance(checkpoint)),
++        Some(checkpoint) => match advance(checkpoint) {
++            Some(successor) => CheckpointCarry::Write(Some(successor)),
++            None => CheckpointCarry::Skip,
++        },
+     }

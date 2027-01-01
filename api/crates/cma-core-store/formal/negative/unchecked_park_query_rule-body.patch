@@ -1,0 +1,5 @@
+--- a/src/agent_commands/reconciliation_filter/rules.rs
++++ b/src/agent_commands/reconciliation_filter/rules.rs
+@@ -84,1 +84,1 @@
+-        checked: (STOP_RESPONSE_FAILURE_CHECKED, true),
++        checked: (STOP_RESPONSE_FAILURE_CHECKED, false),

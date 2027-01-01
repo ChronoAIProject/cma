@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/write_plan_spec.rs
++++ b/src/agent_commands/reconciliation_park/write_plan_spec.rs
+@@ -96,3 +96,3 @@
+     match result {
+-        Some(confirmation) => unchecked == Some(confirmation.retained_reason) && confirmation.checked,
++        Some(confirmation) => unchecked == Some(confirmation.retained_reason),
+         None => unchecked.is_none(),

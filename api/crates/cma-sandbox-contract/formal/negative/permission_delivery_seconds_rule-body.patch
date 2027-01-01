@@ -1,0 +1,7 @@
+--- a/src/prompt_permission.rs
++++ b/src/prompt_permission.rs
+@@ -90,3 +90,3 @@
+ pub fn delivery_seconds(extended: bool) -> u64 {
+-    if extended { 15 } else { 2 }
++    if extended { 2 } else { 2 }
+ }

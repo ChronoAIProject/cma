@@ -1,0 +1,9 @@
+--- a/src/create_rollback/rules.rs
++++ b/src/create_rollback/rules.rs
+@@ -71,5 +71,5 @@
+ pub fn startup_receipt_matches(agent: &str, receipt_agent: Option<&str>, has_hold: bool) -> bool {
+     match receipt_agent {
+-        Some(id) => id == agent,
++        Some(id) => id != agent,
+         None => !has_hold,
+     }

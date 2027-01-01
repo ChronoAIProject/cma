@@ -262,6 +262,7 @@ async fn effect_reservation_requires_exact_work_and_a_live_deadline() {
         expires_at: None,
         effect_protocol: 0,
         effect: None,
+        pending_removal: None,
     });
     assert!(matches!(EffectAdmission::from_bot(&bot), Ok(None)));
 
@@ -775,7 +776,7 @@ async fn route_deletion_checks_all_held_rows_before_sending_in_provider_order() 
     api.lock().unwrap().rows = vec![first, ignored, last];
     assert_eq!(
         client.delete_routes("fixture", &bot, &held, None).await,
-        Ok(())
+        Ok(layer2_core::bots::BotRemovalOutcome::Complete)
     );
     assert_eq!(api.lock().unwrap().deleted, ["z-first", "a-last"]);
     server.abort();

@@ -94,7 +94,9 @@ impl MongoSandboxStore {
             let previous = read_sandbox(&row).map_err(ApplyError::Domain)?;
             let mut next = prepare(&previous).map_err(ApplyError::Domain)?;
             let mut credential_target = None;
-            if let Some(generation) = ReviveCredentialRenewal::admitted(&row, &previous)? {
+            if let Some(generation) =
+                ReviveCredentialRenewal::admitted(&row, &previous).map_err(ApplyError::Domain)?
+            {
                 credential_target = match custody
                     .revive_issuance_for_rollback(&mut session, &previous, ctx, generation)
                     .await?

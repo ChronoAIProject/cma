@@ -1,0 +1,7 @@
+--- a/src/create_rollback/terminal_custody.rs
++++ b/src/create_rollback/terminal_custody.rs
+@@ -147,3 +147,3 @@
+             field: "claim_cleanup",
+-            path: "op_create_provider_posts.claim.claim_cleanup",
++            path: "op_prepared_claim_cleanup",
+         },

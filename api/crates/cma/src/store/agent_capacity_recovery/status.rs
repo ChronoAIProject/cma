@@ -1,13 +1,16 @@
 //! Authorized bounded status; a work row alone never proves storage completion.
+use cma_core_store::agent_capacity_recovery::{
+    result_rules::{recovery_identity_matches, RecoveryIdentity},
+    status_projection::{recovery_status_observe, recovery_status_retry_at},
+};
 use layer2_core::resource_access::AuthorizedResource;
 use layer2_core::sandbox::agent_capacity_recovery::{
-    commands::RecoveryStatus,
-    state::{RecoveryPhase, RecoveryRequest},
+    commands::RecoveryStatus, state::RecoveryRequest,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::AgentId;
 
-use super::{authority, receipts};
+use super::{authority, receipts, records};
 use crate::store::{
     agent_log_integrity::TransactionLogError,
     agent_log_segments::{
@@ -44,10 +47,14 @@ pub(in crate::store) async fn read(
         request
             .validate()
             .map_err(|_| SandboxStoreError::Conflict)?;
-        if request.agent_id != *id
-            || request.creation_key != context.agent.creation_key
-            || request.creation_fingerprint != context.agent.creation_fingerprint
-        {
+        if !recovery_identity_matches(
+            RecoveryIdentity {
+                agent: id.as_str(),
+                key: &context.agent.creation_key,
+                fingerprint: &context.agent.creation_fingerprint,
+            },
+            receipts::request_values(request).identity,
+        ) {
             return Err(SandboxStoreError::Conflict.into());
         }
         let key = request.key().map_err(|_| SandboxStoreError::Conflict)?;
@@ -56,13 +63,13 @@ pub(in crate::store) async fn read(
             status.phase = Some(work.phase);
             status.attempts = work.attempts;
             status.retry_at =
-                matches!(work.phase, RecoveryPhase::Admitted).then_some(work.ready_at);
+                recovery_status_retry_at(records::result_phase(work.phase), work.ready_at);
             status.operation_key = Some(key);
         }
         // An absent row exposes no phase; it is not a KnownAbort assertion.
     }
     authority::require(authorized)?;
-    if observe_cohort && request.is_none() {
+    if recovery_status_observe(observe_cohort, request) {
         let database = store.client.database(&store.agents.namespace().db);
         match writer_gate::read_scoped(&database, GateName::CapacityRecovery, scope).await {
             Ok(Some(gate))

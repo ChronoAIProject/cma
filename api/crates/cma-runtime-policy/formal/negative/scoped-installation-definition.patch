@@ -1,0 +1,7 @@
+--- a/src/authority_spec.rs
++++ b/src/authority_spec.rs
+@@ -24,3 +24,3 @@
+ pub open spec fn scoped_installation_rule(cell: Scope, offered: Scope, result: bool) -> bool {
+-    result <==> cell == offered
++    cell == offered ==> result
+ }

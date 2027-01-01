@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/active_proof/rules.rs
++++ b/src/agent_log_segments/active_proof/rules.rs
+@@ -31,3 +31,3 @@
+     };
+-    width_matches && agent_revision >= 1
++    width_matches && agent_revision >= 0
+ }

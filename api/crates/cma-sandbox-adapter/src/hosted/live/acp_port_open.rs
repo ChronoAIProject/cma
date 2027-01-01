@@ -458,8 +458,9 @@ impl Bridge {
         };
 
         bridge.check_owner().await?;
-        bridge
+        let restored_choices = bridge
             .handshake(
+                expected_agent,
                 resume_conversation,
                 cwd,
                 settings,
@@ -492,7 +493,7 @@ impl Bridge {
         let conversation_id = bridge.session().await?;
         bridge.release_recovered_prompt(&updates).await;
         bridge.arm_output_activation(&conversation_id).await?;
-        let channel = M::finish(input, conversation_id, public_identity)?;
+        let channel = M::finish(input, conversation_id, public_identity, restored_choices)?;
         opening_tasks.armed = false;
         Ok(OpenedBridge {
             channel,

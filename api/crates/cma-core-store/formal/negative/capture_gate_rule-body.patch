@@ -1,0 +1,7 @@
+--- a/src/segment_response_advance/rules.rs
++++ b/src/segment_response_advance/rules.rs
+@@ -49,3 +49,3 @@
+         CaptureCheck::ReadHistory
+-    } else if revision == original_revision || allow_advance {
++    } else if revision != original_revision || allow_advance {
+         CaptureCheck::RequireSameHead

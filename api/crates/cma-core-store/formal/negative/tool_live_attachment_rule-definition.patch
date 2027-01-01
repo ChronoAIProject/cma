@@ -1,0 +1,11 @@
+--- a/src/agent_tool_attachment_admission_spec.rs
++++ b/src/agent_tool_attachment_admission_spec.rs
+@@ -24,7 +24,7 @@
+ ) -> bool {
+     if initial_tool_attachment(attachment) && requested > 0 {
+         exists |observed: Option<u64>| #[trigger] read_live_fence.ensures((), observed)
+-            && allowed == (observed == Some(requested))
++            && (allowed == (observed == Some(requested)) || (allowed && observed.is_some()))
+     } else {
+         !allowed
+     }

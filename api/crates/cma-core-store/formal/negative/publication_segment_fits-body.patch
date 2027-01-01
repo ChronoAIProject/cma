@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_plan/capacity.rs
++++ b/src/agent_log_segments/writer_plan/capacity.rs
+@@ -48,3 +48,3 @@
+     };
+-    bytes <= max_bytes as i64
++    bytes < max_bytes as i64
+ }

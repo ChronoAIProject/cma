@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/preview_budget/rules.rs
++++ b/src/agent_log_segments/preview_budget/rules.rs
+@@ -38,3 +38,3 @@
+     if found {
+-        remaining - 1
++        remaining
+     } else {

@@ -1,3 +1,4 @@
+use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use super::*;
 use futures_util::{stream, StreamExt};
 use layer2_core::{RuntimeCapabilities, RuntimeCapability};

@@ -24,26 +24,7 @@ use super::{
     },
 };
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StartupIncarnation {
-    pub boot: String,
-    pub process: String,
-    pub restart: u32,
-}
-
-#[derive(Clone, Debug)]
-pub struct StartupTermination {
-    pub process: String,
-    pub failed: bool,
-    pub class: RuntimeStartupFailureClass,
-    pub finished_at: SystemTime,
-}
-
-#[derive(Clone, Debug)]
-pub struct StartupHistory {
-    pub class: RuntimeStartupFailureClass,
-    pub duration: Duration,
-}
+pub use cma_sandbox_contract::runtime_startup::{StartupHistory, StartupIncarnation, StartupTermination};
 
 pub struct ColdStartup<'a> {
     pub claim_name: &'a str,

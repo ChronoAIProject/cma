@@ -1,0 +1,5 @@
+--- a/src/turn_fact_rules_spec.rs
++++ b/src/turn_fact_rules_spec.rs
+@@ -105,1 +105,1 @@
+-        TurnFactValidation::ResponseOutOfInterval => !response_valid,
++        TurnFactValidation::ResponseOutOfInterval => true,

@@ -374,6 +374,15 @@ impl ProviderHostedControlTransport {
                 ),
             )
             .header(name, token);
+        if endpoint.startup_receiver() {
+            use cma_runtime_wire::owner_protocol::{
+                SANDBOX_STARTUP_RECEIVER_HEADER, SANDBOX_STARTUP_RECEIVER_OPT_IN,
+            };
+            request = request.header(
+                SANDBOX_STARTUP_RECEIVER_HEADER,
+                SANDBOX_STARTUP_RECEIVER_OPT_IN,
+            );
+        }
         if let Some((name, owner)) = endpoint.sandbox_owner() {
             request = request.header(name, owner);
         } else if let Some(owner) = crate::owner_protocol::current_header()? {

@@ -61,3 +61,9 @@ pub fn has_non_whitespace(value: &str) -> bool {
         }
     }
 }
+
+/// A wire identity may have surrounding whitespace but cannot be blank or contain controls.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owner_text_rule(value@, maximum, result)))]
+pub fn valid_owner_text(value: &str, maximum: usize) -> bool {
+    valid(value, maximum, false) && has_non_whitespace(value)
+}

@@ -1,9 +1,27 @@
 use super::*;
-use crate::store::agent_tool_open::{live_start_fence, settled_initial_fence, valid_fence};
+use crate::store::agent_tool_open::{live_start_fence, valid_fence};
+use cma_access::agent_tool_admission::{tool_initial_enrollment, tool_scope_admitted};
+pub(super) use cma_access::agent_tool_authority::agent_tool_conversation_id as valid_conversation;
+use cma_access::agent_tool_authority::{
+    agent_tool_worktree_access, AgentToolLineage, AgentToolWorktree,
+};
+use cma_access::startup_credential::{
+    startup_credential_access, StartupCredentialAccess, StartupCredentialKey,
+};
+use cma_core_store::agent_tool_attachment_admission::tool_retained_attachment;
 use layer2_core::sandbox::store::AgentProvenanceSnapshot;
-use layer2_core::sandbox::{Agent, AgentStatus, SandboxStatus, WorktreeStatus};
+use layer2_core::sandbox::{Agent, SandboxCredentialAuthority};
 
 pub(super) fn scope(snapshot: &AgentProvenanceSnapshot, runtime: &RuntimeHandle) -> Result<Scope> {
+    open_scope(snapshot, runtime, None)
+}
+
+// formal: blocked — Authorize the stored managed lineage and requested runtime. | cross-crate call | cma-access proves tool_scope_admitted. CMA reads the original records, live fence and key times. | store::agent_access_tools::tests::access_authority_refuses_changed_lineage_provenance_and_open_fence
+pub(super) fn open_scope(
+    snapshot: &AgentProvenanceSnapshot,
+    runtime: &RuntimeHandle,
+    numbered_fence: Option<u64>,
+) -> Result<Scope> {
     let lineage = &snapshot.resource.lineage;
     let agent = lineage.agent.as_ref().ok_or(Error::Refused)?;
     let tree = lineage.worktree.as_ref().ok_or(Error::Refused)?;
@@ -13,38 +31,69 @@ pub(super) fn scope(snapshot: &AgentProvenanceSnapshot, runtime: &RuntimeHandle)
     let creation = snapshot
         .creation_provenance(&agent.id)
         .map_err(|_| Error::Refused)?;
-    let tree_ready = tree.status == WorktreeStatus::Ready
-        || (tree.status == WorktreeStatus::Creating && live_start_fence(agent).is_some());
-    if !sandbox.credential.source.is_managed()
-        || !(agent.status.is_live() || agent.status == AgentStatus::Restarting)
-        || agent.requested_stop_reason.is_some()
-        || agent.stopped_at.is_some()
-        || agent.deleted_at.is_some()
-        || sandbox.status != SandboxStatus::Active
-        || workspace.status != layer2_core::sandbox::WorkspaceStatus::Ready
-        || !tree_ready
-        || tree.agent_id.as_ref() != Some(&agent.id)
-        || process.runtime_id != runtime.0
-        || process.provision_generation.is_none_or(|value| value == 0)
-        || !sandbox.credential.delivered
-        || sandbox
-            .credential
-            .current
-            .as_ref()
-            .is_none_or(|credential| {
-                layer2_core::seconds_from_rfc3339(&credential.expires_at).is_none_or(|expiry| {
-                    std::time::UNIX_EPOCH + std::time::Duration::from_secs(expiry)
-                        <= std::time::SystemTime::now()
-                })
-            })
-        || sandbox.credential.pending.is_some()
-    {
+    let worktree = agent_tool_worktree_access(tree.status);
+    let fence = if matches!(worktree, AgentToolWorktree::NeedsLiveStartFence) {
+        live_start_fence(agent)
+    } else {
+        None
+    };
+    if !tool_scope_admitted(
+        sandbox.credential.source.is_managed(),
+        AgentToolLineage {
+            agent: &agent.id,
+            attached_agent: tree.agent_id.as_ref(),
+            agent_status: agent.status,
+            stopped_at: agent.stopped_at.as_deref(),
+            deleted_at: agent.deleted_at.as_deref(),
+            stop_requested: agent.requested_stop_reason.is_some(),
+            sandbox_status: sandbox.status,
+            workspace_status: workspace.status,
+            worktree,
+            live_start_fence: fence,
+        },
+        &process.runtime_id,
+        &runtime.0,
+        process.provision_generation,
+    ) {
         return Err(Error::Refused);
+    }
+    let credential = &sandbox.credential;
+    let current = credential.current.as_ref().map(credential_key);
+    let pending = credential.pending.as_ref().map(credential_key);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|elapsed| elapsed.as_secs());
+    let live_fence = if agent.ready_at.is_none() && agent.conversation.conversation_id.is_none() {
+        live_start_fence(agent)
+    } else {
+        None
+    };
+    match startup_credential_access(
+        credential.delivered,
+        current,
+        pending,
+        credential.key_generation,
+        now,
+        numbered_fence,
+        live_fence,
+    ) {
+        StartupCredentialAccess::Enroll => {}
+        StartupCredentialAccess::Wait => return Err(Error::StartupCredentialRotationPending),
+        StartupCredentialAccess::Refuse => return Err(Error::Refused),
     }
     Ok(Scope {
         creation,
         runtime: process.clone(),
     })
+}
+
+fn credential_key(authority: &SandboxCredentialAuthority) -> StartupCredentialKey<'_> {
+    StartupCredentialKey {
+        generation: authority.generation,
+        provider_key_id: &authority.provider_key_id,
+        expires_at: layer2_core::seconds_from_rfc3339(&authority.expires_at),
+    }
 }
 
 pub(super) fn request(
@@ -68,6 +117,7 @@ pub(super) fn request(
 /// A retained attachment outlives the lease that published it. Only maintenance
 /// may use that exact completed lease; its durable operation is checked by the
 /// caller. Any newly scheduled/claimed work or a later fence invalidates it.
+// formal: blocked — Retain setup authority through the original live fence or exact completed lease. | cross-crate call | cma-core-store proves tool_retained_attachment. CMA validates request identity first and reads settled fields only after live validation refuses. | store::agent_access_tools::transport_tests::mongo_retained_transport_uses_completed_connection_lease
 pub(super) fn retained_request(
     snapshot: &AgentProvenanceSnapshot,
     request: &AgentOpenRequest,
@@ -80,7 +130,17 @@ pub(super) fn retained_request(
         .agent
         .as_ref()
         .ok_or(Error::Refused)?;
-    if !valid_fence(agent, request, fence) && !settled_initial_fence(agent, fence) {
+    if !tool_retained_attachment(
+        fence,
+        |requested| valid_fence(agent, request, requested),
+        || {
+            (
+                agent.status,
+                agent.operation_lease().is_some(),
+                agent.operation_fence(),
+            )
+        },
+    ) {
         return Err(Error::Refused);
     }
     Ok(())
@@ -93,16 +153,12 @@ fn request_identity(snapshot: &AgentProvenanceSnapshot, request: &AgentOpenReque
     Ok(())
 }
 
-pub(super) fn valid_conversation(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 512
-        && value.trim() == value
-        && !value.chars().any(char::is_control)
-}
-
+// formal: blocked — Authorize enrollment before reading the live start fence. | cross-crate call | cma-access proves tool_initial_enrollment. CMA reads the clock and lease through the lazy callback. | store::agent_access_tools::tests::access_rollout_enrolls_only_initial_open_and_capability_parser_is_exact
 pub(super) fn new_agent(agent: &Agent) -> bool {
-    agent.status == AgentStatus::Starting
-        && agent.ready_at.is_none()
-        && agent.conversation.conversation_id.is_none()
-        && live_start_fence(agent).is_some()
+    tool_initial_enrollment(
+        agent.status,
+        agent.ready_at.as_deref(),
+        agent.conversation.conversation_id.as_deref(),
+        || live_start_fence(agent),
+    )
 }

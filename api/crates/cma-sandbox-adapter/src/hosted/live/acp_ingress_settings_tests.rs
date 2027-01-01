@@ -278,6 +278,36 @@ async fn query_refusal_precedes_bridge_work_and_source_io() {
 }
 
 #[tokio::test]
+async fn attach_permission_observation_is_rooted_and_tracks_the_live_deferral() {
+    let process = fixture();
+    let fixture = super::fixture::attached_fixture(&process.root, &process.policy);
+    let sibling = super::fixture::attached_fixture(&process.root, &process.policy);
+    let foreign = super::tests::fixture();
+    for other in [&process.policy, &sibling.policy, &foreign.policy] {
+        let error = fixture.bridge.attach_permission_open(other).unwrap_err();
+        assert!(matches!(
+            error.refusal(),
+            Some(AdmissionRefusal::InvalidPlan { .. })
+        ));
+    }
+
+    for pending in [None, Some(crate::PermissionLevel::Guarded), None] {
+        fixture.bridge.defer_attach_permission(pending).await;
+        let observation = fixture
+            .bridge
+            .attach_permission_open(&fixture.policy)
+            .unwrap()
+            .expect("the live bridge supplies a permission observation");
+        assert!(observation.shares_custody_domain(&fixture.policy));
+        let observed = observation.await.unwrap();
+        assert!(observed.belongs_to(&fixture.policy));
+        assert!(observed.shares_custody_domain(&fixture.policy));
+        assert_eq!(*observed, pending.is_some());
+    }
+    assert!(fixture.writes.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn foreign_policy_cannot_query_the_bridge() {
     let fixture = fixture();
     let foreign = super::tests::fixture();

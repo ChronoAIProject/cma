@@ -1,0 +1,6 @@
+--- a/src/creation_evidence_spec.rs
++++ b/src/creation_evidence_spec.rs
+@@ -52,3 +52,2 @@
+         && origin.owner@ == owner@ && origin.kind@ == "lifecycle"@
+-        && origin.operation@ == operation@
+         && (saved_sandbox_id matches Some(saved) ==> saved@ == origin.sandbox_id@);

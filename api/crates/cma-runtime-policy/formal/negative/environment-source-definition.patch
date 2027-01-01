@@ -1,0 +1,7 @@
+--- a/src/authority_spec.rs
++++ b/src/authority_spec.rs
+@@ -88,3 +88,3 @@
+ pub open spec fn environment_source_rule(source: SourceMode, result: bool) -> bool {
+-    result <==> source is Environment
++    source is Environment ==> result
+ }

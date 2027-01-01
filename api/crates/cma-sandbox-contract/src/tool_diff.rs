@@ -126,7 +126,10 @@ pub fn diff_append(input: &[u8], written: usize) -> DiffAppend {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             input@.len() == input.len(),
-            max_end == vstd::math::min(input@.len() as int, vstd::math::max(0, 16384 - (written as int))),
+            budget == diff_quota(written),
+            max_end <= budget,
+            max_end <= input.len(),
+            max_end == budget || max_end == input.len(),
             end <= max_end <= input.len(),
             forall|n: int| end < n <= max_end ==> !diff_char_boundary(input@, n),
         decreases end
@@ -202,7 +205,7 @@ pub fn diff_report_mode<T>(files: &[(T, FileDiffCounts)]) -> DiffReportMode {
         invariant
             index <= files.len(),
             forall|n: int| 0 <= n < index ==> #[trigger] files@[n].1.exact,
-        decreases files.len() - index,
+        decreases files.len() - index
     ))]
     while index < files.len() {
         if !files[index].1.exact {
@@ -228,12 +231,30 @@ pub fn diff_total_lines<T>(files: &[(T, FileDiffCounts)]) -> Option<DiffLineCoun
             index <= files.len(),
             (total.added as int, total.removed as int) == diff_counts_through(files@, index as int),
             forall|n: int| 0 <= n <= index ==> #[trigger] diff_counts_fit(files@, n),
-        decreases files.len() - index,
+        decreases files.len() - index
     ))]
     while index < files.len() {
         let lines = files[index].1.lines;
-        let added = total.added.checked_add(lines.added)?;
-        let removed = total.removed.checked_add(lines.removed)?;
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert((total.added as int + lines.added as int,
+                total.removed as int + lines.removed as int)
+                == diff_counts_through(files@, index as int + 1));
+        }
+        let Some(added) = total.added.checked_add(lines.added) else {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! { assert(!diff_counts_fit(files@, index as int + 1)); }
+            return None;
+        };
+        let Some(removed) = total.removed.checked_add(lines.removed) else {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! { assert(!diff_counts_fit(files@, index as int + 1)); }
+            return None;
+        };
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(diff_counts_fit(files@, index as int + 1));
+        }
         total = DiffLineCounts { added, removed };
         index += 1;
     }

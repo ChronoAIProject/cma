@@ -24,6 +24,7 @@ pub struct AdmittedConversationInputSender {
     policy: IngressOwnershipPolicy,
     storage: IngressWorkScope,
     settings_support: Option<support::SettingsSupport>,
+    restored_choices: crate::RetainedChoiceRestore,
 }
 
 pub struct AdmittedConversationInputReceiver {
@@ -126,6 +127,7 @@ impl AdmittedConversationInputSender {
                 progress: None,
                 history: None,
                 settings_support: None,
+                restored_choices: crate::RetainedChoiceRestore::NotAttempted,
             },
             AdmittedConversationInputReceiver {
                 pending,
@@ -189,12 +191,30 @@ impl AdmittedConversationInputSender {
         self.send_inner(input, Some(guard)).await
     }
 
+    // formal: no decision — Carry the acknowledged session restore result.
+    pub fn with_restored_choices(mut self, restored: crate::RetainedChoiceRestore) -> Self {
+        self.restored_choices = restored;
+        self
+    }
+
+    // formal: no decision — Read the attachment's restore result.
+    pub fn restored_choices(&self) -> crate::RetainedChoiceRestore {
+        self.restored_choices
+    }
+
+    /// Confirm deferred permission through this attachment's ordered writer.
+    // formal: core — Require the recorded permission before a prompt can begin. | prompt_permission::settled_prompt_attempt
+    pub async fn confirm_permission(&self, guard: Arc<dyn ConversationInputGuard>) -> PromptAttempt {
+        self.settle_permission(Some(guard)).await.0
+    }
+
+    // formal: core — Require confirmation on the original attachment before beginning either prompt form. | Counted source query and Tokio ordered writer | Keep any pre-write refusal and start the prompt's clock only after permission settles. | prompt_permission::settled_prompt_attempt
     async fn send_inner(
         &self,
         input: OwnedWork<ConversationInput>,
         guard: Option<Arc<dyn ConversationInputGuard>>,
     ) -> AdmittedConversationSendOutcome {
-        use AdmittedConversationSendOutcome::{Ambiguous, PreWriteFailure};
+        use AdmittedConversationSendOutcome::PreWriteFailure;
         if !input.belongs_to(&self.policy) {
             return PreWriteFailure(
                 AdmissionRefusal::InvalidPlan {
@@ -203,9 +223,117 @@ impl AdmittedConversationInputSender {
                 .into(),
             );
         }
+        if matches!(
+            &*input,
+            ConversationInput::Prompt(_) | ConversationInput::RecoverablePrompt { .. }
+        ) {
+            let (attempt, refusal) = self.settle_permission(guard.clone()).await;
+            if attempt == PromptAttempt::NotWritten {
+                return PreWriteFailure(refusal.unwrap_or_else(|| self.unconfirmed_permission()));
+            }
+        }
+        let deadline = delivery_deadline(&input);
+        self.deliver(input, guard, None, deadline).await
+    }
+
+    // formal: core — Use the actual source report and confirmation write to settle permission. | Counted query and Tokio timeout | Pass the owned report through permission_step, using the same initial clock and original guard for confirmation. | prompt_permission::settled_prompt_attempt
+    async fn settle_permission(
+        &self,
+        guard: Option<Arc<dyn ConversationInputGuard>>,
+    ) -> (PromptAttempt, Option<AdmittedError>) {
+        let started = Instant::now();
+        let deadline = delivery_deadline(&ConversationInput::ConfirmPermission);
+        let (open, report_refusal) = match &self.settings_support {
+            Some(support) => match support.attach_permission_open(&self.policy) {
+                Ok(None) => (Some(false), None),
+                Ok(Some(operation)) if operation.shares_custody_domain(&self.policy) => {
+                    match tokio::time::timeout_at(started + deadline, operation).await {
+                        Ok(Ok(report)) if report.shares_custody_domain(&self.policy) => {
+                            (Some(*report), None)
+                        }
+                        Ok(Err(error)) if self.owns_permission_error(&error) => (None, Some(error)),
+                        Ok(_) => (None, Some(permission_observation_ownership())),
+                        Err(_) => (None, None),
+                    }
+                }
+                Err(error) if self.owns_permission_error(&error) => (None, Some(error)),
+                Ok(Some(_)) | Err(_) => (None, Some(permission_observation_ownership())),
+            },
+            None => (None, None),
+        };
+        let step = permission_step(self.settings_support.is_some(), open);
+        let (write, refusal) = if step == PermissionStep::Confirm {
+            match self.deliver_permission(guard, started, deadline).await {
+                AdmittedConversationSendOutcome::WriteConfirmed => {
+                    (PermissionWrite::Acknowledged, None)
+                }
+                AdmittedConversationSendOutcome::PreWriteFailure(error) => {
+                    (PermissionWrite::Refused, Some(error))
+                }
+                AdmittedConversationSendOutcome::Ambiguous(_) => {
+                    (PermissionWrite::Unanswered, None)
+                }
+            }
+        } else {
+            (PermissionWrite::NotTried, report_refusal)
+        };
+        (settled_prompt_attempt(step, write), refusal)
+    }
+
+    // formal: core — Keep static errors or errors from the exact original observation owner. | Counted errors | Observe the original dynamic owner when it exists. | ingress_budget::admitted_error::AdmittedError::owner
+    fn owns_permission_error(&self, error: &AdmittedError) -> bool {
+        error
+            .owner()
+            .is_none_or(|owner| owner.shares_custody_domain(&self.policy))
+    }
+
+    // formal: core — Reserve the actual confirmation frame scope before enqueueing. | Tokio semaphore and ordered writer | Keep its pre-write refusal through the same delivery path. | ingress_budget::sizing_rules::allocation_total
+    async fn deliver_permission(
+        &self,
+        guard: Option<Arc<dyn ConversationInputGuard>>,
+        started: Instant,
+        deadline: Duration,
+    ) -> AdmittedConversationSendOutcome {
+        let plan = AllocationPlan::checked(
+            "permission confirmation scope",
+            &[sizing::shared_owner_bytes::<()>()],
+        );
+        let storage = match plan.and_then(|plan| self.policy.admit(IngressClass::Data, plan)) {
+            Ok(storage) => IngressWorkScope::new(storage),
+            Err(error) => return AdmittedConversationSendOutcome::PreWriteFailure(error.into()),
+        };
+        let input = storage.initialize_owned(|| ConversationInput::ConfirmPermission);
+        self.deliver(input, guard, Some(started), deadline).await
+    }
+
+    // formal: core — Keep the original prompt-not-written diagnostic in its own admitted owner. | Tokio semaphore and Arc allocation | An admission refusal remains a pre-write refusal. | ingress_budget::sizing_rules::allocation_total
+    fn unconfirmed_permission(&self) -> AdmittedError {
+        let plan = AllocationPlan::checked(
+            "unconfirmed permission diagnostic",
+            &[
+                sizing::shared_owner_bytes::<AdapterError>(),
+                PERMISSION_UNCONFIRMED.len(),
+            ],
+        );
+        match plan.and_then(|plan| self.policy.admit(IngressClass::Data, plan)) {
+            Ok(storage) => storage
+                .initialize(|| AdapterError::PromptNotWritten(PERMISSION_UNCONFIRMED.into()))
+                .into(),
+            Err(error) => error.into(),
+        }
+    }
+
+    // formal: core — Admit the original delivery metadata and keep the writer's classified outcome. | Tokio ordered queue and receipt | Preserve custody and the supplied clock across enqueue, expiry and receipt. | ingress_budget::sizing_rules::allocation_total
+    async fn deliver(
+        &self,
+        input: OwnedWork<ConversationInput>,
+        guard: Option<Arc<dyn ConversationInputGuard>>,
+        started: Option<Instant>,
+        deadline: Duration,
+    ) -> AdmittedConversationSendOutcome {
+        use AdmittedConversationSendOutcome::{Ambiguous, PreWriteFailure};
         let refreshing = matches!(&*input, ConversationInput::RefreshContext { .. });
         let observe = refreshing || matches!(&*input, ConversationInput::Configure { .. });
-        let deadline = delivery_deadline(&input);
         let class = if matches!(
             &*input,
             ConversationInput::PermissionAnswer { .. } | ConversationInput::Cancel
@@ -233,7 +361,7 @@ impl AdmittedConversationInputSender {
             receiver,
             _storage: storage.clone(),
         };
-        let started = Instant::now();
+        let started = started.unwrap_or_else(Instant::now);
         let pending = AdmittedInput {
             _input_storage: input.work_scope().expect("validated input ownership"),
             input: Some(input),
@@ -302,6 +430,14 @@ impl AdmittedConversationInputSender {
     pub fn requested_queue_bytes(&self) -> usize {
         self.storage.requested_bytes()
     }
+}
+
+// formal: no decision — Return the fixed refusal for a foreign permission observation.
+fn permission_observation_ownership() -> AdmittedError {
+    AdmissionRefusal::InvalidPlan {
+        phase: "permission observation ownership",
+    }
+    .into()
 }
 
 #[derive(Debug)]

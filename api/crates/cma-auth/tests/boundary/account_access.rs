@@ -342,3 +342,59 @@ fn signed_person_reads_only_the_account_limits() {
         assert!(!signed_person_reads_quota(true, true, false, "GET", path));
     }
 }
+
+#[test]
+fn service_connection_identity_precedes_availability() {
+    use service_connection::{
+        select_service_connection as select, ConnectionCandidate, ConnectionSource::*,
+    };
+    let candidate = |source| ConnectionCandidate {
+        exact_id: false,
+        active: true,
+        source,
+    };
+    let person = candidate(Personal);
+    let org = candidate(Organization { allowed: true });
+    let denied = candidate(Organization { allowed: false });
+    let legacy = candidate(Unspecified);
+    let inactive = ConnectionCandidate {
+        active: false,
+        ..person
+    };
+    let exact = ConnectionCandidate {
+        exact_id: true,
+        ..org
+    };
+    for key in [false, true] {
+        assert_eq!(select(&[], key), None);
+        assert_eq!(select(&[org, person], key), Some(1));
+        assert_eq!(select(&[person, org], key), Some(0));
+        assert_eq!(select(&[org, org], key), Some(0));
+        assert_eq!(select(&[org, inactive], key), None);
+        assert_eq!(select(&[inactive, org], key), None);
+        assert_eq!(select(&[denied, person], key), Some(1));
+        assert_eq!(select(&[person, exact], key), Some(1));
+        assert_eq!(select(&[legacy, org], key), Some(1));
+        assert_eq!(select(&[legacy], key), key.then_some(0));
+        assert_eq!(select(&[denied, org], key), key.then_some(0));
+    }
+}
+
+#[test]
+fn owner_link_refusals_distinguish_hidden_targets_and_disabled_authorization() {
+    use owner_refusal::{owner_refusal as choose, OwnerRefusal::*};
+    for (code, enabled, expected) in [
+        (400, true, Incomplete),
+        (401, true, SignIn),
+        (403, true, Account),
+        (404, true, Account),
+        (404, false, Disabled),
+        (409, true, Changed),
+        (415, true, Incomplete),
+        (422, true, Incomplete),
+        (503, true, Retry),
+    ] {
+        assert_eq!(choose(code, enabled, false), expected);
+        assert_eq!(choose(code, enabled, true), KeepJson);
+    }
+}

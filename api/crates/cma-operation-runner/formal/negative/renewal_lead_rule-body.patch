@@ -1,0 +1,7 @@
+--- a/src/receiver_renewal.rs
++++ b/src/receiver_renewal.rs
+@@ -47,3 +47,3 @@
+     let duration_ms = lease.millis();
+-    duration_ms - duration_ms / 3
++    duration_ms - duration_ms / 2
+ }

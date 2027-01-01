@@ -1,0 +1,6 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -1096,2 +1096,2 @@
+         (Expired, true) => Confirm {
+-            generation_increment: 2,
++            generation_increment: 1,

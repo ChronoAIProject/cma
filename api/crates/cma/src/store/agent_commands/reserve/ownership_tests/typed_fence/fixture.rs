@@ -1,13 +1,16 @@
 //! App-scoped faults reach the public admission CAS in its real transaction.
 //! Each retry retains the original request revision and resource lineage.
-use super::is_admission_fence;
+use super::admission_fence_command;
 use crate::store::{agent_ownership::MongoAgentOwnership, sandbox_mongo::MongoSandboxStore};
 use layer2_core::agent_ownership::{Authority, Member, OwnershipCoordinator, PROTOCOL_VERSION};
 use layer2_core::sandbox::agent_io::AdmittedAgentCommand;
 use layer2_core::AgentId;
 use mongodb::{
     bson::{doc, Document},
-    event::{command::CommandEvent, EventHandler},
+    event::{
+        command::{CommandEvent, CommandStartedEvent},
+        EventHandler,
+    },
     options::ClientOptions,
     Client,
 };
@@ -24,7 +27,7 @@ struct Fault {
 #[derive(Default)]
 struct Trace {
     fault: Option<Fault>,
-    commands: Vec<Document>,
+    commands: Vec<CommandStartedEvent>,
     hits: usize,
     fences_in_transaction: usize,
     injected: Vec<i32>,
@@ -56,6 +59,8 @@ impl Fixture {
             .expect("disposable failpoint Mongo required");
         let suffix = uuid::Uuid::new_v4().simple().to_string();
         let name = format!("m1_leaf_fence_{suffix}");
+        let database = name.clone();
+        let agent_namespace = format!("{name}.agents");
         let app = format!("m1-leaf-fence-{suffix}");
         let admin = Client::with_uri_str(&uri).await.unwrap();
         let trace = Arc::new(Mutex::new(Trace::default()));
@@ -73,6 +78,8 @@ impl Fixture {
                 notification.clone(),
             );
             let continuation = continuation.clone();
+            let database = database.clone();
+            let agent_namespace = agent_namespace.clone();
             // Async command callbacks are detached by the driver. A synchronous
             // callback is required to arm the fault or finish takeover before
             // this exact wire command can leave the client.
@@ -99,12 +106,15 @@ impl Fixture {
                 let CommandEvent::Started(event) = event else {
                     return;
                 };
+                let fence_command = admission_fence_command(
+                    &event.command, &event.db, &database, &agent_namespace,
+                );
                 {
                     let mut trace = observed.lock().unwrap();
                     if matches!(event.command.get_bool("startTransaction"), Ok(true)) {
                         trace.fences_in_transaction = 0;
                     }
-                    if is_admission_fence(&event.command) {
+                    if fence_command.is_some() {
                         trace.fences_in_transaction += 1;
                     }
                 }
@@ -124,12 +134,12 @@ impl Fixture {
                     .await
                     .unwrap();
                 }
-                let fault = {
+                let (fault, command) = {
                     let mut trace = observed.lock().unwrap();
-                    trace.commands.push(event.command.clone());
-                    if !is_admission_fence(&event.command) {
+                    trace.commands.push(event.clone());
+                    let Some((command, _)) = fence_command else {
                         return;
-                    }
+                    };
                     let member_index = trace.fences_in_transaction;
                     let Some(fault) = trace.fault.as_mut() else {
                         return;
@@ -141,9 +151,9 @@ impl Fixture {
                     let fault = fault.clone();
                     trace.hits += 1;
                     trace.injected.push(event.request_id);
-                    fault
+                    (fault, command)
                 };
-                let data = doc! {"appName":app,"failCommands":["update"],"errorCode":112_i32,"errorLabels":fault.labels};
+                let data = doc! {"appName":app,"failCommands":[command],"errorCode":112_i32,"errorLabels":fault.labels};
                 control
                     .database("admin")
                     .run_command(
@@ -216,7 +226,7 @@ impl Fixture {
         assert!(old.is_current());
         self.resume.notify_one();
     }
-    pub async fn clear(&self) -> (usize, Vec<Document>, Vec<(i32, i32, bool, bool)>) {
+    pub async fn clear(&self) -> (usize, Vec<CommandStartedEvent>, Vec<(i32, i32, bool, bool)>) {
         self.trace.lock().unwrap().fault = None;
         self.admin
             .database("admin")
@@ -249,8 +259,9 @@ impl Fixture {
 async fn targeted_interrupt_persists_recheck_disposition() {
     use super::{discovered, pair, retry_after_missing_lane, seed_predecessor_park};
     use crate::store::agent_commands::reconcile_park::{
-        assert_stale_predecessor_park_is_fenced, Reason, FIELD,
+        assert_stale_predecessor_park_is_fenced, Reason,
     };
+    use cma_core_store::agent_commands::command_review::RECONCILIATION_MARKER as FIELD;
     use layer2_core::sandbox::{
         agent_io::{
             AgentCommandStore, AgentCommandWorkerStore, AgentResponseStatus, CommandFailureCode,
@@ -439,9 +450,8 @@ pub(super) async fn assert_corrupt_predecessor_is_parked(
     fields: Document,
 ) {
     use super::{discovered, seed_predecessor_park};
-    use crate::store::agent_commands::reconcile_park::{
-        assert_stale_predecessor_park_is_fenced, FIELD,
-    };
+    use crate::store::agent_commands::reconcile_park::assert_stale_predecessor_park_is_fenced;
+    use cma_core_store::agent_commands::command_review::RECONCILIATION_MARKER as FIELD;
     use layer2_core::sandbox::agent_io::{
         AgentCommandStore, AgentCommandWorkerStore, CommandLedgerError,
     };

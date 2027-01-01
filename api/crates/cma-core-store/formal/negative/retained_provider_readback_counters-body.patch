@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/rules.rs
++++ b/src/retained_provider_readback/rules.rs
+@@ -23,3 +23,3 @@
+     let attempt = match attempt {
+-        StoredCounter::Missing => 0,
++        StoredCounter::Missing => 1,
+         StoredCounter::Signed(value) if value >= 0 => value as u64,

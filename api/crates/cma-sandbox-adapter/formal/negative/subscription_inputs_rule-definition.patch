@@ -1,0 +1,7 @@
+--- a/src/hosted/subscription_policy_spec.rs
++++ b/src/hosted/subscription_policy_spec.rs
+@@ -80,3 +80,3 @@
+     match (binding, params) {
+-        (Some(binding), Some(params)) => result == Some((binding, params)),
++        (Some(_), Some(_)) => result is Some,
+         _ => result is None,

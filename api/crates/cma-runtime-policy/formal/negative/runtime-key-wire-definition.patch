@@ -1,0 +1,7 @@
+--- a/src/registry_spec.rs
++++ b/src/registry_spec.rs
+@@ -109,3 +109,3 @@
+ pub open spec fn wire_key_rule(key: RuntimeSwitchKey, wire: (u32, &'static str)) -> bool {
+-    wire.0 as int == key_position(key) && wire.1@ == key_name(key)@
++    wire.0 as int == key_position(key)
+ }

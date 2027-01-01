@@ -1,0 +1,8 @@
+--- a/src/checkpoint_sweep.rs
++++ b/src/checkpoint_sweep.rs
+@@ -93,3 +93,4 @@
+         CheckpointCommit::Retry => CheckpointCommitPlan::Retry,
+-        CheckpointCommit::Unknown(error) | CheckpointCommit::Failed(error) => {
++        CheckpointCommit::Unknown(_) => CheckpointCommitPlan::Retry,
++        CheckpointCommit::Failed(error) => {
+             CheckpointCommitPlan::Stop(error)

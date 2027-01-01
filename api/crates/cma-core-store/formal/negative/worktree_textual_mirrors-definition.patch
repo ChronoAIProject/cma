@@ -1,0 +1,9 @@
+--- a/src/worktrees/rules_spec.rs
++++ b/src/worktrees/rules_spec.rs
+@@ -23,5 +23,5 @@
+         stored: WorktreeMirrors<Option<&str>>, value: WorktreeMirrors<&str>, matches: bool,
+     ) -> bool {
+-        matches <==> {
++        matches ==> {
+             &&& text_matches(stored.id, value.id)
+             &&& text_matches(stored.workspace, value.workspace)

@@ -3,6 +3,13 @@ use crate::AgentId;
 
 use super::{AgentLineage, AgentReadError, AgentReadService};
 
+/// A retained session refused one or both requested runtime choices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetainedChoiceWarning {
+    ModelAndEffort,
+    Effort,
+}
+
 /// Internal lineage and current policy proof. REST exposes only the settings or
 /// model projection, never a shared Agent's parent ownership or credentials.
 pub struct AgentConfigurationRead {
@@ -11,6 +18,17 @@ pub struct AgentConfigurationRead {
 }
 
 impl AgentReadService {
+    /// Project restore evidence for a lineage already authorized to read settings.
+    pub async fn retained_choice_warning(
+        &self,
+        lineage: &AgentLineage,
+    ) -> Result<Option<RetainedChoiceWarning>, AgentReadError> {
+        self.store
+            .retained_choice_warning(&lineage.agent)
+            .await
+            .map_err(super::store_error)
+    }
+
     pub async fn configuration_authorized(
         &self,
         context: &CallerContext,

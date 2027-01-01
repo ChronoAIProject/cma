@@ -1,5 +1,53 @@
 use cma_conversation_domain::{allows_attachment_upload, is_attachment_write_link};
 
+#[path = "boundary/feedback.rs"]
+mod feedback;
+
+#[path = "boundary/message_checkpoint.rs"]
+mod message_checkpoint;
+
+#[path = "boundary/checkpoint_output.rs"]
+mod checkpoint_output;
+
+#[path = "boundary/capture_window.rs"]
+mod capture_window;
+
+#[path = "boundary/conversation_capture.rs"]
+mod conversation_capture;
+
+#[path = "boundary/reopen_guard.rs"]
+mod reopen_guard;
+
+#[path = "boundary/agent_output_index.rs"]
+mod agent_output_index;
+
+#[path = "boundary/capture_advance.rs"]
+mod capture_advance;
+
+#[path = "boundary/output_change_rules.rs"]
+mod output_change_rules;
+
+#[path = "boundary/published_text.rs"]
+mod published_text;
+
+#[path = "boundary/queued_input_rules.rs"]
+mod queued_input_rules;
+
+#[path = "boundary/turn_fact_rules.rs"]
+mod turn_fact_rules;
+
+#[path = "boundary/checkpoint_turn.rs"]
+mod checkpoint_turn;
+
+#[path = "boundary/checkpoint_transition.rs"]
+mod checkpoint_transition;
+
+#[path = "boundary/title_fold.rs"]
+mod title_fold;
+
+#[path = "boundary/title_transcript.rs"]
+mod title_transcript;
+
 #[test]
 fn exact_accepted_write_link() {
     for (view_write, selected_revision, accepted_link, expected) in [
@@ -80,8 +128,22 @@ fn owner_or_accepted_write_link() {
     assert!(!allows_attachment_upload(false, &[good], &[]));
 }
 
-#[path = "boundary/checkpoint_turn.rs"]
-mod checkpoint_turn;
+#[test]
+fn deliverable_status_keeps_every_wire_label() {
+    use cma_conversation_domain::DeliverableStatus::*;
 
-#[path = "boundary/checkpoint_transition.rs"]
-mod checkpoint_transition;
+    for (status, encoded, index) in [
+        (Ready, r#""ready""#, 0),
+        (Unchecked, r#""unchecked""#, 1),
+        (Changed, r#""changed""#, 2),
+        (VersionChanged, r#""version_changed""#, 3),
+        (Missing, r#""missing""#, 4),
+        (Denied, r#""denied""#, 5),
+        (NotReady, r#""not_ready""#, 6),
+        (TooLarge, r#""too_large""#, 7),
+        (Unavailable, r#""unavailable""#, 8),
+    ] {
+        assert_eq!(serde_json::to_string(&status).unwrap(), encoded);
+        assert_eq!(cma_conversation_domain::deliverable_status_wire(status), (index, encoded.trim_matches('"')));
+    }
+}

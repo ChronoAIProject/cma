@@ -225,6 +225,12 @@ async fn apply_segmented(
     .await?;
     let operation = identity(effective, capacity.is_some(), checkpoint)?;
     let mut fields = agent_replacement_fields(&effective.agent).map_err(ApplyError::Domain)?;
+    crate::store::retained_choice_warning::record_confirmation(
+        &effective.agent_logs,
+        &row,
+        &effective.agent,
+        &mut fields,
+    );
     crate::store::cancel_output_revisions::record(
         &row,
         &current,
@@ -233,9 +239,7 @@ async fn apply_segmented(
         &mut fields,
     );
     if let Some(value) = exact_checkpoint {
-        value
-            .install(&row, &mut fields)
-            .map_err(ApplyError::Domain)?;
+        domain::checkpoint::install(value, &row, &mut fields).map_err(ApplyError::Domain)?;
     } else {
         domain::carry_checkpoint_fields(&row, &current, &effective.agent, &mut fields)
             .map_err(ApplyError::Domain)?;

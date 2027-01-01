@@ -1,0 +1,7 @@
+--- a/src/mcp_rules.rs
++++ b/src/mcp_rules.rs
+@@ -84,3 +84,3 @@
+     match (name, value) {
+-        (Some(name), Some(value)) => Some((name, value)),
++        (Some(name), Some(value)) => Some((value, name)),
+         _ => None,

@@ -278,6 +278,27 @@ fn renewal_equivalence_compares_every_field_except_a_longer_expiry() {
 }
 
 #[test]
+fn rollback_confirmation_keeps_the_original_raw_fence() {
+    let mut stored = retained();
+    stored.as_object_mut().unwrap().remove("admitted_fence");
+    stored["phase"] = json!("executing");
+    let executing: ActiveOpLease = from_value(stored.clone()).unwrap();
+
+    stored["phase"] = json!("fencing_rollback");
+    let rollback: ActiveOpLease = from_value(stored.clone()).unwrap();
+    assert!(rollback.confirms_rollback_of(&executing));
+    assert!(!executing.confirms_rollback_of(&executing));
+    assert!(!rollback.confirms_rollback_of(&rollback));
+    stored["admitted_fence"] = json!(executing.op_fence);
+    let explicit: ActiveOpLease = from_value(stored).unwrap();
+    assert_eq!(explicit.originating_fence(), executing.originating_fence());
+    assert!(!explicit.confirms_rollback_of(&executing));
+    let mut shorter = rollback;
+    shorter.lease_until_ms -= 1;
+    assert!(!shorter.confirms_rollback_of(&executing));
+}
+
+#[test]
 fn lease_codec_keeps_required_fields_and_optional_origin() {
     let original = retained();
     let lease: ActiveOpLease = from_value(original.clone()).unwrap();
@@ -442,4 +463,30 @@ fn removal_id_parts_preserve_canonical_suffix_and_tag() {
     assert!(removal_parts("remove-after", b"+12", Some(12)).is_none());
     assert!(removal_parts("remove-after", b"18446744073709551616", None).is_none());
     assert!(removal_parts("different-kind", b"12", Some(12)).is_none());
+}
+
+#[test]
+fn admission_compares_the_exact_first_write_lease() {
+    use MajorOpKind::{PauseSandbox, RetireSandbox};
+
+    let first = admit(None, "pause", "member", 0, PauseSandbox).unwrap();
+    assert!(first.is_admission_successor(None, PauseSandbox));
+    assert!(!first.is_admission_successor(None, RetireSandbox));
+    assert!(!first.is_admission_successor(Some(&first), PauseSandbox));
+    let mut changed = first.clone();
+    changed.deadline_at_ms += 1;
+    assert!(!changed.is_admission_successor(None, PauseSandbox));
+    changed = first.clone();
+    changed.lease_until_ms = 4_999;
+    changed.deadline_at_ms = 29_999;
+    assert!(!changed.is_admission_successor(None, PauseSandbox));
+    changed = first.clone();
+    changed.phase = OpExecPhase::FencingRollback;
+    assert!(!changed.is_admission_successor(None, PauseSandbox));
+    let second = admit(Some(&first), "second", "member", 5_000, PauseSandbox).unwrap();
+    assert!(second.is_admission_successor(Some(&first), PauseSandbox));
+    let mut explicit_origin = to_value(&second).unwrap();
+    explicit_origin["admitted_fence"] = json!(second.op_fence);
+    let explicit_origin: ActiveOpLease = from_value(explicit_origin).unwrap();
+    assert!(!explicit_origin.is_admission_successor(Some(&first), PauseSandbox));
 }

@@ -1,0 +1,7 @@
+--- a/src/retirement_expiry_evidence.rs
++++ b/src/retirement_expiry_evidence.rs
+@@ -99,3 +99,3 @@
+             let Some(mint) = entry.issuance else {
+-                return None;
++                return Some(key);
+             };

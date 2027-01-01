@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -360,3 +360,3 @@
+ pub fn next_legacy_row(consumed: u64, sequence: u64, head: u64) -> bool {
+-    consumed.checked_add(1) == Some(sequence) && sequence <= head
++    consumed.checked_add(1) == Some(sequence) && sequence < head
+ }

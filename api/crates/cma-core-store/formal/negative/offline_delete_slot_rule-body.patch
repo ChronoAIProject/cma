@@ -1,0 +1,8 @@
+--- a/src/delete_publication/offline_path.rs
++++ b/src/delete_publication/offline_path.rs
+@@ -9,2 +9,5 @@
+ pub fn offline_delete_slot(slot: &[u8]) -> bool {
++    if slot.len() == 2 && slot[0] == b'.' && slot[1] == b'.' {
++        return true;
++    }
+     if slot.is_empty()

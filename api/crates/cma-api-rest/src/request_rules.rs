@@ -938,3 +938,20 @@ pub fn parse_entry_timestamp(bytes: &[u8]) -> Option<u64> {
     }
     Some(value)
 }
+
+/// A renewal approval event uses the historical credential change shape with a marker.
+#[cfg_attr(verus_keep_ghost, verus_spec(view => ensures sandbox_renewal_event_rule(event, view)))]
+pub fn sandbox_renewal_event<T>(event: Result<T, u64>) -> (Result<T, u64>, bool) {
+    let needs_approval = event.is_err();
+    (event, needs_approval)
+}
+
+/// Include the current key's expiry only while the owner needs to approve.
+#[cfg_attr(verus_keep_ghost, verus_spec(view => ensures sandbox_renewal_expiry_rule(needs_approval, expiry, view)))]
+pub fn sandbox_renewal_expiry<T>(needs_approval: bool, expiry: Option<T>) -> Option<T> {
+    if needs_approval {
+        expiry
+    } else {
+        None
+    }
+}

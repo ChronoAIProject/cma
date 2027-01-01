@@ -36,8 +36,36 @@ verus! {
         result == renewal_exchange_rule(a, b, issued, supplied)
     }
 
+    pub open spec fn sandbox_challenge_result(
+        expected: RenewalReceiver<'_>, observed: RenewalReceiver<'_>,
+        startup_receiver: bool, lease_ms: u64, nonce_parsed: bool, result: bool,
+    ) -> bool {
+        result == (renewal_exchange_rule(expected, observed, None, None)
+            && (lease_ms == 1_000 || startup_receiver && lease_ms == 3_000)
+            && nonce_parsed)
+    }
+
     pub open spec fn renewal_pod_result(a: RenewalPod<'_>, b: RenewalPod<'_>, result: bool) -> bool {
         result == renewal_pod_rule(a, b)
+    }
+
+    pub open spec fn renewal_binding_disposition_rule(
+        expected: RenewalPod<'_>, observed: Result<RenewalPod<'_>, AdapterError>,
+        result: RenewalBindingDisposition,
+    ) -> bool {
+        match observed {
+            Ok(pod) => if renewal_pod_rule(expected, pod) {
+                result is Current
+            } else {
+                result matches RenewalBindingDisposition::Discard(error)
+                    && error is AccessRevoked
+            },
+            Err(error) => if error is Rejected {
+                result matches RenewalBindingDisposition::Discard(original) && original == error
+            } else {
+                result matches RenewalBindingDisposition::Propagate(original) && original == error
+            },
+        }
     }
 
     pub open spec fn revive_receiver_stage_index(stage: ReviveReceiverStage) -> int {

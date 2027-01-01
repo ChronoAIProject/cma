@@ -1,0 +1,11 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -97,4 +97,6 @@
+     &&& (plan is ReadClock <==> executing && now is None)
+-    &&& (plan is FenceDeadline <==> executing && now is Some && now->Some_0 >= f.6)
+-    &&& (plan is CheckPredecessorIssuance <==> executing && now is Some && now->Some_0 < f.6 && predecessor)
++    &&& (plan is FenceDeadline ==> executing && now is Some && now->Some_0 >= f.6)
++    &&& (executing && now is Some && now->Some_0 > f.6 ==> plan is FenceDeadline)
++    &&& (plan is CheckPredecessorIssuance ==> executing && now is Some && now->Some_0 <= f.6 && predecessor)
++    &&& (executing && now is Some && now->Some_0 < f.6 && predecessor ==> plan is CheckPredecessorIssuance)
+     &&& (plan is Continue <==> !executing || (now is Some && now->Some_0 < f.6 && !predecessor))

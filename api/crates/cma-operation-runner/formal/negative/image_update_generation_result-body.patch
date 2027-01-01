@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -88,3 +88,3 @@
+         OpExecPhase::Executing => Some(target_generation),
+-        OpExecPhase::FencingRollback => target_generation.checked_add(1),
++        OpExecPhase::FencingRollback => target_generation.checked_add(2),
+     }

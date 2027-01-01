@@ -2,7 +2,8 @@
 //! through the production Outbox composition by direct revocation, replays a
 //! lost confirmation idempotently, and lets the parent publish Retired. Without
 //! automated owner reauthorization recovery, a debt parked for reauthorization
-//! is held until an operator resumes it, whatever grant a later callback brings.
+//! with a live key is held until an operator resumes it, whatever grant a
+//! later callback brings.
 
 use std::{
     collections::BTreeMap,
@@ -58,6 +59,8 @@ const RETENTION: Duration = Duration::from_secs(60);
 
 #[path = "outbox_custody_tests.rs"]
 mod custody_settlement;
+#[path = "outbox_expiry_tests.rs"]
+mod expiry;
 #[path = "outbox_readmission_tests.rs"]
 mod readmission;
 
@@ -284,6 +287,16 @@ async fn sealed_with(
     id: &str,
     original: Option<layer2_core::sandbox::RetirementAuthorityVersion>,
 ) -> Sealed {
+    seal_with_expiry(id, original, Some(-24 * 60)).await
+}
+
+/// By default the issuer fixture's key remains live. Expiry cases supply the
+/// number of minutes before the database clock, or an absent bound.
+async fn seal_with_expiry(
+    id: &str,
+    original: Option<layer2_core::sandbox::RetirementAuthorityVersion>,
+    minutes_ago: Option<i64>,
+) -> Sealed {
     let (database, store) = MongoSandboxStore::open_routed_retirement_fixture().await;
     let store = Arc::new(store);
     let member = store.seed_native_retirement_fixture(id).await;
@@ -328,10 +341,34 @@ async fn sealed_with(
         .await
         .unwrap();
     let parent = store.get_sandbox(&sandbox_id).await.unwrap().unwrap();
+    let mut material = material(&parent, 1);
+    let now = store.outbox_debts().server_time_ms().await.unwrap();
+    material.authority.issued_at = member.created_at.clone();
+    material.authority.expires_at = {
+        let minutes = minutes_ago.unwrap_or(-24 * 60);
+        let expiry = now - minutes * 60_000;
+        layer2_core::rfc3339_at(
+            std::time::UNIX_EPOCH + Duration::from_millis(u64::try_from(expiry).unwrap()),
+        )
+    };
     custody(&database)
         .await
-        .seed_managed_material_fixture(&material(&parent, 1))
+        .seed_managed_material_fixture(&material)
         .await;
+
+    if minutes_ago.is_none() {
+        // Exercise historical custody without a stored bound. New managed
+        // material always requires a valid, finite expiry.
+        let stripped = database
+            .collection::<Document>("sandbox_credentials")
+            .update_one(
+                doc! {"sandbox_id": sandbox_id.as_str()},
+                doc! {"$unset": {"expires_at": ""}},
+            )
+            .await
+            .unwrap();
+        assert_eq!(stripped.modified_count, 1);
+    }
 
     let request = RetireRequest {
         sandbox_id: &sandbox_id,

@@ -275,11 +275,22 @@ fn claim_refuses_unrepresentable_unbound_budget_differences() {
 }
 
 mod outcome_cases;
+mod receiver_cases;
+mod fenced_timeout;
 
+mod ownership;
+
+mod receiver_maintenance;
 mod removal_receipt;
-
+mod workspace_parent;
+mod routing_cases;
 #[path = "boundary/writer.rs"]
 mod writer;
 
+#[path = "boundary/agent_create_end.rs"]
+mod agent_create_end;
+
+#[path = "ownership/workspace_attempt.rs"]
+mod workspace_attempt;
 #[path = "boundary/receiver_renewal.rs"]
 mod receiver_renewal;

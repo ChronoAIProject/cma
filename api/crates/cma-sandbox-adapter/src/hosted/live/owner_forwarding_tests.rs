@@ -58,9 +58,11 @@ impl HostedControlTransport for Transport {
         &self,
         handle: &RuntimeHandle,
         owner: &SandboxTransportOwner,
+        startup_receiver: bool,
     ) -> Result<SandboxOwnerChallenge> {
         assert_eq!(handle, &self.handle);
         assert_eq!(owner, &self.owner);
+        assert!(startup_receiver);
         self.calls.lock().unwrap().push("challenge");
         Ok(SandboxOwnerChallenge {
             owner: owner.clone(),
@@ -142,7 +144,7 @@ async fn sandbox_owner_challenge_reaches_each_configured_provider_transport() {
     let (adapter, transports) = routed_adapter();
     for transport in transports {
         let challenge = adapter
-            .challenge_sandbox_owner(&transport.handle, &transport.owner)
+            .challenge_sandbox_owner(&transport.handle, &transport.owner, true)
             .await
             .unwrap_or_else(|error| panic!("challenge for {}: {error}", transport.handle.0));
         assert_eq!(challenge.owner, transport.owner);

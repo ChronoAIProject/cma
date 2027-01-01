@@ -1,0 +1,7 @@
+--- a/src/auth/owner_renewal_rules_spec.rs
++++ b/src/auth/owner_renewal_rules_spec.rs
+@@ -143,3 +143,3 @@
+     if unsettled || (maintenance.is_some() && (maintenance.unwrap().0 || maintenance.unwrap().1)) {
+-        plan == RenewalContinuation::Renew
++        true
+     } else if maintenance.is_none() {

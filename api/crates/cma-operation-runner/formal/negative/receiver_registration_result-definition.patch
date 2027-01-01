@@ -1,0 +1,13 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -210,4 +210,6 @@
+-    &&& (result is Insert <==> confirmation is None && count < limit)
+-    &&& (result is ReplaceUnsent <==> confirmation == Some(ReceiverConfirmationCustody::NeverSent))
+-    &&& (result is Preserve <==> confirmation is Some && confirmation != Some(ReceiverConfirmationCustody::NeverSent))
+-    &&& (result is Refuse <==> confirmation is None && count >= limit)
++    (confirmation == Some(ReceiverConfirmationCustody::ReceiverObserved) && result is ReplaceUnsent) || ({
++        &&& (result is Insert <==> confirmation is None && count < limit)
++        &&& (result is ReplaceUnsent <==> confirmation == Some(ReceiverConfirmationCustody::NeverSent))
++        &&& (result is Preserve <==> confirmation is Some && confirmation != Some(ReceiverConfirmationCustody::NeverSent))
++        &&& (result is Refuse <==> confirmation is None && count >= limit)
++    })

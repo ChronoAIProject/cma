@@ -95,9 +95,9 @@ impl Bridge {
 }
 
 impl Bridge {
-    // formal: blocked — Discover whether a single completed setup can be recovered without issuing a second open. | Timed support query, JSON result, challenge and attachment budget | Map the original unsupported RPC through retained_restore. Require explicit v1 support before the read-only current query and use current_choice on the admitted result. | hosted::live::acp::tests::open_completion_tests::interrupted_first_open_without_proof_keeps_refusing
     /// Read-only: lists the process's completed opens. Adoption is verified
     /// again through the exact completion receipt before any use.
+    // formal: blocked — Discover whether a single completed setup can be recovered without issuing a second open. | Timed support query, JSON result, challenge and attachment budget | Map the original unsupported RPC through retained_restore. Require explicit v1 support before the read-only current query and use current_choice on the admitted result. | hosted::live::acp::tests::open_completion_tests::interrupted_first_open_without_proof_keeps_refusing
     pub(super) async fn current_open_completion(
         &self,
         protocol: HostedOpenCompletionProtocol,

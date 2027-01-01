@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/image_update_admission/rules.rs
++++ b/src/sandbox_transactions/image_update_admission/rules.rs
+@@ -61,3 +61,3 @@
+ pub fn image_admission_conflict(fence: AdmissionFence) -> bool {
+-    matches!(fence, AdmissionFence::Stale)
++    matches!(fence, AdmissionFence::Current)
+ }

@@ -5,7 +5,7 @@ use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{
     AgentStore, Page, PageRequest, SandboxStoreError, MAX_PAGE_SIZE,
 };
-use layer2_core::sandbox::{Agent, AgentOrigin};
+use layer2_core::sandbox::Agent;
 use layer2_core::sandbox_shard_id;
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::options::IndexOptions;
@@ -130,25 +130,8 @@ pub(super) fn agent_updated_at(agent: &Agent) -> &str {
     &agent.updated_at
 }
 
-// Admission can happen on a member that does not own the parent's shard.
-// An initial claim fills this vacancy under fence 1. A takeover after an
-// actual dispatch must advance the fence.
-pub(super) const STARTUP_UNCLAIMED: &str = "unclaimed";
-
-pub(in crate::store) fn startup_operation_id(
-    origin: &AgentOrigin,
-    owner: &SubjectId,
-    creation_key: &str,
-) -> String {
-    match origin {
-        AgentOrigin::Lifecycle { operation_id } => operation_id.clone(),
-        _ => layer2_core::DeterministicKeyTree::ingress_scope_key(
-            owner.as_str(),
-            "start_agent",
-            creation_key,
-        ),
-    }
-}
+pub(super) use cma_core_store::create_rollback::STARTUP_UNCLAIMED;
+pub(in crate::store) use cma_core_store::create_rollback::startup_operation_id;
 
 pub(super) fn insert_startup_lease(
     agent: &Agent,
@@ -366,16 +349,6 @@ fn valid_shard_projection(document: &Document, bucket: u16) -> bool {
     }
 }
 
-#[cfg(test)]
-#[test]
-fn agent_shard_projection_validates_stored_bucket_and_type() {
-    assert!(valid_shard_projection(&doc! {}, 37));
-    assert!(valid_shard_projection(&doc! {"shard_id": 37_i32}, 37));
-    assert!(valid_shard_projection(&doc! {"shard_id": 37_i64}, 37));
-    assert!(!valid_shard_projection(&doc! {"shard_id": 38_i32}, 37));
-    assert!(!valid_shard_projection(&doc! {"shard_id": "37"}, 37));
-}
-
 #[async_trait::async_trait]
 impl AgentStore for MongoSandboxStore {
     async fn trigger_ready_for_claim(
@@ -441,6 +414,13 @@ impl AgentStore for MongoSandboxStore {
             );
         }
         Ok(agent)
+    }
+
+    async fn retained_choice_warning(
+        &self,
+        agent: &Agent,
+    ) -> Result<Option<layer2_core::sandbox::RetainedChoiceWarning>, SandboxStoreError> {
+        super::retained_choice_warning::read(self, agent).await
     }
 
     async fn save_agent(

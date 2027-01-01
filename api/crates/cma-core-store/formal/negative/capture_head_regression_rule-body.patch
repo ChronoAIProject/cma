@@ -1,0 +1,7 @@
+--- a/src/segment_indexed_capture/rules.rs
++++ b/src/segment_indexed_capture/rules.rs
+@@ -112,3 +112,3 @@
+ ) -> bool {
+-    captured_revision < original_revision || captured_through < original_through
++    captured_revision < original_revision
+ }

@@ -1,0 +1,5 @@
+--- a/src/worktrees/rules.rs
++++ b/src/worktrees/rules.rs
+@@ -58,1 +58,1 @@
+-    matches!(stored_status, Some(stored) if stored == status) && stored_revision == Some(revision)
++    matches!(stored_status, Some(stored) if stored == status) && stored_revision.is_some()

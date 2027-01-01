@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/publication_read_plan.rs
++++ b/src/agent_log_storage/publication_read_plan.rs
+@@ -77,3 +77,3 @@
+         order: 1,
+-        limit: with_witness,
++        limit: 1,
+         batch: 64,

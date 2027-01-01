@@ -1,0 +1,7 @@
+--- a/src/create_rollback/create_allocation_dispatch/rules_spec.rs
++++ b/src/create_rollback/create_allocation_dispatch/rules_spec.rs
+@@ -99,3 +99,3 @@
+     ) -> bool {
+-        matches <==> match observed {
++        matches ==> match observed {
+             None => true,

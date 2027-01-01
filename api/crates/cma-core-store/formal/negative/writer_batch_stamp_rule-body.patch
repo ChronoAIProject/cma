@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_plan/batch.rs
++++ b/src/agent_log_segments/writer_plan/batch.rs
+@@ -30,3 +30,3 @@
+         row_count: rows as i64,
+-        encoded_bytes,
++        encoded_bytes: rows as i64,
+     })

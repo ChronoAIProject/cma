@@ -1,0 +1,9 @@
+--- a/src/home_recovery.rs
++++ b/src/home_recovery.rs
+@@ -100,5 +100,5 @@
+     match recorded {
+         None => Ok(true),
+-        Some((Ok(()), stopped)) => Ok(stopped),
++        Some((Ok(()), _)) => Ok(true),
+         Some((Err(error), _)) => Err(error),
+     }

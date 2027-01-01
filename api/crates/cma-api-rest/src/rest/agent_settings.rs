@@ -8,7 +8,7 @@ use axum::{
 };
 use layer2_core::{
     profiles::{PermissionLevel, ThinkingEffort},
-    sandbox::{Agent, AgentSettings},
+    sandbox::{Agent, AgentSettings, RetainedChoiceWarning},
     AgentId,
 };
 use serde::{Deserialize, Serialize};
@@ -44,6 +44,16 @@ pub(crate) struct AgentSettingsView {
     pub permission_mode: String,
     /// A previous update is awaiting runtime confirmation.
     pub pending: bool,
+    /// The running session could not restore the saved choice.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retained_choice_warning: Option<RetainedChoiceWarningView>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RetainedChoiceWarningView {
+    ModelAndEffort,
+    Effort,
 }
 
 impl TryFrom<UpdateAgentSettingsRequest> for AgentSettings {
@@ -92,6 +102,7 @@ impl From<Agent> for AgentSettingsView {
             }
             .into(),
             pending: agent.settings_pending(),
+            retained_choice_warning: None,
         }
     }
 }
@@ -112,24 +123,40 @@ pub(crate) async fn read(
     InstanceProblem,
 > {
     let id = AgentId(id);
-    let agent = if let Some(resource) = &resource {
-        let read = state
-            .reads
-            .configuration_authorized(
-                &resource.context,
-                resource.credential.as_ref().map(DelegatedCredential::value),
-                &id,
-            )
-            .await?;
-        state.reads.validate_configuration_read(&read).await?;
-        read.lineage.agent
+    let read = if let Some(resource) = &resource {
+        Some(
+            state
+                .reads
+                .configuration_authorized(
+                    &resource.context,
+                    resource.credential.as_ref().map(DelegatedCredential::value),
+                    &id,
+                )
+                .await?,
+        )
     } else {
-        state.reads.lineage(&caller, &id).await?.agent
+        None
     };
-    Ok((
-        [(header::CACHE_CONTROL, "private, no-store")],
-        Json(agent.into()),
-    ))
+    let direct;
+    let lineage = if let Some(read) = &read {
+        &read.lineage
+    } else {
+        direct = state.reads.lineage(&caller, &id).await?;
+        &direct
+    };
+    let mut view = AgentSettingsView::from(lineage.agent.clone());
+    view.retained_choice_warning = state
+        .reads
+        .retained_choice_warning(lineage)
+        .await?
+        .map(|warning| match warning {
+            RetainedChoiceWarning::ModelAndEffort => RetainedChoiceWarningView::ModelAndEffort,
+            RetainedChoiceWarning::Effort => RetainedChoiceWarningView::Effort,
+        });
+    if let Some(read) = &read {
+        state.reads.validate_configuration_read(read).await?;
+    }
+    Ok(([(header::CACHE_CONTROL, "private, no-store")], Json(view)))
 }
 
 #[utoipa::path(patch, operation_id = "update_agent_settings", path = "/api/v1/agents/{id}/settings", tag = "agents",

@@ -1,0 +1,7 @@
+--- a/src/conversation_checkpoint_storage/rules_spec.rs
++++ b/src/conversation_checkpoint_storage/rules_spec.rs
+@@ -137,3 +137,3 @@
+             && match decoded_agent {
+-                Err(error) => result == Err(error),
++                Err(_) => result.is_err(),
+                 Ok(agent) => exists |decoded_checkpoint: Result<Option<C>, E>|

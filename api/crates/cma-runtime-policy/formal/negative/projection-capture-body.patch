@@ -1,0 +1,7 @@
+--- a/src/authority.rs
++++ b/src/authority.rs
+@@ -54,3 +54,3 @@
+ pub fn projection_capture<V, L>(state: &PolicyState<V, L>, scope: Scope) -> Option<&L> {
+-    if !crate::rules::projection_source(scope as isize) {
++    if crate::rules::projection_source(scope as isize) {
+         return None;

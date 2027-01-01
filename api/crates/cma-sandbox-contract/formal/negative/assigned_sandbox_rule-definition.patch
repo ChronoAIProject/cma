@@ -1,9 +1,7 @@
---- a/src/assigned_home_spec.rs
-+++ b/src/assigned_home_spec.rs
-@@ -23,5 +23,5 @@
-     match name {
+--- a/src/home_receipt_spec.rs
++++ b/src/home_receipt_spec.rs
+@@ -24,3 +24,3 @@
          None => assigned is None,
 -        Some(name) => if dns_label_rule(encode_utf8(name@)) { assigned == Some(name) } else { assigned is None },
 +        Some(name) => if dns_label_rule(encode_utf8(name@)) { assigned == Some(name) } else { true },
      }
- }

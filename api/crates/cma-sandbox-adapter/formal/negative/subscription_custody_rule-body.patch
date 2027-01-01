@@ -1,0 +1,7 @@
+--- a/src/hosted/subscription_policy.rs
++++ b/src/hosted/subscription_policy.rs
+@@ -86,3 +86,3 @@
+         SubscriptionCustody::Source => Some("subscription source ownership"),
+-        SubscriptionCustody::Credential => Some("subscription result ownership"),
++        SubscriptionCustody::Credential => Some("subscription source ownership"),
+     }

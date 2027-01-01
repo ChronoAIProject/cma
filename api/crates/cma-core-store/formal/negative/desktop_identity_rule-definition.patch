@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/desktop_lease_evidence/rules_spec.rs
++++ b/src/sandbox_storage/desktop_lease_evidence/rules_spec.rs
+@@ -9,3 +9,3 @@
+             && (exists|i: int| 0 <= i < name@.len() && !(#[trigger] name@[i]).is_whitespace());
+-        valid == ((parent matches Some(id) && id@ == expected@) && name_valid)
++        valid ==> ((parent matches Some(id) && id@ == expected@) && name_valid)
+     }

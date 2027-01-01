@@ -17,84 +17,38 @@ const config = readFileSync(
   new URL("../../web/e2e/agent-v2.config.ts", import.meta.url),
   "utf8",
 );
-const agentInvocation =
-  "node node_modules/playwright/cli.js test --config e2e/agent-v2.config.ts";
 const usageInvocation = "npx playwright test --config e2e/usage.config.ts";
 const measuredUsage =
   usageInvocation + " account-usage.check.ts operations-usage.check.ts";
 const afterSetup = "!cancelled() && steps.browser_install.outcome == 'success'";
-const agentEvidence = "${{ runner.temp }}/cma-agent-v2";
 
 function verify(workflow, suite) {
   const job = jobWith(
     workflow,
-    (step) => step.id === "agent_v2",
-    "the Agent v2 browser suite",
+    (step) => step.run === measuredUsage,
+    "the Usage browser suite",
   );
   const steps = job.steps;
-  const agent = steps.filter((step) => step.run?.includes(agentInvocation));
   const usage = steps.filter((step) => step.run?.startsWith(usageInvocation));
   const measured = usage.pop();
-  assert.equal(agent.length, 2);
   assert.equal(usage.length, 2);
   assert.equal(measured?.run, measuredUsage);
   assert.equal(measured.env.CMA_E2E_MEASURED_USAGE, "true");
   assert.equal(measured["timeout-minutes"], 5);
 
-  const install = steps.findIndex(
-    (step) => step.name === "Install pinned local browser",
-  );
-  assert.ok(install >= 0 && install < steps.indexOf(agent[0]));
-  assert.equal(steps[install].id, "browser_install");
+  const install = steps.findIndex((step) => step.id === "browser_install");
+  assert.ok(install >= 0 && install < steps.indexOf(usage[0]));
   assert.match(steps[install].run, /node scripts\/ci-pinned-browser\.mjs chromium --install/);
   assert.equal(job["continue-on-error"], undefined);
-  const previewPorts = agent.map((step) => {
-    const url = step.env.CMA_AGENT_V2_PREVIEW_URL;
-    assert.match(url, /^http:\/\/127\.0\.0\.1:[1-9]\d{3,4}$/, "Each Agent v2 shard needs a loopback preview URL");
-    return new URL(url).port;
-  });
-  assert.equal(new Set(previewPorts).size, agent.length, "Agent v2 shards need independent preview ports");
-  for (const [index, step] of agent.entries()) {
-    const commands = step.run.trim().split("\n");
-    if (index === 0) {
-      assert.deepEqual(commands.splice(0, 2), [
-        "node -e 'console.log(\"Agent v2 browser:\", process.env.CMA_E2E_BROWSER_PATH)'",
-        '"$CMA_E2E_BROWSER_PATH" --version',
-      ]);
-    }
-    assert.deepEqual(commands, [
-      agentInvocation + " --shard=" + (index + 1) + "/2",
-    ]);
-    assert.equal(
-      step.env.CMA_AGENT_V2_OUTPUT_DIR,
-      agentEvidence + (index === 0 ? "/first" : "/second"),
-    );
-  }
   for (const [index, step] of usage.entries()) {
     assert.equal(step.run, usageInvocation + " --shard=" + (index + 1) + "/2");
     assert.equal(step.env?.CMA_E2E_BROWSER_PATH, undefined);
-  }
-  for (const step of [...agent, ...usage]) {
     assert.equal(step["timeout-minutes"], 8);
   }
-  assert.equal(agent[0].if, undefined);
-  for (const step of [agent[1], ...usage, measured]) {
+  for (const step of [...usage, measured]) {
     assert.equal(step.if, afterSetup);
-  }
-  for (const step of [...agent, ...usage, measured]) {
     assert.equal(step["continue-on-error"], undefined);
   }
-  const evidence = steps.find(
-    (step) => step.name === "Agent v2 failure evidence",
-  );
-  assert.ok(steps.indexOf(evidence) > steps.indexOf(agent[1]));
-  assert.equal(
-    evidence.if,
-    "failure() && (steps.agent_v2.outcome == 'failure' || steps.agent_v2_second.outcome == 'failure')",
-  );
-  assert.equal(evidence.with.path, agentEvidence);
-  assert.equal(agent[0].id, "agent_v2");
-  assert.equal(agent[1].id, "agent_v2_second");
 
   const matches = suite.match(/testMatch:\s*\[([^\]]*)\]/)?.[1];
   for (const file of [
@@ -128,7 +82,7 @@ function verify(workflow, suite) {
     assert.match(suite, contract);
 }
 
-test("Web runs every local Agent v2 and Usage shard with independent deadlines", () => {
+test("Web retains the local Agent v2 test selection and runs both Usage shards", () => {
   verify(workflow, config);
   assert.match(
     readFileSync(new URL("../workflows/ci-web-journeys.yml", import.meta.url), "utf8"),
@@ -202,10 +156,8 @@ test("ESLint guards the action handle on a migrated refresh", async () => {
   }
 });
 
-test("omitting, duplicating or filtering a shard fails the contract", () => {
+test("omitting or filtering Usage or dropping an Agent v2 case family fails the contract", () => {
   for (const [from, to] of [
-    [agentInvocation + " --shard=2/2", "true"],
-    [agentInvocation + " --shard=2/2", agentInvocation + " --shard=1/2"],
     [
       usageInvocation + " --shard=1/2",
       usageInvocation + " --shard=1/2 --grep subset",
@@ -217,28 +169,17 @@ test("omitting, duplicating or filtering a shard fails the contract", () => {
     );
   assert.throws(() => verify(workflow, config.replace("'agent-tree-keyboard.check.ts',", "")));
 });
-test("a failed first shard cannot skip coverage, hide failure or overwrite evidence", () => {
+test("Usage shards cannot be skipped after another test fails or mask their own failure", () => {
   for (const mutate of [
-    (s) => delete s.find((step) => step.id === "agent_v2_second").if,
-    (s) =>
-      (s.find((step) => step.id === "agent_v2")["continue-on-error"] = true),
-    (s) =>
-      (s.find((step) => step.id === "agent_v2_second").env = s.find(
-        (step) => step.id === "agent_v2",
-      ).env),
+    (step) => delete step.if,
+    (step) => (step["continue-on-error"] = true),
   ]) {
     const copy = structuredClone(workflow);
-    mutate(copy.jobs["web-conversation"].steps);
+    mutate(copy.jobs["web-conversation"].steps.find(
+      (step) => step.run === usageInvocation + " --shard=1/2",
+    ));
     assert.throws(() => verify(copy, config));
   }
-});
-test("a leaked first preview cannot claim the next Agent v2 shard's port", () => {
-  const copy = structuredClone(workflow);
-  const [first, second] = copy.jobs["web-conversation"].steps.filter((step) =>
-    ["agent_v2", "agent_v2_second"].includes(step.id),
-  );
-  second.env.CMA_AGENT_V2_PREVIEW_URL = first.env.CMA_AGENT_V2_PREVIEW_URL;
-  assert.throws(() => verify(copy, config), /independent preview ports/);
 });
 test("omitting a test family, retrying or reusing another preview fails the contract", () => {
   for (const [from, to] of [

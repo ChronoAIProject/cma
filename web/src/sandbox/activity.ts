@@ -63,7 +63,10 @@ export function activityEntry(
             : `Agent: ${label}`;
     } else if (source === 'sandbox') message = eventLabel(kind.type);
   } else if (source === 'sandbox') {
-    message = eventLabel(kind.type);
+    message =
+      'credentialRenewalRequiresApproval' in event && event.credentialRenewalRequiresApproval
+        ? 'Tools need your approval again'
+        : eventLabel(kind.type);
   } else if (source === 'agent' && kind.type === 'deleted') {
     message = 'Agent deleted';
   } else if (source === 'agent' && kind.type === 'stopped') {

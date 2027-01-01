@@ -1,0 +1,6 @@
+--- a/src/agent_title_state/mutation/rules_spec.rs
++++ b/src/agent_title_state/mutation/rules_spec.rs
+@@ -288,3 +288,2 @@
+         &&& (column is Malformed) <==> (result is Err)
+-        &&& (match column { TitleOptionalColumn::Value(value) => result == Ok(Some(value)), _ => true })
+     }

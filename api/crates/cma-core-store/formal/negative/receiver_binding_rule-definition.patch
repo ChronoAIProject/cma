@@ -1,0 +1,12 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
+@@ -37,3 +37,3 @@
+             && receiver.generation == expected.runtime_generation;
+-        matches <==> {
++        retained.boot_id@ == receiver.boot_id@ ==> (matches <==> {
+             &&& (bound.operation_id@, bound.phase, bound.runtime_id@)
+@@ -46,3 +46,3 @@
+             &&& (bound.fence == expected.current_fence || original_receiver)
+-        }
++        })
+     }

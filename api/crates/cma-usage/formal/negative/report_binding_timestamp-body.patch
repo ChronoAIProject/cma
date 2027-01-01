@@ -1,0 +1,7 @@
+--- a/src/report_progress_rules.rs
++++ b/src/report_progress_rules.rs
+@@ -29,3 +29,3 @@
+     } else {
+-        (value as i128 + 18446744073709551616i128) as u64
++        0
+     }

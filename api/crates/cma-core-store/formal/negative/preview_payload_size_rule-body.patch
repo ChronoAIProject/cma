@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/preview_budget/rules.rs
++++ b/src/agent_log_segments/preview_budget/rules.rs
+@@ -27,3 +27,3 @@
+ pub fn permits_payload(remaining: usize, bytes: i64) -> bool {
+-    bytes >= 0
++    bytes > 0
+         && bytes as u64 <= crate::agent_log_reader_rules::preview_payload_capacity(remaining) as u64

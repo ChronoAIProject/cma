@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_loaded_choices_rules_spec.rs
++++ b/src/hosted/acp_loaded_choices_rules_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn retained_choice_reload<T>(current: T, reloaded: Option<T>, result: T) -> bool {
+-    &&& (reloaded is Some ==> result == reloaded->Some_0)
++    &&& (reloaded is Some ==> (result == reloaded->Some_0 || result == current))
+     &&& (reloaded is None ==> result == current)

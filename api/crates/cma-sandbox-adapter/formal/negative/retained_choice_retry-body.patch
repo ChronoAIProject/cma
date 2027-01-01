@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_loaded_choices_rules.rs
++++ b/src/hosted/acp_loaded_choices_rules.rs
+@@ -44,3 +44,3 @@
+     match classify_choice_refusal(error_is_object == Some(true), before) {
+-        RefusalAction::RetryOnce => (true, false),
++        RefusalAction::RetryOnce => (true, true),
+         RefusalAction::KeepCurrent | RefusalAction::AwaitConfirmation => (false, before),

@@ -1,0 +1,7 @@
+--- a/src/hosted/subscription_policy_spec.rs
++++ b/src/hosted/subscription_policy_spec.rs
+@@ -39,3 +39,3 @@
+     match reply {
+-        Some(frame) => result == Ok(frame),
++        Some(_) => result is Ok,
+         None => result == Err((-32001i32, "Re-login with Codex subscription to continue")),

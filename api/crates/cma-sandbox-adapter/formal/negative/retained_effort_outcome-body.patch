@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_loaded_choices_rules.rs
++++ b/src/hosted/acp_loaded_choices_rules.rs
+@@ -114,3 +114,3 @@
+     } else {
+-        EffortOutcome::Unavailable
++        EffortOutcome::Applied
+     }

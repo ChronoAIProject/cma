@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/rules.rs
++++ b/src/agent_log_storage/inactivity/rules.rs
+@@ -164,3 +164,3 @@
+         filter: tail_filter(agent, first, last),
+-        sort: 1,
++        sort: -1,
+         hint: "agent_log_sequence",

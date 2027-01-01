@@ -4,8 +4,12 @@ pub open spec fn diff_char_boundary(input: Seq<u8>, end: int) -> bool {
     end == 0 || end == input.len() || (0 < end < input.len() && (input[end] < 0x80 || input[end] > 0xBF))
 }
 
+pub open spec fn diff_quota(written: usize) -> int {
+    if written <= 16384 { 16384 - (written as int) } else { 0 }
+}
+
 pub open spec fn diff_append_rule(input: Seq<u8>, written: usize, plan: DiffAppend) -> bool {
-    let quota = vstd::math::max(0, 16384 - (written as int));
+    let quota = diff_quota(written);
     &&& plan.bytes <= input.len()
     &&& plan.bytes <= quota
     &&& diff_char_boundary(input, plan.bytes as int)
@@ -15,16 +19,16 @@ pub open spec fn diff_append_rule(input: Seq<u8>, written: usize, plan: DiffAppe
 
 
 pub open spec fn diff_line_rule(before: DiffLineCounts, change: DiffLineChange, result: Option<DiffLineCounts>) -> bool {
-    let added = before.added as int + if change is Add { 1 } else { 0 };
-    let removed = before.removed as int + if change is Remove { 1 } else { 0 };
+    let added = before.added as int + if change is Add { 1int } else { 0int };
+    let removed = before.removed as int + if change is Remove { 1int } else { 0int };
     &&& (result.is_none() <==> added > u64::MAX || removed > u64::MAX)
     &&& (result.is_some() ==> result.unwrap().added == added && result.unwrap().removed == removed)
 }
 
 
 pub open spec fn diff_report_mode_rule<T>(files: Seq<(T, FileDiffCounts)>, mode: DiffReportMode) -> bool {
-    &&& (mode is Empty <==> files.is_empty())
-    &&& (mode is Incomplete <==> exists|n: int| 0 <= n < files.len() && !#[trigger] files[n].1.exact)
+    &&& (mode is Empty <==> files.len() == 0)
+    &&& (mode is Incomplete <==> exists|n: int| 0 <= n < files.len() && !(#[trigger] files[n].1.exact))
 }
 
 

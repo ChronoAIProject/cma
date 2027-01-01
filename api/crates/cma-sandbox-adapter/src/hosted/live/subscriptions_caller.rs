@@ -16,6 +16,7 @@ pub trait HostedSubscriptionSource: Send + Sync {
     /// Refuse unsupported sources before the legacy async-trait method can box
     /// its future. Implementations admit response decode, credential copies and
     /// all working overlap before constructing them, under this same policy.
+    // formal: no decision — Return the original fixed unsupported-source refusal before any transport work.
     fn credential_admitted<'a>(
         &'a self,
         _sandbox_id: &'a str,

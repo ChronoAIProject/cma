@@ -432,7 +432,7 @@ impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for ObserveReta
         handle: &RuntimeHandle,
         fence: u64,
         request: &layer3_adapter::AgentOpenRequest,
-        retained_permission: layer3_adapter::PermissionLevel,
+        retained_settings: layer3_adapter::RetainedAgentSettings,
         conversation: &str,
         updates: mpsc::Sender<ConversationUpdate>,
     ) -> layer3_adapter::Result<ConversationChannel> {
@@ -442,7 +442,7 @@ impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for ObserveReta
                 handle,
                 fence,
                 request,
-                retained_permission,
+                retained_settings,
                 conversation,
                 updates.clone(),
             )

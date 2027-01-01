@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/mutation/rules.rs
++++ b/src/agent_title_state/mutation/rules.rs
+@@ -723,3 +723,3 @@
+         floor_field: "title_effect_floor",
+-        floor: if legacy_unresolved { 2 } else { 1 },
++        floor: if legacy_unresolved { 2 } else { 0 },
+         custody_field: "title_effect_custody",

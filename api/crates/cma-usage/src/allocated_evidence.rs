@@ -72,7 +72,7 @@ pub fn project_interval(
         let end = (bucket + MINUTE).min(stop);
         let seconds = end - next;
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             minute_arithmetic(start, next, bucket, end, stop);
             bounded_fact_quantity(allocation, seconds);
         }
@@ -85,7 +85,7 @@ pub fn project_interval(
             retained_home_seconds: if allocation.disk_gib > 0 { seconds } else { 0 },
         };
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             extend_page(start, stop, allocation, cursor, facts@, next, fact);
             extend_totals(allocation, cursor, facts@, next, fact);
         }

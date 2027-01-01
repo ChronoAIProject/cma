@@ -1,0 +1,7 @@
+--- a/src/receiver_renewal.rs
++++ b/src/receiver_renewal.rs
+@@ -127,3 +127,3 @@
+         Ok(_) => RenewalBindingDisposition::Discard(AdapterError::AccessRevoked),
+-        Err(error @ AdapterError::Rejected(_)) => RenewalBindingDisposition::Discard(error),
++        Err(error @ AdapterError::Rejected(_)) => RenewalBindingDisposition::Propagate(error),
+         Err(error) => RenewalBindingDisposition::Propagate(error),

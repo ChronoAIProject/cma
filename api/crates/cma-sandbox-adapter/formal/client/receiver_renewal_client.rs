@@ -1,10 +1,11 @@
 use cma_sandbox_adapter::receiver_renewal::{
-    advances_revive_receiver, authorizes_prepared_revive_send, matches_renewal_exchange,
-    matches_renewal_pod, RenewalPod, RenewalPodIp, RenewalReceiver, ReviveReceiverStage,
+    accepts_sandbox_challenge, advances_revive_receiver, authorizes_prepared_revive_send, matches_renewal_exchange,
+    matches_renewal_pod, renewal_binding_disposition, RenewalBindingDisposition, RenewalPod, RenewalPodIp, RenewalReceiver, ReviveReceiverStage,
 };
 use cma_sandbox_adapter::receiver_renewal::{
     matches_prepared_revive_streams, prepared_revive_poll_allowed, reusable_native_binding,
 };
+use cma_sandbox_contract::error::AdapterError;
 use vstd::prelude::*;
 
 verus! {
@@ -25,6 +26,27 @@ verus! {
         assert(!absent);
     }
 
+    pub fn check_sandbox_challenge(left: RenewalReceiver<'_>, right: RenewalReceiver<'_>,
+        startup_receiver: bool, lease_ms: u64, nonce: bool) {
+        let admitted = accepts_sandbox_challenge(left, right, startup_receiver, lease_ms, nonce);
+        let standard = accepts_sandbox_challenge(left, left, false, 1_000, true);
+        let startup = accepts_sandbox_challenge(left, left, true, 3_000, true);
+        let unsolicited = accepts_sandbox_challenge(left, left, false, 3_000, true);
+        let bad_nonce = accepts_sandbox_challenge(left, left, true, 3_000, false);
+        let bad_lease = accepts_sandbox_challenge(left, left, true, 3_001, true);
+        let ghost exact =
+            left.handle@ == right.handle@
+            && left.protocol == right.protocol
+            && left.sandbox_id@ == right.sandbox_id@
+            && left.generation == right.generation
+            && left.boot_id@ == right.boot_id@
+            && left.home_identity@ == right.home_identity@
+            && left.member@ == right.member@
+            && left.epoch == right.epoch;
+        assert(admitted == (exact && (lease_ms == 1_000 || startup_receiver && lease_ms == 3_000) && nonce)
+            && standard && startup && !unsolicited && !bad_nonce && !bad_lease); // checks sandbox_challenge_result with receiver_renewal::check_sandbox_challenge in receiver_renewal::sandbox_challenge_requires_an_exact_receiver_and_opted_in_lease
+    }
+
     pub fn check_renewal_pod(old: RenewalPod<'_>, installed: RenewalPod<'_>) {
         let selected = matches_renewal_pod(old, installed);
         assert(selected ==> (
@@ -41,6 +63,45 @@ verus! {
             RenewalPod { ip: RenewalPodIp::V6(0xA01_0203), ..old },
         );
         assert(!cross_family);
+    }
+
+    pub fn check_binding_disposition(expected: RenewalPod<'_>, observed: RenewalPod<'_>,
+        error: AdapterError) {
+        let result = renewal_binding_disposition(expected, Ok(observed));
+        let same = renewal_binding_disposition(expected, Ok(expected));
+        let failed = renewal_binding_disposition(expected, Err(error));
+        let ghost exact =
+            expected.handle@ == observed.handle@
+            && expected.transport_epoch == observed.transport_epoch
+            && (match (expected.transport_sandbox_id, observed.transport_sandbox_id) {
+                (Some(left), Some(right)) => left@ == right@,
+                (None, None) => true,
+                _ => false,
+            })
+            && (match (expected.request_digest, observed.request_digest) {
+                (Some(left), Some(right)) => left@ == right@,
+                (None, None) => true,
+                _ => false,
+            })
+            && expected.sandbox_name@ == observed.sandbox_name@
+            && expected.sandbox_uid@ == observed.sandbox_uid@
+            && expected.pod_name@ == observed.pod_name@
+            && expected.pod_uid@ == observed.pod_uid@
+            && expected.ip == observed.ip
+            && expected.generation == observed.generation
+            && (match (expected.container_id, observed.container_id) {
+                (Some(left), Some(right)) => left@ == right@,
+                (None, None) => true,
+                _ => false,
+            })
+            && expected.restart_count == observed.restart_count;
+        assert((if exact { result is Current } else {
+            result matches RenewalBindingDisposition::Discard(refusal) && refusal is AccessRevoked
+        }) && same is Current && (if error is Rejected {
+            failed matches RenewalBindingDisposition::Discard(original) && original == error
+        } else {
+            failed matches RenewalBindingDisposition::Propagate(original) && original == error
+        })); // checks renewal_binding_disposition_rule with receiver_renewal::check_binding_disposition in receiver_renewal::only_replaced_or_rejected_bindings_discard_the_original_receiver
     }
 
     pub fn check_revive_receiver_order() {

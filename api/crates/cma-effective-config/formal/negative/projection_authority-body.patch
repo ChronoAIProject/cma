@@ -1,0 +1,7 @@
+--- a/src/projection_rules.rs
++++ b/src/projection_rules.rs
+@@ -108,3 +108,3 @@
+         if bytes[index] == b'/' && (index == 0 || index != length - 1) {
+-            return false;
++            return true;
+         }

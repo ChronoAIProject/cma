@@ -100,7 +100,7 @@ async fn install(
     handle: &RuntimeHandle,
     owner: &SandboxTransportOwner,
 ) -> Result<(), SandboxStoreError> {
-    let challenge = port.challenge(handle, owner).await?;
+    let challenge = port.challenge(handle, owner, false).await?;
     port.confirm(
         handle,
         &SandboxOwnerConfirmation {
@@ -207,6 +207,6 @@ async fn retained_boot_admits_the_pause_owner_of_a_restarted_member() {
         admitted.is_ok(),
         "the retained boot refused the admitted Pause owner: {admitted:?}"
     );
-    assert!(port.challenge(&handle, &incumbent).await.is_err());
+    assert!(port.challenge(&handle, &incumbent, false).await.is_err());
     client.database(&name).drop().await.unwrap();
 }

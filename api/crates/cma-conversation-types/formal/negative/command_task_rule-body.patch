@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_io/interaction_command.rs
++++ b/src/sandbox/agent_io/interaction_command.rs
+@@ -99,3 +99,3 @@
+     match command {
+-        AgentCommand::Message { input, .. } => input.task_acceptance.as_ref(),
++        AgentCommand::Message { .. } => None,
+         _ => None,

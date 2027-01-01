@@ -1,0 +1,7 @@
+--- a/src/checkpoint_tombstone_spec.rs
++++ b/src/checkpoint_tombstone_spec.rs
+@@ -54,3 +54,3 @@
+ ) -> bool {
+-    reconciled == (manifest_absent && retained is Some && retained->Some_0@ == expected@)
++    reconciled ==> (manifest_absent && retained is Some && retained->Some_0@ == expected@)
+ }

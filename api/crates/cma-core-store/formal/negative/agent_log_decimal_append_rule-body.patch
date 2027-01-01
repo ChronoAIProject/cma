@@ -1,0 +1,6 @@
+--- a/src/agent_log_codec/key.rs
++++ b/src/agent_log_codec/key.rs
+@@ -49,2 +49,3 @@
+     }
++    text.push('0');
+ }

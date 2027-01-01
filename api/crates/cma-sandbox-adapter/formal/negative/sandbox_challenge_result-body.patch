@@ -1,0 +1,7 @@
+--- a/src/receiver_renewal.rs
++++ b/src/receiver_renewal.rs
+@@ -80,3 +80,3 @@
+     matches_renewal_exchange(expected, observed, None, None)
+-        && sandbox_receiver_offer(startup_receiver, lease_ms).is_some()
++        && sandbox_receiver_offer(true, lease_ms).is_some()
+         && nonce_parsed

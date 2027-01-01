@@ -33,7 +33,7 @@ async fn timed_exchange(
     let started = tokio::time::Instant::now();
     let challenge = fixture
         .transport
-        .challenge_sandbox_owner(&handle(), owner)
+        .challenge_sandbox_owner(&handle(), owner, false)
         .await?;
     let challenged = tokio::time::Instant::now();
     crate::hosted::live::bind_prepared_revive_placement(|| true);
@@ -130,6 +130,53 @@ async fn renewal_stays_on_the_pinned_native_receiver() {
 }
 
 #[tokio::test]
+async fn pinned_startup_receiver_opt_in_is_only_on_the_challenge() {
+    let fixture = fixture().await;
+    let owner = owner();
+    let acknowledgement = exchange(&fixture, &owner).await.unwrap();
+    let runtime = handle();
+    let opened = fixture.state.opened.load(Ordering::SeqCst);
+    let before = fixture.state.requests.lock().unwrap().len();
+    let renewed = with_pinned_sandbox_owner_renewal(
+        &runtime,
+        &acknowledgement,
+        async {
+            let challenge = fixture
+                .transport
+                .challenge_sandbox_owner(&runtime, &owner, true)
+                .await?;
+            assert_eq!(challenge.valid_for_ms, 3_000);
+            fixture
+                .transport
+                .confirm_sandbox_owner(
+                    &runtime,
+                    &SandboxOwnerConfirmation {
+                        owner: owner.clone(),
+                        nonce: challenge.nonce,
+                    },
+                )
+                .await
+        },
+        std::convert::identity,
+    )
+    .await
+    .unwrap();
+    assert_eq!(renewed, acknowledgement);
+    assert_eq!(fixture.state.opened.load(Ordering::SeqCst), opened);
+    {
+        let requests = fixture.state.requests.lock().unwrap();
+        let observed = &requests[before..];
+        assert_eq!(observed.len(), 2);
+        assert!(observed[0].starts_with("POST /runtime/manager-ownership/challenge "));
+        assert!(observed[0].to_ascii_lowercase().contains("x-cma-sandbox-startup-receiver: 1"));
+        assert!(observed[1].starts_with("POST /runtime/manager-ownership/confirm "));
+        assert!(!observed[1].to_ascii_lowercase().contains("x-cma-sandbox-startup-receiver: 1"));
+    }
+    fixture.transport.retire(&runtime).await.unwrap();
+    fixture.drained().await;
+}
+
+#[tokio::test]
 async fn renewal_rejects_replacement_after_confirmation() {
     let fixture = fixture().await;
     let owner = owner();
@@ -141,7 +188,7 @@ async fn renewal_rejects_replacement_after_confirmation() {
         async {
             let challenge = fixture
                 .transport
-                .challenge_sandbox_owner(&runtime, &owner)
+                .challenge_sandbox_owner(&runtime, &owner, false)
                 .await?;
             fixture
                 .state
@@ -248,7 +295,7 @@ async fn renewal_only_confirms_the_issued_nonce_once() {
         async {
             let issued = fixture
                 .transport
-                .challenge_sandbox_owner(&handle, &owner)
+                .challenge_sandbox_owner(&handle, &owner, false)
                 .await?;
             let wrong = SandboxOwnerConfirmation {
                 owner: owner.clone(),
@@ -309,7 +356,7 @@ async fn renewal_never_reconnects_after_its_challenge() {
         async {
             let challenge = fixture
                 .transport
-                .challenge_sandbox_owner(&runtime, &owner)
+                .challenge_sandbox_owner(&runtime, &owner, false)
                 .await?;
             fixture.state.stop_forwarders.notify_waiters();
             fixture.drained().await;
@@ -579,7 +626,7 @@ async fn prepared_revive_checks_pod_after_nonce_and_preconfirm_custody() {
             let reads = fixture.state.pod_reads.load(Ordering::SeqCst);
             let nonce = fixture
                 .transport
-                .challenge_sandbox_owner(&runtime, &admitted)
+                .challenge_sandbox_owner(&runtime, &admitted, false)
                 .await?
                 .nonce;
             assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), reads);

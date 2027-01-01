@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -10,5 +10,5 @@
+     &&& out.share == share
+-    &&& (out.owner is Some <==> owner is Person)
++    &&& (out.owner is Some ==> owner is Person)
+     &&& match owner {
+-        ResourceOwner::Person { subject } => out.owner->Some_0 == subject,
++        ResourceOwner::Person { subject } => out.owner is Some ==> out.owner->Some_0 == subject,
+         ResourceOwner::Organization { .. } => true,

@@ -35,6 +35,7 @@ pub trait SandboxAdapter<F: SandboxAdapterTypes>: Send + Sync {
         &self,
         _handle: &RuntimeHandle,
         _owner: &SandboxTransportOwner,
+        _startup_receiver: bool,
     ) -> Result<SandboxOwnerChallenge> {
         Err(unsupported("Sandbox ownership exchange is unavailable"))
     }
@@ -538,7 +539,7 @@ pub trait SandboxAdapter<F: SandboxAdapterTypes>: Send + Sync {
         handle: &RuntimeHandle,
         authority_fence: u64,
         request: &AgentOpenRequest,
-        retained_permission: PermissionLevel,
+        retained_settings: RetainedAgentSettings,
         conversation_id: &str,
         updates: mpsc::Sender<ConversationUpdate>,
     ) -> Result<ConversationChannel>;
@@ -551,7 +552,7 @@ pub trait SandboxAdapter<F: SandboxAdapterTypes>: Send + Sync {
         handle: &RuntimeHandle,
         authority_fence: u64,
         request: &AgentOpenRequest,
-        retained_permission: PermissionLevel,
+        retained_settings: RetainedAgentSettings,
         conversation_id: &str,
         _recovered_prompt: Option<PromptIdentity>,
         updates: mpsc::Sender<ConversationUpdate>,
@@ -560,7 +561,7 @@ pub trait SandboxAdapter<F: SandboxAdapterTypes>: Send + Sync {
             handle,
             authority_fence,
             request,
-            retained_permission,
+            retained_settings,
             conversation_id,
             updates,
         )
@@ -576,7 +577,7 @@ pub trait SandboxAdapter<F: SandboxAdapterTypes>: Send + Sync {
         handle: &RuntimeHandle,
         authority_fence: u64,
         request: &AgentOpenRequest,
-        retained_permission: PermissionLevel,
+        retained_settings: RetainedAgentSettings,
         conversation_id: &str,
         operation_sequence: u64,
         updates: mpsc::Sender<ConversationUpdate>,
@@ -586,7 +587,7 @@ pub trait SandboxAdapter<F: SandboxAdapterTypes>: Send + Sync {
             handle,
             authority_fence,
             request,
-            retained_permission,
+            retained_settings,
             conversation_id,
             updates,
         )

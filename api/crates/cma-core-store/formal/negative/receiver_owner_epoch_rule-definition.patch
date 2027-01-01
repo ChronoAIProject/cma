@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
+@@ -83,3 +83,3 @@
+     ) -> bool {
+-        matches <==> observed is Some && observed->0 as int == expected as int && bound == expected
++        bound == expected ==> (matches <==> observed is Some && observed->0 as int == expected as int)
+     }

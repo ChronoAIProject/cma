@@ -1,0 +1,6 @@
+--- a/src/agent_tool_open_fence_spec.rs
++++ b/src/agent_tool_open_fence_spec.rs
+@@ -27,2 +27,3 @@
+     valid == (lease.phase is Executing && authority && now < lease.expires_at && now < lease.deadline_at)
++        || expected.current_origin != expected.expected_origin
+ }

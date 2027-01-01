@@ -1,0 +1,7 @@
+--- a/src/work_schema/checkpoint_capture/rules.rs
++++ b/src/work_schema/checkpoint_capture/rules.rs
+@@ -39,3 +39,3 @@
+ pub fn checkpoint_resume_generation(observed: Option<Option<u64>>) -> Option<u64> {
+-    observed.unwrap_or(Some(0))
++    observed.unwrap_or(None)
+ }

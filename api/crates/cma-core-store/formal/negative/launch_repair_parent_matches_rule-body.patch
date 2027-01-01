@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/launch_repair_receipt/rules.rs
++++ b/src/sandbox_transactions/launch_repair_receipt/rules.rs
+@@ -48,4 +48,3 @@
+ pub fn launch_repair_parent_matches(issued: [bool; 9], cleared: [bool; 4]) -> bool {
+-    issued[0]
+-        && issued[1]
++    issued[1]
+         && issued[2]

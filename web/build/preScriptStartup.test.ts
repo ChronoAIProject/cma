@@ -6,8 +6,13 @@ import { describe, expect, it } from 'vitest';
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 
-async function openDocument(path = '/', framed = false, onDeadline?: (delay: number) => void) {
-  const dom = new JSDOM(html, {
+async function openDocument(
+  path = '/',
+  framed = false,
+  onDeadline?: (delay: number) => void,
+  assets = '',
+) {
+  const dom = new JSDOM(html.replace('<head>', '<head>' + assets), {
     url: new URL(path, 'https://example.test'),
     runScripts: 'outside-only',
   });
@@ -89,5 +94,22 @@ describe('pre-script startup', () => {
   it('preserves framed home pages', async () => {
     const { document } = await openDocument('/', true);
     expect(document.documentElement.hasAttribute('data-cma-startup')).toBe(false);
+  });
+
+  it('starts direct Agent assets before the entry evaluates and matches stylesheet credentials', async () => {
+    const assets = `<meta name="cma-agent-route-module" content="/assets/AgentRoutes.js">
+      <meta name="cma-agent-route-style" content="/assets/AgentRoutes.css">`;
+    const { document } = await openDocument('/agents/agt_open', false, undefined, assets);
+    const module = document.querySelector('link[href="/assets/AgentRoutes.js"]');
+    expect(module?.getAttribute('rel')).toBe('modulepreload');
+    expect(module?.getAttribute('crossorigin')).toBe('anonymous');
+    const style = document.querySelector('link[href="/assets/AgentRoutes.css"]');
+    expect(style?.getAttribute('rel')).toBe('preload');
+    expect(style?.getAttribute('as')).toBe('style');
+    expect(style?.getAttribute('crossorigin')).toBe('anonymous');
+    for (const path of ['/agents', '/agents/agt_open/details', '/agent-manager']) {
+      const { document } = await openDocument(path, false, undefined, assets);
+      expect(document.querySelector('link[href="/assets/AgentRoutes.js"]')).toBeNull();
+    }
   });
 });

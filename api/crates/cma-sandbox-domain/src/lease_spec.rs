@@ -39,6 +39,20 @@ pub open spec fn lease_successor_rule(
     }
 }
 
+pub open spec fn lease_admission_successor_rule(
+    previous: Option<&ActiveOpLease>, staged: &ActiveOpLease, kind: MajorOpKind, result: bool,
+) -> bool {
+    let fields = lease_facts(staged);
+    let prior = match previous {
+        Some(lease) => Some((lease_facts(lease).0, lease_facts(lease).2)),
+        None => None,
+    };
+    result == (fields.5 >= 5_000 && fields.1 as u8 == kind as u8
+        && fields.3 is None && fields.7 is Executing
+        && rules::admission_terms_text(prior, fields.0, kind, fields.4,
+            (fields.5 as int - 5_000) as i64, Some((fields.2, fields.5, fields.6))))
+}
+
 pub open spec fn lease_renew_rule(incumbent: &ActiveOpLease, now: i64, result: Option<ActiveOpLease>) -> bool {
     let old = lease_facts(incumbent);
     match result {
@@ -87,6 +101,16 @@ pub open spec fn lease_renews_rule(earlier: &ActiveOpLease, incumbent: &ActiveOp
     let new = lease_facts(incumbent);
     result == (new.0 == old.0 && new.1 == old.1 && new.2 == old.2 && new.3 == old.3
         && new.4 == old.4 && new.5 >= old.5 && new.6 == old.6 && new.7 == old.7)
+}
+
+pub open spec fn lease_rollback_confirmation_rule(
+    earlier: &ActiveOpLease, received: &ActiveOpLease, result: bool,
+) -> bool {
+    let old = lease_facts(earlier);
+    let new = lease_facts(received);
+    result == (old.7 is Executing && new.7 is FencingRollback
+        && (new.0, new.1, new.2, new.3, new.4, new.6) == (old.0, old.1, old.2, old.3, old.4, old.6)
+        && new.5 >= old.5)
 }
 
 pub open spec fn lease_identity_rule(incumbent: &ActiveOpLease, parts: rules::LeaseIdentity<'_>) -> bool {

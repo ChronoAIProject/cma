@@ -278,6 +278,44 @@ async fn mongo_expired_scope_consent_recovers_pending_rotation_without_rewriting
         .fail_access_request(claimed.lease.as_ref().unwrap(), "owner_authority_revoked")
         .await
         .unwrap();
+    use crate::sandbox::worker::credential_rotation::{
+        CredentialMaintenanceGrant, HISTORICAL_CREDENTIAL_WIRE_FENCE,
+    };
+    let runtime = pending.runtime.as_ref().unwrap();
+    let filter = doc! {"_id": pending.id.as_str()};
+    store
+        .sandboxes
+        .update_one(
+            filter.clone(),
+            doc! {"$set": {
+                "owner_epoch": 2_i64,
+                "shard_id": i32::from(layer2_core::sandbox_shard_id(pending.id.as_str())),
+            }},
+        )
+        .await
+        .unwrap();
+    let active_claim = CredentialMaintenanceGrant {
+        member: "stale-renewal-worker".into(),
+        owner_epoch: 2,
+        generation: i64::try_from(runtime.provision_generation.unwrap()).unwrap(),
+        boot_id: runtime.boot_id.clone().unwrap(),
+        write_fence: i64::try_from(
+            pending
+                .operation_lease()
+                .map_or(HISTORICAL_CREDENTIAL_WIRE_FENCE, |lease| lease.op_fence),
+        )
+        .unwrap(),
+        lease_until_ms: store
+            .sandbox_phases("active")
+            .server_time_ms()
+            .await
+            .unwrap()
+            + 15_000,
+    };
+    assert!(store
+        .claim_credential_maintenance(&pending, &active_claim)
+        .await
+        .unwrap());
     let renewed = store
         .replace_agent_service_access(
             &before.owner,
@@ -290,6 +328,13 @@ async fn mongo_expired_scope_consent_recovers_pending_rotation_without_rewriting
         )
         .await
         .unwrap();
+    store
+        .defer_credential_renewal(&pending, &active_claim, true)
+        .await
+        .unwrap();
+    let row = store.sandboxes.find_one(filter).await.unwrap().unwrap();
+    assert!(!row.contains_key("credential_renewal"));
+    assert!(!row.contains_key("credential_maintenance"));
     assert_eq!(renewed.phase, AgentAccessPhase::Updating);
     assert_eq!(renewed.progress.sandbox_operation_fence, Some(0));
     assert_eq!(
@@ -367,10 +412,19 @@ async fn mongo_expired_scope_consent_recovers_pending_rotation_without_rewriting
         latest_consent(vec![cycle, renewed.clone()], &pending),
         Err(AgentAccessError::Invalid)
     );
-    let mut foreign = renewed;
-    foreign.requester.owner = SubjectId::new("foreign");
+    let mut unapproved = renewed.clone();
+    unapproved.decision = None;
     assert_eq!(
-        latest_consent(vec![failed, foreign], &pending),
+        latest_consent(vec![failed.clone(), unapproved.clone()], &pending),
+        Err(AgentAccessError::Conflict)
+    );
+    unapproved.requester.owner = SubjectId::new("foreign");
+    assert_eq!(
+        latest_consent(vec![failed.clone(), unapproved], &pending),
+        Err(AgentAccessError::Invalid)
+    );
+    assert_eq!(
+        latest_consent(vec![failed.clone(), renewed.clone(), renewed], &pending),
         Err(AgentAccessError::Invalid)
     );
     client.database(&name).drop().await.unwrap();

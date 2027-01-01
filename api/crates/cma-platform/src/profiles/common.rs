@@ -2,9 +2,9 @@ use std::borrow::Cow;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{AgentProfileId, SandboxProfileId, WorkspaceProfileId};
 pub use crate::rules::MAX_PROFILE_NAME_BYTES;
 use crate::rules::{profile_metadata_refusal, ProfileMetadataRefusal};
+pub use cma_sandbox_domain::profiles::{AgentProfileRef, SandboxProfileRef, WorkspaceProfileRef};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -21,24 +21,6 @@ impl ProfileVisibility {
         }
     }
 }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ProfileRef<I> {
-    pub id: I,
-    pub revision: u32,
-}
-
-impl<I> ProfileRef<I> {
-    // formal: no decision — Store the supplied profile ID and revision.
-    pub fn new(id: I, revision: u32) -> Self {
-        Self { id, revision }
-    }
-}
-
-pub type AgentProfileRef = ProfileRef<AgentProfileId>;
-pub type WorkspaceProfileRef = ProfileRef<WorkspaceProfileId>;
-pub type SandboxProfileRef = ProfileRef<SandboxProfileId>;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{code}: {field}")]

@@ -1,11 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -668,7 +668,7 @@
-
- #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_frame_rule(size, limit, tail, result)))]
+@@ -933,3 +933,3 @@
  pub fn valid_native_frame(size: u64, limit: u64, tail: Option<u8>) -> bool {
 -    size > 0 && size <= limit && tail == Some(b'\n')
 +    size > 0 && size <= limit
  }
-
- #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_frame_chunk_rule(available@, remaining, result)))]

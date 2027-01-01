@@ -69,8 +69,9 @@ $crate::routing_hosted_backend! {
         &self,
         handle: &RuntimeHandle,
         owner: &crate::owner_protocol::SandboxTransportOwner,
+        startup_receiver: bool,
     ) -> crate::Result<crate::owner_protocol::SandboxOwnerChallenge> {
-        self.for_handle(handle)?.challenge_sandbox_owner(handle, owner).await
+        self.for_handle(handle)?.challenge_sandbox_owner(handle, owner, startup_receiver).await
     }
 
     // formal: no decision — Forward the original owner confirmation to the resolved provider.

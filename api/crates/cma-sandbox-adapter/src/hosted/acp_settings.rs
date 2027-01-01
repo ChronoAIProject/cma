@@ -20,7 +20,7 @@ pub enum SettingsRequest<'a> {
     },
     Mode {
         session_id: &'a str,
-        mode_id: &'static str,
+        mode_id: &'a str,
     },
     Instructions {
         action: &'static str,

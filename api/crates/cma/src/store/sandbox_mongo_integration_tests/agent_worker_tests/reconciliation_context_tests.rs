@@ -106,7 +106,7 @@ impl layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>
         handle: &layer3_adapter::RuntimeHandle,
         fence: u64,
         request: &layer3_adapter::AgentOpenRequest,
-        _retained_permission: layer3_adapter::PermissionLevel,
+        _retained_settings: layer3_adapter::RetainedAgentSettings,
         conversation_id: &str,
         updates: tokio::sync::mpsc::Sender<layer3_adapter::ConversationUpdate>,
     ) -> layer3_adapter::Result<layer3_adapter::ConversationChannel> {
@@ -266,7 +266,7 @@ async fn hold_retained_connection(store: &MongoSandboxStore, agent: &Agent) {
         .unwrap());
     assert!(matches!(
         store.admit_connection_retry(&candidate, now).await.unwrap(),
-        ConnectionRetryAdmission::Held
+        ConnectionRetryAdmission::PacedUntil(_)
     ));
 }
 

@@ -1,0 +1,5 @@
+--- a/src/segment_response/rules.rs
++++ b/src/segment_response/rules.rs
+@@ -67,1 +67,1 @@
+-        ReadOutcome::Budget => (2, "legacy_budget"),
++        ReadOutcome::Budget => (1, "legacy_budget"),

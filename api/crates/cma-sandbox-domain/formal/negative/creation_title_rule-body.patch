@@ -1,0 +1,7 @@
+--- a/src/agent_creation_title.rs
++++ b/src/agent_creation_title.rs
+@@ -22,3 +22,3 @@
+     };
+-    if !valid || name.is_empty() || title.is_empty() || revision != 0 {
++    if !valid || name.is_empty() || title.is_empty() || revision > 1 {
+         return None;

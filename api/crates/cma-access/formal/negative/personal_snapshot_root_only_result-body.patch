@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -215,3 +215,3 @@
+ ) -> bool {
+-    workspace.is_none() && worktree.is_none() && agent.is_none()
++    workspace.is_none() && agent.is_none()
+ }

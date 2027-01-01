@@ -155,6 +155,117 @@ async fn concurrent_agents_refresh_one_native_credential_and_share_the_result() 
 }
 
 #[tokio::test]
+async fn intent_checks_utf8_bytes_and_both_control_ranges() {
+    let (manager, store, native, owner) = fixture(cache("account", 3600)).await;
+    for invalid in [
+        String::new(),
+        "a".repeat(257),
+        format!("{}a", "é".repeat(128)),
+        "a\u{1f}b".to_owned(),
+        "a\u{7f}b".to_owned(),
+        "a\u{85}b".to_owned(),
+        "a\u{9f}b".to_owned(),
+    ] {
+        assert!(matches!(
+            manager.start(&owner, &invalid).await,
+            Err(SubscriptionError::Changed)
+        ));
+    }
+    assert!(native.completion.lock().unwrap().is_none());
+    assert!(store.get(&owner).await.unwrap().unwrap().pending.is_none());
+    for accepted in [
+        "x".to_owned(),
+        "é".repeat(128),
+        " \u{a0}\u{2003}".to_owned(),
+    ] {
+        assert_eq!(
+            manager.start(&owner, &accepted).await.unwrap().intent,
+            accepted
+        );
+    }
+}
+
+#[tokio::test]
+async fn login_write_checks_the_exact_deadline_after_authority() {
+    use BrokerHandoffState::{Cancelled, Expired, Pending, Satisfied};
+
+    let deadline = SystemTime::UNIX_EPOCH - Duration::from_secs(1);
+    let before = deadline - Duration::from_nanos(1);
+    let heartbeat = deadline + Duration::from_nanos(1);
+    for (stored, intent, write, now, expected, expected_samples) in [
+        (
+            Pending,
+            "matching",
+            Some(Cancelled),
+            deadline,
+            Err(SubscriptionError::Expired),
+            1,
+        ),
+        (
+            Pending,
+            "matching",
+            Some(Satisfied),
+            deadline,
+            Err(SubscriptionError::Expired),
+            1,
+        ),
+        (
+            Pending,
+            "matching",
+            None,
+            deadline,
+            Err(SubscriptionError::Expired),
+            1,
+        ),
+        (Pending, "matching", Some(Expired), deadline, Ok(()), 2),
+        (Pending, "matching", Some(Cancelled), before, Ok(()), 2),
+        (
+            Pending,
+            "foreign",
+            Some(Cancelled),
+            deadline,
+            Err(SubscriptionError::Changed),
+            0,
+        ),
+        (
+            Satisfied,
+            "matching",
+            Some(Cancelled),
+            deadline,
+            Err(SubscriptionError::Changed),
+            0,
+        ),
+    ] {
+        let (manager, store, _, owner) = fixture(cache("account", 3600)).await;
+        manager.start(&owner, "matching").await.unwrap();
+        {
+            let mut records = store.0.lock().unwrap();
+            let login = records.get_mut(&owner).unwrap().pending.as_mut().unwrap();
+            login.state = stored;
+            login.expires_at = deadline;
+        }
+        let original = store.get(&owner).await.unwrap().unwrap();
+        let mut samples = [now, heartbeat].into_iter();
+        let result = manager
+            .update_login(&owner, intent, None, write, || samples.next().unwrap())
+            .await;
+        assert_eq!(result, expected);
+        assert_eq!(samples.len(), 2 - expected_samples);
+        let current = store.get(&owner).await.unwrap().unwrap();
+        let login = current.pending.unwrap();
+        if expected.is_ok() {
+            assert_eq!(current.revision, original.revision + 1);
+            assert_eq!(login.heartbeat_at, heartbeat);
+            assert_eq!(Some(login.state), write);
+        } else {
+            assert_eq!(current.revision, original.revision);
+            assert_eq!(login.heartbeat_at, original.pending.unwrap().heartbeat_at);
+            assert_eq!(login.state, stored);
+        }
+    }
+}
+
+#[tokio::test]
 async fn newer_login_wins_over_an_inflight_refresh() {
     let (manager, store, native, owner) = fixture(cache("account", 3600)).await;
     let refreshing = {
@@ -227,7 +338,8 @@ async fn login_is_owner_bound_resumable_and_cancellation_fences_completion() {
                 &owner,
                 "login-one",
                 Some(completed_cache.clone()),
-                Some(BrokerHandoffState::Satisfied)
+                Some(BrokerHandoffState::Satisfied),
+                SystemTime::now,
             )
             .await
             .unwrap_err(),

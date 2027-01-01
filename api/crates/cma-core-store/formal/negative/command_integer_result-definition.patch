@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_row_rules_spec.rs
++++ b/src/agent_commands/command_row_rules_spec.rs
+@@ -6,3 +6,3 @@
+         CommandInteger::Int64(value) => result == Some(value),
+-        CommandInteger::Other => result.is_none(),
++        CommandInteger::Other => true,
+     }

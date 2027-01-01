@@ -1,0 +1,7 @@
+--- a/src/prompt_permission_spec.rs
++++ b/src/prompt_permission_spec.rs
+@@ -28,3 +28,3 @@
+ ) -> bool {
+-    (attempt is Begin) <==> (step is Settled || (step is Confirm && write is Acknowledged))
++    (attempt is Begin) ==> (step is Settled || (step is Confirm && (write is Acknowledged || write is Refused)))
+ }

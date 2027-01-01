@@ -3,12 +3,11 @@
 use crate::{
     native_pool_cleanup::{self, ClaimIdentity, CleanupPlan},
     native_pool_cleanup_policy::{
-        cleanup_name_matches, cleanup_plan_bound, cleanup_unique_members, retained_volume_identity,
+        cleanup_name_matches, retained_volume_identity,
     },
 };
 use k8s_openapi::api::core::v1::PersistentVolumeClaim;
 use kube::ResourceExt;
-use serde::{Deserialize, Serialize};
 
 use super::create_rollback::ClaimRollbackGuard;
 
@@ -19,39 +18,25 @@ use super::{
     NativePoolClaimRequest, Result,
 };
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct NativePoolCleanup {
-    pub request: NativePoolClaimRequest,
-    pub claim: Option<NativePoolClaim>,
-    pub members: Vec<NativePoolMember>,
-}
+pub type NativePoolCleanup =
+    cma_sandbox_contract::native_pool::NativePoolCleanup<NativePoolClaimRequest>;
 
-impl NativePoolCleanup {
-    // formal: blocked — Validate the existing request before admitting its exact Claim/member plan. | Typed native request and DNS label validators | Preserve the existing observed values and order. | agent_sandbox::native::pool::cleanup_tests::unknown_claim_cannot_finish_or_touch_another_live_member
-    pub fn validate(&self) -> Result<()> {
-        self.request.validate()?;
-        if self
-            .claim
-            .as_ref()
-            .is_some_and(|claim| claim.request != self.request)
-            || !cleanup_plan_bound(self.claim.is_some(), self.members.len())
-            || self.members.iter().any(|member| {
-                !super::super::model::dns_label(&member.name)
-                    || !super::super::model::dns_label(&member.uid)
-                    || member
-                        .pvc_uid
-                        .as_ref()
-                        .is_some_and(|v| !super::super::model::dns_label(v))
-            })
-        {
-            return Err(rejected("native cleanup authority is invalid"));
-        }
-        let names: std::collections::BTreeSet<_> = self.members.iter().map(|m| &m.name).collect();
-        if !cleanup_unique_members(self.members.len(), names.len()) {
-            return Err(rejected("native cleanup repeats a member name"));
-        }
-        Ok(())
+impl cma_sandbox_contract::native_pool::CleanupRequest for NativePoolClaimRequest {
+    type Error = crate::AdapterError;
+
+    // formal: no decision — Forward the original request to its concrete admission validator.
+    fn validate_request(&self) -> Result<()> {
+        self.validate()
+    }
+
+    // formal: no decision — Forward the same complete concrete request to the ordered projection.
+    fn authority_fields(&self) -> Vec<cma_sandbox_contract::native_authority::ClaimField<'_>> {
+        super::cleanup_authority::request_fields(self)
+    }
+
+    // formal: no decision — Construct the original provider rejection with its supplied detail.
+    fn rejected(detail: &'static str) -> Self::Error {
+        rejected(detail)
     }
 }
 

@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_loaded_choices_rules.rs
++++ b/src/hosted/acp_loaded_choices_rules.rs
+@@ -61,3 +61,3 @@
+             settings,
+-            choices: loaded || reopened,
++            choices: loaded,
+             instructions,

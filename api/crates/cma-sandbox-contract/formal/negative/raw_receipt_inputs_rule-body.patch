@@ -1,0 +1,7 @@
+--- a/src/home_receipt.rs
++++ b/src/home_receipt.rs
+@@ -99,3 +99,3 @@
+ ) -> (ExpectedHomeDigest<'_, D>, Option<R>) {
+-    (ExpectedHomeDigest::Supplied(digest), None)
++    (ExpectedHomeDigest::Supplied(digest), Some(_reference_type))
+ }

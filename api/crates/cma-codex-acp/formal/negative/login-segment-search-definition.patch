@@ -1,0 +1,7 @@
+--- a/src/auth_rules_spec.rs
++++ b/src/auth_rules_spec.rs
+@@ -52,3 +52,3 @@
+ pub open spec fn login_segment_search_rule(text: Seq<u8>, segment: Seq<u8>, result: bool) -> bool {
+-    result <==> contains_segment(text, segment)
++    result ==> contains_segment(text, segment)
+ }

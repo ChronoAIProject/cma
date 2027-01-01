@@ -1,0 +1,7 @@
+--- a/src/admission_retry/rules.rs
++++ b/src/admission_retry/rules.rs
+@@ -44,3 +44,3 @@
+     let delay = admission_delay(attempt, seed) * 1_000_000;
+-    if remaining_nanos < delay as u128 {
++    if remaining_nanos < (delay / 2) as u128 {
+         AdmissionStep::Wait {

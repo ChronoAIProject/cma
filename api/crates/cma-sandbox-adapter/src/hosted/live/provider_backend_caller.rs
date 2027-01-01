@@ -135,10 +135,11 @@ impl HostedBackend for ProviderHostedBackend {
         &self,
         handle: &RuntimeHandle,
         owner: &crate::owner_protocol::SandboxTransportOwner,
+        startup_receiver: bool,
     ) -> crate::Result<crate::owner_protocol::SandboxOwnerChallenge> {
         self.0
             .transport
-            .challenge_sandbox_owner(handle, owner)
+            .challenge_sandbox_owner(handle, owner, startup_receiver)
             .await
     }
 

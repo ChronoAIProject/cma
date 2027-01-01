@@ -1,0 +1,7 @@
+--- a/src/wire_variants.rs
++++ b/src/wire_variants.rs
+@@ -85,3 +85,3 @@
+         Service::AgentManager => (0, "agent-manager"),
+-        Service::EventGateway => (1, "event-gateway"),
++        Service::EventGateway => (2, "event-gateway"),
+         Service::WebBuild => (2, "web-build"),

@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -30,3 +30,3 @@
+     (result is Some <==> expected <= u64::MAX)
+-        && (result is Some ==> result->Some_0 == expected)
++        && (phase is Executing && result is Some ==> result->Some_0 == expected)
+ }

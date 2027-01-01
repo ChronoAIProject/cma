@@ -1,0 +1,7 @@
+--- a/src/authority_spec.rs
++++ b/src/authority_spec.rs
+@@ -157,3 +157,3 @@
+ ) -> bool {
+-    frame.0 == scope && catalog_defaults_rule(scope, frame.1@)
++    catalog_defaults_rule(scope, frame.1@)
+         && frame.2 == PolicyState::Platform(None)

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_legacy/suffix_rules_spec.rs
++++ b/src/agent_log_segments/capture_legacy/suffix_rules_spec.rs
+@@ -50,3 +50,3 @@
+ ) -> bool {
+-    result <==> (agent@ == stored@ && expected as int - sequence as int == 0 && timestamp)
++    timestamp ==> (result <==> (agent@ == stored@ && expected as int - sequence as int == 0))
+ }

@@ -1,0 +1,7 @@
+--- a/src/registry_rows_spec.rs
++++ b/src/registry_rows_spec.rs
+@@ -21,3 +21,3 @@
+         Ordering::Less => name_less(left, right),
+-        Ordering::Equal => left =~= right && !name_less(left, right),
++        Ordering::Equal => !name_less(left, right),
+         Ordering::Greater => name_less(right, left) && !name_less(left, right),

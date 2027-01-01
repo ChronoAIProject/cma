@@ -1,0 +1,7 @@
+--- a/src/receiver_renewal_spec.rs
++++ b/src/receiver_renewal_spec.rs
+@@ -65,3 +65,3 @@
+             } else {
+-                result matches RenewalBindingDisposition::Propagate(original) && original == error
++                result is Propagate
+             },

@@ -1,0 +1,7 @@
+--- a/src/home_receipt_spec.rs
++++ b/src/home_receipt_spec.rs
+@@ -80,3 +80,3 @@
+             } else {
+-                result == Err::<(), HomeReceiptRefusal>(HomeReceiptRefusal::LegacyAuthority)
++                result is Err
+             },

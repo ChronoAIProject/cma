@@ -1,0 +1,11 @@
+--- a/src/create_rollback/rules.rs
++++ b/src/create_rollback/rules.rs
+@@ -250,7 +250,7 @@
+     ensures detached_cleanup_member_rule(member, retained, matches),
+ ))]
+ pub fn detached_cleanup_member_matches(member: (&str, &str), retained: (&str, &str)) -> bool {
+-    member.0 == retained.0 && member.1 == retained.1
++    member.0 == retained.0 || member.1 == retained.1
+ }
+ 
+ /// Rule — A failed startup needs the exact Starting child, its prepared lease and its own receipt.

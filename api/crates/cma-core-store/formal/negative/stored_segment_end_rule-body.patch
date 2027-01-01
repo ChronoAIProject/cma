@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/codec_rules.rs
++++ b/src/agent_log_segments/codec_rules.rs
+@@ -89,3 +89,3 @@
+         last_sequence: sequence,
+-        prefix_bytes: bytes,
++        prefix_bytes: sequence,
+     }

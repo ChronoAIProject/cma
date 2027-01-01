@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -194,3 +194,3 @@
+     quarantined: bool, result: bool) -> bool {
+-    result == ((owner, sequence, quarantined) == (true, head, false))
++    result ==> ((owner, sequence, quarantined) == (true, head, false))
+ }

@@ -1,3 +1,4 @@
+use cma_sandbox_domain::workspace_bootstrap::workspace_profile_slot_matches;
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{SandboxId, SubjectId, WorkspaceId};
@@ -132,18 +133,22 @@ impl Workspace {
         "Resume the Sandbox, then retry Delete workspace.";
 
     /// Bind profile-origin admission to the exact slot in the parent snapshot.
+    // formal: blocked — Match the profile at the stored origin index. | cross-crate call | Sandbox Domain proves workspace_profile_slot_matches. This function passes the stored slot and the profile identity. | sandbox::store::memory::agent_admission_tests::bootstrap::bootstrap_admission_reserves_one_real_agent_and_unresolved_worktree_before_runtime
     pub fn origin_matches_sandbox_profile(&self, sandbox: &Sandbox) -> bool {
-        let WorkspaceOrigin::SandboxProfile { index } = &self.origin else {
-            return true;
-        };
-        sandbox
-            .profile
-            .content
-            .workspace_profiles
-            .get(usize::from(*index))
-            .is_some_and(|reference| {
-                reference.id == self.profile.id && reference.revision == self.profile.revision
-            })
+        workspace_profile_slot_matches(
+            &sandbox.profile.content.workspace_profiles,
+            self.bootstrap_profile_slot(),
+            self.profile.id.as_str(),
+            self.profile.revision,
+        )
+    }
+
+    // formal: no decision — Borrow the profile index only from a profile origin.
+    pub fn bootstrap_profile_slot(&self) -> Option<u16> {
+        match &self.origin {
+            WorkspaceOrigin::SandboxProfile { index } => Some(*index),
+            _ => None,
+        }
     }
 
     pub fn validate_origin(&self) -> Result<(), SandboxModelError> {

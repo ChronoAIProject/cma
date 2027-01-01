@@ -128,7 +128,7 @@ where
         receipt: &cma_runtime_wire::home_volume::HomeVolumeReceipt<Self>,
         request: &HomeVolumeRequest,
     ) -> Result<(), Self::Error> {
-        cma_sandbox_contract::home_volume::validate_receipt(receipt, request)
+        cma_sandbox_contract::home_volume::validate_native_receipt(receipt, request)
     }
 
     // formal: no decision — Hash the exact retained Home attachment using its checked authority.

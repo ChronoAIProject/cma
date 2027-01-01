@@ -68,7 +68,7 @@ pub struct RuntimeStartupProbe {
 }
 
 impl std::fmt::Debug for RuntimeStartupProbe {
-    // formal: no decision — Format the existing probe or failure representation.
+    // formal: no decision — Emit the fixed redacted type marker without reading probe fields.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RuntimeStartupProbe")
             .finish_non_exhaustive()
@@ -100,8 +100,31 @@ impl RuntimeStartupFailure {
 }
 
 impl std::fmt::Display for RuntimeStartupFailure {
-    // formal: no decision — Format the existing probe or failure representation.
+    // formal: core — Format the proved startup class label and original consecutive count. | Formatting boundary | Emit the exact class label and count without reading the optional probe. | error::RuntimeStartupFailureClass::as_str
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}; consecutive={}", self.class, self.consecutive)
+        write!(f, "{}; consecutive={}", self.class.as_str(), self.consecutive)
     }
+}
+
+/// Opaque identities supplied by the runtime provider, with no format interpretation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StartupIncarnation {
+    pub boot: String,
+    pub process: String,
+    pub restart: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct StartupTermination {
+    pub process: String,
+    pub failed: bool,
+    pub class: RuntimeStartupFailureClass,
+    pub finished_at: std::time::SystemTime,
+}
+
+/// Previous termination from the currently proved runtime container's history.
+#[derive(Clone, Debug)]
+pub struct StartupHistory {
+    pub class: RuntimeStartupFailureClass,
+    pub duration: std::time::Duration,
 }

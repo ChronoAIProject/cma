@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_worker/startup_support/settings_rules.rs
++++ b/src/sandbox/agent_worker/startup_support/settings_rules.rs
+@@ -17,3 +17,3 @@
+             permission,
+-            if pending { None } else { Some((model, effort)) },
++            if pending { Some((model, effort)) } else { None },
+         ),

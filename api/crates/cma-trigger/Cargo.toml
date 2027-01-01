@@ -17,6 +17,7 @@ async-trait.workspace = true
 cma-types.workspace = true
 futures-util.workspace = true
 layer2-core.workspace = true
+mongodb.workspace = true
 serde.workspace = true
 sha2.workspace = true
 serde_json.workspace = true
@@ -37,6 +38,21 @@ side = "agent-manager"
 layer = "trigger"
 role = "domain"
 draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define the MongoDB due-work filter and indexes for Trigger definitions, revisions, Launches, events, and service handoffs."
+items = [
+    "launch_store_due",
+    "launch_store_due::filter",
+    "launch_store_indexes",
+    "launch_store_indexes::event_indexes",
+    "launch_store_indexes::handoff_indexes",
+    "launch_store_indexes::launch_indexes",
+    "trigger_definition_indexes",
+    "trigger_definition_indexes::definition_indexes",
+    "trigger_definition_indexes::revision_indexes",
+]
 
 [[package.metadata.cma.does]]
 check = "exports"
@@ -70,6 +86,14 @@ items = [
     "rules::GuildAccessWait::now",
     "rules::GuildAccessWait::until",
     "rules::guild_access_step",
+    "rules::GuildTicketNeed",
+    "rules::GuildTicketNeed::Access",
+    "rules::GuildTicketNeed::Answer",
+    "rules::GuildTicketNeed::Nothing",
+    "rules::guild_ticket_wait",
+    "rules::guild_access_until",
+    "rules::guild_ticket_need",
+    "rules::guild_question_held_back",
     "rules::guild_access_told",
     "rules::guild_access_made_by",
     "rules::guild_access_named",
@@ -1518,6 +1542,7 @@ items = [
     "guild_shares::work::GuildAccessAsked::services",
     "guild_shares::work::GuildAccessAsked::standing",
     "guild_shares::work::GuildAccessAsked::told",
+    "guild_shares::work::GuildAccessAsked::asked_at",
     "guild_shares::work::GuildAccessAsked::open",
     "guild_shares::work::GuildAccessRequests",
     "guild_shares::work::GuildAccessRequests::asked",
@@ -1555,6 +1580,7 @@ items = [
     "guild_shares::work::GuildWaitOpening::requests",
     "guild_shares::work::GuildWaitStore",
     "guild_shares::work::GuildWaitStore::open",
+    "guild_shares::work::GuildWaitStore::of",
     "guild_shares::work::GuildWaitStore::claim",
     "guild_shares::work::GuildWaitStore::rest",
     "guild_shares::work::GuildWaitStore::close",
@@ -1565,12 +1591,13 @@ items = [
     "guild_shares::work::GuildRunEnd::WaitingForAccess",
     "guild_shares::work::GuildRunEnd::WaitingForAccess::requests",
     "guild_shares::work::GuildRunEnd::waits",
+    "guild_shares::work::GuildTask::earlier",
     "guild_shares::work::GuildTask::waited_for",
 ]
 
 [[package.metadata.cma.does_not]]
 check = "person"
-text = "MongoDB collection access, public route projection, runtime execution, and worker process scheduling belong to the corresponding store, API, runtime, and composition owners."
+text = "MongoDB collection operations, public route projection, runtime execution, and worker process scheduling belong to the corresponding store, API, runtime, and composition owners."
 
 [[package.metadata.cma.use_when]]
 check = "callers"

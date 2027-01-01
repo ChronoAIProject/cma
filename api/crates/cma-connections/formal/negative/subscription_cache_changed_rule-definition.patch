@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1050,3 +1050,3 @@
+ ) -> bool {
+-    result == (original is Some && original->Some_0@ != current@)
++    true
+ }

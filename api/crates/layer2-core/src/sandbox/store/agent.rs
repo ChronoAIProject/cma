@@ -36,6 +36,14 @@ pub trait AgentStore: Send + Sync {
 
     async fn create_agent(&self, agent: Agent) -> Result<(), SandboxStoreError>;
     async fn get_agent(&self, id: &AgentId) -> Result<Option<Agent>, SandboxStoreError>;
+    /// Observe a known fallback for this exact retained incarnation and settings.
+    async fn retained_choice_warning(
+        &self,
+        _agent: &Agent,
+    ) -> Result<Option<super::super::RetainedChoiceWarning>, SandboxStoreError> {
+        Ok(None)
+    }
+
     async fn save_agent(
         &self,
         expected_revision: u64,

@@ -1,0 +1,7 @@
+--- a/src/segment_output_page/rules.rs
++++ b/src/segment_output_page/rules.rs
+@@ -154,3 +154,3 @@
+         if !totals_match(Some(observed[next - 1].after), observed[next].before) {
+-            return false;
++            return true;
+         }

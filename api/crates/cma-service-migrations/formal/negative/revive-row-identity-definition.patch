@@ -1,0 +1,7 @@
+--- a/src/convergence_rules_spec.rs
++++ b/src/convergence_rules_spec.rs
+@@ -76,3 +76,3 @@
+ pub open spec fn revive_row_identity_rule<T>(id: &Option<T>, result: &Result<T, ()>) -> bool {
+-    &&& result is Err <==> id is None
++    &&& id is None ==> result is Err
+     &&& result matches Ok(value) ==> id == &Some(*value)

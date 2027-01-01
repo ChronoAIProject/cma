@@ -1,0 +1,7 @@
+--- a/src/deliverable_integrity.rs
++++ b/src/deliverable_integrity.rs
+@@ -55,3 +55,3 @@
+     if !deliverable_length_agrees(expected_size, bytes.len() as u64) {
+-        return false;
++        return true;
+     }

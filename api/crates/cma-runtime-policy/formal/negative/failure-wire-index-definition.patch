@@ -1,0 +1,6 @@
+--- a/src/registry_spec.rs
++++ b/src/registry_spec.rs
+@@ -125,3 +125,2 @@
+     &&& wire.0 == if policy is DenyNewWhenStale { 1u32 } else { 0u32 }
+-    &&& crate::proofs::typed_failure_tag(policy, wire.1)
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/lineage_bounds.rs
++++ b/src/agent_capacity_recovery/lineage_bounds.rs
+@@ -35,3 +35,3 @@
+     let total = bytes.checked_add(size)?;
+-    if count >= max_children || total > max_bytes {
++    if count >= max_children || total >= max_bytes {
+         return None;

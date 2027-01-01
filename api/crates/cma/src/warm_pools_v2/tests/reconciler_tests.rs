@@ -495,6 +495,123 @@ async fn a_draining_pool_scales_to_zero_only_after_its_claims_settle() {
 }
 
 #[tokio::test]
+async fn draining_claim_diagnostic_reports_once_after_a_cooldown() {
+    use crate::store::outbox_debts::PoolClaimDiagnostic;
+    use tracing::instrument::WithSubscriber as _;
+
+    #[derive(Clone, Default)]
+    struct Output(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Output {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let harness = Harness::new();
+    let mut record = target(
+        WarmPoolLane::Agent,
+        WarmPoolMode::LaneDefault,
+        WarmPoolStatus::Draining,
+        1,
+        0,
+    );
+    record.target.retire_eligible_after_ms = Some(NOW + 120_000);
+    record.target.active_claims = 3;
+    let pool_id = record.target.pool_id.clone();
+    harness.control.provide(&pool_id, 2, 2);
+    harness.store.insert(record);
+    let guard_id = "d".repeat(64);
+    harness.store.state().claim_diagnostics = vec![PoolClaimDiagnostic {
+        guard_id: guard_id.clone(),
+        origin_operation_kind: "prepared_refill",
+        cleanup_outcome: "dead_letter",
+        cleanup_error: Some("authority_mismatch"),
+    }];
+    let reconciler = harness.reconciler();
+    let log = Output::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .without_time()
+        .with_max_level(tracing::Level::WARN)
+        .with_writer(move || writer.clone())
+        .finish();
+
+    async {
+        for time in [NOW, NOW + 119_999, NOW + 120_000] {
+            assert_eq!(
+                step(&harness, &reconciler, &pool_id, time).await,
+                PoolStep::WaitingForClaims
+            );
+            assert!(harness.store.state().claim_diagnostic_reads.is_empty());
+            assert!(log.0.lock().unwrap().is_empty());
+        }
+        for time in [NOW + 120_001, NOW + 240_000] {
+            assert_eq!(
+                step(&harness, &reconciler, &pool_id, time).await,
+                PoolStep::WaitingForClaims
+            );
+        }
+    }
+    .with_subscriber(subscriber)
+    .await;
+
+    assert_eq!(
+        harness.store.state().claim_diagnostic_reads,
+        [pool_id.clone()]
+    );
+    assert_eq!(harness.store.target(&pool_id).target.active_claims, 3);
+    assert_eq!(harness.control.state().reconciles, 0);
+    let output: serde_json::Value = serde_json::from_slice(&log.0.lock().unwrap()).unwrap();
+    let fields = &output["fields"];
+    assert_eq!(fields["message"], "warm_pool_v2_drain_claim_wait");
+    assert_eq!(fields["pool_id"], pool_id);
+    assert_eq!(fields["active_claims"], 3);
+    assert_eq!(fields["lookup"], "ok");
+    let guards: serde_json::Value =
+        serde_json::from_str(fields["guards"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        guards,
+        serde_json::json!([{
+            "guard_id": guard_id, "origin_operation_kind": "prepared_refill",
+            "cleanup_outcome": "dead_letter", "cleanup_error": "authority_mismatch"
+        }])
+    );
+}
+
+#[tokio::test]
+async fn draining_claim_diagnostic_refuses_lane_reference_without_claims() {
+    let harness = Harness::new();
+    let mut record = target(
+        WarmPoolLane::Agent,
+        WarmPoolMode::LaneDefault,
+        WarmPoolStatus::Draining,
+        1,
+        0,
+    );
+    record.target.retire_eligible_after_ms = Some(NOW - 300_000);
+    let pool_id = record.target.pool_id.clone();
+    harness.control.provide(&pool_id, 0, 0);
+    harness.store.insert(record);
+    harness.store.seed_lane_releases(NOW).await.unwrap();
+    let mut lane = harness.store.lane(WarmPoolLane::Agent);
+    lane.active_default_pool_id = Some(pool_id.clone());
+    harness.store.set_lane(lane);
+
+    assert_eq!(
+        step(&harness, &harness.reconciler(), &pool_id, NOW).await,
+        PoolStep::WaitingForClaims
+    );
+    assert!(harness.store.state().claim_diagnostic_reads.is_empty());
+}
+
+#[tokio::test]
 async fn creation_and_non_zero_resizes_are_never_held_by_in_flight_claims() {
     // The claims wait while their cold pool is created.
     for status in [WarmPoolStatus::Preparing, WarmPoolStatus::Active] {

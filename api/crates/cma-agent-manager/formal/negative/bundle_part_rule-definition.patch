@@ -1,0 +1,5 @@
+--- a/src/bundle_part_spec.rs
++++ b/src/bundle_part_spec.rs
+@@ -21,1 +21,1 @@
+-        Some(number) => valid && number as int == value,
++        Some(number) => number as int == value,

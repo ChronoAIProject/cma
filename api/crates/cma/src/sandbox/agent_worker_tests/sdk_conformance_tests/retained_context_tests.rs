@@ -16,8 +16,8 @@ use layer2_core::sandbox::agent_io::{AgentCommandStore, AgentResponseStatus};
 use layer2_core::sandbox::store::{
     AgentLogPublicationIdentity, AgentLogStore, AgentStartupReady, SandboxStoreError,
 };
-use layer2_core::sandbox::{AgentOperationDelivery, AgentOperationIntent, AgentOperationKind};
-use layer3_adapter::{AgentOpenRequest, ConversationSettingsSupport};
+use layer2_core::sandbox::{AgentOperationDelivery, AgentOperationIntent, RetainedChoiceWarning};
+use layer3_adapter::{AgentOpenRequest, ConversationSettingsSupport, RetainedChoiceRestore};
 use mongodb::Client;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::sync::Notify;
@@ -34,6 +34,8 @@ enum Boundary {
     LostReceipt,
     TransientReconnect,
     StaleReceipt,
+    RetainedChoices,
+    RetainedChoicesAndReloadRefused,
 }
 
 #[tokio::test]
@@ -53,6 +55,18 @@ async fn retained_context_transient_reconnect_keeps_the_fence_and_writer_unpubli
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retained_context_stale_receipt_keeps_the_fence_and_writer_unpublished() {
     context_takeover(Boundary::StaleReceipt).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn retained_context_application_supersedes_early_choice_refusal() {
+    context_takeover(Boundary::RetainedChoices).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn retained_context_reload_refusal_preserves_one_choice_notice() {
+    context_takeover(Boundary::RetainedChoicesAndReloadRefused).await;
 }
 
 #[tokio::test]
@@ -176,6 +190,8 @@ impl ScopedAgentConnections for RefreshBeforeStartupAttachment {
                     native: self.native.clone(),
                     transient: false,
                     revoke_on_receipt: None,
+                    choice_restore: RetainedChoiceRestore::NotAttempted,
+                    reload_refused: false,
                     store: self.store.clone(),
                     registry: self.registry.clone(),
                     target,
@@ -225,6 +241,28 @@ async fn context_takeover(boundary: Boundary) {
     let admitted = fixture.admit("retained-context-agent", None).await;
     fixture.run_startup(&admitted.id).await;
     let ready = fixture.stored(&admitted.id).await;
+    let initial_refusal = matches!(
+        boundary,
+        Boundary::RetainedChoices | Boundary::RetainedChoicesAndReloadRefused
+    );
+    let reload_refused = matches!(boundary, Boundary::RetainedChoicesAndReloadRefused);
+    if initial_refusal {
+        let mut settings = ready.settings();
+        settings.model = "saved-context-fixture-model".into();
+        let result = fixture
+            .database
+            .collection::<mongodb::bson::Document>("agents")
+            .update_one(
+                mongodb::bson::doc! {"_id": ready.id.as_str()},
+                mongodb::bson::doc! {
+                    "$set": {"record.conversation.settings":
+                        mongodb::bson::serialize_to_document(&settings).unwrap()},
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.modified_count, 1);
+    }
     assert_eq!(ready.status, AgentStatus::Ready);
     let original = fixture.authority(&ready).await;
     let ready = prepare_context_log(&fixture, &ready, &original).await;
@@ -298,6 +336,12 @@ async fn context_takeover(boundary: Boundary) {
         native: native.clone(),
         transient: matches!(boundary, Boundary::TransientReconnect),
         revoke_on_receipt: matches!(boundary, Boundary::StaleReceipt).then(|| owner.token.clone()),
+        choice_restore: if initial_refusal {
+            RetainedChoiceRestore::ModelAndEffortRefused
+        } else {
+            RetainedChoiceRestore::NotAttempted
+        },
+        reload_refused,
         store: store.clone(),
         registry: harness.registry.clone(),
         target: target.clone(),
@@ -367,11 +411,53 @@ async fn context_takeover(boundary: Boundary) {
         buckets: &buckets,
         placement_revision: 1,
     };
+    let revision_before_attach = harness.stored(&ready.id).await.revision;
     let installed = harness
         .worker
         .scoped_connections(store.clone())
         .reconcile_in(&scope, SystemTime::now())
         .await;
+    if initial_refusal {
+        let (expected, revision) = if reload_refused {
+            (
+                Some(RetainedChoiceWarning::ModelAndEffort),
+                revision_before_attach,
+            )
+        } else {
+            (None, revision_before_attach + 1)
+        };
+        let current = harness.stored(&ready.id).await;
+        assert_eq!(
+            store.retained_choice_warning(&current).await.unwrap(),
+            expected,
+            "only the earlier refusal without a later application may remain visible"
+        );
+        let row = fixture
+            .database
+            .collection::<mongodb::bson::Document>("agents")
+            .find_one(mongodb::bson::doc! {"_id": ready.id.as_str()})
+            .await
+            .unwrap()
+            .unwrap();
+        let observation = row.get_document("retained_choice_warning_v1").unwrap();
+        assert_eq!(
+            observation.get_i64("agent_revision").unwrap(),
+            i64::try_from(revision).unwrap()
+        );
+        if reload_refused {
+            assert_eq!(installed.unwrap(), 0);
+            assert!(!harness.registry.target_is_attached(&target));
+            assert_eq!(
+                current.conversation.operation,
+                pending.conversation.operation
+            );
+            assert_eq!(observation.get_str("warning").unwrap(), "model_and_effort");
+            assert_eq!(native.effects.load(Ordering::SeqCst), 0);
+            fixture.database.drop().await.unwrap();
+            return;
+        }
+        assert_eq!(observation.get_str("warning").unwrap(), "applied");
+    }
     if matches!(
         boundary,
         Boundary::TransientReconnect | Boundary::StaleReceipt
@@ -571,6 +657,8 @@ struct ContextReconnect {
     native: Arc<NativeContext>,
     transient: bool,
     revoke_on_receipt: Option<OwnershipToken>,
+    choice_restore: RetainedChoiceRestore,
+    reload_refused: bool,
     store: Arc<MongoSandboxStore>,
     registry: Arc<LiveAgentRegistry>,
     target: LiveAgentTarget,
@@ -621,7 +709,7 @@ impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for ContextReco
         handle: &RuntimeHandle,
         fence: u64,
         request: &AgentOpenRequest,
-        retained_permission: layer3_adapter::PermissionLevel,
+        retained_settings: layer3_adapter::RetainedAgentSettings,
         conversation: &str,
         updates: mpsc::Sender<ConversationUpdate>,
     ) -> layer3_adapter::Result<layer3_adapter::ConversationChannel> {
@@ -630,7 +718,7 @@ impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for ContextReco
                 handle,
                 fence,
                 request,
-                retained_permission,
+                retained_settings,
                 conversation,
                 updates,
             )
@@ -641,7 +729,7 @@ impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for ContextReco
         handle: &RuntimeHandle,
         fence: u64,
         request: &AgentOpenRequest,
-        retained_permission: layer3_adapter::PermissionLevel,
+        retained_settings: layer3_adapter::RetainedAgentSettings,
         conversation: &str,
         sequence: u64,
         updates: mpsc::Sender<ConversationUpdate>,
@@ -650,13 +738,19 @@ impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for ContextReco
         if self.transient {
             return Err(AdapterError::Rejected("transient reconnect fixture".into()));
         }
+        if self.choice_restore != RetainedChoiceRestore::NotAttempted {
+            assert_eq!(
+                retained_settings.model.as_deref(),
+                Some("saved-context-fixture-model")
+            );
+        }
         let channel = self
             .inner
             .reconnect_agent(
                 handle,
                 fence,
                 request,
-                retained_permission,
+                retained_settings,
                 conversation,
                 updates,
             )
@@ -669,6 +763,7 @@ impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for ContextReco
         );
         let writer = channel.input.clone();
         let revoke = self.revoke_on_receipt.clone();
+        let reload_refused = self.reload_refused;
         let input = ConversationInputSender::spawn(1, move |input| {
             let (native, registry, target, store, writer) = (
                 native.clone(),
@@ -685,6 +780,11 @@ impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for ContextReco
                     let operation = current.conversation.operation.unwrap();
                     assert_eq!(operation.sequence, sequence);
                     assert!(operation.blocks_dispatch());
+                    if reload_refused {
+                        return Err(AdapterError::Rejected(
+                            "model refused on context reload".into(),
+                        ));
+                    }
                     native.apply(input);
                     if let Some(owner) = revoke {
                         store
@@ -706,7 +806,8 @@ impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for ContextReco
                     writer.send(input).await
                 }
             }
-        });
+        })
+        .with_fixture_restored_choices(self.choice_restore);
         Ok(layer3_adapter::ConversationChannel { input, ..channel })
     }
 }

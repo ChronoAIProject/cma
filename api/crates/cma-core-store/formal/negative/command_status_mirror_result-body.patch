@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_row_rules.rs
++++ b/src/agent_commands/command_row_rules.rs
+@@ -171,3 +171,3 @@
+ pub fn command_status_mirror_matches(stored: Option<&str>, projected: &str) -> bool {
+-    matches!(stored, Some(text) if text == projected)
++    matches!(stored, Some(text) if text != projected)
+ }

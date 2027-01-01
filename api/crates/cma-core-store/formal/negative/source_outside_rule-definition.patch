@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/source_keys_rules_spec.rs
++++ b/src/agent_log_segments/source_keys_rules_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn source_outside_rule(found: bool, result: Result<(), OutsideSourceRange>) -> bool {
+-    (result == Err(OutsideSourceRange) && found) || (result == Ok(()) && !found)
++    (result == Err(OutsideSourceRange) && found) || result == Ok(())
+ }

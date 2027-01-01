@@ -1,0 +1,7 @@
+--- a/src/home_receipt_spec.rs
++++ b/src/home_receipt_spec.rs
+@@ -195,3 +195,3 @@
+                                 },
+-                                Err(error) => Err(HomeReceiptCheckError::Provider(error)),
++                                Err(_) => result,
+                             }

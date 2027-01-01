@@ -7,7 +7,9 @@ use layer3_adapter::wire::v4::{
     BootstrapRuntimePayload, BootstrapRuntimeRequest, BootstrapRuntimeResponse, CommandPlan,
     CredentialPlan, MutationProvenance, RuntimeIdentity, WorkspacePlan,
 };
-use layer3_adapter::{AdapterError, RuntimeCredential, RuntimeStatusRequest, WorkspaceSource};
+use layer3_adapter::{
+    AdapterError, ReleasedRuntimeImage, RuntimeCredential, RuntimeStatusRequest, WorkspaceSource,
+};
 
 use super::fenced_timeout::{OperationContext, OperationResource, PhaseBError};
 use super::{

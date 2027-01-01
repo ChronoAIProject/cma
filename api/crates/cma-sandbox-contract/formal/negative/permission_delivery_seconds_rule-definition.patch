@@ -1,0 +1,7 @@
+--- a/src/prompt_permission_spec.rs
++++ b/src/prompt_permission_spec.rs
+@@ -32,3 +32,3 @@
+ pub open spec fn permission_delivery_seconds_rule(extended: bool, seconds: u64) -> bool {
+-    seconds == if extended { 15u64 } else { 2u64 }
++    !extended ==> seconds == 2
+ }

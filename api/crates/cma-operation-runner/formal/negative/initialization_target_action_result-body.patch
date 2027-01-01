@@ -1,0 +1,7 @@
+--- a/src/workspace/attempt.rs
++++ b/src/workspace/attempt.rs
+@@ -95,3 +95,3 @@
+         Ok(target) => Ok(target),
+-        Err(refusal) => Err(InitializationAttempt::TargetRefused(refusal)),
++        Err(_) => Err(InitializationAttempt::FenceExpired),
+     }

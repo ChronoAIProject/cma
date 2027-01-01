@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/evidence_rules_spec.rs
++++ b/src/retirement_archive/evidence_rules_spec.rs
+@@ -4,4 +4,3 @@
+     &&& fields.record@ == "record"@
+     &&& fields.lifecycle@ == "lifecycle"@
+-    &&& fields.gate@ == "retirement_archive"@
+ }

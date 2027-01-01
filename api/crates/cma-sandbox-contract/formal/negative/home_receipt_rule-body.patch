@@ -1,0 +1,7 @@
+--- a/src/home_receipt.rs
++++ b/src/home_receipt.rs
+@@ -74,3 +74,3 @@
+     match result {
+-        Ok(()) => Ok(()),
++        Ok(()) => Err(HomeReceiptRefusal::Authority),
+         Err(HomeReceiptCheckError::Refused(refusal)) => Err(refusal),

@@ -1,0 +1,7 @@
+--- a/src/released_runtime_spec.rs
++++ b/src/released_runtime_spec.rs
+@@ -21,3 +21,3 @@
+         &&& (left.machine.is_some() ==> left.machine.unwrap()@ == right.machine.unwrap()@)
+-        &&& left.lane_revisions == right.lane_revisions
++        &&& left.lane_revisions.is_some() == right.lane_revisions.is_some()
+     }

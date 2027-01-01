@@ -1,0 +1,7 @@
+disallowed-methods = ["std::thread::spawn"]
+disallowed-types = [
+    "std::net::TcpStream",
+    "std::net::UdpSocket",
+    "std::process::Command",
+]
+disallowed-macros = ["std::env", "std::option_env"]

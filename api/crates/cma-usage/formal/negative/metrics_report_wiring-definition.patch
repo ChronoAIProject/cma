@@ -1,5 +1,7 @@
 --- a/src/sandbox_metrics/query_spec.rs
 +++ b/src/sandbox_metrics/query_spec.rs
-@@ -31,1 +31,1 @@
+@@ -30,3 +30,3 @@
+     };
 -    &&& (result matches Ok(query) ==> query.filters == input.filters)
 +    &&& (result matches Ok(query) ==> query.filters == input.filters || query.from < query.to)
+     &&& exists |identity: ReportIdentity<'_>| #[trigger] report_identity_preserved(&input.filters, identity)

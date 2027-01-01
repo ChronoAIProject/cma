@@ -1,0 +1,11 @@
+--- a/src/store/outbox_debts/worker/custody_policy.rs
++++ b/src/store/outbox_debts/worker/custody_policy.rs
+@@ -17,7 +17,7 @@
+ pub fn custody_stage<E>(staged: Result<bool, E>) -> StageStep<E> {
+     match staged {
+         Ok(true) => StageStep::Commit,
+-        Ok(false) => StageStep::Abort(None),
++        Ok(false) => StageStep::Commit,
+         Err(error) => StageStep::Abort(Some(error)),
+     }
+ }

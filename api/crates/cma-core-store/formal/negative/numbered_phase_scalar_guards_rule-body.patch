@@ -1,0 +1,7 @@
+--- a/src/work_schema/numbered_phase/rules.rs
++++ b/src/work_schema/numbered_phase/rules.rs
+@@ -160,3 +160,3 @@
+         Some(PhaseLiveGuard {
+-            comparison: "$gt",
++            comparison: "$gte",
+             deadline: "$op_lease.lease_until_ms",

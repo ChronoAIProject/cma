@@ -1,0 +1,7 @@
+--- a/src/turn_fact_rules_spec.rs
++++ b/src/turn_fact_rules_spec.rs
+@@ -61,3 +61,4 @@
+         && (facts.source_completed ==> facts.terminal is Some)
+         && (facts.outcome is Completed ==> facts.source_completed && facts.lost_frames == 0))
++        || (facts.owner is None && valid)
+ }

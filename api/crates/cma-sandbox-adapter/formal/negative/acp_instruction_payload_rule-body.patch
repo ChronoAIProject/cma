@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_settings_rules.rs
++++ b/src/hosted/acp_settings_rules.rs
+@@ -78,3 +78,3 @@
+ pub fn instruction_payload_allowed(bytes: &[u8]) -> bool {
+-    if bytes.len() > 32 * 1024 {
++    if bytes.len() >= 32 * 1024 {
+         return false;

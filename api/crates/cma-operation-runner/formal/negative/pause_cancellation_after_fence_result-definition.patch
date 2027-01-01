@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/pause_rules_spec.rs
++++ b/src/fenced_timeout/pause_rules_spec.rs
+@@ -104,4 +104,4 @@
+ ) -> bool {
+-    &&& ((result matches Ok(action) && action is Inspect) <==> observed == Ok(true))
+-    &&& ((result matches Ok(action) && action is Wait) <==> observed == Ok(false))
++    &&& (observed == Ok(true) ==> (result matches Ok(action) && action is Inspect))
++    &&& (observed == Ok(false) ==> result is Ok)
+     &&& (forall|error: E| result == Err(error) <==> observed == Err(error))

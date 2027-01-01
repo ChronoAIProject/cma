@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/launch_repair_receipt/rules_spec.rs
++++ b/src/sandbox_transactions/launch_repair_receipt/rules_spec.rs
+@@ -6,6 +6,2 @@
+         &&& (result is Read) <==> (managed && guard is Some)
+-        &&& match result {
+-            GuardRoute::Read(retained) => guard == Some(retained),
+-            _ => true,
+-        }
+         &&& (result is Refused) <==> (managed == (guard is None))

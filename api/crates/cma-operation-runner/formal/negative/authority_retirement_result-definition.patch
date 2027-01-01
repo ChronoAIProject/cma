@@ -1,0 +1,15 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -256,8 +256,10 @@
+     state: AuthorityRetirementState, intent: Intent, result: AuthorityRetirement<Intent>,
+ ) -> bool {
+     let retain = state is ReceiverCancelled || state is Retiring || state is RetryExpired || state is Unpublished;
+-    &&& (result is Continue <==> retain)
+-    &&& (result is Refuse <==> state is Expired || state is Revoked)
++    &&& (retain ==> result is Continue)
++    &&& (result is Continue ==> retain || state is Expired)
++    &&& (state is Revoked ==> result is Refuse)
++    &&& (result is Refuse ==> state is Expired || state is Revoked)
+     &&& (result is Start <==> state is Live)
+     &&& (result matches AuthorityRetirement::Start(requested) ==> requested == intent)
+ }

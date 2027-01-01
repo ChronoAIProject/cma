@@ -1,0 +1,7 @@
+--- a/src/digest.rs
++++ b/src/digest.rs
+@@ -70,3 +70,3 @@
+     sink.append(entry.0.spec().name.as_bytes());
+-    sink.append(&[entry.1 as u8]);
++    sink.append(&[0]);
+ }

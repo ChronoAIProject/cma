@@ -37,3 +37,55 @@ fn subscription_binding_owned_boundaries() {
 fn subscription_request_allowed_boundaries() {
     assert!(subscription_request_allowed(true,Some(true))); assert!(!subscription_request_allowed(true,Some(false))); assert!(!subscription_request_allowed(false,Some(true)));
 }
+
+#[test]
+fn delivery_preserves_the_reply_or_fixed_credential_refusal() {
+    let captured = String::from("owned fixture");
+    let original = captured.as_ptr();
+    let sent = subscription_delivery(Some(captured)).unwrap();
+    assert_eq!(sent.as_ptr(), original);
+    assert_eq!(sent, "owned fixture");
+    assert_eq!(
+        subscription_delivery::<String>(None),
+        Err((-32001, "Re-login with Codex subscription to continue")),
+    );
+}
+
+#[test]
+fn lanes_keep_the_original_source_and_refuse_otherwise() {
+    assert_eq!(subscription_legacy_lane(Ok::<_, u64>(7u64)), Ok(7));
+    assert_eq!(
+        subscription_legacy_lane(Err::<u64, _>(9u64)),
+        Err("admitted subscription binding requires an ownership policy")
+    );
+    assert_eq!(subscription_admitted_lane(Err::<u64, _>(9u64)), Ok(9));
+    assert_eq!(
+        subscription_admitted_lane(Ok::<_, u64>(7u64)),
+        Err("subscription binding ownership")
+    );
+}
+
+#[test]
+fn custody_refuses_at_the_original_phase() {
+    assert_eq!(subscription_custody_refusal(SubscriptionCustody::Source, true), None);
+    assert_eq!(subscription_custody_refusal(SubscriptionCustody::Credential, true), None);
+    assert_eq!(
+        subscription_custody_refusal(SubscriptionCustody::Source, false),
+        Some("subscription source ownership")
+    );
+    assert_eq!(
+        subscription_custody_refusal(SubscriptionCustody::Credential, false),
+        Some("subscription result ownership")
+    );
+}
+
+#[test]
+fn inputs_and_refresh_keep_actual_observed_values() {
+    assert_eq!(subscription_inputs(Some(7u64), Some(9u32)), Some((7, 9)));
+    assert_eq!(subscription_inputs(None::<u64>, Some(9u32)), None);
+    assert_eq!(subscription_inputs(Some(7u64), None::<u32>), None);
+    assert_eq!(subscription_inputs(None::<u64>, None::<u32>), None);
+    assert!(subscription_refresh(Some(true)));
+    assert!(!subscription_refresh(Some(false)));
+    assert!(!subscription_refresh(None));
+}

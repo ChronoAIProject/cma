@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_projection/rows_spec.rs
++++ b/src/agent_log_segments/writer_projection/rows_spec.rs
+@@ -27,3 +27,3 @@
+             Ok(at) => at < rows.len() && rows[at as int].key@ == key,
+-            Err(at) => key_gap(rows, key, at as int),
++            Err(at) => at <= rows.len(),
+         }

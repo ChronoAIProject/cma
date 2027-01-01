@@ -71,6 +71,12 @@ pub(super) async fn invoke(
             "guild_question_conflict",
             "This turn already requested a different question. End the turn.",
         ),
+        Err(Error::AccessOpen) => (
+            "guild_access_pending",
+            "Not sent: your access request for this task has no answer yet. End this turn. CMA keeps \
+             the ticket waiting and gives you the task again after the decision. Ask then if you \
+             still need to.",
+        ),
         Err(Error::Lost) => (
             "guild_run_lost",
             "This run no longer holds the ticket. Stop work.",

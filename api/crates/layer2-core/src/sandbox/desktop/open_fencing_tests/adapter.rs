@@ -81,7 +81,7 @@ impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for MockDesktop
         _: &RuntimeHandle,
         _: u64,
         _: &AgentOpenRequest,
-        retained_permission: layer3_adapter::PermissionLevel,
+        retained_settings: layer3_adapter::RetainedAgentSettings,
         _: &str,
         _: mpsc::Sender<ConversationUpdate>,
     ) -> AdapterResult<ConversationChannel> {

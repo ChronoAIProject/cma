@@ -1,0 +1,8 @@
+--- a/src/agent_log_segments/writer_gate_rules_spec.rs
++++ b/src/agent_log_segments/writer_gate_rules_spec.rs
+@@ -131,4 +131,3 @@
+         FencePlan::Write { proof, admission_fence: used_fence } =>
+-            selected && admission_fence < i64::MAX && (proof.name, proof.revision, used_fence)
+-                == (name, revision, admission_fence),
++            selected && admission_fence < i64::MAX && (proof.name, used_fence) == (name, admission_fence),
+     }

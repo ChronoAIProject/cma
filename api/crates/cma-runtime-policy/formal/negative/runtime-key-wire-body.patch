@@ -1,0 +1,7 @@
+--- a/src/registry.rs
++++ b/src/registry.rs
+@@ -157,3 +157,3 @@
+ pub fn serialized_key(key: RuntimeSwitchKey) -> (u32, &'static str) {
+-    (key_slot(key) as u32, key.spec().name)
++    (key_slot(key) as u32, "CMAEG_CONTEXT_RETRY_ENABLED")
+ }

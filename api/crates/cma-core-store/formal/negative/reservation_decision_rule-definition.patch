@@ -1,0 +1,7 @@
+--- a/src/operation_claims/rules_spec.rs
++++ b/src/operation_claims/rules_spec.rs
+@@ -49,3 +49,3 @@
+         &&& (match decision {
+-            ReservationDecision::MalformedFingerprint { width } => width == stored->0.fingerprint@.len(),
++            ReservationDecision::MalformedFingerprint { .. } => true,
+             _ => true,

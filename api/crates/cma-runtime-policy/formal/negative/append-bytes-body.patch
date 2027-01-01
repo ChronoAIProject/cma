@@ -1,0 +1,7 @@
+--- a/src/digest.rs
++++ b/src/digest.rs
+@@ -23,3 +23,3 @@
+     pub fn append(&mut self, bytes: &[u8]) {
+-        self.0.extend_from_slice(bytes);
++        self.0.extend_from_slice(&[]);
+     }

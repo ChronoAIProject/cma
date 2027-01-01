@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/driver.rs
++++ b/src/fenced_timeout/driver.rs
+@@ -281,5 +281,5 @@
+     match observed {
+         Some(proof) => Ok(proof),
+-        None => Err(Outcome::AwaitingQuiescence),
++        None => Err(Outcome::Superseded),
+     }
+ }

@@ -1,0 +1,8 @@
+--- a/src/create_rollback/rules_spec.rs
++++ b/src/create_rollback/rules_spec.rs
+@@ -42,4 +42,3 @@
+         (route is Original <==> !cold)
+-            && ((route matches StartupFailureRoute::RequireNoRuntimeEffects { class }
+-                && class@ == "agent_parent_failed"@) <==> cold && child_holder@ == "unclaimed"@)
++            && ((route is RequireNoRuntimeEffects) <==> cold && child_holder@ == "unclaimed"@)
+             && (route is Conflict <==> cold && child_holder@ != "unclaimed"@)

@@ -1,0 +1,7 @@
+--- a/src/receiver_renewal_spec.rs
++++ b/src/receiver_renewal_spec.rs
+@@ -42,3 +42,3 @@
+     ) -> bool {
+-        result == (renewal_exchange_rule(expected, observed, None, None)
++        result ==> (renewal_exchange_rule(expected, observed, None, None)
+             && (lease_ms == 1_000 || startup_receiver && lease_ms == 3_000)

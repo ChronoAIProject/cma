@@ -1,5 +1,7 @@
+use cma_sandbox_contract::error::AdapterError;
 use cma_sandbox_adapter::receiver_renewal::{
-    matches_renewal_exchange, matches_renewal_pod, RenewalPod, RenewalPodIp, RenewalReceiver,
+    accepts_sandbox_challenge, matches_renewal_exchange, matches_renewal_pod,
+    renewal_binding_disposition, RenewalBindingDisposition, RenewalPod, RenewalPodIp, RenewalReceiver,
 };
 
 #[test]
@@ -72,6 +74,83 @@ fn requires_the_exact_receiver_and_issued_nonce() {
             other,
             Some("issued"),
             Some("issued")
+        ));
+    }
+}
+
+#[test]
+fn sandbox_challenge_requires_an_exact_receiver_and_opted_in_lease() {
+    let receiver = RenewalReceiver {
+        handle: "runtime",
+        protocol: 1,
+        sandbox_id: "sandbox",
+        generation: 3,
+        boot_id: "boot",
+        home_identity: "home",
+        member: "member",
+        epoch: 4,
+    };
+    for (startup, lease, parsed, expected) in [
+        (false, 1_000, true, true),
+        (true, 1_000, true, true),
+        (true, 3_000, true, true),
+        (false, 3_000, true, false),
+        (true, 3_001, true, false),
+        (true, 3_000, false, false),
+    ] {
+        assert_eq!(accepts_sandbox_challenge(receiver, receiver, startup, lease, parsed), expected);
+    }
+    for changed in [
+        RenewalReceiver { handle: "other", ..receiver },
+        RenewalReceiver { protocol: 2, ..receiver },
+        RenewalReceiver { sandbox_id: "other", ..receiver },
+        RenewalReceiver { generation: 4, ..receiver },
+        RenewalReceiver { boot_id: "other", ..receiver },
+        RenewalReceiver { home_identity: "other", ..receiver },
+        RenewalReceiver { member: "other", ..receiver },
+        RenewalReceiver { epoch: 5, ..receiver },
+    ] {
+        assert!(!accepts_sandbox_challenge(receiver, changed, true, 3_000, true));
+    }
+}
+
+#[test]
+fn only_replaced_or_rejected_bindings_discard_the_original_receiver() {
+    let pod = RenewalPod {
+        handle: "runtime",
+        transport_epoch: 1,
+        transport_sandbox_id: Some("sandbox"),
+        request_digest: Some("request"),
+        sandbox_name: "sandbox",
+        sandbox_uid: "sandbox-uid",
+        pod_name: "pod",
+        pod_uid: "pod-uid",
+        ip: RenewalPodIp::V4(0x0a01_0203),
+        generation: Some(2),
+        container_id: Some("container"),
+        restart_count: Some(0),
+    };
+    assert!(matches!(
+        renewal_binding_disposition(pod, Ok(pod)),
+        RenewalBindingDisposition::Current
+    ));
+    let successor = RenewalPod { pod_uid: "successor", ..pod };
+    assert!(matches!(
+        renewal_binding_disposition(pod, Ok(successor)),
+        RenewalBindingDisposition::Discard(AdapterError::AccessRevoked)
+    ));
+    let rejected = AdapterError::Rejected("original provider refusal".into());
+    assert!(matches!(
+        renewal_binding_disposition(pod, Err(rejected.clone())),
+        RenewalBindingDisposition::Discard(error) if error == rejected
+    ));
+    for original in [
+        AdapterError::Unavailable("original provider outage".into()),
+        AdapterError::AccessRevoked,
+    ] {
+        assert!(matches!(
+            renewal_binding_disposition(pod, Err(original.clone())),
+            RenewalBindingDisposition::Propagate(error) if error == original
         ));
     }
 }

@@ -1,0 +1,7 @@
+--- a/src/hosted/subscription_policy.rs
++++ b/src/hosted/subscription_policy.rs
+@@ -102,3 +102,3 @@
+ pub fn subscription_refresh(flag: Option<bool>) -> bool {
+-    flag == Some(true)
++    flag.is_some()
+ }

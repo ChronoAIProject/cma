@@ -1,0 +1,7 @@
+--- a/src/operation_claims/rules.rs
++++ b/src/operation_claims/rules.rs
+@@ -46,3 +46,3 @@
+     }
+-    if stored.fingerprint.len() != 32 {
++    if stored.fingerprint.len() != 31 {
+         return CompletionReplay::MalformedFingerprint {

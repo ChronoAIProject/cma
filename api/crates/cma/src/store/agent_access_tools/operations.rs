@@ -51,7 +51,7 @@ impl MongoAgentAccessToolSource {
         {
             return Ok((None, None));
         }
-        let scope = validation::scope(&snapshot, runtime)?;
+        let scope = validation::open_scope(&snapshot, runtime, numbered.map(|_| fence))?;
         self.store
             .verify_agent_owner_in_session(&scope.creation.agent_id, session)
             .await?;

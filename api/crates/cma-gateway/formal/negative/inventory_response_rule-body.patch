@@ -1,0 +1,7 @@
+--- a/src/rules/removal_inventory.rs
++++ b/src/rules/removal_inventory.rs
+@@ -80,3 +80,3 @@
+ pub fn inventory_response_matches(requested: &str, received: &str) -> bool {
+-    requested == received
++    requested == requested
+ }

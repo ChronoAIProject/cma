@@ -1833,6 +1833,71 @@ async fn auth_warm_subscription_refresh_device_oauth_and_permissions() {
     h.send_raw(&json!({ "jsonrpc": "2.0", "id": elicit["id"], "result": { "action": "accept" } }));
     let oauth_done = h.wait_for(|f| f.get("id") == Some(&oauth_id)).await;
     assert!(oauth_done.get("error").is_none());
+    assert!(
+        h.codex_calls().iter().any(|(method, params)|
+            method == "account/login/start" && params == &json!({"type":"chatgptDeviceCode"})
+        )
+    );
+}
+
+#[tokio::test]
+async fn token_refresh_refuses_warm_and_foreign_account_replies() {
+    let mut h = TestHarness::start(
+        StopCoordinator::new(false, false),
+        MockCodexState::default(),
+    )
+    .await;
+    h.call(
+        "initialize",
+        json!({ "protocolVersion": 1, "clientCapabilities": {} }),
+    )
+    .await;
+
+    let mut previous_request = None;
+    for (id, result) in [
+        (80, json!({"mode":"warm"})),
+        (
+            81,
+            json!({"mode":"subscription","tokens":{"accessToken":"opaque","chatgptAccountId":"foreign"}}),
+        ),
+    ] {
+        h.send_codex_request(
+            id,
+            "account/chatgptAuthTokens/refresh",
+            json!({"previousAccountId":"retained"}),
+        );
+        let request = h
+            .wait_for(|f| {
+                f["method"] == "cma/codex/credentials" && f.get("id") != previous_request.as_ref()
+            })
+            .await;
+        previous_request = request.get("id").cloned();
+        assert_eq!(
+            request["params"],
+            json!({"forceRefresh":true,"previousAccountId":"retained"}),
+        );
+        h.send_raw(&json!({"jsonrpc":"2.0","id":request["id"],"result":result}));
+
+        let lookup = format!("response:Int({id})");
+        let response = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if let Some((_, response)) = h
+                    .codex_calls()
+                    .into_iter()
+                    .find(|(name, _)| name == &lookup)
+                {
+                    break response;
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("expected native token-refresh refusal for request {id}"));
+        assert_eq!(
+            response,
+            json!({"result":null,"error":{"code":-32000,"message":"Authentication required"}}),
+        );
+    }
 }
 
 mod instruction_file {

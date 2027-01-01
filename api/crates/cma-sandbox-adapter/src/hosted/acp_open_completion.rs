@@ -1,4 +1,5 @@
 //! A completed open is usable only on its original process and configuration.
+pub use super::acp_handshake_rules::CurrentOpen;
 use super::acp_evidence as rules;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -64,22 +65,6 @@ impl CompletionReceipt {
                 ),
             )
     }
-}
-
-/// What an initialized bridge proves about its own completed opens when the
-/// caller holds no conversation identifier.
-pub enum CurrentOpen {
-    /// Exactly one completed, live open on this bridge process, with this
-    /// Agent's exact binding. It is the open an interrupted attempt created.
-    Adopt(String),
-    /// An open is still running on this bridge; retry instead of duplicating it.
-    InFlight,
-    /// A correlated current response reports no completed or pending opens.
-    Empty,
-    /// A legacy peer explicitly lacks the current-open action.
-    Legacy,
-    /// Nothing provable: an older runtime, no open, several, or another binding.
-    Unproven,
 }
 
 #[derive(Deserialize)]

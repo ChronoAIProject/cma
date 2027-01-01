@@ -14,7 +14,7 @@ use cma_runtime_wire::{
     runtime_status::{ResourceReading, RuntimeStatus},
 };
 use cma_sandbox_contract::{
-    ConversationUpdate,
+    ConversationUpdate, RetainedAgentSettings,
     adapter::{
         RuntimeAdoptionRequest, RuntimeObservation, RuntimeProvisionRequest, SandboxAdapter,
         SandboxAdapterTypes, SandboxSpec,
@@ -64,6 +64,7 @@ impl SandboxAdapterTypes for FixtureFamily {
 struct Fixture<'a> {
     provisioned: AtomicUsize,
     reconnected: AtomicUsize,
+    retained_settings: std::sync::Mutex<Vec<RetainedAgentSettings>>,
     status_reads: AtomicUsize,
     observation_reads: AtomicUsize,
     pool: Option<&'a (dyn FixtureNativePools + 'a)>,
@@ -90,10 +91,11 @@ impl SandboxAdapter<FixtureFamily> for Fixture<'_> {
         _: &RuntimeHandle,
         _: u64,
         _: &AgentOpenRequest,
-        _: PermissionLevel,
+        settings: RetainedAgentSettings,
         _: &str,
         _: mpsc::Sender<ConversationUpdate>,
     ) -> Result<ConversationChannel> {
+        self.retained_settings.lock().unwrap().push(settings);
         self.reconnected.fetch_add(1, Ordering::SeqCst);
         Err(AdapterError::Unavailable("fixture reconnect".into()))
     }
@@ -174,6 +176,13 @@ async fn retained_context_needs_an_operation_sequence() {
     let fixture = Fixture::default();
     let adapter: &dyn SandboxAdapter<FixtureFamily> = &fixture;
     let request = AgentOpenRequest::from_fields("open".into(), RuntimeOptions::default(), None);
+    let settings = RetainedAgentSettings {
+        permission: PermissionLevel::Guarded,
+        model: Some("fixture-model".into()),
+        reasoning_effort: cma_runtime_wire::agent::ReasoningEffort::Low,
+        reopened_before_attach: true,
+        restart_instructions: Some("fixture restart instructions".into()),
+    };
     let handle = RuntimeHandle("fixture-runtime".into());
     let (updates, _receiver) = mpsc::channel(1);
     let missing = adapter
@@ -181,7 +190,7 @@ async fn retained_context_needs_an_operation_sequence() {
             &handle,
             1,
             &request,
-            PermissionLevel::Guarded,
+            settings.clone(),
             "conversation",
             0,
             updates.clone(),
@@ -196,7 +205,7 @@ async fn retained_context_needs_an_operation_sequence() {
             &handle,
             1,
             &request,
-            PermissionLevel::Guarded,
+            settings.clone(),
             "conversation",
             1,
             updates,
@@ -212,7 +221,7 @@ async fn retained_context_needs_an_operation_sequence() {
             &handle,
             1,
             &request,
-            PermissionLevel::Guarded,
+            settings.clone(),
             "conversation",
             None,
             updates,
@@ -222,6 +231,10 @@ async fn retained_context_needs_an_operation_sequence() {
         matches!(prompt, Err(AdapterError::Unavailable(ref detail)) if detail == "fixture reconnect")
     );
     assert_eq!(fixture.reconnected.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        fixture.retained_settings.lock().unwrap().as_slice(),
+        [settings.clone(), settings],
+    );
 }
 
 #[tokio::test]
@@ -384,4 +397,33 @@ fn recovery_inspection_preserves_the_original_error() {
         AdapterError::from(RuntimeRecoveryInspectionError::Adapter(exact.clone())),
         exact,
     );
+}
+
+#[test]
+fn retained_settings_debug_reports_instruction_presence_without_content() {
+    use cma_runtime_wire::agent::ReasoningEffort;
+
+    let mut settings = RetainedAgentSettings {
+        permission: PermissionLevel::Guarded,
+        model: Some("fixture-model".into()),
+        reasoning_effort: ReasoningEffort::Low,
+        reopened_before_attach: true,
+        restart_instructions: None,
+    };
+    let absent = format!("{settings:?}");
+    assert!(absent.contains("permission: Guarded"));
+    assert!(absent.contains("model: Some(\"fixture-model\")"));
+    assert!(absent.contains("reasoning_effort: Low"));
+    assert!(absent.contains("has_restart_instructions: false"));
+
+    settings.restart_instructions = Some("private fixture instruction".into());
+    let present = format!("{settings:?}");
+    assert_eq!(
+        present,
+        absent.replace(
+            "has_restart_instructions: false",
+            "has_restart_instructions: true"
+        ),
+    );
+    assert!(!present.contains("private fixture instruction"));
 }

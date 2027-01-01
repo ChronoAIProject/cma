@@ -1,0 +1,7 @@
+--- a/src/hosted/subscription_policy_spec.rs
++++ b/src/hosted/subscription_policy_spec.rs
+@@ -49,3 +49,3 @@
+     match source {
+-        Ok(legacy) => result == Ok(legacy),
++        Ok(_) => result is Ok,
+         Err(_) => result == Err("admitted subscription binding requires an ownership policy"),

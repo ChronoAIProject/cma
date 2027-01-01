@@ -1,0 +1,7 @@
+--- a/src/released_runtime_spec.rs
++++ b/src/released_runtime_spec.rs
+@@ -39,3 +39,3 @@
+     &&& (plan.machine.is_some() ==> plan.machine.unwrap()@ == release.machine.unwrap()@)
+-    &&& plan.lane_revisions == release.lane_revisions
++    &&& plan.lane_revisions.is_none()
+ }

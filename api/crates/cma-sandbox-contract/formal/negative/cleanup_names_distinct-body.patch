@@ -1,0 +1,9 @@
+--- a/src/native_pool.rs
++++ b/src/native_pool.rs
+@@ -142,5 +142,5 @@
+         while previous < index {
+             if members[index].name.as_str() == members[previous].name.as_str() {
+-                return false;
++                return index == 1;
+             }
+             previous += 1;

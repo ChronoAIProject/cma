@@ -1,0 +1,9 @@
+--- a/src/profile_roster.rs
++++ b/src/profile_roster.rs
+@@ -137,5 +137,5 @@
+                 assert(empty_pin(workspace, pins@, at as int, agents@));
+             }
+-            return true;
++            return false;
+         }
+         at += 1;

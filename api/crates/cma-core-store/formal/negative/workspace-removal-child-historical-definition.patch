@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_child_finality/rules_spec.rs
++++ b/src/workspace_removal_child_finality/rules_spec.rs
+@@ -17,3 +17,3 @@
+ ) -> bool {
+-    result <==> (deleted_at is Some && (pending is None || pending == Some(Some(false))))
++    result <==> (deleted_at is Some && (pending is None || pending == Some(Some(false)) || pending == Some(None)))
+ }

@@ -1,0 +1,5 @@
+--- a/src/agent_lifecycle_profiles_spec.rs
++++ b/src/agent_lifecycle_profiles_spec.rs
+@@ -18,1 +18,1 @@
+-    &&& forall |i: int| end < i <= source.len() && i + tail.len() <= 80
++    &&& forall |i: int| end + 1 < i <= source.len() && i + tail.len() <= 80

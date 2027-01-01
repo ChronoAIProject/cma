@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_worker/startup_support/recording_rules_spec.rs
++++ b/src/sandbox/agent_worker/startup_support/recording_rules_spec.rs
+@@ -15,3 +15,3 @@
+             let pending = operation is Some && operation->Some_0.0 is UpdateSettings
+-                && (operation->Some_0.1 is DispatchFenced || operation->Some_0.1 is RecoveryRequired);
++                && (operation->Some_0.1 is DispatchFenced);
+             if pending { result is SkipPending } else { result is OfferPublished }

@@ -25,6 +25,7 @@ use layer2_core::sandbox::{SandboxPolicySource, ServiceConnectionSelection};
 use layer2_core::trigger_domain::ServiceConnectionError;
 use layer2_core::{AgentId, Caller, Capability, ServiceId};
 
+mod approval_consent_policy;
 mod catalog_approval;
 use std::sync::Arc;
 
@@ -43,6 +44,22 @@ struct GithubApprovalProvider {
     broker: Arc<crate::trigger::CmaServiceConnectionBroker>,
 }
 impl AgentAccessService {
+    // formal: blocked — Observe provider consent only when the approval policy requests it. | Arc<dyn PersonalCommandAdmissionAuthority> | The provider call is async trait dispatch. | capture_approval_consent_distinguishes_skipped_and_observed_absent
+    async fn capture_approval_consent(
+        &self,
+        context: &CallerContext,
+        credential: &str,
+    ) -> Result<Option<Option<[u8; 16]>>, AgentAccessError> {
+        if approval_consent_policy::observes_provider_consent(context.credential_source) {
+            return self
+                .authority
+                .owner_service_consent_id(context, credential)
+                .await
+                .map(Some);
+        }
+        Ok(None)
+    }
+
     pub(crate) fn new(
         store: Arc<MongoSandboxStore>,
         authority: Arc<dyn PersonalCommandAdmissionAuthority>,
@@ -282,11 +299,14 @@ impl AgentAccessRequests for AgentAccessService {
             ApprovalCatalog::Replay(_) => None,
             ApprovalCatalog::Pending(catalog, _) => catalog,
         };
-        if let Some(credential) = owner_token {
+        let provider_consent_id = if let Some(credential) = owner_token {
             self.authority
                 .confirm_owner_service_scope(context, credential, &services)
                 .await?;
-        }
+            self.capture_approval_consent(context, credential).await?
+        } else {
+            None
+        };
         let baseline = self
             .policy
             .current_sandbox_policy()
@@ -295,7 +315,13 @@ impl AgentAccessRequests for AgentAccessService {
             .baseline_services;
         let record = self
             .store
-            .approve_agent_access_with_catalog(&selection, &baseline, authorization, catalog)
+            .approve_agent_access_with_catalog(
+                &selection,
+                &baseline,
+                authorization,
+                catalog,
+                provider_consent_id,
+            )
             .await?;
         self.store.access_admitted.notify_one();
         Ok(record.view())
@@ -314,6 +340,7 @@ impl AgentAccessRequests for AgentAccessService {
         self.authority
             .confirm_owner_service_scope(context, credential, &services)
             .await?;
+        let provider_consent_id = self.capture_approval_consent(context, credential).await?;
         let baseline = self
             .policy
             .current_sandbox_policy()
@@ -322,7 +349,7 @@ impl AgentAccessRequests for AgentAccessService {
             .baseline_services;
         let record = self
             .store
-            .replace_agent_service_access(
+            .replace_agent_service_access_with_consent(
                 &context.caller.subject,
                 agent,
                 services.into_iter().map(ServiceId::new).collect(),
@@ -330,6 +357,7 @@ impl AgentAccessRequests for AgentAccessService {
                 &baseline,
                 authorization,
                 key,
+                provider_consent_id,
             )
             .await?;
         self.store.access_admitted.notify_one();
@@ -406,6 +434,7 @@ impl AgentAccessRequests for AgentAccessService {
             .verify_github_repo_token(&token, &connection.connection_id)
             .await
             .map_err(github_proof_error)?;
+        let provider_consent_id = self.capture_approval_consent(context, credential).await?;
         let baseline = self
             .policy
             .current_sandbox_policy()
@@ -414,7 +443,13 @@ impl AgentAccessRequests for AgentAccessService {
             .baseline_services;
         let record = self
             .store
-            .approve_agent_access_with_catalog(&selection, &baseline, authorization, catalog)
+            .approve_agent_access_with_catalog(
+                &selection,
+                &baseline,
+                authorization,
+                catalog,
+                provider_consent_id,
+            )
             .await?;
         self.store.access_admitted.notify_one();
         Ok(record.view())

@@ -1,0 +1,7 @@
+--- a/src/initial_worktree_claim/rules.rs
++++ b/src/initial_worktree_claim/rules.rs
+@@ -102,3 +102,3 @@
+ ) -> bool {
+-    initial_claim_lease_matches(status, lease, operation_fence) && initial_claim_work_is_empty(work)
++    initial_claim_lease_matches(status, lease, operation_fence) || initial_claim_work_is_empty(work)
+ }

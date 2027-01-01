@@ -1,0 +1,7 @@
+--- a/src/agent_commands/ledger_rules.rs
++++ b/src/agent_commands/ledger_rules.rs
+@@ -33,3 +33,3 @@
+     let selected = cancellable && editable;
+-    if listed > capacity || (selected && listed == capacity) {
++    if listed > capacity {
+         return Err(());

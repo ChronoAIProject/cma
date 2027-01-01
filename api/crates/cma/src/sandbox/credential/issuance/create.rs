@@ -40,6 +40,7 @@ impl ManagedSandboxCredentials {
                 custody,
                 fence: CredentialIssuanceFence::Create(operation),
             },
+            None,
         )
         .await
     }

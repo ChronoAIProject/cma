@@ -1,7 +1,4 @@
-pub enum Greeting<F> {
-    Fresh(F),
-    Existing,
-}
+pub use super::acp_handshake_rules::Greeting;
 
 // formal: blocked — Accept the native already-initialized signal only with the configured exact provider evidence. | Frame JSON | A missing field and a null field remain distinct. Every other reply passes to normal RPC decoding. | acp_evidence_tests::native_greeting_rejects_lookalikes
 pub fn greeting<F: std::ops::Deref<Target = serde_json::Value>, E>(

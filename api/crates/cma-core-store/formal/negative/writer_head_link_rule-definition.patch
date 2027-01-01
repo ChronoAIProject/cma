@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_plan/link_spec.rs
++++ b/src/agent_log_segments/writer_plan/link_spec.rs
+@@ -8,3 +8,3 @@
+         &&& (result.lifetime_count, result.projection_through) == (last_seq, last_seq)
+-        &&& (published_seal is Some ==> result.previous_seal == published_seal)
++        &&& (published_seal is Some ==> result.previous_seal is Some)
+         &&& (published_seal is None ==> result.previous_seal == previous_seal)

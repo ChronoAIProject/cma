@@ -1,0 +1,7 @@
+--- a/src/capture_validation_spec.rs
++++ b/src/capture_validation_spec.rs
+@@ -59,3 +59,3 @@
+ pub open spec fn capture_execution_rule(fields: usize, command: Option<i64>, total: Option<i64>, depth: Option<i64>, result: bool) -> bool {
+-    result <==> fields == 3
++    result ==> fields == 3
+         && (command matches Some(seconds) && 0 <= seconds)

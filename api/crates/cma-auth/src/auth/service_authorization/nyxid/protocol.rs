@@ -1,4 +1,7 @@
 use super::*;
+use crate::account_access_rules::service_connection::{
+    select_service_connection, ConnectionCandidate, ConnectionSource,
+};
 use serde::de::DeserializeOwned;
 
 pub(super) fn unavailable() -> StoreError {
@@ -220,6 +223,7 @@ pub(super) enum CredentialSource {
     Org { allowed: bool },
 }
 
+// formal: core — Select the listed consent connection, then validate its UUID and canonical provider URI. | account_access_rules::service_connection::select_service_connection
 pub(super) fn resolve(
     required: &BTreeSet<ServiceId>,
     rows: Vec<Service>,
@@ -230,20 +234,30 @@ pub(super) fn resolve(
     required
         .iter()
         .map(|id| {
-            let matches: Vec<_> = rows
+            let (matching, candidates): (Vec<_>, Vec<_>) = rows
                 .iter()
                 .filter(|row| row.id == id.as_str() || row.slug == id.as_str())
-                .collect();
-            let [row] = matches.as_slice() else {
-                return Err(unavailable());
-            };
+                .map(|row| {
+                    let source = match row.credential_source {
+                        CredentialSource::Personal => ConnectionSource::Personal,
+                        CredentialSource::Org { allowed } => {
+                            ConnectionSource::Organization { allowed }
+                        }
+                    };
+                    (
+                        row,
+                        ConnectionCandidate {
+                            exact_id: row.id == id.as_str(),
+                            source,
+                            active: row.is_active,
+                        },
+                    )
+                })
+                .unzip();
+            let index = select_service_connection(&candidates, false).ok_or_else(unavailable)?;
+            let row = matching[index];
             let resource = Url::parse(&row.resource_uri).map_err(|_| unavailable())?;
-            if !row.is_active
-                || matches!(
-                    row.credential_source,
-                    CredentialSource::Org { allowed: false }
-                )
-                || uuid::Uuid::parse_str(&row.id).is_err()
+            if uuid::Uuid::parse_str(&row.id).is_err()
                 || resource.origin() != origin
                 || !resource.username().is_empty()
                 || resource.password().is_some()
@@ -258,7 +272,7 @@ pub(super) fn resolve(
             {
                 return Err(unavailable());
             }
-            Ok((id.clone(), (*row).clone()))
+            Ok((id.clone(), row.clone()))
         })
         .collect()
 }

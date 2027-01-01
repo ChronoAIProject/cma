@@ -1,0 +1,7 @@
+--- a/src/auth_rules_spec.rs
++++ b/src/auth_rules_spec.rs
+@@ -31,3 +31,3 @@
+     &&& result is ChatGpt <==> (kind matches Some(name) && name@ == "chatgpt"@)
+-    &&& result is ApiKey <==> (kind matches Some(name) && name@ == "apiKey"@)
++    &&& result is ApiKey ==> (kind matches Some(name) && name@ == "apiKey"@)
+ }

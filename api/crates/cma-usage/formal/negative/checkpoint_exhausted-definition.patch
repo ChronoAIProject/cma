@@ -1,0 +1,7 @@
+--- a/src/checkpoint_sweep_spec.rs
++++ b/src/checkpoint_sweep_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn checkpoint_exhausted_rule<E>(result: CheckpointFailure<E>) -> bool {
+-    result == CheckpointFailure::Conflict(CheckpointConflict::AttemptsExhausted)
++    result is Conflict
+ }

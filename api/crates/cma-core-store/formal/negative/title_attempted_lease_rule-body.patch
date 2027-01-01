@@ -1,0 +1,5 @@
+--- a/src/agent_title_state/mutation/rules.rs
++++ b/src/agent_title_state/mutation/rules.rs
+@@ -220,1 +220,1 @@
+-    !lease || attempted
++    !lease || !attempted

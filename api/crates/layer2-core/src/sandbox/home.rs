@@ -1,5 +1,8 @@
 //! Home storage outlives a runtime and transfers with a warm reservation.
 
+use cma_sandbox_domain::home_recovery::{
+    claim_is_retained, native_claim_source, received_claim_named,
+};
 use layer3_adapter::{
     HomeVolumeAttachment, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeRequest,
 };
@@ -104,37 +107,43 @@ impl SandboxHome {
 
     /// The current claim for a Home that has not entered cleanup. A detached
     /// Home records its claim in the receipt instead of a reservation record.
+    // formal: blocked — Return the native claim until the Home is released or its cleanup starts. | cross-crate call | Sandbox Domain proves claim_is_retained. This function passes the release and cleanup facts and returns the stored claim. | sandbox::custom_runtime::refusal_tests::custom_runtime_rejects_competing_request_or_same_key_with_new_payload
     pub fn retained_native_claim(&self) -> Option<&layer3_adapter::agent_sandbox::NativePoolClaim> {
-        if self.released
-            || self
-                .native_pool
-                .as_ref()
-                .is_some_and(|pool| pool.cleaned || pool.cleanup.is_some())
-        {
-            return None;
+        let cleanup = self
+            .native_pool
+            .as_ref()
+            .map(|pool| (pool.cleaned, pool.cleanup.is_some()));
+        if claim_is_retained(self.released, cleanup) {
+            self.native_claim()
+        } else {
+            None
         }
-        self.native_claim()
     }
 
+    // formal: blocked — Select the claim of the pool record, or the claim of a validated receipt. | cross-crate call | Sandbox Domain proves native_claim_source. This function compares the claim request and validates the receipt. | sandbox::custom_runtime::tests::custom_runtime_second_migration_uses_new_effective_source_and_original_lineage
     pub(in crate::sandbox) fn native_claim(
         &self,
     ) -> Option<&layer3_adapter::agent_sandbox::NativePoolClaim> {
-        if let Some(pool) = &self.native_pool {
-            return pool
-                .claim
-                .as_ref()
-                .filter(|claim| claim.request == pool.request);
-        }
-        let receipt = self.receipt.as_ref()?;
-        receipt.validate_for(&self.request).ok()?;
-        let origin = receipt.native_authority.as_deref()?;
-        let claim = &origin.claim;
-        claim.request.validate().ok()?;
-        (!claim.name.is_empty()
-            && !claim.uid.is_empty()
-            && !claim.resource_version.is_empty()
-            && !origin.sandbox_uid.is_empty())
-        .then_some(claim)
+        let pool = self
+            .native_pool
+            .as_ref()
+            .map(|pool| (pool.claim.as_ref(), &pool.request));
+        let same_request = |claim: &&layer3_adapter::agent_sandbox::NativePoolClaim,
+                            request: &_| claim.request == *request;
+        native_claim_source(pool, same_request, || {
+            let receipt = self.receipt.as_ref()?;
+            receipt.validate_for(&self.request).ok()?;
+            let origin = receipt.native_authority.as_deref()?;
+            let claim = &origin.claim;
+            claim.request.validate().ok()?;
+            received_claim_named(
+                &claim.name,
+                &claim.uid,
+                &claim.resource_version,
+                &origin.sandbox_uid,
+            )
+            .then_some(claim)
+        })
     }
 }
 

@@ -57,8 +57,10 @@ impl Default for SandboxCapacity {
 }
 
 /// Physical transition authorized by a recorded lifecycle operation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum RuntimeTransitionAction {
     Suspend,
     Resume,
@@ -66,8 +68,9 @@ pub enum RuntimeTransitionAction {
 
 /// Original provider write preconditions. Persist this permit before dispatch
 /// and reuse its resource version on every attempt for this operation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct RuntimeTransitionPermit<Handle> {
     pub runtime: Handle,
     pub generation: u64,

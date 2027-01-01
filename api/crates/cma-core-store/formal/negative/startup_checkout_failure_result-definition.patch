@@ -1,0 +1,7 @@
+--- a/src/startup_open_rules_spec.rs
++++ b/src/startup_open_rules_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn startup_checkout_failure_result(detail: &str, result: (&str, &str, &str)) -> bool {
+-    (result.0@, result.1@, result.2@) == ("agent_runtime_rejected"@, "agent_worktree_checkout_retained: "@, detail@)
++    (result.0@, result.2@) == ("agent_runtime_rejected"@, detail@)
+ }

@@ -26,6 +26,7 @@ struct Fixture {
     unavailable: bool,
     timeout: bool,
     wrong_confirmation: bool,
+    wrong_request_time: bool,
 }
 impl Fixture {
     fn event(&self, event: &'static str) {
@@ -74,6 +75,9 @@ impl AcceptedWork for Arc<Fixture> {
             return Ok(ClaimOutcome::Unknown);
         }
         let mut work = test_support::work();
+        if self.wrong_request_time {
+            work.request.requested_at = "2026-11-11T00:00:01Z".into();
+        }
         if self.completed {
             work.phase = RecoveryPhase::Completed;
             work.revision = 3;
@@ -313,4 +317,17 @@ async fn completed_work_without_activation_proof_cannot_report_activated_success
     });
     assert_eq!(execute(&fixture).await, Err(RecoveryError::Unavailable));
     fixture.assert_events(&["claim"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn foreign_request_time_refuses_before_attachment() {
+    for completed in [false, true] {
+        let fixture = Arc::new(Fixture {
+            completed,
+            wrong_request_time: true,
+            ..Fixture::default()
+        });
+        assert_eq!(execute(&fixture).await, Err(RecoveryError::Conflict));
+        fixture.assert_events(&["claim"]);
+    }
 }

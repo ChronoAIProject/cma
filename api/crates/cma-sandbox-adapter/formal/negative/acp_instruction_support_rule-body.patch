@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_settings_rules.rs
++++ b/src/hosted/acp_settings_rules.rs
+@@ -105,3 +105,3 @@
+ pub fn instruction_support(supported: bool) -> InstructionSupport {
+-    if supported {
++    if !supported {
+         InstructionSupport::Supported

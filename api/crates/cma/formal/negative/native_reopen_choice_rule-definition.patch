@@ -1,0 +1,7 @@
+--- a/src/sandbox/worker/lifecycle/reopen_rules_spec.rs
++++ b/src/sandbox/worker/lifecycle/reopen_rules_spec.rs
+@@ -24,3 +24,3 @@
+     result == (application_revision is None && active_turn is None && expected is Some
+-        && expected->Some_0.0 == fence && expected->Some_0.1@ == runtime_operation@)
++        && expected->Some_0.0 == fence)
+ }

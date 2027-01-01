@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/staged_evidence/rules.rs
++++ b/src/agent_log_storage/staged_evidence/rules.rs
+@@ -26,3 +26,3 @@
+             row_key: id,
+-            row_bytes: size,
++            row_bytes: used,
+             batch_bytes,

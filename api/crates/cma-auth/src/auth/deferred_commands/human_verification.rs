@@ -84,7 +84,7 @@ impl AuthState {
             self,
             &state.subject,
             state,
-            budget,
+            super::super::bearer_authorization::VerificationBudget::Relative(budget),
             super::super::bearer_authorization::BearerUse::Request,
             &mut receipt,
         )

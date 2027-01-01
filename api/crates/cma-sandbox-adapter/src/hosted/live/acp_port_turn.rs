@@ -6,6 +6,9 @@ use super::acp_inbound::{blocked_from_locator, outcome_for};
 use super::acp_provider_failure::{normalize, unknown};
 use super::update_relay::UpdateRelay;
 use crate::ingress_budget::diagnostic::make;
+use cma_sandbox_contract::prompt_permission::{
+    attach_permission, permission_step, prompt_attempt, PermissionWrite, PromptAttempt,
+};
 use crate::{ConversationInput, ConversationUpdate, PromptResponse};
 
 impl Bridge {
@@ -97,6 +100,14 @@ impl Bridge {
                         crate::AdapterError::Unavailable,
                         format_args!("runtime steering was not confirmed"),
                     ));
+                }
+                Ok(())
+            }
+            ConversationInput::ConfirmPermission => {
+                if let Some(permission) = self.deferred_attach_permission().await {
+                    let mode = super::acp_settings::permission_mode(permission);
+                    self.restore_mode(&session, mode, None).await?;
+                    self.defer_attach_permission(None).await;
                 }
                 Ok(())
             }
@@ -215,7 +226,7 @@ impl Bridge {
             .transpose()
     }
 
-    // formal: blocked — Confirm deferred permission before writing the next prompt. | Tokio prompt waiters, retained identity, sender and permission state | Clear the deferral only on a confirmed mode. Never synthesize a terminal on an uncertain recoverable send. Release the corresponding waiter once. | hosted::live::acp::tests::backpressure_tests::retained_rejoin_tests::next_prompt_after_pinned_rejoin_requires_the_confirmed_permission
+    // formal: core — Refuse a prompt whose permission is still open before its frame. | cma_sandbox_contract::prompt_permission::prompt_attempt
     async fn drive_prompt(
         &self,
         session: String,
@@ -225,15 +236,14 @@ impl Bridge {
     ) -> crate::Result<()> {
         let _json_storage =
             super::acp::ingress::identity::json_storage(self.ingress.as_ref(), &content)?;
-        if let Some(permission) = self.deferred_attach_permission().await {
-            let mode = super::acp_settings::permission_mode(permission);
-            self.restore_mode(&session, mode, None).await.map_err(|_| {
-                make(
-                    crate::AdapterError::PromptNotWritten,
-                    format_args!("retained Agent permission could not be confirmed"),
-                )
-            })?;
-            self.defer_attach_permission(None).await;
+        let open = self.deferred_attach_permission().await.is_some();
+        let step = permission_step(true, Some(open));
+        let permission = attach_permission(step, PermissionWrite::NotTried);
+        if prompt_attempt(permission) == PromptAttempt::NotWritten {
+            return Err(make(
+                crate::AdapterError::PromptNotWritten,
+                format_args!("retained Agent permission could not be confirmed"),
+            ));
         }
         self.answered.lock().await.clear();
         self.owned_prompt_waiters.fetch_add(1, Ordering::SeqCst);

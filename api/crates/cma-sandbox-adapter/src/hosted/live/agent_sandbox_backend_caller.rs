@@ -91,8 +91,9 @@ crate::native_hosted_backend! {
         &self,
         handle: &RuntimeHandle,
         owner: &crate::owner_protocol::SandboxTransportOwner,
+        startup_receiver: bool,
     ) -> crate::Result<crate::owner_protocol::SandboxOwnerChallenge> {
-        self.transport.challenge_sandbox_owner(handle, owner).await
+        self.transport.challenge_sandbox_owner(handle, owner, startup_receiver).await
     }
 
     async fn confirm_sandbox_owner(

@@ -1,0 +1,7 @@
+--- a/src/agent_log_codec/key.rs
++++ b/src/agent_log_codec/key.rs
+@@ -57,3 +57,3 @@
+     let mut key = agent.to_owned();
+-    key.push(':');
++    key.push(';');
+     #[cfg(verus_keep_ghost)]

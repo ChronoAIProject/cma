@@ -8,7 +8,7 @@ use cma_access::{
     CallerContext,
     revocation_status_rules::RevocationIntentView,
     revocations::{
-        EffectEvidence, ExecutionError, ExecutionResult, FrozenRevocation,
+        execution_page_limit, frozen_member_ordinals, EffectEvidence, ExecutionError, ExecutionResult, FrozenRevocation,
         ResourceRevocationService, RevocationEffect, RevocationLedger, RevocationMember,
         RevocationRecord, RevocationStage, next_retained_ordinal, revocation_effects_supported,
         revocation_members_supported, unix_millis,
@@ -29,6 +29,34 @@ fn revocation_bounds_accept_the_last_member_and_effect_and_refuse_the_next() {
     assert!(!revocation_members_supported(65));
     assert!(revocation_effects_supported(128));
     assert!(!revocation_effects_supported(129));
+}
+
+#[test]
+fn execution_page_bounds_preserve_limits_cursors_and_refusals() {
+    assert_eq!(execution_page_limit(1, None), Ok(1));
+    assert_eq!(execution_page_limit(32, None), Ok(32));
+    assert_eq!(execution_page_limit(32, Some(128)), Ok(32));
+    assert_eq!(execution_page_limit(1, Some(0)), Ok(1));
+    assert_eq!(execution_page_limit(0, None), Err(ExecutionError::Capacity));
+    assert_eq!(
+        execution_page_limit(33, None),
+        Err(ExecutionError::Capacity)
+    );
+    assert_eq!(
+        execution_page_limit(32, Some(129)),
+        Err(ExecutionError::Capacity)
+    );
+    assert_eq!(frozen_member_ordinals(0, 0), Ok((0, 0)));
+    assert_eq!(frozen_member_ordinals(32, 64), Ok((32, 64)));
+    assert_eq!(frozen_member_ordinals(64, 64), Ok((64, 64)));
+    assert_eq!(
+        frozen_member_ordinals(u32::MAX, u32::MAX),
+        Ok((4_294_967_295, 4_294_967_295))
+    );
+    assert_eq!(
+        frozen_member_ordinals(65, 64),
+        Err(ExecutionError::EvidenceMismatch)
+    );
 }
 
 struct Operation {

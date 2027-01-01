@@ -39,6 +39,11 @@ impl RuntimeEndpoint {
         Self(self.0.with_sandbox_owner(header))
     }
 
+    // formal: no decision — Forward the challenge's startup receiver opt-in.
+    pub(super) fn with_startup_receiver(self, startup_receiver: bool) -> Self {
+        Self(self.0.with_startup_receiver(startup_receiver))
+    }
+
     // formal: blocked — Qualify the actual native mutation kind. | Wire mutation enum projection | Delegate native request selection to the owner rule with the actual route. | hosted::live::provider_endpoint::tests::v4_wire::stop_agent
     pub(super) fn for_mutation(self, mutation: Option<&HostedMutation>) -> Self {
         Self(self.0.for_mutation(mutation.map(HostedMutation::route)))

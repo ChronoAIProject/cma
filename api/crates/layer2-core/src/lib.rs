@@ -30,6 +30,7 @@ pub mod clock;
 pub use cma_usage::deployment_capacity;
 pub mod diagnostic_context;
 pub mod directory;
+#[path = "document_artifacts/integration.rs"]
 pub mod document_artifacts;
 pub use cma_types::error;
 pub mod event;
@@ -90,6 +91,11 @@ pub use authz::{Authorization, Caller, Capability};
 pub use capabilities::{RuntimeCapabilities, RuntimeCapability};
 pub use capacity_bounds::{CapacityBounds, CapacityDimension, OutOfBounds, RequestedCapacity};
 pub use clock::{now_rfc3339, rfc3339_at, seconds_from_rfc3339};
+pub use cma_sandbox_domain::agent_preference_record::valid_title as valid_agent_title;
+
+/// Shared refusal for user-supplied Agent names on creation and rename.
+pub const INVALID_AGENT_NAME: &str = "name must contain 1 to 64 Unicode characters, with no leading or trailing whitespace and no control characters";
+
 pub use deployment_capacity::{AvailableCapacity, DeploymentCapacity, ReservedCapacity};
 pub use directory::{
     DirectoryQuery, PublicIdentity, RegisteredUser, UserDirectory, UserDirectoryStore,

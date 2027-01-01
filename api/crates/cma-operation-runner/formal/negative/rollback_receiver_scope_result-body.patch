@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/pause_rules.rs
++++ b/src/fenced_timeout/pause_rules.rs
+@@ -63,3 +63,3 @@
+ ) -> bool {
+-    !scoped
++    scoped
+         || matches!(

@@ -1,6 +1,6 @@
 //! Select the joined reader without changing the default request chain.
 use super::{
-    bearer_authorization::BearerUse,
+    bearer_authorization::{BearerUse, VerificationBudget},
     browser_session_retry as retry,
     cookie_authorization::{
         self, BrowserVerification, CustodyError, PROVIDER_VERIFICATION_TIMEOUT,
@@ -78,7 +78,13 @@ impl AuthState {
         }
         let deadline = Instant::now() + PROVIDER_VERIFICATION_TIMEOUT;
         let result = match self
-            .verify_browser_attempt(&id, &login, &state, deadline, usage)
+            .verify_browser_attempt(
+                &id,
+                &login,
+                &state,
+                VerificationBudget::FreshBrowser(deadline),
+                usage,
+            )
             .await
         {
             Ok(result) => result,
@@ -180,8 +186,15 @@ impl AuthState {
         }
         metrics::counter!(counter, "outcome" => "retry").increment(1);
         // A token may expire between the generation check and verification.
+        let remaining = deadline.saturating_duration_since(Instant::now());
         Ok(self
-            .verify_browser_attempt(id, &login, &state, deadline, BearerUse::Request)
+            .verify_browser_attempt(
+                id,
+                &login,
+                &state,
+                VerificationBudget::Relative(remaining),
+                BearerUse::Request,
+            )
             .await?
             .filter(|(_, receipt)| receipt.is_some()))
     }
@@ -191,11 +204,14 @@ impl AuthState {
         id: &SecretDigest,
         login: &BrowserLogin,
         state: &SubjectAuthState,
-        deadline: Instant,
+        budget: VerificationBudget,
         usage: BearerUse,
     ) -> Result<Option<(RequestAuth, Option<BrowserVerification>)>, CustodyError> {
-        let budget = deadline.saturating_duration_since(Instant::now());
-        if budget.is_zero() {
+        let elapsed = match budget {
+            VerificationBudget::FreshBrowser(deadline) => Instant::now() >= deadline,
+            VerificationBudget::Relative(remaining) => remaining.is_zero(),
+        };
+        if elapsed {
             return Err(CustodyError::Changed);
         }
         let mut receipt = None;

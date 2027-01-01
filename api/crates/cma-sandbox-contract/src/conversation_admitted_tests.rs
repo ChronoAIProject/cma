@@ -29,6 +29,145 @@ fn input(policy: &IngressOwnershipPolicy, model: &str) -> OwnedWork<Conversation
     })
 }
 
+struct DeferredPermission {
+    open: Arc<AtomicBool>,
+    report_policy: IngressOwnershipPolicy,
+}
+
+impl AdmittedConversationSettingsSupport for DeferredPermission {
+    fn belongs_to(&self, _policy: &IngressOwnershipPolicy) -> bool {
+        true
+    }
+
+    fn attach_permission_open(
+        &self,
+        _policy: &IngressOwnershipPolicy,
+    ) -> Result<Option<crate::ingress_budget::AdmittedOperation<'_, bool>>, AdmittedError> {
+        crate::ingress_budget::AdmittedOperation::new(
+            &self.report_policy,
+            IngressClass::Data,
+            AllocationPlan::checked("permission report fixture", &[0])?,
+            |_| async { Ok(self.open.load(Ordering::Acquire)) },
+        )
+        .map(Some)
+    }
+}
+
+fn permission_sender(
+    policy: &IngressOwnershipPolicy,
+    report_policy: IngressOwnershipPolicy,
+    reply_after: Option<Duration>,
+) -> (AdmittedConversationInputSender, mpsc::UnboundedReceiver<&'static str>) {
+    let (sender, receiver) = AdmittedConversationInputSender::channel(4, policy.clone()).unwrap();
+    let open = Arc::new(AtomicBool::new(true));
+    let sender = sender
+        .with_settings_support(Arc::new(DeferredPermission {
+            open: open.clone(),
+            report_policy,
+        }))
+        .unwrap();
+    let (events, heard) = mpsc::unbounded_channel();
+    tokio::spawn(receiver.run(move |input| {
+        let open = open.clone();
+        let events = events.clone();
+        async move {
+            match &*input {
+                ConversationInput::ConfirmPermission => {
+                    events.send("permission").unwrap();
+                    match reply_after {
+                        Some(delay) => tokio::time::sleep(delay).await,
+                        None => std::future::pending().await,
+                    }
+                    open.store(false, Ordering::Release);
+                }
+                ConversationInput::Prompt(_) => {
+                    events.send("prompt").unwrap();
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+                _ => unreachable!("permission fixture accepts only confirmation and prompt"),
+            }
+            Ok(())
+        }
+    }));
+    (sender, heard)
+}
+
+fn empty_prompt(policy: &IngressOwnershipPolicy) -> OwnedWork<ConversationInput> {
+    let plan = AllocationPlan::checked(
+        "prompt fixture scope",
+        &[sizing::shared_owner_bytes::<()>()],
+    )
+    .unwrap();
+    IngressWorkScope::new(policy.admit(IngressClass::Data, plan).unwrap())
+        .initialize_owned(|| ConversationInput::Prompt(Vec::new()))
+}
+
+#[tokio::test(start_paused = true)]
+async fn admitted_permission_confirmation_leaves_a_fresh_prompt_deadline() {
+    let (_root, policy) = fixture();
+    let (sender, mut heard) =
+        permission_sender(&policy, policy.clone(), Some(Duration::from_secs(14)));
+    let started = Instant::now();
+    for _ in 0..2 {
+        assert!(matches!(
+            sender.send_classified(empty_prompt(&policy)).await,
+            AdmittedConversationSendOutcome::WriteConfirmed
+        ));
+    }
+    assert_eq!(started.elapsed(), Duration::from_secs(16));
+    assert_eq!(heard.try_recv().unwrap(), "permission");
+    assert_eq!(heard.try_recv().unwrap(), "prompt");
+    assert_eq!(heard.try_recv().unwrap(), "prompt");
+    assert!(heard.try_recv().is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn admitted_permission_silence_and_guard_refusal_do_not_start_a_prompt() {
+    let (_root, policy) = fixture();
+    let (sender, mut heard) = permission_sender(&policy, policy.clone(), None);
+    let refusal = sender
+        .send_guarded(empty_prompt(&policy), Guard::new(false, false))
+        .await;
+    assert!(matches!(refusal, AdmittedConversationSendOutcome::PreWriteFailure(ref error)
+        if matches!(error.as_adapter(), Some(AdapterError::Rejected(detail)) if detail == "synthetic authority expired")));
+    assert!(heard.try_recv().is_err());
+    let started = Instant::now();
+    let refusal = sender.send_classified(empty_prompt(&policy)).await;
+    assert!(matches!(refusal, AdmittedConversationSendOutcome::PreWriteFailure(ref error)
+        if matches!(error.as_adapter(), Some(AdapterError::PromptNotWritten(detail)) if detail == PERMISSION_UNCONFIRMED)));
+    assert_eq!(started.elapsed(), Duration::from_secs(15));
+    assert_eq!(heard.try_recv().unwrap(), "permission");
+    assert!(heard.try_recv().is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn admitted_permission_refuses_a_foreign_observation_before_either_frame() {
+    let (_root, policy) = fixture();
+    let (_foreign_root, foreign_policy) = fixture();
+    let (sender, mut heard) = permission_sender(&policy, foreign_policy, Some(Duration::ZERO));
+    let refusal = sender.send_classified(empty_prompt(&policy)).await;
+    assert!(matches!(refusal, AdmittedConversationSendOutcome::PreWriteFailure(ref error)
+        if error.refusal() == Some(AdmissionRefusal::InvalidPlan { phase: "permission observation ownership" })));
+    assert!(heard.try_recv().is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn admitted_permission_requires_the_exact_attachment_on_a_shared_root() {
+    let root = IngressBudget::new(256 * 1024);
+    let floor = AllocationPlan::checked("input fixture", &[32 * 1024]).unwrap();
+    let bounds = ClassBounds::new(root.capacity_bytes(), floor, floor)
+        .unwrap()
+        .with_attachment_limit(1)
+        .unwrap();
+    let policy = IngressOwnershipPolicy::new(root, bounds).unwrap();
+    let foreign = policy.admit_attachment().unwrap().into_policy();
+    let (sender, mut heard) = permission_sender(&policy, foreign, Some(Duration::ZERO));
+    let refusal = sender.send_classified(empty_prompt(&policy)).await;
+    assert!(matches!(refusal, AdmittedConversationSendOutcome::PreWriteFailure(ref error)
+        if error.refusal() == Some(AdmissionRefusal::InvalidPlan { phase: "permission observation ownership" })));
+    assert!(heard.try_recv().is_err());
+}
+
 struct Guard {
     entered: AtomicBool,
     suspend: bool,

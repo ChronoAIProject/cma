@@ -1,5 +1,6 @@
 //! Atomic Mongo admission for an agent and its owned worktree.
 
+use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use layer2_core::sandbox::store::{
     AgentAdmission, AgentAdmissionResult, AgentAdmissionStore, SandboxStoreError,
 };

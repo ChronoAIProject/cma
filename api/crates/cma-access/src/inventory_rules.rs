@@ -10,7 +10,7 @@ include!("inventory_rules_spec.rs");
 // Rule — Check the retained pairs in source order and return the first
 // refusal unchanged. Success requires coverage of the entire retained list.
 #[cfg_attr(verus_keep_ghost, verus_spec(out =>
-    requires inventory_checks_available(pairs, check),
+    requires inventory_checks_answer_once(pairs, check),
     ensures ordered_inventory_checks(pairs, check, out)
 ))]
 pub fn require_inventory_pairs<'a, T, E>(
@@ -21,8 +21,8 @@ pub fn require_inventory_pairs<'a, T, E>(
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             index <= pairs@.len(),
-            inventory_checks_available(pairs, check),
-            inventory_checks_accepted(pairs, check, index),
+            inventory_checks_answer_once(pairs, check),
+            inventory_checks_accepted(pairs, check, index as int),
         decreases pairs@.len() - index,
     ))]
     while index < pairs.len() {
@@ -41,7 +41,7 @@ pub fn require_inventory_pairs<'a, T, E>(
                     assert forall |i: usize| i < index + 1 implies
                         #[trigger] check.ensures((i, &pairs@[i as int]), Ok(())) by {
                         if i < index {
-                            assert(inventory_checks_accepted(pairs, check, index));
+                            assert(inventory_checks_accepted(pairs, check, index as int));
                             assert(check.ensures((i, &pairs@[i as int]), Ok(())));
                         }
                     };

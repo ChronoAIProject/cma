@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/current_result.rs
++++ b/src/agent_capacity_recovery/current_result.rs
+@@ -52,3 +52,3 @@
+         && revision as u64 == current.revision
+-        && sequence as u64 == current.sequence
++        && sequence as u64 <= current.sequence
+ }

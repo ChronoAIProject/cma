@@ -94,6 +94,7 @@ impl SandboxReceiverCustody for CreateFixtureReceiver {
                 handle: RuntimeHandle::new(&binding.runtime_id),
                 acknowledgement: SandboxOwnerAcknowledgement { owner },
                 valid_until: Instant::now() + Duration::from_secs(1),
+                lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
             },
         )))
     }

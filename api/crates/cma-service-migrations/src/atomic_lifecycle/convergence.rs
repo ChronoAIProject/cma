@@ -4,6 +4,13 @@ use mongodb::{
     ClientSession, Database,
 };
 
+use crate::convergence_rules::{
+    convergence_action, convergence_counters, convergence_document, convergence_identity,
+    convergence_integer, convergence_nonempty, convergence_shard, convergence_work,
+    convergence_write_confirmed, paused_recovery_unset, requires_predecessor_inventory,
+    suspended_runtime, ConvergenceAction, ConvergenceDocument, ConvergenceShard,
+    StoredConvergenceInteger,
+};
 use crate::{database_error, effects, schema, Result, IO};
 
 use super::{capture_hold_release, debts};
@@ -13,12 +20,9 @@ const PROVISIONING: &str = "provisioning";
 const INSTALLING: &str = "installing";
 const PROVISION_RUNTIME: &str = "provision_runtime";
 const CREDENTIAL_ROTATING: &str = "credential_rotating";
-const ACTIVE: &str = "active";
 const REVIVING: &str = "reviving";
 const RUN_LIFECYCLE_OPERATION: &str = "run_lifecycle_operation";
 const REVIVE: &str = "revive";
-const FAILED: &str = "failed";
-const PAUSED: &str = "paused";
 const INVALID: &str = "invalid legacy sandbox record";
 
 pub(super) fn candidates() -> Document {
@@ -70,7 +74,7 @@ pub(super) async fn inspect(db: &Database, completed: bool) -> Result<()> {
     )
     .await
     .map_err(database_error)?;
-    if !completed {
+    if requires_predecessor_inventory(completed) {
         schema::absent(
             db,
             SANDBOXES,
@@ -149,17 +153,17 @@ async fn converge_one(db: &Database, session: &mut ClientSession, id: &str) -> R
     let owner = required_string(&row, "owner")?;
     let status = required_string(&row, "status")?;
     let record = row.get_document("record").map_err(|_| INVALID)?;
-    if required_string(record, "id")? != id || required_string(record, "owner")? != owner {
+    let record_id = required_string(record, "id")?;
+    if !convergence_identity(id, owner, record_id, required_string(record, "owner")?) {
         return Err(INVALID);
     }
     let work = record.get_document("work").map_err(|_| INVALID)?;
     let fence = int(work, "next_fence")?;
-    let next_fence = fence.checked_add(1).ok_or(INVALID)?;
     let revision = int(&row, "revision")?;
-    let next_revision = revision.checked_add(1).ok_or(INVALID)?;
-    if revision <= 0 || int(record, "revision")? != revision || fence <= 0 {
-        return Err(INVALID);
-    }
+    let (next_revision, next_fence) =
+        convergence_counters(revision, int(record, "revision")?, fence).ok_or(INVALID)?;
+    let action = convergence_action(status);
+    let disposition = convergence_work(action);
 
     let now = DateTime::now();
     let seconds = now.timestamp_millis().div_euclid(1_000);
@@ -175,7 +179,7 @@ async fn converge_one(db: &Database, session: &mut ClientSession, id: &str) -> R
     };
     // The current strict reader has no work step; a settled row omits it.
     let mut unset = doc! {"record.work.lease": "", "record.work.step": ""};
-    if status != CREDENTIAL_ROTATING {
+    if disposition.clear_operation {
         unset.extend(doc! {
             "record.lifecycle.operation": "",
             "record.lifecycle.runtime_provision": "",
@@ -185,52 +189,52 @@ async fn converge_one(db: &Database, session: &mut ClientSession, id: &str) -> R
         });
     }
 
-    let target = if status == CREDENTIAL_ROTATING {
-        // Rotation is credential maintenance on a running sandbox. Keep the
-        // runtime, current and pending credentials, and revocation evidence.
-        ACTIVE
-    } else if status == REVIVING {
-        prepare_paused(record, &mut set, &mut unset)?;
-        PAUSED
-    } else {
-        let shard = row
-            .get("shard_id")
-            .cloned()
-            .unwrap_or_else(|| Bson::Int32(i32::from(debts::sandbox_shard_id(id))));
-        debts::enqueue(
-            db,
-            session,
-            record,
-            &debts::Creation {
-                id,
-                owner,
-                fence,
-                now,
-                shard: &shard,
-            },
-        )
-        .await?;
-        set.insert("shard_id", shard);
-        set.insert("owner_slot_released", true);
-        // The repair predicate uses Wave 1's original failure detail.
-        set.insert(
-            "record.failure",
-            doc! {
-                "class": "provisioning_failed",
-                "detail": "Sandbox creation was interrupted during the lifecycle cutover.",
-            },
-        );
-        FAILED
-    };
-    set.insert("status", target);
-    set.insert("record.status", target);
+    match action {
+        ConvergenceAction::KeepActive => {}
+        ConvergenceAction::ReturnPaused => {
+            prepare_paused(record, &mut set, &mut unset)?;
+        }
+        ConvergenceAction::FailProvisioning => {
+            let shard = match convergence_shard(row.get("shard_id").cloned()) {
+                ConvergenceShard::Preserve(shard) => shard,
+                ConvergenceShard::DeriveFromId => {
+                    Bson::Int32(i32::from(debts::sandbox_shard_id(id)))
+                }
+            };
+            debts::enqueue(
+                db,
+                session,
+                record,
+                &debts::Creation {
+                    id,
+                    owner,
+                    fence,
+                    now,
+                    shard: &shard,
+                },
+            )
+            .await?;
+            set.insert("shard_id", shard);
+            set.insert("owner_slot_released", disposition.release_owner_slot);
+            // The repair predicate uses Wave 1's original failure detail.
+            set.insert(
+                "record.failure",
+                doc! {
+                    "class": "provisioning_failed",
+                    "detail": "Sandbox creation was interrupted during the lifecycle cutover.",
+                },
+            );
+        }
+    }
+    set.insert("status", disposition.status);
+    set.insert("record.status", disposition.status);
     filter.insert("revision", revision);
     let result = sandboxes
         .update_one(filter, doc! {"$set": set, "$unset": unset})
         .session(session)
         .await
         .map_err(database_error)?;
-    if result.modified_count != 1 {
+    if !convergence_write_confirmed(result.modified_count) {
         return Err("legacy sandbox changed during convergence");
     }
     Ok(true)
@@ -242,7 +246,9 @@ fn prepare_paused(record: &Document, set: &mut Document, unset: &mut Document) -
         // A retained provider object still identifies the home after cutover.
         // The migration runs only after in-flight legacy effects have drained.
         if let Some(home) = optional_document(lifecycle, "home")? {
-            if optional_document(home, "receipt")?.is_some() {
+            if let Some(runtime) =
+                suspended_runtime(Some(runtime), optional_document(home, "receipt")?.is_some())
+            {
                 set.insert("record.lifecycle.suspended_runtime", runtime.clone());
             }
         }
@@ -252,31 +258,32 @@ fn prepare_paused(record: &Document, set: &mut Document, unset: &mut Document) -
         "record.runtime": "",
         "record.failure": "",
     });
-    if optional_document(lifecycle, "home_recovery")?.is_some() {
-        unset.insert("record.lifecycle.home_recovery.resume_pause", "");
+    if let Some(path) = paused_recovery_unset(optional_document(lifecycle, "home_recovery")?) {
+        unset.insert(path, "");
     }
     Ok(())
 }
 
+// formal: core — Project the driver's string result and require its nonempty value. | convergence_rules::convergence_nonempty
 pub(super) fn required_string<'a>(row: &'a Document, key: &str) -> Result<&'a str> {
-    row.get_str(key)
-        .ok()
-        .filter(|value| !value.is_empty())
-        .ok_or(INVALID)
+    convergence_nonempty(row.get_str(key).ok()).ok_or(INVALID)
 }
 
+// formal: core — Project the driver's type tag and preserve, omit or refuse the field. | convergence_rules::convergence_document
 pub(super) fn optional_document<'a>(row: &'a Document, key: &str) -> Result<Option<&'a Document>> {
-    match row.get(key) {
-        None | Some(Bson::Null) => Ok(None),
-        Some(Bson::Document(value)) => Ok(Some(value)),
-        _ => Err(INVALID),
-    }
+    convergence_document(match row.get(key) {
+        None | Some(Bson::Null) => ConvergenceDocument::Absent,
+        Some(Bson::Document(value)) => ConvergenceDocument::Present(value),
+        _ => ConvergenceDocument::Invalid,
+    })
 }
 
+// formal: core — Read the driver's integer variants and preserve their numeric value. | convergence_rules::convergence_integer
 pub(super) fn int(row: &Document, key: &str) -> Result<i64> {
-    match row.get(key) {
-        Some(Bson::Int32(value)) => Ok(i64::from(*value)),
-        Some(Bson::Int64(value)) => Ok(*value),
-        _ => Err(INVALID),
-    }
+    convergence_integer(match row.get(key) {
+        Some(Bson::Int32(value)) => StoredConvergenceInteger::Narrow(*value),
+        Some(Bson::Int64(value)) => StoredConvergenceInteger::Wide(*value),
+        _ => StoredConvergenceInteger::Invalid,
+    })
+    .ok_or(INVALID)
 }

@@ -10,7 +10,7 @@ use crate::store::agent_log_segments::{
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::sandbox::{AgentLogKind, AgentOperationKind};
 
-mod pressure;
+use cma_core_store::agent_log_segments::adoption_pressure;
 
 impl MongoSandboxStore {
     /// A process-local dispatch switch, never authority to admit a publication.
@@ -71,6 +71,7 @@ pub(in crate::store) async fn prepare(
     }))
 }
 
+// formal: open — The cohort policy and needs_segment select the log format. Joining a named cohort, the percentage and the pressure is not yet a checked rule.
 pub(in crate::store) async fn selected(
     store: &MongoSandboxStore,
     mutation: &AgentConversationMutation,
@@ -125,8 +126,13 @@ pub(in crate::store) async fn selected(
                 .owners
                 .iter()
                 .any(|id| id == current.owner.as_str())
-            || pressure::needs_segment(&row, &current, &prepared.logs)
-                .map_err(ApplyError::Domain)?);
+            || adoption_pressure::needs_segment(
+                &row,
+                &current,
+                &prepared.logs,
+                cma_core_store::agent_log_codec::turn_log_document,
+            )
+            .map_err(ApplyError::Domain)?);
     let effective = prepared.effective();
     let operation = identity(effective, false, checkpoint)?;
     // Closure preserves a finite, exact previously admitted operation only.

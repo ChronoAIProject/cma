@@ -1,0 +1,7 @@
+--- a/src/sandbox/worker/lifecycle/reopen_rules.rs
++++ b/src/sandbox/worker/lifecycle/reopen_rules.rs
+@@ -25,3 +25,3 @@
+         (MajorOpKind::UpdateSandboxImage, OpExecPhase::FencingRollback) => {
+-            Some("update.rollback.restore_reopen_batch")
++            Some("update.target.restore_reopen_batch")
+         }

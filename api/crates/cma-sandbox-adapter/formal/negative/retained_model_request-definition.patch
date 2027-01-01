@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_loaded_choices_rules_spec.rs
++++ b/src/hosted/acp_loaded_choices_rules_spec.rs
+@@ -33,3 +33,3 @@
+     &&& (model is None) == (result is Err)
+-    &&& (model is Some) ==> (result is Ok && result->Ok_0 == model->Some_0)
++    &&& (model is Some) ==> (result is Ok)
+ }

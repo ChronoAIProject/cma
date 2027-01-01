@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -457,3 +457,3 @@
+ pub fn inactivity_position_current(stored: (u64, u64), current: (u64, u64)) -> bool {
+-    stored.0 == current.0 && stored.1 == current.1
++    stored.0 <= current.0 && stored.1 == current.1
+ }

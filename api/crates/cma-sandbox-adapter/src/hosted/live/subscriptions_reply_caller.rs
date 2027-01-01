@@ -6,14 +6,18 @@ use crate::ingress_budget::{
     AdmissionRefusal, AdmittedError, AdmittedOperation, AllocationPlan, IngressClass,
     IngressOwnershipPolicy,
 };
-use crate::{hosted_subscription_policy::subscription_request_allowed, hosted_subscription_reply::borrowed_reply};
+use crate::hosted_subscription_policy::{subscription_delivery, subscription_request_allowed, subscription_custody_refusal,
+    subscription_inputs, subscription_refresh, SubscriptionCustody};
+use crate::hosted_subscription_reply::borrowed_reply;
 use serde_json::Value;
 
+// formal: no decision — Construct the original typed refusal from the supplied phase.
 fn invalid(phase: &'static str) -> AdmittedError {
     AdmissionRefusal::InvalidPlan { phase }.into()
 }
 
 impl AdmittedSubscriptionBinding {
+    // formal: blocked — Admit an actual owned request, then retain the verified source and credential before producing its JSON. | Counted policy, JSON decoder and provider future | Apply request, account, refresh and custody rules to the observed values in the original order. | hosted::live::subscriptions::reply::tests::credential_reply_preserves_warm_rules_and_rejects_bad_identity_before_source
     pub(in crate::hosted::live) fn reply_admitted<'a>(
         &'a self,
         id: &'a Value,
@@ -28,10 +32,7 @@ impl AdmittedSubscriptionBinding {
         if !subscription_request_allowed(object, call) {
             return Err(invalid("subscription request boundary"));
         }
-        let refresh = params
-            .get("forceRefresh")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+        let refresh = subscription_refresh(params.get("forceRefresh").and_then(Value::as_bool));
         let previous = params.get("previousAccountId").and_then(Value::as_str);
         if !crate::hosted_subscription_policy::subscription_account_allowed(previous.map(str::len)) {
             return Err(invalid("subscription account boundary"));
@@ -51,12 +52,16 @@ impl AdmittedSubscriptionBinding {
                     previous,
                     &owned_policy,
                 )?;
-                if !source.belongs_to(&owned_policy) {
-                    return Err(invalid("subscription source ownership"));
+                if let Some(phase) = subscription_custody_refusal(
+                    SubscriptionCustody::Source, source.belongs_to(&owned_policy),
+                ) {
+                    return Err(invalid(phase));
                 }
                 let credential = source.await?;
-                if !credential.belongs_to(&owned_policy) {
-                    return Err(invalid("subscription result ownership"));
+                if let Some(phase) = subscription_custody_refusal(
+                    SubscriptionCustody::Credential, credential.belongs_to(&owned_policy),
+                ) {
+                    return Err(invalid(phase));
                 }
                 // Borrow the original credential through serialization. The completed
                 // JSON tree receives its own admission and custody.
@@ -73,6 +78,7 @@ impl AdmittedSubscriptionBinding {
 }
 
 impl Bridge {
+    // formal: blocked — Deliver the observed admitted credential reply or the fixed redacted refusal. | Counted operation and async socket writer | Select the actual binding/parameters and use subscription_delivery with its original reply or fixed code and message. | hosted::live::subscriptions::reply::tests::actual_bridge_keeps_redacted_refusal_under_data_pressure
     pub(in crate::hosted::live) async fn subscription_credential_admitted(
         &self,
         id: &Value,
@@ -85,26 +91,25 @@ impl Bridge {
             AllocationPlan::checked("subscription credential handler", &[0])
                 .expect("zero working plan"),
             |_| async {
-                let reply = match (&self.subscription, params) {
-                    (Some(binding), Some(params)) => {
+                let reply = match subscription_inputs(self.subscription.as_ref(), params) {
+                    Some((binding, params)) => {
                         match binding.reply_admitted(id, params, policy) {
                             Ok(operation) => operation.await.ok(),
                             Err(_) => None,
                         }
                     }
-                    _ => None,
+                    None => None,
                 };
-                if let Some(reply) = reply {
-                    self.send(&reply).await
-                } else {
-                    // Every source failure keeps the existing redacted protocol
-                    // refusal, including refusal before any credential allocation.
-                    self.control_reply(id, || {
-                        serde_json::json!({"jsonrpc":"2.0", "id":id, "error":{
-                            "code":-32001, "message":"Re-login with Codex subscription to continue"
-                        }})
-                    })
-                    .await
+                match subscription_delivery(reply) {
+                    Ok(reply) => self.send(&reply).await,
+                    Err((code, message)) => {
+                        self.control_reply(id, || {
+                            serde_json::json!({"jsonrpc":"2.0", "id":id, "error":{
+                                "code":code, "message":message
+                            }})
+                        })
+                        .await
+                    }
                 }
             },
         );

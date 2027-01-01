@@ -11,6 +11,7 @@ pub use cma_sandbox_contract::owner_protocol::{
     OWNER_HEADER, OWNER_PROTOCOL_VERSION, RECEIVER_LEASE_MS, SANDBOX_OWNER_CHALLENGE_PATH,
     SANDBOX_OWNER_CONFIRM_PATH, SANDBOX_OWNER_HEADER, SANDBOX_OWNER_REVOKE_PATH,
     SANDBOX_OWNER_WATERMARK_PATH, SANDBOX_RECEIVER_LEASE_MS,
+    sandbox_receiver_offer, SandboxReceiverLease, SANDBOX_STARTUP_RECEIVER_LEASE_MS,
 };
 #[cfg(feature = "qualification-hooks")]
 pub use cma_sandbox_contract::owner_protocol::RevokeQualificationFault;

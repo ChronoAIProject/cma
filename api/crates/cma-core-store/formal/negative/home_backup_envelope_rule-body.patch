@@ -1,0 +1,7 @@
+--- a/src/home_backups/codec_rules.rs
++++ b/src/home_backups/codec_rules.rs
+@@ -50,3 +50,3 @@
+         if !matches!(fields[index], Some(true)) {
+-            return false;
++            return true;
+         }

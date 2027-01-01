@@ -10,6 +10,7 @@ mod claim_guard;
 mod claim_guard_tests;
 mod claims;
 mod cleanup;
+mod cleanup_authority;
 pub(super) mod cleanup_inventory;
 mod cleanup_pod_metadata;
 mod control;

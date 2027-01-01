@@ -1,0 +1,8 @@
+--- a/src/projection_rules_spec.rs
++++ b/src/projection_rules_spec.rs
+@@ -108,4 +108,3 @@
+         match output {
+-            None => count >= 9 || exists |index: int| 0 <= index < count
+-                && #[trigger] parse.ensures((&inputs@[index],), None),
++            None => true,
+             Some(values) => count < 9 && values@.len() == count

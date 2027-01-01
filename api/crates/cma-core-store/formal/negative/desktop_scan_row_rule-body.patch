@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/desktop_lease_evidence/rules.rs
++++ b/src/sandbox_storage/desktop_lease_evidence/rules.rs
+@@ -29,3 +29,3 @@
+ pub fn desktop_scan_row(seen: i64) -> Option<i64> {
+-    if seen < MAX_LEASE_ROWS {
++    if seen < MAX_LEASE_ROWS - 1 {
+         Some(seen + 1)

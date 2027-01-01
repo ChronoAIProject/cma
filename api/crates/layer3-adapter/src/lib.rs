@@ -76,10 +76,11 @@ mod error {
 }
 mod home_snapshot_export {
     pub use cma_sandbox_adapter::{HomeSnapshotConversationIdentity, HomeSnapshotExportConversation, HomeSnapshotExportReceipt, HomeSnapshotExportRequest, MAX_SNAPSHOT_EXPORT_CONVERSATIONS};
-}use cma_sandbox_contract::inspection_admission;
+}
+use cma_sandbox_contract::inspection_admission;
 pub use cma_sandbox_contract::runtime_request_audit;
 mod runtime_startup {
-    pub(crate) use cma_sandbox_adapter::startup_termination::{StartupHistory, StartupTermination};
+    pub(crate) use cma_sandbox_contract::runtime_startup::{StartupHistory, StartupIncarnation, StartupTermination};
     pub use cma_sandbox_contract::error::{
         RuntimeStartupFailure, RuntimeStartupFailureClass, RuntimeStartupProbe,
     };
@@ -87,6 +88,8 @@ mod runtime_startup {
     #[cfg(test)]
     mod tests;
 }
+#[cfg(test)]
+mod runtime_startup_tests;
 pub use inspection_admission::{InspectionAdmission, InspectionRelease};
 use cma_sandbox_contract::inventory_cursor;
 use cma_runtime_wire::github_repository_scope;
@@ -250,6 +253,7 @@ pub mod wire {
     }
 }
 
+pub use cma_sandbox_contract::{prompt_permission, RetainedAgentSettings, RetainedChoiceRestore};
 pub use cma_sandbox_contract::adapter::SandboxAdapter;
 pub use cma_sandbox_adapter::ConcreteSandboxAdapterTypes;
 pub use agent::{

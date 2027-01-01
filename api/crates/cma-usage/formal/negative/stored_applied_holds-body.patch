@@ -1,0 +1,7 @@
+--- a/src/budget/stored_applied.rs
++++ b/src/budget/stored_applied.rs
+@@ -73,3 +73,3 @@
+     match applied_booking(reservation, final_units, receipt_calls, debit, correction) {
+-        Some(plan) => booked(plan.debit, plan.expected_units) && plan.matches_correction(),
++        Some(plan) => booked(plan.debit, plan.expected_units) || plan.matches_correction(),
+         None => false,

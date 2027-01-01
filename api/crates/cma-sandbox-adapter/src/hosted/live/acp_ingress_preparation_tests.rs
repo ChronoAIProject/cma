@@ -333,6 +333,7 @@ pub(super) fn handshake_pressure_before_preparation() {
         .initialize(|| vec![0u8; available - 512]);
     // Exclude Tokio/tracing's first-use bookkeeping from this payload fixture.
     let warm = runtime.block_on(fixture.bridge.handshake(
+        "fixture-agent",
         None,
         "/fixture".into(),
         crate::hosted::live::acp::tests::settings(None, false),
@@ -345,7 +346,7 @@ pub(super) fn handshake_pressure_before_preparation() {
     let cwd = format!("/{}", "x".repeat(4095));
     let pending = fixture
         .bridge
-        .handshake(None, cwd, settings, &updates, None);
+        .handshake("fixture-agent", None, cwd, settings, &updates, None);
     eprintln!("handshake_future_stack_bytes={}", size_of_val(&pending));
     // block_on boxes large futures; measure JSON preparation separately from
     // that fixed executor allocation by passing a stack-pinned reference.

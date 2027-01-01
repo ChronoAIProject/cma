@@ -1,0 +1,8 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -289,4 +289,3 @@
+         &&& history.epoch >= epoch
+-        &&& (prior matches Some(retained) ==> history.binding == retained.binding
+-            && history.epoch >= retained.epoch
++        &&& (prior matches Some(retained) ==> history.epoch >= retained.epoch
+             && (history.epoch == epoch || history.epoch == retained.epoch))

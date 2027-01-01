@@ -1,0 +1,7 @@
+--- a/src/authority.rs
++++ b/src/authority.rs
+@@ -75,3 +75,3 @@
+         PolicyState::Platform(None) => OperationCapture::Cold,
+-        PolicyState::Platform(Some(loaded)) => OperationCapture::Loaded(loaded),
++        PolicyState::Platform(Some(_)) => OperationCapture::Cold,
+     }

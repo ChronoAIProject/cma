@@ -1,0 +1,7 @@
+--- a/src/output_change_rules_spec.rs
++++ b/src/output_change_rules_spec.rs
+@@ -26,3 +26,3 @@
+     let finished = tool.terminal_sequence == Some(change.source_sequence);
+-    valid <==> {
++    valid ==> {
+         &&& started || finished

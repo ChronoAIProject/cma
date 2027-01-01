@@ -1,0 +1,5 @@
+--- a/src/message_feedback/rules_spec.rs
++++ b/src/message_feedback/rules_spec.rs
+@@ -131,1 +131,1 @@
+-        (expanded <==> fields.is_none()) && (fields.is_some() ==> feedback_detail_fields_rule(fields.unwrap()@))
++        (fields.is_none() ==> expanded) && (fields.is_some() ==> feedback_detail_fields_rule(fields.unwrap()@))

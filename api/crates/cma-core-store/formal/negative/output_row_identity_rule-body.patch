@@ -1,0 +1,7 @@
+--- a/src/segment_output_page/rules.rs
++++ b/src/segment_output_page/rules.rs
+@@ -58,3 +58,3 @@
+ ) -> bool {
+-    ordinal == expected && turn == expected_turn && sequence <= through
++    ordinal == expected && sequence <= through
+ }

@@ -3,6 +3,10 @@
 pub mod nonexecuting;
 
 pub mod acp_correlation;
+mod acp_choice_refusal;
+pub mod acp_handshake_rules;
+pub mod acp_loaded_choices_rules;
+pub mod acp_settings_rules;
 pub mod acp_credit_diagnostic;
 pub mod acp_credit_diagnostic_policy;
 pub mod acp_credit_failure;

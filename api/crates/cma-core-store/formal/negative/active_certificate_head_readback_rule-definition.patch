@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/active_proof/readback_spec.rs
++++ b/src/agent_log_segments/active_proof/readback_spec.rs
+@@ -17,3 +17,3 @@
+     &&& result.0 == (certificate_agent@ == captured.owner@ && stored.incarnation@ == captured.incarnation@)
+-    &&& result.1 == (
++    &&& result.1 ==> (
+         stored.owner@ == captured.owner@

@@ -1,0 +1,7 @@
+--- a/src/registry_rows.rs
++++ b/src/registry_rows.rs
+@@ -217,3 +217,3 @@
+     if left.len() < right.len() {
+-        Ordering::Less
++        Ordering::Equal
+     } else if left.len() > right.len() {

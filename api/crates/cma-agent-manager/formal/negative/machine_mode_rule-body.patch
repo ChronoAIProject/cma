@@ -1,0 +1,5 @@
+--- a/src/startup_gate_decision.rs
++++ b/src/startup_gate_decision.rs
+@@ -112,1 +112,1 @@
+-    } else if canonical_canary {
++    } else if !canonical_canary {

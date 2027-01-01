@@ -1,0 +1,5 @@
+--- a/src/build_stamp_decision.rs
++++ b/src/build_stamp_decision.rs
+@@ -142,1 +142,1 @@
+-        if !byte.is_ascii_alphanumeric() && !matches!(byte, b'.' | b'-') {
++        if !byte.is_ascii_alphanumeric() && !matches!(byte, b'.') {

@@ -1,0 +1,7 @@
+--- a/src/status_range.rs
++++ b/src/status_range.rs
+@@ -116,3 +116,3 @@
+ pub fn rss_range(status: &str) -> Option<(usize, usize)> {
+-    value_range(status.as_bytes(), b"VmRSS:")
++    value_range(status.as_bytes(), b"VmSize:")
+ }

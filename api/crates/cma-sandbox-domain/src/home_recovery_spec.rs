@@ -1,0 +1,118 @@
+use cma_types::resource_access::has_non_whitespace;
+use vstd::string::StringSliceAdditionalSpecFns;
+
+verus! {
+
+pub open spec fn control_character(scalar: char) -> bool {
+    (scalar as u32) < 32 || 127 <= (scalar as u32) < 160
+}
+
+pub open spec fn has_control_character(text: Seq<char>) -> bool {
+    exists|i: int| 0 <= i < text.len() && control_character(#[trigger] text[i])
+}
+
+pub open spec fn resume_notice_rule(notice: Option<&str>, valid: bool) -> bool {
+    valid <==> match notice {
+        None => true,
+        Some(text) => has_non_whitespace(text@) && vstd::utf8::encode_utf8(text@).len() <= 512 && !has_control_character(text@),
+    }
+}
+
+pub open spec fn home_recovery_rule(
+    recorded: &str, attached: Option<&str>, source_generation: u64, high_water: u64, notice: Option<&str>, valid: bool,
+) -> bool {
+    valid <==> {
+        &&& attached matches Some(present) && present@ == recorded@
+        &&& 1 <= source_generation <= high_water
+        &&& resume_notice_rule(notice, true)
+    }
+}
+
+pub open spec fn retained_claim_rule(released: bool, pool: Option<(bool, bool)>, retained: bool) -> bool {
+    !retained <==> released || (pool matches Some((cleaned, cleanup_started)) && (cleaned || cleanup_started))
+}
+
+/// A populated record compares its held claim. Without a record, the receipt supplies the entire optional claim.
+#[verifier::prophetic]
+pub open spec fn native_claim_has_one_answer<C, Q, F: FnOnce(&C, Q) -> bool, G: FnOnce() -> Option<C>>(
+    pool: Option<(Option<C>, Q)>, same_request: F, received: G,
+) -> bool {
+    match pool {
+        Some((Some(held), request)) => {
+            &&& same_request.requires((&held, request))
+            &&& (same_request.ensures((&held, request), true) || same_request.ensures((&held, request), false))
+            &&& !(same_request.ensures((&held, request), true) && same_request.ensures((&held, request), false))
+        },
+        Some((None, _)) => true,
+        None => {
+            &&& received.requires(())
+            &&& exists |answer: Option<C>| #[trigger] received.ensures((), answer)
+            &&& forall |first: Option<C>, second: Option<C>|
+                #[trigger] received.ensures((), first) && #[trigger] received.ensures((), second)
+                    ==> first == second
+        },
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn native_claim_rule<C, Q, F: FnOnce(&C, Q) -> bool, G: FnOnce() -> Option<C>>(
+    pool: Option<(Option<C>, Q)>, same_request: F, received: G, claim: Option<C>,
+) -> bool {
+    match pool {
+        None => received.ensures((), claim),
+        Some((None, _)) => claim is None,
+        Some((Some(held), request)) => exists|same: bool| #[trigger] same_request.ensures((&held, request), same)
+            && claim == (if same { Some(held) } else { None }),
+    }
+}
+
+pub open spec fn received_claim_rule(name: &str, uid: &str, resource_version: &str, sandbox_uid: &str, named: bool) -> bool {
+    named <==> name@.len() > 0 && uid@.len() > 0 && resource_version@.len() > 0 && sandbox_uid@.len() > 0
+}
+
+pub open spec fn unpublished_runtime_rule<E>(recorded: Option<(Result<(), E>, bool)>, stopped: Result<bool, E>) -> bool {
+    match recorded {
+        None => stopped == Ok::<bool, E>(true),
+        Some((Ok(_), quiet)) => stopped == Ok::<bool, E>(quiet),
+        Some((Err(error), _)) => stopped == Err::<bool, E>(error),
+    }
+}
+
+pub open spec fn retained_runtime_rule<T>(current: Option<T>, suspended: Option<T>, retained: Option<T>) -> bool {
+    match current {
+        Some(_) => retained == current,
+        None => retained == suspended,
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn revive_home_rule<L, H, F: FnOnce(L, L) -> bool, G: FnOnce(H, H) -> bool>(
+    kind: MajorOpKind, phase: OpExecPhase, lease: (Option<L>, L), home: (Option<H>, H),
+    same_lease: F, same_home: G, held: bool,
+) -> bool {
+    let present = kind is ReviveSandbox && phase is Executing && lease.0 is Some && home.0 is Some;
+    &&& held ==> present && same_lease.ensures((lease.0->0, lease.1), true)
+        && same_home.ensures((home.0->0, home.1), true)
+    &&& !held ==> !present || same_lease.ensures((lease.0->0, lease.1), false)
+        || same_home.ensures((home.0->0, home.1), false)
+}
+
+#[verifier::prophetic]
+pub open spec fn revive_home_comparisons_one_answer<L, H, F: FnOnce(L, L) -> bool, G: FnOnce(H, H) -> bool>(
+    kind: MajorOpKind, phase: OpExecPhase, lease: (Option<L>, L), home: (Option<H>, H),
+    same_lease: F, same_home: G,
+) -> bool {
+    if kind is ReviveSandbox && phase is Executing && lease.0 is Some && home.0 is Some {
+        let lease_pair = (lease.0->0, lease.1);
+        let home_pair = (home.0->0, home.1);
+        &&& same_lease.requires(lease_pair)
+        &&& !(same_lease.ensures(lease_pair, true) && same_lease.ensures(lease_pair, false))
+        &&& same_lease.ensures(lease_pair, true) ==> (
+            same_home.requires(home_pair)
+            && !(same_home.ensures(home_pair, true) && same_home.ensures(home_pair, false)))
+    } else {
+        true
+    }
+}
+
+} // verus!

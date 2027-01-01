@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/pause_rules_spec.rs
++++ b/src/fenced_timeout/pause_rules_spec.rs
+@@ -25,3 +25,3 @@
+ ) -> bool {
+-    result <==> !(scoped && entry_phase != fenced_phase)
++    (result <==> !(scoped && entry_phase != fenced_phase)) || scoped && result
+ }

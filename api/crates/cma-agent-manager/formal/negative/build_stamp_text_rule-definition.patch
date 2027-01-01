@@ -1,0 +1,5 @@
+--- a/src/build_stamp_decision_spec.rs
++++ b/src/build_stamp_decision_spec.rs
+@@ -91,1 +91,1 @@
+-    valid == (build_sha_rule(sha, true)
++    valid ==> (build_sha_rule(sha, true)

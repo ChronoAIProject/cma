@@ -69,14 +69,25 @@ async fn assert_unavailable_for(method: &Method, response: Response, reason: &st
 }
 
 #[test]
+fn inventory_route_reexport_preserves_function_item_identity() {
+    fn same<T>(_: T, _: T) {}
+
+    same(
+        inventory::route::<Body>,
+        cma_agent_manager::inventory_route::<Body>,
+    );
+}
+
+#[test]
 fn inventory_route_matches_only_exact_inventory_get_and_head_paths() {
+    let route: fn(&Request) -> Option<&'static str> = inventory::route;
     let route_for = |method: Method, uri: &str| {
         let request = Request::builder()
             .method(method)
             .uri(uri)
             .body(Body::empty())
             .unwrap();
-        inventory::route(&request)
+        route(&request)
     };
     for (method, uri, expected) in [
         (Method::GET, AGENTS_PATH, Some(AGENTS_PATH)),
@@ -89,6 +100,21 @@ fn inventory_route_matches_only_exact_inventory_get_and_head_paths() {
         (Method::HEAD, SANDBOX_PAGE, Some(SANDBOX_PATH)),
         (Method::POST, AGENTS_PATH, None),
         (Method::DELETE, AGENTS_PATH, None),
+        (Method::OPTIONS, SANDBOX_PAGE, None),
+        (Method::from_bytes(b"get").unwrap(), AGENTS_PATH, None),
+        (Method::from_bytes(b"Head").unwrap(), PROVENANCE_PATH, None),
+        (Method::GET, "/api/v1/%61gents", None),
+        (Method::HEAD, "/api/v1/Agents", None),
+        (
+            Method::GET,
+            "/api/v1/sandboxes?path=/api/v1/agents",
+            Some(SANDBOX_PATH),
+        ),
+        (
+            Method::HEAD,
+            "https://fixture.example/api/v1/agents?limit=1",
+            Some(AGENTS_PATH),
+        ),
         (Method::GET, "/api/v1/agents/", None),
         (Method::GET, "/api/v1/agents/agt_1", None),
         (Method::HEAD, "/api/v1/agents/agt_1", None),

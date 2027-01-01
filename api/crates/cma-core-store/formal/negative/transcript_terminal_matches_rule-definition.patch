@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/transcript_materialize/header_spec.rs
++++ b/src/agent_log_segments/transcript_materialize/header_spec.rs
+@@ -52,3 +52,3 @@
+ ) -> bool {
+-    result <==> (observed_turn == turn && expected.at@ == observed.at@
++    result ==> (observed_turn == turn && expected.at@ == observed.at@
+         && terminal_kind(expected.ending, observed.ending, source_completed, lost_frames))

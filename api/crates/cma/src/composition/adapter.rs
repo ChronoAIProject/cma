@@ -33,9 +33,10 @@ impl crate::agent_manager::takeover::SandboxEpochReceiver for SandboxEpochTransp
         &self,
         handle: &RuntimeHandle,
         owner: &SandboxTransportOwner,
+        startup_receiver: bool,
     ) -> Result<SandboxOwnerChallenge, SandboxStoreError> {
         self.0
-            .challenge_sandbox_owner(handle, owner)
+            .challenge_sandbox_owner(handle, owner, startup_receiver)
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))
     }
@@ -303,7 +304,7 @@ pub(super) async fn production_adapter(
         let transport = match &config.runtime.staging_sandbox.open_reply_loss {
             Some(sandbox_id) => transport.with_open_reply_loss(
                 sandbox_id.clone(),
-                Arc::new(store.open_reply_loss_claim(sandbox_id.clone())),
+                Arc::new(store.core().open_reply_loss_claim(sandbox_id.clone())),
             ),
             None => transport,
         };

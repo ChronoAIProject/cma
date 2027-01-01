@@ -1,0 +1,5 @@
+--- a/src/scalar_config_decision_spec.rs
++++ b/src/scalar_config_decision_spec.rs
+@@ -52,1 +52,1 @@
+-        Err(UnsignedRefusal::Zero) => in_range && value == 0,
++        Err(UnsignedRefusal::Zero) => in_range,

@@ -212,13 +212,11 @@ impl AccessDecision {
 
     /// Retained owner-only boundaries use the same personal policy while their
     /// organization/share projections are introduced. No subject-kind inference.
-    // formal: blocked — Return the exact independent owner privileges and audit. | resource grants | Authorization::allows supplies current authority and BTreeSet retains the grants. grants_personal_owner, owner_grant and grant_keys prove the gate and assigned privilege profile. The caller and owner input correspondence remains open. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
+    // formal: blocked — Return the exact independent owner privileges and audit. | resource grants | Authorization::iter and BTreeSet retain the capability sets. personal_owner_admitted proves admission on the actual caller and owner identities and retained capabilities. owner_grant and grant_keys prove the granted profile. | authorization::personal_admission_requires_the_exact_owner_and_own_use_grant
     pub fn personal(caller: &Caller, owner: &SubjectId) -> Self {
         let mut result = Self::EMPTY;
-        if rules::grants_personal_owner(
-            rules::same_subject(&caller.subject, owner),
-            caller.authorization.allows(Capability::UseOwnSandboxes),
-        ) {
+        let capabilities: Vec<_> = caller.authorization.iter().collect();
+        if rules::personal_owner_admitted(&caller.subject, owner, &capabilities) {
             result.grant_owner();
             result.independent = result.capabilities.clone();
             result.observe_independent(super::ResourceAuthorizationBasis::PersonalOwner);
@@ -323,7 +321,7 @@ fn earliest_clock_deadline(retained: Option<SystemTime>, supplied: SystemTime) -
     )
 }
 
-// formal: blocked — Require unique current evidence for the organization, also checking mutation start time. | resource grants | membership_match binds the actual organization and credential together, selects the first matching index and detects duplicates. resolve_membership proves the exact borrowed observation or refusal under the retained facts. SystemTime and Tokio Instant supply the clocks. membership_in_operation proves both required mutation time comparisons before resolve_membership decides. | authorization::identity_issuer_credential_and_org_evidence_cannot_cross_boundaries
+// formal: blocked — Require unique current evidence for the organization, also checking mutation start time. | resource grants | membership_match binds the actual organization and credential together, selects the first matching index and detects duplicates. resolve_membership proves the exact borrowed observation or refusal under the retained facts. SystemTime and Tokio Instant supply the clocks, and single_membership_current reads them only for a unique match. membership_in_operation proves both required mutation time comparisons before resolve_membership decides. | authorization::identity_issuer_credential_and_org_evidence_cannot_cross_boundaries
 fn membership<'a>(
     context: &'a CallerContext,
     organization: &SubjectId,
@@ -341,7 +339,9 @@ fn membership<'a>(
             rules::MatchedMembership {
                 evidence,
                 single,
-                current: single && evidence.is_current(&context.credential, now),
+                current: rules::single_membership_current(single, || {
+                    evidence.is_current(&context.credential, now)
+                }),
                 observed_in_operation: rules::membership_in_operation(
                     match purpose {
                         AccessPurpose::Read => None,
@@ -356,4 +356,24 @@ fn membership<'a>(
         },
     );
     rules::resolve_membership(candidate, AccessError::RevalidationRequired)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rules;
+    use std::cell::Cell;
+
+    #[test]
+    fn a_repeated_membership_never_reads_the_clock() {
+        let reads = Cell::new(0);
+        let current = |answer| {
+            reads.set(reads.get() + 1);
+            answer
+        };
+        assert!(!rules::single_membership_current(false, || current(true)));
+        assert_eq!(reads.get(), 0);
+        assert!(rules::single_membership_current(true, || current(true)));
+        assert!(!rules::single_membership_current(true, || current(false)));
+        assert_eq!(reads.get(), 2);
+    }
 }

@@ -1,8 +1,9 @@
 use crate::sandbox::{store::SandboxMutationGuard, Agent, Sandbox};
+use cma_conversation_domain::queued_input_rules::permits_queued_cancellation;
 
 use super::super::{
-    AdmittedAgentCommand, AgentActor, AgentCommand, AgentResponseStatus, CommandLane,
-    CommandLedgerError, CommandReservation, CommandWorkState,
+    AdmittedAgentCommand, AgentCommand, AgentResponseStatus, CommandLane, CommandLedgerError,
+    CommandReservation,
 };
 use super::{AdmittedQueuedCancellation, QueuedCancellationBinding, QueuedCancellationTarget};
 
@@ -17,19 +18,7 @@ pub struct QueuedCancellationReservation {
 /// exact matching claim before the worker can bind any runtime input.
 /// Input admitted for Guild is withdrawn by ending its launch grant, never here.
 pub fn queued_cancellation_eligible(response: &AdmittedAgentCommand) -> bool {
-    !response.receipt.envelope.has_guild_launch_authority()
-        && response.work.dispatch.is_none()
-        && response.work.observation.is_none()
-        && response.work.failure.is_none()
-        && response.target_turn.is_none()
-        && matches!(
-            response.receipt.envelope.command,
-            AgentCommand::Message { .. }
-        )
-        && (response.status == AgentResponseStatus::Queued
-            || (response.status == AgentResponseStatus::WaitingAction
-                && matches!(response.receipt.envelope.actor, AgentActor::Channel { .. })
-                && response.work == CommandWorkState::default()))
+    permits_queued_cancellation(super::super::queued_input::queued_input(response))
 }
 
 impl QueuedCancellationReservation {

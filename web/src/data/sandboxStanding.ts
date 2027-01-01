@@ -15,7 +15,8 @@ import {
   type Cma,
   type SandboxStanding,
 } from '@cma/client';
-import { useAuthenticatedSubject } from '../auth/context';
+import { useAuthenticatedSubject, useSessionReadSignal } from '../auth/context';
+import { takeAgentStartupRead } from './agentStartupReads';
 import { subscribeToPageFocus } from './pageFocus';
 import { useDomainQuery, useReadScope, useReadVisible } from './readScope';
 
@@ -107,6 +108,7 @@ export function useSandboxStanding(api: Reader | undefined, active: boolean) {
   const source = api ?? fallback;
   const cache = useQueryClient();
   const subject = useAuthenticatedSubject();
+  const session = useSessionReadSignal();
   const scope = useReadScope('usage', source);
   const scopeId = JSON.stringify(scope);
   const visible = useReadVisible(active && api !== undefined && subject !== undefined);
@@ -128,12 +130,14 @@ export function useSandboxStanding(api: Reader | undefined, active: boolean) {
       if (subject === undefined) throw new ProtocolError('Sandbox standing requires an owner');
       const fence = getFence();
       try {
-        const result = await source.read({
-          signal,
-          minStandingRevision:
-            fence.refusal?.revision ?? fence.confirmed?.observation.standing.standing_revision,
-          timeoutMs: 2000,
-        });
+        const minStandingRevision =
+          fence.refusal?.revision ?? fence.confirmed?.observation.standing.standing_revision;
+        const initial =
+          minStandingRevision === undefined
+            ? takeAgentStartupRead(session, subject, signal, 'standing')
+            : undefined;
+        const result = await (initial ??
+          source.read({ signal, minStandingRevision, timeoutMs: 2000 }));
         signal.throwIfAborted();
         const observation = result.enabled
           ? observe(fence, result.standing, subject)

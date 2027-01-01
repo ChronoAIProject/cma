@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -411,3 +411,3 @@
+ ) -> bool {
+-    same_subject(caller, owner) && provider_has_grant(capabilities, Capability::UseOwnSandboxes)
++    provider_has_grant(capabilities, Capability::UseOwnSandboxes)
+ }

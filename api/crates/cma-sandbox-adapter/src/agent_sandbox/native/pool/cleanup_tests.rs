@@ -660,3 +660,112 @@ async fn historical_pvc_replacement_survives_before_the_read_and_before_the_dele
         }
     }
 }
+
+#[tokio::test]
+async fn cleanup_authority_preserves_every_original_request_field() {
+    use cma_sandbox_contract::native_authority::same_claim_fields;
+    use cma_sandbox_contract::native_pool::CleanupRequest;
+
+    let fixture = Fixture::new().await;
+    let claim = assigned(&fixture).await;
+    let original = plan(&claim);
+    assert!(original.validate().is_ok());
+    let receipt = serde_json::to_vec(&original).unwrap();
+    let restored: NativePoolCleanup = serde_json::from_slice(&receipt).unwrap();
+    assert_eq!(restored, original);
+    assert_eq!(serde_json::to_vec(&restored).unwrap(), receipt);
+    let base = &original.request;
+
+    let check = |changed: NativePoolClaimRequest| {
+        assert_ne!(base, &changed);
+        assert!(!same_claim_fields(&base.authority_fields(), &changed.authority_fields()));
+        let mut plan = original.clone();
+        plan.claim.as_mut().unwrap().request = changed;
+        assert!(matches!(
+            plan.validate(),
+            Err(crate::AdapterError::Rejected(detail)) if detail == "native cleanup authority is invalid"
+        ));
+    };
+    let changes: &[fn(&mut NativePoolClaimRequest)] = &[
+        |r: &mut NativePoolClaimRequest| r.runtime_generation += 1,
+        |r: &mut NativePoolClaimRequest| r.pool.name.push('x'),
+        |r: &mut NativePoolClaimRequest| r.pool.uid.push('x'),
+        |r: &mut NativePoolClaimRequest| r.pool.template_name.push('x'),
+        |r: &mut NativePoolClaimRequest| r.pool.template_uid.push('x'),
+        |r: &mut NativePoolClaimRequest| r.pool.config_sha256.push('x'),
+        |r: &mut NativePoolClaimRequest| r.pool.spec.cold_canary = !r.pool.spec.cold_canary,
+        |r: &mut NativePoolClaimRequest| r.pool.spec.generation += 1,
+        |r: &mut NativePoolClaimRequest| r.pool.spec.cpu_millis += 1,
+        |r: &mut NativePoolClaimRequest| r.pool.spec.memory_mib += 1,
+        |r: &mut NativePoolClaimRequest| r.pool.spec.image.uri.push('x'),
+        |r: &mut NativePoolClaimRequest| { r.pool.spec.image.labels.insert("key".into(), "value".into()); },
+        |r: &mut NativePoolClaimRequest| r.pool.spec.home.storage_class.push('x'),
+        |r: &mut NativePoolClaimRequest| r.pool.spec.home.capacity_gib += 1,
+        |r: &mut NativePoolClaimRequest| r.pool.spec.home.template_name.push('x'),
+        |r: &mut NativePoolClaimRequest| r.pool.spec.home.template_generation.push('x'),
+        |r: &mut NativePoolClaimRequest| r.pool.spec.home.mode = crate::HomeVolumeMode::NativeVctFullHomeV2,
+        |r: &mut NativePoolClaimRequest| r.pool.pod_policy.service_account.push('x'),
+        |r: &mut NativePoolClaimRequest| r.pool.pod_policy.runtime_class = Some("other".into()),
+        |r: &mut NativePoolClaimRequest| r.pool.pod_policy.image_pull_secrets.push("other".into()),
+        |r: &mut NativePoolClaimRequest| r.pool.pod_policy.fs_group_change_policy = Some(NativeFsGroupChangePolicy::OnRootMismatch),
+        |r: &mut NativePoolClaimRequest| r.pool.pod_policy.template_network_policy = Some(super::network_policy_tests::policy("10.0.0.0/8")),
+        |r: &mut NativePoolClaimRequest| r.home.volume_id.push('x'),
+        |r: &mut NativePoolClaimRequest| r.home.sandbox_id.push('x'),
+        |r: &mut NativePoolClaimRequest| r.home.policy.storage_class.push('x'),
+        |r: &mut NativePoolClaimRequest| r.home.policy.capacity_gib += 1,
+        |r: &mut NativePoolClaimRequest| r.home.policy.template_name.push('x'),
+        |r: &mut NativePoolClaimRequest| r.home.policy.template_generation.push('x'),
+        |r: &mut NativePoolClaimRequest| r.home.policy.mode = crate::HomeVolumeMode::NativeVctEmptyV1,
+        |r: &mut NativePoolClaimRequest| r.home.scope = Some(crate::HomeVolumeScope::from_authority("fixture", &["other"]).unwrap()),
+    ];
+    for change in changes {
+        let mut changed = base.clone();
+        change(&mut changed);
+        check(changed);
+    }
+
+    let mut first = base.clone();
+    first.pool.pod_policy.image_pull_secrets = vec!["a".into(), "b".into()];
+    let mut second = first.clone();
+    second.pool.pod_policy.image_pull_secrets.reverse();
+    assert!(!same_claim_fields(&first.authority_fields(), &second.authority_fields()));
+    first.pool.pod_policy.template_network_policy = Some(super::network_policy_tests::policy("10.0.0.0/8"));
+    second = first.clone();
+    second.pool.pod_policy.template_network_policy = Some(super::network_policy_tests::policy("10.1.0.0/16"));
+    assert!(!same_claim_fields(&first.authority_fields(), &second.authority_fields()));
+}
+
+#[tokio::test]
+async fn cleanup_authority_distinguishes_ordered_kubernetes_policy_values() {
+    use cma_sandbox_contract::{native_authority::same_claim_fields, native_pool::CleanupRequest};
+    use super::super::NativeTemplateNetworkPolicy;
+    let fixture = Fixture::new().await;
+    let mut first = assigned(&fixture).await.request;
+    let policy = json!({
+        "ingress":[{"from":[
+            {"namespaceSelector":{"matchLabels":{"team":"a"}}},
+            {"podSelector":{"matchExpressions":[{"key":"app","operator":"In","values":["a","b"]}]}}
+        ],"ports":[{"protocol":"TCP","port":9090,"endPort":9092}]}],
+        "egress":[{"to":[{"ipBlock":{"cidr":"0.0.0.0/0","except":["10.0.0.0/8","192.168.0.0/16"]}}]}]
+    });
+    first.pool.pod_policy.template_network_policy =
+        Some(NativeTemplateNetworkPolicy::parse(&policy.to_string()).unwrap());
+    for (path, changed) in [
+        ("/ingress/0/from/0/namespaceSelector/matchLabels/team", json!("b")),
+        ("/ingress/0/from/1/podSelector/matchExpressions/0/key", json!("role")),
+        ("/ingress/0/from/1/podSelector/matchExpressions/0/operator", json!("NotIn")),
+        ("/ingress/0/from/1/podSelector/matchExpressions/0/values", json!(["b","a"])),
+        ("/ingress/0/ports/0/protocol", json!("UDP")),
+        ("/ingress/0/ports/0/port", json!(9091)),
+        ("/ingress/0/ports/0/endPort", json!(9093)),
+        ("/egress/0/to/0/ipBlock/except", json!(["192.168.0.0/16","10.0.0.0/8"])),
+    ] {
+        let mut next = policy.clone();
+        *next.pointer_mut(path).unwrap() = changed;
+        let mut second = first.clone();
+        second.pool.pod_policy.template_network_policy =
+            Some(NativeTemplateNetworkPolicy::parse(&next.to_string()).unwrap());
+        assert_ne!(first, second, "{path}");
+        assert!(!same_claim_fields(&first.authority_fields(), &second.authority_fields()), "{path}");
+    }
+}

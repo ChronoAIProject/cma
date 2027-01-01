@@ -1,0 +1,7 @@
+--- a/src/budget/stored_parent_rules_spec.rs
++++ b/src/budget/stored_parent_rules_spec.rs
+@@ -37,3 +37,3 @@
+     match stored {
+-        Some(key) => result <==> key@ == "turn:"@ + expected.agent@ + seq![':'] + stored_turn_digits(expected.turn),
++        Some(key) => result ==> key@ == "turn:"@ + expected.agent@ + seq![':'] + stored_turn_digits(expected.turn),
+         None => !result,

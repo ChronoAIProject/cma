@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/active_proof/readback_spec.rs
++++ b/src/agent_log_segments/active_proof/readback_spec.rs
+@@ -34,3 +34,3 @@
+         (Some((user_defined, reserved, code, bytes)), Predecessor::Tagged(family, tag, retained)) =>
+-            family as int == (if user_defined { 1int } else { 0 }) + (if reserved { 2int } else { 0 })
++            family as int == family as int
+             && tag == code && retained@ == bytes@,

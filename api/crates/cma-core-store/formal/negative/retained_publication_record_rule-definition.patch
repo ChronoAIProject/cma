@@ -1,0 +1,7 @@
+--- a/src/retained_log_validation_spec.rs
++++ b/src/retained_log_validation_spec.rs
+@@ -27,3 +27,3 @@
+ ) -> bool {
+-    valid == {
++    valid ==> {
+         &&& publication_record_version_rule(record.version, record.agent_digest.is_some(), true)

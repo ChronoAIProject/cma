@@ -3,6 +3,7 @@ use crate::agent_lifecycle::ImageResolver;
 use crate::auth::AuthMode;
 use crate::store::warm_pools_v2::selection::capacity as pool_capacity;
 use axum::Router;
+use cma_sandbox_ops::agent_lifecycle_profiles::display_name;
 use layer1_public::rest::{AgentLifecycleImageReference, AgentLifecycleProvisioningError};
 use layer2_core::bots::BotError;
 use layer2_core::bots::{BotControl, BotService, BotWorker};
@@ -159,7 +160,7 @@ impl BotInlineProfileResolver for InlineBotProfileResolver {
             .create_agent_for_owner(
                 owner,
                 &format!("event-gateway:{key}:agent"),
-                request.name.clone(),
+                display_name(&request.name, ""),
                 "Inline Event Gateway consumer Agent configuration".into(),
                 agent_content,
             )
@@ -189,7 +190,7 @@ impl BotInlineProfileResolver for InlineBotProfileResolver {
             .create_workspace_for_owner(
                 owner,
                 &format!("event-gateway:{key}:workspace"),
-                format!("{} workspace", request.name),
+                display_name(&request.name, " workspace"),
                 "Inline Event Gateway workspace".into(),
                 workspace_content,
             )
@@ -205,7 +206,7 @@ impl BotInlineProfileResolver for InlineBotProfileResolver {
             .create_sandbox_for_owner(
                 owner,
                 &format!("event-gateway:{key}:sandbox"),
-                format!("{} sandbox", request.name),
+                display_name(&request.name, " sandbox"),
                 "Inline Event Gateway sandbox configuration".into(),
                 sandbox_content,
             )

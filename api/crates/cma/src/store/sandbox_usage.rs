@@ -1,5 +1,6 @@
 //! Transactional lifecycle middleware and retained allocation usage ledger.
 
+use cma_usage::checkpoint_sweep::CheckpointConflict;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxEvent, SandboxEventKind};
 use layer2_core::sandbox_usage::{
@@ -16,7 +17,7 @@ use super::sandbox_mongo::{
     read_record, record_bson, signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
 };
 
-pub(super) const STATES: &str = "sandbox_usage";
+pub(super) use cma_usage::ALLOCATION_STATES as STATES;
 pub(super) const EVENTS: &str = "sandbox_usage_events";
 
 mod batch;
@@ -234,6 +235,28 @@ async fn lifecycle_event_from_document_with(
     Ok(sandbox)
 }
 
+enum UsageRecordError {
+    Conflict(CheckpointConflict),
+    Transaction(TransactionEventError),
+}
+
+impl From<TransactionEventError> for UsageRecordError {
+    // formal: no decision — Carry the original transaction error unchanged.
+    fn from(error: TransactionEventError) -> Self {
+        Self::Transaction(error)
+    }
+}
+
+impl From<UsageRecordError> for TransactionEventError {
+    // formal: no decision — Retain the existing public error for either internal conflict cause.
+    fn from(error: UsageRecordError) -> Self {
+        match error {
+            UsageRecordError::Conflict(_) => Self::Domain(SandboxStoreError::Conflict),
+            UsageRecordError::Transaction(error) => error,
+        }
+    }
+}
+
 pub(super) enum UsageObservation {
     Lifecycle,
     Checkpoint,
@@ -272,6 +295,7 @@ pub(super) async fn record(
     )
     .await
     .map(|_| ())
+    .map_err(TransactionEventError::from)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -284,7 +308,7 @@ async fn record_observation(
     expected_source: (u64, u64),
     mode: impl Into<UsageObservation>,
     prefetched_current: Option<Option<Document>>,
-) -> Result<Option<UsageEvent>, TransactionEventError> {
+) -> Result<Option<UsageEvent>, UsageRecordError> {
     let recorded = record_collections_with_current(
         (&store.sandbox_usage, &store.sandbox_usage_events),
         session,
@@ -328,6 +352,7 @@ pub(super) async fn record_collections(
         None,
     )
     .await
+    .map_err(TransactionEventError::from)
 }
 
 async fn load_previous_state(
@@ -335,7 +360,7 @@ async fn load_previous_state(
     session: &mut ClientSession,
     sandbox: &Sandbox,
     prefetched_current: Option<Option<Document>>,
-) -> Result<Option<SandboxUsage>, TransactionEventError> {
+) -> Result<Option<SandboxUsage>, UsageRecordError> {
     let current = match prefetched_current {
         Some(current) => current,
         None => collection
@@ -355,7 +380,9 @@ async fn load_previous_state(
                 TransactionEventError::Domain(SandboxStoreError::Corrupt(error.to_string()))
             })?;
         if previous.owner != sandbox.owner || previous.created_at != created_at {
-            return Err(TransactionEventError::Domain(SandboxStoreError::Conflict));
+            return Err(UsageRecordError::Conflict(
+                CheckpointConflict::IdentityMismatch,
+            ));
         }
     }
     Ok(previous)
@@ -367,7 +394,7 @@ async fn persist_usage_state(
     sandbox: &Sandbox,
     previous_revision: Option<u64>,
     state: &SandboxUsage,
-) -> Result<(), TransactionEventError> {
+) -> Result<(), UsageRecordError> {
     let document = state_document(state).map_err(TransactionEventError::Domain)?;
     if let Some(previous_revision) = previous_revision {
         let revision = signed(previous_revision, "usage revision")
@@ -381,7 +408,9 @@ async fn persist_usage_state(
             .await
             .map_err(TransactionEventError::Driver)?;
         if updated.matched_count != 1 {
-            return Err(TransactionEventError::Domain(SandboxStoreError::Conflict));
+            return Err(UsageRecordError::Conflict(
+                CheckpointConflict::StateWriteMiss,
+            ));
         }
     } else {
         collection
@@ -406,7 +435,7 @@ async fn record_collections_with_current(
     expected_source: (u64, u64),
     mode: impl Into<UsageObservation>,
     prefetched_current: Option<Option<Document>>,
-) -> Result<Option<(SandboxUsage, UsageEvent)>, TransactionEventError> {
+) -> Result<Option<(SandboxUsage, UsageEvent)>, UsageRecordError> {
     let previous = load_previous_state(collections.0, session, sandbox, prefetched_current).await?;
     // Compare the usage watermark with the aggregate BEFORE this write. Legacy
     // replicas can mutate it during the first rolling overlap; their missing

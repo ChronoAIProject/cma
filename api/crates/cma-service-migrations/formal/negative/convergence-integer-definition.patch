@@ -1,0 +1,6 @@
+--- a/src/convergence_rules_spec.rs
++++ b/src/convergence_rules_spec.rs
+@@ -59,3 +59,2 @@
+     &&& (input matches StoredConvergenceInteger::Narrow(value) ==> result is Some && result->Some_0 as int == value as int)
+-    &&& (input matches StoredConvergenceInteger::Wide(value) ==> result == Some(value))
+ }

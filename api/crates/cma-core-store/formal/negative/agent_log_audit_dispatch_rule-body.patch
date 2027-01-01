@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit_command.rs
++++ b/src/agent_log_segments/audit_command.rs
+@@ -25,3 +25,3 @@
+ pub fn is_command(arguments: &[String]) -> bool {
+-    !arguments.is_empty() && rules::has_audit_prefix(arguments[0].as_str().as_bytes())
++    !arguments.is_empty() && rules::has_audit_prefix(arguments[arguments.len() - 1].as_str().as_bytes())
+ }

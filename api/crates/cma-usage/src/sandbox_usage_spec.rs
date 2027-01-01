@@ -83,20 +83,21 @@ pub open spec fn retirement_allocation_rule(
 }
 
 pub open spec fn select_event_rule(
-    previous: &SandboxUsage, status: &str, allocation: &Allocation, unchanged: bool, result: UsageEventKind,
+    previous: &SandboxUsage, name: &str, status: &str, allocation: &Allocation, result: UsageEventKind,
 ) -> bool {
     let retired = status@ == "retired"@;
     let paused = status@ == "pausing"@ || status@ == "paused"@;
     let running_before = previous.allocation.running;
     let running_after = allocation.running;
     let changed = previous.allocation != *allocation;
+    let same_label = previous.name@ == name@ && previous.status@ == status@;
     &&& ((result == UsageEventKind::Terminated) <==> retired || (running_before && !running_after && !paused))
     &&& ((result == UsageEventKind::Paused) <==> !retired && running_before && !running_after && paused)
     &&& ((result == UsageEventKind::Resumed) <==> !retired && !running_before && running_after && previous.has_started)
     &&& ((result == UsageEventKind::Started) <==> !retired && !running_before && running_after && !previous.has_started)
     &&& ((result == UsageEventKind::ResourcesChanged) <==> !retired && running_before == running_after && changed)
-    &&& ((result == UsageEventKind::Checkpoint) <==> !retired && !changed && unchanged)
-    &&& ((result == UsageEventKind::StateChanged) <==> !retired && !changed && !unchanged)
+    &&& ((result == UsageEventKind::Checkpoint) <==> !retired && !changed && same_label)
+    &&& ((result == UsageEventKind::StateChanged) <==> !retired && !changed && !same_label)
     &&& result != UsageEventKind::Created && result != UsageEventKind::Baseline
 }
 
@@ -138,7 +139,7 @@ pub open spec fn observation_from_allocations(
         match result {
             Ok(Some(plan)) => plan.previous_allocation == previous_allocation && plan.allocation == allocation
                 && plan.ended_at == ended && plan.quantity == quantity && plan.revision as int == previous.revision + 1
-                && select_event_rule(previous, input.status, &plan.allocation, unchanged, plan.kind)
+                && select_event_rule(previous, input.name, input.status, &plan.allocation, plan.kind)
                 && usage_amount::totals_add_rule(&previous.totals, &quantity, Ok(plan.totals)),
             Err(UsageError::Overflow) => usage_amount::totals_add_rule(&previous.totals, &quantity, Err(UsageError::Overflow)),
             _ => false,

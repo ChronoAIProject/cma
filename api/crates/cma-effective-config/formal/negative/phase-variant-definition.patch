@@ -1,0 +1,7 @@
+--- a/src/wire_variants_spec.rs
++++ b/src/wire_variants_spec.rs
+@@ -15,3 +15,3 @@
+             1u32 => phase == ReadPhase::Conditional && variant.1@ == "conditional"@,
+-            2u32 => phase == ReadPhase::Deferred && variant.1@ == "deferred"@,
++            2u32 => phase == ReadPhase::Deferred,
+             3u32 => phase == ReadPhase::OperatorCommand && variant.1@ == "operator_command"@,

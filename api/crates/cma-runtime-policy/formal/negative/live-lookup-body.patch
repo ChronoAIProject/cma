@@ -1,0 +1,7 @@
+--- a/src/authority.rs
++++ b/src/authority.rs
+@@ -33,3 +33,3 @@
+ pub fn live_lookup(key: RuntimeSwitchKey) -> Option<RuntimeSwitchKey> {
+-    if key.active() {
++    if !key.active() {
+         Some(key)

@@ -1,3 +1,4 @@
+use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use layer2_core::sandbox::agent_io::*;
 use layer2_core::{Authorization, Caller};
 

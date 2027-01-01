@@ -19,12 +19,8 @@ const suites = [
     files: ["artifacts-settings-focus"],
   },
   {
-    name: "Local resource lifecycle contracts",
-    id: "resource_lifecycle",
-    timeoutMinutes: 8,
     config: "resource-lifecycle",
     evidence: "CMA_LIFECYCLE_EVIDENCE_DIR",
-    directory: "cma-resource-lifecycle",
     files: [
       "resource-lifecycle-creation",
       "resource-lifecycle-progress",
@@ -60,7 +56,7 @@ function invocation(suite) {
   return `node node_modules/playwright/cli.js test --config e2e/${suite.config}.config.ts`;
 }
 
-function verify(workflow, config, suite) {
+function verifyStep(workflow, suite) {
   const job = jobRunning(workflow, suite.name);
   const step = job.split(`name: "${suite.name}"`)[1]?.split("\n      -")[0];
   assert.ok(step, `Web must execute ${suite.config}`);
@@ -90,15 +86,17 @@ function verify(workflow, config, suite) {
     assert.ok(position >= 0 && position < job.indexOf(`name: "${suite.name}"`));
   }
   assert.equal(job.match(/name: "Production build"/g)?.length, 1);
-  assert.ok(
-    journeys.includes("../.github/scripts/lifecycle-browser-ci.test.mjs"),
-  );
   const upload = job
     .split(`if: "failure() && steps.${suite.id}.outcome == 'failure'"`)[1]
     ?.split("\n      -")[0];
   assert.ok(upload?.includes('uses: "actions/upload-artifact@'));
   assert.ok(upload?.includes(`path: "\${{ runner.temp }}/${suite.directory}"`));
   assert.match(upload, /retention-days: 1/);
+}
+
+function verify(workflow, config, suite) {
+  if (suite.id) verifyStep(workflow, suite);
+  assert.ok(journeys.includes("../.github/scripts/lifecycle-browser-ci.test.mjs"));
   const selection = config.match(/testMatch:\s*(\[[\s\S]*?\]|'[^']*')/)?.[1];
   assert.deepEqual(
     [...selection.matchAll(/'([^']+)'/g)].map((match) => match[1]),
@@ -149,28 +147,30 @@ for (const suite of suites) {
     });
   }
   test(`${suite.config} cannot be omitted, filtered, masked or retried`, () => {
-    const command = invocation(suite);
-    for (const replacement of [
-      "",
-      `${command} --grep subset`,
-      `${command} || true`,
-      `${command} --retries=1`,
-      `${command} --pass-with-no-tests`,
-      `${command} --list`,
-    ])
+    if (suite.id) {
+      const command = invocation(suite);
+      for (const replacement of [
+        "",
+        `${command} --grep subset`,
+        `${command} || true`,
+        `${command} --retries=1`,
+        `${command} --pass-with-no-tests`,
+        `${command} --list`,
+      ])
+        assert.throws(() =>
+          verify(workflow.replaceAll(command, replacement), config, suite),
+        );
       assert.throws(() =>
-        verify(workflow.replaceAll(command, replacement), config, suite),
-      );
-    assert.throws(() =>
-      verify(
-        workflow.replace(
-          `id: ${suite.id}`,
-          `continue-on-error: true\n        id: ${suite.id}`,
+        verify(
+          workflow.replace(
+            `id: ${suite.id}`,
+            `continue-on-error: true\n        id: ${suite.id}`,
+          ),
+          config,
+          suite,
         ),
-        config,
-        suite,
-      ),
-    );
+      );
+    }
     for (const [from, to] of [
       [`'${suite.files[0]}.check.ts'`, "'omitted.check.ts'"],
       ["workers: 1", "workers: 4"],

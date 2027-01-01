@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/reads/metadata/head_spec.rs
++++ b/src/agent_log_segments/reads/metadata/head_spec.rs
+@@ -37,3 +37,3 @@
+         CreationPlan::Skip => !needs_creation,
+-        CreationPlan::Read => needs_creation && prefetched is None,
++        CreationPlan::Read => needs_creation,
+         CreationPlan::Missing => needs_creation && prefetched == Some(None),

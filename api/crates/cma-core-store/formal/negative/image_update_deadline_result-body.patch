@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_permit.rs
++++ b/src/sandbox_transactions/image_update_permit.rs
+@@ -152,5 +152,5 @@
+         match self.deadline {
+             PermitDeadline::Operation => Some(operation),
+-            PermitDeadline::Rollback => rollback,
++            PermitDeadline::Rollback => Some(operation),
+             PermitDeadline::None => None,
+         }

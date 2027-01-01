@@ -1,0 +1,7 @@
+--- a/src/command_control_resources/rules_spec.rs
++++ b/src/command_control_resources/rules_spec.rs
+@@ -13,3 +13,3 @@
+         let exists = observed.is_some() && (resource is Agent || !observed.unwrap().0);
+-        result.is_some() == exists && (exists ==> result.unwrap() == observed.unwrap().1)
++        resource is Agent || (result.is_some() == exists && (exists ==> result.unwrap() == observed.unwrap().1))
+     }

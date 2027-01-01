@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/adoption_pressure/rules_spec.rs
++++ b/src/agent_log_segments/adoption_pressure/rules_spec.rs
+@@ -14,3 +14,3 @@
+     pub open spec fn measured_bytes_rule(total: usize, added: usize, trigger: usize, result: Option<usize>) -> bool {
+-        &&& (result is Some) == (total + added < trigger)
++        &&& (result is Some) <== (total + added < trigger)
+         &&& (result is Some ==> result->0 == total + added)

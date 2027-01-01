@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_io/interaction_command_spec.rs
++++ b/src/sandbox/agent_io/interaction_command_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn command_kind_rule<C, M>(command: &AgentCommand<C, M>, result: AgentOperationKind) -> bool {
+-    &&& (result is SendMessage) <==> (command is Message)
++    &&& (result is SendMessage) ==> (command is Message)
+     &&& (result is Steer) <==> (command is Steer)

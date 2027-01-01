@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/restart_route.rs
++++ b/src/agent_capacity_recovery/restart_route.rs
+@@ -32,3 +32,3 @@
+         {
+-            return RestartRoute::Ordinary(revision);
++            return RestartRoute::Ordinary(0);
+         }

@@ -1,3 +1,11 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+mod deployment;
+
+pub use deployment::{ReleasedRuntime, ReleasedRuntimeSource};
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReleasedLaneRevisions {
     pub agent: u64,
@@ -11,4 +19,4 @@ pub struct ReleasedLaneRevisions {
 pub struct StaleReleasedRuntime;
 
 mod pinned;
-pub use pinned::{released_image, PinnedReleasedRuntime, ReleasedRuntime, ReleasedRuntimeSource};
+pub use pinned::{released_image, PinnedReleasedRuntime};

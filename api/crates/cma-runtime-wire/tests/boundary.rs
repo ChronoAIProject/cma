@@ -1,5 +1,7 @@
 #[path = "boundary/capacity.rs"]
 mod capacity;
+#[path = "boundary/native_claim.rs"]
+mod native_claim;
 
 #[path = "boundary/labels.rs"]
 mod labels;
@@ -163,6 +165,9 @@ fn removal_payload_preserves_concrete_empty_slots_and_wire_shape() {
     );
 }
 
+#[path = "boundary/sandbox_owner.rs"]
+mod sandbox_owner;
+
 #[path = "boundary/stale_turn_evidence.rs"]
 mod stale_turn_evidence;
 
@@ -180,8 +185,6 @@ mod recovery_proof;
 #[path = "boundary/wire_operation.rs"]
 mod wire_operation;
 
-#[path = "boundary/sandbox_owner.rs"]
-mod sandbox_owner;
 
 #[path = "boundary/permission_state.rs"]
 mod permission_state;
@@ -196,3 +199,6 @@ mod capabilities;
 mod snapshot_export_receipt;
 #[path = "boundary/typed_snapshot_export.rs"]
 mod typed_snapshot_export;
+
+#[path = "boundary/sandbox_receiver_lease.rs"]
+mod sandbox_receiver_lease;

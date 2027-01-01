@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/event_rules.rs
++++ b/src/sandbox_storage/event_rules.rs
+@@ -40,3 +40,3 @@
+         CredentialEvent::RenewalApprovalRequired(generation) => Some(generation),
+-        CredentialEvent::Changed(_) | CredentialEvent::Other => None,
++        CredentialEvent::Changed(_) | CredentialEvent::Other => Some(0),
+     }

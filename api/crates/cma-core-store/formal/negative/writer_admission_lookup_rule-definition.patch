@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_admission_rules_spec.rs
++++ b/src/agent_log_segments/writer_admission_rules_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn writer_admission_lookup_rule(id: &str, plan: AdmissionLookup) -> bool {
+-    (plan.collection@, plan.id_field@, plan.id@, plan.snapshot) == ("agent_log_admissions"@, "_id"@, id@, false)
++    (plan.collection@, plan.id_field@, plan.id@) == ("agent_log_admissions"@, "_id"@, id@)
+ }

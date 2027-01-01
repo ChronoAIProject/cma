@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules_spec.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules_spec.rs
+@@ -16,5 +16,5 @@
+             Ok(found) => id == Some(found.0) && tails == Some(found.1),
+             Err(missing) => (missing == MissingEvidence::AgentId && id is None)
+-                || (missing == MissingEvidence::LogTails && id is Some && tails is None),
++                || (missing == MissingEvidence::LogTails && tails is None),
+         }
+     }

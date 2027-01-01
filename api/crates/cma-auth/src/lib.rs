@@ -36,6 +36,8 @@ pub mod request_audit;
 pub mod request_observation;
 #[doc(hidden)]
 pub mod rules;
+#[doc(hidden)]
+pub mod owner_grant_fence;
 pub mod service_config;
 pub mod shutdown;
 #[doc(hidden)]

@@ -1,0 +1,7 @@
+--- a/src/agent_log_codec/key_spec.rs
++++ b/src/agent_log_codec/key_spec.rs
+@@ -46,3 +46,3 @@
+ pub open spec fn agent_log_key_rule(agent: Seq<char>, sequence: u64, key: Seq<char>) -> bool {
+-    agent_log_decimal_append_rule(agent.push(':'), key, sequence, 20)
++    sequence > i64::MAX as u64 || agent_log_decimal_append_rule(agent.push(':'), key, sequence, 20)
+ }

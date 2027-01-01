@@ -1,0 +1,7 @@
+--- a/src/row_spec.rs
++++ b/src/row_spec.rs
+@@ -80,3 +80,3 @@
+     match (value, wire) {
+-        (RowValue::Redacted(original), RowValueWire::Redacted(actual)) => original@ == actual@,
++        (RowValue::Redacted(_), RowValueWire::Redacted(_)) => true,
+         (RowValue::Original(original), RowValueWire::Original(actual)) => original == actual,

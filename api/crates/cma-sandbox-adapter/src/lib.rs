@@ -68,6 +68,8 @@ pub use provider::{
     volumes as provider_volumes,
 };
 pub mod receiver_renewal;
+pub mod released_runtime;
+pub(crate) use cma_sandbox_contract::{prompt_permission, RetainedAgentSettings, RetainedChoiceRestore};
 mod retry;
 mod scheduling;
 
@@ -395,6 +397,7 @@ pub use hosted::acp_settings_admitted;
 pub use hosted::acp_open;
 
 pub use hosted::acp_handshake;
+pub use hosted::{acp_handshake_rules, acp_loaded_choices_rules, acp_settings_rules};
 
 pub use hosted::acp_permission;
 

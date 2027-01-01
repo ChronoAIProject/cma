@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/rules.rs
++++ b/src/retained_provider_readback/rules.rs
+@@ -119,3 +119,3 @@
+         && observed.runtime == expected.runtime
+-        && !reuses_previous_boot
++        && reuses_previous_boot
+         && observed.generation == expected.generation

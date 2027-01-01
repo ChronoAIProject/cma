@@ -1,0 +1,7 @@
+--- a/src/hosted/subscription_policy_spec.rs
++++ b/src/hosted/subscription_policy_spec.rs
+@@ -86,3 +86,3 @@
+ pub open spec fn subscription_refresh_rule(flag: Option<bool>, refresh: bool) -> bool {
+-    refresh == (flag == Some(true))
++    refresh ==> flag == Some(true)
+ }

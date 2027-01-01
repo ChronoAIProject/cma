@@ -1,0 +1,13 @@
+--- a/src/owner_grant_fence_spec.rs
++++ b/src/owner_grant_fence_spec.rs
+@@ -46,9 +46,9 @@
+         None => false,
+         Some(current) => current.subject@ == fence.owner@
+             && owner_grant_credential_rule(&current.credential, fence.token)
+             && current.incarnation@ == fence.incarnation@
+-            && current.generation == fence.generation,
++            && true,
+     };
+     match (observed, result) {
+         (Some(provider), Some((version, generation))) =>
+             eligible && version == provider && generation == fence.generation,

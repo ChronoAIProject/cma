@@ -1,0 +1,7 @@
+--- a/src/revive_acquisition_spec.rs
++++ b/src/revive_acquisition_spec.rs
+@@ -31,3 +31,3 @@
+ ) -> bool {
+-    result == (eligible && 4_000 <= remaining_ms)
++    result ==> (eligible && 4_000 <= remaining_ms)
+ }

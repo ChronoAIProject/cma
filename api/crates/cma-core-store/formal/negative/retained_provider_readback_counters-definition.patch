@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/rules_spec.rs
++++ b/src/retained_provider_readback/rules_spec.rs
+@@ -13,3 +13,3 @@
+             && value as int == expected_generation as int;
+-        accepted == (attempt_matches && generation_matches)
++        accepted ==> (attempt_matches && generation_matches)
+     }

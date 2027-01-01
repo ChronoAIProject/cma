@@ -1,10 +1,14 @@
 use super::super::native_pool::{renewal_pod, NativeHttpSlot, NativeLease};
 use super::*;
+use cma_runtime_wire::owner_protocol::{
+    SANDBOX_STARTUP_RECEIVER_HEADER, SANDBOX_STARTUP_RECEIVER_OPT_IN,
+};
 use crate::hosted_provider_ownership_recovery_policy::{
     sandbox_ownership_response, SandboxOwnershipResponse,
 };
 use crate::receiver_renewal::{
-    matches_renewal_exchange, matches_renewal_pod, RenewalReceiver,
+    accepts_sandbox_challenge, matches_renewal_exchange, matches_renewal_pod,
+    renewal_binding_disposition, RenewalBindingDisposition, RenewalReceiver,
 };
 use std::cell::RefCell;
 use std::future::Future;
@@ -105,16 +109,18 @@ impl ProviderHostedControlTransport {
         receiver: &crate::wire::v4::RuntimeIdentity,
     ) -> crate::Result<SandboxOwnerWatermark> {
         let reply: SandboxOwnerWatermark = self
-            .sandbox_owner_exchange(handle, SANDBOX_OWNER_WATERMARK_PATH, receiver)
+            .sandbox_owner_exchange(handle, SANDBOX_OWNER_WATERMARK_PATH, receiver, false)
             .await?;
         reply.validate_receiver(receiver)?;
         Ok(reply)
     }
 
+    // formal: blocked — Send the original challenge and qualify the actual receiver, advertised lease and UUID. | HTTP, Tokio and UUID parsing | Apply accepts_sandbox_challenge before retaining the selected exchange. | hosted::live::provider_transport::ownership::sandbox::tests::sandbox_owner_confirms_through_exact_authenticated_handle
     pub(in crate::hosted::live::provider_transport) async fn request_sandbox_owner_challenge(
         &self,
         handle: &RuntimeHandle,
         owner: &SandboxTransportOwner,
+        startup_receiver: bool,
     ) -> crate::Result<SandboxOwnerChallenge> {
         owner.validate()?;
         let prepared = if SANDBOX_RENEWAL.try_with(|_| ()).is_err() {
@@ -130,8 +136,9 @@ impl ProviderHostedControlTransport {
         let (reply, pinned): (SandboxOwnerChallenge, _) = match pinned {
             Some((endpoint, mut lease, permit)) => {
                 let slot = lease.slot.clone();
+                let request_endpoint = endpoint.clone().with_startup_receiver(startup_receiver);
                 let post = self.sandbox_owner_on_stream(
-                    &endpoint,
+                    &request_endpoint,
                     &mut lease,
                     SANDBOX_OWNER_CHALLENGE_PATH,
                     owner,
@@ -150,19 +157,23 @@ impl ProviderHostedControlTransport {
                 (reply, Some((endpoint, lease, permit)))
             }
             None => (
-                self.sandbox_owner_exchange(handle, SANDBOX_OWNER_CHALLENGE_PATH, owner)
-                    .await?,
+                self.sandbox_owner_exchange(
+                    handle,
+                    SANDBOX_OWNER_CHALLENGE_PATH,
+                    owner,
+                    startup_receiver,
+                )
+                .await?,
                 None,
             ),
         };
-        if !matches_renewal_exchange(
+        if !accepts_sandbox_challenge(
             renewal_receiver(handle, owner),
             renewal_receiver(handle, &reply.owner),
-            None,
-            None,
-        ) || reply.valid_for_ms != SANDBOX_RECEIVER_LEASE_MS
-            || uuid::Uuid::parse_str(&reply.nonce).is_err()
-        {
+            startup_receiver,
+            reply.valid_for_ms,
+            uuid::Uuid::parse_str(&reply.nonce).is_ok(),
+        ) {
             return Err(rejected());
         }
         let pinned = pinned.map(|(endpoint, lease, permit)| {
@@ -188,6 +199,7 @@ impl ProviderHostedControlTransport {
         Ok(reply)
     }
 
+    // formal: blocked — Confirm the same receiver and consume only the issued nonce. | UUID parsing, task-local custody and HTTP checkout | Match the actual optional nonce and full owner before consuming it; recheck the returned owner before acknowledgement or the joined durable proof. | hosted::live::provider_transport::native_transport::tests::ownership_contention_tests::pinned_renewal::renewal_only_confirms_the_issued_nonce_once
     pub(in crate::hosted::live::provider_transport) async fn acknowledge_sandbox_owner(
         &self,
         handle: &RuntimeHandle,
@@ -207,16 +219,14 @@ impl ProviderHostedControlTransport {
             .try_with(|renewal| {
                 let mut renewal = renewal.borrow_mut();
                 let issued = match &renewal.exchange {
-                    RenewalExchange::Pinned(pin) => pin.nonce.as_str(),
-                    RenewalExchange::LegacyChallenge(nonce) => nonce.as_str(),
-                    RenewalExchange::Fresh | RenewalExchange::Used => {
-                        return Err(AdapterError::AccessRevoked)
-                    }
+                    RenewalExchange::Pinned(pin) => Some(pin.nonce.as_str()),
+                    RenewalExchange::LegacyChallenge(nonce) => Some(nonce.as_str()),
+                    RenewalExchange::Fresh | RenewalExchange::Used => None,
                 };
                 if !matches_renewal_exchange(
                     renewal_receiver(&renewal.handle, &renewal.owner),
                     renewal_receiver(handle, &request.owner),
-                    Some(issued),
+                    issued,
                     Some(&request.nonce),
                 ) {
                     return Err(AdapterError::AccessRevoked);
@@ -282,7 +292,7 @@ impl ProviderHostedControlTransport {
                 reply
             }
             None => {
-                self.sandbox_owner_exchange(handle, SANDBOX_OWNER_CONFIRM_PATH, request)
+                self.sandbox_owner_exchange(handle, SANDBOX_OWNER_CONFIRM_PATH, request, false)
                     .await?
             }
         };
@@ -403,6 +413,7 @@ impl ProviderHostedControlTransport {
         self.prove_pinned_pod(endpoint, slot, true).await
     }
 
+    // formal: blocked — Check the held and newly observed Pod identity before reusing the receiver. | Kubernetes Pod read and Tokio state lock | Discard only for the actual replaced binding or provider rejection and recheck the original endpoint. | hosted::live::provider_transport::native_transport::tests::ownership_contention_tests::pinned_renewal::late_renewal_proof_keeps_the_successor_slot
     async fn prove_pinned_pod(
         &self,
         endpoint: &RuntimeEndpoint,
@@ -420,17 +431,19 @@ impl ProviderHostedControlTransport {
         if !matches_renewal_pod(pinned, renewal_pod(handle, &slot.identity, &slot.binding)) {
             return Err(AdapterError::AccessRevoked);
         }
-        let refused = match client.pod_binding(handle).await {
-            Ok(pod) if matches_renewal_pod(pinned, renewal_pod(handle, identity, &pod)) => None,
-            Ok(_) => Some(AdapterError::AccessRevoked),
-            Err(error @ AdapterError::Rejected(_)) => Some(error),
-            Err(error) => return Err(error),
+        let disposition = match client.pod_binding(handle).await {
+            Ok(pod) => renewal_binding_disposition(pinned, Ok(renewal_pod(handle, identity, &pod))),
+            Err(error) => renewal_binding_disposition(pinned, Err(error)),
         };
-        if let Some(error) = refused {
-            // The original checkout carries the rejected binding even if the
-            // pool already contains a successor. Never select from that pool.
-            self.discard_native_incarnation(endpoint, slot).await;
-            return Err(error);
+        match disposition {
+            RenewalBindingDisposition::Current => {}
+            RenewalBindingDisposition::Discard(error) => {
+                // The original checkout carries the rejected binding even if the
+                // pool already contains a successor. Never select from that pool.
+                self.discard_native_incarnation(endpoint, slot).await;
+                return Err(error);
+            }
+            RenewalBindingDisposition::Propagate(error) => return Err(error),
         }
         let state = if allow_state_wait {
             self.state.lock().await
@@ -451,11 +464,13 @@ impl ProviderHostedControlTransport {
         handle: &RuntimeHandle,
         path: &str,
         request: &T,
+        startup_receiver: bool,
     ) -> crate::Result<R> {
         let exchange = async {
             let endpoint = self
                 .endpoint_for(handle, native_pool::NativeHttpLane::Ownership)
-                .await?;
+                .await?
+                .with_startup_receiver(startup_receiver);
             self.check_selected_receiver(&endpoint)
                 .await
                 .map_err(|failure| failure.exchange_failure(Phase::Confirm).error)?;
@@ -505,16 +520,16 @@ impl ProviderHostedControlTransport {
             response.recycle().await?
         } else {
             let (name, token) = self.auth_header(endpoint);
-            let response = self
-                .http
-                .post(url)
-                .header(name, token)
-                .json(request)
-                .send()
-                .await
-                .map_err(|_| {
-                    AdapterError::Unavailable("Sandbox ownership exchange failed".into())
-                })?;
+            let mut http_request = self.http.post(url).header(name, token).json(request);
+            if endpoint.startup_receiver() {
+                http_request = http_request.header(
+                    SANDBOX_STARTUP_RECEIVER_HEADER,
+                    SANDBOX_STARTUP_RECEIVER_OPT_IN,
+                );
+            }
+            let response = http_request.send().await.map_err(|_| {
+                AdapterError::Unavailable("Sandbox ownership exchange failed".into())
+            })?;
             validate_sandbox_owner_status(path, response.status())?;
             super::super::super::provider_http::bounded_body(response, RESPONSE_LIMIT).await?
         };
@@ -590,7 +605,21 @@ mod tests {
 
     #[tokio::test]
     async fn sandbox_owner_confirms_through_exact_authenticated_handle() {
-        for replaced in [false, true] {
+        enum Reply {
+            Standard,
+            Startup,
+            WrongGeneration,
+            MalformedNonce,
+        }
+        for (replaced, startup_receiver, reply, admitted_lease) in [
+            (false, false, Reply::Standard, Some(1_000)),
+            (false, true, Reply::Standard, Some(1_000)),
+            (false, true, Reply::Startup, Some(3_000)),
+            (true, true, Reply::Startup, Some(3_000)),
+            (false, false, Reply::Startup, None),
+            (false, true, Reply::WrongGeneration, None),
+            (false, true, Reply::MalformedNonce, None),
+        ] {
             let listener = listener().await;
             let address = listener.local_addr().unwrap();
             let transport = ProviderHostedControlTransport::for_retained_provider(
@@ -612,23 +641,27 @@ mod tests {
             let nonce = uuid::Uuid::new_v4().to_string();
             let server = tokio::spawn(async move {
                 let endpoint = format!("http://{address}/proxy");
-                for (index, phase) in [
-                    "discover",
-                    "challenge",
-                    "discover",
-                    "discover",
-                    "confirm",
-                    "discover",
-                ]
-                .into_iter()
-                .enumerate()
-                {
+                let ordinary = [
+                    "discover", "challenge", "discover", "discover", "confirm", "discover",
+                ];
+                let phases = if admitted_lease.is_some() {
+                    &ordinary[..]
+                } else {
+                    &ordinary[..3]
+                };
+                for (index, phase) in phases.iter().copied().enumerate() {
                     let (mut stream, _) = listener.accept().await.unwrap();
                     let request = request_text(read_request(&mut stream).await);
                     assert!(request
                         .to_ascii_lowercase()
                         .contains("open-sandbox-api-key: fixture-key"));
-                    let (_, body) = request.split_once("\r\n\r\n").unwrap();
+                    let (headers, body) = request.split_once("\r\n\r\n").unwrap();
+                    assert_eq!(
+                        headers
+                            .to_ascii_lowercase()
+                            .contains("x-cma-sandbox-startup-receiver: 1"),
+                        phase == "challenge" && startup_receiver,
+                    );
                     let response = if phase == "discover" {
                         assert!(request.starts_with("GET /v1/sandboxes/runtime-fixture/endpoints/9090?use_server_proxy=true "));
                         let route = if replaced && index == 5 {
@@ -645,7 +678,17 @@ mod tests {
                             serde_json::from_str::<SandboxTransportOwner>(body).unwrap(),
                             expected
                         );
-                        serde_json::json!({"owner": expected, "nonce": nonce, "valid_for_ms": SANDBOX_RECEIVER_LEASE_MS})
+                        let mut reply_owner = expected.clone();
+                        if matches!(reply, Reply::WrongGeneration) {
+                            reply_owner.runtime.generation += 1;
+                        }
+                        let reply_nonce = if matches!(reply, Reply::MalformedNonce) {
+                            "invalid nonce"
+                        } else {
+                            nonce.as_str()
+                        };
+                        let lease = if matches!(reply, Reply::Standard) { 1_000 } else { 3_000 };
+                        serde_json::json!({"owner": reply_owner, "nonce": reply_nonce, "valid_for_ms": lease})
                     } else {
                         assert!(
                             request.starts_with("POST /proxy/runtime/manager-ownership/confirm ")
@@ -660,9 +703,15 @@ mod tests {
             });
             let handle = RuntimeHandle("runtime-fixture".into());
             let challenge = transport
-                .challenge_sandbox_owner(&handle, &owner)
-                .await
-                .unwrap();
+                .challenge_sandbox_owner(&handle, &owner, startup_receiver)
+                .await;
+            let Some(admitted_lease) = admitted_lease else {
+                assert_eq!(challenge, Err(rejected()));
+                server.await.unwrap();
+                continue;
+            };
+            let challenge = challenge.unwrap();
+            assert_eq!(challenge.valid_for_ms, admitted_lease);
             let result = transport
                 .confirm_sandbox_owner(
                     &handle,

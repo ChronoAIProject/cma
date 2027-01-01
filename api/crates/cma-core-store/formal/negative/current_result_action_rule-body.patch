@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/current_result.rs
++++ b/src/agent_capacity_recovery/current_result.rs
+@@ -33,3 +33,3 @@
+         CurrentResultAction::CheckRetainedAgent
+-    } else if matches!(phase, ResultPhase::Completed)
++    } else if matches!(phase, ResultPhase::Completed | ResultPhase::Admitted)
+         && retained.revision <= current.revision

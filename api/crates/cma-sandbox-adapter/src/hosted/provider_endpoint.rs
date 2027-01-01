@@ -26,6 +26,7 @@ pub struct RuntimeEndpoint<Retirement, Error> {
     accept: Option<&'static str>,
     native_request: NativeRequest,
     sandbox_owner: Option<(&'static str, http::HeaderValue)>,
+    startup_receiver: bool,
     native_identity: Option<NativeRuntimeIdentity>,
     native_binding: Option<(RuntimeHandle, PodBinding)>,
     direct_receiver: Option<(RuntimeHandle, Retirement)>,
@@ -84,6 +85,7 @@ where
             accept: None,
             native_request: NativeRequest::Control,
             sandbox_owner: None,
+            startup_receiver: false,
             native_binding: None,
             native_identity: None,
             direct_receiver: None,
@@ -122,6 +124,17 @@ where
     // formal: no decision — Store, borrow or forward the original endpoint field or fixed path segments.
     pub fn sandbox_owner(&self) -> Option<(&'static str, http::HeaderValue)> {
         self.sandbox_owner.clone()
+    }
+
+    // formal: no decision — Carry the challenge's startup receiver opt-in.
+    pub fn with_startup_receiver(mut self, startup_receiver: bool) -> Self {
+        self.startup_receiver = startup_receiver;
+        self
+    }
+
+    // formal: no decision — Return the challenge header flag unchanged.
+    pub fn startup_receiver(&self) -> bool {
+        self.startup_receiver
     }
 
     // formal: core — Set the original native mutation lane from the actual operation. | provider_endpoint_policy::native_request_kind

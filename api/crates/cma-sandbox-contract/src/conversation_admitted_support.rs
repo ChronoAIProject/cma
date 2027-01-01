@@ -24,6 +24,16 @@ impl std::ops::Deref for SettingsSupport {
 pub trait AdmittedConversationSettingsSupport: Send + Sync {
     fn belongs_to(&self, policy: &IngressOwnershipPolicy) -> bool;
 
+    /// Observe this attachment's pending permission under its original owner.
+    /// `None` means this source defers no permission.
+    // formal: no decision — No permission is open where nothing defers one.
+    fn attach_permission_open(
+        &self,
+        _policy: &IngressOwnershipPolicy,
+    ) -> Result<Option<AdmittedOperation<'_, bool>>, AdmittedError> {
+        Ok(None)
+    }
+
     fn system_prompt_supported(
         &self,
         _policy: &IngressOwnershipPolicy,

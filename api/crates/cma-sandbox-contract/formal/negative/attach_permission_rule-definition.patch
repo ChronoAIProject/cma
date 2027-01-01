@@ -1,0 +1,8 @@
+--- a/src/prompt_permission_spec.rs
++++ b/src/prompt_permission_spec.rs
+@@ -17,3 +17,4 @@
+     &&& (permission is Settled) == (step is Settled)
+-    &&& (permission is Confirmed) == (step is Confirm && write is Acknowledged)
++    &&& (step is Confirm && write is Acknowledged) ==> (permission is Confirmed)
++    &&& (permission is Confirmed) ==> (step is Confirm && (write is Acknowledged || write is Refused))
+ }

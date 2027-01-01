@@ -56,7 +56,7 @@ mod startup_hold_binding_tests;
 mod startup_publication;
 mod startup_support;
 #[cfg(test)]
-pub(super) use startup_support::retained_attachment_permission;
+pub(super) use startup_support::retained_attachment_settings;
 use cma_sandbox_ops::agent_worker::startup_timing;
 pub(in crate::sandbox) mod support;
 use support::effects::ScopedAgentOperations;

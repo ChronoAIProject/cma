@@ -119,6 +119,16 @@ pub(in crate::hosted::live) fn handshake_plan(
             .len(),
             cwd.len(),
             settings.permission_mode.as_ref().map_or(0, String::len),
+            settings
+                .retained_settings
+                .as_ref()
+                .and_then(|settings| settings.model.as_ref())
+                .map_or(0, String::capacity),
+            settings
+                .retained_settings
+                .as_ref()
+                .and_then(|settings| settings.restart_instructions.as_ref())
+                .map_or(0, String::capacity),
             2 * 1024,
             3 * 36,
             correlation_bytes,

@@ -1,0 +1,9 @@
+--- a/src/native_authority_spec.rs
++++ b/src/native_authority_spec.rs
+@@ -22,5 +22,5 @@
+ pub open spec fn claim_request_agrees(recorded: Option<&[ClaimField<'_>]>, current: &[ClaimField<'_>]) -> bool {
+     match recorded {
+-        None => true,
++        None => false,
+         Some(recorded) => same_native_claim_fields(recorded, current),
+     }

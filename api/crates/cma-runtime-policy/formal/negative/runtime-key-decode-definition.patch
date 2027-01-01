@@ -1,0 +1,7 @@
+--- a/src/registry_spec.rs
++++ b/src/registry_spec.rs
+@@ -118,3 +118,3 @@
+     match result {
+-        Some(key) => tag as int == key_position(key),
++        Some(_) => tag <= 12,
+         None => tag > 12,

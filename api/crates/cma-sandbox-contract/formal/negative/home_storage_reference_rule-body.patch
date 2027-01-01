@@ -1,0 +1,7 @@
+--- a/src/home_receipt.rs
++++ b/src/home_receipt.rs
+@@ -210,3 +210,3 @@
+         if name[index] != storage[index + 5] {
+-            return false;
++            return true;
+         }

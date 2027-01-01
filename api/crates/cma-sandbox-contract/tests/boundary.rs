@@ -16,6 +16,7 @@ mod boundary {
     mod metrics_export_contract;
     mod metrics_selection;
     mod native_authority;
+    mod native_pool;
     mod raw_series_access;
     mod values;
     mod wire_port;
@@ -107,3 +108,15 @@ mod admitted_error;
 
 #[path = "boundary/conversation_delivery_rules.rs"]
 mod conversation_delivery_rules;
+
+#[path = "boundary/runtime_startup.rs"]
+mod runtime_startup;
+
+#[path = "boundary/warm_pool_qualification.rs"]
+mod warm_pool_qualification;
+
+#[path = "boundary/home_receipt.rs"]
+mod home_receipt;
+
+#[path = "boundary/prompt_permission.rs"]
+mod prompt_permission;

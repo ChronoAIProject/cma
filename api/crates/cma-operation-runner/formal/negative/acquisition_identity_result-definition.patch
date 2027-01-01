@@ -1,0 +1,7 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -56,3 +56,3 @@
+     result == ((received.agent_id@, received.instance_id@, received.protocol)
+-        == (agent_id@, instance_id@, protocol) && received.epoch != 0)
++        == (agent_id@, instance_id@, protocol))
+ }

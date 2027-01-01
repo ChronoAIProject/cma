@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2069,3 +2069,3 @@
+ pub fn grant_subject(caller: &str, subject: &str) -> Result<(), DocumentError> {
+-    if recipient_text(subject, caller) {
++    if !recipient_text(subject, caller) {
+         Ok(())

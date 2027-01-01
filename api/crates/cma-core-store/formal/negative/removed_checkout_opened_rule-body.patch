@@ -1,0 +1,7 @@
+--- a/src/delete_publication/removed_checkout.rs
++++ b/src/delete_publication/removed_checkout.rs
+@@ -103,3 +103,3 @@
+         && same_checkout_identity(ready.identity, now.identity);
+-    received && opened && created && published
++    received && opened && (created || published)
+ }

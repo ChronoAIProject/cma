@@ -1,0 +1,7 @@
+--- a/src/home_backups/retention_rules.rs
++++ b/src/home_backups/retention_rules.rs
+@@ -31,3 +31,3 @@
+ pub fn home_backup_history_row_allowed(previous_rows: usize) -> bool {
+-    previous_rows < 4096
++    previous_rows <= 4096
+ }

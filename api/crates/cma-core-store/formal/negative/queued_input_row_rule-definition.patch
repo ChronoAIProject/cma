@@ -1,0 +1,7 @@
+--- a/src/agent_commands/ledger_rules_spec.rs
++++ b/src/agent_commands/ledger_rules_spec.rs
+@@ -17,3 +17,3 @@
+         &&& (result is Ok) == (length <= capacity)
+-        &&& (result is Ok ==> result->Ok_0 == selected)
++        &&& (result is Ok ==> (selected ==> result->Ok_0))
+     }

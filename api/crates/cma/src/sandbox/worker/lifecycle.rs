@@ -8,6 +8,7 @@ mod pause;
 mod publish_active;
 pub(in crate::sandbox) mod reopen_output;
 pub(in crate::sandbox) mod reopen_owned;
+mod reopen_rules;
 mod reopen_refusal;
 pub(in crate::sandbox) mod support;
 use cma_sandbox_ops::worker::lifecycle::tombstones;

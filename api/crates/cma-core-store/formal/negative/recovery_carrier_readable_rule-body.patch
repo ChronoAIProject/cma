@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/carrier_envelope.rs
++++ b/src/agent_capacity_recovery/carrier_envelope.rs
+@@ -23,3 +23,3 @@
+ pub fn recovery_carrier_readable(bytes: usize, version: Option<i64>) -> bool {
+-    recovery_carrier_size_fits(bytes) && recovery_carrier_format_matches(version)
++    recovery_carrier_size_fits(bytes) || recovery_carrier_format_matches(version)
+ }

@@ -1,0 +1,7 @@
+--- a/src/bson_values/rules.rs
++++ b/src/bson_values/rules.rs
+@@ -34,3 +34,3 @@
+         StoredRecordVersion::Int32(found) if found as i64 == expected => Ok(()),
+-        StoredRecordVersion::Int64(found) if found == expected => Ok(()),
++        StoredRecordVersion::Int64(found) if found >= expected => Ok(()),
+         observed => Err(observed),

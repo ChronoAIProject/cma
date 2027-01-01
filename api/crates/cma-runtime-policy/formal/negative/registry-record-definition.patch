@@ -1,0 +1,7 @@
+--- a/src/digest_spec.rs
++++ b/src/digest_spec.rs
+@@ -27,3 +27,3 @@
+ pub open spec fn registry_record_appended(before: Seq<u8>, after: Seq<u8>, key: RuntimeSwitchKey) -> bool {
+-    after =~= before + registry_record(key)
++    after =~= before + registry_record(key) + seq![13u8]
+ }

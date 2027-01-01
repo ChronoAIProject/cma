@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_handshake_rules.rs
++++ b/src/hosted/acp_handshake_rules.rs
+@@ -53,3 +53,3 @@
+         AttachSettings::DeferPermission
+-    } else if matches!(greeting, Greeting::Existing) && context_sequence.is_some() {
++    } else if context_sequence.is_some() {
+         AttachSettings::ReplayContext

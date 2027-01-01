@@ -1,0 +1,7 @@
+--- a/src/initial_worktree_claim/rules.rs
++++ b/src/initial_worktree_claim/rules.rs
+@@ -81,3 +81,3 @@
+         && !work.turn_timeout
+-        && work.queued_messages == 0
++        && work.queued_messages <= 1
+ }

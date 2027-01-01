@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_io/interaction_command.rs
++++ b/src/sandbox/agent_io/interaction_command.rs
+@@ -111,3 +111,3 @@
+         AgentCommand::Message { input, .. } | AgentCommand::Steer { input } => {
+-            first_input_event(input)
++            None
+         }

@@ -47,6 +47,33 @@ pub use classification::{
     IoObservation, KubeObservation,
 };
 
+// formal: core — Keep the first classified IO cause in the actual error chain. | Error source and IO kind boundary | Inspect native errors in order and return the first result of the proved classification. | receiver_settlement::classification::io_failure
+pub fn transport_failure(error: &(dyn std::error::Error + 'static)) -> ReceiverSettlementFailure {
+    use std::io::ErrorKind;
+    use ReceiverSettlementFailure as Failure;
+    let mut cause = Some(error);
+    while let Some(error) = cause {
+        if let Some(error) = error.downcast_ref::<std::io::Error>() {
+            let observation = match error.kind() {
+                ErrorKind::TimedOut => IoObservation::Timeout,
+                ErrorKind::ConnectionRefused => IoObservation::Refused,
+                ErrorKind::ConnectionReset => IoObservation::Reset,
+                ErrorKind::ConnectionAborted => IoObservation::Aborted,
+                ErrorKind::NetworkUnreachable => IoObservation::NetworkUnreachable,
+                ErrorKind::HostUnreachable => IoObservation::HostUnreachable,
+                ErrorKind::BrokenPipe => IoObservation::BrokenPipe,
+                ErrorKind::UnexpectedEof => IoObservation::UnexpectedEof,
+                _ => IoObservation::Other,
+            };
+            if let Some(failure) = io_failure(observation) {
+                return failure;
+            }
+        }
+        cause = error.source();
+    }
+    Failure::Unclassified
+}
+
 /// A terminal validation result survives cancellation and diagnostic awaits.
 /// Transient observations are never retained here or reused by a later attempt.
 #[derive(Clone, Default)]

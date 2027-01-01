@@ -12,6 +12,96 @@ mod service_connection_cases;
 mod trigger_service_cases;
 
 #[test]
+fn due_work_filter_preserves_wakeable_reasons_and_inclusive_times() {
+    use cma_trigger::launch_store_due::filter;
+    use mongodb::bson::{doc, Bson};
+
+    let now = "2026-09-05T00:00:00Z";
+    assert_eq!(
+        filter(now),
+        doc! {
+            "work_step": { "$ne": "none" },
+            "work_ready_at": { "$lte": "2026-09-05T00:00:00Z" },
+            "$and": [
+                {
+                    "$or": [
+                        { "blocked_reason": Bson::Null },
+                        { "blocked_reason.type": { "$in": [
+                            "connection_required",
+                            "orchestration_paused",
+                            "sandbox_paused_reviving",
+                        ] } },
+                    ],
+                },
+                {
+                    "$or": [
+                        { "work_lease_expires_at": Bson::Null },
+                        { "work_lease_expires_at": { "$lte": "2026-09-05T00:00:00Z" } },
+                    ],
+                },
+            ],
+        },
+    );
+}
+
+#[test]
+fn mongo_index_models_preserve_compound_key_order_and_public_id_filter() {
+    use cma_trigger::launch_store_indexes::{event_indexes, handoff_indexes, launch_indexes};
+    use cma_trigger::trigger_definition_indexes::{definition_indexes, revision_indexes};
+    use mongodb::bson::doc;
+
+    for (models, name, keys) in [
+        (
+            launch_indexes(),
+            "trigger_launches_owner_command",
+            ["owner", "public_id", "command_key_hash"].as_slice(),
+        ),
+        (
+            event_indexes(),
+            "trigger_launch_events_launch_sequence",
+            ["launch_id", "seq"].as_slice(),
+        ),
+        (
+            handoff_indexes(),
+            "service_connection_handoffs_owner_intent",
+            ["owner", "launch_id", "intent_id"].as_slice(),
+        ),
+        (
+            revision_indexes(),
+            "trigger_definition_revisions_trigger_revision",
+            ["trigger_id", "revision"].as_slice(),
+        ),
+    ] {
+        let model = models
+            .into_iter()
+            .find(|model| model.options.as_ref().unwrap().name.as_deref() == Some(name))
+            .unwrap();
+        assert_eq!(
+            model.keys.keys().map(String::as_str).collect::<Vec<_>>(),
+            keys
+        );
+        for key in keys {
+            assert_eq!(model.keys.get_i32(key).unwrap(), 1);
+        }
+        assert_eq!(model.options.unwrap().unique, Some(true));
+    }
+
+    let public_id = definition_indexes()
+        .into_iter()
+        .find(|model| {
+            model.options.as_ref().unwrap().name.as_deref() == Some("trigger_definitions_public_id")
+        })
+        .unwrap();
+    assert_eq!(public_id.keys, doc! { "public_id": 1_i32 });
+    let options = public_id.options.unwrap();
+    assert_eq!(options.unique, Some(true));
+    assert_eq!(
+        options.partial_filter_expression,
+        Some(doc! { "public_id": { "$type": "string" } }),
+    );
+}
+
+#[test]
 fn explicit_choices_require_ask() {
     assert!(choice_allowed(RepeatPolicy::Ask, RepeatRequest::Resume));
     assert!(choice_allowed(RepeatPolicy::Ask, RepeatRequest::New));
@@ -342,17 +432,42 @@ fn parsed_referrer_origin_uses_actual_url_fields() {
     assert!(valid_parsed_referrer_origin(512, origin));
     assert!(valid_parsed_referrer_origin(
         20,
-        ParsedReferrerOrigin { scheme: "http", path: "", ..origin },
+        ParsedReferrerOrigin {
+            scheme: "http",
+            path: "",
+            ..origin
+        },
     ));
     assert!(!valid_parsed_referrer_origin(513, origin));
     for invalid in [
-        ParsedReferrerOrigin { scheme: "ftp", ..origin },
-        ParsedReferrerOrigin { host: None, ..origin },
-        ParsedReferrerOrigin { username: "visitor", ..origin },
-        ParsedReferrerOrigin { password: Some(""), ..origin },
-        ParsedReferrerOrigin { query: Some(""), ..origin },
-        ParsedReferrerOrigin { fragment: Some(""), ..origin },
-        ParsedReferrerOrigin { path: "/path", ..origin },
+        ParsedReferrerOrigin {
+            scheme: "ftp",
+            ..origin
+        },
+        ParsedReferrerOrigin {
+            host: None,
+            ..origin
+        },
+        ParsedReferrerOrigin {
+            username: "visitor",
+            ..origin
+        },
+        ParsedReferrerOrigin {
+            password: Some(""),
+            ..origin
+        },
+        ParsedReferrerOrigin {
+            query: Some(""),
+            ..origin
+        },
+        ParsedReferrerOrigin {
+            fragment: Some(""),
+            ..origin
+        },
+        ParsedReferrerOrigin {
+            path: "/path",
+            ..origin
+        },
     ] {
         assert!(!valid_parsed_referrer_origin(32, invalid));
     }
@@ -2384,6 +2499,99 @@ fn guild_ticket_waits_for_access_and_goes_on() {
             }
         }
     }
+}
+
+#[test]
+fn guild_ticket_is_let_go_only_with_every_request() {
+    use cma_trigger::rules::{guild_ticket_need, guild_ticket_wait, GuildTicketNeed};
+    let ids = ["aar_1", "aar_2"];
+    for decided in [[false, false], [true, false], [false, true], [true, true]] {
+        let standing = [
+            ("aar_9", true),
+            (ids[1], !decided[1]),
+            (ids[0], !decided[0]),
+        ];
+        for (kept, whole) in [
+            (&[][..], false),
+            (&["aar_1"], false),
+            (&["aar_2"], false),
+            (&["aar_1", "aar_9"], false),
+            (&["aar_1", "aar_1"], false),
+            (&["aar_1", "aar_2"], true),
+            (&["aar_9", "aar_2", "aar_1"], true),
+        ] {
+            let wait = guild_ticket_wait(&ids, &standing, kept, 9, 10);
+            let owed = decided != [true, true];
+            assert_eq!((wait.owed, wait.let_go), (owed, whole), "{kept:?}");
+            assert_eq!((wait.now, wait.until), (9, 10));
+            let waits = guild_ticket_need(Some(wait), false) == GuildTicketNeed::Access;
+            assert_eq!(waits, owed && !whole, "{decided:?} {kept:?}");
+        }
+    }
+    // One of them is open, whichever it is and wherever it is on record.
+    for (standing, owed) in [
+        (&[("aar_1", true)][..], true),
+        (&[("aar_2", true)], true),
+        (&[("aar_1", false), ("aar_2", true)], true),
+        (&[("aar_1", false), ("aar_1", true)], true),
+        (&[("aar_1", false)], false),
+        (&[("aar_9", true)], false),
+        (&[("aar_", true), ("aar_11", true)], false),
+        (&[], false),
+    ] {
+        let wait = guild_ticket_wait(&ids, standing, &[], 9, 10);
+        assert_eq!(wait.owed, owed, "{standing:?}");
+    }
+    let none = guild_ticket_wait(&[], &[("aar_1", true)], &ids, 9, 10);
+    assert!(!none.owed && !none.let_go);
+}
+
+#[test]
+fn guild_wait_counts_from_its_first_request() {
+    use cma_trigger::rules::guild_access_until;
+    assert_eq!(guild_access_until(&[], 100), None);
+    for asked in [[20, 50, 70], [50, 20, 70], [70, 50, 20]] {
+        assert_eq!(guild_access_until(&asked, 100), Some(120));
+    }
+    assert_eq!(guild_access_until(&[u64::MAX, 7], 0), Some(7));
+    assert_eq!(guild_access_until(&[u64::MAX - 1], 100), Some(u64::MAX));
+}
+
+#[test]
+fn guild_ticket_is_given_out_when_nothing_is_open() {
+    use cma_trigger::rules::{guild_ticket_need, GuildTicketNeed, GuildTicketWait};
+    for question in [false, true] {
+        let after = match question {
+            true => GuildTicketNeed::Answer,
+            false => GuildTicketNeed::Nothing,
+        };
+        assert_eq!(guild_ticket_need(None, question), after);
+        for owed in [false, true] {
+            for let_go in [false, true] {
+                for (now, over) in [(9, false), (10, true), (11, true)] {
+                    let wait = GuildTicketWait {
+                        owed,
+                        let_go,
+                        now,
+                        until: 10,
+                    };
+                    let need = guild_ticket_need(Some(wait), question);
+                    let access = owed && !let_go && !over;
+                    assert_eq!(need == GuildTicketNeed::Access, access);
+                    assert_eq!(need == after, !access);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn guild_question_is_held_back_while_its_turns_request_is_open() {
+    use cma_trigger::rules::guild_question_held_back;
+    assert!(guild_question_held_back(true, true));
+    assert!(!guild_question_held_back(true, false));
+    assert!(!guild_question_held_back(false, true));
+    assert!(!guild_question_held_back(false, false));
 }
 
 #[test]

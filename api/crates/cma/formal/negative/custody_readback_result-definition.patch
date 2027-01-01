@@ -1,0 +1,11 @@
+--- a/src/store/outbox_debts/worker/custody_policy_spec.rs
++++ b/src/store/outbox_debts/worker/custody_policy_spec.rs
+@@ -45,7 +45,7 @@
+     unknown_error: E,
+     result: Result<(), E>,
+ ) -> bool {
+-    result == if found { Ok(()) } else { Err(unknown_error) }
++    result == if !found { Ok(()) } else { Err(unknown_error) }
+ }
+
+ }

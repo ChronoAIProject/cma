@@ -1,0 +1,7 @@
+--- a/src/hosted/subscription_policy.rs
++++ b/src/hosted/subscription_policy.rs
+@@ -94,3 +94,3 @@
+     match (binding, params) {
+-        (Some(binding), Some(params)) => Some((binding, params)),
++        (Some(_), Some(_)) => None,
+         _ => None,

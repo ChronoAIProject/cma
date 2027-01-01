@@ -1,0 +1,7 @@
+--- a/src/status_range_spec.rs
++++ b/src/status_range_spec.rs
+@@ -77,3 +77,3 @@
+     match result {
+-        None => crate::rules::first_status_field_rule(status, prefix, None),
++        None => true,
+         Some((start, end)) => {

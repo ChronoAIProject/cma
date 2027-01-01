@@ -225,6 +225,19 @@ pub(in crate::sandbox) mod scoped_startup {
             parent_wake: bool,
             skills: Arc<dyn AgentSkillResolver>,
         ) -> Self {
+            Self::with_config(client, segment_adoption, parent_wake, skills, |config| {
+                config
+            })
+            .await
+        }
+
+        pub(in crate::sandbox::agent_worker_tests) async fn with_config(
+            client: Client,
+            segment_adoption: bool,
+            parent_wake: bool,
+            skills: Arc<dyn AgentSkillResolver>,
+            configure: impl FnOnce(AgentWorkerConfig) -> AgentWorkerConfig,
+        ) -> Self {
             let name = format!("cma_scoped_startup_{}", uuid::Uuid::new_v4().simple());
             let database = client.database(&name);
             let ownership = Arc::new(MongoAgentOwnership::open(&client, &name).await.unwrap());
@@ -252,7 +265,6 @@ pub(in crate::sandbox) mod scoped_startup {
             let mut harness =
                 Harness::with_store_services_home(store.clone(), skills.clone(), 2, None, true)
                     .await;
-            harness.registry.install_ownership(coordinator.clone());
             harness.backend.record_receiver_observations();
             harness.now = SystemTime::now();
             let (notify, wake) = tokio::sync::broadcast::channel(8);
@@ -262,6 +274,13 @@ pub(in crate::sandbox) mod scoped_startup {
             if parent_wake {
                 config = config.with_parent_readiness(store.agent_parent_ready.clone());
             }
+            let config = configure(config);
+            if config.lazy_idle_attachments.is_some() {
+                // The harness worker already filled the original registry's
+                // connection-loss slot. Install the on-demand handler once.
+                harness.registry = Arc::new(LiveAgentRegistry::default());
+            }
+            harness.registry.install_ownership(coordinator.clone());
             harness.worker = AgentWorker::new(
                 AgentWorkerDependencies {
                     store: store.clone(),

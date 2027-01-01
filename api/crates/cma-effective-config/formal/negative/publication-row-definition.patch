@@ -1,0 +1,7 @@
+--- a/src/row_spec.rs
++++ b/src/row_spec.rs
+@@ -28,3 +28,3 @@
+     &&& match row.value {
+-        RowValue::Redacted(text) => must_redact && text@ == "[REDACTED]"@,
++        RowValue::Redacted(text) => must_redact && text@ == "[HIDDEN]"@,
+         RowValue::Original(value) => !must_redact && value == evidence.value.unwrap_or(PublicValue::Null),

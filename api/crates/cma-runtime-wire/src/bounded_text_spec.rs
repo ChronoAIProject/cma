@@ -36,4 +36,12 @@ pub open spec fn nonblank_text_rule(text: Seq<char>, result: bool) -> bool {
     result <==> exists |i: int| 0 <= i < text.len() && !(#[trigger] text[i]).is_whitespace()
 }
 
+pub open spec fn owner_text_rule(text: Seq<char>, maximum: usize, accepted: bool) -> bool {
+    accepted <==> {
+        &&& 0 < encode_utf8(text).len() <= maximum
+        &&& forall |i: int| 0 <= i < text.len() ==> !control_scalar(#[trigger] text[i])
+        &&& nonblank_text_rule(text, true)
+    }
+}
+
 }
