@@ -135,6 +135,35 @@ const NO_REPAIRS: AgentRowRepairs = AgentRowRepairs {
 };
 
 #[test]
+fn every_query_column_group_must_match_the_decoded_agent() {
+    let agent = super::retained_decisions::agent();
+    let current = agent_document(&agent).unwrap();
+    assert_eq!(read_agent(&current, NO_REPAIRS).unwrap(), agent);
+
+    let mut historical = current.clone();
+    historical.remove("shard_id");
+    historical.remove("runtime_generation");
+    assert_eq!(read_agent(&historical, NO_REPAIRS).unwrap(), agent);
+
+    let shard = i64::from(current.get_i32("shard_id").unwrap());
+    for (column, wrong) in [
+        ("work_ready_at", Bson::String("stale".into())),
+        ("shard_id", Bson::Int64(shard + 65_536)),
+        ("status", Bson::String("paused".into())),
+        ("work_lease_fence", Bson::Int64(3)),
+        ("work_next_fence", Bson::Int64(-1)),
+    ] {
+        let mut changed = current.clone();
+        changed.insert(column, wrong);
+        assert!(
+            matches!(read_agent(&changed, NO_REPAIRS), Err(SandboxStoreError::Corrupt(message))
+                if message == "agent query fields disagree with its aggregate"),
+            "{column}",
+        );
+    }
+}
+
+#[test]
 fn only_the_runtime_generation_may_be_missing() {
     let agent = super::retained_decisions::agent();
     let original = agent_document(&agent).unwrap();
