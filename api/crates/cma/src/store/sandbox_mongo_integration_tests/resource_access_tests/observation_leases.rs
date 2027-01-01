@@ -2,10 +2,8 @@ use super::*;
 use crate::store::{
     agent_observation::MongoAgentObservation, agent_ownership::MongoAgentOwnership,
 };
-use layer2_core::{
-    agent_ownership::{Member, OwnershipCoordinator, PROTOCOL_VERSION},
-    sandbox::agent_observation::*,
-};
+use cma_conversation_service::agent_observation::*;
+use layer2_core::agent_ownership::{Member, OwnershipCoordinator, PROTOCOL_VERSION};
 
 async fn manager(store: Arc<MongoAgentOwnership>, id: &str) -> Arc<OwnershipCoordinator> {
     OwnershipCoordinator::register(
