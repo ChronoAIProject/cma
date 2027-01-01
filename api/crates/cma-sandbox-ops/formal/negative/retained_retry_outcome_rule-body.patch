@@ -1,0 +1,5 @@
+--- a/src/agent_worker/retained_retry_outcome_rules.rs
++++ b/src/agent_worker/retained_retry_outcome_rules.rs
+@@ -26,1 +26,1 @@
+-        RetainedRetryFailure::StoreConflict => RetainedRetryOutcome::Skip,
++        RetainedRetryFailure::StoreConflict => RetainedRetryOutcome::RecordRuntimeUnavailable,

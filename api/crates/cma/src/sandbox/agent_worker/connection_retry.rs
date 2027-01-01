@@ -11,6 +11,7 @@ use cma_sandbox_ops::agent_worker::retained_connection_rules::{
 use cma_sandbox_ops::agent_worker::{
     retained_parent_rules::RetainedRetryRead,
     retained_retry_admission::{admit_retained_retry, RetainedRetryAdmissionPort},
+    retained_retry_outcome_rules::{retained_retry_outcome, RetainedRetryFailure, RetainedRetryOutcome},
 };
 use layer2_core::agent_ownership::{
     execution_authority, AgentPlacementTarget, Authority, ScopedCandidate, WorkScope,
@@ -182,18 +183,34 @@ impl AgentWorker {
                     }
                     Ok(installed)
                 }
-                Err(AttachmentFailure::Store(SandboxStoreError::Conflict)) => Ok(false),
-                Err(AttachmentFailure::RetryAttachment(_)) if authority.is_current() => {
-                    self.record_retained_refusal(
-                        store,
-                        retry,
-                        ConnectionRetryRefusal::RuntimeUnavailable,
-                        now + attempt_started.elapsed(),
-                    )
-                    .await?;
-                    Ok(false)
+                Err(error) => {
+                    let observed = match error {
+                        AttachmentFailure::Store(SandboxStoreError::Conflict) => {
+                            RetainedRetryFailure::StoreConflict
+                        }
+                        error @ AttachmentFailure::RetryAttachment(_) => {
+                            RetainedRetryFailure::AttachmentRetry {
+                                current: authority.is_current(),
+                                error,
+                            }
+                        }
+                        error @ AttachmentFailure::Store(_) => RetainedRetryFailure::Other(error),
+                    };
+                    match retained_retry_outcome(observed) {
+                        RetainedRetryOutcome::Skip => Ok(false),
+                        RetainedRetryOutcome::RecordRuntimeUnavailable => {
+                            self.record_retained_refusal(
+                                store,
+                                retry,
+                                ConnectionRetryRefusal::RuntimeUnavailable,
+                                now + attempt_started.elapsed(),
+                            )
+                            .await?;
+                            Ok(false)
+                        }
+                        RetainedRetryOutcome::Propagate(error) => Err(error.into()),
+                    }
                 }
-                Err(error) => Err(error.into()),
             }
         };
         if routed.is_some() {

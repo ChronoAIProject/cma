@@ -1,0 +1,5 @@
+--- a/src/agent_worker/retained_retry_outcome_rules_spec.rs
++++ b/src/agent_worker/retained_retry_outcome_rules_spec.rs
+@@ -13,1 +13,1 @@
+-            RetainedRetryFailure::Other(original) => error == original,
++            RetainedRetryFailure::Other(_) => true,

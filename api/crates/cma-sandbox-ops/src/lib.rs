@@ -73,6 +73,7 @@ pub mod agent_worker {
     pub mod retained_connection_rules;
     pub mod retained_parent_rules;
     pub mod retained_retry_admission;
+    pub mod retained_retry_outcome_rules;
     pub mod scoped_control_rules;
     pub mod scoped_stop_delete;
     pub mod live_skill_publication;

@@ -210,3 +210,31 @@ async fn retained_retry_keeps_parent_refusal_before_the_claim() {
         assert_eq!(port.calls.into_inner().unwrap(), calls, "{case:?}");
     }
 }
+#[test]
+fn retained_retry_outcome_preserves_conflict_and_original_failures() {
+    use cma_sandbox_ops::agent_worker::retained_retry_outcome_rules::{
+        retained_retry_outcome, RetainedRetryFailure, RetainedRetryOutcome,
+    };
+    assert_eq!(
+        retained_retry_outcome::<&str>(RetainedRetryFailure::StoreConflict),
+        RetainedRetryOutcome::Skip,
+    );
+    assert_eq!(
+        retained_retry_outcome(RetainedRetryFailure::AttachmentRetry {
+            current: true,
+            error: "temporary",
+        }),
+        RetainedRetryOutcome::RecordRuntimeUnavailable,
+    );
+    assert_eq!(
+        retained_retry_outcome(RetainedRetryFailure::AttachmentRetry {
+            current: false,
+            error: "owner lost",
+        }),
+        RetainedRetryOutcome::Propagate("owner lost"),
+    );
+    assert_eq!(
+        retained_retry_outcome(RetainedRetryFailure::Other("store corrupt")),
+        RetainedRetryOutcome::Propagate("store corrupt"),
+    );
+}

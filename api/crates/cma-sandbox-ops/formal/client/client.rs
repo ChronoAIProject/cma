@@ -1709,3 +1709,5 @@ mod prepared_placement_client;
 mod prepared_recording_client;
 
 mod retained_parent_client;
+
+mod retained_retry_outcome_client;
