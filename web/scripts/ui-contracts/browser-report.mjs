@@ -2,9 +2,28 @@ import assert from 'node:assert/strict';
 import { relative, resolve } from 'node:path';
 import { browserCoordinates } from './inventory.mjs';
 
+function failedStep(steps = []) {
+  for (const step of steps) {
+    const child = failedStep(step.steps);
+    if (child) return `${step.title} > ${child}`;
+    if (step.error) return step.title;
+  }
+  return undefined;
+}
+
 export function verifyAttempt(test, description) {
   assert.equal(test.results.length, 1, `Expected a single attempt for ${description}`);
-  assert.equal(test.results[0].status, 'passed', `Contract failed ${description}`);
+  const [attempt] = test.results;
+  if (attempt.status === 'passed') return;
+
+  const step = failedStep(attempt.steps);
+  const { file, line, column } = attempt.errorLocation ?? attempt.error?.location ?? {};
+  const details = [
+    step && `Failed step: ${step}`,
+    file && line && `Location: ${file}:${line}${column ? `:${column}` : ''}`,
+    (attempt.error?.message ?? attempt.errors?.[0]?.message)?.split('\n')[0],
+  ].filter(Boolean);
+  assert.equal(attempt.status, 'passed', [`Contract failed ${description}`, ...details].join('\n'));
 }
 
 export function verifyBrowserReport(
