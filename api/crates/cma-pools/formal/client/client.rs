@@ -127,8 +127,18 @@ use cma_pools::canary_grant::{
 };
 
 use cma_pools::startup_policy::{initial_sync_outcome, lane_seed_outcome, InitialSync};
+use cma_pools::ready_probe_policy::{should_retry_ready_probe, ReadyProbeErrorKind, ReadyProbeStage};
 
 verus! {
+
+pub fn check_ready_probe_retry(stage: ReadyProbeStage, error: ReadyProbeErrorKind) {
+    let waiting_runtime = should_retry_ready_probe(ReadyProbeStage::Runtime, ReadyProbeErrorKind::ClaimWaiting);
+    let waiting_session = should_retry_ready_probe(ReadyProbeStage::Session, ReadyProbeErrorKind::ClaimWaiting);
+    let unavailable = should_retry_ready_probe(ReadyProbeStage::Session, ReadyProbeErrorKind::Unavailable);
+    let refused = should_retry_ready_probe(ReadyProbeStage::Runtime, ReadyProbeErrorKind::Refused);
+    let general = should_retry_ready_probe(stage, error);
+    assert(waiting_runtime && !waiting_session && unavailable && !refused && (general <==> (error is Unavailable || (error is ClaimWaiting && stage is Runtime)))); // checks ready_probe_retry_rule as ready-probe-retry with check_ready_probe_retry in ready_probe::ready_probe_retries_only_the_exact_stage_and_error
+}
 
 pub fn check_pool_retry_jitter() {
     let first = PoolRetryJitter::First.micros(1);

@@ -34,6 +34,8 @@ mod prepared_pass;
 pub mod prepared_plan_set;
 pub mod prepared_ready_health;
 pub mod prepared_retirement;
+mod native_prepared;
+pub mod ready_probe_policy;
 mod prepared_runtime_authority;
 mod prepared_state;
 mod prepared_work;
@@ -73,6 +75,7 @@ pub use lease_fence::{
     plan_pool_lease_cas, pool_lease_successor, pool_lease_write_step, PoolLeaseCasPlan,
     PoolLeaseFenceReadback, PoolLeasePredecessor, PoolLeaseRevision, PoolLeaseWriteStep,
 };
+pub use native_prepared::ready::{retry_prepared_ready_probe, ReadyProbeFuture, ReadyProbeReport};
 pub use pools_store::claim_lease::{
     decode_pool_claim_lease, encode_pool_claim_lease, ClaimLeaseCodecError,
 };

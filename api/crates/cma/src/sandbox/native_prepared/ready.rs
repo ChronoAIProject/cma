@@ -1,110 +1,78 @@
 //! Verify an unowned Ready reservation while the worker holds its original claim.
 
 use super::{hierarchy, verify_runtime, PreparationAuthority};
+use cma_pools::ready_probe_policy::{ReadyProbeErrorKind, ReadyProbeStage};
+use cma_pools::{retry_prepared_ready_probe, ReadyProbeReport};
 use layer2_core::sandbox::WarmSandbox;
 use layer3_adapter::agent_sandbox::NativeClaimGuardReason;
 use layer3_adapter::{AdapterError, Result, SandboxAdapter, SandboxSpec};
-use std::time::Duration;
 
-const RETRY_DELAY: Duration = Duration::from_secs(5);
-const RETRY_BUDGET: Duration = Duration::from_secs(10);
-
-#[derive(Clone, Copy)]
-enum Stage {
-    Runtime,
-    Session,
-}
-
+// formal: blocked — Supply the original runtime and session probes, warnings and terminal transport release. | Layer 3 AdapterError and Tokio timer | retry_prepared_ready_probe keeps the exact retry choice and reported stage. | sandbox::worker_tests::native_prepared_health_tests::retry_tests::native_prepared_ready_retry_checks_both_stages_and_redacts_adapter_details
 pub(super) async fn verify(
     adapter: &dyn SandboxAdapter,
     record: &WarmSandbox,
     spec: &SandboxSpec,
     authority: PreparationAuthority<'_>,
 ) -> Result<bool> {
-    let result = verify_inner(adapter, record, spec, authority).await;
+    let mut input = (adapter, record, spec, authority);
+    let result = retry_prepared_ready_probe(
+        &mut input,
+        |input, stage| Box::pin(probe(input.0, input.1, input.2, input.3, stage)),
+        classify,
+        |stage, attempt, event| match event {
+            ReadyProbeReport::Failed { error, retrying } => {
+                report(record, stage, attempt, category(error), retrying);
+            }
+            ReadyProbeReport::TimedOut => {
+                report(record, stage, attempt, "verification_timeout", false);
+            }
+        },
+        || AdapterError::Unavailable("native prepared verification retry timed out".into()),
+    )
+    .await;
     super::release_idle_transport(adapter, record).await;
     result
 }
 
-async fn verify_inner(
-    adapter: &dyn SandboxAdapter,
-    record: &WarmSandbox,
-    spec: &SandboxSpec,
-    authority: PreparationAuthority<'_>,
-) -> Result<bool> {
-    let mut stage = Stage::Runtime;
-    let error = match probe(adapter, record, spec, authority, &mut stage).await {
-        Ok(verified) => return Ok(verified),
-        Err(error) => error,
-    };
-    let retrying = is_transient(stage, &error);
-    report(record, stage, 1, category(&error), retrying);
-    if !retrying {
-        return Err(error);
-    }
-
-    // Keep admission fenced by the worker's lease until both checks complete.
-    // The worker continues to renew the claim and owns the only publication.
-    tokio::time::sleep(RETRY_DELAY).await;
-    let result = tokio::time::timeout(
-        RETRY_BUDGET,
-        probe(adapter, record, spec, authority, &mut stage),
-    )
-    .await;
-    match result {
-        Ok(Ok(verified)) => Ok(verified),
-        Ok(Err(error)) => {
-            report(record, stage, 2, category(&error), false);
-            Err(error)
-        }
-        Err(_) => {
-            report(record, stage, 2, "verification_timeout", false);
-            Err(AdapterError::Unavailable(
-                "native prepared verification retry timed out".into(),
-            ))
-        }
-    }
-}
-
+// formal: blocked — Verify the session only after the same runtime probe succeeds. | Layer 3 runtime handle and async adapter | A missing runtime returns false. Runtime errors remain at the Runtime stage. The original handle and authority reach the Session check. | sandbox::worker_tests::native_prepared_health_tests::retry_tests::native_prepared_ready_retry_uses_one_deadline_for_runtime_and_session
 async fn probe(
     adapter: &dyn SandboxAdapter,
     record: &WarmSandbox,
     spec: &SandboxSpec,
     authority: PreparationAuthority<'_>,
-    stage: &mut Stage,
+    stage: &mut ReadyProbeStage,
 ) -> Result<bool> {
-    *stage = Stage::Runtime;
+    *stage = ReadyProbeStage::Runtime;
     let Some(handle) = verify_runtime(adapter, record, spec).await? else {
         return Ok(false);
     };
-    *stage = Stage::Session;
+    *stage = ReadyProbeStage::Session;
     hierarchy::verify_session(adapter, record, &handle, authority).await?;
     Ok(true)
 }
 
-fn is_transient(stage: Stage, error: &AdapterError) -> bool {
-    matches!(error, AdapterError::Unavailable(_))
-        || matches!(
-            (stage, error),
-            (
-                Stage::Runtime,
-                AdapterError::NativeClaimNotReady(
-                    NativeClaimGuardReason::Pending | NativeClaimGuardReason::TimedOut,
-                ),
-            )
-        )
+// formal: blocked — Classify the actual provider error before deciding whether to retry. | Layer 3 AdapterError | Unavailable is temporary, the two waiting claim reasons apply only at Runtime, and other provider errors are terminal. | sandbox::worker_tests::native_prepared_health_tests::retry_tests::native_prepared_ready_retry_retires_on_second_inconclusive_or_first_refusal
+fn classify(error: &AdapterError) -> ReadyProbeErrorKind {
+    match error {
+        AdapterError::Unavailable(_) => ReadyProbeErrorKind::Unavailable,
+        AdapterError::NativeClaimNotReady(
+            NativeClaimGuardReason::Pending | NativeClaimGuardReason::TimedOut,
+        ) => ReadyProbeErrorKind::ClaimWaiting,
+        _ => ReadyProbeErrorKind::Refused,
+    }
 }
 
+// formal: blocked — Emit only the exact stage and stable error category. | tracing and the Layer 3 error domain | The supplied stage and retry flag keep their original labels and payloads remain redacted. | sandbox::worker_tests::native_prepared_health_tests::retry_tests::native_prepared_ready_retry_checks_both_stages_and_redacts_adapter_details
 fn report(
     record: &WarmSandbox,
-    stage: Stage,
+    stage: ReadyProbeStage,
     attempt: u8,
     error_category: &'static str,
     retrying: bool,
 ) {
     let stage = match stage {
-        Stage::Runtime => "verify_runtime",
-        Stage::Session => "verify_session",
+        ReadyProbeStage::Runtime => "verify_runtime",
+        ReadyProbeStage::Session => "verify_session",
     };
     tracing::warn!(
         sandbox_id = %record.id,

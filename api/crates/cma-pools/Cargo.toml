@@ -1755,6 +1755,19 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Retry the prepared Ready probe once for the permitted stage and provider result."
+items = [
+    "retry_prepared_ready_probe", "ReadyProbeFuture", "ReadyProbeReport", "ReadyProbeReport::Failed",
+    "ReadyProbeReport::Failed::error", "ReadyProbeReport::Failed::retrying",
+    "ReadyProbeReport::TimedOut", "ready_probe_policy", "ready_probe_policy::should_retry_ready_probe",
+    "ready_probe_policy::ReadyProbeStage", "ready_probe_policy::ReadyProbeStage::Runtime",
+    "ready_probe_policy::ReadyProbeStage::Session", "ready_probe_policy::ReadyProbeErrorKind",
+    "ready_probe_policy::ReadyProbeErrorKind::Unavailable", "ready_probe_policy::ReadyProbeErrorKind::ClaimWaiting",
+    "ready_probe_policy::ReadyProbeErrorKind::Refused",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Withdraw the admitted lane candidate and drain its target in the caller's transaction."
 items = [
     "PoolCandidateWithdrawal", "PoolCandidateWithdrawal::lane", "PoolCandidateWithdrawal::expected_release_seq",
