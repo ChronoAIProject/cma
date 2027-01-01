@@ -1,0 +1,10 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -557,4 +557,4 @@
+         source_bytes,
+-        apply_authority: false,
+-    }
+-}
++        apply_authority: true,
++    }
++}

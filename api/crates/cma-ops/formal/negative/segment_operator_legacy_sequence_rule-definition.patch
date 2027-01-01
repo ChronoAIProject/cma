@@ -1,0 +1,9 @@
+--- a/src/segment_operator_parse_rules_spec.rs
++++ b/src/segment_operator_parse_rules_spec.rs
+@@ -40,5 +40,5 @@
+     match observed {
+         Some(sequence) if sequence >= 2 => result == Ok(sequence as u64),
+-        _ => result matches Err(error) && error@ == "invalid legacy answer sequence"@,
++        _ => (result matches Err(error) && error@ == "invalid legacy answer sequence"@) || result == Ok(1u64),
+     }
+ }

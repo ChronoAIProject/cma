@@ -1,0 +1,7 @@
+--- a/src/ledger_retirement_rules_spec.rs
++++ b/src/ledger_retirement_rules_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn retirement_agent_rule(quarantined: bool, allowed: bool) -> bool {
+-    allowed <==> !quarantined
++    !quarantined ==> allowed
+ }

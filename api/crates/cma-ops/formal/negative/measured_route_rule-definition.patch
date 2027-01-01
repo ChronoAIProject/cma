@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules_spec.rs
++++ b/src/measured_capture_rules_spec.rs
+@@ -6,3 +6,3 @@
+             && arguments[0]@ == "--measured-index-backfill"@ && predecessor@ == arguments[1]@,
+-        MeasuredRoute::Backfill(None) => arguments.len() == 1 && arguments[0]@ == "--measured-index-backfill"@,
++        MeasuredRoute::Backfill(None) => (arguments.len() == 1 || arguments.len() == 2) && arguments[0]@ == "--measured-index-backfill"@,
+         MeasuredRoute::Certify => arguments.len() == 1 && arguments[0]@ == "--measured-index-certify"@,

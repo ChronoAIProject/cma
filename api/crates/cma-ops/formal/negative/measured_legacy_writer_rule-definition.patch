@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules_spec.rs
++++ b/src/measured_capture_rules_spec.rs
+@@ -105,3 +105,3 @@
+ pub open spec fn measured_legacy_writer_rule(started: bool, allowed: bool) -> bool {
+-    allowed == !started
++    allowed == !started || started
+ }

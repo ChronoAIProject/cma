@@ -1,0 +1,7 @@
+--- a/src/catalog_snapshot_rules.rs
++++ b/src/catalog_snapshot_rules.rs
+@@ -123,3 +123,3 @@
+             if rows <= limits.rows
+-                && source_bytes <= limits.source_bytes
++                && source_bytes <= limits.output_bytes
+                 && output_bytes <= limits.output_bytes =>

@@ -1,0 +1,7 @@
+--- a/src/catalog_snapshot_rules_spec.rs
++++ b/src/catalog_snapshot_rules_spec.rs
+@@ -37,3 +37,3 @@
+ pub open spec fn catalog_snapshot_page_charge_rule(total: usize, collection: usize, limit: usize, result: Result<(usize, usize), &str>) -> bool {
+-    let qualified = total + 1 <= limit && collection < usize::MAX;
++    let qualified = total + 1 < limit && collection < usize::MAX;
+     match result {

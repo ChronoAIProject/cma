@@ -1,0 +1,7 @@
+--- a/src/ledger_retirement_rules_spec.rs
++++ b/src/ledger_retirement_rules_spec.rs
+@@ -87,3 +87,3 @@
+ pub open spec fn retirement_evidence_start_rule<T>(digest: T, evidence: (T, usize)) -> bool {
+-    evidence.0 == digest && evidence.1 == 0
++    evidence.0 == digest && evidence.1 <= 1
+ }

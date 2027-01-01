@@ -1,0 +1,7 @@
+--- a/src/catalog_export_command_rules.rs
++++ b/src/catalog_export_command_rules.rs
+@@ -102,3 +102,3 @@
+     match claimed {
+-        Some(value) if value == actual => Ok(()),
++        Some(value) if value != actual => Ok(()),
+         _ => Err("catalog_export_output_invalid"),

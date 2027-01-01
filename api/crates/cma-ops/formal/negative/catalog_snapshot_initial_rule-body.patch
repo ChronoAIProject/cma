@@ -1,0 +1,7 @@
+--- a/src/catalog_snapshot_rules.rs
++++ b/src/catalog_snapshot_rules.rs
+@@ -236,3 +236,3 @@
+     CatalogSnapshotInitial {
+-        pages: 0,
++        pages: 1,
+         charges: CatalogSnapshotBudget {

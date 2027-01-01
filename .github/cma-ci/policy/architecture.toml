@@ -114,7 +114,7 @@ name = "cma-ops"
 manifest = "api/crates/cma-ops/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = ["cma-sandbox-domain", "cma-service-auth", "cma-types"]
+allow = ["cma-runtime-wire", "cma-sandbox-domain", "cma-service-auth", "cma-types"]
 
 [[packages]]
 id = "cma-usage"

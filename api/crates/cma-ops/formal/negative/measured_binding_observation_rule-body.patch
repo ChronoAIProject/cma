@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules.rs
++++ b/src/measured_capture_rules.rs
+@@ -270,3 +270,3 @@
+ ) -> bool {
+-    count < 16
++    count <= 16
+         && sandbox == expected

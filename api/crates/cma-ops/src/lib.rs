@@ -2,11 +2,40 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+pub mod archive_command;
+pub mod archive_command_rules;
+pub mod archive_readback;
+pub mod archive_readback_rules;
 pub mod catalog_export_authority;
+pub mod catalog_export_command;
+pub mod catalog_export_command_rules;
+pub mod catalog_projection;
+pub mod catalog_projection_rules;
+pub mod catalog_snapshot;
+pub mod catalog_snapshot_rules;
+pub mod catalog_snapshot_wire_rules;
 mod decisions;
 #[cfg(verus_keep_ghost)]
 include!("decisions_exports_spec.rs");
+pub mod expiry_supervision;
+pub mod expiry_supervision_rules;
+pub mod ledger_collection_command;
+pub mod ledger_collection_reads;
+pub mod ledger_collection_snapshot;
+pub mod ledger_collection_snapshot_rules;
 pub mod ledger_indexes;
+pub mod ledger_read_rules;
+pub mod ledger_retirement;
+pub mod ledger_retirement_rules;
+pub mod measured_capture_command;
+pub mod measured_capture_observation;
+pub mod measured_capture_rules;
+pub mod segment_operator_authority;
+pub mod segment_operator_authority_rules;
+pub mod segment_operator_command;
+pub mod segment_operator_execution_rules;
+pub mod segment_operator_parse;
+pub mod segment_operator_parse_rules;
 use cma_sandbox_domain::home_backup::{
     HomeBackup, HomeBackupDeletionObservation, HomeBackupDeletionStore, HomeBackupError,
 };
@@ -96,7 +125,7 @@ impl ExpiryWorker {
         }))
     }
 
-    // formal: blocked — Lock and call only the scanner selected by the scan rule across the async inventory and catalog ports. | expiry_boundary::expiry_worker_checks_authority_before_each_effect
+    // formal: blocked — Tokio Mutex and the async inventory and catalog ports run only the scanner selected by orphan_scan_source. | expiry_boundary::expiry_worker_checks_authority_before_each_effect
     pub async fn reconcile_orphan_page(&self) -> Result<(), HomeBackupError> {
         let Some(scanner) = decisions::orphan_scan_source(self.enabled, self.orphans.as_ref())
         else {
@@ -110,7 +139,7 @@ impl ExpiryWorker {
         Ok(())
     }
 
-    // formal: blocked — Read the wall clock and run a single reconciliation through the store and provider ports. | expiry_boundary::lost_delete_response_replays_after_the_lease_and_saves_independent_absence
+    // formal: blocked — SystemTime and async store and provider ports execute one expiry pass under expiry_command and expiry_plan. | expiry_boundary::lost_delete_response_replays_after_the_lease_and_saves_independent_absence
     pub async fn reconcile_one(&self) -> Result<bool, HomeBackupError> {
         self.reconcile_one_with_clock(&std::time::SystemTime::now)
             .await

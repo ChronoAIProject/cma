@@ -148,7 +148,7 @@ impl OrphanScanner {
         }
     }
 
-    // formal: core — Validate observed rows and apply token size, control-character, history and identity rules before admission. | decisions::continuation_allowed, decisions::scan_token_has_control, decisions::scan_history_contains, decisions::orphan_identity_is_new
+    // formal: core — Validate each observed row with continuation_allowed, scan_token_has_control, scan_history_contains and orphan_identity_is_new before admission. | decisions::orphan_identity_is_new
     fn validate_page(
         &self,
         page: &OrphanPage,

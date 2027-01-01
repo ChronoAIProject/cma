@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules_spec.rs
++++ b/src/measured_capture_rules_spec.rs
+@@ -100,3 +100,3 @@
+         MeasuredIndexAuthority::CheckLegacyGeneration => !indexed && legacy_manifest_grant,
+-        MeasuredIndexAuthority::Ready => !indexed && !legacy_manifest_grant,
++        MeasuredIndexAuthority::Ready => (!indexed && !legacy_manifest_grant) || (indexed && indexed_grant),
+     }

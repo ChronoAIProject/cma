@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules_spec.rs
++++ b/src/measured_capture_rules_spec.rs
+@@ -175,3 +175,3 @@
+             MeasuredSchema::Capture => message@ == "measured custody requires its explicit schema migration"@,
+-            MeasuredSchema::Batch => message@ == "measured batch custody requires its explicit schema migration"@,
++            MeasuredSchema::Batch => true,
+         },

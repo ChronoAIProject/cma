@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules_spec.rs
++++ b/src/measured_capture_rules_spec.rs
+@@ -71,3 +71,3 @@
+     match input {
+-        Some(paths) => arguments.len() == 3 && paths.file@ == arguments[1]@ && paths.destination@ == arguments[2]@,
++        Some(paths) => arguments.len() == 3 && paths.file@ == arguments[1]@,
+         None => arguments.len() != 3,

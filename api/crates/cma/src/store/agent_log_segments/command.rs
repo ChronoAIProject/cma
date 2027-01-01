@@ -11,15 +11,6 @@ pub(in crate::store) struct Command {
     pub action: Action,
 }
 
-pub(crate) fn is_command(arguments: &[String]) -> bool {
-    arguments.first().is_some_and(|arg| {
-        matches!(
-            arg.as_str(),
-            "--agent-log-gate-status" | "--agent-log-gate-replace" | "--agent-log-gate-close"
-        )
-    })
-}
-
 pub(in crate::store) fn parse(arguments: &[String]) -> Result<Command, &'static str> {
     let args = arguments.iter().map(String::as_str).collect::<Vec<_>>();
     let (gate, action) = match args.as_slice() {

@@ -1,0 +1,7 @@
+--- a/src/catalog_snapshot_wire_rules_spec.rs
++++ b/src/catalog_snapshot_wire_rules_spec.rs
+@@ -21,3 +21,3 @@
+ pub open spec fn catalog_snapshot_collection_fields_rule<T>(rows: T, count: T, pages: T, eof: T, result: [(&str, CatalogJsonField<T>); 4]) -> bool {
+-    result[0].0@ == "rows"@
++    result[0].0@ == "changed_rows"@
+         && (result[0].1 matches CatalogJsonField::Observed(value) && value == rows)
