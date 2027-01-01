@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_lease_rules.rs
++++ b/src/allocation_bucket_lease_rules.rs
+@@ -51,1 +51,1 @@
+-    if matched == 1 {
++    if matched >= 1 {

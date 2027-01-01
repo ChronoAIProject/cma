@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_lease_rules_spec.rs
++++ b/src/allocation_bucket_lease_rules_spec.rs
+@@ -72,1 +72,1 @@
+-    bytes == prior as int + next as int
++    bytes <= prior as int + next as int

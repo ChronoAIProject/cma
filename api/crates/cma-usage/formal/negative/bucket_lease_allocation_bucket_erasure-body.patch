@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_lease_rules.rs
++++ b/src/allocation_bucket_lease_rules.rs
+@@ -179,1 +179,1 @@
+-        disjunction: "$or",
++        disjunction: "$and",

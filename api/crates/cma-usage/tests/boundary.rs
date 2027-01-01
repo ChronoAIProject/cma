@@ -1246,3 +1246,4 @@ mod retained_parent_view;
 mod allocation_bucket_coverage;
 mod allocation_bucket_range_boundary;
 mod allocation_bucket_schema_boundary;
+mod allocation_bucket_publication_boundary;

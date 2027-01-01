@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_lease_rules_spec.rs
++++ b/src/allocation_bucket_lease_rules_spec.rs
+@@ -28,1 +28,1 @@
+-    result == (if matched == 1 { Ok(()) } else { Err(MetricsError::Unavailable) })
++    matched != 1 ==> result == Err(MetricsError::Unavailable)

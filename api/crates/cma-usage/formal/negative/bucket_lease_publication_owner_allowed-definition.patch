@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_lease_rules_spec.rs
++++ b/src/allocation_bucket_lease_rules_spec.rs
+@@ -88,1 +88,1 @@
+-    allowed <==> !deleting
++    allowed ==> !deleting

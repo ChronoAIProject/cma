@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_lease_rules.rs
++++ b/src/allocation_bucket_lease_rules.rs
+@@ -20,1 +20,1 @@
+-    Ok((millis as u64) / 1000)
++    Ok((millis as u64) / 999)

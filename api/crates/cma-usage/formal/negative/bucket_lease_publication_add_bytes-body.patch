@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_lease_rules.rs
++++ b/src/allocation_bucket_lease_rules.rs
+@@ -154,1 +154,1 @@
+-    prior + next
++    prior

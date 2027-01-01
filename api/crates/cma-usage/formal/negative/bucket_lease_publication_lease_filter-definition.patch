@@ -1,0 +1,4 @@
+--- a/src/allocation_bucket_lease_rules_spec.rs
++++ b/src/allocation_bucket_lease_rules_spec.rs
+@@ -54,1 +53,0 @@
+-    &&& filter.comparison@ == "$gt"@

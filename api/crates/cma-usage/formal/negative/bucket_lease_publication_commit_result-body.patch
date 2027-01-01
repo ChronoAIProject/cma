@@ -1,0 +1,7 @@
+--- a/src/allocation_bucket_lease_rules.rs
++++ b/src/allocation_bucket_lease_rules.rs
+@@ -78,2 +78,2 @@
+-        PublicationCommit::Committed => Ok(()),
+-        PublicationCommit::Retry | PublicationCommit::Unknown | PublicationCommit::Failed => {
++        PublicationCommit::Committed | PublicationCommit::Unknown => Ok(()),
++        PublicationCommit::Retry | PublicationCommit::Failed => {

@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_lease_rules.rs
++++ b/src/allocation_bucket_lease_rules.rs
+@@ -115,1 +115,1 @@
+-        comparison: "$gt",
++        comparison: "$gte",

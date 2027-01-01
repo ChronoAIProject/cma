@@ -1,16 +1,14 @@
 use super::*;
 
-pub(super) const PAGE_SIZE: i64 = 4;
+pub(super) use cma_usage::allocation_bucket_lease_rules::PAGE_SIZE;
+pub(super) use cma_usage::allocation_bucket_publication_store::Progress;
 
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Progress {
-    day: u64,
-    cutoff: u64,
-    after: Option<String>,
-    pub(super) pass_complete: bool,
+trait WorkerProgress: Sized {
+    fn select(lease: &publication::Lease) -> Result<Self>;
+    fn next(&self, lane: Lane, at: u64, last: Option<String>, more: bool) -> Self;
 }
-impl Progress {
+
+impl WorkerProgress for Progress {
     fn select(lease: &publication::Lease) -> Result<Self> {
         let today = lease.at / DAY * DAY;
         let first_day = match lease.lane {

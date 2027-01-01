@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_lease_rules.rs
++++ b/src/allocation_bucket_lease_rules.rs
+@@ -42,1 +42,1 @@
+-    if bytes > 4 * 1024 * 1024 {
++    if bytes >= 4 * 1024 * 1024 {

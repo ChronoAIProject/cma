@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_lease_rules_spec.rs
++++ b/src/allocation_bucket_lease_rules_spec.rs
+@@ -8,1 +8,1 @@
+-            && seconds as int * 1000 <= millis < (seconds as int + 1) * 1000
++            && seconds as int * 1000 <= millis
