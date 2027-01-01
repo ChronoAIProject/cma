@@ -1,8 +1,8 @@
 use super::*;
 use std::sync::Mutex;
 
-async fn claimed_workspace(f: &Fixture) -> (Sandbox, Workspace) {
-    let parent = sandbox("sbx_workspace_parent_abort");
+pub(super) async fn claimed_workspace(f: &Fixture, sandbox_id: &str) -> (Sandbox, Workspace) {
+    let parent = sandbox(sandbox_id);
     f.independent.create_sandbox(parent.clone()).await.unwrap();
     let shard = layer2_core::sandbox_shard_id(parent.id.as_str());
     let placed = f
@@ -120,7 +120,7 @@ async fn verify_retry(f: &Fixture, command: &str, configured: i64) {
 async fn workspace_parent_fence_renewal_retries_known_abort_at_default_settings() {
     for command in ["update", "commitTransaction"] {
         let f = Fixture::new().await;
-        let (parent, claimed) = claimed_workspace(&f).await;
+        let (parent, claimed) = claimed_workspace(&f, "sbx_workspace_parent_abort").await;
         let store = f.store.clone().with_workspace_renewal_fence_reuse(false);
         assert!(!store.workspace_authority_retry);
         let mut expected_parent = row(&f.independent.sandboxes, parent.id.as_str()).await;
@@ -214,7 +214,7 @@ async fn workspace_parent_fence_renewal_retries_known_abort_at_default_settings(
 async fn workspace_parent_fence_save_retries_known_abort_at_default_settings() {
     for command in ["update", "commitTransaction"] {
         let f = Fixture::new().await;
-        let (parent, claimed) = claimed_workspace(&f).await;
+        let (parent, claimed) = claimed_workspace(&f, "sbx_workspace_parent_abort").await;
         let store = f.store.clone().with_workspace_renewal_fence_reuse(false);
         assert!(!store.workspace_authority_retry);
         let authority = WorkAuthority::new(
