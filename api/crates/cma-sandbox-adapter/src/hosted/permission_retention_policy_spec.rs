@@ -80,6 +80,8 @@ pub proof fn permission_option_prefix_monotonic(options: Seq<usize>, from: nat, 
 {
     if from < to {
         permission_option_prefix_monotonic(options, from, (to - 1) as nat);
+        assert(permission_option_prefix(options, to)
+            == permission_option_prefix(options, (to - 1) as nat) + options[to as int - 1]);
     }
 }
 

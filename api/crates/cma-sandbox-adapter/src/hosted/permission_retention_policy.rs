@@ -136,6 +136,12 @@ pub fn permission_entry_bytes(
     slot: usize,
     options: &[usize],
 ) -> Option<usize> {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        permission_option_prefix_monotonic(options@, 0, options@.len());
+        assert(permission_option_prefix(options@, 0) == 0);
+        assert(options@.len() as int * slot as int >= 0) by (nonlinear_arith);
+    }
     let mut total = entry.checked_add(128)?
         .checked_add(id)?
         .checked_add(call)?
