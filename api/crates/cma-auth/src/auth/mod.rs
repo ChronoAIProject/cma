@@ -58,6 +58,7 @@ include!("owner_renewal_rules_exports_spec.rs");
 pub mod organizations;
 mod permissions;
 pub mod persistence;
+mod person_access;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub mod test_support;
