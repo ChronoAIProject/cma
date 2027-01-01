@@ -247,4 +247,20 @@ pub fn check_dispatched_home_history() {
     assert(provisioning && !failed_empty && !failed_unrelated && failed_matching && !invalid && !missing); // checks dispatched_home_history_rule with retirement_parent_custody_client::check_dispatched_home_history in retirement_parent_custody::dispatched_home_history_depends_on_the_original_status
 }
 
+proof fn the_same_dispatched_home_history_has_one_answer<'a, P, T, F: Fn(&'a P, &'a T) -> bool>(
+    status: Option<&str>,
+    history: &'a [P],
+    target: &'a T,
+    covers: F,
+    one: bool,
+    other: bool,
+)
+    requires
+        dispatched_home_history_answers(status, history, target, covers),
+        dispatched_home_history_rule(status, history, target, covers, one),
+        dispatched_home_history_rule(status, history, target, covers, other),
+    ensures one == other,
+{
+}
+
 }
