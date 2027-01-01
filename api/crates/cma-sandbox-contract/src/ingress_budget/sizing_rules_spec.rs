@@ -134,4 +134,11 @@ pub open spec fn scope_extension_storage_rule(
     }
 }
 
+
+pub open spec fn process_storage_capacity_rule(
+    metadata: usize, root: usize, classes: usize, bytes: usize,
+) -> bool {
+    bytes as int == metadata as int - root as int - classes as int
+}
+
 }

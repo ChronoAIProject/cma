@@ -189,3 +189,12 @@ pub fn scope_extension_storage(
     }
     total.ok_or(phase)
 }
+
+// Rule — Remove exactly the two resident charges from the original metadata allowance.
+#[cfg_attr(verus_keep_ghost, verus_spec(bytes =>
+    requires root as int + classes as int <= metadata as int,
+    ensures process_storage_capacity_rule(metadata, root, classes, bytes),
+))]
+pub fn process_storage_capacity(metadata: usize, root: usize, classes: usize) -> usize {
+    metadata - root - classes
+}

@@ -216,3 +216,21 @@ fn scope_extension_preserves_layout_first_and_original_overflow_phase() {
     assert!(scope.requested_bytes() > original + 21);
 
 }
+
+#[test]
+fn process_storage_reports_only_the_added_bytes() {
+    use cma_sandbox_contract::ingress_budget::{AllocationPlan, ClassBounds, IngressBudget};
+
+    let root = IngressBudget::new(8192);
+    let floor = AllocationPlan::checked("floor", &[64]).unwrap();
+    let bounds = ClassBounds::new(root.capacity_bytes(), floor, floor).unwrap();
+    assert_eq!(bounds.process_storage_bytes(), 0);
+    let first = bounds
+        .with_process_storage(AllocationPlan::checked("first", &[29]).unwrap())
+        .unwrap();
+    assert_eq!(first.process_storage_bytes(), 29);
+    let second = first
+        .with_process_storage(AllocationPlan::checked("second", &[13]).unwrap())
+        .unwrap();
+    assert_eq!(second.process_storage_bytes(), 42);
+}

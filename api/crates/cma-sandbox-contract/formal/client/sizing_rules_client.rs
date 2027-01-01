@@ -1,6 +1,6 @@
 use cma_sandbox_contract::ingress_budget::sizing_rules::{
     allocation_size_suffix, allocation_total, array_capacity, available_capacity, channel_capacity, channel_capacity_rule,
-    data_capacity, initial_floors_fit, permit_count, same_class_bounds, scope_extension_storage, semaphore_storage_capacity,
+    data_capacity, initial_floors_fit, permit_count, process_storage_capacity, same_class_bounds, scope_extension_storage, semaphore_storage_capacity,
     split_fits, with_process_floor,
 };
 use vstd::prelude::*;
@@ -126,6 +126,14 @@ pub fn check_scope_extension_storage() {
     assert(fits == Ok(21));
     let overflow = scope_extension_storage(true, "extra", usize::MAX, 5, 13);
     assert(overflow matches Err(reason) && reason@ == "extra"@);
+}
+
+
+pub fn check_process_storage_capacity() {
+    let retained = process_storage_capacity(23, 5, 7);
+    assert(retained == 11); // checks process_storage_capacity_rule with sizing_rules_client::check_process_storage_capacity in sizing_rules::process_storage_reports_only_the_added_bytes
+    let original = process_storage_capacity(12, 5, 7);
+    assert(original == 0);
 }
 
 }

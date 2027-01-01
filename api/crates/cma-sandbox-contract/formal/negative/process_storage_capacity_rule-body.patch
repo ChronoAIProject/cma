@@ -1,0 +1,8 @@
+--- a/src/ingress_budget/sizing_rules.rs
++++ b/src/ingress_budget/sizing_rules.rs
+@@ -198,3 +198,3 @@
+ pub fn process_storage_capacity(metadata: usize, root: usize, classes: usize) -> usize {
+-    metadata - root - classes
+-}
++    metadata - root
++}
