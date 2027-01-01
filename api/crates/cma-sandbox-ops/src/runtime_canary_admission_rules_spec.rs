@@ -47,4 +47,15 @@ pub open spec fn runtime_canary_release_rule(
     }
 }
 
+
+pub open spec fn runtime_canary_fresh_rule(
+    lane: RuntimeCanaryLane, desktop: RuntimeCanaryDesktop, result: RuntimeCanaryFresh,
+) -> bool {
+    match result {
+        RuntimeCanaryFresh::Admitted => lane is Agent || desktop is Available,
+        RuntimeCanaryFresh::ProbeDesktop => lane is DebianDesktop && desktop is Unobserved,
+        RuntimeCanaryFresh::Refused => lane is DebianDesktop && !(desktop is Available || desktop is Unobserved),
+    }
+}
+
 }

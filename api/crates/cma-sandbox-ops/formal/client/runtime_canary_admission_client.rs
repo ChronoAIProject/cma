@@ -82,4 +82,19 @@ pub fn check_runtime_canary_release_rule(owner: &str, outsider: &str, key: &str,
     assert(ready == Some(1) && unlisted.is_none() && disabled.is_none()); // checks runtime_canary_release_rule with runtime_canary_admission_client::check_runtime_canary_release_rule in lifecycle_validation::canary_catalog_refuses_release_without_original_scope
 }
 
+
+pub fn check_runtime_canary_fresh_rule() {
+    use cma_sandbox_ops::runtime_canary_admission_rules::{
+        runtime_canary_fresh, RuntimeCanaryDesktop as Desktop, RuntimeCanaryFresh as Fresh,
+        RuntimeCanaryLane as Lane,
+    };
+    let agent = runtime_canary_fresh(Lane::Agent, Desktop::Unobserved);
+    let probe = runtime_canary_fresh(Lane::DebianDesktop, Desktop::Unobserved);
+    let ready = runtime_canary_fresh(Lane::DebianDesktop, Desktop::Available);
+    let unavailable = runtime_canary_fresh(Lane::DebianDesktop, Desktop::TemporarilyUnavailable);
+    let unsupported = runtime_canary_fresh(Lane::DebianDesktop, Desktop::Unsupported);
+    let missing = runtime_canary_fresh(Lane::DebianDesktop, Desktop::NoProvider);
+    assert(agent == Fresh::Admitted && probe == Fresh::ProbeDesktop && ready == Fresh::Admitted && unavailable == Fresh::Refused && unsupported == Fresh::Refused && missing == Fresh::Refused); // checks runtime_canary_fresh_rule with runtime_canary_admission_client::check_runtime_canary_fresh_rule in lifecycle_validation::canary_redemption_probes_only_the_original_desktop_release
+}
+
 }

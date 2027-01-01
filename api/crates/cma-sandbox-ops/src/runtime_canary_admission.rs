@@ -1,7 +1,8 @@
 //! Complete delivery of the exact recorded runtime canary operation.
 
 use crate::runtime_canary_admission_rules::{
-    runtime_canary_dispatch, RuntimeCanaryDispatch, RuntimeCanaryRedemption,
+    runtime_canary_dispatch, runtime_canary_fresh, RuntimeCanaryDesktop, RuntimeCanaryDispatch,
+    RuntimeCanaryFresh, RuntimeCanaryLane, RuntimeCanaryRedemption,
 };
 
 // formal: blocked — Resume a retained operation before scheduling it, with refusal stopping delivery. | lifecycle Store and worker scheduler | runtime_canary_dispatch | lifecycle_validation::canary_replay_resumes_exact_operation_before_scheduling
@@ -23,4 +24,31 @@ pub async fn dispatch_runtime_canary<Error>(
     };
     schedule(id);
     Ok(id.to_owned())
+}
+use std::future::Future;
+
+// formal: blocked — Probe only a Debian Desktop release and reuse that exact release's observed capability. | Desktop provider observation | runtime_canary_fresh | lifecycle_validation::canary_redemption_probes_only_the_original_desktop_release
+pub async fn fresh_runtime_canary<'a, Release, Read>(
+    release: Option<&'a Release>,
+    lane: impl FnOnce(&Release) -> RuntimeCanaryLane,
+    desktop: impl FnOnce(&'a Release) -> Read,
+) -> Option<&'a Release>
+where
+    Read: Future<Output = Option<RuntimeCanaryDesktop>>,
+{
+    let release = release?;
+    let lane = lane(release);
+    match runtime_canary_fresh(lane, RuntimeCanaryDesktop::Unobserved) {
+        RuntimeCanaryFresh::Admitted => Some(release),
+        RuntimeCanaryFresh::Refused => None,
+        RuntimeCanaryFresh::ProbeDesktop => {
+            let observed = desktop(release)
+                .await
+                .unwrap_or(RuntimeCanaryDesktop::NoProvider);
+            match runtime_canary_fresh(lane, observed) {
+                RuntimeCanaryFresh::Admitted => Some(release),
+                RuntimeCanaryFresh::Refused | RuntimeCanaryFresh::ProbeDesktop => None,
+            }
+        }
+    }
 }

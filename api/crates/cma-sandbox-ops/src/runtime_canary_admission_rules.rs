@@ -103,3 +103,46 @@ pub fn runtime_canary_release(
         None
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuntimeCanaryLane {
+    Agent,
+    DebianDesktop,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuntimeCanaryDesktop {
+    Unobserved,
+    NoProvider,
+    Available,
+    Unsupported,
+    TemporarilyUnavailable,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuntimeCanaryFresh {
+    Refused,
+    ProbeDesktop,
+    Admitted,
+}
+
+// Rule — Agent canaries proceed without a probe. Debian Desktop needs an
+// available capability from the original release before fresh redemption.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_canary_fresh_rule(lane, desktop, result)))]
+pub fn runtime_canary_fresh(
+    lane: RuntimeCanaryLane,
+    desktop: RuntimeCanaryDesktop,
+) -> RuntimeCanaryFresh {
+    use RuntimeCanaryDesktop as Desktop;
+    use RuntimeCanaryFresh as Fresh;
+    match (lane, desktop) {
+        (RuntimeCanaryLane::Agent, _) | (_, Desktop::Available) => Fresh::Admitted,
+        (_, Desktop::Unobserved) => Fresh::ProbeDesktop,
+        (_, Desktop::NoProvider | Desktop::Unsupported | Desktop::TemporarilyUnavailable) => {
+            Fresh::Refused
+        }
+    }
+}

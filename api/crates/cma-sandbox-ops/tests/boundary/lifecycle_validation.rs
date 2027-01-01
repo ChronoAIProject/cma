@@ -2223,3 +2223,53 @@ fn canary_catalog_refuses_release_without_original_scope() {
         None
     );
 }
+
+#[tokio::test]
+async fn canary_redemption_probes_only_the_original_desktop_release() {
+    use cma_sandbox_ops::runtime_canary_admission::fresh_runtime_canary;
+    use cma_sandbox_ops::runtime_canary_admission_rules::{
+        RuntimeCanaryDesktop as Desktop, RuntimeCanaryLane as Lane,
+    };
+    use std::cell::Cell;
+    use std::future::ready;
+
+    for (lane, observation, expected, probe) in [
+        (Lane::Agent, None, true, false),
+        (Lane::DebianDesktop, None, false, true),
+        (Lane::DebianDesktop, Some(Desktop::Available), true, true),
+        (Lane::DebianDesktop, Some(Desktop::Unsupported), false, true),
+        (
+            Lane::DebianDesktop,
+            Some(Desktop::TemporarilyUnavailable),
+            false,
+            true,
+        ),
+    ] {
+        let release = (lane, "release", "image", 2000, 4096);
+        let called = Cell::new(false);
+        let selected = fresh_runtime_canary(
+            Some(&release),
+            |release| release.0,
+            |row| {
+                assert!(std::ptr::eq(row, &release));
+                assert_eq!(row.2, "image");
+                assert_eq!((row.3, row.4), (2000, 4096));
+                assert!(!called.replace(true));
+                ready(observation)
+            },
+        )
+        .await;
+        assert_eq!(selected, expected.then_some(&release));
+        assert_eq!(called.get(), probe);
+    }
+
+    let absent = fresh_runtime_canary(
+        None::<&()>,
+        |_| panic!("an absent release has no lane"),
+        |_| -> std::future::Ready<Option<Desktop>> {
+            panic!("an absent release must not be probed")
+        },
+    )
+    .await;
+    assert_eq!(absent, None);
+}

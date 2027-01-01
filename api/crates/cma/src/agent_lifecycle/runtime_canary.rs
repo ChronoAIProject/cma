@@ -5,8 +5,10 @@ use crate::store::runtime_canary::{
     CanaryLane, CanaryPolicy, CanaryWriteError, FreshCanaryGrant, FreshCanaryRedemption,
     PrepareCanaryGrant, PreparedCanaryRedemption, RevokeCanaryGrant,
 };
-use cma_sandbox_ops::runtime_canary_admission::dispatch_runtime_canary;
-use cma_sandbox_ops::runtime_canary_admission_rules::RuntimeCanaryRedemption;
+use cma_sandbox_ops::runtime_canary_admission::{dispatch_runtime_canary, fresh_runtime_canary};
+use cma_sandbox_ops::runtime_canary_admission_rules::{
+    RuntimeCanaryDesktop, RuntimeCanaryLane, RuntimeCanaryRedemption,
+};
 use layer1_public::rest::runtime_canary::{
     CanaryGrantRequest, CanaryGrantView, CanaryPolicyRequest, CanaryPolicyView,
     CanaryRedeemRequest, CanaryRefusal, CanaryRevokeRequest, RuntimeCanaryService,
@@ -196,6 +198,7 @@ impl RuntimeCanaryService for Canaries {
 }
 
 impl Canaries {
+    // formal: blocked — Admit the exact authorized release using its original desktop capability observation. | Desktop provider and deployment catalog | cma_sandbox_ops::runtime_canary_admission::fresh_runtime_canary | lifecycle_validation::canary_redemption_probes_only_the_original_desktop_release
     async fn fresh_redemption(
         &self,
         owner: &SubjectId,
@@ -203,17 +206,29 @@ impl Canaries {
     ) -> Option<FreshCanaryRedemption> {
         let release = self
             .catalog
-            .fresh_release(&self.scope, owner, &request.release_key)?;
-        if release.lane == runtime_canary::Lane::DebianDesktop {
-            let desktop = self.lifecycle.desktop.as_ref()?;
-            if !desktop
-                .canary_capability(&release.image.uri, release.capacity)
-                .await
-                .available()
-            {
-                return None;
-            }
-        }
+            .fresh_release(&self.scope, owner, &request.release_key);
+        let release = fresh_runtime_canary(
+            release,
+            |selected| match selected.lane {
+                runtime_canary::Lane::Agent => RuntimeCanaryLane::Agent,
+                runtime_canary::Lane::DebianDesktop => RuntimeCanaryLane::DebianDesktop,
+            },
+            |selected| async move {
+                use layer2_core::sandbox::desktop_creation::DesktopAvailability;
+                let desktop = self.lifecycle.desktop.as_ref()?;
+                let capability = desktop
+                    .canary_capability(&selected.image.uri, selected.capacity)
+                    .await;
+                Some(match capability.state {
+                    DesktopAvailability::Available => RuntimeCanaryDesktop::Available,
+                    DesktopAvailability::Unsupported => RuntimeCanaryDesktop::Unsupported,
+                    DesktopAvailability::TemporarilyUnavailable => {
+                        RuntimeCanaryDesktop::TemporarilyUnavailable
+                    }
+                })
+            },
+        )
+        .await?;
         Some(FreshCanaryRedemption {
             lane: lane(release.lane),
             policy_revision: request.policy_revision,

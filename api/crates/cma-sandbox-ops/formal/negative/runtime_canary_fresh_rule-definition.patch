@@ -1,0 +1,6 @@
+--- a/src/runtime_canary_admission_rules_spec.rs
++++ b/src/runtime_canary_admission_rules_spec.rs
+@@ -54,2 +54,2 @@
+     match result {
+-        RuntimeCanaryFresh::Admitted => lane is Agent || desktop is Available,
++        RuntimeCanaryFresh::Admitted => lane is Agent || desktop is Available || desktop is Unobserved,

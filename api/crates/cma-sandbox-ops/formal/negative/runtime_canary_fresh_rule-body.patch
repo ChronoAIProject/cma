@@ -1,0 +1,6 @@
+--- a/src/runtime_canary_admission_rules.rs
++++ b/src/runtime_canary_admission_rules.rs
+@@ -142,2 +142,2 @@
+         (RuntimeCanaryLane::Agent, _) | (_, Desktop::Available) => Fresh::Admitted,
+-        (_, Desktop::Unobserved) => Fresh::ProbeDesktop,
++        (_, Desktop::Unobserved) => Fresh::Refused,
