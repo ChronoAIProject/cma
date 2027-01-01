@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/selector_rules_spec.rs
++++ b/src/store/account_erasure/selector_rules_spec.rs
+@@ -27,3 +27,3 @@
+         KeyRule::RequestLimit => read matches SelectorKeyRead::RequestLimit { subject_prefix, tiers }
+-            && subject_prefix@ == "subject:"@ && tiers@ =~= seq!["default", "create", "input"],
++            && subject_prefix@ == "subject:"@ && (tiers@ =~= seq!["default", "create", "input"] || tiers@ =~= seq!["default", "create", "create"]),
+         KeyRule::VisitorDay => read is Skip,

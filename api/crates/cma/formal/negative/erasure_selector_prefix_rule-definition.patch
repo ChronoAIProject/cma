@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/selector_rules_spec.rs
++++ b/src/store/account_erasure/selector_rules_spec.rs
+@@ -90,3 +90,3 @@
+         None => !found,
+-        Some(key) => found == (exists |i: int| 0 <= i < prefixes.len()
++        Some(key) => !found || found == (exists |i: int| 0 <= i < prefixes.len()
+             && selector_prefix_of(#[trigger] prefixes[i].spec_bytes(), key.spec_bytes())),

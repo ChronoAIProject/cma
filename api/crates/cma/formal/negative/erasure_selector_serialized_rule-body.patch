@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/selector_rules.rs
++++ b/src/store/account_erasure/selector_rules.rs
+@@ -340,3 +340,3 @@
+     ))]
+-    while index < fields.len() {
++    while index < fields.len() && index < 1 {
+         if matches!(fields[index], SerializedSelectorField::Unreadable | SerializedSelectorField::Decoded(true)) {
