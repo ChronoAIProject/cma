@@ -321,3 +321,15 @@ fn workspace_scope_and_prepared_receipt_preserve_first_refusal() {
         PreparedSlotVerification::Fence(PreparedSlotAuthorityRefusal::WorkspaceSuperseded));
     assert_eq!(prepared_slot_verification(4, 2, 3, 4, false, || None), PreparedSlotVerification::MissingReceipt);
 }
+
+#[test]
+fn retained_home_uses_exact_owner_and_nondecreasing_generation() {
+    use cma_sandbox_adapter::memory_authority_policy::{memory_home_authority_allows, memory_home_identity};
+    assert_eq!(memory_home_identity(None), None);
+    assert_eq!(memory_home_identity(Some("")), None);
+    assert_eq!(memory_home_identity(Some(" retained ")), Some(" retained "));
+    assert!(memory_home_authority_allows("owner", "owner", 7, 7));
+    assert!(memory_home_authority_allows("owner", "owner", 7, 8));
+    assert!(!memory_home_authority_allows("owner", "owner", 7, 6));
+    assert!(!memory_home_authority_allows("owner", "other", 7, 8));
+}

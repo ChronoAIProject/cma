@@ -356,4 +356,18 @@ pub fn check_prepared_slot_verification() {
     assert(first == PreparedSlotVerification::Fence(PreparedSlotAuthorityRefusal::InvalidFence)
         && absent == PreparedSlotVerification::MissingReceipt); // checks prepared_slot_verification_rule with check_prepared_slot_verification in memory_authority_policy::workspace_scope_and_prepared_receipt_preserve_first_refusal
 }
+
+pub fn check_memory_home_authority() {
+    let same = memory_home_authority_allows("owner", "owner", 7, 7);
+    let stale = memory_home_authority_allows("owner", "owner", 7, 6);
+    let foreign = memory_home_authority_allows("owner", "other", 7, 8);
+    assert("owner"@ != "other"@) by (compute);
+    assert(same && !stale && !foreign); // checks memory_home_authority_rule with check_memory_home_authority in memory_authority_policy::retained_home_uses_exact_owner_and_nondecreasing_generation
+}
+
+pub fn check_memory_home_identity(identity: &str) {
+    let actual = memory_home_identity(Some(identity));
+    let empty = memory_home_identity(Some(""));
+    assert((identity@.len() > 0 ==> actual == Some(identity)) && empty is None); // checks memory_home_identity_rule with check_memory_home_identity in memory_authority_policy::retained_home_uses_exact_owner_and_nondecreasing_generation
+}
 }

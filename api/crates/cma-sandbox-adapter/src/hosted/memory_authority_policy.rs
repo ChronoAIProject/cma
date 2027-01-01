@@ -573,3 +573,20 @@ pub fn prepared_slot_verification<'a>(
         Some(_) => PreparedSlotVerification::ReceiptMismatch,
     }
 }
+
+
+// Rule — An existing Home can only stay with the same Sandbox at its current
+// generation or move to a later generation of that Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures memory_home_authority_rule(previous_sandbox, next_sandbox, previous_generation, next_generation, allowed)))]
+pub fn memory_home_authority_allows(previous_sandbox: &str, next_sandbox: &str, previous_generation: u64, next_generation: u64) -> bool {
+    previous_sandbox == next_sandbox && previous_generation <= next_generation
+}
+
+// Rule — Use a supplied Home identity exactly when its original value is nonempty.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures memory_home_identity_rule(observed, result)))]
+pub fn memory_home_identity(observed: Option<&str>) -> Option<&str> {
+    match observed {
+        Some(identity) if !identity.is_empty() => Some(identity),
+        _ => None,
+    }
+}

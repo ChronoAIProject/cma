@@ -1197,6 +1197,8 @@ items = [
     "memory_authority_policy::PreparedSlotVerification::ReceiptMismatch",
     "memory_authority_policy::PreparedSlotVerification::Accepted",
     "memory_authority_policy::prepared_slot_verification",
+    "memory_authority_policy::memory_home_authority_allows",
+    "memory_authority_policy::memory_home_identity",
     "memory_authority_policy::MemoryAttachmentScope",
     "memory_authority_policy::MemoryAttachmentScope::runtime",
     "memory_authority_policy::MemoryAttachmentScope::slot",

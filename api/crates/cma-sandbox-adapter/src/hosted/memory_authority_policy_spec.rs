@@ -315,4 +315,12 @@ pub open spec fn prepared_slot_verification_rule<'a, F: FnOnce() -> Option<Prepa
             }
     }
 }
+
+pub open spec fn memory_home_authority_rule(previous_sandbox: &str, next_sandbox: &str, previous_generation: u64, next_generation: u64, allowed: bool) -> bool {
+    allowed <==> (previous_sandbox@ == next_sandbox@ && previous_generation <= next_generation)
+}
+
+pub open spec fn memory_home_identity_rule(observed: Option<&str>, result: Option<&str>) -> bool {
+    result == if observed is Some && observed->0@.len() > 0 { observed } else { None }
+}
 }

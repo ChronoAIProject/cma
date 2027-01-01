@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::Ordering;
 
 use super::{provider_request_identity, InMemoryHostedBackend, MemoryRuntime, MutationLedger};
+use cma_sandbox_adapter::memory_authority_policy::{memory_home_authority_allows, memory_home_identity};
 use crate::provider::ProviderSandboxRequest;
 use crate::{AdapterError, RuntimeHandle};
 
@@ -60,15 +61,12 @@ impl InMemoryHostedBackend {
     }
 }
 
+// formal: core — Select the actual nonempty Home environment value without changing its identity. | hosted::memory_authority_policy::memory_home_identity
 fn identity(runtime: &MemoryRuntime) -> Option<&str> {
-    runtime
-        .request
-        .env
-        .get("CHRONO_RUNTIME_HOME_IDENTITY")
-        .filter(|identity| !identity.is_empty())
-        .map(String::as_str)
+    memory_home_identity(runtime.request.env.get("CHRONO_RUNTIME_HOME_IDENTITY").map(String::as_str))
 }
 
+// formal: open — Join the actual optional Home, current owner observation and retained replacement before changing any custody. | hosted::memory_authority_policy::memory_home_retention
 pub(super) fn retain(
     mut runtime: MemoryRuntime,
     homes: &mut BTreeMap<String, MemoryRuntime>,
@@ -79,7 +77,7 @@ pub(super) fn retain(
     let owner = provider_request_identity(&runtime.request)?;
     if let Some(saved) = homes.get(&home) {
         let previous = provider_request_identity(&saved.request)?;
-        if previous.sandbox_id != owner.sandbox_id || previous.generation > owner.generation {
+        if !memory_home_authority_allows(&previous.sandbox_id, &owner.sandbox_id, previous.generation, owner.generation) {
             return Err(AdapterError::Rejected(
                 "retained home authority was superseded".into(),
             ));
@@ -92,6 +90,7 @@ pub(super) fn retain(
     Ok(())
 }
 
+// formal: open — Join the actual Home presence, live occupancy, retained owner and successor generation before transferring custody. | hosted::memory_authority_policy::memory_home_attachment
 pub(super) fn attach(
     runtime: &mut MemoryRuntime,
     live: &BTreeMap<RuntimeHandle, MemoryRuntime>,
@@ -110,7 +109,7 @@ pub(super) fn attach(
     };
     let previous = provider_request_identity(&saved.request)?;
     let next = provider_request_identity(&runtime.request)?;
-    if previous.sandbox_id != next.sandbox_id || previous.generation > next.generation {
+    if !memory_home_authority_allows(&previous.sandbox_id, &next.sandbox_id, previous.generation, next.generation) {
         return Err(AdapterError::Rejected(
             "retained home belongs to another runtime authority".into(),
         ));
