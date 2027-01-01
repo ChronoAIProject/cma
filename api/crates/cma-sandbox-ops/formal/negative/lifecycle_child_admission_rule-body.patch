@@ -1,0 +1,7 @@
+--- a/src/lifecycle_route_rules.rs
++++ b/src/lifecycle_route_rules.rs
+@@ -26,3 +26,3 @@
+     match installed_member {
+-        Some(_) => Some(lease_token),
++        Some(_) => None,
+         None => None,

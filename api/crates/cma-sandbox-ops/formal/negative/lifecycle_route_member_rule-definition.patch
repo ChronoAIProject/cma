@@ -1,0 +1,7 @@
+--- a/src/lifecycle_route_rules_spec.rs
++++ b/src/lifecycle_route_rules_spec.rs
+@@ -6,3 +6,3 @@
+     match (installed, fallback, result) {
+-        (Some(member), _, Some(output)) => output@ == member@,
++        (Some(member), _, Some(output)) => output@ == member@ || member@ == ""@,
+         (None, Some(member), Some(output)) => output@ == member@,

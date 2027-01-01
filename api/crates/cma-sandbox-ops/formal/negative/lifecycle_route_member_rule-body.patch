@@ -1,0 +1,7 @@
+--- a/src/lifecycle_route_rules.rs
++++ b/src/lifecycle_route_rules.rs
+@@ -14,3 +14,3 @@
+     match installed {
+-        Some(member) => Some(member),
++        Some(_) => Some("wrong"),
+         None => fallback,

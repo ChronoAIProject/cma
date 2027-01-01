@@ -1739,3 +1739,5 @@ mod lifecycle_callback_client;
 mod lifecycle_cancel_client;
 
 mod lifecycle_receipt_client;
+
+mod lifecycle_route_client;

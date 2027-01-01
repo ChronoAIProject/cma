@@ -145,6 +145,7 @@ pub mod lifecycle_image;
 pub mod lifecycle_provision_rules;
 pub mod lifecycle_readiness_rules;
 pub mod lifecycle_receipt_rules;
+pub mod lifecycle_route_rules;
 pub mod lifecycle_parent_progress;
 pub mod lifecycle_parent_wait;
 pub mod lifecycle_operation_driver;

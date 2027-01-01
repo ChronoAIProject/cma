@@ -1,0 +1,7 @@
+--- a/src/lifecycle_route_rules_spec.rs
++++ b/src/lifecycle_route_rules_spec.rs
+@@ -18,3 +18,3 @@
+         Some(output) => installed_member.is_some() && output@ == lease_token@,
+-        None => installed_member.is_none(),
++        None => installed_member.is_none() || (installed_member.is_some() && lease_token@ == ""@),
+     }

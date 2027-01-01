@@ -1,0 +1,7 @@
+--- a/src/lifecycle_route_rules.rs
++++ b/src/lifecycle_route_rules.rs
+@@ -42,3 +42,3 @@
+     match installed {
+-        Some(routing) => LifecycleRoutingEffect::Scoped(routing),
++        Some(_) => LifecycleRoutingEffect::Unscoped,
+         None => LifecycleRoutingEffect::Unscoped,

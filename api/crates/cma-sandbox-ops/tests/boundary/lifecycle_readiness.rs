@@ -618,3 +618,19 @@ fn lifecycle_receipt_preserves_original_http_edges() {
     ));
     assert!(!lifecycle_preparation_lookup("failed", None, "generic"));
 }
+
+#[test]
+fn lifecycle_routing_keeps_the_original_member_and_token() {
+    use cma_sandbox_ops::lifecycle_route_rules::{lifecycle_child_admission, lifecycle_route_member, lifecycle_routing_effect, LifecycleRoutingEffect};
+
+    assert_eq!(lifecycle_route_member(Some("member"), Some("fixture")), Some("member"));
+    assert_eq!(lifecycle_route_member(Some(""), Some("fixture")), Some(""));
+    assert_eq!(lifecycle_route_member(None, Some("fixture")), Some("fixture"));
+    assert_eq!(lifecycle_route_member(None, None), None);
+    assert_eq!(lifecycle_child_admission(None, "lease"), None);
+    assert_eq!(lifecycle_child_admission(Some(""), "lease"), Some("lease"));
+    assert_eq!(lifecycle_child_admission(Some("member"), ""), Some(""));
+    assert_eq!(lifecycle_routing_effect(None::<u64>), LifecycleRoutingEffect::Unscoped);
+    assert_eq!(lifecycle_routing_effect(Some(41u64)), LifecycleRoutingEffect::Scoped(41));
+    assert_eq!(lifecycle_routing_effect(Some(72u64)), LifecycleRoutingEffect::Scoped(72));
+}

@@ -1,0 +1,7 @@
+--- a/src/lifecycle_route_rules_spec.rs
++++ b/src/lifecycle_route_rules_spec.rs
+@@ -26,3 +26,3 @@
+     match result {
+-        LifecycleRoutingEffect::Unscoped => installed.is_none(),
++        LifecycleRoutingEffect::Unscoped => true,
+         LifecycleRoutingEffect::Scoped(routing) => installed == Some(routing),

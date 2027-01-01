@@ -4,6 +4,7 @@ use crate::{agent_manager::shard_router::DispatchRouting, store::LifecycleTakeov
 use cma_sandbox_ops::agent_lifecycle_custody::{
     self as ops, LifecycleCustodyStore, LifecyclePlacement, LifecycleScope, LifecycleTakeoverClaim,
 };
+use cma_sandbox_ops::lifecycle_route_rules::{lifecycle_child_admission, lifecycle_route_member, lifecycle_routing_effect, LifecycleRoutingEffect};
 use layer2_core::StoreError;
 
 pub(super) struct LifecycleRouting {
@@ -29,11 +30,14 @@ impl InlineAgentLifecycle {
         Ok(Arc::clone(&self.takeover_wake))
     }
 
+    // formal: core — Pass the original installed member and caller data verbatim. | lifecycle_route_rules::lifecycle_route_member
     pub(super) fn lifecycle_member(&self) -> Result<&str, StoreError> {
         let member = self.custody.get().map(|custody| custody.member.as_str());
         #[cfg(test)]
-        let member = member.or(Some("lifecycle-fixture-member"));
-        member
+        let fixture = Some("lifecycle-fixture-member");
+        #[cfg(not(test))]
+        let fixture = None;
+        lifecycle_route_member(member, fixture)
             .ok_or_else(|| StoreError::Unavailable("Agent lifecycle routing is unavailable".into()))
     }
 
@@ -42,16 +46,20 @@ impl InlineAgentLifecycle {
         owner: &SubjectId,
         lease: &LifecycleLease,
     ) -> Arc<PrivateProfileCreationService> {
-        match self.custody.get() {
-            Some(custody) => self
+        match lifecycle_routing_effect(self.custody.get()) {
+            LifecycleRoutingEffect::Scoped(custody) => self
                 .profiles
                 .with_store(Arc::new(custody.profiles.for_lifecycle(owner, lease))),
-            None => Arc::clone(&self.profiles),
+            LifecycleRoutingEffect::Unscoped => Arc::clone(&self.profiles),
         }
     }
 
+    // formal: core — Pass the original installed member and caller data verbatim. | lifecycle_route_rules::lifecycle_child_admission
     pub(super) fn child_admission_token<'a>(&self, lease: &'a LifecycleLease) -> Option<&'a str> {
-        self.custody.get().map(|_| lease.token.as_str())
+        lifecycle_child_admission(
+            self.custody.get().map(|custody| custody.member.as_str()),
+            lease.token.as_str(),
+        )
     }
 
     pub(super) async fn lost_lifecycle_claims(&self) -> Result<Vec<LifecycleTakeover>, StoreError> {
@@ -65,7 +73,7 @@ impl InlineAgentLifecycle {
         &self,
         claim: &LifecycleTakeover,
     ) -> Result<Option<crate::store::LifecycleRecord>, StoreError> {
-        let Some(custody) = self.custody.get() else {
+        let LifecycleRoutingEffect::Scoped(custody) = lifecycle_routing_effect(self.custody.get()) else {
             return Ok(None);
         };
         ops::take_over_lifecycle(
