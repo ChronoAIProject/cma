@@ -1079,11 +1079,6 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Decide which numbered operation a Sandbox state still holds."
-items = ["sandbox_operation", "sandbox_operation::operation_owns_work"]
-
-[[package.metadata.cma.does]]
-check = "exports"
 text = "Decide which pinned Agent profiles of a Ready Workspace still wait for an Agent."
 items = [
     "profile_roster",
