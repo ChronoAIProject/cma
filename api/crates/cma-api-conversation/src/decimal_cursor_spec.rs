@@ -51,15 +51,4 @@ pub open spec fn response_id_fields_rule<'a>(
     }
 }
 
-proof fn decimal_never_shrinks(bytes: Seq<u8>, start: int, prefix: int)
-    requires 0 <= start <= bytes.len(), prefix >= 0
-    ensures decimal_value(bytes, start, prefix).is_some()
-        ==> decimal_value(bytes, start, prefix).unwrap() >= prefix
-    decreases bytes.len() - start
-{
-    if start < bytes.len() && 48 <= bytes[start] <= 57 {
-        decimal_never_shrinks(bytes, start + 1, prefix * 10 + bytes[start] as int - 48);
-    }
-}
-
 }
