@@ -88,9 +88,6 @@ pub(super) async fn prepare_capacity(store: &MongoSandboxStore, mut agent: Agent
     agent
         .validate_prerequisites(&worktree)
         .expect("valid recovery Agent prerequisites");
-    worktree
-        .validate_prerequisites(&workspace)
-        .expect("valid recovery Worktree prerequisites");
     workspace
         .validate_prerequisites(&sandbox)
         .expect("valid recovery Workspace prerequisites");
@@ -103,7 +100,7 @@ pub(super) async fn prepare_capacity(store: &MongoSandboxStore, mut agent: Agent
     assert_eq!(
         context.classify(&layer2_core::now_rfc3339()),
         layer2_core::sandbox::agent_capacity_recovery::CapacityRecoveryDisposition::EvidenceRequired,
-        "fixture must reach evidence admission"
+        "the retained Worktree and original Open must qualify for evidence admission"
     );
     enable_recovery(store, &agent).await;
     agent
@@ -138,7 +135,23 @@ pub(in crate::store::sandbox_mongo_integration_tests) async fn ready_with_create
     store: &MongoSandboxStore,
     suffix: &str,
 ) -> Agent {
-    ready_conversation_fixture(store, suffix).await
+    let ready = ready_conversation_fixture(store, suffix).await;
+    let worktree = store
+        .get_worktree(&ready.worktree_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let original_open = ready
+        .work
+        .original_open
+        .as_ref()
+        .expect("numbered Ready receipt");
+    assert_eq!(
+        worktree.branch,
+        format!("cma/{}-{}", worktree.name, original_open.operation_id),
+        "the retained branch must name the original Open effect"
+    );
+    ready
 }
 
 pub(super) async fn ready_claimed(
