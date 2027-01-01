@@ -5813,3 +5813,17 @@ items = [
     "PersistentHomeVolumes::validate_pool_storage",
     "PersistentHomeVolumes::native_home_receipt",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate native pool specs and retained Claims in the original refusal order."
+items = [
+    "native_pool_spec_admission",
+    "native_pool_spec_admission::NativePoolSpecValidation",
+    "native_pool_spec_admission::NativePoolSpecValidation::validate",
+    "native_pool_spec_admission::NativePoolSpecValidation::validate_with",
+    "native_pool_spec_admission::admit_pool_image",
+    "native_pool_spec_admission::validate_recorded_image",
+    "native_pool_spec_admission::claim_name",
+    "native_pool_spec_admission::validate_native_home_origin",
+]

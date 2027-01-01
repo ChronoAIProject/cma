@@ -1,92 +1,19 @@
 use super::NativePoolSpecValidation;
 use cma_sandbox_adapter::native_pool_pod_policy::policy_digest;
-use cma_sandbox_adapter::native_home_origin_policy::{
-    home_origin_authority_matches, home_origin_coordinates_match, HomeOriginCoordinates,
-};
 use super::{
     rejected, AgentSandboxConfig, NativePoolClaimRequest, NativePoolPodPolicy, NativePoolSpec, Result,
 };
-use crate::{HomeVolumeRequest, RuntimeImage};
 pub use cma_runtime_wire::agent_sandbox::pool::home_origin::v2_claim_name;
 
 pub type NativePoolHomeOrigin =
     cma_runtime_wire::agent_sandbox::pool::home_origin::NativePoolHomeOrigin<NativePoolClaimRequest>;
 
-// formal: blocked — Check the retained provider Home against its original allocation. | Layer 3 typed Home request, recorded digests and Runtime Wire DNS labels | Produce both exact Claim names before applying all coordinate and authority checks. | agent_sandbox::pool::home_origin::tests::native_origin_requires_original_coordinates_and_every_valid_uid
-pub(super) fn validate_native_home_origin(
-    origin: &NativePoolHomeOrigin,
-    namespace: &str,
-    controller: &str,
-    request: &HomeVolumeRequest,
-) -> Result<()> {
-    origin.claim.request.validate()?;
-    let pool = &origin.claim.request.pool;
-    let config_sha256 = policy_digest(namespace, controller, &pool.pod_policy, &pool.spec)?;
-    let legacy_claim_name = claim_name(
-        controller,
-        &request.sandbox_id,
-        origin.claim.request.runtime_generation,
-    )?;
-    let expected_v2_claim_name = v2_claim_name(
-        controller,
-        &request.sandbox_id,
-        origin.claim.request.runtime_generation,
-    );
-    let coordinates = HomeOriginCoordinates {
-        claim_name: &origin.claim.name,
-        resource_version: &origin.claim.resource_version,
-        pool_digest: &pool.config_sha256,
-        pool_name: &pool.name,
-        template_name: &pool.template_name,
-    };
-    let pool_name = format!("cma-pool-{}", &config_sha256[..48]);
-    let template_name = format!("cma-template-{}", &config_sha256[..48]);
-    let coordinates_match = home_origin_coordinates_match(
-        &coordinates,
-        (
-            &legacy_claim_name,
-            &expected_v2_claim_name,
-            &config_sha256,
-            &pool_name,
-            &template_name,
-        ),
-    );
-    use super::super::model::dns_label;
-    if !home_origin_authority_matches(
-        &origin.claim.request.home == request,
-        coordinates_match,
-        dns_label(&origin.claim.uid),
-        dns_label(&origin.sandbox_uid),
-        dns_label(&origin.pvc_uid),
-    ) {
-        return Err(rejected("native home origin does not match its allocation"));
-    }
-    origin.storage_reference()?;
-    Ok(())
-}
+pub(super) use cma_sandbox_adapter::native_pool_spec_admission::{
+    claim_name, validate_recorded_image,
+};
 
-
-// formal: blocked — Admit an original recorded image through the checked label route. | Runtime contract admission and image manifest labels | Read the raw original contract and bootstrap labels, preserve historical refusal, and invoke the current contract when required. | agent_sandbox::pool::home_origin::tests::recorded_contract_three_requires_original_bootstrap_and_full_home_layout
-pub(super) fn validate_recorded_image(image: &RuntimeImage) -> Result<()> {
-    use crate::runtime_bootstrap::{admit_pool_image, RUNTIME_BOOTSTRAP_LABEL};
-    use cma_sandbox_adapter::management_plan_policy::{
-        recorded_pool_image_admission, RecordedPoolImageAdmission,
-    };
-
-    match recorded_pool_image_admission(
-        image
-            .labels
-            .get(crate::RUNTIME_CONTRACT_LABEL)
-            .map(String::as_str),
-        image.labels.get(RUNTIME_BOOTSTRAP_LABEL).map(String::as_str),
-    ) {
-        RecordedPoolImageAdmission::CheckCurrent => admit_pool_image(image),
-        RecordedPoolImageAdmission::AcceptHistorical => Ok(()),
-        RecordedPoolImageAdmission::RefuseHistorical => Err(rejected(
-            "recorded image does not support runtime pool assignment",
-        )),
-    }
-}
+#[cfg(test)]
+use cma_sandbox_adapter::native_pool_spec_admission::validate_native_home_origin;
 
 pub(super) fn digest(config: &AgentSandboxConfig, spec: &NativePoolSpec) -> Result<String> {
     spec.validate()?;
@@ -110,11 +37,6 @@ fn pool_digest(config: &AgentSandboxConfig, spec: &NativePoolSpec) -> Result<Str
         spec,
     )
     .map_err(Into::into)
-}
-
-pub(super) fn claim_name(controller: &str, sandbox_id: &str, generation: u64) -> Result<String> {
-    let digest = crate::provider_request_digest(&(controller, sandbox_id, generation))?;
-    Ok(format!("cma-claim-{}", &digest[..48]))
 }
 
 #[cfg(test)]
