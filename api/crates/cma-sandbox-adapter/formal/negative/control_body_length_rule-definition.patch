@@ -3,5 +3,5 @@
 @@ -5,3 +5,3 @@
  pub open spec fn control_body_length_rule(length: Option<u64>, limit: usize, allowed: bool) -> bool {
 -    allowed <==> length is None || length->Some_0 as int <= limit as int
-+    allowed <==> length is None || length->Some_0 as int < limit as int
++    allowed <==> length is None || (length->Some_0 as int) < limit as int
  }
