@@ -4445,3 +4445,8 @@ items = ["hosted_acp_inbound", "hosted_acp_inbound_policy"]
 check = "exports"
 text = "Size original ACP ingress and classify admitted frame and prompt routes."
 items = ["hosted_acp_ingress", "hosted_acp_ingress_policy"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Keep the original retained JSON reservation through each borrowed RPC view."
+items = ["hosted_retained_json"]

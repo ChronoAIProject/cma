@@ -33,3 +33,12 @@ pub fn retained_json_nodes(nodes: usize) -> Option<usize> {
 pub fn retained_json_shareable(legacy: bool) -> bool {
     !legacy
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_json_visible_rule(selected, root, field, null, result)))]
+pub fn retained_json_visible<'a, T>(selected: bool, root: &'a T, field: Option<&'a T>, null: &'a T) -> &'a T {
+    if selected {
+        field.unwrap_or(null)
+    } else {
+        root
+    }
+}

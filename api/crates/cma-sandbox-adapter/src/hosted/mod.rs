@@ -231,3 +231,5 @@ pub mod acp_inbound_policy;
 
 pub mod acp_ingress;
 pub mod acp_ingress_policy;
+
+pub mod retained_json;

@@ -40,4 +40,8 @@ pub open spec fn retained_json_sharing_rule(legacy: bool, result: bool) -> bool 
     result <==> !legacy
 }
 
+pub open spec fn retained_json_visible_rule<T>(selected: bool, root: &T, field: Option<&T>, null: &T, result: &T) -> bool {
+    result == if selected { if field is Some { field->Some_0 } else { null } } else { root }
+}
+
 }

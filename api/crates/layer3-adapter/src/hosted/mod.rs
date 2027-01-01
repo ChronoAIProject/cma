@@ -125,6 +125,7 @@ pub(crate) use provider_transport::NativeHttpObservation;
 mod released_selection_tests;
 #[path = "reply_bridge.rs"]
 mod reply;
+#[path = "retained_json_caller.rs"]
 mod retained_json;
 #[path = "runtime_decode_bridge.rs"]
 mod runtime_decode;

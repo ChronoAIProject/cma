@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_json_policy.rs
++++ b/src/hosted/retained_json_policy.rs
+@@ -39,3 +39,3 @@
+     if selected {
+-        field.unwrap_or(null)
++        root
+     } else {
