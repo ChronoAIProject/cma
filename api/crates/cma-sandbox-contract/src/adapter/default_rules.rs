@@ -70,3 +70,9 @@ pub fn inspection_route(
         InspectionRoute::Observation
     }
 }
+
+// Rule — Return the exact offered native census port or the original refusal for absence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_census_port_rule(port, result)))]
+pub fn native_census_port<T>(port: Option<T>) -> Result<T, &'static str> {
+    port.ok_or("native Sandbox census is unavailable")
+}

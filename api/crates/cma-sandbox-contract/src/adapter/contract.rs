@@ -117,15 +117,14 @@ pub trait SandboxAdapter<F: SandboxAdapterTypes>: Send + Sync {
     }
     /// Native Claims, Sandboxes, Pods and PVCs of any generation still attributed
     /// to these Sandboxes; unsupported without a native authority.
-    // formal: blocked — Forward census only to the actual original pool port. | Provider census and asynchronous dispatch | Carry the original input set and return the original missing-port refusal. | adapter_defaults::optional_pool_port_preserves_the_original_census
+    // formal: core — Forward census only to the selected original pool port. | Asynchronous provider census | Pass the same Sandbox IDs and return the provider result. | adapter::default_rules::native_census_port
     async fn native_sandbox_census(
         &self,
         sandbox_ids: &std::collections::BTreeSet<String>,
     ) -> Result<Vec<String>> {
-        match self.native_pools() {
-            Some(pools) => F::native_sandbox_census(pools, sandbox_ids).await,
-            None => Err(unsupported("native Sandbox census is unavailable")),
-        }
+        let pools = super::default_rules::native_census_port(self.native_pools())
+            .map_err(unsupported)?;
+        F::native_sandbox_census(pools, sandbox_ids).await
     }
     /// Resolve pool authority from the durable home before claim recovery or cleanup.
     // formal: no decision — Forward the original optional native pool port.

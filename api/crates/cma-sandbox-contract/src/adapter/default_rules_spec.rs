@@ -43,4 +43,12 @@ pub open spec fn inspection_route_rule(
     }
 }
 
+
+pub open spec fn native_census_port_rule<T>(port: Option<T>, result: Result<T, &'static str>) -> bool {
+    match port {
+        Some(port) => result matches Ok(selected) && selected == port,
+        None => result matches Err(message) && message@ == "native Sandbox census is unavailable"@,
+    }
+}
+
 }
