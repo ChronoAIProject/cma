@@ -22,6 +22,9 @@ use kube::{
     Api,
 };
 use std::sync::Arc;
+#[cfg(feature = "test-support")]
+use fixture_teardown::{TeardownFixture, TeardownWait};
+#[cfg(not(feature = "test-support"))]
 use teardown::TeardownFixture;
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
@@ -301,35 +304,19 @@ mod teardown {
 }
 
 #[cfg(feature = "test-support")]
-mod teardown {
+mod fixture_teardown {
     use super::*;
 
-    type TeardownWait = Pin<Box<dyn Future<Output = ()> + Send>>;
+    pub(super) type TeardownWait = Pin<Box<dyn Future<Output = ()> + Send>>;
 
     #[derive(Default)]
     pub(super) struct TeardownFixture {
-        wait: Option<Box<dyn FnOnce() -> Option<TeardownWait> + Send>>,
+        pub(super) wait: Option<Box<dyn FnOnce() -> Option<TeardownWait> + Send>>,
     }
 
     /// Preserve request-stream admission for the original transport fixture.
     pub const REQUEST_STREAM_ADMISSION: RuntimeStreamAdmission =
         RuntimeStreamAdmission(RuntimeStreamKind::Request);
-
-    impl RuntimeStream {
-        // formal: no decision — Retain an optional deferred wait for the original teardown fixture.
-        pub fn with_teardown_wait<F>(
-            mut self,
-            wait: impl FnOnce() -> Option<F> + Send + 'static,
-        ) -> Self
-        where
-            F: Future<Output = ()> + Send + 'static,
-        {
-            self.teardown_fixture.wait = Some(Box::new(move || {
-                wait().map(|future| Box::pin(future) as TeardownWait)
-            }));
-            self
-        }
-    }
 
     impl TeardownFixture {
         // formal: blocked — Preserve the original fixture's drop-time barrier and release order. | Tokio runtime and Kubernetes owner | Wait before closing the pipe, abort and join the driver before releasing the slot. | ephemeral_open_holds_physical_slot_until_stream_teardown_completes
@@ -366,7 +353,24 @@ mod teardown {
 }
 
 #[cfg(feature = "test-support")]
-pub use teardown::REQUEST_STREAM_ADMISSION;
+impl RuntimeStream {
+    // formal: no decision — Retain an optional deferred wait for the original teardown fixture.
+    pub fn with_teardown_wait<F>(
+        mut self,
+        wait: impl FnOnce() -> Option<F> + Send + 'static,
+    ) -> Self
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        self.teardown_fixture.wait = Some(Box::new(move || {
+            wait().map(|future| Box::pin(future) as TeardownWait)
+        }));
+        self
+    }
+}
+
+#[cfg(feature = "test-support")]
+pub use fixture_teardown::REQUEST_STREAM_ADMISSION;
 
 // formal: blocked — Release the original pipe and task before its teardown guard. | Tokio runtime and Kubernetes owner | Hold the physical slot through join when a runtime is available. | ephemeral_open_holds_physical_slot_until_stream_teardown_completes
 fn finish_stream(
