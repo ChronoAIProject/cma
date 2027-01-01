@@ -303,7 +303,10 @@ async fn one_bad_title_anywhere_refuses_a_history_of_more_than_one_page() {
         }
         assert_eq!((titles_only, read), (expected, log.len()), "{bad:?}");
 
-        let (answer, _) = compare(&legacy(), &agent, &claim, Ok(log)).await;
+        // The claim has read the third entry too, and a log has no gap.
+        let mut stored = vec![title(3, "Old", "generated", EARLIER)];
+        stored.extend(log);
+        let (answer, _) = compare(&legacy(), &agent, &claim, Ok(stored)).await;
         assert_eq!(answer.unwrap(), expected, "{bad:?}");
     }
 }
