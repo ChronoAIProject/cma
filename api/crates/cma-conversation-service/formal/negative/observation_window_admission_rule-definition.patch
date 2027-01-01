@@ -1,0 +1,7 @@
+--- a/src/observation_cache_admission_rules_spec.rs
++++ b/src/observation_cache_admission_rules_spec.rs
+@@ -42,3 +42,3 @@
+             || (live == Some(true) && ready == Some(false)),
+-        ObservationOutputAdmission::InspectLease => bytes <= limit && live is None,
++        ObservationOutputAdmission::InspectLease => live is None,
+         ObservationOutputAdmission::InspectStore => bytes <= limit && live == Some(true) && ready is None,

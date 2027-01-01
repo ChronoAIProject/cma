@@ -1,6 +1,9 @@
 //! Immutable output evidence shares the source cache and per-Agent load lock.
 //! A cache hit supplies data only; callers still perform their own release fence.
 use super::*;
+use crate::observation_cache_admission_rules::{
+    observation_memo_admission, observation_window_admission, ObservationOutputAdmission,
+};
 use layer2_core::sandbox::{store::SandboxStoreError, Agent};
 
 type OutputGeneration = (Vec<u8>, uuid::Uuid);
@@ -140,15 +143,25 @@ impl ObservationOutput for OutputFlight<'_> {
     fn previous_window(&self) -> Option<Arc<layer2_core::sandbox::store::AgentResponseLogWindow>> {
         self.service.cache.lock().unwrap().get(&self.previous)
     }
+    // formal: core — Encode the original window, then sample custody only within the cache bound. | observation_cache_admission_rules::observation_window_admission
     fn remember_window(&self, window: layer2_core::sandbox::store::AgentResponseLogWindow) {
         let Ok(bytes) = serde_json::to_vec(&window) else {
             return;
         };
-        if bytes.len() <= MAX_PAGE_BYTES && self.authority.current() && self.service.store.ready() {
+        let weight = bytes.len();
+        let checked = observation_window_admission(weight, MAX_PAGE_BYTES, None, None);
+        let live =
+            (checked == ObservationOutputAdmission::InspectLease).then(|| self.authority.current());
+        let checked = observation_window_admission(weight, MAX_PAGE_BYTES, live, None);
+        let ready = (checked == ObservationOutputAdmission::InspectStore)
+            .then(|| self.service.store.ready());
+        if observation_window_admission(weight, MAX_PAGE_BYTES, live, ready)
+            == ObservationOutputAdmission::Insert
+        {
             self.service.cache.lock().unwrap().insert(
                 self.previous.clone(),
                 Arc::new(window),
-                bytes.len(),
+                weight,
             );
         }
     }
@@ -160,14 +173,23 @@ impl ObservationOutput for OutputFlight<'_> {
             .get_erased(&self.key(coordinate))
     }
 
+    // formal: core — Sample custody before encoding once and insert only within the cache bound. | observation_cache_admission_rules::observation_memo_admission
     fn insert_encoded(&self, coordinate: &[u8], encode: ObservationMemoEncode<'_>) {
-        if !observation_reads_ready(self.authority.current(), || self.service.store.ready()) {
+        let live = self.authority.current();
+        let checked = observation_memo_admission(live, None, None, MAX_PAGE_BYTES);
+        let ready = (checked == ObservationOutputAdmission::InspectStore)
+            .then(|| self.service.store.ready());
+        if observation_memo_admission(live, ready, None, MAX_PAGE_BYTES)
+            != ObservationOutputAdmission::Encode
+        {
             return;
         }
         let Some((value, bytes)) = encode(MAX_PAGE_BYTES) else {
             return;
         };
-        if bytes <= MAX_PAGE_BYTES {
+        if observation_memo_admission(live, ready, Some(bytes), MAX_PAGE_BYTES)
+            == ObservationOutputAdmission::Insert
+        {
             self.service
                 .cache
                 .lock()

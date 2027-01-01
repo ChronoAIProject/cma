@@ -30,4 +30,39 @@ pub open spec fn observation_page_admission_rule(
     }
 }
 
+pub open spec fn observation_window_admission_rule(
+    bytes: usize,
+    limit: usize,
+    live: Option<bool>,
+    ready: Option<bool>,
+    result: ObservationOutputAdmission,
+) -> bool {
+    match result {
+        ObservationOutputAdmission::Skip => bytes > limit || live == Some(false)
+            || (live == Some(true) && ready == Some(false)),
+        ObservationOutputAdmission::InspectLease => bytes <= limit && live is None,
+        ObservationOutputAdmission::InspectStore => bytes <= limit && live == Some(true) && ready is None,
+        ObservationOutputAdmission::Encode => false,
+        ObservationOutputAdmission::Insert => bytes <= limit && live == Some(true) && ready == Some(true),
+    }
+}
+
+pub open spec fn observation_memo_admission_rule(
+    live: bool,
+    ready: Option<bool>,
+    bytes: Option<usize>,
+    limit: usize,
+    result: ObservationOutputAdmission,
+) -> bool {
+    match result {
+        ObservationOutputAdmission::Skip => !live || ready == Some(false)
+            || (ready == Some(true) && (bytes matches Some(n) && n > limit)),
+        ObservationOutputAdmission::InspectLease => false,
+        ObservationOutputAdmission::InspectStore => live && ready is None,
+        ObservationOutputAdmission::Encode => live && ready == Some(true) && bytes is None,
+        ObservationOutputAdmission::Insert => live && ready == Some(true)
+            && (bytes matches Some(n) && n <= limit),
+    }
+}
+
 }

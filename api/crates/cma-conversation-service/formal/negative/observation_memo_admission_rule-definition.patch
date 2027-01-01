@@ -1,0 +1,7 @@
+--- a/src/observation_cache_admission_rules_spec.rs
++++ b/src/observation_cache_admission_rules_spec.rs
+@@ -63,3 +63,3 @@
+         ObservationOutputAdmission::Insert => live && ready == Some(true)
+-            && (bytes matches Some(n) && n <= limit),
++            && bytes is Some,
+     }
