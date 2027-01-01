@@ -325,7 +325,7 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Error;
 use tokio_tungstenite::tungstenite::Message;
 
-#[path = "acp_ingress_socket.rs"]
+#[path = "acp_ingress_socket_caller.rs"]
 mod socket;
 pub(super) use socket::{
     admitted, legacy, BridgeSink, BridgeSocket, BridgeSource, IncomingFrame, OwnedSocket,

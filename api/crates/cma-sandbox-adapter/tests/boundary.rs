@@ -1205,3 +1205,6 @@ mod acp_split_policy;
 
 #[path = "boundary/context_refresh_mode.rs"]
 mod context_refresh_mode;
+
+#[path = "boundary/acp_socket_policy.rs"]
+mod acp_socket_policy;

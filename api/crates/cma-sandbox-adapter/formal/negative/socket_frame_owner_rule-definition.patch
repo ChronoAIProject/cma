@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_socket_policy_spec.rs
++++ b/src/hosted/acp_socket_policy_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn socket_frame_owner_rule(owned: bool, allowed: bool) -> bool {
+-    allowed <==> owned
++    allowed ==> owned
+ }

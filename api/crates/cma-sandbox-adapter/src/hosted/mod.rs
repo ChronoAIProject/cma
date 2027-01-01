@@ -216,3 +216,6 @@ pub mod acp_ingress_split;
 pub mod acp_split_policy;
 
 pub mod acp_context_refresh_mode;
+
+pub mod acp_ingress_socket;
+pub mod acp_socket_policy;

@@ -26,10 +26,7 @@ impl SplitTransport for BridgeSocket {
 
     // formal: no decision — Borrow the actual policy only from the admitted socket.
     fn policy(&self) -> Option<&Self::Policy> {
-        match self {
-            Self::Legacy(_) => None,
-            Self::Admitted { policy, .. } => Some(policy),
-        }
+        self.0.policy()
     }
 
     // formal: blocked — Admit the complete original split allocation before constructing its halves. | Ingress admission | Reserve the exact original layout and retain its receipt. | hosted::acp::ingress::socket::split::tests::isolated_split_backing_remains_charged_until_both_halves_are_freed

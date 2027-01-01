@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_socket_policy_spec.rs
++++ b/src/hosted/acp_socket_policy_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn socket_outgoing_route_rule(admitted: bool, charged: bool, owned: Option<bool>, allowed: bool) -> bool {
+-    allowed <==> (!admitted && !charged) || (admitted && charged && owned == Some(true))
++    allowed ==> (!admitted && !charged) || (admitted && charged && owned == Some(true))
+ }

@@ -4438,3 +4438,8 @@ items = ["hosted_acp_split", "hosted_acp_split_policy"]
 check = "exports"
 text = "Retain the original context refresh mode request and actual native goal veto."
 items = ["hosted_context_refresh_mode"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain the original admitted socket and frame custody."
+items = ["hosted_acp_socket", "hosted_acp_socket_policy"]

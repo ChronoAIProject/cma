@@ -312,3 +312,5 @@ pub use hosted::{subscriptions_binding as hosted_subscription_binding, subscript
 pub use hosted::{acp_ingress_split as hosted_acp_split, acp_split_policy as hosted_acp_split_policy};
 
 pub use hosted::acp_context_refresh_mode as hosted_context_refresh_mode;
+
+pub use hosted::{acp_ingress_socket as hosted_acp_socket, acp_socket_policy as hosted_acp_socket_policy};
