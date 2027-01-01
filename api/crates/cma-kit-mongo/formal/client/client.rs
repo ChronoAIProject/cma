@@ -19,6 +19,7 @@ include!("index_inventory_client.rs");
 include!("migration_client.rs");
 include!("point_read_client.rs");
 include!("retry_session_client.rs");
+include!("record_version_client.rs");
 
 verus! {
     pub fn check_reported_driver_code(input: DriverCodeSource) {

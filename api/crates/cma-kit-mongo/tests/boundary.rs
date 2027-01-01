@@ -26,6 +26,8 @@ use std::time::Duration;
 
 #[path = "boundary/backfill.rs"]
 mod backfill;
+#[path = "boundary/bson_values.rs"]
+mod bson_values;
 #[path = "boundary/diagnostic_totals.rs"]
 mod diagnostic_totals;
 #[path = "boundary/explain_plan.rs"]

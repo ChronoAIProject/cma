@@ -1,4 +1,7 @@
-pub use bson_values::rules::{finish_record_serialization, record_serialization_result};
+pub use bson_values::rules::{
+    finish_record_serialization, record_serialization_result, record_version, record_version_rule,
+    stored_record, stored_record_rule, RecordRefusal, StoredRecordVersion,
+};
 pub use explain_plan::rules::{
     direction_allowed, field_allowed, index_name_matches, label_allowed, leaf_verified, stage_kind,
 };
