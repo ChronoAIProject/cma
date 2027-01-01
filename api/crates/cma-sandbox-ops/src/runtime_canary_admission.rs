@@ -73,3 +73,33 @@ where
     let prepared = prepare(request, fresh)?;
     write(prepared).await
 }
+
+// formal: blocked — Refuse an opening request outside the enabled policy scope before the store write. | lifecycle Store | retained_policy_open | lifecycle_validation::canary_configure_preserves_closed_before_write
+pub async fn configure_runtime_canary<Revision, Error, Write>(
+    open: bool,
+    scope_enabled: bool,
+    write: impl FnOnce(bool) -> Write,
+) -> Result<Option<Revision>, Error>
+where
+    Write: Future<Output = Result<Revision, Error>>,
+{
+    if !crate::retained_control_rules::retained_policy_open(open, scope_enabled) {
+        return Ok(None);
+    }
+    write(open).await.map(Some)
+}
+
+// formal: blocked — Read fresh release eligibility before the original request is decoded and written. | configured catalog projection and lifecycle Store | runtime_canary_release | lifecycle_validation::canary_grant_reads_then_prepares_then_writes
+pub async fn grant_runtime_canary<Request, Fresh, Prepared, Grant, Error, Write>(
+    request: Request,
+    fresh_release: impl FnOnce(&Request) -> Option<Fresh>,
+    prepare: impl FnOnce(Request, Option<Fresh>) -> Result<Prepared, Error>,
+    write: impl FnOnce(Prepared) -> Write,
+) -> Result<Grant, Error>
+where
+    Write: Future<Output = Result<Grant, Error>>,
+{
+    let fresh = fresh_release(&request);
+    let prepared = prepare(request, fresh)?;
+    write(prepared).await
+}

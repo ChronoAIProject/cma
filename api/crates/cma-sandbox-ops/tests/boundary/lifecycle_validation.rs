@@ -2354,3 +2354,86 @@ async fn canary_redemption_reads_then_validates_then_writes() {
         assert_eq!(calls.into_inner(), order);
     }
 }
+
+#[tokio::test]
+async fn canary_configure_preserves_closed_before_write() {
+    use cma_sandbox_ops::runtime_canary_admission::configure_runtime_canary;
+    use std::cell::Cell;
+    use std::future::ready;
+
+    for (open, enabled, written, expected, call) in [
+        (true, false, Ok(5), Ok(None), None),
+        (false, false, Ok(5), Ok(Some(5)), Some(false)),
+        (true, true, Ok(7), Ok(Some(7)), Some(true)),
+        (false, true, Err("store"), Err("store"), Some(false)),
+    ] {
+        let observed = Cell::new(None);
+        let actual = configure_runtime_canary(open, enabled, |open| {
+            assert_eq!(observed.replace(Some(open)), None);
+            ready(written)
+        })
+        .await;
+        assert_eq!(actual, expected);
+        assert_eq!(observed.get(), call);
+    }
+}
+
+#[tokio::test]
+async fn canary_grant_reads_then_prepares_then_writes() {
+    use cma_sandbox_ops::runtime_canary_admission::grant_runtime_canary;
+    use std::cell::RefCell;
+    use std::future::ready;
+
+    for (fresh, valid, written, expected, order) in [
+        (
+            Some("exact release"),
+            false,
+            Ok("grant"),
+            Err("invalid"),
+            &["fresh", "prepare"][..],
+        ),
+        (
+            Some("exact release"),
+            true,
+            Ok("grant"),
+            Ok("grant"),
+            &["fresh", "prepare", "write"][..],
+        ),
+        (
+            None,
+            true,
+            Ok("replayed"),
+            Ok("replayed"),
+            &["fresh", "prepare", "write"][..],
+        ),
+    ] {
+        let request = ("owner", "release", 7, "original expiry");
+        let calls = RefCell::new(Vec::new());
+        let result = grant_runtime_canary(
+            request,
+            |observed| {
+                assert_eq!(*observed, request);
+                calls.borrow_mut().push("fresh");
+                fresh
+            },
+            |received, selected| {
+                assert_eq!(received, request);
+                assert_eq!(selected, fresh);
+                calls.borrow_mut().push("prepare");
+                if valid {
+                    Ok((received, selected))
+                } else {
+                    Err("invalid")
+                }
+            },
+            |prepared| {
+                assert_eq!(prepared, (request, fresh));
+                calls.borrow_mut().push("write");
+                ready(written)
+            },
+        )
+        .await;
+        assert_eq!(result, expected);
+        assert_eq!(calls.into_inner(), order);
+    }
+}

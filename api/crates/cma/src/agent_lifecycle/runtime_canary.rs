@@ -6,7 +6,8 @@ use crate::store::runtime_canary::{
     PrepareCanaryGrant, PreparedCanaryRedemption, RevokeCanaryGrant,
 };
 use cma_sandbox_ops::runtime_canary_admission::{
-    dispatch_runtime_canary, fresh_runtime_canary, redeem_runtime_canary,
+    configure_runtime_canary, dispatch_runtime_canary, fresh_runtime_canary, grant_runtime_canary,
+    redeem_runtime_canary,
 };
 use cma_sandbox_ops::runtime_canary_admission_rules::{
     RuntimeCanaryDesktop, RuntimeCanaryLane, RuntimeCanaryRedemption,
@@ -43,46 +44,49 @@ impl Canaries {
 
 #[async_trait]
 impl RuntimeCanaryService for Canaries {
+    // formal: blocked — Bind the original canary request and retain the Store receipt. | canary Store and REST request | cma_sandbox_ops::runtime_canary_admission::configure_runtime_canary | lifecycle_validation::canary_configure_preserves_closed_before_write
     async fn configure(
         &self,
         request: CanaryPolicyRequest,
     ) -> Result<CanaryPolicyView, CanaryRefusal> {
-        if !cma_sandbox_ops::retained_control_rules::retained_policy_open(
-            request.open,
-            self.scope.enabled(),
-        ) {
-            return Err(CanaryRefusal::Closed);
-        }
-        let revision = CanaryPolicy::configure(
-            &self.lifecycle.operations.database(),
-            request.expected_revision,
-            request.open,
-            self.catalog_sha256.clone(),
-            self.owner_scope_sha256.clone(),
-        )
-        .await
-        .map_err(refusal)?;
+        let expected_revision = request.expected_revision;
+        let revision =
+            configure_runtime_canary(request.open, self.scope.enabled(), |open| async move {
+                CanaryPolicy::configure(
+                    &self.lifecycle.operations.database(),
+                    expected_revision,
+                    open,
+                    self.catalog_sha256.clone(),
+                    self.owner_scope_sha256.clone(),
+                )
+                .await
+                .map_err(refusal)
+            })
+            .await?
+            .ok_or(CanaryRefusal::Closed)?;
         tracing::info!(parent: None, open = request.open, "runtime canary policy changed");
         Ok(CanaryPolicyView { revision })
     }
 
+    // formal: blocked — Bind the original canary request and retain the Store receipt. | canary Store and REST request | cma_sandbox_ops::runtime_canary_admission::grant_runtime_canary | lifecycle_validation::canary_grant_reads_then_prepares_then_writes
     async fn grant(&self, request: CanaryGrantRequest) -> Result<CanaryGrantView, CanaryRefusal> {
-        let fresh = self
-            .catalog
-            .fresh_release(&self.scope, &request.owner, &request.release_key)
-            .map(|release| FreshCanaryGrant {
-                lane: lane(release.lane),
-                release: release.into(),
-                catalog_sha256: self.catalog_sha256.clone(),
-                owner_scope_sha256: self.owner_scope_sha256.clone(),
-            });
-        let expires = mongodb::bson::DateTime::parse_rfc3339_str(&request.expires_at)
-            .map_err(|_| CanaryRefusal::Invalid)?;
         let store = &self.lifecycle.operations;
-        let grant = store
-            .issue_canary_grant(
-                &store.database(),
-                &PrepareCanaryGrant {
+        let grant = grant_runtime_canary(
+            request,
+            |request| {
+                self.catalog
+                    .fresh_release(&self.scope, &request.owner, &request.release_key)
+                    .map(|release| FreshCanaryGrant {
+                        lane: lane(release.lane),
+                        release: release.into(),
+                        catalog_sha256: self.catalog_sha256.clone(),
+                        owner_scope_sha256: self.owner_scope_sha256.clone(),
+                    })
+            },
+            |request, fresh| {
+                let expires = mongodb::bson::DateTime::parse_rfc3339_str(&request.expires_at)
+                    .map_err(|_| CanaryRefusal::Invalid)?;
+                Ok(PrepareCanaryGrant {
                     owner: request.owner,
                     expected_revision: request.expected_revision,
                     release_key: request.release_key,
@@ -90,10 +94,16 @@ impl RuntimeCanaryService for Canaries {
                     consent_sha256: request.consent_sha256,
                     expires_at: expires,
                     fresh,
-                },
-            )
-            .await
-            .map_err(refusal)?;
+                })
+            },
+            |prepared| async move {
+                store
+                    .issue_canary_grant(&store.database(), &prepared)
+                    .await
+                    .map_err(refusal)
+            },
+        )
+        .await?;
         tracing::info!(parent: None, "runtime canary grant issued");
         Ok(CanaryGrantView {
             grant_id: grant.id,

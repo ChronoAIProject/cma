@@ -5218,6 +5218,8 @@ items = [
     "runtime_canary_admission_rules::runtime_canary_release_index",
     "runtime_canary_admission_rules::runtime_canary_release",
     "runtime_canary_admission",
+    "runtime_canary_admission::configure_runtime_canary",
+    "runtime_canary_admission::grant_runtime_canary",
     "runtime_canary_admission::dispatch_runtime_canary",
     "runtime_canary_admission_rules::runtime_canary_dispatch",
     "runtime_canary_admission_rules::RuntimeCanaryRedemption",
