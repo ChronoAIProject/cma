@@ -1,4 +1,4 @@
-use cma_operation_runner::receiver::{ReceiverAcknowledgement, ReceiverIdentity, ReceiverQuiescence, WorkerReceiverAuthority};
+use cma_operation_runner::receiver::{CachedReceiver, ReceiverAcknowledgement, ReceiverIdentity, ReceiverQuiescence, WorkerReceiverAuthority};
 use cma_runtime_wire::owner_protocol::OWNER_PROTOCOL_VERSION;
 use cma_operation_runner::fenced_timeout::{image_recovery::ImageRecoveryFailure, Confirmed, PhaseBError, RollbackCause};
 use cma_operation_runner::receiver::{receiver_quiescence_frame, receiver_resource_frame, ProviderEntry, ReceiverClaim, ReceiverRollbackPlan};
@@ -17,10 +17,46 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     receiver_authority_live, receiver_authority_window, ReceiverAuthorityObservation, receiver_window_evidence,
     confirmed_receiver_target, receiver_renewed_window, receiver_renewed_deadline,
     pinned_provider_placement, PinnedProviderPlacement, confirmed_receiver_send,
+    cached_receiver_slot, cached_receiver_return,
 };
 use vstd::prelude::*;
 
 verus! {
+pub fn check_cached_receiver_slot_rule(
+    scope_epoch: u64, parent: &str, candidate: &str, requested: CachedReceiver<'_>,
+    cached: CachedReceiver<'_>, remaining: Option<u128>,
+) {
+    let pending = cached_receiver_slot(requested.epoch, "parent", "parent", CachedReceiver { ..requested }, CachedReceiver { ..requested }, None);
+    let at_floor = cached_receiver_slot(requested.epoch, "parent", "parent", CachedReceiver { ..requested }, CachedReceiver { ..requested }, Some(250_000_000));
+    let over_floor = cached_receiver_slot(requested.epoch, "parent", "parent", CachedReceiver { ..requested }, CachedReceiver { ..requested }, Some(250_000_001));
+    let foreign_parent = cached_receiver_slot(requested.epoch, "parent", "different-parent", CachedReceiver { ..requested }, CachedReceiver { ..requested }, Some(250_000_001));
+    assert(pending is ReadClock && at_floor is Refuse && over_floor is Take && foreign_parent is Refuse); // checks cached_receiver_slot_rule with receiver_acquisition::check_cached_receiver_slot_rule in receiver_placement::cached_receiver_rechecks_claim_placement_and_lease
+    let ghost exact = parent@ == candidate@ && requested.epoch == scope_epoch
+        && (requested.member@, requested.epoch, requested.sandbox@, requested.generation,
+            requested.identity.runtime@, requested.identity.boot@, requested.identity.home@)
+        == (cached.member@, cached.epoch, cached.sandbox@, cached.generation,
+            cached.identity.runtime@, cached.identity.boot@, cached.identity.home@);
+    let route = cached_receiver_slot(scope_epoch, parent, candidate, requested, cached, remaining);
+    assert(route is ReadClock <==> exact && remaining is None);
+    assert(route is Take <==> exact && remaining is Some && remaining.unwrap() > 250_000_000);
+    assert(route is Refuse <==> !exact || remaining is Some && remaining.unwrap() <= 250_000_000);
+}
+
+pub fn check_cached_receiver_return_rule(confirmed: Confirmed<()>, placed: Option<bool>, remaining: Option<u128>) {
+    let applied = cached_receiver_return(Confirmed::Applied(()), None, None);
+    let replayed = cached_receiver_return(Confirmed::Replayed(()), Some(true), Some(1));
+    let stale = cached_receiver_return(Confirmed::StaleFence, Some(true), Some(1));
+    let unplaced = cached_receiver_return(Confirmed::Applied(()), Some(false), Some(1));
+    let expired = cached_receiver_return(Confirmed::Applied(()), Some(true), Some(0));
+    assert(applied is CheckPlacement && replayed is Return && stale is Refuse && unplaced is Refuse && expired is Refuse); // checks cached_receiver_return_rule with receiver_acquisition::check_cached_receiver_return_rule in receiver_placement::cached_receiver_rechecks_claim_placement_and_lease
+    let route = cached_receiver_return(confirmed, placed, remaining);
+    let ghost published = confirmed is Applied || confirmed is Replayed;
+    assert(route is CheckPlacement <==> published && placed is None);
+    assert(route is ReadClock <==> published && placed == Some(true) && remaining is None);
+    assert(route is Return <==> published && placed == Some(true) && remaining is Some && remaining.unwrap() > 0);
+    assert(route is Refuse <==> !published || placed == Some(false) || (placed == Some(true) && remaining == Some(0)));
+}
+
 pub fn check_confirmed_receiver_send_rule(
     pinned: &str, requested: &str, placed: Option<bool>, remaining: Option<u128>,
 ) {

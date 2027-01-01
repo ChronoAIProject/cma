@@ -1,0 +1,9 @@
+--- a/src/worker/receiver_acquisition_rules.rs
++++ b/src/worker/receiver_acquisition_rules.rs
+@@ -132,5 +132,5 @@
+         (None, _) => CachedReceiverReturn::CheckPlacement,
+         (Some(true), None) => CachedReceiverReturn::ReadClock,
+-        (Some(true), Some(remaining)) if receiver_window_live(remaining) => {
++        (Some(_), Some(remaining)) if receiver_window_live(remaining) => {
+             CachedReceiverReturn::Return
+         }

@@ -6,10 +6,11 @@ use cma_operation_runner::{
         Confirmed, PhaseBError, RollbackCause,
     },
     receiver::{
-        advance_receiver_server_time, provider_startup_window_required, receiver_operation_renews,
+        advance_receiver_server_time, cached_receiver_has_headroom, cached_receiver_matches,
+        provider_startup_window_required, receiver_operation_renews,
         receiver_scope_identity_matches, receiver_send_action, receiver_window_live,
         renewed_receiver_matches, worker_claim_matches, worker_receiver_authorizes,
-        worker_receiver_token, worker_unbound_create_authorizes, ProviderEntry,
+        worker_receiver_token, worker_unbound_create_authorizes, CachedReceiver, ProviderEntry,
         ReceiverAcknowledgement, ReceiverClaim, ReceiverClaimPurpose, ReceiverGrantWindow,
         ReceiverIdentity, ReceiverQuiescence, ReceiverRollbackPlan, ReceiverSendAction,
         ReceiverSendObservation, RetainedReceiver, TakeoverTarget, WorkerReceiverAuthority,
@@ -77,6 +78,63 @@ pub fn confirmed_receiver_send(
     match remaining {
         None => ReceiverSendAction::ReadLease,
         Some(remaining) => receiver_send_action(ReceiverSendObservation::Lease { remaining }),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum CachedReceiverSlot {
+    Refuse,
+    ReadClock,
+    Take,
+}
+
+// Rule — Take the exact cached receiver only when its remaining lease exceeds the headroom floor.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures cached_receiver_slot_rule(scope_epoch, parent, candidate, requested, cached, remaining, route)))]
+pub fn cached_receiver_slot(
+    scope_epoch: u64,
+    parent: &str,
+    candidate: &str,
+    requested: CachedReceiver<'_>,
+    cached: CachedReceiver<'_>,
+    remaining: Option<u128>,
+) -> CachedReceiverSlot {
+    if !cached_receiver_matches(scope_epoch, parent, candidate, requested, cached) {
+        return CachedReceiverSlot::Refuse;
+    }
+    match remaining {
+        None => CachedReceiverSlot::ReadClock,
+        Some(remaining) if cached_receiver_has_headroom(remaining) => CachedReceiverSlot::Take,
+        Some(_) => CachedReceiverSlot::Refuse,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum CachedReceiverReturn {
+    Refuse,
+    CheckPlacement,
+    ReadClock,
+    Return,
+}
+
+// Rule — Returning the taken receiver requires published custody, live placement and a live lease.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures cached_receiver_return_rule(confirmed, placed, remaining, route)))]
+pub fn cached_receiver_return(
+    confirmed: Confirmed<()>,
+    placed: Option<bool>,
+    remaining: Option<u128>,
+) -> CachedReceiverReturn {
+    if reclaimed_receiver(confirmed).is_none() {
+        return CachedReceiverReturn::Refuse;
+    }
+    match (placed, remaining) {
+        (None, _) => CachedReceiverReturn::CheckPlacement,
+        (Some(true), None) => CachedReceiverReturn::ReadClock,
+        (Some(true), Some(remaining)) if receiver_window_live(remaining) => {
+            CachedReceiverReturn::Return
+        }
+        _ => CachedReceiverReturn::Refuse,
     }
 }
 

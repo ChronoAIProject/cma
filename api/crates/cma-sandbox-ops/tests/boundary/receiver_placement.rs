@@ -272,6 +272,27 @@ async fn cached_receiver_rechecks_claim_placement_and_lease() {
         assert_eq!(slot.lock().unwrap().as_ref().unwrap().handle, expected);
     }
 
+    let valid_until = Instant::now() + Duration::from_nanos(250_000_001);
+    *slot.lock().unwrap() = Some(Receiver {
+        handle: expected,
+        valid_until,
+    });
+    let returned = take_initial_receiver(
+        &slot,
+        request(expected),
+        observe,
+        async { Ok::<_, &'static str>(Confirmed::Applied(())) },
+        || true,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        (returned.handle, returned.valid_until),
+        (expected, valid_until)
+    );
+    assert!(slot.lock().unwrap().is_none());
+
     for (claim, placed, elapsed, checked_placement, accepted) in [
         (
             Ok(Confirmed::StaleFence),

@@ -1,0 +1,9 @@
+--- a/src/worker/receiver_acquisition_rules.rs
++++ b/src/worker/receiver_acquisition_rules.rs
+@@ -105,5 +105,5 @@
+     match remaining {
+         None => CachedReceiverSlot::ReadClock,
+-        Some(remaining) if cached_receiver_has_headroom(remaining) => CachedReceiverSlot::Take,
++        Some(remaining) if cached_receiver_has_headroom(remaining) || remaining == 250_000_000 => CachedReceiverSlot::Take,
+         Some(_) => CachedReceiverSlot::Refuse,
+     }

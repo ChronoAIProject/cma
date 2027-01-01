@@ -1,4 +1,4 @@
-use cma_operation_runner::receiver::{checked_worker_receiver, renewed_receiver_identity_result, revive_operation_renewal_result, worker_claim_scope_result};
+use cma_operation_runner::receiver::{cached_receiver_result, checked_worker_receiver, renewed_receiver_identity_result, revive_operation_renewal_result, worker_claim_scope_result};
 use cma_runtime_wire::owner_protocol::sandbox_owner_token_result;
 use cma_sandbox_domain::lease::lease_facts;
 use cma_sandbox_domain::placement::bucket_assignment_result;
@@ -25,6 +25,31 @@ pub open spec fn confirmed_receiver_send_rule(
     &&& (action is ReadLease <==> same && placed_now && remaining is None)
     &&& (action is Dispatch <==> same && placed_now && live)
     &&& (action is Refuse <==> !same || placed == Some(false) || (placed_now && remaining == Some(0)))
+}
+
+pub open spec fn cached_receiver_slot_rule(
+    scope_epoch: u64, parent: &str, candidate: &str,
+    requested: CachedReceiver<'_>, cached: CachedReceiver<'_>, remaining: Option<u128>,
+    route: CachedReceiverSlot,
+) -> bool {
+    let exact = cached_receiver_result(scope_epoch, parent, candidate, requested, cached, true);
+    let sufficient = remaining is Some && remaining.unwrap() >= 250_000_001;
+    &&& (route is Take <==> exact && sufficient)
+    &&& (route is ReadClock <==> exact && remaining is None)
+    &&& (route is Refuse <==> !exact || (remaining is Some && !sufficient))
+}
+
+pub open spec fn cached_receiver_return_rule(
+    confirmed: Confirmed<()>, placed: Option<bool>, remaining: Option<u128>,
+    route: CachedReceiverReturn,
+) -> bool {
+    let published = confirmed is Applied || confirmed is Replayed;
+    let live = remaining is Some && remaining.unwrap() > 0;
+    &&& (route is CheckPlacement <==> published && placed is None)
+    &&& (route is ReadClock <==> published && placed == Some(true) && remaining is None)
+    &&& (route is Return <==> published && placed == Some(true) && live)
+    &&& (route is Refuse <==> !published || placed == Some(false)
+        || (placed == Some(true) && remaining == Some(0)))
 }
 
 pub open spec fn receiver_candidate_parent_rule(candidate: &str, parent: &str, accepted: bool) -> bool {
