@@ -19,6 +19,7 @@ pub(super) fn open_agent_notices() -> AdapterError {
 }
 
 /// Validate the retained request, then refuse without any reconnect fallback.
+// formal: core — Validate the exact original request before the fixed unsupported result. | cma_runtime_wire::agent_capacity_recovery::CapacityRecoveryRequest::validate
 pub(super) fn capacity_recovery<F: SandboxAdapterTypes>(
     request: &CapacityRecoveryRequest,
     updates: mpsc::Sender<ConversationUpdate>,

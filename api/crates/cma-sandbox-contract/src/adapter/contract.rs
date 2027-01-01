@@ -72,12 +72,14 @@ pub trait SandboxAdapter<F: SandboxAdapterTypes>: Send + Sync {
     fn desktop_ownership(&self, _: &RuntimeHandle) -> Option<&dyn DesktopOwnedRuntime> {
         None
     }
+    // formal: blocked — Forward the original exact desktop challenge. | Desktop receiver transport | Use the actual optional port and original runtime handle. | adapter_defaults::desktop_absence_keeps_the_original_refusal
     async fn desktop_ownership_challenge(
         &self,
         handle: &RuntimeHandle,
     ) -> Result<DesktopOwnershipChallenge> {
         challenge(self.desktop_ownership(handle), handle).await
     }
+    // formal: blocked — Forward the original owner and challenge through the selected desktop port. | Desktop receiver transport | Use the actual optional port and original handle, owner and challenge. | adapter_defaults::desktop_absence_keeps_the_original_refusal
     async fn open_desktop_owned(
         &self,
         handle: &RuntimeHandle,
@@ -115,6 +117,7 @@ pub trait SandboxAdapter<F: SandboxAdapterTypes>: Send + Sync {
     }
     /// Native Claims, Sandboxes, Pods and PVCs of any generation still attributed
     /// to these Sandboxes; unsupported without a native authority.
+    // formal: blocked — Forward census only to the actual original pool port. | Provider census and asynchronous dispatch | Carry the original input set and return the original missing-port refusal. | adapter_defaults::optional_pool_port_preserves_the_original_census
     async fn native_sandbox_census(
         &self,
         sandbox_ids: &std::collections::BTreeSet<String>,
@@ -330,6 +333,7 @@ pub trait SandboxAdapter<F: SandboxAdapterTypes>: Send + Sync {
         runtime_inspection::inspect(self, request).await
     }
     /// Optional independent read preparation; default adapters remain serial.
+    // formal: blocked — Defer inspection until the actual original release. | Tokio watch admission and provider inspection | Preserve wait and then inspect order. | adapter_defaults::inspection_refuses_before_consulting_status
     async fn inspect_runtime_after(
         &self,
         request: &RuntimeAdoptionRequest<F>,
@@ -519,6 +523,7 @@ pub trait SandboxAdapter<F: SandboxAdapterTypes>: Send + Sync {
     }
     /// Reattach only a retained native process with independent state/output proof.
     /// No ordinary reconnect, launch, input or settings fallback is permitted.
+    // formal: core — Validate the original recovery request before returning unsupported. | cma_runtime_wire::agent_capacity_recovery::CapacityRecoveryRequest::validate
     async fn reconnect_agent_for_capacity_recovery(
         &self,
         request: &CapacityRecoveryRequest,
@@ -541,6 +546,7 @@ pub trait SandboxAdapter<F: SandboxAdapterTypes>: Send + Sync {
 
     /// Reattach an already admitted native prompt without submitting it again.
     #[allow(clippy::too_many_arguments)]
+    // formal: blocked — Reconnect using the original retained request. | Asynchronous provider reconnect | Forward the original transport and prompt-free reconnect arguments. | adapter_defaults::retained_context_needs_an_operation_sequence
     async fn reconnect_agent_with_prompt(
         &self,
         handle: &RuntimeHandle,

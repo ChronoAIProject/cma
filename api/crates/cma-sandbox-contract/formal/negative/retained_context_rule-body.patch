@@ -1,11 +1,7 @@
 --- a/src/adapter/default_rules.rs
 +++ b/src/adapter/default_rules.rs
-@@ -33,7 +33,7 @@
- // Rule — A retained context reconnect needs the original nonzero operation sequence.
- #[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures retained_context_rule(sequence, admitted)))]
+@@ -35,3 +35,3 @@
  pub fn retained_context_admitted(sequence: u64) -> bool {
 -    sequence != 0
 +    sequence == 0
  }
- 
- 

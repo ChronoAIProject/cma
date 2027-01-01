@@ -20,7 +20,9 @@ use cma_sandbox_contract::{
         SandboxAdapterTypes, SandboxSpec,
     },
     conversation_channel::ConversationChannel,
+    desktop_ownership::{DesktopOwnership, DesktopOwnershipChallenge},
     error::{AdapterError, Result},
+    inspection_admission::InspectionAdmission,
     runtime::RuntimeLifecycle,
 };
 use tokio::sync::mpsc;
@@ -50,11 +52,17 @@ struct Fixture {
     provisioned: AtomicUsize,
     reconnected: AtomicUsize,
     status_reads: AtomicUsize,
+    observation_reads: AtomicUsize,
+    pool: Option<()>,
     observation: Option<RuntimeObservation>,
 }
 
 #[async_trait::async_trait]
 impl SandboxAdapter<FixtureFamily> for Fixture {
+    fn native_pools(&self) -> Option<&()> {
+        self.pool.as_ref()
+    }
+
     fn capabilities(&self) -> AdapterCapabilities {
         AdapterCapabilities::default()
     }
@@ -89,6 +97,7 @@ impl SandboxAdapter<FixtureFamily> for Fixture {
         &self,
         _: &RuntimeAdoptionRequest<FixtureFamily>,
     ) -> Result<Option<RuntimeObservation>> {
+        self.observation_reads.fetch_add(1, Ordering::SeqCst);
         Ok(self.observation.clone())
     }
 
@@ -112,7 +121,8 @@ async fn provision_only_dispatches_the_unfunded_initial_generation() {
     assert_eq!(provision_route(false, 2), ProvisionRoute::LaterGeneration);
     let fixture = Fixture::default();
     let adapter: &dyn SandboxAdapter<FixtureFamily> = &fixture;
-    let mut request = RuntimeProvisionRequest::new(0, SandboxSpec::<FixtureFamily>::default());
+    let mut request =
+        RuntimeProvisionRequest::<FixtureFamily>::new(0, SandboxSpec::<FixtureFamily>::default());
     request.funded_until = Some(42);
     assert_eq!(
         adapter.provision_runtime(&request).await,
@@ -183,6 +193,22 @@ async fn retained_context_needs_an_operation_sequence() {
         matches!(admitted, Err(AdapterError::Unavailable(ref detail)) if detail == "fixture reconnect")
     );
     assert_eq!(fixture.reconnected.load(Ordering::SeqCst), 1);
+    let (updates, _receiver) = mpsc::channel(1);
+    let prompt = adapter
+        .reconnect_agent_with_prompt(
+            &handle,
+            1,
+            &request,
+            PermissionLevel::Guarded,
+            "conversation",
+            None,
+            updates,
+        )
+        .await;
+    assert!(
+        matches!(prompt, Err(AdapterError::Unavailable(ref detail)) if detail == "fixture reconnect")
+    );
+    assert_eq!(fixture.reconnected.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]
@@ -253,7 +279,18 @@ async fn inspection_refuses_before_consulting_status() {
         home_volume: Some(Box::new(home)),
         ..SandboxSpec::<FixtureFamily>::default()
     };
-    let mut request = RuntimeAdoptionRequest::new(5, handle, spec);
+    let mut request = RuntimeAdoptionRequest::<FixtureFamily>::new(5, handle, spec);
+    let (release, admission) = InspectionAdmission::pending();
+    drop(release);
+    assert_eq!(
+        fixture
+            .inspect_runtime_after(&request, &admission)
+            .await
+            .unwrap_err(),
+        AdapterError::Rejected("runtime inspection was not admitted".into()),
+    );
+    assert_eq!(fixture.observation_reads.load(Ordering::SeqCst), 0);
+
     let error = fixture.inspect_runtime(&request).await.unwrap_err();
     assert_eq!(
         error,
@@ -271,4 +308,48 @@ async fn inspection_refuses_before_consulting_status() {
     assert!(inspection.status.is_none());
     assert_eq!(inspection.observation, fixture.observation.unwrap());
     assert_eq!(fixture.status_reads.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn desktop_absence_keeps_the_original_refusal() {
+    let fixture = Fixture::default();
+    let handle = RuntimeHandle("runtime".into());
+    let owner = DesktopOwnership {
+        sandbox_id: "sandbox".into(),
+        session_id: "session".into(),
+        runtime_id: "runtime".into(),
+        boot_id: None,
+        epoch: 1,
+        issued_at_ms: 1,
+        expires_at_ms: 2,
+    };
+    let challenge = DesktopOwnershipChallenge {
+        nonce: "fixture".into(),
+        valid_for_ms: 1,
+    };
+    assert!(matches!(
+        fixture.desktop_ownership_challenge(&handle).await,
+        Err(AdapterError::Unsupported(detail)) if detail == "runtime desktop ownership is unavailable",
+    ));
+    assert!(matches!(
+        fixture.open_desktop_owned(&handle, &owner, &challenge).await,
+        Err(AdapterError::Unsupported(detail)) if detail == "runtime desktop ownership is unavailable",
+    ));
+}
+
+#[tokio::test]
+async fn optional_pool_port_preserves_the_original_census() {
+    let mut fixture = Fixture::default();
+    let ids = BTreeSet::from(["sandbox-b".into(), "sandbox-a".into()]);
+    assert_eq!(
+        fixture.native_sandbox_census(&ids).await,
+        Err(AdapterError::Unsupported(
+            "native Sandbox census is unavailable".into()
+        )),
+    );
+    fixture.pool = Some(());
+    assert_eq!(
+        fixture.native_sandbox_census(&ids).await.unwrap(),
+        ["sandbox-a", "sandbox-b"],
+    );
 }
