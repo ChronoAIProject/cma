@@ -146,6 +146,11 @@ decisions::scan_history_contains	decisions.rs	"#[cfg_attr(verus_keep_ghost, veru
     requires hash_set_inv(history),
     ensures scan_history_contains_rule(history.deep_view(), value@, found),
 ))]"	proved	Contract: scan_history_contains_rule	scan_history_contains_rule	p_rows::check_scan_history	scan-history	proof	cma-ops	orphan_page_checks_precede_every_catalog_write	deciding
+decisions::scan_record_history	decisions.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(
+    requires hash_set_inv(old(history)),
+    ensures scan_record_history_rule(old(history).deep_view(), value@, final(history).deep_view()),
+        hash_set_inv(final(history)),
+))]"	proved	Contract: scan_record_history_rule	scan_record_history_rule	p_rows::check_scan_record_history	scan-record-history	proof	cma-ops	orphan_tokens_bind_to_history_before_catalog_writes	deciding
 decisions::scan_request	decisions.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scan_request_rule(cursor, result)))]	proved	Contract: scan_request_rule	scan_request_rule	p_rows::check_scan_request	scan-request	proof	cma-ops	scanner_refuses_the_page_after_4096_without_reading_it	deciding
 decisions::scan_token_has_control	decisions.rs	#[cfg_attr(verus_keep_ghost, verus_spec(control => ensures scan_token_text_rule(token, control)))]	proved	Contract: scan_token_text_rule	scan_token_text_rule	p_rows::check_scan_token	scan-token-text	proof	cma-ops	orphan_tokens_bind_to_history_before_catalog_writes	deciding
 decisions::start_admission	decisions.rs	#[cfg_attr(verus_keep_ghost, verus_spec(cursor => ensures start_admission_rule(entries@, cursor)))]	proved	Contract: start_admission_rule	start_admission_rule	p_rows::check_start_admission	admission-start	proof	cma-ops	orphan_page_checks_precede_every_catalog_write	deciding
