@@ -959,3 +959,117 @@ async fn lane_retarget_writes_only_the_selected_active_default() {
     );
     db.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable loopback replica set"]
+async fn withdrawn_candidate_drain_keeps_the_exact_target_and_fence() {
+    use cma_pools::{
+        drain_withdrawn_native_candidate, encode_pool_op_lease, warm_pool::pool_shard_id,
+        PoolCandidateDrainError,
+    };
+
+    let (client, db) = replica_database(&["warm_pool_targets_v2"]).await;
+    let targets = cma_kit_mongo::majority_collection::<Document>(&db, "warm_pool_targets_v2");
+    let mut lease = PoolOpLease::successor(
+        None,
+        "op-withdrawal".into(),
+        PoolOpKind::PrepareCandidate,
+        "member-a".into(),
+        100,
+    )
+    .unwrap();
+    lease.op_fence = 7;
+    let raw_lease = encode_pool_op_lease(&lease).unwrap();
+    let target = |id: &str, status: &str, replicas: i64, fence: i64| {
+        doc! {
+            "_id": id,
+            "shard_id": i64::from(pool_shard_id(id)),
+            "lane_machine": false,
+            "mode": "lane_default",
+            "image": "runtime-a",
+            "status": status,
+            "target_replicas": replicas,
+            "active_claims": 0_i64,
+            "release_seq": 4_i64,
+            "isolation_profile_sha256": "0".repeat(64),
+            "op_lease": raw_lease.clone(),
+            "last_op_fence": fence,
+            "revision": 11_i64,
+            "updated_at_ms": 120_i64,
+            "unrelated": "keep",
+        }
+    };
+    let active = target("pool-a", "active", 3, 6);
+    let preparing = target("pool-b", "preparing", 4, 9);
+    let draining = target("pool-c", "draining", 0, 16);
+    let mut malformed = target("pool-d", "active", 4, 10);
+    malformed.insert("configuration", true);
+    targets
+        .insert_many([
+            active.clone(),
+            preparing.clone(),
+            draining.clone(),
+            malformed.clone(),
+        ])
+        .await
+        .unwrap();
+
+    let mut tx = client.start_session().await.unwrap();
+    tx.start_transaction().await.unwrap();
+    assert!(matches!(
+        drain_withdrawn_native_candidate::<Document, Document>(&targets, &mut tx, "pool-d", 170)
+            .await,
+        Err(PoolCandidateDrainError::Invalid("configuration")),
+    ));
+    for id in ["missing", "pool-c", "pool-a"] {
+        drain_withdrawn_native_candidate::<Document, Document>(&targets, &mut tx, id, 170)
+            .await
+            .unwrap();
+    }
+    let expected = |mut row: Document, fence: i64| {
+        row.insert("status", "draining");
+        row.insert("target_replicas", 0_i64);
+        row.insert("retire_eligible_after_ms", 170_i64);
+        row.insert("op_lease", Bson::Null);
+        row.insert("last_op_fence", fence);
+        row.insert("revision", 12_i64);
+        row.insert("updated_at_ms", 170_i64);
+        row
+    };
+    assert_eq!(
+        targets
+            .find_one(doc! {"_id": "pool-a"})
+            .session(&mut tx)
+            .await
+            .unwrap(),
+        Some(expected(active.clone(), 7)),
+    );
+    tx.abort_transaction().await.unwrap();
+    assert_eq!(
+        targets.find_one(doc! {"_id": "pool-a"}).await.unwrap(),
+        Some(active)
+    );
+
+    tx.start_transaction().await.unwrap();
+    drain_withdrawn_native_candidate::<Document, Document>(&targets, &mut tx, "pool-c", 170)
+        .await
+        .unwrap();
+    drain_withdrawn_native_candidate::<Document, Document>(&targets, &mut tx, "pool-b", 170)
+        .await
+        .unwrap();
+    tx.commit_transaction().await.unwrap();
+    assert_eq!(
+        targets.find_one(doc! {"_id": "pool-b"}).await.unwrap(),
+        Some(expected(preparing, 9)),
+    );
+    assert_eq!(
+        targets.find_one(doc! {"_id": "pool-c"}).await.unwrap(),
+        Some(draining)
+    );
+    assert_eq!(
+        targets.find_one(doc! {"_id": "pool-d"}).await.unwrap(),
+        Some(malformed)
+    );
+    assert_eq!(targets.count_documents(doc! {}).await.unwrap(), 4);
+    db.drop().await.unwrap();
+}

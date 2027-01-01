@@ -1,9 +1,7 @@
 //! Lane release bootstrap seeding, candidate abort, default retargeting, and shard-scoped queries.
 
 use cma_am_mongo_primitives::guarded::{transition_with_fence, TransitionOutcome};
-use cma_pools::reconcile_pool_policy::{
-    plan_candidate_withdrawal, plan_withdrawn_candidate_drain, CandidateWithdrawal,
-};
+use cma_pools::reconcile_pool_policy::{plan_candidate_withdrawal, CandidateWithdrawal};
 use cma_pools::{
     claim_cleanup_policy::pool_write_matched,
     lane_default::retarget_request_valid,
@@ -11,10 +9,10 @@ use cma_pools::{
     WritablePoolShape,
 };
 use futures_util::TryStreamExt as _;
-use layer2_core::warm_pool::{
-    LaneRelease, WarmPoolLane, WarmPoolStatus, LANE_RELEASE_ACTIVE_STATUS,
+use layer2_core::warm_pool::{LaneRelease, WarmPoolLane, LANE_RELEASE_ACTIVE_STATUS};
+use layer3_adapter::agent_sandbox::{
+    NativePoolBinding, NativePoolConfiguration, NativePoolPodPolicy, NativePoolSpec,
 };
-use layer3_adapter::agent_sandbox::{NativePoolConfiguration, NativePoolPodPolicy, NativePoolSpec};
 use mongodb::bson::{doc, Bson};
 
 use super::{
@@ -84,7 +82,7 @@ impl MongoWarmPoolV2Store {
         .await
     }
 
-    // formal: blocked — Withdraw one staged candidate and start draining its pool. | mongodb::ClientSession | cma_pools::reconcile_pool_policy::plan_candidate_withdrawal and plan_withdrawn_candidate_drain decide. | store::warm_pools_v2::tests::release_admin_txn_tests::a_candidate_is_withdrawn_only_at_its_own_release_sequence
+    // formal: blocked — Withdraw one staged candidate and start draining its pool. | mongodb::ClientSession | plan_candidate_withdrawal chooses the lane write and drain_withdrawn_native_candidate carries the same target and session through the drain. | store::warm_pools_v2::tests::release_admin_txn_tests::a_candidate_is_withdrawn_only_at_its_own_release_sequence
     async fn tx_abort_lane_candidate_inner(
         &self,
         lane: WarmPoolLane,
@@ -166,45 +164,19 @@ impl MongoWarmPoolV2Store {
                     }
                 }
 
-                if let Some(cand_raw) = self
-                    .targets
-                    .find_one(doc! { "_id": candidate_pool_id })
-                    .session(&mut *tx)
-                    .await?
-                {
-                    let cand_doc = decode_target(&cand_raw)?;
-                    if let Some((from, last_op_fence)) = plan_withdrawn_candidate_drain(
-                        cand_doc.target.status,
-                        cand_doc
-                            .target
-                            .op_lease
-                            .as_ref()
-                            .map(|lease| lease.op_fence),
-                        cand_doc.last_op_fence,
-                    ) {
-                        let _ = self
-                            .targets
-                            .update_one(
-                                doc! {
-                                    "_id": candidate_pool_id,
-                                    "status": from.as_str(),
-                                },
-                                doc! {
-                                    "$set": {
-                                        "status": WarmPoolStatus::Draining.as_str(),
-                                        "target_replicas": 0_i64,
-                                        "retire_eligible_after_ms": now_ms,
-                                        "op_lease": Bson::Null,
-                                        "last_op_fence": signed_u64(last_op_fence, "last_op_fence")?,
-                                        "updated_at_ms": now_ms,
-                                    },
-                                    "$inc": { "revision": 1_i64 },
-                                },
-                            )
-                            .session(&mut *tx)
-                            .await?;
+                cma_pools::drain_withdrawn_native_candidate::<
+                    NativePoolConfiguration,
+                    NativePoolBinding,
+                >(&self.targets, tx, candidate_pool_id, now_ms)
+                .await
+                .map_err(|error| match error {
+                    cma_pools::PoolCandidateDrainError::Mongo(error) => {
+                        WarmPoolV2StoreError::Mongo(error)
                     }
-                }
+                    cma_pools::PoolCandidateDrainError::Invalid(field) => {
+                        WarmPoolV2StoreError::Invalid(field)
+                    }
+                })?;
                 Ok(true)
             })
         })

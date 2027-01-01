@@ -80,6 +80,7 @@ pub use pools_store::admin_receipt::{
 pub use pools_store::admin_receipt_policy::{
     pool_admin_receipt_expires_at, pool_admin_receipt_selection, AdminPoolWriteKind,
 };
+pub use pools_store::candidate_drain::{drain_withdrawn_native_candidate, PoolCandidateDrainError};
 pub use pools_store::lane_bootstrap::{bootstrap_native_lane_releases, PoolLaneBootstrapError};
 pub use pools_store::lane_bootstrap_policy::plan_lane_bootstrap;
 pub use pools_store::lane_release_bson::{

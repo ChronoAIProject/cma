@@ -1,0 +1,5 @@
+{
+  "package": "cma-pools",
+  "binary": "replica",
+  "test": "withdrawn_candidate_drain_keeps_the_exact_target_and_fence"
+}
