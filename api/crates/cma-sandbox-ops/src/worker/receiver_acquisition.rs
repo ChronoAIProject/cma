@@ -3,9 +3,12 @@
 use std::{future::Future, time::Duration};
 
 use cma_operation_runner::{
-    fenced_timeout::{Confirmed, OperationContext, RollbackCause},
+    fenced_timeout::{
+        image_recovery::ImageRecoveryFailure, Confirmed, OperationContext, PhaseBError,
+        RollbackCause,
+    },
     receiver::{
-        provider_startup_window_ms, receiver_grant_plan, receiver_window_live,
+        provider_entry, provider_startup_window_ms, receiver_grant_plan, receiver_window_live,
         DisplacedClaimAction, ProviderEntry, ReceiverGrantPlan, ReceiverGrantRefresh,
         ReceiverGrantStep, ReceiverGrantWindow, ReceiverRollbackPlan, WorkerLeaseAcquisition,
         WorkerReclaim,
@@ -26,9 +29,10 @@ use super::receiver_acquisition_rules::{
     operation_grant_readback, provider_entry_outcome, provider_preparation, receiver_claim_gate,
     receiver_grant_clock_window, receiver_initial_renewal, receiver_operation_support,
     receiver_provider_window, receiver_refresh_progress, receiver_rollback_entry,
-    reclaimed_receiver, refreshed_grant_readback, ObservedProviderEntry, OperationGrantRenewal,
-    ProviderPreparation, ReceiverClaimGate, ReceiverOperationAdmission, ReceiverRefreshProgress,
-    ReceiverRollbackEntry, RefreshedGrantReadback,
+    reclaimed_receiver, refreshed_grant_readback, stopped_provider_observation,
+    stopped_provider_window, ObservedProviderEntry, OperationGrantRenewal, ProviderPreparation,
+    ReceiverClaimGate, ReceiverOperationAdmission, ReceiverRefreshProgress, ReceiverRollbackEntry,
+    RefreshedGrantReadback,
 };
 
 // formal: blocked — Wake immediately for retained placement or after the selected release finishes. | Store release future and discovery notification | displaced_claim_action | receiver_placement::displacement_finishes_release_before_waking_discovery
@@ -264,6 +268,28 @@ pub fn current_provider_window(until: Instant, placement: impl FnOnce() -> bool)
         0
     };
     receiver_provider_window(placed, remaining_ns)
+}
+
+// formal: blocked — Read the selected stopped source and the placement deadline only when replay requests it. | provider probe future and routing snapshot | stopped_provider_window, stopped_provider_observation, provider_entry, provider_entry_outcome | receiver_placement::stopped_source_precedes_replay_and_preserves_provider_refusals
+pub async fn qualify_provider_entry<Proof, Delay, Wake, Stopped>(
+    provider_until: Option<Instant>,
+    unpublished: bool,
+    replayed: bool,
+    probe: impl FnOnce(Instant) -> Stopped,
+    replay_deadline: impl FnOnce() -> Option<Instant>,
+) -> Result<ObservedProviderEntry<Instant, Proof>, ImageRecoveryFailure>
+where
+    Stopped: Future<Output = Result<Option<Proof>, PhaseBError<Delay, Wake>>>,
+{
+    let stopped = match stopped_provider_window(provider_until, unpublished) {
+        Some(until) => match stopped_provider_observation(probe(until).await)? {
+            Some(proof) => proof.map(|proof| (until, proof)),
+            None => return Ok(ObservedProviderEntry::Refuse),
+        },
+        None => None,
+    };
+    let entry = provider_entry(stopped, unpublished, provider_until, replayed);
+    Ok(observe_provider_entry(entry, replay_deadline))
 }
 
 // formal: blocked — Read the clock for a deadline or read placement for a replay according to the selected entry. | Tokio Instant and routing observation | provider_entry, provider_entry_outcome | receiver_placement::provider_entry_reads_only_its_selected_deadline

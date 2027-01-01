@@ -1402,3 +1402,124 @@ fn receiver_admission_observes_only_an_eligible_provider() {
         "unavailable"
     )));
 }
+
+#[tokio::test(start_paused = true)]
+async fn stopped_source_precedes_replay_and_preserves_provider_refusals() {
+    use cma_operation_runner::fenced_timeout::{image_recovery::ImageRecoveryFailure, PhaseBError};
+    use cma_sandbox_ops::worker::{
+        receiver_acquisition::qualify_provider_entry,
+        receiver_acquisition_rules::ObservedProviderEntry as Entry,
+    };
+    use std::{cell::RefCell, future::ready, time::Duration};
+    use tokio::time::Instant;
+
+    let start = Instant::now();
+    let original = start + Duration::from_secs(2);
+    let replay = start + Duration::from_secs(3);
+    let cases = [
+        (
+            Some(original),
+            false,
+            true,
+            Ok(Some(37)),
+            Ok(Entry::Enter {
+                deadline: original,
+                stopped: Some(37),
+            }),
+            &["probe"][..],
+        ),
+        (
+            Some(original),
+            false,
+            true,
+            Ok(None),
+            Ok(Entry::Enter {
+                deadline: replay,
+                stopped: None,
+            }),
+            &["probe", "replay"][..],
+        ),
+        (
+            Some(original),
+            false,
+            true,
+            Err(PhaseBError::CustodyLost),
+            Ok(Entry::Refuse),
+            &["probe"][..],
+        ),
+        (
+            Some(original),
+            false,
+            true,
+            Err(PhaseBError::RetainedRuntimeUnverified),
+            Err(ImageRecoveryFailure::RetainedRuntimeUnverified),
+            &["probe"][..],
+        ),
+        (
+            Some(original),
+            false,
+            true,
+            Err(PhaseBError::Fatal),
+            Err(ImageRecoveryFailure::ProviderFinalityMissing),
+            &["probe"][..],
+        ),
+        (
+            Some(original),
+            true,
+            false,
+            Ok(None),
+            Ok(Entry::Enter {
+                deadline: original,
+                stopped: None,
+            }),
+            &[][..],
+        ),
+        (
+            Some(start),
+            false,
+            false,
+            Ok(Some(37)),
+            Ok(Entry::Refuse),
+            &["probe"][..],
+        ),
+        (
+            None,
+            false,
+            true,
+            Ok(None),
+            Ok(Entry::Enter {
+                deadline: replay,
+                stopped: None,
+            }),
+            &["replay"][..],
+        ),
+        (
+            None,
+            false,
+            false,
+            Ok(None),
+            Ok(Entry::ChallengeReceiver),
+            &[][..],
+        ),
+    ];
+    for (until, unpublished, replayed, stopped, expected, order) in cases {
+        let calls = RefCell::new(Vec::new());
+        let observed = qualify_provider_entry::<_, (), (), _>(
+            until,
+            unpublished,
+            replayed,
+            |deadline| {
+                calls.borrow_mut().push("probe");
+                assert_eq!(Some(deadline), until);
+                ready(stopped)
+            },
+            || {
+                calls.borrow_mut().push("replay");
+                Some(replay)
+            },
+        )
+        .await;
+        assert_eq!(observed, expected);
+        assert_eq!(calls.into_inner(), order);
+    }
+}

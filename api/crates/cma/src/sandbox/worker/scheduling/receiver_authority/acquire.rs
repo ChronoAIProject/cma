@@ -1,6 +1,6 @@
 use cma_operation_runner::fenced_timeout::image_recovery::ImageRecoveryFailure;
 use cma_operation_runner::receiver::{
-    advance_receiver_server_time, provider_entry, receiver_rollback_plan, worker_lease_acquisition,
+    advance_receiver_server_time, receiver_rollback_plan, worker_lease_acquisition,
     ReceiverRollbackPlan,
 };
 use layer2_core::agent_ownership::WorkScope;
@@ -9,14 +9,13 @@ use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandbox
 use cma_sandbox_ops::receiver_incarnation::resolve_receiver_server_clock;
 use cma_sandbox_ops::worker::receiver_acquisition::{
     acquire_receiver_grant, acquire_worker_lease, confirm_placed_receiver, current_provider_window,
-    enter_receiver_rollback, observe_provider_entry, observe_receiver_operation_support,
-    prepare_provider_entry, reclaim_receiver, reread_receiver_rollback, settle_displaced_receiver,
+    enter_receiver_rollback, observe_receiver_operation_support, prepare_provider_entry,
+    qualify_provider_entry, reclaim_receiver, reread_receiver_rollback, settle_displaced_receiver,
     ReceiverGrantPorts,
 };
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
-    bound_receiver_witness, receiver_qualification_displaced, stopped_provider_observation,
-    stopped_provider_window, undispatched_create_witness, ObservedProviderEntry,
-    OperationGrantRenewal, ReceiverRollbackEntry,
+    bound_receiver_witness, receiver_qualification_displaced, undispatched_create_witness,
+    ObservedProviderEntry, OperationGrantRenewal, ReceiverRollbackEntry,
 };
 use cma_sandbox_ops::worker::receiver_placement_observation::{
     observe_displaced_claim, receiver_candidate_in_scope, receiver_grant_placement_matches,
@@ -182,7 +181,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         qualified
     }
 
-    // formal: blocked — Supply the original phase, provider, placement and custody calls to the receiver driver. | MongoSandboxStore and DispatchRouting | prepare_provider_entry, acquire_receiver_grant, receiver_grant_plan | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::mixed_version_pause_rollback
+    // formal: blocked — Supply the original phase, provider, placement and custody calls to the receiver driver. | MongoSandboxStore and DispatchRouting | prepare_provider_entry, qualify_provider_entry, acquire_receiver_grant, receiver_grant_plan | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::mixed_version_pause_rollback
     async fn qualify_claimed_operation(
         &self,
         routing: &DispatchRouting,
@@ -253,37 +252,33 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         else {
             return Ok(None);
         };
-        let stopped = if let Some(until) = stopped_provider_window(provider_until, unpublished) {
-            let current =
-                || current_provider_window(until, || placement_accepts(routing, candidate));
-            match stopped_provider_observation(
-                self.effects.prove_stopped_source(claim, &current).await,
-            ) {
-                Ok(Some(proof)) => proof.map(|proof| (until, proof)),
-                Ok(None) => return Ok(None),
-                Err(ImageRecoveryFailure::RetainedRuntimeUnverified) => {
-                    return Err(SandboxStoreError::RetainedRuntimeUnverified);
-                }
-                Err(ImageRecoveryFailure::ProviderFinalityMissing) => {
-                    return Err(SandboxStoreError::Unavailable(
-                        "retained provider evidence could not be qualified".into(),
-                    ));
-                }
-            }
-        } else {
-            None
-        };
-        let provider = provider_entry(
-            stopped,
-            unpublished,
+        let observed = qualify_provider_entry(
             provider_until,
+            unpublished,
             provider_replay.is_some(),
-        );
-        let observed = observe_provider_entry(provider, || {
-            routing
-                .snapshot(Instant::now())
-                .map(|view| view.valid_until())
-        });
+            |until| {
+                let claim = &*claim;
+                async move {
+                    let current =
+                        || current_provider_window(until, || placement_accepts(routing, candidate));
+                    self.effects.prove_stopped_source(claim, &current).await
+                }
+            },
+            || {
+                routing
+                    .snapshot(Instant::now())
+                    .map(|view| view.valid_until())
+            },
+        )
+        .await
+        .map_err(|error| match error {
+            ImageRecoveryFailure::RetainedRuntimeUnverified => {
+                SandboxStoreError::RetainedRuntimeUnverified
+            }
+            ImageRecoveryFailure::ProviderFinalityMissing => SandboxStoreError::Unavailable(
+                "retained provider evidence could not be qualified".into(),
+            ),
+        })?;
         let (enter_before, stopped, entry_witness, initial_receiver) = match observed {
             ObservedProviderEntry::Refuse => return Ok(None),
             ObservedProviderEntry::Enter { deadline, stopped } => (deadline, stopped, None, None),
