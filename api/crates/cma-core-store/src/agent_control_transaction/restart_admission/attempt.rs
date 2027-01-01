@@ -114,7 +114,7 @@ where
         Ok(scope) => scope,
         Err(error) => return ended(unstarted(error)),
     };
-    let admitted = match admit(source, steps, request, scope).await {
+    let admitted = match answer_or_admit(source, steps, request, scope).await {
         Ok(admitted) => admitted,
         Err(error) => {
             let _ = session.abort_guarded().await;
@@ -180,7 +180,7 @@ fn ended(
 
 /// Answer with the stored acceptance of this request, or write a new admission.
 // formal: core — Admit only a request without a stored acceptance. | MongoDB driver and the steps of the application | The Agent and its parents are read before the acceptance. A stored acceptance is answered without a write. | agent_control_transaction::restart_admission::attempt::rules::requested
-async fn admit<S, R>(
+async fn answer_or_admit<S, R>(
     source: (&S, &CoreStore),
     steps: &AdmissionSteps<S, R>,
     request: &AgentRestartRequest,
