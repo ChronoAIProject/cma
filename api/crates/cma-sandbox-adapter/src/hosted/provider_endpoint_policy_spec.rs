@@ -47,15 +47,15 @@ pub open spec fn advertised_proxy_rule(explicit: Option<&str>, bytes: Seq<u8>, r
     match explicit {
         Some(scheme) => {
             let scheme = scheme.spec_bytes();
-            if (scheme.len() == 4 && ascii_http_prefix_rule(scheme, seq![104u8, 116u8, 116u8, 112u8], true))
-                || (scheme.len() == 5 && ascii_http_prefix_rule(scheme, seq![104u8, 116u8, 116u8, 112u8, 115u8], true)) {
+            if (scheme.len() == 4 && ascii_http_prefix_rule(scheme, b"http"@, true))
+                || (scheme.len() == 5 && ascii_http_prefix_rule(scheme, b"https"@, true)) {
                 route == AdvertisedProxy::Explicit
             } else {
                 route == AdvertisedProxy::Refused
             }
         },
-        None => if ascii_http_prefix_rule(bytes, seq![104u8, 116u8, 116u8, 112u8, 58u8], true)
-            || ascii_http_prefix_rule(bytes, seq![104u8, 116u8, 116u8, 112u8, 115u8, 58u8], true) {
+        None => if ascii_http_prefix_rule(bytes, b"http:"@, true)
+            || ascii_http_prefix_rule(bytes, b"https:"@, true) {
             route == AdvertisedProxy::Refused
         } else {
             route == AdvertisedProxy::Relative
