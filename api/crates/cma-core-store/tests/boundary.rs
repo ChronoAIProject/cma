@@ -1831,5 +1831,3 @@ mod retirement_seal;
 mod retirement_terminal_log;
 #[path = "boundary/retirement_writes.rs"]
 mod retirement_writes;
-#[path = "boundary/scripted_server.rs"]
-mod scripted_server;
