@@ -1,0 +1,7 @@
+--- a/src/pools_store/admin_receipt_policy_spec.rs
++++ b/src/pools_store/admin_receipt_policy_spec.rs
+@@ -11,3 +11,3 @@
+     &&& (result is None) <==> (selected is None)
+-    &&& (result matches Some((chosen, previous)) ==> selected == Some(chosen) && previous == disabled)
++    &&& (result matches Some((chosen, previous)) ==> selected == Some(chosen))
+ }

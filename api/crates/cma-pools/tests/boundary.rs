@@ -34,6 +34,8 @@ fn native_pool_reads_keep_status_and_yield_boundaries() {
 }
 
 
+#[path = "cases/admin_receipt.rs"]
+mod admin_receipt;
 #[path = "cases/claim_lease.rs"]
 mod claim_lease;
 #[path = "cases/lane_default.rs"]

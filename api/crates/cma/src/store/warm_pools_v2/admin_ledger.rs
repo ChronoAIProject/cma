@@ -1,10 +1,10 @@
 //! Helpers for 3-state admin idempotency ledger rows stored in `operation_claims`.
 
-use layer2_core::operation_keys::{ingress_payload_digest, DeterministicKeyTree};
-use mongodb::{
-    bson::{doc, spec::BinarySubtype, Binary, Bson, DateTime, Document},
-    ClientSession, Collection,
-};
+use cma_pools::{PoolAdminReceiptError, PoolAdminReceiptInput, PoolAdminSelectedReceipt};
+use layer2_core::operation_keys::ingress_payload_digest;
+#[cfg(test)]
+use mongodb::bson::{doc, spec::BinarySubtype, Binary, Bson, DateTime};
+use mongodb::{bson::Document, ClientSession, Collection};
 
 use super::{
     documents::AdminSettledOutcome, AdminOpSettlementKey, AdminPoolWriteKind,
@@ -12,9 +12,35 @@ use super::{
 };
 use crate::store::schema::DOCUMENT_SCHEMA_VERSION;
 
-pub(super) const ADMIN_OUTCOME_RETENTION_MS: i64 = 86_400_000;
+impl From<PoolAdminReceiptError> for WarmPoolV2StoreError {
+    // formal: no decision — Keep the original driver error or refusal field.
+    fn from(error: PoolAdminReceiptError) -> Self {
+        match error {
+            PoolAdminReceiptError::Mongo(error) => Self::Mongo(error),
+            PoolAdminReceiptError::Invalid(field) => Self::Invalid(field),
+        }
+    }
+}
 
-// formal: blocked — Write the receipt of an accepted operator request. | mongodb::ClientSession | fixed fields; the row of a new selection and of the pool it disables are stored as given | store::warm_pools_v2::tests::release_admin_txn_tests::admin_idempotency_reuses_operation_claims_for_three_state_lifecycle
+// formal: no decision — Forward the original request fields and schema version.
+fn accepted_receipt_input<'a>(
+    id: &'a Document,
+    req: &'a AdminPoolWriteRequest,
+    fingerprint: &'a [u8; 32],
+    payload_digest: &'a str,
+) -> PoolAdminReceiptInput<'a> {
+    PoolAdminReceiptInput {
+        id,
+        schema_version: DOCUMENT_SCHEMA_VERSION,
+        op_id: &req.op_id,
+        fingerprint,
+        payload_digest,
+        pool_id: &req.pool_id,
+        now_ms: req.now_ms,
+    }
+}
+
+// formal: blocked — Encode the provider-specific accepted target and optional disabled pool before inserting the receipt. | mongodb::ClientSession, BSON and serde | cma_pools::pool_admin_receipt_selection chooses whether the disabled row belongs in the receipt and preserves both inputs. | store::warm_pools_v2::tests::release_admin_txn_tests::admin_idempotency_reuses_operation_claims_for_three_state_lifecycle
 pub(super) async fn insert_admin_claim_in_session(
     operation_claims: &Collection<Document>,
     tx: &mut ClientSession,
@@ -25,46 +51,26 @@ pub(super) async fn insert_admin_claim_in_session(
     selected: Option<&super::WarmPoolTargetDoc>,
     disabled: Option<&super::types::DisabledWarmPool>,
 ) -> Result<(), WarmPoolV2StoreError> {
-    let mut claim = accepted_admin_receipt_doc(id_doc, req, fingerprint, digest_hex);
-    if let Some(row) = selected {
-        claim.insert("selected_target", super::documents::encode_target(row)?);
-        if let Some(old) = disabled {
-            claim.insert(
-                "disabled_pool",
-                super::documents::encode_serde(old, "disabled_pool")?,
-            );
-        }
-    }
-    operation_claims.insert_one(claim).session(tx).await?;
-    Ok(())
+    let selection = cma_pools::pool_admin_receipt_selection(selected, disabled)
+        .map(|(target, predecessor)| {
+            Ok::<_, WarmPoolV2StoreError>(PoolAdminSelectedReceipt {
+                target: super::documents::encode_target(target)?,
+                disabled: predecessor
+                    .map(|old| super::documents::encode_serde(old, "disabled_pool"))
+                    .transpose()?,
+            })
+        })
+        .transpose()?;
+    Ok(cma_pools::insert_pool_admin_receipt(
+        operation_claims,
+        tx,
+        accepted_receipt_input(id_doc, req, fingerprint, digest_hex),
+        selection,
+    )
+    .await?)
 }
 
-// formal: no decision — Render the original accepted receipt fields in order.
-fn accepted_admin_receipt_doc(
-    id_doc: &Document,
-    req: &AdminPoolWriteRequest,
-    fingerprint: &[u8; 32],
-    digest_hex: &str,
-) -> Document {
-    doc! {
-        "_id": id_doc.clone(),
-        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        "claim_id": &req.op_id,
-        "fingerprint": Binary {
-            subtype: BinarySubtype::Generic,
-            bytes: fingerprint.to_vec(),
-        },
-        "payload_digest": digest_hex,
-        "outcome": Bson::Null,
-        "recovery_required": false,
-        "expires_at": Bson::Null,
-        "pool_id": &req.pool_id,
-        "admin_state": "accepted",
-        "created_at_ms": req.now_ms,
-    }
-}
-
-// formal: blocked — Store the outcome of an operator request once. | mongodb::ClientSession | the filter takes only a receipt without an outcome, so the first outcome stays | store::warm_pools_v2::tests::release_admin_txn_tests::admin_idempotency_reuses_operation_claims_for_three_state_lifecycle
+// formal: no decision — Forward the actual stored settlement and same session to Pools.
 pub(super) async fn settle_admin_idempotency_in_session(
     operation_claims: &Collection<Document>,
     tx: &mut ClientSession,
@@ -73,46 +79,20 @@ pub(super) async fn settle_admin_idempotency_in_session(
     now_ms: i64,
     superseded_by: Option<&str>,
 ) -> Result<(), WarmPoolV2StoreError> {
-    let id_doc = operation_claim_id(&key.subject, &key.route, &key.idempotency_key);
-    let settled = settled_admin_receipt_doc(outcome, now_ms, superseded_by)?;
-    operation_claims
-        .update_one(
-            doc! { "_id":id_doc, "outcome":Bson::Null },
-            doc! {"$set":settled},
-        )
-        .session(tx)
-        .await?;
-    Ok(())
+    Ok(cma_pools::settle_pool_admin_receipt(
+        operation_claims,
+        tx,
+        key,
+        outcome,
+        now_ms,
+        superseded_by,
+    )
+    .await?)
 }
 
-// formal: blocked — Preserve the storage representation of the settled response and expiry. | serde_json and BSON | The original saturated one-day retention and supplied supersession key are rendered as stored. | store::warm_pools_v2::admin_ledger::tests::settled_receipt_keeps_its_bytes_and_saturated_expiry
-fn settled_admin_receipt_doc(
-    outcome: &AdminSettledOutcome,
-    now_ms: i64,
-    superseded_by: Option<&str>,
-) -> Result<Document, WarmPoolV2StoreError> {
-    let bytes = serde_json::to_vec(outcome)
-        .map_err(|_| WarmPoolV2StoreError::Invalid("settled_outcome_json"))?;
-    let expires_at = DateTime::from_millis(now_ms.saturating_add(ADMIN_OUTCOME_RETENTION_MS));
-    let mut settled = doc! {
-        "outcome": Binary { subtype: BinarySubtype::Generic, bytes },
-        "admin_state":"settled",
-        "expires_at":expires_at,
-    };
-    if let Some(op) = superseded_by {
-        settled.insert("superseded_by", op);
-    }
-    Ok(settled)
-}
-
-// formal: blocked — Name the receipt of a request by its subject, its route and the hash of its key. | sha2 through layer2_core::operation_keys | each of the three names is part of the ID | store::warm_pools_v2::admin_ledger::tests::every_name_of_a_request_is_part_of_its_receipt_id
+// formal: no decision — Preserve all three request identity fields at the Pools boundary.
 pub(super) fn operation_claim_id(subject: &str, route: &str, idempotency_key: &str) -> Document {
-    let scope_key = DeterministicKeyTree::ingress_scope_key(subject, route, idempotency_key);
-    doc! {
-        "subject": subject,
-        "operation": route,
-        "key": scope_key,
-    }
+    cma_pools::pool_admin_receipt_id(subject, route, idempotency_key)
 }
 
 // formal: blocked — Hash the content of an operator request, so that the same key with another content is refused. | serde_json and sha2 | exhaustive match over the kinds; every field of a kind is part of the hash | store::warm_pools_v2::admin_ledger::tests::every_field_of_an_operator_request_changes_its_digest
@@ -189,7 +169,10 @@ mod tests {
         let req = request("pool-1", AdminPoolWriteKind::Reconcile);
         let id = doc! {"subject": "subject", "operation": "route", "key": "scoped-key"};
         let fingerprint = [7_u8; 32];
-        let stored = accepted_admin_receipt_doc(&id, &req, &fingerprint, "digest");
+        let stored = cma_pools::encode_accepted_pool_admin_receipt(
+            accepted_receipt_input(&id, &req, &fingerprint, "digest"),
+            None,
+        );
         let expected = doc! {
             "_id": id,
             "document_schema_version": 1_i64,
@@ -215,7 +198,7 @@ mod tests {
             target_replicas: 3,
             settled_at_ms: 10,
         };
-        let base = settled_admin_receipt_doc(&outcome, 10, None).unwrap();
+        let base = cma_pools::encode_settled_pool_admin_receipt(&outcome, 10, None).unwrap();
         let expected = doc! {
             "outcome": Binary {
                 subtype: BinarySubtype::Generic,
@@ -226,7 +209,9 @@ mod tests {
         };
         assert_eq!(base.to_vec().unwrap(), expected.to_vec().unwrap());
 
-        let stored = settled_admin_receipt_doc(&outcome, i64::MAX - 1, Some("next-op")).unwrap();
+        let stored =
+            cma_pools::encode_settled_pool_admin_receipt(&outcome, i64::MAX - 1, Some("next-op"))
+                .unwrap();
         assert_eq!(
             stored
                 .get_datetime("expires_at")

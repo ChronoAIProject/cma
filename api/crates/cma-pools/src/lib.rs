@@ -71,6 +71,14 @@ pub use pools_store::mutation_permit_policy::{
     mutation_permit_replicas, pending_mutation_permit, plan_mutation_permit_admission,
     MutationPermitAdmission,
 };
+pub use pools_store::admin_receipt::{
+    encode_accepted_pool_admin_receipt, encode_settled_pool_admin_receipt, insert_pool_admin_receipt,
+    pool_admin_receipt_id, settle_pool_admin_receipt, PoolAdminReceiptError, PoolAdminReceiptInput,
+    PoolAdminSelectedReceipt,
+};
+pub use pools_store::admin_receipt_policy::{
+    pool_admin_receipt_expires_at, pool_admin_receipt_selection,
+};
 pub use pools_store::lane_release_bson::{
     decode_pool_lane_release, encode_pool_lane_candidate, encode_pool_lane_release, LaneReleaseDoc,
     PoolLaneReleaseError,

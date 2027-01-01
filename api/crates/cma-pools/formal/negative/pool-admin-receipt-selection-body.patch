@@ -1,0 +1,7 @@
+--- a/src/pools_store/admin_receipt_policy.rs
++++ b/src/pools_store/admin_receipt_policy.rs
+@@ -31,3 +31,3 @@
+     match selected {
+-        Some(target) => Some((target, disabled)),
++        Some(target) => Some((target, None)),
+         None => None,

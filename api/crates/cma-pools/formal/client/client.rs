@@ -25,6 +25,7 @@ use cma_pools::{pool_op_kind_label, pool_op_lease_fences, pool_op_phase_label};
 use cma_pools::{lane_activation_write_matched, plan_lane_activation_selection, LaneActivationSelection};
 use cma_pools::{pool_lane_count, pool_lane_from_label, stored_pool_lane_is_active};
 use cma_pools::{pool_target_durable_fence, pool_target_mode_from_label, pool_target_read_revision, pool_target_status_from_label, pool_target_write_revision};
+use cma_pools::{pool_admin_receipt_expires_at, pool_admin_receipt_selection};
 use cma_pools::warm_pool::PermitAdmission;
 use cma_pools::prepared_ready_health::{health_runner_installed, ready_health_step, ReadyHealthStep};
 use cma_pools::prepared_plan_set::{prepared_lane_config, prepared_machine_config, prepared_release_plan, PreparedPlans};
@@ -93,6 +94,21 @@ use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
+
+pub fn check_pool_admin_receipt_expiry(now: i64) {
+    let normal = pool_admin_receipt_expires_at(10);
+    let earliest = pool_admin_receipt_expires_at(i64::MIN);
+    let overflow = pool_admin_receipt_expires_at(i64::MAX - 1);
+    let actual = pool_admin_receipt_expires_at(now);
+    assert(normal == 86_400_010 && earliest == i64::MIN + 86_400_000 && overflow == i64::MAX && actual >= now); // checks pool_admin_receipt_expiry_rule as pool-admin-receipt-expiry with check_pool_admin_receipt_expiry in admin_receipt::pool_operator_receipts_expire_one_day_after_settlement
+}
+
+pub fn check_pool_admin_receipt_selection() {
+    let nothing = pool_admin_receipt_selection::<u64, u64>(None, Some(4));
+    let chosen = pool_admin_receipt_selection(Some(7u64), Some(4u64));
+    let only = pool_admin_receipt_selection::<u64, u64>(Some(7), None);
+    assert(nothing is None && chosen == Some((7u64, Some(4u64))) && only == Some((7u64, None))); // checks pool_admin_receipt_selection_rule as pool-admin-receipt-selection with check_pool_admin_receipt_selection in admin_receipt::pool_operator_receipts_keep_only_the_actual_selection
+}
 
 pub fn check_pool_target_mode() {
     proof! {

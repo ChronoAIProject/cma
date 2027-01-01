@@ -13,11 +13,9 @@ cma-service-migrations = { path = "../cma-service-migrations" }
 cma-types.workspace = true
 mongodb.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
-
-[dev-dependencies]
-serde_json.workspace = true
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
@@ -1405,6 +1403,21 @@ items = [
     "decode_optional_pool_bson_document", "decode_pool_target", "encode_pool_bson_document",
     "encode_pool_target", "pool_target_durable_fence", "pool_target_mode_from_label",
     "pool_target_read_revision", "pool_target_status_from_label", "pool_target_write_revision",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Store the accepted and settled operator receipts for warm pool changes in the caller's transaction."
+items = [
+    "encode_accepted_pool_admin_receipt", "encode_settled_pool_admin_receipt",
+    "insert_pool_admin_receipt", "pool_admin_receipt_id", "settle_pool_admin_receipt",
+    "pool_admin_receipt_expires_at", "pool_admin_receipt_selection",
+    "PoolAdminReceiptError", "PoolAdminReceiptError::Mongo", "PoolAdminReceiptError::Mongo::0",
+    "PoolAdminReceiptError::Invalid", "PoolAdminReceiptError::Invalid::0",
+    "PoolAdminReceiptInput", "PoolAdminReceiptInput::id", "PoolAdminReceiptInput::schema_version",
+    "PoolAdminReceiptInput::op_id", "PoolAdminReceiptInput::fingerprint",
+    "PoolAdminReceiptInput::payload_digest", "PoolAdminReceiptInput::pool_id", "PoolAdminReceiptInput::now_ms",
+    "PoolAdminSelectedReceipt", "PoolAdminSelectedReceipt::target", "PoolAdminSelectedReceipt::disabled",
 ]
 
 [[package.metadata.cma.does_not]]

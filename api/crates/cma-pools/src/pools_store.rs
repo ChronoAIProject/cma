@@ -5,6 +5,8 @@
 
 use mongodb::Database;
 
+pub(crate) mod admin_receipt;
+pub(crate) mod admin_receipt_policy;
 mod claim_cleanup;
 pub(crate) mod claim_lease;
 pub(crate) mod claim_lease_policy;
