@@ -1,26 +1,26 @@
 use std::collections::BTreeMap;
 
-use crate::provider::ProviderSandboxRequest;
+use super::deployment::{self, DeploymentRef, DeploymentSpecRef};
 #[cfg(test)]
 use crate::provider::ProviderImage;
-use cma_sandbox_adapter::hosted_deployment::{self as deployment, DeploymentRef, DeploymentSpecRef};
-use crate::{
-    AdapterCapabilities, AdapterError, RuntimeContract, RuntimeImage, SandboxSpec,
-    RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION,
+use crate::provider::ProviderSandboxRequest;
+use crate::{AdapterError, RuntimeImage, SandboxSpec};
+use cma_runtime_wire::{
+    capabilities::{AdapterCapabilities, RUNTIME_CONTRACT_LABEL},
+    runtime_contract::RuntimeContract,
+    runtime_versions::RUNTIME_CONTRACT_VERSION,
 };
 
+pub use deployment::CONTROL_PLANE_METADATA;
+pub use deployment::SANDBOX_METADATA;
+pub use deployment::{image_sha256, scoped_model_base_url, ProviderIdentity};
 pub use deployment::{
     MODEL_PROXY_BASE_URL, NYXID_PROXY_BASE_URL, PLACEHOLDER_CREDENTIAL,
     SERVICE_CREDENTIAL_ENVIRONMENT_NAMES,
 };
-pub(crate) use deployment::{image_sha256, scoped_model_base_url, ProviderIdentity};
-#[cfg(test)]
-pub(super) use deployment::SANDBOX_METADATA;
-pub(super) use deployment::CONTROL_PLANE_METADATA;
-#[cfg(test)]
-pub(super) use deployment::{
-    SPEC_FINGERPRINT_METADATA, RUNTIME_GENERATION_METADATA, RUNTIME_IMAGE_METADATA,
-    RUNTIME_CONTRACT_METADATA,
+pub use deployment::{
+    RUNTIME_CONTRACT_METADATA, RUNTIME_GENERATION_METADATA, RUNTIME_IMAGE_METADATA,
+    SPEC_FINGERPRINT_METADATA,
 };
 
 /// Deployment-owned hosted runtime configuration.
@@ -34,6 +34,7 @@ pub struct HostedDeployment {
 }
 
 impl Default for HostedDeployment {
+    // formal: no decision — Construct the original default deployment fields and runtime label.
     fn default() -> Self {
         Self {
             image: RuntimeImage {
@@ -52,7 +53,8 @@ impl Default for HostedDeployment {
 }
 
 impl HostedDeployment {
-    pub(crate) fn render_adoption(
+    // formal: blocked — Retain the original adopted image and reject any conflicting rendered identity. | Provider rendering and typed runtime adoption | Apply the checked optional expected-image decision to the original and rendered images. | hosted::deployment_bridge::tests::adoption_render_preserves_expected_image_identity
+    pub fn render_adoption(
         &self,
         adoption: &crate::RuntimeAdoptionRequest,
         generation: u64,
@@ -74,10 +76,12 @@ impl HostedDeployment {
         Ok(request)
     }
 
+    // formal: core — Admit the actual image and label through Runtime Wire. | cma_runtime_wire::runtime_contract::RuntimeContract::admit
     pub fn contract(&self) -> crate::Result<RuntimeContract> {
         RuntimeContract::admit(&self.image.uri, &self.image.labels).map_err(Into::into)
     }
 
+    // formal: blocked — Return the original admitted capability record or the existing default on refusal. | Runtime Wire admission | Preserve the fixed supported capabilities and default refusal description. | hosted::deployment_bridge::tests::adoption_render_preserves_expected_image_identity
     pub fn capabilities(&self) -> AdapterCapabilities {
         self.contract()
             .map(RuntimeContract::capabilities)
@@ -85,11 +89,13 @@ impl HostedDeployment {
     }
 
     /// Render one provider request without placing any real credential in it.
+    // formal: no decision — Render the exact default generation one.
     pub fn render(&self, spec: &SandboxSpec) -> crate::Result<ProviderSandboxRequest> {
         self.render_runtime(spec, 1)
     }
 
     /// Render one exact non-zero provider runtime generation.
+    // formal: blocked — Admit the actual deployment contract before original provider projection and Home rendering. | Runtime Wire admission and provider rendering | Retain the same field references, original journal policy and Home mount effects. | hosted::deployment_bridge::tests::only_explicit_retained_tool_authority_changes_the_runtime_specification
     pub fn render_runtime(
         &self,
         spec: &SandboxSpec,
@@ -102,7 +108,8 @@ impl HostedDeployment {
             upstream_wire_api: &self.upstream_wire_api,
             platform_base_url: &self.platform_base_url,
             default_timeout_seconds: self.default_timeout_seconds,
-        }.render_runtime(
+        }
+        .render_runtime(
             &DeploymentSpecRef {
                 sandbox_id: &spec.sandbox_id,
                 capacity: &spec.capacity,
@@ -118,25 +125,33 @@ impl HostedDeployment {
                 tool_proxy_url: spec.tool_proxy_url.as_ref(),
             },
             generation,
-            |env| super::deployment_request::apply_retained_journal_policy(spec, env),
-            |request| super::home::render(request, spec),
+            |env| super::deployment_request_binding::apply_retained_journal_policy(spec, env),
+            |request| super::home_mount_bridge::render(request, spec),
         )
     }
 }
 
-pub(crate) fn validate_runtime_image(image: &str) -> crate::Result<()> {
+// formal: blocked — Preserve the existing exact provider observation and error mapping. | Adapter deployment validate_runtime_image and provider error conversion | Forward the same input to the checked original renderer. | hosted::deployment_bridge::tests::provider_fingerprint_has_a_stable_golden_encoding
+pub fn validate_runtime_image(image: &str) -> crate::Result<()> {
     deployment::validate_runtime_image(image).map_err(Into::into)
 }
 
-pub(crate) fn provider_request_fingerprint(request: &ProviderSandboxRequest) -> crate::Result<String> {
+// formal: blocked — Preserve the existing exact provider observation and error mapping. | Adapter deployment provider_request_fingerprint and provider error conversion | Forward the same input to the checked original renderer. | hosted::deployment_bridge::tests::provider_fingerprint_has_a_stable_golden_encoding
+pub fn provider_request_fingerprint(request: &ProviderSandboxRequest) -> crate::Result<String> {
     deployment::provider_request_fingerprint(request).map_err(Into::into)
 }
 
-pub(crate) fn provider_request_identity(request: &ProviderSandboxRequest) -> crate::Result<ProviderIdentity> {
+// formal: blocked — Preserve the existing exact provider observation and error mapping. | Adapter deployment provider_request_identity and provider error conversion | Forward the same input to the checked original renderer. | hosted::deployment_bridge::tests::rendered_runtime_identity_covers_nonzero_generation_image_and_contract
+pub fn provider_request_identity(
+    request: &ProviderSandboxRequest,
+) -> crate::Result<ProviderIdentity> {
     deployment::provider_request_identity(request).map_err(Into::into)
 }
 
-pub(super) fn provider_metadata_identity(metadata: &BTreeMap<String, String>) -> crate::Result<ProviderIdentity> {
+// formal: blocked — Preserve the existing exact provider observation and error mapping. | Adapter deployment provider_metadata_identity and provider error conversion | Forward the same input to the checked original renderer. | hosted::deployment_bridge::tests::rendered_runtime_identity_covers_nonzero_generation_image_and_contract
+pub fn provider_metadata_identity(
+    metadata: &BTreeMap<String, String>,
+) -> crate::Result<ProviderIdentity> {
     deployment::provider_metadata_identity(metadata).map_err(Into::into)
 }
 

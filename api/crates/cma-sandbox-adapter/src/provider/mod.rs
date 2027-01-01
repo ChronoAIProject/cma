@@ -62,3 +62,5 @@ pub mod volume_policy;
 pub mod volumes;
 pub mod reclaimer;
 pub mod reclaimer_refresh;
+
+pub(crate) use model::{ProviderImage, ProviderPersistentVolumeClaim, ProviderSandboxRequest, ProviderVolume};

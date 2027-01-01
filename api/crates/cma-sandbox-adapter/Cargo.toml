@@ -5883,3 +5883,18 @@ items = [
     "create_allocation::create_dispatch_active",
     "create_allocation_rules", "create_allocation_rules::create_finality_identity_matches",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Render the exact deployment configuration and retained Home and startup policy request."
+items = [
+    "RuntimeHandle", "RuntimeHandle::0", "RuntimeImage", "RuntimeImage::uri", "RuntimeImage::labels",
+    "ReleasedRuntime", "ReleasedRuntime::revision", "ReleasedRuntime::agent", "ReleasedRuntime::machine", "ReleasedRuntime::lane_revisions", "ReleasedRuntime::image", "released_image",
+    "SandboxSpec", "RuntimeProvisionRequest", "RuntimeAdoptionRequest",
+    "HostedDeployment", "HostedDeployment::image", "HostedDeployment::upstream_base_url", "HostedDeployment::upstream_wire_api",
+    "HostedDeployment::platform_base_url", "HostedDeployment::default_timeout_seconds", "HostedDeployment::render_adoption", "HostedDeployment::contract", "HostedDeployment::capabilities", "HostedDeployment::render", "HostedDeployment::render_runtime", "HostedDeployment::render_request",
+    "deployment_bridge", "deployment_bridge::HostedDeployment", "deployment_bridge::HostedDeployment::image", "deployment_bridge::HostedDeployment::upstream_base_url", "deployment_bridge::HostedDeployment::upstream_wire_api", "deployment_bridge::HostedDeployment::platform_base_url", "deployment_bridge::HostedDeployment::default_timeout_seconds", "deployment_bridge::HostedDeployment::render_adoption", "deployment_bridge::HostedDeployment::contract", "deployment_bridge::HostedDeployment::capabilities", "deployment_bridge::HostedDeployment::render", "deployment_bridge::HostedDeployment::render_runtime", "deployment_bridge::HostedDeployment::render_request",
+    "deployment_bridge::MODEL_PROXY_BASE_URL", "deployment_bridge::NYXID_PROXY_BASE_URL", "deployment_bridge::PLACEHOLDER_CREDENTIAL", "deployment_bridge::SERVICE_CREDENTIAL_ENVIRONMENT_NAMES", "deployment_bridge::image_sha256", "deployment_bridge::scoped_model_base_url", "deployment_bridge::ProviderIdentity", "deployment_bridge::ProviderIdentity::sandbox_id", "deployment_bridge::ProviderIdentity::generation", "deployment_bridge::ProviderIdentity::image_sha256", "deployment_bridge::ProviderIdentity::runtime_contract", "deployment_bridge::ProviderIdentity::spec_fingerprint", "deployment_bridge::SANDBOX_METADATA", "deployment_bridge::CONTROL_PLANE_METADATA", "deployment_bridge::SPEC_FINGERPRINT_METADATA", "deployment_bridge::RUNTIME_GENERATION_METADATA", "deployment_bridge::RUNTIME_IMAGE_METADATA", "deployment_bridge::RUNTIME_CONTRACT_METADATA", "deployment_bridge::validate_runtime_image", "deployment_bridge::provider_request_fingerprint", "deployment_bridge::provider_request_identity", "deployment_bridge::provider_metadata_identity",
+    "deployment_request_binding", "deployment_request_binding::JOURNAL_RECOVERY", "deployment_request_binding::released_spec", "deployment_request_binding::RetainedPredecessor", "deployment_request_binding::RetainedPredecessor::retained_predecessor_for_digest", "deployment_request_binding::RetainedStartupPolicyRequest", "deployment_request_binding::RetainedStartupPolicyRequest::retained_startup_policy_successor",
+    "home_mount_bridge", "home_mount_bridge::TRANSFER_ROOT",
+]
