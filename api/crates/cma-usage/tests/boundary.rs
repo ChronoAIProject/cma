@@ -3,6 +3,8 @@ mod budget_parent;
 mod completeness_retry_keys;
 mod owner_page_access;
 mod nyxid_response_boundary;
+#[cfg(feature = "reporting")]
+mod export_worker_roster;
 mod report_owner_names;
 use cma_usage::{
     admission::{AdmissionCause, AdmissionRefusal},

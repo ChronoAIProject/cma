@@ -1,0 +1,5 @@
+--- a/src/delivery_worker_rules.rs
++++ b/src/delivery_worker_rules.rs
+@@ -54,1 +54,1 @@
+-        Err(TransportError::Prerequisite) => (StatementDelivery::Prerequisite, None),
++        Err(TransportError::Prerequisite) => (StatementDelivery::Conflict, None),

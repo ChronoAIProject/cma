@@ -2,16 +2,18 @@
 use cma_usage::allocated_transport as contract;
 #[path = "producer_ports.rs"]
 mod nyxid;
-mod worker;
+#[path = "worker_ports.rs"]
+mod worker_ports;
 
-use crate::store::sandbox_usage_export::FrozenUsageEvent;
 pub(crate) use cma_usage::export_transport::UsageTransport;
 #[cfg(test)]
 pub(crate) use contract::MissingRange;
 pub(crate) use contract::{Cursor, Receipt, TransportError};
 #[cfg(test)]
-pub(crate) use worker::SweepCursor;
-pub(crate) use worker::UsageExporter;
+pub(crate) use cma_usage::export_worker::SweepCursor;
+pub(crate) use worker_ports::{configured_exporter, UsageExporter};
+#[cfg(test)]
+pub(crate) use worker_ports::new_exporter;
 
 #[cfg(test)]
 pub(crate) fn http_for_test(

@@ -238,7 +238,7 @@ async fn real_receiver_child() {
         credential_ref: "CMA_SHADOW_DRILL_BEARER".into(),
         client_credentials: None,
     };
-    let exporter = UsageExporter::new(store.clone(), &export_config).unwrap();
+    let exporter = crate::sandbox_usage_export::new_exporter(store.clone(), &export_config).unwrap();
 
     assert!(matches!(
         phase.as_str(),

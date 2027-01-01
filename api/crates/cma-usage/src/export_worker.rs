@@ -1,68 +1,55 @@
-use super::*;
 use crate::{
-    config::UsageExportConfig,
-    store::sandbox_usage_export::{
-        CaptureStore, CompletenessResult, DeliveryAttempt, DeliveryOutcome,
+    allocated_delivery::{DeliveryAttempt, DeliveryOutcome},
+    allocated_delivery_rules::delivery_retained_receipt,
+    allocated_outbox::FrozenUsageEvent,
+    allocated_transport::{self as contract, Cursor, Receipt, TransportError},
+    completeness_delivery::{delivery_disposition, StatementDisposition},
+    completeness_delivery_storage::CompletenessResult,
+    delivery_worker_rules::{
+        audit_cursor_covers, event_delivery, event_lookup, export_namespace_matches,
+        statement_response, EventDelivery, EventLookup,
     },
+    export_store::UsageExportStore,
+    export_transport::UsageTransport,
+    usage_delivery_reconciliation::{self, CursorInspectionError},
 };
-use cma_usage::completeness_delivery::{
-    delivery_disposition, StatementDelivery, StatementDisposition,
-};
-use cma_usage::usage_delivery_reconciliation::{self, CursorInspectionError};
 use std::{sync::Arc, time::Duration};
 
-pub(crate) struct UsageExporter {
-    store: CaptureStore,
+pub struct UsageExporter<Store> {
+    store: Store,
     transport: Arc<dyn UsageTransport>,
     destination: String,
 }
 
 #[derive(Default)]
-pub(crate) struct SweepCursor {
+pub struct SweepCursor {
     events: String,
     completeness: String,
     source: String,
 }
 
-impl UsageExporter {
-    pub(crate) fn from_config(
-        store: &crate::store::MongoSandboxStore,
-        config: Option<&UsageExportConfig>,
-    ) -> Result<Option<Self>, String> {
-        config
-            .map(|config| {
-                let capture = store
-                    .usage_capture_store()
-                    .ok_or("usage export requires capture")?;
-                Self::new(capture, config)
-            })
-            .transpose()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn for_test(
-        store: CaptureStore,
-        destination: String,
-        transport: Arc<dyn UsageTransport>,
-    ) -> Self {
-        Self {
-            store,
-            destination,
-            transport,
-        }
-    }
-    pub(crate) fn new(store: CaptureStore, config: &UsageExportConfig) -> Result<Self, String> {
-        if store.namespace() != config.namespace {
+impl<Store: UsageExportStore> UsageExporter<Store> {
+    // formal: core — Check the capture namespace before preparing the original transport. | delivery_worker_rules::export_namespace_matches
+    pub fn new(
+        store: Store,
+        namespace: &str,
+        prepare: impl FnOnce() -> Result<(Arc<dyn UsageTransport>, String), String>,
+    ) -> Result<Self, String> {
+        if !export_namespace_matches(store.namespace(), namespace) {
             return Err("usage export namespace differs from capture".into());
         }
-        Ok(Self {
-            store,
-            transport: Arc::new(nyxid::from_config(config)?),
-            destination: config.destination(),
-        })
+        let (transport, destination) = prepare()?;
+        Ok(Self { store, transport, destination })
     }
 
-    pub(crate) fn spawn(
+    #[cfg(feature = "test-support")]
+    // formal: no decision — Store the test-supplied handle, transport and destination.
+    pub fn for_test(store: Store, destination: String, transport: Arc<dyn UsageTransport>) -> Self {
+        Self { store, transport, destination }
+    }
+
+    // formal: blocked — Tokio supplies the five-second clock, shutdown watch and worker task around the proved delivery plan. | export_worker_roster::worker_records_producer_refusal_before_stopping
+    pub fn spawn(
         self,
         mut stop: tokio::sync::watch::Receiver<bool>,
     ) -> tokio::task::JoinHandle<()> {
@@ -86,10 +73,11 @@ impl UsageExporter {
         })
     }
 
-    pub(crate) async fn tick(
+    // formal: core — Run the original sweeps and preserve the first event error. | delivery_worker_rules::event_delivery
+    pub async fn tick(
         &self,
         cursor: &mut SweepCursor,
-    ) -> Result<(), layer2_core::sandbox::store::SandboxStoreError> {
+    ) -> Result<(), Store::Error> {
         let result = self.sweep(&mut cursor.events).await;
         if self.store.completeness_enabled() {
             if let Err(error) = self.sweep_completeness_source(&mut cursor.source).await {
@@ -105,10 +93,11 @@ impl UsageExporter {
         result
     }
 
-    pub(crate) async fn sweep(
+    // formal: core — Classify the actual validated receipt and finish custody before stopping on producer refusal. | delivery_worker_rules::event_delivery
+    pub async fn sweep(
         &self,
         after: &mut String,
-    ) -> Result<(), layer2_core::sandbox::store::SandboxStoreError> {
+    ) -> Result<(), Store::Error> {
         if self.store.producer_blocked(&self.destination).await? {
             return Ok(());
         }
@@ -132,29 +121,20 @@ impl UsageExporter {
                 .unwrap_or(Err(TransportError::Unavailable));
             let result = result.and_then(|receipt| {
                 receipt.validate(&attempt.event)?;
-                if attempt
-                    .retained_receipt
-                    .as_ref()
-                    .is_some_and(|old| old != &receipt)
-                {
+                let retained = attempt.retained_receipt.as_ref().map(Receipt::fields);
+                if !delivery_retained_receipt(retained.as_ref(), receipt.fields()) {
                     return Err(TransportError::Conflict);
                 }
                 Ok(receipt)
             });
-            let forbidden = matches!(result, Err(TransportError::Forbidden));
-            let outcome = match result {
-                Ok(receipt) => DeliveryOutcome::Accepted(receipt),
-                Err(TransportError::Forbidden) => DeliveryOutcome::ProducerForbidden,
-                Err(TransportError::Invalid) => DeliveryOutcome::Hold("invalid_contract"),
-                Err(TransportError::Conflict) => DeliveryOutcome::Hold("identity_conflict"),
-                Err(error) => {
-                    let (reason, delay) = match error {
-                        TransportError::Unauthorized => ("producer_unauthorized", None),
-                        TransportError::CursorChanged => ("cursor_changed", None),
-                        TransportError::Prerequisite => ("prerequisite_missing", None),
-                        TransportError::RateLimited(seconds) => ("rate_limited", Some(seconds)),
-                        _ => ("outcome_unknown", None),
-                    };
+            let outcome = match event_delivery(result) {
+                EventDelivery::Accepted(receipt) => DeliveryOutcome::Accepted(receipt),
+                EventDelivery::Hold(reason) => DeliveryOutcome::Hold(reason),
+                EventDelivery::FenceProducerAndStop => {
+                    self.store.finish_delivery(&attempt, DeliveryOutcome::ProducerForbidden).await?;
+                    break;
+                }
+                EventDelivery::Retry { delay, reason } => {
                     let seconds = usage_delivery_reconciliation::retry_seconds(
                         attempt.generation,
                         delay,
@@ -164,17 +144,15 @@ impl UsageExporter {
                 }
             };
             self.store.finish_delivery(&attempt, outcome).await?;
-            if forbidden {
-                break;
-            }
         }
         Ok(())
     }
 
+    // formal: blocked — The async MongoDB store port obtains the next source page and stops on its first work result. | export_worker_roster::worker_records_producer_refusal_before_stopping
     async fn sweep_completeness_source(
         &self,
         after: &mut String,
-    ) -> Result<(), layer2_core::sandbox::store::SandboxStoreError> {
+    ) -> Result<(), Store::Error> {
         let ids = self.store.completeness_source_page(after).await?;
         if ids.is_empty() {
             after.clear();
@@ -189,10 +167,11 @@ impl UsageExporter {
         Ok(())
     }
 
-    pub(crate) async fn sweep_completeness(
+    // formal: core — Pass the actual statement result and provider delay to the proved disposition before finishing. | delivery_worker_rules::statement_response
+    pub async fn sweep_completeness(
         &self,
         after: &mut String,
-    ) -> Result<(), layer2_core::sandbox::store::SandboxStoreError> {
+    ) -> Result<(), Store::Error> {
         if self.store.producer_blocked(&self.destination).await? {
             return Ok(());
         }
@@ -221,17 +200,11 @@ impl UsageExporter {
                 Ok(receipt)
             }
             .await;
-            let delivery = match &result {
-                Ok(_) => StatementDelivery::Accepted,
-                Err(TransportError::Conflict) => StatementDelivery::Conflict,
-                Err(TransportError::Invalid) => StatementDelivery::Invalid,
-                Err(TransportError::Prerequisite) => StatementDelivery::Prerequisite,
-                Err(_) => StatementDelivery::Retry,
-            };
+            let (delivery, retry_after) = statement_response(&result);
             let outcome = match delivery_disposition(delivery) {
                 StatementDisposition::Accept => {
                     let receipt = result
-                        .map_err(|_| layer2_core::sandbox::store::SandboxStoreError::Conflict)?;
+                        .map_err(|_| Store::completeness_conflict())?;
                     CompletenessResult::Accepted(receipt)
                 }
                 StatementDisposition::HoldStatement => CompletenessResult::Hold,
@@ -245,10 +218,7 @@ impl UsageExporter {
                 }
                 StatementDisposition::Retry => CompletenessResult::Retry(usage_delivery_reconciliation::retry_seconds(
                     attempt.generation,
-                    match result {
-                        Err(TransportError::RateLimited(seconds)) => Some(seconds),
-                        _ => None,
-                    },
+                    retry_after,
                     uuid::Uuid::new_v4().as_bytes()[0],
                 )),
             };
@@ -259,14 +229,15 @@ impl UsageExporter {
         Ok(())
     }
 
+    // formal: core — Select direct receipt, audit or submission using the actual lookup and attempt. | delivery_worker_rules::event_lookup
     async fn deliver(&self, attempt: &DeliveryAttempt) -> Result<Receipt, TransportError> {
         let event = &attempt.event;
-        match self.transport.receipt(&event.event_id).await? {
-            Some(receipt) if !attempt.audit => {
+        match event_lookup(attempt.audit, self.transport.receipt(&event.event_id).await) {
+            EventLookup::UseReceipt(receipt) => {
                 receipt.validate(event)?;
                 return Ok(receipt);
             }
-            Some(receipt) => {
+            EventLookup::AuditReceipt(receipt) => {
                 receipt.validate(event)?;
                 let cursor = self
                     .transport
@@ -274,12 +245,13 @@ impl UsageExporter {
                     .await?
                     .ok_or(TransportError::Conflict)?;
                 self.inspect_cursor(event, &cursor).await?;
-                if contract::integer(&cursor.contiguous_sequence)? < event.sequence {
+                if !audit_cursor_covers(contract::integer(&cursor.contiguous_sequence)?, event.sequence) {
                     return Err(TransportError::Conflict);
                 }
                 return Ok(receipt);
             }
-            None => {}
+            EventLookup::CheckCursorAndSubmit => {}
+            EventLookup::Refuse(error) => return Err(error),
         }
         if let Some(cursor) = self.transport.cursor(&event.stream_id).await? {
             self.inspect_cursor(event, &cursor).await?;
@@ -289,7 +261,7 @@ impl UsageExporter {
         self.transport.submit(event).await
     }
 
-    // formal: blocked — mongodb::Collection supplies the retained digest to inspect_cursor_digests, which calls cursor_digest_reads and check_cursor_digest. | store::sandbox_usage_export::mongo_tests::delivery_contract::cursor::changed_cursor_retries_retained_custody_and_wrong_validated_head_still_holds
+    // formal: core — Pass the canonical cursor and the retained digest read to the existing proof. | usage_delivery_reconciliation::check_cursor_digest
     async fn inspect_cursor(
         &self,
         event: &FrozenUsageEvent,

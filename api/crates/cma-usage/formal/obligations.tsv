@@ -1009,3 +1009,8 @@ nyxid_response_rules::nyxid_response_chunk	deciding	statement	Check the cumulati
 nyxid_response_rules::nyxid_retry_after	deciding	statement	Keep numeric, date and default precedence and clamp both boundaries.	Actual provider response or recorded pagination input.	proof	nyxid_retry_after
 nyxid_pagination_rules::nyxid_continuation	deciding	statement	Visit only an unseen continuation token before the page limit.	Actual provider response or recorded pagination input.	proof	nyxid_continuation
 nyxid_pagination_rules::nyxid_page_matches	deciding	statement	Require all five actual retained cursor fields to match on each page.	Actual provider response or recorded pagination input.	proof	nyxid_page_matches
+delivery_worker_rules::export_namespace_matches	deciding	statement	Require the actual capture and configured namespaces to match.	Actual provider response or recorded pagination input.	proof	export_namespace_matches
+delivery_worker_rules::event_lookup	deciding	statement	Preserve the actual lookup error or receipt and choose the audit path.	Actual provider response or recorded pagination input.	proof	event_lookup
+delivery_worker_rules::audit_cursor_covers	deciding	statement	Accept the exact and later contiguous sequence for an audited event.	Actual provider response or recorded pagination input.	proof	audit_cursor_covers
+delivery_worker_rules::statement_response	deciding	statement	Retain the actual response class and provider retry delay.	Actual provider response or recorded pagination input.	proof	statement_response
+delivery_worker_rules::event_delivery	deciding	statement	Choose the exact custody finish plan for the actual transport result.	Actual provider response or recorded pagination input.	proof	event_delivery

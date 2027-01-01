@@ -263,6 +263,11 @@ pub mod allocated_transport;
 #[cfg(feature = "reporting")]
 pub mod export_transport;
 #[cfg(feature = "reporting")]
+pub mod export_store;
+#[cfg(feature = "reporting")]
+pub mod export_worker;
+pub mod delivery_worker_rules;
+#[cfg(feature = "reporting")]
 pub mod nyxid_http;
 pub mod nyxid_pagination_rules;
 pub mod nyxid_response_rules;

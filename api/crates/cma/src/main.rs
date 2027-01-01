@@ -66,6 +66,7 @@ mod runtime_pointer;
 mod runtime_request_audit;
 mod sandbox;
 mod sandbox_metrics;
+#[path = "sandbox_usage_export/application.rs"]
 mod sandbox_usage_export;
 mod shutdown;
 mod startup;

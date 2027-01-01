@@ -130,7 +130,7 @@ async fn an_owner_retry_does_not_starve_other_streams_and_export_off_performs_no
     delivery::stream(&f, "zero-balance").await;
     delivery::stream(&f, "deleted-owner").await;
     let count = f.commands.lock().unwrap().len();
-    assert!(UsageExporter::from_config(&f.store, None)
+    assert!(crate::sandbox_usage_export::configured_exporter(&f.store, None)
         .unwrap()
         .is_none());
     assert_eq!(f.commands.lock().unwrap().len(), count);

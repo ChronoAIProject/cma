@@ -27,7 +27,7 @@ impl UsageWorkers {
             .clone()
             .map(|config| Exporter::new(store.clone(), config))
             .transpose()?;
-        let usage_exporter = crate::sandbox_usage_export::UsageExporter::from_config(
+        let usage_exporter = crate::sandbox_usage_export::configured_exporter(
             &store,
             config.usage_export.as_ref(),
         )?;
