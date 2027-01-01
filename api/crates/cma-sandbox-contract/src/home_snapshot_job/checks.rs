@@ -89,6 +89,15 @@ pub fn job_request_authorized(attempt: u64, parts: Option<(&[u8], &[u8])>) -> bo
     while index < repository.len() {
         let byte = repository[index];
         if !matches!(byte, b'0'..=b'9' | b'a'..=b'z' | b'A'..=b'Z' | b'.' | b'/' | b'-' | b'_' | b':') {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(!export_repository_byte(repository@[index as int]));
+                assert(!home_snapshot_job_request_rule(attempt, parts)) by {
+                    if home_snapshot_job_request_rule(attempt, parts) {
+                        assert(export_repository_byte(repository@[index as int]));
+                    }
+                };
+            }
             return false;
         }
         index += 1;
@@ -105,6 +114,15 @@ pub fn job_request_authorized(attempt: u64, parts: Option<(&[u8], &[u8])>) -> bo
     while index < digest.len() {
         let byte = digest[index];
         if !matches!(byte, b'0'..=b'9' | b'a'..=b'f') {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(!export_digest_byte(digest@[index as int]));
+                assert(!home_snapshot_job_request_rule(attempt, parts)) by {
+                    if home_snapshot_job_request_rule(attempt, parts) {
+                        assert(export_digest_byte(digest@[index as int]));
+                    }
+                };
+            }
             return false;
         }
         index += 1;
