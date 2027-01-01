@@ -263,7 +263,7 @@ impl MongoSandboxStore {
     }
 }
 
-// formal: core — Pass the full stored Agent roster and every receipt's Agent birth to the credit Pause cohort rule. | credit_pause_cohort
+// formal: blocked — Check the stored Agent roster and exact settled Interrupt receipts before pausing. | Agent aggregate and external Sandbox Domain rule | Pass each actual Agent birth, readiness and settled receipt birth to credit_pause_cohort. | store::sandbox_controls::atomic_pause_revive::credit_tests::credit_pause_verifies_exact_settled_interrupt
 pub(super) fn drain_ready(
     expected: &Sandbox,
     agents: &[Agent],

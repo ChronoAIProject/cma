@@ -107,7 +107,7 @@ impl CreditStanding {
     }
 }
 
-// formal: core — Project the exact staged episode and person into one write on the caller's session. | cma_notifications::triggers::plan_automatic_upsert
+// formal: blocked — Stage one notice for the exact restricted payer and episode. | MongoDB session and Notifications writer | Pass the same issuer, service, payer and episode to the automatic trigger and action. | composition::credit_standing::tests::credit_exhaustion_notices_use_the_exact_episode_and_skip_wallet_holds
 async fn stage_credit_notice(
     notices: &AutomaticNotifications,
     session: &mut mongodb::ClientSession,

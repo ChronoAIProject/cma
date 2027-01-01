@@ -86,7 +86,7 @@ impl CreditInterruptAuthority {
     }
 }
 
-// formal: core — Bind a fresh stop to the original Active Sandbox. | Sandbox and stop observations | Supply the actual stored fields to the closed target rule. | credit_pause_target_matches
+// formal: blocked — Bind a fresh stop to the original Active Sandbox. | Sandbox aggregate and external Sandbox Domain rule | Pass the original birth and generation and the actual payer, status, retirement and runtime fields to credit_pause_target_matches. | store::sandbox_controls::atomic_pause_revive::credit_tests::credit_pause_requires_current_standing_and_replays_exact_target
 pub(super) fn matches_active_target(
     payer: &str,
     target: &CreditStopTarget,
@@ -115,7 +115,7 @@ pub(super) fn matches_active_target(
 }
 
 impl CreditPauseAuthority<'_> {
-    // formal: core — Derive a credit episode key for the original Sandbox generation. | canonical serialization | Hash the exact closed episode and persisted Sandbox scope using the existing digest helper. | CreditPauseEpisode::key
+    // formal: blocked — Derive the stable key for the exact episode and Sandbox generation. | Canonical serialization and digest helper | Pass the original CreditPauseEpisode key and retained Sandbox coordinates to sandbox_key. | store::sandbox_controls::atomic_pause_revive::credit_tests::credit_pause_requires_current_standing_and_replays_exact_target
     pub(super) fn sandbox_key(
         self,
         target: &CreditStopTarget,
@@ -125,7 +125,7 @@ impl CreditPauseAuthority<'_> {
     }
 }
 
-// formal: core — Pass the real stored Agent identity, conversation generation and active turn to the counted rule. | credit_interrupt_target_matches
+// formal: blocked — Bind a fresh credit Interrupt to the original live Agent and turn. | Agent aggregate and external Sandbox Domain rule | Require an Interrupt target and pass the Agent birth, Sandbox, payer, generation and turn to credit_interrupt_target_matches. | store::sandbox_controls::atomic_pause_revive::credit_tests::credit_interrupt_authority_uses_the_committed_target_after_top_up
 pub(super) fn matches_active_interrupt(
     payer: &str,
     target: &CreditStopTarget,
@@ -187,7 +187,7 @@ pub(crate) type CreditInterruptProgress =
 pub(crate) use cma_usage::credit_active_sweep::CreditPauseProgress;
 
 impl MongoSandboxStore {
-    // formal: core — Qualify one freshly restricted episode for the persisted payer and configured billing service. | asynchronous standing read | Project the revision and episode from the fresh observation. | credit_pause_cause
+    // formal: blocked — Qualify a fresh restriction for the original payer and configured service. | Async standing port and external Sandbox Domain rule | Pass the observed revision and episode to credit_pause_cause only when the service and restriction are available. | store::sandbox_controls::atomic_pause_revive::credit_tests::credit_pause_requires_current_standing_and_replays_exact_target
     pub(crate) async fn refresh_credit_pause<'a>(
         &'a self,
         payer: &'a SubjectId,

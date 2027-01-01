@@ -419,7 +419,7 @@ async fn stage_interrupt(
     }
 }
 
-// formal: core — Pass the original status, failure and retained effect fields to the retry rule. | credit_interrupt_retryable
+// formal: blocked — Qualify a retained Interrupt refusal for retry. | Stored command and BSON marker fields | Pass the actual status, failure and absence of dispatch, lease, output and effect to credit_interrupt_retryable. | store::sandbox_controls::atomic_pause_revive::credit_tests::credit_interrupt_retry_refuses_a_newer_yes
 pub(super) fn retryable_refusal(row: &Document, record: &AdmittedAgentCommand) -> bool {
     let status = match record.status {
         AgentResponseStatus::Queued => CreditInterruptStatus::Queued,
