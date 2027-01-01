@@ -1,7 +1,6 @@
 --- a/src/store/account_erasure/home_inventory_rules.rs
 +++ b/src/store/account_erasure/home_inventory_rules.rs
-@@ -43,3 +43,3 @@
-         let row = &rows[index];
--        if row.scoped_sandbox || row.known_volume {
-+        if row.scoped_sandbox || (row.known_volume && index != rows.len() - 1) {
-             matches.push(row.volume);
+@@ -50,2 +50,3 @@
+     }
++    let _ = matches.pop();
+     matches
