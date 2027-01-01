@@ -177,19 +177,26 @@ async fn waiting_approvals_are_read_from_the_whole_log() {
     };
     assert_eq!(agent_read.get_str("find").unwrap(), "agents");
     assert_eq!(log_read.get_str("find").unwrap(), "agent_log");
-    assert_eq!(agent_read.get_bool("startTransaction"), Ok(true));
+    assert!(agent_read.get_bool("startTransaction").unwrap());
     assert_eq!(
         agent_read
             .get_document("readConcern")
             .unwrap()
-            .get_str("level"),
-        Ok("majority")
+            .get_str("level")
+            .unwrap(),
+        "majority"
     );
     assert!(!log_read.contains_key("readConcern"));
-    assert_eq!(agent_read.get("lsid"), log_read.get("lsid"));
-    assert_eq!(agent_read.get("txnNumber"), log_read.get("txnNumber"));
-    assert_eq!(agent_read.get_bool("autocommit"), Ok(false));
-    assert_eq!(log_read.get_bool("autocommit"), Ok(false));
+    assert_eq!(
+        agent_read.get_document("lsid").unwrap(),
+        log_read.get_document("lsid").unwrap()
+    );
+    assert_eq!(
+        agent_read.get_i64("txnNumber").unwrap(),
+        log_read.get_i64("txnNumber").unwrap()
+    );
+    assert!(!agent_read.get_bool("autocommit").unwrap());
+    assert!(!log_read.get_bool("autocommit").unwrap());
     inbox.abort_transaction().await.unwrap();
     take(&server);
 
