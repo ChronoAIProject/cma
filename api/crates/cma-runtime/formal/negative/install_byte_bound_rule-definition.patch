@@ -1,0 +1,5 @@
+--- a/src/install_state_rules_spec.rs
++++ b/src/install_state_rules_spec.rs
+@@ -29 +29 @@
+-        result <==> size <= 2097152
++        size <= 2097152 ==> result

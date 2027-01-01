@@ -1,0 +1,7 @@
+--- a/src/workspace_trash_rules_spec.rs
++++ b/src/workspace_trash_rules_spec.rs
+@@ -47,2 +47,2 @@
+-        result <==> matches_at(name, b"~reclaim-"@, 0)
+-            && (forall |i: int| 9 <= i < name.len() ==> #[trigger] name[i] != b'/')
++        name.len() == 0 || (result <==> matches_at(name, b"~reclaim-"@, 0)
++            && (forall |i: int| 9 <= i < name.len() ==> #[trigger] name[i] != b'/'))

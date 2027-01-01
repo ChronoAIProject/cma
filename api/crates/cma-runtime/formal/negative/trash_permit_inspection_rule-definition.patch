@@ -1,0 +1,8 @@
+--- a/src/workspace_trash_rules_spec.rs
++++ b/src/workspace_trash_rules_spec.rs
+@@ -91 +91 @@
+-        &&& (result is Keep <==> saved.is_none())
++        &&& (result is Keep ==> saved.is_none() || !valid)
+@@ -93 +93 @@
+-        &&& (result is Refuse <==> saved.is_some() && !valid)
++        &&& (result is Refuse ==> saved.is_some() && !valid)

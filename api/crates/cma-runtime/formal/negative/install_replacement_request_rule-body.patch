@@ -1,0 +1,5 @@
+--- a/src/install_state_rules.rs
++++ b/src/install_state_rules.rs
+@@ -191 +191 @@
+-            install_terminal(phase) && install_request_matches(before, after)
++            install_request_matches(before, after)

@@ -1,0 +1,5 @@
+--- a/src/workspace_trash_rules.rs
++++ b/src/workspace_trash_rules.rs
+@@ -218 +218 @@
+-        Some(_) => TrashPermitInspection::Refuse,
++        Some(_) => TrashPermitInspection::Keep,

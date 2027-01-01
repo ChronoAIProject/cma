@@ -1,0 +1,5 @@
+--- a/src/install_state_rules.rs
++++ b/src/install_state_rules.rs
+@@ -138 +138 @@
+-    matches!(phase, InstallPhase::Started) && exact_bytes(found, intended)
++    matches!(phase, InstallPhase::Started)

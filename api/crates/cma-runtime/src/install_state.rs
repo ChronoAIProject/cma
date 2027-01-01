@@ -1,4 +1,11 @@
-use cma_runtime::admission::{install_input, InstallInput, InstallPhase};
+use cma_runtime::admission::{install_input, InstallInput, InstallPhase, SetupCommand};
+use cma_runtime::install_state_rules::{
+    install_entry_bound, install_filename, install_initial_allowed, install_reconcile,
+    install_record_matches, install_recovery, install_replacement_request, install_terminal,
+    legacy_partial_decode, legacy_partial_discard, InstallFile, InstallOutcomeView,
+    InstallReconcile, InstallRecordView, InstallRecovery, InstallRecoveryInput, InstallRequestView,
+    STATE_FILE, TEMP_PREFIX, TEMP_SUFFIX,
+};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -8,15 +15,11 @@ use crate::command::{validate_commands, CommandLimits};
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use crate::install::{InheritedInstallProof, InstallCompletion, InstallIntent};
-use crate::install_state_validation::{read_record, read_state_file, stage_record};
+use crate::install_state_validation::{command_views, read_record, read_state_file, stage_record};
 use crate::paths::path_is_directory;
 
 pub(crate) const RECORD_VERSION: u8 = 2;
 const STATE_DIRECTORY: &str = "runtime-state";
-const STATE_FILE: &str = "install-v2.json";
-const MAX_STATE_ENTRIES: usize = 32;
-const TEMP_PREFIX: &str = ".install-";
-const TEMP_SUFFIX: &str = ".tmp";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
@@ -114,6 +117,7 @@ impl InstallRecord {
         }
     }
 
+    // formal: no decision — Project the decoded installation record tag.
     pub(crate) fn phase(&self) -> InstallPhase {
         match self {
             Self::Started { .. } => InstallPhase::Started,
@@ -124,6 +128,7 @@ impl InstallRecord {
         }
     }
 
+    // formal: no decision — Borrow the request field from the variants that store it.
     pub(crate) fn install_request(&self) -> Option<&InstallIntent> {
         match self {
             Self::Started { request, .. }
@@ -134,6 +139,7 @@ impl InstallRecord {
         }
     }
 
+    // formal: no decision — Borrow the version and sandbox identity stored in each variant.
     pub(crate) fn identity(&self) -> (u8, &str) {
         match self {
             Self::Started {
@@ -163,10 +169,6 @@ impl InstallRecord {
             } => (*version, sandbox_id),
         }
     }
-
-    fn terminal(&self) -> bool {
-        !matches!(self, Self::Started { .. })
-    }
 }
 
 pub(crate) fn validate_request(request: &InstallIntent) -> Result<()> {
@@ -194,20 +196,25 @@ pub(crate) fn validate_request(request: &InstallIntent) -> Result<()> {
     validate_commands(&request.commands)
 }
 
+// formal: core — Apply the checked recovery plan to the observed installation record. | install_recovery
 pub(crate) fn recover(config: &RuntimeConfig) -> Result<RecoveryState> {
-    let Some(record) = load(config)? else {
-        return Ok(RecoveryState::Absent);
-    };
-    match record {
-        InstallRecord::Started { ref request, .. } => {
-            replace(config, &InstallRecord::indeterminate(config, request))?;
-            Ok(RecoveryState::Terminal)
-        }
-        InstallRecord::Completed { .. } => Ok(RecoveryState::Completed),
-        InstallRecord::Inherited { receipt, .. } => Ok(RecoveryState::Inherited(receipt)),
+    let record = load(config)?.map(|record| match record {
+        InstallRecord::Started { request, .. } => InstallRecoveryInput::Started(request),
+        InstallRecord::Completed { .. } => InstallRecoveryInput::Completed,
+        InstallRecord::Inherited { receipt, .. } => InstallRecoveryInput::Inherited(receipt),
         InstallRecord::Failed { .. } | InstallRecord::Indeterminate { .. } => {
+            InstallRecoveryInput::Terminal
+        }
+    });
+    match install_recovery(record) {
+        InstallRecovery::Absent => Ok(RecoveryState::Absent),
+        InstallRecovery::MarkIndeterminate(request) => {
+            replace(config, &InstallRecord::indeterminate(config, &request))?;
             Ok(RecoveryState::Terminal)
         }
+        InstallRecovery::Completed => Ok(RecoveryState::Completed),
+        InstallRecovery::Inherited(receipt) => Ok(RecoveryState::Inherited(receipt)),
+        InstallRecovery::Terminal => Ok(RecoveryState::Terminal),
     }
 }
 
@@ -229,7 +236,7 @@ pub(crate) fn inspect(config: &RuntimeConfig) -> Result<Option<InstallRecord>> {
     let mut canonical = None;
     for file in files {
         crate::install_state_validation::validate_record(config, &file.record)?;
-        if file.kind == FileKind::Canonical {
+        if file.kind == InstallFile::Canonical {
             canonical = Some(file.record);
         } else {
             return Err(RuntimeError::unavailable(
@@ -243,7 +250,7 @@ pub(crate) fn inspect(config: &RuntimeConfig) -> Result<Option<InstallRecord>> {
 
 pub(crate) fn write_initial(config: &RuntimeConfig, record: &InstallRecord) -> Result<bool> {
     crate::install_state_validation::validate_record(config, record)?;
-    if !matches!(record, InstallRecord::Started { .. }) {
+    if !install_initial_allowed(record.phase()) {
         return Err(invalid("initial installation state is not admissible"));
     }
     let directory = ensure_state_directory(config)?;
@@ -259,7 +266,7 @@ pub(crate) fn write_initial(config: &RuntimeConfig, record: &InstallRecord) -> R
 
 pub(crate) fn replace(config: &RuntimeConfig, record: &InstallRecord) -> Result<()> {
     crate::install_state_validation::validate_record(config, record)?;
-    if !record.terminal() {
+    if !install_terminal(record.phase()) {
         return Err(invalid("replacement installation state is not terminal"));
     }
     let directory = ensure_state_directory(config)?;
@@ -271,7 +278,7 @@ pub(crate) fn replace(config: &RuntimeConfig, record: &InstallRecord) -> Result<
     match crate::fs_durability::hard_link(&writing, &temporary) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            if &read_record(&temporary)? != record {
+            if !records_match(&read_record(&temporary)?, record) {
                 return Err(invalid(
                     "staged installation outcome names a different receipt",
                 ));
@@ -286,15 +293,9 @@ pub(crate) fn replace(config: &RuntimeConfig, record: &InstallRecord) -> Result<
     remove_temporary(&writing)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FileKind {
-    Canonical,
-    Temporary,
-}
-
 struct StateFile {
     path: PathBuf,
-    kind: FileKind,
+    kind: InstallFile,
     record: InstallRecord,
 }
 
@@ -310,7 +311,7 @@ fn scan(config: &RuntimeConfig, recover_legacy_partial: bool) -> Result<Option<V
     let entries = std::fs::read_dir(&directory)
         .map_err(|error| state_io("list installation state directory", error))?;
     for (count, entry) in entries.enumerate() {
-        if count == MAX_STATE_ENTRIES {
+        if !install_entry_bound(count) {
             return Err(invalid("installation state directory has too many entries"));
         }
         let entry = entry.map_err(|error| state_io("read installation state entry", error))?;
@@ -331,22 +332,23 @@ fn scan(config: &RuntimeConfig, recover_legacy_partial: bool) -> Result<Option<V
         let bytes = read_state_file(&path)?;
         let record = match serde_json::from_slice(&bytes) {
             Ok(record) => record,
-            Err(error)
-                if recover_legacy_partial && kind == FileKind::Temporary && error.is_eof() =>
-            {
+            Err(error) if legacy_partial_decode(recover_legacy_partial, kind, error.is_eof()) => {
                 let canonical = read_record(&directory.join(STATE_FILE))?;
                 crate::install_state_validation::validate_record(config, &canonical)?;
-                match canonical {
-                    InstallRecord::Started { request, .. }
-                        if path == replacement_path(&directory, &request) =>
-                    {
+                if let InstallRecord::Started { ref request, .. } = canonical {
+                    let intended = replacement_filename(request);
+                    if legacy_partial_discard(
+                        canonical.phase(),
+                        name.as_bytes(),
+                        intended.as_bytes(),
+                    ) {
                         // The former writer could interrupt this named write.
                         // The Started record still prevents replay.
                         remove_temporary(&path)?;
                         continue;
                     }
-                    _ => return Err(invalid(error.to_string())),
                 }
+                return Err(invalid(error.to_string()));
             }
             Err(error) => return Err(invalid(error.to_string())),
         };
@@ -360,9 +362,9 @@ fn reconcile(config: &RuntimeConfig, files: Vec<StateFile>) -> Result<Option<Ins
     let mut temporary = Vec::new();
     for file in files {
         match file.kind {
-            FileKind::Canonical if canonical.is_none() => canonical = Some(file),
-            FileKind::Canonical => return Err(invalid("installation state is duplicated")),
-            FileKind::Temporary => temporary.push(file),
+            InstallFile::Canonical if canonical.is_none() => canonical = Some(file),
+            InstallFile::Canonical => return Err(invalid("installation state is duplicated")),
+            InstallFile::Temporary => temporary.push(file),
         }
     }
     let Some(mut canonical) = canonical else {
@@ -378,9 +380,11 @@ fn reconcile(config: &RuntimeConfig, files: Vec<StateFile>) -> Result<Option<Ins
         return Ok(Some(canonical.record));
     }
     if temporary.iter().any(|candidate| {
-        !candidate.record.terminal()
-            || canonical.record.install_request().is_none()
-            || candidate.record.install_request() != canonical.record.install_request()
+        !install_replacement_request(
+            canonical.record.install_request().map(request_view),
+            candidate.record.install_request().map(request_view),
+            candidate.record.phase(),
+        )
     }) {
         return Err(invalid(
             "installation state replacement does not follow its canonical record",
@@ -389,22 +393,28 @@ fn reconcile(config: &RuntimeConfig, files: Vec<StateFile>) -> Result<Option<Ins
     let replacement = temporary.pop().expect("temporary state is non-empty");
     if temporary
         .iter()
-        .any(|candidate| candidate.record != replacement.record)
+        .any(|candidate| !records_match(&candidate.record, &replacement.record))
     {
         return Err(invalid(
             "installation state has conflicting durable replacements",
         ));
     }
-    if matches!(canonical.record, InstallRecord::Started { .. }) {
-        crate::fs_durability::rename(&replacement.path, &state_path(config))
-            .map_err(|error| state_io("recover installation state replacement", error))?;
-        canonical.record = replacement.record;
-    } else if canonical.record != replacement.record {
-        return Err(invalid(
-            "terminal installation state conflicts with a replacement",
-        ));
-    } else {
-        remove_temporary(&replacement.path)?;
+    let action = install_reconcile(
+        record_view(&canonical.record, &record_commands(&canonical.record)),
+        record_view(&replacement.record, &record_commands(&replacement.record)),
+    );
+    match action {
+        InstallReconcile::Promote => {
+            crate::fs_durability::rename(&replacement.path, &state_path(config))
+                .map_err(|error| state_io("recover installation state replacement", error))?;
+            canonical.record = replacement.record;
+        }
+        InstallReconcile::DiscardDuplicate => remove_temporary(&replacement.path)?,
+        InstallReconcile::Conflict => {
+            return Err(invalid(
+                "terminal installation state conflicts with a replacement",
+            ));
+        }
     }
     for stale in temporary {
         remove_temporary(&stale.path)?;
@@ -426,24 +436,13 @@ fn ensure_state_directory(config: &RuntimeConfig) -> Result<PathBuf> {
     Ok(directory)
 }
 
-fn classify(name: &str) -> Result<FileKind> {
-    if name == STATE_FILE {
-        return Ok(FileKind::Canonical);
-    }
-    if name.starts_with(TEMP_PREFIX)
-        && name.ends_with(TEMP_SUFFIX)
-        && name.len() <= 128
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
-    {
-        return Ok(FileKind::Temporary);
-    }
-    Err(invalid(
-        "installation state directory contains an unknown file",
-    ))
+// formal: core — Convert the filename bytes and map the checked classification to the existing error. | install_filename
+fn classify(name: &str) -> Result<InstallFile> {
+    install_filename(name.as_bytes())
+        .ok_or_else(|| invalid("installation state directory contains an unknown file"))
 }
 
+// formal: no decision — Remove the supplied journal path and attach the fixed I/O error context.
 fn remove_temporary(path: &Path) -> Result<()> {
     crate::fs_durability::remove_file(path)
         .map_err(|error| state_io("remove recovered installation state", error))
@@ -457,19 +456,137 @@ fn state_path(config: &RuntimeConfig) -> PathBuf {
     state_directory(config).join(STATE_FILE)
 }
 
+// formal: no decision — Join the retained replacement filename to the supplied directory.
 fn replacement_path(directory: &Path, request: &InstallIntent) -> PathBuf {
-    let key = Sha256::digest(request.operation_id.as_bytes());
-    directory.join(format!("{TEMP_PREFIX}{key:x}{TEMP_SUFFIX}"))
+    directory.join(replacement_filename(request))
 }
 
+// formal: no decision — Format the library digest of the supplied operation ID as the retained filename.
+fn replacement_filename(request: &InstallIntent) -> String {
+    let key = Sha256::digest(request.operation_id.as_bytes());
+    format!("{TEMP_PREFIX}{key:x}{TEMP_SUFFIX}")
+}
+
+// formal: no decision — Construct the fixed invalid installation error with its supplied detail.
 fn invalid(detail: impl Into<String>) -> RuntimeError {
     RuntimeError::rejected("install_state_invalid", detail)
 }
 
+// formal: no decision — Preserve the fixed unavailable code and attach the supplied I/O context.
 pub(crate) fn state_io(operation: &'static str, error: std::io::Error) -> RuntimeError {
     RuntimeError::unavailable("install_state_unavailable", format!("{operation}: {error}"))
 }
 
+// formal: core — Project the checked filename classification for inspection callers. | install_filename
 pub(crate) fn inspection_temporary_name(name: &str) -> Result<bool> {
-    classify(name).map(|kind| kind == FileKind::Temporary)
+    classify(name).map(|kind| kind == InstallFile::Temporary)
+}
+
+// formal: no decision — Borrow the exact execution fields stored in the decoded intent.
+fn request_view(request: &InstallIntent) -> InstallRequestView<'_> {
+    InstallRequestView {
+        operation: request.operation_id.as_bytes(),
+        digest: request.request_sha256.as_bytes(),
+        commands: &request.commands,
+        timeout: request.timeout_seconds,
+        total_timeout: request.total_timeout_seconds,
+        output_limit: request.output_limit_bytes,
+    }
+}
+
+// formal: no decision — Project the completed receipt's command fields in their stored order.
+fn record_commands(record: &InstallRecord) -> Vec<SetupCommand<'_>> {
+    let InstallRecord::Completed { receipt, .. } = record else {
+        return Vec::new();
+    };
+    command_views(receipt)
+}
+
+// formal: no decision — Map the decoded record and its command projections to the checked view.
+fn record_view<'a>(
+    record: &'a InstallRecord,
+    commands: &'a [SetupCommand<'a>],
+) -> InstallRecordView<'a> {
+    let (version, sandbox) = record.identity();
+    let outcome = match record {
+        InstallRecord::Started { .. } => InstallOutcomeView::Started,
+        InstallRecord::Completed { receipt, .. } => InstallOutcomeView::Completed {
+            operation: receipt.operation_id.as_bytes(),
+            digest: receipt.request_sha256.as_bytes(),
+            commands,
+        },
+        InstallRecord::Failed {
+            code,
+            detail,
+            retryable,
+            ..
+        } => InstallOutcomeView::Failed {
+            code: code.as_bytes(),
+            detail: detail.as_bytes(),
+            retryable: *retryable,
+        },
+        InstallRecord::Indeterminate { .. } => InstallOutcomeView::Indeterminate,
+        InstallRecord::Inherited { receipt, .. } => InstallOutcomeView::Inherited {
+            operation: receipt.operation_id.as_bytes(),
+            digest: receipt.request_sha256.as_bytes(),
+            restore_digest: receipt.restore_request_sha256.as_bytes(),
+            installation_inherited: receipt.installation_inherited,
+        },
+    };
+    InstallRecordView {
+        version,
+        sandbox: sandbox.as_bytes(),
+        request: record.install_request().map(request_view),
+        outcome,
+    }
+}
+
+// formal: core — Compare both decoded records and their ordered command projections. | install_record_matches
+fn records_match(left: &InstallRecord, right: &InstallRecord) -> bool {
+    install_record_matches(
+        record_view(left, &record_commands(left)),
+        record_view(right, &record_commands(right)),
+    )
+}
+
+#[cfg(test)]
+mod publication_tests {
+    use super::*;
+
+    #[test]
+    fn terminal_record_never_discards_a_different_replacement() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let config = RuntimeConfig::for_test(root.join("home"));
+        let request = InstallIntent::new("install-custody", Vec::new());
+        let failure = |detail| {
+            InstallRecord::failed(
+                &config,
+                &request,
+                &RuntimeError::rejected("command_failed", detail),
+            )
+        };
+        let directory = config.checkpoint_root.join("runtime-state");
+        std::fs::create_dir_all(&directory).unwrap();
+        let canonical = directory.join("install-v2.json");
+        let temporary = directory.join(".install-custody.tmp");
+        let before = serde_json::to_vec(&failure("original")).unwrap();
+        let conflict = serde_json::to_vec(&failure("different")).unwrap();
+        std::fs::write(&canonical, &before).unwrap();
+        std::fs::write(&temporary, &conflict).unwrap();
+
+        let error = load(&config).unwrap_err();
+        assert_eq!(error.code, "install_state_invalid");
+        assert_eq!(
+            error.detail,
+            "terminal installation state conflicts with a replacement"
+        );
+        assert_eq!(std::fs::read(&canonical).unwrap(), before);
+        assert_eq!(std::fs::read(&temporary).unwrap(), conflict);
+
+        std::fs::write(&temporary, &before).unwrap();
+        assert_eq!(load(&config).unwrap(), Some(failure("original")));
+        assert_eq!(std::fs::read(&canonical).unwrap(), before);
+        assert!(!temporary.exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

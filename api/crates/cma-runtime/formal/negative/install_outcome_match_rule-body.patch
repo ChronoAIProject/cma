@@ -1,0 +1,4 @@
+--- a/src/install_state_rules.rs
++++ b/src/install_state_rules.rs
+@@ -284 +283,0 @@
+-                && exact_bytes(detail, other_detail)

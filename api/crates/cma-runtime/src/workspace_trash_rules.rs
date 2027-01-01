@@ -1,0 +1,276 @@
+//! Identify the exact trash entry and permit before workspace reclamation.
+
+use crate::enforcement::{bytes_at, exact_bytes};
+use crate::filesystem_rules::{path_components_equal, PathPart};
+
+#[cfg(verus_keep_ghost)]
+include!("workspace_trash_rules_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const RECLAIM_PREFIX: &str = "~reclaim-";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const AUTHORIZATION_PREFIX: &str = ".sweep-";
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrashEntry {
+    RecoverSharedMove,
+    InspectPermit,
+    Hold,
+    Ready,
+    Historical,
+    Isolated,
+}
+
+/// Classify a trash entry before any attempt to recover it, rename it or remove it.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trash_entry_rule(name@, legacy, result)))]
+pub fn trash_entry(name: &[u8], legacy: bool) -> TrashEntry {
+    if bytes_at(name, b".publish-", 0) {
+        TrashEntry::RecoverSharedMove
+    } else if bytes_at(name, b".sweep-", 0) {
+        TrashEntry::InspectPermit
+    } else if bytes_at(name, b".", 0) {
+        if !legacy || bytes_at(name, b".shared-", 0) {
+            TrashEntry::Hold
+        } else {
+            TrashEntry::Historical
+        }
+    } else if bytes_at(name, b"~reclaim-", 0) {
+        TrashEntry::Isolated
+    } else {
+        TrashEntry::Ready
+    }
+}
+
+/// Return the first byte of the identity-bearing portion of a reclaimable entry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trash_entry_name_offset_rule(entry, result)))]
+pub fn trash_entry_name_offset(entry: TrashEntry) -> Option<usize> {
+    match entry {
+        TrashEntry::Ready => Some(0),
+        TrashEntry::Historical => Some(1),
+        TrashEntry::Isolated => Some(9),
+        _ => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReclaimPermit {
+    Retain,
+    Refuse,
+    AuthorizeThenIsolate,
+    Isolate,
+    AuthorizeIsolated,
+}
+
+/// A saved permit can resume only its exact isolated name. Otherwise establish custody before saving a permit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reclaim_permit_rule(entry, saved, isolated@, result)))]
+pub fn reclaim_permit(entry: TrashEntry, saved: Option<&[u8]>, isolated: &[u8]) -> ReclaimPermit {
+    if let Some(saved) = saved {
+        return if matches!(entry, TrashEntry::Isolated) && exact_bytes(saved, isolated) {
+            ReclaimPermit::Retain
+        } else {
+            ReclaimPermit::Refuse
+        };
+    }
+    match entry {
+        TrashEntry::Ready => ReclaimPermit::AuthorizeThenIsolate,
+        TrashEntry::Historical => ReclaimPermit::Isolate,
+        TrashEntry::Isolated => ReclaimPermit::AuthorizeIsolated,
+        _ => ReclaimPermit::Refuse,
+    }
+}
+
+/// Authenticate the permit contents against the exact native filename.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures saved_trash_name_rule(saved, name@, result)))]
+pub fn saved_trash_name_matches(saved: Option<&[u8]>, name: &[u8]) -> bool {
+    match saved {
+        Some(saved) => exact_bytes(saved, name),
+        None => false,
+    }
+}
+
+/// A stored permit may only name a single isolated entry beneath the trash root.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures isolated_trash_name_rule(name@, result)))]
+pub fn isolated_trash_name(name: &[u8]) -> bool {
+    if !bytes_at(name, b"~reclaim-", 0) {
+        return false;
+    }
+    let mut index = 9;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant 9 <= index <= name@.len(), matches_at(name@, b"~reclaim-"@, 0),
+            forall |i: int| 9 <= i < index ==> #[trigger] name@[i] != b'/',
+        decreases name@.len() - index,
+    ))]
+    while index < name.len() {
+        if name[index] == b'/' {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+/// Match the full permit path before acting on the isolated entry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trash_permit_path_rule(observed@, expected@, result)))]
+pub fn trash_permit_path_matches(observed: &[PathPart<'_>], expected: &[PathPart<'_>]) -> bool {
+    observed.len() == expected.len()
+        && path_components_equal(observed, 0, expected, 0, observed.len())
+}
+
+/// Verify the directory and its exact device/inode pair before observing the mount.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trash_directory_identity_rule(directory, observed, expected, result)))]
+pub fn trash_directory_identity(
+    directory: bool,
+    observed: (u64, u64),
+    expected: (u64, u64),
+) -> bool {
+    directory && observed.0 == expected.0 && observed.1 == expected.1
+}
+
+/// Device and inode alone cannot authorize deletion across a mount boundary.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trash_mount_identity_rule(observed, expected, result)))]
+pub fn trash_mount_identity(observed: u64, expected: u64) -> bool {
+    observed == expected
+}
+
+/// Historical names use a 64-digit digest and accept upper-case hexadecimal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trash_digest_rule(digest@, result)))]
+pub fn trash_digest_valid(digest: &[u8]) -> bool {
+    if digest.len() != 64 {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= digest@.len() == 64,
+            forall |i: int| 0 <= i < index ==> trash_hex_digit(#[trigger] digest@[i]),
+        decreases digest@.len() - index,
+    ))]
+    while index < digest.len() {
+        if !matches!(digest[index], b'0'..=b'9' | b'a'..=b'f' | b'A'..=b'F') {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrashAuthority {
+    Qualified,
+    ObserveHistorical,
+    Refuse,
+}
+
+/// An existing qualified receipt wins. A historical source may only be consulted when available.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trash_authority_rule(qualified, legacy, result)))]
+pub fn trash_authority(qualified: bool, legacy: bool) -> TrashAuthority {
+    if qualified {
+        TrashAuthority::Qualified
+    } else if legacy {
+        TrashAuthority::ObserveHistorical
+    } else {
+        TrashAuthority::Refuse
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum TrashInventoryLocation<'a> {
+    Temporary,
+    Canonical {
+        observed: &'a [PathPart<'a>],
+        expected: &'a [PathPart<'a>],
+    },
+}
+
+/// A canonical inventory entry binds both its full operation path and its Sandbox owner.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_trash_inventory_owner_rule(location, recorded@, expected@, result)))]
+pub fn workspace_trash_inventory_owner(
+    location: TrashInventoryLocation<'_>,
+    recorded: &[u8],
+    expected: &[u8],
+) -> bool {
+    let path_matches = match location {
+        TrashInventoryLocation::Temporary => true,
+        TrashInventoryLocation::Canonical { observed, expected } => {
+            trash_permit_path_matches(observed, expected)
+        }
+    };
+    path_matches && exact_bytes(recorded, expected)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum TrashPermitInspection<'a> {
+    Keep,
+    Inspect(&'a str),
+    Refuse,
+}
+
+/// A cleanup record is inspected only if it names one isolated trash entry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trash_permit_inspection_rule(saved, result)))]
+pub fn trash_permit_inspection(saved: Option<&str>) -> TrashPermitInspection<'_> {
+    match saved {
+        None => TrashPermitInspection::Keep,
+        Some(saved) if isolated_trash_name(saved.as_bytes()) => {
+            TrashPermitInspection::Inspect(saved)
+        }
+        Some(_) => TrashPermitInspection::Refuse,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IsolatedPathObservation {
+    Present,
+    Absent,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrashPermitCleanup {
+    Retain,
+    Remove,
+}
+
+/// If the isolated directory is still present, keep its authorization for the next pass.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trash_permit_cleanup_rule(observed, result)))]
+pub fn trash_permit_cleanup(observed: IsolatedPathObservation) -> TrashPermitCleanup {
+    match observed {
+        IsolatedPathObservation::Present => TrashPermitCleanup::Retain,
+        IsolatedPathObservation::Absent => TrashPermitCleanup::Remove,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrashIsolationTarget {
+    Existing,
+    Derived,
+    Refuse,
+}
+
+/// Resume an isolated path as-is. Derive a new isolated name for ready or historical entries.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trash_isolation_target_rule(entry, result)))]
+pub fn trash_isolation_target(entry: TrashEntry) -> TrashIsolationTarget {
+    match entry {
+        TrashEntry::Isolated => TrashIsolationTarget::Existing,
+        TrashEntry::Ready | TrashEntry::Historical => TrashIsolationTarget::Derived,
+        _ => TrashIsolationTarget::Refuse,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum TrashHistoricalSource<T> {
+    Keep,
+    SyncParent(T),
+}
+
+/// A historical entry remains held until the retained receipt identifies its source parent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trash_historical_source_rule(observed, result)))]
+pub fn trash_historical_source<T>(observed: Option<T>) -> TrashHistoricalSource<T> {
+    match observed {
+        None => TrashHistoricalSource::Keep,
+        Some(parent) => TrashHistoricalSource::SyncParent(parent),
+    }
+}

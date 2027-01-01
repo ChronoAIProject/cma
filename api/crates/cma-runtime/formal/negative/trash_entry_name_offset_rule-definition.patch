@@ -1,0 +1,6 @@
+--- a/src/workspace_trash_rules_spec.rs
++++ b/src/workspace_trash_rules_spec.rs
+@@ -20,0 +21 @@
++        entry == TrashEntry::Hold || {
+@@ -27,0 +29 @@
++        }

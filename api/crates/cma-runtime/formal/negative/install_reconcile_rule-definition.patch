@@ -1,0 +1,9 @@
+--- a/src/install_state_rules_spec.rs
++++ b/src/install_state_rules_spec.rs
+@@ -134,4 +134,2 @@
+-        &&& (result == InstallReconcile::DiscardDuplicate <==> !(current.outcome is Started)
+-            && same_install_record(current, staged))
+-        &&& (result == InstallReconcile::Conflict <==> !(current.outcome is Started)
+-            && !same_install_record(current, staged))
++        &&& (result == InstallReconcile::DiscardDuplicate ==> !(current.outcome is Started))
++        &&& (result == InstallReconcile::Conflict ==> !(current.outcome is Started))

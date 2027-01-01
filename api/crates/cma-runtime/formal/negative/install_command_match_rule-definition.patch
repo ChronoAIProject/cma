@@ -1,0 +1,7 @@
+--- a/src/install_state_rules_spec.rs
++++ b/src/install_state_rules_spec.rs
+@@ -90 +90 @@
+-        result <==> left.len() == right.len()
++        left.len() == right.len()
+@@ -91,0 +92 @@
++            ==> result

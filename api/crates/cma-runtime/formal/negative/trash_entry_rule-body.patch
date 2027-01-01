@@ -1,0 +1,5 @@
+--- a/src/workspace_trash_rules.rs
++++ b/src/workspace_trash_rules.rs
+@@ -29 +29 @@
+-        TrashEntry::RecoverSharedMove
++        TrashEntry::Hold

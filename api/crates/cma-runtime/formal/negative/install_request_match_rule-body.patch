@@ -1,0 +1,4 @@
+--- a/src/install_state_rules.rs
++++ b/src/install_state_rules.rs
+@@ -161 +160,0 @@
+-        || left.total_timeout != right.total_timeout

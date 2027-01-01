@@ -1,0 +1,5 @@
+--- a/src/install_state_rules.rs
++++ b/src/install_state_rules.rs
+@@ -75 +75 @@
+-    size <= MAX_STATE_BYTES
++    size < MAX_STATE_BYTES

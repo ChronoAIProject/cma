@@ -1,0 +1,5 @@
+--- a/src/install_state_rules.rs
++++ b/src/install_state_rules.rs
+@@ -132 +132 @@
+-    recover && matches!(kind, InstallFile::Temporary) && eof
++    recover && eof

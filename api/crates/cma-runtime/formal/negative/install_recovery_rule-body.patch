@@ -1,0 +1,5 @@
+--- a/src/install_state_rules.rs
++++ b/src/install_state_rules.rs
+@@ -121 +121 @@
+-        None => InstallRecovery::Absent,
++        None => InstallRecovery::Terminal,

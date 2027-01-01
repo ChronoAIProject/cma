@@ -1,0 +1,6 @@
+--- a/src/install_state_rules.rs
++++ b/src/install_state_rules.rs
+@@ -322,2 +322 @@
+-    left.version == right.version
+-        && exact_bytes(left.sandbox, right.sandbox)
++    exact_bytes(left.sandbox, right.sandbox)

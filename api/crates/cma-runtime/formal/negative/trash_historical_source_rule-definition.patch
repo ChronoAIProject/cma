@@ -1,0 +1,5 @@
+--- a/src/workspace_trash_rules_spec.rs
++++ b/src/workspace_trash_rules_spec.rs
+@@ -113 +113 @@
+-        &&& (result is Keep <==> observed.is_none())
++        &&& (result is Keep ==> observed.is_none())

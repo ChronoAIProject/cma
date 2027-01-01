@@ -3,9 +3,13 @@ use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 
 use cma_runtime::admission::{
-    install_record_identity, install_record_refusal, setup_receipts, InstallCorruption, SetupCommand,
+    install_record_identity, install_record_refusal, setup_receipts, InstallCorruption,
+    SetupCommand,
 };
 use cma_runtime::enforcement;
+use cma_runtime::install_state_rules::{
+    install_byte_bound, install_file_bound, install_staged_suffix, MAX_STATE_BYTES,
+};
 use sha2::{Digest, Sha256};
 
 use crate::config::RuntimeConfig;
@@ -14,7 +18,6 @@ use crate::install::{InheritedInstallProof, InstallCompletion, InstallIntent};
 use crate::install_state::{state_io, validate_request, InstallRecord, RECORD_VERSION};
 use crate::paths::path_is_directory;
 
-const MAX_STATE_BYTES: u64 = 2 * 1024 * 1024;
 const STAGING_DIRECTORY: &str = ".install-publication";
 
 // formal: blocked — Dispatch Serde InstallRecord variants and RuntimeError mappings around the checked identity and payload rules. | install_record_identity_contract
@@ -79,28 +82,48 @@ fn valid_bootstrap_receipt(receipt: &InheritedInstallProof) -> bool {
 
 // formal: core — Project the receipt's complete ordered command list into the checked identity and command rule. | admission::setup_receipts
 fn valid_receipt(request: &InstallIntent, receipt: &InstallCompletion) -> bool {
-    let commands: Vec<_> = receipt.commands.iter().map(|row| SetupCommand {
-        index: row.index,
-        exit_code: row.exit_code,
-        stdout: row.stdout_sha256.as_bytes(),
-        stderr: row.stderr_sha256.as_bytes(),
-    }).collect();
+    let commands = command_views(receipt);
     setup_receipts(
-        (receipt.operation_id.as_bytes(), receipt.request_sha256.as_bytes(), b""),
-        (request.operation_id.as_bytes(), request.request_sha256.as_bytes(), b""),
+        (
+            receipt.operation_id.as_bytes(),
+            receipt.request_sha256.as_bytes(),
+            b"",
+        ),
+        (
+            request.operation_id.as_bytes(),
+            request.request_sha256.as_bytes(),
+            b"",
+        ),
         request.commands.len(),
         &commands,
     )
 }
 
+// formal: no decision — Borrow each decoded command receipt field in stored order.
+pub(crate) fn command_views(receipt: &InstallCompletion) -> Vec<SetupCommand<'_>> {
+    receipt
+        .commands
+        .iter()
+        .map(|row| SetupCommand {
+            index: row.index,
+            exit_code: row.exit_code,
+            stdout: row.stdout_sha256.as_bytes(),
+            stderr: row.stderr_sha256.as_bytes(),
+        })
+        .collect()
+}
+
+// formal: no decision — Construct the fixed invalid installation error with its supplied detail.
 fn invalid(detail: impl Into<String>) -> RuntimeError {
     RuntimeError::rejected("install_state_invalid", detail)
 }
 
+// formal: core — Decode the journal bytes read through the checked bounds. | read_state_bytes
 pub(crate) fn read_record(path: &Path) -> Result<InstallRecord> {
     serde_json::from_slice(&read_state_file(path)?).map_err(|error| invalid(error.to_string()))
 }
 
+// formal: core — Open the filesystem entry without following symlinks and read it through the checked bounds. | read_state_bytes
 pub(crate) fn read_state_file(path: &Path) -> Result<Vec<u8>> {
     let mut options = OpenOptions::new();
     options.read(true);
@@ -115,18 +138,19 @@ pub(crate) fn read_state_file(path: &Path) -> Result<Vec<u8>> {
     read_state_bytes(&mut file)
 }
 
+// formal: core — Apply the checked metadata and byte bounds around the filesystem read. | install_file_bound
 fn read_state_bytes(file: &mut File) -> Result<Vec<u8>> {
     let metadata = file
         .metadata()
         .map_err(|error| state_io("inspect installation state handle", error))?;
-    if !metadata.is_file() || metadata.len() > MAX_STATE_BYTES {
+    if !install_file_bound(metadata.is_file(), metadata.len()) {
         return Err(invalid("installation state is not a bounded regular file"));
     }
     let mut bytes = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or(0));
     file.take(MAX_STATE_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| state_io("read installation state", error))?;
-    if bytes.len() as u64 > MAX_STATE_BYTES {
+    if !install_byte_bound(bytes.len() as u64) {
         return Err(invalid("installation state exceeds its size bound"));
     }
     Ok(bytes)
@@ -134,7 +158,7 @@ fn read_state_bytes(file: &mut File) -> Result<Vec<u8>> {
 
 pub(crate) fn stage_record(config: &RuntimeConfig, record: &InstallRecord) -> Result<PathBuf> {
     let bytes = serde_json::to_vec(record).map_err(|error| invalid(error.to_string()))?;
-    if bytes.len() as u64 > MAX_STATE_BYTES {
+    if !install_byte_bound(bytes.len() as u64) {
         return Err(invalid("installation state exceeds its size bound"));
     }
     let key = Sha256::digest(&bytes);
@@ -161,18 +185,14 @@ pub(crate) fn stage_record(config: &RuntimeConfig, record: &InstallRecord) -> Re
     file.lock()
         .map_err(|error| state_io("lock unpublished installation state", error))?;
     let staged = read_state_bytes(&mut file)?;
-    if !bytes.starts_with(&staged) {
-        return Err(invalid(
-            "unpublished installation state has conflicting bytes",
-        ));
-    }
+    let offset = install_staged_suffix(&bytes, &staged)
+        .ok_or_else(|| invalid("unpublished installation state has conflicting bytes"))?;
     file.seek(SeekFrom::End(0))
-        .and_then(|_| file.write_all(&bytes[staged.len()..]))
+        .and_then(|_| file.write_all(&bytes[offset..]))
         .and_then(|_| file.sync_all())
         .map_err(|error| state_io("write installation state", error))?;
     Ok(path)
 }
-
 
 #[cfg(test)]
 mod receipt_tests {

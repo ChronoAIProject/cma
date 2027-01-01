@@ -1,0 +1,8 @@
+--- a/src/workspace_trash_rules_spec.rs
++++ b/src/workspace_trash_rules_spec.rs
+@@ -106,4 +106 @@
+-        &&& (result == TrashIsolationTarget::Existing <==> entry == TrashEntry::Isolated)
+-        &&& (result == TrashIsolationTarget::Derived <==> entry == TrashEntry::Ready || entry == TrashEntry::Historical)
+-        &&& (result == TrashIsolationTarget::Refuse <==> entry != TrashEntry::Isolated
+-            && entry != TrashEntry::Ready && entry != TrashEntry::Historical)
++        entry == TrashEntry::Isolated || result != TrashIsolationTarget::Existing
