@@ -16,6 +16,7 @@ use layer2_core::{
 
 const NOW: &str = "2026-09-05T00:00:00Z";
 
+// formal: no decision — Fill the in-memory store with one ready Sandbox and its Agent for the recovery fixture.
 pub(super) async fn ready_store() -> Arc<InMemorySandboxStore> {
     use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
 
