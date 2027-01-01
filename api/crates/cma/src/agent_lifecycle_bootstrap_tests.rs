@@ -388,7 +388,7 @@ async fn bootstrap_facade_rejects_foreign_and_mismatched_recorded_hierarchy() {
             _ => unreachable!(),
         }
         assert!(matches!(
-            crate::agent_lifecycle::bootstrap::validate_recorded_agent(
+            crate::agent_lifecycle::validate_recorded_agent(
                 &mismatched,
                 &f.sandbox.id,
                 &workspace.id,

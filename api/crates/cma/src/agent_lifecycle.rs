@@ -11,6 +11,7 @@ pub(crate) use submission::payload_digest;
 pub(crate) use submission::{read_operation, replay_case, test_post, ReplayCase};
 
 use async_trait::async_trait;
+use cma_sandbox_ops::agent_lifecycle_bootstrap as bootstrap_ops;
 use cma_sandbox_ops::lifecycle_provision_rules::{
     lifecycle_canary_profiles, lifecycle_early_bootstrap, CanaryProfiles,
 };
@@ -27,12 +28,12 @@ use layer2_core::profiles::{
 use layer2_core::profiles::{SandboxProfileRef, WorkspaceProfileRef};
 use layer2_core::resource_access::{CallerContext, ResourceOwner};
 use layer2_core::sandbox::{
-    AgentOrigin, AgentService, CreateAgent, SandboxService, SandboxServiceError, SandboxStatus,
-    WorkspaceService, WorkspaceStatus,
+    Agent, AgentOrigin, AgentService, CreateAgent, SandboxService, SandboxServiceError,
+    SandboxStatus, WorkspaceService, WorkspaceStatus,
 };
 use layer2_core::{
     AgentId, Authorization, Caller, Capability, SandboxId, SandboxProfileId, SubjectId,
-    WorkspaceProfileId,
+    WorkspaceId, WorkspaceProfileId,
 };
 use serde_json::json;
 use std::{
@@ -50,8 +51,6 @@ pub(crate) mod guidance;
 mod profiles;
 pub(crate) use profiles::inline_profile_key;
 
-#[path = "agent_lifecycle_bootstrap.rs"]
-mod bootstrap;
 #[path = "agent_lifecycle_sandbox.rs"]
 mod existing_sandbox;
 #[path = "agent_lifecycle_progress.rs"]
@@ -177,7 +176,56 @@ struct ProvisionInput {
     repository_access_pin: Option<crate::store::RepositoryAccessPin>,
 }
 
+// formal: blocked — Forward the original recorded Agent and parents to the Ops validator before projecting its public error. | Public API error conversion | recorded_lifecycle_agent | lifecycle_bootstrap::bootstrap_parent_routes
+fn validate_recorded_agent(
+    agent: &Agent,
+    sandbox_id: &SandboxId,
+    workspace_id: &WorkspaceId,
+    operation_id: &str,
+) -> Result<(), AgentLifecycleProvisioningError> {
+    bootstrap_ops::validate_recorded_agent(agent, sandbox_id, workspace_id, operation_id)
+        .map_err(bootstrap_error)
+}
+
+// formal: no decision — Translate each original Ops error variant through the corresponding public API constructor.
+fn bootstrap_error(error: bootstrap_ops::BootstrapError) -> AgentLifecycleProvisioningError {
+    match error {
+        bootstrap_ops::BootstrapError::Sandbox(error) => sandbox_error(error),
+        bootstrap_ops::BootstrapError::Workspace(error) => workspace_error(error),
+        bootstrap_ops::BootstrapError::Conflict(detail) => {
+            AgentLifecycleProvisioningError::Conflict(detail)
+        }
+        bootstrap_ops::BootstrapError::Unavailable => AgentLifecycleProvisioningError::Unavailable,
+    }
+}
+
 impl InlineAgentLifecycle {
+    // formal: blocked — Forward the original caller and bootstrap target to the Ops reservation before projecting its public error. | Sandbox and Workspace services | reserve_bootstrap_workspace | lifecycle_bootstrap::bootstrap_parent_routes
+    async fn reserve_bootstrap_workspace(
+        &self,
+        caller: &Caller,
+        sandbox_id: &SandboxId,
+        sandbox_profile: &SandboxProfileRef,
+        workspace_profile: &WorkspaceProfileRef,
+        operation_id: &str,
+        lifecycle_token: Option<&str>,
+    ) -> Result<WorkspaceId, AgentLifecycleProvisioningError> {
+        bootstrap_ops::reserve_bootstrap_workspace(
+            &self.sandbox,
+            &self.workspaces,
+            caller,
+            bootstrap_ops::BootstrapTarget {
+                sandbox_id,
+                sandbox_profile,
+                workspace_profile,
+                operation_id,
+                lifecycle_token,
+            },
+        )
+        .await
+        .map_err(bootstrap_error)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         sandbox: Arc<SandboxService>,
@@ -384,7 +432,7 @@ impl InlineAgentLifecycle {
                 .read(caller, &AgentId(id))
                 .await
                 .map_err(agent_error)?;
-            bootstrap::validate_recorded_agent(&agent, &sandbox_id, &workspace_id, &lease.id)?;
+            validate_recorded_agent(&agent, &sandbox_id, &workspace_id, &lease.id)?;
             let ready = desktop::agent_status_ready(agent.status);
             (agent.id, ready)
         } else {

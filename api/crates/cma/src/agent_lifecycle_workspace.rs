@@ -117,7 +117,7 @@ impl InlineAgentLifecycle {
                 .read(caller, &AgentId(id.clone()))
                 .await
                 .map_err(agent_error)?;
-            bootstrap::validate_recorded_agent(
+            validate_recorded_agent(
                 &agent,
                 &sandbox.id,
                 &workspace.id,
