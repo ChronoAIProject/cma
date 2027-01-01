@@ -31,6 +31,7 @@ pub mod provider;
 mod proxy_grant;
 mod records;
 #[doc(hidden)]
+pub mod person_access;
 pub mod redirect_rules;
 pub mod request_audit;
 pub mod request_observation;
