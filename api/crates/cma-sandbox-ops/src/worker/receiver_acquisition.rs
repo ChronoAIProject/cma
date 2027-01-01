@@ -19,6 +19,7 @@ use cma_operation_runner::{
 use cma_runtime_wire::owner_protocol::SANDBOX_RECEIVER_LEASE_MS;
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
+    placement::{ScopedCandidate, WorkScope},
     status::SandboxStatus,
 };
 use cma_types::SandboxId;
@@ -27,6 +28,7 @@ use tokio::time::Instant;
 use crate::receiver_incarnation::resolve_receiver_server_clock;
 
 use super::receiver_placement::RENEWAL_GRANT_MIN_REMAINING;
+use super::receiver_placement_observation::receiver_candidate_in_scope;
 
 use super::receiver_acquisition_rules::{
     confirmed_receiver_send, confirmed_receiver_target, operation_grant_readback,
@@ -72,6 +74,32 @@ pub fn observe_receiver_operation_support(
         ),
         ReceiverOperationAdmission::Proceed => true,
     }
+}
+
+// formal: blocked — First qualify the original candidate, then sample the local clock and poll the admitted Store observation. | Tokio Instant, Store read and provider capability | receiver_candidate_scoped, receiver_operation_support | receiver_incarnation::receiver_acquisition_reads_only_the_pinned_candidate
+pub async fn read_receiver_acquisition<Error>(
+    scope: &WorkScope<'_>,
+    candidate: &ScopedCandidate<SandboxId>,
+    expected_operation: Option<&str>,
+    read: impl Future<Output = Result<Option<(OperationContext, i64)>, Error>>,
+    supports: impl FnOnce(MajorOpKind) -> bool,
+) -> Result<Option<(OperationContext, (i64, Instant))>, Error> {
+    if !receiver_candidate_in_scope(scope, candidate) {
+        return Ok(None);
+    }
+    let sampled_at = Instant::now();
+    let Some((incumbent, now_ms)) = read.await? else {
+        return Ok(None);
+    };
+    if !observe_receiver_operation_support(
+        expected_operation,
+        &incumbent.lease.op_id,
+        incumbent.lease.op_kind,
+        supports,
+    ) {
+        return Ok(None);
+    }
+    Ok(Some((incumbent, (now_ms, sampled_at))))
 }
 
 // formal: blocked — Poll only the selected reclaim write, checking the predecessor first for live takeover. | Store futures | worker_lease_acquisition, reclaimed_receiver | receiver_placement::receiver_reclaim_reads_and_writes_only_the_selected_route

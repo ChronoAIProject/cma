@@ -5,8 +5,8 @@ use layer2_core::agent_ownership::WorkScope;
 use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandboxClaim};
 use cma_sandbox_ops::worker::receiver_acquisition::{
     acquire_receiver_grant, acquire_worker_lease, confirm_placed_receiver, current_provider_window,
-    observe_receiver_operation_support, prepare_provider_entry, prepare_receiver_rollback,
-    qualify_placed_receiver, qualify_provider_entry, reclaim_receiver, settle_displaced_receiver,
+    prepare_provider_entry, prepare_receiver_rollback, qualify_placed_receiver,
+    qualify_provider_entry, read_receiver_acquisition, reclaim_receiver, settle_displaced_receiver,
     ReceiverGrantPorts,
 };
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
@@ -14,7 +14,7 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     OperationGrantRenewal, ReceiverDispatchSource,
 };
 use cma_sandbox_ops::worker::receiver_placement_observation::{
-    observe_displaced_claim, receiver_candidate_in_scope, receiver_grant_placement_matches,
+    observe_displaced_claim, receiver_grant_placement_matches,
 };
 
 use super::*;
@@ -80,7 +80,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         .await;
     }
 
-    // formal: blocked — Read and write the admitted claim using the original phase and routing handles. | MongoSandboxStore and DispatchRouting | receiver_candidate_in_scope, receiver_operation_support, worker_lease_acquisition, receiver_qualification_displaced | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::mixed_version_pause_rollback
+    // formal: blocked — Read and write the admitted claim using the original phase and routing handles. | MongoSandboxStore and DispatchRouting | read_receiver_acquisition, worker_lease_acquisition, receiver_qualification_displaced | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::mixed_version_pause_rollback
     pub(in crate::sandbox::worker::scheduling) async fn claim_operation(
         &self,
         routing: &DispatchRouting,
@@ -88,23 +88,16 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         candidate: &ScopedCandidate<SandboxId>,
         expected_operation: Option<&str>,
     ) -> Result<Option<ScopedSandboxClaim>, SandboxStoreError> {
-        if !receiver_candidate_in_scope(scope, candidate) {
-            return Ok(None);
-        }
-        let sampled_at = Instant::now();
-        let Some((incumbent, now_ms)) = self
-            .store
-            .admitted_sandbox_operation_with_clock(&candidate.id, candidate.shard_id)
-            .await?
-        else {
-            return Ok(None);
-        };
-        if !observe_receiver_operation_support(
+        let Some((incumbent, clock)) = read_receiver_acquisition(
+            scope,
+            candidate,
             expected_operation,
-            &incumbent.lease.op_id,
-            incumbent.lease.op_kind,
+            self.store
+                .admitted_sandbox_operation_with_clock(&candidate.id, candidate.shard_id),
             |kind| self.effects.supports_operation(kind),
-        ) {
+        )
+        .await?
+        else {
             return Ok(None);
         }
         let status = persisted_sandbox_status(incumbent.lease.op_kind)?.as_str();
@@ -113,7 +106,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
             &incumbent.lease,
             incumbent.owner_epoch,
             scope.member_instance_id,
-            now_ms,
+            clock.0,
             placement_accepts(routing, candidate),
             i64::try_from(layer3_adapter::owner_protocol::SANDBOX_RECEIVER_LEASE_MS + 1_000)
                 .unwrap_or(2_000),
@@ -123,7 +116,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         let Some((mut claim, initial_clock)) = acquire_worker_lease(
             acquisition,
             incumbent,
-            (now_ms, sampled_at),
+            clock,
             |incumbent| async move {
                 self.handle_displaced_claim(routing, &incumbent, candidate)
                     .await;

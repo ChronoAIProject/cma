@@ -156,6 +156,92 @@ fn receiver_send_reads_placement_before_the_lease_clock() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn receiver_acquisition_reads_only_the_pinned_candidate() {
+    use cma_sandbox_domain::{
+        lease::MajorOpKind,
+        placement::{ScopedCandidate, WorkScope},
+    };
+    use cma_sandbox_ops::worker::receiver_acquisition::read_receiver_acquisition;
+    use std::{cell::RefCell, time::Duration};
+    use tokio::time::{advance, Instant};
+
+    let claim = context(lease(None, 100), 2);
+    let shard = layer2_core::sandbox_shard_id(claim.sandbox_id.as_str());
+    let buckets = [shard];
+    let scope = WorkScope {
+        member_instance_id: "member-one",
+        protocol: 1,
+        buckets: &buckets,
+        placement_revision: 7,
+    };
+    let mut candidate = ScopedCandidate {
+        id: claim.sandbox_id.clone(),
+        sandbox_id: claim.sandbox_id.clone(),
+        shard_id: shard,
+        placement_revision: 6,
+    };
+    let refused = read_receiver_acquisition::<&str>(
+        &scope,
+        &candidate,
+        None,
+        async { panic!("a stale placement polled the Store read") },
+        |_| panic!("a stale placement queried provider capability"),
+    )
+    .await;
+    assert_eq!(refused, Ok(None));
+    candidate.placement_revision = 7;
+
+    for unavailable in [Ok(None), Err("read unavailable")] {
+        assert_eq!(
+            read_receiver_acquisition(
+                &scope,
+                &candidate,
+                None,
+                std::future::ready(unavailable),
+                |_| panic!("an absent claim queried provider capability"),
+            )
+            .await,
+            unavailable.map(|_| None),
+        );
+    }
+
+    let other = read_receiver_acquisition(
+        &scope,
+        &candidate,
+        Some("other-operation"),
+        std::future::ready(Ok::<_, &str>(Some((claim.clone(), 417)))),
+        |_| panic!("a foreign operation queried provider capability"),
+    )
+    .await;
+    assert_eq!(other, Ok(None));
+
+    let before = Instant::now();
+    let calls = RefCell::new(Vec::new());
+    let admitted = read_receiver_acquisition(
+        &scope,
+        &candidate,
+        Some("revive:fixture"),
+        async {
+            advance(Duration::from_nanos(3)).await;
+            calls.borrow_mut().push("store");
+            Ok::<_, &str>(Some((claim.clone(), 417)))
+        },
+        |kind| {
+            assert_eq!(kind, MajorOpKind::ReviveSandbox);
+            calls.borrow_mut().push("provider");
+            true
+        },
+    )
+    .await;
+    assert_eq!(admitted, Ok(Some((claim, (417, before)))));
+    assert_eq!(calls.into_inner(), ["store", "provider"]);
+    assert_eq!(
+        Instant::now().duration_since(before),
+        Duration::from_nanos(3)
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn placed_dispatch_checks_expiry_before_witness_and_effect() {
     use cma_sandbox_ops::worker::receiver_acquisition::run_receiver_dispatch;
     use std::{cell::RefCell, time::Duration};
