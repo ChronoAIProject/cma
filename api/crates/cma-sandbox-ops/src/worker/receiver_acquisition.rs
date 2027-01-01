@@ -11,8 +11,9 @@ use cma_operation_runner::{
         advance_receiver_server_time, provider_entry, provider_startup_window_ms,
         receiver_grant_plan, receiver_renewal_progress, receiver_rollback_plan,
         receiver_window_live, renewed_receiver_deadline, DisplacedClaimAction, ProviderEntry,
-        ReceiverAcknowledgement, ReceiverGrantPlan, ReceiverGrantRefresh, ReceiverGrantStep,
-        ReceiverGrantWindow, ReceiverRollbackPlan, WorkerLeaseAcquisition, WorkerReclaim,
+        ReceiverAcknowledgement, ReceiverClaim, ReceiverGrantPlan, ReceiverGrantRefresh,
+        ReceiverGrantStep, ReceiverGrantWindow, ReceiverRollbackPlan, WorkerLeaseAcquisition,
+        WorkerReclaim,
     },
 };
 use cma_runtime_wire::owner_protocol::SANDBOX_RECEIVER_LEASE_MS;
@@ -28,13 +29,14 @@ use crate::receiver_incarnation::resolve_receiver_server_clock;
 use super::receiver_placement::RENEWAL_GRANT_MIN_REMAINING;
 
 use super::receiver_acquisition_rules::{
-    confirmed_receiver_target, operation_grant_readback, provider_entry_outcome,
-    provider_preparation, receiver_authority_live, receiver_authority_window, receiver_claim_gate,
-    receiver_grant_clock_window, receiver_initial_renewal, receiver_operation_support,
-    receiver_provider_window, receiver_refresh_progress, receiver_renewed_window,
-    receiver_rollback_entry, reclaimed_receiver, refreshed_grant_readback, scoped_receiver_read,
-    scoped_receiver_readback, stopped_provider_observation, stopped_provider_window,
-    ConfirmedReceiverTarget, ObservedProviderEntry, OperationGrantRenewal, ProviderPreparation,
+    confirmed_receiver_target, operation_grant_readback, pinned_provider_placement,
+    provider_entry_outcome, provider_preparation, receiver_authority_live,
+    receiver_authority_window, receiver_claim_gate, receiver_grant_clock_window,
+    receiver_initial_renewal, receiver_operation_support, receiver_provider_window,
+    receiver_refresh_progress, receiver_renewed_window, receiver_rollback_entry,
+    reclaimed_receiver, refreshed_grant_readback, scoped_receiver_read, scoped_receiver_readback,
+    stopped_provider_observation, stopped_provider_window, ConfirmedReceiverTarget,
+    ObservedProviderEntry, OperationGrantRenewal, PinnedProviderPlacement, ProviderPreparation,
     ReceiverAuthorityObservation, ReceiverClaimGate, ReceiverOperationAdmission,
     ReceiverRefreshProgress, ReceiverRollbackEntry, RefreshedGrantReadback, ScopedReceiverReadback,
 };
@@ -473,6 +475,22 @@ pub fn observe_receiver_grant_window(
         .saturating_duration_since(Instant::now())
         .as_millis();
     receiver_grant_clock_window(lease, clock.0, elapsed_ms, placement_ms)
+}
+
+// formal: blocked — Observe the router only for the original worker custody. | live routing observation | pinned_provider_placement | receiver_incarnation::provider_placement_checks_custody_before_the_router
+pub fn observe_pinned_provider_placement(
+    pinned: ReceiverClaim<'_>,
+    requested: ReceiverClaim<'_>,
+    placement: impl FnOnce() -> bool,
+) -> bool {
+    match pinned_provider_placement(pinned, requested, None) {
+        PinnedProviderPlacement::Refuse => false,
+        PinnedProviderPlacement::CheckPlacement => matches!(
+            pinned_provider_placement(pinned, requested, Some(placement())),
+            PinnedProviderPlacement::Accept
+        ),
+        PinnedProviderPlacement::Accept => true,
+    }
 }
 
 // formal: blocked — Recheck placement only for the original runtime and handle. | live routing observation | confirmed_receiver_target | receiver_incarnation::confirmed_receiver_requires_the_exact_target_before_placement

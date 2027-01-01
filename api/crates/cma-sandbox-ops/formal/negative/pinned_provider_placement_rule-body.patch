@@ -1,0 +1,9 @@
+--- a/src/worker/receiver_acquisition_rules.rs
++++ b/src/worker/receiver_acquisition_rules.rs
+@@ -41,5 +41,5 @@
+     placed: Option<bool>,
+ ) -> PinnedProviderPlacement {
+-    if !worker_claim_matches(pinned, requested, ReceiverClaimPurpose::ProviderPlacement) {
++    if !worker_claim_matches(pinned, requested, ReceiverClaimPurpose::ConfirmReceiver) {
+         return PinnedProviderPlacement::Refuse;
+     }

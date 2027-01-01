@@ -1,9 +1,19 @@
-use cma_operation_runner::receiver::{checked_worker_receiver, renewed_receiver_identity_result, revive_operation_renewal_result};
+use cma_operation_runner::receiver::{checked_worker_receiver, renewed_receiver_identity_result, revive_operation_renewal_result, worker_claim_scope_result};
 use cma_runtime_wire::owner_protocol::sandbox_owner_token_result;
 use cma_sandbox_domain::lease::lease_facts;
 use cma_sandbox_domain::placement::bucket_assignment_result;
 
 verus! {
+pub open spec fn pinned_provider_placement_rule(
+    pinned: ReceiverClaim<'_>, requested: ReceiverClaim<'_>, placed: Option<bool>,
+    route: PinnedProviderPlacement,
+) -> bool {
+    let admitted = worker_claim_scope_result(pinned, requested, ReceiverClaimPurpose::ProviderPlacement, true);
+    &&& (route is Accept <==> admitted && placed == Some(true))
+    &&& (route is CheckPlacement <==> admitted && placed is None)
+    &&& (route is Refuse <==> !admitted || placed == Some(false))
+}
+
 pub open spec fn receiver_candidate_parent_rule(candidate: &str, parent: &str, accepted: bool) -> bool {
     accepted <==> candidate@ == parent@
 }

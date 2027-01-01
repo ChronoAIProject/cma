@@ -8,10 +8,11 @@ use cma_operation_runner::{
     receiver::{
         advance_receiver_server_time, provider_startup_window_required, receiver_operation_renews,
         receiver_scope_identity_matches, receiver_window_live, renewed_receiver_matches,
-        worker_receiver_authorizes, worker_receiver_token, worker_unbound_create_authorizes,
-        ProviderEntry, ReceiverAcknowledgement, ReceiverClaim, ReceiverGrantWindow,
-        ReceiverIdentity, ReceiverQuiescence, ReceiverRollbackPlan, RetainedReceiver,
-        TakeoverTarget, WorkerReceiverAuthority, WorkerReceiverToken,
+        worker_claim_matches, worker_receiver_authorizes, worker_receiver_token,
+        worker_unbound_create_authorizes, ProviderEntry, ReceiverAcknowledgement, ReceiverClaim,
+        ReceiverClaimPurpose, ReceiverGrantWindow, ReceiverIdentity, ReceiverQuiescence,
+        ReceiverRollbackPlan, RetainedReceiver, TakeoverTarget, WorkerReceiverAuthority,
+        WorkerReceiverToken,
     },
 };
 use cma_sandbox_domain::{
@@ -23,6 +24,31 @@ use cma_sandbox_domain::{
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("receiver_acquisition_rules_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum PinnedProviderPlacement {
+    Refuse,
+    CheckPlacement,
+    Accept,
+}
+
+// Rule — Only the original claim and epoch can request or use a live placement observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures pinned_provider_placement_rule(pinned, requested, placed, route)))]
+pub fn pinned_provider_placement(
+    pinned: ReceiverClaim<'_>,
+    requested: ReceiverClaim<'_>,
+    placed: Option<bool>,
+) -> PinnedProviderPlacement {
+    if !worker_claim_matches(pinned, requested, ReceiverClaimPurpose::ProviderPlacement) {
+        return PinnedProviderPlacement::Refuse;
+    }
+    match placed {
+        None => PinnedProviderPlacement::CheckPlacement,
+        Some(true) => PinnedProviderPlacement::Accept,
+        Some(false) => PinnedProviderPlacement::Refuse,
+    }
+}
 
 // Rule — A Sandbox receiver reads a candidate only for its exact parent.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures receiver_candidate_parent_rule(candidate, parent, accepted)))]

@@ -1,7 +1,8 @@
 use cma_operation_runner::receiver::{ReceiverAcknowledgement, ReceiverIdentity, ReceiverQuiescence, WorkerReceiverAuthority};
 use cma_runtime_wire::owner_protocol::OWNER_PROTOCOL_VERSION;
 use cma_operation_runner::fenced_timeout::{image_recovery::ImageRecoveryFailure, Confirmed, PhaseBError, RollbackCause};
-use cma_operation_runner::receiver::{ProviderEntry, ReceiverClaim, ReceiverRollbackPlan};
+use cma_operation_runner::receiver::{receiver_quiescence_frame, receiver_resource_frame, ProviderEntry, ReceiverClaim, ReceiverRollbackPlan};
+use cma_sandbox_domain::lease::lease_facts;
 use cma_sandbox_domain::{lease::{ActiveOpLease, MajorOpKind, OpExecPhase}, placement::WorkScope};
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     bound_receiver_witness, receiver_candidate_parent, receiver_candidate_scoped, receiver_grant_in_scope, receiver_operation_admitted,
@@ -15,10 +16,36 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     scoped_receiver_read, scoped_receiver_readback, ScopedReceiverReadback,
     receiver_authority_live, receiver_authority_window, ReceiverAuthorityObservation, receiver_window_evidence,
     confirmed_receiver_target, receiver_renewed_window, receiver_renewed_deadline,
+    pinned_provider_placement, PinnedProviderPlacement,
 };
 use vstd::prelude::*;
 
 verus! {
+pub fn check_pinned_provider_placement_rule(
+    pinned: ReceiverClaim<'_>, requested: ReceiverClaim<'_>, placement: Option<bool>,
+) {
+    let pending = pinned_provider_placement(pinned, pinned, None);
+    let live = pinned_provider_placement(pinned, pinned, Some(true));
+    let lost = pinned_provider_placement(pinned, pinned, Some(false));
+    let newer = ReceiverClaim { epoch: 2, ..pinned };
+    let earlier = ReceiverClaim { epoch: 1, ..pinned };
+    let wrong_epoch = pinned_provider_placement(earlier, newer, Some(true));
+    assert(pending is CheckPlacement && live is Accept && lost is Refuse && wrong_epoch is Refuse); // checks pinned_provider_placement_rule with receiver_acquisition::check_pinned_provider_placement_rule in receiver_incarnation::provider_placement_checks_custody_before_the_router
+
+    let decision = pinned_provider_placement(pinned, requested, placement);
+    let before = lease_facts(pinned.lease);
+    let after = lease_facts(requested.lease);
+    let same_custody = (pinned.sandbox@, pinned.generation, pinned.attempt, pinned.epoch,
+        receiver_resource_frame(pinned.resource), receiver_quiescence_frame(pinned.target),
+        before.0, before.1, before.2, before.3, before.4, before.6, before.7)
+        == (requested.sandbox@, requested.generation, requested.attempt, requested.epoch,
+            receiver_resource_frame(requested.resource), receiver_quiescence_frame(requested.target),
+            after.0, after.1, after.2, after.3, after.4, after.6, after.7);
+    assert(decision is Accept <==> same_custody && placement == Some(true));
+    assert(decision is CheckPlacement <==> same_custody && placement is None);
+    assert(decision is Refuse <==> !same_custody || placement == Some(false));
+}
+
 pub fn check_receiver_grant_clock_window_rule(lease: &ActiveOpLease, sampled: i64, elapsed: u128, remaining: u128) {
     let fixture = receiver_grant_clock_window(lease, 17, 5, 29);
     let saturated = receiver_grant_clock_window(lease, i64::MAX - 1, 9, u128::MAX);

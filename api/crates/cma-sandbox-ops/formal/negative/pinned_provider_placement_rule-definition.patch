@@ -1,0 +1,12 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -10,7 +10,7 @@
+ ) -> bool {
+     let admitted = worker_claim_scope_result(pinned, requested, ReceiverClaimPurpose::ProviderPlacement, true);
+-    &&& (route is Accept <==> admitted && placed == Some(true))
++    &&& (route is Accept ==> admitted && placed == Some(true))
+     &&& (route is CheckPlacement <==> admitted && placed is None)
+-    &&& (route is Refuse <==> !admitted || placed == Some(false))
++    &&& ((!admitted || placed == Some(false)) ==> route is Refuse)
+ }
+ 

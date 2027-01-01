@@ -65,6 +65,65 @@ fn context(lease: ActiveOpLease, epoch: u64) -> OperationContext {
     }
 }
 
+#[test]
+fn provider_placement_checks_custody_before_the_router() {
+    use cma_operation_runner::receiver::ReceiverResource;
+    use cma_sandbox_ops::worker::receiver_acquisition::observe_pinned_provider_placement;
+    use std::cell::Cell;
+
+    let pinned = context(lease(None, 100), 2);
+    let claim = pinned.receiver_claim();
+    for expiry in [99, 100, 101] {
+        let requested = context(lease(None, expiry), 2);
+        for placed in [false, true] {
+            let reads = Cell::new(0);
+            assert_eq!(
+                observe_pinned_provider_placement(claim, requested.receiver_claim(), || {
+                    reads.set(reads.get() + 1);
+                    placed
+                }),
+                placed,
+            );
+            assert_eq!(reads.get(), 1);
+        }
+    }
+
+    let foreign_lease = context(lease(Some(6), 100), 2);
+    for requested in [
+        ReceiverClaim { epoch: 1, ..claim },
+        ReceiverClaim { epoch: 3, ..claim },
+        ReceiverClaim {
+            sandbox: "sbx_other",
+            ..claim
+        },
+        ReceiverClaim {
+            generation: 2,
+            ..claim
+        },
+        ReceiverClaim {
+            attempt: 3,
+            ..claim
+        },
+        ReceiverClaim {
+            resource: ReceiverResource::Workspace("workspace"),
+            ..claim
+        },
+        ReceiverClaim {
+            target: ReceiverQuiescence::RetainedRuntime(ReceiverIdentity {
+                runtime: "runtime-old",
+                boot: "boot-one",
+                home: "home-other",
+            }),
+            ..claim
+        },
+        foreign_lease.receiver_claim(),
+    ] {
+        assert!(!observe_pinned_provider_placement(claim, requested, || {
+            panic!("foreign custody sampled placement")
+        }));
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn refreshed_grant_readback_keeps_custody_and_clock_order() {
     use cma_operation_runner::fenced_timeout::Confirmed;

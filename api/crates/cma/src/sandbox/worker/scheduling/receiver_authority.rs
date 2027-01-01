@@ -12,8 +12,8 @@ use cma_operation_runner::receiver::{
 use cma_sandbox_ops::worker::receiver_placement::while_placed;
 use cma_sandbox_ops::worker::{
     receiver_acquisition::{
-        authorize_receiver, confirm_receiver_target, observe_renewed_receiver,
-        observed_receiver_renewal_progress, read_scoped_receiver,
+        authorize_receiver, confirm_receiver_target, observe_pinned_provider_placement,
+        observe_renewed_receiver, observed_receiver_renewal_progress, read_scoped_receiver,
     },
     receiver_acquisition_rules::ReceiverAuthorityObservation,
     receiver_placement::{self, RENEWAL_GRANT_MIN_REMAINING},
@@ -195,13 +195,13 @@ impl ReceiverScope {
         self.placement_deadline().is_some()
     }
 
-    // formal: core — Compare the resource and target and sample placement after matching the claim. | receiver::worker_claim_matches
+    // formal: blocked — Project both original claims and query the router on admission. | DispatchRouting | observe_pinned_provider_placement | sandbox::worker::scheduling::receiver_authority::tests::renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_custody
     fn accepts_claim(&self, claim: &OperationContext) -> bool {
-        worker_claim_matches(
+        observe_pinned_provider_placement(
             self.claim.receiver_claim(),
             claim.receiver_claim(),
-            ReceiverClaimPurpose::ProviderPlacement,
-        ) && self.accepts_placement()
+            || self.accepts_placement(),
+        )
     }
 
     // formal: blocked — Read Mongo custody with the current scoped placement. | MongoSandboxStore and DispatchRouting | read_scoped_receiver | sandbox::worker::scheduling::receiver_authority::tests::renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_custody
