@@ -28,3 +28,28 @@ fn tool_conversation_matching_preserves_retained_authority() {
     assert!(!tool_rebound_conversation_matches(Some("owned"), Some("reopened"), "other"));
     assert!(!tool_rebound_conversation_matches(None, None, "owned"));
 }
+
+#[test]
+fn numbered_access_preserves_effect_scope_and_lazy_digest() {
+    use cma_sandbox_adapter::tool_binding_policy::*;
+    let origin = || cma_sandbox_adapter::provider_relay_policy::RelayOrigin {
+        scheme: "https", host: Some("service"), username: "", password: None,
+        query: None, fragment: None, path: "/",
+    };
+    let credential = format!("cma_at_{}", "a".repeat(64));
+    assert!(tool_binding_authorized(origin(), ToolKind::Access, credential.as_bytes(), 1, Some(b"owned"), || true));
+    assert!(!tool_binding_authorized(origin(), ToolKind::Access, credential.as_bytes(), 0, None, || panic!("missing fence cannot inspect request digest")));
+    assert!(!tool_binding_authorized(origin(), ToolKind::Channel, credential.as_bytes(), 1, None, || panic!("wrong channel cannot inspect request digest")));
+    assert!(!tool_binding_authorized(origin(), ToolKind::Access, credential.as_bytes(), 1, None, || false));
+    assert!(!tool_binding_authorized(origin(), ToolKind::Access, credential.as_bytes(), 1, Some(b"bad\n"), || true));
+    let effect = "a".repeat(64);
+    assert!(numbered_access_authority(&effect, &effect, "slot", "slot", Some("resume"), Some("resume"), || true));
+    assert!(!numbered_access_authority(&effect, &effect, "slot", "foreign", None, None, || panic!("foreign slot cannot inspect request digest")));
+    assert!(!numbered_access_authority("invalid", "invalid", "slot", "slot", None, None, || panic!("invalid effect cannot inspect request digest")));
+    assert!(!numbered_access_authority(&effect, &effect, "slot", "slot", Some("foreign"), None, || panic!("foreign conversation cannot inspect request digest")));
+    assert!(!numbered_access_authority(&effect, &effect, "slot", "slot", None, None, || false));
+    assert!(numbered_access_resume_allowed(None, None, None));
+    assert!(numbered_access_resume_allowed(Some("retained"), Some("retained"), None));
+    assert!(numbered_access_resume_allowed(Some("reopened"), Some("retained"), Some("reopened")));
+    assert!(!numbered_access_resume_allowed(Some("foreign"), Some("retained"), Some("reopened")));
+}

@@ -1276,6 +1276,9 @@ items = [
     "tool_binding_policy::tool_rebind_conversation",
     "tool_binding_policy::tool_retained_conversation_matches",
     "tool_binding_policy::tool_rebound_conversation_matches",
+    "tool_binding_policy::tool_binding_authorized",
+    "tool_binding_policy::numbered_access_authority",
+    "tool_binding_policy::numbered_access_resume_allowed",
 ]
 
 [[package.metadata.cma.does]]

@@ -22,6 +22,7 @@ tokio::task_local! {
 }
 
 /// Bind the durable attachment request to the numbered Open or Restart call.
+// formal: blocked — Bind the actual numbered attachment within the supplied future. | Tokio task-local scope | Store the original attachment for the mutation only. | hosted::access_tools::numbered_tests::numbered_open_confirms_only_the_exact_runtime_receipt
 pub async fn with_numbered_access_tool_request<F: std::future::Future>(
     attachment: AgentOpenRequest,
     mutation: F,
@@ -31,10 +32,12 @@ pub async fn with_numbered_access_tool_request<F: std::future::Future>(
         .await
 }
 
+// formal: blocked — Clone the active numbered attachment when present. | Tokio task-local lookup | The supplied scope owns the original request. | hosted::access_tools::numbered_tests::numbered_open_confirms_only_the_exact_runtime_receipt
 fn numbered_access_tool_request() -> Option<AgentOpenRequest> {
     NUMBERED_ACCESS_TOOL_REQUEST.try_with(Clone::clone).ok()
 }
 
+// formal: blocked — Serialize the actual typed payload, sort JSON object fields, then hash the resulting bytes. | Serde and sha2 | Keep the exact original canonical JSON and SHA-256 encoding. | hosted::access_tools::numbered_tests::numbered_open_confirms_only_the_exact_runtime_receipt
 fn numbered_payload_digest<T: serde::Serialize>(payload: &T) -> crate::Result<String> {
     use sha2::{Digest, Sha256};
 
@@ -58,6 +61,7 @@ pub struct HostedAccessToolBinding {
 }
 
 impl std::fmt::Debug for HostedAccessToolBinding {
+    // formal: no decision — Emit the original fixed redacted diagnostic.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("HostedAccessToolBinding(<protected>)")
     }
@@ -79,6 +83,7 @@ impl HostedAccessToolBinding {
     /// key. It must resolve to this exact Agent creation and runtime incarnation.
     /// `retained_conversation` requires a durable successful tool-open receipt
     /// for that same incarnation; the requested resume ID alone is insufficient.
+    // formal: core — Check the exact parsed origin, credential, fence, request checksum and retained conversation before building the binding. | hosted::tool_binding_policy::tool_binding_authorized
     pub fn new(
         control_plane_origin: &str,
         credential: RuntimeCredential,
@@ -88,8 +93,8 @@ impl HostedAccessToolBinding {
         retained_conversation: Option<String>,
     ) -> crate::Result<Self> {
         let mut endpoint = url::Url::parse(control_plane_origin).map_err(|_| invalid())?;
-        use cma_sandbox_adapter::tool_binding_policy::{tool_binding_admission, ToolAdmission, ToolKind};
-        let admission = |digest| tool_binding_admission(
+        use cma_sandbox_adapter::tool_binding_policy::{tool_binding_authorized, ToolKind};
+        if !tool_binding_authorized(
             cma_sandbox_adapter::provider_relay_policy::RelayOrigin {
                 scheme: endpoint.scheme(),
                 host: endpoint.host_str(),
@@ -100,11 +105,9 @@ impl HostedAccessToolBinding {
                 path: endpoint.path(),
             },
             ToolKind::Access, credential.expose().as_bytes(), authority_fence,
-            digest, retained_conversation.as_deref().map(str::as_bytes),
-        );
-        if admission(None) != ToolAdmission::ObserveRequestDigest
-            || admission(Some(request.has_valid_sha256())) != ToolAdmission::Allowed
-        {
+            retained_conversation.as_deref().map(str::as_bytes),
+            || request.has_valid_sha256(),
+        ) {
             return Err(invalid());
         }
         endpoint.set_path("/api/v1/agent-tools");
@@ -182,6 +185,7 @@ impl HostedAccessToolBinding {
         cma_sandbox_adapter::tool_binding_policy::tool_rebound_conversation_matches(self.prepared_conversation.as_deref(), self.reopened_conversation.as_deref(), conversation)
     }
 
+    // formal: blocked — Serialize the typed MCP server descriptor with the original endpoint and bearer. | ACP schema and Serde | Preserve the actual endpoint and authorization header. | tool_binding_policy::tool_binding_checks_the_original_inputs
     pub(super) fn acp_server(&self) -> serde_json::Value {
         use agent_client_protocol_schema::v1::{HttpHeader, McpServer, McpServerHttp};
         let server = McpServer::Http(McpServerHttp::new("cma_access", &self.endpoint).headers(
@@ -193,6 +197,7 @@ impl HostedAccessToolBinding {
         serde_json::to_value(server).expect("typed MCP HTTP descriptor serializes")
     }
 
+    // formal: no decision — Forward the original endpoint and credential lengths to the descriptor admission plan.
     pub(super) fn acp_server_plan(&self) -> crate::Result<crate::ingress_budget::AllocationPlan> {
         super::acp::ingress::identity::http_descriptor_plan(
             self.endpoint.len(),
@@ -200,10 +205,12 @@ impl HostedAccessToolBinding {
         )
     }
 
+    // formal: no decision — Copy the actual installed endpoint and credential into the startup tool descriptor.
     pub(super) fn startup_tool(&self) -> crate::wire::AgentStartupAccessTool {
         crate::wire::AgentStartupAccessTool::new(self.endpoint.clone(), self.credential.clone())
     }
 
+    // formal: blocked — Admit the original nine-field snapshot before initializing the shared binding. | Ingress allocation planning and admission | Preserve all actual field sizes, the data class and the original admission error. | hosted::acp_access_tool_tests::access_tool_is_negotiated_for_new_and_resumed_conversations
     pub(super) fn clone_admitted(
         &self,
         policy: &crate::ingress_budget::IngressOwnershipPolicy,
@@ -360,6 +367,7 @@ pub(super) struct StartupAccess<'a, T> {
 }
 
 impl<T> StartupAccess<'_, T> {
+    // formal: no decision — Borrow the actual attachment, payload, provenance and fence.
     fn identity(&self) -> NumberedAccessToolOpen<'_> {
         NumberedAccessToolOpen {
             attachment: &self.attachment,
@@ -369,6 +377,7 @@ impl<T> StartupAccess<'_, T> {
         }
     }
 
+    // formal: no decision — Confirm the original binding and conversation through the existing source call.
     pub(super) async fn confirm(&self, conversation: &str) -> crate::Result<()> {
         let identity = self.identity();
         super::confirm_agent_tool(|| {
@@ -379,6 +388,7 @@ impl<T> StartupAccess<'_, T> {
     }
 }
 
+// formal: open — Join exact numbered input, source admission and retained receipt before attaching the tool. | hosted::tool_binding_policy::numbered_access_startup_admission
 pub(super) async fn startup_access<'a, T: Clone + serde::Serialize>(
     adapter: &'a HostedAdapter,
     handle: &RuntimeHandle,
@@ -395,12 +405,10 @@ pub(super) async fn startup_access<'a, T: Clone + serde::Serialize>(
     ) else {
         return Ok(None);
     };
-    if attachment.operation_id != effect
-        || !crate::provider_finality::digest(effect)
-        || &attachment.options.slot != slot
-        || attachment.resume_conversation.as_deref() != conversation
-        || !attachment.has_valid_sha256()
-    {
+    if !cma_sandbox_adapter::tool_binding_policy::numbered_access_authority(
+        &attachment.operation_id, effect, attachment.options.slot.as_str(), slot.as_str(),
+        attachment.resume_conversation.as_deref(), conversation, || attachment.has_valid_sha256(),
+    ) {
         return Err(invalid());
     }
     adapter
@@ -427,9 +435,9 @@ pub(super) async fn startup_access<'a, T: Clone + serde::Serialize>(
         return Ok(None);
     };
     binding.require_request(handle, &attachment, request.authority_fence)?;
-    if conversation.is_some_and(|conversation| {
-        !binding.retained_for(conversation) && !binding.reopened_for(conversation)
-    }) {
+    if !cma_sandbox_adapter::tool_binding_policy::numbered_access_resume_allowed(
+        conversation, binding.retained_conversation.as_deref(), binding.reopened_conversation.as_deref(),
+    ) {
         return Err(invalid());
     }
     let mut transport = request.clone();

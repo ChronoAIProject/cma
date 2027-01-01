@@ -20,6 +20,7 @@ pub struct HostedChannelToolBinding {
 }
 
 impl std::fmt::Debug for HostedChannelToolBinding {
+    // formal: no decision — Emit the original fixed redacted diagnostic.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("HostedChannelToolBinding(<protected>)")
     }
@@ -41,6 +42,7 @@ impl HostedChannelToolBinding {
     /// key. It must resolve to this exact Agent creation and runtime incarnation.
     /// `retained_conversation` requires a durable successful tool-open receipt
     /// for that same incarnation; the requested resume ID alone is insufficient.
+    // formal: core — Check the exact parsed origin, credential, fence, request checksum and retained conversation before building the binding. | hosted::tool_binding_policy::tool_binding_authorized
     pub fn new(
         control_plane_origin: &str,
         credential: RuntimeCredential,
@@ -50,8 +52,8 @@ impl HostedChannelToolBinding {
         retained_conversation: Option<String>,
     ) -> crate::Result<Self> {
         let mut endpoint = url::Url::parse(control_plane_origin).map_err(|_| invalid())?;
-        use cma_sandbox_adapter::tool_binding_policy::{tool_binding_admission, ToolAdmission, ToolKind};
-        let admission = |digest| tool_binding_admission(
+        use cma_sandbox_adapter::tool_binding_policy::{tool_binding_authorized, ToolKind};
+        if !tool_binding_authorized(
             cma_sandbox_adapter::provider_relay_policy::RelayOrigin {
                 scheme: endpoint.scheme(),
                 host: endpoint.host_str(),
@@ -62,11 +64,9 @@ impl HostedChannelToolBinding {
                 path: endpoint.path(),
             },
             ToolKind::Channel, credential.expose().as_bytes(), authority_fence,
-            digest, retained_conversation.as_deref().map(str::as_bytes),
-        );
-        if admission(None) != ToolAdmission::ObserveRequestDigest
-            || admission(Some(request.has_valid_sha256())) != ToolAdmission::Allowed
-        {
+            retained_conversation.as_deref().map(str::as_bytes),
+            || request.has_valid_sha256(),
+        ) {
             return Err(invalid());
         }
         endpoint.set_path("/api/v1/channel-tools");
@@ -103,6 +103,7 @@ impl HostedChannelToolBinding {
         cma_sandbox_adapter::tool_binding_policy::tool_retained_conversation_matches(self.retained_conversation.as_deref(), conversation)
     }
 
+    // formal: blocked — Serialize the typed MCP server descriptor with the original endpoint and bearer. | ACP schema and Serde | Preserve the actual endpoint and authorization header. | hosted::acp_channel_tool_tests::fresh_and_resumed_sessions_receive_only_explicit_negotiated_channel_tool
     pub(super) fn acp_server(&self) -> serde_json::Value {
         use agent_client_protocol_schema::v1::{HttpHeader, McpServer, McpServerHttp};
         let server = McpServer::Http(McpServerHttp::new("cma_channel", &self.endpoint).headers(
@@ -114,6 +115,7 @@ impl HostedChannelToolBinding {
         serde_json::to_value(server).expect("typed MCP HTTP descriptor serializes")
     }
 
+    // formal: no decision — Forward the original endpoint and credential lengths to the descriptor admission plan.
     pub(super) fn acp_server_plan(&self) -> crate::Result<crate::ingress_budget::AllocationPlan> {
         super::acp::ingress::identity::http_descriptor_plan(
             self.endpoint.len(),

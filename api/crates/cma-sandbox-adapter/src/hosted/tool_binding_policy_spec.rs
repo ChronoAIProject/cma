@@ -1,4 +1,5 @@
 use super::provider_relay_policy::provider_relay_origin_rule;
+use vstd::string::StringSliceAdditionalSpecFns;
 verus! {
 pub open spec fn tool_prefix(kind: ToolKind) -> Seq<u8> {
     match kind { ToolKind::Access => b"cma_at_"@, ToolKind::Channel => b"cma_ct_"@ }
@@ -64,5 +65,52 @@ pub open spec fn tool_retained_conversation_rule(retained: Option<&str>, current
 
 pub open spec fn tool_rebound_conversation_rule(prepared: Option<&str>, reopened: Option<&str>, current: &str, matches: bool) -> bool {
     matches <==> (tool_retained_conversation_rule(prepared, current, true) || tool_retained_conversation_rule(reopened, current, true))
+}
+
+#[verifier::prophetic]
+pub open spec fn tool_digest_answer_unique<F: FnOnce() -> bool>(answer: F) -> bool {
+    !(answer.ensures((), true) && answer.ensures((), false))
+}
+
+#[verifier::prophetic]
+pub open spec fn tool_binding_authorized_rule<F: FnOnce() -> bool>(
+    origin: RelayOrigin<'_>, kind: ToolKind, credential: Seq<u8>, fence: u64,
+    conversation: Option<&[u8]>, request_matches: F, valid: bool,
+) -> bool {
+    let ready = provider_relay_origin_rule(origin, true) && credential_valid(kind, credential) && fence > 0;
+    if !ready {
+        !valid
+    } else {
+        let conversation_ok = match conversation { None => true, Some(value) => conversation_valid(value@) };
+        (request_matches.ensures((), true) && valid == conversation_ok)
+            || (request_matches.ensures((), false) && !valid)
+    }
+}
+
+pub open spec fn numbered_access_scope_rule(
+    operation: &str, effect: &str, assigned_slot: &str, requested_slot: &str,
+    retained: Option<&str>, requested: Option<&str>,
+) -> bool {
+    operation@ == effect@
+        && cma_runtime_wire::provider_finality::provider_finality_digest_rule(effect.spec_bytes())
+        && assigned_slot@ == requested_slot@
+        && retained == requested
+}
+
+#[verifier::prophetic]
+pub open spec fn numbered_access_authority_rule<F: FnOnce() -> bool>(
+    operation: &str, effect: &str, assigned_slot: &str, requested_slot: &str,
+    retained: Option<&str>, requested: Option<&str>, request_matches: F, valid: bool,
+) -> bool {
+    if numbered_access_scope_rule(operation, effect, assigned_slot, requested_slot, retained, requested) {
+        request_matches.ensures((), valid)
+    } else {
+        !valid
+    }
+}
+
+pub open spec fn numbered_access_resume_rule(requested: Option<&str>, retained: Option<&str>, reopened: Option<&str>, valid: bool) -> bool {
+    valid <==> (requested is None || tool_retained_conversation_rule(retained, requested->0, true)
+        || tool_retained_conversation_rule(reopened, requested->0, true))
 }
 }

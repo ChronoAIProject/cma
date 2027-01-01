@@ -128,3 +128,56 @@ pub fn tool_retained_conversation_matches(retained: Option<&str>, current: &str)
 pub fn tool_rebound_conversation_matches(prepared: Option<&str>, reopened: Option<&str>, current: &str) -> bool {
     tool_retained_conversation_matches(prepared, current) || tool_retained_conversation_matches(reopened, current)
 }
+
+
+// Rule — Resolve the exact parsed origin and credential before requesting the
+// canonical request checksum. The retained conversation is checked last.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    requires tool_binding_admission_rule(origin, kind, credential@, fence, None, conversation, ToolAdmission::ObserveRequestDigest)
+        ==> request_matches.requires(()) && tool_digest_answer_unique(request_matches),
+    ensures tool_binding_authorized_rule(origin, kind, credential@, fence, conversation, request_matches, valid),
+))]
+pub fn tool_binding_authorized(
+    origin: RelayOrigin<'_>, kind: ToolKind, credential: &[u8], fence: u64,
+    conversation: Option<&[u8]>, request_matches: impl FnOnce() -> bool,
+) -> bool {
+    if tool_binding_admission(origin, kind, credential, fence, None, conversation) != ToolAdmission::ObserveRequestDigest {
+        return false;
+    }
+    if !request_matches() {
+        return false;
+    }
+    match conversation {
+        None => true,
+        Some(value) => tool_conversation(value),
+    }
+}
+
+// Rule — Bind the numbered effect, exact Agent and optional conversation
+// before reading the durable attachment request's canonical digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    requires numbered_access_scope_rule(operation, effect, assigned_slot, requested_slot, retained, requested)
+        ==> request_matches.requires(()) && tool_digest_answer_unique(request_matches),
+    ensures numbered_access_authority_rule(operation, effect, assigned_slot, requested_slot, retained, requested, request_matches, valid),
+))]
+pub fn numbered_access_authority(
+    operation: &str, effect: &str, assigned_slot: &str, requested_slot: &str,
+    retained: Option<&str>, requested: Option<&str>, request_matches: impl FnOnce() -> bool,
+) -> bool {
+    operation == effect
+        && cma_runtime_wire::provider_finality::digest(effect)
+        && assigned_slot == requested_slot
+        && retained == requested
+        && request_matches()
+}
+
+// Rule — A resumed conversation must match either the retained or reopening
+// binding. A new conversation needs no retained identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures numbered_access_resume_rule(requested, retained, reopened, valid)))]
+pub fn numbered_access_resume_allowed(requested: Option<&str>, retained: Option<&str>, reopened: Option<&str>) -> bool {
+    match requested {
+        None => true,
+        Some(conversation) => tool_retained_conversation_matches(retained, conversation)
+            || tool_retained_conversation_matches(reopened, conversation),
+    }
+}

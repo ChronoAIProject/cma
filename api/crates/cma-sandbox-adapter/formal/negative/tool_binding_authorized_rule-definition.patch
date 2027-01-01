@@ -1,0 +1,7 @@
+--- a/src/hosted/tool_binding_policy_spec.rs
++++ b/src/hosted/tool_binding_policy_spec.rs
+@@ -85,3 +85,3 @@
+         (request_matches.ensures((), true) && valid == conversation_ok)
+-            || (request_matches.ensures((), false) && !valid)
++            || request_matches.ensures((), false)
+     }
