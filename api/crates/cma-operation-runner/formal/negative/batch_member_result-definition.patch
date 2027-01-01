@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/store_renewal_rules_spec.rs
++++ b/src/agent_ownership/store_renewal_rules_spec.rs
+@@ -27,1 +27,1 @@
+-    joins <==> !repeated && token_member@ == member@
++    joins ==> !repeated && token_member@ == member@

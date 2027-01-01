@@ -1,5 +1,38 @@
 verus! {
 
+pub open spec fn transport_observation_scope_result<E>(
+    observed: Option<Result<(), E>>, result: Result<(), E>,
+) -> bool {
+    &&& (result is Ok <==> observed is None || (observed matches Some(Ok(_))))
+    &&& (result matches Err(error) ==> observed == Some(Err(error)))
+}
+
+pub open spec fn serving_member(member: Member, id: &str, now: i64) -> bool {
+    member.instance_id@ == id@ && !member.draining
+        && member.protocol == PROTOCOL_VERSION && now < member.expires_at_ms
+}
+
+pub open spec fn serving_member_expiry_result(sample: &Membership, id: &str, result: Option<i64>) -> bool {
+    match result {
+        Some(until) => exists |i: int| 0 <= i < sample.members@.len()
+            && serving_member(#[trigger] sample.members@[i], id, sample.now_ms)
+            && until == sample.members@[i].expires_at_ms
+            && (forall |j: int| 0 <= j < i ==>
+                !serving_member(#[trigger] sample.members@[j], id, sample.now_ms)),
+        None => forall |i: int| 0 <= i < sample.members@.len() ==>
+            !serving_member(#[trigger] sample.members@[i], id, sample.now_ms),
+    }
+}
+
+pub open spec fn live_owner_lifetime_result(expected: OwnerIdentity<'_>, observed: OwnerIdentity<'_>,
+    now: i64, member_until: i64, owner_until: i64, result: Option<u64>) -> bool {
+    let remaining = (if member_until <= owner_until { member_until } else { owner_until }) as int - now as int;
+    let exact = (expected.agent_id@, expected.instance_id@, expected.epoch, expected.protocol)
+        == (observed.agent_id@, observed.instance_id@, observed.epoch, observed.protocol);
+    &&& (result is Some <==> exact && 0 < remaining <= i64::MAX)
+    &&& (result matches Some(ms) ==> ms as int == remaining)
+}
+
 pub open spec fn lease_span_live_result(remaining_ns: i128, result: bool) -> bool {
     result <==> remaining_ns > 0
 }
@@ -15,11 +48,55 @@ pub open spec fn signed_duration_difference_ns_result(
         == (ahead.0 as int) * 1_000_000_000 + (ahead.1 as int)
 }
 
+pub open spec fn local_work_completion_result<Deadline, Output>(
+    deadline: Option<Deadline>, output: Output, result: Result<Output, OwnershipError>,
+) -> bool {
+    &&& (result is Ok <==> deadline is Some)
+    &&& (result is Ok ==> result->Ok_0 == output)
+    &&& (result is Err ==> result->Err_0 is Stale)
+}
+
+pub open spec fn local_work_admission_result(live: bool, count: usize, result: LocalWorkAdmission) -> bool {
+    &&& (result is Refuse <==> !live)
+    &&& (result is Overflow <==> live && count == usize::MAX)
+    &&& (result is Admit <==> live && count < usize::MAX)
+    &&& (result matches LocalWorkAdmission::Admit(next) ==> next as int == (count as int) + 1)
+}
+
+pub open spec fn local_work_release_result(count: usize, result: Option<usize>) -> bool {
+    &&& (result is None <==> count == 0)
+    &&& (result matches Some(next) ==> (next as int) + 1 == count as int)
+}
+
+pub open spec fn retry_evidence_action_result<Evidence>(
+    retained: Option<Evidence>, registered: usize, action: RetryEvidenceAction<Evidence>,
+) -> bool {
+    &&& (action is Reuse <==> retained is Some)
+    &&& (action matches RetryEvidenceAction::Reuse(evidence) ==> retained == Some(evidence))
+    &&& (action is Install <==> retained is None && registered == 0)
+    &&& (action is Refuse <==> retained is None && registered != 0)
+}
+
 pub open spec fn owner_identity_result(
     admitted: OwnerIdentity<'_>, received: OwnerIdentity<'_>, result: bool,
 ) -> bool {
     result == ((admitted.agent_id@, admitted.instance_id@, admitted.epoch, admitted.protocol)
         == (received.agent_id@, received.instance_id@, received.epoch, received.protocol))
+}
+
+pub open spec fn acquisition_placement_result(
+    requested: AcquisitionPlacement<'_>, captured: Option<AcquisitionPlacement<'_>>, result: bool,
+) -> bool {
+    result <==> (captured matches Some(placement)
+        && (requested.agent.0@, requested.sandbox.0@)
+            == (placement.agent.0@, placement.sandbox.0@))
+}
+
+pub open spec fn late_acquisition_readback_result(
+    granted: (OwnerIdentity<'_>, i64), readback: Option<(OwnerIdentity<'_>, i64)>, result: bool,
+) -> bool {
+    result <==> (readback matches Some((owner, expires_at_ms))
+        && owner_identity_result(granted.0, owner, true) && granted.1 <= expires_at_ms)
 }
 
 pub open spec fn renewal_receipt_result(
@@ -99,6 +176,44 @@ pub open spec fn acquired_custody_result(
     &&& (result is Continue <==> !keep && !superseded)
 }
 
+pub open spec fn next_acquisition_publication_result<Deadline>(
+    deadline: Option<Deadline>, facts: AcquisitionPublicationObservations,
+    result: AcquisitionPublication<Deadline>,
+) -> bool {
+    let can_sample_owner = deadline is Some && facts.allowed;
+    let can_sample_member = can_sample_owner
+        && (facts.owner_remaining_ns matches Some(remaining) && remaining > 0);
+    let can_sample_draining = can_sample_member
+        && (facts.member_remaining_ns matches Some(remaining) && remaining > 0);
+    let can_sample_failure = can_sample_draining && facts.draining == Some(false);
+    let can_sample_dependency = can_sample_failure && facts.failed == Some(false);
+    let can_sample_heartbeats = can_sample_dependency && facts.dependency_held == Some(false);
+    match result {
+        AcquisitionPublication::SampleOwner(until) =>
+            can_sample_owner && facts.owner_remaining_ns is None && deadline == Some(until),
+        AcquisitionPublication::SampleMember => can_sample_member && facts.member_remaining_ns is None,
+        AcquisitionPublication::SampleDraining => can_sample_draining && facts.draining is None,
+        AcquisitionPublication::SampleFailure => can_sample_failure && facts.failed is None,
+        AcquisitionPublication::SampleDependency => can_sample_dependency && facts.dependency_held is None,
+        AcquisitionPublication::SampleHeartbeats => can_sample_heartbeats && facts.skipped_heartbeats is None,
+        AcquisitionPublication::Publish(until) =>
+            can_sample_heartbeats && facts.skipped_heartbeats == Some(0) && deadline == Some(until),
+        AcquisitionPublication::Refuse(reason) => match reason {
+            AcquisitionRefusal::UnconfirmedDeadline => deadline is None,
+            AcquisitionRefusal::PublicationDisabled => deadline is Some && !facts.allowed,
+            AcquisitionRefusal::OwnerExpired => can_sample_owner
+                && (facts.owner_remaining_ns matches Some(remaining) && remaining <= 0),
+            AcquisitionRefusal::MemberExpired => can_sample_member
+                && (facts.member_remaining_ns matches Some(remaining) && remaining <= 0),
+            AcquisitionRefusal::Draining => can_sample_draining && facts.draining == Some(true),
+            AcquisitionRefusal::CoordinatorFailed => can_sample_failure && facts.failed == Some(true),
+            AcquisitionRefusal::DependencyHeld => can_sample_dependency && facts.dependency_held == Some(true),
+            AcquisitionRefusal::HeartbeatSkipped => can_sample_heartbeats
+                && (facts.skipped_heartbeats matches Some(count) && count > 0),
+        },
+    }
+}
+
 pub open spec fn acquisition_publication_result<Deadline>(
     deadline: Option<SampledDeadline<Deadline>>, facts: AcquisitionPublicationFacts,
     result: Result<Deadline, AcquisitionRefusal>,
@@ -135,6 +250,19 @@ pub open spec fn acquisition_publication_result<Deadline>(
             &&& (gate >= 7 ==> evidence[6])
         }
     }
+}
+
+pub open spec fn legacy_cancelled_successor_result(
+    retained: u64, observed: Option<u64>, result: Option<u64>,
+) -> bool {
+    &&& (result is Some <==> (observed matches Some(epoch) && retained < epoch))
+    &&& (result is Some ==> result == observed)
+}
+
+pub open spec fn legacy_unconfirmed_may_forget_result(
+    retained: OwnerIdentity<'_>, observed: Option<OwnerIdentity<'_>>, result: bool,
+) -> bool {
+    !result <==> (observed matches Some(owner) && owner_identity_result(retained, owner, true))
 }
 
 pub open spec fn successor_observation_result(
@@ -272,6 +400,25 @@ pub open spec fn heartbeat_write_window_result(
         && (reserve_ns as int == available / 2 || reserve_ns as int == budget_share || reserve_ns == u64::MAX))
     &&& (result matches HeartbeatWriteWindow::UseStoreBudget { latch_final } ==>
         latch_final == latch)
+}
+
+pub open spec fn heartbeat_attempt_admission_result(
+    final_attempted: bool, remaining_ns: Option<i128>, result: HeartbeatAttemptAdmission,
+) -> bool {
+    let expired = remaining_ns matches Some(span) && span <= 0;
+    &&& (result is Refuse <==> final_attempted || expired)
+    &&& (result is ReadSpan <==> !final_attempted && remaining_ns is None)
+    &&& (result matches HeartbeatAttemptAdmission::Live(span) ==> !final_attempted
+        && span > 0 && (remaining_ns matches Some(observed) && (observed as int) == (span as int)))
+}
+
+pub open spec fn heartbeat_retry_wake_bound_result(
+    proposed_ns: i128, final_window_ns: i128, result: HeartbeatWakeBound,
+) -> bool {
+    let live = proposed_ns > 0 && final_window_ns > 0;
+    &&& (result is Now <==> !live)
+    &&& (result is Proposed <==> live && proposed_ns <= final_window_ns)
+    &&& (result is FinalWindow <==> live && final_window_ns < proposed_ns)
 }
 
 pub open spec fn heartbeat_episode_start_result(
@@ -480,6 +627,21 @@ pub open spec fn drained_local_membership_result(
     &&& (result is Err ==> result->Err_0 is Stale)
     &&& (row matches LocalMemberRow::Exact { member, .. }
         ==> (result is Ok ==> result->Ok_0 == member.expires_at_ms))
+}
+
+pub open spec fn membership_watch_state_result(
+    remaining_ns: Option<i128>, state: MembershipWatchState,
+) -> bool {
+    &&& (state is Unavailable <==> remaining_ns is None)
+    &&& (state is Live <==> (remaining_ns matches Some(span) && span > 0))
+}
+
+pub open spec fn watch_routing_member_result(member: &Member, now_ms: i64, result: bool) -> bool {
+    !result <==> member.draining || member.expires_at_ms <= now_ms
+}
+
+pub open spec fn sorted_membership_ids_repeat_result(ids: Seq<&str>, result: bool) -> bool {
+    result <==> (exists |i: int| 1 <= i < ids.len() && #[trigger] ids[i]@ == ids[i - 1]@)
 }
 
 pub open spec fn membership_watch_result(

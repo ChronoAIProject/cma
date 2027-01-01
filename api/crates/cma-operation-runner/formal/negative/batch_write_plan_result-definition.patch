@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/batch_write_spec.rs
++++ b/src/agent_ownership/batch_write_spec.rs
+@@ -8,3 +8,3 @@
+     &&& (result matches BatchWritePlan::Apply(leases) ==>
+-        receipt == Some(Ok(RenewalBatchReceipt::Committed(leases))))
++        receipt matches Some(Ok(RenewalBatchReceipt::Committed(_))))
+     &&& (result is CheckPartialFallback <==>

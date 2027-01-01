@@ -1,0 +1,7 @@
+--- a/src/shard_lifecycle.rs
++++ b/src/shard_lifecycle.rs
+@@ -68,3 +68,3 @@
+ pub fn shard_member_offset(sample_ms: i64, expiry_ms: i64) -> u64 {
+-    let elapsed = expiry_ms as i128 - sample_ms as i128;
++    let elapsed = sample_ms as i128 - expiry_ms as i128;
+     let capped = if elapsed < i64::MIN as i128 {

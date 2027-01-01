@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_view_rules.rs
++++ b/src/agent_ownership/member_view_rules.rs
+@@ -11,1 +11,1 @@
+-    length > 0 && length <= max && !has_control
++    length > 0 && length < max && !has_control

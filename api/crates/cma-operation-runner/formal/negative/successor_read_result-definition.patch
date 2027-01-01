@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/settlement_rules_spec.rs
++++ b/src/agent_ownership/settlement_rules_spec.rs
+@@ -11,1 +11,1 @@
+-    &&& (end is FallBack <==> (read is Ok && !proven) || (read matches Err(error) && error is Unavailable))
++    &&& true

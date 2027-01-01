@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/handoff_rules.rs
++++ b/src/agent_ownership/handoff_rules.rs
+@@ -32,1 +32,1 @@
+-    !contained && draining
++    draining

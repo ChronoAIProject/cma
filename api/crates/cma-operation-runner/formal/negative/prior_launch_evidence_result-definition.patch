@@ -1,0 +1,7 @@
+--- a/src/receiver/image_update_takeover_spec.rs
++++ b/src/receiver/image_update_takeover_spec.rs
+@@ -12,3 +12,3 @@
+     &&& (evidence matches ImageUpdateLaunchRead::Replayed { permit_present } ==>
+-        launch matches Confirmed::Replayed(permit) && permit_present == (permit is Some))
++        launch is Replayed)
+ }

@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/coordinator_rules.rs
++++ b/src/agent_ownership/coordinator_rules.rs
+@@ -77,1 +77,1 @@
+-    current && !retiring
++    current

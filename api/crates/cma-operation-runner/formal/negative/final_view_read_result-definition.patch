@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/readiness_rules_spec.rs
++++ b/src/agent_ownership/readiness_rules_spec.rs
+@@ -69,1 +69,1 @@
+-    may <==> member_renewed != Some(false)
++    may ==> member_renewed != Some(false)

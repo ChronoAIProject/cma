@@ -1,5 +1,6 @@
 use super::super::lifecycle_failure::{CauseClass, DetailCode};
 use super::*;
+use crate::agent_manager::shard_router::DispatchFixture;
 use std::io::Write;
 use std::sync::Mutex;
 

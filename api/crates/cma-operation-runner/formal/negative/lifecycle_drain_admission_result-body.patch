@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/coordinator_lifecycle.rs
++++ b/src/agent_ownership/coordinator_lifecycle.rs
+@@ -118,1 +118,1 @@
+-        Err(_) => DrainAdmission::FailBeforeDrain,
++        Err(_) => DrainAdmission::Proceed,

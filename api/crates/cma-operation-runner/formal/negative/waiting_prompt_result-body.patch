@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/readiness_rules.rs
++++ b/src/agent_ownership/readiness_rules.rs
+@@ -103,1 +103,1 @@
+-        Some(remaining_ns) => placed && observing && !has_slot && remaining_ns > 0,
++        Some(remaining_ns) => placed && observing && remaining_ns > 0,

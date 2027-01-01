@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/effect_owner_rules.rs
++++ b/src/agent_ownership/effect_owner_rules.rs
+@@ -94,3 +94,3 @@
+     match owner {
+-        Some(lease) if recorded_owner_is_live(Some(lease.expires_at_ms), now_ms) => Some(lease),
++        Some(lease) if recorded_owner_is_live(None, now_ms) => Some(lease),
+         _ => None,

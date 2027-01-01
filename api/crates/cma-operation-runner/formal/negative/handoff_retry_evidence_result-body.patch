@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/cleanup_pacing.rs
++++ b/src/agent_ownership/cleanup_pacing.rs
+@@ -65,3 +65,3 @@
+         BackgroundHandoffError::Ownership(error) => {
+-            let sample_release_policy = matches!(error, OwnershipError::Unavailable(_));
++            let sample_release_policy = !matches!(error, OwnershipError::Unavailable(_));
+             (HandoffFailure::Ownership(error), sample_release_policy)

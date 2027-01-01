@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/diagnostic_rules_spec.rs
++++ b/src/agent_ownership/diagnostic_rules_spec.rs
+@@ -35,1 +35,1 @@
+-    &&& (record matches Some(record) ==> (record.0@, record.1@) == cleanup_names(cleanup))
++    &&& true

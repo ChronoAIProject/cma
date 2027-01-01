@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/coordinator_reconciliation_spec.rs
++++ b/src/agent_ownership/coordinator_reconciliation_spec.rs
+@@ -20,3 +20,3 @@
+ ) -> bool {
+-    &&& (result is Some <==> reply matches Some(Ok(_)))
++    &&& (result is Some ==> reply matches Some(Ok(_)))
+     &&& (result matches Some(page) ==> reply == Some(Ok(page)))

@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent_manager::shard_router::DispatchRouting;
+use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
 use layer2_core::sandbox::store::{SandboxTransaction, SandboxTransactionStore};
 
 mod backend;

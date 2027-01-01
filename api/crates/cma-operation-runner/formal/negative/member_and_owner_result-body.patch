@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/acquisition_rules.rs
++++ b/src/agent_ownership/acquisition_rules.rs
+@@ -185,1 +185,1 @@
+-    member == 1 && owner == 1
++    member == 1

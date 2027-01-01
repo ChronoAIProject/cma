@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/local_custody_rules.rs
++++ b/src/agent_ownership/local_custody_rules.rs
+@@ -188,1 +188,1 @@
+-    !draining && admitted
++    admitted

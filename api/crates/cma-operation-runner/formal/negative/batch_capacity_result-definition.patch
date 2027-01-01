@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/batch_observation_spec.rs
++++ b/src/agent_ownership/batch_observation_spec.rs
+@@ -9,3 +9,3 @@
+ ) -> bool {
+-    result <==> exists |index: int| 0 <= index < membership.members@.len()
++    result ==> exists |index: int| 0 <= index < membership.members@.len()
+         && covers_batch(#[trigger] membership.members@[index], local, owners)

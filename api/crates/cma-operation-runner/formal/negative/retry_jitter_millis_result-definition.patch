@@ -1,0 +1,7 @@
+--- a/src/retry_schedule_spec.rs
++++ b/src/retry_schedule_spec.rs
+@@ -26,3 +26,3 @@
+     let low = draw % (1u128 << 64);
+-    &&& (result as int) == (low as int) % ((maximum_ms as int) + 1)
++    &&& (result as int) <= (low as int) % ((maximum_ms as int) + 1)
+     &&& result as u128 <= maximum_ms

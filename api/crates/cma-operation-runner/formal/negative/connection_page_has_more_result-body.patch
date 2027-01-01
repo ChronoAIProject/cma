@@ -1,0 +1,7 @@
+--- a/src/discovery.rs
++++ b/src/discovery.rs
+@@ -55,3 +55,3 @@
+ pub fn connection_page_has_more(rows: usize, limit: &ConnectionPageLimit) -> bool {
+-    rows > limit.0 as usize
++    rows >= limit.0 as usize
+ }

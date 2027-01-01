@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/heartbeat_diagnostics.rs
++++ b/src/agent_ownership/heartbeat_diagnostics.rs
+@@ -92,3 +92,3 @@
+     }
+-    observed
++    0
+ }

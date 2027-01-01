@@ -1,0 +1,7 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -63,3 +63,3 @@
+ ) -> bool {
+-    result <==> (captured matches Some(placement)
++    result ==> (captured matches Some(placement)
+         && (requested.agent.0@, requested.sandbox.0@)

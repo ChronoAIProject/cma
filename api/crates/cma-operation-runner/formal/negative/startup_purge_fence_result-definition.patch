@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -89,3 +89,3 @@
+     &&& (pinned < reserved ==> accepted)
+-    &&& (accepted ==> pinned < reserved)
++    &&& (accepted ==> pinned <= reserved)
+ }

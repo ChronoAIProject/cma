@@ -1,0 +1,6 @@
+--- a/src/agent_ownership/cleanup_pacing_spec.rs
++++ b/src/agent_ownership/cleanup_pacing_spec.rs
+@@ -43,3 +43,2 @@
+     &&& (result is Some <==> enabled)
+-    &&& (result matches Some(acknowledged) ==> acknowledged == agent)
+ }

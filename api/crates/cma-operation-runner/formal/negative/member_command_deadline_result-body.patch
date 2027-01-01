@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/member_write_diagnostics.rs
++++ b/src/agent_ownership/member_write_diagnostics.rs
+@@ -215,3 +215,3 @@
+     ::vstd::prelude::proof! { reveal_strlit("deadline"); }
+-    *finished = true;
++    *finished = false;
+     "deadline"

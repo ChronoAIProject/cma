@@ -1,0 +1,5 @@
+--- a/src/retry_schedule_spec.rs
++++ b/src/retry_schedule_spec.rs
+@@ -13,1 +13,1 @@
+-    &&& (result >> exponent) == 1
++    &&& ((result >> exponent) == 1 || failures == 2)

@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -1875,3 +1875,3 @@
+ ) -> bool {
+-    expected.0 == observed.0 && expected.1 == observed.1
++    expected.0 == observed.0
+ }

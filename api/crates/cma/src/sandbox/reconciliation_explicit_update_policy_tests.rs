@@ -185,7 +185,7 @@ fn competing_pause(mut row: Sandbox) -> Sandbox {
 
 pub(in crate::sandbox::reconciliation::sweep) async fn mongo_explicit_update_owner() {
     use super::fixtures::mongo::{reconciler, traced_mongo};
-    use crate::agent_manager::shard_router::DispatchRouting;
+    use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
     use cma_am_mongo_primitives::guarded::FenceCheck;
     use layer2_core::sandbox::store::{
         SandboxEventStore, SandboxImageRotationRequest, SandboxLifecycleCommand,
@@ -267,7 +267,7 @@ pub(in crate::sandbox::reconciliation::sweep) async fn mongo_explicit_update_own
 
 pub(in crate::sandbox::reconciliation::sweep) async fn mongo_release_drift() {
     use super::fixtures::mongo::{reconciler, traced_mongo};
-    use crate::agent_manager::shard_router::DispatchRouting;
+    use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
     use crate::store::released_runtimes::test_support::ControlledSource;
     use layer3_adapter::ReleasedRuntime;
 
@@ -308,7 +308,7 @@ pub(in crate::sandbox::reconciliation::sweep) async fn mongo_release_drift() {
 
 pub(in crate::sandbox::reconciliation::sweep) async fn mongo_spend_lift() {
     use super::fixtures::mongo::{reconciler, traced_mongo};
-    use crate::agent_manager::shard_router::DispatchRouting;
+    use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
     use std::sync::atomic::{AtomicBool, Ordering};
 
     struct Spend(AtomicBool);
@@ -526,7 +526,7 @@ pub(in crate::sandbox::reconciliation::sweep) async fn rollback_takeover() {
 /// the retained target under Op 7's request and wakes the dispatcher.
 pub(in crate::sandbox::reconciliation::sweep) async fn mongo_followup_recovery() {
     use super::fixtures::mongo::{reconciler, traced_mongo};
-    use crate::agent_manager::shard_router::DispatchRouting;
+    use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
     use layer2_core::sandbox::store::{AgentStore, SandboxEventStore};
     use layer2_core::sandbox::AgentStatus;
 

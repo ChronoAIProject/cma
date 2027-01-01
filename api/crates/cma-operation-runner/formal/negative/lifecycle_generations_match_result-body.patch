@@ -1,0 +1,7 @@
+--- a/src/shard_lifecycle.rs
++++ b/src/shard_lifecycle.rs
+@@ -15,3 +15,3 @@
+ pub fn lifecycle_generations_match(member_generation: u64, view_generation: u64) -> bool {
+-    member_generation == view_generation
++    member_generation != view_generation
+ }

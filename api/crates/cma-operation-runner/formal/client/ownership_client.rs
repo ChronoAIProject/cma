@@ -13,6 +13,63 @@ pub fn check_signed_duration_difference_ns(ahead: (u64, u32), behind: (u64, u32)
     assert(ahead == behind ==> observed == 0);
 }
 
+pub fn check_transport_observation_scope<E>(observed: Option<Result<(), E>>) {
+    let missing = transport_observation_result::<u8>(None);
+    let refused = transport_observation_result(Some(Err(13u8)));
+    assert(missing is Ok && refused == Err(13u8)); // checks transport_observation_scope_result with check_transport_observation_scope in ownership::observation_requires_exact_identity_and_room
+    let ghost supplied = observed;
+    let result = transport_observation_result(observed);
+    assert(result matches Err(error) ==> supplied == Some(Err(error)));
+}
+
+pub fn check_heartbeat_attempt_admission(final_attempted: bool, remaining: Option<i128>) {
+    let latched = heartbeat_attempt_admission(true, None);
+    let at_deadline = heartbeat_attempt_admission(false, Some(0));
+    let live = heartbeat_attempt_admission(false, Some(1));
+    assert(latched is Refuse && at_deadline is Refuse && live == HeartbeatAttemptAdmission::Live(1)); // checks heartbeat_attempt_admission_result with check_heartbeat_attempt_admission in ownership::heartbeat_write_window_keeps_exact_retry_room
+    let result = heartbeat_attempt_admission(final_attempted, remaining);
+    assert(result is ReadSpan <==> !final_attempted && remaining is None);
+}
+
+pub fn check_heartbeat_retry_wake_bound(proposed: i128, window: i128) {
+    let past = heartbeat_retry_wake_bound(-1, 1);
+    let limit = heartbeat_retry_wake_bound(2, 1);
+    let tie = heartbeat_retry_wake_bound(1, 1);
+    assert(past is Now && limit is FinalWindow && tie is Proposed); // checks heartbeat_retry_wake_bound_result with check_heartbeat_retry_wake_bound in ownership::heartbeat_transient_retry_respects_cutoff_and_latch
+    let result = heartbeat_retry_wake_bound(proposed, window);
+    assert(result is Now <==> proposed <= 0 || window <= 0);
+}
+
+pub fn check_serving_member_expiry() {
+    let member = cma_sandbox_domain::ownership::Member {
+        instance_id: String::new(), protocol: PROTOCOL_VERSION, relay_address: String::new(), expires_at_ms: 10,
+        draining: false, owned_agents: 0, max_owned_agents: 0,
+    };
+    let mut members = Vec::new();
+    members.push(member);
+    let expired = Membership { now_ms: 10, members };
+    let result = select_serving_member(&expired, "");
+    assert(result is None);
+    let live = Membership { now_ms: 9, members: expired.members };
+    assert(live.members@.len() == 1);
+    assert(live.members@[0].instance_id@ == ""@);
+    assert(live.members@[0].protocol == PROTOCOL_VERSION);
+    assert(!live.members@[0].draining && live.members@[0].expires_at_ms == 10);
+    let result = select_serving_member(&live, "");
+    assert(result == Some(10)); // checks serving_member_expiry_result with check_serving_member_expiry in ownership::serving_member_and_owner_lifetime_keep_first_match_and_strict_expiry
+}
+
+pub fn check_live_owner_lifetime() {
+    let owner = OwnerIdentity { agent_id: "agent", instance_id: "member", epoch: 3, protocol: 1 };
+    let expired = live_owner_lifetime(owner, owner, 10, 20, 10);
+    assert(expired is None); // checks live_owner_lifetime_result with check_live_owner_lifetime in ownership::serving_member_and_owner_lifetime_keep_first_match_and_strict_expiry
+    let live = live_owner_lifetime(owner, owner, 10, 12, 20);
+    assert(live == Some(2));
+    let stale = OwnerIdentity { epoch: 2, ..owner };
+    let refused = live_owner_lifetime(owner, stale, 10, 12, 20);
+    assert(refused is None);
+}
+
 pub fn check_live_lease_span(remaining_ns: i128) {
     let last = lease_span_is_live(1);
     assert(last); // checks lease_span_live_result with check_live_lease_span in ownership::lease_span_is_strictly_positive
@@ -163,6 +220,28 @@ pub fn check_acquired_custody(acquired: u64, retained: Option<u64>, receiver: Op
     let decision = acquired_custody(acquired, retained, receiver);
     assert(retained matches Some(epoch) && acquired <= epoch ==> decision is KeepRetained);
     assert(decision is RemoveSuperseded ==> (receiver matches Some(epoch) && epoch > acquired));
+}
+
+pub fn check_next_acquisition_publication<Deadline>(deadline: Option<Deadline>, facts: AcquisitionPublicationObservations) {
+    let live = AcquisitionPublicationObservations {
+        allowed: true, owner_remaining_ns: Some(1), member_remaining_ns: Some(1),
+        draining: Some(false), failed: Some(false), dependency_held: Some(false), skipped_heartbeats: Some(0),
+    };
+    let expired = next_acquisition_publication(Some(19u64), AcquisitionPublicationObservations { owner_remaining_ns: Some(0), ..live });
+    assert(expired == AcquisitionPublication::Refuse(AcquisitionRefusal::OwnerExpired));
+    let accepted = next_acquisition_publication(Some(19u64), live);
+    assert(accepted == AcquisitionPublication::Publish(19u64));
+    let unsampled = next_acquisition_publication(Some(19u64), AcquisitionPublicationObservations { draining: None, dependency_held: Some(true), ..live });
+    assert(unsampled == AcquisitionPublication::SampleDraining); // checks next_acquisition_publication_result with check_next_acquisition_publication in ownership::next_acquisition_publication_reports_the_first_refusal
+    let skipped = next_acquisition_publication(Some(19u64), AcquisitionPublicationObservations { skipped_heartbeats: Some(1), ..live });
+    assert(skipped == AcquisitionPublication::Refuse(AcquisitionRefusal::HeartbeatSkipped));
+    let ghost confirmed_until = deadline;
+    let decision = next_acquisition_publication(deadline, facts);
+    assert(decision matches AcquisitionPublication::Publish(until) ==>
+        confirmed_until == Some(until) && (facts.owner_remaining_ns matches Some(remaining) && remaining > 0));
+    assert(decision is Publish ==> facts.skipped_heartbeats == Some(0) && facts.failed == Some(false));
+    assert(decision matches AcquisitionPublication::SampleOwner(until) ==>
+        confirmed_until == Some(until) && facts.allowed && facts.owner_remaining_ns is None);
 }
 
 pub fn check_acquisition_publication<Deadline>(deadline: Option<SampledDeadline<Deadline>>, facts: AcquisitionPublicationFacts) {

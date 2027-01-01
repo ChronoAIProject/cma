@@ -1,5 +1,7 @@
 --- a/src/ownership.rs
 +++ b/src/ownership.rs
-@@ -278,1 +278,1 @@
--    } else if !lease_span_is_live(until.remaining_ns) {
-+    } else if !lease_span_is_live(until.remaining_ns) && until.remaining_ns != 0 {
+@@ -486,2 +486,4 @@
+         AcquisitionPublication::Publish(until) => Ok(until),
++        AcquisitionPublication::Refuse(AcquisitionRefusal::OwnerExpired) =>
++            Err(AcquisitionRefusal::MemberExpired),
+         AcquisitionPublication::Refuse(reason) => Err(reason),

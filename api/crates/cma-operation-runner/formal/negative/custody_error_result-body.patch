@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/coordinator_lifecycle.rs
++++ b/src/agent_ownership/coordinator_lifecycle.rs
+@@ -137,1 +137,1 @@
+-        Some(OwnershipError::Unavailable(_)) if !matches!(next, OwnershipError::Unavailable(_)) => {
++        Some(OwnershipError::Unavailable(_)) if matches!(next, OwnershipError::Unavailable(_)) => {

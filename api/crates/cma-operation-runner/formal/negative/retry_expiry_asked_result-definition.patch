@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/maintenance_rules_spec.rs
++++ b/src/agent_ownership/maintenance_rules_spec.rs
+@@ -105,1 +105,1 @@
+-    holds <==> contained && serving
++    holds ==> contained && serving

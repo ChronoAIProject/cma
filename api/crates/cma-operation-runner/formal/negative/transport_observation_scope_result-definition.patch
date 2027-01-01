@@ -1,0 +1,7 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    &&& (result is Ok <==> observed is None || (observed matches Some(Ok(_))))
++    &&& ((observed is None || (observed matches Some(Ok(_)))) ==> (result is Ok))
+     &&& (result matches Err(error) ==> observed == Some(Err(error)))

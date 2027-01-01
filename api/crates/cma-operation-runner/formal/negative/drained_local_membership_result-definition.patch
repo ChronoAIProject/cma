@@ -1,5 +1,6 @@
 --- a/src/ownership_spec.rs
 +++ b/src/ownership_spec.rs
-@@ -419,1 +419,1 @@
+@@ -626,2 +626,2 @@
+         && member.draining && now_ms < member.expires_at_ms))
 -    &&& (result is Err ==> result->Err_0 is Stale)
-+    &&& (row is Exact && result is Err ==> result->Err_0 is Stale)
++    &&& (!(row is Missing) && result is Err ==> result->Err_0 is Stale)

@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/coordinator_lifecycle.rs
++++ b/src/agent_ownership/coordinator_lifecycle.rs
+@@ -178,3 +178,3 @@
+         Some(error) => AcquisitionFinish::Failed(error),
+-        None if matches!(mode, AcquisitionFinishMode::Drain) && remaining => {
++        None if remaining => {
+             AcquisitionFinish::Unresolved

@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_view_rules_spec.rs
++++ b/src/agent_ownership/member_view_rules_spec.rs
+@@ -4,1 +4,1 @@
+-    valid <==> 0 < length <= max && !has_control
++    valid ==> 0 < length <= max && !has_control

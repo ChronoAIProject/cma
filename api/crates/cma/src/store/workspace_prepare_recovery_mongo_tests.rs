@@ -824,7 +824,7 @@ async fn scoped_workspace_discovery_skips_a_full_page_of_unrecoverable_legacy_wo
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn workspace_sweeps_advance_past_a_full_page_of_blocked_parents() {
-    use crate::agent_manager::shard_router::DispatchRouting;
+    use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
     use crate::sandbox::binding_lifecycle_test_support::{
         WorkspaceWorker, WorkspaceWorkerConfig, WorkspaceWorkerDependencies,
     };

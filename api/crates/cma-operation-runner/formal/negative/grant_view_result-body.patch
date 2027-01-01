@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/readiness_rules.rs
++++ b/src/agent_ownership/readiness_rules.rs
+@@ -238,1 +238,1 @@
+-        Some(remaining_ns) if remaining_ns > minimum_ns => GrantView::Reuse,
++        Some(remaining_ns) if remaining_ns >= minimum_ns => GrantView::Reuse,

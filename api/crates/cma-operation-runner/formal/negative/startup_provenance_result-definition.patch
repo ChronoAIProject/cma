@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -84,3 +84,3 @@
+     &&& (receiver && parent && origin ==> accepted)
+-    &&& (accepted ==> receiver && parent && origin)
++    &&& (accepted ==> receiver && (parent || observed.workspace is None) && origin)
+ }

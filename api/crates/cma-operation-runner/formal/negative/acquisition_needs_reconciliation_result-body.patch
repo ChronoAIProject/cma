@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/lease_operation.rs
++++ b/src/agent_ownership/lease_operation.rs
+@@ -160,3 +160,3 @@
+ ) -> bool {
+-    matches!(outcome, LeaseWriteOutcome::Uncertain(_))
++    matches!(outcome, LeaseWriteOutcome::NotIssued(_))
+ }

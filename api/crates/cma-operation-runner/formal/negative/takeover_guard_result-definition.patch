@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/acquisition_rules_spec.rs
++++ b/src/agent_ownership/acquisition_rules_spec.rs
+@@ -53,1 +53,1 @@
+-    names <==> live && terminated && previous is Some
++    names ==> live && terminated && previous is Some

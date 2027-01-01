@@ -1,0 +1,12 @@
+--- a/src/agent_ownership/cleanup_pacing_spec.rs
++++ b/src/agent_ownership/cleanup_pacing_spec.rs
+@@ -44,5 +44,6 @@
+     &&& (result is ReadCooldown <==> enabled && active == Some(false) && cooldown_ns is None)
+-    &&& (result is Deferred <==> enabled
+-        && (active == Some(true) || (active == Some(false) && positive_cooldown)))
+-    &&& (result is Due <==> enabled && active == Some(false) && cooldown_ns == Some(0))
++    &&& (result is Deferred ==> enabled
++        && (active == Some(true) || (active == Some(false) && cooldown_ns is Some)))
++    &&& (enabled && (active == Some(true) || (active == Some(false) && positive_cooldown)) ==> result is Deferred)
++    &&& (result is Due ==> enabled && active == Some(false) && cooldown_ns == Some(0))
+ }

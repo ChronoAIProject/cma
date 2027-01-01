@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/lease_operation.rs
++++ b/src/agent_ownership/lease_operation.rs
+@@ -132,1 +132,1 @@
+-    if abort_requested {
++    if !abort_requested {

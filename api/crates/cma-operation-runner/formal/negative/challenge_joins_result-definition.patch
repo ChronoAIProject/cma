@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/challenge_rules_spec.rs
++++ b/src/agent_ownership/challenge_rules_spec.rs
+@@ -6,1 +6,1 @@
+-    joins <==> write_beyond_challenge_ns <= 0 && first@ != agent@ && !queued
++    joins ==> write_beyond_challenge_ns <= 0 && first@ != agent@ && !queued

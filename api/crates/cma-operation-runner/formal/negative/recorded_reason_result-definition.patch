@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/transport_rules_spec.rs
++++ b/src/agent_ownership/transport_rules_spec.rs
+@@ -42,1 +42,1 @@
+-    &&& (error is Stale || error is Invalid ==> reason is AuthorityLost)
++    &&& true

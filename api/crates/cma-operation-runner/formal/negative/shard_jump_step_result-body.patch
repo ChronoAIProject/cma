@@ -1,0 +1,7 @@
+--- a/src/shard_lifecycle.rs
++++ b/src/shard_lifecycle.rs
+@@ -162,3 +162,3 @@
+     let divisor = mixed / 8_589_934_592 + 1;
+-    (mixed, scaled_rank / divisor)
++    (mixed, scaled_rank / (divisor + 1))
+ }

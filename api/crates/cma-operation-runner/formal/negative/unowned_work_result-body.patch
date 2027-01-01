@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/effect_owner_rules.rs
++++ b/src/agent_ownership/effect_owner_rules.rs
+@@ -137,1 +137,1 @@
+-    } else if member.can_claim(now_ms) || (owned_last && is_full) {
++    } else if member.can_claim(now_ms) || is_full {

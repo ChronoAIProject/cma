@@ -1,0 +1,10 @@
+--- a/src/agent_ownership/incarnation_spec.rs
++++ b/src/agent_ownership/incarnation_spec.rs
+@@ -31,5 +31,5 @@
+ pub open spec fn safe_incarnation_result(bytes: Seq<u8>, result: bool) -> bool {
+-    result == (exists|at: usize| #[trigger] incarnation_prefix(bytes, bytes.len() as int, Some(at))
++    (exists|at: usize| #[trigger] incarnation_prefix(bytes, bytes.len() as int, Some(at))
+         && 1 <= at <= 128
+-        && 1 <= bytes.len() as int - at - 1 <= 128)
++        && 1 <= bytes.len() as int - at - 1 <= 128) ==> result
+ }

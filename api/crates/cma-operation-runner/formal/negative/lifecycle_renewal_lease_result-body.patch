@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/membership_lifecycle.rs
++++ b/src/agent_ownership/membership_lifecycle.rs
+@@ -107,3 +107,3 @@
+     match renewed {
+-        Some(lease) => LifecycleRenewalLease::Renewed(lease),
++        Some(_) => LifecycleRenewalLease::Original(original),
+         None => LifecycleRenewalLease::Original(original),

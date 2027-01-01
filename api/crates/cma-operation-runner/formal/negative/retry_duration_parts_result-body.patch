@@ -1,0 +1,7 @@
+--- a/src/retry_schedule.rs
++++ b/src/retry_schedule.rs
+@@ -123,3 +123,3 @@
+     }
+-    (seconds, subsecond)
++    (seconds, 0)
+ }

@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/acquisition_rules.rs
++++ b/src/agent_ownership/acquisition_rules.rs
+@@ -156,1 +156,1 @@
+-        AttemptEnd::KnownAbort(error) => AttemptStep::Repeat(error),
++        AttemptEnd::KnownAbort(error) => AttemptStep::Unavailable(error),

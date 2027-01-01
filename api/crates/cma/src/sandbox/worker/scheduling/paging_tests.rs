@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent_manager::shard_router::DispatchFixture;
 use crate::sandbox::worker::fenced_timeout::{OperationResource, QuiescenceTarget};
 use crate::sandbox::worker_tests::harness::Harness;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};

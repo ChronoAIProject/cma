@@ -1,10 +1,11 @@
 use super::*;
 use crate::agent_manager::shard_router::{preferred_member, ShardRouter};
 use crate::agent_manager::takeover::receiver_gate_port::{GateEvent, ReceiverGatePort};
-use crate::agent_manager::takeover::SandboxEpochReceiver;
+use crate::agent_manager::takeover::{RenewedDeadlineForTest, SandboxEpochReceiver};
 use crate::sandbox::worker::fenced_timeout::OperationResource;
 use layer2_core::agent_ownership::{
-    ConfirmedMembership, Member, Membership, MembershipUpdate, PROTOCOL_VERSION,
+    test_support::MemoryOwnershipStore, ConfirmedMembership, Member, Membership, MembershipUpdate,
+    OwnershipCoordinator, PROTOCOL_VERSION,
 };
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer3_adapter::owner_protocol::{
@@ -433,7 +434,7 @@ async fn renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_
     let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
     let db = client.database(&name);
     let rows = db.collection::<Document>("sandboxes");
-    let (router, routing) = DispatchRouting::fixture_router("a");
+    let (router, routing) = DispatchRouting::standalone("a".into());
     publish_placement(&router, 1, &["a"]);
     let candidate = claimed_by_a(&routing);
     let handle = RuntimeHandle::new("fixture-runtime");
@@ -535,7 +536,7 @@ async fn renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_
 
 #[tokio::test(start_paused = true)]
 async fn running_effect_outlives_a_new_revision_that_keeps_its_shard() {
-    let (router, routing) = DispatchRouting::fixture_router("a");
+    let (router, routing) = DispatchRouting::standalone("a".into());
     publish_placement(&router, 1, &["a"]);
     let candidate = claimed_by_a(&routing);
     let mut revisions = routing.subscribe_placement_revision();
@@ -564,15 +565,31 @@ async fn running_effect_outlives_a_new_revision_that_keeps_its_shard() {
 
 #[tokio::test(start_paused = true)]
 async fn running_effect_stops_when_its_shard_moves_to_another_member() {
-    let (router, routing) = DispatchRouting::fixture_router("a");
-    publish_placement(&router, 1, &["a"]);
+    // Only a coordinator confirms two members, so this effect runs behind a real one.
+    let member = |id| placement_members(&[id]).members.remove(0);
+    let store = Arc::new(MemoryOwnershipStore::default());
+    let owner = OwnershipCoordinator::register(store.clone(), member("a"))
+        .await
+        .unwrap();
+    let router = Arc::new(ShardRouter::new("a".into()));
+    let routing = DispatchRouting::new(owner.clone(), router.clone());
+    router
+        .replace_membership(&owner.subscribe_membership().borrow(), Instant::now())
+        .unwrap();
     let candidate = claimed_by_a(&routing);
     let mut revisions = routing.subscribe_placement_revision();
     let started = Instant::now();
     // Publish from another task: only the revision watch wakes the parked effect.
     let publisher = tokio::spawn(async move {
         tokio::time::sleep_until(started + Duration::from_secs(1)).await;
-        publish_placement(&router, 2, &["a", "b"]);
+        let peer = OwnershipCoordinator::register(store, member("b"))
+            .await
+            .unwrap();
+        owner.maintain().await.unwrap();
+        router
+            .replace_membership(&owner.subscribe_membership().borrow(), Instant::now())
+            .unwrap();
+        peer
     });
     let output = placement::while_held(
         &mut revisions,
@@ -583,14 +600,17 @@ async fn running_effect_stops_when_its_shard_moves_to_another_member() {
         },
     )
     .await;
-    publisher.await.unwrap();
+    let _peer = publisher.await.unwrap();
     assert_eq!(output, None::<()>);
     assert_eq!(Instant::now(), started + Duration::from_secs(1));
+    let view = routing.snapshot(Instant::now()).unwrap();
+    let holder = view.owner_of(candidate.shard_id).unwrap();
+    assert_eq!(holder.instance_id, "b");
 }
 
 #[tokio::test(start_paused = true)]
 async fn running_effect_needs_the_lease_member_and_an_unexpired_placement() {
-    let (router, routing) = DispatchRouting::fixture_router("a");
+    let (router, routing) = DispatchRouting::standalone("a".into());
     publish_placement(&router, 1, &["a"]);
     let candidate = claimed_by_a(&routing);
     let mut revisions = routing.subscribe_placement_revision();
@@ -628,7 +648,7 @@ async fn late_revive_acquisition_refreshes_the_committed_operation_under_its_har
     let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
     let db = client.database(&name);
     let rows = db.collection::<Document>("sandboxes");
-    let (router, routing) = DispatchRouting::fixture_router("a");
+    let (router, routing) = DispatchRouting::standalone("a".into());
     publish_placement(&router, 1, &["a"]);
     let candidate = claimed_by_a(&routing);
     let handle = RuntimeHandle::new("fixture-runtime");

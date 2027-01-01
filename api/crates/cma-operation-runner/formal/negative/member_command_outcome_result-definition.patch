@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/member_write_diagnostics_spec.rs
++++ b/src/agent_ownership/member_write_diagnostics_spec.rs
+@@ -6,3 +6,3 @@
+     &&& (result@ == "ok"@ <==> error is None)
+-    &&& (result@ == "write_conflict"@ <==> error == Some(Some(112)))
++    &&& (result@ == "write_conflict"@ ==> error == Some(Some(112)))
+     &&& (result@ == "driver_error"@ <==> error is Some && error != Some(Some(112)))

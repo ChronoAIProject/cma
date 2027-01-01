@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/renewal_diagnostics.rs
++++ b/src/agent_ownership/renewal_diagnostics.rs
+@@ -35,1 +35,1 @@
+-            timing: Some("completed"),
++            timing: None,

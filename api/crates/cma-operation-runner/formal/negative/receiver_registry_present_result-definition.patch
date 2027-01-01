@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/receiver_binding_spec.rs
++++ b/src/agent_ownership/receiver_binding_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn receiver_registry_present_result(registered: &[&str], present: bool) -> bool {
+-    present <==> registered@.len() > 0
++    registered@.len() > 0 ==> present
+ }

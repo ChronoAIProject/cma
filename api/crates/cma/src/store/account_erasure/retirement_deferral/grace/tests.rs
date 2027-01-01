@@ -1,4 +1,4 @@
-use crate::agent_manager::shard_router::DispatchRouting;
+use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
 use crate::auth::persistence::SecretValue;
 use crate::sandbox::{
     native_retire::{RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication},

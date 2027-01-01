@@ -1,0 +1,12 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -19,6 +19,7 @@
+ pub open spec fn agent_worker_status_result(kind: MajorOpKind, status: AgentStatus, result: bool) -> bool {
+-    result <==> ((status is Starting && kind is StartAgent)
++    (result <==> ((status is Starting && kind is StartAgent)
+         || (status is Stopping && kind is StopAgent)
+         || (status is Restarting && kind is RestartAgent)
+-        || (status is Deleting && kind is DeleteAgent))
++        || (status is Deleting && kind is DeleteAgent)))
++        || (status is Ready && kind is StartAgent)
+ }

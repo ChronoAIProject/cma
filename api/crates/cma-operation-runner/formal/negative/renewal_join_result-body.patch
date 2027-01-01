@@ -1,0 +1,8 @@
+--- a/src/agent_ownership/renewal_settlement.rs
++++ b/src/agent_ownership/renewal_settlement.rs
+@@ -51,4 +51,3 @@
+     match outcome {
+-        LeaseWriteOutcome::RenewalRefused(OwnershipError::Stale)
+-        | LeaseWriteOutcome::NotIssued(_) => RenewalJoin::Settled,
++        LeaseWriteOutcome::NotIssued(_) => RenewalJoin::Settled,
+         LeaseWriteOutcome::Uncertain(error @ OwnershipError::Unavailable(_)) => {

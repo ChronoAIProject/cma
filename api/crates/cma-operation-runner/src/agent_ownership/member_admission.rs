@@ -1,5 +1,6 @@
 //! Schedule the local writes that contend on Manager member documents.
 
+use super::challenge_renewal::Challenges;
 use super::member_timing::AdmissionTiming;
 use super::member_turns::{
     departure_wakes_next, lane_is_kept, lanes_are_full, member_is_free, member_is_local,
@@ -157,6 +158,7 @@ pub struct MemberAdmission {
     member: String,
     heartbeat: Arc<MemberQueue>,
     lanes: Mutex<BTreeMap<String, Arc<MemberQueue>>>,
+    challenges: Challenges,
 }
 
 impl MemberAdmission {
@@ -170,12 +172,18 @@ impl MemberAdmission {
             member,
             heartbeat: Arc::new(MemberQueue::new()),
             lanes: Mutex::new(lanes),
+            challenges: Default::default(),
         }
     }
 
     // formal: no decision — Borrow the local member's name.
     pub fn member(&self) -> &str {
         &self.member
+    }
+
+    // formal: no decision — Borrow the renewals that wait for one shared write.
+    pub fn challenges(&self) -> &Challenges {
+        &self.challenges
     }
 
     // formal: core — Reuse the member's lane, or clear the lanes that lanes_are_full and lane_is_kept release and add one. | mutex and Arc count | The lock covers the count and the new entry. | agent_ownership::member_turns::lanes_are_full

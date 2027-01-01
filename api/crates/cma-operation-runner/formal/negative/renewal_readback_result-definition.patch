@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/renewal_settlement_spec.rs
++++ b/src/agent_ownership/renewal_settlement_spec.rs
+@@ -48,3 +48,3 @@
+ ) -> bool {
+-    &&& (result is Ok <==> (readback matches Some(Ok(None))))
++    &&& (result is Ok ==> (readback matches Some(Ok(None))))
+     &&& (readback matches Some(Err(error)) ==> result == Err(error))

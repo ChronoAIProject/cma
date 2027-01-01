@@ -1,0 +1,9 @@
+--- a/src/discovery_spec.rs
++++ b/src/discovery_spec.rs
+@@ -16,4 +16,4 @@
+     let empty = buckets matches Some(assigned) && assigned@.len() == 0;
+-    &&& (result is Invalid <==> !bounded)
+-    &&& (result is Empty <==> bounded && empty)
++    &&& (!bounded ==> result is Invalid)
++    &&& (result is Empty ==> bounded && empty)
+     &&& (result is Read <==> bounded && !empty)

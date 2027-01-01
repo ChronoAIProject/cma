@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/renewal_settlement.rs
++++ b/src/agent_ownership/renewal_settlement.rs
+@@ -88,3 +88,3 @@
+     match readback {
+-        Some(Ok(None)) => Ok(()),
++        Some(Ok(None)) => Err(write_error),
+         Some(Err(error)) => Err(error),

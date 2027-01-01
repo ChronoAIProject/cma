@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent_manager::shard_router::DispatchFixture;
 
 type WrapBackend = Box<dyn FnOnce(InMemoryHostedBackend) -> Arc<dyn HostedBackend>>;
 

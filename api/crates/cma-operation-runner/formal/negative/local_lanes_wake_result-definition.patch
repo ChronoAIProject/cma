@@ -1,0 +1,5 @@
+--- a/src/shard_lifecycle_spec.rs
++++ b/src/shard_lifecycle_spec.rs
+@@ -98,1 +98,1 @@
+-    holds <==> revised && requested && serving
++    holds ==> revised && requested && serving

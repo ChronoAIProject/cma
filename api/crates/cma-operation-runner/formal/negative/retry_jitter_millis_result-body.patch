@@ -1,0 +1,7 @@
+--- a/src/retry_schedule.rs
++++ b/src/retry_schedule.rs
+@@ -141,3 +141,3 @@
+     }
+-    random % (maximum_ms as u64 + 1)
++    0
+ }

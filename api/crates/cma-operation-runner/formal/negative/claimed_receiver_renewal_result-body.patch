@@ -1,0 +1,5 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -2314,1 +2314,1 @@
+-    scoped && valid_owner && !handle.is_empty()
++    scoped && !handle.is_empty()

@@ -913,7 +913,9 @@ dependencies = [
  "cma-sandbox-domain",
  "cma-types",
  "futures-util",
+ "layer3-adapter",
  "metrics",
+ "metrics-exporter-prometheus",
  "mongodb",
  "serde",
  "serde_json",
@@ -922,6 +924,8 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "url",
+ "uuid",
 ]
 
 [[package]]

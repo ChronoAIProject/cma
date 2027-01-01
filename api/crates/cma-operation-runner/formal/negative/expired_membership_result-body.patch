@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/readiness_rules.rs
++++ b/src/agent_ownership/readiness_rules.rs
+@@ -89,1 +89,1 @@
+-        Some(remaining_ns) => remaining_ns <= 0,
++        Some(remaining_ns) => remaining_ns < 0,

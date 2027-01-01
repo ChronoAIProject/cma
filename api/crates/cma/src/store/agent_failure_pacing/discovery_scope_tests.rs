@@ -40,9 +40,10 @@ fn test_store(inspection_park: bool, ownership_hints: bool) -> MongoSandboxStore
         .with_agent_inspection_parking(inspection_park)
         .with_ownership_retry_hints(ownership_hints);
     if ownership_hints {
-        store.agent_ownership = Some(Arc::new(MongoAgentOwnership::handles(
+        store.agent_ownership = Some(Arc::new(MongoAgentOwnership::from_database(
             &client,
-            "discovery_scope_test",
+            client.database("discovery_scope_test"),
+            false,
         )));
     }
     store

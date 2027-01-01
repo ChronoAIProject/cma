@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/acquisition_ops.rs
++++ b/src/agent_ownership/acquisition_ops.rs
+@@ -72,1 +72,1 @@
+-    matched_count == 1
++    matched_count <= 1

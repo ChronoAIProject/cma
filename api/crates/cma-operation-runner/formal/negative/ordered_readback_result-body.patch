@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/store_renewal_rules.rs
++++ b/src/agent_ownership/store_renewal_rules.rs
+@@ -92,1 +92,1 @@
+-        Some(_) => members == 1,
++        Some(_) => true,
