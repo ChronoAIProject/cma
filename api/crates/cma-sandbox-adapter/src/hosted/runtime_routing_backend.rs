@@ -46,9 +46,11 @@ impl RuntimeBackends {
 }
 
 super::super::adapter::routing_hosted_backend! {
+    // formal: no decision — Forward the complete original handle batch to the lower capacity observation.
     fn startup_binding_headroom(&self, handles: &[RuntimeHandle]) -> Option<usize> {
         self.batch_startup_binding_headroom(handles)
     }
+    // formal: no decision — Read the original handle and receiver through the resolved provider.
     async fn read_sandbox_owner_watermark(
         &self,
         handle: &RuntimeHandle,
@@ -57,6 +59,7 @@ super::super::adapter::routing_hosted_backend! {
         self.for_handle(handle)?.read_sandbox_owner_watermark(handle, receiver).await
     }
 
+    // formal: no decision — Forward the original handle and receiver through the resolved provider.
     async fn prepare_revive_receiver(
         &self,
         handle: &RuntimeHandle,
@@ -65,6 +68,7 @@ super::super::adapter::routing_hosted_backend! {
         self.for_handle(handle)?.prepare_revive_receiver(handle, receiver).await
     }
 
+    // formal: no decision — Forward the original owner challenge to the resolved provider.
     async fn challenge_sandbox_owner(
         &self,
         handle: &RuntimeHandle,
@@ -73,6 +77,7 @@ super::super::adapter::routing_hosted_backend! {
         self.for_handle(handle)?.challenge_sandbox_owner(handle, owner).await
     }
 
+    // formal: no decision — Forward the original owner confirmation to the resolved provider.
     async fn confirm_sandbox_owner(
         &self,
         handle: &RuntimeHandle,
@@ -81,12 +86,14 @@ super::super::adapter::routing_hosted_backend! {
         self.for_handle(handle)?.confirm_sandbox_owner(handle, confirmation).await
     }
 
+    // formal: no decision — Return the exact optional desktop authority exposed by the resolved provider.
     fn desktop_ownership(
         &self,
         handle: &RuntimeHandle,
     ) -> Option<&dyn crate::desktop_ownership::DesktopOwnedRuntime> {
         self.for_handle(handle).ok()?.desktop_ownership(handle)
     }
+    // formal: no decision — Return the exact optional recovery transport exposed by the resolved provider.
     fn capacity_recovery_transport(
         &self,
         handle: &RuntimeHandle,
@@ -96,6 +103,7 @@ super::super::adapter::routing_hosted_backend! {
             .capacity_recovery_transport(handle)
     }
 
+    // formal: no decision — Return the exact optional stale-turn producer exposed by the resolved provider.
     fn stale_turn_producer(
         &self,
         handle: &RuntimeHandle,
@@ -103,6 +111,7 @@ super::super::adapter::routing_hosted_backend! {
         self.for_handle(handle).ok()?.stale_turn_producer(handle)
     }
 
+    // formal: no decision — Require the original Home route before forwarding to the resolved provider.
     async fn hydrate_retained_runtime(
         &self,
         handle: &RuntimeHandle,
@@ -114,6 +123,7 @@ super::super::adapter::routing_hosted_backend! {
         self.for_handle(handle)?.hydrate_retained_runtime(handle, request, home, boot_id).await
     }
 
+    // formal: no decision — Require the original Home route before forwarding publication and authority to the resolved provider.
     async fn publish_retained_runtime(
         &self,
         handle: &RuntimeHandle,
@@ -126,6 +136,7 @@ super::super::adapter::routing_hosted_backend! {
         self.for_handle(handle)?.publish_retained_runtime(handle, home, hydration, authority, publish).await
     }
 
+    // formal: no decision — Forward the original handle, Home and file request through the resolved provider.
     async fn read_file_with_binding(
         &self,
         handle: &RuntimeHandle,
@@ -136,10 +147,12 @@ super::super::adapter::routing_hosted_backend! {
             .read_file_with_binding(handle, home, request)
             .await
     }
+    // formal: no decision — Forward the original desktop handle to its resolved provider.
     async fn open_desktop(&self, handle: &RuntimeHandle) -> Result<crate::DesktopConnectionHandle> {
         self.for_handle(handle)?.open_desktop(handle).await
     }
 
+    // formal: no decision — Require the original Home route before forwarding the exact observation request.
     async fn inspect_nonexecuting_runtime(
         &self,
         handle: &RuntimeHandle,
@@ -152,6 +165,7 @@ super::super::adapter::routing_hosted_backend! {
             .await
     }
 
+    // formal: no decision — Require the original Home route before forwarding the complete proof for readback.
     async fn verify_nonexecuting_runtime(
         &self,
         handle: &RuntimeHandle,
@@ -165,6 +179,7 @@ super::super::adapter::routing_hosted_backend! {
             .await
     }
 
+    // formal: no decision — Require the original Home route before forwarding the complete proof and suspension request.
     async fn suspend_nonexecuting_runtime(
         &self,
         handle: &RuntimeHandle,
@@ -178,6 +193,7 @@ super::super::adapter::routing_hosted_backend! {
             .await
     }
 
+    // formal: no decision — Forward the original bounded recovery request to the resolved provider.
     async fn run_recovery_command(
         &self,
         handle: &RuntimeHandle,
@@ -188,6 +204,7 @@ super::super::adapter::routing_hosted_backend! {
             .await
     }
 
+    // formal: no decision — Require the original admitted backend before forwarding the owned command and policy.
     fn run_recovery_command_admitted<'a>(
         &'a self,
         handle: &'a RuntimeHandle,
@@ -198,6 +215,7 @@ super::super::adapter::routing_hosted_backend! {
             .run_recovery_command_admitted(handle, command, policy)
     }
 
+    // formal: no decision — Forward the original request and Home to the routed reservation port.
     async fn reserve_home_request(
         &self,
         request: &ProviderSandboxRequest,
@@ -205,6 +223,7 @@ super::super::adapter::routing_hosted_backend! {
     ) -> Result<crate::HomeVolumeRequest> {
         self.reserve_routed_home(request, home).await
     }
+    // formal: no decision — Forward the original request and Home to the allocation route validator.
     async fn verify_home_route(
         &self,
         request: &ProviderSandboxRequest,
@@ -212,11 +231,13 @@ super::super::adapter::routing_hosted_backend! {
     ) -> Result<()> {
         self.verify_allocation_home_route(request, home).await
     }
+    // formal: no decision — Read the exact optional native pool capability of the configured native backend.
     fn native_pools(&self) -> Option<&dyn crate::agent_sandbox::NativePoolControl> {
         self.agent_sandbox
             .as_deref()
             .and_then(|backend| backend.native_pools())
     }
+    // formal: no decision — Forward the original retained handle and Home to the route validator.
     fn verify_retained_home_route(
         &self,
         handle: &RuntimeHandle,
@@ -224,12 +245,14 @@ super::super::adapter::routing_hosted_backend! {
     ) -> Result<()> {
         self.check_retained_home_route(handle, home)
     }
+    // formal: no decision — Forward the original Home to the routed pool authority port.
     fn native_pools_for_home(
         &self,
         home: &crate::HomeVolumeRequest,
     ) -> Result<Option<&dyn crate::agent_sandbox::NativePoolControl>> {
         self.routed_native_pools_for_home(home)
     }
+    // formal: no decision — Require the original Home configuration and allocate through the recorded provider before forwarding.
     async fn select_native_pool(
         &self,
         request: &ProviderSandboxRequest,
@@ -242,6 +265,7 @@ super::super::adapter::routing_hosted_backend! {
             .select_native_pool(request, image, home)
             .await
     }
+    // formal: no decision — Forward the original allocation request and Home to the canary selector.
     async fn select_native_canary_pool(
         &self,
         request: &ProviderSandboxRequest,
@@ -251,6 +275,7 @@ super::super::adapter::routing_hosted_backend! {
         self.select_routed_canary_pool(request, image, home).await
     }
 
+    // formal: no decision — Forward the original funded request and optional existing handle to the routed authority.
     async fn validate_funding(
         &self,
         request: &ProviderSandboxRequest,
@@ -258,6 +283,7 @@ super::super::adapter::routing_hosted_backend! {
     ) -> Result<()> {
         self.validate_routed_funding(request, existing).await
     }
+    // formal: no decision — Forward the original handle, request and deadline through the resolved provider.
     async fn set_runtime_deadline(
         &self,
         handle: &RuntimeHandle,
@@ -269,9 +295,11 @@ super::super::adapter::routing_hosted_backend! {
             .await
     }
 
+    // formal: no decision — Allocate through the persisted route and forward the original provider request.
     async fn provision(&self, request: ProviderSandboxRequest) -> Result<RuntimeHandle> {
         self.allocation_backend(&request).await?.provision(request).await
     }
+    // formal: no decision — Allocate through the persisted route and forward the original provider request with its Home.
     async fn provision_with_home(
         &self,
         request: ProviderSandboxRequest,
@@ -281,6 +309,7 @@ super::super::adapter::routing_hosted_backend! {
             .provision_with_home(request, home)
             .await
     }
+    // formal: no decision — Require the original retained retirement route before forwarding the receiver probe.
     async fn probe_retirement_receiver(
         &self,
         handle: &RuntimeHandle,
@@ -292,6 +321,7 @@ super::super::adapter::routing_hosted_backend! {
             .probe_retirement_receiver(handle, request, home, owner)
             .await
     }
+    // formal: no decision — Require the original retained retirement route before forwarding the receiver challenge.
     async fn challenge_retirement_receiver(
         &self,
         handle: &RuntimeHandle,
@@ -303,6 +333,7 @@ super::super::adapter::routing_hosted_backend! {
             .challenge_retirement_receiver(handle, request, home, receiver)
             .await
     }
+    // formal: no decision — Require the original retained retirement route before forwarding the request, Home and proof.
     async fn retire_verified(
         &self,
         handle: &RuntimeHandle,
@@ -314,6 +345,7 @@ super::super::adapter::routing_hosted_backend! {
             .retire_verified(handle, request, home, receiver)
             .await
     }
+    // formal: no decision — Require the original retained retirement route before forwarding finality observation.
     async fn verify_retired(
         &self,
         handle: &RuntimeHandle,
@@ -323,12 +355,15 @@ super::super::adapter::routing_hosted_backend! {
             .verify_retired(handle, home)
             .await
     }
+    // formal: no decision — Forward the exact retained handle to its resolved provider.
     async fn teardown_retained(&self, handle: &RuntimeHandle) -> Result<()> {
         self.for_handle(handle)?.teardown_retained(handle).await
     }
+    // formal: no decision — Return the original unconditional self implementation of retained startup capability.
     fn retained_startup_policy(&self) -> Option<&dyn crate::hosted::HostedRetainedStartupPolicy> {
         Some(self)
     }
+    // formal: no decision — Forward the original predecessor, successor and Home to the resolved backend.
     async fn upgrade_with_home(
         &self,
         handle: &RuntimeHandle,
@@ -340,6 +375,7 @@ super::super::adapter::routing_hosted_backend! {
             .upgrade_with_home(handle, previous, next, home)
             .await
     }
+    // formal: no decision — Resolve the original persisted allocation route before forwarding request, operation and digest.
     async fn provision_receipted(
         &self,
         request: ProviderSandboxRequest,
@@ -370,6 +406,7 @@ super::super::adapter::routing_hosted_backend! {
         };
         backend.finalize_create_allocation(rollback, journal).await
     }
+    // formal: no decision — Use the handle in the original receipt to forward finality and the operation.
     async fn finalize_runtime(
         &self,
         original: &RuntimeProvisionReceipt,
@@ -379,6 +416,7 @@ super::super::adapter::routing_hosted_backend! {
             .finalize_runtime(original, op)
             .await
     }
+    // formal: no decision — Forward the original handle to the resolved provider termination port.
     async fn runtime_termination(
         &self,
         handle: &RuntimeHandle,
@@ -386,13 +424,16 @@ super::super::adapter::routing_hosted_backend! {
         self.for_handle(handle)?.runtime_termination(handle).await
     }
 
+    // formal: no decision — Forward the exact Sandbox identity to the original multi-provider existence port.
     async fn runtime_exists_for_sandbox(&self, sandbox_id: &str) -> Result<bool> {
         self.runtime_exists_in_any_provider(sandbox_id).await
     }
 
+    // formal: no decision — Forward to the original multi-provider inventory port.
     async fn inventory(&self) -> Result<Vec<RuntimeObservation>> {
         self.inventory_all_providers().await
     }
+    // formal: no decision — Forward the original handle and request to the resolved provider.
     async fn adopt(
         &self,
         handle: &RuntimeHandle,
@@ -400,6 +441,7 @@ super::super::adapter::routing_hosted_backend! {
     ) -> Result<Option<RuntimeObservation>> {
         self.for_handle(handle)?.adopt(handle, request).await
     }
+    // formal: no decision — Forward the original handle, request and Home to the resolved provider.
     async fn adopt_with_home(
         &self,
         handle: &RuntimeHandle,
@@ -410,6 +452,7 @@ super::super::adapter::routing_hosted_backend! {
             .adopt_with_home(handle, request, home)
             .await
     }
+    // formal: no decision — Forward the unchanged native inspection inputs to the resolved provider.
     async fn inspect_native_runtime(
         &self,
         handle: &RuntimeHandle,
@@ -420,6 +463,7 @@ super::super::adapter::routing_hosted_backend! {
             .inspect_native_runtime(handle, request, home)
             .await
     }
+    // formal: no decision — Forward the same retained inspection inputs and admission to the resolved provider.
     async fn inspect_native_runtime_after(
         &self,
         handle: &RuntimeHandle,
@@ -432,11 +476,13 @@ super::super::adapter::routing_hosted_backend! {
             .await
     }
 
+    // formal: no decision — Use the handle carried by the original observation and forward that observation.
     async fn reclaim(&self, observation: &RuntimeObservation) -> Result<()> {
         self.for_handle(&observation.handle)?
             .reclaim(observation)
             .await
     }
+    // formal: no decision — Forward the original mutation and handle through the resolved provider.
     async fn exchange_mutation(
         &self,
         handle: &RuntimeHandle,
@@ -447,6 +493,7 @@ super::super::adapter::routing_hosted_backend! {
             .await
     }
 
+    // formal: no decision — Forward the original request frame and handle through the resolved provider.
     async fn exchange(
         &self,
         handle: &RuntimeHandle,
@@ -455,6 +502,7 @@ super::super::adapter::routing_hosted_backend! {
         self.for_handle(handle)?.exchange(handle, request).await
     }
 
+    // formal: no decision — Require the original admitted backend before forwarding the owned request and policy.
     fn exchange_admitted<'a>(
         &'a self,
         handle: &'a RuntimeHandle,
@@ -464,6 +512,7 @@ super::super::adapter::routing_hosted_backend! {
         self.admitted_backend(handle, &request, policy)?
             .exchange_admitted(handle, request, policy)
     }
+    // formal: no decision — Forward the original handle and Agent slot through the resolved provider.
     async fn export_agent_history(
         &self,
         handle: &RuntimeHandle,
@@ -474,6 +523,7 @@ super::super::adapter::routing_hosted_backend! {
             .await
     }
     #[allow(clippy::too_many_arguments)]
+    // formal: no decision — Forward every original attachment identity and settings field through the resolved provider.
     async fn attach_agent(
         &self,
         handle: &RuntimeHandle,
@@ -496,6 +546,7 @@ super::super::adapter::routing_hosted_backend! {
             )
             .await
     }
+    // formal: no decision — Forward the original handle to its resolved provider teardown port.
     async fn teardown(&self, handle: &RuntimeHandle) -> Result<()> {
         self.for_handle(handle)?.teardown(handle).await
     }
