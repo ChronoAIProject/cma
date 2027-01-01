@@ -8,8 +8,8 @@
 //! Attachments are retained in the checkpoint so the proof survives the
 //! erasure of the Sandbox rows that recorded them.
 use super::super::home_inventory_rules::{
-    allocation_probe, inventory_clear, listed_home_applies, native_census_required,
-    native_inventory_enabled, AllocationProbe,
+    allocation_probe, inventory_clear, listed_home_matches, native_census_required,
+    native_inventory_enabled, AllocationProbe, ListedHome,
 };
 use super::super::retirement_executor_rules::physical_home_clear;
 use super::providers::{keys_absent, retained_issuances, Retained};
@@ -152,14 +152,19 @@ async fn observe_physical(
     let volumes = adapter.home_volumes().ok_or_else(unavailable)?;
     if !native_inventory {
         let live = volumes.inventory().await.map_err(|_| unavailable())?;
-        for attachment in live {
-            if listed_home_applies(
-                sandboxes.contains(&attachment.request.sandbox_id),
-                volume_ids.contains(attachment.request.volume_id.as_str()),
-            ) {
-                physical.present.push(attachment.request.volume_id);
-            }
-        }
+        let membership: Vec<_> = live
+            .iter()
+            .map(|attachment| ListedHome {
+                volume: attachment.request.volume_id.as_str(),
+                scoped_sandbox: sandboxes.contains(&attachment.request.sandbox_id),
+                known_volume: volume_ids.contains(attachment.request.volume_id.as_str()),
+            })
+            .collect();
+        physical.present.extend(
+            listed_home_matches(&membership)
+                .into_iter()
+                .map(str::to_owned),
+        );
         if !inventory_clear(physical.present.len()) {
             return Ok(physical);
         }

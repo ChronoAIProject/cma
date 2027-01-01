@@ -26,6 +26,37 @@ pub fn listed_home_applies(scoped_sandbox: bool, known_volume: bool) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ListedHome<'a> {
+    pub volume: &'a str,
+    pub scoped_sandbox: bool,
+    pub known_volume: bool,
+}
+
+/// Preserve every applicable volume identity in provider order.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches =>
+    ensures listed_home_matches_rule(rows@, matches@),
+))]
+pub fn listed_home_matches<'a>(rows: &[ListedHome<'a>]) -> Vec<&'a str> {
+    let mut matches = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= rows.len(),
+            matches@ == listed_home_prefix(rows@, index as nat),
+        decreases rows.len() - index,
+    ))]
+    while index < rows.len() {
+        let row = &rows[index];
+        if listed_home_applies(row.scoped_sandbox, row.known_volume) {
+            matches.push(row.volume);
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! { reveal_with_fuel(listed_home_prefix, 2); }
+        index += 1;
+    }
+    matches
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AllocationProbe {
     ConfirmExact,

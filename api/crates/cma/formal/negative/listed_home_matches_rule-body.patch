@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/home_inventory_rules.rs
++++ b/src/store/account_erasure/home_inventory_rules.rs
+@@ -48,3 +48,3 @@
+         let row = &rows[index];
+-        if listed_home_applies(row.scoped_sandbox, row.known_volume) {
++        if index != rows.len() - 1 && listed_home_applies(row.scoped_sandbox, row.known_volume) {
+             matches.push(row.volume);

@@ -31,6 +31,21 @@ fn listed_home_may_match_either_identity() {
     assert(sandbox && volume && both && !neither); // checks listed_home_applies_rule with listed_home_may_match_either_identity in store::account_erasure::executor::homes::tests::physical_inventory_retains_every_applicable_home
 }
 
+fn listed_home_selection_keeps_the_last_applicable_row() {
+    let rows: &[ListedHome<'_>] = &[
+        ListedHome { volume: "foreign", scoped_sandbox: false, known_volume: false },
+        ListedHome { volume: "by-sandbox", scoped_sandbox: true, known_volume: false },
+        ListedHome { volume: "other", scoped_sandbox: false, known_volume: false },
+        ListedHome { volume: "by-volume", scoped_sandbox: false, known_volume: true },
+    ];
+    let matches = listed_home_matches(rows);
+    proof! {
+        reveal_with_fuel(listed_home_prefix, 5);
+        assert(listed_home_prefix(rows@, rows@.len()) =~= seq!["by-sandbox", "by-volume"]);
+    }
+    assert(matches@ =~= seq!["by-sandbox", "by-volume"]); // checks listed_home_matches_rule with listed_home_selection_keeps_the_last_applicable_row in store::account_erasure::executor::homes::tests::physical_inventory_retains_every_applicable_home
+}
+
 fn exact_absence_uses_the_retained_home_policy() {
     let native_in_native = allocation_probe(true, true);
     let native_in_legacy = allocation_probe(false, true);

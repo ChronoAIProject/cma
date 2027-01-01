@@ -236,3 +236,4 @@ store::account_erasure::home_inventory_rules::native_census_required	deciding	st
 store::account_erasure::home_inventory_rules::inventory_clear	deciding	statement	Advance to the next physical inventory stage only when no resource was reported.		verus	inventory_clear_rule
 store::account_erasure::home_inventory_rules::listed_home_applies	deciding	statement	Retain a listed Home when its Sandbox or volume belongs to the scope.		verus	listed_home_applies_rule
 store::account_erasure::home_inventory_rules::allocation_probe	deciding	statement	Confirm each native attachment exactly and keep a legacy attachment unproven in zero-LIST mode.		verus	allocation_probe_rule
+store::account_erasure::home_inventory_rules::listed_home_matches	deciding	statement	Select every applicable listed Home in provider order.		verus	listed_home_matches_rule

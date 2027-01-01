@@ -1,6 +1,6 @@
 --- a/src/store/account_erasure/home_inventory_rules_spec.rs
 +++ b/src/store/account_erasure/home_inventory_rules_spec.rs
-@@ -22,3 +22,3 @@
+@@ -38,3 +38,3 @@
          AllocationProbe::Unproven => native_inventory && !native_home,
 -        AllocationProbe::Skip => !native_inventory && !native_home,
 +        AllocationProbe::Skip => !native_home,
