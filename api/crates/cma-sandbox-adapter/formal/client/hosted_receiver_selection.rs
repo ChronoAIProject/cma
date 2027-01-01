@@ -85,7 +85,7 @@ pub fn acknowledgement(protocol: u32, required: u32, echoed: ReadyOwner<'_>, ret
 }
 
 pub fn live_owner(current: Option<ReadyOwner<'_>>, retained: ReadyOwner<'_>) {
-    let ghost expected = match current { None => false, Some(owner) => (owner.protocol, owner.agent_id@, owner.instance_id@, owner.epoch) == (retained.protocol, retained.agent_id@, retained.instance_id@, retained.epoch) };
+    let ghost expected = match &current { None => false, Some(owner) => (owner.protocol, owner.agent_id@, owner.instance_id@, owner.epoch) == (retained.protocol, retained.agent_id@, retained.instance_id@, retained.epoch) };
     let actual = current_receiver_owner_matches(current, retained);
     let absent = current_receiver_owner_matches(None, ReadyOwner { protocol: 1, agent_id: "agent", instance_id: "instance", epoch: 3 });
     let exact = current_receiver_owner_matches(Some(ReadyOwner { protocol: 1, agent_id: "agent", instance_id: "instance", epoch: 3 }), ReadyOwner { protocol: 1, agent_id: "agent", instance_id: "instance", epoch: 3 });
