@@ -2,6 +2,7 @@
 use super::*;
 use cma_sandbox_ops::agent_lifecycle_readiness as readiness;
 use cma_sandbox_ops::lifecycle_authority_rules as lifecycle_rules;
+use cma_sandbox_ops::lifecycle_callback_rules::{lifecycle_callback, LifecycleCallback, LifecycleCallbackRead};
 pub(crate) use cma_sandbox_ops::lifecycle_diagnostic::preparation_diagnostic;
 use cma_sandbox_ops::lifecycle_parent_wait::{wait_for_parent_workspace, ParentReadinessPort};
 use layer2_core::sandbox::store::AgentLogStore;
@@ -288,21 +289,32 @@ pub(super) async fn callback_url(
     operation_id: &str,
     agent_id: Option<&str>,
 ) -> Option<Option<String>> {
-    let id = agent_id?;
-    match store.get_agent(&AgentId(id.into())).await {
-        Ok(agent) => Some(
-            agent
-                .filter(|agent| agent.status != layer2_core::sandbox::AgentStatus::Deleted)
-                .and_then(|agent| origin.agent_url(agent.id.as_str())),
-        ),
-        Err(_) => {
-            tracing::warn!(
-                operation_id,
-                agent_id = id,
-                "could not observe lifecycle Agent page availability"
-            );
-            None
-        }
+    let read = match agent_id {
+        None => None,
+        Some(id) => match store.get_agent(&AgentId(id.into())).await {
+            Ok(agent) => Some(agent),
+            Err(_) => {
+                tracing::warn!(
+                    operation_id,
+                    agent_id = id,
+                    "could not observe lifecycle Agent page availability"
+                );
+                None
+            }
+        },
+    };
+    let observed = match read.as_ref() {
+        None => LifecycleCallbackRead::Unknown,
+        Some(None) => LifecycleCallbackRead::Missing,
+        Some(Some(agent)) => LifecycleCallbackRead::Observed {
+            status: agent.status,
+            agent_id: agent.id.as_str(),
+        },
+    };
+    match lifecycle_callback(observed) {
+        LifecycleCallback::Unknown => None,
+        LifecycleCallback::Clear => Some(None),
+        LifecycleCallback::Format(agent) => Some(origin.agent_url(agent)),
     }
 }
 

@@ -131,6 +131,7 @@ pub mod home_retirement;
 pub mod home_retirement_rules;
 pub mod lifecycle_admission_rules;
 pub mod lifecycle_authority_rules;
+pub mod lifecycle_callback_rules;
 pub mod lifecycle_bootstrap;
 pub mod lifecycle_diagnostic;
 pub mod lifecycle_diagnostic_rules;

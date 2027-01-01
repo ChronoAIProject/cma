@@ -1,0 +1,7 @@
+--- a/src/lifecycle_callback_rules_spec.rs
++++ b/src/lifecycle_callback_rules_spec.rs
+@@ -7,3 +7,3 @@
+         (LifecycleCallbackRead::Unknown, LifecycleCallback::Unknown) => true,
+-        (LifecycleCallbackRead::Missing, LifecycleCallback::Clear) => true,
++        (LifecycleCallbackRead::Missing, LifecycleCallback::Clear | LifecycleCallback::Unknown) => true,
+         (LifecycleCallbackRead::Observed { status, .. }, LifecycleCallback::Clear) =>

@@ -1733,3 +1733,5 @@ mod connection_visit_client;
 mod connection_custody_client;
 
 mod lifecycle_parent_progress_client;
+
+mod lifecycle_callback_client;

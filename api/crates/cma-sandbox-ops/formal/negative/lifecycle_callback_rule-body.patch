@@ -1,0 +1,7 @@
+--- a/src/lifecycle_callback_rules.rs
++++ b/src/lifecycle_callback_rules.rs
+@@ -31,3 +31,3 @@
+         LifecycleCallbackRead::Missing
+-        | LifecycleCallbackRead::Observed { status: AgentStatus::Deleted, .. } => {
++        | LifecycleCallbackRead::Observed { status: AgentStatus::Failed, .. } => {
+             LifecycleCallback::Clear

@@ -306,3 +306,25 @@ async fn parent_wait_keeps_original_budget_and_signal_order() {
     assert_eq!(wait_for_parent_workspace(&final_only).await, Err(Error::Refused));
     assert_eq!(seen(final_only), [("budget", zero), ("observe", zero)]);
 }
+
+#[test]
+fn lifecycle_callback_distinguishes_unknown_cleared_and_observed() {
+    use cma_sandbox_domain::status::AgentStatus;
+    use cma_sandbox_ops::lifecycle_callback_rules::{
+        lifecycle_callback, LifecycleCallback, LifecycleCallbackRead,
+    };
+    assert_eq!(lifecycle_callback(LifecycleCallbackRead::Unknown), LifecycleCallback::Unknown);
+    assert_eq!(lifecycle_callback(LifecycleCallbackRead::Missing), LifecycleCallback::Clear);
+    assert_eq!(lifecycle_callback(LifecycleCallbackRead::Observed {
+        status: AgentStatus::Deleted, agent_id: "gone",
+    }), LifecycleCallback::Clear);
+    for status in [
+        AgentStatus::Starting, AgentStatus::Ready, AgentStatus::Working, AgentStatus::WaitingApproval,
+        AgentStatus::Paused, AgentStatus::Stopping, AgentStatus::Stopped, AgentStatus::Restarting,
+        AgentStatus::Deleting, AgentStatus::Failed,
+    ] {
+        assert_eq!(lifecycle_callback(LifecycleCallbackRead::Observed {
+            status, agent_id: "recorded-agent",
+        }), LifecycleCallback::Format("recorded-agent"));
+    }
+}
