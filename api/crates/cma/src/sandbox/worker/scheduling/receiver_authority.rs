@@ -12,7 +12,7 @@ use cma_operation_runner::receiver::{
 #[cfg(test)]
 use cma_sandbox_ops::worker::receiver_placement::while_placed;
 use cma_sandbox_ops::worker::{
-    receiver_acquisition::authorize_receiver,
+    receiver_acquisition::{authorize_receiver, read_scoped_receiver},
     receiver_acquisition_rules::ReceiverAuthorityObservation,
     receiver_placement::{self, RENEWAL_GRANT_MIN_REMAINING},
     receiver_reuse::{self, CachedReceiverRequest},
@@ -199,32 +199,20 @@ impl ReceiverScope {
         ) && self.accepts_placement()
     }
 
-    // formal: core — Check the observed scope, read the operation and confirm that placement still holds. | receiver::receiver_scope_identity_matches
+    // formal: blocked — Read Mongo custody with the current scoped placement. | MongoSandboxStore and DispatchRouting | read_scoped_receiver | sandbox::worker::scheduling::receiver_authority::tests::in_flight_renewal_keeps_receiver_effect_alive_past_single_lease
     async fn read_matching_operation(
         &self,
         claim: &OperationContext,
     ) -> Result<Option<OperationContext>, SandboxStoreError> {
-        if !self.accepts_placement()
-            || !receiver_scope_identity_matches(
-                self.candidate.id.as_str(),
-                &self.claim.lease.owner_member,
-                claim.sandbox_id.as_str(),
-                &claim.lease.owner_member,
-            )
-        {
-            return Ok(None);
-        }
-        let Some(committed) = self
-            .store
-            .read_admitted_sandbox_operation(&claim.sandbox_id, self.candidate.shard_id)
-            .await?
-        else {
-            return Ok(None);
-        };
-        Ok(
-            (committed.renews_receiver_operation(claim) && self.accepts_placement())
-                .then_some(committed),
+        read_scoped_receiver(
+            self.candidate.id.as_str(),
+            &self.claim.lease.owner_member,
+            claim,
+            || self.accepts_placement(),
+            self.store
+                .read_admitted_sandbox_operation(&claim.sandbox_id, self.candidate.shard_id),
         )
+        .await
     }
 
     // formal: core — Verify a changed owner’s binding before reading placement and confirming custody. | receiver::receiver_epoch_requires_binding

@@ -148,6 +148,22 @@ pub open spec fn receiver_grant_in_scope_rule(
     &&& (coordinates == required ==> bucket_assignment_result(scope.buckets@, shard, accepted))
 }
 
+pub open spec fn scoped_receiver_read_rule(
+    parent: &str, member: &str, claim: ReceiverClaim<'_>, placed: bool, read: bool,
+) -> bool {
+    read <==> placed && (parent@, member@) == (claim.sandbox@, lease_facts(claim.lease).4)
+}
+
+pub open spec fn scoped_receiver_readback_rule(
+    observed: ReceiverClaim<'_>, expected: ReceiverClaim<'_>, placed: Option<bool>,
+    route: ScopedReceiverReadback,
+) -> bool {
+    let renewed = revive_operation_renewal_result(observed, expected, true);
+    &&& (route is Adopt <==> renewed && placed == Some(true))
+    &&& (route is CheckPlacement <==> renewed && placed is None)
+    &&& (route is Refuse <==> !renewed || placed == Some(false))
+}
+
 pub open spec fn refreshed_grant_readback_rule(
     observed: ReceiverClaim<'_>, expected: ReceiverClaim<'_>, held: bool, route: RefreshedGrantReadback,
 ) -> bool {

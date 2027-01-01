@@ -1295,3 +1295,110 @@ fn receiver_authority_requires_the_owner_window_and_exact_target() {
         || 1
     ));
 }
+
+#[tokio::test]
+async fn scoped_receiver_readback_rechecks_only_renewed_custody() {
+    use cma_sandbox_ops::worker::receiver_acquisition::read_scoped_receiver;
+    use std::{cell::RefCell, collections::VecDeque};
+    let expected = context(lease(None, 200), 2);
+    let renewed = context(lease(None, 201), 2);
+    let displaced = context(lease(None, 201), 3);
+    let shorter = context(lease(None, 199), 2);
+    let sandbox = "sbx_authority";
+    let member = "member-one";
+    let cases = [
+        (
+            sandbox,
+            member,
+            &[false][..],
+            Ok(Some(renewed.clone())),
+            Ok(None),
+            &["placement"][..],
+        ),
+        (
+            "sbx_foreign",
+            member,
+            &[true][..],
+            Ok(Some(renewed.clone())),
+            Ok(None),
+            &["placement"][..],
+        ),
+        (
+            sandbox,
+            "member-two",
+            &[true][..],
+            Ok(Some(renewed.clone())),
+            Ok(None),
+            &["placement"][..],
+        ),
+        (
+            sandbox,
+            member,
+            &[true][..],
+            Err("Store failed"),
+            Err("Store failed"),
+            &["placement", "read"][..],
+        ),
+        (
+            sandbox,
+            member,
+            &[true][..],
+            Ok(None),
+            Ok(None),
+            &["placement", "read"][..],
+        ),
+        (
+            sandbox,
+            member,
+            &[true][..],
+            Ok(Some(displaced)),
+            Ok(None),
+            &["placement", "read"][..],
+        ),
+        (
+            sandbox,
+            member,
+            &[true][..],
+            Ok(Some(shorter)),
+            Ok(None),
+            &["placement", "read"][..],
+        ),
+        (
+            sandbox,
+            member,
+            &[true, false][..],
+            Ok(Some(renewed.clone())),
+            Ok(None),
+            &["placement", "read", "placement"][..],
+        ),
+        (
+            sandbox,
+            member,
+            &[true, true][..],
+            Ok(Some(renewed.clone())),
+            Ok(Some(renewed.clone())),
+            &["placement", "read", "placement"][..],
+        ),
+    ];
+    for (parent, owner, placements, record, result, order) in cases {
+        let calls = RefCell::new(Vec::new());
+        let placements = RefCell::new(VecDeque::from(placements.to_vec()));
+        let actual = read_scoped_receiver(
+            parent,
+            owner,
+            &expected,
+            || {
+                calls.borrow_mut().push("placement");
+                placements.borrow_mut().pop_front().unwrap()
+            },
+            async {
+                calls.borrow_mut().push("read");
+                record
+            },
+        )
+        .await;
+        assert_eq!(actual, result);
+        assert_eq!(calls.into_inner(), order);
+        assert!(placements.into_inner().is_empty());
+    }
+}

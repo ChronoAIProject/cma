@@ -7,10 +7,10 @@ use cma_operation_runner::{
     },
     receiver::{
         advance_receiver_server_time, provider_startup_window_required, receiver_operation_renews,
-        receiver_window_live, worker_receiver_authorizes, worker_receiver_token,
-        worker_unbound_create_authorizes, ProviderEntry, ReceiverClaim, ReceiverGrantWindow,
-        ReceiverQuiescence, ReceiverRollbackPlan, RetainedReceiver, TakeoverTarget,
-        WorkerReceiverAuthority, WorkerReceiverToken,
+        receiver_scope_identity_matches, receiver_window_live, worker_receiver_authorizes,
+        worker_receiver_token, worker_unbound_create_authorizes, ProviderEntry, ReceiverClaim,
+        ReceiverGrantWindow, ReceiverQuiescence, ReceiverRollbackPlan, RetainedReceiver,
+        TakeoverTarget, WorkerReceiverAuthority, WorkerReceiverToken,
     },
 };
 use cma_sandbox_domain::{
@@ -265,6 +265,48 @@ pub fn receiver_grant_in_scope(
 ) -> bool {
     scope.placement_revision == admitted_revision
         && scope.accepts_placement(candidate_revision, shard, canonical_shard)
+}
+
+// Rule — Read durable receiver custody only for the placed Sandbox and original owner.
+#[cfg_attr(verus_keep_ghost, verus_spec(read => ensures scoped_receiver_read_rule(parent, member, claim, placed, read)))]
+pub fn scoped_receiver_read(
+    parent: &str,
+    member: &str,
+    claim: ReceiverClaim<'_>,
+    placed: bool,
+) -> bool {
+    placed
+        && receiver_scope_identity_matches(
+            parent,
+            member,
+            claim.sandbox,
+            claim.lease.observe().owner,
+        )
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ScopedReceiverReadback {
+    Refuse,
+    CheckPlacement,
+    Adopt,
+}
+
+// Rule — Adopt only exact renewed custody and require a new placement observation for that custody.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures scoped_receiver_readback_rule(observed, expected, placed, route)))]
+pub fn scoped_receiver_readback(
+    observed: ReceiverClaim<'_>,
+    expected: ReceiverClaim<'_>,
+    placed: Option<bool>,
+) -> ScopedReceiverReadback {
+    if !receiver_operation_renews(observed, expected) {
+        return ScopedReceiverReadback::Refuse;
+    }
+    match placed {
+        None => ScopedReceiverReadback::CheckPlacement,
+        Some(false) => ScopedReceiverReadback::Refuse,
+        Some(true) => ScopedReceiverReadback::Adopt,
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

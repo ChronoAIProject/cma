@@ -1,0 +1,10 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -161,5 +161,5 @@
+     let renewed = revive_operation_renewal_result(observed, expected, true);
+-    &&& (route is Adopt <==> renewed && placed == Some(true))
++    &&& (route is Adopt ==> renewed && placed == Some(true))
+     &&& (route is CheckPlacement <==> renewed && placed is None)
+-    &&& (route is Refuse <==> !renewed || placed == Some(false))
++    &&& ((!renewed || placed == Some(false)) ==> route is Refuse)
+ }

@@ -12,6 +12,7 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     operation_grant_readback, receiver_grant_clock_window, receiver_initial_renewal, receiver_refresh_progress,
     receiver_operation_support, receiver_qualification_displaced, ReceiverOperationAdmission,
     receiver_dispatch, ReceiverDispatchSource,
+    scoped_receiver_read, scoped_receiver_readback, ScopedReceiverReadback,
     receiver_authority_live, receiver_authority_window, ReceiverAuthorityObservation, receiver_window_evidence,
 };
 use vstd::prelude::*;
@@ -242,6 +243,23 @@ pub fn check_receiver_grant_in_scope_rule(scope: &WorkScope<'_>, admitted: u64, 
     assert(result ==> admitted == scope.placement_revision && candidate == scope.placement_revision && recorded == canonical);
     assert(scope.buckets@.len() == 0 ==> !result);
     assert(scope.buckets@.len() == 1 ==> (result <==> admitted == scope.placement_revision && candidate == scope.placement_revision && recorded == canonical && scope.buckets@[0] == recorded));
+}
+
+pub fn check_scoped_receiver_read_rule(parent: &str, member: &str, claim: ReceiverClaim<'_>, placed: bool) {
+    let sampled = claim.lease.observe();
+    let accepted = scoped_receiver_read(parent, member, claim, placed);
+    let live = scoped_receiver_read(claim.sandbox, sampled.owner, claim, true);
+    let displaced = scoped_receiver_read(claim.sandbox, sampled.owner, claim, false);
+    assert(live && !displaced && (accepted <==> placed && parent@ == claim.sandbox@ && member@ == sampled.owner@)); // checks scoped_receiver_read_rule with receiver_acquisition::check_scoped_receiver_read_rule in receiver_incarnation::scoped_receiver_readback_rechecks_only_renewed_custody
+}
+
+pub fn check_scoped_receiver_readback_rule(observed: ReceiverClaim<'_>, expected: ReceiverClaim<'_>, placement: Option<bool>) {
+    let reread = scoped_receiver_readback(expected, expected, None);
+    let admitted = scoped_receiver_readback(expected, expected, Some(true));
+    let lost = scoped_receiver_readback(expected, expected, Some(false));
+    let route = scoped_receiver_readback(observed, expected, placement);
+    assert(reread is CheckPlacement && admitted is Adopt && lost is Refuse && (observed.epoch != expected.epoch ==> route is Refuse) && (route is Adopt ==> placement == Some(true))); // checks scoped_receiver_readback_rule with receiver_acquisition::check_scoped_receiver_readback_rule in receiver_incarnation::scoped_receiver_readback_rechecks_only_renewed_custody
+    assert(route is CheckPlacement ==> placement is None);
 }
 
 pub fn check_refreshed_grant_readback_rule(exact: ReceiverClaim<'_>, observed: ReceiverClaim<'_>, held: bool) {

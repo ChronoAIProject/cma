@@ -31,10 +31,11 @@ use super::receiver_acquisition_rules::{
     receiver_authority_live, receiver_authority_window, receiver_claim_gate,
     receiver_grant_clock_window, receiver_initial_renewal, receiver_operation_support,
     receiver_provider_window, receiver_refresh_progress, receiver_rollback_entry,
-    reclaimed_receiver, refreshed_grant_readback, stopped_provider_observation,
-    stopped_provider_window, ObservedProviderEntry, OperationGrantRenewal, ProviderPreparation,
-    ReceiverAuthorityObservation, ReceiverClaimGate, ReceiverOperationAdmission,
-    ReceiverRefreshProgress, ReceiverRollbackEntry, RefreshedGrantReadback,
+    reclaimed_receiver, refreshed_grant_readback, scoped_receiver_read, scoped_receiver_readback,
+    stopped_provider_observation, stopped_provider_window, ObservedProviderEntry,
+    OperationGrantRenewal, ProviderPreparation, ReceiverAuthorityObservation, ReceiverClaimGate,
+    ReceiverOperationAdmission, ReceiverRefreshProgress, ReceiverRollbackEntry,
+    RefreshedGrantReadback, ScopedReceiverReadback,
 };
 
 // formal: blocked — Wake immediately for retained placement or after the selected release finishes. | Store release future and discovery notification | displaced_claim_action | receiver_placement::displacement_finishes_release_before_waking_discovery
@@ -135,6 +136,33 @@ pub async fn refresh_grant_placement(
     Some(receiver_window_live(
         current.saturating_duration_since(prior).as_nanos(),
     ))
+}
+
+// formal: blocked — Read one placed operation and recheck placement only for exact renewed custody. | Store future and live routing | scoped_receiver_read, scoped_receiver_readback | receiver_incarnation::scoped_receiver_readback_rechecks_only_renewed_custody
+pub async fn read_scoped_receiver<Error>(
+    parent: &str,
+    member: &str,
+    expected: &OperationContext,
+    placement: impl Fn() -> bool,
+    read: impl Future<Output = Result<Option<OperationContext>, Error>>,
+) -> Result<Option<OperationContext>, Error> {
+    if !scoped_receiver_read(parent, member, expected.receiver_claim(), placement()) {
+        return Ok(None);
+    }
+    let Some(observed) = read.await? else {
+        return Ok(None);
+    };
+    let received = observed.receiver_claim();
+    let expected = expected.receiver_claim();
+    match scoped_receiver_readback(received, expected, None) {
+        ScopedReceiverReadback::Refuse => Ok(None),
+        ScopedReceiverReadback::CheckPlacement => Ok(matches!(
+            scoped_receiver_readback(received, expected, Some(placement())),
+            ScopedReceiverReadback::Adopt
+        )
+        .then_some(observed)),
+        ScopedReceiverReadback::Adopt => Ok(Some(observed)),
+    }
 }
 
 // formal: blocked — Read the sampled Store grant and confirm only the matching claim without a held row. | Store futures and Tokio Instant | refreshed_grant_readback | receiver_incarnation::refreshed_grant_readback_keeps_custody_and_clock_order
