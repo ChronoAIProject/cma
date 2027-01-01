@@ -121,6 +121,20 @@ pub open spec fn cold_home_machine_lane_rule(machine: Option<&str>, image: &str,
     &&& (machine matches Some(released) ==> (machine_lane <==> released@ == image@))
 }
 
+pub open spec fn cold_home_guarded_pool_rule<Pool>(
+    guarded: Option<Pool>, selected: ColdHomePoolSelection<Pool>,
+) -> bool {
+    &&& (selected is Matching <==> guarded is None)
+    &&& (guarded matches Some(original) ==> selected == ColdHomePoolSelection::Guarded(original))
+}
+
+pub open spec fn cold_home_pool_fallback_rule<E>(
+    claim: Result<bool, E>, fallback: Result<(), ColdHomeWriteRefusal>,
+) -> bool {
+    &&& (fallback == Ok(()) <==> claim == Ok(false))
+    &&& (fallback == Err(ColdHomeWriteRefusal::Retry) <==> claim != Ok(false))
+}
+
 pub open spec fn cold_home_next_rule<'a, Scope>(
     home: Option<ColdHomePreparation<'a, Scope>>, next: ColdHomeNext<'a, Scope>,
 ) -> bool {

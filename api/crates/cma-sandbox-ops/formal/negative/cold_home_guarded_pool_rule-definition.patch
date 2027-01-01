@@ -1,0 +1,7 @@
+--- a/src/worker/home_spec.rs
++++ b/src/worker/home_spec.rs
+@@ -127,3 +127,3 @@
+     &&& (selected is Matching <==> guarded is None)
+-    &&& (guarded matches Some(original) ==> selected == ColdHomePoolSelection::Guarded(original))
++    &&& (guarded matches Some(original) ==> selected is Guarded)
+ }

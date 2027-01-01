@@ -1,0 +1,7 @@
+--- a/src/worker/home_spec.rs
++++ b/src/worker/home_spec.rs
+@@ -134,3 +134,3 @@
+     &&& (fallback == Ok(()) <==> claim == Ok(false))
+-    &&& (fallback == Err(ColdHomeWriteRefusal::Retry) <==> claim != Ok(false))
++    &&& (fallback == Err(ColdHomeWriteRefusal::Retry) ==> claim != Ok(false))
+ }

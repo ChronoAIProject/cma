@@ -1,0 +1,7 @@
+--- a/src/worker/home.rs
++++ b/src/worker/home.rs
+@@ -321,3 +321,3 @@
+         Ok(false) => Ok(()),
+-        Ok(true) | Err(_) => Err(ColdHomeWriteRefusal::Retry),
++        Ok(true) | Err(_) => Ok(()),
+     }

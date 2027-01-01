@@ -2,6 +2,24 @@ use cma_sandbox_ops::worker::home::*;
 use std::cmp::Ordering;
 
 verus! {
+pub fn check_cold_home_guarded_pool_rule(guarded: Option<u64>) {
+    let recovered = cold_home_guarded_pool(Some(49u64));
+    let fresh = cold_home_guarded_pool(None::<u64>);
+    assert(recovered == ColdHomePoolSelection::Guarded(49u64) && fresh is Matching); // checks cold_home_guarded_pool_rule with check_cold_home_guarded_pool_rule in home_worker::cold_home_pool_fallback_needs_no_guard_or_claim
+    let selected = cold_home_guarded_pool(guarded);
+    assert(selected is Matching <==> guarded is None);
+    assert(guarded matches Some(original) ==> selected == ColdHomePoolSelection::Guarded(original));
+}
+
+pub fn check_cold_home_pool_fallback_rule(claim: Result<bool, u64>) {
+    let unclaimed = cold_home_pool_fallback(Ok::<bool, u64>(false));
+    let claimed = cold_home_pool_fallback(Ok::<bool, u64>(true));
+    let unavailable = cold_home_pool_fallback(Err::<bool, u64>(7));
+    assert(unclaimed == Ok(()) && claimed == Err(ColdHomeWriteRefusal::Retry) && unavailable == Err(ColdHomeWriteRefusal::Retry)); // checks cold_home_pool_fallback_rule with check_cold_home_pool_fallback_rule in home_worker::cold_home_pool_fallback_needs_no_guard_or_claim
+    let selected = cold_home_pool_fallback(claim);
+    assert(selected == Ok(()) <==> claim == Ok(false));
+}
+
 pub fn check_cold_home_machine_lane_rule(machine: Option<&str>, image: &str) {
     proof { reveal_strlit("machine"); reveal_strlit("machine-other"); }
     let matched = cold_home_machine_lane(Some("machine"), "machine");

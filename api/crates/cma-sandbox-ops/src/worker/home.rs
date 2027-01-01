@@ -299,6 +299,31 @@ pub fn cold_home_machine_lane(machine: Option<&str>, image: &str) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ColdHomePoolSelection<Pool> {
+    Guarded(Pool),
+    Matching,
+}
+
+// Rule — Carry the exact guarded pool into direct adoption and use matching-pool adoption only without a guard.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures cold_home_guarded_pool_rule(guarded, selected)))]
+pub fn cold_home_guarded_pool<Pool>(guarded: Option<Pool>) -> ColdHomePoolSelection<Pool> {
+    match guarded {
+        Some(pool) => ColdHomePoolSelection::Guarded(pool),
+        None => ColdHomePoolSelection::Matching,
+    }
+}
+
+// Rule — An unadopted Warm Pool attempt may fall back only after a successful read confirms no Create claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(fallback => ensures cold_home_pool_fallback_rule(claim, fallback)))]
+pub fn cold_home_pool_fallback<E>(claim: Result<bool, E>) -> Result<(), ColdHomeWriteRefusal> {
+    match claim {
+        Ok(false) => Ok(()),
+        Ok(true) | Err(_) => Err(ColdHomeWriteRefusal::Retry),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct ColdHomePreparation<'a, Scope> {
     pub has_pool: bool,
     pub has_receipt: bool,

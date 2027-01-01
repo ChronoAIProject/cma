@@ -467,6 +467,33 @@ fn cold_home_routes_exact_machine_image() {
 }
 
 #[test]
+fn cold_home_pool_fallback_needs_no_guard_or_claim() {
+    use cma_sandbox_ops::worker::home::{
+        cold_home_guarded_pool, cold_home_pool_fallback, ColdHomePoolSelection,
+        ColdHomeWriteRefusal,
+    };
+
+    let guarded = String::from("original pool");
+    assert_eq!(
+        cold_home_guarded_pool(Some(guarded.clone())),
+        ColdHomePoolSelection::Guarded(guarded)
+    );
+    assert_eq!(
+        cold_home_guarded_pool::<String>(None),
+        ColdHomePoolSelection::Matching
+    );
+    assert_eq!(cold_home_pool_fallback(Ok::<_, &str>(false)), Ok(()));
+    assert_eq!(
+        cold_home_pool_fallback(Ok::<_, &str>(true)),
+        Err(ColdHomeWriteRefusal::Retry)
+    );
+    assert_eq!(
+        cold_home_pool_fallback(Err("claim read unavailable")),
+        Err(ColdHomeWriteRefusal::Retry)
+    );
+}
+
+#[test]
 fn cold_home_preparation_keeps_original_scope() {
     use cma_sandbox_ops::worker::home::{
         cold_home_next, ColdHomeNext, ColdHomePreparation,

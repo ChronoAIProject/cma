@@ -1,0 +1,7 @@
+--- a/src/worker/home.rs
++++ b/src/worker/home.rs
+@@ -311,3 +311,3 @@
+     match guarded {
+-        Some(pool) => ColdHomePoolSelection::Guarded(pool),
++        Some(_) => ColdHomePoolSelection::Matching,
+         None => ColdHomePoolSelection::Matching,

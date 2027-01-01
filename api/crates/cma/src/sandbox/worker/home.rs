@@ -1,13 +1,15 @@
 //! Run cold Create allocation and Home progress under the admitted operation fence.
 
 use cma_sandbox_ops::worker::home::{
-    cold_home_entry, cold_home_execution, cold_home_machine_lane, cold_home_next,
-    cold_home_publish_result, cold_home_recheck_budget, cold_home_recheck_lease,
+    cold_home_entry, cold_home_execution, cold_home_guarded_pool, cold_home_machine_lane,
+    cold_home_next, cold_home_pool_fallback, cold_home_publish_result, cold_home_recheck_budget,
+    cold_home_recheck_lease,
     cold_home_recover_pool, cold_home_release_guard, cold_home_warm_pool,
     confirm_cold_home_dispatch, retain_home_observation, select_cold_home_journal,
     write_cold_home_progress, ColdHomeExecution, ColdHomeNext, ColdHomePreparation,
-    ColdHomeReleaseStage, ColdHomeWrite, ColdHomeWriteRefusal,
+    ColdHomePoolSelection, ColdHomeReleaseStage, ColdHomeWrite, ColdHomeWriteRefusal,
 };
+use cma_sandbox_ops::worker::retry_rules::relative_create_retry;
 use std::time::{Duration, SystemTime};
 
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
@@ -253,7 +255,7 @@ impl SandboxWorker {
                         .await
                         .map_err(|error| provider_failure(ctx, error))?;
                     home.validate(&parent.id).map_err(|_| PhaseBError::Fatal)?;
-                    let v2_req = crate::sandbox::provision_pool_v2::ProvisionPoolV2Request {
+                    let mut v2_req = crate::sandbox::provision_pool_v2::ProvisionPoolV2Request {
                         ctx: ctx.clone(),
                         owner_id: parent.owner.clone(),
                         lane,
@@ -261,17 +263,21 @@ impl SandboxWorker {
                         isolation_profile_sha256: v2.default_isolation_profile_sha256.clone(),
                         home_volume_request: home.request.clone(),
                         capacity: request.spec.capacity,
-                        custom_pool_id: guarded_pool_id.clone(),
+                        custom_pool_id: None,
                         #[cfg(feature = "qualification-hooks")]
                         sandbox_name: parent.name.clone(),
                     };
                     require_sandbox_provider_placement(ctx)?;
-                    let outcome = if guarded_pool_id.is_some() {
-                        crate::sandbox::provision_pool_v2::select_and_adopt_v2(v2, &v2_req)
-                            .await
-                            .map(Some)
-                    } else {
-                        v2_req.adopt_matching_pool(v2, adapter).await
+                    let outcome = match cold_home_guarded_pool(guarded_pool_id) {
+                        ColdHomePoolSelection::Guarded(pool_id) => {
+                            v2_req.custom_pool_id = Some(pool_id);
+                            crate::sandbox::provision_pool_v2::select_and_adopt_v2(v2, &v2_req)
+                                .await
+                                .map(Some)
+                        }
+                        ColdHomePoolSelection::Matching => {
+                            v2_req.adopt_matching_pool(v2, adapter).await
+                        }
                     }
                     .map_err(|error| {
                         tracing::warn!(
@@ -311,13 +317,8 @@ impl SandboxWorker {
                                 store,
                                 &self.config.deployment_id,
                             );
-                        if pools
-                            .has_create_claim(parent.id.as_str())
-                            .await
-                            .map_err(|_| retry(ctx))?
-                        {
-                            return Err(retry(ctx));
-                        }
+                        cold_home_pool_fallback(pools.has_create_claim(parent.id.as_str()).await)
+                            .map_err(|refusal| cold_home_refusal(ctx, refusal))?;
                     }
                 }
             }
@@ -398,7 +399,7 @@ impl SandboxWorker {
             home_bound = next.receipt.is_some();
             let previous = parent.lifecycle.home.replace(Box::new(next));
             if let Err(error) = save_progress(store, ctx, &mut parent, None).await {
-                if !matches!(error, PhaseBError::RetryAfter(_)) {
+                if !relative_create_retry(&error) {
                     return Err(error);
                 }
                 let current = store
