@@ -144,13 +144,19 @@ impl NativePoolClaimAdmission<super::super::NativeTemplateNetworkPolicy> for Nat
             policy.validate()?;
         }
         home.validate()?;
+        let pull_secrets: Vec<&str> = binding
+            .pod_policy
+            .image_pull_secrets
+            .iter()
+            .map(String::as_str)
+            .collect();
         if !pool_claim_authority_allowed(PoolClaimAuthority {
             runtime_generation,
             home_matches: home.policy == binding.spec.home,
             digest_valid: crate::provider_finality::digest(&binding.config_sha256),
             service_account: &binding.pod_policy.service_account,
             runtime_class: binding.pod_policy.runtime_class.as_deref(),
-            pull_secrets: &binding.pod_policy.image_pull_secrets,
+            pull_secrets: &pull_secrets,
             pool_name: &binding.name,
             pool_uid: &binding.uid,
             template_name: &binding.template_name,

@@ -16,7 +16,7 @@ pub struct PoolClaimAuthority<'a> {
     pub digest_valid: bool,
     pub service_account: &'a str,
     pub runtime_class: Option<&'a str>,
-    pub pull_secrets: &'a [String],
+    pub pull_secrets: &'a [&'a str],
     pub pool_name: &'a str,
     pub pool_uid: &'a str,
     pub template_name: &'a str,
@@ -24,7 +24,7 @@ pub struct PoolClaimAuthority<'a> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_claim_pull_secrets_rule(labels@, result)))]
-pub fn pool_claim_pull_secrets_valid(labels: &[String]) -> bool {
+pub fn pool_claim_pull_secrets_valid(labels: &[&str]) -> bool {
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant index <= labels@.len(),
@@ -32,7 +32,7 @@ pub fn pool_claim_pull_secrets_valid(labels: &[String]) -> bool {
         decreases labels@.len() - index,
     ))]
     while index < labels.len() {
-        if !dns_label(labels[index].as_str()) {
+        if !dns_label(labels[index]) {
             #[cfg(verus_keep_ghost)]
             proof! {
                 let rejected = index as int;

@@ -615,7 +615,7 @@ fn claim_authority_refuses_a_bad_pull_secret_in_either_position() {
     use cma_sandbox_adapter::pool_claim_admission::{
         pool_claim_authority_allowed, pool_claim_pull_secrets_valid, PoolClaimAuthority,
     };
-    let valid = ["secret-a".to_owned(), "secret-b".to_owned()];
+    let valid = ["secret-a", "secret-b"];
     let original = PoolClaimAuthority {
         runtime_generation: 1,
         home_matches: true,
@@ -631,8 +631,8 @@ fn claim_authority_refuses_a_bad_pull_secret_in_either_position() {
     assert!(pool_claim_authority_allowed(original));
     assert!(pool_claim_pull_secrets_valid(&[]));
     for index in [0, 1] {
-        let mut rejected = valid.clone();
-        rejected[index] = "Bad".to_owned();
+        let mut rejected = valid;
+        rejected[index] = "Bad";
         assert!(!pool_claim_authority_allowed(PoolClaimAuthority {
             pull_secrets: &rejected,
             ..original

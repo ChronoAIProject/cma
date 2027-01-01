@@ -3,11 +3,11 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
-pub open spec fn pool_claim_valid_label_prefix(labels: Seq<String>, count: int) -> bool {
+pub open spec fn pool_claim_valid_label_prefix(labels: Seq<&str>, count: int) -> bool {
     forall |i: int| 0 <= i < count ==> dns_label_rule((#[trigger] labels[i]).spec_bytes())
 }
 
-pub open spec fn pool_claim_pull_secrets_rule(labels: Seq<String>, result: bool) -> bool {
+pub open spec fn pool_claim_pull_secrets_rule(labels: Seq<&str>, result: bool) -> bool {
     result <==> pool_claim_valid_label_prefix(labels, labels.len() as int)
 }
 

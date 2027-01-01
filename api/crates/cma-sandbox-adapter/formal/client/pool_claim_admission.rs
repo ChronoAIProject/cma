@@ -7,7 +7,7 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
-pub fn claim_admission_checks_the_entire_pull_secret_list(labels: &[String]) {
+pub fn claim_admission_checks_the_entire_pull_secret_list(labels: &[&str]) {
     let valid = pool_claim_pull_secrets_valid(labels);
     let empty = pool_claim_pull_secrets_valid(&[]);
     assert(empty && (valid ==> forall |i: int| 0 <= i < labels@.len() ==> dns_label_rule((#[trigger] labels@[i]).spec_bytes()))); // checks pool_claim_pull_secrets_rule with pool_claim_admission::claim_admission_checks_the_entire_pull_secret_list in pool_management_plan::claim_authority_refuses_a_bad_pull_secret_in_either_position
