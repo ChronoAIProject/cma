@@ -143,4 +143,8 @@ pub fn observe_budget_class() {
     assert(yes && !drift && limit); // checks budget_class_rule with acp_evidence::observe_budget_class in acp_evidence_tests::budget_class_edges
 }
 
+pub fn observe_output_capability(version: u32, stream: u128) {
+    let valid = output_capability(version, stream);
+    assert(valid == (version == 1 && stream != 0)); // checks output_capability_rule with acp_evidence::observe_output_capability in acp_evidence_tests::output_capability_edges
+}
 }

@@ -621,3 +621,13 @@ mod storage_custody {
         assert!(!acp_reader::run_bounded(true, pending(), &mut acknowledgements, pending()).await);
     }
 }
+
+#[test]
+fn output_capability_edges() {
+    assert!(output_capability(1, 1));
+    assert!(output_capability(1, u128::MAX));
+    assert!(!output_capability(1, 0));
+    assert!(!output_capability(0, 1));
+    assert!(!output_capability(2, 1));
+    assert!(!output_capability(u32::MAX, u128::MAX));
+}

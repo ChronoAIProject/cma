@@ -163,6 +163,18 @@ fn output_capability_is_optional_and_rejects_unknown_versions() {
         });
         assert!(validate_ready(Message::Text(ready.to_string()), "agent-1", false, None).is_err());
     }
+    for stream_id in [uuid::Uuid::nil(), stream()] {
+        let ready = serde_json::json!({
+            "t": "ready", "wireVersion": 1, "lanes": ["ctl", "conv"], "agentId": "agent-1",
+            "outputAcknowledgement": {"version": 1, "streamId": stream_id},
+        });
+        let result = validate_ready(Message::Text(ready.to_string()), "agent-1", false, None);
+        if stream_id.is_nil() {
+            assert!(result.is_err());
+        } else {
+            assert_eq!(result.unwrap(), Some(stream_id));
+        }
+    }
     let ready = serde_json::json!({"t":"ready", "wireVersion":1, "lanes":["ctl","conv"], "agentId":"agent-1"});
     assert_eq!(
         validate_ready(Message::Text(ready.to_string()), "agent-1", false, None).unwrap(),

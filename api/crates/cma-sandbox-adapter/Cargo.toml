@@ -5443,6 +5443,7 @@ items = [
     "acp_evidence::current_width",
     "acp_evidence::digest_depth",
     "acp_evidence::digest_room",
+    "acp_evidence::output_capability",
     "acp_evidence::output_continuity",
     "acp_evidence::output_startup",
     "acp_evidence::permission_reply",
