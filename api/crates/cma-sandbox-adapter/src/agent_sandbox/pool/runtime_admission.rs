@@ -143,7 +143,7 @@ pub async fn provision_recorded_home<E, Origin, Home, Runtime, Qualify, Admit>(
     claims: &Api<PersistentVolumeClaim>,
     volumes: &[crate::provider_volumes::ProviderVolume],
     qualify: impl FnOnce(PersistentVolumeClaim) -> Qualify,
-    admit: impl FnOnce(Origin, Home) -> Admit,
+    admit_runtime: impl FnOnce(Origin, Home) -> Admit,
     timing: &mut ProvisionTiming,
 ) -> Result<Option<Runtime>, E>
 where
@@ -162,7 +162,7 @@ where
         return Ok(None);
     };
     timing.completed("persisted_home_origin");
-    let runtime = admit(origin, home).await?;
+    let runtime = admit_runtime(origin, home).await?;
     timing.completed("admit_pool_runtime");
     Ok(Some(runtime))
 }
