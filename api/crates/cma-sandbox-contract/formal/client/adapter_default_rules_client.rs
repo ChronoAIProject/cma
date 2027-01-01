@@ -24,16 +24,16 @@ pub fn check_retained_context() {
 }
 
 pub fn check_inspection_route() {
-    let stopped = b"stopped";
+    let stopped = [b's', b't', b'o', b'p', b'p', b'e', b'd'];
     assert(stopped@.len() == 7);
     assert(stopped@[0] == b's');
-    let invalid = inspection_route("handle", ("sandbox", 5), "handle", ("sandbox", 5), stopped, true);
+    let invalid = inspection_route("handle", ("sandbox", 5), "handle", ("sandbox", 5), &stopped, true);
     assert(invalid == InspectionRoute::Refuse); // checks inspection_route_rule with adapter_default_rules_client::check_inspection_route in adapter_defaults::inspection_refuses_before_consulting_status
-    let running = b"Running";
+    let running = [b'R', b'u', b'n', b'n', b'i', b'n', b'g'];
     assert(running@ =~= seq![b'R', b'u', b'n', b'n', b'i', b'n', b'g']);
-    let retained = inspection_route("handle", ("sandbox", 5), "handle", ("sandbox", 5), running, true);
+    let retained = inspection_route("handle", ("sandbox", 5), "handle", ("sandbox", 5), &running, true);
     assert(retained == InspectionRoute::ReadStatus);
-    let transient = inspection_route("handle", ("sandbox", 5), "handle", ("sandbox", 5), running, false);
+    let transient = inspection_route("handle", ("sandbox", 5), "handle", ("sandbox", 5), &running, false);
     assert(transient == InspectionRoute::Observation);
 }
 
