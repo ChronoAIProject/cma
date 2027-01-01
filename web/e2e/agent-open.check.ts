@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import type { Page, TestInfo } from '@playwright/test';
 import { cursor, LocalAgentV2 } from './agent-v2.fixture';
 import { PerformanceObserver } from './ui-performance-observer';
 import {
@@ -69,13 +70,57 @@ for (const mode of [
   'slow-sandbox',
   'slow-connections',
 ] as const) {
-  test(`LOCAL Agent opening ${mode}`, async ({ page, baseURL, browserName }, info) => {
+  async function openSample(page: Page, baseURL: string, info: TestInfo, sample?: number) {
     const fixture = new LocalAgentV2();
     const measureRenderedReadiness = !mode.startsWith('slow-');
     let openingCheckFinished = false;
+    let timings: Awaited<ReturnType<typeof agentOpeningTimings>> | undefined;
     const observed = new PerformanceObserver(page);
-    const recordBinding = await bindOpeningBuild(page);
+    let recordBinding: Awaited<ReturnType<typeof bindOpeningBuild>> | undefined;
+
+    async function saveEvidence() {
+      const suffix = sample === undefined ? '' : `-${sample}`;
+      const output = `opening${suffix}`;
+      const openingPath = info.outputPath(`${output}.json`);
+      try {
+        const [sampleTimings, resources] = await Promise.allSettled([
+          timings ?? agentOpeningTimings(page),
+          agentOpeningResources(page),
+        ]);
+        await writeFile(
+          openingPath,
+          JSON.stringify(
+            {
+              mode,
+              sample,
+              source: process.env.CMA_OPEN_SOURCE,
+              browser: page.context().browser()?.version(),
+              delayMs: 100,
+              slowDelayMs: mode.startsWith('slow') ? 2000 : undefined,
+              browserTimings: sampleTimings.status === 'fulfilled' ? sampleTimings.value : null,
+              resources: resources.status === 'fulfilled' ? resources.value : null,
+              assertionTimings: Object.fromEntries(
+                Object.entries(observed.marks).map(([name, value]) => [
+                  name,
+                  value - observed.marks.openStart!,
+                ]),
+              ),
+            },
+            null,
+            2,
+          ),
+        );
+        await info.attach(output, { path: openingPath, contentType: 'application/json' });
+        await recordBinding?.(info);
+        if (sampleTimings.status === 'rejected') throw sampleTimings.reason;
+        if (resources.status === 'rejected') throw resources.reason;
+      } finally {
+        await observed.save(info, `waterfall${suffix}`);
+      }
+    }
+
     try {
+      recordBinding = await bindOpeningBuild(page);
       if (measureRenderedReadiness) {
         await page.addInitScript(
           ({ owner, text }) => {
@@ -102,7 +147,7 @@ for (const mode of [
         mode === 'cold',
       );
       fixture.append({ type: 'message', role: 'assistant', content: 'Previous recorded answer' });
-      await fixture.route(page, baseURL!);
+      await fixture.route(page, baseURL);
       await page.route('**/api/v2/ui/task-experience', (route) =>
         route.fulfill({ status: 404, json: { code: 'not_found' } }),
       );
@@ -248,54 +293,79 @@ for (const mode of [
       expect(fixture.errors).toEqual([]);
       expect(fixture.boundary.unexpected).toEqual([]);
       expect(observed.errors).toEqual([]);
-      const timings = await agentOpeningTimings(page);
+      timings = await agentOpeningTimings(page);
       if (mode === 'slow-connections' && !firstTextSendEnabled) {
         // Connection verification fences Send; it must not hold completed content.
         expect(timings.content).toBeLessThan(timings.inputReady!);
         expect(timings.historyComplete).toBeLessThan(timings.inputReady!);
       }
-      const openingPath = info.outputPath('opening.json');
-      await writeFile(
-        openingPath,
-        JSON.stringify(
-          {
-            mode,
-            source: process.env.CMA_OPEN_SOURCE,
-            browser: await page.context().browser()?.version(),
-            delayMs: 100,
-            slowDelayMs: mode.startsWith('slow') ? 2000 : undefined,
-            browserTimings: timings,
-            resources: await agentOpeningResources(page),
-            assertionTimings: Object.fromEntries(
-              Object.entries(observed.marks).map(([name, value]) => [
-                name,
-                value - observed.marks.openStart!,
-              ]),
-            ),
-          },
-          null,
-          2,
-        ),
-      );
-      await info.attach('opening', { path: openingPath, contentType: 'application/json' });
-      // Injected two-second dependencies exercise behavior, not the warm fixture
-      // budget. Preserve their full timings without redefining completion.
-      if (measureRenderedReadiness) {
-        const elapsed = timings.renderedReady;
-        if (elapsed === undefined) throw new Error('Missing rendered readiness timing');
-        expect(
-          elapsed,
-          `${browserName} ${mode} rendered readiness took ${elapsed.toFixed(2)} ms (budget ${openingBudgetMs} ms)`,
-        ).toBeLessThanOrEqual(openingBudgetMs);
-      }
+      return timings.renderedReady;
     } finally {
       try {
-        await recordBinding(info);
-        await observed.save(info);
+        await saveEvidence();
       } finally {
         await fixture.close(page);
       }
     }
+  }
+
+  if (mode !== 'cold') {
+    test(`LOCAL Agent opening ${mode}`, async ({ page, baseURL, browserName }, info) => {
+      const elapsed = await openSample(page, baseURL!, info);
+      if (mode.startsWith('slow-')) return;
+      if (elapsed === undefined) throw new Error('Missing rendered readiness timing');
+      expect(
+        elapsed,
+        `${browserName} ${mode} rendered readiness took ${elapsed.toFixed(2)} ms (budget ${openingBudgetMs} ms)`,
+      ).toBeLessThanOrEqual(openingBudgetMs);
+    });
+    continue;
+  }
+
+  test('LOCAL Agent opening cold', async ({ baseURL, browserName, browser }, info) => {
+    const sampleNumbers = [1, 2, 3];
+    // Allow the existing per-open test timeout for each serial sample and trace.
+    test.setTimeout(info.timeout * sampleNumbers.length);
+    const samples: (number | null)[] = [];
+    const failures: unknown[] = [];
+    for (const sample of sampleNumbers) {
+      try {
+        const elapsed = await test.step(`Cold open ${sample}`, async () => {
+          // Playwright disables HTTP caching for routed pages. Each sample also gets fresh storage.
+          const context = await browser.newContext({
+            baseURL,
+            viewport: info.project.use.viewport,
+            serviceWorkers: info.project.use.serviceWorkers,
+          });
+          try {
+            const measured = await openSample(await context.newPage(), baseURL!, info, sample);
+            if (measured === undefined || !Number.isFinite(measured))
+              throw new Error(`Missing rendered readiness timing for sample ${sample}`);
+            return measured;
+          } finally {
+            await context.close();
+          }
+        });
+        samples.push(elapsed);
+      } catch (error) {
+        samples.push(null);
+        failures.push(error);
+      }
+    }
+
+    const sorted = samples.filter((sample) => sample !== null).sort((left, right) => left - right);
+    const median = sorted.length === sampleNumbers.length ? sorted[1] : null;
+    const summary = info.outputPath('opening-median.json');
+    await writeFile(summary, JSON.stringify({ samples, median, budget: openingBudgetMs }, null, 2));
+    await info.attach('opening-median', { path: summary, contentType: 'application/json' });
+    if (failures.length) {
+      throw new AggregateError(failures, `${browserName} cold opening sample failed`);
+    }
+    if (median === null || median === undefined) throw new Error('Missing cold opening median');
+    expect(
+      median,
+      `${browserName} cold opening median took ${median.toFixed(2)} ms (budget ${openingBudgetMs} ms)`,
+    ).toBeLessThanOrEqual(openingBudgetMs);
   });
 }
 

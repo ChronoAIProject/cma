@@ -64,22 +64,29 @@ export class PerformanceObserver {
     });
   }
 
-  async save(info: TestInfo) {
+  async save(info: TestInfo, name = 'waterfall') {
+    const paint = await this.page
+      .evaluate(() =>
+        performance.getEntriesByType('paint').map((entry) => ({
+          name: entry.name,
+          startMs: entry.startTime,
+        })),
+      )
+      .then(
+        (value) => ({ value }),
+        (error: unknown) => ({ error }),
+      );
     const payload = {
       environment: 'compiled loopback build; recorded public fixtures; 100ms boundary delay',
       browser: info.project.name,
       marks: this.marks,
       requests: this.requests,
       scriptErrors: this.errors,
-      paint: await this.page.evaluate(() =>
-        performance.getEntriesByType('paint').map((entry) => ({
-          name: entry.name,
-          startMs: entry.startTime,
-        })),
-      ),
+      paint: 'value' in paint ? paint.value : null,
     };
-    const path = info.outputPath('waterfall.json');
+    const path = info.outputPath(`${name}.json`);
     await writeFile(path, JSON.stringify(payload, null, 2));
-    await info.attach('waterfall', { path, contentType: 'application/json' });
+    await info.attach(name, { path, contentType: 'application/json' });
+    if ('error' in paint) throw paint.error;
   }
 }

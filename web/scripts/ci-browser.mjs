@@ -140,21 +140,26 @@ async function main() {
     const count = verifyBrowserReport(run, { ...verification, run: true });
     console.log(shard + ': ' + count + ' browser cases passed');
     if (config === 'agent-open') {
-      // On success GitHub keeps the job log but does not upload the browser artifacts.
       const cold = run.suites
         .flatMap((suite) => suite.specs ?? [])
         .find((spec) => spec.title === 'LOCAL Agent opening cold');
       const timing = cold?.tests[0]?.results[0]?.attachments.find(
-        (attachment) => attachment.name === 'opening',
+        (attachment) => attachment.name === 'opening-median',
       );
-      if (timing?.path) {
-        const receipt = await readFile(timing.path, 'utf8')
-          .then(JSON.parse)
-          .catch(() => undefined);
-        const elapsed = receipt?.browserTimings?.renderedReady;
-        if (Number.isFinite(elapsed))
-          console.log(`${shard}: cold rendered readiness ${elapsed.toFixed(2)} ms`);
-      }
+      assert.ok(timing?.path, 'Missing successful cold opening timing receipt');
+      const receipt = JSON.parse(await readFile(timing.path, 'utf8'));
+      const { samples, median } = receipt;
+      assert.ok(
+        Array.isArray(samples) &&
+          samples.length === 3 &&
+          samples.every(Number.isFinite) &&
+          Number.isFinite(median),
+        'Invalid successful cold opening timing receipt',
+      );
+      console.log(
+        `${shard}: cold rendered readiness median ${median.toFixed(2)} ms ` +
+          `(${samples.map((elapsed) => elapsed.toFixed(2)).join(', ')} ms)`,
+      );
     }
   } finally {
     stop();
