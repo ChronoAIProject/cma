@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context/relocation_policy.rs
++++ b/src/hosted/managed_context/relocation_policy.rs
+@@ -15,3 +15,3 @@
+ pub fn file_read_bound(size: u64, encoded: usize) -> bool {
+-    size <= 32 * 1024 && encoded <= 43_692
++    false
+ }

@@ -1,24 +1,18 @@
-use super::{Binding, HostedContextRefresh, Shared};
-use cma_sandbox_adapter::hosted_managed_context_policy::{
+//! Bind a retained context only through its original attachment and sources.
+
+use super::super::managed_context_policy::{
     context_binding_owned, context_source_owned, ContextSourceOwner,
 };
-use crate::hosted::{
-    acp::ingress::typed::Shape, HostedAccessToolBinding, HostedAccessToolSource, HostedBackend,
-    HostedProviderToolBinding, HostedProviderToolSource,
-};
-use crate::ingress_budget::{
-    sizing, AdmissionRefusal, AdmittedError, AllocationPlan, IngressClass, IngressOwnershipPolicy,
-    SharedOwned,
-};
-use crate::{AdapterError, RuntimeHandle, RuntimeStatusRequest};
+use cma_runtime_wire::{agent_filesystem::valid_path, runtime_status::RuntimeStatusRequest};
 
-pub(super) enum Initial<T> {
+pub enum Initial<T, Owned> {
     Legacy(T),
-    Admitted(SharedOwned<T>),
+    Admitted(Owned),
 }
 
-impl<T> std::ops::Deref for Initial<T> {
+impl<T, Owned: std::ops::Deref<Target = T>> std::ops::Deref for Initial<T, Owned> {
     type Target = T;
+    // formal: no decision — Borrow the value from its existing owner in both storage modes.
     fn deref(&self) -> &T {
         match self {
             Self::Legacy(value) => value,
@@ -27,170 +21,52 @@ impl<T> std::ops::Deref for Initial<T> {
     }
 }
 
-impl<T> Initial<T> {
-    fn belongs_to(&self, policy: &IngressOwnershipPolicy) -> bool {
-        matches!(self, Self::Admitted(value) if value.belongs_to(policy))
-    }
+pub struct ContextInput<'a, Handle> {
+    pub handle: &'a Handle,
+    pub identity: &'a RuntimeStatusRequest,
+    pub home: &'a str,
+    pub cwd: &'a str,
+    pub tools: &'a [serde_json::Value],
 }
 
-type Access = (
-    SharedOwned<dyn HostedAccessToolSource>,
-    SharedOwned<HostedAccessToolBinding>,
-);
-type Provider = (
-    SharedOwned<dyn HostedProviderToolSource>,
-    SharedOwned<HostedProviderToolBinding>,
-);
-
-pub(in crate::hosted) struct ContextSources {
-    pub(in crate::hosted) backend: SharedOwned<dyn HostedBackend>,
-    pub(in crate::hosted) access: Option<Access>,
-    pub(in crate::hosted) provider: Option<Provider>,
+// formal: blocked — Observe root, backend, access, and provider ownership in that order. | Borrowed attachment checks | Do not consult subsequent owners after an earlier refusal. | managed_context_relocation::binding_ownership_stops_at_the_first_foreign_source
+pub fn binding_owned<A, P>(
+    root: bool,
+    backend: impl FnOnce() -> bool,
+    access: impl FnOnce() -> Option<(bool, A)>,
+    provider: impl FnOnce() -> Option<(bool, P)>,
+    access_owned: impl FnOnce(A) -> bool,
+    provider_owned: impl FnOnce(P) -> bool,
+) -> bool {
+    let backend = root.then(backend);
+    let access = if backend == Some(true) {
+        access().map(|(source, binding)| ContextSourceOwner {
+            source,
+            binding: source.then(|| access_owned(binding)),
+        })
+    } else {
+        None
+    };
+    let provider = if backend == Some(true) && context_source_owned(access) {
+        provider().map(|(source, binding)| ContextSourceOwner {
+            source,
+            binding: source.then(|| provider_owned(binding)),
+        })
+    } else {
+        None
+    };
+    context_binding_owned(root, backend, access, provider)
 }
 
-pub(in crate::hosted) struct ContextInput<'a> {
-    pub(in crate::hosted) handle: &'a RuntimeHandle,
-    pub(in crate::hosted) identity: &'a RuntimeStatusRequest,
-    pub(in crate::hosted) home: &'a str,
-    pub(in crate::hosted) cwd: &'a str,
-    pub(in crate::hosted) tools: &'a [serde_json::Value],
+// formal: blocked — Resolve only a relative Agent path in the original retained Home. | Wire filesystem path validator | Check the exact suffix after the absolute Home prefix before building the instructions path. | managed_context_relocation::relative_home_uses_the_wire_path_rule
+pub fn relative_home(home: &str) -> Option<&str> {
+    home.strip_prefix("/home/").filter(|path| valid_path(path))
 }
 
-fn invalid() -> AdmissionRefusal {
-    AdmissionRefusal::InvalidPlan {
-        phase: "context binding ownership",
-    }
-}
-
-impl HostedContextRefresh {
-    /// Borrowed originals keep their upstream owner; sources and optional
-    /// bindings must already own all their storage under this attachment.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "admitted construction is supplied by the transport package"
-        )
-    )]
-    pub(in crate::hosted) fn new_admitted(
-        policy: &IngressOwnershipPolicy,
-        sources: ContextSources,
-        input: ContextInput<'_>,
-    ) -> Result<Self, AdmittedError> {
-        let backend = sources.backend.belongs_to(policy);
-        let access = if backend {
-            sources.access.as_ref().map(|(source, binding)| {
-                let owned = source.belongs_to(policy);
-                ContextSourceOwner { source: owned, binding: owned.then(|| binding.belongs_to(policy)) }
-            })
-        } else { None };
-        let provider = if backend && context_source_owned(access) {
-            sources.provider.as_ref().map(|(source, binding)| {
-                let owned = source.belongs_to(policy);
-                ContextSourceOwner { source: owned, binding: owned.then(|| binding.belongs_to(policy)) }
-            })
-        } else { None };
-        if !context_binding_owned(true, Some(backend), access, provider) {
-            return Err(invalid().into());
-        }
-        // Existing domain validation allocates fixed diagnostics on failure.
-        // Retain that branch before validation; successful sizing allocates none.
-        let validation = policy.admit(
-            IngressClass::Data,
-            AllocationPlan::checked(
-                "context binding validation",
-                &[
-                    sizing::shared_owner_bytes::<AdapterError>(),
-                    "Agent instructions require a retained complete home"
-                        .len()
-                        .max("runtime status identity is invalid".len())
-                        .max("typed ingress layout exceeds supported bounds".len())
-                        .max("ingress allocation plan exceeds its supported bounds".len()),
-                ],
-            )?,
-        )?;
-        let validated = (|| {
-            let path = input
-                .home
-                .strip_prefix("/home/")
-                .filter(|path| crate::valid_agent_file_path(path))
-                .ok_or_else(|| {
-                    AdapterError::Unsupported(
-                        "Agent instructions require a retained complete home".into(),
-                    )
-                })?;
-            input.identity.validate()?;
-            let tools = Shape::serialized(&input.tools)?.retained::<Vec<serde_json::Value>>()?;
-            Ok::<_, AdapterError>((path, tools))
-        })();
-        let (path, tools) = match validated {
-            Ok(value) => value,
-            Err(error) => return Err(validation.initialize(|| error).into()),
-        };
-        let path_bytes = path
-            .len()
-            .checked_add("/AGENTS.md".len())
-            .ok_or_else(invalid)?;
-        let storage = policy.admit(
-            IngressClass::Data,
-            AllocationPlan::checked(
-                "initial context binding",
-                &[
-                    sizing::shared_owner_bytes::<Binding>(),
-                    input.handle.as_str().len(),
-                    input.identity.sandbox_id.len(),
-                    input.identity.home_identity.len(),
-                    path_bytes,
-                    input.cwd.len(),
-                    tools,
-                ],
-            )?,
-        )?;
-        let binding = storage.initialize(|| {
-            let mut owned_path = String::with_capacity(path_bytes);
-            owned_path.push_str(path);
-            owned_path.push_str("/AGENTS.md");
-            Binding {
-                backend: Shared::Admitted(sources.backend),
-                handle: input.handle.clone(),
-                identity: input.identity.clone(),
-                path: owned_path,
-                cwd: input.cwd.to_owned(),
-                tools: input.tools.to_vec(),
-                installed_transport: std::sync::RwLock::new(None),
-                access: sources.access.map(|(source, binding)| {
-                    (Shared::Admitted(source), Initial::Admitted(binding))
-                }),
-                provider: sources.provider.map(|(source, binding)| {
-                    (Shared::Admitted(source), Initial::Admitted(binding))
-                }),
-            }
-        });
-        drop(validation);
-        Ok(Self(Shared::Admitted(binding)))
-    }
-
-    pub(in crate::hosted) fn require_owner(
-        &self,
-        policy: &IngressOwnershipPolicy,
-    ) -> Result<(), AdmissionRefusal> {
-        let root = self.0.belongs_to(policy);
-        let backend = root.then(|| self.0.backend.belongs_to(policy));
-        let access = if backend == Some(true) {
-            self.0.access.as_ref().map(|(source, binding)| {
-                let owned = source.belongs_to(policy);
-                ContextSourceOwner { source: owned, binding: owned.then(|| binding.belongs_to(policy)) }
-            })
-        } else { None };
-        let provider = if backend == Some(true) && context_source_owned(access) {
-            self.0.provider.as_ref().map(|(source, binding)| {
-                let owned = source.belongs_to(policy);
-                ContextSourceOwner { source: owned, binding: owned.then(|| binding.belongs_to(policy)) }
-            })
-        } else { None };
-        if !context_binding_owned(root, backend, access, provider) {
-            return Err(invalid());
-        }
-        Ok(())
-    }
+// formal: no decision — Append the fixed instruction filename with the already admitted capacity.
+pub fn instructions_path(path: &str, capacity: usize) -> String {
+    let mut result = String::with_capacity(capacity);
+    result.push_str(path);
+    result.push_str("/AGENTS.md");
+    result
 }

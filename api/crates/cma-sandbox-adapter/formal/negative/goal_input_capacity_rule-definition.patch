@@ -1,0 +1,11 @@
+--- a/src/hosted/managed_context/relocation_policy_spec.rs
++++ b/src/hosted/managed_context/relocation_policy_spec.rs
+@@ -15,7 +15,3 @@
+ pub open spec fn goal_input_capacity_rule(home: usize, session: usize, result: Option<(usize, usize)>) -> bool {
+-    match result {
+-        Some((full, bytes)) => full as int == home as int + 6
+-            && bytes as int == (home as int + 6 + session as int) * 6 + 24,
+-        None => (home as int + 6 + session as int) * 6 + 24 > usize::MAX,
+-    }
++    true
+ }

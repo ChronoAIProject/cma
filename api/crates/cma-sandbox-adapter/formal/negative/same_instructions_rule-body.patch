@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context/relocation_policy.rs
++++ b/src/hosted/managed_context/relocation_policy.rs
+@@ -21,3 +21,3 @@
+ pub fn same_instructions(actual: &[u8], expected: &[u8]) -> bool {
+-    actual == expected
++    false
+ }

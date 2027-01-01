@@ -11,10 +11,7 @@ pub mod adapter_runtime_identity;
 pub mod inspection_timing;
 pub(super) mod inspection_timing_policy;
 pub mod credit_error_json;
-pub(super) mod managed_context {
-    pub mod receipt;
-    pub mod receipt_policy;
-}
+pub mod managed_context;
 pub mod retained_metadata_receipt;
 
 pub mod guarded_close_telemetry;

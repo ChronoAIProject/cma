@@ -399,3 +399,17 @@ pub use hosted::{acp_ingress_socket as hosted_acp_socket, acp_socket_policy as h
 pub use hosted::{acp_ingress_identity as hosted_acp_identity, acp_identity_policy as hosted_acp_identity_policy};
 
 pub use hosted::{acp_ingress_typed as hosted_acp_typed, acp_typed_policy as hosted_acp_typed_policy};
+
+pub use hosted::managed_context::{
+    Binding as ManagedContextBinding, GuidanceRefusal, replace_managed_prefix,
+    binding as managed_context_binding,
+    guidance_admission as managed_context_guidance,
+    instructions_admission as managed_context_instructions,
+    receipt_admission as managed_context_status,
+    transport as managed_context_transport,
+    transport_admission as managed_context_admitted_transport,
+    transport_goal as managed_context_goal,
+    transport_goal_admission as managed_context_admitted_goal,
+};
+
+pub use hosted::managed_context::relocation_policy as managed_context_relocation_policy;

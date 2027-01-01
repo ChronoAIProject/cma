@@ -781,3 +781,4 @@ mod acp_socket_policy;
 mod acp_identity_policy;
 
 mod acp_typed_policy;
+mod managed_context_relocation_policy;

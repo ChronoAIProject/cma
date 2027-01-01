@@ -1318,3 +1318,5 @@ mod acp_identity_policy;
 
 #[path = "boundary/acp_typed_policy.rs"]
 mod acp_typed_policy;
+#[path = "boundary/managed_context_relocation.rs"]
+mod managed_context_relocation;
