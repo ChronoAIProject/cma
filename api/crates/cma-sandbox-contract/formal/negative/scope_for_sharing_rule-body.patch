@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/custody_rules.rs
++++ b/src/ingress_budget/custody_rules.rs
+@@ -61,3 +61,3 @@
+         Some(owner) => Ok(owner),
+-        None => Err("unowned result sharing"),
++        None => Err("result retention ownership"),
+     }

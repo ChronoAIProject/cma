@@ -53,3 +53,12 @@ pub fn retained_custody_action(same_root: bool, slots: Attachments) -> Retention
 pub fn exact_scope_transfer(observed: Option<bool>) -> bool {
     observed == Some(true)
 }
+
+// Rule — Transfer the original scope for immutable sharing or refuse an unowned value.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scope_for_sharing_rule(scope, result)))]
+pub fn scope_for_sharing<S>(scope: Option<S>) -> Result<S, &'static str> {
+    match scope {
+        Some(owner) => Ok(owner),
+        None => Err("unowned result sharing"),
+    }
+}

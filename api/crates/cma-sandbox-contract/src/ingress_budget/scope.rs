@@ -2,7 +2,11 @@
 
 use std::{future::Future, ops::Deref, sync::Arc};
 
-use super::{custody::SharedCustody, custody_rules::exact_scope_transfer, ReservationBundle};
+use super::{
+    custody::SharedCustody,
+    custody_rules::{exact_scope_transfer, scope_for_sharing},
+    ReservationBundle,
+};
 
 #[cfg(test)]
 mod owned_future {
@@ -49,6 +53,7 @@ impl IngressWorkScope {
     /// Reserve an additional phase, including its custody node, before building
     /// its storage. Every scope/result clone retains it until final release.
     /// This never waits for capacity or a concurrent custody update.
+    // formal: core — Admit an extension only through the original scope's required custody check. | ingress_budget::custody_rules::required_custody
     pub fn admit_extra(
         &self,
         policy: &super::IngressOwnershipPolicy,
@@ -170,48 +175,55 @@ impl<T> OwnedWork<T> {
 
     /// Transfer a completed result to immutable sharing without releasing custody.
     /// Its admitted plan must include the payload Arc's layout.
+    // formal: core — Preserve the original scope or report the exact sharing refusal. | ingress_budget::custody_rules::scope_for_sharing
     pub fn into_shared(self) -> crate::Result<super::SharedOwned<T>> {
         self.into_shared_admitted().map_err(Into::into)
     }
 
+    // formal: core — Share the payload only in its original admitted scope. | std::sync::Arc | Transfer the actual optional scope before allocating the shared payload. | ingress_budget::custody_rules::scope_for_sharing
     pub fn into_shared_admitted(self) -> Result<super::SharedOwned<T>, super::AdmissionRefusal> {
-        let Some(scope) = self.scope else {
-            return Err(super::AdmissionRefusal::InvalidPlan {
-                phase: "unowned result sharing",
-            });
-        };
+        let scope = scope_for_sharing(self.scope)
+            .map_err(|phase| super::AdmissionRefusal::InvalidPlan { phase })?;
         Ok(scope.initialize(|| self.value))
     }
 
+    // formal: core — Only an admitted scope can satisfy the receiving policy. | ingress_budget::custody_rules::exact_scope_transfer
     pub fn belongs_to(&self, policy: &super::IngressOwnershipPolicy) -> bool {
-        self.scope
-            .as_ref()
-            .is_some_and(|scope| scope.storage.belongs_to(&policy.root))
+        exact_scope_transfer(
+            self.scope
+                .as_ref()
+                .map(|scope| scope.storage.belongs_to(&policy.root)),
+        )
     }
 
     /// Compare the envelope's root and optional attachment, not nested owners.
     /// A result without an admitted scope never has a matching custody domain.
+    // formal: core — Accept only the actual admitted scope's exact custody domain. | ingress_budget::custody_rules::exact_scope_transfer
     pub fn shares_custody_domain(&self, policy: &super::IngressOwnershipPolicy) -> bool {
-        self.scope
-            .as_ref()
-            .is_some_and(|scope| scope.shares_custody_domain(policy))
+        exact_scope_transfer(
+            self.scope
+                .as_ref()
+                .map(|scope| scope.shares_custody_domain(policy)),
+        )
     }
 
     /// Admit result retention separately before releasing transformation capacity.
     /// Failure drops the attempted result with its original custody still held.
+    // formal: core — Forward the original reservation to the checked retention path. | ingress_budget::custody_rules::exact_scope_transfer
     pub fn retain(self, storage: ReservationBundle) -> crate::Result<Self> {
         self.retain_admitted(storage).map_err(Into::into)
     }
 
+    // formal: core — Require the original scope and successful attachment transfer before replacing custody. | Counted reservation | Preserve the retained source owner until a valid target holds the payload. | ingress_budget::custody_rules::exact_scope_transfer
     pub fn retain_admitted(
         self,
         mut storage: ReservationBundle,
     ) -> Result<Self, super::AdmissionRefusal> {
-        if !self
+        let retained = self
             .scope
             .as_ref()
-            .is_some_and(|scope| storage.retain_attachment_from(&scope.storage))
-        {
+            .map(|scope| storage.retain_attachment_from(&scope.storage));
+        if !exact_scope_transfer(retained) {
             return Err(super::AdmissionRefusal::InvalidPlan {
                 phase: "result retention ownership",
             });
@@ -233,6 +245,7 @@ impl<T> OwnedWork<T> {
         }
     }
 
+    // formal: no decision — Report whether the original scope is present.
     pub fn is_admitted(&self) -> bool {
         self.scope.is_some()
     }
