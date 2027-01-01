@@ -1072,6 +1072,7 @@ items = [
     "reconcile_wake_policy::ReconcileAdmission::CheckPeer",
     "reconcile_wake_policy::reconcile_admission",
     "reconcile_wake_policy::reconcile_peer_full",
+    "reconcile_wake_policy::relay_pending_peer_count",
 ]
 
 [[package.metadata.cma.does]]
