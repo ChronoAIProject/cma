@@ -5,6 +5,7 @@ use super::{
     runtime_attachment::{startup, Startup},
 };
 use cma_core_store::{
+    agent_commands::records,
     agent_runtime_attachment::{
         decode, invalid,
         rules::{owner_current, sandbox_attached},
@@ -23,7 +24,8 @@ use cma_kit_mongo::record_bson;
 use layer2_core::{
     agent_ownership::{OwnershipError, OwnershipToken},
     sandbox::{
-        store::{AgentMessageCheckpoint, SandboxStoreError},
+        agent_io::{AdmittedAgentCommand, AgentResponseStatus},
+        store::{AgentMessageCheckpoint, AgentStartupClaim, SandboxStoreError},
         Agent, AgentStatus, AgentStopReason, AgentUpdateOutcome, Sandbox, SandboxStatus, Workspace,
         WorkspaceStatus, Worktree, WorktreeStatus,
     },
@@ -103,7 +105,9 @@ struct Rows {
     workspace: Workspace,
     worktree: Worktree,
     /// Fields that the row of the Agent gets last. A field without a value is removed.
-    fields: Vec<(&'static str, Option<Bson>)>,
+    fields: Vec<Damage>,
+    /// Fields that the row of the first command gets last.
+    command: Vec<Damage>,
     missing: &'static str,
     checks: Vec<OwnerCheck>,
 }
@@ -126,9 +130,83 @@ fn rows() -> Rows {
         workspace,
         worktree,
         fields: vec![],
+        command: vec![],
         missing: "",
         checks: vec![Some(Ok(())), Some(Ok(()))],
     }
+}
+
+/// The first command as its startup leaves it: queued under the operation and the fence of the claim.
+fn released_command(claim: &AgentStartupClaim) -> Document {
+    let mut row = records::document(&command()).unwrap();
+    let lease = &claim.lease;
+    let key = lease
+        .effect_keys("agt_fixture")
+        .supervisor_operation_key("open_agent_complete");
+    row.insert("_id", "command-1");
+    row.insert("agent_id", "agt_fixture");
+    row.insert(
+        "startup_operation",
+        doc! {"op_id": &lease.op_id, "admission_key": key.as_str()},
+    );
+    let fence = i64::try_from(lease.op_fence).unwrap();
+    row.insert("startup_release_fence", fence);
+    row
+}
+
+/// Rows of a startup that admitted a first command.
+fn with_command() -> Rows {
+    let mut rows = rows();
+    let receipt = command().receipt;
+    let ready = rows.startup.row.get_document_mut("startup_ready_receipt");
+    let stored = record_bson(&receipt).unwrap();
+    ready.unwrap().insert("first_command", stored);
+    rows.startup.claim.first_command = Some(receipt);
+    rows
+}
+
+/// A change of one stored field. A field without a value is removed.
+type Damage = (&'static str, Option<Bson>);
+
+fn set_last(row: &mut Document, fields: &[Damage]) {
+    for (name, value) in fields {
+        match value {
+            Some(value) => row.insert(*name, value.clone()),
+            None => row.remove(name),
+        };
+    }
+}
+
+/// Every way in which the stored first command does not prove its release.
+fn unproved_releases(row: &Document) -> Vec<Damage> {
+    let fence = row.get_i64("startup_release_fence").unwrap();
+    let operation = row.get_document("startup_operation").unwrap();
+    let changed = |field: &str, value: Bson| {
+        let mut operation = operation.clone();
+        operation.insert(field, value);
+        Some(Bson::from(operation))
+    };
+    let mut record = row.get_document("record").unwrap().clone();
+    let receipt = record.get_document_mut("receipt").unwrap();
+    receipt.insert("agent_order", 8_i64);
+    vec![
+        ("status", Some(Bson::Null)),
+        ("status", Some("unknown".into())),
+        ("status", Some(1_i32.into())),
+        ("status", None),
+        ("status", Some("pending_startup".into())),
+        ("startup_release_fence", Some((fence + 1).into())),
+        ("startup_release_fence", Some(Bson::Null)),
+        ("startup_release_fence", None),
+        ("startup_operation", changed("op_id", "other".into())),
+        (
+            "startup_operation",
+            changed("admission_key", "other".into()),
+        ),
+        ("startup_operation", changed("extra", true.into())),
+        ("startup_operation", None),
+        ("record", Some(record.into())),
+    ]
 }
 
 /// What one read gave, its steps in order and its MongoDB commands.
@@ -144,24 +222,31 @@ impl Rows {
         agent.insert("_id", self.agent.id.as_str());
         agent.insert("record", record_bson(&self.agent).unwrap());
         agent.insert(FIELD, self.startup.attachment.clone());
-        for (name, value) in &self.fields {
-            match value {
-                Some(value) => agent.insert(*name, value.clone()),
-                None => agent.remove(name),
-            };
-        }
+        set_last(&mut agent, &self.fields);
+        let mut first = released_command(&self.startup.claim);
+        set_last(&mut first, &self.command);
         let sandbox = doc! {
-            "_id": self.sandbox.id.as_str(), "record": record_bson(&self.sandbox).unwrap(),
+            "_id": self.sandbox.id.as_str(), "owner": self.sandbox.owner.as_str(),
+            "record": record_bson(&self.sandbox).unwrap(),
         };
         let mut rows = vec![
             ("agents", agent),
             ("sandboxes", sandbox),
             ("workspaces", workspace_document(&self.workspace).unwrap()),
             ("worktrees", worktree_document(&self.worktree).unwrap()),
-            ("agent_commands", doc! {"_id": "command-1"}),
+            ("agent_commands", first),
         ];
         rows.retain(|(name, _)| *name != self.missing);
         rows
+    }
+
+    fn source(&self, core: CoreStore, steps: &Steps) -> Source {
+        Source {
+            core,
+            checks: Mutex::new(self.checks.clone()),
+            steps: Arc::clone(steps),
+            owner: self.startup.owner.clone(),
+        }
     }
 
     async fn read(self, with_startup: bool) -> Read {
@@ -181,12 +266,7 @@ impl Rows {
             Some(answer)
         })
         .await;
-        let source = Source {
-            core: peer.store(),
-            checks: Mutex::new(self.checks),
-            steps: Arc::clone(&steps),
-            owner: self.startup.owner.clone(),
-        };
+        let source = self.source(peer.store(), &steps);
         let startup = with_startup.then_some((&self.startup.claim, &self.startup.proof));
         let witness = source.read(&self.startup.owner, startup).await;
         let steps = steps.lock().unwrap().clone();
@@ -448,15 +528,6 @@ async fn every_parent_must_agree() {
 
 #[tokio::test]
 async fn a_first_command_must_be_released_by_its_startup() {
-    let receipt = command().receipt;
-    let with_command = || {
-        let mut rows = rows();
-        rows.startup.claim.first_command = Some(receipt.clone());
-        let ready = rows.startup.row.get_document_mut("startup_ready_receipt");
-        let stored = record_bson(&receipt).unwrap();
-        ready.unwrap().insert("first_command", stored);
-        rows
-    };
     let read = with_command().read(true).await;
     assert!(matches!(read.witness, Ok(Some(_))));
     let steps = [
@@ -469,22 +540,13 @@ async fn a_first_command_must_be_released_by_its_startup() {
         "owner",
     ];
     assert_eq!(read.steps, steps);
-    let lease = with_command().startup.claim.lease;
-    let key = lease.effect_keys("agt_fixture");
-    let key = key.supervisor_operation_key("open_agent_complete");
     let find = &read.commands[1];
     assert_eq!(
         find.get_document("filter").unwrap(),
-        &doc! {
-            "_id": "command-1",
-            "agent_id": "agt_fixture",
-            "startup_operation.op_id": "start-test",
-            "startup_operation.admission_key": key.as_str(),
-            "startup_release_fence": i64::try_from(lease.op_fence).unwrap(),
-            "status": {"$exists": true, "$ne": "pending_startup"},
-        }
+        &doc! {"_id": "command-1", "agent_id": "agt_fixture"}
     );
-    assert_eq!(find.get_document("projection").unwrap(), &doc! {"_id": 1});
+    // The rule judges the whole row, so no field is left out.
+    assert!(!find.contains_key("projection"));
     let concern = find.get_document("readConcern").unwrap();
     assert_eq!(concern.get_timestamp("atClusterTime").ok(), Some(TIME));
 
@@ -500,6 +562,97 @@ async fn a_first_command_must_be_released_by_its_startup() {
         ..with_command()
     };
     assert_eq!(later.read(false).await.steps, WHOLE);
+}
+
+#[tokio::test]
+async fn a_first_command_needs_a_positive_release() {
+    let own = released_command(&with_command().startup.claim);
+    for (field, value) in unproved_releases(&own) {
+        let case = format!("{field} {value:?}");
+        let damaged = Rows {
+            command: vec![(field, value)],
+            ..with_command()
+        };
+        let last = damaged.refused_after(true, &case).await;
+        assert_eq!(last, "agent_commands", "{case}");
+    }
+    // Every state after the start is a release, also one that has already ended.
+    for status in [
+        AgentResponseStatus::Queued,
+        AgentResponseStatus::InProgress,
+        AgentResponseStatus::WaitingAction,
+        AgentResponseStatus::Completed,
+        AgentResponseStatus::Cancelled,
+    ] {
+        let mut row = own.clone();
+        let later = AdmittedAgentCommand {
+            status,
+            ..command()
+        };
+        row.extend(records::document(&later).unwrap());
+        let fields = ["status", "record"].map(|field| (field, row.get(field).cloned()));
+        let later = Rows {
+            command: fields.into(),
+            ..with_command()
+        };
+        let read = later.read(true).await;
+        assert!(matches!(read.witness, Ok(Some(_))), "{status:?}");
+    }
+    // A startup without a first command asks for none.
+    let none = Rows {
+        missing: "agent_commands",
+        ..rows()
+    };
+    let read = none.read(true).await;
+    assert!(matches!(read.witness, Ok(Some(_))));
+    assert_eq!(read.steps, WHOLE);
+}
+
+/// Keep these rows in a database of their own, which the test drops.
+async fn database_of(rows: &Rows) -> mongodb::Database {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable MongoDB replica set");
+    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    let name = uuid::Uuid::new_v4().simple().to_string();
+    let db = client.database(&format!("attachment_witness_{name}"));
+    for (name, row) in rows.stored() {
+        let collection = db.collection::<Document>(name);
+        collection.insert_one(row).await.unwrap();
+    }
+    db
+}
+
+/// Tell whether the startup of these rows is attached from what the database holds now.
+async fn is_witnessed(rows: &Rows, db: &mongodb::Database) -> bool {
+    let startup = Some((&rows.startup.claim, &rows.startup.proof));
+    let source = rows.source(CoreStore::new(db.clone()), &Steps::default());
+    let read = source.read(&rows.startup.owner, startup).await;
+    read.unwrap().is_some()
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable replica set"]
+async fn a_stored_first_command_needs_a_positive_release() {
+    let rows = with_command();
+    let db = database_of(&rows).await;
+    let commands = db.collection::<Document>("agent_commands");
+    let id = doc! {"_id": "command-1"};
+    let witnessed = || is_witnessed(&rows, &db);
+    assert!(witnessed().await);
+    let own = released_command(&rows.startup.claim);
+    for (field, value) in unproved_releases(&own) {
+        let case = format!("{field} {value:?}");
+        let change = match value {
+            Some(value) => doc! {"$set": {field: value}},
+            None => doc! {"$unset": {field: ""}},
+        };
+        commands.update_one(id.clone(), change).await.unwrap();
+        assert!(!witnessed().await, "{case}");
+        commands.replace_one(id.clone(), own.clone()).await.unwrap();
+        assert!(witnessed().await, "{case} is repaired");
+    }
+    commands.delete_one(id).await.unwrap();
+    assert!(!witnessed().await);
+    db.drop().await.unwrap();
 }
 
 #[tokio::test]

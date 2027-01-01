@@ -205,4 +205,8 @@ pub open spec fn attachment_owner_rule(check: Option<Result<(), OwnershipError>>
     }
 }
 
+pub open spec fn attachment_release_rule(released: Option<bool>, result: bool) -> bool {
+    result == (released is None || released == Some(true))
+}
+
 } // verus!

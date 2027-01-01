@@ -17,13 +17,15 @@ use uuid::Uuid;
 use super::{
     decode, invalid, matches_startup, parse_stream,
     rules::{
-        agent_attached, conversation_attached, output_attached, owner_current, sandbox_attached,
-        stream_kept, tree_proved, workspace_attached, worktree_attached, WorktreeParents,
+        agent_attached, conversation_attached, first_command_settled, output_attached,
+        owner_current, sandbox_attached, stream_kept, tree_proved, workspace_attached,
+        worktree_attached, WorktreeParents,
     },
     RuntimeAttachment, FIELD,
 };
 use crate::{
-    conversation_checkpoint_storage as checkpoint, workspaces::read_workspace,
+    agent_admission::first_command::release_matches, conversation_checkpoint_storage as checkpoint,
+    sandbox_transactions::operation_phase::guarded_error, workspaces::read_workspace,
     worktrees::read_worktree, CoreStore,
 };
 
@@ -215,36 +217,25 @@ fn worktree_parents<'a>(
     (stored, expected)
 }
 
-// formal: blocked — Find the first command of a startup only after its release by this claim. | MongoDB filter and Kit integer conversion | The filter names the command, the Agent, the operation, its key and its fence, and leaves out a command that still waits. A startup without a first command needs none. | attachment_witness::a_first_command_must_be_released_by_its_startup
+// formal: core — Ask on this snapshot for the proof that this startup released its first command. | MongoDB driver and Layer 2 key tree | The claim names the operation, its key and its fence. A startup without a first command reads nothing. Also decided by agent_admission::first_command::rules::command_is_released. | agent_runtime_attachment::rules::first_command_settled
 async fn first_command_released(
     core: &CoreStore,
     agent: &Agent,
     claim: &AgentStartupClaim,
     session: &mut ClientSession,
 ) -> Result<bool, SandboxStoreError> {
-    let Some(command) = &claim.first_command else {
-        return Ok(true);
+    let Some(expected) = &claim.first_command else {
+        return Ok(first_command_settled(None));
     };
-    let fence = i64::try_from(claim.lease.op_fence).map_err(|_| invalid())?;
-    let key = claim
-        .lease
+    let lease = &claim.lease;
+    let key = lease
         .effect_keys(agent.id.as_str())
         .supervisor_operation_key("open_agent_complete");
-    let released = core
-        .command_rows()
-        .find_one(doc! {
-            "_id": command.envelope.command_id.as_str(),
-            "agent_id": agent.id.as_str(),
-            "startup_operation.op_id": &claim.lease.op_id,
-            "startup_operation.admission_key": key.as_str(),
-            "startup_release_fence": fence,
-            "status": {"$exists": true, "$ne": "pending_startup"},
-        })
-        .projection(doc! {"_id": 1})
-        .session(session)
-        .await
-        .map_err(unavailable)?;
-    Ok(released.is_some())
+    let operation = doc! {"op_id": &lease.op_id, "admission_key": key.as_str()};
+    let commands = core.command_rows();
+    let released = release_matches(&commands, agent, lease, expected, &operation, session).await;
+    let released = released.map_err(guarded_error)?;
+    Ok(first_command_settled(Some(released)))
 }
 
 // formal: core — Take the stream of the checkpoint for this Agent and generation, and refuse one that contradicts the attachment. | Layer 2 checkpoint and UUID parser | A checkpoint of another conversation gives no stream. Also decided by agent_runtime_attachment::rules::output_attached. | agent_runtime_attachment::rules::stream_kept

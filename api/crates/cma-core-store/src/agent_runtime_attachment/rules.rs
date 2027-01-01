@@ -427,3 +427,12 @@ pub fn owner_current(check: Option<Result<(), OwnershipError>>) -> Result<bool, 
         Some(Err(error)) => Err(error),
     }
 }
+
+// Rule — A startup without a first command needs no release. A startup with one needs the proof that it released it.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures attachment_release_rule(released, result)))]
+pub fn first_command_settled(released: Option<bool>) -> bool {
+    match released {
+        Some(released) => released,
+        None => true,
+    }
+}

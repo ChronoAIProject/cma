@@ -240,6 +240,13 @@ fn an_attachment_needs_an_active_sandbox() {
     assert(both && !paused && !unbound); // checks attachment_sandbox_rule with runtime_attachment_client::an_attachment_needs_an_active_sandbox in attachment_witness::every_parent_must_agree
 }
 
+fn a_startup_proves_the_release_of_its_first_command() {
+    let without = first_command_settled(None);
+    let released = first_command_settled(Some(true));
+    let waiting = first_command_settled(Some(false));
+    assert(without && released && !waiting); // checks attachment_release_rule with runtime_attachment_client::a_startup_proves_the_release_of_its_first_command in attachment_witness::a_first_command_needs_a_positive_release
+}
+
 fn only_a_current_owner_reads_an_attachment(error: OwnershipError)
     requires !(error is Stale),
 {
