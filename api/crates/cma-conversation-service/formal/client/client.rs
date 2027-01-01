@@ -111,3 +111,7 @@ mod relay_http_rules_client;
 mod relay_http_admission_client;
 
 mod relay_assembly_rules_client;
+
+mod browser_control_rules_client;
+mod browser_observation_rules_client;
+mod environment_rules_client;

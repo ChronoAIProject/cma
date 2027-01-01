@@ -1,0 +1,7 @@
+--- a/src/environment_rules.rs
++++ b/src/environment_rules.rs
+@@ -73,3 +73,3 @@
+ pub fn environment_snapshot(runtime: bool, home: bool, status: bool, credential: bool, agent: bool) -> bool {
+-    runtime && home && status && credential && agent
++    runtime && home && status && credential || agent
+ }

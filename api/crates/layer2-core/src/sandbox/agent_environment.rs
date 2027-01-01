@@ -54,7 +54,7 @@ pub struct AgentEnvironment {
 }
 
 impl AgentEnvironment {
-    pub(super) fn incarnation(
+    pub fn incarnation(
         agent_id: &crate::AgentId,
         sandbox: &super::Sandbox,
     ) -> Option<String> {
@@ -72,7 +72,7 @@ impl AgentEnvironment {
 }
 
 impl EnvironmentFeature {
-    pub(super) fn history(allowed: bool, reason: &'static str) -> Self {
+    pub fn history(allowed: bool, reason: &'static str) -> Self {
         Self {
             state: if allowed {
                 EnvironmentAvailability::Available
@@ -89,7 +89,7 @@ impl EnvironmentFeature {
         }
     }
 
-    pub(super) fn unsupported() -> Self {
+    pub fn unsupported() -> Self {
         Self {
             state: EnvironmentAvailability::Unsupported,
             reason: "not_supported_by_contract",

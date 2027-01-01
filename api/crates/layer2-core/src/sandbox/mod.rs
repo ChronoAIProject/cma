@@ -515,3 +515,6 @@ mod title_value_tests;
 mod workspace_service_tests;
 pub use {runtime_capacity::RuntimeCapacityError, task_status::AgentTaskStatus};
 pub mod model_credit;
+
+#[cfg(any(test, feature = "test-support"))]
+pub mod environment_test_support;

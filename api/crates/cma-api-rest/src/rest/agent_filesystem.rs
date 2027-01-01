@@ -14,6 +14,7 @@ use axum::{
     Extension, Json, Router,
 };
 use base64::Engine as _;
+use cma_conversation_service::environment_service::AgentEnvironmentService;
 use layer2_core::sandbox::agent_filesystem::{AgentFileError, AgentFileService, FileWriteTarget};
 use layer2_core::AgentId;
 use serde::{Deserialize, Serialize};
@@ -99,8 +100,13 @@ pub(crate) struct FileMutationView {
 }
 
 pub fn agent_filesystem_router(service: Arc<AgentFileService>) -> Router {
+    agent_filesystem_router_with_environment(AgentEnvironmentService::foreground(service))
+}
+
+pub fn agent_filesystem_router_with_environment(environment: Arc<AgentEnvironmentService>) -> Router {
+    let service = environment.files().clone();
     Router::new()
-        .route("/api/v1/agents/{id}/environment", get(environment::read))
+        .route("/api/v1/agents/{id}/environment", get(environment::read).with_state(environment))
         .route(
             "/api/v1/agents/{id}/browser/control",
             get(browser_control::read)

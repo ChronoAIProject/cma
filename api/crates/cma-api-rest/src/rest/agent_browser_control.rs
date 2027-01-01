@@ -1,4 +1,5 @@
 use super::*;
+use cma_conversation_service::browser_service::AgentBrowserService;
 use layer2_core::sandbox::agent_browser_control::{
     BrowserControlCommand, BrowserControlSelection, BrowserControlState,
     BrowserControlView as CoreView, BrowserInput,
@@ -128,8 +129,7 @@ pub(super) async fn read(
     query: Result<Query<ControlQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Json<ControlView>, ControlProblem> {
     let Query(query) = query.map_err(|_| ControlProblem(AgentFileError::Invalid))?;
-    let value = service
-        .browser_control(
+    let value = AgentBrowserService::new(service.as_ref()).browser_control(
             &caller,
             context(&resource),
             credential(&resource),
@@ -171,8 +171,7 @@ pub(super) async fn change(
         "return" => BrowserControlCommand::Return,
         _ => return Err(ControlProblem(AgentFileError::Invalid)),
     };
-    let value = service
-        .browser_control(
+    let value = AgentBrowserService::new(service.as_ref()).browser_control(
             &caller,
             context(&resource),
             credential(&resource),

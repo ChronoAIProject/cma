@@ -111,16 +111,20 @@ pub(super) fn compose(
     let computer_recovery =
         tools
             .computer_recovery_enabled
-            .then(|| layer1_public::mcp::ComputerRecoveryTools {
-                service: runtime_files(
+            .then(|| {
+                let service = runtime_files(
                     stores.sandbox_model.clone(),
                     &tools.deployment_id,
                     resource_access.clone(),
                     tools.runtime_adapter.clone(),
                 )
                 .with_task_experience(tools.task_experience.clone())
-                .with_computer_recovery(true, tools.recovery_desktop_admitted),
-                owner_authority: auth.clone(),
+                .with_computer_recovery(true, tools.recovery_desktop_admitted);
+                layer1_public::mcp::ComputerRecoveryTools {
+                    browser: cma_conversation_service::environment_service::AgentEnvironmentService::foreground(service.clone()),
+                    service,
+                    owner_authority: auth.clone(),
+                }
             });
     let commands =
         AgentCommandService::new(stores.sandbox_model.clone(), resource_access, auth.clone())

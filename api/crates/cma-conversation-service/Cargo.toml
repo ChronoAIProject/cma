@@ -15,12 +15,14 @@ base64 = { workspace = true }
 cma-kit-http = { path = "../cma-kit-http" }
 cma-auth = { path = "../cma-auth" }
 cma-kit-telemetry = { workspace = true }
+cma-runtime-wire = { path = "../cma-runtime-wire" }
 cma-conversation-domain = { workspace = true }
 cma-conversation-types = { workspace = true }
 cma-sandbox-domain = { workspace = true }
 cma-types = { workspace = true }
 cma-usage = { workspace = true }
 layer2-core = { workspace = true }
+moka = { workspace = true }
 reqwest = { workspace = true }
 ring = { workspace = true }
 serde = { workspace = true }
@@ -3307,4 +3309,62 @@ items = [
     "relay_assembly_rules::OwnerRead",
     "relay_assembly_rules::relay_owner_read",
     "relay_assembly::PeerTransport::new",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Serve authorized Browser control, observation and Agent Environment views."
+items = [
+    "browser_control_rules",
+    "browser_control_rules::ControlAccess",
+    "browser_control_rules::browser_control_access",
+    "browser_control_rules::IncarnationCheck",
+    "browser_control_rules::browser_control_incarnation",
+    "browser_control_rules::browser_control_replayed",
+    "browser_control_rules::ControlFeature",
+    "browser_control_rules::browser_control_feature",
+    "browser_control_rules::BrowserControlIdentity",
+    "browser_control_rules::ControlReceipt",
+    "browser_control_rules::browser_control_receipt",
+    "browser_control_rules::BrowserKeyRead",
+    "browser_control_rules::browser_control_key",
+    "browser_control_rules::BrowserTakeover",
+    "browser_control_rules::browser_takeover",
+    "browser_control_rules::BrowserControlObservation",
+    "browser_control_rules::browser_control_observation",
+    "browser_observation_rules",
+    "browser_observation_rules::BrowserObservationAction",
+    "browser_observation_rules::browser_observation_action",
+    "browser_observation_rules::browser_observer_spelling",
+    "browser_observation_rules::ObservationReceipt",
+    "browser_observation_rules::ObservationIdentity",
+    "browser_observation_rules::browser_observation_receipt",
+    "browser_observation_rules::BrowserEnable",
+    "browser_observation_rules::browser_enable_permission",
+    "browser_observation_rules::BrowserProbe",
+    "browser_observation_rules::browser_feature_probe",
+    "environment_rules",
+    "environment_rules::MountedHome",
+    "environment_rules::EnvironmentHome",
+    "environment_rules::environment_home",
+    "environment_rules::environment_background",
+    "environment_rules::CacheObservation",
+    "environment_rules::environment_observation",
+    "environment_rules::environment_snapshot",
+    "environment_rules::environment_retry",
+    "environment_rules::environment_retry_delay",
+    "browser_control",
+    "browser_observation",
+    "browser_service",
+    "browser_service::AgentBrowserService",
+    "environment_service",
+    "environment_service::AgentEnvironmentService",
+    "browser_service::AgentBrowserService::new",
+    "browser_service::AgentBrowserService::browser_control",
+    "browser_service::AgentBrowserService::browser_observation",
+    "environment_service::AgentEnvironmentService::foreground",
+    "environment_service::AgentEnvironmentService::background",
+    "environment_service::AgentEnvironmentService::browser",
+    "environment_service::AgentEnvironmentService::files",
+    "environment_service::AgentEnvironmentService::environment",
 ]

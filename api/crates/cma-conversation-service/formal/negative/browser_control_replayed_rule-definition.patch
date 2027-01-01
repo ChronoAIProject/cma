@@ -1,0 +1,7 @@
+--- a/src/browser_control_rules_spec.rs
++++ b/src/browser_control_rules_spec.rs
+@@ -24,3 +24,3 @@
+     accepted <==> (requested matches Some(before) && operation matches Some(changed)
+-        && before < changed <= observed)
++        && before < changed)
+ }

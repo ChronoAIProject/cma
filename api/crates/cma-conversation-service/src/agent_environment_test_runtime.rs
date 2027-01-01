@@ -13,12 +13,14 @@ pub(super) struct Probe {
 }
 struct Active<'a>(&'a Probe);
 impl Drop for Active<'_> {
+    // formal: test — Preserve the existing deterministic Browser fixture.
     fn drop(&mut self) {
         self.0.active.fetch_sub(1, Ordering::SeqCst);
     }
 }
 #[async_trait::async_trait]
 impl BrowserAdapter for Probe {
+    // formal: test — Preserve the existing deterministic Browser fixture.
     async fn browser_control(
         &self,
         _: &RuntimeHandle,
@@ -33,6 +35,7 @@ impl BrowserAdapter for Probe {
         ))
     }
 
+    // formal: test — Preserve the existing deterministic Browser fixture.
     async fn browser(
         &self,
         _: &RuntimeHandle,
@@ -60,16 +63,20 @@ impl BrowserAdapter for Probe {
 }
 #[async_trait::async_trait]
 impl SandboxAdapter for Probe {
+    // formal: test — Preserve the existing deterministic Browser fixture.
     fn browser(&self) -> Option<&dyn BrowserAdapter> {
         Some(self)
     }
+    // formal: test — Preserve the existing deterministic Browser fixture.
     fn capabilities(&self) -> AdapterCapabilities {
         panic!("unexpected runtime effect")
     }
+    // formal: test — Preserve the existing deterministic Browser fixture.
     async fn provision(&self, _spec: &SandboxSpec) -> Result<RuntimeHandle> {
         panic!("unexpected runtime effect")
     }
 
+    // formal: test — Preserve the existing deterministic Browser fixture.
     async fn bootstrap_runtime(
         &self,
         _handle: &RuntimeHandle,
@@ -78,6 +85,7 @@ impl SandboxAdapter for Probe {
         panic!("unexpected runtime effect")
     }
 
+    // formal: test — Preserve the existing deterministic Browser fixture.
     async fn initialize_workspace(
         &self,
         _handle: &RuntimeHandle,
@@ -86,6 +94,7 @@ impl SandboxAdapter for Probe {
         panic!("unexpected runtime effect")
     }
 
+    // formal: test — Preserve the existing deterministic Browser fixture.
     async fn remove_workspace(
         &self,
         _handle: &RuntimeHandle,
@@ -94,6 +103,7 @@ impl SandboxAdapter for Probe {
         panic!("unexpected runtime effect")
     }
 
+    // formal: test — Preserve the existing deterministic Browser fixture.
     async fn prepare_agent_resources(
         &self,
         _handle: &RuntimeHandle,
@@ -102,6 +112,7 @@ impl SandboxAdapter for Probe {
         panic!("unexpected runtime effect")
     }
 
+    // formal: test — Preserve the existing deterministic Browser fixture.
     async fn open_agent_complete(
         &self,
         _handle: &RuntimeHandle,
@@ -110,6 +121,7 @@ impl SandboxAdapter for Probe {
         panic!("unexpected runtime effect")
     }
 
+    // formal: test — Preserve the existing deterministic Browser fixture.
     async fn purge_agent_slot(
         &self,
         _handle: &RuntimeHandle,
@@ -118,6 +130,7 @@ impl SandboxAdapter for Probe {
         panic!("unexpected runtime effect")
     }
 
+    // formal: test — Preserve the existing deterministic Browser fixture.
     async fn stop_agent(
         &self,
         _handle: &RuntimeHandle,
@@ -126,6 +139,7 @@ impl SandboxAdapter for Probe {
         panic!("unexpected runtime effect")
     }
 
+    // formal: test — Preserve the existing deterministic Browser fixture.
     async fn restore_and_reopen_batch(
         &self,
         _handle: &RuntimeHandle,
@@ -134,6 +148,7 @@ impl SandboxAdapter for Probe {
         panic!("unexpected runtime effect")
     }
 
+    // formal: test — Preserve the existing deterministic Browser fixture.
     async fn reconnect_agent(
         &self,
         _handle: &RuntimeHandle,
@@ -145,9 +160,11 @@ impl SandboxAdapter for Probe {
     ) -> Result<ConversationChannel> {
         panic!("unexpected runtime effect")
     }
+    // formal: test — Preserve the existing deterministic Browser fixture.
     async fn resources(&self, _handle: &RuntimeHandle) -> Result<ResourceReading> {
         panic!("unexpected runtime effect")
     }
+    // formal: test — Preserve the existing deterministic Browser fixture.
     async fn teardown(&self, _handle: &RuntimeHandle) -> Result<()> {
         panic!("unexpected runtime effect")
     }

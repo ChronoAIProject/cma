@@ -2,7 +2,7 @@ use super::*;
 use crate::resource_access::{ResourceAccessSnapshot, ResourceOwner};
 use crate::sandbox::{
     agent_access_tool::{AgentAccessRequester, AgentAccessToolAuthenticator},
-    agent_environment::computer_recovery::{digest, ComputerRecoveryPlan, Facts, OwnerPermission},
+    agent_environment::computer_recovery::{digest, ComputerRecoveryBrowserProbe, ComputerRecoveryPlan, Facts, OwnerPermission},
     agent_environment::{AgentEnvironment, EnvironmentAvailability as Availability},
     task_experience::TaskExperienceCapability::{BrowserTakeover, DesktopEnable},
 };
@@ -32,6 +32,7 @@ impl AgentFileService {
         context: Option<&CallerContext>,
         credential: Option<&str>,
         id: &AgentId,
+        browser: &dyn ComputerRecoveryBrowserProbe,
     ) -> Result<Option<ComputerRecoveryPlan>, AgentFileError> {
         if !self.computer_recovery {
             return Ok(None);
@@ -70,7 +71,7 @@ impl AgentFileService {
                 access_expiry: authorized.decision.revalidate_at,
             };
             let plan = self
-                .project(&authorized.snapshot, id, &authority, deadline)
+                .project(&authorized.snapshot, id, &authority, deadline, browser)
                 .await?;
             let current = self
                 .access
@@ -97,6 +98,7 @@ impl AgentFileService {
         capability: &str,
         requester: &AgentAccessRequester,
         owner_authority: &dyn crate::sandbox::agent_environment::computer_recovery::ComputerRecoveryOwnerAuthority,
+        browser: &dyn ComputerRecoveryBrowserProbe,
     ) -> Result<ComputerRecoveryPlan, AgentFileError> {
         let deadline = Instant::now() + BUDGET;
         timeout_at(deadline, async {
@@ -120,7 +122,7 @@ impl AgentFileService {
                 access_expiry: permission.as_ref().map(|value| value.expires_at),
             };
             let plan = self
-                .project(&before, &requester.agent_id, &authority, deadline)
+                .project(&before, &requester.agent_id, &authority, deadline, browser)
                 .await?;
             if auth
                 .authenticate(capability)
@@ -149,6 +151,7 @@ impl AgentFileService {
         id: &AgentId,
         authority: &Authority<'_>,
         deadline: Instant,
+        browser: &dyn ComputerRecoveryBrowserProbe,
     ) -> Result<ComputerRecoveryPlan, AgentFileError> {
         let sandbox = &snapshot.lineage.sandbox;
         let agent = snapshot
@@ -178,7 +181,7 @@ impl AgentFileService {
             let read = || async {
                 timeout_at(
                     probe_end.min(Instant::now() + PROBE_BUDGET),
-                    self.observe_browser_feature(sandbox, id),
+                    browser.browser_feature(sandbox, id),
                 )
                 .await
                 .ok()
@@ -188,7 +191,7 @@ impl AgentFileService {
             let writable = if observed == Some(Availability::Available) && authority.owner {
                 timeout_at(
                     probe_end.min(Instant::now() + PROBE_BUDGET),
-                    self.observe_control_feature(sandbox, id),
+                    browser.browser_control_feature(sandbox, id),
                 )
                 .await
                 .ok()

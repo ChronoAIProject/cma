@@ -1,48 +1,83 @@
-use super::*;
-use crate::sandbox::{
-    agent_browser_control::*,
-    agent_environment::{AgentEnvironment, EnvironmentAvailability, EnvironmentFeature},
+use crate::browser_control_rules::{
+    BrowserControlIdentity, BrowserControlObservation, BrowserKeyRead, BrowserTakeover,
+    ControlAccess, ControlFeature, ControlReceipt, IncarnationCheck, browser_control_access,
+    browser_control_feature, browser_control_incarnation, browser_control_key,
+    browser_control_observation, browser_control_receipt, browser_control_replayed,
+    browser_takeover,
 };
-use layer3_adapter::{AgentSlot, BrowserControlReceipt, BrowserControlRequest};
+use crate::browser_service::AgentBrowserService;
+use cma_runtime_wire::{
+    AgentSlot,
+    browser_control::{BrowserControlReceipt, BrowserControlRequest},
+};
+use layer2_core::resource_access::{
+    AccessError, AccessPurpose, AuthorizedResource, CallerContext, ResourceAccessError,
+    ResourceCapability,
+};
+use layer2_core::sandbox::{
+    Sandbox,
+    agent_browser_control::{
+        BrowserControlCommand, BrowserControlSelection, BrowserControlState, BrowserControlView,
+    },
+    agent_environment::{AgentEnvironment, EnvironmentAvailability, EnvironmentFeature},
+    agent_filesystem::{AgentFileError, BrowserCallError},
+    task_experience::TaskExperienceCapability,
+};
+use layer2_core::{AgentId, Caller};
 use sha2::{Digest, Sha256};
+use std::time::SystemTime;
 
-impl AgentFileService {
+impl AgentBrowserService<'_> {
+    // formal: core — Require the exact browser capability, preserve the first error and revalidate before returning. | crate::browser_control_rules::browser_control_access
     pub async fn browser_control(
         &self,
-        caller: &crate::Caller,
+        caller: &Caller,
         context: Option<&CallerContext>,
         credential: Option<&str>,
         agent_id: &AgentId,
         selection: BrowserControlSelection,
     ) -> Result<BrowserControlView, AgentFileError> {
-        let mutation = selection.command != BrowserControlCommand::Status;
-        let capability = if mutation || selection.operation_id.is_some() {
-            ResourceCapability::ManageSharing
-        } else {
-            ResourceCapability::ViewHistory
-        };
-        let purpose = if mutation {
-            AccessPurpose::Mutation {
-                started_at: SystemTime::now(),
+        let access = browser_control_access(
+            selection.command == BrowserControlCommand::Status,
+            selection.operation_id.is_some(),
+        );
+        let (capability, purpose) = match access {
+            ControlAccess::History => (ResourceCapability::ViewHistory, AccessPurpose::Read),
+            ControlAccess::OperationStatus => {
+                (ResourceCapability::ManageSharing, AccessPurpose::Read)
             }
-        } else {
-            AccessPurpose::Read
+            ControlAccess::Mutation => (
+                ResourceCapability::ManageSharing,
+                AccessPurpose::Mutation {
+                    started_at: SystemTime::now(),
+                },
+            ),
         };
         let authorized = self
+            .effects
             .authorize(caller, context, credential, agent_id, capability, purpose)
             .await?;
         let sandbox = &authorized.snapshot.lineage.sandbox;
-        let incarnation =
-            AgentEnvironment::incarnation(agent_id, sandbox).ok_or(AgentFileError::NotReady)?;
-        if incarnation != selection.runtime_incarnation {
-            return Err(AgentFileError::Conflict);
-        }
-        if (mutation || selection.operation_id.is_some())
-            && selection
+        let incarnation = AgentEnvironment::incarnation(agent_id, sandbox);
+        let incarnation = match browser_control_incarnation(
+            incarnation.as_deref(),
+            &selection.runtime_incarnation,
+        ) {
+            IncarnationCheck::Missing => return Err(AgentFileError::NotReady),
+            IncarnationCheck::Conflict => return Err(AgentFileError::Conflict),
+            IncarnationCheck::Current => incarnation.ok_or(AgentFileError::NotReady)?,
+        };
+        let key = browser_control_key(access, None);
+        let key = if key == BrowserKeyRead::Parse {
+            let parsed = selection
                 .client_key
                 .as_ref()
-                .is_none_or(|value| uuid::Uuid::parse_str(value).is_err())
-        {
+                .is_some_and(|value| uuid::Uuid::parse_str(value).is_ok());
+            browser_control_key(access, Some(parsed))
+        } else {
+            key
+        };
+        if key == BrowserKeyRead::Refuse {
             return Err(AgentFileError::Invalid);
         }
         let actor = format!(
@@ -60,14 +95,23 @@ impl AgentFileService {
         if !request.valid() {
             return Err(AgentFileError::Invalid);
         }
-        self.finish(&authorized, agent_id, capability).await?;
-        if !matches!(
+        self.effects
+            .finish(&authorized, agent_id, capability)
+            .await?;
+        let bypass = matches!(
             request.command,
             BrowserControlCommand::Status | BrowserControlCommand::Return
-        ) && !self.task_experience.allows(
-            &caller.subject,
-            crate::sandbox::task_experience::TaskExperienceCapability::BrowserTakeover,
-        ) {
+        );
+        let takeover = browser_takeover(bypass, None);
+        let takeover = if takeover == BrowserTakeover::ReadPermission {
+            let permitted = self
+                .effects
+                .permits(&caller.subject, TaskExperienceCapability::BrowserTakeover);
+            browser_takeover(bypass, Some(permitted))
+        } else {
+            takeover
+        };
+        if takeover == BrowserTakeover::RecoverExisting {
             let lookup = BrowserControlRequest {
                 command: BrowserControlCommand::Status,
                 expected_revision: None,
@@ -76,23 +120,26 @@ impl AgentFileService {
                 ..request.clone()
             };
             let recovered = self.send_browser_control(sandbox, &lookup).await;
-            self.finish(&authorized, agent_id, capability).await?;
+            self.effects
+                .finish(&authorized, agent_id, capability)
+                .await?;
             match recovered {
                 Ok(receipt)
-                    if receipt.control.operation_revision.is_some_and(|revision| {
-                        request
-                            .expected_revision
-                            .is_some_and(|expected| revision > expected)
-                            && revision <= receipt.control.revision
-                    }) => {}
+                    if browser_control_replayed(
+                        request.expected_revision,
+                        receipt.control.operation_revision,
+                        receipt.control.revision,
+                    ) => {}
                 Ok(_) | Err(AgentFileError::Conflict) => {
-                    return Err(ResourceAccessError::Access(AccessError::Forbidden).into())
+                    return Err(ResourceAccessError::Access(AccessError::Forbidden).into());
                 }
                 Err(error) => return Err(error),
             }
         }
         let receipt = self.send_browser_control(sandbox, &request).await?;
-        self.finish(&authorized, agent_id, capability).await?;
+        self.effects
+            .finish(&authorized, agent_id, capability)
+            .await?;
         Ok(BrowserControlView {
             agent_id: agent_id.to_string(),
             runtime_incarnation: incarnation,
@@ -101,7 +148,8 @@ impl AgentFileService {
         })
     }
 
-    pub(super) async fn browser_control_feature(
+    // formal: core — Advance through adapter support, permission and availability before observing control. | crate::browser_control_rules::browser_control_feature
+    pub(crate) async fn browser_control_feature(
         &self,
         authorized: &AuthorizedResource,
         agent_id: &AgentId,
@@ -113,37 +161,48 @@ impl AgentFileService {
             scope: "agent_browser",
             writable,
         };
-        if self.adapter.browser().is_none()
-            || matches!(browser.state, EnvironmentAvailability::Unsupported)
-        {
-            return Ok(EnvironmentFeature::unsupported());
-        }
-        if !authorized
-            .decision
-            .allows(ResourceCapability::ManageSharing)
-        {
-            return Ok(feature(
-                EnvironmentAvailability::Forbidden,
-                "browser_owner_required",
-                false,
-            ));
-        }
-        if !matches!(browser.state, EnvironmentAvailability::Available) {
-            return Ok(feature(
-                EnvironmentAvailability::NotEnabled,
-                "browser_not_available",
-                false,
-            ));
+        let adapter = self.effects.runtime().is_some();
+        let unsupported = matches!(browser.state, EnvironmentAvailability::Unsupported);
+        let available = matches!(browser.state, EnvironmentAvailability::Available);
+        let plan = browser_control_feature(adapter, unsupported, None, available);
+        let plan = if plan == ControlFeature::CheckPermission {
+            let manage = authorized
+                .decision
+                .allows(ResourceCapability::ManageSharing);
+            browser_control_feature(adapter, unsupported, Some(manage), available)
+        } else {
+            plan
+        };
+        match plan {
+            ControlFeature::Unsupported => return Ok(EnvironmentFeature::unsupported()),
+            ControlFeature::Forbidden => {
+                return Ok(feature(
+                    EnvironmentAvailability::Forbidden,
+                    "browser_owner_required",
+                    false,
+                ));
+            }
+            ControlFeature::Disabled => {
+                return Ok(feature(
+                    EnvironmentAvailability::NotEnabled,
+                    "browser_not_available",
+                    false,
+                ));
+            }
+            ControlFeature::Observe => {}
+            ControlFeature::CheckPermission => unreachable!("permission was read"),
         }
         let feature = self
             .observe_control_feature(&authorized.snapshot.lineage.sandbox, agent_id)
             .await?;
-        self.finish(authorized, agent_id, ResourceCapability::ViewDetails)
+        self.effects
+            .finish(authorized, agent_id, ResourceCapability::ViewDetails)
             .await?;
         Ok(feature)
     }
 
-    pub(super) async fn observe_control_feature(
+    // formal: core — Return the original supported, unsupported or unknown control view. | crate::browser_control_rules::browser_control_observation
+    pub(crate) async fn observe_control_feature(
         &self,
         sandbox: &Sandbox,
         agent_id: &AgentId,
@@ -172,14 +231,18 @@ impl AgentFileService {
         )?;
         request.context_id = None;
         let result = self.send_browser_control(sandbox, &request).await;
-        Ok(match result {
-            Ok(value) if value.control.state != BrowserControlState::Unknown => feature(
+        let known = result
+            .as_ref()
+            .is_ok_and(|value| value.control.state != BrowserControlState::Unknown);
+        let unsupported = matches!(result, Err(AgentFileError::Unsupported));
+        Ok(match browser_control_observation(known, unsupported) {
+            BrowserControlObservation::Available => feature(
                 EnvironmentAvailability::Available,
                 "exclusive_browser_control",
                 true,
             ),
-            Err(AgentFileError::Unsupported) => EnvironmentFeature::unsupported(),
-            _ => feature(
+            BrowserControlObservation::Unsupported => EnvironmentFeature::unsupported(),
+            BrowserControlObservation::Unknown => feature(
                 EnvironmentAvailability::TemporarilyUnavailable,
                 "browser_control_unknown",
                 false,
@@ -187,6 +250,7 @@ impl AgentFileService {
         })
     }
 
+    // formal: core — Carry the same runtime failure, then check the exact receipt in the original order. | crate::browser_control_rules::browser_control_receipt
     async fn send_browser_control(
         &self,
         sandbox: &Sandbox,
@@ -195,36 +259,53 @@ impl AgentFileService {
         if !sandbox.status.accepts_work() {
             return Err(AgentFileError::NotReady);
         }
-        let adapter = self.adapter.browser().ok_or(AgentFileError::Unsupported)?;
-        self.hydrate_runtime(sandbox).await?;
-        let receipt = adapter
-            .browser_control(&RuntimeHandle(runtime(sandbox)?), request)
+        let runtime = self.effects.runtime().ok_or(AgentFileError::Unsupported)?;
+        let receipt = runtime
+            .control(sandbox, request)
             .await
             .map_err(|error| match error {
-                AdapterError::Unsupported(_) | AdapterError::RuntimeContractMismatch(_) => {
+                BrowserCallError::File(error) => error,
+                BrowserCallError::Unsupported | BrowserCallError::ContractMismatch => {
                     AgentFileError::Unsupported
                 }
-                AdapterError::Rejected(_) | AdapterError::OperationIdentityConflict(_) => {
+                BrowserCallError::Rejected | BrowserCallError::IdentityConflict => {
                     AgentFileError::Conflict
                 }
-                _ => AgentFileError::Unavailable,
+                BrowserCallError::Other => AgentFileError::Unavailable,
             })?;
-        if receipt.agent_id != request.agent_id
-            || receipt.boot_id != request.boot_id
-            || request
-                .context_id
-                .as_ref()
-                .is_some_and(|value| *value != receipt.context_id)
-            || receipt.control.operation_id != request.operation_id
-            || !receipt.control.valid()
-            || uuid::Uuid::parse_str(&receipt.context_id).is_err()
-        {
+        let expected = BrowserControlIdentity {
+            agent: &request.agent_id.0,
+            boot: &request.boot_id,
+            context: request.context_id.as_deref(),
+            operation: request.operation_id.as_deref(),
+        };
+        let classify = |valid, context| {
+            browser_control_receipt(
+                expected,
+                &receipt.agent_id.0,
+                &receipt.boot_id,
+                &receipt.context_id,
+                receipt.control.operation_id.as_deref(),
+                valid,
+                context,
+            )
+        };
+        if classify(None, None) != ControlReceipt::CheckStatus {
+            return Err(AgentFileError::Conflict);
+        }
+        let status = receipt.control.valid();
+        if classify(Some(status), None) != ControlReceipt::CheckContext {
+            return Err(AgentFileError::Conflict);
+        }
+        let context = uuid::Uuid::parse_str(&receipt.context_id).is_ok();
+        if classify(Some(status), Some(context)) != ControlReceipt::Accept {
             return Err(AgentFileError::Conflict);
         }
         Ok(receipt)
     }
 }
 
+// formal: no decision — Carry the retained runtime binding and original selection into the request.
 fn control_request(
     sandbox: &Sandbox,
     agent_id: &AgentId,
@@ -234,7 +315,9 @@ fn control_request(
     let binding = sandbox.runtime.as_ref().ok_or(AgentFileError::NotReady)?;
     Ok(BrowserControlRequest {
         sandbox_id: sandbox.id.to_string(),
-        runtime_generation: generation(sandbox)?,
+        runtime_generation: binding
+            .provision_generation
+            .ok_or(AgentFileError::NotReady)?,
         boot_id: binding.boot_id.clone().ok_or(AgentFileError::NotReady)?,
         agent_id: AgentSlot(agent_id.to_string()),
         context_id: Some(selection.context_id),

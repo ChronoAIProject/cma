@@ -20,15 +20,11 @@ use layer3_adapter::{
 };
 use std::sync::Arc;
 use std::time::SystemTime;
-#[path = "agent_browser_service.rs"]
-mod browser;
-#[path = "agent_browser_control_service.rs"]
-mod browser_control;
 #[path = "computer_recovery/service.rs"]
 mod computer_recovery;
-#[path = "agent_environment_service.rs"]
-mod environment;
 
+mod browser_effects;
+pub use browser_effects::{BrowserCallError, BrowserFileEffects, BrowserRuntime};
 mod read;
 mod read_check;
 mod rename;
@@ -113,7 +109,7 @@ pub struct AgentFileService {
     adapter: Arc<dyn SandboxAdapter>,
     runtime_hydrator: Option<Arc<dyn super::RetainedRuntimeHydrator>>,
     task_experience: Arc<super::task_experience::TaskExperiencePolicy>,
-    environment_cache: Option<Arc<environment::ObservationCache>>,
+
     read_timings: bool,
     runtime_policy: Option<Arc<cma_runtime_policy::SnapshotCell>>,
     rename_enabled: bool,
@@ -127,7 +123,7 @@ impl AgentFileService {
             adapter,
             runtime_hydrator: None,
             task_experience: Default::default(),
-            environment_cache: None,
+
             read_timings: false,
             runtime_policy: None,
             rename_enabled: false,
@@ -163,22 +159,7 @@ impl AgentFileService {
             adapter: self.adapter.clone(),
             runtime_hydrator: self.runtime_hydrator.clone(),
             task_experience: policy,
-            environment_cache: self.environment_cache.clone(),
-            read_timings: self.read_timings,
-            runtime_policy: self.runtime_policy.clone(),
-            rename_enabled: self.rename_enabled,
-            computer_recovery: self.computer_recovery,
-            recovery_desktop_admitted: self.recovery_desktop_admitted,
-        })
-    }
 
-    pub fn with_background_environment(self: Arc<Self>, enabled: bool) -> Arc<Self> {
-        Arc::new(Self {
-            access: self.access.clone(),
-            adapter: self.adapter.clone(),
-            runtime_hydrator: self.runtime_hydrator.clone(),
-            task_experience: self.task_experience.clone(),
-            environment_cache: enabled.then(|| Arc::new(environment::ObservationCache::new())),
             read_timings: self.read_timings,
             runtime_policy: self.runtime_policy.clone(),
             rename_enabled: self.rename_enabled,

@@ -1,4 +1,5 @@
 use super::*;
+use cma_conversation_service::browser_service::AgentBrowserService;
 use crate::rest::{problem_document, problem_response, ProblemDocument};
 use layer2_core::sandbox::agent_environment::{
     BrowserObservationView, BrowserSelection, BrowserState,
@@ -109,8 +110,7 @@ pub(super) async fn read(
     Query(query): Query<BrowserQuery>,
 ) -> Result<Json<BrowserView>, BrowserProblem> {
     Ok(Json(
-        service
-            .browser_observation(
+        AgentBrowserService::new(service.as_ref()).browser_observation(
                 &caller,
                 context(&resource),
                 credential(&resource),
@@ -140,8 +140,7 @@ pub(super) async fn configure(
     Json(input): Json<BrowserEnablement>,
 ) -> Result<Json<BrowserView>, BrowserProblem> {
     Ok(Json(
-        service
-            .browser_observation(
+        AgentBrowserService::new(service.as_ref()).browser_observation(
                 &caller,
                 context(&resource),
                 credential(&resource),
@@ -171,8 +170,7 @@ pub(super) async fn release(
     Query(query): Query<BrowserQuery>,
 ) -> Result<Json<BrowserView>, BrowserProblem> {
     Ok(Json(
-        service
-            .browser_observation(
+        AgentBrowserService::new(service.as_ref()).browser_observation(
                 &caller,
                 context(&resource),
                 credential(&resource),

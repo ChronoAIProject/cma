@@ -1,0 +1,7 @@
+--- a/src/browser_control_rules.rs
++++ b/src/browser_control_rules.rs
+@@ -106,3 +106,3 @@
+ ) -> ControlReceipt {
+-    if expected.agent != agent || expected.boot != boot {
++    if expected.agent != agent && expected.boot != boot {
+         return ControlReceipt::Conflict;

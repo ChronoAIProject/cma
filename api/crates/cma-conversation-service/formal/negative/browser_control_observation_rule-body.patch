@@ -1,0 +1,7 @@
+--- a/src/browser_control_rules.rs
++++ b/src/browser_control_rules.rs
+@@ -186,3 +186,3 @@
+ pub fn browser_control_observation(known: bool, unsupported: bool) -> BrowserControlObservation {
+-    if known {
++    if !known {
+         BrowserControlObservation::Available

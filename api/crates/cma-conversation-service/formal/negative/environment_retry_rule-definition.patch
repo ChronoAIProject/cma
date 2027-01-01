@@ -1,0 +1,7 @@
+--- a/src/environment_rules_spec.rs
++++ b/src/environment_rules_spec.rs
+@@ -37,3 +37,3 @@
+ pub open spec fn environment_retry_rule(browser: bool, control: bool, result: bool) -> bool {
+-    result <==> !(!browser && !control)
++    result ==> !(!browser && !control)
+ }

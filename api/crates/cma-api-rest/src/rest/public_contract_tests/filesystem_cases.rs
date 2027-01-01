@@ -323,10 +323,15 @@ async fn scenario_with_runtime_store(
         },
     ));
     let service = service
-        .with_background_environment(kind == "recovery_async")
         .with_computer_recovery(kind.starts_with("recovery_"), false)
         .with_file_rename(matches!(kind, "owner" | "writer" | "viewer" | "foreign"));
-    let mut router = super::super::agent_filesystem_router(service);
+    use cma_conversation_service::environment_service::AgentEnvironmentService;
+    let service = if kind == "recovery_async" {
+        AgentEnvironmentService::background(service)
+    } else {
+        AgentEnvironmentService::foreground(service)
+    };
+    let mut router = super::super::agent_filesystem_router_with_environment(service);
     if kind != "anonymous" {
         router = router.layer(Extension(caller.clone())).layer(Extension(
             crate::DelegatedCredential::new("request-credential".into()),

@@ -1,0 +1,7 @@
+--- a/src/browser_control_rules.rs
++++ b/src/browser_control_rules.rs
+@@ -165,3 +165,3 @@
+ pub fn browser_takeover(bypass: bool, permitted: Option<bool>) -> BrowserTakeover {
+-    if bypass {
++    if !bypass {
+         return BrowserTakeover::Proceed;

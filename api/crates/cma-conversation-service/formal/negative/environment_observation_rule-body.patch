@@ -1,0 +1,7 @@
+--- a/src/environment_rules.rs
++++ b/src/environment_rules.rs
+@@ -56,3 +56,3 @@
+ pub fn environment_observation(observed: bool, claimed: Option<bool>, capacity: Option<bool>) -> CacheObservation {
+-    if observed {
++    if !observed {
+         return CacheObservation::Retain;

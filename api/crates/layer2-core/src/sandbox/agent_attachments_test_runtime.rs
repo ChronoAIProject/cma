@@ -1,9 +1,10 @@
-use super::*;
+use layer3_adapter::*;
+use std::sync::Arc;
 use layer3_adapter::wire::v4;
 use tokio::sync::mpsc;
-pub(crate) struct UnusedRuntime {
-    pub(crate) status: Option<RuntimeStatus>,
-    pub(crate) file_root: Option<(std::path::PathBuf, Arc<std::sync::Mutex<Vec<u64>>>)>,
+pub struct UnusedRuntime {
+    pub status: Option<RuntimeStatus>,
+    pub file_root: Option<(std::path::PathBuf, Arc<std::sync::Mutex<Vec<u64>>>)>,
 }
 #[async_trait::async_trait]
 impl SandboxAdapter for UnusedRuntime {

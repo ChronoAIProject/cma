@@ -1,0 +1,7 @@
+--- a/src/browser_control_rules_spec.rs
++++ b/src/browser_control_rules_spec.rs
+@@ -60,3 +60,3 @@
+         ControlReceipt::CheckContext => identity && status_valid == Some(true) && context_valid is None,
+-        ControlReceipt::Accept => identity && status_valid == Some(true) && context_valid == Some(true),
++        ControlReceipt::Accept => status_valid == Some(true) && context_valid == Some(true),
+     }

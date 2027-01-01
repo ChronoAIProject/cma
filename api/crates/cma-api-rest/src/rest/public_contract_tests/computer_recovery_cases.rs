@@ -263,6 +263,7 @@ async fn computer_recovery_tool_is_discovered_and_binds_the_confirmed_runtime_an
             None,
             "",
             enabled.then(|| ComputerRecoveryTools {
+                browser: cma_conversation_service::environment_service::AgentEnvironmentService::foreground(service.clone()),
                 service: service.clone(),
                 owner_authority: auth,
             }),

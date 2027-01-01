@@ -1,0 +1,7 @@
+--- a/src/browser_observation_rules.rs
++++ b/src/browser_observation_rules.rs
+@@ -115,3 +115,3 @@
+ pub fn browser_enable_permission(action: BrowserObservationAction, permitted: Option<bool>) -> BrowserEnable {
+-    if !matches!(action, BrowserObservationAction::SetEnabled(true)) {
++    if !matches!(action, BrowserObservationAction::SetEnabled(false)) {
+         return BrowserEnable::Proceed;

@@ -1,0 +1,7 @@
+--- a/src/environment_rules_spec.rs
++++ b/src/environment_rules_spec.rs
+@@ -7,3 +7,3 @@
+         EnvironmentHome::Forbidden => !view_files,
+-        EnvironmentHome::Inactive => view_files && !active,
++        EnvironmentHome::Inactive => !active,
+         EnvironmentHome::CheckMount => view_files && active && mounted is None,

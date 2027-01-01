@@ -1,0 +1,7 @@
+--- a/src/browser_control_rules.rs
++++ b/src/browser_control_rules.rs
+@@ -144,3 +144,3 @@
+ pub fn browser_control_key(access: ControlAccess, parsed: Option<bool>) -> BrowserKeyRead {
+-    if matches!(access, ControlAccess::History) {
++    if matches!(access, ControlAccess::Mutation) {
+         return BrowserKeyRead::Use;

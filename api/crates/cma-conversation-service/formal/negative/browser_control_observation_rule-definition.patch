@@ -1,0 +1,7 @@
+--- a/src/browser_control_rules_spec.rs
++++ b/src/browser_control_rules_spec.rs
+@@ -83,3 +83,3 @@
+     match result {
+-        BrowserControlObservation::Available => known,
++        BrowserControlObservation::Available => true,
+         BrowserControlObservation::Unsupported => !known && unsupported,

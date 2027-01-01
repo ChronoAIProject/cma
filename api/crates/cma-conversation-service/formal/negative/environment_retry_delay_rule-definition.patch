@@ -1,0 +1,7 @@
+--- a/src/environment_rules_spec.rs
++++ b/src/environment_rules_spec.rs
+@@ -41,3 +41,3 @@
+ pub open spec fn environment_retry_delay_rule(digest_byte: u8, seconds: u64) -> bool {
+-    2 <= seconds <= 4 && seconds as int - 2 == (digest_byte as int) % 3
++    2 <= seconds <= 4
+ }

@@ -1,0 +1,7 @@
+--- a/src/browser_observation_rules_spec.rs
++++ b/src/browser_observation_rules_spec.rs
+@@ -7,3 +7,3 @@
+         BrowserObservationAction::SetEnabled(value) => enabled == Some(value),
+-        BrowserObservationAction::Release => enabled is None && release,
++        BrowserObservationAction::Release => release,
+         BrowserObservationAction::Observe => enabled is None && !release && observer,

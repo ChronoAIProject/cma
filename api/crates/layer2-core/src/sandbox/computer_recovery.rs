@@ -3,6 +3,9 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use super::EnvironmentAvailability as Availability;
+#[path = "computer_recovery/browser_probe.rs"]
+mod browser_probe;
+pub use browser_probe::ComputerRecoveryBrowserProbe;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]

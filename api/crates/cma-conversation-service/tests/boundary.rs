@@ -3274,3 +3274,10 @@ mod relay_http_admission;
 
 #[path = "boundary/relay_assembly_rules.rs"]
 mod relay_assembly_rules;
+
+#[path = "boundary/browser_control_rules.rs"]
+mod browser_control_rules;
+#[path = "boundary/browser_observation_rules.rs"]
+mod browser_observation_rules;
+#[path = "boundary/environment_rules.rs"]
+mod environment_rules;

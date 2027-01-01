@@ -1,7 +1,7 @@
 use super::*;
 use layer2_core::sandbox::{
     agent_access_tool::AgentAccessRequester,
-    agent_environment::computer_recovery::ComputerRecoveryOwnerAuthority,
+    agent_environment::computer_recovery::{ComputerRecoveryBrowserProbe, ComputerRecoveryOwnerAuthority},
     agent_filesystem::AgentFileService,
 };
 
@@ -9,6 +9,7 @@ pub(super) const NAME: &str = crate::request_rules::RECOVERY_TOOL;
 
 pub struct ComputerRecoveryTools {
     pub service: Arc<AgentFileService>,
+    pub browser: Arc<dyn ComputerRecoveryBrowserProbe>,
     pub owner_authority: Arc<dyn ComputerRecoveryOwnerAuthority>,
 }
 
@@ -42,6 +43,7 @@ pub(super) async fn invoke(
             capability,
             requester,
             recovery.owner_authority.as_ref(),
+            recovery.browser.as_ref(),
         )
         .await
     {

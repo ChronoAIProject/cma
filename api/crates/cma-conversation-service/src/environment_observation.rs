@@ -1,8 +1,20 @@
 //! Short-lived capability observations; every request owns its authorization.
-use super::*;
-use crate::sandbox::agent_environment::{EnvironmentAvailability, EnvironmentFeature};
+use crate::{
+    environment_rules::{
+        CacheObservation, environment_background, environment_observation, environment_retry,
+        environment_snapshot,
+    },
+    environment_service::AgentEnvironmentService,
+};
+use layer2_core::sandbox::agent_environment::{EnvironmentAvailability, EnvironmentFeature};
+use layer2_core::{
+    AgentId, SubjectId,
+    resource_access::{AuthorizedResource, ResourceCapability},
+    sandbox::{SandboxStatus, agent_filesystem::AgentFileError},
+};
 use moka::sync::Cache;
 use sha2::{Digest, Sha256};
+use std::sync::Arc;
 use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
@@ -17,15 +29,17 @@ struct Entry {
 }
 struct Running(Arc<Entry>);
 impl Drop for Running {
+    // formal: no decision — Release the original claim when the probe ends.
     fn drop(&mut self) {
         self.0.started.store(false, Ordering::Release);
     }
 }
-pub(in crate::sandbox::agent_filesystem) struct ObservationCache {
+pub(crate) struct ObservationCache {
     values: Cache<[u8; 32], Arc<Entry>>,
     permits: Arc<Semaphore>,
 }
 impl ObservationCache {
+    // formal: no decision — Construct the original bounded cache and permit pool.
     pub fn new() -> Self {
         Self {
             values: Cache::builder()
@@ -36,6 +50,7 @@ impl ObservationCache {
         }
     }
 }
+// formal: no decision — Carry the fixed pending observation.
 fn pending() -> EnvironmentFeature {
     EnvironmentFeature {
         state: EnvironmentAvailability::TemporarilyUnavailable,
@@ -45,12 +60,13 @@ fn pending() -> EnvironmentFeature {
     }
 }
 
-impl AgentFileService {
-    pub(super) async fn environment_features(
+impl AgentEnvironmentService {
+    // formal: core — Preserve the observation entry, winning claim and original revalidation before publication. | crate::environment_rules::environment_observation
+    pub(crate) async fn environment_features(
         self: &Arc<Self>,
         authorized: Arc<AuthorizedResource>,
         agent_id: &AgentId,
-        subject: &crate::SubjectId,
+        subject: &SubjectId,
     ) -> Result<(EnvironmentFeature, EnvironmentFeature, bool), AgentFileError> {
         let cache = self
             .environment_cache
@@ -63,12 +79,16 @@ impl AgentFileService {
             .agent
             .as_ref()
             .ok_or(AgentFileError::NotFound)?;
-        if self.adapter.browser().is_none()
-            || !authorized.decision.allows(ResourceCapability::ViewHistory)
-            || sandbox.status != SandboxStatus::Active
-        {
-            let browser = self.browser_feature(&authorized, agent_id).await?;
+        let effects = self.files.browser_effects();
+        let adapter = effects.runtime().is_some();
+        let history = adapter && authorized.decision.allows(ResourceCapability::ViewHistory);
+        if !environment_background(adapter, history, sandbox.status == SandboxStatus::Active) {
+            let browser = self
+                .browser()
+                .browser_feature(&authorized, agent_id)
+                .await?;
             let control = self
+                .browser()
                 .browser_control_feature(&authorized, agent_id, &browser)
                 .await?;
             self.environment_release(&authorized, agent_id).await?;
@@ -115,14 +135,24 @@ impl AgentFileService {
         let cell = cache.values.get_with(key, || Arc::new(Entry::default()));
         let observed_control = cell.control.get().cloned();
         let observed_browser = cell.browser.get().cloned();
-        if observed_control.is_none()
-            && cell
+        let observed = observed_control.is_some();
+        let claim = environment_observation(observed, None, None);
+        let claim = if claim == CacheObservation::Claim {
+            let won = cell
                 .started
                 .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-                .is_ok()
-        {
+                .is_ok();
+            environment_observation(observed, Some(won), None)
+        } else {
+            claim
+        };
+        if claim == CacheObservation::ReadCapacity {
             let running = Running(cell.clone());
-            if let Ok(permit) = cache.permits.clone().try_acquire_owned() {
+            let permit = cache.permits.clone().try_acquire_owned().ok();
+            if environment_observation(observed, Some(true), Some(permit.is_some()))
+                == CacheObservation::Start
+            {
+                let permit = permit.expect("start requires owned observation capacity");
                 let service = self.clone();
                 let held = authorized.clone();
                 let id = agent_id.clone();
@@ -145,9 +175,14 @@ impl AgentFileService {
                         // Browser viewing can proceed while control is still being checked.
                         let browser = cell
                             .browser
-                            .get_or_try_init(|| service.browser_feature(&held, &id))
+                            .get_or_try_init(|| async {
+                                service.browser().browser_feature(&held, &id).await
+                            })
                             .await?;
-                        let control = service.browser_control_feature(&held, &id, browser).await?;
+                        let control = service
+                            .browser()
+                            .browser_control_feature(&held, &id, browser)
+                            .await?;
                         service.environment_release(&held, &id).await?;
                         Ok::<_, AgentFileError>(control)
                     })
@@ -198,46 +233,46 @@ impl AgentFileService {
                 }
             }
         });
-        let retry = matches!(
-            browser.state,
-            EnvironmentAvailability::TemporarilyUnavailable
-        ) || matches!(
-            control.state,
-            EnvironmentAvailability::TemporarilyUnavailable
+        let retry = environment_retry(
+            matches!(
+                browser.state,
+                EnvironmentAvailability::TemporarilyUnavailable
+            ),
+            matches!(
+                control.state,
+                EnvironmentAvailability::TemporarilyUnavailable
+            ),
         );
         Ok((browser, control, retry))
     }
 
+    // formal: core — Revalidate the exact original runtime, home, credential and Agent before returning the observation. | crate::environment_rules::environment_snapshot
     async fn environment_release(
         &self,
         authorized: &AuthorizedResource,
         id: &AgentId,
     ) -> Result<(), AgentFileError> {
         let current = self
-            .access
-            .current_read_snapshot(
-                authorized,
-                &ResourceTarget::Agent {
-                    agent_id: id.clone(),
-                },
-                ResourceCapability::ViewDetails,
-            )
+            .files
+            .browser_effects()
+            .current_environment(authorized, id)
             .await?;
         let before = &authorized.snapshot.lineage;
-        if current.lineage.sandbox.runtime != before.sandbox.runtime
-            || current.lineage.sandbox.lifecycle.home != before.sandbox.lifecycle.home
-            || current.lineage.sandbox.status != before.sandbox.status
-            || current.lineage.sandbox.credential != before.sandbox.credential
-            || current
-                .lineage
+        let after = &current.lineage;
+        if !environment_snapshot(
+            after.sandbox.runtime == before.sandbox.runtime,
+            after.sandbox.lifecycle.home == before.sandbox.lifecycle.home,
+            after.sandbox.status == before.sandbox.status,
+            after.sandbox.credential == before.sandbox.credential,
+            after
                 .agent
                 .as_ref()
                 .map(|agent| (&agent.id, &agent.created_at))
-                != before
+                == before
                     .agent
                     .as_ref()
-                    .map(|agent| (&agent.id, &agent.created_at))
-        {
+                    .map(|agent| (&agent.id, &agent.created_at)),
+        ) {
             return Err(AgentFileError::Conflict);
         }
         Ok(())

@@ -1,0 +1,7 @@
+--- a/src/environment_rules.rs
++++ b/src/environment_rules.rs
+@@ -79,3 +79,3 @@
+ pub fn environment_retry(browser: bool, control: bool) -> bool {
+-    browser || control
++    browser && control
+ }

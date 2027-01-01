@@ -1,0 +1,7 @@
+--- a/src/browser_observation_rules.rs
++++ b/src/browser_observation_rules.rs
+@@ -138,3 +138,3 @@
+         BrowserProbe::Unsupported
+-    } else if active {
++    } else if !active {
+         BrowserProbe::Runtime

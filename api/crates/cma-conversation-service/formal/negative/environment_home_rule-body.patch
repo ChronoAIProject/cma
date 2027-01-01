@@ -1,0 +1,7 @@
+--- a/src/environment_rules.rs
++++ b/src/environment_rules.rs
+@@ -25,3 +25,3 @@
+ pub fn environment_home(view_files: bool, active: bool, mounted: Option<MountedHome>) -> EnvironmentHome {
+-    if !view_files {
++    if !view_files && active {
+         EnvironmentHome::Forbidden

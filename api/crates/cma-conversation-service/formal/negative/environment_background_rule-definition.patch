@@ -1,0 +1,7 @@
+--- a/src/environment_rules_spec.rs
++++ b/src/environment_rules_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn environment_background_rule(adapter: bool, history: bool, active: bool, result: bool) -> bool {
+-    result <==> adapter && history && active
++    result ==> adapter && history && active
+ }

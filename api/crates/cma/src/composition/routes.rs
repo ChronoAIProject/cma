@@ -224,8 +224,9 @@ pub(super) fn agent_files(
             )),
         ),
     )
-    .merge(layer1_public::rest::agent_filesystem_router(
-        layer2_core::sandbox::agent_filesystem::AgentFileService::new(
+    .merge({
+        use cma_conversation_service::environment_service::AgentEnvironmentService;
+        let files = layer2_core::sandbox::agent_filesystem::AgentFileService::new(
             access.clone(),
             filesystem_adapter.clone(),
         )
@@ -239,10 +240,15 @@ pub(super) fn agent_files(
             config.features.computer_recovery_enabled,
             config.agent_manager_replicas.is_some(),
         )
-        .with_background_environment(config.features.agent_environment_async)
         .with_file_rename(config.features.agent_file_rename)
-        .with_runtime_policy(config.runtime_policy()),
-    ))
+        .with_runtime_policy(config.runtime_policy());
+        let service = if config.features.agent_environment_async {
+            AgentEnvironmentService::background(files)
+        } else {
+            AgentEnvironmentService::foreground(files)
+        };
+        layer1_public::rest::agent_filesystem_router_with_environment(service)
+    })
     .merge(layer1_public::rest::agent_artifacts_router(
         layer2_core::sandbox::agent_artifacts::AgentArtifactService::new(runtime_store, access),
     ))

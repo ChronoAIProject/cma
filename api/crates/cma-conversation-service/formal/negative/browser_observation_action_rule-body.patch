@@ -1,0 +1,7 @@
+--- a/src/browser_observation_rules.rs
++++ b/src/browser_observation_rules.rs
+@@ -22,3 +22,3 @@
+     if let Some(value) = enabled {
+-        BrowserObservationAction::SetEnabled(value)
++        BrowserObservationAction::SetEnabled(!value)
+     } else if release {

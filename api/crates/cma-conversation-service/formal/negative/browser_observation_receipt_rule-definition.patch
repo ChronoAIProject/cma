@@ -1,0 +1,7 @@
+--- a/src/browser_observation_rules_spec.rs
++++ b/src/browser_observation_rules_spec.rs
+@@ -28,3 +28,3 @@
+     let context = expected.context is None || (expected.context matches Some(context)
+-        && observed.context matches Some(actual) && context@ == actual@) || (!frame && idle);
++        && observed.context matches Some(actual) && context@ == actual@) || idle;
+     match result {

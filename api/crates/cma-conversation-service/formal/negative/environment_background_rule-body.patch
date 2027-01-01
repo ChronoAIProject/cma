@@ -1,0 +1,7 @@
+--- a/src/environment_rules.rs
++++ b/src/environment_rules.rs
+@@ -40,3 +40,3 @@
+ pub fn environment_background(adapter: bool, history: bool, active: bool) -> bool {
+-    adapter && history && active
++    adapter && (history || active)
+ }

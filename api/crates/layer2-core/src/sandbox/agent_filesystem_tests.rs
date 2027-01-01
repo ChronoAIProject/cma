@@ -2,43 +2,7 @@ use super::attachments::runtime;
 use super::*;
 use crate::sandbox::agent_filesystem::*;
 use crate::{resource_access::*, Authorization, Caller, Capability};
-pub(super) struct NoOrganizations;
-#[async_trait::async_trait]
-impl OrganizationAuthority for NoOrganizations {
-    async fn organization_context(
-        &self,
-        _: &Caller,
-        _: &str,
-        _: &SubjectId,
-    ) -> std::result::Result<CallerContext, MembershipError> {
-        panic!("unexpected organization lookup")
-    }
-    async fn organization_choices(
-        &self,
-        _: &Caller,
-        _: &str,
-    ) -> std::result::Result<Vec<OrganizationChoice>, MembershipError> {
-        Ok(vec![])
-    }
-}
-pub(super) fn context(subject: &str) -> CallerContext {
-    CallerContext {
-        credential_source: CredentialSource::Retained,
-        caller: Caller::new(
-            SubjectId(subject.into()),
-            Authorization::new([Capability::UseOwnSandboxes]),
-        ),
-        credential: CredentialContext {
-            issuer: "https://id.example".into(),
-            subject: SubjectId(subject.into()),
-            credential_id: format!("credential-{subject}"),
-        },
-        actor: ResourceActor::Human {
-            subject: SubjectId(subject.into()),
-        },
-        memberships: vec![],
-    }
-}
+pub(super) use crate::sandbox::environment_test_support::{NoOrganizations, context};
 async fn fixture() -> (
     Arc<AgentFileService>,
     Arc<ResourceAccessService>,
@@ -151,36 +115,6 @@ async fn check_read_preserves_path_status_home_and_boot_refusal_order() {
 
 pub(super) struct OrganizationAdmin;
 
-#[tokio::test]
-async fn computer_environment_reports_authorized_scope_without_runtime_addresses() {
-    let (files, _, owner) = fixture().await;
-    let environment = files
-        .environment(&owner.caller, Some(&owner), None, &agent().id)
-        .await
-        .unwrap();
-    let value = serde_json::to_value(environment).unwrap();
-    assert_eq!(value["agent_id"], agent().id.as_str());
-    assert_eq!(value["files"]["scope"], "mounted_home");
-    assert_eq!(value["files"]["state"], "available");
-    assert_eq!(value["files"]["writable"], true);
-    assert_eq!(value["operation_output"]["scope"], "agent_turn_history");
-    assert_eq!(value["operation_output"]["state"], "available");
-    assert_eq!(value["replay"]["state"], "available");
-    assert_eq!(value["replay"]["scope"], "agent_turn_history");
-    assert_eq!(value["replay"]["reason"], "operation_records_only");
-    assert_eq!(value["replay"]["writable"], false);
-    for feature in ["browser", "control"] {
-        assert_eq!(value[feature]["state"], "unsupported");
-    }
-    for secret in ["runtime-test", &"b".repeat(32)] {
-        assert!(!value.to_string().contains(secret));
-    }
-    let outsider = context("outsider");
-    assert!(files
-        .environment(&outsider.caller, Some(&outsider), None, &agent().id)
-        .await
-        .is_err());
-}
 #[async_trait::async_trait]
 impl OrganizationAuthority for OrganizationAdmin {
     async fn organization_context(
@@ -567,8 +501,6 @@ async fn view_only_and_view_write_links_enforce_filesystem_capabilities_and_revo
     }
 }
 
-#[path = "agent_environment_observation_tests.rs"]
-mod environment_observation;
 #[path = "agent_filesystem_tests/read_timings.rs"]
 mod read_timings;
 #[path = "agent_filesystem_tests/write_target.rs"]

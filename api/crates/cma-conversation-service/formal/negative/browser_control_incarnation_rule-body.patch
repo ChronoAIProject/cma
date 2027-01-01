@@ -1,0 +1,7 @@
+--- a/src/browser_control_rules.rs
++++ b/src/browser_control_rules.rs
+@@ -38,3 +38,3 @@
+         None => IncarnationCheck::Missing,
+-        Some(actual) if actual != expected => IncarnationCheck::Conflict,
++        Some(actual) if actual == expected => IncarnationCheck::Conflict,
+         Some(_) => IncarnationCheck::Current,

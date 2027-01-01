@@ -15,7 +15,6 @@ impl AgentFileService {
             rename_enabled: self.rename_enabled,
             computer_recovery: self.computer_recovery,
             recovery_desktop_admitted: self.recovery_desktop_admitted,
-            environment_cache: self.environment_cache.clone(),
         })
     }
 

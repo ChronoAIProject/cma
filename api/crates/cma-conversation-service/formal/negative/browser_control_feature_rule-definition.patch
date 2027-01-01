@@ -1,0 +1,7 @@
+--- a/src/browser_control_rules_spec.rs
++++ b/src/browser_control_rules_spec.rs
+@@ -34,3 +34,3 @@
+         ControlFeature::CheckPermission => supported && manage is None,
+-        ControlFeature::Forbidden => supported && manage == Some(false),
++        ControlFeature::Forbidden => manage == Some(false),
+         ControlFeature::Disabled => supported && manage == Some(true) && !available,

@@ -1,4 +1,14 @@
-use super::*;
+use crate::environment_service::AgentEnvironmentService;
+use layer2_core::{
+    AgentId,
+    resource_access::*,
+    sandbox::{
+        RuntimeBinding, agent_filesystem::AgentFileService,
+        environment_test_support::{NOW, NoOrganizations, agent, context, persistent_home, sandbox, workspace, worktree},
+        store::{self, AgentStore, SandboxStore, WorkspaceStore, WorktreeStore},
+    },
+};
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime};
 #[path = "agent_environment_test_runtime.rs"]
@@ -8,7 +18,7 @@ use runtime_probe::Probe;
 async fn observed(
     enabled: bool,
 ) -> (
-    Arc<AgentFileService>,
+    Arc<AgentEnvironmentService>,
     Arc<store::InMemorySandboxStore>,
     Arc<Probe>,
     CallerContext,
@@ -22,7 +32,7 @@ async fn observed(
         provision_generation: Some(1),
         bound_at: NOW.into(),
     });
-    root.lifecycle.home = Some(Box::new(super::super::attachments::persistent_home()));
+    root.lifecycle.home = Some(Box::new(persistent_home()));
     root.lifecycle.runtime_generation_high_water = 1;
     store.create_sandbox(root).await.unwrap();
     store.create_workspace(workspace()).await.unwrap();
@@ -34,18 +44,18 @@ async fn observed(
     ));
     let probe = Arc::new(Probe::default());
     probe.delay_ms.store(1000, Ordering::SeqCst);
-    (
-        AgentFileService::new(access, probe.clone())
-            .with_background_environment(enabled)
-            .with_task_experience(Default::default())
-            .with_read_timings(true),
-        store,
-        probe,
-        context("owner"),
-    )
+    let files = AgentFileService::new(access, probe.clone())
+        .with_task_experience(Default::default())
+        .with_read_timings(true);
+    let service = if enabled {
+        AgentEnvironmentService::background(files)
+    } else {
+        AgentEnvironmentService::foreground(files)
+    };
+    (service, store, probe, context("owner"))
 }
 async fn read(
-    files: &Arc<AgentFileService>,
+    files: &Arc<AgentEnvironmentService>,
     owner: &CallerContext,
     id: &AgentId,
 ) -> serde_json::Value {
@@ -283,4 +293,58 @@ async fn request_bound_expiry_cancels_observer_without_renewing_authority() {
     assert_eq!(fresh["browser"]["reason"], "observation_pending");
     tokio::task::yield_now().await;
     assert_eq!(probe.calls.load(Ordering::SeqCst), 2);
+}
+
+async fn unsupported_environment() -> (
+    Arc<AgentEnvironmentService>, Arc<store::InMemorySandboxStore>, (), CallerContext,
+) {
+    use layer2_core::sandbox::environment_test_support::unavailable_runtime::UnusedRuntime;
+    let store = Arc::new(store::InMemorySandboxStore::default());
+    let mut root = sandbox();
+    root.runtime = Some(RuntimeBinding {
+        boot_id: Some("b".repeat(32)),
+        runtime_id: "runtime-test".into(),
+        runtime_version: "image".into(),
+        provision_generation: Some(1),
+        bound_at: NOW.into(),
+    });
+    root.lifecycle.home = Some(Box::new(persistent_home()));
+    store.create_sandbox(root).await.unwrap();
+    store.create_workspace(workspace()).await.unwrap();
+    store.create_worktree(worktree()).await.unwrap();
+    store.create_agent(agent()).await.unwrap();
+    let access = Arc::new(ResourceAccessService::new(store.clone(), Arc::new(NoOrganizations)));
+    let files = AgentFileService::new(access, Arc::new(UnusedRuntime { status: None, file_root: None }));
+    (AgentEnvironmentService::foreground(files), store, (), context("owner"))
+}
+
+#[tokio::test]
+async fn computer_environment_reports_authorized_scope_without_runtime_addresses() {
+    let (files, _, _, owner) = unsupported_environment().await;
+    let environment = files
+        .environment(&owner.caller, Some(&owner), None, &agent().id)
+        .await
+        .unwrap();
+    let value = serde_json::to_value(environment).unwrap();
+    assert_eq!(value["agent_id"], agent().id.as_str());
+    assert_eq!(value["files"]["scope"], "mounted_home");
+    assert_eq!(value["files"]["state"], "available");
+    assert_eq!(value["files"]["writable"], true);
+    assert_eq!(value["operation_output"]["scope"], "agent_turn_history");
+    assert_eq!(value["operation_output"]["state"], "available");
+    assert_eq!(value["replay"]["state"], "available");
+    assert_eq!(value["replay"]["scope"], "agent_turn_history");
+    assert_eq!(value["replay"]["reason"], "operation_records_only");
+    assert_eq!(value["replay"]["writable"], false);
+    for feature in ["browser", "control"] {
+        assert_eq!(value[feature]["state"], "unsupported");
+    }
+    for secret in ["runtime-test", &"b".repeat(32)] {
+        assert!(!value.to_string().contains(secret));
+    }
+    let outsider = context("outsider");
+    assert!(files
+        .environment(&outsider.caller, Some(&outsider), None, &agent().id)
+        .await
+        .is_err());
 }

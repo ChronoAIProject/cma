@@ -1,0 +1,7 @@
+--- a/src/browser_observation_rules_spec.rs
++++ b/src/browser_observation_rules_spec.rs
+@@ -42,3 +42,3 @@
+         BrowserEnable::CheckPermission => enables && permitted is None,
+-        BrowserEnable::Refuse => enables && permitted == Some(false),
++        BrowserEnable::Refuse => permitted == Some(false),
+         BrowserEnable::Proceed => !enables || permitted == Some(true),

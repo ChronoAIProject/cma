@@ -1,0 +1,7 @@
+--- a/src/browser_control_rules_spec.rs
++++ b/src/browser_control_rules_spec.rs
+@@ -76,3 +76,3 @@
+         BrowserTakeover::ReadPermission => !bypass && permitted is None,
+-        BrowserTakeover::RecoverExisting => !bypass && permitted == Some(false),
++        BrowserTakeover::RecoverExisting => permitted == Some(false),
+         BrowserTakeover::Proceed => bypass || permitted == Some(true),

@@ -1,0 +1,7 @@
+--- a/src/environment_rules.rs
++++ b/src/environment_rules.rs
+@@ -85,3 +85,3 @@
+ pub fn environment_retry_delay(digest_byte: u8) -> u64 {
+-    2 + (digest_byte % 3) as u64
++    2 + (digest_byte % 2) as u64
+ }

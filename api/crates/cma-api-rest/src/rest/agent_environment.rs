@@ -78,7 +78,7 @@ pub(super) struct RecoveryQuery {
 #[utoipa::path(get, path = "/api/v1/agents/{id}/environment", tag = "agents",
     params(("id" = String, Path), ("computer_recovery" = Option<bool>, Query)), responses((status = 200, body = EnvironmentView)))]
 pub(super) async fn read(
-    State(service): State<Arc<AgentFileService>>,
+    State(service): State<Arc<AgentEnvironmentService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     resource: Option<AuthenticatedResourceCaller>,
     Path(id): Path<String>,
@@ -88,8 +88,8 @@ pub(super) async fn read(
     let environment = service.environment(&caller, context(&resource), credential(&resource), &id);
     let recovery = async {
         if query.computer_recovery {
-            service
-                .describe_computer_for_user(&caller, context(&resource), credential(&resource), &id)
+            service.files()
+                .describe_computer_for_user(&caller, context(&resource), credential(&resource), &id, service.as_ref())
                 .await
         } else {
             Ok(None)
@@ -97,7 +97,7 @@ pub(super) async fn read(
     };
     let (environment, recovery) = tokio::join!(environment, recovery);
     let mut view = EnvironmentView::from(environment?);
-    view.file_rename = (service.file_rename_enabled() && view.files.writable).then_some(true);
+    view.file_rename = (service.files().file_rename_enabled() && view.files.writable).then_some(true);
     match recovery {
         Ok(Some(plan))
             if plan.runtime_incarnation == view.runtime_incarnation

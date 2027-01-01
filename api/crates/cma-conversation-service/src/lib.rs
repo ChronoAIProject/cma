@@ -219,3 +219,14 @@ pub mod relay_http_admission;
 
 pub mod relay_assembly;
 pub mod relay_assembly_rules;
+
+pub mod browser_control_rules;
+pub mod browser_observation_rules;
+pub mod environment_rules;
+pub mod browser_control;
+pub mod browser_observation;
+pub mod browser_service;
+pub mod environment_service;
+mod environment_observation;
+#[cfg(test)]
+mod environment_service_tests;

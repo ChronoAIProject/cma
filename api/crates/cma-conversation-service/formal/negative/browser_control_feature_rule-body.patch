@@ -1,0 +1,7 @@
+--- a/src/browser_control_rules.rs
++++ b/src/browser_control_rules.rs
+@@ -65,3 +65,3 @@
+ pub fn browser_control_feature(adapter: bool, unsupported: bool, manage: Option<bool>, available: bool) -> ControlFeature {
+-    if !adapter || unsupported {
++    if !adapter && unsupported {
+         ControlFeature::Unsupported

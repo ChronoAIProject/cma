@@ -1,0 +1,7 @@
+--- a/src/environment_rules_spec.rs
++++ b/src/environment_rules_spec.rs
+@@ -26,3 +26,3 @@
+         CacheObservation::Release => holds_claim && capacity == Some(false),
+-        CacheObservation::Start => holds_claim && capacity == Some(true),
++        CacheObservation::Start => capacity == Some(true),
+     }
