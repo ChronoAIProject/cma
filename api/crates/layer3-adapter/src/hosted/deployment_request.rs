@@ -60,10 +60,18 @@ impl HostedDeployment {
     }
 }
 
-impl ProviderSandboxRequest {
+pub(crate) trait RetainedPredecessor: Sized {
+    fn retained_predecessor_for_digest(
+        &self,
+        recorded_contract: Option<&str>,
+        digest: &str,
+    ) -> crate::Result<Self>;
+}
+
+impl RetainedPredecessor for ProviderSandboxRequest {
     /// Recover the exact previous request from the persisted request digest.
     /// Contract 3 wrote three distinct journal-policy representations.
-    pub(crate) fn retained_predecessor_for_digest(
+    fn retained_predecessor_for_digest(
         &self,
         recorded_contract: Option<&str>,
         digest: &str,
@@ -108,11 +116,18 @@ impl ProviderSandboxRequest {
             "retained startup policy predecessor differs from its recorded request".into(),
         ))
     }
+}
 
+pub trait RetainedStartupPolicyRequest: Sized {
+    /// Render an admitted retained successor from the frozen predecessor.
+    fn retained_startup_policy_successor(&self, image: &str, generation: u64) -> crate::Result<Self>;
+}
+
+impl RetainedStartupPolicyRequest for ProviderSandboxRequest {
     /// Render an admitted retained successor from the frozen predecessor.
     /// The caller supplies the exact reserved generation and release image.
     /// Contract 4 recovers from retained state without the historical policy flag.
-    pub fn retained_startup_policy_successor(
+    fn retained_startup_policy_successor(
         &self,
         image: &str,
         generation: u64,

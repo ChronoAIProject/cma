@@ -165,7 +165,8 @@ pub use deployment::{
     HostedDeployment, MODEL_PROXY_BASE_URL, NYXID_PROXY_BASE_URL, PLACEHOLDER_CREDENTIAL,
     SERVICE_CREDENTIAL_ENVIRONMENT_NAMES,
 };
-pub(crate) use deployment_request::JOURNAL_RECOVERY;
+pub(crate) use deployment_request::{RetainedPredecessor, JOURNAL_RECOVERY};
+pub use deployment_request::RetainedStartupPolicyRequest;
 pub use hosted_control_transport::{
     with_hosted_attachment_identity, HostedAttachmentIdentity, HostedControlTransport,
     HostedMutation, HostedMutationReceipt,

@@ -171,6 +171,7 @@ items = [
     "provider_model::ProviderSandbox", "provider_model::ProviderSandbox::id",
     "provider_model::ProviderSandbox::status", "provider_model::ProviderSandbox::metadata",
     "provider_model::ProviderSandbox::is_running",
+    "provider_model::ProviderSandboxRequest::NATIVE_ALLOCATION_KEY",
     "provider_model::ProviderSandboxRequest", "provider_model::ProviderSandboxRequest::funded_until",
     "provider_model::ProviderSandboxRequest::image", "provider_model::ProviderSandboxRequest::entrypoint",
     "provider_model::ProviderSandboxRequest::env", "provider_model::ProviderSandboxRequest::resource_limits",

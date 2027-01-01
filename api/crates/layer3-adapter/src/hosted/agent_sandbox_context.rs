@@ -1,4 +1,5 @@
 //! One-operation native authority and process inspection.
+use crate::hosted::RetainedPredecessor;
 use super::*;
 use crate::agent_sandbox::NativeRuntimeProof;
 use crate::hosted::inspection_timing;

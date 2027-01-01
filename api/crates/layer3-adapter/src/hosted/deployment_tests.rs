@@ -1,3 +1,4 @@
+use crate::hosted::RetainedStartupPolicyRequest;
 use super::*;
 
 #[test]

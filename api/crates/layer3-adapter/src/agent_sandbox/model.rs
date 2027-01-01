@@ -153,11 +153,6 @@ pub(crate) fn parse_handle(value: &RuntimeHandle) -> Result<(&str, &str)> {
     Ok((name, uid))
 }
 
-impl ProviderSandboxRequest {
-    /// Control-plane lookup key for native allocations, supplied by the caller.
-    pub const NATIVE_ALLOCATION_KEY: &'static str = "cma/runtime-allocation-key";
-}
-
 /// Decode the logical key to the Sandbox ID used by the provider name hash.
 /// Keeping the same provider projection also finds historical allocations.
 pub(super) fn allocation_sandbox_id<'a>(key: &'a str, sandbox_id: &str) -> Result<&'a str> {

@@ -1,4 +1,5 @@
 use super::*;
+use layer3_adapter::hosted::RetainedStartupPolicyRequest;
 
 #[async_trait::async_trait]
 impl layer3_adapter::hosted::HostedRetainedStartupPolicy for NativeBackend {

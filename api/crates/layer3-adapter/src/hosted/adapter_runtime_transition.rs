@@ -1,3 +1,4 @@
+use crate::hosted::{RetainedPredecessor, RetainedStartupPolicyRequest};
 use std::collections::BTreeMap;
 
 use super::*;

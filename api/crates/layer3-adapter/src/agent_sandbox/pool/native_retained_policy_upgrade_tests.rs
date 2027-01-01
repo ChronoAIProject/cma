@@ -1,3 +1,4 @@
+use crate::hosted::RetainedStartupPolicyRequest;
 use super::*;
 use crate::agent_sandbox::pool::runtime_upgrade::{
     replace_image, RuntimeUpgradeProof, UPGRADE_ANNOTATION,

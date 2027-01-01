@@ -1,4 +1,5 @@
 //! Explicit image replacement of a fully stopped native member, under its original UID.
+use crate::hosted::{RetainedPredecessor, RetainedStartupPolicyRequest};
 use super::pool::runtime_upgrade::{RetainedStartupPolicyProof, RuntimeUpgradeProof};
 use super::*;
 use crate::{

@@ -33,6 +33,9 @@ pub struct ProviderSandboxRequest {
 }
 
 impl ProviderSandboxRequest {
+    /// Control-plane lookup key for native allocations, supplied by the caller.
+    pub const NATIVE_ALLOCATION_KEY: &'static str = "cma/runtime-allocation-key";
+
     // formal: core — Apply the existing first-refusal rule to the actual provider volume list. | provider::volumes::verify_provider_volumes
     pub fn validate_volumes(&self) -> Result<(), ProviderError> {
         volumes::validate(&self.volumes).map_err(|detail| ProviderError::Malformed(detail.into()))
