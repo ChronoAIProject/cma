@@ -1,9 +1,9 @@
 //! RPC response deadlines advance only when startup output is durably acknowledged.
-use cma_sandbox_adapter::acp_calls as native;
+use crate::acp_calls as native;
 use std::time::{Duration, Instant};
 
 use super::{Bridge, CALL_DEADLINE, RETAINED_HISTORY_IDLE_DEADLINE, SIGN_IN_DEADLINE};
-use crate::hosted::retained_json::JsonFrame;
+use crate::hosted::live::retained_json::JsonFrame;
 use crate::ingress_budget::diagnostic::make;
 use crate::AdapterError;
 
@@ -16,7 +16,7 @@ impl Drop for RetainedLoad<'_> {
 }
 
 impl Bridge {
-    pub(in crate::hosted) async fn call_prepared(
+    pub(in crate::hosted::live) async fn call_prepared(
         &self,
         method: &str,
         params: &(impl serde::Serialize + Sync),
@@ -32,7 +32,7 @@ impl Bridge {
         self.call_within(method, params, deadline).await
     }
 
-    pub(in crate::hosted) async fn load_retained_session(
+    pub(in crate::hosted::live) async fn load_retained_session(
         &self,
         params: serde_json::Value,
     ) -> crate::Result<JsonFrame> {
@@ -43,7 +43,7 @@ impl Bridge {
             .await
     }
 
-    pub(in crate::hosted) async fn load_retained_prepared(
+    pub(in crate::hosted::live) async fn load_retained_prepared(
         &self,
         params: &(impl serde::Serialize + Sync),
     ) -> crate::Result<JsonFrame> {
@@ -54,7 +54,7 @@ impl Bridge {
             .await
     }
 
-    pub(in crate::hosted) async fn call(
+    pub(in crate::hosted::live) async fn call(
         &self,
         method: &str,
         params: serde_json::Value,
@@ -62,7 +62,7 @@ impl Bridge {
         self.call_within(method, params, CALL_DEADLINE).await
     }
 
-    pub(in crate::hosted) async fn call_within(
+    pub(in crate::hosted::live) async fn call_within(
         &self,
         method: &str,
         params: serde_json::Value,
@@ -73,7 +73,7 @@ impl Bridge {
     }
 
     /// Keep structured errors available for provider-proved handshake outcomes.
-    pub(in crate::hosted) async fn call_frame_within(
+    pub(in crate::hosted::live) async fn call_frame_within(
         &self,
         method: &str,
         params: serde_json::Value,
@@ -145,7 +145,7 @@ impl Bridge {
     }
 }
 
-pub(in crate::hosted) fn rpc_result(method: &str, frame: JsonFrame) -> crate::Result<JsonFrame> {
+pub(in crate::hosted::live) fn rpc_result(method: &str, frame: JsonFrame) -> crate::Result<JsonFrame> {
     native::result(
         frame,
         |error| make(AdapterError::Rejected, format_args!("{method}: {error}")),
@@ -161,7 +161,7 @@ mod error_tests;
 #[tokio::test]
 async fn first_retained_output_must_match_ready() {
     use super::{ingress::fixture::fixture, output::HEADER_BYTES};
-    use crate::hosted::update_relay::UpdateRelay;
+    use crate::hosted::live::update_relay::UpdateRelay;
 
     let fixture = fixture();
     fixture.activate().await;

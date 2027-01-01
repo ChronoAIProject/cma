@@ -90,12 +90,12 @@ async fn approval_queued_before_session_reply_refuses_to_publish_input() {
 
 #[tokio::test]
 async fn matching_session_keeps_the_receipt_even_with_a_call_or_result_member() {
-    use crate::hosted::acp::ingress::fixture::fixture;
+    use crate::hosted::live::acp::ingress::fixture::fixture;
 
     let f = fixture();
     f.activate_as("parent").await;
     let (relay, effects) =
-        crate::hosted::update_relay::UpdateRelay::capture_admitted(&f.policy).unwrap();
+        crate::hosted::live::update_relay::UpdateRelay::capture_admitted(&f.policy).unwrap();
     for (i, member) in ["id", "result"].into_iter().enumerate() {
         let mut frame =
             json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"parent"}});
@@ -150,7 +150,7 @@ async fn live_goal_seen_before_session_reply_keeps_its_veto() {
         .unwrap()
         .unwrap()
         .unwrap();
-    let (relay, _) = crate::hosted::update_relay::UpdateRelay::capture();
+    let (relay, _) = crate::hosted::live::update_relay::UpdateRelay::capture();
     notification["params"]["update"]["_meta"]["goal"] = serde_json::Value::Null;
     opened
         .bridge

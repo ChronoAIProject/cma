@@ -24,7 +24,7 @@ fn reader_and_ack_diagnostics_fit_beside_declared_control_work() {
     // Materialize the other declared control phases at their admitted peak:
     // the ACK queue/copies/write, two permission replies, and the input ID copy.
     // The diagnostic wrappers must also fit for both tasks on every attachment.
-    let reply = crate::hosted::permission_state::reply_plan()
+    let reply = crate::hosted::live::permission_state::reply_plan()
         .unwrap()
         .requested_bytes()
         + 4097

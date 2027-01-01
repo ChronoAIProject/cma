@@ -1,6 +1,6 @@
 use super::*;
 use crate::allocation_probe::AllocationProbe;
-use crate::hosted::acp::ingress::fixture::{attached_fixture, Fixture};
+use crate::hosted::live::acp::ingress::fixture::{attached_fixture, Fixture};
 use crate::ingress_budget::{
     sizing, AllocationPlan, IngressBudget, IngressClass, IngressOwnershipPolicy, SharedOwned,
 };
@@ -218,7 +218,7 @@ async fn exercise_cohort(cancel: bool) {
 
     let control = policy.budget(IngressClass::Control);
     let data = policy.budget(IngressClass::Data);
-    let reply = crate::hosted::permission_state::reply_plan()
+    let reply = crate::hosted::live::permission_state::reply_plan()
         .unwrap()
         .requested_bytes()
         + 4097

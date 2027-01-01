@@ -1,5 +1,5 @@
 use super::{identity::PendingCalls, tests::fixture};
-use crate::hosted::retained_json::JsonPools;
+use crate::hosted::live::retained_json::JsonPools;
 use crate::ingress_budget::{AllocationPlan, IngressClass};
 
 #[test]
@@ -18,7 +18,7 @@ fn class_bounds_derive_progress_floors_from_attachment_and_layout_limits() {
         // Raw maximum plus JSON's existing wire/node formula and the generic
         // typed layout must fit together, before consumer work is added.
         let raw_node =
-            size_of::<crate::hosted::acp::output::HeldOutput>() + 2 * size_of::<usize>() + 128;
+            size_of::<crate::hosted::live::acp::output::HeldOutput>() + 2 * size_of::<usize>() + 128;
         let delivery = 1024
             + 36
             + 3 * 64

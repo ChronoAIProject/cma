@@ -2,8 +2,8 @@ use super::*;
 
 #[tokio::test]
 async fn retained_identity_checks_queued_session_frames_before_activation() {
-    use crate::hosted::acp::ingress::fixture::fixture;
-    use crate::hosted::update_relay::UpdateRelay;
+    use crate::hosted::live::acp::ingress::fixture::fixture;
+    use crate::hosted::live::update_relay::UpdateRelay;
     use serde_json::json;
 
     let f = fixture();
@@ -24,8 +24,8 @@ async fn retained_identity_checks_queued_session_frames_before_activation() {
 
 #[tokio::test]
 async fn retained_identity_does_not_classify_json_rpc_errors_as_session_frames() {
-    use crate::hosted::acp::ingress::fixture::fixture;
-    use crate::hosted::update_relay::UpdateRelay;
+    use crate::hosted::live::acp::ingress::fixture::fixture;
+    use crate::hosted::live::update_relay::UpdateRelay;
     use serde_json::json;
 
     let f = fixture();
@@ -43,8 +43,8 @@ async fn retained_identity_does_not_classify_json_rpc_errors_as_session_frames()
 
 #[tokio::test]
 async fn retained_identity_delivers_an_exact_match_after_activation() {
-    use crate::hosted::acp::ingress::fixture::fixture;
-    use crate::hosted::update_relay::UpdateRelay;
+    use crate::hosted::live::acp::ingress::fixture::fixture;
+    use crate::hosted::live::update_relay::UpdateRelay;
     use serde_json::json;
 
     let f = fixture();
@@ -73,8 +73,8 @@ async fn retained_identity_delivers_an_exact_match_after_activation() {
 
 #[tokio::test]
 async fn retained_identity_refusals_log_only_scoped_diagnostics() {
-    use crate::hosted::acp::ingress::fixture::fixture;
-    use crate::hosted::update_relay::UpdateRelay;
+    use crate::hosted::live::acp::ingress::fixture::fixture;
+    use crate::hosted::live::update_relay::UpdateRelay;
     use serde_json::json;
     use std::io;
     use tracing::instrument::WithSubscriber;
@@ -257,7 +257,7 @@ fn disabled_policy_uses_no_reservation_and_arithmetic_overflow_refuses() {
 
 #[test]
 fn one_maximal_retained_payload_keeps_its_full_storage_until_drop() {
-    let bytes = crate::hosted::acp::MAX_FRAME_BYTES;
+    let bytes = crate::hosted::live::acp::MAX_FRAME_BYTES;
     let budget = Arc::new(Semaphore::new(bytes + NODE_BYTES));
     let value = held(&budget, bytes).unwrap();
     assert_eq!(value.payload.capacity(), bytes);
@@ -268,8 +268,8 @@ fn one_maximal_retained_payload_keeps_its_full_storage_until_drop() {
 
 #[tokio::test]
 async fn foreign_metadata_gets_empty_receipts_without_observing_the_child_goal() {
-    use crate::hosted::acp::ingress::fixture::fixture;
-    use crate::hosted::update_relay::UpdateRelay;
+    use crate::hosted::live::acp::ingress::fixture::fixture;
+    use crate::hosted::live::update_relay::UpdateRelay;
     use sha2::{Digest, Sha256};
 
     for (queued, kind) in [
@@ -323,8 +323,8 @@ fn metadata_frame(session: &str, kind: &str) -> serde_json::Value {
 
 #[tokio::test]
 async fn foreign_metadata_requires_every_wire_and_notification_condition() {
-    use crate::hosted::acp::ingress::fixture::fixture;
-    use crate::hosted::update_relay::UpdateRelay;
+    use crate::hosted::live::acp::ingress::fixture::fixture;
+    use crate::hosted::live::update_relay::UpdateRelay;
     use serde_json::{json, Value};
 
     for change in [

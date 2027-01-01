@@ -1,5 +1,5 @@
 use super::*;
-use crate::hosted::HostedAccessToolBinding;
+use crate::hosted::live::HostedAccessToolBinding;
 
 pub(super) fn binding(retained: Option<&str>) -> HostedAccessToolBinding {
     let request = crate::AgentOpenRequest::new(

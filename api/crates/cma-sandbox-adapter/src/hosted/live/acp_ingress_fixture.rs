@@ -1,6 +1,6 @@
 use super::super::{Mutex, Shared};
 use super::*;
-use crate::hosted::{retained_json::JsonPools, update_relay::UpdateRelay};
+use crate::hosted::live::{retained_json::JsonPools, update_relay::UpdateRelay};
 use crate::ingress_budget::{AllocationPlan, IngressBudget, IngressClass, IngressOwnershipPolicy};
 use std::collections::HashMap;
 use std::sync::{
@@ -10,7 +10,7 @@ use std::sync::{
 
 type Writes = Arc<StdMutex<Vec<SharedOwned<Message>>>>;
 
-pub(in crate::hosted) struct SyntheticSocket(pub(in crate::hosted) Writes);
+pub(in crate::hosted::live) struct SyntheticSocket(pub(in crate::hosted::live) Writes);
 
 impl Stream for SyntheticSocket {
     type Item = Result<SharedOwned<Message>, crate::ingress_budget::AdmittedError>;
@@ -36,16 +36,16 @@ impl Sink<SharedOwned<Message>> for SyntheticSocket {
     }
 }
 
-pub(in crate::hosted) struct Fixture {
-    pub(in crate::hosted) bridge: super::super::Bridge,
-    pub(in crate::hosted) policy: IngressOwnershipPolicy,
-    pub(in crate::hosted) root: IngressBudget,
-    pub(in crate::hosted) stream: uuid::Uuid,
-    pub(in crate::hosted) acknowledgements: crate::runtime_output::AdmittedAckReceiver,
-    pub(in crate::hosted) writes: Writes,
+pub(in crate::hosted::live) struct Fixture {
+    pub(in crate::hosted::live) bridge: super::super::Bridge,
+    pub(in crate::hosted::live) policy: IngressOwnershipPolicy,
+    pub(in crate::hosted::live) root: IngressBudget,
+    pub(in crate::hosted::live) stream: uuid::Uuid,
+    pub(in crate::hosted::live) acknowledgements: crate::runtime_output::AdmittedAckReceiver,
+    pub(in crate::hosted::live) writes: Writes,
 }
 
-pub(in crate::hosted) fn fixture() -> Fixture {
+pub(in crate::hosted::live) fn fixture() -> Fixture {
     let root = IngressBudget::new(128 * 1024 * 1024);
     let plan = |bytes| AllocationPlan::new("bridge fixture", &[bytes]).unwrap();
     let bounds =
@@ -59,7 +59,7 @@ pub(in crate::hosted) fn fixture() -> Fixture {
     )
 }
 
-pub(in crate::hosted) fn attached_fixture(
+pub(in crate::hosted::live) fn attached_fixture(
     root: &IngressBudget,
     process: &IngressOwnershipPolicy,
 ) -> Fixture {
@@ -90,7 +90,7 @@ fn build(root: IngressBudget, policy: IngressOwnershipPolicy, pools: JsonPools) 
         shared_runtime_output: true,
         permission_state: Some(
             Mutex::new(
-                crate::hosted::permission_state::PermissionState::new(Some(data.clone())).unwrap(),
+                crate::hosted::live::permission_state::PermissionState::new(Some(data.clone())).unwrap(),
                 Some(&policy),
             )
             .unwrap(),
@@ -171,11 +171,11 @@ fn build(root: IngressBudget, policy: IngressOwnershipPolicy, pools: JsonPools) 
 }
 
 impl Fixture {
-    pub(in crate::hosted) async fn activate(&self) {
+    pub(in crate::hosted::live) async fn activate(&self) {
         self.activate_as("conversation").await;
     }
 
-    pub(in crate::hosted) async fn activate_as(&self, session: &str) {
+    pub(in crate::hosted::live) async fn activate_as(&self, session: &str) {
         let (relay, captured) = UpdateRelay::capture_admitted(&self.policy).unwrap();
         self.bridge
             .activate_session(session.into(), &relay)
@@ -185,7 +185,7 @@ impl Fixture {
         assert!(captured.take().unwrap().is_none());
     }
 
-    pub(in crate::hosted) fn retained(&self, value: &serde_json::Value, cursor: u64) -> Vec<u8> {
+    pub(in crate::hosted::live) fn retained(&self, value: &serde_json::Value, cursor: u64) -> Vec<u8> {
         let mut wire = self.stream.as_bytes().to_vec();
         wire.extend_from_slice(&cursor.to_be_bytes());
         wire.extend_from_slice(&serde_json::to_vec(value).unwrap());

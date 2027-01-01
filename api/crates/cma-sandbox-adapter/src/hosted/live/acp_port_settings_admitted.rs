@@ -3,7 +3,7 @@ use crate::ingress_budget::{
     AdmissionRefusal, AdmittedConversationSettingsSupport, AdmittedError, AdmittedOperation,
     AllocationPlan, IngressClass, IngressOwnershipPolicy,
 };
-use cma_sandbox_adapter::acp_evidence as rules;
+use crate::acp_evidence as rules;
 
 impl AdmittedConversationSettingsSupport for Bridge {
     fn belongs_to(&self, policy: &IngressOwnershipPolicy) -> bool {
@@ -39,7 +39,7 @@ impl AdmittedConversationSettingsSupport for Bridge {
             // once; its String allocation cannot exceed the accepted limit.
             AllocationPlan::checked(
                 "local context readiness query",
-                &[crate::hosted::acp_session_identity::MAX_BYTES],
+                &[crate::hosted::live::acp_session_identity::MAX_BYTES],
             )?,
             |_| async { Ok(self.context_readiness_session().await.is_some()) },
         )
@@ -76,7 +76,7 @@ impl Bridge {
             IngressClass::Data,
             AllocationPlan::checked(
                 "context receipt session copy",
-                &[crate::hosted::acp_session_identity::MAX_BYTES],
+                &[crate::hosted::live::acp_session_identity::MAX_BYTES],
             )?,
             move |scope| async move {
                 let policy = owned_policy;
@@ -101,7 +101,7 @@ impl Bridge {
                     .await
                     .as_ref()
                     .map(|goal| goal.is_safe_for(session));
-                if !cma_sandbox_adapter::acp_settings_admitted::goal_safe(
+                if !crate::acp_settings_admitted::goal_safe(
                     observed,
                     transport,
                     async || {

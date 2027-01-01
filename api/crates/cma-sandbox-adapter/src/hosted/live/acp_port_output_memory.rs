@@ -13,17 +13,17 @@ use crate::{AdapterError, ConversationUpdate};
 mod retained_output_identity;
 use retained_output_identity::{session_id_refusal, SessionIdCheck};
 
-use cma_sandbox_adapter::retained_metadata_receipt;
+use crate::retained_metadata_receipt;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(in crate::hosted) struct OutputCapability {
+pub(in crate::hosted::live) struct OutputCapability {
     version: u32,
     stream_id: uuid::Uuid,
 }
 
 impl OutputCapability {
-    pub(in crate::hosted) fn validate(self) -> crate::Result<uuid::Uuid> {
+    pub(in crate::hosted::live) fn validate(self) -> crate::Result<uuid::Uuid> {
         if self.version != 1 || self.stream_id.is_nil() {
             return Err(AdapterError::Rejected(text(
                 "unsupported runtime output acknowledgement",
@@ -33,20 +33,20 @@ impl OutputCapability {
     }
 }
 
-pub(in crate::hosted) struct HeldOutput {
-    pub(in crate::hosted) cursor: u64,
-    pub(in crate::hosted) payload: Vec<u8>,
-    pub(in crate::hosted) decoded: Option<crate::hosted::retained_json::JsonFrame>,
+pub(in crate::hosted::live) struct HeldOutput {
+    pub(in crate::hosted::live) cursor: u64,
+    pub(in crate::hosted::live) payload: Vec<u8>,
+    pub(in crate::hosted::live) decoded: Option<crate::hosted::live::retained_json::JsonFrame>,
     /// Bootstrap RPCs must run now; their domain effect still owns this cursor.
-    pub(in crate::hosted) prepared: Option<Option<ConversationUpdate>>,
-    pub(in crate::hosted) sign_in: Option<crate::hosted::sign_in_retention::Admission>,
-    pub(in crate::hosted) observation: Option<crate::RuntimeOutputUpdate>,
+    pub(in crate::hosted::live) prepared: Option<Option<ConversationUpdate>>,
+    pub(in crate::hosted::live) sign_in: Option<crate::hosted::live::sign_in_retention::Admission>,
+    pub(in crate::hosted::live) observation: Option<crate::RuntimeOutputUpdate>,
     // Last field: release only after the payload and queued node are gone.
-    pub(in crate::hosted) _storage: Option<IngressReservation>,
+    pub(in crate::hosted::live) _storage: Option<IngressReservation>,
 }
 
 impl HeldOutput {
-    pub(in crate::hosted) fn frame(&self) -> Option<std::borrow::Cow<'_, serde_json::Value>> {
+    pub(in crate::hosted::live) fn frame(&self) -> Option<std::borrow::Cow<'_, serde_json::Value>> {
         match &self.decoded {
             Some(frame) => Some(std::borrow::Cow::Borrowed(frame)),
             None => serde_json::from_slice(&self.payload)
@@ -56,7 +56,7 @@ impl HeldOutput {
     }
 
     // formal: core — Project the JSON ID and report the proved refusal or empty receipt. | session_id_refusal, allows_empty_receipt
-    pub(in crate::hosted) fn skip_foreign_metadata(
+    pub(in crate::hosted::live) fn skip_foreign_metadata(
         &self,
         session: &str,
         boot_equal: Option<bool>,
@@ -170,7 +170,7 @@ fn capacity() -> AdapterError {
     AdapterError::AtCapacity("retained raw output storage capacity exhausted".into())
 }
 
-pub(super) type OutputQueue = cma_sandbox_adapter::acp_output_memory::OutputQueue<HeldOutput>;
+pub(super) type OutputQueue = crate::acp_output_memory::OutputQueue<HeldOutput>;
 
 #[cfg(test)]
 #[path = "acp_output_memory_tests.rs"]

@@ -158,7 +158,7 @@ async fn raw_copy_stays_reserved_during_bounded_delivery_and_releases_on_cancell
     let (opened, _server, _received) = open_with_permissions(true, true).await;
     let pool = budget(&opened, 8192, false).await;
     let (out, mut received) = mpsc::channel(1);
-    let (relay, task) = crate::hosted::update_relay::spawn(out, true);
+    let (relay, task) = crate::hosted::live::update_relay::spawn(out, true);
     // Fill ingress without yielding to its task on this current-thread runtime.
     for frames in 0..32 {
         relay.send(ConversationUpdate::Lost { frames }).await;

@@ -2,7 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn provider_relay_confirmation_follows_same_session_reload_and_settings_acknowledgements() {
-    use crate::hosted::{HostedProviderToolBinding, HostedProviderToolSource};
+    use crate::hosted::live::{HostedProviderToolBinding, HostedProviderToolSource};
     use std::sync::atomic::{AtomicUsize, Ordering};
     struct Source {
         old: HostedProviderToolBinding,
@@ -62,7 +62,7 @@ async fn provider_relay_confirmation_follows_same_session_reload_and_settings_ac
         confirmed: AtomicUsize::new(0),
     });
     let unchanged_tool = serde_json::json!({"name":"owner_tool","type":"http","url":"https://owner.example/mcp","headers":[]});
-    let (context, files) = crate::hosted::managed_context::writer_tests::binding_with_tools(
+    let (context, files) = crate::hosted::live::managed_context::writer_tests::binding_with_tools(
         0,
         vec![old.acp_server(), unchanged_tool.clone()],
     );

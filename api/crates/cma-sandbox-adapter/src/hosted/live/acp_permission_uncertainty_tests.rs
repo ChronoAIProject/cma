@@ -179,7 +179,7 @@ async fn cancelled_send_keeps_selected_answer_for_retry() {
 #[tokio::test]
 async fn durable_locator_restores_bounded_state_and_wrong_session_is_refused() {
     let (opened, mut server, _, _received) = open(true).await;
-    let locator = crate::hosted::acp_inbound::permission_locator(
+    let locator = crate::hosted::live::acp_inbound::permission_locator(
         "conversation-1",
         &serde_json::json!(41),
         &[PermissionOption::new(
@@ -188,7 +188,7 @@ async fn durable_locator_restores_bounded_state_and_wrong_session_is_refused() {
             PermissionOptionKind::AllowOnce,
         )],
     );
-    let id = crate::hosted::acp_inbound::permission_id(&locator);
+    let id = crate::hosted::live::acp_inbound::permission_id(&locator);
     assert!(matches!(
         opened
             .bridge

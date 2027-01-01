@@ -2,7 +2,7 @@ use super::super::tests::{receive_json, settings, socket_pair, stop};
 use super::super::LANE_RETAINED_OUTPUT;
 use super::budget_tests::{open_with_json, open_with_permissions, retained};
 use super::*;
-use crate::hosted::retained_json::JsonPools;
+use crate::hosted::live::retained_json::JsonPools;
 use crate::ConversationInput;
 use futures_util::StreamExt as _;
 use std::time::Duration;
@@ -38,7 +38,7 @@ async fn reply_outlives_raw_capture_and_receipt_then_releases_on_last_consumer()
         .unwrap();
     let receipt = effects.try_recv().unwrap();
     let frame = waiting.await.unwrap();
-    let result = crate::hosted::acp::rpc_result("example", frame).unwrap();
+    let result = crate::hosted::live::acp::rpc_result("example", frame).unwrap();
     assert_eq!(result["answer"], 42);
     let held = pools.available();
     assert!(held.0 < 1024 * 1024);

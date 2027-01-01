@@ -1,5 +1,5 @@
 use super::tests::fixture;
-use crate::hosted::update_relay::UpdateRelay;
+use crate::hosted::live::update_relay::UpdateRelay;
 use crate::ingress_budget::{AllocationPlan, IngressClass};
 use crate::{ConversationUpdate, PermissionDecision};
 use serde_json::json;
@@ -79,7 +79,7 @@ async fn selected_permission_survives_data_pressure_and_replay_table_overflow() 
         .remember(&format!("{:064x}", 1), &json!("request"), &options, false)
         .unwrap();
     entry.select(PermissionDecision::Allow);
-    for index in 2..=crate::hosted::permission_state::MAX_ENTRIES {
+    for index in 2..=crate::hosted::live::permission_state::MAX_ENTRIES {
         state
             .lock()
             .await
@@ -274,7 +274,7 @@ async fn permission_capacity_refusal_progresses_after_data_fills_without_accepti
         crate::PermissionOptionKind::AllowOnce,
     )];
     let state = fixture.bridge.permission_state.as_ref().unwrap();
-    for index in 0..crate::hosted::permission_state::MAX_ENTRIES {
+    for index in 0..crate::hosted::live::permission_state::MAX_ENTRIES {
         state
             .lock()
             .await
@@ -339,7 +339,7 @@ async fn permission_capacity_refusal_progresses_after_data_fills_without_accepti
 }
 #[tokio::test]
 async fn completion_receipt_keeps_typed_storage_after_rpc_json_drops() {
-    use crate::hosted::acp_open_completion::HostedOpenCompletionProtocol;
+    use crate::hosted::live::acp_open_completion::HostedOpenCompletionProtocol;
     for valid in [true, false] {
         let fixture = fixture();
         let before = fixture.root.available_bytes();

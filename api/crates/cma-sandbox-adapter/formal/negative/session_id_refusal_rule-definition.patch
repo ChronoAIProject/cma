@@ -1,0 +1,7 @@
+--- a/src/hosted/live/retained_output_identity_spec.rs
++++ b/src/hosted/live/retained_output_identity_spec.rs
+@@ -6,3 +6,3 @@
+     &&& (result is None) == (matches!(id, SessionIdCheck::String { matches_session: true }))
+-    &&& (id is Missing) == (result is Some && result->Some_0@ == "missing"@)
++    &&& (id is Missing) ==> (result is Some && result->Some_0@ != ""@)
+     &&& (id is NonString) == (result is Some && result->Some_0@ == "not_string"@)

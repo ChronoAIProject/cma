@@ -1,12 +1,12 @@
 //! Resume a durable thread without sending its transcript back into the opening socket.
 use super::{AdapterError, Bridge, CurrentOpen, CALL_DEADLINE, RETAINED_HISTORY_IDLE_DEADLINE};
-use crate::hosted::acp::rpc_result;
-use crate::hosted::acp_open_completion::{
+use crate::hosted::live::acp::rpc_result;
+use crate::hosted::live::acp_open_completion::{
     binding_digest_with_policy, HostedOpenCompletionProtocol, RetainedCompletion,
 };
-use crate::hosted::acp_settings::confirm_mode_ack;
+use crate::hosted::live::acp_settings::confirm_mode_ack;
 use crate::ingress_budget::diagnostic::text;
-use cma_sandbox_adapter::acp_evidence as rules;
+use crate::acp_evidence as rules;
 use serde_json::{json, Value};
 
 pub(super) fn supports_resume(hello: &Value) -> bool {
@@ -24,7 +24,7 @@ impl Bridge {
         resume: bool,
     ) -> crate::Result<()> {
         let params = || json!({"sessionId":session, "cwd":cwd, "mcpServers":servers});
-        cma_sandbox_adapter::acp_retained_resume::restore(
+        crate::acp_retained_resume::restore(
             session,
             resume,
             || self.call_frame_within("session/resume", params(), RETAINED_HISTORY_IDLE_DEADLINE),
@@ -69,8 +69,8 @@ impl Bridge {
         }
     }
 
-    // formal: blocked — Require a positive runtime acknowledgement for the exact mode. | Serde JSON and Tokio ACP transport | Check the exact missing-session reply before reading current open, restoring an idle session and awaiting the mode acknowledgement. | hosted::acp::tests::open_completion_tests::retained_resume::interrupted_initialize_restores_only_the_exact_missing_idle_session_once
-    pub(in crate::hosted) async fn restore_mode(
+    // formal: blocked — Require a positive runtime acknowledgement for the exact mode. | Serde JSON and Tokio ACP transport | Check the exact missing-session reply before reading current open, restoring an idle session and awaiting the mode acknowledgement. | hosted::live::acp::tests::open_completion_tests::retained_resume::interrupted_initialize_restores_only_the_exact_missing_idle_session_once
+    pub(in crate::hosted::live) async fn restore_mode(
         &self,
         session: &str,
         mode: &str,

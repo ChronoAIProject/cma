@@ -1,5 +1,5 @@
 use super::*;
-use crate::hosted::startup_timing::tests::Capture;
+use crate::hosted::live::startup_timing::tests::Capture;
 use tracing::instrument::WithSubscriber;
 
 #[derive(Clone, Copy)]

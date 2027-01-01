@@ -13,7 +13,7 @@ mod retained;
 use super::acp_open_completion::CurrentOpen;
 use errors::{protected_setup_failure, unconfirmed_setup, validate_settings};
 
-use cma_sandbox_adapter::acp_handshake::{self as native, Greeting};
+use crate::acp_handshake::{self as native, Greeting};
 
 impl Bridge {
     pub(super) async fn handshake(
@@ -39,7 +39,7 @@ impl Bridge {
             })
     }
 
-    // formal: blocked — Drive the original ACP session setup after the settings gate. | Async ACP channel and ingress reservation | Restore the selected mode immediately when applicable. Defer retained permission for pinned prompts and defer settings on the existing recovery path. | hosted::acp::tests::startup_timing_tests::actual_handshakes_attribute_all_session_branches_without_extra_calls
+    // formal: blocked — Drive the original ACP session setup after the settings gate. | Async ACP channel and ingress reservation | Restore the selected mode immediately when applicable. Defer retained permission for pinned prompts and defer settings on the existing recovery path. | hosted::live::acp::tests::startup_timing_tests::actual_handshakes_attribute_all_session_branches_without_extra_calls
     async fn handshake_inner(
         &self,
         resume: Option<String>,

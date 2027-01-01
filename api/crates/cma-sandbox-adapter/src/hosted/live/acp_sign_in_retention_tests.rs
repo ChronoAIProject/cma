@@ -1,7 +1,7 @@
 use super::super::tests::{receive_json, stop};
 use super::budget_tests::{open_with_json, retained};
 use super::*;
-use crate::hosted::retained_json::JsonPools;
+use crate::hosted::live::retained_json::JsonPools;
 use futures_util::StreamExt as _;
 use std::time::Duration;
 
@@ -130,7 +130,7 @@ async fn cancelled_delivery_releases_the_notice_without_durable_ack() {
     let (opened, mut server, _received) = open_with_json(true, true, true).await;
     let pool = configure(&opened.bridge, false).await;
     let (output, _receiver) = mpsc::channel(1);
-    let (relay, relay_task) = crate::hosted::update_relay::spawn(output, true);
+    let (relay, relay_task) = crate::hosted::live::update_relay::spawn(output, true);
     // One output slot, one relay in-flight value and 32 relay queue slots.
     for _ in 0..34 {
         relay.send(ConversationUpdate::Lost { frames: 1 }).await;

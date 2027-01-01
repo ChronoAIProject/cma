@@ -67,7 +67,7 @@ fn maximal(kind: &str) -> Value {
     }
     let encoded = serde_json::to_vec(&frame).unwrap();
     assert_eq!(encoded.len(), 4 * 1024 * 1024);
-    crate::hosted::output_json_budget::inspect(&encoded).unwrap();
+    crate::hosted::live::output_json_budget::inspect(&encoded).unwrap();
     frame
 }
 

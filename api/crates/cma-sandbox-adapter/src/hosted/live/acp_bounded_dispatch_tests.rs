@@ -1,7 +1,7 @@
 use super::*;
-use crate::hosted::permission_state::MAX_OPTION_BYTES;
-use crate::hosted::process_ingress_test_support::{process_budget_lock, wait_for_process_budget};
-use crate::hosted::update_relay::UpdateRelay;
+use crate::hosted::live::permission_state::MAX_OPTION_BYTES;
+use crate::hosted::live::process_ingress_test_support::{process_budget_lock, wait_for_process_budget};
+use crate::hosted::live::update_relay::UpdateRelay;
 use crate::ingress_budget::IngressBudget;
 
 fn stream() -> uuid::Uuid {

@@ -8,10 +8,10 @@ use serde_json::{json, Value};
 use super::acp::Bridge;
 use crate::AdapterError;
 #[cfg(test)]
-use cma_sandbox_adapter::acp_open_completion::uuid4;
-pub(super) use cma_sandbox_adapter::acp_open_completion::CurrentOpen;
-pub use cma_sandbox_adapter::acp_open_completion::HostedOpenCompletionProtocol;
-use cma_sandbox_adapter::acp_open_completion::{self as native, CompletionReceipt, CurrentOpens};
+use crate::acp_open_completion::uuid4;
+pub(super) use crate::acp_open_completion::CurrentOpen;
+pub use crate::acp_open_completion::HostedOpenCompletionProtocol;
+use crate::acp_open_completion::{self as native, CompletionReceipt, CurrentOpens};
 
 pub(super) enum RetainedCompletion {
     Legacy(CompletionReceipt),
@@ -112,7 +112,7 @@ impl Bridge {
                 Duration::from_secs(3),
             )
             .await?;
-        if cma_sandbox_adapter::acp_evidence::retained_restore(
+        if crate::acp_evidence::retained_restore(
             support.pointer("/error/code").and_then(Value::as_i64),
         ) {
             return Ok(CurrentOpen::Legacy);

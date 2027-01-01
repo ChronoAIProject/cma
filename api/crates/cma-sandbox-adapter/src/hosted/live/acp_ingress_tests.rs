@@ -1,7 +1,7 @@
 use super::fixture::SyntheticSocket;
 pub(super) use super::fixture::{fixture, Fixture};
 use super::*;
-use crate::hosted::update_relay::UpdateRelay;
+use crate::hosted::live::update_relay::UpdateRelay;
 use crate::ingress_budget::{AllocationPlan, IngressClass};
 use crate::ConversationUpdate;
 use serde_json::json;

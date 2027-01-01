@@ -1,5 +1,5 @@
 use super::*;
-use crate::hosted::permission_state::{MAX_ENTRIES, MAX_OPTION_BYTES};
+use crate::hosted::live::permission_state::{MAX_ENTRIES, MAX_OPTION_BYTES};
 
 #[path = "acp_permission_uncertainty_tests.rs"]
 mod uncertainty;

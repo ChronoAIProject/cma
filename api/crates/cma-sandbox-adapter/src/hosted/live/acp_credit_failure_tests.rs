@@ -1,7 +1,7 @@
 use super::acp_provider_failure::classify_credit as classify;
-use cma_sandbox_adapter::acp_credit_failure::RECOVERY;
-use crate::hosted::acp::Outcome;
-use crate::hosted::acp_turn::{scoped_turn_outcome, turn_outcome};
+use crate::acp_credit_failure::RECOVERY;
+use crate::hosted::live::acp::Outcome;
+use crate::hosted::live::acp_turn::{scoped_turn_outcome, turn_outcome};
 use crate::{ConversationUpdate, PromptIdentity};
 use serde_json::json;
 

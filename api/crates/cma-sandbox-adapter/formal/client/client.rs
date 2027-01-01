@@ -534,6 +534,7 @@ mod native_metrics;
 mod pod_policy;
 
 mod retained_metadata_receipt;
+mod retained_output_identity;
 mod runtime_stream_receiver;
 mod runtime_stream;
 mod resume_affinity;

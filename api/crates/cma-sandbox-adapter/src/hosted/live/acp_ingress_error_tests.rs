@@ -1,5 +1,5 @@
 use super::tests::fixture;
-use crate::hosted::update_relay::UpdateRelay;
+use crate::hosted::live::update_relay::UpdateRelay;
 use crate::ingress_budget::{
     sizing, AdmittedConversationSendOutcome, AllocationPlan, IngressClass, IngressWorkScope,
 };

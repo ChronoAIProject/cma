@@ -1,6 +1,6 @@
 use super::recovery_tests::{next_request, reply};
 use super::tests::fixture;
-use crate::hosted::managed_context::writer_tests::owned_binding_with_tools;
+use crate::hosted::live::managed_context::writer_tests::owned_binding_with_tools;
 use crate::ingress_budget::{AllocationPlan, IngressClass};
 use crate::{PermissionLevel, ReasoningEffort};
 use serde_json::json;

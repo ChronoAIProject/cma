@@ -1,5 +1,5 @@
 use super::*;
-use crate::hosted::HostedChannelToolBinding;
+use crate::hosted::live::HostedChannelToolBinding;
 
 pub(super) fn binding(retained: Option<&str>) -> HostedChannelToolBinding {
     let request = crate::AgentOpenRequest::new(

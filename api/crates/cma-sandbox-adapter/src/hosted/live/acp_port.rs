@@ -1,5 +1,5 @@
 use crate::ingress_budget::diagnostic::text;
-use cma_sandbox_adapter::acp_evidence as rules;
+use crate::acp_evidence as rules;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -22,7 +22,7 @@ pub(super) use crate::conversation_channel::RETAINED_HISTORY_IDLE_DEADLINE;
 pub(super) const SIGN_IN_DEADLINE: Duration = Duration::from_secs(16 * 60);
 const DECLARATION_DEADLINE: Duration = Duration::from_secs(10);
 const INPUT_BUFFER: usize = 1;
-pub(super) use cma_sandbox_adapter::hosted_acp_write_policy::{LANE_CONVERSATION, MAX_FRAME_BYTES};
+pub(super) use crate::hosted_acp_write_policy::{LANE_CONVERSATION, MAX_FRAME_BYTES};
 pub(super) const LANE_CONVERSATION_GAP: u8 = 0x03;
 const LANE_RETAINED_OUTPUT: u8 = 0x04;
 const LANE_OUTPUT_ACK: u8 = 0x05;
@@ -46,7 +46,7 @@ type Sink = ingress::BridgeSink;
 type Pending = Shared<Mutex<ingress::identity::PendingCalls>>;
 
 pub(super) mod shared {
-    pub(in crate::hosted) use cma_sandbox_adapter::acp_shared_binding::Shared;
+    pub(in crate::hosted::live) use crate::acp_shared_binding::Shared;
     #[cfg(test)]
     use crate::ingress_budget::{AdmissionRefusal, AllocationPlan, IngressClass, IngressOwnershipPolicy};
     #[cfg(test)]
@@ -59,7 +59,7 @@ pub(super) mod shared {
 use shared::Shared;
 
 mod mutex {
-    pub(super) use cma_sandbox_adapter::acp_mutex_binding::BridgeMutex;
+    pub(super) use crate::acp_mutex_binding::BridgeMutex;
     #[cfg(test)]
     use crate::ingress_budget::{AdmissionRefusal, AllocationPlan, IngressClass, IngressOwnershipPolicy};
     #[cfg(test)]
@@ -74,9 +74,9 @@ mod declaration;
 use declaration::validate_ready;
 
 #[path = "acp_ingress_caller.rs"]
-pub(in crate::hosted) mod ingress;
+pub(in crate::hosted::live) mod ingress;
 
-use cma_sandbox_adapter::acp_watch_binding as progress;
+use crate::acp_watch_binding as progress;
 
 #[path = "acp_port_settings_admitted.rs"]
 mod admitted_settings;
@@ -112,8 +112,8 @@ pub(super) struct Blocked {
     pub(super) owns_prompt_waiter: bool,
 }
 
-use cma_sandbox_adapter::acp::Delivery;
-type ConversationState = cma_sandbox_adapter::acp::ConversationState<
+use crate::acp::Delivery;
+type ConversationState = crate::acp::ConversationState<
     ConversationUpdate,
     crate::PermissionLevel,
     crate::ingress_budget::ReservationBundle,
@@ -177,12 +177,12 @@ impl<B: std::ops::Deref<Target = Bridge>> Drop for OpeningTasks<B> {
 }
 
 impl Bridge {
-    // formal: blocked — Update the deferred permission held by the live conversation. | Tokio Mutex | Store the original optional permission under the conversation lock. | hosted::acp::tests::backpressure_tests::retained_rejoin_tests::next_prompt_after_pinned_rejoin_requires_the_confirmed_permission
+    // formal: blocked — Update the deferred permission held by the live conversation. | Tokio Mutex | Store the original optional permission under the conversation lock. | hosted::live::acp::tests::backpressure_tests::retained_rejoin_tests::next_prompt_after_pinned_rejoin_requires_the_confirmed_permission
     pub(super) async fn defer_attach_permission(&self, permission: Option<crate::PermissionLevel>) {
         self.conversation.lock().await.deferred_permission = permission;
     }
 
-    // formal: blocked — Read the deferred permission held by the live conversation. | Tokio Mutex | Return the original optional permission under the conversation lock. | hosted::acp::tests::backpressure_tests::retained_rejoin_tests::next_prompt_after_pinned_rejoin_requires_the_confirmed_permission
+    // formal: blocked — Read the deferred permission held by the live conversation. | Tokio Mutex | Return the original optional permission under the conversation lock. | hosted::live::acp::tests::backpressure_tests::retained_rejoin_tests::next_prompt_after_pinned_rejoin_requires_the_confirmed_permission
     pub(super) async fn deferred_attach_permission(&self) -> Option<crate::PermissionLevel> {
         self.conversation.lock().await.deferred_permission
     }
@@ -390,9 +390,9 @@ mod write;
 pub(super) mod tests;
 
 impl Bridge {
-    // formal: blocked — Read the captured authority and map its checked write admission. | TransportAuthority observation and cross-crate Adapter | Call hosted::acp_ownership_policy::captured_acp_owner_allows_write on the original observation. | hosted::acp::tests::captured_owner_notification_reaches_the_bridge
+    // formal: blocked — Read the captured authority and map its checked write admission. | TransportAuthority observation and cross-crate Adapter | Call hosted::acp_ownership_policy::captured_acp_owner_allows_write on the original observation. | hosted::live::acp::tests::captured_owner_notification_reaches_the_bridge
     pub(super) async fn check_owner(&self) -> crate::Result<()> {
-        if cma_sandbox_adapter::acp_ownership::captured_acp_owner_allows_write(
+        if crate::acp_ownership::captured_acp_owner_allows_write(
             self.authority
                 .as_ref()
                 .map(|authority| authority.is_current()),
@@ -403,15 +403,15 @@ impl Bridge {
         }
     }
 
-    // formal: blocked — Await the original captured authority's revocation notification. | TransportAuthority future and cross-crate Adapter | Forward the original optional notification to captured_owner_revoked. | hosted::acp::tests::captured_owner_notification_reaches_the_bridge
+    // formal: blocked — Await the original captured authority's revocation notification. | TransportAuthority future and cross-crate Adapter | Forward the original optional notification to captured_owner_revoked. | hosted::live::acp::tests::captured_owner_notification_reaches_the_bridge
     pub(super) async fn owner_revoked(&self) {
-        cma_sandbox_adapter::acp_ownership::captured_owner_revoked(
+        crate::acp_ownership::captured_owner_revoked(
             self.authority.as_ref().map(|authority| authority.revoked()),
         )
         .await;
     }
 
-    // formal: blocked — Queue the original socket write under the captured owner. | Mutex and socket sink | Recheck captured_acp_owner_allows_write after locking the sink, then delegate to complete_captured_owner_write. | hosted::acp::tests::captured_owner_notification_reaches_the_bridge
+    // formal: blocked — Queue the original socket write under the captured owner. | Mutex and socket sink | Recheck captured_acp_owner_allows_write after locking the sink, then delegate to complete_captured_owner_write. | hosted::live::acp::tests::captured_owner_notification_reaches_the_bridge
     pub(super) async fn write_owned(&self, message: Message) -> crate::Result<()> {
         let write = async {
             let mut sink = self.sink.lock().await;
@@ -421,7 +421,7 @@ impl Bridge {
                 .await
                 .map_err(|_| AdapterError::Unavailable(text("conversation write failed")))
         };
-        cma_sandbox_adapter::acp_ownership::complete_captured_owner_write(
+        crate::acp_ownership::complete_captured_owner_write(
             self.authority.as_ref().map(|authority| authority.revoked()),
             write,
             || AdapterError::Rejected(text("conversation owner expired")),

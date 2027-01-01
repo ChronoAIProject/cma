@@ -1,7 +1,7 @@
 #[tokio::test]
 async fn independent_legacy_flags_preserve_rpc_errors_receipts_and_ack_order() {
     use super::super::{tests as legacy, Bridge};
-    use crate::hosted::process_ingress_test_support::{
+    use crate::hosted::live::process_ingress_test_support::{
         process_budget_lock, wait_for_process_budget,
     };
     use futures_util::{SinkExt, StreamExt};

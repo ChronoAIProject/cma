@@ -1,5 +1,5 @@
 use super::*;
-use crate::hosted::{HostedProviderToolBinding, HostedToolOpenReceipt};
+use crate::hosted::live::{HostedProviderToolBinding, HostedToolOpenReceipt};
 
 pub(super) fn binding(retained: Option<(&str, &str)>, observed: bool) -> HostedProviderToolBinding {
     let request = crate::AgentOpenRequest::new(

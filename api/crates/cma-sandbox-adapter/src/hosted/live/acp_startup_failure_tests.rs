@@ -42,7 +42,7 @@ async fn lost_new_session_identity_requires_explicit_recovery_instead_of_claimin
         });
         let mut config = settings(None, false);
         config.access_tool = Some(access_tool_tests::binding(None));
-        config.open_completion = Some(crate::hosted::HostedOpenCompletionProtocol::V1);
+        config.open_completion = Some(crate::hosted::live::HostedOpenCompletionProtocol::V1);
         let (updates, _receiver) = mpsc::channel(8);
         let result = Bridge::open(
             client,
