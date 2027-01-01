@@ -1,13 +1,13 @@
 use cma_operation_runner::fenced_timeout::image_recovery::ImageRecoveryFailure;
-use cma_operation_runner::receiver::worker_lease_acquisition;
 use layer2_core::agent_ownership::WorkScope;
 
 use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandboxClaim};
 use cma_sandbox_ops::worker::receiver_acquisition::{
-    acquire_receiver_grant, acquire_worker_lease, confirm_receiver_dispatch,
+    acquire_observed_worker_lease, acquire_receiver_grant, confirm_receiver_dispatch,
     current_provider_window, prepare_receiver_rollback, qualify_placed_receiver,
     read_provider_entry, read_receiver_acquisition, reclaim_receiver, select_receiver_dispatch,
     settle_displaced_receiver, ProviderEntryPorts, ReceiverGrantPorts, ReceiverProviderEntry,
+    WorkerLeasePorts,
 };
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     receiver_qualification_displaced, OperationGrantRenewal, ReceiverDispatchSource,
@@ -79,7 +79,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         .await;
     }
 
-    // formal: blocked — Read and write the admitted claim using the original phase and routing handles. | MongoSandboxStore and DispatchRouting | read_receiver_acquisition, worker_lease_acquisition, receiver_qualification_displaced | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::mixed_version_pause_rollback
+    // formal: blocked — Read and write the admitted claim using the original phase and routing handles. | MongoSandboxStore and DispatchRouting | read_receiver_acquisition, acquire_observed_worker_lease, receiver_qualification_displaced | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::mixed_version_pause_rollback
     pub(in crate::sandbox::worker::scheduling) async fn claim_operation(
         &self,
         routing: &DispatchRouting,
@@ -100,41 +100,34 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
             return Ok(None);
         };
         let status = persisted_sandbox_status(incumbent.lease.op_kind)?.as_str();
-        let phases = self.store.sandbox_phases(status);
-        let acquisition = worker_lease_acquisition(
-            &incumbent.lease,
-            incumbent.owner_epoch,
-            scope.member_instance_id,
-            clock.0,
-            placement_accepts(routing, candidate),
-            i64::try_from(layer3_adapter::owner_protocol::SANDBOX_RECEIVER_LEASE_MS + 1_000)
-                .unwrap_or(2_000),
-        );
-        let phases = &phases;
+        let phases = &self.store.sandbox_phases(status);
         let member = scope.member_instance_id;
-        let Some((mut claim, initial_clock)) = acquire_worker_lease(
-            acquisition,
+        let Some((mut claim, initial_clock)) = acquire_observed_worker_lease(
             incumbent,
             clock,
-            |incumbent| async move {
-                self.handle_displaced_claim(routing, &incumbent, candidate)
-                    .await;
-            },
-            |incumbent: OperationContext, epoch, source| async move {
-                reclaim_receiver(
-                    source,
-                    phases.claim_expired_operation(&incumbent, member, epoch),
-                    phases.claim_unclaimed_operation(&incumbent, member, epoch),
-                    phases.is_member_terminated(&incumbent.lease.owner_member),
-                    phases.claim_terminated_owner_operation(&incumbent, member, epoch),
-                )
-                .await
-            },
-            |incumbent| async move {
-                phases
-                    .renew_owned_operation_lease(&incumbent)
+            member,
+            || placement_accepts(routing, candidate),
+            WorkerLeasePorts {
+                release: |incumbent| async move {
+                    self.handle_displaced_claim(routing, &incumbent, candidate)
+                        .await;
+                },
+                reclaim: |incumbent: OperationContext, epoch, source| async move {
+                    reclaim_receiver(
+                        source,
+                        phases.claim_expired_operation(&incumbent, member, epoch),
+                        phases.claim_unclaimed_operation(&incumbent, member, epoch),
+                        phases.is_member_terminated(&incumbent.lease.owner_member),
+                        phases.claim_terminated_owner_operation(&incumbent, member, epoch),
+                    )
                     .await
-                    .map(Into::into)
+                },
+                renew: |incumbent| async move {
+                    phases
+                        .renew_owned_operation_lease(&incumbent)
+                        .await
+                        .map(Into::into)
+                },
             },
             SandboxStoreError::InvalidTransaction("receiver owner epoch is exhausted"),
         )

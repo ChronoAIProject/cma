@@ -65,6 +65,105 @@ fn context(lease: ActiveOpLease, epoch: u64) -> OperationContext {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn worker_lease_plans_from_the_admitted_claim_and_clock() {
+    use cma_operation_runner::receiver::WorkerReclaim;
+    use cma_sandbox_ops::worker::{
+        receiver_acquisition::{acquire_observed_worker_lease, WorkerLeasePorts},
+        receiver_acquisition_rules::OperationGrantRenewal,
+    };
+    use std::{cell::RefCell, future::ready};
+    use tokio::time::Instant;
+
+    let sample = (100, Instant::now());
+    let cases = [
+        (
+            2_100,
+            7,
+            "member-one",
+            true,
+            Some((7, true)),
+            &["placement"][..],
+        ),
+        (
+            2_099,
+            7,
+            "member-one",
+            true,
+            Some((7, false)),
+            &["placement", "renew"][..],
+        ),
+        (
+            2_100,
+            7,
+            "member-one",
+            false,
+            None,
+            &["placement", "release"][..],
+        ),
+        (2_100, 7, "member-two", false, None, &["placement"][..]),
+        (
+            100,
+            7,
+            "member-two",
+            true,
+            Some((8, false)),
+            &["placement", "reclaim"][..],
+        ),
+        (100, u64::MAX, "member-two", true, None, &["placement"][..]),
+    ];
+    for (expiry, epoch, member, placed, expected, order) in cases {
+        let original = context(lease(None, expiry), epoch);
+        let calls = RefCell::new(Vec::new());
+        let result = acquire_observed_worker_lease(
+            original.clone(),
+            sample,
+            member,
+            || {
+                calls.borrow_mut().push("placement");
+                placed
+            },
+            WorkerLeasePorts {
+                release: |claim: OperationContext| {
+                    assert_eq!(claim, original);
+                    calls.borrow_mut().push("release");
+                    ready(())
+                },
+                reclaim: |mut claim: OperationContext, next_epoch, source| {
+                    assert_eq!(claim, original);
+                    assert_eq!(next_epoch, 8);
+                    assert!(matches!(source, WorkerReclaim::Expired));
+                    calls.borrow_mut().push("reclaim");
+                    claim.owner_epoch = 8;
+                    ready(Ok(Some(claim)))
+                },
+                renew: |claim: OperationContext| {
+                    assert_eq!(claim, original);
+                    calls.borrow_mut().push("renew");
+                    ready(Ok(OperationGrantRenewal::AtDeadline))
+                },
+            },
+            "owner epoch exhausted",
+        )
+        .await;
+        if epoch == u64::MAX {
+            assert!(matches!(result, Err("owner epoch exhausted")));
+        } else {
+            match (result.unwrap(), expected) {
+                (Some((claim, clock)), Some((owner_epoch, keep_sample))) => {
+                    let mut expected_claim = original;
+                    expected_claim.owner_epoch = owner_epoch;
+                    assert_eq!(claim, expected_claim);
+                    assert_eq!(clock, keep_sample.then_some(sample));
+                }
+                (None, None) => {}
+                other => panic!("unexpected lease result: {other:?}"),
+            }
+        }
+        assert_eq!(calls.into_inner(), order);
+    }
+}
+
 #[test]
 fn provider_placement_checks_custody_before_the_router() {
     use cma_operation_runner::receiver::ReceiverResource;

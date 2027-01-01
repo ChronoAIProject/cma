@@ -10,10 +10,10 @@ use cma_operation_runner::{
     receiver::{
         advance_receiver_server_time, provider_entry, provider_startup_window_ms,
         receiver_grant_plan, receiver_renewal_progress, receiver_rollback_plan,
-        receiver_window_live, renewed_receiver_deadline, DisplacedClaimAction, ProviderEntry,
-        ReceiverAcknowledgement, ReceiverClaim, ReceiverGrantPlan, ReceiverGrantRefresh,
-        ReceiverGrantStep, ReceiverGrantWindow, ReceiverRollbackPlan, ReceiverSendAction,
-        WorkerLeaseAcquisition, WorkerReclaim,
+        receiver_window_live, renewed_receiver_deadline, worker_lease_acquisition,
+        DisplacedClaimAction, ProviderEntry, ReceiverAcknowledgement, ReceiverClaim,
+        ReceiverGrantPlan, ReceiverGrantRefresh, ReceiverGrantStep, ReceiverGrantWindow,
+        ReceiverRollbackPlan, ReceiverSendAction, WorkerLeaseAcquisition, WorkerReclaim,
     },
 };
 use cma_runtime_wire::owner_protocol::SANDBOX_RECEIVER_LEASE_MS;
@@ -154,6 +154,50 @@ where
         }
         WorkerLeaseAcquisition::Keep => Ok(Some((incumbent, Some(sample)))),
     }
+}
+
+pub struct WorkerLeasePorts<Release, Reclaim, Renew> {
+    pub release: Release,
+    pub reclaim: Reclaim,
+    pub renew: Renew,
+}
+
+// formal: blocked — Sample placement for the admitted claim and execute the selected lease action. | live routing, Tokio Instant and Store futures | worker_lease_acquisition, receiver_initial_renewal | receiver_incarnation::worker_lease_plans_from_the_admitted_claim_and_clock
+pub async fn acquire_observed_worker_lease<Error, Release, Reclaim, Renew>(
+    incumbent: OperationContext,
+    sample: (i64, Instant),
+    member: &str,
+    placement: impl FnOnce() -> bool,
+    ports: WorkerLeasePorts<
+        impl FnOnce(OperationContext) -> Release,
+        impl FnOnce(OperationContext, u64, WorkerReclaim) -> Reclaim,
+        impl FnOnce(OperationContext) -> Renew,
+    >,
+    exhausted: Error,
+) -> Result<Option<(OperationContext, Option<(i64, Instant)>)>, Error>
+where
+    Release: Future<Output = ()>,
+    Reclaim: Future<Output = Result<Option<OperationContext>, Error>>,
+    Renew: Future<Output = Result<OperationGrantRenewal<OperationContext>, Error>>,
+{
+    let plan = worker_lease_acquisition(
+        &incumbent.lease,
+        incumbent.owner_epoch,
+        member,
+        sample.0,
+        placement(),
+        i64::try_from(SANDBOX_RECEIVER_LEASE_MS + 1_000).unwrap_or(2_000),
+    );
+    acquire_worker_lease(
+        plan,
+        incumbent,
+        sample,
+        ports.release,
+        ports.reclaim,
+        ports.renew,
+        exhausted,
+    )
+    .await
 }
 
 // formal: blocked — Read placement progress only if the numbered Store lease has not advanced. | live routing and Tokio Instant | receiver_renewal_progress | receiver_incarnation::receiver_retry_observes_placement_only_without_store_progress
