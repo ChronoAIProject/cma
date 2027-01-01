@@ -1,9 +1,9 @@
 --- a/src/agent_log_segments/startup_failure/attempt/rules.rs
 +++ b/src/agent_log_segments/startup_failure/attempt/rules.rs
-@@ -257,4 +257,4 @@
-         Seen::Stored(stored) => Some(if current() { Some(stored) } else { None }),
--        Seen::Known(_) => Some(None),
--        Seen::Absent | Seen::Expired | Seen::Unconfirmed(_) => None,
-+        Seen::Known(_) | Seen::Absent => Some(None),
-+        Seen::Expired | Seen::Unconfirmed(_) => None,
+@@ -251,4 +251,4 @@
+         },
+-        Seen::Known(_) => ScopeAnswer::Final(Some(None)),
+-        Seen::Absent | Seen::Expired | Seen::Unconfirmed(_) => ScopeAnswer::Final(None),
++        Seen::Known(_) | Seen::Absent => ScopeAnswer::Final(Some(None)),
++        Seen::Expired | Seen::Unconfirmed(_) => ScopeAnswer::Final(None),
      }

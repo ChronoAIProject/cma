@@ -133,8 +133,7 @@ impl Writer<'_> {
             let Some(written) = run_step(&mut session, logs, deadline, step).await? else {
                 return Err(SandboxStoreError::Conflict);
             };
-            let current = current();
-            let written = match write_end(written, transient, || current) {
+            let written = match write_end(written, transient).settle(current) {
                 WriteEnd::Commit(written) => written,
                 WriteEnd::Abort(settled) => {
                     if !abort(&mut session, deadline).await? {

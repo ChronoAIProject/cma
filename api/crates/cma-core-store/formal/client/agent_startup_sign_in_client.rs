@@ -1,5 +1,6 @@
 use cma_core_store::agent_log_segments::startup_failure::notice::evidence::rules::*;
 use cma_core_store::agent_log_segments::startup_failure::notice::publication::rules::*;
+use cma_core_store::agent_log_segments::startup_failure::scope_answer::rules::ScopeAnswer;
 use cma_operation_runner::fenced_timeout::Confirmed;
 use vstd::prelude::*;
 
@@ -93,11 +94,10 @@ pub fn a_repeated_notice_is_committed_too() {
     assert(applied == NoticeEnd::<u8>::Commit(Confirmed::Applied(())) && replayed == NoticeEnd::<u8>::Commit(Confirmed::Replayed(())) && stale == NoticeEnd::<u8>::Abort(Ok(Confirmed::StaleFence)) && again is Again && failed == NoticeEnd::<u8>::Abort(Err(4u8))); // checks startup_notice_end_rule with agent_startup_sign_in_client::a_repeated_notice_is_committed_too in agent_startup_sign_in::a_repeated_notice_is_committed_too
 }
 
-pub fn a_notice_counts_only_for_a_current_operation(current: bool) {
-    let live = || -> (held: bool) ensures held == current, { current };
-    let committed = notice_answer(true, Confirmed::Applied(()), live);
-    let aborted = notice_answer(false, Confirmed::Applied(()), live);
-    assert(aborted is None && committed == Some(if current { Confirmed::Applied(()) } else { Confirmed::Superseded })); // checks startup_notice_answer_rule with agent_startup_sign_in_client::a_notice_counts_only_for_a_current_operation in agent_startup_sign_in::a_notice_counts_only_for_a_current_operation
+pub fn a_notice_counts_only_for_a_current_operation() {
+    let committed = notice_answer(true, Confirmed::Applied(()));
+    let aborted = notice_answer(false, Confirmed::Applied(()));
+    assert(aborted == ScopeAnswer::Final(None::<Confirmed<()>>) && committed == (ScopeAnswer::IfCurrent { current: Some(Confirmed::Applied(())), lapsed: Some(Confirmed::Superseded) })); // checks startup_notice_answer_rule with agent_startup_sign_in_client::a_notice_counts_only_for_a_current_operation in agent_startup_sign_in::a_notice_counts_only_for_a_current_operation
 }
 
 /// The same inputs have one answer.
@@ -121,19 +121,6 @@ proof fn notice_end_has_one_answer<E, Call1: FnOnce(&E) -> bool>(
         written matches Err(error) ==> cma_core_store::rules::answers_one_result_to(transient, &error),
         startup_notice_end_rule(written, transient, one),
         startup_notice_end_rule(written, transient, other),
-    ensures
-        one == other,
-{
-}
-
-/// The same inputs have one answer.
-proof fn notice_answer_has_one_answer<Call2: FnOnce() -> bool>(
-    committed: bool, confirmed: Confirmed<()>, current: Call2, one: Option<Confirmed<()>>, other: Option<Confirmed<()>>,
-)
-    requires
-        cma_core_store::rules::answers_one_result(current),
-        startup_notice_answer_rule(committed, confirmed, current, one),
-        startup_notice_answer_rule(committed, confirmed, current, other),
     ensures
         one == other,
 {

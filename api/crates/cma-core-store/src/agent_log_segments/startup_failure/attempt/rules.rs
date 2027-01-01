@@ -5,6 +5,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
+use crate::agent_log_segments::startup_failure::scope_answer::rules::ScopeAnswer;
 use cma_kit_mongo::transactions::CommitResolution;
 use cma_operation_runner::fenced_timeout::Confirmed;
 
@@ -45,32 +46,31 @@ pub enum WriteEnd<T, D, E> {
 
 /// Only an applied write of a current operation is committed. Only a transient error starts again.
 #[cfg_attr(verus_keep_ghost, verus_spec(end =>
-    requires written matches Err(error) ==> crate::rules::answers_one_result_to(transient, &error), crate::rules::answers_one_result(current),
-    ensures startup_write_end_rule(written, transient, current, end),
+    requires written matches Err(error) ==> crate::rules::answers_one_result_to(transient, &error),
+    ensures startup_write_end_rule(written, transient, end),
 ))]
 pub fn write_end<T, D, E>(
     written: Result<Confirmed<T>, E>,
     transient: impl FnOnce(&E) -> bool,
-    current: impl FnOnce() -> bool,
-) -> WriteEnd<T, D, E> {
+) -> ScopeAnswer<WriteEnd<T, D, E>> {
     let known = match written {
         Ok(Confirmed::Applied(written)) => {
-            if current() {
-                return WriteEnd::Commit(written);
-            }
-            return WriteEnd::Abort(Ok(Some(Settled::Lapsed)));
+            return ScopeAnswer::IfCurrent {
+                current: WriteEnd::Commit(written),
+                lapsed: WriteEnd::Abort(Ok(Some(Settled::Lapsed))),
+            };
         }
         Ok(Confirmed::Replayed(_)) => Confirmed::Replayed(()),
         Ok(Confirmed::StaleFence) => Confirmed::StaleFence,
         Ok(Confirmed::Superseded) => Confirmed::Superseded,
         Err(error) => {
             if transient(&error) {
-                return WriteEnd::Abort(Ok(None));
+                return ScopeAnswer::Final(WriteEnd::Abort(Ok(None)));
             }
-            return WriteEnd::Abort(Err(error));
+            return ScopeAnswer::Final(WriteEnd::Abort(Err(error)));
         }
     };
-    WriteEnd::Abort(Ok(Some(Settled::Known(known))))
+    ScopeAnswer::Final(WriteEnd::Abort(Ok(Some(Settled::Known(known)))))
 }
 
 /// A commit without an answer is as unknown as one that MongoDB calls unknown.
@@ -194,26 +194,25 @@ pub struct Unanswered<E> {
 
 /// An unknown commit never becomes a refusal because its failure was not found.
 #[cfg_attr(verus_keep_ghost, verus_spec(answer =>
-    requires crate::rules::answers_one_result(current),
-    ensures startup_failed_read_rule(seen, commit_unknown, current, unanswered, answer),
+    ensures startup_failed_read_rule(seen, commit_unknown, unanswered, answer),
 ))]
 pub fn failed_read<D, E>(
     seen: Seen<(), D>,
     commit_unknown: bool,
-    current: impl FnOnce() -> bool,
     unanswered: Unanswered<E>,
-) -> Result<Confirmed<()>, E> {
-    match seen {
-        Seen::Stored(()) => Ok(if current() {
-            Confirmed::Replayed(())
-        } else {
-            Confirmed::Superseded
-        }),
+) -> ScopeAnswer<Result<Confirmed<()>, E>> {
+    ScopeAnswer::Final(match seen {
+        Seen::Stored(()) => {
+            return ScopeAnswer::IfCurrent {
+                current: Ok(Confirmed::Replayed(())),
+                lapsed: Ok(Confirmed::Superseded),
+            };
+        }
         Seen::Known(known) => Ok(known),
         Seen::Absent if !commit_unknown => Ok(Confirmed::Superseded),
         Seen::Expired if !commit_unknown => Err(unanswered.conflict),
         Seen::Absent | Seen::Expired | Seen::Unconfirmed(_) => Err(unanswered.unconfirmed),
-    }
+    })
 }
 
 /// What a caller may do with the Purge that it wanted to reserve.
@@ -227,36 +226,31 @@ pub enum Reserved<T> {
 
 /// A Purge is sent only with a stored reservation and only while its operation is current.
 #[cfg_attr(verus_keep_ghost, verus_spec(answer =>
-    requires crate::rules::answers_one_result(current),
-    ensures startup_reserved_answer_rule(settled, current, answer),
+    ensures startup_reserved_answer_rule(settled, answer),
 ))]
-pub fn reserved_answer<T, D>(
-    settled: Settled<T, D>,
-    current: impl FnOnce() -> bool,
-) -> Reserved<T> {
+pub fn reserved_answer<T, D>(settled: Settled<T, D>) -> ScopeAnswer<Reserved<T>> {
     match settled {
-        Settled::Committed(stored) => {
-            if current() {
-                Reserved::Send(stored)
-            } else {
-                Reserved::Nothing
-            }
-        }
-        Settled::Lapsed | Settled::Known(_) => Reserved::Nothing,
-        Settled::Unknown(sent, _) => Reserved::ReadBack(sent),
+        Settled::Committed(stored) => ScopeAnswer::IfCurrent {
+            current: Reserved::Send(stored),
+            lapsed: Reserved::Nothing,
+        },
+        Settled::Lapsed | Settled::Known(_) => ScopeAnswer::Final(Reserved::Nothing),
+        Settled::Unknown(sent, _) => ScopeAnswer::Final(Reserved::ReadBack(sent)),
     }
 }
 
 /// An unknown reservation permits a Purge only when it was read back. No answer stays an error.
 #[cfg_attr(verus_keep_ghost, verus_spec(answer =>
-    requires crate::rules::answers_one_result(current),
-    ensures startup_reserved_read_rule(seen, current, answer),
+    ensures startup_reserved_read_rule(seen, answer),
 ))]
-pub fn reserved_read<T, D>(seen: Seen<T, D>, current: impl FnOnce() -> bool) -> Option<Option<T>> {
+pub fn reserved_read<T, D>(seen: Seen<T, D>) -> ScopeAnswer<Option<Option<T>>> {
     match seen {
-        Seen::Stored(stored) => Some(if current() { Some(stored) } else { None }),
-        Seen::Known(_) => Some(None),
-        Seen::Absent | Seen::Expired | Seen::Unconfirmed(_) => None,
+        Seen::Stored(stored) => ScopeAnswer::IfCurrent {
+            current: Some(Some(stored)),
+            lapsed: Some(None),
+        },
+        Seen::Known(_) => ScopeAnswer::Final(Some(None)),
+        Seen::Absent | Seen::Expired | Seen::Unconfirmed(_) => ScopeAnswer::Final(None),
     }
 }
 
@@ -275,21 +269,18 @@ pub fn held_answer<T, D>(settled: Settled<T, D>) -> Result<Confirmed<()>, (T, Op
 
 /// A hold that was not found leaves the answer to its caller.
 #[cfg_attr(verus_keep_ghost, verus_spec(answer =>
-    requires crate::rules::answers_one_result(current),
-    ensures startup_held_read_rule(seen, current, answer),
+    ensures startup_held_read_rule(seen, answer),
 ))]
-pub fn held_read<D>(
-    seen: Seen<(), D>,
-    current: impl FnOnce() -> bool,
-) -> Result<Option<Confirmed<()>>, D> {
-    match seen {
-        Seen::Stored(()) => Ok(Some(if current() {
-            Confirmed::Replayed(())
-        } else {
-            Confirmed::Superseded
-        })),
+pub fn held_read<D>(seen: Seen<(), D>) -> ScopeAnswer<Result<Option<Confirmed<()>>, D>> {
+    ScopeAnswer::Final(match seen {
+        Seen::Stored(()) => {
+            return ScopeAnswer::IfCurrent {
+                current: Ok(Some(Confirmed::Replayed(()))),
+                lapsed: Ok(Some(Confirmed::Superseded)),
+            };
+        }
         Seen::Known(known) => Ok(Some(known)),
         Seen::Absent | Seen::Expired | Seen::Unconfirmed(None) => Ok(None),
         Seen::Unconfirmed(Some(error)) => Err(error),
-    }
+    })
 }

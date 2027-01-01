@@ -89,14 +89,11 @@ pub open spec fn startup_notice_end_rule<E, F: FnOnce(&E) -> bool>(
     }
 }
 
-#[verifier::prophetic]
-pub open spec fn startup_notice_answer_rule<F: FnOnce() -> bool>(
-    committed: bool, confirmed: Confirmed<()>, current: F, answer: Option<Confirmed<()>>,
-) -> bool {
-    match answer {
-        None => !committed,
-        Some(answer) => committed && ((answer == confirmed && current.ensures((), true))
-            || (answer is Superseded && current.ensures((), false))),
+pub open spec fn startup_notice_answer_rule(committed: bool, confirmed: Confirmed<()>, answer: ScopeAnswer<Option<Confirmed<()>>>) -> bool {
+    if committed {
+        answer == ScopeAnswer::IfCurrent { current: Some(confirmed), lapsed: Some(Confirmed::Superseded) }
+    } else {
+        answer == ScopeAnswer::Final(None::<Confirmed<()>>)
     }
 }
 

@@ -1,6 +1,6 @@
 --- a/src/agent_log_segments/startup_failure/attempt/rules.rs
 +++ b/src/agent_log_segments/startup_failure/attempt/rules.rs
-@@ -212,3 +212,3 @@
+@@ -211,3 +211,3 @@
          Seen::Known(known) => Ok(known),
 -        Seen::Absent if !commit_unknown => Ok(Confirmed::Superseded),
 +        Seen::Absent => Ok(Confirmed::Superseded),

@@ -4,7 +4,7 @@ use super::{
     },
     agent_startup_projection::{stored_end, Rows, StartedStore, SETTLED},
     agent_startup_refusal::{failed, purged},
-    agent_startup_reservation::{custody, reserving, Reserving, PURGE},
+    agent_startup_reservation::{custody, reserving, Looks, Reserving, PURGE},
     scripted_server::{
         accepted, failure, found, listening, matched, names, server, Commands, UNANSWERED,
     },
@@ -158,11 +158,17 @@ type Reserve = Result<Option<ReservedPurge>, SandboxStoreError>;
 
 /// Reserve the Purge of this startup while its operation answers as current this often.
 async fn reserve(answers: Server, current: usize) -> (Reserve, Vec<String>, Vec<&'static str>) {
+    reserve_under(&Looks::current(current), answers).await
+}
+
+async fn reserve_under(
+    looks: &Looks,
+    answers: Server,
+) -> (Reserve, Vec<String>, Vec<&'static str>) {
     let start = reserving();
     let (mut store, commands) = answers.start().await;
     prepare(&mut store, &start, 8);
-    let asked = AtomicUsize::new(0);
-    let scope_is_current = || asked.fetch_add(1, Ordering::SeqCst) < current;
+    let scope_is_current = || looks.look();
     let custody = StartupCustody {
         scope_is_current: &scope_is_current,
         ..custody(&start.claim, &start.context)
@@ -176,13 +182,25 @@ type Held = Result<Confirmed<()>, SandboxStoreError>;
 
 /// Hold this startup until its next attempt.
 async fn hold(answers: Server, deadline: Instant) -> (Held, Vec<String>, StartedStore) {
+    hold_under(&Looks::current(usize::MAX), answers, deadline).await
+}
+
+async fn hold_under(
+    looks: &Looks,
+    answers: Server,
+    deadline: Instant,
+) -> (Held, Vec<String>, StartedStore) {
     let mut start = reserving();
     start.context.lease.phase = OpExecPhase::Executing;
     start.claim.lease = start.context.lease.clone();
     let (mut store, commands) = answers.start().await;
     prepare(&mut store, &start, 8);
     let until = start.context.lease.lease_until_ms;
-    let custody = custody(&start.claim, &start.context);
+    let scope_is_current = || looks.look();
+    let custody = StartupCustody {
+        scope_is_current: &scope_is_current,
+        ..custody(&start.claim, &start.context)
+    };
     let held =
         sendable(custody.schedule_hold(&store, &write_sessions(), &hold_steps(), until, deadline))
             .await;
@@ -221,7 +239,8 @@ fn a_confirmation_carries_what_was_written() {
 #[tokio::test]
 async fn only_a_current_write_is_committed() {
     type End = WriteEnd<u8, u8, u8>;
-    let end = |written, live: bool| -> End { write_end(written, |error| *error == 3, || live) };
+    let end =
+        |written, live: bool| -> End { write_end(written, |error| *error == 3).settle(|| live) };
     let known = |confirmed| End::Abort(Ok(Some(Settled::Known(confirmed))));
     assert_eq!(end(Ok(Confirmed::Applied(7)), true), End::Commit(7));
     let lapsed = End::Abort(Ok(Some(Settled::Lapsed)));
@@ -401,15 +420,25 @@ async fn a_read_counts_only_after_its_own_commit() {
 
 /// End this startup as failed.
 async fn publish(answers: Server, start: &Reserving) -> (Held, Vec<String>, Commands) {
+    publish_under(&Looks::current(usize::MAX), answers, start).await
+}
+
+async fn publish_under(
+    looks: &Looks,
+    answers: Server,
+    start: &Reserving,
+) -> (Held, Vec<String>, Commands) {
     let (mut store, commands) = answers.start().await;
     prepare(&mut store, start, 8);
     let proof = purged(&start.context);
-    let failure = failed(
+    let mut failure = failed(
         &start.claim,
         &start.context,
         &proof,
         RollbackCause::Deadline,
     );
+    let scope_is_current = || looks.look();
+    failure.rollback.scope_is_current = &scope_is_current;
     let published =
         sendable(failure.publish(&store, &write_sessions(), &failure_steps(), soon())).await;
     (published, names(&commands), commands)
@@ -502,7 +531,7 @@ async fn an_unknown_failure_is_never_a_refusal() {
         unconfirmed: 5,
     };
     let answer = |seen: Seen<(), u8>, commit_unknown, live: bool| {
-        failed_read(seen, commit_unknown, || live, unanswered)
+        failed_read(seen, commit_unknown, unanswered).settle(|| live)
     };
     for commit_unknown in [true, false] {
         let read = |seen| answer(seen, commit_unknown, true);
@@ -536,7 +565,7 @@ async fn an_unknown_failure_is_never_a_refusal() {
 
 #[tokio::test]
 async fn a_purge_needs_its_stored_reservation() {
-    let answer = |settled: Settled<u8, u8>, live: bool| reserved_answer(settled, || live);
+    let answer = |settled: Settled<u8, u8>, live: bool| reserved_answer(settled).settle(|| live);
     assert_eq!(answer(Settled::Committed(7), true), Reserved::Send(7));
     assert_eq!(answer(Settled::Committed(7), false), Reserved::Nothing);
     assert_eq!(answer(Settled::Lapsed, true), Reserved::Nothing);
@@ -579,7 +608,7 @@ async fn a_purge_needs_its_stored_reservation() {
 
 #[tokio::test]
 async fn an_unknown_reservation_permits_no_purge() {
-    let answer = |seen: Seen<u8, u8>, live: bool| reserved_read(seen, || live);
+    let answer = |seen: Seen<u8, u8>, live: bool| reserved_read(seen).settle(|| live);
     assert_eq!(answer(Seen::Stored(7), true), Some(Some(7)));
     assert_eq!(answer(Seen::Stored(7), false), Some(None));
     assert_eq!(answer(Seen::Known(Confirmed::Superseded), true), Some(None));
@@ -646,7 +675,7 @@ async fn only_an_unknown_hold_is_read_back() {
 
 #[tokio::test]
 async fn a_hold_that_is_not_found_has_no_answer() {
-    let answer = |seen: Seen<(), u8>, live: bool| held_read(seen, || live);
+    let answer = |seen: Seen<(), u8>, live: bool| held_read(seen).settle(|| live);
     assert_eq!(
         answer(Seen::Stored(()), true),
         Ok(Some(Confirmed::Replayed(())))
@@ -684,6 +713,76 @@ async fn a_hold_that_is_not_found_has_no_answer() {
         .insert("op_fence", 2_i64);
     let (seen, _) = read_hold(Server::holds(&other), true).await;
     assert_eq!(seen.unwrap(), Some(Confirmed::StaleFence));
+}
+
+/// A look may publish what it sees. An answer that does not depend on it never looks.
+#[tokio::test]
+async fn the_operation_is_asked_only_where_an_answer_depends_on_it() {
+    let row = reserving().row;
+    let server = || Server::holds(&row);
+    let written = |update| Server { update, ..server() };
+    let unanswered = |stored| Server {
+        commits: (unknown(), accepted()),
+        stored,
+        ..server()
+    };
+    // Before the write, with the parents, before the commit and after it. A read-back asks before
+    // it starts, in its transaction, with the parents and after it.
+    for (answers, asked) in [
+        (server(), 4),
+        (written(matched(0)), 2),
+        (written(failure(8000, false)), 2),
+        (written(failure(112, true)), 5 * 2),
+        (unanswered(Stored::Asked), 3 + 4),
+        (unanswered(Stored::Nothing), 3 + 2),
+    ] {
+        let looks = Looks::current(usize::MAX);
+        let (_, commands, _) = reserve_under(&looks, answers).await;
+        assert_eq!(looks.count(), asked, "{commands:?}");
+    }
+    // Before the first session and with the parents of each write. A hold is committed without a
+    // look.
+    for (answers, asked) in [
+        (server(), 2),
+        (written(failure(8000, false)), 2),
+        (written(failure(112, true)), 1 + 5),
+        (unanswered(Stored::Asked), 2 + 2),
+        (unanswered(Stored::Nothing), 2 + 1),
+    ] {
+        let looks = Looks::current(usize::MAX);
+        let (_, commands, _) = hold_under(&looks, answers, soon()).await;
+        assert_eq!(looks.count(), asked, "{commands:?}");
+    }
+    // A claim of another phase holds nothing and is not asked.
+    let (start, looks) = (reserving(), Looks::current(usize::MAX));
+    let scope_is_current = || looks.look();
+    let (store, _) = server().start().await;
+    let other = StartupCustody {
+        scope_is_current: &scope_is_current,
+        ..custody(&start.claim, &start.context)
+    };
+    let held = other.schedule_hold(&store, &write_sessions(), &hold_steps(), 1, soon());
+    assert_eq!(held.await.unwrap(), Confirmed::Superseded);
+    assert_eq!(looks.count(), 0);
+
+    let start = reserved();
+    let bound = start.row.get_document(PURGE).unwrap();
+    let own = stored_end(&start.claim, &start.context, bound);
+    let answers = |update, stored| Server {
+        update,
+        stored,
+        ..Server::holds(&start.row)
+    };
+    for (answers, asked) in [
+        (Server::holds(&start.row), 3),
+        (answers(failure(8000, false), Stored::Nothing), 2),
+        (answers(matched(0), Stored::Nothing), 2 + 1),
+        (answers(matched(0), Stored::Ended(own)), 2 + 2),
+    ] {
+        let looks = Looks::current(usize::MAX);
+        let (_, commands, _) = publish_under(&looks, answers, &start).await;
+        assert_eq!(looks.count(), asked, "{commands:?}");
+    }
 }
 
 #[tokio::test]

@@ -1,4 +1,5 @@
 use cma_core_store::agent_log_segments::startup_failure::claim_rules::*;
+use cma_core_store::agent_log_segments::startup_failure::scope_answer::rules::ScopeAnswer;
 use cma_operation_runner::receiver::{ReceiverClaim, ReceiverQuiescence, ReceiverResource};
 use cma_sandbox_domain::lease::{lease_facts, ActiveOpLease};
 use cma_sandbox_domain::status::AgentStatus;
@@ -59,11 +60,11 @@ pub fn a_rollback_needs_the_claimed_lease_rows_receiver_and_slot(lease: &ActiveO
 pub fn only_the_running_operation_holds_its_startup(held: bool) {
     let yes = || -> (admitted: bool) ensures admitted == true, { true };
     let maybe = || -> (admitted: bool) ensures admitted == held, { held };
-    let leased = hold_admitted(OpExecPhase::Executing, maybe, yes, yes);
-    let claimed = hold_admitted(OpExecPhase::Executing, yes, maybe, yes);
-    let current = hold_admitted(OpExecPhase::Executing, yes, yes, maybe);
-    let ending = hold_admitted(OpExecPhase::FencingRollback, yes, yes, yes);
-    assert(leased == held && claimed == held && current == held && !ending); // checks startup_hold_admission_rule with agent_startup_claim_client::only_the_running_operation_holds_its_startup in agent_startup_claim::only_the_running_operation_holds_its_startup
+    let leased = hold_admitted(OpExecPhase::Executing, maybe, yes);
+    let claimed = hold_admitted(OpExecPhase::Executing, yes, maybe);
+    let ending = hold_admitted(OpExecPhase::FencingRollback, yes, yes);
+    let ghost open = if held { ScopeAnswer::IfCurrent { current: true, lapsed: false } } else { ScopeAnswer::Final(false) };
+    assert(leased == open && claimed == open && ending == ScopeAnswer::Final(false)); // checks startup_hold_admission_rule with agent_startup_claim_client::only_the_running_operation_holds_its_startup in agent_startup_claim::only_the_running_operation_holds_its_startup
 }
 
 pub fn only_an_execution_ends_at_its_deadline() {
@@ -71,16 +72,15 @@ pub fn only_an_execution_ends_at_its_deadline() {
     assert(executing is LiveBeforeDeadline && rollback is Live); // checks startup_clock_rule with agent_startup_claim_client::only_an_execution_ends_at_its_deadline in agent_startup_claim::a_claim_filter_waits_for_the_clock_of_its_phase
 }
 
-pub fn a_startup_writes_only_below_its_claimed_parents(current: bool) {
+pub fn a_startup_writes_only_below_its_claimed_parents() {
     let equal = |a: &u8, b: &u8| -> (same: bool) ensures same == (*a == *b), { *a == *b };
-    let scope = || -> (held: bool) ensures held == current, { current };
     let claimed = StartupParents { sandbox_fence: Some(4), workspace_fence: None, runtime: &1u8, home: &2u8, workspace: &3u8, worktree: &4u8 };
-    let own = parents_admit(&claimed, &claimed, (equal, equal, equal, equal), scope);
+    let own = parents_admit(&claimed, &claimed, (equal, equal, equal, equal));
     let fenced = StartupParents { sandbox_fence: Some(5), workspace_fence: None, runtime: &1u8, home: &2u8, workspace: &3u8, worktree: &4u8 };
-    let taken = parents_admit(&fenced, &claimed, (equal, equal, equal, equal), scope);
+    let taken = parents_admit(&fenced, &claimed, (equal, equal, equal, equal));
     let moved = StartupParents { sandbox_fence: Some(4), workspace_fence: None, runtime: &1u8, home: &2u8, workspace: &5u8, worktree: &4u8 };
-    let changed = parents_admit(&moved, &claimed, (equal, equal, equal, equal), scope);
-    assert(own == current && !taken && !changed); // checks startup_parents_rule with agent_startup_claim_client::a_startup_writes_only_below_its_claimed_parents in agent_startup_claim::a_startup_writes_only_below_its_claimed_parents
+    let changed = parents_admit(&moved, &claimed, (equal, equal, equal, equal));
+    assert(own == (ScopeAnswer::IfCurrent { current: true, lapsed: false }) && taken == ScopeAnswer::Final(false) && changed == ScopeAnswer::Final(false)); // checks startup_parents_rule with agent_startup_claim_client::a_startup_writes_only_below_its_claimed_parents in agent_startup_claim::a_startup_writes_only_below_its_claimed_parents
 }
 
 /// The same inputs have one answer.
@@ -97,14 +97,13 @@ proof fn startup_claim_matches_has_one_answer<'a, F: Fn(&'a ActiveOpLease, &'a A
 }
 
 /// The same inputs have one answer.
-proof fn hold_admitted_has_one_answer<Call1: FnOnce() -> bool, Call2: FnOnce() -> bool, Call3: FnOnce() -> bool>(
-    phase: OpExecPhase, same_lease: Call1, claimed: Call2, current: Call3, one: bool, other: bool,
+proof fn hold_admitted_has_one_answer<Call1: FnOnce() -> bool, Call2: FnOnce() -> bool>(
+    phase: OpExecPhase, same_lease: Call1, claimed: Call2, one: ScopeAnswer<bool>, other: ScopeAnswer<bool>,
 )
     requires
         cma_core_store::rules::answers_one_result(same_lease), cma_core_store::rules::answers_one_result(claimed),
-        cma_core_store::rules::answers_one_result(current),
-        startup_hold_admission_rule(phase, same_lease, claimed, current, one),
-        startup_hold_admission_rule(phase, same_lease, claimed, current, other),
+        startup_hold_admission_rule(phase, same_lease, claimed, one),
+        startup_hold_admission_rule(phase, same_lease, claimed, other),
     ensures
         one == other,
 {
@@ -113,23 +112,22 @@ proof fn hold_admitted_has_one_answer<Call1: FnOnce() -> bool, Call2: FnOnce() -
 /// The same inputs have one answer.
 proof fn parents_admit_has_one_answer<
     R, H, W, T, Same1: FnOnce(&R, &R) -> bool, Same2: FnOnce(&H, &H) -> bool, Same3: FnOnce(&W, &W) -> bool,
-    Same4: FnOnce(&T, &T) -> bool, Call3: FnOnce() -> bool,
+    Same4: FnOnce(&T, &T) -> bool,
 >(
     held: &StartupParents<'_, R, H, W, T>, claimed: &StartupParents<'_, R, H, W, T>, same: (
         Same1,
         Same2,
         Same3,
         Same4,
-    ), current: Call3, one: bool, other: bool,
+    ), one: ScopeAnswer<bool>, other: ScopeAnswer<bool>,
 )
     requires
         cma_core_store::rules::answers_one_result_for(same.0, held.runtime, claimed.runtime),
         cma_core_store::rules::answers_one_result_for(same.1, held.home, claimed.home),
         cma_core_store::rules::answers_one_result_for(same.2, held.workspace, claimed.workspace),
         cma_core_store::rules::answers_one_result_for(same.3, held.worktree, claimed.worktree),
-        cma_core_store::rules::answers_one_result(current),
-        startup_parents_rule(held, claimed, same, current, one),
-        startup_parents_rule(held, claimed, same, current, other),
+        startup_parents_rule(held, claimed, same, one),
+        startup_parents_rule(held, claimed, same, other),
     ensures
         one == other,
 {

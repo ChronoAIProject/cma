@@ -2,7 +2,7 @@ use super::{
     agent_startup_application::{notice_steps, sign_in_rows},
     agent_startup_lineage::Server,
     agent_startup_projection::{expected, steps, trigger_binding, StartedStore, AT},
-    agent_startup_reservation::{custody, reserving, Reserving},
+    agent_startup_reservation::{custody, reserving, Looks, Reserving},
     command_row_authority::command,
     scripted_server::{accepted, failure, matched, names, Commands},
 };
@@ -33,10 +33,7 @@ use layer2_core::{
 };
 use layer3_adapter::wire::v4::OpenAgentSignInNotice;
 use mongodb::bson::{doc, serialize_to_bson, Bson, Document};
-use std::{
-    sync::atomic::{AtomicUsize, Ordering},
-    time::Duration,
-};
+use std::time::Duration;
 use tokio::time::Instant;
 
 const URL: &str = "https://example.test/sign-in";
@@ -147,6 +144,16 @@ async fn publish(
     current: usize,
     prepare: impl FnOnce(&mut StartedStore),
 ) -> Seen {
+    publish_under(&Looks::current(current), start, server, parents, prepare).await
+}
+
+async fn publish_under(
+    looks: &Looks,
+    start: &Reserving,
+    server: Server,
+    parents: StartupHierarchy,
+    prepare: impl FnOnce(&mut StartedStore),
+) -> Seen {
     let head = server.row.as_ref().unwrap().get_i64("last_seq").unwrap();
     let (mut store, commands) = server.start().await;
     store.entries = (1..=head as u64).map(|seq| earlier(start, seq)).collect();
@@ -159,8 +166,7 @@ async fn publish(
     });
     store.parents.lock().unwrap().extend(copies);
     prepare(&mut store);
-    let asked = AtomicUsize::new(0);
-    let scope_is_current = || asked.fetch_add(1, Ordering::SeqCst) < current;
+    let scope_is_current = || looks.look();
     let custody = StartupCustody {
         scope_is_current: &scope_is_current,
         ..custody(&start.claim, &start.context)
@@ -731,11 +737,11 @@ async fn a_repeated_notice_is_committed_too() {
 #[tokio::test]
 async fn a_notice_counts_only_for_a_current_operation() {
     let (applied, yes) = (Confirmed::Applied(()), || true);
-    assert_eq!(notice_answer(true, applied, yes), Some(applied));
-    let answer = notice_answer(true, applied, || false);
+    assert_eq!(notice_answer(true, applied).settle(yes), Some(applied));
+    let answer = notice_answer(true, applied).settle(|| false);
     assert_eq!(answer, Some(Confirmed::Superseded));
     let unasked = || -> bool { panic!("an aborted commit has no answer") };
-    assert_eq!(notice_answer(false, applied, unasked), None);
+    assert_eq!(notice_answer(false, applied).settle(unasked), None);
 
     // The operation is asked before the first read, with the parents, and after the commit.
     let start = opening();
@@ -753,9 +759,25 @@ async fn a_notice_counts_only_for_a_current_operation() {
     let mut ending = opening();
     ending.claim.lease.phase = OpExecPhase::FencingRollback;
     ending.context.lease.phase = OpExecPhase::FencingRollback;
-    let server = Server::holds(&ending.row);
-    let seen = publish(&ending, server, ending.parents(), 9, |_| {}).await;
+    let (server, looks) = (Server::holds(&ending.row), Looks::current(usize::MAX));
+    let seen = publish_under(&looks, &ending, server, ending.parents(), |_| {}).await;
     assert_eq!(seen.answer, Ok(Confirmed::Superseded));
+    assert_eq!(looks.count(), 0);
+
+    // Once before the first read and once with the parents. Only a committed notice asks again.
+    let mut aborted = Server::holds(&start.row);
+    aborted.commit = failure(251, true);
+    let mut failing = Server::holds(&start.row);
+    failing.update = failure(8000, false);
+    for (server, asked) in [
+        (Server::holds(&start.row), 3),
+        (aborted, 5 * 2),
+        (failing, 2),
+    ] {
+        let looks = Looks::current(usize::MAX);
+        publish_under(&looks, &start, server, start.parents(), |_| {}).await;
+        assert_eq!(looks.count(), asked);
+    }
 
     // An aborted commit starts again. Any other failure of it is reported.
     for (commit, commits) in [(failure(251, true), 5), (failure(8000, false), 1)] {

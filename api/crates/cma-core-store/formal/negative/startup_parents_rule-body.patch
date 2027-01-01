@@ -1,7 +1,7 @@
 --- a/src/agent_log_segments/startup_failure/claim_rules.rs
 +++ b/src/agent_log_segments/startup_failure/claim_rules.rs
-@@ -154,3 +154,3 @@
-         && (same.3)(held.worktree, claimed.worktree)
--        && current()
-+        && true
- }
+@@ -155,3 +155,3 @@
+ ) -> ScopeAnswer<bool> {
+-    let unchanged = held.sandbox_fence == claimed.sandbox_fence
++    let unchanged = true
+         && held.workspace_fence == claimed.workspace_fence

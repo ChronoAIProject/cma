@@ -197,15 +197,8 @@ impl Refusal<'_> {
             .map_err(unavailable)?;
         let written = self.write(store, steps, &mut scope, rejected).await;
         let session = scope.release();
-        let current = (self.scope_is_current)();
-        let refused = refusal_end(
-            written,
-            conflicting,
-            || current,
-            attempt,
-            TRANSACTION_ATTEMPTS,
-        );
-        match refused {
+        let refused = refusal_end(written, conflicting, attempt, TRANSACTION_ATTEMPTS);
+        match refused.settle(self.scope_is_current) {
             RefusalEnd::Commit => {}
             RefusalEnd::Keep => {
                 session.abort_guarded().await.map_err(unavailable)?;

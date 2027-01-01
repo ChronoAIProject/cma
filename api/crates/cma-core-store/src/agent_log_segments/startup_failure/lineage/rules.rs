@@ -5,6 +5,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
+use crate::agent_log_segments::startup_failure::scope_answer::rules::ScopeAnswer;
 use cma_sandbox_domain::{
     lease::{LeaseObservation, MajorOpKind},
     OpExecPhase,
@@ -192,29 +193,26 @@ pub enum RefusalEnd<E> {
 /// while an attempt is left.
 #[cfg_attr(verus_keep_ghost, verus_spec(end =>
     requires written matches Err(error) ==> crate::rules::answers_one_result_to(conflicting, &error),
-        crate::rules::answers_one_result(current), attempt < usize::MAX,
-    ensures startup_refusal_end_rule(written, conflicting, current, attempt, attempts, end),
+        attempt < usize::MAX,
+    ensures startup_refusal_end_rule(written, conflicting, attempt, attempts, end),
 ))]
 pub fn refusal_end<E>(
     written: Result<bool, E>,
     conflicting: impl FnOnce(&E) -> bool,
-    current: impl FnOnce() -> bool,
     attempt: usize,
     attempts: usize,
-) -> RefusalEnd<E> {
+) -> ScopeAnswer<RefusalEnd<E>> {
     match written {
-        Ok(written) => {
-            if written && current() {
-                RefusalEnd::Commit
-            } else {
-                RefusalEnd::Keep
-            }
-        }
+        Ok(true) => ScopeAnswer::IfCurrent {
+            current: RefusalEnd::Commit,
+            lapsed: RefusalEnd::Keep,
+        },
+        Ok(false) => ScopeAnswer::Final(RefusalEnd::Keep),
         Err(error) => {
             if attempt + 1 < attempts && conflicting(&error) {
-                RefusalEnd::Repeat(error)
+                ScopeAnswer::Final(RefusalEnd::Repeat(error))
             } else {
-                RefusalEnd::Fail(error)
+                ScopeAnswer::Final(RefusalEnd::Fail(error))
             }
         }
     }

@@ -148,8 +148,7 @@ impl StartupCustody<'_> {
             }
         };
         let committed = final_commit(commit_transaction(session).await).map_err(unavailable)?;
-        let current = (self.scope_is_current)();
-        Ok(notice_answer(committed, confirmed, || current))
+        Ok(notice_answer(committed, confirmed).settle(self.scope_is_current))
     }
 
     // formal: core — Check the operation, its fence, its Agent and its parents before any write. | BSON and MongoDB driver | The Agent and the Workspace name their own rules, agent_since and workspace_follows. The first missing fact supersedes the notice. | agent_log_segments::startup_failure::claim_rules::hold_admitted
@@ -163,8 +162,8 @@ impl StartupCustody<'_> {
         let (claim, lease) = (self.claim, &self.context.lease);
         let same_lease = || claim.lease == *lease;
         let claimed = || self.matches_claim_in_phase(OpExecPhase::Executing);
-        let current = (self.scope_is_current)();
-        if !hold_admitted(claim.lease.phase, same_lease, claimed, || current) {
+        let admitted = hold_admitted(claim.lease.phase, same_lease, claimed);
+        if !admitted.settle(self.scope_is_current) {
             return Ok(Confirmed::Superseded);
         }
         let (agents, id, fence) = (store.agents, claim.agent.id.as_str(), lease.op_fence);

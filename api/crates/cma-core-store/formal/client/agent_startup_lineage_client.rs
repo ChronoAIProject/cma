@@ -1,4 +1,5 @@
 use cma_core_store::agent_log_segments::startup_failure::lineage::rules::*;
+use cma_core_store::agent_log_segments::startup_failure::scope_answer::rules::ScopeAnswer;
 use cma_sandbox_domain::lease::{LeaseObservation, MajorOpKind};
 use cma_sandbox_domain::OpExecPhase;
 use vstd::prelude::*;
@@ -107,16 +108,14 @@ pub fn a_refused_startup_fails_only_its_waiting_command(pending: bool) {
     assert(quiet && waits == pending && !changed && !released && !new); // checks startup_waiting_command_rule with agent_startup_lineage_client::a_refused_startup_fails_only_its_waiting_command in agent_startup_lineage::a_refused_startup_fails_only_its_waiting_command
 }
 
-pub fn a_refusal_is_committed_only_while_it_is_current(current: bool) {
-    let live = || -> (held: bool) ensures held == current, { current };
+pub fn a_refusal_is_committed_only_while_it_is_current() {
     let conflict = |error: &u8| -> (conflict: bool) ensures conflict == (*error == 3), { *error == 3 };
-    let written = refusal_end(Ok(true), conflict, live, 0, 5);
-    let kept = refusal_end(Ok(false), conflict, live, 0, 5);
-    let again = refusal_end(Err(3u8), conflict, live, 3, 5);
-    let last = refusal_end(Err(3u8), conflict, live, 4, 5);
-    let failed = refusal_end(Err(4u8), conflict, live, 0, 5);
-    assert((written is Commit) == current && (written is Keep) == !current && kept is Keep);
-    assert(again == RefusalEnd::Repeat(3u8) && last == RefusalEnd::Fail(3u8) && failed == RefusalEnd::Fail(4u8)); // checks startup_refusal_end_rule with agent_startup_lineage_client::a_refusal_is_committed_only_while_it_is_current in agent_startup_lineage::a_refusal_is_committed_only_while_it_is_current
+    let written: ScopeAnswer<RefusalEnd<u8>> = refusal_end(Ok(true), conflict, 0, 5);
+    let kept: ScopeAnswer<RefusalEnd<u8>> = refusal_end(Ok(false), conflict, 0, 5);
+    let again = refusal_end(Err(3u8), conflict, 3, 5);
+    let last = refusal_end(Err(3u8), conflict, 4, 5);
+    let failed = refusal_end(Err(4u8), conflict, 0, 5);
+    assert(written == (ScopeAnswer::IfCurrent { current: RefusalEnd::<u8>::Commit, lapsed: RefusalEnd::<u8>::Keep }) && kept == ScopeAnswer::Final(RefusalEnd::<u8>::Keep) && again == ScopeAnswer::Final(RefusalEnd::Repeat(3u8)) && last == ScopeAnswer::Final(RefusalEnd::Fail(3u8)) && failed == ScopeAnswer::Final(RefusalEnd::Fail(4u8))); // checks startup_refusal_end_rule with agent_startup_lineage_client::a_refusal_is_committed_only_while_it_is_current in agent_startup_lineage::a_refusal_is_committed_only_while_it_is_current
 }
 
 /// The same inputs have one answer.
@@ -176,14 +175,13 @@ proof fn command_waits_has_one_answer<R, Call3: FnOnce(&R, &R) -> bool>(
 }
 
 /// The same inputs have one answer.
-proof fn refusal_end_has_one_answer<E, Call1: FnOnce(&E) -> bool, Call2: FnOnce() -> bool>(
-    written: Result<bool, E>, conflicting: Call1, current: Call2, attempt: usize, attempts: usize, one: RefusalEnd<E>, other: RefusalEnd<E>,
+proof fn refusal_end_has_one_answer<E, Call1: FnOnce(&E) -> bool>(
+    written: Result<bool, E>, conflicting: Call1, attempt: usize, attempts: usize, one: ScopeAnswer<RefusalEnd<E>>, other: ScopeAnswer<RefusalEnd<E>>,
 )
     requires
-        written matches Err(error) ==> cma_core_store::rules::answers_one_result_to(conflicting, &error),
-        cma_core_store::rules::answers_one_result(current), attempt < usize::MAX,
-        startup_refusal_end_rule(written, conflicting, current, attempt, attempts, one),
-        startup_refusal_end_rule(written, conflicting, current, attempt, attempts, other),
+        written matches Err(error) ==> cma_core_store::rules::answers_one_result_to(conflicting, &error), attempt < usize::MAX,
+        startup_refusal_end_rule(written, conflicting, attempt, attempts, one),
+        startup_refusal_end_rule(written, conflicting, attempt, attempts, other),
     ensures
         one == other,
 {

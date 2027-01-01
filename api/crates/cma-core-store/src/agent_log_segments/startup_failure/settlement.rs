@@ -116,8 +116,7 @@ impl StartupCustody<'_> {
         let settled = writer
             .settle(store, sessions, &step, self.scope_is_current)
             .await?;
-        let current = (self.scope_is_current)();
-        match reserved_answer(settled, || current) {
+        match reserved_answer(settled).settle(self.scope_is_current) {
             Reserved::Send(stored) => {
                 let plan = self.reserved_plan(&stored);
                 Ok(Some(plan.map_err(ApplyError::into_store)?))
@@ -149,8 +148,8 @@ impl StartupCustody<'_> {
             sent,
         };
         let seen = read_back(store, sessions, deadline, &step).await?;
-        let current = (self.scope_is_current)();
-        reserved_read(seen, || current).ok_or_else(|| {
+        let found = reserved_read(seen).settle(self.scope_is_current);
+        found.ok_or_else(|| {
             SandboxStoreError::Unavailable("Agent Purge reservation outcome is unconfirmed".into())
         })
     }
@@ -270,8 +269,7 @@ impl FailedStartup<'_> {
                 "Agent startup failure commit remains unconfirmed".into(),
             ),
         };
-        let current = current();
-        failed_read(seen, commit_unknown, || current, unanswered)
+        failed_read(seen, commit_unknown, unanswered).settle(current)
     }
 
     // formal: core — Publish the failure of the claimed startup and end its lease. | MongoDB driver | The scope, the fence and the claimed rows are checked before any write. Both guarded writes use this rule. | sandbox_transactions::operation_phase_rules::confirmed_transition
@@ -455,8 +453,8 @@ impl StartupCustody<'_> {
             };
             rollback.matches_claim()
         };
-        let current = (self.scope_is_current)();
-        if !hold_admitted(lease.phase, same_lease, claimed, || current) {
+        let admitted = hold_admitted(lease.phase, same_lease, claimed);
+        if !admitted.settle(self.scope_is_current) {
             return Ok(Confirmed::Superseded);
         }
         let writer = Writer {
@@ -507,6 +505,6 @@ pub async fn reconcile_hold<A: Sync, P: ReadPort>(
         scope_is_current,
     };
     let seen = read_back(store, sessions, deadline, &step).await?;
-    let current = scope_is_current();
-    held_read(seen, || current).map_err(unavailable)
+    let held = held_read(seen).settle(scope_is_current);
+    held.map_err(unavailable)
 }

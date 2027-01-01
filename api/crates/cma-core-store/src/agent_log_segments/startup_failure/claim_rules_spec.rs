@@ -34,34 +34,43 @@ pub open spec fn startup_clock_rule(phase: OpExecPhase, clock: LeaseClock) -> bo
     clock is LiveBeforeDeadline <==> phase is Executing
 }
 
+/// A write is open only while the operation is current, and closed without asking for it.
+pub open spec fn open_while_current(answer: ScopeAnswer<bool>, open: bool) -> bool {
+    answer == if open { ScopeAnswer::IfCurrent { current: true, lapsed: false } } else { ScopeAnswer::Final(false) }
+}
+
 #[verifier::prophetic]
 pub open spec fn startup_parents_rule<R, H, W, T, FR: FnOnce(&R, &R) -> bool, FH: FnOnce(&H, &H) -> bool,
-    FW: FnOnce(&W, &W) -> bool, FT: FnOnce(&T, &T) -> bool, C: FnOnce() -> bool>(
-    held: &StartupParents<'_, R, H, W, T>, claimed: &StartupParents<'_, R, H, W, T>, same: (FR, FH, FW, FT), current: C,
-    admitted: bool,
+    FW: FnOnce(&W, &W) -> bool, FT: FnOnce(&T, &T) -> bool>(
+    held: &StartupParents<'_, R, H, W, T>, claimed: &StartupParents<'_, R, H, W, T>, same: (FR, FH, FW, FT),
+    admitted: ScopeAnswer<bool>,
 ) -> bool {
     let fences = (held.sandbox_fence, held.workspace_fence) == (claimed.sandbox_fence, claimed.workspace_fence);
-    if admitted {
-        &&& fences
+    if admitted is IfCurrent {
+        &&& fences && open_while_current(admitted, true)
         &&& same.0.ensures((held.runtime, claimed.runtime), true) && same.1.ensures((held.home, claimed.home), true)
         &&& same.2.ensures((held.workspace, claimed.workspace), true)
-        &&& same.3.ensures((held.worktree, claimed.worktree), true) && current.ensures((), true)
+        &&& same.3.ensures((held.worktree, claimed.worktree), true)
     } else {
-        ||| !fences
-        ||| same.0.ensures((held.runtime, claimed.runtime), false) || same.1.ensures((held.home, claimed.home), false)
-        ||| same.2.ensures((held.workspace, claimed.workspace), false)
-        ||| same.3.ensures((held.worktree, claimed.worktree), false) || current.ensures((), false)
+        &&& open_while_current(admitted, false)
+        &&& {
+            ||| !fences
+            ||| same.0.ensures((held.runtime, claimed.runtime), false) || same.1.ensures((held.home, claimed.home), false)
+            ||| same.2.ensures((held.workspace, claimed.workspace), false)
+            ||| same.3.ensures((held.worktree, claimed.worktree), false)
+        }
     }
 }
 
 #[verifier::prophetic]
-pub open spec fn startup_hold_admission_rule<L: FnOnce() -> bool, M: FnOnce() -> bool, C: FnOnce() -> bool>(
-    phase: OpExecPhase, same_lease: L, claimed: M, current: C, admitted: bool,
+pub open spec fn startup_hold_admission_rule<L: FnOnce() -> bool, M: FnOnce() -> bool>(
+    phase: OpExecPhase, same_lease: L, claimed: M, admitted: ScopeAnswer<bool>,
 ) -> bool {
-    if admitted {
-        phase is Executing && same_lease.ensures((), true) && claimed.ensures((), true) && current.ensures((), true)
+    &&& open_while_current(admitted, admitted is IfCurrent)
+    &&& if admitted is IfCurrent {
+        phase is Executing && same_lease.ensures((), true) && claimed.ensures((), true)
     } else {
-        !(phase is Executing) || same_lease.ensures((), false) || claimed.ensures((), false) || current.ensures((), false)
+        !(phase is Executing) || same_lease.ensures((), false) || claimed.ensures((), false)
     }
 }
 

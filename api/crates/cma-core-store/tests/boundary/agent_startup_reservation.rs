@@ -27,8 +27,30 @@ use layer2_core::{
 };
 use layer3_adapter::wire::v4::MutationProvenance;
 use mongodb::bson::{doc, serialize_to_bson, Bson, Document};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub(super) const PURGE: &str = "startup_purge_reservation";
+
+/// An operation that answers as current this often and counts how often it is asked.
+pub(super) struct Looks {
+    current: usize,
+    asked: AtomicUsize,
+}
+
+impl Looks {
+    pub(super) fn current(current: usize) -> Self {
+        let asked = AtomicUsize::new(0);
+        Self { current, asked }
+    }
+
+    pub(super) fn look(&self) -> bool {
+        self.asked.fetch_add(1, Ordering::SeqCst) < self.current
+    }
+
+    pub(super) fn count(&self) -> usize {
+        self.asked.load(Ordering::SeqCst)
+    }
+}
 
 pub(super) fn custody<'a>(
     claim: &'a AgentStartupClaim,

@@ -5,6 +5,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
+use crate::agent_log_segments::startup_failure::scope_answer::rules::ScopeAnswer;
 use cma_operation_runner::fenced_timeout::Confirmed;
 
 use super::super::evidence::rules::{NoticeNumber, NumbersRefusal, StoredNotice};
@@ -228,19 +229,18 @@ pub fn notice_end<E>(
 /// A committed notice counts only for an operation that is still current. An aborted commit has no
 /// answer.
 #[cfg_attr(verus_keep_ghost, verus_spec(answer =>
-    requires crate::rules::answers_one_result(current),
-    ensures startup_notice_answer_rule(committed, confirmed, current, answer),
+    ensures startup_notice_answer_rule(committed, confirmed, answer),
 ))]
 pub fn notice_answer(
     committed: bool,
     confirmed: Confirmed<()>,
-    current: impl FnOnce() -> bool,
-) -> Option<Confirmed<()>> {
-    if !committed {
-        None
-    } else if current() {
-        Some(confirmed)
+) -> ScopeAnswer<Option<Confirmed<()>>> {
+    if committed {
+        ScopeAnswer::IfCurrent {
+            current: Some(confirmed),
+            lapsed: Some(Confirmed::Superseded),
+        }
     } else {
-        Some(Confirmed::Superseded)
+        ScopeAnswer::Final(None)
     }
 }
