@@ -33,14 +33,14 @@ pub fn check_pinned_provider_placement_rule(
     assert(pending is CheckPlacement && live is Accept && lost is Refuse && wrong_epoch is Refuse); // checks pinned_provider_placement_rule with receiver_acquisition::check_pinned_provider_placement_rule in receiver_incarnation::provider_placement_checks_custody_before_the_router
 
     let decision = pinned_provider_placement(pinned, requested, placement);
-    let before = lease_facts(pinned.lease);
-    let after = lease_facts(requested.lease);
-    let same_custody = (pinned.sandbox@, pinned.generation, pinned.attempt, pinned.epoch,
-        receiver_resource_frame(pinned.resource), receiver_quiescence_frame(pinned.target),
-        before.0, before.1, before.2, before.3, before.4, before.6, before.7)
+    let ghost before = lease_facts(pinned.lease);
+    let ghost after = lease_facts(requested.lease);
+    let ghost same_custody = (pinned.sandbox@, pinned.generation, pinned.attempt, pinned.epoch,
+        receiver_resource_frame(pinned.resource), receiver_quiescence_frame(pinned.target))
         == (requested.sandbox@, requested.generation, requested.attempt, requested.epoch,
-            receiver_resource_frame(requested.resource), receiver_quiescence_frame(requested.target),
-            after.0, after.1, after.2, after.3, after.4, after.6, after.7);
+            receiver_resource_frame(requested.resource), receiver_quiescence_frame(requested.target))
+        && (before.0, before.1, before.2, before.3, before.4, before.6, before.7)
+            == (after.0, after.1, after.2, after.3, after.4, after.6, after.7);
     assert(decision is Accept <==> same_custody && placement == Some(true));
     assert(decision is CheckPlacement <==> same_custody && placement is None);
     assert(decision is Refuse <==> !same_custody || placement == Some(false));
