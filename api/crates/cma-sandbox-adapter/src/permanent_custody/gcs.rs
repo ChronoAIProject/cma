@@ -6,7 +6,9 @@ use super::configuration_policy::custody_config_paths_allowed;
 use super::key_policy::{custody_key_owner, custody_read_fields_allowed};
 use super::object_policy::{custody_object_allowed, CustodyObjectObservation};
 use super::permission_policy::custody_permissions_allowed;
-use super::readback_policy::{custody_policy_matches, custody_receipt_matches};
+use super::readback_policy::{
+    custody_policy_matches, custody_readback_bytes_match, custody_receipt_matches,
+};
 use super::request_policy::{
     custody_bearer_text_allowed, custody_credential_path, custody_generation_query,
     custody_request_payload, custody_upload_path,
@@ -17,9 +19,7 @@ use super::upload_policy::{
 };
 use super::*;
 use crate::archive_source::private_file_policy::archive_evidence_matches;
-use crate::archive_source::read_policy::{
-    archive_restore_digest_matches, archive_restore_length_matches,
-};
+use crate::archive_source::read_policy::archive_restore_length_matches;
 use reqwest::{header::HeaderValue, Method, Response};
 use serde_json::Value;
 use std::{
@@ -328,9 +328,15 @@ impl PermanentCustody for GcsCustody {
             return Err(REFUSED);
         }
         let bytes = bounded(response, receipt.bytes as usize).await?;
-        if !archive_restore_length_matches(bytes.len() as u64, receipt.bytes)
-            || !archive_restore_digest_matches(&digest(&bytes), &receipt.sha256)
-        {
+        let observed_length = bytes.len() as u64;
+        let observed_digest =
+            archive_restore_length_matches(observed_length, receipt.bytes).then(|| digest(&bytes));
+        if !custody_readback_bytes_match(
+            observed_length,
+            receipt.bytes,
+            observed_digest.as_deref(),
+            &receipt.sha256,
+        ) {
             return Err(REFUSED);
         }
         Ok(bytes)

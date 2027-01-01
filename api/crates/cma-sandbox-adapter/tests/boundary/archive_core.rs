@@ -1,7 +1,7 @@
 #[test]
 fn archive_tree_bounds_include_the_last_entry() {
     use cma_sandbox_adapter::archive_source::tree_limits::{
-        archive_depth_allowed, archive_entry_slot_available,
+        archive_depth_allowed, archive_entry_slot_available, archive_walk_budget_allowed,
     };
 
     assert!(archive_depth_allowed(0));
@@ -10,6 +10,9 @@ fn archive_tree_bounds_include_the_last_entry() {
     assert!(archive_entry_slot_available(199_999));
     assert!(!archive_entry_slot_available(200_000));
     assert!(!archive_entry_slot_available(usize::MAX));
+    assert!(archive_walk_budget_allowed(64, 199_999));
+    assert!(!archive_walk_budget_allowed(65, 199_999));
+    assert!(!archive_walk_budget_allowed(64, 200_000));
 }
 
 #[test]
@@ -326,9 +329,20 @@ fn archived_entry_reader_requires_a_file_below_the_root() {
 #[test]
 fn archive_private_file_checks_owner_modes_and_size() {
     use cma_sandbox_adapter::archive_source::private_file_policy::{
-        archive_file_mode_allowed, archive_owner_size_allowed, archive_publication_parent_allowed,
+        archive_file_mode_allowed, archive_owner_size_allowed, archive_private_file_allowed,
+        archive_publication_parent_allowed,
     };
 
+    assert!(archive_private_file_allowed(0o100600, 501, 501, 4096, 4096));
+    assert!(!archive_private_file_allowed(
+        0o100640, 501, 501, 4096, 4096
+    ));
+    assert!(!archive_private_file_allowed(
+        0o100600, 502, 501, 4096, 4096
+    ));
+    assert!(!archive_private_file_allowed(
+        0o100600, 501, 501, 4097, 4096
+    ));
     assert!(archive_file_mode_allowed(0o100600));
     assert!(!archive_file_mode_allowed(0o100640));
     assert!(!archive_file_mode_allowed(0o100601));

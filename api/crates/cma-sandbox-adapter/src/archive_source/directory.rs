@@ -183,8 +183,8 @@ impl Directory {
         names.sort_by(|left, right| archive_byte_order(left, right));
         Ok(names)
     }
-    // formal: core — Use the observed no-follow entry type and bounded original link target bytes. | archive_source::entry_policy::archive_entry_kind
     #[allow(clippy::unnecessary_cast)] // mode_t widths differ across Unix targets.
+    // formal: core — Use the observed no-follow entry type and bounded original link target bytes. | archive_source::entry_policy::archive_entry_kind
     pub(super) fn entry(&self, name: &[u8]) -> Result<(SourceMetadata, ArchiveEntryKind, Kind)> {
         let name = CString::new(name).map_err(|_| INVALID)?;
         let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
@@ -260,8 +260,8 @@ fn anchored_path(directory: &File, name: Option<&[u8]>) -> Result<CString> {
     CString::new(path).map_err(|_| INVALID)
 }
 
-// formal: no decision — Copy native stat fields with the original timestamp and integer representations.
 #[allow(clippy::unnecessary_cast)] // POSIX integer widths differ on macOS/Linux.
+// formal: no decision — Copy native stat fields with the original timestamp and integer representations.
 fn stat_metadata(s: &libc::stat) -> SourceMetadata {
     SourceMetadata {
         device: s.st_dev as u64,

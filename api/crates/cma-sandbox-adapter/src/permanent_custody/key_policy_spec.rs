@@ -26,4 +26,8 @@ pub open spec fn custody_read_fields_rule(
     )
 }
 
+pub open spec fn custody_key_admission_rule(operation: &str, canonical: &str, content_allowed: bool, allowed: bool) -> bool {
+    allowed == (custody_operation_rule(operation, canonical, true) && content_allowed)
+}
+
 }

@@ -66,3 +66,8 @@ pub fn archive_private_probe_length(limit: u64) -> Option<u64> {
     }
     Some(limit + 1)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures archive_private_file_allowed_rule(mode, uid, effective_uid, size, limit, allowed)))]
+pub fn archive_private_file_allowed(mode: u32, uid: u32, effective_uid: u32, size: u64, limit: u64) -> bool {
+    archive_file_mode_allowed(mode) && archive_owner_size_allowed(uid, effective_uid, size, limit)
+}

@@ -1,3 +1,4 @@
+use cma_sandbox_adapter::permanent_custody::key_policy::custody_key_admitted;
 use cma_sandbox_adapter::permanent_custody::key_policy::*;
 use vstd::prelude::*;
 
@@ -45,6 +46,12 @@ pub fn check_custody_read_fields() {
     let zero = custody_read_fields_allowed("hash", "hash", Some(0), cap);
     let missing = custody_read_fields_allowed("hash", "hash", None, cap);
     assert(exact && !excess && !wrong && !zero && !missing); // checks custody_read_fields_rule with check_custody_read_fields in permanent_custody::custody_read_requires_exact_digest_positive_generation_and_bounded_size
+}
+
+pub fn check_custody_key_admission(operation: &str, canonical: &str, content_allowed: bool) {
+    proof { reveal_strlit("00000000-0000-0000-0000-000000000000"); }
+    let allowed = custody_key_admitted(operation, canonical, content_allowed);
+    assert(allowed == (operation@ == canonical@ && canonical@ != "00000000-0000-0000-0000-000000000000"@ && content_allowed)); // checks custody_key_admission_rule with custody_key::check_custody_key_admission in permanent_custody::custody_key_preserves_namespace_and_operation
 }
 
 }

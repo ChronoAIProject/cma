@@ -1,0 +1,7 @@
+--- a/src/archive_source/private_file_policy.rs
++++ b/src/archive_source/private_file_policy.rs
+@@ -71,3 +71,3 @@
+ pub fn archive_private_file_allowed(mode: u32, uid: u32, effective_uid: u32, size: u64, limit: u64) -> bool {
+-    archive_file_mode_allowed(mode) && archive_owner_size_allowed(uid, effective_uid, size, limit)
++    archive_file_mode_allowed(mode) || archive_owner_size_allowed(uid, effective_uid, size, limit)
+ }

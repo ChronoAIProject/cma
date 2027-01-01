@@ -55,4 +55,9 @@ pub fn check_custody_policy_digest_input(serialized: Result<u64, u64>) {
     assert(exact && accepted == Ok(13) && original_refusal); // checks custody_policy_digest_input_rule with check_custody_policy_digest_input in permanent_custody::custody_policy_serialization_and_digest
 }
 
+pub fn check_custody_readback_bytes(len: u64, expected_len: u64, digest: Option<&str>, expected: &str) {
+    let admitted = custody_readback_bytes_match(len, expected_len, digest, expected);
+    assert(admitted == (len == expected_len && match digest { Some(actual) => actual@ == expected@, None => false })); // checks custody_readback_bytes_rule with custody_readback::check_custody_readback_bytes in permanent_custody::custody_readback_compares_every_receipt_and_policy_field
+}
+
 }

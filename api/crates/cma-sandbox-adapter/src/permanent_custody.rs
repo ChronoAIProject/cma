@@ -84,28 +84,26 @@ pub trait PermanentCustody: Send + Sync {
 pub fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
-// formal: core — Render the object key only for the exact operation and bounded input. | permanent_custody::key_policy::custody_operation_is_canonical
+// formal: core — Render the object key only for the exact operation and bounded input. | permanent_custody::key_policy::custody_key_admitted
 pub(super) fn key(operation: &str, bytes: &[u8]) -> Result<String> {
     let id = uuid::Uuid::parse_str(operation).map_err(|_| REFUSED)?;
-    if !key_policy::custody_operation_is_canonical(operation, &id.to_string())
-        || !body_policy::custody_body_declaration_allowed(
-            Some(bytes.len() as u64),
-            MAX_OBJECT_BYTES as u64,
-        )
-    {
+    let size_allowed = body_policy::custody_body_declaration_allowed(
+        Some(bytes.len() as u64),
+        MAX_OBJECT_BYTES as u64,
+    );
+    if !key_policy::custody_key_admitted(operation, &id.to_string(), size_allowed) {
         return Err(REFUSED);
     }
     Ok(format!("retirement-v1/{operation}/{}", digest(bytes)))
 }
 
-// formal: core — Return the original key components only after the namespace, operation and digest checks. | permanent_custody::key_policy::custody_key_parts
+// formal: core — Return the original key components only after the namespace, operation and digest checks. | permanent_custody::key_policy::custody_key_admitted
 pub(super) fn parse_key(key: &str) -> Result<(&str, &str)> {
     let parts: Vec<_> = key.split('/').collect();
     let (operation, hash) = key_policy::custody_key_parts(&parts).ok_or(REFUSED)?;
     let id = uuid::Uuid::parse_str(operation).map_err(|_| REFUSED)?;
-    if !key_policy::custody_operation_is_canonical(operation, &id.to_string())
-        || !cma_runtime_wire::provider_finality::digest(hash)
-    {
+    let digest_allowed = cma_runtime_wire::provider_finality::digest(hash);
+    if !key_policy::custody_key_admitted(operation, &id.to_string(), digest_allowed) {
         return Err(REFUSED);
     }
     Ok((operation, hash))

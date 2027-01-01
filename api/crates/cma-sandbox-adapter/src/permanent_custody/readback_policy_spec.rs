@@ -33,4 +33,10 @@ pub open spec fn custody_policy_digest_input_rule<T, E>(
     }
 }
 
+pub open spec fn custody_readback_bytes_rule(
+    observed_len: u64, expected_len: u64, observed_digest: Option<&str>, expected_digest: &str, matches: bool,
+) -> bool {
+    matches == (observed_len == expected_len && observed_digest is Some && observed_digest->Some_0@ == expected_digest@)
+}
+
 }

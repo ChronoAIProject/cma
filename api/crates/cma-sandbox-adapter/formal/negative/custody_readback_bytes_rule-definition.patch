@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/readback_policy_spec.rs
++++ b/src/permanent_custody/readback_policy_spec.rs
+@@ -38,3 +38,3 @@
+ ) -> bool {
+-    matches == (observed_len == expected_len && observed_digest is Some && observed_digest->Some_0@ == expected_digest@)
++    matches == (observed_digest is Some && observed_digest->Some_0@ == expected_digest@)
+ }

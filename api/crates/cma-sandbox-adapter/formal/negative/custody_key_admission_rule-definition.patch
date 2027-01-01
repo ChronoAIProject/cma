@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/key_policy_spec.rs
++++ b/src/permanent_custody/key_policy_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn custody_key_admission_rule(operation: &str, canonical: &str, content_allowed: bool, allowed: bool) -> bool {
+-    allowed == (custody_operation_rule(operation, canonical, true) && content_allowed)
++    allowed == (custody_operation_rule(operation, canonical, true))
+ }

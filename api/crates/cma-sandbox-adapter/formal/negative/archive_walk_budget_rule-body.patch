@@ -1,0 +1,7 @@
+--- a/src/archive_source/tree_limits.rs
++++ b/src/archive_source/tree_limits.rs
+@@ -24,3 +24,3 @@
+ pub fn archive_walk_budget_allowed(depth: usize, count: usize) -> bool {
+-    archive_depth_allowed(depth) && archive_entry_slot_available(count)
++    archive_depth_allowed(depth) || archive_entry_slot_available(count)
+ }

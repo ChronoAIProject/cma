@@ -107,6 +107,15 @@ fn custody_reads_always_use_the_independent_verifier() {
 
 #[test]
 fn custody_key_preserves_namespace_and_operation() {
+    use cma_sandbox_adapter::permanent_custody::key_policy::custody_key_admitted;
+
+    let operation = "65f1fba0-61c3-4684-a09b-2322f3a1b6bb";
+    assert!(custody_key_admitted(operation, operation, true));
+    assert!(!custody_key_admitted(operation, operation, false));
+    assert!(!custody_key_admitted("wrong", operation, true));
+    let nil = "00000000-0000-0000-0000-000000000000";
+    assert!(!custody_key_admitted(nil, nil, true));
+
     use cma_sandbox_adapter::permanent_custody::{
         key_policy::{custody_key_owner, custody_key_parts, custody_operation_is_canonical},
         GcsCustody,
@@ -211,6 +220,28 @@ fn custody_constructor_compares_native_credential_paths() {
 
 #[test]
 fn custody_readback_compares_every_receipt_and_policy_field() {
+    use cma_sandbox_adapter::permanent_custody::readback_policy::custody_readback_bytes_match;
+
+    assert!(custody_readback_bytes_match(
+        5,
+        5,
+        Some("expected"),
+        "expected"
+    ));
+    assert!(!custody_readback_bytes_match(
+        4,
+        5,
+        Some("expected"),
+        "expected"
+    ));
+    assert!(!custody_readback_bytes_match(
+        5,
+        5,
+        Some("changed"),
+        "expected"
+    ));
+    assert!(!custody_readback_bytes_match(5, 5, None, "expected"));
+
     use cma_sandbox_adapter::permanent_custody::{
         readback_policy::*, CustodyPolicy, ObjectReceipt,
     };

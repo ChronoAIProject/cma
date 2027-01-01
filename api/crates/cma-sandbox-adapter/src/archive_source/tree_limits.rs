@@ -19,3 +19,8 @@ pub fn archive_depth_allowed(depth: usize) -> bool {
 pub fn archive_entry_slot_available(count: usize) -> bool {
     count < MAX_ENTRIES
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures archive_walk_budget_rule(depth, count, allowed)))]
+pub fn archive_walk_budget_allowed(depth: usize, count: usize) -> bool {
+    archive_depth_allowed(depth) && archive_entry_slot_available(count)
+}

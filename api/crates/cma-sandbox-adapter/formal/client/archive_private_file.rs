@@ -1,3 +1,4 @@
+use cma_sandbox_adapter::archive_source::private_file_policy::archive_private_file_allowed;
 use cma_sandbox_adapter::archive_source::private_file_policy::{
     archive_evidence_matches, archive_file_mode_allowed, archive_owner_size_allowed,
     archive_private_probe_length, archive_private_read_bound, archive_publication_parent_allowed,
@@ -91,6 +92,11 @@ pub fn check_archive_private_probe_length(limit: u64) {
         None => limit == u64::MAX,
     };
     assert(exact && zero == Some(1) && last == Some(u64::MAX) && overflow is None); // checks archive_private_probe_length_rule with check_archive_private_probe_length in archive_private_read_rejects_an_unrepresentable_probe
+}
+
+pub fn check_private_file_allowed(mode: u32, uid: u32, owner: u32, size: u64, limit: u64) {
+    let allowed = archive_private_file_allowed(mode, uid, owner, size, limit);
+    assert(allowed == (mode & 63 == 0 && uid == owner && size <= limit)); // checks archive_private_file_allowed_rule with archive_private_file::check_private_file_allowed in archive_core::archive_private_file_checks_owner_modes_and_size
 }
 
 }

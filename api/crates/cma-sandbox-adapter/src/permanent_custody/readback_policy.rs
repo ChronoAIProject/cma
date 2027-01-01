@@ -1,3 +1,5 @@
+use crate::archive_source::read_policy::{archive_restore_digest_matches, archive_restore_length_matches};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -55,4 +57,15 @@ pub fn custody_policy_digest_input<T, E>(serialized: Result<T, E>) -> Result<T, 
         Ok(bytes) => Ok(bytes),
         Err(_) => Err(super::REFUSED),
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures custody_readback_bytes_rule(observed_len, expected_len, observed_digest, expected_digest, matches)))]
+pub fn custody_readback_bytes_match(
+    observed_len: u64,
+    expected_len: u64,
+    observed_digest: Option<&str>,
+    expected_digest: &str,
+) -> bool {
+    archive_restore_length_matches(observed_len, expected_len)
+        && matches!(observed_digest, Some(actual) if archive_restore_digest_matches(actual, expected_digest))
 }

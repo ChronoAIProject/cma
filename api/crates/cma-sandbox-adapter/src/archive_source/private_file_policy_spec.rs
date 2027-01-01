@@ -31,4 +31,8 @@ pub open spec fn archive_private_probe_length_rule(limit: u64, probe: Option<u64
     }
 }
 
+pub open spec fn archive_private_file_allowed_rule(mode: u32, uid: u32, effective_uid: u32, size: u64, limit: u64, allowed: bool) -> bool {
+    allowed == (mode & 63 == 0 && uid == effective_uid && size <= limit)
+}
+
 }

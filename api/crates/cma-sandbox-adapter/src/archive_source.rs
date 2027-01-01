@@ -30,15 +30,15 @@ use directory::Directory;
 use metadata_policy::archive_metadata_matches;
 pub use metadata_policy::SourceMetadata;
 use private_file_policy::{
-    archive_evidence_matches, archive_file_mode_allowed, archive_owner_size_allowed,
-    archive_private_probe_length, archive_private_read_bound, archive_publication_parent_allowed,
+    archive_evidence_matches, archive_private_file_allowed, archive_private_probe_length,
+    archive_private_read_bound, archive_publication_parent_allowed,
 };
 use read_policy::{
     archive_buffer_has_room, archive_buffer_read, archive_read_advance, archive_read_step,
     ArchiveBufferRead, ArchiveReadAdvance, ArchiveReadStep,
 };
 pub use restore::RestoreTree;
-use tree_limits::{archive_depth_allowed, archive_entry_slot_available};
+use tree_limits::archive_walk_budget_allowed;
 pub const CHUNK_BYTES: usize = 4 * 1024 * 1024;
 pub type Result<T> = std::result::Result<T, &'static str>;
 pub(super) const INVALID: &str = "archive source is unavailable, unsupported or changed";
@@ -50,17 +50,16 @@ pub fn read_private_file(path: &Path, limit: usize) -> Result<Vec<u8>> {
     let file = parent.file(path.file_name().ok_or(INVALID)?.as_bytes())?;
     private_bytes(&file, limit)
 }
-// formal: core — Check effective ownership, private permissions and both observed byte limits. | archive_source::private_file_policy::archive_owner_size_allowed
+// formal: core — Check effective ownership, private permissions and both observed byte limits. | archive_source::private_file_policy::archive_private_file_allowed
 fn private_bytes(file: &File, limit: usize) -> Result<Vec<u8>> {
     let metadata = file.metadata().map_err(|_| INVALID)?;
-    if !archive_file_mode_allowed(metadata.mode())
-        || !archive_owner_size_allowed(
-            metadata.uid(),
-            unsafe { libc::geteuid() },
-            metadata.len(),
-            limit as u64,
-        )
-    {
+    if !archive_private_file_allowed(
+        metadata.mode(),
+        metadata.uid(),
+        unsafe { libc::geteuid() },
+        metadata.len(),
+        limit as u64,
+    ) {
         return Err(INVALID);
     }
     let probe_length = archive_private_probe_length(limit as u64).ok_or(INVALID)?;
@@ -242,7 +241,7 @@ fn decode(value: &str) -> Result<Vec<u8>> {
 }
 // formal: core — Apply the tree bounds, recurse only into the recorded Directory kind and require anchored metadata equality. | archive_source::entry_policy::archive_traverses_directory
 fn walk(dir: &Directory, path: &[String], entries: &mut Vec<Entry>) -> Result<()> {
-    if !archive_depth_allowed(path.len()) || !archive_entry_slot_available(entries.len()) {
+    if !archive_walk_budget_allowed(path.len(), entries.len()) {
         return Err(INVALID);
     }
     entries.push(Entry {

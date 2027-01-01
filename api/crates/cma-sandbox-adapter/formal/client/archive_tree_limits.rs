@@ -1,3 +1,4 @@
+use cma_sandbox_adapter::archive_source::tree_limits::archive_walk_budget_allowed;
 use cma_sandbox_adapter::archive_source::tree_limits::{
     archive_depth_allowed, archive_entry_slot_available,
 };
@@ -21,6 +22,11 @@ pub fn check_archive_entry_slot(count: usize) {
     let full = archive_entry_slot_available(200_000);
     let maximum = archive_entry_slot_available(usize::MAX);
     assert(last && !full && !maximum);
+}
+
+pub fn check_archive_walk_budget(depth: usize, count: usize) {
+    let allowed = archive_walk_budget_allowed(depth, count);
+    assert(allowed == (depth <= 64 && count <= 199_999)); // checks archive_walk_budget_rule with archive_tree_limits::check_archive_walk_budget in archive_core::archive_tree_bounds_include_the_last_entry
 }
 
 }

@@ -35,3 +35,8 @@ pub fn custody_read_fields_allowed(
         && matches!(generation, Some(value) if value > 0)
         && size <= MAX_OBJECT_BYTES as u64
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures custody_key_admission_rule(operation, canonical, content_allowed, allowed)))]
+pub fn custody_key_admitted(operation: &str, canonical: &str, content_allowed: bool) -> bool {
+    custody_operation_is_canonical(operation, canonical) && content_allowed
+}

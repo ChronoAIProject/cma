@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/readback_policy.rs
++++ b/src/permanent_custody/readback_policy.rs
+@@ -69,3 +69,3 @@
+     archive_restore_length_matches(observed_len, expected_len)
+-        && matches!(observed_digest, Some(actual) if archive_restore_digest_matches(actual, expected_digest))
++        || matches!(observed_digest, Some(actual) if archive_restore_digest_matches(actual, expected_digest))
+ }

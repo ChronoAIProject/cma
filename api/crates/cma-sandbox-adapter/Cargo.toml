@@ -3007,6 +3007,7 @@ items = [
     "archive_source::private_file_policy",
     "archive_source::private_file_policy::archive_evidence_matches",
     "archive_source::private_file_policy::archive_file_mode_allowed",
+    "archive_source::private_file_policy::archive_private_file_allowed",
     "archive_source::private_file_policy::archive_owner_size_allowed",
     "archive_source::private_file_policy::archive_private_probe_length",
     "archive_source::private_file_policy::archive_private_read_bound",
@@ -3069,6 +3070,7 @@ items = [
     "archive_source::tree_identity::archive_tree_matches",
     "archive_source::tree_limits",
     "archive_source::tree_limits::archive_depth_allowed",
+    "archive_source::tree_limits::archive_walk_budget_allowed",
     "archive_source::tree_limits::archive_entry_slot_available",
 ]
 
@@ -3085,6 +3087,7 @@ items = [
     "permanent_custody::key_policy::custody_operation_is_canonical",
     "permanent_custody::key_policy::custody_key_parts",
     "permanent_custody::key_policy::custody_key_owner",
+    "permanent_custody::key_policy::custody_key_admitted",
     "permanent_custody::key_policy::custody_read_fields_allowed",
     "permanent_custody::readback_policy",
     "permanent_custody::readback_policy::CustodyPolicyFields",
@@ -3101,6 +3104,7 @@ items = [
     "permanent_custody::readback_policy::ObjectReceiptFields::bytes",
     "permanent_custody::readback_policy::custody_policy_matches",
     "permanent_custody::readback_policy::custody_receipt_matches",
+    "permanent_custody::readback_policy::custody_readback_bytes_match",
     "permanent_custody::readback_policy::custody_policy_digest_input",
     "permanent_custody::request_policy::custody_upload_path",
     "permanent_custody::request_policy::custody_request_payload",

@@ -1,0 +1,7 @@
+--- a/src/permanent_custody/key_policy.rs
++++ b/src/permanent_custody/key_policy.rs
+@@ -40,3 +40,3 @@
+ pub fn custody_key_admitted(operation: &str, canonical: &str, content_allowed: bool) -> bool {
+-    custody_operation_is_canonical(operation, canonical) && content_allowed
++    custody_operation_is_canonical(operation, canonical) || content_allowed
+ }
