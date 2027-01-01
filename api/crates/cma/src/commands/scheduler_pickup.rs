@@ -96,7 +96,7 @@ impl ScheduledWork {
                             item.streaming_progress,
                         );
                     if skip {
-                        crate::telemetry::command_reconcile::Outcome::SkippedCurrent.record();
+                        cma_core_store::agent_commands::reconcile_telemetry::Outcome::SkippedCurrent.record();
                     }
                     !skip
                 }),

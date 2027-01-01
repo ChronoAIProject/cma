@@ -2,8 +2,6 @@
 //! to the Mongo ledger; these counters never assert exactly-once work effects.
 pub(crate) mod agent_output;
 pub(crate) mod browser;
-pub(crate) mod command_reconcile;
-pub(crate) mod evidence;
 pub(crate) mod http;
 use cma_agent_manager::telemetry::process_memory;
 pub(crate) mod request;
@@ -50,9 +48,9 @@ pub(crate) fn install() -> Result<PrometheusHandle, String> {
     work::initialize();
     browser::initialize();
     worker::initialize();
-    command_reconcile::initialize();
+    cma_core_store::agent_commands::reconcile_telemetry::initialize();
     runtime::initialize();
-    evidence::initialize();
+    cma_core_store::process_evidence::initialize();
     // Monitored Warm Pool v2 and Kubernetes client series report a measured
     // zero from the first scrape, before any owned work or request.
     crate::warm_pools_v2::metrics::initialize();

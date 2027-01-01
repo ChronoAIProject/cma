@@ -18,7 +18,7 @@ use super::ApplyError;
 use crate::store::agent_log_segments::{
     command_worker, terminal, transaction_scope::TransactionScope,
 };
-use crate::telemetry::command_reconcile::{self, Outcome, SettlementConfirmation};
+use cma_core_store::agent_commands::reconcile_telemetry::{self, Outcome, SettlementConfirmation};
 
 pub(in crate::store) enum Change {
     Reconcile(layer2_core::ids::AgentCommandId),
@@ -504,9 +504,11 @@ async fn transaction_observed(
                     return Ok((result, attempt));
                 }
                 if let (Some(command), Some(Outcome::Settled)) = &result {
-                    Box::pin(super::reconcile_readback::observe(
-                        store, command, attempt, op_time,
-                    ))
+                    Box::pin(
+                        store
+                            .core()
+                            .observe_command_settlement(command, attempt, op_time),
+                    )
                     .await;
                 }
                 return Err(CommandLedgerError::Unavailable);

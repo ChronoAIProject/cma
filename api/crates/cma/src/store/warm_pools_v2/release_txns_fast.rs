@@ -21,7 +21,7 @@ use super::{
     documents::{signed_u64, LaneReleaseDoc},
     LanePromotionOutcome, MongoWarmPoolV2Store, PromoteLaneCandidateInput, WarmPoolV2StoreError,
 };
-use crate::telemetry::evidence::{Stamp, TxnWindow};
+use cma_core_store::process_evidence::{Stamp, TxnWindow};
 
 impl MongoWarmPoolV2Store {
     pub(super) async fn tx_promote_lane_candidate_with_hint_impl(

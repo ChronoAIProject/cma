@@ -1,5 +1,5 @@
 use super::*;
-use crate::store::agent_commands::{reconcile, reconcile_readback};
+use crate::store::agent_commands::reconcile;
 use crate::store::sandbox_mongo::TRANSACTION_ATTEMPTS;
 use serde_json::Value;
 use std::io::{self, Write};
@@ -173,12 +173,16 @@ async fn only_terminal_readback_logs_and_peer_settlement_keeps_unknown_attributi
     session.abort_guarded().await.unwrap();
 
     let log = SettlementLog::default();
-    reconcile_readback::observe(&store, &expected, 3, operation_time)
+    store
+        .core()
+        .observe_command_settlement(&expected, 3, operation_time)
         .with_subscriber(log.subscriber())
         .await;
     let mut missing = expected.clone();
     missing.receipt.envelope.command_id = AgentCommandId::generate();
-    reconcile_readback::observe(&store, &missing, 3, operation_time)
+    store
+        .core()
+        .observe_command_settlement(&missing, 3, operation_time)
         .with_subscriber(log.subscriber())
         .await;
     assert!(log.settlements().is_empty());
@@ -187,7 +191,9 @@ async fn only_terminal_readback_logs_and_peer_settlement_keeps_unknown_attributi
     let durable = peer.reconcile_command(id).await.unwrap();
     assert_eq!(durable.status, AgentResponseStatus::Completed);
     assert_eq!(durable.work.dispatch, command.work.dispatch);
-    reconcile_readback::observe(&store, &expected, 3, operation_time)
+    store
+        .core()
+        .observe_command_settlement(&expected, 3, operation_time)
         .with_subscriber(log.subscriber())
         .await;
     log.assert_readback(id, 3);

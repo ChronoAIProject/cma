@@ -8,7 +8,7 @@ use std::sync::{Arc, OnceLock};
 
 use layer2_core::warm_pool::WarmPoolLane;
 
-use crate::telemetry::evidence::{process, Stamp};
+use cma_core_store::process_evidence::{process, Stamp};
 
 /// How the admission learned that its prepared hit committed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

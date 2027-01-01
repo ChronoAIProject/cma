@@ -25,17 +25,14 @@ pub(super) mod reconcile_park {
         assert_stale_predecessor_park_is_fenced, publish_fixture_review_park,
     };
 
-    pub(in crate::store) use cma_core_store::agent_commands::command_review::RECONCILIATION_MARKER as FIELD;
+    use super::{ApplyError, MongoSandboxStore};
     pub(super) use cma_core_store::agent_commands::reconciliation_filter::blocks_discovery;
     pub(crate) use cma_core_store::agent_commands::reconciliation_filter::Reason;
     pub(crate) use cma_core_store::agent_commands::reconciliation_park::Block;
-    #[cfg(test)]
-    use cma_core_store::agent_commands::reconciliation_park::requires_review;
     pub(super) use cma_core_store::agent_commands::reconciliation_park::{
         blocked, parked, stop_response_recheck, unchecked_predecessor_park,
     };
     use mongodb::{bson::Document, ClientSession};
-    use super::{ApplyError, MongoSandboxStore};
 
     pub(super) const SOURCE: &str = match option_env!("CHRONO_BUILD_SHA") {
         Some(source) => source,
@@ -56,7 +53,6 @@ pub(super) mod reconcile_park {
             .await
     }
 }
-pub(in crate::store) mod reconcile_readback;
 pub(in crate::store) mod records;
 pub(in crate::store) mod reserve;
 mod retry;
@@ -69,9 +65,9 @@ pub(in crate::store) mod targeted_control;
 pub(in crate::store) mod worker;
 pub(in crate::store) mod worker_apply;
 
+pub(in crate::store) use cma_core_store::agent_commands::pickup::pending_interrupt_index;
 pub(super) use indexes::ensure_indexes;
 pub(super) use lane_records::read as read_command_lane;
-pub(in crate::store) use cma_core_store::agent_commands::pickup::pending_interrupt_index;
 #[cfg(test)]
 pub(super) use records::document as command_document;
 pub(super) use records::read as read_command;
@@ -152,7 +148,10 @@ impl MongoSandboxStore {
         after: Option<ControlCursor>,
         limit: u16,
     ) -> Result<
-        (Vec<layer2_core::sandbox::agent_io::ScheduledAgentCommand>, Option<ControlCursor>),
+        (
+            Vec<layer2_core::sandbox::agent_io::ScheduledAgentCommand>,
+            Option<ControlCursor>,
+        ),
         CommandLedgerError,
     > {
         self.core()

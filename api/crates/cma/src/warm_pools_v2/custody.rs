@@ -14,7 +14,7 @@ use layer2_core::warm_pool::PoolOpLease;
 pub(crate) use cma_pools::custody::{Refusal, MIN_REMAINING_MS};
 
 use super::ports::{PoolStore, PoolTargetRecord, WarmPoolV2Error};
-use crate::telemetry::evidence::Stamp;
+use cma_core_store::process_evidence::Stamp;
 
 /// One read of the durable target before the provider, and what it allows.
 pub(crate) struct Authority {

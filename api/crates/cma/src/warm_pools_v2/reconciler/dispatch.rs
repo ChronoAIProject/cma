@@ -37,7 +37,7 @@ use super::super::ports::{
     MutationRequest, PoolControlError, PoolReconcile, PoolTargetRecord, WarmPoolV2Error,
 };
 use super::{Converge, PoolTargetReconciler};
-use crate::telemetry::evidence::{process, Stamp};
+use cma_core_store::process_evidence::{process, Stamp};
 
 /// With the process incarnation, makes every permit id unique.
 static NEXT_PERMIT: AtomicU64 = AtomicU64::new(0);

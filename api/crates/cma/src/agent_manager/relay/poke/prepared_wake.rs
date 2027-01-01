@@ -133,7 +133,7 @@ impl PreparedConsumptionSink for WakeAfterCommit {
 impl PreparedWake {
     /// The receipt left this member without reaching a lane owner.
     pub(super) fn log_dropped(&self, reason: &'static str) {
-        let identity = crate::telemetry::evidence::process();
+        let identity = cma_core_store::process_evidence::process();
         let consumption = &self.consumption;
         tracing::warn!(
             operation_id = %consumption.operation_id,

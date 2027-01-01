@@ -24,8 +24,8 @@ use super::{inbound, recipient, Peer, WakeAfterCommit};
 use crate::{
     agent_manager::relay::Relay,
     store::native_prepared::{PreparedCommit, PreparedConsumption, PreparedWake, WakeOrigin},
-    telemetry::evidence::process,
 };
+use cma_core_store::process_evidence::process;
 
 pub(in crate::agent_manager::relay) const PREPARED_PATH: &str = "/internal/relay/v1/prepared";
 const MAX_RECEIPT_BODY: usize = 4096;

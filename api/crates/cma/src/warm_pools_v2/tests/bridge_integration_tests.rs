@@ -456,7 +456,7 @@ fn wake_after_commit_implements_pool_wake_for_warm_pool_and_prepared_buffer_lane
         pickup.consumptions[1].wake_id
     );
     // Both receipts carry this process's commit clock: a same-process pickup.
-    let identity = crate::telemetry::evidence::process();
+    let identity = cma_core_store::process_evidence::process();
     for receipt in &pickup.consumptions {
         assert_eq!(receipt.origin.incarnation, identity.incarnation);
         assert!(receipt.origin.committed_mono_ns.is_some());

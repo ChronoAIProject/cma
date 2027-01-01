@@ -12,18 +12,15 @@ use mongodb::{
 };
 
 use super::{MongoWarmPoolV2Store, WarmPoolV2StoreError};
-use crate::{
-    store::{
-        outbox_debts::WriterError,
-        sandbox_mongo::{
-            commit_transaction, is_confirmed_body_retry, is_transient,
-            start_read_first_transaction, transient_retry_delay, CommitOutcome,
-            TRANSACTION_ATTEMPTS,
-        },
-        transaction_terminal::{GuardedSession, GuardedTerminal as _},
+use crate::store::{
+    outbox_debts::WriterError,
+    sandbox_mongo::{
+        commit_transaction, is_confirmed_body_retry, is_transient, start_read_first_transaction,
+        transient_retry_delay, CommitOutcome, TRANSACTION_ATTEMPTS,
     },
-    telemetry::evidence::{Stamp, TxnWindow},
+    transaction_terminal::{GuardedSession, GuardedTerminal as _},
 };
+use cma_core_store::process_evidence::{Stamp, TxnWindow};
 
 /// Three sub-millisecond/low-millisecond retries ahead of the standard
 /// exponential backoff window so brief `sandboxes` write-lock contention with

@@ -1,4 +1,5 @@
 //! Closed, content-free outcomes. Successful folds count only after commit.
+use super::reconciliation_park::Block;
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::{AgentResponseStatus, CommandLedgerError};
 use std::{cell::Cell, future::Future, time::Duration};
@@ -8,7 +9,8 @@ tokio::task_local! {
     static TRANSACTION_ATTEMPT: Cell<Option<usize>>;
 }
 
-pub(crate) async fn observe_dispatched(
+// formal: no decision — Run the work in its own attempt scope and report a failure with the attempt it reached.
+pub async fn observe_dispatched(
     id: &AgentCommandId,
     work: impl Future<Output = Result<Duration, CommandLedgerError>>,
 ) -> Result<Duration, CommandLedgerError> {
@@ -23,15 +25,13 @@ pub(crate) async fn observe_dispatched(
         .await
 }
 
-pub(crate) fn transaction_started(attempt: usize) {
+// formal: no decision — Record the attempt number the store reports.
+pub fn transaction_started(attempt: usize) {
     let _ = TRANSACTION_ATTEMPT.try_with(|current| current.set(Some(attempt)));
 }
 
-pub(crate) fn retry_warning(
-    id: &AgentCommandId,
-    code: &'static str,
-    transaction_attempt: Option<usize>,
-) {
+// formal: no decision — Emit one warning with the supplied code and attempt.
+pub fn retry_warning(id: &AgentCommandId, code: &'static str, transaction_attempt: Option<usize>) {
     tracing::warn!(
         target: "cma::commands::scheduler",
         code,
@@ -41,12 +41,13 @@ pub(crate) fn retry_warning(
     );
 }
 
-pub(crate) enum SettlementConfirmation {
+pub enum SettlementConfirmation {
     CommitAcknowledged,
     MajorityReadback,
 }
 
-pub(crate) fn settled(
+// formal: no decision — Name how the settlement was confirmed and emit one event.
+pub fn settled(
     id: &AgentCommandId,
     transaction_attempt: usize,
     status: AgentResponseStatus,
@@ -68,17 +69,18 @@ pub(crate) fn settled(
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum Outcome {
+pub enum Outcome {
     SkippedCurrent,
     Unchanged,
     Advanced,
     Settled,
     UnsupportedEnvelope,
-    Blocked(crate::store::CommandReconciliationBlock),
+    Blocked(Block),
     Error,
 }
 
 impl Outcome {
+    // formal: core — Report every outcome under its own name and a block by its permanent park. | metrics | Use the parked result of the recorded reason and copy the other names. | agent_commands::reconciliation_reason::Reason::parked
     fn name(self) -> &'static str {
         match self {
             Self::SkippedCurrent => "skipped_current",
@@ -92,12 +94,14 @@ impl Outcome {
         }
     }
 
-    pub(crate) fn record(self) {
+    // formal: no decision — Count the outcome under its own name.
+    pub fn record(self) {
         metrics::counter!("cma_command_reconcile_total", "outcome" => self.name()).increment(1);
     }
 }
 
-pub(super) fn initialize() {
+// formal: no decision — Report a measured zero for every outcome name.
+pub fn initialize() {
     for outcome in [
         Outcome::SkippedCurrent,
         Outcome::Unchanged,
@@ -113,7 +117,8 @@ pub(super) fn initialize() {
     }
 }
 
-pub(crate) fn heads_failed() {
+// formal: no decision — Count one failed read of the reconciliation heads.
+pub fn heads_failed() {
     metrics::counter!("cma_command_reconcile_heads_errors_total").increment(1);
 }
 
