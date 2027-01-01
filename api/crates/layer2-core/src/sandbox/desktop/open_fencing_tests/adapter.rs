@@ -33,7 +33,7 @@ impl DesktopOwnedRuntime for UnsupportedReceiver {
 }
 
 #[async_trait::async_trait]
-impl SandboxAdapter for MockDesktopAdapter {
+impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for MockDesktopAdapter {
     fn capabilities(&self) -> AdapterCapabilities {
         AdapterCapabilities::default()
     }

@@ -30,7 +30,7 @@ mod rollback;
 
 pub(crate) struct NativeImageUpdate {
     store: Arc<MongoSandboxStore>,
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     funding: Arc<dyn SandboxFundingAdapter>,
     credentials: Arc<dyn SandboxCredentialController>,
     custody: Arc<MongoSandboxCredentialStore>,
@@ -64,7 +64,7 @@ struct ImageUpdateBoot {
 impl NativeImageUpdate {
     pub(crate) fn new(
         store: Arc<MongoSandboxStore>,
-        adapter: Arc<dyn SandboxAdapter>,
+        adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
         funding: Arc<dyn SandboxFundingAdapter>,
         credentials: Arc<dyn SandboxCredentialController>,
         custody: Arc<MongoSandboxCredentialStore>,

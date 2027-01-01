@@ -47,7 +47,7 @@ impl RemovalReceiver {
 }
 
 #[async_trait::async_trait]
-impl SandboxAdapter for RemovalReceiver {
+impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for RemovalReceiver {
     fn capabilities(&self) -> AdapterCapabilities {
         AdapterCapabilities::default()
     }

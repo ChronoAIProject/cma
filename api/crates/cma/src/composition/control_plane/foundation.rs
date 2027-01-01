@@ -39,7 +39,7 @@ pub(super) struct Foundation {
     pub(super) provider_tool_routes: axum::Router,
     pub(super) adapters: Adapters,
     pub(super) verification: Vec<state::ProviderVerification>,
-    pub(super) adapter: Arc<dyn SandboxAdapter>,
+    pub(super) adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     pub(super) auth: Arc<AuthState>,
     pub(super) broker: Arc<CmaServiceConnectionBroker>,
     pub(super) browser_connections: Arc<BrowserConnections>,
@@ -65,7 +65,7 @@ pub(super) struct Adapters {
     pub(super) model_funding: Option<Arc<AgentTurnFunding>>,
     pub(super) runtime_capacity: Arc<RuntimeCapacityAuthority>,
     pub(super) owner_controls: ControlRoutes,
-    pub(super) prepared: Arc<dyn SandboxAdapter>,
+    pub(super) prepared: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     pub(super) agent_sandbox_pools: Option<(
         Arc<layer3_adapter::agent_sandbox::AgentSandboxPools>,
         layer3_adapter::agent_sandbox::PoolReflectorHandle,

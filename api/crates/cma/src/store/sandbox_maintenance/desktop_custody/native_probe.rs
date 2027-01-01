@@ -328,7 +328,7 @@ impl DesktopOwnedRuntime for Probe {
 }
 
 #[async_trait::async_trait]
-impl SandboxAdapter for Probe {
+impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for Probe {
     fn desktop_ownership(&self, handle: &RuntimeHandle) -> Option<&dyn DesktopOwnedRuntime> {
         assert_eq!(handle.as_str(), self.runtime_id);
         Some(self)

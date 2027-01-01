@@ -32,7 +32,7 @@ use crate::recovery_diagnostics::{Observation, Reason, Stage};
 use crate::recovery_refusal_code as refusal_code;
 
 #[async_trait::async_trait]
-impl RuntimeRecovery for CodexAdapter {
+impl RuntimeRecovery<crate::ConcreteSandboxAdapterTypes> for CodexAdapter {
     async fn observe_runtime(&self, handle: &RuntimeHandle) -> Result<Option<RuntimeObservation>> {
         self.hosted.observe_runtime_exact(handle).await
     }

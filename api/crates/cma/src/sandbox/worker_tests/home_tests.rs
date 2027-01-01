@@ -204,7 +204,7 @@ impl HomeVolumeStore for Homes {
     }
 }
 
-pub(super) fn adapter(harness: &Harness, homes: Arc<Homes>) -> Arc<dyn SandboxAdapter> {
+pub(super) fn adapter(harness: &Harness, homes: Arc<Homes>) -> Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>> {
     Arc::new(
         CodexAdapter::with_backend(harness.backend.clone(), CodexSandboxSpec::default())
             .with_home_volumes(homes),

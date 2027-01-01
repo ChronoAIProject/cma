@@ -69,7 +69,7 @@ impl HostedAdapter {
 }
 
 #[async_trait::async_trait]
-impl crate::RuntimeRetirement for HostedAdapter {
+impl crate::RuntimeRetirement<crate::ConcreteSandboxAdapterTypes> for HostedAdapter {
     async fn probe_retirement_receiver(
         &self,
         request: &crate::RuntimeAdoptionRequest,

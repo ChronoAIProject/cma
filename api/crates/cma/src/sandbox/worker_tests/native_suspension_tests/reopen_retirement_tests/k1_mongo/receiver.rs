@@ -4,13 +4,13 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests::reopen_retirement_
 {
     pub(super) receiver: layer3_adapter::wire::v4::RuntimeIdentity,
     pub(super) calls: AtomicUsize,
-    pub(super) provider: Arc<dyn SandboxAdapter>,
+    pub(super) provider: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
 }
 
 impl ReopenReceiver {
     pub(in crate::sandbox::worker_tests::native_suspension_tests::reopen_retirement_tests) fn new(
         receiver: layer3_adapter::wire::v4::RuntimeIdentity,
-        provider: Arc<dyn SandboxAdapter>,
+        provider: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     ) -> Self {
         Self {
             receiver,
@@ -21,7 +21,7 @@ impl ReopenReceiver {
 }
 
 #[async_trait::async_trait]
-impl SandboxAdapter for ReopenReceiver {
+impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for ReopenReceiver {
     fn capabilities(&self) -> layer3_adapter::AdapterCapabilities {
         Default::default()
     }
@@ -124,7 +124,7 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn reopen_wo
     database: &mongodb::Database,
     store: &Arc<crate::store::MongoSandboxStore>,
     member: &str,
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
 ) -> (
     Arc<SandboxWorker>,
     crate::sandbox::scoped_sandbox_effects::RetainedSandboxEffects,

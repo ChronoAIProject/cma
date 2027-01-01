@@ -2,7 +2,7 @@ use super::*;
 use crate::sandbox::funding::{FundingError, SandboxFundingAdapter};
 
 struct Funding {
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     denied: AtomicBool,
     admissions: AtomicUsize,
     settlements: AtomicUsize,
@@ -130,7 +130,7 @@ pub(super) mod mongo {
 
         let mut spec = CodexSandboxSpec::default();
         spec.deployment.image.uri = runtime_image();
-        let adapter: Arc<dyn SandboxAdapter> = Arc::new(
+        let adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>> = Arc::new(
             CodexAdapter::with_backend(h.backend.clone(), spec)
                 .with_home_volumes(Arc::new(FundingHome(attachment))),
         );

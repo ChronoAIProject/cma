@@ -26,7 +26,7 @@ pub(super) fn compose(
     stores: &MongoStores,
     access: Arc<ResourceAccessService>,
     auth: Arc<AuthState>,
-    adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
+    adapter: Arc<dyn layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
 ) -> Result<Option<Arc<MediaContinuations>>, String> {
     config
         .gateway

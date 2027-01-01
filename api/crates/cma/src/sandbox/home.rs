@@ -7,7 +7,7 @@ use layer3_adapter::agent_sandbox::{NativePoolCleanup, NativePoolMember};
 use layer3_adapter::{AdapterError, HomeVolumeAttachment, HomeVolumePolicy, SandboxAdapter};
 
 pub(super) async fn next_home(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     id: &SandboxId,
     current: Option<&SandboxHome>,
     policy: Option<&HomeVolumePolicy>,
@@ -54,7 +54,7 @@ pub(super) async fn next_home(
 }
 
 pub(super) async fn release_home(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     home: &mut SandboxHome,
 ) -> Result<(), AdapterError> {
     if !home.released {

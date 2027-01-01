@@ -221,7 +221,7 @@ async fn a_failed_credential_rotation_keeps_the_installed_generation_usable() {
 #[tokio::test]
 async fn a_trait_object_drives_two_agents_in_distinct_worktrees_end_to_end() {
     let (concrete, backend, handle, receiver) = fixture().await;
-    let adapter: &dyn SandboxAdapter = &concrete;
+    let adapter: &dyn SandboxAdapter<crate::ConcreteSandboxAdapterTypes> = &concrete;
     adapter
         .bootstrap_runtime(
             &handle,

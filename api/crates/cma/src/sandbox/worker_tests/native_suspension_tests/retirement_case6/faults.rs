@@ -47,7 +47,7 @@ impl RecordingRetirementProvider {
         Self { native, original }
     }
 
-    pub(crate) fn adapter(&self) -> Arc<dyn SandboxAdapter> {
+    pub(crate) fn adapter(&self) -> Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>> {
         self.native.adapter.clone()
     }
 
@@ -56,7 +56,7 @@ impl RecordingRetirementProvider {
     }
 
     pub(in super::super) fn home_release_for(
-        adapter: Arc<dyn SandboxAdapter>,
+        adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
         debt: &DebtCandidate,
     ) -> HomeRelease {
         let DebtPayload::Home(original) = &debt.payload else {

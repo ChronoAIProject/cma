@@ -3,7 +3,7 @@ use crate::hosted::live::retained_startup_policy::require;
 use crate::{Result, RuntimeAdoptionRequest, RuntimeHandle, RuntimeProvisionRequest};
 
 #[async_trait::async_trait]
-impl crate::RetainedStartupPolicyControl for HostedAdapter {
+impl crate::RetainedStartupPolicyControl<crate::ConcreteSandboxAdapterTypes> for HostedAdapter {
     async fn inspect_retained_startup_policy(
         &self,
         request: &RuntimeAdoptionRequest,

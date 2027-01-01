@@ -10,7 +10,7 @@ const CLEANUP_GC_INITIAL_POLL: Duration = Duration::from_millis(100);
 const CLEANUP_GC_MAX_POLL: Duration = Duration::from_millis(250);
 
 pub(in crate::sandbox) async fn release_idle_transport(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     record: &WarmSandbox,
 ) {
     let Some(runtime) = record.runtime.as_ref() else {
@@ -25,7 +25,7 @@ pub(in crate::sandbox) async fn release_idle_transport(
 
 /// Native Claim/member cleanup is persisted before releasing its exact home.
 pub(crate) async fn retire_step(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     record: &WarmSandbox,
 ) -> layer3_adapter::Result<WarmSandbox> {
     record.validate().map_err(|e| rejected(&e.to_string()))?;

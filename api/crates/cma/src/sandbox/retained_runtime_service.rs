@@ -33,7 +33,7 @@ use crate::{
 pub(crate) struct RetainedRuntimeService {
     store: Arc<MongoSandboxStore>,
     database: Database,
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     catalog: runtime_canary::Catalog,
     scope: runtime_canary::WriteScope,
     catalog_sha256: String,
@@ -47,7 +47,7 @@ impl RetainedRuntimeService {
         deployment: String,
         store: Arc<MongoSandboxStore>,
         database: Database,
-        adapter: Arc<dyn SandboxAdapter>,
+        adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     ) -> Result<Self, String> {
         let catalog = config.runtime_canary_releases.clone();
         let scope = config.retained_runtime_writes.clone();

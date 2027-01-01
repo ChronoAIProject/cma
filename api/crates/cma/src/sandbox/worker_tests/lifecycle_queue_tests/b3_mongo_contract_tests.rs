@@ -28,14 +28,14 @@ mod wake_timeout_scenario;
 
 pub(in crate::sandbox::worker_tests) async fn retained_worker(
     store: Arc<MongoSandboxStore>,
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
 ) -> Arc<SandboxWorker> {
     retained_worker_for(store, adapter, "fixture-member").await
 }
 
 async fn retained_worker_for(
     store: Arc<MongoSandboxStore>,
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     holder: &str,
 ) -> Arc<SandboxWorker> {
     let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
@@ -57,7 +57,7 @@ async fn retained_worker_for(
 async fn retained_effects(
     worker: &Arc<SandboxWorker>,
     store: Arc<MongoSandboxStore>,
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     custody: Arc<MongoSandboxCredentialStore>,
 ) -> RetainedSandboxEffects {
     let credentials = Harness::new(Vec::new(), 0, Duration::from_secs(60))
@@ -515,11 +515,11 @@ impl RetainedRuntimeObservation {
 }
 
 #[async_trait::async_trait]
-impl SandboxAdapter for RetainedRuntimeObservation {
-    fn retained_startup_policy(&self) -> Option<&dyn layer3_adapter::RetainedStartupPolicyControl> {
+impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for RetainedRuntimeObservation {
+    fn retained_startup_policy(&self) -> Option<&dyn layer3_adapter::RetainedStartupPolicyControl<layer3_adapter::ConcreteSandboxAdapterTypes>> {
         self.expected_resume_image
             .as_ref()
-            .map(|_| self as &dyn layer3_adapter::RetainedStartupPolicyControl)
+            .map(|_| self as &dyn layer3_adapter::RetainedStartupPolicyControl<layer3_adapter::ConcreteSandboxAdapterTypes>)
     }
 
     fn capabilities(&self) -> layer3_adapter::AdapterCapabilities {

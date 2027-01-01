@@ -23,7 +23,7 @@ fn digest(value: &impl serde::Serialize) -> Result<[u8; 32], AgentModelCatalogEr
 }
 
 pub(crate) struct CachedModelSupport {
-    source: Arc<dyn SandboxAdapter>,
+    source: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     entries: Option<Entries<RuntimeStatus>>,
     deployment_id: String,
 }
@@ -35,7 +35,7 @@ enum SupportProbeError {
 
 impl CachedModelSupport {
     pub(crate) fn wrap(
-        source: Arc<dyn SandboxAdapter>,
+        source: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
         deployment_id: &str,
         enabled: bool,
     ) -> Arc<dyn AgentModelRuntimeSupport> {

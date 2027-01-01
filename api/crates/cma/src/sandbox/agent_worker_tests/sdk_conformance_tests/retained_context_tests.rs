@@ -117,7 +117,7 @@ async fn retained_context_recovers_between_ready_and_startup_attachment() {
 
 struct RefreshBeforeStartupAttachment {
     store: Arc<MongoSandboxStore>,
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     registry: Arc<LiveAgentRegistry>,
     updates: Arc<DurableAgentUpdateRecorder>,
     native: Arc<NativeContext>,
@@ -567,7 +567,7 @@ fn original_writer(
 }
 
 struct ContextReconnect {
-    inner: Arc<dyn SandboxAdapter>,
+    inner: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     native: Arc<NativeContext>,
     transient: bool,
     revoke_on_receipt: Option<OwnershipToken>,
@@ -578,7 +578,7 @@ struct ContextReconnect {
 }
 
 #[async_trait::async_trait]
-impl SandboxAdapter for ContextReconnect {
+impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for ContextReconnect {
     fn capabilities(&self) -> layer3_adapter::AdapterCapabilities {
         self.inner.capabilities()
     }

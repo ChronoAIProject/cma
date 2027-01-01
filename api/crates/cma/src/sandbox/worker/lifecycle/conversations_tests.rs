@@ -103,7 +103,7 @@ impl ReplayRuntime {
 }
 
 #[async_trait::async_trait]
-impl SandboxAdapter for ReplayRuntime {
+impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for ReplayRuntime {
     fn capabilities(&self) -> AdapterCapabilities {
         AdapterCapabilities::default()
     }

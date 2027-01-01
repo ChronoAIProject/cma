@@ -117,7 +117,7 @@ impl ScopeFixture {
         }
     }
 
-    pub(super) fn adapter(&self, image: &str) -> Arc<dyn SandboxAdapter> {
+    pub(super) fn adapter(&self, image: &str) -> Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>> {
         let mut config = CodexSandboxSpec::default();
         config.deployment.image.uri = image.into();
         *self.backend.retirement_home.lock().unwrap() = Some(self.homes.clone());
@@ -142,7 +142,7 @@ impl ScopeFixture {
 
     fn worker_with_adapter(
         &self,
-        adapter: Arc<dyn SandboxAdapter>,
+        adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
         image: &str,
     ) -> Arc<SandboxWorker> {
         let mut config =

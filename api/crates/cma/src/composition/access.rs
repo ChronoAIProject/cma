@@ -42,7 +42,7 @@ pub(super) struct ToolServices {
     pub task_experience: Arc<layer2_core::sandbox::task_experience::TaskExperiencePolicy>,
     pub github_connection_approval: bool,
     pub requestable_service_catalog: bool,
-    pub runtime_adapter: Arc<dyn SandboxAdapter>,
+    pub runtime_adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     pub deployment_id: String,
     pub computer_recovery_enabled: bool,
     pub recovery_desktop_admitted: bool,
@@ -75,7 +75,7 @@ pub(crate) fn deliverables(
     reads: Arc<AgentReadService>,
     access: Arc<ResourceAccessService>,
     documents: Arc<DocumentService>,
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
 ) -> Arc<AnswerDeliverableService> {
     AnswerDeliverableService::new(
         reads,
@@ -90,7 +90,7 @@ fn runtime_files(
     store: Arc<MongoSandboxStore>,
     deployment_id: &str,
     access: Arc<ResourceAccessService>,
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
 ) -> Arc<AgentFileService> {
     AgentFileService::new(access, adapter.clone()).with_runtime_hydrator(RuntimeHydrator::shared(
         adapter,

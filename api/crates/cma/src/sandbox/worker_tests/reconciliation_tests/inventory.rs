@@ -41,7 +41,7 @@ impl MongoReconciliation {
     pub(super) async fn provision_next(
         &self,
         sandbox: &Sandbox,
-        adapter: &dyn SandboxAdapter,
+        adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     ) -> (layer2_core::sandbox::SandboxHome, RuntimeHandle) {
         let home = self.homes.retained_home(&sandbox.id);
         let mut spec = sandbox_spec(sandbox, "test").unwrap();
@@ -110,7 +110,7 @@ pub(super) async fn exercise_live_inactivity_policy() {
 }
 
 pub(super) async fn adopted_status(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     sandbox: &Sandbox,
 ) -> layer3_adapter::RuntimeStatus {
     let binding = sandbox.runtime.as_ref().unwrap();
@@ -167,7 +167,7 @@ async fn stale_inventory_cannot_override_an_exact_bound_runtime_status() {
     let (active, now) = fixture.active().await;
     let backend = InventoryProbe::new(harness.backend.clone(), vec![Ok(Vec::new())]);
     let calls = backend.calls.clone();
-    let adapter: Arc<dyn SandboxAdapter> = Arc::new(
+    let adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>> = Arc::new(
         CodexAdapter::with_backend(backend, CodexSandboxSpec::default())
             .with_home_volumes(fixture.homes.clone()),
     );

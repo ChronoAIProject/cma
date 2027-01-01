@@ -6,13 +6,13 @@ use layer3_adapter::owner_protocol::{
 };
 
 pub(super) struct Receiver {
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     store: Arc<MongoSandboxStore>,
     challenge: Mutex<Option<(RuntimeHandle, SandboxOwnerChallenge)>>,
 }
 
 impl Receiver {
-    pub(super) fn new(adapter: Arc<dyn SandboxAdapter>, store: Arc<MongoSandboxStore>) -> Self {
+    pub(super) fn new(adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>, store: Arc<MongoSandboxStore>) -> Self {
         Self {
             adapter,
             store,

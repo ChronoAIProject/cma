@@ -16,7 +16,7 @@ enum Stage {
 }
 
 pub(super) async fn verify(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     record: &WarmSandbox,
     spec: &SandboxSpec,
     authority: PreparationAuthority<'_>,
@@ -27,7 +27,7 @@ pub(super) async fn verify(
 }
 
 async fn verify_inner(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     record: &WarmSandbox,
     spec: &SandboxSpec,
     authority: PreparationAuthority<'_>,
@@ -67,7 +67,7 @@ async fn verify_inner(
 }
 
 async fn probe(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     record: &WarmSandbox,
     spec: &SandboxSpec,
     authority: PreparationAuthority<'_>,

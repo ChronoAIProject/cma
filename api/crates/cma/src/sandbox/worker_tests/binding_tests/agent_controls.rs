@@ -45,7 +45,7 @@ pub(super) struct Fixture {
     pub(super) custody: Arc<MongoSandboxCredentialStore>,
     pub(super) provider: RoutedCredentialProvider,
     pub(super) backend: Arc<NativeProvider>,
-    pub(super) adapter: Arc<dyn SandboxAdapter>,
+    pub(super) adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     registry: Arc<LiveAgentRegistry>,
     policy: SandboxPolicy,
     pub(super) worker: Arc<SandboxWorker>,
@@ -104,7 +104,7 @@ impl Fixture {
             )
             .unwrap(),
         ));
-        let adapter: Arc<dyn SandboxAdapter> =
+        let adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>> =
             Arc::new(CodexAdapter::new(backend.clone(), spec).with_home_volumes(backend.clone()));
         let policy = SandboxPolicy {
             retention_grace: Duration::from_secs(60),
@@ -431,7 +431,7 @@ impl Fixture {
 }
 
 struct Receiver {
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     challenges: Mutex<BTreeMap<RuntimeHandle, SandboxOwnerChallenge>>,
 }
 

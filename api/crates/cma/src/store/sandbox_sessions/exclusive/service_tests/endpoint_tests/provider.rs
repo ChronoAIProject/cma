@@ -93,7 +93,7 @@ impl ProviderProxy {
         }
     }
 
-    pub(super) async fn adapter(&self, sandbox: &str) -> Arc<dyn SandboxAdapter> {
+    pub(super) async fn adapter(&self, sandbox: &str) -> Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>> {
         // Each call creates an independent API-side adapter/transport/HTTP pool.
         let client = SandboxClient::new(
             format!("http://{}", self.state.address),

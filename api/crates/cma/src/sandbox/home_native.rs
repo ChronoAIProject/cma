@@ -8,7 +8,7 @@ use layer3_adapter::agent_sandbox::{NativePoolClaim, NativePoolClaimRequest, Nat
 use layer3_adapter::{AdapterError, RuntimeProvisionRequest, SandboxAdapter};
 
 pub(super) async fn reserve(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     request: &RuntimeProvisionRequest,
     mut home: SandboxHome,
 ) -> Result<SandboxHome, AdapterError> {
@@ -64,7 +64,7 @@ tokio::task_local! {
 }
 
 pub(super) async fn next(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     current: &SandboxHome,
 ) -> Result<Option<SandboxHome>, AdapterError> {
     let native = current
@@ -174,7 +174,7 @@ async fn observe_assignment(
 }
 
 pub(super) async fn next_cleanup(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     current: &SandboxHome,
 ) -> Result<Option<SandboxHome>, AdapterError> {
     let Some(native) = &current.native_pool else {

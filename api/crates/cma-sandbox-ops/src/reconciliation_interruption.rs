@@ -11,7 +11,7 @@ use crate::rules::is_out_of_memory;
 
 // formal: blocked — Async adapter and Tokio timeout wrap the proved OOM classification and translate unavailable evidence | interruption_rule
 pub async fn observe(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     sandbox: &Sandbox,
     now: SystemTime,
 ) -> SandboxInterruptionCause {

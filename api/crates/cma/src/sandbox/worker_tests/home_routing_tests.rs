@@ -47,7 +47,7 @@ impl Routed {
         seed: &str,
         routing: Arc<dyn RuntimeRoutingStore>,
         spec: CodexSandboxSpec,
-    ) -> Arc<dyn SandboxAdapter> {
+    ) -> Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>> {
         let mut policy = home_policy();
         policy.template_name = seed.into();
         policy.template_generation = format!("{seed}-uid");

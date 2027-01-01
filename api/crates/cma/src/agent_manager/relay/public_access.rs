@@ -117,7 +117,7 @@ impl PublicAccess {
         auth: Arc<crate::auth::AuthState>,
         reads: Arc<AgentReadService>,
         access: Arc<ResourceAccessService>,
-        adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
+        adapter: Arc<dyn layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     ) -> Arc<Self> {
         Arc::new(Self {
             auth,

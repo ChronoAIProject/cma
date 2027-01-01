@@ -148,7 +148,7 @@ impl Services {
 
 pub(super) fn service(
     store: MongoSandboxStore,
-    adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
+    adapter: Arc<dyn layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     replicas: bool,
 ) -> DesktopService {
     let access = Arc::new(store.clone());
@@ -157,7 +157,7 @@ pub(super) fn service(
 
 pub(super) fn service_with_access(
     store: MongoSandboxStore,
-    adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
+    adapter: Arc<dyn layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     replicas: bool,
     access: Arc<dyn layer2_core::resource_access::ResourceShareStore>,
 ) -> DesktopService {

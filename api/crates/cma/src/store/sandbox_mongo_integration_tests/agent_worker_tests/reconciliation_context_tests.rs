@@ -34,7 +34,7 @@ pub(crate) struct ReconnectAdapter {
 }
 
 #[async_trait::async_trait]
-impl layer3_adapter::SandboxAdapter for ReconnectAdapter {
+impl layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for ReconnectAdapter {
     fn capabilities(&self) -> layer3_adapter::AdapterCapabilities {
         layer3_adapter::AdapterCapabilities {
             conversation: true,

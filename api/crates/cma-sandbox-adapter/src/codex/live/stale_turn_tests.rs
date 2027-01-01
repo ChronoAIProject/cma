@@ -58,7 +58,7 @@ fn codex_exposes_the_backend_stale_turn_producer_for_only_the_qualified_runtime(
         runtime: qualified.clone(),
     });
     let adapter = CodexAdapter::new(backend.clone(), CodexSandboxSpec::default());
-    let adapter: &dyn SandboxAdapter = &adapter;
+    let adapter: &dyn SandboxAdapter<crate::ConcreteSandboxAdapterTypes> = &adapter;
     let producer = adapter.stale_turn_producer(&qualified).unwrap();
     assert!(std::ptr::addr_eq(
         producer,

@@ -96,7 +96,7 @@ impl Fixture {
             home_tests::home_policy()
         }
     }
-    fn adapter(&self, image: &str) -> Arc<dyn SandboxAdapter> {
+    fn adapter(&self, image: &str) -> Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>> {
         let mut config = CodexSandboxSpec::default();
         config.deployment.image.uri = image.into();
         let homes: Arc<dyn layer3_adapter::HomeVolumeStore> = match &self.backend.pools {

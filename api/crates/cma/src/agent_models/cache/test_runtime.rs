@@ -22,7 +22,7 @@ impl Probe {
     }
 }
 #[async_trait::async_trait]
-impl SandboxAdapter for Probe {
+impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for Probe {
     async fn runtime_status(&self, _: &RuntimeHandle) -> Result<RuntimeStatus> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         tokio::time::sleep(std::time::Duration::from_millis(

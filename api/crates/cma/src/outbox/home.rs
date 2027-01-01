@@ -29,13 +29,13 @@ mod authority;
 pub(crate) use authority::{HomeRetirementAuthority, RecoveredHome};
 
 pub(crate) struct HomeRelease {
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     authority: Arc<dyn HomeRetirementAuthority>,
 }
 
 impl HomeRelease {
     pub(crate) fn new(
-        adapter: Arc<dyn SandboxAdapter>,
+        adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
         authority: Arc<dyn HomeRetirementAuthority>,
     ) -> Self {
         Self { adapter, authority }

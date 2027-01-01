@@ -209,7 +209,7 @@ async fn unavailable_runtime_observations_preserve_historical_retirement_authori
     active.lifecycle.home = Some(Box::new(home));
     let mut config = CodexSandboxSpec::default();
     config.deployment.image.uri = runtime_image();
-    let adapter: Arc<dyn SandboxAdapter> = Arc::new(
+    let adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>> = Arc::new(
         CodexAdapter::with_backend(harness.backend.clone(), config.clone())
             .with_home_volumes(homes.clone()),
     );

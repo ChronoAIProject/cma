@@ -123,7 +123,7 @@ async fn funding_mongo_cas_restart_retained_zero_evidence_and_due_recovery() {
     assert!(source.sandbox(&missing).await.unwrap().is_none());
     source.checkpoint(&missing, at(start + 300)).await.unwrap();
     let (adapter, _) = layer3_adapter::codex::CodexAdapter::in_memory(Default::default());
-    let adapter: Arc<dyn layer3_adapter::SandboxAdapter> = Arc::new(adapter);
+    let adapter: Arc<dyn layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>> = Arc::new(adapter);
     let control = super::super::mongo::RuntimeControl {
         store: store.clone(),
         adapter: adapter.clone(),

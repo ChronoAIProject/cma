@@ -6387,3 +6387,8 @@ items = [
     "receiver_failure_rules::ConnectionObservation::Other", "receiver_failure_rules::capture_routes",
     "receiver_failure_rules::receiver_connection_lost", "receiver_failure_rules::capture_authority_current",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind the one SandboxAdapter interface to the concrete provider lifecycle types."
+items = ["ConcreteSandboxAdapterTypes"]

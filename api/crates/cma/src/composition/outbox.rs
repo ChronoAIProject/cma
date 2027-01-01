@@ -31,7 +31,7 @@ use crate::{
 
 /// The external clients and owner authorities each effect family settles with.
 pub(super) struct OutboxEffects {
-    pub adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
+    pub adapter: Arc<dyn layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     pub credentials: Option<CredentialEffects>,
     pub channels: Option<(Arc<GatewayBots>, Arc<dyn ChannelGrants>)>,
 }
@@ -103,7 +103,7 @@ impl OutboxEffects {
 pub(super) fn effects(
     config: &Config,
     auth: &Arc<AuthState>,
-    adapter: &Arc<dyn layer3_adapter::SandboxAdapter>,
+    adapter: &Arc<dyn layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     credentials: Option<&credentials::ManagedCredentialAuthority>,
 ) -> Result<OutboxEffects, String> {
     let channels = match (&config.gateway, &config.auth_mode) {

@@ -183,7 +183,7 @@ pub(crate) trait WorkspaceReceiverCustody: Send + Sync {
 
 pub(crate) struct SandboxWorkerDependencies {
     pub store: Arc<dyn SandboxLifecycleStore>,
-    pub adapter: Arc<dyn SandboxAdapter>,
+    pub adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     pub credentials: Arc<dyn SandboxCredentialController>,
     #[cfg(test)]
     pub workspaces: Arc<dyn ProfileWorkspaceProvisioner>,

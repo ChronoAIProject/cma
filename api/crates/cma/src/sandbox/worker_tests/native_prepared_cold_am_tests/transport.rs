@@ -334,7 +334,7 @@ impl ObservingAdapter {
 }
 
 #[async_trait::async_trait]
-impl SandboxAdapter for ObservingAdapter {
+impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for ObservingAdapter {
     fn capabilities(&self) -> AdapterCapabilities {
         self.inner.capabilities()
     }

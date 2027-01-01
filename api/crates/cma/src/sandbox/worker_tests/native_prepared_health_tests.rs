@@ -184,7 +184,7 @@ fn coherent(
     harness: &Harness,
     pools: Arc<Pools>,
     observation: Observation,
-) -> (Arc<dyn SandboxAdapter>, Arc<Probe>) {
+) -> (Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>, Arc<Probe>) {
     let probe = Arc::new(Probe {
         observation,
         runtime_faults: Mutex::default(),
@@ -207,7 +207,7 @@ fn coherent(
 }
 
 async fn check(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     prepared: &WarmSandbox,
 ) -> layer3_adapter::Result<WarmSandbox> {
     prepare_step(adapter, "test", prepared, &policy()).await

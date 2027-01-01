@@ -103,7 +103,7 @@ pub trait AttachmentWriter: Send + Sync {
     ) -> Result<AgentAttachment, AttachmentError>;
 }
 struct RuntimeAttachmentWriter {
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     runtime_hydrator: Option<Arc<dyn super::RetainedRuntimeHydrator>>,
 }
 pub struct AgentAttachmentService {
@@ -111,13 +111,13 @@ pub struct AgentAttachmentService {
     writer: Arc<dyn AttachmentWriter>,
 }
 impl AgentAttachmentService {
-    pub fn new(access: Arc<ResourceAccessService>, adapter: Arc<dyn SandboxAdapter>) -> Arc<Self> {
+    pub fn new(access: Arc<ResourceAccessService>, adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>) -> Arc<Self> {
         Self::with_runtime_hydrator(access, adapter, None)
     }
 
     pub fn with_runtime_hydrator(
         access: Arc<ResourceAccessService>,
-        adapter: Arc<dyn SandboxAdapter>,
+        adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
         runtime_hydrator: Option<Arc<dyn super::RetainedRuntimeHydrator>>,
     ) -> Arc<Self> {
         Self::with_writer(

@@ -12,7 +12,7 @@ use layer3_adapter::{
 };
 
 #[async_trait::async_trait]
-impl RetainedStartupPolicyControl for RetainedRuntimeObservation {
+impl RetainedStartupPolicyControl<layer3_adapter::ConcreteSandboxAdapterTypes> for RetainedRuntimeObservation {
     async fn inspect_retained_startup_policy(
         &self,
         request: &RuntimeAdoptionRequest,

@@ -4,7 +4,7 @@ impl FencedNativeFixture {
     pub(in crate::sandbox::worker_tests) fn worker_with_default_home_policy(
         &self,
         image: &str,
-        adapter: Arc<dyn SandboxAdapter>,
+        adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     ) -> Arc<SandboxWorker> {
         self.worker_with_adapter(
             image,
@@ -18,7 +18,7 @@ impl FencedNativeFixture {
         &self,
         image: &str,
         holder: &str,
-        adapter: Arc<dyn SandboxAdapter>,
+        adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
         home_policy: layer3_adapter::HomeVolumePolicy,
     ) -> Arc<SandboxWorker> {
         self.worker_with_grant(
@@ -56,7 +56,7 @@ impl FencedNativeFixture {
         &self,
         image: &str,
         holder: &str,
-        adapter: Arc<dyn SandboxAdapter>,
+        adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
         home_policy: layer3_adapter::HomeVolumePolicy,
         grant: MongoOperationGrant,
         custody: Arc<MongoSandboxCredentialStore>,

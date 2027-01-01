@@ -62,7 +62,7 @@ impl FundingStateStore for MongoFundingStateStore {
 
 pub(super) struct RuntimeControl {
     pub store: Arc<MongoSandboxStore>,
-    pub adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
+    pub adapter: Arc<dyn layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     pub deployment: String,
 }
 #[async_trait]

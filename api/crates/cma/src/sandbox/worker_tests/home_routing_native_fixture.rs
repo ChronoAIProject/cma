@@ -38,7 +38,7 @@ pub(super) async fn exercise_native_home_replay() {
         capacity_gib: 128,
         ..original.clone()
     };
-    let adapter = |native_default, policy: &HomeVolumePolicy| -> Arc<dyn SandboxAdapter> {
+    let adapter = |native_default, policy: &HomeVolumePolicy| -> Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>> {
         let homes = Arc::new(
             RoutedHomeVolumes::new(
                 Some((local.clone(), home_policy())),

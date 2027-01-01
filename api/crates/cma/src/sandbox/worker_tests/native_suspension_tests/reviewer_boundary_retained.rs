@@ -90,7 +90,7 @@ impl MongoRetainedFixture {
         active.credential = MongoSandboxStore::retained_pause_fixture_sandbox().credential;
         let mut config = CodexSandboxSpec::default();
         config.deployment.image.uri = runtime_image();
-        let adapter: Arc<dyn SandboxAdapter> = Arc::new(
+        let adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>> = Arc::new(
             CodexAdapter::with_backend(backend.clone(), config).with_home_volumes(homes.clone()),
         );
         let handle = adapter
@@ -151,7 +151,7 @@ impl MongoRetainedFixture {
         self.store.get_agent(&agent.id).await.unwrap().unwrap()
     }
 
-    fn adapter(&self) -> Arc<dyn SandboxAdapter> {
+    fn adapter(&self) -> Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>> {
         let mut config = CodexSandboxSpec::default();
         config.deployment.image.uri = runtime_image();
         Arc::new(

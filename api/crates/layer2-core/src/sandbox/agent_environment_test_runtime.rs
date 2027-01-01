@@ -59,7 +59,7 @@ impl BrowserAdapter for Probe {
     }
 }
 #[async_trait::async_trait]
-impl SandboxAdapter for Probe {
+impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for Probe {
     fn browser(&self) -> Option<&dyn BrowserAdapter> {
         Some(self)
     }

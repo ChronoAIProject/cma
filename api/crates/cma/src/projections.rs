@@ -260,16 +260,16 @@ impl SandboxResourceReader for UnavailableSandboxResources {
 }
 
 pub(crate) struct AdapterSandboxResources {
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     runtime_hydrator: Option<Arc<dyn layer2_core::sandbox::RetainedRuntimeHydrator>>,
 }
 
 pub(crate) struct AdapterAgentHistoryExporter {
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
 }
 
 impl AdapterAgentHistoryExporter {
-    pub(crate) fn new(adapter: Arc<dyn SandboxAdapter>) -> Self {
+    pub(crate) fn new(adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>) -> Self {
         Self { adapter }
     }
 }
@@ -331,7 +331,7 @@ impl AgentHistoryExporter for AdapterAgentHistoryExporter {
 }
 
 impl AdapterSandboxResources {
-    pub(crate) fn new(adapter: Arc<dyn SandboxAdapter>) -> Self {
+    pub(crate) fn new(adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>) -> Self {
         Self {
             adapter,
             runtime_hydrator: None,

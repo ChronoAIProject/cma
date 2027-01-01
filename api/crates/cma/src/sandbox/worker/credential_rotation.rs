@@ -361,7 +361,7 @@ impl SandboxWorker {
 /// receiver, or a rotation still pending when the lease passes sends nothing
 /// further; the delivery is retried under fresh custody.
 pub(crate) async fn rotate_as_sandbox_owner(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     handle: &RuntimeHandle,
     request: &RotateCredentialRequest,
     receiver: &ConfirmedSandboxReceiver,

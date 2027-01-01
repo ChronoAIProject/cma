@@ -251,6 +251,7 @@ pub mod wire {
 }
 
 pub use cma_sandbox_contract::adapter::SandboxAdapter;
+pub use cma_sandbox_adapter::ConcreteSandboxAdapterTypes;
 pub use agent::{
     AgentCloseRequest, AgentHomePlan, AgentHomeRemoveRequest, AgentHomeRequest, AgentLaunch,
     AgentOpenRequest, AgentSkill, AgentSlot, ConversationSnapshot, HomeFile, HomeSymlink,

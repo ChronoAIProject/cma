@@ -90,7 +90,7 @@ impl InspectAdapter {
 }
 
 #[async_trait::async_trait]
-impl SandboxAdapter for InspectAdapter {
+impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for InspectAdapter {
     fn capabilities(&self) -> AdapterCapabilities {
         AdapterCapabilities::default()
     }

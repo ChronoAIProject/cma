@@ -338,7 +338,7 @@ mod reply_loss_fixture {
     }
 
     #[async_trait::async_trait]
-    impl SandboxAdapter for Runtime {
+    impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for Runtime {
         fn capabilities(&self) -> AdapterCapabilities {
             AdapterCapabilities::default()
         }

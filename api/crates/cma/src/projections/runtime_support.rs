@@ -5,7 +5,7 @@ use std::sync::Arc;
 use layer2_core::sandbox::Sandbox;
 use layer3_adapter::{RuntimeHandle, SandboxAdapter};
 
-pub(crate) struct AdapterAgentSkillSupport(pub Arc<dyn SandboxAdapter>);
+pub(crate) struct AdapterAgentSkillSupport(pub Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>);
 
 #[async_trait::async_trait]
 impl layer1_public::rest::AgentSkillRuntimeSupport for AdapterAgentSkillSupport {

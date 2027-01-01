@@ -15,7 +15,7 @@ pub(super) fn admin_state(
     settings: Arc<PlatformSettingsService>,
     operators: Arc<SandboxOperatorService>,
     activity: Arc<ActivityService>,
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
 ) -> AdminState {
     admin_state_for_mode(features, settings, operators, activity, adapter, false)
 }
@@ -25,7 +25,7 @@ pub(super) fn admin_state_for_mode(
     settings: Arc<PlatformSettingsService>,
     operators: Arc<SandboxOperatorService>,
     activity: Arc<ActivityService>,
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     zero_list: bool,
 ) -> AdminState {
     let state = AdminState::new(settings, operators, activity);
@@ -36,7 +36,7 @@ pub(super) fn admin_state_for_mode(
     }
 }
 
-struct AdapterInventory(Arc<dyn SandboxAdapter>);
+struct AdapterInventory(Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>);
 
 #[async_trait::async_trait]
 impl RuntimeInventory for AdapterInventory {

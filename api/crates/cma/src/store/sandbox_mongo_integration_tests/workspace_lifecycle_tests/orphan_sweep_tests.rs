@@ -18,7 +18,7 @@ const DISCOVERY_PAGE: u16 = 50;
 
 fn worker(
     store: Arc<MongoSandboxStore>,
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     holder: &str,
 ) -> Arc<WorkspaceWorker> {
     WorkspaceWorker::new(
@@ -133,7 +133,7 @@ async fn orphan_workspace_page_does_not_block_healthy_workspace_or_duplicate_a_r
     let (peer_client, _) = database("orphan_sweep_peer").await;
     let peer_store = Arc::new(MongoSandboxStore::open(&peer_client, &name).await.unwrap());
     let (adapter, backend) = CodexAdapter::in_memory(CodexSandboxSpec::default());
-    let adapter: Arc<dyn SandboxAdapter> = Arc::new(adapter);
+    let adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>> = Arc::new(adapter);
     let first = worker(first_store.clone(), adapter.clone(), "first");
     let peer = worker(peer_store.clone(), adapter.clone(), "peer");
 
@@ -771,7 +771,7 @@ async fn scoped_orphan_claims_back_off_by_mongo_clock_under_exact_custody() {
     // due time. Then one worker wins and publishes one removal event.
     set_parent_owner(&store, &parent, parent.owner.as_str()).await;
     let (adapter, backend) = CodexAdapter::in_memory(CodexSandboxSpec::default());
-    let adapter: Arc<dyn SandboxAdapter> = Arc::new(adapter);
+    let adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>> = Arc::new(adapter);
     let first = worker(store.clone(), adapter.clone(), "first");
     let peer = worker(peer_store.clone(), adapter, "peer");
     assert!(!first

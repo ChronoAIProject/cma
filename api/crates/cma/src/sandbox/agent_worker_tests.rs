@@ -92,7 +92,7 @@ struct Harness<S = InMemorySandboxStore> {
     worker: Arc<AgentWorker>,
     registry: Arc<LiveAgentRegistry>,
     backend: InMemoryHostedBackend,
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     runtime: RuntimeHandle,
     workspace: Workspace,
     now: SystemTime,

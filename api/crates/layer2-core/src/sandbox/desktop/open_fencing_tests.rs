@@ -227,7 +227,7 @@ impl DesktopOwnedRuntime for MockDesktopAdapter {
     }
 }
 
-pub(super) fn fixture_adapter(sandbox_id: SandboxId) -> Arc<dyn layer3_adapter::SandboxAdapter> {
+pub(super) fn fixture_adapter(sandbox_id: SandboxId) -> Arc<dyn layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>> {
     Arc::new(MockDesktopAdapter {
         mode: OpenMode::ChallengeFailed(AdapterError::Unsupported("fixture challenge".into())),
         sandbox_id,

@@ -187,7 +187,7 @@ pub(crate) fn prepared_worktree_branch(sandbox: &str) -> String {
 }
 
 async fn open_prepared_agent(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     record: &WarmSandbox,
     handle: &RuntimeHandle,
     authority: super::PreparationAuthority<'_>,
@@ -229,7 +229,7 @@ async fn open_prepared_agent(
 }
 
 pub(super) async fn prepare_step(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     record: &mut WarmSandbox,
     handle: &RuntimeHandle,
     authority: super::PreparationAuthority<'_>,
@@ -315,7 +315,7 @@ pub(super) async fn prepare_step(
 }
 
 pub(super) async fn verify_session(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     record: &WarmSandbox,
     handle: &RuntimeHandle,
     authority: super::PreparationAuthority<'_>,

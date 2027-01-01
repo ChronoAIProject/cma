@@ -171,14 +171,14 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
 
 async fn scenario_with_runtime(
     name: &str,
-    adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
+    adapter: Arc<dyn layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
 ) -> Option<Scenario> {
     scenario_with_runtime_boot(name, adapter, &"b".repeat(32)).await
 }
 
 async fn scenario_with_runtime_boot(
     name: &str,
-    adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
+    adapter: Arc<dyn layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     boot: &str,
 ) -> Option<Scenario> {
     scenario_with_runtime_store(name, adapter, boot)
@@ -188,7 +188,7 @@ async fn scenario_with_runtime_boot(
 
 async fn scenario_with_runtime_store(
     name: &str,
-    adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
+    adapter: Arc<dyn layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     boot: &str,
 ) -> Option<(
     Scenario,

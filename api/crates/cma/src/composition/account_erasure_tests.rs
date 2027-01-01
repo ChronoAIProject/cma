@@ -7,7 +7,7 @@ use std::time::Instant;
 struct NoRuntime;
 
 #[async_trait::async_trait]
-impl layer3_adapter::SandboxAdapter for NoRuntime {
+impl layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for NoRuntime {
     fn capabilities(&self) -> layer3_adapter::AdapterCapabilities {
         panic!("erasure never reads runtime capabilities")
     }

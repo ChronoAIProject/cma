@@ -4,7 +4,7 @@ use layer3_adapter::recovery_diagnostics::{Observation, Reason, Stage};
 use layer3_adapter::{AdapterError, RuntimeRecoveryInspectionRequest, SandboxAdapter};
 
 pub(crate) async fn verify_source(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     sandbox: &Sandbox,
     source: &RuntimeRecoveryInspectionRequest,
     deployment: &str,
@@ -13,7 +13,7 @@ pub(crate) async fn verify_source(
 }
 
 pub(super) async fn verify_source_at(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     sandbox: &Sandbox,
     source: &RuntimeRecoveryInspectionRequest,
     deployment: &str,
@@ -33,7 +33,7 @@ pub(super) async fn verify_source_at(
 }
 
 async fn check(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     sandbox: &Sandbox,
     source: &RuntimeRecoveryInspectionRequest,
     deployment: &str,

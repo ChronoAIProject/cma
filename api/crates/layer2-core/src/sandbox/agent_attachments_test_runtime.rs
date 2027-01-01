@@ -6,7 +6,7 @@ pub(crate) struct UnusedRuntime {
     pub(crate) file_root: Option<(std::path::PathBuf, Arc<std::sync::Mutex<Vec<u64>>>)>,
 }
 #[async_trait::async_trait]
-impl SandboxAdapter for UnusedRuntime {
+impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for UnusedRuntime {
     async fn list_agent_files(
         &self,
         _: &RuntimeHandle,

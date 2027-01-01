@@ -42,7 +42,7 @@ impl Fixture {
         let profiles = Arc::new(InMemoryProfileStore::default());
         let registry = Arc::new(LiveAgentRegistry::default());
         let (adapter, _) = CodexAdapter::in_memory(CodexSandboxSpec::default());
-        let adapter: Arc<dyn SandboxAdapter> =
+        let adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>> =
             Arc::new(adapter.with_home_volumes(Arc::new(Homes::default())));
         let policy = SandboxPolicy {
             retention_grace: Duration::from_secs(3600),

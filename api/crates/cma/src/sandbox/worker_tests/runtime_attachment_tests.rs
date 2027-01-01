@@ -1,6 +1,6 @@
 use super::*;
 
-fn replica(harness: &Harness) -> Arc<dyn SandboxAdapter> {
+fn replica(harness: &Harness) -> Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>> {
     let mut spec = CodexSandboxSpec::default();
     spec.deployment.image.uri = "registry.example/runtime:next".into();
     Arc::new(CodexAdapter::with_backend(harness.backend.clone(), spec))
@@ -158,7 +158,7 @@ async fn legacy_binding_without_generation_uses_named_get_without_sandbox_list()
     });
     let mut spec = CodexSandboxSpec::default();
     spec.deployment.image.uri = "registry.example/runtime:next".into();
-    let adapter: Arc<dyn SandboxAdapter> = Arc::new(CodexAdapter::new(backend.clone(), spec));
+    let adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>> = Arc::new(CodexAdapter::new(backend.clone(), spec));
 
     // Legacy binding without provision_generation resolves generation via named GET, 0 LISTs.
     let (attached, _) = inspect_bound_runtime(adapter.as_ref(), &sandbox, "test")

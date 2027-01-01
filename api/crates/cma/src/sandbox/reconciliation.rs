@@ -60,7 +60,7 @@ impl<T: SandboxReconciliationStore + SandboxMaintenanceStore> ReconciliationStor
 
 pub(crate) struct SandboxReconciler {
     store: Arc<dyn ReconciliationStore>,
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     policy: Arc<dyn SandboxPolicySource>,
     deployment_id: String,
     profile_agents: Option<Arc<AgentService>>,
@@ -94,7 +94,7 @@ impl SandboxReconciler {
 
     pub(crate) fn new(
         store: Arc<dyn ReconciliationStore>,
-        adapter: Arc<dyn SandboxAdapter>,
+        adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
         policy: Arc<dyn SandboxPolicySource>,
         deployment_id: String,
     ) -> Self {

@@ -143,7 +143,7 @@ pub(super) mod tests {
     pub(in crate::composition) struct NoProviderEffects;
 
     #[async_trait::async_trait]
-    impl layer3_adapter::SandboxAdapter for NoProviderEffects {
+    impl layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for NoProviderEffects {
         fn capabilities(&self) -> layer3_adapter::AdapterCapabilities {
             panic!("unexpected provider capability lookup")
         }

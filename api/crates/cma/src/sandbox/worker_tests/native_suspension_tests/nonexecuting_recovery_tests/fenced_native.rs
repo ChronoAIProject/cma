@@ -210,7 +210,7 @@ impl FencedNativeFixture {
         self.store.get_sandbox(id).await.unwrap().unwrap()
     }
 
-    pub(in crate::sandbox::worker_tests) fn adapter(&self, image: &str) -> Arc<dyn SandboxAdapter> {
+    pub(in crate::sandbox::worker_tests) fn adapter(&self, image: &str) -> Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>> {
         self.provider.adapter(image)
     }
 

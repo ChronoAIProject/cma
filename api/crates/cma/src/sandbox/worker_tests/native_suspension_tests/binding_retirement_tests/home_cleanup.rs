@@ -4,7 +4,7 @@ pub(super) async fn settle_binding_home(
     fixture: &FencedNativeFixture,
     paused: &Sandbox,
     sealed: &Sandbox,
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
 ) {
     let original = paused
         .lifecycle

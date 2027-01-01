@@ -39,12 +39,12 @@ pub(in crate::sandbox::worker_tests) use cold_replay_tests::assert_cold_allocati
 
 struct AllocationCounter {
     fault: Option<Arc<ColdAllocationFault>>,
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     calls: AtomicUsize,
 }
 
 #[async_trait::async_trait]
-impl SandboxAdapter for AllocationCounter {
+impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for AllocationCounter {
     fn capabilities(&self) -> AdapterCapabilities {
         self.adapter.capabilities()
     }

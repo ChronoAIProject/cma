@@ -57,7 +57,7 @@ impl AccountErasure {
 pub(super) fn compose(
     config: &Config,
     stores: &MongoStores,
-    adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
+    adapter: Arc<dyn layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     credentials: Option<&ManagedCredentialAuthority>,
     gateway: Option<Arc<dyn GatewayResidue>>,
     holder: &str,
@@ -107,7 +107,7 @@ pub(super) fn compose(
 pub(crate) fn compose_without_issuer(
     config: &Config,
     stores: &MongoStores,
-    adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
+    adapter: Arc<dyn layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     holder: &str,
 ) -> Result<Option<AccountErasure>, String> {
     compose(config, stores, adapter, None, None, holder)

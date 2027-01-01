@@ -33,7 +33,7 @@ use crate::sandbox::workspace_worker::{
 struct NoRuntimeAdapter;
 
 #[async_trait::async_trait]
-impl SandboxAdapter for NoRuntimeAdapter {
+impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for NoRuntimeAdapter {
     fn capabilities(&self) -> AdapterCapabilities {
         AdapterCapabilities::default()
     }

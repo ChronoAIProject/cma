@@ -14,12 +14,12 @@ use crate::store::{
 };
 
 pub(crate) struct PreparedReservationRunner {
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     deployment_id: String,
 }
 
 impl PreparedReservationRunner {
-    pub(crate) fn new(adapter: Arc<dyn SandboxAdapter>, deployment_id: impl Into<String>) -> Self {
+    pub(crate) fn new(adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>, deployment_id: impl Into<String>) -> Self {
         Self {
             adapter,
             deployment_id: deployment_id.into(),

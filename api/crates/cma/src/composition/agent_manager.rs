@@ -255,7 +255,7 @@ pub(super) fn relay(
         Arc<crate::auth::AuthState>,
         Arc<layer2_core::sandbox::AgentReadService>,
         Arc<layer2_core::resource_access::ResourceAccessService>,
-        Arc<dyn layer3_adapter::SandboxAdapter>,
+        Arc<dyn layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     ),
 ) -> Result<Option<Arc<crate::agent_manager::relay::Relay>>, String> {
     let Some(manager) = manager else {

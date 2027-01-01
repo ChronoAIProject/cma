@@ -43,7 +43,7 @@ pub(crate) struct SandboxLifecycleDependencies {
     pub routing: crate::agent_manager::shard_router::DispatchRouting,
     pub workspace_admitted: Arc<tokio::sync::Notify>,
     pub pending_homes: Arc<crate::store::pending_launch_homes::PendingLaunchHomes>,
-    pub adapter: Arc<dyn SandboxAdapter>,
+    pub adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     pub credentials: Arc<dyn SandboxCredentialController>,
     pub managed_credentials: Option<Arc<ManagedSandboxCredentials>>,
     pub credential_store: Arc<MongoSandboxCredentialStore>,

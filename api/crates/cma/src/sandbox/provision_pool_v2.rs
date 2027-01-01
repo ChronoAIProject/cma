@@ -118,7 +118,7 @@ impl ProvisionPoolV2Request {
     pub(crate) async fn adopt_matching_pool(
         mut self,
         deps: &ProvisionPoolV2Deps,
-        adapter: &dyn SandboxAdapter,
+        adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     ) -> Result<Option<ProvisionPoolV2Outcome>, ProvisionPoolV2Error> {
         if !self.home_volume_request.policy.is_native_vct() {
             return Ok(None);

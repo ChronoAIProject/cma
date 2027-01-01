@@ -50,7 +50,7 @@ impl HostedBackend for Diagnostics {
 #[tokio::test]
 async fn outer_adapter_forwards_exact_termination_evidence_absence_and_errors_without_mutation() {
     let backend = Arc::new(Diagnostics::default());
-    let adapter: Arc<dyn SandboxAdapter> = Arc::new(CodexAdapter::new(
+    let adapter: Arc<dyn SandboxAdapter<crate::ConcreteSandboxAdapterTypes>> = Arc::new(CodexAdapter::new(
         backend.clone(),
         CodexSandboxSpec::default(),
     ));

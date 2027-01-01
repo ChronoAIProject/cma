@@ -26,7 +26,7 @@ struct RecordingAdapter {
 }
 
 #[async_trait::async_trait]
-impl RuntimeRecovery for RecordingAdapter {
+impl RuntimeRecovery<layer3_adapter::ConcreteSandboxAdapterTypes> for RecordingAdapter {
     async fn observe_runtime(
         &self,
         handle: &RuntimeHandle,
@@ -73,14 +73,14 @@ impl RuntimeRecovery for RecordingAdapter {
 }
 
 #[async_trait::async_trait]
-impl SandboxAdapter for RecordingAdapter {
+impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for RecordingAdapter {
     fn capabilities(&self) -> AdapterCapabilities {
         AdapterCapabilities::default()
     }
 
-    fn runtime_recovery(&self) -> Option<&dyn RuntimeRecovery> {
+    fn runtime_recovery(&self) -> Option<&dyn RuntimeRecovery<layer3_adapter::ConcreteSandboxAdapterTypes>> {
         self.calls.lock().unwrap().push("port");
-        (!matches!(self.reply, Reply::NoPort)).then_some(self as &dyn RuntimeRecovery)
+        (!matches!(self.reply, Reply::NoPort)).then_some(self as &dyn RuntimeRecovery<layer3_adapter::ConcreteSandboxAdapterTypes>)
     }
 
     async fn runtime_inventory(&self) -> layer3_adapter::Result<Vec<RuntimeObservation>> {

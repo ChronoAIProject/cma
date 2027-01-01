@@ -45,7 +45,7 @@ impl DesktopCapability {
 }
 
 pub struct DesktopCreationService {
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     released: Arc<dyn layer3_adapter::ReleasedRuntimeSource>,
     verified_image: Option<String>,
     retained_images: BTreeSet<String>,
@@ -54,7 +54,7 @@ pub struct DesktopCreationService {
 
 impl DesktopCreationService {
     pub fn new(
-        adapter: Arc<dyn SandboxAdapter>,
+        adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
         default_image: String,
         verified_image: Option<String>,
     ) -> Result<Arc<Self>, &'static str> {
@@ -70,7 +70,7 @@ impl DesktopCreationService {
 
     /// The default image is the source's agent-lane release at each check.
     pub fn with_released(
-        adapter: Arc<dyn SandboxAdapter>,
+        adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
         released: Arc<dyn layer3_adapter::ReleasedRuntimeSource>,
         verified_image: Option<String>,
     ) -> Result<Arc<Self>, &'static str> {
@@ -78,7 +78,7 @@ impl DesktopCreationService {
     }
 
     pub fn with_runtime_hydrator(
-        adapter: Arc<dyn SandboxAdapter>,
+        adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
         released: Arc<dyn layer3_adapter::ReleasedRuntimeSource>,
         verified_image: Option<String>,
         runtime_hydrator: Option<Arc<dyn super::RetainedRuntimeHydrator>>,
@@ -93,7 +93,7 @@ impl DesktopCreationService {
     }
 
     pub fn with_retained_images(
-        adapter: Arc<dyn SandboxAdapter>,
+        adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
         released: Arc<dyn layer3_adapter::ReleasedRuntimeSource>,
         verified_image: Option<String>,
         retained_images: BTreeSet<String>,
@@ -246,7 +246,7 @@ fn qualified_image<'a>(
 }
 
 pub async fn prepare_desktop(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     agent: &Agent,
     sandbox: &Sandbox,
 ) -> Result<(), &'static str> {

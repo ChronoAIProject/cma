@@ -214,7 +214,7 @@ mod runtime_transition {
         let config = CodexSandboxSpec::default();
         let image = config.deployment.image.uri.clone();
         let adapter = CodexAdapter::new(backend.clone(), config).with_home_volumes(backend.clone());
-        let adapter: &dyn SandboxAdapter = &adapter;
+        let adapter: &dyn SandboxAdapter<crate::ConcreteSandboxAdapterTypes> = &adapter;
         let spec = SandboxSpec {
             sandbox_id: "fixture-sandbox".into(),
             home_volume: Some(Box::new(home)),

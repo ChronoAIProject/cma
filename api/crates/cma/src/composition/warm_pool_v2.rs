@@ -126,7 +126,7 @@ pub(super) fn attach(
     stores: &MongoStores,
     (pools_bundle, preparation): (
         Option<(Arc<AgentSandboxPools>, PoolReflectorHandle)>,
-        Arc<dyn layer3_adapter::SandboxAdapter>,
+        Arc<dyn layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     ),
     (routing, wake, member_id): (&DispatchRouting, &WakeAfterCommit, &str),
     sandbox_lifecycle: &SandboxLifecycleComposition,

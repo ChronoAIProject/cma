@@ -473,7 +473,7 @@ use layer3_adapter::SandboxAdapter;
 #[cfg(test)]
 impl SandboxWorker {
     pub(in crate::sandbox) async fn bootstrap_fixture_runtime(
-        adapter: &dyn SandboxAdapter,
+        adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
         parent: &mut Sandbox,
         material: CredentialMaterial,
         execution: ProvisioningExecution,

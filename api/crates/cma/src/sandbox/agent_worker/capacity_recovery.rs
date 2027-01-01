@@ -29,14 +29,14 @@ use tokio::sync::mpsc;
 use crate::sandbox::live_agents::{LiveAgentRegistry, LiveAgentTarget};
 
 pub(crate) struct RestrictedRecoveryRuntime {
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     registry: Arc<LiveAgentRegistry>,
     recorder: Arc<dyn AgentUpdateRecorder>,
 }
 
 impl RestrictedRecoveryRuntime {
     pub(crate) fn new(
-        adapter: Arc<dyn SandboxAdapter>,
+        adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
         registry: Arc<LiveAgentRegistry>,
         recorder: Arc<dyn AgentUpdateRecorder>,
     ) -> Self {

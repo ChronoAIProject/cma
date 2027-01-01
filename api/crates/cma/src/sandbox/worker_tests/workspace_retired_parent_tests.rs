@@ -94,7 +94,7 @@ impl Fixture {
         parent.credential = MongoSandboxStore::retained_pause_fixture_sandbox().credential;
         let mut config = CodexSandboxSpec::default();
         config.deployment.image.uri = runtime_image();
-        let adapter: Arc<dyn SandboxAdapter> = Arc::new(
+        let adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>> = Arc::new(
             CodexAdapter::with_backend(harness.backend.clone(), config).with_home_volumes(homes),
         );
         harness.adapter = adapter;

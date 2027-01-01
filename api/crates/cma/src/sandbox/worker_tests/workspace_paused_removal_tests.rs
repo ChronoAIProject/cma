@@ -30,7 +30,7 @@ pub(super) struct Fixture {
     pub(super) store: Arc<MongoSandboxStore>,
     pub(super) service: Arc<WorkspaceService>,
     pub(super) backend: InMemoryHostedBackend,
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     parent_id: SandboxId,
     pub(super) owner: Caller,
     removals: Arc<Mutex<Vec<RemoveWorkspaceRequest>>>,

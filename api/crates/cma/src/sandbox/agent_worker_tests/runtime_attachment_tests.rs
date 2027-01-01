@@ -20,7 +20,7 @@ use layer3_adapter::wire::v4::{
     MutationProvenance, OpenAgentCompletePayload, OpenAgentSignInNotice,
 };
 
-fn replica<S: FixtureStore>(harness: &Harness<S>, parent: &Sandbox) -> Arc<dyn SandboxAdapter> {
+fn replica<S: FixtureStore>(harness: &Harness<S>, parent: &Sandbox) -> Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>> {
     let mut spec = CodexSandboxSpec::default();
     spec.deployment.image.uri = "registry.example/runtime:next".into();
     let adapter = CodexAdapter::with_backend(harness.backend.clone(), spec);
@@ -36,7 +36,7 @@ fn replica<S: FixtureStore>(harness: &Harness<S>, parent: &Sandbox) -> Arc<dyn S
 
 fn replica_worker(
     harness: &Harness,
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     ownership: Arc<OwnershipCoordinator>,
 ) -> Arc<AgentWorker> {
     let registry = Arc::new(LiveAgentRegistry::default());

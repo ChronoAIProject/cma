@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 pub(crate) fn router(
     reads: Arc<layer2_core::sandbox::AgentReadService>,
-    adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
+    adapter: Arc<dyn layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     config: &crate::config::Config,
     store: Arc<dyn layer2_core::sandbox::store::SandboxStore>,
 ) -> axum::Router {
@@ -30,7 +30,7 @@ pub(crate) fn router(
 
 pub(crate) fn hydrate_service(
     service: DesktopService,
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     deployment: &str,
     store: Arc<dyn layer2_core::sandbox::store::SandboxStore>,
 ) -> DesktopService {

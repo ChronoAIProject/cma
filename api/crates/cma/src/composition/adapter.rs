@@ -12,7 +12,7 @@ use super::state::ProviderVerification;
 pub(super) fn sandbox_receiver(
     stores: &crate::store::MongoStores,
     routing: &crate::agent_manager::shard_router::DispatchRouting,
-    adapter: &Arc<dyn SandboxAdapter>,
+    adapter: &Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
 ) -> Arc<crate::agent_manager::takeover::DurableSandboxReceiverCustody> {
     use crate::agent_manager::takeover::{DurableSandboxReceiverCustody, MongoOperationGrant};
 
@@ -25,7 +25,7 @@ pub(super) fn sandbox_receiver(
     ))
 }
 
-struct SandboxEpochTransport(Arc<dyn SandboxAdapter>);
+struct SandboxEpochTransport(Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>);
 
 #[async_trait::async_trait]
 impl crate::agent_manager::takeover::SandboxEpochReceiver for SandboxEpochTransport {
@@ -61,8 +61,8 @@ pub(super) struct ProductionAdapters {
     pub verification: Vec<ProviderVerification>,
     pub model_funding: Option<Arc<layer2_core::sandbox::model_credit::AgentTurnFunding>>,
     pub runtime_capacity: Arc<layer3_adapter::agent_sandbox::RuntimeCapacityAuthority>,
-    pub owned: Arc<dyn layer3_adapter::SandboxAdapter>,
-    pub prepared: Arc<dyn layer3_adapter::SandboxAdapter>,
+    pub owned: Arc<dyn layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
+    pub prepared: Arc<dyn layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     pub owner_controls: layer3_adapter::owner_control::ControlRoutes,
     pub agent_sandbox_pools: Option<(
         Arc<layer3_adapter::agent_sandbox::AgentSandboxPools>,
@@ -72,7 +72,7 @@ pub(super) struct ProductionAdapters {
 
 pub(super) fn desktop_creation(
     config: &Config,
-    adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
+    adapter: Arc<dyn layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     stores: &crate::store::MongoStores,
 ) -> Result<Arc<layer2_core::sandbox::desktop_creation::DesktopCreationService>, String> {
     layer2_core::sandbox::desktop_creation::DesktopCreationService::with_retained_images(

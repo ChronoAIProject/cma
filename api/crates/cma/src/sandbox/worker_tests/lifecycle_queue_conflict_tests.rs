@@ -52,7 +52,7 @@ fn publication<'a>(
 /// Build the retained fixture worker outside the scenario's poll frame.
 fn retained_fixture_worker(
     store: Arc<MongoSandboxStore>,
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
 ) -> LocalBoxFuture<'static, Arc<SandboxWorker>> {
     use super::lifecycle_queue_tests::b3_mongo_contracts::retained_worker;
 

@@ -20,13 +20,13 @@ use $crate::{checked_prepared_adoption, codex_filesystem};
 use $crate::hosted_backend_policy::{restart_receipt, stop_receipt, MutationStamp};
 
 #[async_trait::async_trait]
-impl SandboxAdapter for CodexAdapter {
+impl SandboxAdapter<crate::ConcreteSandboxAdapterTypes> for CodexAdapter {
     // formal: blocked — Query the selected backend for the actual stale-turn handle. | Hosted Adapter trait object | Forward the exact returned optional producer. | codex_exposes_the_backend_stale_turn_producer_for_only_the_qualified_runtime
     fn stale_turn_producer(&self, handle: &RuntimeHandle) -> Option<&dyn StaleTurnProducer> {
         self.hosted.stale_turn_producer(handle)
     }
     // formal: no decision — Forward retained startup policy directly through the original Hosted Adapter interface.
-    fn retained_startup_policy(&self) -> Option<&dyn crate::RetainedStartupPolicyControl> {
+    fn retained_startup_policy(&self) -> Option<&dyn crate::RetainedStartupPolicyControl<crate::ConcreteSandboxAdapterTypes>> {
         self.hosted.retained_startup_policy()
     }
     // formal: no decision — Forward read sandbox owner watermark directly through the original Hosted Adapter interface.
@@ -82,7 +82,7 @@ impl SandboxAdapter for CodexAdapter {
         Some(&self.hosted)
     }
     // formal: no decision — Borrow the original Codex recovery implementation unconditionally.
-    fn runtime_recovery(&self) -> Option<&dyn crate::RuntimeRecovery> {
+    fn runtime_recovery(&self) -> Option<&dyn crate::RuntimeRecovery<crate::ConcreteSandboxAdapterTypes>> {
         Some(self)
     }
     // formal: blocked — Apply the original Codex protected paths before forwarding the exact request. | Hosted Adapter filesystem trait and provider I/O | Call codex_filesystem::protected_list on the actual request. | filesystem_operations_reach_hosted_authority_checks
@@ -205,7 +205,7 @@ impl SandboxAdapter for CodexAdapter {
         self.hosted.teardown_retained_runtime(handle).await
     }
     // formal: no decision — Borrow the original hosted retirement implementation unconditionally.
-    fn runtime_retirement(&self) -> Option<&dyn crate::RuntimeRetirement> {
+    fn runtime_retirement(&self) -> Option<&dyn crate::RuntimeRetirement<crate::ConcreteSandboxAdapterTypes>> {
         Some(&self.hosted)
     }
     // formal: no decision — Forward suspend runtime directly through the original Hosted Adapter interface.

@@ -7,7 +7,7 @@ pub(super) fn compose(
     updates: &Arc<DurableAgentUpdateRecorder>,
     routes: Router,
     store: Arc<MongoSandboxStore>,
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     identity: Option<&str>,
 ) -> Router {
     let mode = match identity {

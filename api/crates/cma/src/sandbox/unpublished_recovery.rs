@@ -18,13 +18,13 @@ use layer3_adapter::{
 };
 
 pub(crate) struct UnpublishedRuntimeRecovery {
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     deployment: String,
     refusal_diagnostics_sandbox: Option<SandboxId>,
 }
 
 impl UnpublishedRuntimeRecovery {
-    pub(crate) fn new(adapter: Arc<dyn SandboxAdapter>, deployment: String) -> Self {
+    pub(crate) fn new(adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>, deployment: String) -> Self {
         Self {
             adapter,
             deployment,

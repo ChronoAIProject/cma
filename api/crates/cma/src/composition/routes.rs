@@ -177,7 +177,7 @@ pub(super) fn models(
     config: &crate::config::Config,
     reads: Arc<layer2_core::sandbox::AgentReadService>,
     credentials: Arc<dyn crate::sandbox::SandboxCredentialController>,
-    adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
+    adapter: Arc<dyn layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
 ) -> Result<Router, String> {
     Ok(layer1_public::rest::agent_models_router(
         reads,
@@ -197,7 +197,7 @@ pub(super) fn models(
 pub(super) fn agent_files(
     runtime_store: Arc<crate::store::MongoSandboxStore>,
     access: Arc<layer2_core::resource_access::ResourceAccessService>,
-    adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
+    adapter: Arc<dyn layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     config: &crate::config::Config,
 ) -> Router {
     let filesystem_adapter = adapter.clone();
@@ -315,7 +315,7 @@ pub(super) fn runtime_canaries(
 pub(super) fn retained_runtime_transitions(
     config: &crate::config::Config,
     stores: &MongoStores,
-    adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
+    adapter: Arc<dyn layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
 ) -> Result<Router, String> {
     let service = crate::sandbox::retained_runtime_service::RetainedRuntimeService::new(
         &config.runtime,

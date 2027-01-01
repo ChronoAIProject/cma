@@ -49,7 +49,7 @@ impl MongoPreparedBufferPort {
         store: Arc<MongoSandboxStore>,
         pools: Arc<MongoWarmPoolV2Store>,
         plans: PreparedPlans,
-        adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
+        adapter: Arc<dyn layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
         deployment_id: &str,
     ) -> Self {
         Self {

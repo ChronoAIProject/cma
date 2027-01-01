@@ -1816,3 +1816,8 @@ text = "Compose the original Hosted conversation layout from typed transport siz
 items = [
     "hosted::conversation_bounds",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Re-export the canonical concrete binding for existing SandboxAdapter callers."
+items = ["ConcreteSandboxAdapterTypes"]

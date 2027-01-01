@@ -27,7 +27,7 @@ struct RestartAdapter {
 }
 
 #[async_trait::async_trait]
-impl SandboxAdapter for RestartAdapter {
+impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for RestartAdapter {
     fn capabilities(&self) -> AdapterCapabilities {
         AdapterCapabilities::default()
     }

@@ -1959,7 +1959,7 @@ async fn direct_open_requires_successful_takeover_hydration() {
     }
 
     #[async_trait::async_trait]
-    impl SandboxAdapter for HydrationPort {
+    impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for HydrationPort {
         fn capabilities(&self) -> AdapterCapabilities {
             AdapterCapabilities::default()
         }

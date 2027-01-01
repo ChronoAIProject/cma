@@ -9,7 +9,7 @@ use layer2_core::profiles::{ProfileCapacityBounds, ThinkingEffort};
 use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore};
 use layer2_core::sandbox::SandboxHome;
 
-pub(super) fn cold_home_adapter(harness: &Harness, homes: Arc<Homes>) -> Arc<dyn SandboxAdapter> {
+pub(super) fn cold_home_adapter(harness: &Harness, homes: Arc<Homes>) -> Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>> {
     let mut spec = CodexSandboxSpec::default();
     spec.deployment.image.uri = fixture_image();
     Arc::new(CodexAdapter::with_backend(harness.backend.clone(), spec).with_home_volumes(homes))
@@ -22,7 +22,7 @@ pub(super) struct ColdHomeFixture {
     pub(super) provider: RoutedCredentialProvider,
     pub(super) harness: Harness,
     pub(super) homes: Arc<Homes>,
-    pub(super) adapter: Arc<dyn SandboxAdapter>,
+    pub(super) adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     pub(super) claim: OperationContext,
 }
 

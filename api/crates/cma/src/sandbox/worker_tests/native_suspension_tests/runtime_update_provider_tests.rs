@@ -187,7 +187,7 @@ impl UpdateRuntime {
 }
 
 #[async_trait::async_trait]
-impl SandboxAdapter for UpdateRuntime {
+impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for UpdateRuntime {
     fn capabilities(&self) -> AdapterCapabilities {
         AdapterCapabilities::default()
     }
@@ -363,7 +363,7 @@ impl SandboxAdapter for UpdateRuntime {
         Ok(())
     }
 
-    fn retained_startup_policy(&self) -> Option<&dyn RetainedStartupPolicyControl> {
+    fn retained_startup_policy(&self) -> Option<&dyn RetainedStartupPolicyControl<layer3_adapter::ConcreteSandboxAdapterTypes>> {
         Some(self)
     }
 
@@ -471,7 +471,7 @@ impl SandboxAdapter for UpdateRuntime {
 }
 
 #[async_trait::async_trait]
-impl RetainedStartupPolicyControl for UpdateRuntime {
+impl RetainedStartupPolicyControl<layer3_adapter::ConcreteSandboxAdapterTypes> for UpdateRuntime {
     async fn inspect_retained_startup_policy(
         &self,
         request: &RuntimeAdoptionRequest,

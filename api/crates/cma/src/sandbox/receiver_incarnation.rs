@@ -15,7 +15,7 @@ pub(super) struct VerifiedReviveCustody {
 /// Placement and Mongo custody still have to match at the bind and challenge.
 pub(super) async fn bind_verified_receiver(
     store: &MongoSandboxStore,
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     ctx: &OperationContext,
     reservation: &ReceiverIncarnation,
     handle: &RuntimeHandle,

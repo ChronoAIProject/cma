@@ -153,7 +153,7 @@ where
 /// held until the fixture releases it, or lost; a faulted slot reports the
 /// mixed-slot selector's unavailable conversation.
 struct Interposer {
-    inner: Arc<dyn SandboxAdapter>,
+    inner: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     faulted: Option<AgentId>,
     lose_next: AtomicBool,
     stale_generation: AtomicBool,
@@ -174,7 +174,7 @@ struct HeldReply {
 }
 
 impl Interposer {
-    fn new(inner: Arc<dyn SandboxAdapter>, faulted: Option<AgentId>) -> Self {
+    fn new(inner: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>, faulted: Option<AgentId>) -> Self {
         Self {
             inner,
             faulted,
@@ -262,12 +262,12 @@ impl HeldReply {
 }
 
 #[async_trait::async_trait]
-impl SandboxAdapter for Interposer {
+impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for Interposer {
     fn capabilities(&self) -> layer3_adapter::AdapterCapabilities {
         self.inner.capabilities()
     }
 
-    fn retained_startup_policy(&self) -> Option<&dyn layer3_adapter::RetainedStartupPolicyControl> {
+    fn retained_startup_policy(&self) -> Option<&dyn layer3_adapter::RetainedStartupPolicyControl<layer3_adapter::ConcreteSandboxAdapterTypes>> {
         self.inner.retained_startup_policy()
     }
 

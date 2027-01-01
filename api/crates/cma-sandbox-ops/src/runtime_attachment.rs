@@ -226,7 +226,7 @@ pub fn recovery_runtime_request(
 /// Attach this replica to durable authority without allocating another runtime.
 // formal: blocked — Async adapter proof and tuple extraction from inspection | fresh_open_rule
 pub async fn adopt_bound_runtime(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     sandbox: &Sandbox,
     deployment_id: &str,
 ) -> layer3_adapter::Result<RuntimeHandle> {
@@ -238,7 +238,7 @@ pub async fn adopt_bound_runtime(
 /// Fresh identity proof and optional capabilities from that same runtime process.
 // formal: blocked — Async adapter dispatch forwards to bound inspection with ready admission | public_attachment_refusals_are_distinct
 pub async fn inspect_bound_runtime(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     sandbox: &Sandbox,
     deployment_id: &str,
 ) -> layer3_adapter::Result<(RuntimeHandle, Option<RuntimeStatus>)> {
@@ -253,7 +253,7 @@ pub async fn inspect_bound_runtime(
 
 // formal: blocked — Async inspection uses inspection_generation, first_observed_handle, and observed_generation to qualify provider evidence before building the adoption request | public_attachment_refusals_are_distinct
 pub async fn inspect_bound_runtime_after(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     sandbox: &Sandbox,
     deployment_id: &str,
     admission: &layer3_adapter::InspectionAdmission,
@@ -353,7 +353,7 @@ pub fn validate_bound_inspection(
 /// Persist this process identity with the first binding, before installation or credentials.
 // formal: blocked — Async adapter status and legacy home identity conversion | runtime_identity_rule
 pub async fn provisioned_runtime_status(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     spec: &SandboxSpec,
     handle: &RuntimeHandle,
     generation: u64,
@@ -433,7 +433,7 @@ pub fn needs_fresh_open_inspection<T>(result: &layer3_adapter::Result<T>) -> boo
 impl RuntimeHydrator {
     // formal: blocked — Arc allocation and trait-object coercion wrap the new retained runtime hydrator | hydration_requires_every_authority_field
     pub fn shared(
-        adapter: Arc<dyn SandboxAdapter>,
+        adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
         deployment: &str,
         store: Arc<dyn SandboxStore>,
     ) -> Arc<dyn RetainedRuntimeHydrator> {
@@ -442,7 +442,7 @@ impl RuntimeHydrator {
 
     // formal: blocked — Legacy adapter and store trait objects and owned deployment string construct the hydrator | hydration_requires_every_authority_field
     pub fn new(
-        adapter: Arc<dyn SandboxAdapter>,
+        adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
         deployment: &str,
         store: Arc<dyn SandboxStore>,
     ) -> Self {
@@ -455,7 +455,7 @@ impl RuntimeHydrator {
 }
 
 pub struct RuntimeHydrator {
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     deployment: String,
     store: Arc<dyn SandboxStore>,
 }
@@ -524,7 +524,7 @@ impl layer3_adapter::RetainedRuntimeAuthority for HydrationAuthority<'_> {
 /// bound Sandbox without re-running assignment or claiming agent ownership.
 // formal: blocked — Async native adapter hydration and exact retained binding request reconstruction | runtime_identity_rule
 pub async fn hydrate_bound_runtime(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     deployment: &str,
     store: &dyn SandboxStore,
     sandbox: &Sandbox,
@@ -562,7 +562,7 @@ pub async fn hydrate_bound_runtime(
 /// attempts, hydrating cold-replica adapter state on takeover when needed.
 // formal: blocked — Async hydration produces the outcome used by takeover_runtime_ready before returning a handle from fresh_open_ready | direct_open_requires_successful_takeover_hydration
 pub async fn direct_open_runtime(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     deployment: &str,
     store: &dyn SandboxStore,
     sandbox: &Sandbox,
@@ -592,7 +592,7 @@ pub async fn direct_open_runtime(
 
 // formal: blocked — Async numbered adapter request publishes the supplied Open and its attachment | public_attachment_refusals_are_distinct
 pub async fn open_agent_once(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     runtime: &RuntimeHandle,
     request: &layer3_adapter::wire::v4::OpenAgentCompleteRequest,
     options: layer3_adapter::RuntimeOptions,
@@ -628,7 +628,7 @@ impl RetainedRuntimeHydrator for RuntimeHydrator {
 
 // formal: blocked — Async provider observation and fallback calls follow runtime_observation_handle with the actual requested and returned handles | exact_observation_never_falls_back_to_fleet_listing
 pub async fn observe_runtime_or_inventory(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     handle: &RuntimeHandle,
     no_list: bool,
 ) -> layer3_adapter::Result<Vec<RuntimeObservation>> {

@@ -29,7 +29,7 @@ pub(crate) struct AgentAccessWorker {
     auth: Arc<AuthState>,
     broker: Arc<dyn ServiceConnectionBroker>,
     connection_broker: Option<Arc<crate::trigger::CmaServiceConnectionBroker>>,
-    github_runtime: Option<Arc<dyn layer3_adapter::SandboxAdapter>>,
+    github_runtime: Option<Arc<dyn layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>>,
     commands: Arc<AgentCommandService>,
     holder: String,
 }
@@ -56,7 +56,7 @@ impl AgentAccessWorker {
     pub(crate) fn with_github_approval(
         mut self,
         broker: Arc<crate::trigger::CmaServiceConnectionBroker>,
-        runtime: Arc<dyn layer3_adapter::SandboxAdapter>,
+        runtime: Arc<dyn layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     ) -> Self {
         self.connection_broker = Some(broker);
         self.github_runtime = Some(runtime);

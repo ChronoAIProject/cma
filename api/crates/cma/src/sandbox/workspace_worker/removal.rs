@@ -137,13 +137,13 @@ mod removal_fixture {
     pub(crate) type RemovalRequests = Arc<Mutex<Vec<RemoveWorkspaceRequest>>>;
 
     struct RecordingAdapter {
-        adapter: Arc<dyn SandboxAdapter>,
+        adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
         removals: RemovalRequests,
         lose_reply: AtomicBool,
     }
 
     #[async_trait::async_trait]
-    impl SandboxAdapter for RecordingAdapter {
+    impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for RecordingAdapter {
         fn capabilities(&self) -> AdapterCapabilities {
             self.adapter.capabilities()
         }

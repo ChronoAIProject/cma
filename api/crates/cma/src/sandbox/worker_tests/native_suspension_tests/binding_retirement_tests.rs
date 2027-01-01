@@ -346,7 +346,7 @@ async fn paused_binding_delete_removes_retained_runtime_without_reopening_agent(
 
 pub(super) async fn binding_workers(
     fixture: &FencedNativeFixture,
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
 ) -> (Arc<BindingService>, Arc<AgentWorker>) {
     let store = &fixture.store;
     let database = fixture.database();

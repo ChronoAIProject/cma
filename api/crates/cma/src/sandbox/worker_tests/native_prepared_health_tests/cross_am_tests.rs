@@ -7,7 +7,7 @@ use layer3_adapter::wire::v4::{
 async fn prepare_on_am_a(
     harness: &Harness,
     pools: &Arc<Pools>,
-) -> (Arc<dyn SandboxAdapter>, WarmSandbox, u64) {
+) -> (Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>, WarmSandbox, u64) {
     let am_a = adapter(harness, pools.clone());
     let mut record = reservation(harness).await;
     let mut fence = 1_u64;

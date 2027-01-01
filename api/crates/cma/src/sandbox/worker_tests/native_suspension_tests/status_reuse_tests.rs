@@ -320,7 +320,7 @@ impl ReviveRuntime {
 }
 
 #[async_trait::async_trait]
-impl SandboxAdapter for ReviveRuntime {
+impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for ReviveRuntime {
     fn capabilities(&self) -> layer3_adapter::AdapterCapabilities {
         Default::default()
     }

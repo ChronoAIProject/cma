@@ -28,7 +28,7 @@ pub(in crate::sandbox) struct Harness {
     pub(in crate::sandbox) worker: Arc<SandboxWorker>,
     pub(super) credentials: Arc<MemoryCredentials>,
     pub(super) backend: InMemoryHostedBackend,
-    pub(super) adapter: Arc<dyn SandboxAdapter>,
+    pub(super) adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     pub(super) registry: Arc<LiveAgentRegistry>,
     pub(super) actions: ActionLog,
     pub(super) reference: SandboxProfileRef,
@@ -75,7 +75,7 @@ impl Harness {
         let actions = ActionLog::default();
         let credentials = MemoryCredentials::new(actions.clone());
         let (adapter, backend) = CodexAdapter::in_memory(CodexSandboxSpec::default());
-        let adapter: Arc<dyn SandboxAdapter> = Arc::new(adapter);
+        let adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>> = Arc::new(adapter);
         let registry = Arc::new(LiveAgentRegistry::default());
         let dependencies = SandboxWorkerDependencies {
             store: store.clone(),
@@ -168,7 +168,7 @@ impl Harness {
     pub(super) fn worker_with_adapter(
         &self,
         holder: &str,
-        adapter: Arc<dyn SandboxAdapter>,
+        adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     ) -> Arc<SandboxWorker> {
         self.worker_with_runtime_image(holder, adapter, &runtime_image())
     }
@@ -176,7 +176,7 @@ impl Harness {
     pub(super) fn worker_with_runtime_image(
         &self,
         holder: &str,
-        adapter: Arc<dyn SandboxAdapter>,
+        adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
         image: &str,
     ) -> Arc<SandboxWorker> {
         let dependencies =
@@ -191,7 +191,7 @@ impl Harness {
     pub(super) fn worker_dependencies<S>(
         &self,
         store: Arc<S>,
-        adapter: Arc<dyn SandboxAdapter>,
+        adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
         credentials: Arc<dyn SandboxCredentialController>,
     ) -> SandboxWorkerDependencies
     where

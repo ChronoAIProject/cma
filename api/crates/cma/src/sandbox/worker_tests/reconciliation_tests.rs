@@ -7,7 +7,7 @@ use crate::sandbox::runtime_mapping::sandbox_spec;
 const RECONCILIATION_NEW_IMAGE: &str = "registry.example/runtime@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const RECONCILIATION_ROLLBACK_IMAGE: &str = "registry.example/runtime@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
 
-fn reconciler(harness: &Harness, adapter: Arc<dyn SandboxAdapter>) -> SandboxReconciler {
+fn reconciler(harness: &Harness, adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>) -> SandboxReconciler {
     SandboxReconciler::new(
         harness.store.clone(),
         adapter,
@@ -16,7 +16,7 @@ fn reconciler(harness: &Harness, adapter: Arc<dyn SandboxAdapter>) -> SandboxRec
     )
 }
 
-fn fresh_adapter(harness: &Harness, image: Option<&str>) -> Arc<dyn SandboxAdapter> {
+fn fresh_adapter(harness: &Harness, image: Option<&str>) -> Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>> {
     let mut spec = CodexSandboxSpec::default();
     if let Some(image) = image {
         spec.deployment.image.uri = image.into();

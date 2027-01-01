@@ -7,7 +7,7 @@ use crate::{
 #[test]
 fn adapter_exposes_browser_and_runtime_recovery_through_the_shared_contract() {
     let (adapter, _) = CodexAdapter::in_memory(CodexSandboxSpec::default());
-    let adapter: &dyn SandboxAdapter = &adapter;
+    let adapter: &dyn SandboxAdapter<crate::ConcreteSandboxAdapterTypes> = &adapter;
     assert!(adapter.browser().is_some());
     assert!(adapter.runtime_recovery().is_some());
 }

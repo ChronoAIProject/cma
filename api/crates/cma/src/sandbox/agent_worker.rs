@@ -78,7 +78,7 @@ type CompletionAdmissionLookup = Arc<dyn Fn(Agent) -> CompletionAdmissionFuture 
 
 pub(crate) struct AgentWorkerDependencies {
     pub store: Arc<dyn AgentLifecycleStore>,
-    pub adapter: Arc<dyn SandboxAdapter>,
+    pub adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     pub skills: Arc<dyn AgentSkillResolver>,
     pub registry: Arc<LiveAgentRegistry>,
     pub updates: Arc<dyn AgentUpdateRecorder>,

@@ -107,7 +107,7 @@ impl From<AdapterError> for AgentFileError {
 
 pub struct AgentFileService {
     access: Arc<ResourceAccessService>,
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     runtime_hydrator: Option<Arc<dyn super::RetainedRuntimeHydrator>>,
     task_experience: Arc<super::task_experience::TaskExperiencePolicy>,
     environment_cache: Option<Arc<environment::ObservationCache>>,
@@ -118,7 +118,7 @@ pub struct AgentFileService {
     recovery_desktop_admitted: bool,
 }
 impl AgentFileService {
-    pub fn new(access: Arc<ResourceAccessService>, adapter: Arc<dyn SandboxAdapter>) -> Arc<Self> {
+    pub fn new(access: Arc<ResourceAccessService>, adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>) -> Arc<Self> {
         Arc::new(Self {
             access,
             adapter,

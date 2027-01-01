@@ -57,7 +57,7 @@ impl RetainedReopenBatch {
 
     pub(crate) async fn send(
         self,
-        adapter: &dyn SandboxAdapter,
+        adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
         runtime: &RuntimeHandle,
         admitted: &RetainedReopenDispatch,
     ) -> Result<DispatchedRetainedReopen> {

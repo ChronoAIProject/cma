@@ -128,7 +128,7 @@ impl layer3_adapter::HomeVolumeStore for Homes {
 }
 
 #[async_trait::async_trait]
-impl SandboxAdapter for Runtime {
+impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for Runtime {
     fn capabilities(&self) -> layer3_adapter::AdapterCapabilities {
         panic!("erasure never reads runtime capabilities")
     }

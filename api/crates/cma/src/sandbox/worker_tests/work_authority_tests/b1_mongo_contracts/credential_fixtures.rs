@@ -85,7 +85,7 @@ impl CredentialDeliveryAdapter {
 }
 
 #[async_trait::async_trait]
-impl layer3_adapter::SandboxAdapter for CredentialDeliveryAdapter {
+impl layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for CredentialDeliveryAdapter {
     fn capabilities(&self) -> layer3_adapter::AdapterCapabilities {
         Default::default()
     }

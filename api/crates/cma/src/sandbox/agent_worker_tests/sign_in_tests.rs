@@ -387,12 +387,12 @@ pub(super) async fn exercise_retained_output_replay() {
 }
 
 struct ObserveRetainedOutput {
-    inner: Arc<dyn SandboxAdapter>,
+    inner: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     updates: std::sync::OnceLock<mpsc::Sender<ConversationUpdate>>,
 }
 
 #[async_trait::async_trait]
-impl SandboxAdapter for ObserveRetainedOutput {
+impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for ObserveRetainedOutput {
     fn capabilities(&self) -> layer3_adapter::AdapterCapabilities {
         self.inner.capabilities()
     }

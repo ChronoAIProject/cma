@@ -395,7 +395,7 @@ impl HostedBackend for ReceiverBackend {
 pub(super) async fn receiver_adapter<S: FixtureStore>(
     harness: &Harness<S>,
     receiver: Arc<dyn HostedBackend>,
-) -> Arc<dyn SandboxAdapter> {
+) -> Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>> {
     let sandbox = harness
         .store
         .get_sandbox(&harness.workspace.sandbox_id)

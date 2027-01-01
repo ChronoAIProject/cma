@@ -35,7 +35,7 @@ pub(crate) use worker::PreparedReservationRunner;
 /// This engine never allocates an owner credential or dispatches a prompt.
 #[cfg(test)]
 pub(crate) async fn prepare_step(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     deployment_id: &str,
     record: &WarmSandbox,
     home_policy: &HomeVolumePolicy,
@@ -45,7 +45,7 @@ pub(crate) async fn prepare_step(
 
 #[cfg(test)]
 pub(crate) async fn prepare_step_at_fence(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     deployment_id: &str,
     record: &WarmSandbox,
     home_policy: &HomeVolumePolicy,
@@ -64,7 +64,7 @@ pub(crate) async fn prepare_step_at_fence(
 
 #[cfg(test)]
 pub(crate) async fn prepare_step_with_proof(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     deployment_id: &str,
     record: &WarmSandbox,
     home_policy: &HomeVolumePolicy,
@@ -95,7 +95,7 @@ struct PreparationAuthority<'a> {
 }
 
 async fn prepare_claim(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     deployment_id: &str,
     record: &WarmSandbox,
     home_policy: &HomeVolumePolicy,
@@ -135,7 +135,7 @@ async fn prepare_claim(
 }
 
 async fn prepare_step_inner(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     deployment_id: &str,
     record: &WarmSandbox,
     home_policy: &HomeVolumePolicy,
@@ -246,7 +246,7 @@ async fn prepare_step_inner(
 }
 
 async fn bootstrap_prepared(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     handle: &RuntimeHandle,
     record: &WarmSandbox,
     authority: PreparationAuthority<'_>,
@@ -386,7 +386,7 @@ fn spec(record: &WarmSandbox, deployment_id: &str) -> SandboxSpec {
 }
 
 async fn verify_runtime(
-    adapter: &dyn SandboxAdapter,
+    adapter: &dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>,
     record: &WarmSandbox,
     spec: &SandboxSpec,
 ) -> layer3_adapter::Result<Option<RuntimeHandle>> {

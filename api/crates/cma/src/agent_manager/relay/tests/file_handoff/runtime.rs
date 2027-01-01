@@ -71,7 +71,7 @@ pub(super) fn digest() -> String {
 }
 
 #[async_trait::async_trait]
-impl SandboxAdapter for Files {
+impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for Files {
     async fn list_agent_files(
         &self,
         handle: &RuntimeHandle,

@@ -316,7 +316,7 @@ impl SandboxFundingAdapter for ProviderFundingAdapter {
 pub(crate) fn production(
     config: Option<SandboxBillingConfig>,
     store: Arc<MongoSandboxStore>,
-    adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
+    adapter: Arc<dyn layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     deployment: String,
 ) -> Result<Arc<dyn SandboxFundingAdapter>, String> {
     let Some(config) = config else {

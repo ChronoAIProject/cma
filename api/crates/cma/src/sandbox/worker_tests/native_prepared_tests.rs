@@ -116,7 +116,7 @@ async fn reservation(harness: &Harness) -> WarmSandbox {
     record
 }
 
-fn adapter(harness: &Harness, pools: Arc<Pools>) -> Arc<dyn SandboxAdapter> {
+fn adapter(harness: &Harness, pools: Arc<Pools>) -> Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>> {
     Arc::new(
         CodexAdapter::with_backend(
             Backend {

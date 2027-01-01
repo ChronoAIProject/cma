@@ -1,7 +1,7 @@
 use super::*;
 
 #[async_trait::async_trait]
-impl SandboxAdapter for HostedAdapter {
+impl SandboxAdapter<crate::ConcreteSandboxAdapterTypes> for HostedAdapter {
     fn stale_turn_producer(&self, handle: &RuntimeHandle) -> Option<&dyn StaleTurnProducer> {
         self.backend.stale_turn_producer(handle)
     }
@@ -221,7 +221,7 @@ impl SandboxAdapter for HostedAdapter {
     async fn teardown_retained_runtime(&self, handle: &RuntimeHandle) -> Result<()> {
         self.teardown_retained_exact(handle).await
     }
-    fn runtime_retirement(&self) -> Option<&dyn crate::RuntimeRetirement> {
+    fn runtime_retirement(&self) -> Option<&dyn crate::RuntimeRetirement<crate::ConcreteSandboxAdapterTypes>> {
         Some(self)
     }
     async fn suspend_runtime(&self, request: &RuntimeAdoptionRequest) -> Result<()> {
@@ -262,7 +262,7 @@ impl SandboxAdapter for HostedAdapter {
     ) -> Result<()> {
         self.fence_transition_exact(request, permit).await
     }
-    fn retained_startup_policy(&self) -> Option<&dyn crate::RetainedStartupPolicyControl> {
+    fn retained_startup_policy(&self) -> Option<&dyn crate::RetainedStartupPolicyControl<crate::ConcreteSandboxAdapterTypes>> {
         Some(self)
     }
     async fn resume_runtime(

@@ -57,7 +57,7 @@ impl RuntimeServices {
     pub fn new(
         config: &Config,
         stores: &MongoStores,
-        adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
+        adapter: Arc<dyn layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     ) -> Result<Self, String> {
         let inspector = Arc::new(
             crate::sandbox::retained_recovery::RetainedRuntimeInspector::new(
@@ -111,7 +111,7 @@ impl RuntimeServices {
 pub(super) fn funding(
     config: &Config,
     stores: &MongoStores,
-    adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
+    adapter: Arc<dyn layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
 ) -> Result<Arc<dyn crate::sandbox::funding::SandboxFundingAdapter>, String> {
     crate::sandbox::funding::production(
         config.sandbox_billing.clone(),

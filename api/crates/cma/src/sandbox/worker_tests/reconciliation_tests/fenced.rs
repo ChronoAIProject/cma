@@ -45,7 +45,7 @@ impl MongoReconciliation {
         }
     }
 
-    pub(super) fn adapter(&self, image: &str) -> Arc<dyn SandboxAdapter> {
+    pub(super) fn adapter(&self, image: &str) -> Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>> {
         let mut spec = CodexSandboxSpec::default();
         spec.deployment.image.uri = image.into();
         Arc::new(
@@ -54,7 +54,7 @@ impl MongoReconciliation {
         )
     }
 
-    fn worker(&self, adapter: Arc<dyn SandboxAdapter>, image: &str) -> Arc<SandboxWorker> {
+    fn worker(&self, adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>, image: &str) -> Arc<SandboxWorker> {
         let dependencies = self.harness.worker_dependencies(
             self.store.clone(),
             adapter,
@@ -69,7 +69,7 @@ impl MongoReconciliation {
     pub(super) async fn prepare_create(
         &self,
         image: &str,
-        adapter: Arc<dyn SandboxAdapter>,
+        adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     ) -> PendingCreate {
         let profiles =
             MongoProfileStore::open(&self.fixture.client, &self.fixture.rows.namespace().db)
@@ -188,7 +188,7 @@ impl MongoReconciliation {
         &self,
         pending: PendingCreate,
         image: &str,
-        adapter: Arc<dyn SandboxAdapter>,
+        adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     ) -> Sandbox {
         let worker = self.worker(adapter, image);
         let receipt = worker
@@ -277,7 +277,7 @@ impl MongoReconciliation {
         self.store.get_sandbox(id).await.unwrap().unwrap()
     }
 
-    pub(super) fn reconciler(&self, adapter: Arc<dyn SandboxAdapter>) -> SandboxReconciler {
+    pub(super) fn reconciler(&self, adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>) -> SandboxReconciler {
         SandboxReconciler::new(
             self.store.clone(),
             adapter,

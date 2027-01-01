@@ -49,7 +49,7 @@ pub(super) struct Worker {
     store: StaleTurnStore,
     ownership: Arc<OwnershipCoordinator>,
     registry: Arc<LiveAgentRegistry>,
-    terminal_adapter: Option<Arc<dyn SandboxAdapter>>,
+    terminal_adapter: Option<Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>>,
     automatic_stops: bool,
     owned_position: OwnedPosition,
     work: BackgroundWork,
@@ -61,7 +61,7 @@ impl Worker {
         store: Arc<MongoSandboxStore>,
         ownership: Arc<OwnershipCoordinator>,
         registry: Arc<LiveAgentRegistry>,
-        terminal_adapter: Option<Arc<dyn SandboxAdapter>>,
+        terminal_adapter: Option<Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>>,
     ) -> Self {
         Self {
             store: StaleTurnStore::new(store),

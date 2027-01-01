@@ -72,7 +72,7 @@ impl HomeVolumeStore for Home {
 
 struct Receiver {
     store: Arc<MongoSandboxStore>,
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     claim: OperationContext,
     acknowledgements: Arc<AtomicUsize>,
 }

@@ -41,7 +41,7 @@ const PENDING: Duration = Duration::from_secs(1);
 pub(crate) struct ErasureExecutor {
     db: Database,
     sandboxes: Arc<MongoSandboxStore>,
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     keys: Arc<dyn ManagedKeyAuthority>,
     blobs: Option<Arc<dyn DocumentBlobMaintenance>>,
     gateway: Option<Arc<dyn GatewayResidue>>,
@@ -53,7 +53,7 @@ impl ErasureExecutor {
     pub(crate) fn new(
         db: Database,
         sandboxes: Arc<MongoSandboxStore>,
-        adapter: Arc<dyn SandboxAdapter>,
+        adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
         keys: Arc<dyn ManagedKeyAuthority>,
         options: Options<'static>,
         deployment_id: String,

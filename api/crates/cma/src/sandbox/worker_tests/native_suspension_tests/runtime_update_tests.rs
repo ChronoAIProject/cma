@@ -551,12 +551,12 @@ struct RestartedPredecessor {
 }
 
 #[async_trait::async_trait]
-impl SandboxAdapter for RestartedPredecessor {
+impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for RestartedPredecessor {
     fn capabilities(&self) -> layer3_adapter::AdapterCapabilities {
         Default::default()
     }
 
-    fn retained_startup_policy(&self) -> Option<&dyn layer3_adapter::RetainedStartupPolicyControl> {
+    fn retained_startup_policy(&self) -> Option<&dyn layer3_adapter::RetainedStartupPolicyControl<layer3_adapter::ConcreteSandboxAdapterTypes>> {
         Some(self)
     }
 
@@ -622,7 +622,7 @@ impl SandboxAdapter for RestartedPredecessor {
 }
 
 #[async_trait::async_trait]
-impl layer3_adapter::RetainedStartupPolicyControl for RestartedPredecessor {
+impl layer3_adapter::RetainedStartupPolicyControl<layer3_adapter::ConcreteSandboxAdapterTypes> for RestartedPredecessor {
     async fn inspect_retained_startup_policy(
         &self,
         request: &layer3_adapter::RuntimeAdoptionRequest,

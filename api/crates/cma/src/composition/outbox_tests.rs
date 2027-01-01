@@ -282,7 +282,7 @@ impl NativeHomes {
 pub(crate) async fn absent_native_allocation(
     sandbox: &str,
 ) -> (
-    Arc<dyn layer3_adapter::SandboxAdapter>,
+    Arc<dyn layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     HomeTarget,
     tokio::task::JoinHandle<()>,
 ) {
@@ -309,7 +309,7 @@ pub(crate) async fn absent_native_allocation(
 }
 
 #[async_trait::async_trait]
-impl layer3_adapter::SandboxAdapter for NativeHomes {
+impl layer3_adapter::SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for NativeHomes {
     fn capabilities(&self) -> layer3_adapter::AdapterCapabilities {
         panic!("Outbox release never reads runtime capabilities")
     }

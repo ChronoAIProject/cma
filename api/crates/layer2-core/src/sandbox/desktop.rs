@@ -59,7 +59,7 @@ pub trait RetainedRuntimeHydrator: Send + Sync {
 #[derive(Clone)]
 pub struct DesktopService {
     reads: Arc<AgentReadService>,
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     admission: DesktopAdmission,
     migration_tracking: bool,
     runtime_hydrator: Option<Arc<dyn RetainedRuntimeHydrator>>,
@@ -129,7 +129,7 @@ pub fn has_desktop(agent: &super::Agent, sandbox: &super::Sandbox) -> bool {
 }
 
 impl DesktopService {
-    pub fn new(reads: Arc<AgentReadService>, adapter: Arc<dyn SandboxAdapter>) -> Self {
+    pub fn new(reads: Arc<AgentReadService>, adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>) -> Self {
         Self {
             reads,
             adapter,

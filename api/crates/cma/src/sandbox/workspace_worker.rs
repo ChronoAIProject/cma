@@ -57,7 +57,7 @@ fn same_parent_operation(original: &Sandbox, current: &Sandbox) -> bool {
 
 pub(crate) struct WorkspaceWorkerDependencies {
     pub store: Arc<dyn WorkspaceLifecycleStore>,
-    pub adapter: Arc<dyn SandboxAdapter>,
+    pub adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
 }
 
 pub(crate) use config::WorkspaceWorkerConfig;

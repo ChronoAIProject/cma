@@ -313,7 +313,7 @@ pub(in crate::sandbox) mod transfer_fixture {
     }
 
     #[async_trait::async_trait]
-    impl SandboxAdapter for PreparedReceiver {
+    impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for PreparedReceiver {
         fn capabilities(&self) -> AdapterCapabilities {
             AdapterCapabilities::default()
         }

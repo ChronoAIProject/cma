@@ -252,7 +252,7 @@ impl DesktopOwnedRuntime for Receiver {
 }
 
 #[async_trait::async_trait]
-impl SandboxAdapter for Receiver {
+impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for Receiver {
     fn desktop_ownership(&self, _: &RuntimeHandle) -> Option<&dyn DesktopOwnedRuntime> {
         Some(self)
     }

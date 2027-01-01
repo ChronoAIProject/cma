@@ -6,7 +6,7 @@ use layer3_adapter::wire::v4::{
 
 /// Fail a typed mutation before it reaches the in-memory receiver.
 pub(super) struct MutationFaults {
-    inner: Arc<dyn SandboxAdapter>,
+    inner: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     open: Mutex<Option<OpenFault>>,
     skill: Mutex<VecDeque<AdapterError>>,
     pub(super) refused_skills: Mutex<Vec<(RuntimeHandle, InstallSkillRequest)>>,
@@ -18,7 +18,7 @@ enum OpenFault {
 }
 
 impl MutationFaults {
-    pub(super) fn new(inner: Arc<dyn SandboxAdapter>) -> Arc<Self> {
+    pub(super) fn new(inner: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>) -> Arc<Self> {
         Arc::new(Self {
             inner,
             open: Mutex::new(None),
@@ -41,7 +41,7 @@ impl MutationFaults {
 }
 
 #[async_trait::async_trait]
-impl SandboxAdapter for MutationFaults {
+impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for MutationFaults {
     fn capabilities(&self) -> layer3_adapter::AdapterCapabilities {
         self.inner.capabilities()
     }

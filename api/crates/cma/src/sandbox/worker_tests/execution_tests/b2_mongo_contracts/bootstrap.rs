@@ -164,7 +164,7 @@ async fn exercise_bootstrap_with_policy(source: Source, verify_policy: bool) {
         Arc::new(
             CodexAdapter::with_backend(harness.backend.clone(), CodexSandboxSpec::default())
                 .with_home_volumes(Arc::new(InstallationHome(attachment.clone()))),
-        ) as Arc<dyn SandboxAdapter>
+        ) as Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>
     };
     let adapter = make_adapter();
     let worker = |member: &str, adapter, execution| {

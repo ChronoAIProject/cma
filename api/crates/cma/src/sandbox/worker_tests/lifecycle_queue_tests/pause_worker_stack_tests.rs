@@ -106,7 +106,7 @@ impl PauseProvider {
 }
 
 #[async_trait::async_trait]
-impl SandboxAdapter for PauseProvider {
+impl SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes> for PauseProvider {
     fn capabilities(&self) -> layer3_adapter::AdapterCapabilities {
         Default::default()
     }

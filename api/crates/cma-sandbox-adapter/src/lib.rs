@@ -606,3 +606,26 @@ mod runtime_request_audit;
 #[cfg(test)]
 #[path = "../../cma-sandbox-contract/src/allocation_probe.rs"]
 mod allocation_probe;
+
+mod adapter_types;
+pub use adapter_types::ConcreteSandboxAdapterTypes;
+pub(crate) use cma_sandbox_contract::adapter::SandboxAdapter;
+pub(crate) use cma_sandbox_contract::runtime::RetainedRuntimeAuthority;
+pub(crate) use cma_sandbox_contract::runtime_recovery::{
+    RuntimeRecovery, RuntimeRecoveryInspection, RuntimeRecoveryInspectionError,
+    RuntimeRecoveryQuiescence,
+};
+pub(crate) type RuntimeRecoveryInspectionRequest =
+    cma_sandbox_contract::runtime_recovery::RuntimeRecoveryInspectionRequest<
+        RuntimeHandle,
+        RuntimeStatusRequest,
+    >;
+pub(crate) type RuntimeRecoveryQuiescenceRequest =
+    cma_sandbox_contract::runtime_recovery::RuntimeRecoveryQuiescenceRequest<
+        RuntimeHandle,
+        RuntimeStatusRequest,
+    >;
+pub(crate) type NonexecutingRecoveryVerification =
+    cma_sandbox_contract::runtime_recovery::NonexecutingRecoveryVerification<RuntimeAdoptionRequest>;
+pub(crate) use cma_sandbox_contract::runtime_retirement::RuntimeRetirement;
+pub(crate) use cma_sandbox_contract::runtime_startup_policy::RetainedStartupPolicyControl;

@@ -98,7 +98,7 @@ impl HostedBackend for RetainedProvider {
     }
 }
 
-pub(super) async fn adapter(sandbox: &Sandbox, context: &Value) -> Arc<dyn SandboxAdapter> {
+pub(super) async fn adapter(sandbox: &Sandbox, context: &Value) -> Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>> {
     let observation: RuntimeObservation =
         serde_json::from_value(context["observation"].clone()).unwrap();
     let native = desktop_native::NativeBoundary::from_environment()

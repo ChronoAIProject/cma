@@ -24,13 +24,13 @@ use crate::rules::{
 };
 
 pub struct RetainedRuntimeInspector {
-    adapter: Arc<dyn SandboxAdapter>,
+    adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>,
     deployment: String,
 }
 
 impl RetainedRuntimeInspector {
     // formal: no decision — Retain the supplied adapter and deployment identity
-    pub fn new(adapter: Arc<dyn SandboxAdapter>, deployment: String) -> Self {
+    pub fn new(adapter: Arc<dyn SandboxAdapter<layer3_adapter::ConcreteSandboxAdapterTypes>>, deployment: String) -> Self {
         Self {
             adapter,
             deployment,
