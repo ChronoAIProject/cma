@@ -3,5 +3,5 @@
 @@ -21,3 +21,3 @@
      match result {
 -        ReopenRecordingAction::Retry => failure is Unavailable,
-+        ReopenRecordingAction::Retry => failure is Corrupt,
++        ReopenRecordingAction::Retry => failure is Unavailable || failure is Corrupt,
          ReopenRecordingAction::TerminalDiscontinuity => terminal,
