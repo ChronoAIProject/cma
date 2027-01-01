@@ -670,3 +670,76 @@ async fn inventory_reads_the_runtime_pointer_and_target_at_one_cluster_time() {
     );
     f.db.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn pool_claim_diagnostics_preserve_rows_and_forward_the_same_error() {
+    use cma_service_migrations::warm_pool_v2::POOL_CLAIM_LEASES;
+    use layer2_core::SandboxId;
+    use mongodb::bson::{doc, Document};
+
+    use crate::{
+        store::{
+            outbox_debts::{PoolClaimDiagnostic, WriterError},
+            warm_pools_v2::{PreparedRefillGuardInput, WarmPoolV2StoreError},
+        },
+        warm_pools_v2::ports::WarmPoolV2Error,
+    };
+
+    let fixture = Fixture::start().await;
+    let pool = fixture.seed_serving().await;
+    let receipt = fixture
+        .mongo
+        .tx_select_pool_for_prepared_refill(&PreparedRefillGuardInput {
+            sandbox_id: SandboxId("sbx-diagnostic-fixture".into()),
+            op_id: "refill-fixture".into(),
+            op_fence: 1,
+            generation: 1,
+            pool_id: pool.clone(),
+            now_ms: now_ms(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        fixture
+            .store
+            .pending_claim_diagnostics(&pool)
+            .await
+            .unwrap(),
+        [PoolClaimDiagnostic {
+            guard_id: receipt.debt_key,
+            origin_operation_kind: "prepared_refill",
+            cleanup_outcome: "guard_pending",
+            cleanup_error: None,
+        }]
+    );
+    assert!(fixture
+        .store
+        .pending_claim_diagnostics("another-pool")
+        .await
+        .unwrap()
+        .is_empty());
+
+    fixture
+        .db
+        .collection::<Document>(POOL_CLAIM_LEASES)
+        .update_one(
+            doc! {"_id": receipt.claim_key},
+            doc! {"$set": {"op_fence": -1_i64}},
+        )
+        .bypass_document_validation(true)
+        .await
+        .unwrap();
+    assert!(matches!(
+        fixture.mongo.pending_claim_diagnostics(&pool).await,
+        Err(WarmPoolV2StoreError::Outbox(WriterError::Invalid(
+            "pool claim fence"
+        )))
+    ));
+    assert!(
+        matches!(fixture.store.pending_claim_diagnostics(&pool).await,
+        Err(WarmPoolV2Error::Store(message))
+        if message == "outbox debt write failed: outbox identity or payload is invalid: pool claim fence")
+    );
+    fixture.db.drop().await.unwrap();
+}

@@ -265,7 +265,7 @@ pub(crate) trait WarmPoolV2Store: Send + Sync {
 
 #[async_trait::async_trait]
 impl WarmPoolV2Store for MongoWarmPoolV2Store {
-    // formal: no decision — Forward the bounded read to the outbox store.
+    // formal: blocked — Forward the exact pool and ordered diagnostic rows through the async storage boundary. | OutboxDebtStore, MongoDB and async_trait | Pending and Ready are future states. The Outbox result is preserved on success and errors are wrapped through WarmPoolV2StoreError::Outbox. | warm_pools_v2::tests::selectable_pool_tests::pool_claim_diagnostics_preserve_rows_and_forward_the_same_error
     async fn pending_claim_diagnostics(
         &self,
         pool_id: &str,

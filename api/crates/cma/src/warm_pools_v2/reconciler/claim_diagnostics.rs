@@ -23,7 +23,7 @@ struct ReportState {
 pub(super) struct DrainClaimDiagnostics(Cache<String, Arc<ReportState>>);
 
 impl Default for DrainClaimDiagnostics {
-    // formal: no decision — Construct the controller's bounded diagnostic cache.
+    // formal: blocked — Allocate an empty cache with the fixed diagnostic capacity. | moka::sync::Cache::new | The constructor supplies 1,024 directly and makes no selection. | warm_pools_v2::reconciler::claim_diagnostics::tests::diagnostic_cache_starts_empty_with_the_exact_capacity
     fn default() -> Self {
         Self(Cache::new(TRACKED_POOLS))
     }
@@ -83,5 +83,17 @@ impl DrainClaimDiagnostics {
             guards = %guards,
             "warm_pool_v2_drain_claim_wait"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DrainClaimDiagnostics;
+
+    #[test]
+    fn diagnostic_cache_starts_empty_with_the_exact_capacity() {
+        let diagnostics = DrainClaimDiagnostics::default();
+        assert_eq!(diagnostics.0.policy().max_capacity(), Some(1024));
+        assert_eq!(diagnostics.0.entry_count(), 0);
     }
 }

@@ -120,7 +120,7 @@ pub(crate) struct PoolTargetReconciler {
 }
 
 impl PoolTargetReconciler {
-    // formal: no decision — Assemble the controller ports and local diagnostic cache.
+    // formal: blocked — Store the supplied controller ports and initialize one local cache. | moka::sync::Cache via DrainClaimDiagnostics::default | The constructor copies the three supplied ports and delegates the bounded cache allocation. | warm_pools_v2::tests::reconciler_tests::draining_claim_diagnostic_reports_once_after_a_cooldown
     pub(crate) fn new(
         store: Arc<dyn PoolStore>,
         control: Arc<dyn PoolControl>,

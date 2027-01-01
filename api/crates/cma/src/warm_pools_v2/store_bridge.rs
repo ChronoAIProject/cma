@@ -63,7 +63,7 @@ fn map_store_err(error: WarmPoolV2StoreError) -> WarmPoolV2Error {
 
 #[async_trait]
 impl PoolStore for WarmPoolV2StoreBridge {
-    // formal: no decision — Forward the pool and translate the storage error.
+    // formal: blocked — Forward the exact diagnostic read and its original error text. | WarmPoolV2Store trait future and WarmPoolV2StoreError | Await the supplied storage port and carry its result through map_store_err. | warm_pools_v2::tests::selectable_pool_tests::pool_claim_diagnostics_preserve_rows_and_forward_the_same_error
     async fn pending_claim_diagnostics(
         &self,
         pool_id: &str,
