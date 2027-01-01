@@ -39,4 +39,53 @@ fn fresh_census_finds_the_last_exact_observation() {
     assert(!missing && kept); // checks retained_retire_observation_rule with fresh_census_finds_the_last_exact_observation in store::account_erasure::executor::sandboxes::tests::retirement_step_and_fresh_census_keep_exact_identity
 }
 
+fn release_checks_the_sandbox_owner_exactly() {
+    let own = release_owner("owner", "owner");
+    let foreign = release_owner("other", "owner");
+    assert(own && !foreign); // checks release_owner_rule with release_checks_the_sandbox_owner_exactly in store::account_erasure::executor::sandboxes::tests::release_needs_every_observation_and_an_empty_native_census
+}
+
+fn release_counts_every_ready_row_and_waits_for_the_last() {
+    let complete: &[ReleaseObservation] = &[
+        ReleaseObservation { ready: true, count: 2 },
+        ReleaseObservation { ready: true, count: 3 },
+    ];
+    let pending: &[ReleaseObservation] = &[
+        ReleaseObservation { ready: true, count: 2 },
+        ReleaseObservation { ready: false, count: 3 },
+    ];
+    let overflow: &[ReleaseObservation] = &[
+        ReleaseObservation { ready: true, count: u64::MAX },
+        ReleaseObservation { ready: true, count: 1 },
+    ];
+    let pending_after_overflow: &[ReleaseObservation] = &[
+        ReleaseObservation { ready: true, count: u64::MAX },
+        ReleaseObservation { ready: true, count: 1 },
+        ReleaseObservation { ready: false, count: 0 },
+    ];
+    proof! {
+        reveal_with_fuel(release_count_prefix, 3);
+        assert(release_count_prefix(complete@, complete@.len()) == 5);
+        assert(release_count_prefix(overflow@, overflow@.len()) == u64::MAX as int + 1);
+    }
+    let ready = release_summary(complete);
+    let waiting = release_summary(pending);
+    let excessive = release_summary(overflow);
+    let pending_excessive = release_summary(pending_after_overflow);
+    assert((ready matches ReleaseSummary::Ready(released) && released.count == 5) && waiting is Waiting && excessive is CountOutOfRange && pending_excessive is Waiting); // checks release_summary_rule with release_counts_every_ready_row_and_waits_for_the_last in store::account_erasure::executor::sandboxes::tests::release_needs_every_observation_and_an_empty_native_census
+}
+
+fn release_requires_the_final_census_to_be_empty() {
+    let done = release_census(AllReleased { count: 5 }, 0);
+    let retained = release_census(AllReleased { count: 5 }, 1);
+    assert(done == Some(5u64) && retained.is_none()); // checks release_census_rule with release_requires_the_final_census_to_be_empty in store::account_erasure::executor::sandboxes::tests::release_needs_every_observation_and_an_empty_native_census
+}
+
+fn physical_clearance_requires_both_observations() {
+    let clear = physical_home_clear(0, 0);
+    let live = physical_home_clear(1, 0);
+    let unproven = physical_home_clear(0, 1);
+    assert(clear && !live && !unproven); // checks physical_home_clear_rule with physical_clearance_requires_both_observations in store::account_erasure::executor::sandboxes::tests::release_needs_every_observation_and_an_empty_native_census
+}
+
 }

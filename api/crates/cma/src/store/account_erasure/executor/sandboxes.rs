@@ -1,7 +1,8 @@
 //! RetireSandboxes and ReleaseHomes: the owner's native Retire and its finality.
 use super::super::retirement_executor_rules::{
-    retains_retire_observation, retirement_outcome, retirement_step, RetireObservation,
-    RetirementAdmission, RetirementOutcome, RetirementState, RetirementStep,
+    release_census, release_owner, release_summary, retains_retire_observation, retirement_outcome,
+    retirement_step, ReleaseObservation, ReleaseSummary, RetireObservation, RetirementAdmission,
+    RetirementOutcome, RetirementState, RetirementStep,
 };
 use super::*;
 use layer2_core::ids::SandboxId;
@@ -91,35 +92,37 @@ fn retirement_admission(
 }
 
 /// Retire every personal Sandbox until each one is Retired.
+// formal: core — Credit retirement only after all of the owner's Sandbox results are ready. | Sandbox store | Keep every owned result in the census order, forward the first error and use the checked complete count. | store::account_erasure::retirement_executor_rules::release_summary
 pub(super) async fn retire(
     executor: &ErasureExecutor,
     deletion: &AccountDeletion,
     subject: &SubjectId,
 ) -> Result<StepOutcome, ErasureFailure> {
     let checkpoint = checkpoint::load(&executor.db, deletion).await?;
-    let mut count = 0;
-    let mut waiting = false;
+    let mut observed = Vec::new();
     for sandbox in owner_sandboxes(executor, subject).await? {
         // Organization-owned and foreign Sandboxes never reach this list.
-        if &sandbox.owner != subject {
+        if !release_owner(sandbox.owner.as_str(), subject.as_str()) {
             continue;
         }
-        if retired(executor, &sandbox).await? {
-            count += 1;
-        } else {
-            waiting = true;
-        }
+        observed.push(ReleaseObservation {
+            ready: retired(executor, &sandbox).await?,
+            count: 1,
+        });
     }
-    if waiting {
-        return Ok(pending(deletion.inventory.clone(), &checkpoint));
-    }
-    let counts = BTreeMap::from([("sandboxes".to_owned(), count)]);
+    let released = match release_summary(&observed) {
+        ReleaseSummary::Ready(released) => released,
+        ReleaseSummary::Waiting => return Ok(pending(deletion.inventory.clone(), &checkpoint)),
+        ReleaseSummary::CountOutOfRange => return Err(unavailable()),
+    };
+    let counts = BTreeMap::from([("sandboxes".to_owned(), released.count)]);
     Ok(done(deletion.inventory.clone(), counts, &checkpoint))
 }
 
 /// Every personal Sandbox is Retired with settled owner debts (the existing
 /// guard), and the providers show its runtime, exact Homes and managed keys
 /// absent. Every identity it records is retained first; a miss waits.
+// formal: core — Require owner settlement, complete Sandbox release and an empty native census. | MongoDB and providers | Retain every owned identity first and project each release observation into the checked summary before the final native census. | store::account_erasure::retirement_executor_rules::release_census
 pub(super) async fn release(
     executor: &ErasureExecutor,
     deletion: &AccountDeletion,
@@ -148,29 +151,35 @@ pub(super) async fn release(
         return Ok(pending(deletion.inventory.clone(), &checkpoint));
     }
     let mut inventory = deletion.inventory.clone();
-    let mut homes = 0;
-    let mut released = true;
+    let mut observed = Vec::new();
     for sandbox in owner_sandboxes(executor, subject).await? {
-        if &sandbox.owner != subject {
+        if !release_owner(sandbox.owner.as_str(), subject.as_str()) {
             continue;
         }
         records::retain(&mut inventory, &mut checkpoint, executor, &sandbox).await?;
         if !retired(executor, &sandbox).await? {
-            released = false;
+            observed.push(ReleaseObservation {
+                ready: false,
+                count: 0,
+            });
             continue;
         }
         let known = records::known_from(&inventory, &checkpoint);
-        released &= super::homes::sandbox_released(executor, subject, &sandbox, &known).await?;
-        homes += super::homes::home_volumes(&sandbox).count() as u64;
+        observed.push(ReleaseObservation {
+            ready: super::homes::sandbox_released(executor, subject, &sandbox, &known).await?,
+            count: super::homes::home_volumes(&sandbox).count() as u64,
+        });
     }
+    let released = match release_summary(&observed) {
+        ReleaseSummary::Ready(released) => released,
+        ReleaseSummary::Waiting => return Ok(pending(inventory, &checkpoint)),
+        ReleaseSummary::CountOutOfRange => return Err(unavailable()),
+    };
     let scope = inventory.sandboxes.iter().cloned().collect();
-    if !released
-        || !super::homes::native_census(executor, &scope)
-            .await?
-            .is_empty()
-    {
+    let census = super::homes::native_census(executor, &scope).await?;
+    let Some(homes) = release_census(released, census.len()) else {
         return Ok(pending(inventory, &checkpoint));
-    }
+    };
     let counts = BTreeMap::from([("homes".to_owned(), homes)]);
     Ok(done(inventory, counts, &checkpoint))
 }
@@ -178,6 +187,45 @@ pub(super) async fn release(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::account_erasure::retirement_executor_rules::{
+        physical_home_clear, AllReleased,
+    };
+
+    #[test]
+    fn release_needs_every_observation_and_an_empty_native_census() {
+        assert!(release_owner("owner", "owner"));
+        assert!(!release_owner("other", "owner"));
+        let observations = [
+            ReleaseObservation {
+                ready: true,
+                count: 2,
+            },
+            ReleaseObservation {
+                ready: true,
+                count: 3,
+            },
+        ];
+        assert_eq!(
+            release_summary(&observations),
+            ReleaseSummary::Ready(AllReleased { count: 5 })
+        );
+        let pending = [
+            ReleaseObservation {
+                ready: true,
+                count: 2,
+            },
+            ReleaseObservation {
+                ready: false,
+                count: 3,
+            },
+        ];
+        assert_eq!(release_summary(&pending), ReleaseSummary::Waiting);
+        assert_eq!(release_census(AllReleased { count: 5 }, 0), Some(5));
+        assert_eq!(release_census(AllReleased { count: 5 }, 1), None);
+        assert!(physical_home_clear(0, 0));
+        assert!(!physical_home_clear(1, 0));
+        assert!(!physical_home_clear(0, 1));
+    }
 
     #[test]
     fn retirement_admission_distinguishes_wait_retry_and_block() {

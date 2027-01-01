@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_executor_rules.rs
++++ b/src/store/account_erasure/retirement_executor_rules.rs
+@@ -162,3 +162,3 @@
+ pub fn release_census(released: AllReleased, census_count: usize) -> Option<u64> {
+-    if census_count == 0 {
++    if census_count <= 1 {
+         Some(released.count)

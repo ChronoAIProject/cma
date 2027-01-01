@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_executor_rules.rs
++++ b/src/store/account_erasure/retirement_executor_rules.rs
+@@ -154,3 +154,3 @@
+     match count {
+-        Some(count) => ReleaseSummary::Ready(AllReleased { count }),
++        Some(_) => ReleaseSummary::Ready(AllReleased { count: 0 }),
+         None => ReleaseSummary::CountOutOfRange,

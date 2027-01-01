@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/retirement_executor_rules_spec.rs
++++ b/src/store/account_erasure/retirement_executor_rules_spec.rs
+@@ -52,3 +52,3 @@
+         ReleaseSummary::CountOutOfRange => ready && count > u64::MAX,
+-        ReleaseSummary::Ready(released) => ready && released.count == count,
++        ReleaseSummary::Ready(released) => ready && (released.count == count || released.count == 0),
+     }

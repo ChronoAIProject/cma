@@ -7,6 +7,7 @@
 //! exact allocation check: the original Claim and Sandbox, their Pods and PVC.
 //! Attachments are retained in the checkpoint so the proof survives the
 //! erasure of the Sandbox rows that recorded them.
+use super::super::retirement_executor_rules::physical_home_clear;
 use super::providers::{keys_absent, retained_issuances, Retained};
 use super::*;
 use layer2_core::sandbox::Sandbox;
@@ -179,6 +180,7 @@ pub(super) async fn native_census(
 /// Pre-purge gate: the Sandbox's runtime and exact Homes are absent and the
 /// provider proves none of its managed keys or Mint operations active, under
 /// the Sandbox's own custody grant.
+// formal: core — Check physical absence before asking the provider about issued keys and Mint operations. | Sandbox, Home and key providers | Send both complete observation counts to the checked absence rule and forward the key verdict only after physical clearance. | store::account_erasure::retirement_executor_rules::physical_home_clear
 pub(super) async fn sandbox_released(
     executor: &ErasureExecutor,
     owner: &SubjectId,
@@ -188,7 +190,7 @@ pub(super) async fn sandbox_released(
     let scope = BTreeSet::from([sandbox.id.as_str().to_owned()]);
     let volume_ids = home_volumes(sandbox).map(str::to_owned).collect();
     let physical = observe(executor, &scope, &attachments(sandbox), &volume_ids).await?;
-    if !physical.present.is_empty() || !physical.unproven.is_empty() {
+    if !physical_home_clear(physical.present.len(), physical.unproven.len()) {
         return Ok(false);
     }
     let mut retained = retained_issuances(&executor.db, sandbox).await?;

@@ -227,3 +227,7 @@ store::account_erasure::executor_checkpoint_rules::checkpoint_resume	deciding	st
 store::account_erasure::retirement_executor_rules::retirement_step	deciding	statement	Block exhausted retirement before crediting finality or requesting another admission.		verus	retirement_step_rule
 store::account_erasure::retirement_executor_rules::retirement_outcome	deciding	statement	Preserve retirement admission waits and distinct retry, corruption and failure outcomes.		verus	retirement_outcome_rule
 store::account_erasure::retirement_executor_rules::retains_retire_observation	deciding	statement	Check the full fresh Sandbox census for the exact owner, Sandbox and revision.		verus	retained_retire_observation_rule
+store::account_erasure::retirement_executor_rules::release_owner	deciding	statement	Admit only the Sandbox with the exact account owner.		verus	release_owner_rule
+store::account_erasure::retirement_executor_rules::release_summary	deciding	statement	Require all owned Sandbox observations and return the exact representable total, or wait on any pending row.		verus	release_summary_rule
+store::account_erasure::retirement_executor_rules::release_census	deciding	statement	Return the checked Home count only when the final native census is empty.		verus	release_census_rule
+store::account_erasure::retirement_executor_rules::physical_home_clear	deciding	statement	Require both zero present resources and zero unproven Homes before provider verification.		verus	physical_home_clear_rule
