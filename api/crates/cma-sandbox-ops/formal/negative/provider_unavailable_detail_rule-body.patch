@@ -1,0 +1,11 @@
+--- a/src/worker/receiver_acquisition_rules.rs
++++ b/src/worker/receiver_acquisition_rules.rs
+@@ -651,7 +651,7 @@
+     match failure {
+         ImageRecoveryFailure::RetainedRuntimeUnverified => None,
+         ImageRecoveryFailure::ProviderFinalityMissing => {
+-            Some("retained provider evidence could not be qualified")
++            None
+         }
+     }
+ }

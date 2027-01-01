@@ -1257,7 +1257,7 @@ async fn provider_dispatch_polls_only_the_selected_challenge() {
 
 #[tokio::test(start_paused = true)]
 async fn receiver_entry_keeps_replay_and_fresh_observations_in_order() {
-    use cma_operation_runner::fenced_timeout::{image_recovery::ImageRecoveryFailure, PhaseBError};
+    use cma_operation_runner::fenced_timeout::PhaseBError;
     use cma_sandbox_ops::worker::{
         receiver_acquisition::{read_provider_entry, ProviderEntryPorts},
         receiver_acquisition_rules::ObservedProviderEntry,
@@ -1308,7 +1308,7 @@ async fn receiver_entry_keeps_replay_and_fresh_observations_in_order() {
             Ok(None),
             17,
             Err(PhaseBError::Fatal),
-            Err("finality"),
+            Err("retained provider evidence could not be qualified"),
             &["replay", "admit", "clock", "placed", "probe", "error"][..],
         ),
     ] {
@@ -1346,12 +1346,9 @@ async fn receiver_entry_keeps_replay_and_fresh_observations_in_order() {
                     calls.borrow_mut().push("deadline");
                     Some(placement_until)
                 },
-                provider_error: |error| {
+                provider_error: |detail| {
                     calls.borrow_mut().push("error");
-                    match error {
-                        ImageRecoveryFailure::RetainedRuntimeUnverified => "unverified",
-                        ImageRecoveryFailure::ProviderFinalityMissing => "finality",
-                    }
+                    detail.unwrap_or("unverified")
                 },
             },
         )

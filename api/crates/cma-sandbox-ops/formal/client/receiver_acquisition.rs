@@ -8,7 +8,7 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     bound_receiver_witness, receiver_candidate_parent, receiver_candidate_scoped, receiver_grant_in_scope, receiver_operation_admitted,
     reclaimed_receiver, refreshed_grant_readback, stopped_provider_observation, undispatched_create_witness,
     receiver_claim_gate, receiver_provider_window, receiver_rollback_entry, stopped_provider_window,
-    provider_dispatch_source, provider_entry_outcome, provider_preparation, ObservedProviderEntry, ReceiverClaimGate, ReceiverRollbackEntry,
+    provider_dispatch_source, provider_entry_outcome, provider_preparation, provider_unavailable_detail, ObservedProviderEntry, ReceiverClaimGate, ReceiverRollbackEntry,
     RefreshedGrantReadback, OperationGrantRenewal, ReceiverRefreshProgress,
     operation_grant_readback, receiver_grant_clock_window, receiver_initial_renewal, receiver_refresh_progress,
     receiver_operation_support, receiver_qualification_displaced, ReceiverOperationAdmission,
@@ -22,6 +22,16 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
 use vstd::prelude::*;
 
 verus! {
+pub fn check_provider_unavailable_detail_rule(failure: ImageRecoveryFailure) {
+    let unverified = provider_unavailable_detail(ImageRecoveryFailure::RetainedRuntimeUnverified);
+    let finality = provider_unavailable_detail(ImageRecoveryFailure::ProviderFinalityMissing);
+    assert(unverified is None && finality == Some("retained provider evidence could not be qualified")); // checks provider_unavailable_detail_rule with receiver_acquisition::check_provider_unavailable_detail_rule in receiver_incarnation::receiver_entry_keeps_replay_and_fresh_observations_in_order
+    let ghost observed = failure;
+    let detail = provider_unavailable_detail(failure);
+    assert(detail is None <==> observed is RetainedRuntimeUnverified);
+    assert(detail == Some("retained provider evidence could not be qualified") <==> observed is ProviderFinalityMissing);
+}
+
 pub fn check_provider_dispatch_source_rule(observed: ObservedProviderEntry<u64, u64>) {
     let direct = provider_dispatch_source::<u64, u64, u64>(ObservedProviderEntry::Enter { deadline: 17, stopped: Some(41) });
     let replay = provider_dispatch_source::<u64, u64, u64>(ObservedProviderEntry::Enter { deadline: 29, stopped: None });

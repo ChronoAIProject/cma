@@ -33,17 +33,17 @@ use super::receiver_placement_observation::receiver_candidate_in_scope;
 use super::receiver_acquisition_rules::{
     confirmed_receiver_send, confirmed_receiver_target, operation_grant_readback,
     pinned_provider_placement, provider_dispatch_source, provider_entry_outcome,
-    provider_preparation, receiver_authority_live, receiver_authority_window,
-    receiver_binding_action, receiver_claim_gate, receiver_dispatch, receiver_dispatch_witness,
-    receiver_grant_clock_window, receiver_initial_renewal, receiver_operation_support,
-    receiver_provider_window, receiver_qualification_displaced, receiver_refresh_progress,
-    receiver_renewed_window, receiver_rollback_entry, reclaimed_receiver, refreshed_grant_readback,
-    scoped_receiver_read, scoped_receiver_readback, stopped_provider_observation,
-    stopped_provider_window, ConfirmedReceiverTarget, ObservedProviderEntry, OperationGrantRenewal,
-    PinnedProviderPlacement, ProviderPreparation, ReceiverAuthorityObservation,
-    ReceiverBindingAction, ReceiverClaimGate, ReceiverDispatch, ReceiverDispatchSource,
-    ReceiverOperationAdmission, ReceiverRefreshProgress, ReceiverRollbackEntry,
-    RefreshedGrantReadback, ScopedReceiverReadback,
+    provider_preparation, provider_unavailable_detail, receiver_authority_live,
+    receiver_authority_window, receiver_binding_action, receiver_claim_gate, receiver_dispatch,
+    receiver_dispatch_witness, receiver_grant_clock_window, receiver_initial_renewal,
+    receiver_operation_support, receiver_provider_window, receiver_qualification_displaced,
+    receiver_refresh_progress, receiver_renewed_window, receiver_rollback_entry,
+    reclaimed_receiver, refreshed_grant_readback, scoped_receiver_read, scoped_receiver_readback,
+    stopped_provider_observation, stopped_provider_window, ConfirmedReceiverTarget,
+    ObservedProviderEntry, OperationGrantRenewal, PinnedProviderPlacement, ProviderPreparation,
+    ReceiverAuthorityObservation, ReceiverBindingAction, ReceiverClaimGate, ReceiverDispatch,
+    ReceiverDispatchSource, ReceiverOperationAdmission, ReceiverRefreshProgress,
+    ReceiverRollbackEntry, RefreshedGrantReadback, ScopedReceiverReadback,
 };
 
 // formal: blocked — Wake immediately for retained placement or after the selected release finishes. | Store release future and discovery notification | displaced_claim_action | receiver_placement::displacement_finishes_release_before_waking_discovery
@@ -535,7 +535,7 @@ pub struct ReceiverProviderEntry<Replay, Proof> {
     pub observed: ObservedProviderEntry<Instant, Proof>,
 }
 
-// formal: blocked — Read replay first, then observe only the selected admission and provider evidence. | Store and provider futures, routing and Tokio Instant | provider_preparation, stopped_provider_window, provider_entry_outcome | receiver_incarnation::receiver_entry_keeps_replay_and_fresh_observations_in_order
+// formal: blocked — Read replay first, then observe only the selected admission and provider evidence. | Store and provider futures, routing and Tokio Instant | provider_preparation, stopped_provider_window, provider_entry_outcome, provider_unavailable_detail | receiver_incarnation::receiver_entry_keeps_replay_and_fresh_observations_in_order
 pub async fn read_provider_entry<Replay, Proof, Error, Delay, Wake, Stopped>(
     lease: &ActiveOpLease,
     clock: &mut Option<(i64, Instant)>,
@@ -546,7 +546,7 @@ pub async fn read_provider_entry<Replay, Proof, Error, Delay, Wake, Stopped>(
         impl FnOnce() -> bool,
         impl FnOnce(Instant) -> Stopped,
         impl FnOnce() -> Option<Instant>,
-        impl FnOnce(ImageRecoveryFailure) -> Error,
+        impl FnOnce(Option<&'static str>) -> Error,
     >,
 ) -> Result<Option<ReceiverProviderEntry<Replay, Proof>>, Error>
 where
@@ -574,7 +574,7 @@ where
         ports.replay_deadline,
     )
     .await
-    .map_err(ports.provider_error)?;
+    .map_err(|failure| (ports.provider_error)(provider_unavailable_detail(failure)))?;
     Ok(Some(ReceiverProviderEntry { replay, observed }))
 }
 

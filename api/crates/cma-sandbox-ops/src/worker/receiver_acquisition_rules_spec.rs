@@ -297,6 +297,14 @@ pub open spec fn stopped_provider_window_rule<Deadline>(
     &&& (window is Some ==> window == deadline)
 }
 
+pub open spec fn provider_unavailable_detail_rule(
+    failure: ImageRecoveryFailure,
+    detail: Option<&str>,
+) -> bool {
+    &&& (detail is None <==> failure is RetainedRuntimeUnverified)
+    &&& (failure is ProviderFinalityMissing ==> detail == Some("retained provider evidence could not be qualified"))
+}
+
 pub open spec fn provider_dispatch_source_rule<Deadline, Proof, Receiver>(
     observed: ObservedProviderEntry<Deadline, Proof>,
     route: &Option<Option<ReceiverDispatchSource<Deadline, Proof, Receiver>>>,

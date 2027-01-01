@@ -1,0 +1,9 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -302,5 +302,5 @@
+     detail: Option<&str>,
+ ) -> bool {
+     &&& (detail is None <==> failure is RetainedRuntimeUnverified)
+-    &&& (failure is ProviderFinalityMissing ==> detail == Some("retained provider evidence could not be qualified"))
++    &&& (failure is ProviderFinalityMissing ==> detail is Some)
+ }

@@ -645,6 +645,17 @@ pub enum ObservedProviderEntry<Deadline, Proof> {
     ChallengeReceiver,
 }
 
+// Rule — Only missing provider finality becomes unavailable with the retained-provider diagnostic.
+#[cfg_attr(verus_keep_ghost, verus_spec(detail => ensures provider_unavailable_detail_rule(failure, detail)))]
+pub fn provider_unavailable_detail(failure: ImageRecoveryFailure) -> Option<&'static str> {
+    match failure {
+        ImageRecoveryFailure::RetainedRuntimeUnverified => None,
+        ImageRecoveryFailure::ProviderFinalityMissing => {
+            Some("retained provider evidence could not be qualified")
+        }
+    }
+}
+
 // Rule — Preserve direct provider evidence, or request only the receiver challenge.
 #[cfg_attr(verus_keep_ghost, verus_spec(route => ensures provider_dispatch_source_rule(observed, &route)))]
 pub fn provider_dispatch_source<Deadline, Proof, Receiver>(

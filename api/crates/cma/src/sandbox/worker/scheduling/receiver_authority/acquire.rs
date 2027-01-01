@@ -1,4 +1,3 @@
-use cma_operation_runner::fenced_timeout::image_recovery::ImageRecoveryFailure;
 use layer2_core::agent_ownership::WorkScope;
 
 use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandboxClaim};
@@ -213,15 +212,9 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                         .snapshot(Instant::now())
                         .map(|view| view.valid_until())
                 },
-                provider_error: |error| match error {
-                    ImageRecoveryFailure::RetainedRuntimeUnverified => {
-                        SandboxStoreError::RetainedRuntimeUnverified
-                    }
-                    ImageRecoveryFailure::ProviderFinalityMissing => {
-                        SandboxStoreError::Unavailable(
-                            "retained provider evidence could not be qualified".into(),
-                        )
-                    }
+                provider_error: |detail| match detail {
+                    Some(detail) => SandboxStoreError::Unavailable(detail.into()),
+                    None => SandboxStoreError::RetainedRuntimeUnverified,
                 },
             },
         )

@@ -2062,6 +2062,7 @@ items = [
     "worker::receiver_acquisition::read_provider_entry",
     "worker::receiver_acquisition::select_receiver_dispatch",
     "worker::receiver_acquisition_rules::provider_dispatch_source",
+    "worker::receiver_acquisition_rules::provider_unavailable_detail",
     "worker::receiver_acquisition::current_provider_window",
     "worker::receiver_acquisition::observe_provider_entry",
     "worker::receiver_acquisition::refresh_receiver_grants",
