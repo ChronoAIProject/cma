@@ -1,5 +1,3 @@
-#![cfg(test)]
-
 use std::future::Future;
 use std::time::Duration;
 
@@ -10,6 +8,11 @@ use layer2_core::{now_rfc3339, AgentId};
 use layer3_adapter::{AdapterError, ConversationUpdate};
 use tokio::sync::mpsc;
 
+use super::reopen_output_rules::{
+    reopen_output_failure, reopen_output_receipt, reopen_recording_failure, ReopenRecordingAction,
+    ReopenRecordingFailure,
+};
+
 const OUTPUT_REFUSED: &str =
     "durable reopen output was refused: runtime output receipt is not contiguous with its conversation";
 
@@ -19,7 +22,8 @@ enum RecordingError {
 }
 
 /// Acknowledge output after the fenced Agent restart recorder commits it.
-pub(crate) async fn drain<T>(
+// formal: blocked — Poll the opener and commit and acknowledge the exact delivered output with the original retry and refusal order. | tokio select, AgentUpdateRecorder and RuntimeOutputReceipt::acknowledge | reopen_output_receipt, reopen_recording_failure, reopen_output_failure | reopen_output::receipts_keep_identity_and_only_receiptless_loss_refuses
+pub async fn drain<T>(
     operation: impl Future<Output = layer3_adapter::Result<T>>,
     receiver: &mut mpsc::Receiver<ConversationUpdate>,
     recorder: &dyn AgentUpdateRecorder,
@@ -38,24 +42,21 @@ pub(crate) async fn drain<T>(
                     return prefer_opening_failure(operation.as_mut(), AdapterError::Unavailable("reopen output receiver ended".into()));
                 };
                 let delivery = update.delivery();
-                let receipt = match (delivery.receipt, delivery.effect) {
-                    (Some(receipt), _) => Some(receipt),
-                    (None, Some(ConversationUpdate::Lost { .. })) => {
-                        return Err(AdapterError::Unavailable(
-                            "reopen output contains a gap".into(),
-                        ));
-                    }
-                    (None, _) => None,
-                };
+                let receipt = reopen_output_receipt(
+                    delivery.receipt,
+                    matches!(delivery.effect, Some(ConversationUpdate::Lost { .. })),
+                ).map_err(|()| AdapterError::Unavailable("reopen output contains a gap".into()))?;
                 let recording = async {
                     loop {
                         match recorder.record_reopen_update(agent_id, guard, &mut assembly, &update, now_rfc3339()).await {
                             Ok(_) => break,
-                            Err(AgentConversationError::Unavailable(_)) => tokio::time::sleep(Duration::from_secs(1)).await,
-                            Err(AgentConversationError::ReopenOutputDiscontinuity) if terminal_discontinuity => {
-                                return Err(RecordingError::Discontinuity);
-                            }
-                            Err(error) => return Err(RecordingError::Adapter(AdapterError::Unavailable(format!("durable reopen output was refused: {error}")))),
+                            Err(error) => match reopen_recording_failure(
+                                recording_failure(&error), terminal_discontinuity,
+                            ) {
+                                ReopenRecordingAction::Retry => tokio::time::sleep(Duration::from_secs(1)).await,
+                                ReopenRecordingAction::TerminalDiscontinuity => return Err(RecordingError::Discontinuity),
+                                ReopenRecordingAction::Refuse => return Err(RecordingError::Adapter(AdapterError::Unavailable(format!("durable reopen output was refused: {error}")))),
+                            },
                         }
                     }
                     if let Some(receipt) = receipt {
@@ -81,8 +82,7 @@ pub(crate) async fn drain<T>(
                         return Err(AdapterError::Rejected(OUTPUT_REFUSED.into()));
                     }
                     Err(RecordingError::Adapter(error)) => return match completed {
-                        Some(Err(original)) => Err(original),
-                        Some(Ok(_)) => Err(error),
+                        Some(result) => Err(reopen_output_failure(Some(result), error)),
                         None => prefer_opening_failure(operation.as_mut(), error),
                     },
                 }
@@ -98,15 +98,32 @@ pub(crate) async fn drain<T>(
 /// cleanup closes ACK ownership, but must not replace the original refusal.
 /// Poll once: an unresolved open cannot delay custody failure, and even an
 /// opening success cannot make a failed output acknowledgement successful.
+// formal: blocked — Poll the original opening future at most once and pass the actual observation to the exact error selection. | FutureExt::now_or_never | reopen_output_failure | reopen_output::only_observed_opening_error_overrides_output_failure
 fn prefer_opening_failure<T>(
     operation: impl Future<Output = layer3_adapter::Result<T>>,
     output_error: AdapterError,
 ) -> layer3_adapter::Result<T> {
-    match operation.now_or_never() {
-        Some(Err(error)) => Err(error),
-        Some(Ok(_)) | None => Err(output_error),
+    Err(reopen_output_failure(
+        operation.now_or_never(),
+        output_error,
+    ))
+}
+
+// formal: blocked — Project the original recorder error exhaustively without selecting retry or terminal disposition. | AgentConversationError | reopen_recording_failure | reopen_output::only_unavailable_retries_and_the_terminal_flag_qualifies_discontinuity
+fn recording_failure(error: &AgentConversationError) -> ReopenRecordingFailure {
+    match error {
+        AgentConversationError::NotFound => ReopenRecordingFailure::NotFound,
+        AgentConversationError::StaleGeneration => ReopenRecordingFailure::StaleGeneration,
+        AgentConversationError::InvalidState(_) => ReopenRecordingFailure::InvalidState,
+        AgentConversationError::Corrupt(_) => ReopenRecordingFailure::Corrupt,
+        AgentConversationError::ReopenOutputDiscontinuity => {
+            ReopenRecordingFailure::ReopenOutputDiscontinuity
+        }
+        AgentConversationError::CapacityExceeded => ReopenRecordingFailure::CapacityExceeded,
+        AgentConversationError::Unavailable(_) => ReopenRecordingFailure::Unavailable,
     }
 }
 
+#[cfg(test)]
 #[path = "reopen_output_tests.rs"]
 mod tests;

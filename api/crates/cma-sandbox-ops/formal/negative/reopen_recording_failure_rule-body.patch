@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/reopen_output_rules.rs
++++ b/src/worker/lifecycle/reopen_output_rules.rs
+@@ -47,3 +47,3 @@
+     match failure {
+-        ReopenRecordingFailure::Unavailable => ReopenRecordingAction::Retry,
++        ReopenRecordingFailure::Unavailable => ReopenRecordingAction::Refuse,
+         ReopenRecordingFailure::ReopenOutputDiscontinuity if terminal_discontinuity => {

@@ -96,6 +96,7 @@ layer1-public = { workspace = true, features = ["test-support"] }
 cma-kit-http = { path = "../cma-kit-http", features = ["test-support"] }
 tokio = { workspace = true, features = ["io-std", "test-util"] }
 tokio-tungstenite = { workspace = true }
+cma-sandbox-ops = { workspace = true, features = ["test-support"] }
 
 [dependencies.cma-account]
 workspace = true

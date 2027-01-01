@@ -341,6 +341,9 @@ pub mod worker {
         pub mod pause;
         pub mod pause_rules;
         pub mod publish_active;
+        #[cfg(any(test, feature = "test-support"))]
+        pub mod reopen_output;
+        pub mod reopen_output_rules;
         pub mod reopen_owned;
         pub mod reopen_publication;
         mod reopen_refusal;

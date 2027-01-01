@@ -3011,3 +3011,6 @@ mod outbox_debt_settlement;
 
 #[path = "boundary/revive_predecessor.rs"]
 mod revive_predecessor;
+
+#[path = "boundary/reopen_output.rs"]
+mod reopen_output;

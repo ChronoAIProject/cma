@@ -396,3 +396,23 @@ async fn admitted_retained_effect_commits_and_acks_and_retained_lost_fails() {
     .unwrap_err();
     assert!(matches!(err, AdapterError::Unavailable(detail) if detail.contains("gap")));
 }
+
+#[test]
+fn recorder_failure_bridge_preserves_all_original_variants() {
+    use AgentConversationError as Error;
+    use ReopenRecordingFailure as Failure;
+    for (actual, expected) in [
+        (Error::NotFound, Failure::NotFound),
+        (Error::StaleGeneration, Failure::StaleGeneration),
+        (Error::InvalidState("state"), Failure::InvalidState),
+        (Error::Corrupt("corrupt".into()), Failure::Corrupt),
+        (
+            Error::ReopenOutputDiscontinuity,
+            Failure::ReopenOutputDiscontinuity,
+        ),
+        (Error::CapacityExceeded, Failure::CapacityExceeded),
+        (Error::Unavailable("retry".into()), Failure::Unavailable),
+    ] {
+        assert_eq!(recording_failure(&actual), expected);
+    }
+}

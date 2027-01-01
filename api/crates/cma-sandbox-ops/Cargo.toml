@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+test-support = []
+
 [dependencies]
 async-trait.workspace = true
 base64.workspace = true
@@ -2036,6 +2039,24 @@ items = [
     "worker::lifecycle::reopen_owned::RetainedReopenBatch::request",
     "worker::lifecycle::reopen_owned::RetainedReopenBatch::send",
     "worker::lifecycle::reopen_owned::belongs_to_sandbox_reopen",
+    "worker::lifecycle::reopen_output",
+    "worker::lifecycle::reopen_output::drain",
+    "worker::lifecycle::reopen_output_rules",
+    "worker::lifecycle::reopen_output_rules::reopen_output_receipt",
+    "worker::lifecycle::reopen_output_rules::reopen_recording_failure",
+    "worker::lifecycle::reopen_output_rules::reopen_output_failure",
+    "worker::lifecycle::reopen_output_rules::ReopenRecordingFailure",
+    "worker::lifecycle::reopen_output_rules::ReopenRecordingFailure::NotFound",
+    "worker::lifecycle::reopen_output_rules::ReopenRecordingFailure::StaleGeneration",
+    "worker::lifecycle::reopen_output_rules::ReopenRecordingFailure::InvalidState",
+    "worker::lifecycle::reopen_output_rules::ReopenRecordingFailure::Corrupt",
+    "worker::lifecycle::reopen_output_rules::ReopenRecordingFailure::ReopenOutputDiscontinuity",
+    "worker::lifecycle::reopen_output_rules::ReopenRecordingFailure::CapacityExceeded",
+    "worker::lifecycle::reopen_output_rules::ReopenRecordingFailure::Unavailable",
+    "worker::lifecycle::reopen_output_rules::ReopenRecordingAction",
+    "worker::lifecycle::reopen_output_rules::ReopenRecordingAction::Retry",
+    "worker::lifecycle::reopen_output_rules::ReopenRecordingAction::TerminalDiscontinuity",
+    "worker::lifecycle::reopen_output_rules::ReopenRecordingAction::Refuse",
     "worker::lifecycle::reopen_rules",
     "worker::lifecycle::reopen_rules::ReopenAdmission",
     "worker::lifecycle::reopen_rules::ReopenAdmission::attempt_deadline_ms",

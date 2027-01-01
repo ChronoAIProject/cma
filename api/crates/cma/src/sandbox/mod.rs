@@ -270,7 +270,7 @@ pub(crate) mod binding_lifecycle_test_support {
         spawn_update_task, DurableAgentConnectionLossHandler, LiveAgentAttachmentIdentity,
         LiveAgentConnectionLossHandler, OnDemandAttachments,
     };
-    pub(crate) use super::worker::lifecycle::reopen_output::drain as drain_reopen_output;
+    pub(crate) use cma_sandbox_ops::worker::lifecycle::reopen_output::drain as drain_reopen_output;
     pub(crate) use super::workspace_worker::{
         DurableProfileWorkspaceProvisioner, WorkspaceWorker, WorkspaceWorkerConfig,
         WorkspaceWorkerDependencies,

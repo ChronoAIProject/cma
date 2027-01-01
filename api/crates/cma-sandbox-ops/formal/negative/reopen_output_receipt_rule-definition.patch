@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/reopen_output_rules_spec.rs
++++ b/src/worker/lifecycle/reopen_output_rules_spec.rs
+@@ -7,3 +7,3 @@
+ ) -> bool {
+-    if lost && receipt is None {
++    if !lost && receipt is None {
+         result == Err(())

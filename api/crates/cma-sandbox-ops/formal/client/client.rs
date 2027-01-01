@@ -1783,3 +1783,6 @@ mod lifecycle_public_repository_client;
 mod lifecycle_managed_repository_client;
 #[path = "runtime_canary_admission_client.rs"]
 mod runtime_canary_admission_client;
+
+#[path = "reopen_output_client.rs"]
+mod reopen_output_client;

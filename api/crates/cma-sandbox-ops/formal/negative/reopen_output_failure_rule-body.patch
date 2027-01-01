@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/reopen_output_rules.rs
++++ b/src/worker/lifecycle/reopen_output_rules.rs
+@@ -59,3 +59,3 @@
+     match opening {
+-        Some(Err(error)) => error,
++        Some(Err(_error)) => output_error,
+         Some(Ok(_)) | None => output_error,

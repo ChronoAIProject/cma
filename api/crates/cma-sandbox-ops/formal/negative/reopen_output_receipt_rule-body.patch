@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/reopen_output_rules.rs
++++ b/src/worker/lifecycle/reopen_output_rules.rs
+@@ -15,3 +15,3 @@
+         Some(receipt) => Ok(Some(receipt)),
+-        None if lost => Err(()),
++        None if !lost => Err(()),
+         None => Ok(None),

@@ -53,7 +53,6 @@ pub(super) mod lifecycle {
     #[path = "../../native_pause_revive.rs"]
     pub(in crate::sandbox) mod native_pause_revive;
     mod pause;
-    pub(in crate::sandbox) mod reopen_output;
     pub(in crate::sandbox) use cma_sandbox_ops::worker::lifecycle::reopen_owned;
     pub(in crate::sandbox) mod support {
         pub(in crate::sandbox) use cma_sandbox_ops::worker::lifecycle::{
