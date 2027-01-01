@@ -1,0 +1,7 @@
+--- a/src/outbox_stored_fields_rules_spec.rs
++++ b/src/outbox_stored_fields_rules_spec.rs
+@@ -21,3 +21,3 @@
+ ) -> bool {
+-    result <==> (stored == Some(expected) || (stored.is_none() && current == expected))
++    (result <==> (stored == Some(expected) || (stored.is_none() && current == expected))) || (result && current == expected)
+ }

@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+bson = { version = "3.1", features = ["serde"] }
 cma-auth = { path = "../cma-auth" }
 cma-kit-http = { path = "../cma-kit-http" }
 cma-sandbox-domain.workspace = true
@@ -152,6 +153,81 @@ items = [
     "outbox_debt_rules::historical_credential_evidence",
     "outbox_debt_rules::linked_guard_scope",
     "outbox_debt_rules::outbox_debt_phase",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read debt claim pages and qualify the stored lease, identity and BSON fields."
+items = [
+    "outbox_stored_fields",
+    "outbox_stored_fields::StoredFieldError",
+    "outbox_stored_fields::StoredFieldError::Superseded",
+    "outbox_stored_fields::StoredFieldError::StaleFence",
+    "outbox_stored_fields::StoredFieldError::DuplicateConflict",
+    "outbox_stored_fields::StoredFieldError::Invalid",
+    "outbox_stored_fields::StoredFieldError::Invalid::0",
+    "outbox_stored_fields::StoredLeaseOrigin",
+    "outbox_stored_fields::StoredLeaseOrigin::owner",
+    "outbox_stored_fields::StoredLeaseOrigin::operation",
+    "outbox_stored_fields::StoredLeaseOrigin::admitted_fence",
+    "outbox_stored_fields::StoredLeaseOrigin::write_fence",
+    "outbox_stored_fields::verify_origin_lease",
+    "outbox_stored_fields::integer",
+    "outbox_stored_fields::optional_integer",
+    "outbox_stored_fields::read_claim_metadata",
+    "outbox_stored_fields::stored_attempts",
+    "outbox_stored_fields::string",
+    "outbox_stored_fields::status",
+    "outbox_stored_fields::encode",
+    "outbox_stored_fields::decode",
+    "outbox_stored_fields::same_identity",
+    "outbox_stored_fields::optional_document",
+    "outbox_stored_fields_rules",
+    "outbox_stored_fields_rules::FenceRefusal",
+    "outbox_stored_fields_rules::FenceRefusal::Invalid",
+    "outbox_stored_fields_rules::FenceRefusal::Stale",
+    "outbox_stored_fields_rules::LeaseDocument",
+    "outbox_stored_fields_rules::LeaseDocument::Absent",
+    "outbox_stored_fields_rules::LeaseDocument::Malformed",
+    "outbox_stored_fields_rules::LeaseDocument::Document",
+    "outbox_stored_fields_rules::LeaseDocument::Document::0",
+    "outbox_stored_fields_rules::LeaseDocumentRefusal",
+    "outbox_stored_fields_rules::LeaseDocumentRefusal::Invalid",
+    "outbox_stored_fields_rules::LeaseDocumentRefusal::Superseded",
+    "outbox_stored_fields_rules::StoredNumeric",
+    "outbox_stored_fields_rules::StoredNumeric::Missing",
+    "outbox_stored_fields_rules::StoredNumeric::Int32",
+    "outbox_stored_fields_rules::StoredNumeric::Int32::0",
+    "outbox_stored_fields_rules::StoredNumeric::Int64",
+    "outbox_stored_fields_rules::StoredNumeric::Int64::0",
+    "outbox_stored_fields_rules::StoredNumeric::Invalid",
+    "outbox_stored_fields_rules::StoredDue",
+    "outbox_stored_fields_rules::StoredDue::Unchanged",
+    "outbox_stored_fields_rules::StoredDue::Unchanged::0",
+    "outbox_stored_fields_rules::StoredDue::Retry",
+    "outbox_stored_fields_rules::StoredDue::Retry::1",
+    "outbox_stored_fields_rules::StoredDue::Retry::0",
+    "outbox_stored_fields_rules::StoredDue::Defer",
+    "outbox_stored_fields_rules::StoredDue::Defer::1",
+    "outbox_stored_fields_rules::StoredDue::Defer::0",
+    "outbox_stored_fields_rules::qualify_fence",
+    "outbox_stored_fields_rules::admitted_fence_matches",
+    "outbox_stored_fields_rules::stored_lease_document",
+    "outbox_stored_fields_rules::stored_origin_field",
+    "outbox_stored_fields_rules::stored_outbox_status",
+    "outbox_stored_fields_rules::stored_numeric_field",
+    "outbox_stored_fields_rules::stored_signed_fence",
+    "outbox_stored_fields_rules::stored_identity_subset",
+    "outbox_stored_fields_rules::stored_due_floor",
+    "outbox_claim_rules",
+    "outbox_claim_rules::OutboxPage",
+    "outbox_claim_rules::OutboxPage::Read",
+    "outbox_claim_rules::OutboxPage::Empty",
+    "outbox_claim_rules::OutboxPage::UnknownShard",
+    "outbox_claim_rules::OutboxPage::TooLarge",
+    "outbox_claim_rules::outbox_page",
+    "outbox_claim_rules::claim_admitted",
+    "outbox_claim_rules::retry_due",
 ]
 
 [[package.metadata.cma.does]]

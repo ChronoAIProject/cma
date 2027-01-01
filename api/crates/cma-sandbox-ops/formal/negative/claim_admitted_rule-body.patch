@@ -1,0 +1,11 @@
+--- a/src/outbox_claim_rules.rs
++++ b/src/outbox_claim_rules.rs
+@@ -42,7 +42,7 @@
+ /// Rule — A claim ends after it starts, and it takes only a row that is due.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures claim_admitted_rule(now_ms, lease_until_ms, next_at_ms, result)))]
+ pub fn claim_admitted(now_ms: i64, lease_until_ms: i64, next_at_ms: i64) -> bool {
+-    lease_until_ms > now_ms && next_at_ms <= now_ms
++    lease_until_ms >= now_ms && next_at_ms <= now_ms
+ }
+ 
+ /// Rule — The next attempt lies after the present one.
