@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation/rules_spec.rs
++++ b/src/agent_commands/reconciliation/rules_spec.rs
+@@ -25,3 +25,3 @@
+     pub open spec fn lane_damage_rule(invalid_counters: bool, damage: LaneDamage) -> bool {
+-        damage == if invalid_counters { LaneDamage::Counters } else { LaneDamage::Record }
++        damage == if !invalid_counters { LaneDamage::Counters } else { LaneDamage::Record }
+     }

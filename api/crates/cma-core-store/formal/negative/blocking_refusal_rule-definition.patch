@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation/rules_spec.rs
++++ b/src/agent_commands/reconciliation/rules_spec.rs
+@@ -21,3 +21,3 @@
+     pub open spec fn blocking_refusal_rule(refusal: ReadRefusal, stop: bool, blocks: bool) -> bool {
+-        blocks <==> refusal == ReadRefusal::Corrupt || (stop && refusal == ReadRefusal::Conflict)
++        blocks <==> refusal == ReadRefusal::Corrupt || refusal == ReadRefusal::Conflict
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation/rules.rs
++++ b/src/agent_commands/reconciliation/rules.rs
+@@ -157,3 +157,3 @@
+     } else if recorded_loss {
+-        if unchecked {
++        if !unchecked {
+             StopStep::ConfirmCheck

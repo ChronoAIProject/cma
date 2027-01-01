@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation/rules_spec.rs
++++ b/src/agent_commands/reconciliation/rules_spec.rs
+@@ -97,3 +97,3 @@
+     pub open spec fn fold_result_rule(changed: bool, ended: bool, result: FoldResult) -> bool {
+-        result == if changed && ended {
++        result == if changed && !ended {
+             FoldResult::Settled

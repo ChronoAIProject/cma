@@ -107,7 +107,7 @@ mod collections {
 pub(in crate::store) mod command_evidence {
     //! Name the shared command evidence for the existing application callers.
     pub(in crate::store) use cma_core_store::agent_log_segments::command_evidence::{
-        read_for_audit, read_source, read_transaction, EvidenceSource, ReadError,
+        read_for_audit, read_source, EvidenceSource,
     };
 
     #[cfg(test)]

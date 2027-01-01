@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation/rules_spec.rs
++++ b/src/agent_commands/reconciliation/rules_spec.rs
+@@ -119,3 +119,3 @@
+     pub open spec fn interrupted_first_message_rule(message: EndedMessage, interrupted: bool) -> bool {
+-        interrupted <==> (message.cancelled && !message.has_failure) || (message.failed && message.runtime_lost)
++        interrupted <==> message.cancelled || (message.failed && message.runtime_lost)
+     }

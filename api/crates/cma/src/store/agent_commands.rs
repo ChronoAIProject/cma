@@ -144,7 +144,179 @@ pub(in crate::store) mod queued_cancellation {
         }
     }
 }
-pub(in crate::store) mod reconcile;
+/// Core Store folds the log of a sent command into its ledger. This is its
+/// implementation over the application's ownership and binding owners, with
+/// forwards for the callers that hold an open transaction.
+pub(in crate::store) mod reconcile {
+    use super::{audit, reconcile_park, targeted_control, ApplyError, MongoSandboxStore};
+    use crate::store::{
+        agent_conversation_store::ConversationReceipt, agent_ownership::FenceError, bindings,
+    };
+    pub(super) use cma_core_store::agent_commands::reconciliation::store_refusal as domain_error;
+    use cma_core_store::agent_commands::{
+        ended_interrupt::{self, Collections, EndedInterruptEffects},
+        legacy_evidence::EvidenceError,
+        reconciliation::{command_evidence, ReconciliationEffects},
+    };
+    use layer2_core::{
+        ids::AgentId,
+        sandbox::{
+            agent_io::{
+                AdmittedAgentCommand, AgentCommandEnvelope, CommandAuthorizationAudit,
+                CommandEvidence, CommandLedgerError, TargetedControlBinding,
+            },
+            binding::BindingConversationAuthority,
+            store::AgentConversationMutation,
+            Agent, AgentLogEntry,
+        },
+    };
+    use mongodb::{bson::Document, ClientSession};
+
+    impl ReconciliationEffects for MongoSandboxStore {
+        fn build_source(&self) -> &str {
+            reconcile_park::SOURCE
+        }
+
+        fn agents_are_owned(&self) -> bool {
+            self.agent_ownership.is_some()
+        }
+
+        async fn continuation_retry_proof(
+            &self,
+            envelope: &AgentCommandEnvelope,
+            session: &mut ClientSession,
+        ) -> Result<Option<BindingConversationAuthority>, ApplyError> {
+            self.bindings
+                .continuation_retry_proof(envelope, session)
+                .await
+                .map_err(bindings::command_fence_error)
+        }
+
+        async fn fence_agent_owner(
+            &self,
+            agent: &AgentId,
+            session: &mut ClientSession,
+        ) -> Result<(), ApplyError> {
+            self.fence_agent_effect_transaction(agent, session)
+                .await
+                .map_err(|error| match error {
+                    FenceError::Driver(error) => ApplyError::Driver(error),
+                    FenceError::Domain(error) => ApplyError::Domain(domain_error(error)),
+                })
+        }
+    }
+
+    impl EndedInterruptEffects for MongoSandboxStore {
+        fn read_audit(
+            &self,
+            row: &Document,
+        ) -> Result<CommandAuthorizationAudit, CommandLedgerError> {
+            audit::read(row)
+        }
+
+        async fn evidence(
+            &self,
+            agent: &Agent,
+            row: &Document,
+            command: &AdmittedAgentCommand,
+            session: &mut ClientSession,
+        ) -> Result<CommandEvidence, ApplyError> {
+            command_evidence(self, (agent, row), command, None, session)
+                .await
+                .map(|(evidence, _)| evidence)
+                .map_err(|error| match error {
+                    EvidenceError::Apply(error) => error,
+                    _ => CommandLedgerError::Corrupt.into(),
+                })
+        }
+
+        async fn checked_cancel(
+            &self,
+            row: &Document,
+            command: &AdmittedAgentCommand,
+            session: &mut ClientSession,
+        ) -> Result<Option<TargetedControlBinding>, ApplyError> {
+            Ok(self
+                .core()
+                .checked_cancel(self, row, command, Some(session))
+                .await?
+                .map(|(binding, _)| binding))
+        }
+
+        fn retained_target(
+            &self,
+            row: &Document,
+        ) -> Result<Option<TargetedControlBinding>, CommandLedgerError> {
+            targeted_control::binding(row)
+        }
+    }
+
+    #[cfg(test)]
+    pub(in crate::store) async fn apply(
+        store: &MongoSandboxStore,
+        id: &layer2_core::ids::AgentCommandId,
+        session: &mut ClientSession,
+    ) -> Result<AdmittedAgentCommand, ApplyError> {
+        store
+            .core()
+            .reconcile_command(store, id, session)
+            .await
+            .map(|(command, _)| command)
+    }
+
+    /// Fold the existing command ledger against the terminal event just published in this transaction.
+    pub(in crate::store) async fn settle_interrupted_first_message(
+        store: &MongoSandboxStore,
+        current: &Agent,
+        logs: &[AgentLogEntry],
+        session: &mut ClientSession,
+    ) -> Result<(), ApplyError> {
+        store
+            .core()
+            .settle_interrupted_first_message(store, current, logs, session)
+            .await
+    }
+
+    /// Read the command that started this turn on the original publication session.
+    pub(in crate::store) async fn settle_published_response(
+        store: &MongoSandboxStore,
+        previous: &Agent,
+        turn: u64,
+        publication: &ConversationReceipt,
+        session: &mut ClientSession,
+    ) -> Result<(), ApplyError> {
+        store
+            .core()
+            .settle_published_response(store, previous, turn, publication, session)
+            .await
+    }
+
+    /// Retire the exact expired Stop on the conversation writer's session.
+    pub(super) async fn retire_ended_interrupt(
+        store: &MongoSandboxStore,
+        agent: &Agent,
+        latest_turn: Option<u64>,
+        mutation: &AgentConversationMutation,
+        session: &mut ClientSession,
+    ) -> Result<(), ApplyError> {
+        ended_interrupt::retire(
+            store.core(),
+            Collections {
+                commands: &store.agent_commands,
+                audits: &store.command_authorization_audits,
+                agents: &store.agents,
+                lanes: &store.agent_command_orders,
+            },
+            store,
+            store.agent_ownership.is_some(),
+            agent,
+            latest_turn,
+            mutation,
+            session,
+        )
+        .await
+    }
+}
 pub(super) mod reconcile_park {
     pub(crate) mod recovery;
     #[cfg(test)]
@@ -152,20 +324,23 @@ pub(super) mod reconcile_park {
         assert_stale_predecessor_park_is_fenced, publish_fixture_review_park,
     };
 
-    use super::{ApplyError, MongoSandboxStore};
     pub(super) use cma_core_store::agent_commands::reconciliation_filter::blocks_discovery;
+    #[cfg(test)]
     pub(crate) use cma_core_store::agent_commands::reconciliation_filter::Reason;
-    pub(crate) use cma_core_store::agent_commands::reconciliation_park::Block;
-    pub(super) use cma_core_store::agent_commands::reconciliation_park::{
-        blocked, parked, stop_response_recheck, unchecked_predecessor_park,
+    pub(super) use cma_core_store::agent_commands::reconciliation_park::stop_response_recheck;
+    #[cfg(test)]
+    use {
+        super::{ApplyError, MongoSandboxStore},
+        cma_core_store::agent_commands::reconciliation_park::Block,
+        mongodb::{bson::Document, ClientSession},
     };
-    use mongodb::{bson::Document, ClientSession};
 
     pub(super) const SOURCE: &str = match option_env!("CHRONO_BUILD_SHA") {
         Some(source) => source,
         None => "development",
     };
 
+    #[cfg(test)]
     pub(super) async fn block(
         store: &MongoSandboxStore,
         command: &Document,
@@ -184,7 +359,7 @@ pub(super) mod reconcile_park {
 /// implementation over the application's lifecycle and budget owners, with
 /// forwards for the callers that hold a lifecycle transaction.
 pub(in crate::store) mod records {
-    use super::{reconcile, ApplyError, MongoSandboxStore};
+    use super::{ApplyError, MongoSandboxStore};
     use crate::store::{budget, stale_turns};
     use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck, GuardedWriteError};
     use cma_core_store::agent_commands::unfinished_settlement::CommandSettlementEffects;
@@ -268,7 +443,9 @@ pub(in crate::store) mod records {
             pending: &[AdmittedAgentCommand],
             session: &mut ClientSession,
         ) -> Result<(), ApplyError> {
-            reconcile::settle_bound_interruption(self, agent, pending, session).await
+            self.core()
+                .settle_bound_first_message(self, agent, pending, session)
+                .await
         }
 
         async fn settle_ended_turn(
@@ -547,7 +724,7 @@ pub(in crate::store) mod targeted_control {
 pub(in crate::store) mod worker;
 /// Worker writes for the callers that still live in this crate.
 pub(in crate::store) mod worker_apply {
-    use super::{audit, reconcile, reserve, worker::Change, ApplyError, MongoSandboxStore};
+    use super::{audit, reserve, worker::Change, ApplyError, MongoSandboxStore};
     use crate::store::{agent_conversation_store::ApplyError as ConversationError, agents};
     use cma_core_store::{
         agent_commands::worker_writes::{CommandWriteEffects, HeldClaim},
@@ -614,7 +791,7 @@ pub(in crate::store) mod worker_apply {
                 let (command, outcome) =
                     layer2_core::diagnostic_context::DiagnosticContext::current()
                         .with_phase("command_reconcile")
-                        .scope(reconcile::apply_observed(store, id, session))
+                        .scope(core.reconcile_command(store, id, session))
                         .await?;
                 return Ok((Some(command), Some(outcome)));
             }

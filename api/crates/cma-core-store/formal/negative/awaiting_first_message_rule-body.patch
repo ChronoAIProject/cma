@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation/rules.rs
++++ b/src/agent_commands/reconciliation/rules.rs
+@@ -244,3 +244,3 @@
+     };
+-    published && open && bound
++    published && open
+ }

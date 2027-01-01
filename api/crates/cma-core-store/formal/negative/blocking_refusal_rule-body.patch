@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation/rules.rs
++++ b/src/agent_commands/reconciliation/rules.rs
+@@ -49,3 +49,3 @@
+         ReadRefusal::Corrupt => true,
+-        ReadRefusal::Conflict => stop,
++        ReadRefusal::Conflict => true,
+         ReadRefusal::Unavailable => false,

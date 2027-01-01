@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation/rules.rs
++++ b/src/agent_commands/reconciliation/rules.rs
+@@ -180,3 +180,3 @@
+ pub fn fold_fence(deferred: bool, changed: bool) -> FoldFence {
+-    if deferred {
++    if deferred && changed {
+         FoldFence::DeferredStart

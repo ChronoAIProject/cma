@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation/rules.rs
++++ b/src/agent_commands/reconciliation/rules.rs
+@@ -222,3 +222,3 @@
+         FoldResult::Unchanged
+-    } else if ended {
++    } else if !ended {
+         FoldResult::Settled

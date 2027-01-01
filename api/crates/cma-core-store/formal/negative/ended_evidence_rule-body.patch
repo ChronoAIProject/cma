@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation/rules.rs
++++ b/src/agent_commands/reconciliation/rules.rs
+@@ -288,3 +288,3 @@
+     match same_end {
+-        None => EndedEvidence::Read,
++        None => EndedEvidence::Accept,
+         Some(true) => EndedEvidence::Accept,

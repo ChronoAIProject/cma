@@ -27,6 +27,7 @@ pub mod queued_withdrawal;
 pub mod reconcile_head_lookup;
 mod reconcile_heads;
 pub mod reconcile_telemetry;
+pub mod reconciliation;
 pub mod reconciliation_filter;
 pub mod reconciliation_park;
 pub mod reconciliation_reason;

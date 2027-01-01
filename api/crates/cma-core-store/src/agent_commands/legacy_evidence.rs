@@ -84,7 +84,7 @@ pub fn evidence_error(error: TransactionLogError, whole_log: bool) -> EvidenceEr
 }
 
 // formal: no decision — Name the store's refusal for the rule.
-fn log_failure(error: &SandboxStoreError) -> LogFailure {
+pub(super) fn log_failure(error: &SandboxStoreError) -> LogFailure {
     match error {
         SandboxStoreError::AgentLogCapacityExceeded => LogFailure::Capacity,
         SandboxStoreError::NotFound => LogFailure::NotFound,

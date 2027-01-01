@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation/rules_spec.rs
++++ b/src/agent_commands/reconciliation/rules_spec.rs
+@@ -115,3 +115,3 @@
+     pub open spec fn kept_turn_rule(sent: Option<u64>, turn: Option<u64>, kept: bool) -> bool {
+-        kept <==> sent == turn
++        kept <==> sent is Some && sent == turn
+     }

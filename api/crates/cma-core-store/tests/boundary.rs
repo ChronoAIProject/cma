@@ -1563,6 +1563,8 @@ mod queued_cancellation;
 #[path = "boundary/queued_resource_fences.rs"]
 mod queued_resource_fences;
 
+#[path = "boundary/reconciliation.rs"]
+mod reconciliation;
 #[path = "boundary/queued_withdrawal.rs"]
 mod queued_withdrawal;
 #[path = "boundary/targeted_control.rs"]
