@@ -11,7 +11,7 @@ use cma_sandbox_contract::error::{AdapterError, Result};
 use kube::api::DynamicObject;
 
 impl AgentSandboxClient {
-    // formal: blocked — Call the existing typed retirement suspension check without Home evidence. | Original Layer 3 typed request and absence checker | Preserve the existing caller order.
+    // formal: blocked — Call the existing typed retirement suspension check without Home evidence. | Original Layer 3 typed request and absence checker | Preserve the existing caller order. | agent_sandbox::native::pool::native_home_tests::retirement_finality_tests::verified_retirement_requires_suspension_and_absence_of_unlabeled_owned_pods
     pub(crate) async fn verify_retirement_suspension(
         &self,
         runtime: &RuntimeHandle,
@@ -21,7 +21,7 @@ impl AgentSandboxClient {
             .await
     }
 
-    // formal: blocked — Invalidate the suspend handoff, verify the existing suspension and then prove exact Pod absence. | Layer 3 handoff and native Pod reads | Preserve the existing caller order.
+    // formal: blocked — Invalidate the suspend handoff, verify the existing suspension and then prove exact Pod absence. | Layer 3 handoff and native Pod reads | Preserve the existing caller order. | agent_sandbox::native::pool::native_home_tests::retirement_finality_tests::verified_retirement_requires_suspension_and_absence_of_unlabeled_owned_pods
     pub(crate) async fn verify_retirement_suspension_with_home(
         &self,
         runtime: &RuntimeHandle,
@@ -35,7 +35,7 @@ impl AgentSandboxClient {
         self.pools.prove_member_pods_absent(name, uid).await
     }
 
-    // formal: blocked — Use the original active request and same Home before reading the receiver. | Typed request, Home and provider identity | Preserve the existing caller order.
+    // formal: blocked — Use the original active request and same Home before reading the receiver. | Typed request, Home and provider identity | Preserve the existing caller order. | agent_sandbox::native::pool::native_home_tests::retirement_finality_tests::retirement_receiver_rejects_absent_runtime_before_reading_home_or_pod
     pub(crate) async fn retirement_receiver(
         &self,
         runtime: &RuntimeHandle,
@@ -49,7 +49,7 @@ impl AgentSandboxClient {
         self.pod_binding(runtime).await
     }
 
-    // formal: blocked — Supply the original identity and Home before returning the qualified probe. | Adapter reads and Layer 3 typed authorities | Preserve the existing caller order.
+    // formal: blocked — Supply the original identity and Home before returning the qualified probe. | Adapter reads and Layer 3 typed authorities | Preserve the existing caller order. | agent_sandbox::native::pool::native_home_tests::retirement_finality_tests::unreachable_retirement_tracks_three_probes_and_rejects_replacement_uid
     pub(crate) async fn retirement_probe_pod(
         &self,
         runtime: &RuntimeHandle,
@@ -68,7 +68,7 @@ impl AgentSandboxClient {
         .await
     }
 
-    // formal: blocked — Supply the original owner and Pod-binding projections. | Adapter named Pod read and Kubernetes Pod | Preserve the existing caller order.
+    // formal: blocked — Supply the original owner and Pod-binding projections. | Adapter named Pod read and Kubernetes Pod | Preserve the existing caller order. | agent_sandbox::native::pool::native_home_tests::retirement_finality_tests::unreachable_retirement_tracks_three_probes_and_rejects_replacement_uid
     async fn probe_pod(
         &self,
         object: &DynamicObject,
@@ -82,7 +82,7 @@ impl AgentSandboxClient {
         .await
     }
 
-    // formal: blocked — Run the original fixed loopback qualification under the same binding. | Adapter exec and provider status | Preserve the existing caller order.
+    // formal: blocked — Run the original fixed loopback qualification under the same binding. | Adapter exec and provider status | Preserve the existing caller order. | agent_sandbox::native::http_tests::retirement_loopback_uses_the_captured_pod_and_preserves_a_provider_refusal
     pub(crate) async fn retirement_loopback_unavailable(
         &self,
         binding: &super::PodBinding,
@@ -90,7 +90,7 @@ impl AgentSandboxClient {
         Ok(retirement::loopback_unavailable(&self.pods, &binding.pod_name).await?)
     }
 
-    // formal: blocked — Validate the typed request and Home, compare retained identities and confirm the original native Claim. | Layer 3 Home and provider request types | Preserve the existing caller order.
+    // formal: blocked — Validate the typed request and Home, compare retained identities and confirm the original native Claim. | Layer 3 Home and provider request types | Preserve the existing caller order. | agent_sandbox::native::pool::native_home_tests::retirement_finality_tests::verified_retirement_refuses_changed_authority_without_provider_writes
     async fn validate_retirement_identity(
         &self,
         runtime: &RuntimeHandle,
@@ -123,7 +123,7 @@ impl AgentSandboxClient {
         Ok(())
     }
 
-    // formal: blocked — Dispatch retirement in verified receiver mode. | Adapter deletion and typed receiver | Preserve the existing caller order.
+    // formal: blocked — Dispatch retirement in verified receiver mode. | Adapter deletion and typed receiver | Preserve the existing caller order. | agent_sandbox::native::pool::native_home_tests::retirement_finality_tests::verified_retirement_retries_lost_deletion_without_reconstructing_a_receipt
     pub(crate) async fn retire_verified(
         &self,
         runtime: &RuntimeHandle,
@@ -135,7 +135,7 @@ impl AgentSandboxClient {
             .await
     }
 
-    // formal: blocked — Dispatch retirement in suspended mode. | Adapter deletion and complete Pod absence | Preserve the existing caller order.
+    // formal: blocked — Dispatch retirement in suspended mode. | Adapter deletion and complete Pod absence | Preserve the existing caller order. | agent_sandbox::native::pool::native_home_tests::retirement_finality_tests::verified_retirement_requires_suspension_and_absence_of_unlabeled_owned_pods
     pub(crate) async fn retire_suspended(
         &self,
         runtime: &RuntimeHandle,
@@ -145,7 +145,7 @@ impl AgentSandboxClient {
         self.retire_exact(runtime, request, home, None, true).await
     }
 
-    // formal: blocked — Validate the typed Home and give Adapter the original retirement effects. | Runtime, Home and receiver protocol types | Preserve the existing caller order.
+    // formal: blocked — Validate the typed Home and give Adapter the original retirement effects. | Runtime, Home and receiver protocol types | Preserve the existing caller order. | agent_sandbox::native::pool::native_home_tests::retirement_finality_tests::verified_retirement_refuses_changed_authority_without_provider_writes
     async fn retire_exact(
         &self,
         runtime: &RuntimeHandle,
@@ -209,7 +209,7 @@ impl AgentSandboxClient {
         .await
     }
 
-    // formal: blocked — Supply the original typed Home, Claim and absence observations for finality. | Layer 3 Home and Claim types | Preserve the existing caller order.
+    // formal: blocked — Supply the original typed Home, Claim and absence observations for finality. | Layer 3 Home and Claim types | Preserve the existing caller order. | agent_sandbox::native::pool::native_home_tests::retirement_finality_tests::finality_rejects_replacements_and_incomplete_observations
     pub(crate) async fn verify_retired(
         &self,
         runtime: &RuntimeHandle,
@@ -249,7 +249,7 @@ impl AgentSandboxClient {
         .await
     }
 
-    // formal: blocked — Qualify the native or legacy Home scope before reading and comparing the same typed attachment. | Layer 3 Home origin, retained scope and provider PVC decoder | Preserve the existing caller order.
+    // formal: blocked — Qualify the native or legacy Home scope before reading and comparing the same typed attachment. | Layer 3 Home origin, retained scope and provider PVC decoder | Preserve the existing caller order. | agent_sandbox::native::pool::native_home_tests::retirement_finality_tests::finality_reads_home_pvc_by_direct_get_and_refuses_label_less_owned_survivor
     async fn retirement_home(
         &self,
         runtime: &RuntimeHandle,

@@ -21,7 +21,7 @@ use cma_sandbox_contract::error::Result;
 /// Native pool members are claimed, never POSTed by name. The allocation key names only a
 /// direct Sandbox create (`model::desired_at` strips it the same way), so it is validated and
 /// dropped: admission, proofs, bindings and later adoption all hash one keyless request.
-// formal: blocked — Validate and remove the exact direct allocation key before native admission. | Typed request metadata and original allocation digest | Preserve the original read and effect order.
+// formal: blocked — Validate and remove the exact direct allocation key before native admission. | Typed request metadata and original allocation digest | Preserve the original read and effect order. | agent_sandbox::native::pool::backend_tests::assignment_cache::provision_home_tests::first_member_patch_on_every_admission_route_stamps_the_keyless_request_digest
 pub(crate) fn native_pool_request(
     mut request: ProviderSandboxRequest,
 ) -> Result<ProviderSandboxRequest> {
@@ -37,7 +37,7 @@ pub(crate) fn native_pool_request(
 
 /// Every native member renderer and admission entry point hashes the keyless request; a
 /// request without the key is borrowed unchanged.
-// formal: blocked — Borrow the original keyless request or validate its normalized equivalent. | Typed provider request | Preserve the original read and effect order.
+// formal: blocked — Borrow the original keyless request or validate its normalized equivalent. | Typed provider request | Preserve the original read and effect order. | agent_sandbox::native::pool::backend_tests::assignment_cache::provision_home_tests::first_member_patch_on_every_admission_route_stamps_the_keyless_request_digest
 pub(crate) fn native_member_request(
     request: &ProviderSandboxRequest,
 ) -> Result<std::borrow::Cow<'_, ProviderSandboxRequest>> {
@@ -52,7 +52,7 @@ pub(crate) fn native_member_request(
 
 impl AgentSandboxClient {
     /// The native VCT pool route: admit, then return the keyless request to bind.
-    // formal: blocked — Admit the normalized native provider request with its persisted Home. | Original typed provider request and authority | Preserve the original read and effect order.
+    // formal: blocked — Admit the normalized native provider request with its persisted Home. | Original typed provider request and authority | Preserve the original read and effect order. | agent_sandbox::native::pool::backend_tests::assignment_cache::provision_home_tests::persisted_home_provision_rejects_forged_home_and_request_before_assignment
     pub(crate) async fn provision_native_pool_with_home(
         &self,
         request: ProviderSandboxRequest,
@@ -67,7 +67,7 @@ impl AgentSandboxClient {
 
     /// The recorded-home native pool route. `None` leaves a direct Sandbox create its keyed
     /// request; a pooled member binds the same keyless request it was admitted with.
-    // formal: blocked — Preserve direct Create and persisted Home route selection. | Original typed request and optional origin | Preserve the original read and effect order.
+    // formal: blocked — Preserve direct Create and persisted Home route selection. | Original typed request and optional origin | Preserve the original read and effect order. | agent_sandbox::native::pool::backend_tests::assignment_cache::provision_home_tests::adapter_and_provider_router_preserve_home_and_both_home_verification_boundaries
     pub(crate) async fn provision_native_pool(
         &self,
         request: &ProviderSandboxRequest,
@@ -81,7 +81,7 @@ impl AgentSandboxClient {
 
     /// Persisted native VCT identity replaces only PVC/member origin discovery.
     /// Admission still reads the complete live graph and fences its publication.
-    // formal: blocked — Require the original persisted native Home before admission. | Layer 3 Home, scope and request identity | Preserve the original read and effect order.
+    // formal: blocked — Require the original persisted native Home before admission. | Layer 3 Home, scope and request identity | Preserve the original read and effect order. | agent_sandbox::native::pool::backend_tests::assignment_cache::provision_home_tests::persisted_home_provision_removes_only_native_origin_discovery_reads
     pub(crate) async fn provision_pool_runtime_with_home(
         &self,
         request: &ProviderSandboxRequest,
@@ -115,7 +115,7 @@ impl AgentSandboxClient {
 
     /// Resolve the pool already recorded on a persisted home attachment. No pool
     /// selection, claim creation or replacement home allocation happens here.
-    // formal: blocked — Supply the original Home decoder and typed admission to the provider read. | Layer 3 Home and Adapter provider GET | Preserve the original read and effect order.
+    // formal: blocked — Supply the original Home decoder and typed admission to the provider read. | Layer 3 Home and Adapter provider GET | Preserve the original read and effect order. | agent_sandbox::native::pool::runtime_tests::runtime_admission_replays_lost_metadata_write_and_keeps_warm_pod_template
     pub async fn provision_pool_runtime(
         &self,
         request: &ProviderSandboxRequest,
@@ -159,7 +159,7 @@ impl AgentSandboxClient {
         .await
     }
 
-    // formal: blocked — Supply exact typed origin and member qualification to the original retained provider discovery. | Layer 3 Home origin and Kubernetes PVC | Preserve the original read and effect order.
+    // formal: blocked — Supply exact typed origin and member qualification to the original retained provider discovery. | Layer 3 Home origin and Kubernetes PVC | Preserve the original read and effect order. | agent_sandbox::native::pool::runtime_tests::admitted_runtime_rechecks_claim_ownership_and_original_home_before_adoption_or_retirement
     pub(super) async fn retirement_pool_origin(
         &self,
         runtime: &RuntimeHandle,
@@ -200,7 +200,7 @@ impl AgentSandboxClient {
     /// The caller must persist both the claim receipt and home attachment first.
     /// This only publishes runtime identity; it does not mutate the Pod template
     /// or send a credential to the waiting process.
-    // formal: blocked — Bind the original Claim, request and Home to provider publication. | Typed native Claim, Home and policy checks | Preserve the original read and effect order.
+    // formal: blocked — Bind the original Claim, request and Home to provider publication. | Typed native Claim, Home and policy checks | Preserve the original read and effect order. | agent_sandbox::native::pool::runtime_tests::runtime_admission_refuses_changed_claim_home_image_command_mounts_and_environment
     pub async fn admit_pool_runtime(
         &self,
         original: &NativePoolClaim,
@@ -351,7 +351,7 @@ impl AgentSandboxClient {
     }
 
     /// Recheck Template authority only before transitions that admit work or keys.
-    // formal: blocked — Keep original scoped Template authority before accepting work or credentials. | Layer 3 Home and retained upgrade policy | Preserve the original read and effect order.
+    // formal: blocked — Keep original scoped Template authority before accepting work or credentials. | Layer 3 Home and retained upgrade policy | Preserve the original read and effect order. | agent_sandbox::native::pool::network_policy_tests::changed_template_refuses_adoption_assignment_and_resume_before_any_write_or_key_delivery
     pub(crate) async fn verify_explicit_runtime_policy(
         &self,
         object: &kube::api::DynamicObject,
@@ -375,7 +375,7 @@ impl AgentSandboxClient {
 
     /// Called by the hosted backend before binding transport on initial creation,
     /// adoption or resume. Ordinary cold runtimes already carry their environment.
-    // formal: blocked — Deliver only the original runtime bootstrap using typed evidence, retaining a staging confirmation only for a qualified fault. | Layer 3 provider request and Runtime Wire bootstrap | Preserve the original read and effect order.
+    // formal: blocked — Deliver only the original runtime bootstrap using typed evidence, retaining a staging confirmation only for a qualified fault. | Layer 3 provider request and Runtime Wire bootstrap | Preserve the original read and effect order. | agent_sandbox::native::pool::backend_tests::assignment_cache::bootstrap_proof_tests::native_bootstrap_refuses_changed_live_authority_before_sending_credentials
     pub(crate) async fn assign_pool_runtime(
         &self,
         runtime: &RuntimeHandle,

@@ -37,7 +37,7 @@ pub(super) enum ClaimRollbackGuard<'a> {
 }
 
 impl ClaimRollbackGuard<'_> {
-    // formal: blocked — Reconfirm the exact current stored cold or prepared journal. | Layer 3 rollback journal and typed checkpoint | Preserve the original effect order and authority.
+    // formal: blocked — Reconfirm the exact current stored cold or prepared journal. | Layer 3 rollback journal and typed checkpoint | Preserve the original effect order and authority. | agent_sandbox::native::pool::cleanup_tests::journaled_claim_replays_lost_delete_and_waits_for_original_member_pods
     pub(super) async fn confirm(&self) -> Result<()> {
         let current = match self {
             Self::Cold {
@@ -65,7 +65,7 @@ impl ClaimRollbackGuard<'_> {
 }
 
 impl AgentSandboxPools {
-    // formal: blocked — Bind the original cold send and persist a changed checkpoint before any cleanup. | Original cold journal, native Claim type and Adapter provider reads | Preserve the original effect order and authority.
+    // formal: blocked — Bind the original cold send and persist a changed checkpoint before any cleanup. | Original cold journal, native Claim type and Adapter provider reads | Preserve the original effect order and authority. | agent_sandbox::native::pool::cleanup_tests::journaled_claim_replays_lost_delete_and_waits_for_original_member_pods
     pub(in crate::agent_sandbox::native) async fn finalize_create_claim(
         &self,
         rollback: &CreateAllocationRollback,
@@ -192,7 +192,7 @@ impl AgentSandboxPools {
 
     /// Compute-only cleanup of the checkpointed Claim, then fresh complete
     /// Claim, controller and owned-Pod inventories with custody reconfirmed.
-    // formal: blocked — Supply the original exact provider absence and guard callbacks. | Layer 3 cleanup and retained custody | Preserve the original effect order and authority.
+    // formal: blocked — Supply the original exact provider absence and guard callbacks. | Layer 3 cleanup and retained custody | Preserve the original effect order and authority. | agent_sandbox::native::pool::cleanup_tests::journaled_claim_replays_lost_delete_and_waits_for_original_member_pods
     async fn finish_claim_rollback(
         &self,
         rollback: &CreateAllocationRollback,
@@ -235,7 +235,7 @@ impl AgentSandboxPools {
     /// cleanup authority is the assigned Claim and the admitted member from
     /// the qualified prepared Home, checkpointed under the original operation.
     /// Seeding that member keeps finality provable after the member is gone.
-    // formal: blocked — Bind prepared cleanup to the original member and checkpoint comparison before provider deletion. | Prepared journal and typed Home authority | Preserve the original effect order and authority.
+    // formal: blocked — Bind prepared cleanup to the original member and checkpoint comparison before provider deletion. | Prepared journal and typed Home authority | Preserve the original effect order and authority. | agent_sandbox::native::pool::cleanup_tests::prepared_rollback_checkpoints_the_exact_member_before_provider_delete
     pub(in crate::agent_sandbox::native) async fn finalize_prepared_claim(
         &self,
         rollback: &CreateAllocationRollback,
@@ -312,7 +312,7 @@ impl AgentSandboxPools {
             .await
     }
 
-    // formal: blocked — Require no original Claim, receipt or runtime before verifying the exact refused allocation. | Layer 3 journal and Adapter provider reads | Preserve the original effect order and authority.
+    // formal: blocked — Require no original Claim, receipt or runtime before verifying the exact refused allocation. | Layer 3 journal and Adapter provider reads | Preserve the original effect order and authority. | agent_sandbox::native::pool::cleanup_tests::refused_claim_rollback_rejects_a_recorded_identity_without_provider_reads
     async fn finalize_refused_claim(
         &self,
         rollback: &CreateAllocationRollback,
@@ -347,7 +347,7 @@ impl AgentSandboxPools {
         Ok(versions.map(|versions| claim_finality(rollback, None, None, versions)))
     }
 
-    // formal: blocked — Qualify the original typed allocation and Claim request before provider reads. | Layer 3 allocation scope and canonical request digest | Preserve the original effect order and authority.
+    // formal: blocked — Qualify the original typed allocation and Claim request before provider reads. | Layer 3 allocation scope and canonical request digest | Preserve the original effect order and authority. | agent_sandbox::native::pool::cleanup_tests::journaled_claim_replays_lost_delete_and_waits_for_original_member_pods
     fn validate_create_claim(
         &self,
         rollback: &CreateAllocationRollback,

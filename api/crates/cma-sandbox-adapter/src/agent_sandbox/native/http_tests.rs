@@ -174,6 +174,104 @@ fn missing() -> Value {
 }
 
 #[tokio::test]
+async fn preflight_uses_only_original_discovery_routes() {
+    let version = json!({
+        "major": "1", "minor": "35", "gitVersion": "v1.35.0", "gitCommit": "fixture",
+        "gitTreeState": "clean", "buildDate": "2026-12-31T00:00:00Z", "goVersion": "fixture",
+        "compiler": "fixture", "platform": "linux/arm64"
+    });
+    let catalog = |group: &str, names: &[&str]| json!({
+        "apiVersion": "v1", "kind": "APIResourceList", "groupVersion": group,
+        "resources": names.iter().map(|name| json!({
+            "name": name, "singularName": "", "namespaced": true, "kind": "Fixture", "verbs": []
+        })).collect::<Vec<_>>()
+    });
+    let agents = "agents.x-k8s.io/v1beta1";
+    let pools = "extensions.agents.x-k8s.io/v1beta1";
+    let fixture = Fixture::start(vec![
+        (200, version.clone()),
+        (200, catalog(agents, &["sandboxes"])),
+        (200, catalog(pools, &["sandboxwarmpools", "sandboxclaims"])),
+    ]).await;
+    fixture.client.preflight().await.unwrap();
+    let calls = fixture.calls.lock().unwrap();
+    assert_eq!(calls.len(), 3);
+    assert!(calls[0].0.starts_with("GET /version "));
+    assert!(calls[1].0.starts_with(&format!("GET /apis/{agents} ")));
+    assert!(calls[2].0.starts_with(&format!("GET /apis/{pools} ")));
+    drop(calls);
+
+    let fixture = Fixture::start(vec![(200, version), (200, catalog(agents, &[]))]).await;
+    assert!(matches!(
+        fixture.client.preflight().await,
+        Err(AdapterError::Unavailable(detail))
+            if detail == "agents.x-k8s.io/v1beta1 sandboxes CRD missing"
+    ));
+    assert_eq!(fixture.calls.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn receipted_native_create_and_delete_keep_the_original_incarnation() {
+    let (request, original) = object();
+    let digest = "a".repeat(64);
+    let success = json!({"apiVersion":"v1","kind":"Status","status":"Success"});
+    let mut replacement = original.clone();
+    replacement["metadata"]["uid"] = json!("other-uid");
+    let fixture = Fixture::start(vec![
+        (404, missing()),
+        (201, original.clone()),
+        (200, replacement),
+        (200, original),
+        (200, success),
+        (404, missing()),
+        (404, missing()),
+    ]).await;
+    let provision = fixture.client.create_receipted(&request, "create-operation", &digest)
+        .await.unwrap();
+    assert_eq!(provision.operation_id(), "create-operation");
+    assert_eq!(provision.request_sha256(), digest);
+    assert_eq!(provision.incarnation().uid(), "sandbox-uid");
+    assert_eq!(provision.pre_dispatch_list_version(), "absent-get");
+    assert!(fixture.client.finalize(&provision, "delete-operation").await.is_err());
+    assert_eq!(fixture.calls.lock().unwrap().len(), 3);
+    let finality = fixture.client.finalize(&provision, "delete-operation").await.unwrap();
+    assert_eq!(finality.original(), &provision);
+    assert_eq!(finality.delete_resource_version(), "7");
+    assert_eq!(finality.delete_operation_id(), "delete-operation");
+    assert_eq!(finality.absent_runtime_list_version(), "absent-get");
+    assert_eq!(finality.absent_owned_pods_list_version(), "absent-get");
+    let calls = fixture.calls.lock().unwrap();
+    assert_eq!(calls.len(), 7);
+    assert!(calls[1].0.starts_with("POST "));
+    assert!(calls[4].0.starts_with("DELETE "));
+    assert_eq!(calls[4].1["preconditions"], json!({"uid":"sandbox-uid","resourceVersion":"7"}));
+    assert_eq!(calls[4].1["propagationPolicy"], "Foreground");
+}
+
+#[tokio::test]
+async fn retirement_loopback_uses_the_captured_pod_and_preserves_a_provider_refusal() {
+    let fixture = Fixture::start(vec![(403, json!({
+        "apiVersion": "v1", "kind": "Status", "status": "Failure",
+        "reason": "Forbidden", "code": 403, "message": "synthetic exec refusal"
+    }))]).await;
+    let captured = PodBinding {
+        sandbox_name: "member".into(),
+        sandbox_uid: "member-uid".into(),
+        pod_name: "captured".into(),
+        pod_uid: "captured-uid".into(),
+        pod_ip: "192.0.2.1".parse().unwrap(),
+        runtime_container_id: None,
+        runtime_restart_count: None,
+        runtime_generation: Some(2),
+    };
+    assert!(fixture.client.retirement_loopback_unavailable(&captured).await.is_err());
+    let calls = fixture.calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert!(calls[0].0.contains("/pods/captured/exec?"));
+    assert!(calls[0].0.contains("container=runtime"));
+}
+
+#[tokio::test]
 async fn lost_create_response_recovers_same_uid_and_changed_spec_is_refused() {
     let (request, object) = object();
     let fixture = Fixture::start(vec![

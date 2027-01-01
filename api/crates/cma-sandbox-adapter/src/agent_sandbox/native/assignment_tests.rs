@@ -502,6 +502,26 @@ async fn exec_refuses_failed_missing_oversized_or_mismatched_receipts_and_identi
 }
 
 #[tokio::test]
+async fn staging_startup_confirmation_refuses_foreign_receipt_before_provider_reads() {
+    let fixture = Fixture::start(Mode::Success).await;
+    let request = fixture.request();
+    let mut foreign = RuntimeBootstrapReceipt::for_request(&request).unwrap();
+    foreign.pod_uid = "different-pod".into();
+    let result = fixture.client.confirm_staging_startup_failure(
+        &RuntimeHandle("agent-sandbox:claimed:sandbox-uid".into()),
+        &binding(),
+        request,
+        &foreign,
+    ).await;
+    assert!(matches!(
+        result,
+        Err(crate::AdapterError::Rejected(detail)) if detail == "runtime pool assignment is invalid"
+    ));
+    assert_eq!(fixture.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(fixture.executions.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
 async fn exec_requires_matching_local_and_kubernetes_authority_before_sending_credentials() {
     let fixture = Fixture::start(Mode::Success).await;
     let original = fixture.request();

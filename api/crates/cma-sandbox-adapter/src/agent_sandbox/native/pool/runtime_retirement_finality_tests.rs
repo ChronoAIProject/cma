@@ -29,6 +29,20 @@ async fn bound(
 }
 
 #[tokio::test]
+async fn retirement_receiver_rejects_absent_runtime_before_reading_home_or_pod() {
+    let (fixture, home, request, handle) = bound(true).await;
+    fixture.state.lock().unwrap().rows.remove(MEMBER);
+    let runtime = client(&fixture, false);
+    assert!(matches!(
+        runtime.retirement_receiver(&handle, &request, &home).await,
+        Err(AdapterError::Unavailable(detail)) if detail == "retirement runtime is absent"
+    ));
+    let state = fixture.state.lock().unwrap();
+    assert_eq!(state.calls.len(), 1);
+    assert_eq!(state.calls[0].0, format!("GET {MEMBER}"));
+}
+
+#[tokio::test]
 async fn verified_retirement_requires_suspension_and_absence_of_unlabeled_owned_pods() {
     let (fixture, home, request, handle) = bound(true).await;
     let client = client(&fixture, false);

@@ -28,7 +28,7 @@ pub struct NativePoolCleanup {
 }
 
 impl NativePoolCleanup {
-    // formal: blocked — Validate the existing request before admitting its exact Claim/member plan. | Typed native request and DNS label validators | Preserve the existing observed values and order.
+    // formal: blocked — Validate the existing request before admitting its exact Claim/member plan. | Typed native request and DNS label validators | Preserve the existing observed values and order. | agent_sandbox::native::pool::cleanup_tests::unknown_claim_cannot_finish_or_touch_another_live_member
     pub fn validate(&self) -> Result<()> {
         self.request.validate()?;
         if self
@@ -63,7 +63,7 @@ pub(super) enum CleanupObservation {
 }
 
 impl CleanupObservation {
-    // formal: blocked — Carry the existing Pod witness or its exact temporary failure. | Typed Kubernetes cleanup observation | Preserve the existing observed values and order.
+    // formal: blocked — Carry the existing Pod witness or its exact temporary failure. | Typed Kubernetes cleanup observation | Preserve the existing observed values and order. | agent_sandbox::native::pool::cleanup_inventory_tests::cleanup_keeps_the_pvc_while_candidate_pod_is_present
     pub(super) fn require_absence(self) -> Result<()> {
         match self {
             Self::Pending(reason) => Err(unavailable(reason)),
@@ -74,7 +74,7 @@ impl CleanupObservation {
 
 impl AgentSandboxPools {
     /// Read-only recovery. Never recreate a claim to discover what to retire.
-    // formal: blocked — Supply the original request, desired Claim and typed volume validation to the Adapter read-only plan. | Layer 3 claim and Home types | Preserve the existing observed values and order.
+    // formal: blocked — Supply the original request, desired Claim and typed volume validation to the Adapter read-only plan. | Layer 3 claim and Home types | Preserve the existing observed values and order. | agent_sandbox::native::pool::cleanup_tests::cleanup_refuses_claim_named_member_without_an_owner_reference
     pub async fn plan_cleanup(&self, original: &NativePoolCleanup) -> Result<NativePoolCleanup> {
         original.validate()?;
         let desired = match &original.claim {
@@ -125,12 +125,12 @@ impl AgentSandboxPools {
 
     /// Call only with a durable plan. Pending GC or an unrecorded member causes
     /// a retry; successful return proves claim, owned Sandbox and Pod absence.
-    // formal: blocked — Dispatch existing reclamation cleanup under the original plan. | Layer 3 provider custody | Preserve the existing observed values and order.
+    // formal: blocked — Dispatch existing reclamation cleanup under the original plan. | Layer 3 provider custody | Preserve the existing observed values and order. | agent_sandbox::native::pool::cleanup_tests::unadmitted_cleanup_records_member_before_delete_and_waits_for_orphan_pods_before_pvc
     pub async fn cleanup(&self, original: &NativePoolCleanup) -> Result<()> {
         self.cleanup_home(original, CleanupCause::Reclamation).await
     }
 
-    // formal: blocked — Require parent and Pod absence before the original volume cleanup. | Native provider inventories | Preserve the existing observed values and order.
+    // formal: blocked — Require parent and Pod absence before the original volume cleanup. | Native provider inventories | Preserve the existing observed values and order. | agent_sandbox::native::pool::cleanup_inventory_tests::cleanup_requires_successful_pod_read_before_deleting_pvc
     pub(super) async fn cleanup_home(
         &self,
         original: &NativePoolCleanup,
@@ -145,7 +145,7 @@ impl AgentSandboxPools {
         self.cleanup_owned_volumes(original).await
     }
 
-    // formal: blocked — Bind the original persisted plan and rollback guard to the Adapter provider writes. | Original journal and Claim types | Preserve the existing observed values and order.
+    // formal: blocked — Bind the original persisted plan and rollback guard to the Adapter provider writes. | Original journal and Claim types | Preserve the existing observed values and order. | agent_sandbox::native::pool::cleanup_tests::unadmitted_cleanup_records_member_before_delete_and_waits_for_orphan_pods_before_pvc
     pub(super) async fn cleanup_parents(
         &self,
         original: &NativePoolCleanup,
@@ -189,7 +189,7 @@ impl AgentSandboxPools {
         .await
     }
 
-    // formal: blocked — Supply the exact native, retained and owned Home validators. | Layer 3 opaque Home origin and PVC compatibility types | Preserve the existing observed values and order.
+    // formal: blocked — Supply the exact native, retained and owned Home validators. | Layer 3 opaque Home origin and PVC compatibility types | Preserve the existing observed values and order. | agent_sandbox::native::pool::cleanup_tests::historical_pvc_replacement_survives_before_the_read_and_before_the_delete
     async fn cleanup_owned_volumes(&self, original: &NativePoolCleanup) -> Result<()> {
         native_pool_cleanup::cleanup_owned_volumes(
             &self.volumes,
@@ -209,7 +209,7 @@ impl AgentSandboxPools {
         .await
     }
 
-    // formal: blocked — Decode and qualify the original persisted Home authority without releasing it. | Original typed origin and Kubernetes PVC | Preserve exact Claim, member and PVC identity.
+    // formal: blocked — Decode and qualify the original persisted Home authority without releasing it. | Original typed origin and Kubernetes PVC | Preserve exact Claim, member and PVC identity. | agent_sandbox::native::pool::cleanup_tests::historical_pvc_replacement_survives_before_the_read_and_before_the_delete
     fn validate_retained_cleanup_volume(
         &self,
         original: &NativePoolCleanup,
@@ -241,7 +241,7 @@ impl AgentSandboxPools {
     }
 }
 
-// formal: blocked — Compare the two original typed cleanup plans. | Layer 3 Claim, member and Home request equality | Require the same request, optional Claim and ordered members at both replan gates. | agent_sandbox::pool::cleanup::tests::cleanup_plan_comparison_keeps_each_original_part
+// formal: blocked — Compare the two original typed cleanup plans. | Layer 3 Claim, member and Home request equality | Require the same request, optional Claim and ordered members at both replan gates. | agent_sandbox::native::pool::cleanup::tests::cleanup_plan_comparison_keeps_each_original_part
 fn cleanup_plan_matches(observed: &NativePoolCleanup, retained: &NativePoolCleanup) -> bool {
     observed == retained
 }

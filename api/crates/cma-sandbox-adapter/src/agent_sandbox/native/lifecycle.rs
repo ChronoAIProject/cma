@@ -24,7 +24,7 @@ use std::time::Duration;
 impl AgentSandboxClient {
     /// Verify API server reachability and agent-sandbox CRD registration via
     /// API discovery without issuing any Kubernetes resource LIST calls.
-    // formal: blocked — Pass original version and API discovery routes in the original order. | Typed client and discovery retry port | Preserve the existing typed caller contract.
+    // formal: blocked — Pass original version and API discovery routes in the original order. | Typed client and discovery retry port | Preserve the existing typed caller contract. | agent_sandbox::native::http_tests::preflight_uses_only_original_discovery_routes
     pub async fn preflight(&self) -> Result<()> {
         lifecycle::preflight(
             async {
@@ -44,12 +44,12 @@ impl AgentSandboxClient {
         .await
     }
 
-    // formal: blocked — Resolve the original typed request name before rendering. | Layer 3 provider request | Preserve the existing typed caller contract.
+    // formal: blocked — Resolve the original typed request name before rendering. | Layer 3 provider request | Preserve the existing typed caller contract. | agent_sandbox::native::http_tests::foreign_home_claim_is_refused_before_creating_sandbox
     async fn desired(&self, request: &ProviderSandboxRequest) -> Result<DynamicObject> {
         self.desired_at(request, &model::name(request)?).await
     }
 
-    // formal: blocked — Carry the existing desired provider object alone. | Original member rendering | Preserve the existing typed caller contract.
+    // formal: blocked — Carry the existing desired provider object alone. | Original member rendering | Preserve the existing typed caller contract. | agent_sandbox::native::http_tests::pvc_mount_requires_the_exact_admitted_uid_even_with_identical_labels
     pub(super) async fn desired_at(
         &self,
         request: &ProviderSandboxRequest,
@@ -60,7 +60,7 @@ impl AgentSandboxClient {
             .map(|(desired, _)| desired)
     }
 
-    // formal: blocked — Render the existing provider object before asking Adapter to qualify the exact PVCs. | Native Home origin and Layer 3 provider type | Preserve the existing typed caller contract.
+    // formal: blocked — Render the existing provider object before asking Adapter to qualify the exact PVCs. | Native Home origin and Layer 3 provider type | Preserve the existing typed caller contract. | agent_sandbox::native::http_tests::pvc_mount_requires_the_exact_admitted_uid_even_with_identical_labels
     pub(super) async fn desired_at_with_member(
         &self,
         request: &ProviderSandboxRequest,
@@ -85,7 +85,7 @@ impl AgentSandboxClient {
         .await
     }
 
-    // formal: blocked — Decode and qualify the original legacy Home allocation and bind the exact provider UID. | Layer 3 Home request, Kubernetes PVC and Serde | Preserve malformed allocation, allocation validation, scope, UID and Home identity precedence.
+    // formal: blocked — Decode and qualify the original legacy Home allocation and bind the exact provider UID. | Layer 3 Home request, Kubernetes PVC and Serde | Preserve malformed allocation, allocation validation, scope, UID and Home identity precedence. | agent_sandbox::native::http_tests::pvc_mount_requires_the_exact_admitted_uid_even_with_identical_labels
     fn verify_legacy_desired_volume(
         &self,
         claim: &k8s_openapi::api::core::v1::PersistentVolumeClaim,
@@ -139,7 +139,7 @@ impl AgentSandboxClient {
         Ok(())
     }
 
-    // formal: blocked — Verify original ownership and the typed native origin before the Adapter metadata and spec check. | Original Layer 3 native origin and spec renderer | Preserve the existing typed caller contract.
+    // formal: blocked — Verify original ownership and the typed native origin before the Adapter metadata and spec check. | Original Layer 3 native origin and spec renderer | Preserve the existing typed caller contract. | agent_sandbox::native::http_tests::lost_create_response_recovers_same_uid_and_changed_spec_is_refused
     pub(super) fn matches(&self, actual: &DynamicObject, desired: &DynamicObject) -> Result<()> {
         self.owned(actual)?;
         if let Some(encoded) = desired.annotations().get(super::NATIVE_HOME_ANNOTATION) {
@@ -164,7 +164,7 @@ impl AgentSandboxClient {
         )
     }
 
-    // formal: blocked — Choose the original journaled or ordinary Create flow and keep the exact request and retained origin. | Layer 3 Create journal and Kubernetes dispatch | Preserve the existing typed caller contract.
+    // formal: blocked — Choose the original journaled or ordinary Create flow and keep the exact request and retained origin. | Layer 3 Create journal and Kubernetes dispatch | Preserve the existing typed caller contract. | agent_sandbox::native::http_tests::lost_create_response_recovers_same_uid_and_changed_spec_is_refused
     pub async fn create(&self, request: &ProviderSandboxRequest) -> Result<RuntimeHandle> {
         let desired = self.desired(request).await?;
         let authority = lifecycle_create_authority(
@@ -210,7 +210,7 @@ impl AgentSandboxClient {
         handle(&object)
     }
 
-    // formal: blocked — Read the original parsed handle before binding its existing desired object. | Layer 3 typed provider request | Preserve the existing typed caller contract.
+    // formal: blocked — Read the original parsed handle before binding its existing desired object. | Layer 3 typed provider request | Preserve the existing typed caller contract. | agent_sandbox::native::http_tests::lost_create_response_recovers_same_uid_and_changed_spec_is_refused
     pub async fn validate_request(
         &self,
         runtime: &RuntimeHandle,
@@ -225,7 +225,7 @@ impl AgentSandboxClient {
         Ok(Some(actual))
     }
 
-    // formal: blocked — Project the original qualified readiness binding. | Native readiness outcome | Preserve the existing typed caller contract.
+    // formal: blocked — Project the original qualified readiness binding. | Native readiness outcome | Preserve the existing typed caller contract. | agent_sandbox::native::http_tests::observation_tests::readiness_retry_requires_fresh_generation_proof_and_preserves_original_pod_binding
     pub async fn wait_ready(
         &self,
         runtime: &RuntimeHandle,
@@ -236,7 +236,7 @@ impl AgentSandboxClient {
             .map(|(_, _, binding)| binding)
     }
 
-    // formal: blocked — Keep the three original readiness outcomes. | Kubernetes and typed startup errors | Preserve the existing typed caller contract.
+    // formal: blocked — Keep the three original readiness outcomes. | Kubernetes and typed startup errors | Preserve the existing typed caller contract. | agent_sandbox::native::http_tests::observation_tests::wait_ready_fails_fast_on_terminal_container_waiting_reasons
     pub(super) async fn wait_ready_objects(
         &self,
         runtime: &RuntimeHandle,
@@ -257,7 +257,7 @@ impl AgentSandboxClient {
     }
 
     /// The caller coordinates its Agent writers before changing operating mode.
-    // formal: blocked — Delegate the original owned member mode change. | Layer 3 ownership and Kubernetes patch | Preserve the existing typed caller contract.
+    // formal: blocked — Delegate the original owned member mode change. | Layer 3 ownership and Kubernetes patch | Preserve the existing typed caller contract. | agent_sandbox::native::http_tests::suspend_and_delete_send_exact_uid_version_and_foreground_policy
     pub async fn set_suspended(&self, runtime: &RuntimeHandle, suspended: bool) -> Result<()> {
         lifecycle::set_suspended(&self.sandboxes, self.get(runtime), suspended, |updated| {
             self.owned(updated)
@@ -265,13 +265,13 @@ impl AgentSandboxClient {
         .await
     }
 
-    // formal: blocked — Read the original runtime before starting provider deletion. | Layer 3 typed handle and original member API | Preserve the existing typed caller contract.
+    // formal: blocked — Read the original runtime before starting provider deletion. | Layer 3 typed handle and original member API | Preserve the existing typed caller contract. | agent_sandbox::native::http_tests::suspend_and_delete_send_exact_uid_version_and_foreground_policy
     pub async fn delete(&self, runtime: &RuntimeHandle) -> Result<()> {
         let object = self.get(runtime).await?;
         self.delete_observed(runtime, object).await
     }
 
-    // formal: blocked — Supply exact original Claim and member operations to the Adapter deletion driver. | Layer 3 native origin and Kubernetes API | Preserve the existing typed caller contract.
+    // formal: blocked — Supply exact original Claim and member operations to the Adapter deletion driver. | Layer 3 native origin and Kubernetes API | Preserve the existing typed caller contract. | agent_sandbox::native::http_tests::deletion_observes_original_crd_uid_even_when_its_management_label_changes
     pub(super) async fn delete_observed(
         &self,
         runtime: &RuntimeHandle,
@@ -298,7 +298,7 @@ impl AgentSandboxClient {
         .await
     }
 
-    // formal: blocked — Use only the original provider Create result to build the unchanged receipt. | Layer 3 receipt and original Wire digest | Preserve the existing typed caller contract.
+    // formal: blocked — Use only the original provider Create result to build the unchanged receipt. | Layer 3 receipt and original Wire digest | Preserve the existing typed caller contract. | agent_sandbox::native::http_tests::receipted_native_create_and_delete_keep_the_original_incarnation
     pub async fn create_receipted(
         &self,
         request: &ProviderSandboxRequest,
@@ -321,7 +321,7 @@ impl AgentSandboxClient {
         Ok(receipt)
     }
 
-    // formal: blocked — Construct the original provider incarnation after ownership. | Kubernetes metadata and Wire digest | Preserve the existing typed caller contract.
+    // formal: blocked — Construct the original provider incarnation after ownership. | Kubernetes metadata and Wire digest | Preserve the existing typed caller contract. | agent_sandbox::native::http_tests::receipted_native_create_and_delete_keep_the_original_incarnation
     fn incarnation(&self, object: &DynamicObject) -> Result<RuntimeProviderIncarnation> {
         self.owned(object)?;
         Ok(RuntimeProviderIncarnation::new(
@@ -340,7 +340,7 @@ impl AgentSandboxClient {
         ))
     }
 
-    // formal: blocked — Validate the original typed receipt and incarnation before the original delete and finality verification. | Layer 3 typed receipt and Kubernetes finality | Preserve the existing typed caller contract.
+    // formal: blocked — Validate the original typed receipt and incarnation before the original delete and finality verification. | Layer 3 typed receipt and Kubernetes finality | Preserve the existing typed caller contract. | agent_sandbox::native::http_tests::receipted_native_create_and_delete_keep_the_original_incarnation
     pub async fn finalize(
         &self,
         original: &RuntimeProvisionReceipt,
@@ -374,7 +374,7 @@ impl AgentSandboxClient {
         Ok(receipt)
     }
 
-    // formal: blocked — Wait under the same original typed UID and Pod absence source. | Layer 3 handle and Adapter provider waits | Preserve the existing typed caller contract.
+    // formal: blocked — Wait under the same original typed UID and Pod absence source. | Layer 3 handle and Adapter provider waits | Preserve the existing typed caller contract. | agent_sandbox::native::http_tests::deletion_retry_waits_for_the_original_pod_even_after_the_crd_is_gone
     pub(super) async fn wait_absent(&self, runtime: &RuntimeHandle) -> Result<(String, String)> {
         let (name, uid) = parse_handle(runtime)?;
         lifecycle::wait_absent(&self.sandboxes, name, uid, || {
