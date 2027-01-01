@@ -25,15 +25,7 @@ pub trait AllocationBucketWorkerPorts: AllocationBucketTransaction {
     fn read_state(&self, document: &Document) -> Result<SandboxUsage>;
 }
 
-#[derive(Default)]
-pub struct Maintenance {
-    pub claimed: bool,
-    pub states: usize,
-    pub source_rows: usize,
-    pub reused: usize,
-    pub written: usize,
-    pub pass_complete: bool,
-}
+pub use crate::allocation_maintenance_rules::Maintenance;
 
 // formal: core — Check the original application circuit only on the enabled path, before the MongoDB lease claim. | allocation_bucket_worker_rules::worker_start
 pub async fn maintain_allocation_buckets(

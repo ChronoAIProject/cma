@@ -10,7 +10,7 @@ use crate::{
     allocation_bucket_schema_plan::Lane,
     allocation_buckets::{DayBucket, COLLECTION},
     pool::DB_DEADLINE,
-    sandbox_metrics::{MetricsError, Result},
+    sandbox_metrics::Result,
     unavailable, ReportingStore, CONTROL,
 };
 use mongodb::{

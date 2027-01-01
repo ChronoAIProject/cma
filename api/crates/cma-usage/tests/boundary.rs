@@ -1248,3 +1248,4 @@ mod allocation_bucket_range_boundary;
 mod allocation_bucket_schema_boundary;
 mod allocation_bucket_publication_boundary;
 mod allocation_bucket_worker_boundary;
+mod allocation_maintenance_boundary;

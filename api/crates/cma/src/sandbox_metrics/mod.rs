@@ -1,4 +1,5 @@
 //! Background reporting, isolated from Agent/lifecycle transactions.
+#[path = "allocation_maintenance_ports.rs"]
 mod allocation_maintenance;
 mod diagnostics;
 mod measured;

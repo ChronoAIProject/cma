@@ -5646,3 +5646,31 @@ items = [
     "allocation_bucket_worker_store::Maintenance::written",
     "allocation_bucket_worker_store::maintain_allocation_buckets",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Pace allocation maintenance and record the original observed result."
+items = [
+    "allocation_maintenance",
+    "allocation_maintenance::maintain_allocation_history",
+    "allocation_maintenance_rules",
+    "allocation_maintenance_rules::Maintenance",
+    "allocation_maintenance_rules::Maintenance::claimed",
+    "allocation_maintenance_rules::Maintenance::pass_complete",
+    "allocation_maintenance_rules::Maintenance::reused",
+    "allocation_maintenance_rules::Maintenance::source_rows",
+    "allocation_maintenance_rules::Maintenance::states",
+    "allocation_maintenance_rules::Maintenance::written",
+    "allocation_maintenance_rules::MaintenanceEvent",
+    "allocation_maintenance_rules::MaintenanceEvent::Deadline",
+    "allocation_maintenance_rules::MaintenanceEvent::Idle",
+    "allocation_maintenance_rules::MaintenanceEvent::Published",
+    "allocation_maintenance_rules::MaintenanceEvent::Unavailable",
+    "allocation_maintenance_rules::MaintenanceSchedule",
+    "allocation_maintenance_rules::MaintenanceSchedule::deadline_secs",
+    "allocation_maintenance_rules::MaintenanceSchedule::idle_secs",
+    "allocation_maintenance_rules::MaintenanceSchedule::lanes",
+    "allocation_maintenance_rules::allocation_maintenance_event",
+    "allocation_maintenance_rules::allocation_maintenance_schedule",
+    "allocation_maintenance_rules::allocation_maintenance_warning",
+]
