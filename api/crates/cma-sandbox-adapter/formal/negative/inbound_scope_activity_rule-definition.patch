@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_inbound_policy_spec.rs
++++ b/src/hosted/acp_inbound_policy_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn inbound_scope_activity_rule(activity: bool, owns_prompt: bool, result: bool) -> bool {
+-    result <==> activity && !owns_prompt
++    result ==> activity && !owns_prompt
+ }

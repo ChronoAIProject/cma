@@ -138,8 +138,6 @@ pub fn permission_entry_bytes(
 ) -> Option<usize> {
     #[cfg(verus_keep_ghost)]
     ::vstd::prelude::proof! {
-        permission_option_prefix_monotonic(options@, 0, options@.len());
-        assert(permission_option_prefix(options@, 0) == 0);
         assert(options@.len() as int * slot as int >= 0) by (nonlinear_arith);
     }
     let mut total = entry.checked_add(128)?
@@ -149,22 +147,17 @@ pub fn permission_entry_bytes(
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant index <= options@.len(),
-            total as int == permission_entry_base_view(entry, id, call, slot, options@.len())
-                + permission_option_prefix(options@, index as nat),
+            total as int + permission_option_suffix(options@, index as nat) as int
+                == permission_entry_base_view(entry, id, call, slot, options@.len())
+                    + permission_option_suffix(options@, 0) as int,
         decreases options@.len() - index,
     ))]
     while index < options.len() {
         let next = total.checked_add(options[index]);
         #[cfg(verus_keep_ghost)]
         ::vstd::prelude::proof! {
-            assert(permission_option_prefix(options@, (index + 1) as nat)
-                == permission_option_prefix(options@, index as nat) + options@[index as int]);
-            if next is None {
-                assert(permission_option_prefix(options@, options@.len())
-                    >= permission_option_prefix(options@, (index + 1) as nat)) by {
-                    permission_option_prefix_monotonic(options@, (index + 1) as nat, options@.len());
-                }
-            }
+            assert(permission_option_suffix(options@, index as nat)
+                == options@[index as int] as nat + permission_option_suffix(options@, (index + 1) as nat));
         }
         total = next?;
         index += 1;

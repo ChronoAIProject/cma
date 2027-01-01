@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_inbound_policy.rs
++++ b/src/hosted/acp_inbound_policy.rs
+@@ -50,3 +50,3 @@
+ pub fn inbound_scope_activity(activity: bool, owns_prompt: bool) -> bool {
+-    activity && !owns_prompt
++    activity
+ }

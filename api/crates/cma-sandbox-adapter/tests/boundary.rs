@@ -1334,3 +1334,9 @@ mod native_http_exchange;
 
 #[path = "boundary/hosted_conversation_transport.rs"]
 mod hosted_conversation_transport;
+
+#[path = "boundary/acp_inbound_policy.rs"]
+mod acp_inbound_policy;
+
+#[path = "boundary/acp_ingress_policy.rs"]
+mod acp_ingress_policy;

@@ -26,10 +26,8 @@ fn isolated_accounted_json_deallocation_contract() {
     let (frame, pause) = probe.pause_deallocation_containing(
         deallocation::arc_allocation_bytes::<IngressReservation>(),
         || pools.decode(br#"{"result":"synthetic result"}"#).unwrap(),
-        |frame| match &frame.storage {
-            Storage::Accounted(owner) => &*owner._storage as *const IngressReservation as usize,
-            _ => panic!("expected accounted JSON"),
-        },
+        |frame| &**frame.0.accounted_reservation().expect("expected accounted JSON")
+            as *const IngressReservation as usize,
     );
     let result = frame.clone().into_result();
     drop(frame);

@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_ingress_policy_spec.rs
++++ b/src/hosted/acp_ingress_policy_spec.rs
+@@ -26,3 +26,3 @@
+     match result {
+-        Some(total) => total as int == 3 * bytes as int + 1024,
++        Some(total) => total as int <= 3 * bytes as int + 1024,
+         None => 3 * bytes as int + 1024 > usize::MAX as int,

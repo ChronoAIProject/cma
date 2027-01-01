@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_ingress_policy_spec.rs
++++ b/src/hosted/acp_ingress_policy_spec.rs
+@@ -41,3 +41,3 @@
+     let prefix = "cma-prompt-v1-".spec_bytes();
+-    allowed <==> bytes.len() == prefix.len() + 64
++    allowed ==> bytes.len() == prefix.len() + 64
+         && (forall |i: int| 0 <= i < prefix.len() ==> #[trigger] bytes[i] == prefix[i])

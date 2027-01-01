@@ -1,0 +1,56 @@
+verus! {
+
+pub open spec fn inbound_method_rule(method: Option<&str>, result: InboundMethod) -> bool {
+    result == match method {
+        None => InboundMethod::None,
+        Some(value) => if value@ == "cma/codex/credentials"@ { InboundMethod::Subscription }
+            else if value@ == "session/update"@ { InboundMethod::Update }
+            else if value@ == "session/request_permission"@ { InboundMethod::Permission }
+            else if value@ == "elicitation/create"@ { InboundMethod::SignIn }
+            else { InboundMethod::Unknown },
+    }
+}
+
+pub open spec fn inbound_response_rule(id_present: bool, method_present: bool, result: bool) -> bool {
+    result <==> id_present && !method_present
+}
+
+pub open spec fn inbound_terminal_rule(error_present: bool, stop_reason_present: Option<bool>, result: bool) -> bool {
+    result <==> error_present || stop_reason_present == Some(true)
+}
+
+pub open spec fn passive_terminal_rule(already_completed: bool, id_valid: Option<bool>, outcome: Option<bool>, result: bool) -> bool {
+    result <==> !already_completed && id_valid == Some(true) && outcome == Some(true)
+}
+
+pub open spec fn inbound_scope_activity_rule(activity: bool, owns_prompt: bool, result: bool) -> bool {
+    result <==> activity && !owns_prompt
+}
+
+pub open spec fn locator_identity_rule(actual: &str, expected: &str, result: bool) -> bool {
+    result <==> actual@ == expected@
+}
+
+pub open spec fn locator_scope_rule(version: u8, expected_version: u8, session: &str, expected_session: &str, result: bool) -> bool {
+    result <==> version == expected_version && session@ == expected_session@
+}
+
+pub open spec fn locator_allowed_rule(scope: bool, call_valid: Option<bool>, result: bool) -> bool {
+    result <==> scope && call_valid == Some(true)
+}
+
+pub open spec fn legacy_permission_preferences_rule(
+    decision: LegacyPermissionDecision, result: Option<(LegacyPermissionKind, LegacyPermissionKind)>,
+) -> bool {
+    result == match decision {
+        LegacyPermissionDecision::Allow => Some((LegacyPermissionKind::AllowOnce, LegacyPermissionKind::AllowAlways)),
+        LegacyPermissionDecision::Deny => Some((LegacyPermissionKind::RejectOnce, LegacyPermissionKind::RejectAlways)),
+        LegacyPermissionDecision::Abort => None,
+    }
+}
+
+pub open spec fn legacy_permission_answer_rule<T>(first: Option<&T>, second: Option<&T>, result: Option<&T>) -> bool {
+    result == if first is Some { first } else { second }
+}
+
+}

@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_inbound_policy.rs
++++ b/src/hosted/acp_inbound_policy.rs
+@@ -21,3 +21,3 @@
+     if method == "cma/codex/credentials" {
+-        InboundMethod::Subscription
++        InboundMethod::Unknown
+     } else if method == "session/update" {

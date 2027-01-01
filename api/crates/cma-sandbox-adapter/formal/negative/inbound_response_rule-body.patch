@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_inbound_policy.rs
++++ b/src/hosted/acp_inbound_policy.rs
+@@ -35,3 +35,3 @@
+ pub fn inbound_response(id_present: bool, method_present: bool) -> bool {
+-    id_present && !method_present
++    id_present
+ }

@@ -5,6 +5,13 @@ use crate::ingress_budget::diagnostic::text;
 use crate::ingress_budget::AdmittedSocket;
 use crate::ingress_budget::{IngressWorkScope, SharedOwned};
 use crate::{RuntimeOutputReceipt, RuntimeOutputSource};
+use cma_sandbox_adapter::hosted_acp_ingress as ingress_owner;
+use cma_sandbox_adapter::hosted_acp_ingress_policy::{
+    ingress_control_size_allowed, ingress_terminal_allowed, ingress_update_route,
+    positive_attachment_count, terminal_diagnostic_size, UpdateRoute,
+};
+use cma_sandbox_adapter::hosted_acp_typed_policy::{typed_layout_mul, typed_peak};
+pub(in crate::hosted) use ingress_owner::valid_prompt_id;
 
 #[path = "acp_ingress_typed_caller.rs"]
 pub(in crate::hosted) mod typed;
@@ -30,7 +37,7 @@ impl crate::ingress_budget::IngressOwnershipPolicy {
         consumer_transformation: crate::ingress_budget::AllocationPlan,
     ) -> crate::Result<crate::ingress_budget::ClassBounds> {
         use crate::ingress_budget::{AllocationPlan, ClassBounds};
-        if maximum_attachments == 0 {
+        if !positive_attachment_count(maximum_attachments) {
             return Err(crate::AdapterError::Rejected(text(
                 "attachment limit must be positive",
             )));
@@ -57,7 +64,7 @@ impl crate::ingress_budget::IngressOwnershipPolicy {
             ],
         )?
         .requested_bytes();
-        let all = attachment.checked_mul(maximum_attachments).ok_or_else(|| {
+        let all = typed_layout_mul(attachment, maximum_attachments).ok_or_else(|| {
             crate::AdapterError::Rejected(text("attachment control layout overflow"))
         })?;
         ClassBounds::new(
@@ -68,18 +75,12 @@ impl crate::ingress_budget::IngressOwnershipPolicy {
             )?,
             AllocationPlan::new(
                 "largest complete transformation",
-                &[typed::maximum_working_bytes()?.max(consumer_transformation.requested_bytes())],
+                &[typed_peak(typed::maximum_working_bytes()?, consumer_transformation.requested_bytes())],
             )?,
         )?
         .with_process_storage(components::storage_plan()?)?
         .with_attachment_limit(maximum_attachments)
     }
-}
-
-pub(in crate::hosted) fn valid_prompt_id(value: &str) -> bool {
-    value.strip_prefix("cma-prompt-v1-").is_some_and(|digest| {
-        digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
-    })
 }
 
 impl super::Bridge {
@@ -138,11 +139,10 @@ impl super::Bridge {
         frame: &serde_json::Value,
         class: crate::ingress_budget::IngressClass,
     ) -> crate::Result<()> {
-        let mut length = EncodedLength(0);
-        serde_json::to_writer(&mut length, frame).map_err(|_| {
+        let length = ingress_owner::wire_length(frame).map_err(|_| {
             crate::AdapterError::Rejected(text("ACP frame exceeds its encoding bound"))
         })?;
-        if class == crate::ingress_budget::IngressClass::Control && length.0 > 4096 {
+        if !ingress_control_size_allowed(class == crate::ingress_budget::IngressClass::Control, length) {
             return Err(crate::AdapterError::Rejected(text(
                 "control reply exceeds its supported layout",
             )));
@@ -156,7 +156,7 @@ impl super::Bridge {
                 crate::ingress_budget::AllocationPlan::new(
                     "conversation serialization",
                     &[
-                        length.0 + 1,
+                        length + 1,
                         crate::ingress_budget::sizing::shared_owner_bytes::<Message>(),
                     ],
                 )?,
@@ -164,7 +164,7 @@ impl super::Bridge {
         let scope = IngressWorkScope::new(storage);
         scope
             .run_io(async {
-                let mut bytes = Vec::with_capacity(length.0 + 1);
+                let mut bytes = Vec::with_capacity(length + 1);
                 bytes.push(super::LANE_CONVERSATION);
                 serde_json::to_writer(&mut bytes, frame).map_err(|_| {
                     crate::AdapterError::Rejected(text("ACP frame could not be encoded"))
@@ -208,16 +208,14 @@ impl super::Bridge {
         let Some(policy) = &self.ingress else {
             return Ok(None);
         };
-        if frame.get("method").is_some() || frame.get("id").is_none() {
+        if !ingress_terminal_allowed(true, frame.get("method").is_some(), frame.get("id").is_some()) {
             return Ok(None);
         }
         // Terminal classification can substitute fixed diagnostics (each below
         // 512 bytes). Embedded credit JSON uses an unescape vector whose old
         // and new capacities can coexist, independently of the typed decoder.
         let embedded = typed::Shape::inspect(frame)?.string_bytes;
-        let working = embedded
-            .checked_mul(3)
-            .and_then(|n| n.checked_add(1024))
+        let working = terminal_diagnostic_size(embedded)
             .ok_or_else(|| {
                 crate::AdapterError::Rejected(text("terminal diagnostic layout overflow"))
             })?;
@@ -273,15 +271,10 @@ impl super::Bridge {
         let Some(policy) = &self.ingress else {
             return Ok(None);
         };
-        if frame.get("method").and_then(serde_json::Value::as_str)
-            == Some("session/request_permission")
-        {
-            return self.prepare_permission(frame, policy);
-        }
-        if observed
-            || frame.get("method").and_then(serde_json::Value::as_str) != Some("session/update")
-        {
-            return Ok(None);
+        match ingress_update_route(true, frame.get("method").and_then(serde_json::Value::as_str), observed) {
+            UpdateRoute::Permission => return self.prepare_permission(frame, policy),
+            UpdateRoute::Skip => return Ok(None),
+            UpdateRoute::Session => {}
         }
         let Some(update) = frame.get("params").and_then(|params| params.get("update")) else {
             return Ok(None);
@@ -298,21 +291,6 @@ impl super::Bridge {
     }
 }
 
-struct EncodedLength(usize);
-
-impl std::io::Write for EncodedLength {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0 = self
-            .0
-            .checked_add(bytes.len())
-            .filter(|n| *n <= super::MAX_FRAME_BYTES)
-            .ok_or_else(|| std::io::Error::other("conversation encoding exceeds its bound"))?;
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
 #[cfg(test)]
 use futures_util::{Sink, Stream};
 #[cfg(test)]

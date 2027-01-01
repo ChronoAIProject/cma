@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_ingress_policy_spec.rs
++++ b/src/hosted/acp_ingress_policy_spec.rs
+@@ -19,3 +19,3 @@
+     match result {
+-        Some(total) => total as int == previous as int + bytes as int && total <= maximum,
++        Some(total) => total as int <= previous as int + bytes as int && total <= maximum,
+         None => previous as int + bytes as int > maximum as int,

@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_inbound_policy_spec.rs
++++ b/src/hosted/acp_inbound_policy_spec.rs
+@@ -52,3 +52,3 @@
+ pub open spec fn legacy_permission_answer_rule<T>(first: Option<&T>, second: Option<&T>, result: Option<&T>) -> bool {
+-    result == if first is Some { first } else { second }
++    result is None || result == if first is Some { first } else { second }
+ }

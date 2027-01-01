@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_ingress_policy.rs
++++ b/src/hosted/acp_ingress_policy.rs
+@@ -47,3 +47,3 @@
+ pub fn terminal_diagnostic_size(bytes: usize) -> Option<usize> {
+-    bytes.checked_mul(3)?.checked_add(1024)
++    bytes.checked_add(1024)
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_inbound_policy_spec.rs
++++ b/src/hosted/acp_inbound_policy_spec.rs
+@@ -30,3 +30,3 @@
+ pub open spec fn locator_identity_rule(actual: &str, expected: &str, result: bool) -> bool {
+-    result <==> actual@ == expected@
++    result ==> actual@ == expected@
+ }

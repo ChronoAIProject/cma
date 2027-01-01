@@ -2,9 +2,6 @@
 
 use crate::ingress_budget::diagnostic::text;
 use std::{
-    borrow::Borrow,
-    fmt,
-    ops::Deref,
     sync::{Arc, OnceLock},
 };
 
@@ -13,7 +10,10 @@ use serde_json::Value;
 use tokio::sync::Semaphore;
 
 use super::output_json_budget;
-use cma_sandbox_adapter::hosted_retained_json_policy::{retained_json_nodes, retained_json_payload_allowed, retained_json_scratch, retained_json_shareable, retained_json_string, retained_json_tree};
+use cma_sandbox_adapter::hosted_retained_json as owner;
+use cma_sandbox_adapter::hosted_retained_json_policy::{retained_json_nodes, retained_json_payload_allowed, retained_json_scratch, retained_json_string};
+#[cfg(test)]
+use cma_sandbox_adapter::hosted_retained_json_policy::retained_json_tree;
 use crate::AdapterError;
 
 const TREE_BYTES: usize = 32 * 1024 * 1024;
@@ -81,56 +81,43 @@ impl JsonPools {
     }
 
     pub(super) fn admit(&self, payload: &[u8]) -> crate::Result<JsonAdmission> {
-        if !retained_json_payload_allowed(payload.len()) {
-            return Err(output_json_budget::adapter_error(output_json_budget::Refusal::Bytes));
-        }
-        // The borrowed preflight may allocate an unescape scratch Vec. Reserve
-        // its complete allowance before running even that first parse.
-        let scratch = acquire(
-            &self.scratch,
-            self.scratch_aggregate.as_ref(),
-            scratch_allowance(payload.len())?,
-        )?;
-        let shape = output_json_budget::inspect(payload).map_err(output_json_budget::adapter_error)?;
-        let tree = acquire(
-            &self.trees,
-            self.aggregate.as_ref(),
-            tree_allowance(payload.len(), shape.nodes)?,
-        )?;
-        Ok(JsonAdmission {
-            tree,
-            _scratch: scratch,
-        })
+        owner::admit::<AdmissionPort>(payload, &self.scratch, self.scratch_aggregate.as_ref(),
+            &self.trees, self.aggregate.as_ref())
     }
 
     pub(super) fn decode(&self, payload: &[u8]) -> crate::Result<JsonFrame> {
         let admission = self.admit(payload)?;
-        let value = serde_json::from_slice(payload)
-            .map_err(|_| output_json_budget::adapter_error(output_json_budget::Refusal::InvalidJson))?;
-        Ok(JsonFrame {
-            storage: Storage::Accounted(JsonOwner {
-                value: Arc::new(value),
-                _storage: SharedCustody::new(admission.tree),
-            }),
-            result: false,
-            prepared_update: None,
-            prepared_terminal: None,
-            delivery_storage: None,
-        })
+        let value = owner::decode(payload).map_err(output_json_budget::adapter_error)?;
+        Ok(JsonFrame(owner::JsonFrame::accounted(value, || SharedCustody::new(admission.tree))))
     }
 }
 
-pub(super) struct JsonAdmission {
-    tree: IngressReservation,
-    _scratch: IngressReservation,
+type JsonAdmission = owner::JsonAdmission<IngressReservation>;
+
+struct AdmissionPort;
+impl owner::JsonAdmissionPort for AdmissionPort {
+    type Budget = IngressBudget;
+    type Reservation = IngressReservation;
+    type Error = AdapterError;
+
+    fn reserve(pool: &Arc<Semaphore>, aggregate: Option<&IngressBudget>, bytes: usize) -> crate::Result<IngressReservation> {
+        acquire(pool, aggregate, bytes)
+    }
+
+    fn capacity() -> AdapterError { capacity() }
+    fn refusal(refusal: output_json_budget::Refusal) -> AdapterError {
+        output_json_budget::adapter_error(refusal)
+    }
 }
 
 // formal: core — Use the checked original scratch size before admission. | hosted_retained_json_policy::retained_json_scratch
+#[cfg(test)]
 fn scratch_allowance(bytes: usize) -> crate::Result<usize> {
     retained_json_scratch(bytes).ok_or_else(capacity)
 }
 
 // formal: core — Use the checked original retained tree size before admission. | hosted_retained_json_policy::retained_json_tree
+#[cfg(test)]
 fn tree_allowance(bytes: usize, nodes: usize) -> crate::Result<usize> {
     retained_json_tree(bytes, nodes).ok_or_else(capacity)
 }
@@ -147,29 +134,24 @@ fn capacity() -> AdapterError {
     AdapterError::AtCapacity(text("retained JSON storage capacity exhausted"))
 }
 
-#[derive(Clone)]
-struct JsonOwner {
-    // Each clone holds both private owners. Field order deallocates the final
-    // tree Arc (including its header) before releasing the last reservation.
-    value: Arc<Value>,
-    _storage: SharedCustody<IngressReservation>,
-}
+type OwnedJson = owner::JsonFrame<
+    SharedCustody<IngressReservation>,
+    crate::ingress_budget::SharedOwned<Value>,
+    super::acp::ingress::PreparedUpdate,
+    crate::RuntimeOutputUpdate,
+    crate::ingress_budget::IngressWorkScope,
+>;
 
-#[derive(Clone)]
-enum Storage {
-    Legacy(Value),
-    Accounted(JsonOwner),
-    Admitted(crate::ingress_budget::SharedOwned<Value>),
-}
+#[repr(transparent)]
+#[derive(Clone, Debug)]
+pub(super) struct JsonFrame(OwnedJson);
 
-/// The value is immutable and cannot be extracted separately from its owner.
-#[derive(Clone)]
-pub(super) struct JsonFrame {
-    storage: Storage,
-    result: bool,
-    prepared_update: Option<super::acp::ingress::PreparedUpdate>,
-    prepared_terminal: Option<crate::RuntimeOutputUpdate>,
-    delivery_storage: Option<crate::ingress_budget::IngressWorkScope>,
+impl std::ops::Deref for JsonFrame {
+    type Target = Value;
+    fn deref(&self) -> &Value { &self.0 }
+}
+impl std::borrow::Borrow<Value> for JsonFrame {
+    fn borrow(&self) -> &Value { self }
 }
 
 impl JsonFrame {
@@ -230,110 +212,40 @@ impl JsonFrame {
     }
 
     pub(super) fn admitted(value: crate::ingress_budget::SharedOwned<Value>) -> Self {
-        Self {
-            storage: Storage::Admitted(value),
-            ..Self::legacy(Value::Null)
-        }
+        Self(owner::JsonFrame::admitted(value))
     }
 
     pub(super) fn legacy(value: Value) -> Self {
-        Self {
-            storage: Storage::Legacy(value),
-            result: false,
-            prepared_update: None,
-            prepared_terminal: None,
-            delivery_storage: None,
-        }
+        Self(owner::JsonFrame::legacy(value))
     }
 
-    pub(super) fn with_prepared_update(
-        mut self,
-        update: Option<super::acp::ingress::PreparedUpdate>,
-    ) -> Self {
-        self.prepared_update = update;
-        self
+    pub(super) fn with_prepared_update(self, update: Option<super::acp::ingress::PreparedUpdate>) -> Self {
+        Self(self.0.with_prepared_update(update))
     }
 
     pub(super) fn prepared_update(&self) -> Option<super::acp::ingress::PreparedUpdate> {
-        self.prepared_update.clone()
+        self.0.prepared_update()
     }
 
-    pub(super) fn with_prepared_terminal(
-        mut self,
-        terminal: Option<crate::RuntimeOutputUpdate>,
-    ) -> Self {
-        self.prepared_terminal = terminal;
-        self
+    pub(super) fn with_prepared_terminal(self, terminal: Option<crate::RuntimeOutputUpdate>) -> Self {
+        Self(self.0.with_prepared_terminal(terminal))
     }
 
     pub(super) fn prepared_terminal(&self) -> Option<crate::RuntimeOutputUpdate> {
-        self.prepared_terminal.clone()
+        self.0.prepared_terminal()
     }
 
-    pub(super) fn with_delivery_storage(
-        mut self,
-        storage: crate::ingress_budget::IngressWorkScope,
-    ) -> Self {
-        self.delivery_storage = Some(storage);
-        self
+    pub(super) fn with_delivery_storage(self, storage: crate::ingress_budget::IngressWorkScope) -> Self {
+        Self(self.0.with_delivery_storage(storage))
     }
 
     pub(super) fn delivery_storage(&self) -> Option<&crate::ingress_budget::IngressWorkScope> {
-        self.delivery_storage.as_ref()
+        self.0.delivery_storage()
     }
 
-    /// Share only admitted storage; legacy values must not be deep-cloned here.
-    pub(super) fn shared(&self) -> Option<Self> {
-        if retained_json_shareable(matches!(&self.storage, Storage::Legacy(_))) {
-            Some(self.clone())
-        } else {
-            None
-        }
-    }
+    pub(super) fn shared(&self) -> Option<Self> { self.0.shared().map(Self) }
 
-    pub(super) fn into_result(self) -> Self {
-        match self.storage {
-            Storage::Legacy(value) => {
-                Self::legacy(value.get("result").cloned().unwrap_or(Value::Null))
-            }
-            storage => Self {
-                storage,
-                result: true,
-                prepared_update: self.prepared_update,
-                prepared_terminal: self.prepared_terminal,
-                delivery_storage: self.delivery_storage,
-            },
-        }
-    }
-}
-
-impl Deref for JsonFrame {
-    type Target = Value;
-
-    fn deref(&self) -> &Value {
-        let value = match &self.storage {
-            Storage::Legacy(value) => value,
-            Storage::Accounted(owner) => &owner.value,
-            Storage::Admitted(owner) => owner,
-        };
-        if self.result {
-            value.get("result").unwrap_or(&Value::Null)
-        } else {
-            value
-        }
-    }
-}
-
-impl Borrow<Value> for JsonFrame {
-    fn borrow(&self) -> &Value {
-        self
-    }
-}
-
-impl fmt::Debug for JsonFrame {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.deref().fmt(formatter)
-    }
+    pub(super) fn into_result(self) -> Self { Self(self.0.into_result()) }
 }
 
 #[cfg(test)]

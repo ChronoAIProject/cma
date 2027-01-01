@@ -2,8 +2,10 @@
 
 #[path = "acp_port.rs"]
 mod acp;
+#[path = "acp_context_refresh_caller.rs"]
 mod acp_context_refresh;
 mod acp_correlation {
+    #[cfg(test)]
     pub(super) use cma_runtime_wire::hosted::acp_inbound::valid_call;
     pub(super) use cma_sandbox_adapter::acp_correlation::{permission_call, valid_call_with_policy};
 
@@ -16,6 +18,7 @@ mod acp_credit_diagnostic_tests;
 mod acp_credit_failure_tests;
 #[path = "acp_port_handshake.rs"]
 mod acp_handshake;
+#[path = "acp_inbound_caller.rs"]
 mod acp_inbound;
 #[path = "observation_bridge.rs"]
 mod acp_observations;
@@ -139,6 +142,7 @@ pub(crate) use provider_transport::NativeHttpObservation;
 mod released_selection_tests;
 #[path = "reply_bridge.rs"]
 mod reply;
+#[path = "retained_json_caller.rs"]
 mod retained_json;
 #[path = "runtime_decode_bridge.rs"]
 mod runtime_decode;

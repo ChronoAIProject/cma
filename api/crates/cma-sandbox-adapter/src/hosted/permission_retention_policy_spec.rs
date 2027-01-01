@@ -63,25 +63,13 @@ pub open spec fn permission_entry_base_view(entry: usize, id: usize, call: usize
     entry as int + 128 + id as int + call as int + count as int * slot as int
 }
 
-pub open spec fn permission_option_prefix(options: Seq<usize>, count: nat) -> int
-    decreases count,
+pub open spec fn permission_option_suffix(options: Seq<usize>, index: nat) -> nat
+    decreases (options.len() - index) as nat,
 {
-    if count == 0 {
+    if index >= options.len() {
         0
     } else {
-        permission_option_prefix(options, (count - 1) as nat) + options[count as int - 1]
-    }
-}
-
-pub proof fn permission_option_prefix_monotonic(options: Seq<usize>, from: nat, to: nat)
-    requires from <= to <= options.len(),
-    ensures permission_option_prefix(options, from) <= permission_option_prefix(options, to),
-    decreases to - from,
-{
-    if from < to {
-        permission_option_prefix_monotonic(options, from, (to - 1) as nat);
-        assert(permission_option_prefix(options, to)
-            == permission_option_prefix(options, (to - 1) as nat) + options[to as int - 1]);
+        options[index as int] as nat + permission_option_suffix(options, index + 1)
     }
 }
 
@@ -94,7 +82,7 @@ pub open spec fn permission_entry_bytes_rule(
     total: Option<usize>,
 ) -> bool {
     let size = permission_entry_base_view(entry, id, call, slot, options.len())
-        + permission_option_prefix(options, options.len());
+        + permission_option_suffix(options, 0) as int;
     match total {
         Some(bytes) => bytes as int == size,
         None => size > usize::MAX as int,

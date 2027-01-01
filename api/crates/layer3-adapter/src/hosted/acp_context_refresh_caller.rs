@@ -4,55 +4,15 @@ use std::sync::atomic::Ordering;
 
 use super::acp::{Bridge, CALL_DEADLINE};
 use cma_sandbox_adapter::hosted_context_goal_policy::{
-    context_busy_observations, context_loaded_session_matches, context_local_ready, context_pending_prompt,
-    context_readiness, context_receipt_allowed, context_refresh_admitted, context_refresh_identity_valid,
-    context_remote_probe_allowed, ContextReadiness,
+    context_busy_observations, context_local_ready, context_pending_prompt,
+    context_readiness, context_receipt_allowed,
+    ContextReadiness,
 };
 use crate::{AdapterError, PermissionLevel, ReasoningEffort};
 
-#[derive(serde::Serialize)]
-#[serde(untagged, rename_all_fields = "camelCase")]
-pub(super) enum ContextRequest<'a> {
-    Close {
-        session_id: &'a str,
-    },
-    Load {
-        session_id: &'a str,
-        cwd: &'a str,
-        mcp_servers: &'a serde_json::Value,
-    },
-}
-
-#[path = "acp_context_refresh_mode_caller.rs"]
-mod mode;
-
-use cma_sandbox_adapter::hosted_context_refresh_mode::RefreshRequest;
-
-impl Bridge {
-    // formal: blocked — Issue a readiness receipt from the current session and observed goal. | Tokio lock and runtime status driver | Apply context_readiness before any optional transport inspection. | hosted::acp::tests::context_refresh_tests::managed_context_unknown_or_native_goal_never_writes_or_closes_the_thread
-    pub(super) async fn context_readiness_receipt(
-        &self,
-        sequence: u64,
-        transport: bool,
-    ) -> Option<String> {
-        let session = self.session().await.ok()?;
-        let busy = if sequence == 0 { None } else { Some(self.context_busy().await) };
-        if !context_receipt_allowed(sequence, busy) {
-            return None;
-        }
-        let binding = self.context_refresh.as_ref()?;
-        let observed = self
-            .context_goal
-            .lock()
-            .await
-            .as_ref()
-            .map(|goal| goal.is_safe_for(&session));
-        match context_readiness(observed, transport) {
-            ContextReadiness::Confirmed => {}
-            ContextReadiness::InspectTransport => binding.transport_goal_absent(&session).await.ok()?,
-            ContextReadiness::Refuse => return None,
-        }
-        binding.readiness_receipt(&session, sequence).await.ok()
+pub(super) use cma_sandbox_adapter::hosted_acp_context_refresh::ContextRequest;
+use cma_sandbox_adapter::hosted_acp_context_refresh::{self as owner, RefreshIo, RefreshRefusal};
+iness_receipt(&session, sequence).await.ok()
     }
 
     /// Inspect only this attachment's local state. Receipt issuance and all
@@ -212,103 +172,57 @@ impl Bridge {
         >,
         M::Error: From<AdapterError>,
     {
-        let RefreshRequest {
-            session,
-            operation_sequence: _,
-            readiness_receipt: _,
-            guidance: _,
-            previous_guidance: _,
-            model,
-            effort,
-            permission,
-            working_directory,
-            service_origin,
-        } = request;
-        let busy = self.context_busy().await;
-        let safe = if busy {
-            None
-        } else {
-            self.context_goal.lock().await.as_ref().map(|goal| goal.is_safe_for(session))
-        };
-        if !context_refresh_admitted(busy, safe) {
-            return Err(AdapterError::OperationIdentityConflict(text(
-                "conversation must settle before managed context refresh",
-            ))
-            .into());
+        owner::refresh(self, request, mode).await
+    }
+}
+
+impl RefreshIo for Bridge {
+    type Binding = super::managed_context::HostedContextRefresh;
+    type Transport = super::managed_context::transport::ToolTransport;
+    type Frame = super::retained_json::JsonFrame;
+    type Error = AdapterError;
+
+    async fn busy(&self) -> bool { self.context_busy().await }
+
+    async fn safe_goal(&self, session: &str) -> Option<bool> {
+        self.context_goal.lock().await.as_ref().map(|goal| goal.is_safe_for(session))
+    }
+
+    async fn goal_absent(&self) -> bool { self.context_goal.lock().await.is_none() }
+
+    fn binding(&self) -> Option<&Self::Binding> { self.context_refresh.as_ref() }
+    fn cwd(binding: &Self::Binding) -> &str { binding.cwd() }
+
+    fn tools(&self, binding: &Self::Binding, transport: Option<&Self::Transport>) -> crate::Result<Self::Frame> {
+        binding.tools_frame_for_transport(transport, self.ingress.as_ref())
+    }
+
+    async fn close(&self, request: &ContextRequest<'_>) -> crate::Result<()> {
+        self.call_prepared("session/close", request, CALL_DEADLINE).await.map(|_| ())
+    }
+
+    async fn load(&self, request: &ContextRequest<'_>) -> crate::Result<Self::Frame> {
+        self.load_retained_prepared(request).await
+    }
+
+    async fn settings(&self, session: &str, model: &str, effort: ReasoningEffort, permission: PermissionLevel)
+        -> crate::Result<()> {
+        self.configure_settings(session, model, effort, permission, None).await
+    }
+
+    async fn active_session_matches(&self, session: &str) -> crate::Result<bool> {
+        self.matches_active_session(session).await
+    }
+
+    fn refusal(reason: RefreshRefusal) -> AdapterError {
+        match reason {
+            RefreshRefusal::Busy => AdapterError::OperationIdentityConflict(text("conversation must settle before managed context refresh")),
+            RefreshRefusal::MissingWriter => AdapterError::Unsupported(text("runtime has no retained context writer")),
+            RefreshRefusal::InvalidIdentity => AdapterError::Unsupported(text("retained context identity is invalid")),
+            RefreshRefusal::ReloadBusy => AdapterError::OperationIdentityConflict(text("conversation became busy before managed context reload")),
+            RefreshRefusal::LoadedDifferentSession => AdapterError::Rejected(text("managed refresh loaded another conversation")),
+            RefreshRefusal::ActiveSessionChanged => AdapterError::Rejected(text("managed refresh changed conversation identity")),
+            RefreshRefusal::Unconfirmed => AdapterError::Unavailable(text("managed context refresh is not confirmed")),
         }
-        let binding = self.context_refresh.as_ref().ok_or_else(|| {
-            AdapterError::Unsupported(text("runtime has no retained context writer"))
-        })?;
-        let cwd = working_directory.unwrap_or_else(|| binding.cwd());
-        if !context_refresh_identity_valid(cwd.as_bytes(), model.len()) {
-            return Err(
-                AdapterError::Unsupported(text("retained context identity is invalid")).into(),
-            );
-        }
-        let transport = mode.prepare(binding, &request).await?;
-        let service = service_origin.is_some();
-        let goal_absent = if service { Some(self.context_goal.lock().await.is_none()) } else { None };
-        if context_remote_probe_allowed(service, goal_absent) {
-            mode.goal_absent(binding, session).await?;
-        }
-        let tools = binding.tools_frame_for_transport(transport.as_ref(), self.ingress.as_ref())?;
-        mode.append(binding, &request).await?;
-        // The native app-server retains MCP configuration for a live thread.
-        // Unsubscribe first, then load its persisted ID. This neither stops the
-        // sandbox process nor creates a new conversation or home.
-        let refreshed = async {
-            let busy = self.context_busy().await;
-            let safe = if busy {
-                None
-            } else {
-                self.context_goal.lock().await.as_ref().map(|goal| goal.is_safe_for(session))
-            };
-            if !context_refresh_admitted(busy, safe) {
-                return Err(AdapterError::OperationIdentityConflict(text(
-                    "conversation became busy before managed context reload",
-                ))
-                .into());
-            }
-            self.call_prepared(
-                "session/close",
-                &ContextRequest::Close {
-                    session_id: session,
-                },
-                CALL_DEADLINE,
-            )
-            .await?;
-            let loaded = self
-                .load_retained_prepared(&ContextRequest::Load {
-                    session_id: session,
-                    cwd,
-                    mcp_servers: &tools,
-                })
-                .await?;
-            if !context_loaded_session_matches(
-                session, loaded.get("sessionId").and_then(serde_json::Value::as_str)
-            ) {
-                return Err(AdapterError::Rejected(text(
-                    "managed refresh loaded another conversation",
-                ))
-                .into());
-            }
-            self.configure_settings(session, model, effort, permission, None)
-                .await?;
-            if !self.matches_active_session(session).await? {
-                return Err(AdapterError::Rejected(text(
-                    "managed refresh changed conversation identity",
-                ))
-                .into());
-            }
-            if let Some(transport) = &transport {
-                mode.confirm(binding, transport, &request).await?;
-            }
-            Ok(())
-        }
-        .await;
-        refreshed.map_err(|_error: M::Error| {
-            // Native MCP failures can echo descriptors carrying credentials.
-            AdapterError::Unavailable(text("managed context refresh is not confirmed")).into()
-        })
     }
 }

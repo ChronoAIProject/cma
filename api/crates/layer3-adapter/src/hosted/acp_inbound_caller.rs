@@ -2,14 +2,16 @@ use crate::ingress_budget::diagnostic::text;
 pub(super) use cma_runtime_wire::hosted::acp_inbound::permission_id;
 
 use super::acp::{Blocked, Bridge};
-use super::acp_correlation::{valid_call, valid_call_with_policy};
+use super::acp_correlation::valid_call_with_policy;
 use super::update_relay::UpdateRelay;
 use crate::{
-    ConversationUpdate, PermissionDecision, PermissionOption, PermissionOptionKind, SessionUpdate,
+    ConversationUpdate, SessionUpdate,
 };
 
 pub(super) use cma_runtime_wire::hosted::acp_inbound::permission_locator;
-use cma_runtime_wire::hosted::acp_inbound::{HostedPermissionLocator, PERMISSION_LOCATOR_VERSION};
+use cma_sandbox_adapter::hosted_acp_inbound as inbound;
+use cma_sandbox_adapter::hosted_acp_inbound_policy::{inbound_scope_activity, passive_terminal, InboundMethod};
+pub(crate) use inbound::outcome_for;
 
 impl Bridge {
     pub(super) async fn receive(&self, payload: &[u8], updates: &UpdateRelay) -> crate::Result<()> {
@@ -56,71 +58,68 @@ impl Bridge {
         observation: Option<crate::RuntimeOutputUpdate>,
         typed: Option<super::acp::ingress::PreparedUpdate>,
     ) -> crate::Result<()> {
-        if let Some(id) = frame.get("id") {
-            if frame.get("method").is_none() {
-                let waiting = match id.as_str() {
-                    Some(id) => self.pending.lock().await.remove(id),
-                    None => None,
-                };
-                if let Some(waiting) = waiting {
-                    if waiting.prompt {
-                        let terminal = self.terminal_update(&frame)?;
-                        if let Some(id) = id.as_str() {
-                            self.mark_prompt_completed(id).await;
-                        }
-                        updates.send(terminal).await;
+        if let Some(id) = inbound::response_id(&frame) {
+            let waiting = match id.as_str() {
+                Some(id) => self.pending.lock().await.remove(id),
+                None => None,
+            };
+            if let Some(waiting) = waiting {
+                if waiting.prompt {
+                    let terminal = self.terminal_update(&frame)?;
+                    if let Some(id) = id.as_str() {
+                        self.mark_prompt_completed(id).await;
                     }
-                    let _ = waiting.answer.send(frame);
-                    return Ok(());
+                    updates.send(terminal).await;
                 }
-                if let Some(id) = id.as_str() {
-                    if self.recover_prompt_result(id, &frame, updates).await? {
-                        self.orphaned_prompt_response
-                            .store(false, std::sync::atomic::Ordering::SeqCst);
-                        self.answered.lock().await.clear();
-                        return Ok(());
-                    }
-                    let already_completed = self.prompt_was_completed(id).await;
-                    if !already_completed {
-                        // The response ID is the native authority. A passive
-                        // attachment may have no local waiter, but it must
-                        // still carry a valid terminal identity to the durable
-                        // recorder before it can ACK the retained frame.
-                        if super::acp::ingress::valid_prompt_id(id) && is_prompt_outcome(&frame) {
-                            let terminal = self.terminal_update(&frame)?;
-                            self.mark_prompt_completed(id).await;
-                            self.orphaned_prompt_response
-                                .store(false, std::sync::atomic::Ordering::SeqCst);
-                            updates.send(terminal).await;
-                            return Ok(());
-                        }
-                    }
-                }
-                if id.as_i64().is_some()
-                    && self
-                        .orphaned_prompt_response
-                        .swap(false, std::sync::atomic::Ordering::SeqCst)
-                {
-                    // A restored permission has no native terminal identity
-                    // on this legacy numeric path. Consume the compatibility
-                    // marker, but never let an unrelated numeric response
-                    // close whichever turn happens to be active.
-                    self.answered.lock().await.clear();
-                }
+                let _ = waiting.answer.send(frame);
                 return Ok(());
             }
+            if let Some(id) = id.as_str() {
+                if self.recover_prompt_result(id, &frame, updates).await? {
+                    self.orphaned_prompt_response
+                        .store(false, std::sync::atomic::Ordering::SeqCst);
+                    self.answered.lock().await.clear();
+                    return Ok(());
+                }
+                let already_completed = self.prompt_was_completed(id).await;
+                // A passive attachment can deliver an exact durable terminal without a local waiter.
+                let valid = (!already_completed).then(|| super::acp::ingress::valid_prompt_id(id));
+                let outcome = (valid == Some(true)).then(|| inbound::is_prompt_outcome(&frame));
+                if passive_terminal(already_completed, valid, outcome) {
+                    let terminal = self.terminal_update(&frame)?;
+                    self.mark_prompt_completed(id).await;
+                    self.orphaned_prompt_response
+                        .store(false, std::sync::atomic::Ordering::SeqCst);
+                    updates.send(terminal).await;
+                    return Ok(());
+                }
+            }
+            if id.as_i64().is_some()
+                && self
+                    .orphaned_prompt_response
+                    .swap(false, std::sync::atomic::Ordering::SeqCst)
+            {
+                // A restored permission has no native terminal identity
+                // on this legacy numeric path. Consume the compatibility
+                // marker, but never let an unrelated numeric response
+                // close whichever turn happens to be active.
+                self.answered.lock().await.clear();
+            }
+            return Ok(());
         }
 
-        match frame.get("method").and_then(serde_json::Value::as_str) {
-            Some("cma/codex/credentials") => self.subscription_credential(&frame).await,
-            Some("session/update") => {
+        match inbound::method(&frame) {
+            InboundMethod::Subscription => self.subscription_credential(&frame).await,
+            InboundMethod::Update => {
                 self.session_update(&frame, updates, observation, typed)
                     .await?
             }
-            Some("session/request_permission") => self.blocked_on(&frame, updates).await?,
-            Some("elicitation/create") => self.sign_in(&frame, updates, sign_in).await?,
-            Some(method) => {
+            InboundMethod::Permission => self.blocked_on(&frame, updates).await?,
+            InboundMethod::SignIn => self.sign_in(&frame, updates, sign_in).await?,
+            InboundMethod::Unknown => {
                 if let Some(id) = frame.get("id") {
+                    let method = frame.get("method").and_then(serde_json::Value::as_str)
+                        .expect("classified unknown method");
                     tracing::info!(%method, "refusing ACP request not offered by this client");
                     self.control_reply(id, || {
                         serde_json::json!({
@@ -135,7 +134,7 @@ impl Bridge {
                     .await?;
                 }
             }
-            None => {}
+            InboundMethod::None => {}
         }
         Ok(())
     }
@@ -279,7 +278,7 @@ pub(super) fn scope_activity(update: ConversationUpdate, owns_prompt: bool) -> C
         update.turn_evidence(),
         Some(crate::TurnEvidence::Activity(_))
     );
-    if is_activity && !owns_prompt {
+    if inbound_scope_activity(is_activity, owns_prompt) {
         update.without_prompt_evidence()
     } else {
         update
@@ -291,34 +290,17 @@ pub(super) fn blocked_from_locator(
     locator: &crate::PermissionLocator,
     session: &str,
 ) -> crate::Result<Blocked> {
-    if permission_id(locator) != id {
-        return Err(crate::AdapterError::Rejected(text(
-            "permission locator does not belong to this request",
-        )));
-    }
-    let stored: HostedPermissionLocator = serde_json::from_str(locator.as_str())
-        .map_err(|_| crate::AdapterError::Rejected(text("permission locator is not readable")))?;
-    if stored.version != PERMISSION_LOCATOR_VERSION
-        || stored.session != session
-        || !valid_call(&stored.call)
-    {
-        return Err(crate::AdapterError::Rejected(text(
-            "permission locator belongs to another conversation or version",
-        )));
-    }
+    let restored = inbound::restore_locator(id, locator, session).map_err(|refusal| {
+        let reason = match refusal {
+            inbound::LocatorRefusal::Request => "permission locator does not belong to this request",
+            inbound::LocatorRefusal::Encoding => "permission locator is not readable",
+            inbound::LocatorRefusal::Scope => "permission locator belongs to another conversation or version",
+        };
+        crate::AdapterError::Rejected(text(reason))
+    })?;
     Ok(Blocked {
-        call: stored.call,
-        options: stored
-            .options
-            .into_iter()
-            .map(|option| {
-                PermissionOption::new(
-                    crate::PermissionOptionId::new(option.id),
-                    String::new(),
-                    option.kind.into(),
-                )
-            })
-            .collect(),
+        call: restored.call,
+        options: restored.options,
         owns_prompt_waiter: false,
     })
 }
@@ -339,38 +321,4 @@ pub(crate) fn sign_in_from(
         text("userCode").or_else(|| text("code")),
         text("message"),
     ))
-}
-
-pub(crate) fn outcome_for(
-    decision: PermissionDecision,
-    options: &[PermissionOption],
-) -> serde_json::Value {
-    let wanted: &[PermissionOptionKind] = match decision {
-        PermissionDecision::Allow => &[
-            PermissionOptionKind::AllowOnce,
-            PermissionOptionKind::AllowAlways,
-        ],
-        PermissionDecision::Deny => &[
-            PermissionOptionKind::RejectOnce,
-            PermissionOptionKind::RejectAlways,
-        ],
-        PermissionDecision::Abort => &[],
-    };
-    for kind in wanted {
-        if let Some(option) = options.iter().find(|option| &option.kind == kind) {
-            return serde_json::json!({
-                "outcome": "selected",
-                "optionId": option.option_id.0.to_string(),
-            });
-        }
-    }
-    serde_json::json!({ "outcome": "cancelled" })
-}
-
-fn is_prompt_outcome(frame: &serde_json::Value) -> bool {
-    frame.get("error").is_some()
-        || frame
-            .get("result")
-            .and_then(serde_json::Value::as_object)
-            .is_some_and(|result| result.contains_key("stopReason"))
 }

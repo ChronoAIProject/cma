@@ -5,17 +5,10 @@ use super::acp_mutex_policy::{mutex_backing_initialize, mutex_backing_route, Mut
 pub trait MutexBackingAdmission: Sized {
     type Policy;
     type Error;
+    fn platform_bytes() -> Option<usize>;
     fn reserve_backing(policy: &Self::Policy, bytes: usize) -> Result<Self, Self::Error>;
     fn unsupported_layout() -> Self::Error;
 }
-
-// Tokio 1.53.3: Apple pthread mutex backing is allocated on first unlock; Linux uses inline futex storage.
-#[cfg(target_vendor = "apple")]
-const PLATFORM_BYTES: Option<usize> = Some(size_of::<libc::pthread_mutex_t>());
-#[cfg(all(target_os = "linux", not(target_vendor = "apple")))]
-const PLATFORM_BYTES: Option<usize> = Some(0);
-#[cfg(not(any(target_os = "linux", target_vendor = "apple")))]
-const PLATFORM_BYTES: Option<usize> = None;
 
 /// Retain the mutex backing until the mutex itself is destroyed.
 pub struct BridgeMutex<T, A> {
@@ -26,7 +19,7 @@ pub struct BridgeMutex<T, A> {
 impl<T, A: MutexBackingAdmission> BridgeMutex<T, A> {
     // formal: blocked — Admit native mutex backing before first-use allocation. | Tokio mutex and platform reservation | Apply the checked backing route and initialize only with the retained backing receipt. | acp_mutex_policy::actual_mutex_keeps_backing_through_drop
     pub fn new(value: T, policy: Option<&A::Policy>) -> Result<Self, A::Error> {
-        let storage = match mutex_backing_route(policy.is_some(), PLATFORM_BYTES) {
+        let storage = match mutex_backing_route(policy.is_some(), A::platform_bytes()) {
             MutexBackingRoute::Legacy => None,
             MutexBackingRoute::Unsupported => return Err(A::unsupported_layout()),
             MutexBackingRoute::Reserve(bytes) => policy

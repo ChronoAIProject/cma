@@ -313,3 +313,13 @@ pub mod acp_identity_policy;
 
 pub mod acp_ingress_typed;
 pub mod acp_typed_policy;
+
+pub mod acp_inbound;
+pub mod acp_inbound_policy;
+
+pub mod acp_ingress;
+pub mod acp_ingress_policy;
+
+pub mod retained_json;
+
+pub mod acp_context_refresh;

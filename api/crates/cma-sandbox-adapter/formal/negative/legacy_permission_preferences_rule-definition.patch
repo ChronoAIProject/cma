@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_inbound_policy_spec.rs
++++ b/src/hosted/acp_inbound_policy_spec.rs
+@@ -44,3 +44,3 @@
+ ) -> bool {
+-    result == match decision {
++    result is None || result == match decision {
+         LegacyPermissionDecision::Allow => Some((LegacyPermissionKind::AllowOnce, LegacyPermissionKind::AllowAlways)),

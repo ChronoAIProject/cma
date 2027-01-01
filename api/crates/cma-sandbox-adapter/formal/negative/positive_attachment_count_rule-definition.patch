@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_ingress_policy_spec.rs
++++ b/src/hosted/acp_ingress_policy_spec.rs
+@@ -32,3 +32,3 @@
+ pub open spec fn positive_attachment_count_rule(count: usize, allowed: bool) -> bool {
+-    allowed <==> count > 0
++    allowed ==> count > 0
+ }

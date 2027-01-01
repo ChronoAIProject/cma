@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_inbound_policy_spec.rs
++++ b/src/hosted/acp_inbound_policy_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn inbound_terminal_rule(error_present: bool, stop_reason_present: Option<bool>, result: bool) -> bool {
+-    result <==> error_present || stop_reason_present == Some(true)
++    result ==> error_present || stop_reason_present == Some(true)
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_inbound_policy.rs
++++ b/src/hosted/acp_inbound_policy.rs
+@@ -80,3 +80,3 @@
+     match decision {
+-        LegacyPermissionDecision::Allow => Some((AllowOnce, AllowAlways)),
++        LegacyPermissionDecision::Allow => Some((AllowAlways, AllowOnce)),
+         LegacyPermissionDecision::Deny => Some((RejectOnce, RejectAlways)),

@@ -28,3 +28,19 @@ fn only_owned_json_shares() {
     assert!(retained_json_shareable(false));
     assert!(!retained_json_shareable(true));
 }
+
+#[test]
+fn actual_root_or_result_projection() {
+    use cma_sandbox_adapter::hosted_retained_json::JsonFrame;
+    use serde_json::{json, Value};
+    use std::sync::Arc;
+    type Frame = JsonFrame<(), Arc<Value>, (), (), ()>;
+    let root = json!({"result":{"value":3},"sibling":"kept"});
+    for frame in [Frame::legacy(root.clone()), Frame::accounted(root.clone(),|| ()), Frame::admitted(Arc::new(root.clone()))] {
+        assert_eq!(*frame,root);
+        let view=frame.into_result();
+        assert_eq!(*view,json!({"value":3}));
+    }
+    let missing = Frame::accounted(json!({"other":true}),|| ());
+    assert_eq!(*missing.into_result(),Value::Null);
+}

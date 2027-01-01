@@ -40,4 +40,12 @@ pub fn committed_owner() {
     assert(held && !legacy); // checks retained_json_sharing_rule with retained_json_policy::committed_owner in retained_json_policy::only_owned_json_shares
 }
 
+pub fn visible<T>(selected: bool, root: &T, field: Option<&T>, null: &T) {
+    let actual = retained_json_visible(selected,root,field,null);
+    let full = retained_json_visible(false,root,field,null);
+    let missing = retained_json_visible(true,root,None,null);
+    let present = retained_json_visible(true,root,Some(root),null);
+    assert(actual == (if selected { if field is Some { field->Some_0 } else { null } } else { root }) && full == root && missing == null && present == root); // checks retained_json_visible_rule with retained_json_policy::visible in retained_json_policy::actual_root_or_result_projection
+}
+
 }
