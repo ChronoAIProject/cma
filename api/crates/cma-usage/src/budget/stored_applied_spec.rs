@@ -51,7 +51,13 @@ pub open spec fn applied_booking_answers<B: FnOnce(StoredDebit, u64) -> bool>(
 ) -> bool {
     forall |plan: AppliedBooking| #[trigger] applied_booking_rule(reservation, final_units, receipt_calls, debit, correction, Some(plan))
         ==> booked.requires((plan.debit, plan.expected_units))
-            && !(booked.ensures((plan.debit, plan.expected_units), true) && booked.ensures((plan.debit, plan.expected_units), false))
+            && single_plan_answer(booked, &plan)
+}
+
+// The accounting day of a plan is compared with one answer.
+#[verifier::prophetic]
+pub open spec fn single_plan_answer<B: FnOnce(StoredDebit, u64) -> bool>(booked: B, plan: &AppliedBooking) -> bool {
+    !(booked.ensures((plan.debit, plan.expected_units), true) && booked.ensures((plan.debit, plan.expected_units), false))
 }
 
 }

@@ -111,11 +111,11 @@ pub open spec fn v2_conflict_holds_rule<U: FnOnce() -> Option<u64>, B: FnOnce(St
     }
 }
 
-// The accounting day of a booking is compared with one answer.
+// The accounting day of a booking can be compared, with one answer.
 #[verifier::prophetic]
 pub open spec fn conservative_booking_answers<B: FnOnce(StoredDebit, u64) -> bool>(booking: &ConservativeBooking, booked: B) -> bool {
     booked.requires((booking.debit, booking.expected_units))
-        && !(booked.ensures((booking.debit, booking.expected_units), true) && booked.ensures((booking.debit, booking.expected_units), false))
+        && single_day_answer(booked, booking)
 }
 
 // Only a conflict that checks its booking compares the accounting day.
@@ -144,6 +144,12 @@ pub open spec fn v2_conflict_answers<U: FnOnce() -> Option<u64>, B: FnOnce(Store
     reservation: &TurnReservation, final_units: U, debit: Option<StoredDebit>, booked: B,
 ) -> bool {
     forall |units: u64| #[trigger] final_units.ensures((), Some(units)) ==> stored_conflict_answers(reservation, units, debit, booked)
+}
+
+// The accounting day of a booking is compared with one answer.
+#[verifier::prophetic]
+pub open spec fn single_day_answer<B: FnOnce(StoredDebit, u64) -> bool>(booked: B, booking: &ConservativeBooking) -> bool {
+    !(booked.ensures((booking.debit, booking.expected_units), true) && booked.ensures((booking.debit, booking.expected_units), false))
 }
 
 }

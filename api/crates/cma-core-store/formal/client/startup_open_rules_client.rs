@@ -255,4 +255,53 @@ verus! {
             one == other,
     {
     }
+
+    fn a_vague_value_is_no_answer(value: i32) {
+        let null = |value: &i32| -> (r: bool) ensures r || !r { true };
+        assert(!single_null_answer(null, &value));
+        let same = |left: &i32, right: &i32| -> (r: bool) ensures r || !r { true };
+        assert(!single_bson_answer(same, &value, &value));
+        let absent = startup_record_skill(None, null);
+        let unread = startup_retained_bson_matches(None, &value, same);
+        assert(absent.is_none() && !unread);
+    }
+
+    /// The same stored value has one answer.
+    proof fn a_recorded_skill_has_one_answer<'a, T, F: Fn(&'a T) -> bool>(
+        stored: Option<&'a T>, is_null: F, one: Option<&'a T>, other: Option<&'a T>,
+    )
+        requires
+            startup_record_answers(stored, is_null),
+            startup_record_skill_result(stored, is_null, one),
+            startup_record_skill_result(stored, is_null, other),
+        ensures
+            one == other,
+    {
+    }
+
+    /// The same lists have one answer.
+    proof fn a_skill_agreement_has_one_answer<'a, T, F: Fn(&'a [T], &'a [T]) -> bool>(
+        supplied: Option<&'a [T]>, retained: Option<&'a [T]>, material: &'a [T], equal: F, one: bool, other: bool,
+    )
+        requires
+            startup_material_answers(supplied, retained, material, equal),
+            startup_skill_agreement_result(supplied, retained, material, equal, one),
+            startup_skill_agreement_result(supplied, retained, material, equal, other),
+        ensures
+            one == other,
+    {
+    }
+
+    /// The same stored value has one answer.
+    proof fn a_stored_value_has_one_answer<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+        observed: Option<&'a T>, expected: &'a T, equal: F, one: bool, other: bool,
+    )
+        requires
+            startup_bson_answers(observed, expected, equal),
+            startup_retained_bson_result(observed, expected, equal, one),
+            startup_retained_bson_result(observed, expected, equal, other),
+        ensures
+            one == other,
+    {
+    }
 }

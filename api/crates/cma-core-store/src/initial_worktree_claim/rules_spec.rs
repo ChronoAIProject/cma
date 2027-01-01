@@ -52,10 +52,22 @@ pub open spec fn initial_claim_qualifies_rule<P, U: FnOnce() -> bool, R: FnOnce(
 pub open spec fn initial_claim_answers<P, U: FnOnce() -> bool, R: FnOnce(P) -> bool>(previous: Option<P>, unused: U, retained: R) -> bool {
     match previous {
         None => true,
-        Some(row) => unused.requires(()) && !(unused.ensures((), true) && unused.ensures((), false))
+        Some(row) => unused.requires(()) && single_use_answer(unused)
             && (unused.ensures((), true) ==> retained.requires((row,))
-                && !(retained.ensures((row,), true) && retained.ensures((row,), false))),
+                && single_row_answer(retained, row)),
     }
+}
+
+// The use of the claim is read with one answer.
+#[verifier::prophetic]
+pub open spec fn single_use_answer<U: FnOnce() -> bool>(unused: U) -> bool {
+    !(unused.ensures((), true) && unused.ensures((), false))
+}
+
+// The previous row is compared with one answer.
+#[verifier::prophetic]
+pub open spec fn single_row_answer<P, R: FnOnce(P) -> bool>(retained: R, row: P) -> bool {
+    !(retained.ensures((row,), true) && retained.ensures((row,), false))
 }
 
 }
