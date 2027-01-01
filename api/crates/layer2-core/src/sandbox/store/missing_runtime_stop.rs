@@ -154,6 +154,7 @@ mod tests {
         let mut child = agent("agt_stop", "conversation", 1);
         child.status = AgentStatus::Stopping;
         child.requested_stop_reason = Some(AgentStopReason::SandboxRetired);
+        child.conversation.runtime_generation = Some(1);
         child.hydrate_operation_lease(ActiveOpLease::successor(
             None,
             "stop-fixture".into(),
