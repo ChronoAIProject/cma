@@ -117,3 +117,24 @@ pub fn reserve_fits(reserve: Option<u32>, ceiling: Option<u32>) -> bool {
         _ => true,
     }
 }
+// Proof build only: empty stand-ins for derives that the product build has.
+#[cfg(verus_keep_ghost)]
+impl std::fmt::Display for AdmissionRefusal { fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl std::error::Error for AdmissionRefusal {}
+#[cfg(verus_keep_ghost)]
+impl From<CapacityKind> for AdmissionRefusal { fn from(_: CapacityKind) -> Self { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl From<BudgetError> for AdmissionRefusal { fn from(_: BudgetError) -> Self { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl serde::Serialize for OperatorStop { fn serialize<ProofS: serde::Serializer>(&self, _: ProofS) -> Result<ProofS::Ok, ProofS::Error> { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl<'de> serde::Deserialize<'de> for OperatorStop { fn deserialize<ProofD: serde::Deserializer<'de>>(_: ProofD) -> Result<Self, ProofD::Error> { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl serde::Serialize for ExistingReserve { fn serialize<ProofS: serde::Serializer>(&self, _: ProofS) -> Result<ProofS::Ok, ProofS::Error> { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl<'de> serde::Deserialize<'de> for ExistingReserve { fn deserialize<ProofD: serde::Deserializer<'de>>(_: ProofD) -> Result<Self, ProofD::Error> { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl serde::Serialize for AdmissionCeilings { fn serialize<ProofS: serde::Serializer>(&self, _: ProofS) -> Result<ProofS::Ok, ProofS::Error> { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl<'de> serde::Deserialize<'de> for AdmissionCeilings { fn deserialize<ProofD: serde::Deserializer<'de>>(_: ProofD) -> Result<Self, ProofD::Error> { loop {} } }

@@ -328,3 +328,8 @@ impl AgentSkillUpgradeRefusal {
         }
     }
 }
+// Proof build only: empty stand-ins for derives that the product build has.
+#[cfg(verus_keep_ghost)]
+impl std::fmt::Display for AgentSkillUpgradeRefusal { fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl std::error::Error for AgentSkillUpgradeRefusal {}
