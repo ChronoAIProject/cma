@@ -1,0 +1,7 @@
+--- a/agent_worker/connection_batch_rules.rs
++++ b/agent_worker/connection_batch_rules.rs
+@@ -17,3 +17,3 @@
+     }
+-    if migration || !rows[0].0 {
++    if !rows[0].0 {
+         return 1;

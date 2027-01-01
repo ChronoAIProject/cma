@@ -1720,3 +1720,6 @@ mod connection_maintenance_client;
 
 #[path = "connection_sweep_owner_client.rs"]
 mod connection_sweep_owner_client;
+
+#[path = "connection_batch_client.rs"]
+mod connection_batch_client;

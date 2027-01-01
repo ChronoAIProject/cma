@@ -20,6 +20,7 @@ use layer2_core::AgentId;
 type ConnectionScope<'a> = (&'a MongoSandboxStore, &'a WorkScope<'a>);
 
 use cma_sandbox_ops::agent_worker::{
+    connection_batch_rules::{connection_visit_batch, CONNECTION_SLICE_PAGE_SIZE},
     connection_maintenance_rules::{connection_maintenance, ConnectionMaintenance},
     connection_sweep_owner_rules::{connection_sweep_owner_matches, ConnectionSweepOwner},
     connection_sweep_rules::{
@@ -31,7 +32,6 @@ use cma_sandbox_ops::agent_worker::{
 pub(super) use maintenance::MaintenanceChecks;
 
 const MANAGED_GUIDANCE_REVISION: u64 = 1;
-const SLICE_PAGE_SIZE: u16 = 32;
 // Check between candidates. The background deadline still bounds a single slow
 // operation and its cancellation must leave the cursor at the preceding Agent.
 const SLICE_BUDGET: Duration = Duration::from_secs(1);
@@ -166,7 +166,7 @@ impl AgentWorker {
         sweep.enter_scope(scope);
         sweep.start_slice();
         if self
-            .reconcile_page(sweep, SLICE_PAGE_SIZE, Some(SLICE_BUDGET), (store, scope))
+            .reconcile_page(sweep, CONNECTION_SLICE_PAGE_SIZE, Some(SLICE_BUDGET), (store, scope))
             .await?
         {
             let (_, earliest) = sweep.finish();
@@ -176,7 +176,7 @@ impl AgentWorker {
         Ok(false)
     }
 
-    // formal: blocked — Observe the original page under the selected Store cursor before ownership, order and bounded visit effects. | Store, coordinator and elapsed time | connection_page_valid, lifecycle_roster_fits, requested_prefix, visit_promoted | retained_connection::connection_page_qualifies_the_actual_store_rows
+    // formal: blocked — Observe the original page under the selected Store cursor before ownership, order and bounded visit effects. | Store, coordinator and elapsed time | connection_page_valid, lifecycle_roster_fits, requested_prefix, visit_promoted, connection_visit_batch | retained_connection::connection_page_qualifies_the_actual_store_rows
     async fn reconcile_page(
         &self,
         sweep: &mut ConnectionSweep,
@@ -232,20 +232,20 @@ impl AgentWorker {
             })
             .collect::<Vec<_>>();
         let mut resume = sweep.resume_in_order;
-        let mut candidates = visits::ordered(candidates, &mut resume).peekable();
-        while let Some((promoted, (requested, candidate))) = candidates.next() {
-            sweep.resume_in_order = promoted;
+        let ordered: Vec<_> = visits::ordered(candidates, &mut resume)
+            .map(|(promoted, (requested, candidate))| (requested, (promoted, candidate)))
+            .collect();
+        let mut candidates = ordered.into_iter();
+        while !candidates.as_slice().is_empty() {
             // Keep maintenance serial, including its cancellation-sensitive migration
             // budget. Independent commands can publish and wake as soon as they attach.
-            let mut batch = vec![(promoted, candidate)];
-            if requested && self.config.access_transport_migration.is_none() {
-                while batch.len() < usize::from(SLICE_PAGE_SIZE) {
-                    let Some((moved, (_, next))) = candidates.next_if(|(_, (due, _))| *due) else {
-                        break;
-                    };
-                    batch.push((moved, next));
-                }
-            }
+            let size = connection_visit_batch(
+                candidates.as_slice(),
+                self.config.access_transport_migration.is_some(),
+            );
+            let mut batch: Vec<_> = candidates.by_ref().take(size).map(|(_, visit)| visit).collect();
+            let promoted = batch[0].0;
+            sweep.resume_in_order = promoted;
             sweep.candidates += batch.len() as u64;
             if batch.len() == 1 {
                 let (_, candidate) = batch.pop().unwrap();

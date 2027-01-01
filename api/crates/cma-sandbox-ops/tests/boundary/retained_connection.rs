@@ -1112,3 +1112,15 @@ async fn connection_page_qualifies_the_actual_store_rows() {
         Err(SandboxStoreError::Unavailable(message)) if message == "original failure"
     ));
 }
+
+#[test]
+fn connection_visit_batches_stop_at_the_first_gap_or_cap() {
+    use cma_sandbox_ops::agent_worker::connection_batch_rules::connection_visit_batch;
+
+    let mixed = [(true, "one"), (true, "two"), (false, "three"), (true, "four")];
+    assert_eq!(connection_visit_batch(&mixed, false), 2);
+    assert_eq!(connection_visit_batch(&mixed, true), 1);
+    assert_eq!(connection_visit_batch(&mixed[2..], false), 1);
+    assert_eq!(connection_visit_batch(&mixed[4..], false), 0);
+    assert_eq!(connection_visit_batch(&[(true, "same"); 33], false), 32);
+}
