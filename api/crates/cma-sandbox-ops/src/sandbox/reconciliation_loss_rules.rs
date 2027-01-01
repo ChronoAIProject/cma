@@ -148,3 +148,66 @@ pub fn binding_page_action<Cursor>(
         StartupPage::AuthorityLost => BindingPageAction::AuthorityLost,
     }
 }
+
+// Rule — A scoped sweep may touch only a Sandbox assigned at its exact placement revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures reconciliation_placement_rule(admitted, current, bucket, allowed)))]
+pub fn reconciliation_placement_matches(
+    admitted: u64,
+    current: Option<(u64, &[u16])>,
+    bucket: u16,
+) -> bool {
+    match current {
+        Some((observed, buckets)) if observed == admitted => {
+            crate::reconciliation_direct_attempt_rules::direct_bucket_assigned(buckets, bucket)
+        }
+        _ => false,
+    }
+}
+
+// Rule — Retain only the exact observed rank-zero view at the admitted placement revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures reconciliation_rank_zero_rule(admitted, observed, selected)))]
+pub fn reconciliation_rank_zero<View>(
+    admitted: u64,
+    observed: Option<(View, u64, bool)>,
+) -> Option<View> {
+    match observed {
+        Some((view, revision, true)) if revision == admitted => Some(view),
+        _ => None,
+    }
+}
+
+// Rule — A leased orphan cleanup requires both its exact placement revision and its original fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures reconciliation_orphan_fence_rule(lease_revision, lease_fence, current_revision, current_fence, allowed)))]
+pub fn reconciliation_orphan_fence(
+    lease_revision: u64,
+    lease_fence: u64,
+    current_revision: u64,
+    current_fence: Option<u64>,
+) -> bool {
+    lease_revision == current_revision && current_fence == Some(lease_fence)
+}
+
+// Rule — Only the original claimant's member in the current scope may proceed to confirmation.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures reconciliation_orphan_member_rule(lease_member, current_member, allowed)))]
+pub fn reconciliation_orphan_member(lease_member: &str, current_member: Option<&str>) -> bool {
+    match current_member {
+        Some(member) => member == lease_member,
+        None => false,
+    }
+}
+
+// Rule — Without a scoped sweep only the test fixture's zero-fence lease is current.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures reconciliation_unscoped_orphan_rule(test_fixture, fence, allowed)))]
+pub fn reconciliation_unscoped_orphan(test_fixture: bool, fence: u64) -> bool {
+    test_fixture && fence == 0
+}
+
+// Rule — Only a confirmed Store result may proceed to a fresh leader read.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reconciliation_confirmation_rule(confirmed, conflict, result)))]
+pub fn reconciliation_confirmation<Error>(confirmed: bool, conflict: Error) -> Result<(), Error> {
+    if confirmed {
+        Ok(())
+    } else {
+        Err(conflict)
+    }
+}

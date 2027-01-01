@@ -86,4 +86,55 @@ pub fn check_binding_page_action_rule(cursor: u64) {
     assert(continuation == (BindingPageAction::Settled { next: Some(cursor), phase: None }) && leader == (BindingPageAction::Settled { next: None, phase: Some(Phase::OrphanInventory) }) && follower == (BindingPageAction::Settled { next: None, phase: Some(Phase::PlatformSpend) }) && next == (BindingPageAction::Retry { attempts: 2 }) && final_attempt == (BindingPageAction::Exhausted { attempts: 3, phase: Phase::PlatformSpend }) && overflow == (BindingPageAction::Exhausted { attempts: u8::MAX, phase: Phase::PlatformSpend }) && lost == BindingPageAction::AuthorityLost); // checks binding_page_action_rule with reconciliation_loss_client::check_binding_page_action_rule in reconciliation_loss::binding_page_updates_keep_exact_cursor_and_retry_limit
 }
 
+
+pub fn check_reconciliation_placement_rule() {
+    let buckets = [2u16, 9];
+    assert(buckets@ =~= seq![2u16, 9u16]);
+    assert(buckets@[1] == 9);
+    assert forall|index: int| 0 <= index < buckets@.len() implies #[trigger] buckets@[index] != 3 by {
+        assert(index == 0 || index == 1);
+    }
+    let current = reconciliation_placement_matches(7, Some((7, &buckets)), 9);
+    let stale = reconciliation_placement_matches(7, Some((8, &buckets)), 9);
+    let foreign = reconciliation_placement_matches(7, Some((7, &buckets)), 3);
+    let absent = reconciliation_placement_matches(7, None, 9);
+    assert(current && !stale && !foreign && !absent); // checks reconciliation_placement_rule with reconciliation_loss_client::check_reconciliation_placement_rule in reconciliation_loss::reconciliation_keeps_exact_placement_and_orphan_authority
+}
+
+pub fn check_reconciliation_rank_zero_rule(view: u64) {
+    let leader = reconciliation_rank_zero(7, Some((view, 7, true)));
+    let follower = reconciliation_rank_zero(7, Some((view, 7, false)));
+    let stale = reconciliation_rank_zero(7, Some((view, 8, true)));
+    let absent = reconciliation_rank_zero::<u64>(7, None);
+    assert(leader == Some(view) && follower == None && stale == None && absent == None); // checks reconciliation_rank_zero_rule with reconciliation_loss_client::check_reconciliation_rank_zero_rule in reconciliation_loss::reconciliation_keeps_exact_placement_and_orphan_authority
+}
+
+pub fn check_reconciliation_orphan_fence_rule() {
+    let exact = reconciliation_orphan_fence(7, 21, 7, Some(21));
+    let stale = reconciliation_orphan_fence(7, 21, 8, Some(21));
+    let changed = reconciliation_orphan_fence(7, 21, 7, Some(22));
+    let absent = reconciliation_orphan_fence(7, 21, 7, None);
+    assert(exact && !stale && !changed && !absent); // checks reconciliation_orphan_fence_rule with reconciliation_loss_client::check_reconciliation_orphan_fence_rule in reconciliation_loss::reconciliation_keeps_exact_placement_and_orphan_authority
+}
+
+pub fn check_reconciliation_orphan_member_rule() {
+    let exact = reconciliation_orphan_member("owner", Some("owner"));
+    let replaced = reconciliation_orphan_member("owner", Some("successor"));
+    let none = reconciliation_orphan_member("owner", None);
+    assert(exact && !replaced && !none); // checks reconciliation_orphan_member_rule with reconciliation_loss_client::check_reconciliation_orphan_member_rule in reconciliation_loss::reconciliation_keeps_exact_placement_and_orphan_authority
+}
+
+pub fn check_reconciliation_unscoped_orphan_rule() {
+    let fixture = reconciliation_unscoped_orphan(true, 0);
+    let production = reconciliation_unscoped_orphan(false, 0);
+    let fenced = reconciliation_unscoped_orphan(true, 1);
+    assert(fixture && !production && !fenced); // checks reconciliation_unscoped_orphan_rule with reconciliation_loss_client::check_reconciliation_unscoped_orphan_rule in reconciliation_loss::reconciliation_keeps_exact_placement_and_orphan_authority
+}
+
+pub fn check_reconciliation_confirmation_rule() {
+    let granted = reconciliation_confirmation(true, "conflict");
+    let refused = reconciliation_confirmation(false, "conflict");
+    assert(granted == Ok(()) && refused == Err("conflict")); // checks reconciliation_confirmation_rule with reconciliation_loss_client::check_reconciliation_confirmation_rule in reconciliation_loss::orphan_confirmation_rereads_leader_only_after_success
+}
+
 }

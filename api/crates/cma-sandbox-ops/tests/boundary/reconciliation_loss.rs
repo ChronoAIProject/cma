@@ -1751,13 +1751,13 @@ fn binding_page_updates_keep_exact_cursor_and_retry_limit() {
     assert_eq!(
         binding_page_action(
             StartupPage::Settled {
-                next: Some(exact.clone())
+                next: Some(&exact)
             },
             2,
             Some(7)
         ),
         BindingPageAction::Settled {
-            next: Some(exact),
+            next: Some(&exact),
             phase: None
         },
     );
@@ -1790,4 +1790,82 @@ fn binding_page_updates_keep_exact_cursor_and_retry_limit() {
         binding_page_action::<u64>(StartupPage::AuthorityLost, 2, Some(7)),
         BindingPageAction::AuthorityLost
     );
+}
+
+#[test]
+fn reconciliation_keeps_exact_placement_and_orphan_authority() {
+    use cma_sandbox_ops::sandbox::reconciliation_loss_rules::{
+        reconciliation_orphan_fence, reconciliation_orphan_member,
+        reconciliation_placement_matches, reconciliation_rank_zero, reconciliation_unscoped_orphan,
+    };
+
+    let buckets = [2, 9];
+    assert!(reconciliation_placement_matches(7, Some((7, &buckets)), 9));
+    assert!(!reconciliation_placement_matches(7, Some((8, &buckets)), 9));
+    assert!(!reconciliation_placement_matches(7, Some((7, &buckets)), 3));
+    assert!(!reconciliation_placement_matches(7, None, 9));
+    assert_eq!(
+        reconciliation_rank_zero(7, Some(("leader", 7, true))),
+        Some("leader")
+    );
+    assert_eq!(
+        reconciliation_rank_zero(7, Some(("follower", 7, false))),
+        None
+    );
+    assert_eq!(reconciliation_rank_zero(7, Some(("stale", 8, true))), None);
+    assert_eq!(reconciliation_rank_zero::<&str>(7, None), None);
+    assert!(reconciliation_orphan_fence(7, 21, 7, Some(21)));
+    assert!(!reconciliation_orphan_fence(7, 21, 8, Some(21)));
+    assert!(!reconciliation_orphan_fence(7, 21, 7, Some(22)));
+    assert!(!reconciliation_orphan_fence(7, 21, 7, None));
+    assert!(reconciliation_orphan_member("owner", Some("owner")));
+    assert!(!reconciliation_orphan_member("owner", Some("successor")));
+    assert!(!reconciliation_orphan_member("owner", None));
+    assert!(reconciliation_unscoped_orphan(true, 0));
+    assert!(!reconciliation_unscoped_orphan(false, 0));
+    assert!(!reconciliation_unscoped_orphan(true, 1));
+}
+
+#[tokio::test]
+async fn orphan_confirmation_rereads_leader_only_after_success() {
+    use cma_sandbox_ops::sandbox::reconciliation_loss_observation::confirm_orphan_leader;
+    use std::cell::RefCell;
+
+    for (confirmation, leader, expected, order) in [
+        (
+            Err("store"),
+            Some("original"),
+            Err("store"),
+            &["confirm"][..],
+        ),
+        (
+            Ok(false),
+            Some("original"),
+            Err("conflict"),
+            &["confirm"][..],
+        ),
+        (Ok(true), None, Err("conflict"), &["confirm", "leader"][..]),
+        (
+            Ok(true),
+            Some("original"),
+            Ok(()),
+            &["confirm", "leader"][..],
+        ),
+    ] {
+        let effects = RefCell::new(Vec::new());
+        let result = confirm_orphan_leader(
+            async {
+                effects.borrow_mut().push("confirm");
+                confirmation
+            },
+            || {
+                effects.borrow_mut().push("leader");
+                leader
+            },
+            || "conflict",
+        )
+        .await;
+        assert_eq!(result, expected);
+        assert_eq!(effects.into_inner(), order);
+    }
 }

@@ -1,0 +1,5 @@
+--- a/src/sandbox/reconciliation_loss_rules_spec.rs
++++ b/src/sandbox/reconciliation_loss_rules_spec.rs
+@@ -96,1 +96,1 @@
+-    &&& (selected is Some <==> observed is Some
++    &&& (selected is Some ==> observed is Some

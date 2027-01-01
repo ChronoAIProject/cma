@@ -1,0 +1,6 @@
+--- a/src/sandbox/reconciliation_loss_rules_spec.rs
++++ b/src/sandbox/reconciliation_loss_rules_spec.rs
+@@ -122,2 +122,1 @@
+-    &&& (result == Ok(()) <==> confirmed)
+-    &&& (result == Err(conflict) <==> !confirmed)
++    !confirmed ==> result == Err(conflict)

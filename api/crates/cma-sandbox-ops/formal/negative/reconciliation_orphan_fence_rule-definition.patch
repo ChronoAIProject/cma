@@ -1,0 +1,5 @@
+--- a/src/sandbox/reconciliation_loss_rules_spec.rs
++++ b/src/sandbox/reconciliation_loss_rules_spec.rs
+@@ -105,1 +105,1 @@
+-    allowed <==> lease_revision == current_revision && current_fence == Some(lease_fence)
++    allowed ==> lease_revision == current_revision && current_fence == Some(lease_fence)

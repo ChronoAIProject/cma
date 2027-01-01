@@ -82,4 +82,45 @@ pub open spec fn binding_page_action_rule<Cursor>(
     }
 }
 
+
+pub open spec fn reconciliation_placement_rule(
+    admitted: u64, current: Option<(u64, &[u16])>, bucket: u16, allowed: bool,
+) -> bool {
+    allowed <==> (current matches Some((revision, buckets)) && revision == admitted
+        && exists|index: int| 0 <= index < buckets@.len() && #[trigger] buckets@[index] == bucket)
+}
+
+pub open spec fn reconciliation_rank_zero_rule<View>(
+    admitted: u64, observed: Option<(View, u64, bool)>, selected: Option<View>,
+) -> bool {
+    &&& (selected is Some <==> observed is Some
+        && observed.unwrap().1 == admitted && observed.unwrap().2)
+    &&& (selected is Some ==> selected.unwrap() == observed.unwrap().0)
+}
+
+pub open spec fn reconciliation_orphan_fence_rule(
+    lease_revision: u64, lease_fence: u64, current_revision: u64, current_fence: Option<u64>,
+    allowed: bool,
+) -> bool {
+    allowed <==> lease_revision == current_revision && current_fence == Some(lease_fence)
+}
+
+pub open spec fn reconciliation_orphan_member_rule(
+    lease_member: &str, current_member: Option<&str>, allowed: bool,
+) -> bool {
+    allowed <==> current_member is Some && current_member.unwrap()@ == lease_member@
+}
+
+pub open spec fn reconciliation_unscoped_orphan_rule(test_fixture: bool, fence: u64, allowed: bool) -> bool {
+    allowed <==> test_fixture && fence == 0
+}
+
+
+pub open spec fn reconciliation_confirmation_rule<Error>(
+    confirmed: bool, conflict: Error, result: Result<(), Error>,
+) -> bool {
+    &&& (result == Ok(()) <==> confirmed)
+    &&& (result == Err(conflict) <==> !confirmed)
+}
+
 }

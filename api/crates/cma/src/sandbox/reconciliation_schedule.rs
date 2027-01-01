@@ -1,6 +1,11 @@
 //! Binding refresh and retained maintenance share one serialized work budget.
 use super::*;
-use cma_sandbox_ops::sandbox::reconciliation_loss_rules::{binding_page_action, BindingPageAction};
+use cma_sandbox_ops::sandbox::reconciliation_loss_observation::confirm_orphan_leader;
+use cma_sandbox_ops::sandbox::reconciliation_loss_rules::{
+    binding_page_action, reconciliation_orphan_fence, reconciliation_orphan_member,
+    reconciliation_placement_matches, reconciliation_rank_zero, reconciliation_unscoped_orphan,
+    BindingPageAction,
+};
 use std::sync::Arc;
 
 impl Sweep {
@@ -95,6 +100,7 @@ tokio::task_local! {
 }
 
 impl SandboxReconciler {
+    // formal: blocked — Read the task-local and live routing snapshots before qualifying the stored bucket. | Tokio task-local and ShardView | reconciliation_placement_matches | sandbox::reconciliation::sweep::b6_mongo_contracts::b6_mongo_scope_filters_owned_buckets_before_page_and_resume
     pub(in crate::sandbox::reconciliation) fn check_current_sandbox(
         &self,
         id: &SandboxId,
@@ -103,21 +109,30 @@ impl SandboxReconciler {
             return Ok(());
         };
         let bucket = layer2_core::sandbox_shard_id(id.as_str());
-        if self.current_placement().is_some_and(|current| {
-            current.placement_revision() == revision
-                && current.my_assigned_buckets().binary_search(&bucket).is_ok()
-        }) {
+        let current = self.current_placement();
+        let observation = current
+            .as_ref()
+            .map(|view| (view.placement_revision(), view.my_assigned_buckets()));
+        if reconciliation_placement_matches(revision, observation, bucket) {
             Ok(())
         } else {
             Err(SandboxStoreError::Conflict)
         }
     }
 
+    // formal: blocked — Read the current ShardView from the router and select the exact admitted leader. | ShardView | reconciliation_rank_zero | sandbox::reconciliation::sweep::b6_mongo_contracts::nonleader_never_reclaims_orphan_after_partial_scan
     fn rank_zero(&self, revision: u64) -> Option<Arc<ShardView>> {
-        self.current_placement()
-            .filter(|view| view.placement_revision() == revision && view.is_rank_zero())
+        reconciliation_rank_zero(
+            revision,
+            self.current_placement().map(|view| {
+                let observed = view.placement_revision();
+                let is_leader = view.is_rank_zero();
+                (view, observed, is_leader)
+            }),
+        )
     }
 
+    // formal: blocked — Read the scoped fence and original leader, then confirm the Store claim before rereading leadership. | Tokio task-local and SandboxReconciliationStore | confirm_orphan_leader | sandbox::reconciliation::sweep::b6_mongo_contracts::nonleader_never_reclaims_orphan_after_partial_scan
     pub(in crate::sandbox::reconciliation) async fn check_orphan_claim(
         &self,
     ) -> Result<(), SandboxStoreError> {
@@ -131,16 +146,13 @@ impl SandboxReconciler {
             .rank_zero(revision)
             .ok_or(SandboxStoreError::Conflict)?;
         let scope = view.work_scope().ok_or(SandboxStoreError::Conflict)?;
-        if self
-            .store
-            .confirm_global_reconciliation(&self.deployment_id, &scope, fence)
-            .await?
-            && self.rank_zero(revision).is_some()
-        {
-            Ok(())
-        } else {
-            Err(SandboxStoreError::Conflict)
-        }
+        confirm_orphan_leader(
+            self.store
+                .confirm_global_reconciliation(&self.deployment_id, &scope, fence),
+            || self.rank_zero(revision),
+            || SandboxStoreError::Conflict,
+        )
+        .await
     }
 
     async fn renew_orphan_claim(&self, view: &ShardView) -> Result<Option<u64>, SandboxStoreError> {
@@ -344,20 +356,28 @@ impl SandboxReconciler {
 
 #[async_trait::async_trait]
 impl super::super::homes::OrphanLeaseCheck for SandboxReconciler {
+    // formal: blocked — Compare the lease with the current captured scope before the existing Store confirmation. | Tokio task-local and ShardView | reconciliation_unscoped_orphan, reconciliation_orphan_fence and reconciliation_orphan_member | sandbox::reconciliation::sweep::b6_mongo_contracts::nonleader_never_reclaims_orphan_after_partial_scan
     async fn is_current(
         &self,
         lease: &super::super::homes::OrphanLease,
     ) -> Result<bool, SandboxStoreError> {
         let Ok(revision) = PLACEMENT.try_with(|view| view.placement_revision()) else {
-            return Ok(cfg!(test) && lease.fence == 0);
+            return Ok(reconciliation_unscoped_orphan(cfg!(test), lease.fence));
         };
-        if lease.placement_revision != revision
-            || ORPHAN_FENCE.try_with(|fence| *fence).ok() != Some(lease.fence)
-            || !self.rank_zero(revision).is_some_and(|view| {
-                view.work_scope()
-                    .is_some_and(|scope| scope.member_instance_id == lease.member_instance_id)
-            })
-        {
+        if !reconciliation_orphan_fence(
+            lease.placement_revision,
+            lease.fence,
+            revision,
+            ORPHAN_FENCE.try_with(|fence| *fence).ok(),
+        ) {
+            return Ok(false);
+        }
+        let view = self.rank_zero(revision);
+        let member = view
+            .as_ref()
+            .and_then(|view| view.work_scope())
+            .map(|scope| scope.member_instance_id);
+        if !reconciliation_orphan_member(&lease.member_instance_id, member) {
             return Ok(false);
         }
         match self.check_orphan_claim().await {

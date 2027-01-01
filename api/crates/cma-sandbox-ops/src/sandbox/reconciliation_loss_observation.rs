@@ -319,3 +319,16 @@ fn retained_binding_evidence(binding: &RuntimeBinding) -> RuntimeBindingEvidence
         bound_at,
     }
 }
+
+// formal: blocked — Await the original Store confirmation and read the leader again only after confirmation succeeds. | Future and live routing snapshot | reconciliation_confirmation and reconciliation_rank_zero | reconciliation_loss::orphan_confirmation_rereads_leader_only_after_success
+pub async fn confirm_orphan_leader<Error, View>(
+    confirm: impl Future<Output = Result<bool, Error>>,
+    current_leader: impl FnOnce() -> Option<View>,
+    conflict: impl Fn() -> Error,
+) -> Result<(), Error> {
+    use super::reconciliation_loss_rules::reconciliation_confirmation;
+
+    let confirmed = confirm.await?;
+    reconciliation_confirmation(confirmed, ()).map_err(|()| conflict())?;
+    reconciliation_confirmation(current_leader().is_some(), ()).map_err(|()| conflict())
+}

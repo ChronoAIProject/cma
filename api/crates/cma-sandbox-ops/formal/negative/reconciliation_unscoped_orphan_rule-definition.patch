@@ -1,0 +1,5 @@
+--- a/src/sandbox/reconciliation_loss_rules_spec.rs
++++ b/src/sandbox/reconciliation_loss_rules_spec.rs
+@@ -115,1 +115,1 @@
+-    allowed <==> test_fixture && fence == 0
++    allowed ==> test_fixture && fence == 0

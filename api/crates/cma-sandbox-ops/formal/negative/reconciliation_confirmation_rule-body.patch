@@ -1,0 +1,5 @@
+--- a/src/sandbox/reconciliation_loss_rules.rs
++++ b/src/sandbox/reconciliation_loss_rules.rs
+@@ -208,1 +208,1 @@
+-    if confirmed {
++    if !confirmed {

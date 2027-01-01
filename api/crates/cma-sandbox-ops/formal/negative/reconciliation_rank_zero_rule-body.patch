@@ -1,0 +1,5 @@
+--- a/src/sandbox/reconciliation_loss_rules.rs
++++ b/src/sandbox/reconciliation_loss_rules.rs
+@@ -174,1 +174,1 @@
+-        Some((view, revision, true)) if revision == admitted => Some(view),
++        Some((view, revision, false)) if revision == admitted => Some(view),

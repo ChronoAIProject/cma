@@ -1,0 +1,5 @@
+--- a/src/sandbox/reconciliation_loss_rules.rs
++++ b/src/sandbox/reconciliation_loss_rules.rs
+@@ -194,1 +194,1 @@
+-        Some(member) => member == lease_member,
++        Some(member) => member != lease_member,
