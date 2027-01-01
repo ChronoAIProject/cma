@@ -36,3 +36,62 @@ pub fn scoped_home_routes_missing(configured: bool, scoped: bool) -> bool {
 pub fn funded_deadline(funded: Option<u64>) -> bool {
     funded.is_some()
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct IdleBootstrapView<'a> {
+    pub version: u32,
+    pub pid_start_ticks: u64,
+    pub binary_sha256: &'a str,
+    pub process_sha256: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct NonexecutingProofView<'a> {
+    pub version: u32,
+    pub idle_bootstrap: Option<IdleBootstrapView<'a>>,
+    pub handle: &'a str,
+    pub request_sha256: &'a str,
+    pub home_identity: &'a str,
+    pub sandbox_generation: i64,
+    pub sandbox_resource_version: &'a str,
+    pub pod_name: &'a str,
+    pub pod_uid: &'a str,
+    pub pod_resource_version: &'a str,
+    pub runtime_container_id: &'a str,
+    pub runtime_restart_count: i32,
+    pub state_sha256: &'a str,
+}
+
+/// The optional bootstrap observation must also be precisely the original one.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures idle_bootstrap_proof_rule(observed, expected, matches)))]
+pub fn idle_bootstrap_proof_matches(observed: Option<IdleBootstrapView<'_>>, expected: Option<IdleBootstrapView<'_>>) -> bool {
+    match (observed, expected) {
+        (None, None) => true,
+        (Some(observed), Some(expected)) => observed.version == expected.version
+            && observed.pid_start_ticks == expected.pid_start_ticks
+            && observed.binary_sha256 == expected.binary_sha256
+            && observed.process_sha256 == expected.process_sha256,
+        _ => false,
+    }
+}
+
+/// A suspension readback must carry every original field of its observed evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures nonexecuting_proof_rule(observed, expected, matches)))]
+pub fn nonexecuting_proof_matches(observed: Option<NonexecutingProofView<'_>>, expected: NonexecutingProofView<'_>) -> bool {
+    let Some(observed) = observed else { return false; };
+    observed.version == expected.version
+        && idle_bootstrap_proof_matches(observed.idle_bootstrap, expected.idle_bootstrap)
+        && observed.handle == expected.handle
+        && observed.request_sha256 == expected.request_sha256
+        && observed.home_identity == expected.home_identity
+        && observed.sandbox_generation == expected.sandbox_generation
+        && observed.sandbox_resource_version == expected.sandbox_resource_version
+        && observed.pod_name == expected.pod_name
+        && observed.pod_uid == expected.pod_uid
+        && observed.pod_resource_version == expected.pod_resource_version
+        && observed.runtime_container_id == expected.runtime_container_id
+        && observed.runtime_restart_count == expected.runtime_restart_count
+        && observed.state_sha256 == expected.state_sha256
+}

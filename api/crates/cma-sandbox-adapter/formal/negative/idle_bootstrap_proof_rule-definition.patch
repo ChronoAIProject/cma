@@ -1,6 +1,7 @@
---- a/src/agent_sandbox/idle_bootstrap_policy_spec.rs
-+++ b/src/agent_sandbox/idle_bootstrap_policy_spec.rs
-@@ -32,3 +32,2 @@
-         &&& version == 1
--        &&& ticks > 0
-         &&& binary == "5a39d8c147fb9061e85831aa5fc7f42c405374719c4bc6d040e94dd2f997939b"@
+--- a/src/hosted/backend_policy_spec.rs
++++ b/src/hosted/backend_policy_spec.rs
+@@ -21,3 +21,3 @@
+ pub open spec fn idle_bootstrap_proof_rule(observed: Option<IdleBootstrapView<'_>>, expected: Option<IdleBootstrapView<'_>>, matches: bool) -> bool {
+-    matches <==> match (observed, expected) {
++    matches ==> match (observed, expected) {
+         (None, None) => true,

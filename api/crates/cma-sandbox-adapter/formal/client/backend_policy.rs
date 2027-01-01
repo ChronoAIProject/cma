@@ -26,4 +26,23 @@ pub fn check_funded_deadline() {
     let absent = funded_deadline(None);
     assert(present && !absent); // checks funded_deadline_rule with check_funded_deadline in backend_policy::configured_routes_and_deadline_preserve_presence
 }
+
+pub fn check_idle_bootstrap_proof() {
+    let original = IdleBootstrapView { version: 1, pid_start_ticks: 7, binary_sha256: "binary", process_sha256: "process" };
+    let changed = IdleBootstrapView { process_sha256: "other", ..original };
+    let same = idle_bootstrap_proof_matches(Some(original), Some(original));
+    let missing = idle_bootstrap_proof_matches(None, Some(original));
+    let different = idle_bootstrap_proof_matches(Some(changed), Some(original));
+    assert(same && !missing && !different); // checks idle_bootstrap_proof_rule with check_idle_bootstrap_proof in backend_policy::nonexecuting_proof_checks_every_observation
+}
+pub fn check_nonexecuting_proof() {
+    let original = NonexecutingProofView { version: 1, idle_bootstrap: None, handle: "handle", request_sha256: "request", home_identity: "home",
+        sandbox_generation: 1, sandbox_resource_version: "s-rv", pod_name: "pod", pod_uid: "uid", pod_resource_version: "p-rv",
+        runtime_container_id: "container", runtime_restart_count: 0, state_sha256: "state" };
+    let changed = NonexecutingProofView { state_sha256: "other", ..original };
+    let same = nonexecuting_proof_matches(Some(original), original);
+    let missing = nonexecuting_proof_matches(None, original);
+    let different = nonexecuting_proof_matches(Some(changed), original);
+    assert(same && !missing && !different); // checks nonexecuting_proof_rule with check_nonexecuting_proof in backend_policy::nonexecuting_proof_checks_every_observation
+}
 }

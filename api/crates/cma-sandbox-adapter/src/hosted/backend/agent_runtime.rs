@@ -40,6 +40,7 @@ pub struct HostedAgentOpenSettings {
 pub trait HostedAgentRuntime: Send + Sync {
     fn home_plan(&self, request: &crate::AgentHomeRequest) -> Result<crate::AgentHomePlan>;
     fn launch(&self, request: &crate::AgentOpenRequest) -> Result<crate::AgentLaunch>;
+    // formal: no decision — Copy the caller-owned credential flag and the original fixed default settings.
     fn open_settings(&self, request: &crate::AgentOpenRequest) -> Result<HostedAgentOpenSettings> {
         Ok(HostedAgentOpenSettings {
             coordinated_ingress: false,

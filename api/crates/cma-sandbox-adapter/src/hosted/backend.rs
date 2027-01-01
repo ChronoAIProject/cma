@@ -14,6 +14,31 @@ macro_rules! hosted_backend_interfaces {
 
     $crate::hosted_agent_runtime_interfaces!();
 
+    // formal: no decision — Borrow every field of the original provider proof.
+    fn nonexecuting_proof_view(proof: &super::NonexecutingRuntimeProof) -> $crate::hosted_backend_policy::NonexecutingProofView<'_> {
+        use $crate::hosted_backend_policy::{IdleBootstrapView, NonexecutingProofView};
+        NonexecutingProofView {
+            version: proof.version,
+            idle_bootstrap: proof.idle_bootstrap.as_ref().map(|idle| IdleBootstrapView {
+                version: idle.version,
+                pid_start_ticks: idle.pid_start_ticks,
+                binary_sha256: &idle.binary_sha256,
+                process_sha256: &idle.process_sha256,
+            }),
+            handle: &proof.handle.0,
+            request_sha256: &proof.request_sha256,
+            home_identity: &proof.home_identity,
+            sandbox_generation: proof.sandbox_generation,
+            sandbox_resource_version: &proof.sandbox_resource_version,
+            pod_name: &proof.pod_name,
+            pod_uid: &proof.pod_uid,
+            pod_resource_version: &proof.pod_resource_version,
+            runtime_container_id: &proof.runtime_container_id,
+            runtime_restart_count: proof.runtime_restart_count,
+            state_sha256: &proof.state_sha256,
+        }
+    }
+
 $crate::hosted_backend! {
     bootstrap_runtime(BootstrapRuntimeRequest) -> BootstrapRuntimeResponse as Bootstrap;
     bootstrap_prepared_runtime(BootstrapPreparedRuntimeRequest) -> BootstrapPreparedRuntimeResponse as BootstrapPrepared;
@@ -28,6 +53,7 @@ $crate::hosted_backend! {
     install_skill(InstallSkillRequest) -> InstallSkillResponse as InstallSkill;
     rotate_credential(RotateCredentialRequest) -> RotateCredentialResponse as RotateCredential;
     {
+    // formal: no decision — Return the original unconditional unsupported response for this default backend method.
     async fn read_open_agent_notice(
         &self,
         _handle: &RuntimeHandle,
@@ -36,6 +62,7 @@ $crate::hosted_backend! {
         Err(crate::AdapterError::Unsupported("pre-Ready Open notices are unavailable".into()))
     }
 
+    // formal: no decision — Return the original unconditional unsupported response for this default backend method.
     async fn exchange_mutation(
         &self,
         _handle: &RuntimeHandle,
@@ -46,6 +73,7 @@ $crate::hosted_backend! {
         ))
     }
 
+    // formal: no decision — Return the original unconditional absent observation for this default backend method.
     fn stale_turn_producer(
         &self,
         _handle: &RuntimeHandle,
@@ -54,9 +82,11 @@ $crate::hosted_backend! {
     }
 
     /// Snapshot only: the caller must exclude all other binding-cache writers until done.
+    // formal: no decision — Return the original unconditional absent observation for this default backend method.
     fn startup_binding_headroom(&self, _handles: &[RuntimeHandle]) -> Option<usize> {
         None
     }
+    // formal: no decision — Return the original unconditional absent observation for this default backend method.
     fn desktop_ownership(
         &self,
         _: &RuntimeHandle,
@@ -64,6 +94,7 @@ $crate::hosted_backend! {
         None
     }
     /// Present only when this backend supplies an independent native proof.
+    // formal: no decision — Return the original unconditional absent observation for this default backend method.
     fn capacity_recovery_transport(
         &self,
         _handle: &RuntimeHandle,
@@ -71,6 +102,7 @@ $crate::hosted_backend! {
         None
     }
 
+    // formal: no decision — Return the original unconditional unsupported response for this default backend method.
     async fn hydrate_retained_runtime(
         &self,
         _: &RuntimeHandle,
@@ -81,6 +113,7 @@ $crate::hosted_backend! {
         Err(crate::AdapterError::Unsupported("retained runtime binding is unavailable".into()))
     }
 
+    // formal: no decision — Return the original unconditional unsupported response for this default backend method.
     async fn publish_retained_runtime(
         &self,
         _: &RuntimeHandle,
@@ -92,6 +125,7 @@ $crate::hosted_backend! {
         Err(crate::AdapterError::Unsupported("retained runtime publication is unavailable".into()))
     }
 
+    // formal: no decision — Return the original unconditional absent observation for this default backend method.
     async fn read_file_with_binding(
         &self,
         _handle: &RuntimeHandle,
@@ -101,6 +135,7 @@ $crate::hosted_backend! {
         Ok(None)
     }
 
+    // formal: no decision — Return the original unconditional unsupported response for this default backend method.
     async fn open_desktop(
         &self,
         _handle: &RuntimeHandle,
@@ -110,6 +145,7 @@ $crate::hosted_backend! {
         ))
     }
 
+    // formal: no decision — Return a clone of the supplied Home request unchanged.
     async fn reserve_home_request(
         &self,
         _runtime: &ProviderSandboxRequest,
@@ -117,6 +153,7 @@ $crate::hosted_backend! {
     ) -> Result<crate::HomeVolumeRequest> {
         Ok(home.clone())
     }
+    // formal: no decision — Preserve the unconditional successful default route response.
     async fn verify_home_route(
         &self,
         _runtime: &ProviderSandboxRequest,
@@ -124,6 +161,7 @@ $crate::hosted_backend! {
     ) -> Result<()> {
         Ok(())
     }
+    // formal: no decision — Preserve the unconditional successful default retained route response.
     fn verify_retained_home_route(
         &self,
         _handle: &RuntimeHandle,
@@ -131,16 +169,19 @@ $crate::hosted_backend! {
     ) -> Result<()> {
         Ok(())
     }
+    // formal: no decision — Return the original unconditional absent observation for this default backend method.
     fn native_pools(&self) -> Option<&dyn crate::agent_sandbox::NativePoolControl> {
         None
     }
     /// Resolve pool authority from the durable home before claim recovery or cleanup.
+    // formal: no decision — Return the original native pools port result directly.
     fn native_pools_for_home(
         &self,
         _home: &crate::HomeVolumeRequest,
     ) -> Result<Option<&dyn crate::agent_sandbox::NativePoolControl>> {
         Ok(self.native_pools())
     }
+    // formal: no decision — Return the original unconditional absent observation for this default backend method.
     async fn select_native_pool(
         &self,
         _request: &ProviderSandboxRequest,
@@ -149,6 +190,7 @@ $crate::hosted_backend! {
     ) -> Result<Option<crate::agent_sandbox::NativePoolBinding>> {
         Ok(None)
     }
+    // formal: no decision — Return the original unconditional unsupported response for this default backend method.
     async fn select_native_canary_pool(
         &self,
         _request: &ProviderSandboxRequest,
@@ -160,6 +202,7 @@ $crate::hosted_backend! {
         ))
     }
 
+    // formal: core — Reject a funded request at this default port using its actual deadline. | hosted::backend_policy::funded_deadline
     async fn validate_funding(
         &self,
         request: &ProviderSandboxRequest,
@@ -172,6 +215,7 @@ $crate::hosted_backend! {
         }
         Ok(())
     }
+    // formal: no decision — Return the original unconditional unsupported response for this default backend method.
     async fn set_runtime_deadline(
         &self,
         _handle: &RuntimeHandle,
@@ -186,6 +230,7 @@ $crate::hosted_backend! {
     async fn provision(&self, request: ProviderSandboxRequest) -> Result<RuntimeHandle>;
     /// Carry persisted home identity through provisioning without rediscovering it.
     /// Backends must still prove current resource authority before any effect.
+    // formal: no decision — Forward the original request once to the provisioning port.
     async fn provision_with_home(
         &self,
         request: ProviderSandboxRequest,
@@ -193,11 +238,13 @@ $crate::hosted_backend! {
     ) -> Result<RuntimeHandle> {
         self.provision(request).await
     }
+    // formal: no decision — Return the original unconditional unsupported response for this default backend method.
     async fn teardown_retained(&self, _handle: &RuntimeHandle) -> Result<()> {
         Err(crate::AdapterError::Unsupported(
             "retained provider deletion is unavailable".into(),
         ))
     }
+    // formal: no decision — Return the original unconditional inconclusive observation.
     async fn probe_retirement_receiver(
         &self,
         _handle: &RuntimeHandle,
@@ -207,6 +254,7 @@ $crate::hosted_backend! {
     ) -> Result<crate::RetirementReceiverProbe> {
         Ok(crate::RetirementReceiverProbe::Inconclusive)
     }
+    // formal: no decision — Return the original unconditional unsupported response for this default backend method.
     async fn challenge_retirement_receiver(
         &self,
         _handle: &RuntimeHandle,
@@ -219,6 +267,7 @@ $crate::hosted_backend! {
         ))
     }
     /// A receiver fences a running Sandbox. Its absence requires proved suspension.
+    // formal: no decision — Return the original unconditional unsupported response for this default backend method.
     async fn retire_verified(
         &self,
         _handle: &RuntimeHandle,
@@ -230,6 +279,7 @@ $crate::hosted_backend! {
             "verified provider retirement is unavailable".into(),
         ))
     }
+    // formal: no decision — Return the original unconditional unsupported response for this default backend method.
     async fn verify_retired(
         &self,
         _handle: &RuntimeHandle,
@@ -239,6 +289,7 @@ $crate::hosted_backend! {
             "provider retirement finality is unavailable".into(),
         ))
     }
+    // formal: no decision — Return the original unconditional unsupported response for this default backend method.
     async fn suspend(
         &self,
         _handle: &RuntimeHandle,
@@ -248,6 +299,7 @@ $crate::hosted_backend! {
             "provider suspension is unavailable".into(),
         ))
     }
+    // formal: no decision — Return the original unconditional unsupported response for this default backend method.
     async fn verify_suspended(
         &self,
         _handle: &RuntimeHandle,
@@ -258,9 +310,11 @@ $crate::hosted_backend! {
             "provider suspension observation is unavailable".into(),
         ))
     }
+    // formal: no decision — Return the original unconditional absent observation for this default backend method.
     fn retained_startup_policy(&self) -> Option<&dyn super::HostedRetainedStartupPolicy> {
         None
     }
+    // formal: no decision — Return the original unconditional unsupported response for this default backend method.
     async fn resume(
         &self,
         _handle: &RuntimeHandle,
@@ -272,6 +326,7 @@ $crate::hosted_backend! {
         ))
     }
     /// Pass durable home authority to providers that can prove retained resources together.
+    // formal: no decision — Forward the same handle and predecessor and successor requests to resume.
     async fn resume_with_home(
         &self,
         handle: &RuntimeHandle,
@@ -281,6 +336,7 @@ $crate::hosted_backend! {
     ) -> Result<()> {
         self.resume(handle, previous, next).await
     }
+    // formal: no decision — Return the original unconditional unsupported response for this default backend method.
     async fn upgrade_with_home(
         &self,
         _handle: &RuntimeHandle,
@@ -292,6 +348,7 @@ $crate::hosted_backend! {
             "native runtime upgrades are unavailable".into(),
         ))
     }
+    // formal: no decision — Return the original unconditional unsupported response for this default backend method.
     async fn provision_receipted(
         &self,
         _request: ProviderSandboxRequest,
@@ -302,9 +359,11 @@ $crate::hosted_backend! {
             "original hosted provider receipts are unavailable".into(),
         ))
     }
+    // formal: no decision — Preserve the unconditional absence of journaled Create support.
     async fn supports_journaled_create(&self, _request: &ProviderSandboxRequest) -> Result<bool> {
         Ok(false)
     }
+    // formal: no decision — Return the original unconditional absent observation for this default backend method.
     async fn finalize_create_allocation(
         &self,
         _rollback: &crate::create_allocation::CreateAllocationRollback,
@@ -312,6 +371,7 @@ $crate::hosted_backend! {
     ) -> Result<Option<crate::create_allocation::CreateAllocationFinality>> {
         Ok(None)
     }
+    // formal: no decision — Return the original unconditional unsupported response for this default backend method.
     async fn finalize_runtime(
         &self,
         _original: &crate::RuntimeProvisionReceipt,
@@ -322,6 +382,7 @@ $crate::hosted_backend! {
         ))
     }
 
+    // formal: no decision — Return the original unconditional absent observation for this default backend method.
     async fn runtime_termination(
         &self,
         _handle: &RuntimeHandle,
@@ -330,18 +391,21 @@ $crate::hosted_backend! {
     }
 
     /// Return false only after proving runtime absence for this Sandbox.
+    // formal: no decision — Return the original unconditional unsupported response for this default backend method.
     async fn runtime_exists_for_sandbox(&self, _sandbox_id: &str) -> Result<bool> {
         Err(crate::AdapterError::Unsupported(
             "hosted runtime existence checks are not supported".into(),
         ))
     }
 
+    // formal: no decision — Return the original unconditional unsupported response for this default backend method.
     async fn inventory(&self) -> Result<Vec<RuntimeObservation>> {
         Err(crate::AdapterError::Unsupported(
             "hosted runtime inventory is not supported".into(),
         ))
     }
 
+    // formal: no decision — Return the original unconditional unsupported response for this default backend method.
     async fn adopt(
         &self,
         _handle: &RuntimeHandle,
@@ -353,6 +417,7 @@ $crate::hosted_backend! {
     }
 
     /// A persisted home supplies identity only; adoption still proves live authority.
+    // formal: no decision — Forward the same handle and request to the adoption port.
     async fn adopt_with_home(
         &self,
         handle: &RuntimeHandle,
@@ -364,6 +429,7 @@ $crate::hosted_backend! {
 
     /// Optional native optimization. None selects the unchanged full adoption path.
     /// The returned observation must include status; caller rechecks home afterward.
+    // formal: no decision — Return the original unconditional absent observation for this default backend method.
     async fn inspect_native_runtime(
         &self,
         _handle: &RuntimeHandle,
@@ -374,6 +440,7 @@ $crate::hosted_backend! {
     }
 
     /// Opt-in preparation must gate all binding, assignment and status dispatch.
+    // formal: no decision — Await the original admission port before forwarding the request and its Home to the inspector.
     async fn inspect_native_runtime_after(
         &self,
         handle: &RuntimeHandle,
@@ -386,6 +453,7 @@ $crate::hosted_backend! {
     }
 
     /// Fresh observation only; this must never bind or start a runtime process.
+    // formal: no decision — Return the original unconditional unsupported response for this default backend method.
     async fn inspect_nonexecuting_runtime(
         &self,
         _handle: &RuntimeHandle,
@@ -398,6 +466,7 @@ $crate::hosted_backend! {
     }
 
     /// Replay the complete provider proof immediately before the admitted action.
+    // formal: core — Reinspect the actual runtime once and require exact equality of every retained proof field. | hosted::backend_policy::nonexecuting_proof_matches
     async fn verify_nonexecuting_runtime(
         &self,
         handle: &RuntimeHandle,
@@ -405,12 +474,11 @@ $crate::hosted_backend! {
         home: &crate::HomeVolumeAttachment,
         proof: &super::NonexecutingRuntimeProof,
     ) -> Result<()> {
-        if self
-            .inspect_nonexecuting_runtime(handle, request, home)
-            .await?
-            .as_ref()
-            != Some(proof)
-        {
+        let observed = self.inspect_nonexecuting_runtime(handle, request, home).await?;
+        if !$crate::hosted_backend_policy::nonexecuting_proof_matches(
+            observed.as_ref().map(nonexecuting_proof_view),
+            nonexecuting_proof_view(proof),
+        ) {
             return Err(crate::AdapterError::Rejected(
                 "nonexecuting runtime evidence changed".into(),
             ));
@@ -420,6 +488,7 @@ $crate::hosted_backend! {
 
     /// Revalidate the complete fresh observation immediately before a suspension
     /// CAS using its original object UID/resourceVersion. No generic fallback.
+    // formal: no decision — Return the original unconditional unsupported response for this default backend method.
     async fn suspend_nonexecuting_runtime(
         &self,
         _handle: &RuntimeHandle,
@@ -436,6 +505,7 @@ $crate::hosted_backend! {
     /// Only the lifecycle adapter may authorize the provider-rendered command.
     /// Implementations must fence resource identity, bound I/O and duration,
     /// and require successful termination before returning stdout.
+    // formal: no decision — Return the original unconditional unsupported response for this default backend method.
     async fn run_recovery_command(
         &self,
         _handle: &RuntimeHandle,
@@ -449,6 +519,7 @@ $crate::hosted_backend! {
     /// Admit command transport, bounded output and errors before constructing
     /// the recovery future. Preserve the legacy identity/termination checks;
     /// allocation custody never authorizes a maintenance command.
+    // formal: no decision — Return the original unconditional unsupported response for this default backend method.
     fn run_recovery_command_admitted<'a>(
         &'a self,
         _handle: &'a RuntimeHandle,
@@ -463,6 +534,7 @@ $crate::hosted_backend! {
         ))
     }
 
+    // formal: no decision — Return the original unconditional unsupported response for this default backend method.
     async fn reclaim(&self, _observation: &RuntimeObservation) -> Result<()> {
         Err(crate::AdapterError::Unsupported(
             "hosted runtime reclamation is not supported".into(),
@@ -478,6 +550,7 @@ $crate::hosted_backend! {
     /// Synchronous admission port: no legacy future construction or transport
     /// fallback. The producer must validate request ownership against `policy`
     /// and cover transport/decode/working overlap before returning owned output.
+    // formal: no decision — Return the original unconditional unsupported response for this default backend method.
     fn exchange_admitted<'a>(
         &'a self,
         _handle: &'a RuntimeHandle,
@@ -494,6 +567,7 @@ $crate::hosted_backend! {
 
     /// Attach to the exact previously opened conversation without starting a process.
     #[allow(clippy::too_many_arguments)]
+    // formal: no decision — Return the original unconditional unsupported response for this default backend method.
     async fn attach_agent(
         &self,
         _handle: &RuntimeHandle,
@@ -509,6 +583,7 @@ $crate::hosted_backend! {
         ))
     }
 
+    // formal: no decision — Return the original unconditional unsupported response for this default backend method.
     async fn export_agent_history(
         &self,
         _handle: &RuntimeHandle,
