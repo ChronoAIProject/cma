@@ -4,6 +4,7 @@ use crate::agent_log_segments::{
     log_store::AgentLogs,
     publication::{request_digest, Publication, PublicationIdentity},
     read_observation::ReadPort,
+    terminal::delivery_state,
     writer_readback::retained,
     TransactionLogError,
 };
@@ -60,7 +61,7 @@ pub fn message_change(kind: &AgentLogKind) -> Option<MessageChange> {
             state,
             recovery_generation,
         } => Some(MessageChange {
-            state: *state,
+            state: delivery_state(*state),
             recovery: *recovery_generation,
         }),
         _ => None,

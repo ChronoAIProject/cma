@@ -253,7 +253,14 @@ impl Refusal<'_> {
         let member = &claim.lease.owner_member;
         let (epoch, fence_receiver) = (claim.receiver_epoch, hold.fence_receiver);
         if !command_waits(&stored, &claimed, command.pending, same)
-            || !fence_receiver(store, &current.id, member, epoch, scope.session()).await?
+            || !fence_receiver(
+                store.application,
+                &current.id,
+                member,
+                epoch,
+                scope.session(),
+            )
+            .await?
             || !(hold.pin)(store.application, &held, scope.session()).await?
         {
             return Ok(false);
@@ -393,7 +400,8 @@ impl Refusal<'_> {
         (end.append_event)(store.application, scope.session(), sandbox, at, ended)
             .await
             .map_err(ApplyError::event)?;
-        self.fail_command(store, end.fail_command, scope).await?;
+        self.fail_command(store.application, end.fail_command, scope)
+            .await?;
         let revision = signed(next.revision, "Agent revision").map_err(invalid)?;
         let own = doc! {
             "revision": revision,

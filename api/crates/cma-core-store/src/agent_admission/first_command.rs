@@ -11,8 +11,8 @@ use layer2_core::{
     sandbox::{
         agent_io::{
             command_key_digest, AdmissionReceipt, AdmittedAgentCommand, AgentAuthorizationRevision,
-            AgentCommand, AgentCommandEnvelope, AgentCommandSource, AgentSourceKind,
-            CommandReservation, CommandReservationResult, AGENT_IO_SCHEMA_VERSION,
+            AgentCommand, AgentCommandEnvelope, AgentCommandPolicy as _, AgentCommandSource,
+            AgentSourceKind, CommandReservation, CommandReservationResult, AGENT_IO_SCHEMA_VERSION,
             MAX_COMMAND_QUEUE_CAPACITY,
         },
         lifecycle::ActiveOpLease,

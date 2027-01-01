@@ -559,14 +559,26 @@ impl FailedStartup<'_> {
         {
             return Ok(None);
         }
-        self.check_startup_command(store, reads.read_command, scope, &row, &persisted)
-            .await?;
+        self.check_startup_command(
+            store.application,
+            reads.read_command,
+            scope,
+            &row,
+            &persisted,
+        )
+        .await?;
         // The transaction fence and witness prove custody. History readers
         // must use the decoded persisted record without the in-memory fence.
         projection.agent = persisted;
         if !projection.side_writes_match(store, scope, &event).await?
             || !self
-                .settled_command_matches(store, reads.command_failed, scope, &row, &projection)
+                .settled_command_matches(
+                    store.application,
+                    reads.command_failed,
+                    scope,
+                    &row,
+                    &projection,
+                )
                 .await?
         {
             return Ok(None);

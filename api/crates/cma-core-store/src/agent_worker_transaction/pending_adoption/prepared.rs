@@ -115,7 +115,7 @@ pub async fn bind_event(
     published.sandbox_event_seq = Some(event.seq);
     let agent = event_agent(&event.kind).ok_or_else(unresolved)?;
     let saved = store
-        .agents
+        .agents()
         .update_one(
             doc! {"_id": agent.as_str(), FIELD: expected},
             doc! {"$set": {FIELD: published.document()?}},

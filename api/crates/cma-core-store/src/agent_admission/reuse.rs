@@ -27,7 +27,7 @@ use crate::{
     agent_admission_parents::advance_workspace,
     agent_log_segments::{
         log_store::AgentLogs, publication::Publication, read_observation::ReadPort,
-        transaction_scope::TransactionScope,
+        transaction_scope::TransactionScope, writer_commit::Recorded,
     },
     agent_stop_evidence::rules::required_value,
     sandbox_storage::agent_records::LIVE_STATUSES,
@@ -454,10 +454,7 @@ async fn has_row(
 
 #[doc(hidden)]
 // formal: blocked — Report a reuse with its publication, or as an existing Agent without one. | Layer 2 creation | The creation is kept unchanged in both receipts. | agent_reuse::a_publication_makes_a_reused_receipt
-pub fn reuse_receipt<Publication>(
-    creation: AgentCreation,
-    recorded: Option<Publication>,
-) -> AdmissionReceipt<Publication> {
+pub fn reuse_receipt(creation: AgentCreation, recorded: Option<Recorded>) -> AdmissionReceipt {
     match recorded {
         Some(recorded) => AdmissionReceipt::Reused(Box::new(ReusedReceipt { creation, recorded })),
         None => AdmissionReceipt::Existing(Box::new(creation)),

@@ -10,6 +10,7 @@ use super::{
     history_log::HistoryLog,
     mongo_peer::{found, Peer},
     pending_adoption::{sandbox, workspace, worktree},
+    recorded_publication::recorded,
 };
 use cma_core_store::{
     agent_admission::{
@@ -653,14 +654,19 @@ fn a_publication_makes_a_reused_receipt() {
         initial_log: log(&agent, None).remove(0),
         agent,
     };
-    match reuse_receipt(creation.clone(), Some("publication")) {
+    let written = recorded(
+        &creation.agent,
+        "reuse",
+        std::slice::from_ref(&creation.initial_log),
+    );
+    match reuse_receipt(creation.clone(), Some(written.clone())) {
         AdmissionReceipt::Reused(receipt) => {
-            assert_eq!(receipt.recorded, "publication");
+            assert_eq!(receipt.recorded.publication, written.publication);
             assert_eq!(receipt.creation, creation);
         }
         _ => panic!("a publication belongs to a reuse"),
     }
-    match reuse_receipt::<&str>(creation.clone(), None) {
+    match reuse_receipt(creation.clone(), None) {
         AdmissionReceipt::Existing(kept) => assert_eq!(*kept, creation),
         _ => panic!("nothing was published"),
     }

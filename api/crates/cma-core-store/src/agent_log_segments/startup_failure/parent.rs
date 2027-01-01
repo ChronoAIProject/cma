@@ -274,7 +274,9 @@ impl Bootstrap<'_> {
             .publish_guarded(&log, scope, self.row, current, operation, filter)
             .await?;
         failed.publish_worktree(store, scope, tree).await?;
-        failed.append_event(store, end.append_event, scope).await?;
+        failed
+            .append_event(store.application, end.append_event, scope)
+            .await?;
         if let Some(receipt) = command.receipt.as_ref() {
             let hold = command.hold.as_deref();
             let (fence, failure) = (lease.op_fence, &failed.command_failure);

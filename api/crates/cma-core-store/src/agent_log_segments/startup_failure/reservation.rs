@@ -224,10 +224,10 @@ impl StartupCustody<'_> {
         let reservation = self.bind_open_pin(&row, reservation)?;
         let current = P::read_agent(&row)?;
         if !self
-            .matches_claimed_agent(store, &claimed.agent, scope, &row, &current)
+            .matches_claimed_agent(store.application, &claimed.agent, scope, &row, &current)
             .await?
             || !self
-                .pin_hierarchy(store, &claimed.parents, scope, &current)
+                .pin_hierarchy(store.application, &claimed.parents, scope, &current)
                 .await?
         {
             return Ok(Confirmed::Superseded);
@@ -279,10 +279,10 @@ impl StartupCustody<'_> {
         }
         let current = P::read_agent(&row)?;
         if !self
-            .matches_claimed_agent(store, &claimed.agent, scope, &row, &current)
+            .matches_claimed_agent(store.application, &claimed.agent, scope, &row, &current)
             .await?
             || !self
-                .hierarchy_unchanged(store, claimed.parents.read, scope, &current)
+                .hierarchy_unchanged(store.application, claimed.parents.read, scope, &current)
                 .await?
         {
             return Ok(None);
@@ -335,10 +335,16 @@ impl StartupCustody<'_> {
         };
         let current = P::read_agent(&row)?;
         if !self
-            .matches_claimed_agent(store, &steps.claimed.agent, scope, &row, &current)
+            .matches_claimed_agent(
+                store.application,
+                &steps.claimed.agent,
+                scope,
+                &row,
+                &current,
+            )
             .await?
             || !self
-                .pin_hierarchy(store, &steps.claimed.parents, scope, &current)
+                .pin_hierarchy(store.application, &steps.claimed.parents, scope, &current)
                 .await?
         {
             return Ok(Confirmed::Superseded);

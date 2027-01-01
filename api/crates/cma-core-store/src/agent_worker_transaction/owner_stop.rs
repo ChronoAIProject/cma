@@ -376,7 +376,7 @@ impl<R: Clone + Serialize + Sync> AdmittedStop<'_, R> {
                 return Ok(Body::Unchanged(written));
             }
         }
-        let source = (store, core);
+        let source = (store.application, core);
         let at = &stopped.updated_at;
         let written = finish_stop_companions(source, steps.append_event, tx, &current, at).await?;
         if !lease_settled(written) {

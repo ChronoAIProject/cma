@@ -3,7 +3,7 @@ use cma_kit_mongo::{record_bson, transactions::is_duplicate_key};
 use layer2_core::{
     ids::{AgentCommandId, AgentResponseId},
     sandbox::{
-        agent_io::AgentCommand,
+        agent_io::{AgentCommand, AgentCommandPolicy as _},
         store::{AgentAdmission, SandboxStoreError},
         Agent, FirstMessagePurpose, FirstMessageRecord, Workspace,
     },

@@ -308,16 +308,16 @@ impl FailedStartup<'_> {
         let current = P::read_agent(&row)?;
         if !self
             .rollback
-            .matches_claimed_agent(store, &claimed.agent, scope, &row, &current)
+            .matches_claimed_agent(store.application, &claimed.agent, scope, &row, &current)
             .await?
             || !self
                 .rollback
-                .pin_hierarchy(store, &claimed.parents, scope, &current)
+                .pin_hierarchy(store.application, &claimed.parents, scope, &current)
                 .await?
         {
             return Ok(Confirmed::Superseded);
         }
-        self.check_startup_command(store, end.read_command, scope, &row, &current)
+        self.check_startup_command(store.application, end.read_command, scope, &row, &current)
             .await?;
         let projection = FailedProjection::new(&current, &claim.worktree, self, &reservation)?;
         let witness = projection.witness(self, &reservation)?;
@@ -347,10 +347,10 @@ impl FailedStartup<'_> {
             .publish_worktree(store, scope, &claim.worktree)
             .await?;
         let event = projection
-            .append_event(store, end.append_event, scope)
+            .append_event(store.application, end.append_event, scope)
             .await?;
         let failure = &projection.command_failure;
-        self.settle_command(store, end.fail_command, scope, fence, failure)
+        self.settle_command(store.application, end.fail_command, scope, fence, failure)
             .await?;
         let settled = witness.get_document(SETTLED_OPERATION).map_err(invalid)?;
         let live = doc! {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]};

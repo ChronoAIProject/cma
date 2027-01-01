@@ -1,7 +1,10 @@
 use super::fixtures::{active_sandbox, ready_agent, request};
 use super::*;
 use layer2_core::sandbox::{
-    agent_io::{bind_command_dispatch, AgentCommand, CommandClaimRequest, CommandLane},
+    agent_io::{
+        bind_command_dispatch, AgentCommand, AgentCommandPolicy as _, CommandClaimRequest,
+        CommandLane,
+    },
     store::{AgentConversationMutation, SandboxMutationGuard},
     AgentOperationDelivery, AgentOperationIntent, AgentOperationKind, AgentOperationRecord,
     AgentStatus, AgentTurnUsage, AgentUsageCheckpoint, RecordedToolOutput,

@@ -330,7 +330,7 @@ pub async fn advance_agent(
         "channel_history_seal": {"$exists": false},
     });
     let advanced = store
-        .agents
+        .agents()
         .update_one(filter, doc! {"$set": fields})
         .session(session)
         .await

@@ -3,8 +3,9 @@ use cma_kit_mongo::{majority_collection, record_bson};
 use layer2_core::{
     resource_access::{ResourceOwner, ResourcePolicyFence, ResourcePolicyRecord},
     sandbox::{
-        agent_io::TriggerFirstMessageBinding, store::SandboxStoreError, Agent,
-        AgentCreationProvenance, Sandbox,
+        agent_io::{AdmissionIntegrity as _, TriggerFirstMessageBinding},
+        store::SandboxStoreError,
+        Agent, AgentCreationProvenance, Sandbox,
     },
     trigger_domain::{Launch, LaunchFirstMessageCommand, LaunchStoreError},
 };

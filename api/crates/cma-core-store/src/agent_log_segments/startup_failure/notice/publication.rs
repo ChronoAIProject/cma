@@ -206,7 +206,7 @@ impl StartupCustody<'_> {
             return Ok(Confirmed::Superseded);
         }
         let hold = &steps.claimed.parents;
-        let parents = self.pin_parents(store, hold, scope, &current, workspace_reused);
+        let parents = self.pin_parents(store.application, hold, scope, &current, workspace_reused);
         let Some(parents) = parents.await? else {
             return Ok(Confirmed::Superseded);
         };
