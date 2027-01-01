@@ -4,7 +4,9 @@ use super::credential_seal::decode_sealed_credential_authority;
 use super::fields::{decode, integer, optional_document};
 use super::late_mint_watch::LATE_MINT_WATCH_FIELD;
 use super::stored_identity::RowChecks;
-use cma_core_store::outbox_debt_storage::{SealedCredentialIssuance, SealedCredentialTargetAuthority, WriterError};
+use cma_core_store::outbox_debt_storage::{
+    SealedCredentialIssuance, SealedCredentialTargetAuthority, WriterError,
+};
 use cma_sandbox_domain::{
     key_expiry::key_expired_for_retirement,
     retirement_expiry_evidence::{

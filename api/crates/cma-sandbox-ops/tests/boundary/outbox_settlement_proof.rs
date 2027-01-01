@@ -510,8 +510,12 @@ async fn expiry_requires_the_exact_sealed_key_and_elapsed_window() {
     let mut early = proof.clone();
     early.insert("at_ms", 3_900_000_i64);
     let mut wrong = proof.clone();
-    wrong.get_document_mut("credential_expiry").unwrap()
-        .get_document_mut("key").unwrap().insert("provider_key_id", "different");
+    wrong
+        .get_document_mut("credential_expiry")
+        .unwrap()
+        .get_document_mut("key")
+        .unwrap()
+        .insert("provider_key_id", "different");
     let mut missing = proof.clone();
     missing.remove("credential_expiry");
     let mut mislabelled = proof.clone();
