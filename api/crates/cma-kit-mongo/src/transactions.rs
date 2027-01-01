@@ -82,7 +82,7 @@ pub fn is_duplicate_key(error: &Error) -> bool {
         ErrorKind::InsertMany(batch) => DuplicateKeySource::Batch {
             codes: batch.write_errors.iter().flatten().map(|write| write.code).collect(),
             write_concern_failed: batch.write_concern_error.is_some(),
-            has_source_error: false,
+            has_source_error: std::error::Error::source(error).is_some(),
         },
         ErrorKind::BulkWrite(batch) => DuplicateKeySource::Batch {
             codes: batch.write_errors.values().map(|write| write.code).collect(),
