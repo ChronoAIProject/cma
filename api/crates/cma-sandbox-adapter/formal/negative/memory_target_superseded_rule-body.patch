@@ -1,0 +1,6 @@
+--- a/src/hosted/memory_authority_policy.rs
++++ b/src/hosted/memory_authority_policy.rs
+@@ -234,3 +234,2 @@
+                 || matches!(purged, Some(parent) if parent != workspace)
+-                || matches!(planned, Some(parent) if parent != workspace)
+                 || purged.is_some() && action != "purge_agent_slot" && action != "stop_agent"

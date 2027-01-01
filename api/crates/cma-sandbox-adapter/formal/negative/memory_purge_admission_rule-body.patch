@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy.rs
++++ b/src/hosted/memory_authority_policy.rs
+@@ -418,3 +418,3 @@
+             None => ReadTarget,
+-            Some(true) => Conflict,
++            Some(true) => Purge,
+             Some(false) => Purge,

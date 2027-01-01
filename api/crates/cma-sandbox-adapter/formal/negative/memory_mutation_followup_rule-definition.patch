@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy_spec.rs
++++ b/src/hosted/memory_authority_policy_spec.rs
+@@ -138,3 +138,3 @@
+     &&& (result is AppliedOther <==> succeeded && executed && action@ != "restore_and_reopen_batch"@)
+-    &&& (result is AgentReplay <==> succeeded && !executed
++    &&& (result is AgentReplay ==> succeeded && !executed
+         && (action@ == "open_agent_complete"@ || action@ == "prepare_agent_resources"@

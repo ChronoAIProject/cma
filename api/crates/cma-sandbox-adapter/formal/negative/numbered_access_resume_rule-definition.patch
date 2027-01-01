@@ -1,0 +1,7 @@
+--- a/src/hosted/tool_binding_policy_spec.rs
++++ b/src/hosted/tool_binding_policy_spec.rs
+@@ -113,3 +113,3 @@
+     valid <==> (requested is None || tool_retained_conversation_rule(retained, requested->0, true)
+-        || tool_retained_conversation_rule(reopened, requested->0, true))
++        || tool_retained_conversation_rule(reopened, requested->0, true) || valid)
+ }

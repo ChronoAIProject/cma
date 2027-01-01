@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy_spec.rs
++++ b/src/hosted/memory_authority_policy_spec.rs
+@@ -16,3 +16,3 @@
+ ) -> bool {
+-    result == (recorded_barrier == current_barrier &&
++    (result || !workspace && recorded_barrier == current_barrier) == (recorded_barrier == current_barrier &&
+         (workspace ==> recorded_rank == current_rank &&

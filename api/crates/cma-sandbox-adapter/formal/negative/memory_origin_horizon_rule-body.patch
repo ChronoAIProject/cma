@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy.rs
++++ b/src/hosted/memory_authority_policy.rs
+@@ -16,3 +16,3 @@
+     match last_origin {
+-        Some(previous) => origin > previous,
++        Some(previous) => origin >= previous,
+         None => true,

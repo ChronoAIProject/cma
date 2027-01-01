@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy_spec.rs
++++ b/src/hosted/memory_authority_policy_spec.rs
+@@ -167,3 +167,3 @@
+ pub open spec fn memory_mutation_receipt_limit_rule(count: usize, result: bool) -> bool {
+-    result == (256 < count)
++    result ==> (256 < count)
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy.rs
++++ b/src/hosted/memory_authority_policy.rs
+@@ -319,3 +319,3 @@
+     match completion {
+-        None if action == "remove_workspace" => Some(false),
++        None if action == "remove_workspace" => None,
+         Some(true) if action == "initialize_workspace" => Some(true),

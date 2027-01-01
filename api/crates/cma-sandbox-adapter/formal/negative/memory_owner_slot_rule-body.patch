@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy.rs
++++ b/src/hosted/memory_authority_policy.rs
+@@ -364,3 +364,3 @@
+     match (owner, slot) {
+-        (Some(owner), Some(slot)) => owner == slot,
++        (Some(owner), Some(slot)) => owner != slot,
+         _ => false,

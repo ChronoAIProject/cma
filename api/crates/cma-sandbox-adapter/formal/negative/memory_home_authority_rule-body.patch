@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy.rs
++++ b/src/hosted/memory_authority_policy.rs
+@@ -581,3 +581,3 @@
+ pub fn memory_home_authority_allows(previous_sandbox: &str, next_sandbox: &str, previous_generation: u64, next_generation: u64) -> bool {
+-    previous_sandbox == next_sandbox && previous_generation <= next_generation
++    previous_sandbox == next_sandbox
+ }

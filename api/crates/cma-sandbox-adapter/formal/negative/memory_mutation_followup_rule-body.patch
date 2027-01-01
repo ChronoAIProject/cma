@@ -1,0 +1,6 @@
+--- a/src/hosted/memory_authority_policy.rs
++++ b/src/hosted/memory_authority_policy.rs
+@@ -283,3 +283,2 @@
+         || action == "prepare_agent_resources"
+-        || action == "restart_agent"
+         || action == "restore_and_reopen_batch"

@@ -60,6 +60,7 @@ pub use retained_startup_policy::HostedRetainedStartupPolicy;
 #[path = "capacity_recovery_caller.rs"]
 mod capacity_recovery;
 pub use capacity_recovery::CapacityRecoveryNativeTransport;
+#[path = "channel_tools_binding.rs"]
 mod channel_tools;
 mod checkpoint_store;
 mod context_goal;
@@ -103,6 +104,8 @@ mod inspection_timing_tests;
 #[cfg(test)]
 mod ledger_hold_tests;
 mod managed_context;
+#[cfg(any(test, feature = "test-support"))]
+#[path = "memory_binding.rs"]
 mod memory;
 #[path = "observation_retention_bridge.rs"]
 mod observation_retention;
@@ -152,6 +155,7 @@ where
 
 #[cfg(test)]
 mod tool_confirmation_tests;
+#[path = "update_relay_binding.rs"]
 mod update_relay;
 
 pub use acp_open_completion::HostedOpenCompletionProtocol;
@@ -182,6 +186,7 @@ pub use hosted_control_transport::{
     HostedMutation, HostedMutationReceipt,
 };
 pub use managed_context::HostedContextRefresh;
+#[cfg(any(test, feature = "test-support"))]
 pub use memory::{InMemoryHostedBackend, InMemoryRuntimeSnapshot};
 pub(crate) use cma_sandbox_adapter::nonexecuting_evidence::IdleBootstrapProof;
 #[doc(hidden)]
@@ -223,6 +228,7 @@ mod cleanup_tests;
 #[path = "recovery_tests.rs"]
 mod recovery_tests;
 
+#[path = "access_tools_binding.rs"]
 mod access_tools;
 pub use access_tools::{
     with_numbered_access_tool_request, HostedAccessToolBinding, HostedAccessToolSource,

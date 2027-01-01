@@ -1160,3 +1160,11 @@ mod deployment_metadata_policy;
 
 #[path = "boundary/runtime_route_policy.rs"]
 mod runtime_route_policy;
+#[path = "boundary/update_capture.rs"]
+mod update_capture;
+
+#[path = "boundary/tool_binding_policy.rs"]
+mod tool_binding_policy;
+
+#[path = "boundary/memory_authority_policy.rs"]
+mod memory_authority_policy;

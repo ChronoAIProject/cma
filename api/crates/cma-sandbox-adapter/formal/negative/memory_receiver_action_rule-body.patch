@@ -1,0 +1,6 @@
+--- a/src/hosted/memory_authority_policy.rs
++++ b/src/hosted/memory_authority_policy.rs
+@@ -251,3 +251,2 @@
+         || action == "stop_agent"
+-        || action == "rotate_credential"
+ }

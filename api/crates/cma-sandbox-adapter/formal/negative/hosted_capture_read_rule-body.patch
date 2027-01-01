@@ -1,0 +1,7 @@
+--- a/src/hosted/update_capture_policy.rs
++++ b/src/hosted/update_capture_policy.rs
+@@ -21,3 +21,3 @@
+ pub fn hosted_capture_read_allowed(overflow: bool) -> bool {
+-    !overflow
++    overflow
+ }

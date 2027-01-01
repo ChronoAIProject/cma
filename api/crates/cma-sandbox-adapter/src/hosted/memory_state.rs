@@ -1,0 +1,451 @@
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! hosted_memory_state_binding {
+    () => {
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::sync::atomic::Ordering;
+use std::sync::Mutex;
+
+use sha2::{Digest, Sha256};
+
+use super::super::deployment::provider_request_identity;
+use cma_sandbox_adapter::memory_authority_policy::{memory_safe_name, memory_safe_identity, memory_owner_slot, memory_status_identity};
+use super::{HostedMutation, InMemoryHostedBackend, MemoryRuntime, WorkspaceRecoveryRequests};
+use crate::provider::ProviderSandboxRequest;
+use crate::wire::v4::{
+    InstallSkillRequest, PreparedAgentResources, PublishedWorkspace, ReopenAgent,
+};
+use crate::wire::{ResponseFrame, WireFailure, WireOperation};
+use crate::{
+    AdapterError, AgentHomePlan, AgentSlot, CommandReceipt, ConversationId, RuntimeHandle,
+    RuntimeLifecycle, RuntimeObservation,
+};
+use serde::Serialize;
+use tokio::sync::oneshot;
+
+#[derive(Default)]
+pub(super) struct InstallSkillRequests(Mutex<Vec<(RuntimeHandle, InstallSkillRequest)>>);
+
+impl InstallSkillRequests {
+    pub(super) fn record(&self, handle: &RuntimeHandle, request: &InstallSkillRequest) {
+        self.0
+            .lock()
+            .unwrap()
+            .push((handle.clone(), request.clone()));
+    }
+}
+
+#[derive(Default)]
+pub(super) struct LostLifecycleResponses(Mutex<BTreeMap<RuntimeHandle, BTreeSet<String>>>);
+
+impl LostLifecycleResponses {
+    pub(super) fn take(&self, handle: &RuntimeHandle, rt_op_id: &str) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .get_mut(handle)
+            .is_some_and(|operations| operations.remove(rt_op_id))
+    }
+}
+
+pub(super) struct OpenCompleteReplyPause {
+    committed: oneshot::Sender<()>,
+    resume: oneshot::Receiver<()>,
+}
+
+impl OpenCompleteReplyPause {
+    pub(super) async fn wait(self) {
+        let _ = self.committed.send(());
+        let _ = self.resume.await;
+    }
+}
+
+#[derive(Default)]
+pub(super) struct OpenCompleteReplyPauses(
+    Mutex<BTreeMap<(RuntimeHandle, String), OpenCompleteReplyPause>>,
+);
+
+impl OpenCompleteReplyPauses {
+    pub(super) fn take(
+        &self,
+        handle: &RuntimeHandle,
+        rt_op_id: &str,
+    ) -> Option<OpenCompleteReplyPause> {
+        self.0
+            .lock()
+            .unwrap()
+            .remove(&(handle.clone(), rt_op_id.to_owned()))
+    }
+}
+
+/// Observable in-memory state used by Layer 2 lifecycle tests.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InMemoryRuntimeSnapshot {
+    pub request: ProviderSandboxRequest,
+    pub credential_delivered: bool,
+    pub workspaces: BTreeMap<String, PublishedWorkspace>,
+    pub worktrees: BTreeMap<(String, String), PreparedAgentResources>,
+    pub homes: BTreeMap<AgentSlot, AgentHomePlan>,
+    pub agents: BTreeMap<AgentSlot, ConversationId>,
+}
+
+impl MemoryRuntime {
+    pub(super) fn snapshot(&self) -> InMemoryRuntimeSnapshot {
+        InMemoryRuntimeSnapshot {
+            request: self.request.clone(),
+            credential_delivered: self.credential_delivered,
+            workspaces: self.workspaces.clone(),
+            worktrees: self.worktrees.clone(),
+            homes: self.homes.clone(),
+            agents: self
+                .agents
+                .iter()
+                .filter(|(_, agent)| agent.running)
+                .map(|(slot, agent)| (slot.clone(), agent.conversation_id.clone()))
+                .collect(),
+        }
+    }
+}
+
+impl InMemoryHostedBackend {
+    /// Signal when the exact OpenAgentComplete effect is settled, and hold its
+    /// reply until the fixture sends or drops the resume sender.
+    #[doc(hidden)]
+    pub fn pause_open_agent_complete_reply(
+        &self,
+        handle: &RuntimeHandle,
+        rt_op_id: &str,
+    ) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (committed, arrival) = oneshot::channel();
+        let (release, resume) = oneshot::channel();
+        self.open_complete_reply_pauses
+            .get_or_init(OpenCompleteReplyPauses::default)
+            .0
+            .lock()
+            .unwrap()
+            .insert(
+                (handle.clone(), rt_op_id.to_owned()),
+                OpenCompleteReplyPause { committed, resume },
+            );
+        (arrival, release)
+    }
+
+    /// Record subsequent typed skill-install requests for fixture assertions.
+    #[doc(hidden)]
+    pub fn record_install_skill_requests(&self) {
+        self.install_skill_requests
+            .get_or_init(InstallSkillRequests::default);
+    }
+
+    #[doc(hidden)]
+    pub fn install_skill_requests(&self) -> Vec<(RuntimeHandle, InstallSkillRequest)> {
+        self.install_skill_requests
+            .get()
+            .map(|requests| requests.0.lock().unwrap().clone())
+            .unwrap_or_default()
+    }
+
+    /// Record subsequent restore and workspace initialization requests in backend entry order.
+    /// Restore requests contain credentials and should only be recorded in tests.
+    #[doc(hidden)]
+    pub fn record_workspace_recovery_requests(&self) {
+        self.workspace_recovery_requests
+            .get_or_init(WorkspaceRecoveryRequests::default);
+    }
+
+    #[doc(hidden)]
+    pub fn workspace_recovery_requests(&self) -> Vec<(RuntimeHandle, HostedMutation)> {
+        self.workspace_recovery_requests
+            .get()
+            .map(|requests| requests.lock().unwrap().clone())
+            .unwrap_or_default()
+    }
+
+    /// Suppress delivery once when this runtime successfully applies the mutation.
+    #[doc(hidden)]
+    pub fn lose_next_lifecycle_response(&self, handle: &RuntimeHandle, rt_op_id: &str) {
+        self.lost_lifecycle_responses
+            .get_or_init(LostLifecycleResponses::default)
+            .0
+            .lock()
+            .unwrap()
+            .entry(handle.clone())
+            .or_default()
+            .insert(rt_op_id.to_owned());
+    }
+
+    pub(super) fn take_workspace_source_refusal(&self, workspace_id: &str) -> Option<&'static str> {
+        self.observations
+            .get()?
+            .workspace_source_refusals
+            .lock()
+            .unwrap()
+            .remove(workspace_id)
+    }
+
+    pub(super) async fn observe_memory_runtime(
+        &self,
+        handle: &RuntimeHandle,
+    ) -> crate::Result<Option<RuntimeObservation>> {
+        if self.inventory_unavailable.load(Ordering::SeqCst) {
+            return Err(AdapterError::Unavailable(
+                "provider inventory is unavailable".into(),
+            ));
+        }
+        let runtimes = self.runtimes.lock().await;
+        let Some(runtime) = runtimes.get(handle) else {
+            return Ok(None);
+        };
+        memory_observation(handle, &runtime.request).map(Some)
+    }
+
+    pub(super) fn queued_failure(&self, operation: WireOperation) -> Option<WireFailure> {
+        let mut failures = self.failures.lock().expect("in-memory failure queue lock");
+        let index = failures
+            .iter()
+            .position(|failure| failure.operation == operation)?;
+        failures.remove(index)
+    }
+
+    pub(super) fn take_lost_response(&self, operation: WireOperation) -> bool {
+        let mut responses = self
+            .lost_responses
+            .lock()
+            .expect("in-memory lost-response queue lock");
+        let Some(index) = responses.iter().position(|queued| *queued == operation) else {
+            return false;
+        };
+        responses.remove(index);
+        true
+    }
+}
+
+pub(super) fn memory_observation(
+    handle: &RuntimeHandle,
+    request: &ProviderSandboxRequest,
+) -> crate::Result<RuntimeObservation> {
+    let identity = provider_request_identity(request)?;
+    Ok(RuntimeObservation {
+        sandbox_id: identity.sandbox_id,
+        generation: identity.generation,
+        handle: handle.clone(),
+        image_sha256: identity.image_sha256,
+        spec_fingerprint: identity.spec_fingerprint,
+        runtime_contract: identity.runtime_contract,
+        lifecycle: RuntimeLifecycle {
+            state: "Running".into(),
+            reason: None,
+        },
+    })
+}
+
+pub(super) fn reclaim(
+    runtimes: &mut BTreeMap<RuntimeHandle, MemoryRuntime>,
+    observation: &RuntimeObservation,
+) -> crate::Result<Option<MemoryRuntime>> {
+    let Some(runtime) = runtimes.get(&observation.handle) else {
+        return Ok(None);
+    };
+    if memory_observation(&observation.handle, &runtime.request)? != *observation {
+        return Err(AdapterError::Rejected(
+            "provider runtime changed after it was observed".into(),
+        ));
+    }
+    Ok(runtimes.remove(&observation.handle))
+}
+
+pub(super) fn require_credential(runtime: &MemoryRuntime) -> crate::Result<()> {
+    if runtime.credential_delivered {
+        Ok(())
+    } else {
+        Err(AdapterError::Rejected(
+            "runtime credential is not ready".into(),
+        ))
+    }
+}
+
+pub(super) async fn check_authority(slot: Option<&AgentSlot>) -> crate::Result<()> {
+    if let Some(authority) = crate::owner_protocol::current_authority() {
+        // Preserve the owner read only when there is a slot to compare.
+        let owner = slot.map(|_| authority.owner());
+        if !memory_owner_slot(
+            owner.as_ref().map(|owner| owner.agent_id.as_str()),
+            slot.map(AgentSlot::as_str),
+        ) {
+            return Err(AdapterError::AccessRevoked);
+        }
+        authority.check().await?;
+    }
+    Ok(())
+}
+
+pub(super) fn require_current_authority() -> crate::Result<()> {
+    if crate::owner_protocol::current_authority().is_some_and(|authority| !authority.is_current()) {
+        return Err(AdapterError::AccessRevoked);
+    }
+    Ok(())
+}
+
+pub(super) fn refused<T>(operation: WireOperation, code: &str) -> crate::Result<T> {
+    Err(AdapterError::Rejected(format!("{operation:?}: {code}")))
+}
+
+pub(super) fn successful_commands(commands: &[String]) -> Vec<CommandReceipt> {
+    let empty = digest(&[]);
+    commands
+        .iter()
+        .enumerate()
+        .map(|(index, _)| CommandReceipt {
+            index: u32::try_from(index).unwrap_or(u32::MAX),
+            exit_code: 0,
+            stdout_sha256: empty.clone(),
+            stderr_sha256: empty.clone(),
+        })
+        .collect()
+}
+
+pub(super) fn runtime_home(runtime: &MemoryRuntime) -> &str {
+    runtime
+        .request
+        .env
+        .get("CHRONO_RUNTIME_HOME")
+        .map(String::as_str)
+        .unwrap_or("/home/cma")
+}
+
+// formal: core — Validate the original relative name component. | hosted::memory_authority_policy::memory_safe_name
+pub(super) fn safe_name(value: &str) -> bool {
+    memory_safe_name(value.as_bytes())
+}
+
+// formal: core — Validate the original identity component including its length. | hosted::memory_authority_policy::memory_safe_identity
+pub(super) fn safe_identity(value: &str) -> bool {
+    memory_safe_identity(value.as_bytes())
+}
+
+pub(super) fn validate_reopen_batch(
+    runtime: &MemoryRuntime,
+    agents: &[ReopenAgent],
+) -> crate::Result<()> {
+    const MAX_AGENT_SLOTS: usize = 16;
+    if agents.len() > MAX_AGENT_SLOTS {
+        return Err(AdapterError::Rejected(
+            "retained batch exceeds the runtime slot limit".into(),
+        ));
+    }
+    let mut slots = BTreeSet::new();
+    let home = Path::new(runtime_home(runtime));
+    for agent in agents {
+        let valid_worktree = Path::new(&agent.cwd)
+            .strip_prefix(home)
+            .is_ok_and(|relative| {
+                let parts: Vec<_> = relative
+                    .iter()
+                    .filter_map(std::ffi::OsStr::to_str)
+                    .collect();
+                matches!(parts.as_slice(), [workspace, ".worktrees", name]
+                if safe_identity(workspace) && safe_identity(name))
+            });
+        if !safe_identity(agent.agent_id.as_str())
+            || !slots.insert(&agent.agent_id)
+            || agent.conversation_id.0.is_empty()
+            || Path::new(&agent.home)
+                != Path::new(&super::process::expected_home(runtime, &agent.agent_id))
+            || !valid_worktree
+        {
+            return Err(AdapterError::Rejected(
+                "invalid or duplicated retained agent identity".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+// formal: core — Validate the original 64 lowercase hexadecimal bytes. | cma_runtime_wire::runtime_ledger_maintenance::valid_sha256
+pub(super) fn valid_sha256(value: &str) -> bool {
+    cma_runtime_wire::runtime_ledger_maintenance::valid_sha256(value)
+}
+
+pub(super) fn fingerprint(value: &impl Serialize) -> crate::Result<String> {
+    serde_json::to_vec(value)
+        .map(|bytes| digest(&bytes))
+        .map_err(|error| AdapterError::Rejected(format!("encode replay request: {error}")))
+}
+
+pub(super) fn digest(bytes: &[u8]) -> String {
+    let bytes = Sha256::digest(bytes);
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+pub(super) fn inspect(
+    runtime: &MemoryRuntime,
+    request: crate::RuntimeStatusRequest,
+) -> crate::Result<ResponseFrame> {
+    request.validate()?;
+    let identity = runtime_identity(runtime)?;
+    if !memory_status_identity(
+        &identity.sandbox_id, identity.generation, &identity.home_identity,
+        &request.sandbox_id, request.generation, &request.home_identity,
+    ) {
+        return refused(
+            WireOperation::RuntimeStatus,
+            "runtime_status_identity_invalid",
+        );
+    }
+    let status = crate::RuntimeStatus {
+        agent_filesystem: false,
+        agent_attachment_upload: false,
+        agent_skill_install: true,
+        agent_skill_upgrade: true,
+        agent_model_catalog: true,
+        agent_browser: false,
+        exact_github_credential_route: false,
+        github_repository_scope: false,
+        sandbox_id: request.sandbox_id.clone(),
+        generation: request.generation,
+        home_identity: request.home_identity.clone(),
+        boot_id: runtime.boot_id.clone(),
+        installation_ready: runtime.installation_ready,
+        credential_ready: runtime.credential_delivered,
+        restore_pending: false,
+        agent_processes: runtime
+            .agents
+            .values()
+            .filter(|agent| agent.running)
+            .count()
+            .try_into()
+            .map_err(|_| AdapterError::Rejected("invalid agent process count".into()))?,
+        owner_watermark: None,
+    };
+    status.validate_for(&request)?;
+    Ok(ResponseFrame::RuntimeStatus(status))
+}
+
+pub(super) fn runtime_identity(
+    runtime: &MemoryRuntime,
+) -> crate::Result<crate::wire::v4::RuntimeIdentity> {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+
+    let identity = provider_request_identity(&runtime.request)?;
+    let home_identity = runtime
+        .request
+        .env
+        .get("CHRONO_RUNTIME_HOME_IDENTITY")
+        .cloned()
+        .unwrap_or_else(|| {
+            URL_SAFE_NO_PAD.encode(Sha256::digest(format!(
+                "memory-home:{}",
+                identity.sandbox_id
+            )))
+        });
+    Ok(crate::wire::v4::RuntimeIdentity {
+        sandbox_id: identity.sandbox_id,
+        generation: identity.generation,
+        home_identity,
+        boot_id: runtime.boot_id.clone(),
+    })
+}
+    };
+}

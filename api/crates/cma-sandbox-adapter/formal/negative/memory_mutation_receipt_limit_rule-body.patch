@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy.rs
++++ b/src/hosted/memory_authority_policy.rs
+@@ -328,3 +328,3 @@
+ pub fn memory_mutation_receipt_limit_exceeded(count: usize) -> bool {
+-    count > 256
++    count >= 256
+ }

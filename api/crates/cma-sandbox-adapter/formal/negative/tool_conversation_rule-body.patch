@@ -1,0 +1,7 @@
+--- a/src/hosted/tool_binding_policy.rs
++++ b/src/hosted/tool_binding_policy.rs
+@@ -63,3 +63,3 @@
+             }
+-            return false;
++            return true;
+         }

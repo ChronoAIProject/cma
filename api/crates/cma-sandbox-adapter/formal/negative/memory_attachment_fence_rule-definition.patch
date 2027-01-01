@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy_spec.rs
++++ b/src/hosted/memory_authority_policy_spec.rs
+@@ -276,3 +276,3 @@
+     let current = if accepted >= connection { accepted } else { connection };
+-    refusal == if requested < current { Some(current) } else { None }
++    refusal is None || refusal == if requested < current { Some(current) } else { None }
+ }

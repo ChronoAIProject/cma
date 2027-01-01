@@ -1,0 +1,13 @@
+--- a/src/hosted/memory_authority_policy_spec.rs
++++ b/src/hosted/memory_authority_policy_spec.rs
+@@ -101,6 +101,6 @@
+ ) -> bool {
+-    &&& (result == Some(MemoryMutationPreflightRefusal::StaleFence(retained))) == (presented < retained)
+-    &&& (result == Some(MemoryMutationPreflightRefusal::Superseded)) ==
+-        (presented >= retained && (target_superseded || parent_blocked))
+-    &&& (result is None) == (presented >= retained && !target_superseded && !parent_blocked)
++    &&& (presented < retained) ==> (result == Some(MemoryMutationPreflightRefusal::StaleFence(retained)))
++    &&& (presented >= retained && (target_superseded || parent_blocked)) ==>
++        (result == Some(MemoryMutationPreflightRefusal::Superseded))
++    &&& (result is None) ==> (presented >= retained && !target_superseded && !parent_blocked)
+ }

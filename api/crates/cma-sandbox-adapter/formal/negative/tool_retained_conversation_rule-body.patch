@@ -1,0 +1,7 @@
+--- a/src/hosted/tool_binding_policy.rs
++++ b/src/hosted/tool_binding_policy.rs
+@@ -120,3 +120,3 @@
+     match retained {
+-        Some(retained) => retained == current,
++        Some(retained) => retained != current,
+         None => false,

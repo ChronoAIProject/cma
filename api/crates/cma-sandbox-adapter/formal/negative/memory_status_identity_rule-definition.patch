@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy_spec.rs
++++ b/src/hosted/memory_authority_policy_spec.rs
+@@ -201,3 +201,3 @@
+ ) -> bool {
+-    valid <==> (sandbox@ == requested_sandbox@ && generation == requested_generation && home@ == requested_home@)
++    valid ==> (sandbox@ == requested_sandbox@ && generation == requested_generation && home@ == requested_home@)
+ }

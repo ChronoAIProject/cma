@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy_spec.rs
++++ b/src/hosted/memory_authority_policy_spec.rs
+@@ -115,3 +115,3 @@
+ ) -> bool {
+-    result == match scope {
++    !result ==> !match scope {
+         MemoryMutationScope::Agent(workspace, _) =>

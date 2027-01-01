@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy.rs
++++ b/src/hosted/memory_authority_policy.rs
+@@ -537,3 +537,3 @@
+     match workspace {
+-        Some(workspace) if memory_safe_identity(workspace.as_bytes()) => Some(workspace),
++        Some(workspace) => Some(workspace),
+         _ => None,

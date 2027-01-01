@@ -1,0 +1,7 @@
+--- a/src/hosted/update_capture_policy.rs
++++ b/src/hosted/update_capture_policy.rs
+@@ -13,3 +13,3 @@
+     } else {
+-        *captured = Some(update);
++        *captured = None;
+         Ok(())

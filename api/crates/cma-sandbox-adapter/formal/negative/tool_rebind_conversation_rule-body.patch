@@ -1,0 +1,7 @@
+--- a/src/hosted/tool_binding_policy.rs
++++ b/src/hosted/tool_binding_policy.rs
+@@ -109,3 +109,3 @@
+ pub fn tool_rebind_conversation(retained: Option<&str>, other: Option<&str>, conversation: &[u8]) -> bool {
+-    retained.is_none() && other.is_none() && tool_conversation(conversation)
++    retained.is_none() && tool_conversation(conversation)
+ }

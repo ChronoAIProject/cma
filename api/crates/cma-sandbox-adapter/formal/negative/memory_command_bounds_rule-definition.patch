@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy_spec.rs
++++ b/src/hosted/memory_authority_policy_spec.rs
+@@ -327,3 +327,3 @@
+ pub open spec fn memory_command_bounds_rule(timeout: u64, total_timeout: u64, output_limit: u32, valid: bool) -> bool {
+-    valid <==> (0 < timeout <= 600 && timeout <= total_timeout <= 1800 && output_limit > 0)
++    valid ==> (0 < timeout <= 600 && timeout <= total_timeout <= 1800 && output_limit > 0)
+ }
