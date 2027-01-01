@@ -310,6 +310,31 @@ fn timestamps_with_the_same_actual_value_keep_their_own_expected_values() {
 }
 
 #[test]
+fn always_on_writes_capture_their_own_timestamps() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../layer1-public/tests/fixtures/public-contract/auto-pause.json"
+    ))
+    .unwrap();
+    let cases = fixture["cases"].as_array().unwrap();
+    // These are two writes. They may complete within one second or on different ticks.
+    for revoked_at in ["2027-01-02T00:00:00Z", "2027-01-02T00:00:01Z"] {
+        let mut symbols = Symbols::default();
+        for (id, updated_at) in [
+            ("auto-pause-admin-always-on", "2027-01-02T00:00:00Z"),
+            ("auto-pause-admin-revoke", revoked_at),
+        ] {
+            let case = cases.iter().find(|case| case["id"] == id).unwrap();
+            let expected = &case["response"]["body"];
+            let mut actual = expected.clone();
+            actual["updated_at"] = Value::String(updated_at.into());
+            let captures = serde_json::from_value(case["captures"].clone()).unwrap();
+            symbols.capture_body(id, &captures, &mut actual, expected);
+            assert_eq!(&actual, expected);
+        }
+    }
+}
+
+#[test]
 #[should_panic(expected = "clock: uncaptured response timestamp at /events/0/last~1activity~0")]
 fn one_capture_cannot_normalize_another_field_with_the_same_clock_value() {
     let mut body = serde_json::json!({

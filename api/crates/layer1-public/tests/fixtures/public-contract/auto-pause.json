@@ -435,13 +435,13 @@
           "runtime_version": "runtime-v1",
           "last_activity_at": "2026-09-05T00:00:00Z",
           "created_at": "2026-09-05T00:00:00Z",
-          "updated_at": "$updated",
+          "updated_at": "2026-09-05T00:00:00Z",
           "revision": 2
         },
         "bodyKind": "json"
       },
       "captures": {
-        "updated": "/updated_at"
+        "always_on_written_at": "/updated_at"
       }
     },
     {
@@ -583,13 +583,13 @@
           "runtime_version": "runtime-v1",
           "last_activity_at": "2026-09-05T00:00:00Z",
           "created_at": "2026-09-05T00:00:00Z",
-          "updated_at": "$updated",
+          "updated_at": "2026-09-05T00:00:00Z",
           "revision": 3
         },
         "bodyKind": "json"
       },
       "captures": {
-        "updated": "/updated_at"
+        "always_on_revoked_at": "/updated_at"
       }
     },
     {
