@@ -433,6 +433,28 @@ pub fn scan_history_contains(history: &HashSet<String>, value: &String) -> bool 
     found
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(
+    requires hash_set_inv(old(history)),
+    ensures scan_record_history_rule(old(history).deep_view(), value@, final(history).deep_view()),
+        hash_set_inv(final(history)),
+))]
+pub fn scan_record_history(history: &mut HashSet<String>, value: String) {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof_decl! {
+        let ghost previous = *history;
+        let ghost key = value;
+    }
+    let _inserted = history.insert(value);
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        reveal(obeys_deep_eq);
+        assert(obeys_deep_eq::<String>());
+        vstd::std_specs::hash::lemma_hash_set_insert_ensures_if_obeys_deep_eq(
+            &previous, &*history, key, _inserted,
+        );
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(control => ensures scan_token_text_rule(token, control)))]
 pub fn scan_token_has_control(token: &str) -> bool {
     token.chars().any(

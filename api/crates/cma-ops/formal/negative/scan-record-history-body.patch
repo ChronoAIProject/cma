@@ -1,0 +1,7 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -446,3 +446,3 @@
+     }
+-    let _inserted = history.insert(value);
++    let _inserted = history.insert(String::new());
+     #[cfg(verus_keep_ghost)]

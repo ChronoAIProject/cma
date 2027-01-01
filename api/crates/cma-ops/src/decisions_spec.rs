@@ -67,6 +67,12 @@ pub open spec fn scan_history_contains_rule(history: Set<Seq<char>>, value: Seq<
     found == history.contains(value)
 }
 
+pub open spec fn scan_record_history_rule(
+    before: Set<Seq<char>>, value: Seq<char>, after: Set<Seq<char>>,
+) -> bool {
+    after =~= before.insert(value)
+}
+
 pub open spec fn scan_control_char(ch: char) -> bool {
     (ch as u32) < 32 || 127 <= (ch as u32) < 160
 }

@@ -89,6 +89,25 @@ pub fn check_scan_history(history: &HashSet<String>, value: &String)
     assert(found == history.deep_view().contains(value@)); // checks scan_history_contains_rule as scan-history with p_rows::check_scan_history in orphan_page_checks_precede_every_catalog_write
 }
 
+pub fn check_scan_record_history() {
+    let mut history = scan_empty_history();
+    let first = "known".to_owned();
+    let second = "next".to_owned();
+    let other = "unseen".to_owned();
+    scan_record_history(&mut history, first.clone());
+    scan_record_history(&mut history, second.clone());
+    scan_record_history(&mut history, first.clone());
+    let kept = scan_history_contains(&history, &first);
+    let recorded = scan_history_contains(&history, &second);
+    let untouched = scan_history_contains(&history, &other);
+    proof {
+        reveal_strlit("known");
+        reveal_strlit("next");
+        reveal_strlit("unseen");
+    }
+    assert(kept && recorded && !untouched && hash_set_inv(&history)); // checks scan_record_history_rule as scan-record-history with p_rows::check_scan_record_history in orphan_tokens_bind_to_history_before_catalog_writes
+}
+
 pub fn check_scan_token() {
     proof {
         reveal_strlit("");
