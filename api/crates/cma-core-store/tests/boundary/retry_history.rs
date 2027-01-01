@@ -132,7 +132,7 @@ impl Case {
             if !answers {
                 return Some(doc! {"ok": 0, "code": 8000, "errmsg": "refused"});
             }
-            if command.get_str("find") != Ok("agent_log") {
+            if command.get_str("find").ok() != Some("agent_log") {
                 return None;
             }
             let filter = command.get_document("filter").unwrap();

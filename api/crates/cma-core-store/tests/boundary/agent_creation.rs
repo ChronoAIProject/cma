@@ -49,10 +49,9 @@ async fn step(
     name: &str,
     session: &mut ClientSession,
 ) -> Result<bool, ApplyError> {
-    let row = fixture(store, name).find_one(doc! {}).session(session);
-    row.await
-        .map(|row| row.is_some())
-        .map_err(ApplyError::Driver)
+    let rows = fixture(store, name);
+    let row = rows.find_one(doc! {}).session(session).await;
+    row.map(|row| row.is_some()).map_err(ApplyError::Driver)
 }
 
 /// A step that ends the admission with its own error when it holds a row.
@@ -211,7 +210,7 @@ impl Case {
         let (rows, stored) = (self.rows.clone(), Mutex::<Option<Document>>::default());
         let workspace = workspace_document(&self.workspace).unwrap();
         let peer = Peer::start(move |command| {
-            if command.get_str("insert") == Ok("agents") {
+            if command.get_str("insert").ok() == Some("agents") {
                 let new = command.get_array("documents").unwrap()[0].as_document();
                 *stored.lock().unwrap() = new.cloned();
             }
@@ -333,7 +332,7 @@ impl Outcome {
 
     /// The row of the new Agent as it was inserted.
     fn agent(&self) -> &Document {
-        let inserted = |command: &&Document| command.get_str("insert") == Ok("agents");
+        let inserted = |command: &&Document| command.get_str("insert").ok() == Some("agents");
         let command = self.sent.iter().find(inserted).unwrap();
         let rows = command.get_array("documents").unwrap();
         rows[0].as_document().unwrap()
@@ -341,7 +340,7 @@ impl Outcome {
 
     /// The last change of the row of the new Agent.
     fn evidence(&self) -> &Document {
-        let updated = |command: &&Document| command.get_str("update") == Ok("agents");
+        let updated = |command: &&Document| command.get_str("update").ok() == Some("agents");
         let command = self.sent.iter().rfind(updated).unwrap();
         let updates = command.get_array("updates").unwrap();
         let change = updates[0].as_document().unwrap().get_document("u").unwrap();

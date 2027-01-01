@@ -8,7 +8,7 @@ use cma_core_store::{
     agent_admission_errors::ApplyError,
 };
 use layer2_core::sandbox::{
-    agent_io::AgentCommand,
+    agent_io::{AgentCommand, AgentCommandPolicy as _},
     store::{AgentAdmission, SandboxStoreError},
     FirstMessagePurpose, FirstMessageRecord,
 };

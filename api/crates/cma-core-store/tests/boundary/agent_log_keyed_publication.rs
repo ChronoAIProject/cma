@@ -1,6 +1,6 @@
 use super::{
     agent_log_segment_readback::published,
-    agent_startup_projection::{starting, StartedStore},
+    agent_startup_projection::{starting, AgentRows, StartedStore},
     scripted_server::{accepted, failure, found, matched, server, Commands},
 };
 use cma_core_store::{
@@ -220,7 +220,7 @@ async fn an_append_ends_when_its_attempts_are_used() {
 /// An entry whose claim is stored, in a transaction that has read.
 async fn settle<T>(
     server: Server,
-    end: impl AsyncFnOnce(&Claimed<'_, StartedStore>, &mut ClientSession) -> T,
+    end: impl AsyncFnOnce(&Claimed<'_, StartedStore, AgentRows>, &mut ClientSession) -> T,
 ) -> (T, Vec<&'static str>) {
     let agent = server.agent.clone();
     let (store, commands) = server.start().await;

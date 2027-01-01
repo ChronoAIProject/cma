@@ -216,7 +216,7 @@ async fn settle(fixture: &Fixture, lineage: [Document; 4], own: Own) -> (Settled
     let scope = TransactionScope::start(&mut session).await.unwrap();
     peer.sent();
     let rollback = fixture.admitted().unwrap();
-    let settled = rollback.settle((log.logs(), &core), &STEPS, scope).await;
+    let settled = rollback.settle((&log, &core), &STEPS, scope).await;
     let mut sent = peer.sent();
     sent.retain(|command| {
         let name = command.keys().next().unwrap();

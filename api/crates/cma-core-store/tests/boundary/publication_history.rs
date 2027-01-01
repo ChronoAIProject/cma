@@ -216,7 +216,7 @@ impl Case {
             if !answers {
                 return Some(doc! {"ok": 0, "code": 8000, "errmsg": "refused"});
             }
-            if command.get_str("find") != Ok("agent_log") {
+            if command.get_str("find").ok() != Some("agent_log") {
                 return None;
             }
             let point = command.get_document("filter").unwrap().contains_key("_id");
@@ -878,10 +878,12 @@ async fn a_quarantined_log_is_refused_without_a_scan() {
     case.row.insert("last", 2_i64);
     let mut attempt = case.start().await;
     attempt.session.start_transaction().await.unwrap();
-    let core = attempt.peer.store();
-    let write = core
-        .agents()
-        .update_one(doc! {}, doc! {"$set": {"touched": true}});
+    let agents = attempt
+        .peer
+        .client
+        .database("peer_fixture")
+        .collection::<Document>("agents");
+    let write = agents.update_one(doc! {}, doc! {"$set": {"touched": true}});
     write.session(&mut attempt.session).await.unwrap();
     let refusal = attempt.read().await.err();
     assert!(

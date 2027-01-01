@@ -23,8 +23,8 @@ use cma_sandbox_domain::{
     status::AgentStatus,
     OpExecPhase,
 };
-use layer2_core::sandbox::{store::AgentStartupClaim, Agent, Sandbox};
-use mongodb::bson::{doc, Bson, Document};
+use layer2_core::sandbox::store::AgentStartupClaim;
+use mongodb::bson::{doc, Bson};
 use std::{cell::Cell, sync::Mutex};
 
 fn lease(kind: MajorOpKind, admitted_at_ms: i64) -> ActiveOpLease {

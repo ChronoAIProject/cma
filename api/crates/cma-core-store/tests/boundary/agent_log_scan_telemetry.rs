@@ -1,7 +1,5 @@
 use cma_core_store::agent_log_storage::scan_telemetry::{
-    caller::{caller_kind, CALLERS},
-    rules::*,
-    Counters, Scan, ScanCaller,
+    caller::CALLERS, rules::*, Counters, Scan, ScanCaller,
 };
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use metrics_exporter_prometheus::PrometheusBuilder;

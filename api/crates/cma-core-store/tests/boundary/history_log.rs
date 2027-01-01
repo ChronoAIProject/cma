@@ -48,7 +48,7 @@ pub(super) fn quarantined(sent: &[Document]) -> bool {
     let Some(at) = sent.iter().position(|command| marks(command) == Some(true)) else {
         return false;
     };
-    assert_eq!(sent[at].get_str("update"), Ok("agents"));
+    assert_eq!(sent[at].get_str("update").ok(), Some("agents"));
     let in_transaction = |command: &Document| command.contains_key("autocommit");
     let ended = |command: &Document| command.contains_key("abortTransaction");
     assert!(!in_transaction(&sent[at]), "{}", sent[at]);

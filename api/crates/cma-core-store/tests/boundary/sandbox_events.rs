@@ -115,6 +115,7 @@ events! {
     AgentStatusChanged { agent_id: agent(), from: AgentStatus::Stopping, to: AgentStatus::Stopped };
     AgentDeleted { agent_id: agent() };
     CredentialChanged { key_generation: 1 };
+    CredentialRenewalApprovalRequired { key_generation: 1 };
     ServiceAccessGranted { grant: grant() };
     ServiceAccessRevised { scope: Box::new(scope()) };
     RuntimeRecoveryAdmitted {

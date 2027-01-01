@@ -31,7 +31,8 @@ impl Script {
     /// Answer the read of a whole log. The scan has read its Agent just before, and both reads
     /// leave the commands of the test.
     fn answer(&mut self, command: &Document, commands: &mut Vec<Document>) -> Option<Document> {
-        let whole = command.contains_key("sort") && command.get_str("find") == Ok("agent_log");
+        let whole =
+            command.contains_key("sort") && command.get_str("find").ok() == Some("agent_log");
         if !whole {
             return None;
         }
@@ -42,7 +43,7 @@ impl Script {
             .filter(|_| filter.len() == 1)?;
         let log = self.log.clone()?;
         let read = commands.pop().expect("the scan reads its Agent first");
-        assert_eq!(read.get_str("find"), Ok("agents"), "{read}");
+        assert_eq!(read.get_str("find").ok(), Some("agents"), "{read}");
         let snapshot = |read: &Document| read.contains_key("readConcern");
         assert_eq!(
             snapshot(&read),
@@ -177,7 +178,7 @@ fn reply(
     if let Some(log) = script.answer(&command, &mut observed) {
         return log;
     }
-    let scanned = script.log.is_some() && command.get_str("find") == Ok("agents");
+    let scanned = script.log.is_some() && command.get_str("find").ok() == Some("agents");
     let agent = || scanned.then(|| found(&command, script.agent.clone()))?;
     let reply = answer(&command).or_else(agent);
     observed.push(command);

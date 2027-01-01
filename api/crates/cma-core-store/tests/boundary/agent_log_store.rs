@@ -69,12 +69,27 @@ fn foreign(agent: &Agent, seq: u64) -> Document {
 
 /// A store whose server holds this Agent and answers each read of its log with these rows.
 async fn holding(agent: Option<&Agent>, rows: Vec<Document>) -> (LentStore, Commands) {
+    reading(agent, rows.clone(), rows).await
+}
+
+/// The same store, whose server answers the read of single rows with `points` and a scan with `log`.
+async fn reading(
+    agent: Option<&Agent>,
+    points: Vec<Document>,
+    log: Vec<Document>,
+) -> (LentStore, Commands) {
     let last = agent.map(
         |agent| doc! {"document_schema_version": 1_i64, "last": agent.conversation.last_seq as i64},
     );
     let (client, commands) = server(move |name, command| match name {
         "find" if command.get_str("find").is_ok_and(|on| on == "agents") => found(last.clone()),
-        "find" => found(rows.clone()),
+        "find" => {
+            let filter = command.get_document("filter").unwrap();
+            let single = filter
+                .get_document("seq")
+                .is_ok_and(|seq| seq.contains_key("$in"));
+            found(if single { points.clone() } else { log.clone() })
+        }
         _ => accepted(),
     })
     .await;
@@ -132,8 +147,7 @@ async fn a_visit_starts_and_ends_inside_the_captured_log() {
     // An unproved log is scanned from its start. Only the visited rows reach the visitor.
     let agent = agent_at(4);
     let head = ReadHead::from_agent(&agent, false);
-    let mut store = LentStore::new(true).await;
-    store.rows = (1..=4).map(|seq| row(&agent, seq)).collect();
+    let (store, _) = holding(Some(&agent), stored(&agent, &[1, 2, 3, 4])).await;
     let cases: [(Page, &[u64], &str); 9] = [
         ((0, 4, 200, false), &[1, 2, 3, 4], "read"),
         ((1, 3, 8, false), &[2, 3], "read"),
@@ -175,12 +189,13 @@ async fn a_visit_starts_and_ends_inside_the_captured_log() {
     assert_eq!(read, Err(SandboxStoreError::CaptureAdvanced));
     assert_eq!(calls, 1);
 
-    let last = store.rows.pop();
+    let (store, _) = holding(Some(&agent), stored(&agent, &[1, 2, 3])).await;
     let read = visit(&store, &agent, Some(&head), (1, 4, 9, false)).await;
     assert_eq!(read, (vec![2, 3], "changed"));
     // The foreign creation row lies before the visit and is still refused.
-    store.rows.extend(last);
-    store.rows[0] = moved(&agent);
+    let mut rows = stored(&agent, &[1, 2, 3, 4]);
+    rows[0] = log_document(&moved(&agent)).unwrap();
+    let (store, _) = holding(Some(&agent), rows).await;
     let read = visit(&store, &agent, Some(&head), (1, 2, 9, false)).await;
     assert_eq!(read, (vec![], "corrupt"));
 }
@@ -210,8 +225,7 @@ async fn a_page_is_checked_before_its_snapshot() {
     }
 
     // One snapshot reads the head and its rows.
-    let (mut store, _) = holding(Some(&agent), vec![]).await;
-    store.rows = (1..=4).map(|seq| row(&agent, seq)).collect();
+    let (store, _) = holding(Some(&agent), stored(&agent, &[1, 2, 3, 4])).await;
     assert_eq!(page(&store, 1, 3, 8).await, (vec![2, 3], "read"));
     assert_eq!(page(&store, 1, 5, 8).await, (vec![], "changed"));
     let (store, _) = holding(None, vec![]).await;
@@ -348,7 +362,8 @@ async fn a_command_reads_only_its_operation_and_its_turn() {
         (stored(&agent, &[2, 2]), "changed"),
         (vec![foreign(&agent, 2)], "changed"),
     ] {
-        let (mut store, _) = holding(Some(&agent), rows).await;
+        let log = [1, 2, 3, 4].map(|seq| row(&agent, seq));
+        let (store, _) = reading(Some(&agent), rows, stored(&agent, &[1, 2, 3, 4])).await;
         let command = binding(&agent, 3);
         let mut session = store.client.start_session().await.unwrap();
         let turn = verify_command_at(store.logs(), &command, &head, &mut session).await;
@@ -356,9 +371,8 @@ async fn a_command_reads_only_its_operation_and_its_turn() {
         assert_eq!(refusal(turn), expected);
 
         // The prefix of a command is read only after the same check.
-        store.rows = (1..=4).map(|seq| row(&agent, seq)).collect();
         let prefix = read_bound_prefix(store.logs(), &agent, &command).await;
-        assert_eq!(prefix.is_ok(), prefix.as_ref() == Ok(&store.rows));
+        assert_eq!(prefix.is_ok(), prefix.as_deref() == Ok(log.as_slice()));
         assert_eq!(refusal(prefix), expected);
     }
 }

@@ -29,7 +29,7 @@ use layer2_core::{
     ids::{AgentId, AgentResponseId},
     resource_access::{ResourceAccessSnapshot, ResourceAccessStoreError, ResourceLineage},
     sandbox::{
-        agent_io::AgentCommand,
+        agent_io::{AgentCommand, AgentCommandPolicy as _},
         agent_observation::{
             AgentObservationAuthority, AgentObservationRefresh, AgentObservationToken,
             MAX_OBSERVATION_COHORT, MAX_PAGE_BYTES,

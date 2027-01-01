@@ -247,7 +247,8 @@ fn writes(command: &Document) -> bool {
 
 pub(super) fn fixture(store: &HistoryLog, collection: &str) -> Collection<Document> {
     store
-        .client()
+        .base
+        .client
         .database("peer_fixture")
         .collection(collection)
 }

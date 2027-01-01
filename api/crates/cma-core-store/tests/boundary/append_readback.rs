@@ -61,7 +61,7 @@ fn whole(caller: ScanCaller) -> Vec<(ScanCaller, String, u64, &'static str)> {
 /// The time of the snapshot that this command names.
 fn snapshot_time(command: &Document) -> Option<&Bson> {
     let concern = command.get_document("readConcern").unwrap();
-    assert_eq!(concern.get_str("level"), Ok("snapshot"));
+    assert_eq!(concern.get_str("level").ok(), Some("snapshot"));
     concern.get("atClusterTime")
 }
 

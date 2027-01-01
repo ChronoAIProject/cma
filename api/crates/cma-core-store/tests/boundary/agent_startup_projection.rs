@@ -248,7 +248,7 @@ async fn a_starting_change_is_written_with_its_log() {
         })
         .await;
         store.entries = vec![created.clone()];
-        let mut session = store.client.start_session().await.unwrap();
+        let mut session = store.base.client.start_session().await.unwrap();
         let mut scope = TransactionScope::start(&mut session).await.unwrap();
         let written = end
             .publish_agent(
@@ -310,7 +310,7 @@ async fn a_starting_change_is_written_with_its_log() {
         ..Rows::default()
     })
     .await;
-    let mut session = store.client.start_session().await.unwrap();
+    let mut session = store.base.client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     let log = starting_log(&store);
     publish_starting_change(&log, &mut scope, &row, change(&[]), aggregate())
@@ -333,7 +333,7 @@ async fn a_starting_change_is_written_with_its_log() {
         "agent_log_head_revision": 1_i64,
     });
     let (store, commands) = started(Rows::default()).await;
-    let mut session = store.client.start_session().await.unwrap();
+    let mut session = store.base.client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     let published = publish_starting_change(
         &starting_log(&store),
@@ -386,7 +386,7 @@ async fn only_a_worktree_in_creation_fails_with_its_startup() {
             ..Rows::default()
         })
         .await;
-        let mut session = store.client.start_session().await.unwrap();
+        let mut session = store.base.client.start_session().await.unwrap();
         let mut scope = TransactionScope::start(&mut session).await.unwrap();
         let written = end
             .publish_worktree(store.logs(), &mut scope, &claim.worktree)
@@ -478,7 +478,7 @@ fn ended(command: Option<(AdmissionReceipt, bool)>) -> Ended {
 async fn confirmed(ended: &Ended) -> (&'static str, Vec<(String, String)>, Vec<&'static str>) {
     let (mut store, commands) = started(ended.rows.clone()).await;
     store.command.clone_from(&ended.command);
-    let mut session = store.client.start_session().await.unwrap();
+    let mut session = store.base.client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     let proof = purged(&ended.context);
     let mut later = failed(
@@ -753,7 +753,7 @@ async fn a_first_message_keeps_its_claimed_binding() {
     };
     let (own, other) = (Some(own), Some(other));
     let (mut store, _) = started(Rows::default()).await;
-    let mut session = store.client.start_session().await.unwrap();
+    let mut session = store.base.client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     for (held, claimed, permanent, kept, read) in [
         (&None, &None, &None, true, true),

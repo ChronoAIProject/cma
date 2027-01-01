@@ -10,6 +10,7 @@ use layer2_core::sandbox::{
     },
     Sandbox, SandboxHome,
 };
+use layer2_core::SandboxId;
 use layer3_adapter::{HomeVolumeMode, HomeVolumePolicy, HomeVolumeRequest};
 use mongodb::bson::{self, doc, Bson, Document};
 

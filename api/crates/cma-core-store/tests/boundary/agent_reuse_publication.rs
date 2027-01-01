@@ -19,6 +19,7 @@ use cma_core_store::{
     },
 };
 use cma_kit_mongo::record_bson;
+use cma_sandbox_domain::first_message_shape::FirstMessageDelivery as Delivery;
 use layer2_core::sandbox::{
     store::{AgentAdmission, SandboxStoreError},
     Agent, AgentLogEntry, AgentLogKind, FirstMessageDelivery,
@@ -202,10 +203,7 @@ async fn a_reuse_names_at_most_one_entry() {
 #[tokio::test]
 async fn only_the_queued_first_message_is_a_reuse() {
     let change = |state, recovery| Some(MessageChange { state, recovery });
-    assert_eq!(
-        message_change(&queued(3)),
-        change(FirstMessageDelivery::Queued, 3)
-    );
+    assert_eq!(message_change(&queued(3)), change(Delivery::Queued, 3));
     let answer = AgentLogKind::AgentMessage {
         content: "answer".into(),
     };

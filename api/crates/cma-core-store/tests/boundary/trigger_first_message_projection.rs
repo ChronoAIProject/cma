@@ -58,12 +58,11 @@ struct Closed {
 
 /// Close the message of this command on these rows. The writer's fence is a read of `fence`.
 async fn close(agent: &Agent, command: &AdmittedAgentCommand, rows: StoredRows, n: i32) -> Closed {
-    close_over(Ok(log(agent, None)), agent, command, rows, n).await
+    close_over(Ok(log(agent, None)), command, rows, n).await
 }
 
 async fn close_over(
     log: Result<Vec<AgentLogEntry>, TransactionLogError>,
-    agent: &Agent,
     command: &AdmittedAgentCommand,
     rows: StoredRows,
     n: i32,
@@ -163,8 +162,7 @@ async fn a_command_that_never_ran_closes_its_message() {
 #[tokio::test]
 async fn damage_in_the_log_is_written_to_its_agent() {
     let bound = ended(Bound::onboarding());
-    let (agent, command) = (&bound.agent, &bound.command);
-    let closed = close_over(Err(damage()), agent, command, bound.rows(), 1).await;
+    let closed = close_over(Err(damage()), &bound.command, bound.rows(), 1).await;
     assert_eq!((closed.answer, closed.scans.len()), (Err("corrupt"), 1));
     assert!(quarantined(&closed.sent));
     assert!(!closed.sent.iter().any(|sent| sent.contains_key("insert")));

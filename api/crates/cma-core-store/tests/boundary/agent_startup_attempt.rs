@@ -91,7 +91,7 @@ impl Server {
     /// A read-back asks for the write itself. Every other read asks for the claimed row.
     fn find(&self, command: &Document) -> Document {
         let filter = command.get_document("filter").unwrap();
-        let on_agents = command.get_str("find") == Ok("agents");
+        let on_agents = command.get_str("find").ok() == Some("agents");
         let asked = [PURGE, STARTUP_HOLD]
             .iter()
             .find_map(|field| Some((*field, filter.get(*field)?)));
