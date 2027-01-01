@@ -8,6 +8,7 @@ use mongodb::bson::{self, Document};
 use super::evidence::output_row::{output_row_verdict, OutputRow, OutputRowVerdict};
 use super::evidence::{identity, Evidence, EvidenceRecord};
 use super::evidence_rules::{tool_chronology_is_valid, ToolChronology};
+use super::writer_projection::limits::bytes_allowed;
 use super::{corrupt, Head};
 
 // formal: no decision — Format the supplied turn ID and length-prefixed call ID.
@@ -77,7 +78,7 @@ pub(super) fn validate(e: &Evidence, through: u64) -> Result<bool, SandboxStoreE
     }
 }
 
-// formal: blocked — Build and check the existing BSON envelope and its serialized byte budget. | BSON | The record passes the same validation as a stored row. | agent_log_output_evidence::output_rows_follow_one_turn_and_refuse_another_record
+// formal: blocked — Build and check the existing BSON envelope and its serialized byte budget. | BSON | The record passes stored-row validation and the writer projection byte rule. | agent_log_output_evidence::output_rows_follow_one_turn_and_refuse_another_record
 pub fn document(head: &Head, record: EvidenceRecord) -> Result<Document, SandboxStoreError> {
     let (kind, key, turn_sequence, change_ordinal) = match &record {
         EvidenceRecord::TurnOutput { index } => {
@@ -116,7 +117,8 @@ pub fn document(head: &Head, record: EvidenceRecord) -> Result<Document, Sandbox
         u64::try_from(head.last_seq).map_err(|_| corrupt())?,
     )?;
     let row = bson::serialize_to_document(&evidence).map_err(|_| corrupt())?;
-    if bson::serialize_to_vec(&row).map_err(|_| corrupt())?.len() > 256 * 1024 {
+    let encoded_bytes = bson::serialize_to_vec(&row).map_err(|_| corrupt())?.len();
+    if !bytes_allowed(Some(encoded_bytes)) {
         return Err(SandboxStoreError::Unavailable(
             "Agent output evidence exceeds its record budget".into(),
         ));
