@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/barrier_rules_spec.rs
++++ b/src/store/account_erasure/barrier_rules_spec.rs
+@@ -9,3 +9,3 @@
+     &&& result.owner_expression@ == "$owner"@
+-    &&& result.owner_type@ == "string"@
++    &&& (result.owner_type@ == "string"@ || result.owner_type@ == "array"@)
+     &&& result.collation@ == "simple"@

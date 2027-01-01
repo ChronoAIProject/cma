@@ -10,6 +10,7 @@
 mod activity_scan_rules;
 mod activity_target_rules;
 mod barrier;
+mod barrier_rules;
 mod batch_rules;
 #[cfg(test)]
 mod batch_rules_tests;

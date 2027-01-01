@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/barrier_rules.rs
++++ b/src/store/account_erasure/barrier_rules.rs
+@@ -31,3 +31,3 @@
+         owner_expression: "$owner",
+-        owner_type: "string",
++        owner_type: "array",
+         collation: "simple",
