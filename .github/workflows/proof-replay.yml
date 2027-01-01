@@ -1,0 +1,423 @@
+name: Replay registered Rust proofs
+
+on:
+  push:
+    branches: ['proof-replay/*']
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  verify:
+    name: ${{ matrix.crate }} ${{ matrix.shard }}
+    strategy:
+      fail-fast: false
+      max-parallel: 80
+      matrix:
+        include:
+          - {"crate": "cma-core-store", "shard": 227, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 228, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 229, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 230, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 231, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 232, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 233, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 234, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 235, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 236, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 237, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 238, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 239, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 240, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 241, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 242, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 243, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 244, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 245, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 246, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 247, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 248, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 249, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 250, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 251, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 252, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 253, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 254, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 255, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 256, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 257, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 258, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 259, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 260, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 261, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 262, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 263, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 264, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 265, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 266, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 267, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 268, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 269, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 270, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 271, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 272, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 273, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 274, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 275, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 276, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 277, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 278, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 279, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 280, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 281, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 282, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 283, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 284, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 285, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 286, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 287, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 288, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 289, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 290, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 291, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 292, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 293, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 294, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 295, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 296, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 297, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 298, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 299, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 300, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 301, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 302, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 303, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 304, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 305, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 306, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 307, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 308, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 309, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 310, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 311, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 312, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 313, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 314, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 315, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 316, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 317, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 318, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 319, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 320, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 321, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 322, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 323, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 324, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 325, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 326, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 327, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 328, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 329, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 330, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 331, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 332, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 333, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 334, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 335, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 336, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 337, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 338, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 339, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 340, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 341, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 342, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 343, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 344, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 345, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 346, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 347, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 348, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 349, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 350, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 351, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 352, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 353, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 354, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 355, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 356, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 357, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 358, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 359, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 360, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 361, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 362, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 363, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 364, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 365, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 366, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 367, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 368, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 369, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 370, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 371, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 372, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 373, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 374, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 375, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 376, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 377, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 378, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 379, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 380, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 381, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 382, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 383, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 384, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 385, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 386, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 387, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 388, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 389, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 390, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 391, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 392, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 393, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 394, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 395, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 396, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 397, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 398, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 399, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 400, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 401, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 402, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 403, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 404, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 405, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 406, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 407, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 408, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 409, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 410, "shards": 412}
+          - {"crate": "cma-core-store", "shard": 411, "shards": 412}
+          - {"crate": "cma", "shard": 0, "shards": 3}
+          - {"crate": "cma", "shard": 1, "shards": 3}
+          - {"crate": "cma", "shard": 2, "shards": 3}
+          - {"crate": "layer2-core", "shard": 0, "shards": 5}
+          - {"crate": "layer2-core", "shard": 1, "shards": 5}
+          - {"crate": "layer2-core", "shard": 2, "shards": 5}
+          - {"crate": "layer2-core", "shard": 3, "shards": 5}
+          - {"crate": "layer2-core", "shard": 4, "shards": 5}
+          - {"crate": "cma-conversation-domain", "shard": 0, "shards": 5}
+          - {"crate": "cma-conversation-domain", "shard": 1, "shards": 5}
+          - {"crate": "cma-conversation-domain", "shard": 2, "shards": 5}
+          - {"crate": "cma-conversation-domain", "shard": 3, "shards": 5}
+          - {"crate": "cma-conversation-domain", "shard": 4, "shards": 5}
+          - {"crate": "cma-kit-mongo", "shard": 0, "shards": 4}
+          - {"crate": "cma-kit-mongo", "shard": 1, "shards": 4}
+          - {"crate": "cma-kit-mongo", "shard": 2, "shards": 4}
+          - {"crate": "cma-kit-mongo", "shard": 3, "shards": 4}
+          - {"crate": "cma-operation-runner", "shard": 0, "shards": 17}
+          - {"crate": "cma-operation-runner", "shard": 1, "shards": 17}
+          - {"crate": "cma-operation-runner", "shard": 2, "shards": 17}
+          - {"crate": "cma-operation-runner", "shard": 3, "shards": 17}
+          - {"crate": "cma-operation-runner", "shard": 4, "shards": 17}
+          - {"crate": "cma-operation-runner", "shard": 5, "shards": 17}
+          - {"crate": "cma-operation-runner", "shard": 6, "shards": 17}
+          - {"crate": "cma-operation-runner", "shard": 7, "shards": 17}
+          - {"crate": "cma-operation-runner", "shard": 8, "shards": 17}
+          - {"crate": "cma-operation-runner", "shard": 9, "shards": 17}
+          - {"crate": "cma-operation-runner", "shard": 10, "shards": 17}
+          - {"crate": "cma-operation-runner", "shard": 11, "shards": 17}
+          - {"crate": "cma-operation-runner", "shard": 12, "shards": 17}
+          - {"crate": "cma-operation-runner", "shard": 13, "shards": 17}
+          - {"crate": "cma-operation-runner", "shard": 14, "shards": 17}
+          - {"crate": "cma-operation-runner", "shard": 15, "shards": 17}
+          - {"crate": "cma-operation-runner", "shard": 16, "shards": 17}
+          - {"crate": "cma-sandbox-domain", "shard": 0, "shards": 9}
+          - {"crate": "cma-sandbox-domain", "shard": 1, "shards": 9}
+          - {"crate": "cma-sandbox-domain", "shard": 2, "shards": 9}
+          - {"crate": "cma-sandbox-domain", "shard": 3, "shards": 9}
+          - {"crate": "cma-sandbox-domain", "shard": 4, "shards": 9}
+          - {"crate": "cma-sandbox-domain", "shard": 5, "shards": 9}
+          - {"crate": "cma-sandbox-domain", "shard": 6, "shards": 9}
+          - {"crate": "cma-sandbox-domain", "shard": 7, "shards": 9}
+          - {"crate": "cma-sandbox-domain", "shard": 8, "shards": 9}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 230
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: '33554432'
+      PYTHONUNBUFFERED: '1'
+      PROOF_VERIFIER_COMMIT: '1de8afd7c72379532350975545a1926fa2f481e9'
+      PROOF_VERIFIER_TREE: '28d1b23f4ae0fbf3cf47b66bf7248c88b04b98b6'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Select the crate and source commit
+        id: source
+        env:
+          PROOF_CRATE: ${{ matrix.crate }}
+        run: |
+          PROOF_ROOT="$RUNNER_TEMP/proof-source"
+          PROOF_OUTPUT="$RUNNER_TEMP/proof-results"
+          printf 'PROOF_ROOT=%s\nPROOF_OUTPUT=%s\n' "$PROOF_ROOT" "$PROOF_OUTPUT" >> "$GITHUB_ENV"
+          mkdir -p "$PROOF_OUTPUT"
+          [[ "$GITHUB_REF_NAME" =~ ^proof-replay/[0-9]{8}-([0-9a-f]{12})-([0-9a-f]{12})(-[a-z0-9-]+)?$ ]]
+          source_stamp=${BASH_REMATCH[1]}
+          [[ "${BASH_REMATCH[2]}" == "${PROOF_VERIFIER_COMMIT:0:12}" ]]
+          crate=$PROOF_CRATE
+          read -r overlay source extra < <(git rev-list --parents -n 1 HEAD)
+          [[ "$overlay" == "$GITHUB_SHA" && -n "$source" && -z "$extra" ]]
+          expected=$'.github/scripts/replay-registered-proofs.py\n.github/workflows/proof-replay.yml'
+          verifier=.agents/skills/verify
+          [[ "$(git diff --no-renames --name-only "$source" "$overlay" -- . ":(exclude)$verifier")" == "$expected" ]]
+          [[ "$(git rev-parse "$overlay:$verifier")" == "$PROOF_VERIFIER_TREE" ]]
+          git fetch --no-tags --depth=1 origin "$PROOF_VERIFIER_COMMIT"
+          [[ "$(git rev-parse "$PROOF_VERIFIER_COMMIT:$verifier")" == "$PROOF_VERIFIER_TREE" ]]
+          [[ "$source_stamp" == "${source:0:12}" ]]
+          [[ "$(git cat-file -t "$source:api/crates/$crate/formal")" == tree ]]
+          git worktree add --detach "$PROOF_ROOT" "$source"
+          git -C "$PROOF_ROOT" restore --source="$overlay" --staged --worktree -- "$verifier"
+          git -C "$PROOF_ROOT" diff --quiet "$overlay" -- "$verifier"
+          printf '%s\n' "$PROOF_VERIFIER_COMMIT" > "$PROOF_OUTPUT/verifier-commit"
+          printf '%s\n' "$PROOF_VERIFIER_TREE" > "$PROOF_OUTPUT/verifier-tree"
+          printf 'crate=%s\n' "$crate" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$overlay" > "$PROOF_OUTPUT/workflow-commit"
+          printf '%s\n' "$source" > "$PROOF_OUTPUT/source-commit"
+
+      - name: Prepare Backend capacity
+        working-directory: ${{ env.PROOF_ROOT }}
+        run: |
+          {
+            if [[ -f .github/scripts/backend-capacity.py ]]; then
+              sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS \
+                python3 .github/scripts/backend-capacity.py || echo "::warning::Backend capacity preparation unavailable"
+            else
+              echo "::warning::Backend capacity script is unavailable on this source revision"
+            fi
+          } 2>&1 | tee "$PROOF_OUTPUT/capacity.log"
+
+      - name: Cache pinned verifier tools
+        id: tools
+        continue-on-error: true
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: |
+            ${{ env.PROOF_ROOT }}/api/target/openchrono/tools/bin
+            ${{ env.PROOF_ROOT }}/api/target/openchrono/tools/downloads
+            ${{ env.PROOF_ROOT }}/api/target/openchrono/tools/jre
+            ${{ env.PROOF_ROOT }}/api/target/openchrono/tools/python
+            ${{ env.PROOF_ROOT }}/api/target/openchrono/tools/rustup
+            ${{ env.PROOF_ROOT }}/api/target/openchrono/tools/setup-complete
+            ${{ env.PROOF_ROOT }}/api/target/openchrono/tools/verus
+          key: proof-tools-ubuntu24-v1-${{ runner.arch }}-${{ hashFiles('.agents/skills/verify/data/tool-pins.json', '.agents/skills/verify/lib/setup_tools.py', 'api/rust-toolchain.toml') }}
+
+      - name: Set up the pinned tools
+        id: setup
+        timeout-minutes: 25
+        working-directory: ${{ env.PROOF_ROOT }}
+        env:
+          CACHE_HIT: ${{ steps.tools.outputs.cache-hit }}
+        run: |
+          tools="$PROOF_ROOT/api/target/openchrono/tools"
+          if [[ "$CACHE_HIT" == true ]]; then
+            mv "$tools" "$RUNNER_TEMP/restored-proof-tools"
+            ln -s "$RUNNER_TEMP/restored-proof-tools" "$tools"
+          fi
+          printf '%s\n' "${CACHE_HIT:-false}" > "$PROOF_OUTPUT/tool-cache-hit"
+          timeout --kill-after=30s 23m .agents/skills/verify/verify setup 2>&1 | tee "$PROOF_OUTPUT/setup.log"
+
+      - name: Save the pinned tool cache
+        if: steps.tools.outcome == 'success' && steps.tools.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: |
+            ${{ env.PROOF_ROOT }}/api/target/openchrono/tools/bin
+            ${{ env.PROOF_ROOT }}/api/target/openchrono/tools/downloads
+            ${{ env.PROOF_ROOT }}/api/target/openchrono/tools/jre
+            ${{ env.PROOF_ROOT }}/api/target/openchrono/tools/python
+            ${{ env.PROOF_ROOT }}/api/target/openchrono/tools/rustup
+            ${{ env.PROOF_ROOT }}/api/target/openchrono/tools/setup-complete
+            ${{ env.PROOF_ROOT }}/api/target/openchrono/tools/verus
+          key: ${{ steps.tools.outputs.cache-primary-key }}
+
+      - name: Build locked producer inputs
+        if: matrix.crate != 'cma'
+        timeout-minutes: 35
+        working-directory: ${{ env.PROOF_ROOT }}/api
+        env:
+          PROOF_CRATE: ${{ steps.source.outputs.crate }}
+        run: |
+          tools="$PWD/target/openchrono/tools"
+          export CARGO_HOME="$tools/cargo" RUSTUP_HOME="$tools/rustup"
+          export PATH="$tools/bin:$PATH"
+          export CARGO_TARGET_DIR="$PWD/target/openchrono/build"
+          rust=$(jq -er '.rust.proof.version' ../.agents/skills/verify/data/tool-pins.json)
+          cargo "+$rust" build --locked --offline -p "$PROOF_CRATE" 2>&1 | tee "$PROOF_OUTPUT/producer-build.log"
+
+      - name: Replay producers, clients and controls
+        id: check
+        timeout-minutes: 163
+        working-directory: ${{ env.PROOF_ROOT }}
+        env:
+          PROOF_CRATE: ${{ steps.source.outputs.crate }}
+        run: |
+          timeout --kill-after=30s 160m python3 -B -u "$GITHUB_WORKSPACE/.github/scripts/replay-registered-proofs.py" \
+            "$PROOF_CRATE" --shard ${{ matrix.shard }} --shards ${{ matrix.shards }} --source "$(cat "$PROOF_OUTPUT/source-commit")" \
+            --checker "$PROOF_VERIFIER_COMMIT" --result "$PROOF_OUTPUT/result.json" \
+            2>&1 | tee "$PROOF_OUTPUT/replay.log"
+
+      - name: Record an interrupted or unstarted check
+        if: always()
+        env:
+          SETUP_OUTCOME: ${{ steps.setup.outcome }}
+          CHECK_OUTCOME: ${{ steps.check.outcome }}
+        run: |
+          output="$RUNNER_TEMP/proof-results"
+          mkdir -p "$output"
+          if [[ ! -s "$output/result.json" ]]; then
+            jq -n --arg workflow_commit "$GITHUB_SHA" --arg setup "$SETUP_OUTCOME" --arg check "$CHECK_OUTCOME" \
+              '{workflow_commit: $workflow_commit, status: "no verification result", setup: $setup, check: $check}' \
+              > "$output/result.json"
+          fi
+
+      - name: Upload proof results and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: replay-proof-${{ matrix.crate }}-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/proof-results
+          if-no-files-found: warn
+          retention-days: 7
+
+  collect:
+    name: Collect crate results and logs
+    if: always() && !cancelled()
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: replay-proof-*
+          path: ${{ runner.temp }}/baseline
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: replay-results-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/baseline
+          if-no-files-found: error
+          retention-days: 7
