@@ -87,4 +87,9 @@ pub open spec fn native_lease_identity_rule(observation: Option<NativeLeaseObser
     }
 }
 
+
+pub open spec fn held_receiver_cache_gate_rule(prerequisite: bool, observed: Option<bool>, admitted: bool) -> bool {
+    admitted <==> prerequisite && observed == Some(true)
+}
+
 }

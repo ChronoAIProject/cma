@@ -330,3 +330,15 @@ fn native_lease_requires_nonempty_sandbox_and_positive_generation() {
         );
     }
 }
+
+#[test]
+fn held_receiver_cache_requires_both_current_observations() {
+    for prerequisite in [false, true] {
+        for observed in [None, Some(false), Some(true)] {
+            assert_eq!(
+                held_receiver_cache_admitted(prerequisite, observed),
+                prerequisite && observed == Some(true)
+            );
+        }
+    }
+}

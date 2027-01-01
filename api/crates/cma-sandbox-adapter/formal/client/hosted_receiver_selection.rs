@@ -120,4 +120,14 @@ pub fn native_lease(observation: Option<NativeLeaseObservation<'_>>) {
     }) && direct == Ok(None) && missing == Err(()) && empty == Err(()) && zero == Err(()) && (valid matches Ok(Some((s, generation))) && s@ == "sandbox"@ && generation == 1));
 }
 
+
+pub fn cache_gate(prerequisite: bool, observed: Option<bool>) {
+    let actual = held_receiver_cache_admitted(prerequisite, observed);
+    let unobserved = held_receiver_cache_admitted(true, None);
+    let refused = held_receiver_cache_admitted(true, Some(false));
+    let stale = held_receiver_cache_admitted(false, Some(true));
+    let held = held_receiver_cache_admitted(true, Some(true));
+    assert(actual == (prerequisite && observed == Some(true)) && !unobserved && !refused && !stale && held); // checks held_receiver_cache_gate_rule with hosted_receiver_selection::cache_gate in hosted_receiver_selection::held_receiver_cache_requires_both_current_observations
+}
+
 }

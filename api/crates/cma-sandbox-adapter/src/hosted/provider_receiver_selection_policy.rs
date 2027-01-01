@@ -182,3 +182,8 @@ pub fn native_lease_identity(
         Some(_) => Err(()),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures held_receiver_cache_gate_rule(prerequisite, observed, admitted)))]
+pub fn held_receiver_cache_admitted(prerequisite: bool, observed: Option<bool>) -> bool {
+    prerequisite && matches!(observed, Some(true))
+}

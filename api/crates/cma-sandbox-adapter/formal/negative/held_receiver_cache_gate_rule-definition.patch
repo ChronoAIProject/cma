@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_receiver_selection_policy_spec.rs
++++ b/src/hosted/provider_receiver_selection_policy_spec.rs
+@@ -91,3 +91,3 @@
+ pub open spec fn held_receiver_cache_gate_rule(prerequisite: bool, observed: Option<bool>, admitted: bool) -> bool {
+-    admitted <==> prerequisite && observed == Some(true)
++    admitted ==> prerequisite && observed == Some(true)
+ }

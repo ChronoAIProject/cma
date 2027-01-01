@@ -1,4 +1,5 @@
 use super::*;
+use cma_sandbox_adapter::hosted_provider_receiver_selection_policy::held_receiver_cache_admitted;
 use cma_sandbox_adapter::hosted_provider_ownership_retry_policy::{
     idle_lease_evictable, receiver_attempt_nanos, revoked_lease_evictable,
 };
@@ -93,8 +94,10 @@ pub(super) async fn evict_if_idle(
 }
 
 impl ReceiverLease {
+    // formal: blocked — Observe current receiver custody. | Tokio task and live authority | Read authority only while the renewal task runs, then use the checked cache gate. | hosted::provider_transport::ownership::cache::tests::held_cache_rejects_changed_or_revoked_custody
     pub(super) fn is_live(&self) -> bool {
-        !self.renewal.is_finished() && self.authority.is_current()
+        let running = !self.renewal.is_finished();
+        held_receiver_cache_admitted(running, running.then(|| self.authority.is_current()))
     }
 }
 
@@ -255,6 +258,7 @@ impl ProviderHostedControlTransport {
         self.acquire_receiver_lease(endpoint, deadline).await
     }
 
+    // formal: blocked — Reuse a receiver only under current custody. | Tokio lock, map entry and live receiver observations | Check the original authority after a matching lease and call the checked cache gate before removing or borrowing it. | hosted::provider_transport::ownership::cache::tests::held_cache_rejects_changed_or_revoked_custody
     async fn take_reusable_receiver_lease(
         &self,
         endpoint: &RuntimeEndpoint,
@@ -272,12 +276,11 @@ impl ProviderHostedControlTransport {
             if let std::collections::btree_map::Entry::Occupied(entry) =
                 state.receiver_leases.entry(key)
             {
-                if entry
+                let matches = entry
                     .get()
                     .lease
-                    .matches(self, endpoint, authority, &owner.agent_id)?
-                    && authority.is_current()
-                {
+                    .matches(self, endpoint, authority, &owner.agent_id)?;
+                if held_receiver_cache_admitted(matches, matches.then(|| authority.is_current())) {
                     reused = Some(AcquiredLease::Owned(entry.remove().lease));
                 } else if !entry.get().lease.is_live() {
                     stale.push(entry.remove());
@@ -292,9 +295,11 @@ impl ProviderHostedControlTransport {
                         .filter(|link| !link.reader.is_finished() && !link.relay.is_finished())
                         .and_then(|link| link._ownership.as_ref())
                     {
-                        if lease.matches(self, endpoint, authority, &owner.agent_id)?
-                            && authority.is_current()
-                        {
+                        let matches = lease.matches(self, endpoint, authority, &owner.agent_id)?;
+                        if held_receiver_cache_admitted(
+                            matches,
+                            matches.then(|| authority.is_current()),
+                        ) {
                             reused = Some(AcquiredLease::Borrowed(Arc::clone(lease)));
                         }
                     }
@@ -306,6 +311,7 @@ impl ProviderHostedControlTransport {
         Ok(reused)
     }
 
+    // formal: blocked — Park only a live lease for the current receiver. | Tokio lock, live authority and native state map | After locking, observe endpoint identity only while the lease is still live and use the checked cache gate before inserting it. | hosted::provider_transport::ownership::cache::tests::held_cache_rejects_changed_or_revoked_custody
     pub(in crate::hosted::provider_transport) async fn park_receiver_lease(
         &self,
         runtime: Option<&RuntimeHandle>,
@@ -325,7 +331,11 @@ impl ProviderHostedControlTransport {
         let id = lease.id;
         let (discarded, replaced) = {
             let mut state = self.state.lock().await;
-            if !lease.is_live() || !native_pool::state_matches_endpoint(&state, endpoint) {
+            let live = lease.is_live();
+            if !held_receiver_cache_admitted(
+                live,
+                live.then(|| native_pool::state_matches_endpoint(&state, endpoint)),
+            ) {
                 (Some(lease), Vec::new())
             } else {
                 let mut evicted = Vec::new();
@@ -435,4 +445,56 @@ mod tests {
         assert!(!state.lock().await.receiver_leases.contains_key(&key));
         assert!(!evict_if_idle(&state, &key, 23).await);
     }
+
+    #[tokio::test]
+    async fn held_cache_rejects_changed_or_revoked_custody() {
+        let endpoint = RuntimeEndpoint::parse("http://fixture.invalid", "http://peer.invalid")
+            .unwrap();
+        let transport = ProviderHostedControlTransport::for_retained_opensandbox(
+            SandboxClient::new("http://unused.invalid", "fixture-key"),
+        )
+        .unwrap();
+        let current = crate::owner_protocol::test_support::TestAuthority::new(3);
+        let authority: Arc<dyn TransportAuthority> = current.clone();
+        let other: Arc<dyn TransportAuthority> =
+            crate::owner_protocol::test_support::TestAuthority::new(3);
+        let owner = authority.owner();
+        let key = (owner.agent_id.clone(), receiver_identity(&endpoint).unwrap());
+        let lease = Arc::new(ReceiverLease {
+            id: 23,
+            cache_key: key.clone(),
+            renewal: tokio::spawn(std::future::pending::<()>()),
+            _renewal_guard: None,
+            authority: authority.clone(),
+            owner: owner.clone(),
+            endpoint: endpoint.clone(),
+            state: Arc::downgrade(&transport.state),
+            just_confirmed: std::sync::atomic::AtomicBool::new(false),
+        });
+        transport
+            .park_receiver_lease(None, &endpoint, Some(AcquiredLease::Owned(lease.clone())))
+            .await;
+
+        assert!(transport
+            .take_reusable_receiver_lease(&endpoint, &other, &owner)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(transport.state.lock().await.receiver_leases.contains_key(&key));
+        let reused = transport
+            .take_reusable_receiver_lease(&endpoint, &authority, &owner)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(Arc::ptr_eq(&reused.into_arc(), &lease));
+        assert!(!transport.state.lock().await.receiver_leases.contains_key(&key));
+
+        current.revoke();
+        assert!(!lease.is_live());
+        transport
+            .park_receiver_lease(None, &endpoint, Some(AcquiredLease::Owned(lease)))
+            .await;
+        assert!(!transport.state.lock().await.receiver_leases.contains_key(&key));
+    }
+
 }
