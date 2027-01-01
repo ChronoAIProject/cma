@@ -1,0 +1,11 @@
+--- a/src/store/stale_turns/evidence/rules.rs
++++ b/src/store/stale_turns/evidence/rules.rs
+@@ -72,7 +72,7 @@
+ pub fn hold_name(reason: HoldReason) -> &'static str {
+     match reason {
+         HoldReason::DeliveryUncertain => "delivery_uncertain",
+-        HoldReason::ApprovalPending => "approval_pending",
++        HoldReason::ApprovalPending => "delivery_uncertain",
+     }
+ }
+ 

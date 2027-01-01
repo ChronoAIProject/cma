@@ -1,8 +1,14 @@
-use layer3_adapter::{ContentBlock, ConversationInput, PermissionDecision, PermissionLocator};
+use std::sync::Arc;
+
+use layer3_adapter::{
+    prompt_permission::PromptAttempt, ContentBlock, ConversationInput, PermissionDecision,
+    PermissionLocator,
+};
 
 use crate::{now_rfc3339, RuntimeCapability};
 
 use super::agent_operation_service::operation_store_error;
+use super::prompt_start_rules::{may_confirm, unbegun_prompt, ConfirmingOwner, UnbegunPrompt};
 use super::store::{AgentConversationStore, SandboxMutationGuard};
 use super::{
     Agent, AgentLogKind, AgentMessageOutcome, AgentOperationError, AgentOperationIntent,
@@ -113,7 +119,8 @@ impl AgentOperationService {
         }
         let target = runtime_target(&current)?;
         let required = vec![RuntimeCapability::Conversation];
-        self.require_runtime(&target, &required).await?;
+        let input = self.require_runtime(&target, &required).await?;
+        self.require_permission(&target, input).await?;
         let at = now_rfc3339();
         let operation_sequence = next_sequence(current.conversation.last_seq)?;
         let turn_sequence = operation_sequence
@@ -400,7 +407,7 @@ impl AgentOperationService {
         &self,
         target: &AgentRuntimeTarget,
         required: &[RuntimeCapability],
-    ) -> Result<(), AgentOperationError> {
+    ) -> Result<layer3_adapter::ConversationInputSender, AgentOperationError> {
         let connection = match self.runtimes.resolve(target).await {
             Ok(connection) => connection,
             Err(error) => {
@@ -420,7 +427,76 @@ impl AgentOperationService {
         connection
             .capabilities
             .require(required.iter().copied())
-            .map_err(|capability| AgentOperationError::CapabilityUnsupported { capability })
+            .map_err(|capability| AgentOperationError::CapabilityUnsupported { capability })?;
+        Ok(connection.input)
+    }
+
+    /// Confirm the attachment's permission before the message is recorded. A
+    /// claimed command keeps its place in the queue and is tried again.
+    // formal: core — Keep an unconfirmed prompt out of the durable record. | sandbox::prompt_start_rules::unbegun_prompt
+    async fn require_permission(
+        &self,
+        target: &AgentRuntimeTarget,
+        input: layer3_adapter::ConversationInputSender,
+    ) -> Result<(), AgentOperationError> {
+        let guard = PermissionInputGuard {
+            runtimes: self.runtimes.clone(),
+            target: target.clone(),
+            input: input.clone(),
+            owner: crate::agent_ownership::execution_authority(),
+        };
+        if input.confirm_permission(Arc::new(guard)).await == PromptAttempt::Begin {
+            return Ok(());
+        }
+        match unbegun_prompt(self.command_claim.is_some()) {
+            UnbegunPrompt::StaysQueued => {
+                self.runtimes.recover_missing_attachment(target).await;
+                Err(AgentOperationError::RuntimeAttachmentUnavailable(
+                    super::AgentRuntimeError::NotFound,
+                ))
+            }
+            UnbegunPrompt::Refused => Err(AgentOperationError::RuntimeUnavailable(
+                "the Agent permission could not be confirmed".into(),
+            )),
+        }
+    }
+}
+
+/// Binds the permission to the attachment that was resolved for this message
+/// and to the owner that resolved it, until the write itself.
+struct PermissionInputGuard {
+    runtimes: Arc<dyn super::AgentRuntimeRegistry>,
+    target: AgentRuntimeTarget,
+    input: layer3_adapter::ConversationInputSender,
+    owner: Option<Arc<crate::agent_ownership::Authority>>,
+}
+
+#[async_trait::async_trait]
+impl layer3_adapter::ConversationInputGuard for PermissionInputGuard {
+    // formal: core — Observe the attachment and its owner at the write. | sandbox::prompt_start_rules::may_confirm
+    async fn check(&self) -> layer3_adapter::Result<()> {
+        let same_attachment = self
+            .runtimes
+            .resolve(&self.target)
+            .await
+            .is_ok_and(|current| current.input.same_channel(&self.input));
+        let agent = self.target.agent_id.as_str();
+        // The rule refuses another Agent's owner by its name alone, so that
+        // ownership is not observed here.
+        let owner = self.owner.as_ref().map(|owner| {
+            let named = owner.token.agent_id.as_str();
+            ConfirmingOwner {
+                agent: named,
+                live: named == agent && owner.is_current(),
+            }
+        });
+        if may_confirm(owner, agent, same_attachment) {
+            Ok(())
+        } else {
+            Err(layer3_adapter::AdapterError::Rejected(
+                "the Agent attachment is no longer current".into(),
+            ))
+        }
     }
 }
 
