@@ -3,9 +3,11 @@ use layer2_core::{
     sandbox::{store::SandboxStoreError, Agent},
     seconds_from_rfc3339,
 };
-use mongodb::bson::{self, Binary, Document};
+use mongodb::bson::{self, spec::BinarySubtype, Binary, Document};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+use crate::retained_log_validation::{retained_publication_record, PublicationRecordChecks};
 
 use super::{corrupt, digest, Head, MAX_SEQUENCE};
 
@@ -155,25 +157,6 @@ impl Publication {
         Ok(value)
     }
 
-    // formal: core — Pair the record format with its Agent witness. | Stored record | Read the format and the presence of the witness. | agent_log_segments::publication::rules::record_version
-    fn version_matches(&self) -> bool {
-        rules::record_version(self.format_version, self.agent_digest.is_some())
-    }
-
-    // formal: core — Require the incarnation as a lowercase digest. | Stored record | Read its original bytes. | rules::lower_hex_64
-    fn incarnation_is_digest(&self) -> bool {
-        crate::rules::lower_hex_64(self.incarnation.as_bytes())
-    }
-
-    // formal: core — Bound the Agent, key and time texts. | Stored record | Read their original bytes. | agent_log_segments::publication::rules::record_text_bytes
-    fn text_fits(&self) -> bool {
-        rules::record_text_bytes(
-            self.agent_id.as_bytes(),
-            self.publication_key.as_bytes(),
-            self.appended_at.as_bytes(),
-        )
-    }
-
     // formal: core — Require the stored ID that this Agent, incarnation and key produce. | Identity framing | Frame the identity again and compare it. | rules::retained_text
     fn identity_matches(&self) -> bool {
         crate::rules::retained_text(
@@ -183,37 +166,36 @@ impl Publication {
         .is_ok()
     }
 
-    // formal: core — Require the exact retained source ranges beside the other parts of the record. | BSON, identity framing and time parser | Check version, digests, identity, text sizes and time. Each of these parts names its own rule. | agent_log_segments::publication::rules::record_coordinates
+    // formal: core — Require all retained publication fields to agree. | BSON, identity framing and time parser | Project the original row. Build its identity and parse the timestamp at their original positions in validation. | retained_log_validation::retained_publication_record
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
-        if !self.version_matches()
-            || self
-                .agent_digest
-                .as_ref()
-                .is_some_and(|value| !digest::valid_digest(value))
-            || !self.incarnation_is_digest()
-            || !self.text_fits()
-            || !self.identity_matches()
-            || !digest::valid_digest(&self.fingerprint)
-            || !digest::valid_digest(&self.result_digest)
-            || seconds_from_rfc3339(&self.appended_at).is_none()
-            || !rules::record_coordinates(
-                rules::Coordinates {
-                    expected_revision: self.expected_revision,
-                    result_revision: self.result_revision,
-                    expected_sequence: self.expected_seq,
-                    first: self.first_seq,
-                    last: self.last_seq,
-                    head_revision: self.head_revision,
-                    active_ordinal: self.active_ordinal,
-                    predecessor_present: self.previous_seal.is_some(),
-                },
-                MAX_SEQUENCE,
-            )
-            || self
-                .previous_seal
-                .as_ref()
-                .is_some_and(|seal| !digest::valid_digest(seal))
-        {
+        let shape = |value: &Binary| (value.subtype == BinarySubtype::Generic, value.bytes.len());
+        let checks = PublicationRecordChecks {
+            version: self.format_version,
+            agent_digest: self.agent_digest.as_ref().map(shape),
+            incarnation: self.incarnation.as_bytes(),
+            agent: self.agent_id.as_bytes(),
+            key: self.publication_key.as_bytes(),
+            appended_at: self.appended_at.as_bytes(),
+            fingerprint: shape(&self.fingerprint),
+            result_digest: shape(&self.result_digest),
+            coordinates: rules::Coordinates {
+                expected_revision: self.expected_revision,
+                result_revision: self.result_revision,
+                expected_sequence: self.expected_seq,
+                first: self.first_seq,
+                last: self.last_seq,
+                head_revision: self.head_revision,
+                active_ordinal: self.active_ordinal,
+                predecessor_present: self.previous_seal.is_some(),
+            },
+            previous_seal: self.previous_seal.as_ref().map(shape),
+        };
+        if !retained_publication_record(
+            checks,
+            MAX_SEQUENCE,
+            || self.identity_matches(),
+            || seconds_from_rfc3339(&self.appended_at).is_some(),
+        ) {
             return Err(corrupt());
         }
         Ok(())

@@ -414,3 +414,37 @@ fn a_short_roster_page_cannot_leave_a_profile_waiting() {
     assert_eq!(roster_step(true, 31, 32), RosterStep::Conflict);
     assert_eq!(roster_step(true, 32, 32), RosterStep::ReadNext);
 }
+
+#[test]
+fn retained_revive_source_authority_checks_original_binding() {
+    use cma_core_store::sandbox_custody_validation::{
+        allows_retained_revive_credential, ReviveCredentialCheck,
+    };
+    use std::cell::RefCell;
+
+    let observed = RefCell::new(Vec::new());
+    assert!(!allows_retained_revive_credential(
+        ("sbx-local", "owner"),
+        ("sbx-local", "owner"),
+        |check| {
+            let (name, pass) = match check {
+                ReviveCredentialCheck::SourceIdentity => ("source identity", true),
+                ReviveCredentialCheck::AuthorityIdentity => ("authority identity", true),
+                ReviveCredentialCheck::SourceMaterial => ("source material", true),
+                ReviveCredentialCheck::Connection => ("connection", false),
+                ReviveCredentialCheck::NextAuthority => ("next authority", true),
+            };
+            observed.borrow_mut().push(name);
+            pass
+        },
+    ));
+    assert_eq!(
+        observed.into_inner(),
+        ["source identity", "authority identity", "source material", "connection"]
+    );
+    assert!(!allows_retained_revive_credential(
+        ("sbx-foreign", "owner"),
+        ("sbx-local", "owner"),
+        |_| panic!("foreign material must be refused before reading credential evidence"),
+    ));
+}

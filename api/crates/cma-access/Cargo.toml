@@ -696,3 +696,11 @@ items = [
     "startup_credential::StartupCredentialAccess::Wait",
     "startup_credential::StartupCredentialAccess::Refuse",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify joined decisions on exact retained evidence."
+items = [
+    "observed_share",
+    "observed_share::observed_share_applies",
+]
