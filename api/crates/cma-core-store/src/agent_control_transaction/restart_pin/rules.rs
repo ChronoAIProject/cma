@@ -63,3 +63,37 @@ pub fn pin_end<W, E, P>(completion: Completion<(), W, E, P>) -> PinEnd<W, E> {
         Completion::Unknown { write, error, .. } => PinEnd::ReadBack { write, error },
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RunningRestartGuard<'a> {
+    pub agent: &'a str,
+    pub owner: &'a str,
+    pub revision: i64,
+    pub status: &'static str,
+    pub lease_types: [&'static str; 2],
+}
+
+// Rule — Only the selected restarting Agent, owner and revision under a signed lease can supply a running Restart.
+#[cfg_attr(verus_keep_ghost, verus_spec(row => ensures restart_running_row_rule(agent, owner, revision, &row)))]
+pub fn running_restart_guard<'a>(
+    agent: &'a str,
+    owner: &'a str,
+    revision: i64,
+) -> RunningRestartGuard<'a> {
+    RunningRestartGuard {
+        agent,
+        owner,
+        revision,
+        status: "restarting",
+        lease_types: ["long", "int"],
+    }
+}
+
+// Rule — The last instant for pinning precedes the deadline by the entire rollback allowance.
+#[cfg_attr(verus_keep_ghost, verus_spec(cutoff => ensures restart_pin_deadline_rule(deadline, headroom, cutoff)))]
+pub fn pin_deadline(deadline: i64, headroom: i64) -> Option<i64> {
+    if headroom < 0 {
+        return None;
+    }
+    deadline.checked_sub(headroom)
+}

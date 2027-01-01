@@ -3,7 +3,7 @@ use cma_kit_mongo::{record_bson, transactions::is_transient};
 use layer2_core::{
     sandbox::{
         store::{AgentControlTarget, AgentRestartDispatch, AgentRestartWork, SandboxStoreError},
-        Agent, AgentCleanupDebt, AgentStatus, Sandbox, Worktree,
+        Agent, AgentCleanupDebt, Sandbox, Worktree,
     },
     seconds_from_rfc3339,
 };
@@ -55,8 +55,8 @@ use crate::{
 
 pub mod rules;
 use rules::{
-    dispatch_end, dispatch_permitted, dispatch_step, kept_receipts, publication_proved,
-    DispatchEnd, DispatchParents, DispatchStep, DispatchTimes,
+    dispatch_end, dispatch_guard, dispatch_permitted, dispatch_step, kept_receipts,
+    publication_proved, DispatchEnd, DispatchParents, DispatchStep, DispatchTimes,
 };
 
 /// The options with which the application starts this Agent.
@@ -255,11 +255,12 @@ fn permitted(
     }
 }
 
-// formal: blocked — Name the restarting Agent under the live lease of its Restart. | BSON and MongoDB filter | The whole lease is compared, and its end with the clock of the server. | restart_dispatch_record::a_recorded_open_is_used_again_without_a_write
+// formal: core — Reuse the recorded Open only for this restarting Agent under its live whole lease. | BSON and MongoDB filter | Repeated dispatch adds no first-Open exclusions. Both deadlines use the clock of the server. | agent_control_transaction::restart_dispatch::rules::dispatch_guard
 fn repeated_filter(agent: &Agent, work: &AgentRestartWork) -> Result<Document, SandboxStoreError> {
+    let guard = dispatch_guard(agent.id.as_str(), None);
     Ok(doc! {
-        "_id": agent.id.as_str(),
-        "status": AgentStatus::Restarting.as_str(),
+        "_id": guard.agent,
+        "status": guard.status,
         "op_lease": record_bson(&work.lease).map_err(SandboxStoreError::Corrupt)?,
         "$expr": live_restart_expression(),
     })
@@ -285,7 +286,7 @@ fn opening(agent: &Agent, request: &AgentRestartDispatch) -> Result<Agent, Sandb
     Ok(next)
 }
 
-// formal: blocked — Encode the Agent with its Open, and name the row that it replaces. | BSON and MongoDB filter | The row must still have the revision, the log position and the live lease, and no record of an Open, no channel cleanup and no channel seal. | restart_dispatch_record::a_new_open_is_recorded_with_its_agent
+// formal: core — Write a first Open only at the unchanged Agent position, before any Open, cleanup or seal. | BSON and MongoDB filter | Pin both sequence views, the restarting state, the whole lease and its server-clock bounds atomically. | agent_control_transaction::restart_dispatch::rules::dispatch_guard
 fn opened_row(
     current: &ControlSnapshot,
     next: &Agent,
@@ -300,18 +301,23 @@ fn opened_row(
     carry_fields(&current.row, agent, next, &mut fields)?;
     let revision = number(agent.revision, "Agent revision")?;
     let sequence = number(next.conversation.last_seq, "Agent log sequence")?;
-    let filter = doc! {
-        "_id": next.id.as_str(),
-        "revision": revision,
-        "last_seq": sequence,
-        "record.conversation.last_seq": sequence,
-        "status": AgentStatus::Restarting.as_str(),
+    let guard = dispatch_guard(next.id.as_str(), Some((revision, sequence)));
+    let mut filter = doc! {"_id": guard.agent};
+    if let Some((revision, sequence)) = guard.position {
+        filter.extend(doc! {
+            "revision": revision, "last_seq": sequence, "record.conversation.last_seq": sequence,
+        });
+    }
+    filter.extend(doc! {
+        "status": guard.status,
         "op_lease": record_bson(&request.work.lease).map_err(SandboxStoreError::Corrupt)?,
-        "channel_reuse_cleanup_execution": {"$exists": false},
-        "channel_history_seal": {"$exists": false},
-        (DISPATCH_FIELD): {"$exists": false},
-        "$expr": live_restart_expression(),
-    };
+    });
+    if let Some(fields) = guard.absent {
+        for field in fields {
+            filter.insert(field, doc! {"$exists": false});
+        }
+    }
+    filter.insert("$expr", live_restart_expression());
     Ok(AggregateUpdate { filter, fields })
 }
 

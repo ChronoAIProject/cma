@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_pin/rules.rs
++++ b/src/agent_control_transaction/restart_pin/rules.rs
+@@ -97,3 +97,3 @@
+     }
+-    deadline.checked_sub(headroom)
++    deadline.checked_sub(0)
+ }
