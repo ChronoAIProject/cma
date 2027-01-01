@@ -74,3 +74,12 @@ pub fn attach_result_scope<T, E, S>(
         Err(error) => Err((error, scope)),
     }
 }
+
+// Rule — Use the original scope when present and carry the exact future in either branch.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inherit_scope_rule(scope, future, result)))]
+pub fn inherit_scope<S, F>(scope: Option<S>, future: F) -> Result<(S, F), F> {
+    match scope {
+        Some(owner) => Ok((owner, future)),
+        None => Err(future),
+    }
+}

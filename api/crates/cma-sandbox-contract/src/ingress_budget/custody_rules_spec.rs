@@ -48,4 +48,13 @@ pub open spec fn attach_result_scope_rule<T, E, S>(
     }
 }
 
+pub open spec fn inherit_scope_rule<S, F>(
+    scope: Option<S>, future: F, result: Result<(S, F), F>,
+) -> bool {
+    match scope {
+        Some(owner) => result == Ok((owner, future)),
+        None => result == Err(future),
+    }
+}
+
 }

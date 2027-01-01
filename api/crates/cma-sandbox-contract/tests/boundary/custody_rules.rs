@@ -85,7 +85,13 @@ async fn transpose_retains_scope_for_success_and_error() {
     let success_scope = IngressWorkScope::new(policy.admit(IngressClass::Data, plan).unwrap());
     let failure_scope = IngressWorkScope::new(policy.admit(IngressClass::Data, plan).unwrap());
 
-    let success = success_scope.run(async { Ok::<u16, u8>(29) }).await.transpose().unwrap();
+    let mut inherited = None;
+    success_scope
+        .run(async {
+            inherited = Some(IngressWorkScope::inherit_owned(async { Ok::<u16, u8>(29) }));
+        })
+        .await;
+    let success = inherited.unwrap().await.transpose().unwrap();
     let failure = failure_scope
         .run(async { Err::<u16, u8>(17) })
         .await

@@ -4,7 +4,7 @@ use std::{future::Future, ops::Deref, sync::Arc};
 
 use super::{
     custody::SharedCustody,
-    custody_rules::{attach_result_scope, exact_scope_transfer, scope_for_sharing},
+    custody_rules::{attach_result_scope, exact_scope_transfer, inherit_scope, scope_for_sharing},
     ReservationBundle,
 };
 
@@ -105,12 +105,13 @@ impl IngressWorkScope {
 
     /// Capture synchronously, before spawn. Tokio does not inherit task locals.
     /// A completed but unjoined task continues to own the returned envelope.
+    // formal: core — Preserve the original optional scope and future. | Tokio task-local storage | Capture the scope once before returning the future, then run the checked branch. | ingress_budget::custody_rules::inherit_scope
     pub fn inherit_owned<F: Future>(future: F) -> impl Future<Output = OwnedWork<F::Output>> {
         let scope = CURRENT.try_with(Clone::clone).ok();
         async move {
-            match scope {
-                Some(scope) => scope.run(future).await,
-                None => OwnedWork {
+            match inherit_scope(scope, future) {
+                Ok((scope, future)) => scope.run(future).await,
+                Err(future) => OwnedWork {
                     value: future.await,
                     scope: None,
                 },
