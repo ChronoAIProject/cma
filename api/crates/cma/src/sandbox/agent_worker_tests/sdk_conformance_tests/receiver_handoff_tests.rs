@@ -634,9 +634,21 @@ async fn waiting_message_retries_when_retained_connection_hold_ends() {
     let owner = fixture.authority(&ready).await;
 
     let harness = &fixture.harness;
-    let (router, worker) =
-        conversation_router_with_probe(harness, None, "official-sdk-command-worker").await;
-    let worker = worker.with_ownership(Some(fixture.coordinator.clone()));
+    let (services, context) = projection_components(harness, None).await;
+    let (router, _) = v2_tests::compose(
+        harness,
+        services,
+        context.clone(),
+        "retained-retry-command-worker",
+    );
+    // Admission uses the SDK router, and execution must reach the live input
+    // sender because the fixture counts acceptances at the backing Runtime.
+    let worker = v2_tests::command_worker_for_live_registry(
+        harness,
+        context,
+        "retained-retry-command-worker",
+    )
+    .with_ownership(Some(fixture.coordinator.clone()));
     let router = authenticated(router, harness);
     let request = Route::ResponsesV2.request(&ready.id, "Retry this message when the hold ends");
     let reply = tokio::spawn({
@@ -717,6 +729,7 @@ async fn waiting_message_retries_when_retained_connection_hold_ends() {
     assert_eq!(waiting.receipt, original.receipt);
     assert!(waiting.work.dispatch.is_none());
     assert!(harness.backend.prompt_acceptances().is_empty());
+    println!("RETAINED_CONNECTION_RETRY command={id} ready_at={ready_at:?}");
 
     let started = with_heartbeat(&fixture.coordinator, async {
         let remaining = (ready_at + Duration::from_secs(2))
@@ -731,9 +744,21 @@ async fn waiting_message_retries_when_retained_connection_hold_ends() {
             }
         })
         .await
-        .expect("the queued message started within two seconds of its hold end")
     })
     .await;
+    if started.is_err() {
+        let command = harness.store.get_command(id).await.unwrap().unwrap();
+        eprintln!(
+            "RETAINED_CONNECTION_RETRY timeout_at={:?} status={:?} lease={:?} dispatch={:?} failure={:?} deferred={:?}",
+            SystemTime::now(),
+            command.status,
+            command.work.lease,
+            command.work.dispatch,
+            command.work.failure,
+            command.work.deferred_attempts,
+        );
+    }
+    let started = started.expect("the queued message started within two seconds of its hold end");
     println!(
         "RETAINED_CONNECTION_RETRY start_after_ready_ms={}",
         started
