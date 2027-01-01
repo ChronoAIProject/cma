@@ -20,7 +20,7 @@ use mongodb::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 
-// formal: blocked — Carry the driver's acknowledgment and original error into the shared async settle path, which applies settle_batch_commit on a majority readback. | batch_confirmed_metric_counts_one_on_direct_commit_and_after_retry
+// formal: blocked — Carry the driver's acknowledgment and original error into the shared async settle path, which applies settle_batch_commit on a majority readback. | batch_commit::each_driver_result_keeps_its_error_and_only_an_unknown_one_is_read_back
 pub async fn resolve_batch_commit<F, Fut>(
     outcome: CommitResolution<mongodb::error::Error>,
     diagnostic: &mut RenewalDiagnostic<'_>,
