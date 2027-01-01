@@ -75,6 +75,10 @@ pub fn job_request_authorized(attempt: u64, parts: Option<(&[u8], &[u8])>) -> bo
     let Some((repository, digest)) = parts else {
         return false;
     };
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(parts == Some((repository, digest)));
+    }
     if attempt == 0 || repository.len() == 0 || repository.len() > 512 || digest.len() != 64 {
         return false;
     }
@@ -82,6 +86,7 @@ pub fn job_request_authorized(attempt: u64, parts: Option<(&[u8], &[u8])>) -> bo
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            parts == Some((repository, digest)),
             index <= repository.len(),
             forall|i: int| 0 <= i < index ==> export_repository_byte(#[trigger] repository@[i]),
         decreases repository.len() - index,
@@ -94,6 +99,10 @@ pub fn job_request_authorized(attempt: u64, parts: Option<(&[u8], &[u8])>) -> bo
                 assert(!export_repository_byte(repository@[index as int]));
                 assert(!home_snapshot_job_request_rule(attempt, parts)) by {
                     if home_snapshot_job_request_rule(attempt, parts) {
+                        let original = parts.unwrap().0;
+                        assert(original@ == repository@);
+                        assert(0 <= (index as int) < original@.len());
+                        assert(export_repository_byte(original@[index as int]));
                         assert(export_repository_byte(repository@[index as int]));
                     }
                 };
@@ -106,6 +115,7 @@ pub fn job_request_authorized(attempt: u64, parts: Option<(&[u8], &[u8])>) -> bo
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            parts == Some((repository, digest)),
             index <= digest.len(),
             forall|i: int| 0 <= i < repository.len() ==> export_repository_byte(#[trigger] repository@[i]),
             forall|i: int| 0 <= i < index ==> export_digest_byte(#[trigger] digest@[i]),
@@ -119,6 +129,10 @@ pub fn job_request_authorized(attempt: u64, parts: Option<(&[u8], &[u8])>) -> bo
                 assert(!export_digest_byte(digest@[index as int]));
                 assert(!home_snapshot_job_request_rule(attempt, parts)) by {
                     if home_snapshot_job_request_rule(attempt, parts) {
+                        let original = parts.unwrap().1;
+                        assert(original@ == digest@);
+                        assert(0 <= (index as int) < original@.len());
+                        assert(export_digest_byte(original@[index as int]));
                         assert(export_digest_byte(digest@[index as int]));
                     }
                 };
