@@ -1,4 +1,5 @@
 use cma_core_store::sandbox_storage::retirement_parent_custody::rules::*;
+use cma_types::operation_keys::CompensationDebtKind;
 use vstd::prelude::*;
 
 verus! {
@@ -87,6 +88,86 @@ proof fn two_parents_have_one_answer<A, P, M: Fn(&A, &P) -> bool, L: Fn(&P, &P) 
         (Err(one), Err(other)) => assert(one == other),
         _ => {},
     }
+}
+
+
+pub fn check_home_history_covers() {
+    let matches = |entry: &u64, target: &u64| -> (covered: bool)
+        ensures covered == (*entry == *target)
+    { *entry == *target };
+    let absent = home_history_covers(&[], &9u64, matches);
+    let single = home_history_covers(&[9u64], &9u64, matches);
+    let many = home_history_covers(&[1u64, 2u64, 3u64], &9u64, matches);
+    let early = home_history_covers(&[9u64, 1u64, 2u64], &9u64, matches);
+    let late = home_history_covers(&[1u64, 2u64, 9u64], &9u64, matches);
+    assert(!absent && single && !many && early && late); // checks home_history_coverage_rule with retirement_parent_custody_client::check_home_history_covers in retirement_parent_custody::home_history_uses_each_payload_until_the_first_match
+}
+
+proof fn the_same_home_history_has_one_answer<'a, P, T, F: Fn(&'a P, &'a T) -> bool>(
+    payloads: &'a [P], target: &'a T, covers: F, one: bool, other: bool,
+)
+    requires
+        home_history_answers(payloads, target, covers),
+        home_history_coverage_rule(payloads, target, covers, one),
+        home_history_coverage_rule(payloads, target, covers, other),
+    ensures one == other,
+{
+}
+
+pub fn check_retirement_debt_expectation() {
+    use CompensationDebtKind::{ChannelUnbind, HomeStorageRelease};
+    let old = RetirementDebtReference { key: "older", kind: HomeStorageRelease, origin_fence: 2 };
+    let accepted = RetirementDebtReference { key: "admitted", kind: HomeStorageRelease, origin_fence: 7 };
+    let wrong_fence = RetirementDebtReference { origin_fence: 6, ..accepted };
+    let wrong_kind = RetirementDebtReference { kind: ChannelUnbind, ..accepted };
+    let check = |references: &[RetirementDebtReference<'_>]| -> (valid: bool)
+        ensures valid == retirement_debt_expectation_rule(RetirementDebtExpectation::Debts {
+            references, kind: HomeStorageRelease, admitted_key: "admitted", admitted_fence: 7,
+        })
+    {
+        retirement_debt_expectation_valid(RetirementDebtExpectation::Debts {
+            references, kind: HomeStorageRelease, admitted_key: "admitted", admitted_fence: 7,
+        })
+    };
+    let empty = check(&[]);
+    let single = check(&[accepted]);
+    let many = check(&[old, accepted]);
+    let repeated = check(&[old, accepted, old]);
+    let early = check(&[wrong_kind, old]);
+    let late = check(&[old, wrong_fence]);
+    let exact = retirement_debt_expectation_valid(RetirementDebtExpectation::NoEffect {
+        observed: "exact", expected: "exact",
+    });
+    let forged = retirement_debt_expectation_valid(RetirementDebtExpectation::NoEffect {
+        observed: "stale", expected: "exact",
+    });
+    assert(!empty && single && many && !repeated && !early && !late && exact && !forged); // checks retirement_debt_expectation_rule with retirement_parent_custody_client::check_retirement_debt_expectation in retirement_parent_custody::retirement_debt_expectations_require_every_original_reference
+}
+
+
+pub fn check_retirement_debt_groups() {
+    use CompensationDebtKind::{ChannelUnbind, CredentialRevoke, HomeStorageRelease, PoolClaimCleanup};
+    let validate = |group: &CompensationDebtKind, kind: CompensationDebtKind| -> (valid: bool)
+        ensures valid == (*group == kind)
+    {
+        matches!((*group, kind), (CredentialRevoke, CredentialRevoke)
+            | (ChannelUnbind, ChannelUnbind) | (HomeStorageRelease, HomeStorageRelease)
+            | (PoolClaimCleanup, PoolClaimCleanup))
+    };
+    let all = retirement_debt_groups_valid(&CredentialRevoke, &ChannelUnbind, &HomeStorageRelease, validate);
+    let first_wrong = retirement_debt_groups_valid(&PoolClaimCleanup, &ChannelUnbind, &HomeStorageRelease, validate);
+    let last_wrong = retirement_debt_groups_valid(&CredentialRevoke, &ChannelUnbind, &PoolClaimCleanup, validate);
+    assert(all && !first_wrong && !last_wrong); // checks retirement_debt_groups_rule with retirement_parent_custody_client::check_retirement_debt_groups in retirement_parent_custody::retirement_groups_stop_at_the_first_refusal
+}
+
+proof fn the_same_retirement_groups_have_one_answer<'a, G, F: Fn(&'a G, CompensationDebtKind) -> bool>(
+    credential: &'a G, channel: &'a G, home: &'a G, validate: F, one: bool, other: bool,
+)
+    requires
+        one == retirement_debt_groups_rule(credential, channel, home, validate),
+        other == retirement_debt_groups_rule(credential, channel, home, validate),
+    ensures one == other,
+{
 }
 
 }

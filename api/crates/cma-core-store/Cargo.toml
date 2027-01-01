@@ -3231,6 +3231,22 @@ items = [
     "sandbox_storage::retirement_parent_custody::rules::credential_custody",
     "sandbox_storage::retirement_parent_custody::rules::ChangedCustody",
     "sandbox_storage::retirement_parent_custody::rules::parent_custody",
+    "sandbox_storage::retirement_parent_custody::rules::home_history_covers",
+    "sandbox_storage::retirement_parent_custody::rules::RetirementDebtReference",
+    "sandbox_storage::retirement_parent_custody::rules::RetirementDebtReference::key",
+    "sandbox_storage::retirement_parent_custody::rules::RetirementDebtReference::kind",
+    "sandbox_storage::retirement_parent_custody::rules::RetirementDebtReference::origin_fence",
+    "sandbox_storage::retirement_parent_custody::rules::RetirementDebtExpectation",
+    "sandbox_storage::retirement_parent_custody::rules::RetirementDebtExpectation::NoEffect",
+    "sandbox_storage::retirement_parent_custody::rules::RetirementDebtExpectation::NoEffect::observed",
+    "sandbox_storage::retirement_parent_custody::rules::RetirementDebtExpectation::NoEffect::expected",
+    "sandbox_storage::retirement_parent_custody::rules::RetirementDebtExpectation::Debts",
+    "sandbox_storage::retirement_parent_custody::rules::RetirementDebtExpectation::Debts::references",
+    "sandbox_storage::retirement_parent_custody::rules::RetirementDebtExpectation::Debts::kind",
+    "sandbox_storage::retirement_parent_custody::rules::RetirementDebtExpectation::Debts::admitted_key",
+    "sandbox_storage::retirement_parent_custody::rules::RetirementDebtExpectation::Debts::admitted_fence",
+    "sandbox_storage::retirement_parent_custody::rules::retirement_debt_expectation_valid",
+    "sandbox_storage::retirement_parent_custody::rules::retirement_debt_groups_valid",
 ]
 
 [[package.metadata.cma.does]]

@@ -611,4 +611,3 @@ verus! {
             ==> one == other
     }
 }
-

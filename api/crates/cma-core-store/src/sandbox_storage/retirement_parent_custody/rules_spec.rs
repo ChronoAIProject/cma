@@ -79,4 +79,71 @@ where M: Fn(&A, &P) -> bool, L: Fn(&P, &P) -> bool, C: Fn(&P, &P) -> bool
     }
 }
 
+
+#[verifier::prophetic]
+pub open spec fn home_payload_matches<'a, P, T, F: Fn(&'a P, &'a T) -> bool>(
+    payloads: &'a [P], target: &'a T, covers: F, index: int,
+) -> bool {
+    covers.ensures((&payloads@[index], target), true)
+}
+
+#[verifier::prophetic]
+pub open spec fn home_history_answers<'a, P, T, F: Fn(&'a P, &'a T) -> bool>(
+    payloads: &'a [P], target: &'a T, covers: F,
+) -> bool {
+    forall |i: int| 0 <= i < payloads@.len()
+        && (forall |past: int| 0 <= past < i ==> !(#[trigger] home_payload_matches(payloads, target, covers, past)))
+        ==> #[trigger] crate::rules::answers_one_result_for(covers, &payloads@[i], target)
+}
+
+#[verifier::prophetic]
+pub open spec fn home_history_coverage_rule<'a, P, T, F: Fn(&'a P, &'a T) -> bool>(
+    payloads: &'a [P], target: &'a T, covers: F, covered: bool,
+) -> bool {
+    covered == (exists |i: int| 0 <= i < payloads@.len()
+        && #[trigger] home_payload_matches(payloads, target, covers, i))
+}
+
+pub open spec fn retirement_debt_reference_valid(
+    reference: RetirementDebtReference<'_>, kind: CompensationDebtKind,
+    admitted_key: &str, admitted_fence: u64,
+) -> bool {
+    reference.kind == kind && (reference.key@ == admitted_key@ ==> reference.origin_fence == admitted_fence)
+}
+
+pub open spec fn retirement_debt_expectation_rule(expectation: RetirementDebtExpectation<'_>) -> bool {
+    match expectation {
+        RetirementDebtExpectation::NoEffect { observed, expected } => observed@ == expected@,
+        RetirementDebtExpectation::Debts { references, kind, admitted_key, admitted_fence } => {
+            &&& references@.len() > 0
+            &&& forall |i: int| 0 <= i < references@.len()
+                ==> retirement_debt_reference_valid(#[trigger] references@[i], kind, admitted_key, admitted_fence)
+            &&& forall |i: int, j: int| #![trigger references@[i], references@[j]]
+                0 <= i < j < references@.len() ==> references@[i].key@ != references@[j].key@
+        },
+    }
+}
+
+
+#[verifier::prophetic]
+pub open spec fn retirement_debt_groups_answers<'a, G, F: Fn(&'a G, CompensationDebtKind) -> bool>(
+    credential: &'a G, channel: &'a G, home: &'a G, validate: F,
+) -> bool {
+    &&& crate::rules::answers_one_result_for(validate, credential, CompensationDebtKind::CredentialRevoke)
+    &&& (validate.ensures((credential, CompensationDebtKind::CredentialRevoke), true)
+        ==> crate::rules::answers_one_result_for(validate, channel, CompensationDebtKind::ChannelUnbind))
+    &&& (validate.ensures((credential, CompensationDebtKind::CredentialRevoke), true)
+        && validate.ensures((channel, CompensationDebtKind::ChannelUnbind), true)
+        ==> crate::rules::answers_one_result_for(validate, home, CompensationDebtKind::HomeStorageRelease))
+}
+
+#[verifier::prophetic]
+pub open spec fn retirement_debt_groups_rule<'a, G, F: Fn(&'a G, CompensationDebtKind) -> bool>(
+    credential: &'a G, channel: &'a G, home: &'a G, validate: F,
+) -> bool {
+    &&& validate.ensures((credential, CompensationDebtKind::CredentialRevoke), true)
+    &&& validate.ensures((channel, CompensationDebtKind::ChannelUnbind), true)
+    &&& validate.ensures((home, CompensationDebtKind::HomeStorageRelease), true)
+}
+
 }

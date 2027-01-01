@@ -6,6 +6,7 @@ use crate::store::outbox_debts::{
     decode_migrated_credential, CredentialTarget, DebtPayload, HomeReleaseTarget,
 };
 use crate::store::sandbox_transactions::ApplyError;
+use cma_core_store::sandbox_storage::retirement_parent_custody::rules::home_history_covers;
 use layer2_core::sandbox::{Sandbox, SandboxHome};
 use layer2_core::CompensationDebtKind;
 use mongodb::bson::Document;
@@ -123,10 +124,7 @@ impl HistoricalObligations {
                 }
                 let original = dispatched_home(parent, home)?;
                 if parent.get_str("status").ok() == Some("failed")
-                    && !self
-                        .homes
-                        .iter()
-                        .any(|p| retirement_home_payload_covers(p, &original))
+                    && !home_history_covers(&self.homes, &original, retirement_home_payload_covers)
                 {
                     return Err(invalid());
                 }
@@ -140,10 +138,7 @@ impl HistoricalObligations {
                     });
                 }
                 if !prior_home
-                    && !self
-                        .homes
-                        .iter()
-                        .any(|payload| retirement_home_payload_covers(payload, &target))
+                    && !home_history_covers(&self.homes, &target, retirement_home_payload_covers)
                     && !unpaid.contains(&target)
                 {
                     unpaid.push(target);
