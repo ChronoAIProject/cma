@@ -1,0 +1,4 @@
+--- a/src/report_inventory_rules_spec.rs
++++ b/src/report_inventory_rules_spec.rs
+@@ -16,1 +15,0 @@
+-        &&& page.owner == if admin { requested_owner } else { Some(principal) }

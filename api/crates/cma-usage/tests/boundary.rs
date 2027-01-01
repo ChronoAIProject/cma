@@ -1259,3 +1259,5 @@ mod report_schema_boundary;
 mod report_lifecycle_boundary;
 #[cfg(feature = "reporting")]
 mod report_work_boundary;
+#[cfg(feature = "reporting")]
+mod report_inventory_boundary;

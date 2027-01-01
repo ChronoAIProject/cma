@@ -1,0 +1,5 @@
+--- a/src/report_inventory_rules.rs
++++ b/src/report_inventory_rules.rs
+@@ -95,1 +95,1 @@
+-    while index < states.len() {
++    while index < states.len() && index == 0 {

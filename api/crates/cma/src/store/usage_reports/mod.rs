@@ -4,6 +4,7 @@ pub(super) use cma_usage::{allocation_operation, ALLOCATION_DB_DEADLINE};
 mod budget;
 pub(crate) use budget::track_report_pressure;
 mod diagnostic_sources;
+#[path = "inventory_ports.rs"]
 pub(crate) mod inventory;
 #[path = "lifecycle_ports.rs"]
 pub(crate) mod lifecycle;

@@ -1,0 +1,5 @@
+--- a/src/report_inventory_rules_spec.rs
++++ b/src/report_inventory_rules_spec.rs
+@@ -29,1 +29,1 @@
+-    conflict <==> expected_id@ == live_id@ && expected_owner@ != live_owner@
++    conflict ==> expected_id@ == live_id@ && expected_owner@ != live_owner@

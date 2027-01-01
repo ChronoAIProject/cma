@@ -1,0 +1,5 @@
+--- a/src/report_inventory_rules.rs
++++ b/src/report_inventory_rules.rs
+@@ -57,1 +57,1 @@
+-            if !matches!(order, Ordering::Less) {
++            if matches!(order, Ordering::Greater) {

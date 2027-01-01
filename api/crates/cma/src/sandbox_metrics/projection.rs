@@ -1,4 +1,4 @@
-use crate::store::{sandbox_metric_rollups::LiveReading, usage_reports::inventory::Inventory};
+use crate::store::{sandbox_metric_rollups::LiveReading, usage_reports::inventory::{authoritative_sandbox, Inventory}};
 use layer2_core::sandbox_metrics::*;
 use std::collections::BTreeMap;
 
@@ -78,8 +78,7 @@ impl Accumulator {
             Measurement::project(&a, metric, report.as_of, allocation.running, unknown)
         });
         let [cpu, memory, disk] = measurements;
-        let status = item
-            .authoritative_sandbox()
+        let status = authoritative_sandbox(item)
             .map(|sandbox| sandbox.status.name().to_string())
             .unwrap_or_else(|| state.status.clone());
         Row {
@@ -91,8 +90,7 @@ impl Accumulator {
             },
             status,
             lifecycle: None,
-            runtime_version: item
-                .authoritative_sandbox()
+            runtime_version: authoritative_sandbox(item)
                 .and_then(|s| {
                     s.runtime
                         .as_ref()
@@ -100,8 +98,7 @@ impl Accumulator {
                 })
                 .map(|r| r.runtime_version.clone()),
             agent_count: item.agent_count,
-            last_activity_at: item
-                .authoritative_sandbox()
+            last_activity_at: authoritative_sandbox(item)
                 .and_then(|s| layer2_core::seconds_from_rfc3339(&s.last_activity_at)),
             allocation: Capacity {
                 cpu_cores: allocation.cpu_millis as f64 / 1000.,

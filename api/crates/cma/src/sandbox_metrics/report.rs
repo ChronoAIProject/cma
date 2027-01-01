@@ -173,7 +173,7 @@ impl MetricsWorkers {
             after = page.last().map(|i| i.state.sandbox_id.to_string());
             let selected: Vec<_> = page
                 .into_iter()
-                .filter(|i| i.matches(&report.query))
+                .filter(|i| crate::store::usage_reports::inventory::matches(i, &report.query))
                 .collect();
             let ids: Vec<_> = selected
                 .iter()

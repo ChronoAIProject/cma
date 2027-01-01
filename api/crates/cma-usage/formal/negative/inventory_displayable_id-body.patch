@@ -1,0 +1,5 @@
+--- a/src/report_inventory_rules.rs
++++ b/src/report_inventory_rules.rs
+@@ -153,1 +153,1 @@
+-        return false;
++        return true;
