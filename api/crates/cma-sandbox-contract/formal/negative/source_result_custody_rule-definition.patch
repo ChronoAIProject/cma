@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/failure_spec.rs
++++ b/src/ingress_budget/failure_spec.rs
+@@ -45,3 +45,3 @@
+     } else {
+-        result == Err(AdmissionRefusal::InvalidPlan { phase: "source result ownership" })
++        result is Err
+     }

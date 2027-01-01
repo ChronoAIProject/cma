@@ -93,3 +93,46 @@ fn static_initialization_preserves_payload_or_exact_refusal() {
     drop(payload);
     assert_eq!(root.available_bytes(), baseline);
 }
+
+#[tokio::test]
+async fn composed_source_keeps_its_exact_result_or_refuses_foreign_custody() {
+    use cma_sandbox_contract::ingress_budget::{
+        AdmittedOperation, AllocationPlan, ClassBounds, IngressBudget, IngressClass,
+        IngressOwnershipPolicy, IngressWorkScope,
+    };
+
+    let root = IngressBudget::new(32 * 1024);
+    let outside = IngressBudget::new(32 * 1024);
+    let plan = AllocationPlan::checked("source result", &[1024]).unwrap();
+    let bounds = ClassBounds::new(root.capacity_bytes(), plan, plan).unwrap();
+    let policy = IngressOwnershipPolicy::new_admitted(root.clone(), bounds).unwrap();
+    let foreign = IngressOwnershipPolicy::new_admitted(outside.clone(), bounds).unwrap();
+    let baseline = root.available_bytes();
+    let foreign_baseline = outside.available_bytes();
+
+    let original = AdmissionRefusal::AtCapacity { phase: "upstream storage" };
+    let refused = AdmittedOperation::<u16>::from_owned(
+        &policy, IngressClass::Data, plan, |_| async { Err(original.into()) },
+    )
+    .unwrap()
+    .await
+    .unwrap_err();
+    assert_eq!(refused.refusal(), Some(original));
+    assert_eq!(root.available_bytes(), baseline);
+
+    let source = IngressWorkScope::new(foreign.admit(IngressClass::Data, plan).unwrap());
+    let foreign_value = source.initialize_owned(|| 17u16);
+    drop(source);
+    let refused = AdmittedOperation::from_owned(
+        &policy, IngressClass::Data, plan, |_| async { Ok(foreign_value) },
+    )
+    .unwrap()
+    .await
+    .unwrap_err();
+    assert_eq!(
+        refused.refusal(),
+        Some(AdmissionRefusal::InvalidPlan { phase: "source result ownership" }),
+    );
+    assert_eq!(root.available_bytes(), baseline);
+    assert_eq!(outside.available_bytes(), foreign_baseline);
+}

@@ -1380,6 +1380,7 @@ items = [
     "ingress_budget::watch::AdmittedWatchSender::subscribe",
     "ingress_budget::failure::initialized_reservation",
     "ingress_budget::failure::reservation_result",
+    "ingress_budget::failure::source_result_custody",
 ]
 
 [[package.metadata.cma.does]]

@@ -35,4 +35,16 @@ pub open spec fn initialized_reservation_rule<T, R>(
     }
 }
 
+pub open spec fn source_result_custody_rule<T, E>(
+    source: Result<T, E>, observed: Result<bool, bool>,
+    result: Result<Result<T, E>, AdmissionRefusal>,
+) -> bool {
+    let valid = (source is Ok && observed == Ok(true)) || (source is Err && observed == Err(true));
+    if valid {
+        result == Ok(source)
+    } else {
+        result == Err(AdmissionRefusal::InvalidPlan { phase: "source result ownership" })
+    }
+}
+
 }
