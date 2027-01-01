@@ -217,7 +217,7 @@ async fn orphan_tokens_bind_to_history_before_catalog_writes() {
     let first = "opaque/+first";
     let second = "opaque/+second";
     let largest = "é".repeat(2048);
-    let oversized = format!("{largest}é");
+    let oversized = format!("{largest}x");
     let responses = [
         Ok(page(&[], Some(first))),
         Ok(page(&[], Some(second))),

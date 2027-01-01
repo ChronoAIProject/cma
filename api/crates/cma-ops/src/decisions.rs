@@ -34,7 +34,8 @@ pub fn page_size_allowed(entries: usize) -> bool {
 ))]
 pub fn continuation_allowed(history: &HashSet<String>, token: &String) -> bool {
     let text = token.as_str();
-    if !token_length_allowed(text.as_bytes().len()) {
+    let bytes = text.as_bytes();
+    if !token_length_allowed(bytes.len()) {
         return false;
     }
     let has_control = scan_token_has_control(text);
