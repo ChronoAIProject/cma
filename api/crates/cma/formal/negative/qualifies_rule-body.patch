@@ -1,0 +1,7 @@
+--- a/src/sandbox/lifecycle_diagnostics/rules.rs
++++ b/src/sandbox/lifecycle_diagnostics/rules.rs
+@@ -18,3 +18,3 @@
+ pub(super) fn qualifies(attempts: u32, age_ms: u64) -> bool {
+-    attempts >= 5 || age_ms > 900_000
++    attempts > 5 || age_ms > 900_000
+ }

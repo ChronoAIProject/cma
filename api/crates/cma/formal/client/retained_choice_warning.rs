@@ -26,14 +26,14 @@ fn attempt_revision_edges() {
     let unpublished = records_attempt(ObservationOutcome::Applied, 7, None, false);
     let published = records_attempt(ObservationOutcome::Applied, 7, None, true);
     let no_attempt = records_attempt(ObservationOutcome::NotAttempted, 7, None, true);
-    assert(!superseded && same_revision && !unpublished && published && !no_attempt);
+    assert(!superseded && same_revision && !unpublished && published && !no_attempt); // checks attempt_observation with attempt_revision_edges in retained_choice_warning_is_current_only_for_the_recorded_model_and_attachment
 }
 fn acknowledged_outcome() {
     let applied = receipt_tag(ObservationOutcome::Applied, true);
     let fallback = receipt_tag(ObservationOutcome::ModelAndEffortRefused, true);
     let legacy = receipt_tag(ObservationOutcome::Applied, false);
     let none = receipt_tag(ObservationOutcome::NotAttempted, true);
-    assert(applied is Some && applied->Some_0@ == "applied"@ && fallback is Some && fallback->Some_0@ == "model_and_effort"@ && legacy is None && none is None);
+    assert(applied is Some && applied->Some_0@ == "applied"@ && fallback is Some && fallback->Some_0@ == "model_and_effort"@ && legacy is None && none is None); // checks observation_tag with acknowledged_outcome in retained_choice_warning_is_current_only_for_the_recorded_model_and_attachment
 }
 fn ownership_and_choices() {
     let saved = ChoiceIdentity { runtime: "r", provision_generation: 3, conversation: "c", boot: "b", operation: "a", fence: 2, generation: 4 };
@@ -41,14 +41,14 @@ fn ownership_and_choices() {
     let matching = matches_observation(saved, saved, ("saved", "high"), ("saved", "high"), 4);
     let replaced = matches_observation(saved, live, ("saved", "high"), ("saved", "high"), 4);
     let edited = matches_observation(saved, saved, ("saved", "high"), ("saved", "low"), 4);
-    assert(matching && !replaced && !edited);
+    assert(matching && !replaced && !edited); // checks observation_identity with ownership_and_choices in retained_choice_warning_is_current_only_for_the_recorded_model_and_attachment
 }
 fn confirmation_is_execution() {
     let did_configure = confirms_choices(ChoiceConfirmation::Settings, true);
     let prewrite = confirms_choices(ChoiceConfirmation::Settings, false);
     let did_refresh = confirms_choices(ChoiceConfirmation::Context, true);
     let did_other = confirms_choices(ChoiceConfirmation::Other, true);
-    assert(did_configure && !prewrite && did_refresh && !did_other);
+    assert(did_configure && !prewrite && did_refresh && !did_other); // checks confirmation_effect with confirmation_is_execution in retained_choice_warning_is_current_only_for_the_recorded_model_and_attachment
 }
 
 fn restart_identity(fence: u64, prompt: Option<&'static str>) -> (result: RestartIdentity<'static>)

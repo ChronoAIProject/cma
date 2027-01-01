@@ -242,4 +242,28 @@ pub open spec fn publication_namespace_result(
         result == Ok(if bound { namespace } else { None })
     }
 }
+
+pub open spec fn deletion_applied_result(stage: DeletionWrite, result: bool) -> bool {
+    result == deletion_written(stage)
+}
+
+pub open spec fn deletion_lookup_selector_result<'a>(stage: DeletionLookup<'a>, result: DocumentCas<'a>) -> bool {
+    result == deletion_lookup_selection(stage)
+}
+
+pub open spec fn deletion_replacement_selector_result<'a>(stage: DeletionReplacement<'a>, result: DocumentCas<'a>) -> bool {
+    result == deletion_replacement_selection(stage)
+}
+
+pub open spec fn grant_replacement_selector_result<'a>(stage: GrantReplacement<'a>, result: DocumentCas<'a>) -> bool {
+    result == grant_replacement_selection(stage)
+}
+
+pub open spec fn document_attempt_schedule_result<Operation>(plan: &DocumentAttemptPlan<Operation>, result: [u32; 5]) -> bool {
+    result == document_attempt_schedule(plan)
+}
+
+pub open spec fn document_attempt_exhaustion_result<Operation>(plan: &DocumentAttemptPlan<Operation>, result: DocumentError) -> bool {
+    result == document_attempt_exhaustion(plan)
+}
 }

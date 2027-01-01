@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_write_spec.rs
++++ b/src/rules/mongo_write_spec.rs
+@@ -262,3 +262,3 @@
+ pub open spec fn document_attempt_schedule_result<Operation>(plan: &DocumentAttemptPlan<Operation>, result: [u32; 5]) -> bool {
+-    result == document_attempt_schedule(plan)
++    result@.take(4) == document_attempt_schedule(plan)@.take(4)
+ }

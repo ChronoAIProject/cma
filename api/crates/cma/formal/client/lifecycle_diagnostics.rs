@@ -11,7 +11,7 @@ fn check_age(now: i64, accepted: i64) {
     let age = rules::age_ms(now, accepted);
     assert(now > accepted ==> age as int + accepted as int == now as int);
     let future = rules::age_ms(10, 11);
-    assert(future == 0);
+    assert(future == 0); // checks elapsed_rule with check_age in emits_on_fifth_attempt_and_strictly_after_fifteen_minutes
     let recent = rules::age_ms(11, 10);
     assert(recent == 1);
     let oldest = rules::age_ms(i64::MAX, i64::MIN);
@@ -20,34 +20,28 @@ fn check_age(now: i64, accepted: i64) {
 
 fn check_threshold(attempt: u32, age: u64) {
     let emit = rules::qualifies(attempt, age);
-    assert(attempt > 4 ==> emit);
-    assert(age < 900_001 && attempt < 5 ==> !emit);
     let fifth = rules::qualifies(5, 0);
-    assert(fifth);
     let at_age_limit = rules::qualifies(4, 900_000);
-    assert(!at_age_limit);
     let above_age_limit = rules::qualifies(1, 900_001);
-    assert(above_age_limit);
+    assert(((attempt > 4 ==> emit) && (age < 900_001 && attempt < 5 ==> !emit) && (fifth)) && (!at_age_limit) && (above_age_limit)); // checks qualifies_rule with check_threshold in emits_on_fifth_attempt_and_strictly_after_fifteen_minutes
 }
 
 fn check_interval(elapsed: u128) {
     let due = rules::claim_due(elapsed);
-    assert(due ==> elapsed > 59_999);
     let early = rules::claim_due(59_999);
-    assert(!early);
-    let due = rules::claim_due(60_000);
-    assert(due);
+    let at_interval = rules::claim_due(60_000);
+    assert((due ==> elapsed > 59_999) && (!early) && (at_interval)); // checks claim_due_rule with check_interval in claims_are_rate_limited_per_operation_and_terminal_lines_are_independent
 }
 
 fn check_labels() {
     let phase = rules::agent_phase("sandbox_ready");
-    assert(phase@ == "sandbox_ready"@);
+    assert(phase@ == "sandbox_ready"@); // checks agent_phase_rule with check_labels in agent_logs_the_recorded_sandbox_id_and_omits_malformed_ids
     let phase = rules::agent_phase("workspace_runtime");
     assert(phase@ == "workspace_runtime"@);
     let foreign_phase = rules::agent_phase("foreign phase");
     assert(foreign_phase@ == "unrecorded"@);
     let step = rules::agent_step("ready");
-    assert(step@ == "ready"@);
+    assert(step@ == "ready"@); // checks agent_step_rule with check_labels in agent_logs_the_recorded_sandbox_id_and_omits_malformed_ids
     let foreign_step = rules::agent_step("foreign status");
     assert(foreign_step@ == "unrecorded"@);
 }
@@ -62,7 +56,7 @@ fn check_identity(bytes: &[u8]) {
     let short = rules::is_agent_id(&[b'0'; 31]);
     assert(!short);
     let good = rules::is_agent_id(&[b'a'; 32]);
-    assert(good);
+    assert(good); // checks agent_id_rule with check_identity in agent_logs_the_recorded_sandbox_id_and_omits_malformed_ids
 }
 
 fn check_sandbox_identity(bytes: &[u8]) {
@@ -77,7 +71,7 @@ fn check_sandbox_identity(bytes: &[u8]) {
     assert(id@[0] == b's' && id@[1] == b'b' && id@[2] == b'x' && id@[3] == b'_');
     assert(forall|j: int| 4 <= j < 36 ==> #[trigger] id@[j] == b'a');
     let canonical = rules::is_sandbox_id(&id);
-    assert(canonical);
+    assert(canonical); // checks sandbox_id_rule with check_sandbox_identity in agent_logs_the_recorded_sandbox_id_and_omits_malformed_ids
     let mut bad = id;
     bad[0] = b'w';
     assert(bad@[0] == b'w');
@@ -92,7 +86,7 @@ fn check_sandbox_identity(bytes: &[u8]) {
 
 fn check_error_kind() {
     let typed = rules::previous_agent_error(true, true);
-    assert(typed@ == "sandbox_limit_reached"@);
+    assert(typed@ == "sandbox_limit_reached"@); // checks previous_error_rule with check_error_kind in agent_logs_the_recorded_sandbox_id_and_omits_malformed_ids
     let legacy = rules::previous_agent_error(false, true);
     assert(legacy@ == "unclassified"@);
     let empty = rules::previous_agent_error(false, false);
@@ -101,27 +95,22 @@ fn check_error_kind() {
 
 fn check_lease_admission() {
     let normal = rules::lease_admission_ms(150, 30);
-    assert(normal == 120);
     let underflow = rules::lease_admission_ms(i64::MIN, 1);
-    assert(underflow == i64::MIN);
     let overflow = rules::lease_admission_ms(i64::MAX, -1);
-    assert(overflow == i64::MAX);
+    assert((normal == 120) && (underflow == i64::MIN) && (overflow == i64::MAX)); // checks lease_admission_rule with check_lease_admission in claims_are_rate_limited_per_operation_and_terminal_lines_are_independent
 }
 
 fn check_attempt_number(retries: u32) {
     let attempt = rules::attempt_number(retries);
-    assert(attempt > retries || attempt == u32::MAX);
     let zero = rules::attempt_number(0);
-    assert(zero == 1);
     let fifth = rules::attempt_number(4);
-    assert(fifth == 5);
     let max = rules::attempt_number(u32::MAX);
-    assert(max == u32::MAX);
+    assert(((attempt > retries || attempt == u32::MAX) && (zero == 1)) && (fifth == 5) && (max == u32::MAX)); // checks attempt_number_rule with check_attempt_number in emits_on_fifth_attempt_and_strictly_after_fifteen_minutes
 }
 
 fn check_dispatch_end() {
     let success = rules::dispatch_end(rules::Dispatch::Published);
-    assert(success is Some && success->Some_0 is Succeeded);
+    assert(success is Some && success->Some_0 is Succeeded); // checks dispatch_end_rule with check_dispatch_end in sandbox_dispatch_logs_only_terminal_results
     let rollback = rules::dispatch_end(rules::Dispatch::RolledBack);
     assert(rollback is Some && rollback->Some_0 is RolledBack);
     let pending = rules::dispatch_end(rules::Dispatch::Pending);

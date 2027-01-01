@@ -85,7 +85,7 @@ impl<'a> ActorAuthority<'a> {
 }
 
 // Rule — Two optional retained subjects agree exactly when their subject identities agree.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == retained_subject_agrees(left, right)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_subject_agrees_result(left, right, result)))]
 fn same_subject(left: Option<&SubjectId>, right: Option<&SubjectId>) -> bool {
     match (left, right) {
         (None, None) => true,
@@ -95,7 +95,7 @@ fn same_subject(left: Option<&SubjectId>, right: Option<&SubjectId>) -> bool {
 }
 
 // Rule — Optional actor identity text agrees only when both are absent or both contain the same text.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == optional_text_agrees(left, right)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures optional_text_agrees_result(left, right, result)))]
 fn same_optional_text(left: Option<&str>, right: Option<&str>) -> bool {
     match (left, right) {
         (None, None) => true,

@@ -1,0 +1,7 @@
+--- a/src/sandbox/lifecycle_diagnostics/rules.rs
++++ b/src/sandbox/lifecycle_diagnostics/rules.rs
+@@ -31,3 +31,3 @@
+     } else if phase == "sandbox_ready" {
+-        "sandbox_ready"
++        "queued"
+     } else if phase == "key_scope_ready" {

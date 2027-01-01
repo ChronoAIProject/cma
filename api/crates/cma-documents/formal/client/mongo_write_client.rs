@@ -110,22 +110,22 @@ verus! {
 
 pub fn check_deletion_attempt_plan() {
     let plan = deletion_attempt_plan();
-    let order = plan.attempts();
-    let terminal = plan.exhausted();
+    let ghost order = document_attempt_schedule(&plan);
+    let ghost terminal = document_attempt_exhaustion(&plan);
     assert(order@ == seq![0u32, 1u32, 2u32, 3u32, 4u32] && terminal == DocumentError::Unavailable); // checks deletion_attempt_plan_result with mongo_write_client::check_deletion_attempt_plan in mongo_document_write_boundaries
 }
 
 pub fn check_grant_attempt_plan() {
     let plan = grant_attempt_plan();
-    let order = plan.attempts();
-    let terminal = plan.exhausted();
+    let ghost order = document_attempt_schedule(&plan);
+    let ghost terminal = document_attempt_exhaustion(&plan);
     assert(order@ == seq![0u32, 1u32, 2u32, 3u32, 4u32] && terminal == DocumentError::Conflict); // checks grant_attempt_plan_result with mongo_write_client::check_grant_attempt_plan in mongo_document_write_boundaries
 }
 
 pub fn check_source_commit_attempt_plan() {
     let plan = source_commit_attempt_plan();
-    let order = plan.attempts();
-    let terminal = plan.exhausted();
+    let ghost order = document_attempt_schedule(&plan);
+    let ghost terminal = document_attempt_exhaustion(&plan);
     assert(order@ == seq![0u32, 1u32, 2u32, 3u32, 4u32] && terminal == DocumentError::Unavailable); // checks source_commit_attempt_plan_result with mongo_write_client::check_source_commit_attempt_plan in mongo_document_write_boundaries
 }
 
@@ -191,6 +191,46 @@ fn replace_permit() -> (permit: DeletionReplacement<'static>) {
 
 fn insert_permit() -> (permit: DeletionObligation) {
     deletion_after_replacement(replace_permit(), 1).unwrap()
+}
+
+pub fn check_deletion_applied() {
+    let absent = deletion_after_lookup::<u64>(read_permit(), None).unwrap_err();
+    let missed = deletion_after_replacement(replace_permit(), 0).unwrap_err();
+    let inserted = deletion_after_insert::<u64>(insert_permit(), Ok(())).unwrap();
+    let written = inserted.applied();
+    let skipped = absent.applied();
+    let lost = missed.applied();
+    assert(written && !skipped && !lost); // checks deletion_applied_result with mongo_write_client::check_deletion_applied in mongo_document_write_boundaries
+}
+
+pub fn check_deletion_lookup_selector(id: &str, owner: &str) {
+    let permit = deletion_after_owner(1, id, owner, 17).unwrap();
+    let selection = permit.selector();
+    assert(selection.document@ == id@ && selection.owner@ == owner@ && selection.expected_revision == 17); // checks deletion_lookup_selector_result with mongo_write_client::check_deletion_lookup_selector in mongo_document_write_boundaries
+}
+
+pub fn check_deletion_replacement_selector(id: &str, owner: &str) {
+    let permit = deletion_after_lookup(deletion_after_owner(1, id, owner, 23).unwrap(), Some(9u64)).unwrap().0;
+    let selection = permit.selector();
+    assert(selection.document@ == id@ && selection.owner@ == owner@ && selection.expected_revision == 23); // checks deletion_replacement_selector_result with mongo_write_client::check_deletion_replacement_selector in mongo_document_write_boundaries
+}
+
+pub fn check_grant_replacement_selector(id: &str, owner: &str) {
+    let permit = grant_recipient_write(document_cas(id, owner, 31), false).unwrap();
+    let selection = permit.selector();
+    assert(selection.document@ == id@ && selection.owner@ == owner@ && selection.expected_revision == 31); // checks grant_replacement_selector_result with mongo_write_client::check_grant_replacement_selector in mongo_document_write_boundaries
+}
+
+pub fn check_attempt_schedule() {
+    let order = deletion_attempt_plan().attempts();
+    assert(order@ == seq![0u32, 1u32, 2u32, 3u32, 4u32]); // checks document_attempt_schedule_result with mongo_write_client::check_attempt_schedule in mongo_document_write_boundaries
+}
+
+pub fn check_attempt_exhaustion() {
+    let deletion = deletion_attempt_plan().exhausted();
+    let grant = grant_attempt_plan().exhausted();
+    let source = source_commit_attempt_plan().exhausted();
+    assert(deletion == DocumentError::Unavailable && grant == DocumentError::Conflict && source == DocumentError::Unavailable); // checks document_attempt_exhaustion_result with mongo_write_client::check_attempt_exhaustion in mongo_document_write_boundaries
 }
 
 pub fn check_deletion_after_lookup(lookup: DeletionLookup<'_>, live: Option<u64>) {
