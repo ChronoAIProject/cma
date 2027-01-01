@@ -1,6 +1,6 @@
 --- a/src/lifecycle_failure_spec.rs
 +++ b/src/lifecycle_failure_spec.rs
-@@ -7,3 +7,3 @@
+@@ -89,3 +89,3 @@
      };
 -    result@ == label
 +    result@ == label || value is Discovery

@@ -1,6 +1,6 @@
 --- a/src/lifecycle_failure_spec.rs
 +++ b/src/lifecycle_failure_spec.rs
-@@ -60,3 +60,3 @@
+@@ -142,3 +142,3 @@
      };
 -    result@ == label
 +    result@ == label || value is NotApplicable
