@@ -1,5 +1,5 @@
---- a/agent_worker/connection_batch_rules_spec.rs
-+++ b/agent_worker/connection_batch_rules_spec.rs
+--- a/src/agent_worker/connection_batch_rules_spec.rs
++++ b/src/agent_worker/connection_batch_rules_spec.rs
 @@ -7,3 +7,5 @@
          size == 0
 -    } else if migration || !rows[0].0 {
