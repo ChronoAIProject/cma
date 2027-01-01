@@ -6303,3 +6303,8 @@ items = [
     "CoreStore::load_sandbox_agents",
     "CoreStore::sandbox_agent_page",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Confirm an exact recorded reconciliation park on the causal client."
+items = ["agent_commands::reconciliation_park::confirmation::CoreStore::confirmed_reconciliation_block"]
