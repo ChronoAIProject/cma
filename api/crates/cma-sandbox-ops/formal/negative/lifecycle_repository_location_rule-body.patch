@@ -1,0 +1,12 @@
+--- a/src/lifecycle_repository_location_rules.rs
++++ b/src/lifecycle_repository_location_rules.rs
+@@ -52,3 +52,3 @@
+         };
+-        let Some(commit) = repository.reference else {
++        let Some(_commit) = repository.reference else {
+             return Unavailable;
+@@ -57,3 +57,3 @@
+             url: repository.url,
+-            commit,
++            commit: operation_id,
+             operation_id,

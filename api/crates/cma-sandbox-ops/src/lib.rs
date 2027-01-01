@@ -168,6 +168,7 @@ pub mod lifecycle_setup;
 pub mod lifecycle_setup_rules;
 pub mod lifecycle_submission_rules;
 pub mod lifecycle_takeover;
+pub mod lifecycle_repository_location_rules;
 pub mod lifecycle_validation_rules;
 pub mod live_agent_stopper;
 pub mod model_request_budget;

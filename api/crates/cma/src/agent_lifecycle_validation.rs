@@ -1,4 +1,7 @@
 use crate::store::LifecycleBehavior;
+use cma_sandbox_ops::lifecycle_repository_location_rules::{
+    lifecycle_repository_location, LifecycleRepository, LifecycleRepositoryLocation,
+};
 use cma_sandbox_ops::lifecycle_setup;
 use cma_sandbox_ops::lifecycle_setup_rules::{
     admitted_first_message_purpose, MessagePurpose, SetupBehavior,
@@ -44,6 +47,17 @@ pub(super) fn public_repository_setup_message(request: &AgentLifecycleCreateRequ
     lifecycle_setup::setup_message_for(true, request.machine_included, None)
 }
 
+// formal: blocked — Project each original Store behavior to the matching Ops tag. | CMA LifecycleBehavior | lifecycle_setup::admitted::admitted_first_message | lifecycle_setup::admitted_first_message_uses_captured_text_and_lazy_repository_codec
+fn setup_behavior(behavior: LifecycleBehavior) -> SetupBehavior {
+    match behavior {
+        LifecycleBehavior::Legacy => SetupBehavior::Legacy,
+        LifecycleBehavior::PromptRepository => SetupBehavior::PromptRepository,
+        LifecycleBehavior::ManagedRepository => SetupBehavior::ManagedRepository,
+        LifecycleBehavior::RepositoryChoice => SetupBehavior::RepositoryChoice,
+        LifecycleBehavior::PublicRepository => SetupBehavior::PublicRepository,
+    }
+}
+
 #[cfg(test)]
 pub(super) fn first_message(request: &AgentLifecycleCreateRequest) -> String {
     lifecycle_setup::first_message(repository_json(request).as_deref())
@@ -51,17 +65,10 @@ pub(super) fn first_message(request: &AgentLifecycleCreateRequest) -> String {
 
 // formal: blocked — Borrow the exact stored behavior and optional messages and supply the lazy Layer 1 repository codec for the Ops source rule.
 pub(super) fn admitted_first_message(input: &crate::store::LifecycleInput) -> Option<String> {
-    let behavior = match input.behavior {
-        LifecycleBehavior::Legacy => SetupBehavior::Legacy,
-        LifecycleBehavior::PromptRepository => SetupBehavior::PromptRepository,
-        LifecycleBehavior::ManagedRepository => SetupBehavior::ManagedRepository,
-        LifecycleBehavior::RepositoryChoice => SetupBehavior::RepositoryChoice,
-        LifecycleBehavior::PublicRepository => SetupBehavior::PublicRepository,
-    };
     lifecycle_setup::admitted::admitted_first_message(
         input.request.initial_message.as_deref(),
         input.setup_message.as_deref(),
-        behavior,
+        setup_behavior(input.behavior),
         || repository_json(&input.request),
     )
 }
@@ -316,51 +323,49 @@ pub(super) fn services_for(
     Ok(values)
 }
 
+// formal: blocked — Bind the proved location to the original Workspace record, retaining the provider's archive URL validation. | layer3_adapter::public_repository_archive_url | lifecycle_repository_location | lifecycle_validation::repository_location_keeps_the_original_source_and_identity
 pub(super) fn repository_location(
     request: &AgentLifecycleCreateRequest,
     behavior: LifecycleBehavior,
     operation_id: &str,
 ) -> Result<WorkspaceLocation, AgentLifecycleProvisioningError> {
-    if behavior == LifecycleBehavior::PublicRepository {
-        let repository = request
-            .repository
-            .as_ref()
-            .ok_or(AgentLifecycleProvisioningError::Unavailable)?;
-        let commit = repository
-            .reference
-            .clone()
-            .ok_or(AgentLifecycleProvisioningError::Unavailable)?;
-        if layer3_adapter::public_repository_archive_url(&repository.url, &commit).is_none() {
-            return Err(AgentLifecycleProvisioningError::Unavailable);
+    let repository = request.repository.as_ref().map(|repository| LifecycleRepository {
+        url: repository.url.as_str(),
+        reference: repository.reference.as_deref(),
+        connection: repository.connection_id.as_deref(),
+        operation_present: repository.operation.is_some(),
+    });
+    let location = lifecycle_repository_location(
+        setup_behavior(behavior),
+        repository,
+        request.initial_message.is_some(),
+        operation_id,
+    );
+    match location {
+        LifecycleRepositoryLocation::Unavailable => Err(AgentLifecycleProvisioningError::Unavailable),
+        LifecycleRepositoryLocation::PublicSnapshot { url, commit, operation_id } => {
+            layer3_adapter::public_repository_archive_url(url, commit)
+                .ok_or(AgentLifecycleProvisioningError::Unavailable)?;
+            Ok(WorkspaceLocation::PublicRepositorySnapshot {
+                url: url.into(),
+                commit: commit.into(),
+                operation_id: operation_id.into(),
+            })
         }
-        return Ok(WorkspaceLocation::PublicRepositorySnapshot {
-            url: repository.url.clone(),
-            commit,
-            operation_id: operation_id.into(),
-        });
+        LifecycleRepositoryLocation::ConnectedSnapshot { url, reference, connection } =>
+            Ok(WorkspaceLocation::RepositorySnapshot {
+                url: url.into(),
+                reference: reference.map(str::to_owned),
+                connection_id: connection.map(str::to_owned),
+            }),
+        LifecycleRepositoryLocation::LegacyRepository { url, reference } =>
+            Ok(WorkspaceLocation::GitRepository {
+                url: url.into(),
+                reference: reference.map(str::to_owned),
+            }),
+        LifecycleRepositoryLocation::Directory(name) =>
+            Ok(WorkspaceLocation::Directory { name: name.into() }),
     }
-    if let Some(repository) = request
-        .repository
-        .as_ref()
-        .filter(|repository| request.initial_message.is_some() || repository.operation.is_some())
-    {
-        return Ok(WorkspaceLocation::RepositorySnapshot {
-            url: repository.url.clone(),
-            reference: repository.reference.clone(),
-            connection_id: repository.connection_id.clone(),
-        });
-    }
-    if behavior == LifecycleBehavior::Legacy {
-        if let Some(repository) = &request.repository {
-            return Ok(WorkspaceLocation::GitRepository {
-                url: repository.url.clone(),
-                reference: repository.reference.clone(),
-            });
-        }
-    }
-    Ok(WorkspaceLocation::Directory {
-        name: "workspace".into(),
-    })
 }
 
 pub(super) fn sandbox_error(error: SandboxServiceError) -> AgentLifecycleProvisioningError {

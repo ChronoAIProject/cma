@@ -1757,3 +1757,5 @@ mod lifecycle_worker_discovery_client;
 mod sandbox_worker_registration_client;
 
 mod lifecycle_title_context_client;
+
+mod lifecycle_repository_location_client;

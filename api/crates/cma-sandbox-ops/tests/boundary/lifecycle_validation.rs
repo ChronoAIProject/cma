@@ -132,3 +132,46 @@ fn retained_context_rejects_an_explicit_image_or_a_malformed_id() {
     assert!(!lifecycle_retained_context(None, Some(&oversized), false));
     assert!(lifecycle_retained_context(None, None, true));
 }
+
+#[test]
+fn repository_location_keeps_the_original_source_and_identity() {
+    use cma_sandbox_ops::lifecycle_repository_location_rules::{
+        lifecycle_repository_location, LifecycleRepository, LifecycleRepositoryLocation::*,
+    };
+    use cma_sandbox_ops::lifecycle_setup_rules::SetupBehavior::*;
+
+    let repository = LifecycleRepository {
+        url: "https://github.com/owner/project",
+        reference: Some("commit"),
+        connection: Some("connection"),
+        operation_present: false,
+    };
+    let location = |behavior, source, initial| {
+        lifecycle_repository_location(behavior, source, initial, "operation")
+    };
+    assert_eq!(
+        location(PublicRepository, Some(repository), true),
+        PublicSnapshot { url: repository.url, commit: "commit", operation_id: "operation" },
+    );
+    assert_eq!(location(PublicRepository, None, true), Unavailable);
+    assert_eq!(
+        location(PublicRepository, Some(LifecycleRepository { reference: None, ..repository }), true),
+        Unavailable,
+    );
+    let connected = ConnectedSnapshot {
+        url: repository.url,
+        reference: repository.reference,
+        connection: repository.connection,
+    };
+    assert_eq!(location(PromptRepository, Some(repository), true), connected);
+    assert_eq!(
+        location(Legacy, Some(LifecycleRepository { operation_present: true, ..repository }), false),
+        connected,
+    );
+    assert_eq!(
+        location(Legacy, Some(repository), false),
+        LegacyRepository { url: repository.url, reference: repository.reference },
+    );
+    assert_eq!(location(ManagedRepository, Some(repository), false), Directory("workspace"));
+    assert_eq!(location(RepositoryChoice, None, false), Directory("workspace"));
+}
