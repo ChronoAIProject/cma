@@ -20,7 +20,7 @@ pub(in crate::store) async fn append_in_transaction(
 }
 
 /// Append and meter a lifecycle event against the revision replaced in this transaction.
-// formal: core — Meter the new event sequence against the supplied predecessor revision on the caller session. | cma_usage::sandbox_usage::observe
+// formal: blocked — Meter the new event sequence against the supplied predecessor revision on the caller session. | MongoDB session | Forward the exact replaced revision on the caller session to the event and Usage writer, which uses cma_usage::sandbox_usage::observe for a matching watermark. | store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests::commit_tests::pause_takeover_preserves_suspend_authority_and_publishes_one_terminal_event
 pub(in crate::store) async fn append_after_revision_in_transaction(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
@@ -160,7 +160,7 @@ pub(in crate::store) async fn append_with_receipt(
     append_metered(store, session, sandbox_id, appended_at, kind, receipt, None).await
 }
 
-// formal: core — Meter the exact event written on the caller session using its expected Usage revision. | cma_usage::sandbox_usage::observe
+// formal: blocked — Meter the exact event written on the caller session using its expected Usage revision. | MongoDB session | Feed the exact saved event and aggregate to the Usage writer on the same session. It uses cma_usage::sandbox_usage::observe for a matching watermark. | store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests::commit_tests::pause_takeover_preserves_suspend_authority_and_publishes_one_terminal_event
 async fn append_metered(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
