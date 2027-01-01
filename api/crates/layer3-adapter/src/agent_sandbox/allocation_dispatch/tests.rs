@@ -145,7 +145,7 @@ async fn refused_connect_then_success_delivers_one_post_and_records_object() {
     let (api, desired, post, attempts) = fixture(address, Some(listen));
     drop(reservation);
     let journal = Arc::new(Journal::default());
-    let marker = post.marker().unwrap();
+    let marker = crate::provider_request_digest(&post).unwrap();
     let sending = with_allocation_dispatch(
         post.allocation.clone(),
         journal.clone(),
@@ -176,7 +176,7 @@ async fn unanswered_post_is_observed_without_sending_a_second_post() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let (api, desired, post, attempts) = fixture(listener.local_addr().unwrap(), None);
     let journal = Arc::new(Journal::default());
-    let marker = post.marker().unwrap();
+    let marker = crate::provider_request_digest(&post).unwrap();
     let sending = with_allocation_dispatch(
         post.allocation.clone(),
         journal.clone(),
@@ -228,4 +228,33 @@ async fn three_refused_connects_close_the_exact_send_right() {
         journal.begin_post(&post).await.unwrap(),
         AllocationSend::Refused
     );
+}
+
+#[tokio::test]
+async fn recorded_post_requires_the_original_sandbox_and_generation() {
+    let (_api, desired, post, attempts) = fixture(([127, 0, 0, 1], 1).into(), None);
+
+    with_allocation_dispatch(
+        post.allocation.clone(),
+        Arc::new(Journal::default()),
+        async {
+            let sandbox = post.allocation.sandbox_id.as_str();
+            let generation = post.allocation.runtime_generation;
+            assert_eq!(
+                recorded_post(sandbox, generation, &post.scope, post.resource, &desired),
+                Ok(Some(post.clone())),
+            );
+
+            for (sandbox, generation) in [("other-fixture", generation), (sandbox, generation + 1)] {
+                assert_eq!(
+                    recorded_post(sandbox, generation, &post.scope, post.resource, &desired),
+                    Err(AdapterError::Rejected(
+                        "provider POST belongs to another Create allocation".into(),
+                    )),
+                );
+            }
+        },
+    )
+    .await;
+    assert_eq!(attempts.load(Ordering::Relaxed), 0);
 }

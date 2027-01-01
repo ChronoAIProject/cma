@@ -1,7 +1,8 @@
+use cma_runtime_wire::provider_finality::provider_request_digest;
 use cma_sandbox_contract::{
     agent_sandbox::model_pod_binding::PodBinding,
     conversation_observation::{ConversationDescriptionSource, ConversationMetadata},
-    create_allocation::{AllocationObject, AllocationResource, CreateAllocation},
+    create_allocation::{AllocationObject, AllocationPost, AllocationResource, CreateAllocation},
     file_read_diagnostics::TransportPhase,
     home_finality::HomeCleanupScope,
     home_snapshot_job::HomeSnapshotExportJobPhase,
@@ -84,6 +85,50 @@ fn allocation_values_pin_json_fields_and_tags() {
     assert_json(AllocationResource::Sandbox, r#""sandbox""#);
     assert_json(AllocationResource::Claim, r#""claim""#);
     assert!(serde_json::from_str::<AllocationResource>(r#""Sandbox""#).is_err());
+}
+
+#[test]
+fn allocation_post_keeps_its_stored_shape_and_provider_marker() {
+    let allocation = r#"{"sandbox_id":"sandbox-fixture","allocation_id":"allocation-fixture","operation_id":"op-fixture","originating_fence":9,"runtime_generation":11}"#;
+    let scope = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    for (resource, tag, marker) in [
+        (
+            AllocationResource::Sandbox,
+            "sandbox",
+            "fc2f3187a36216766a80b8f99803ac9932e870a6b63bd86c714115a45550b22a",
+        ),
+        (
+            AllocationResource::Claim,
+            "claim",
+            "5199dc50b0b96942244fcd8b0f8cc00bed347a05a3902597fd7fc2802e7b97d9",
+        ),
+    ] {
+        let post = AllocationPost {
+            allocation: serde_json::from_str(allocation).unwrap(),
+            scope: serde_json::from_value(json!(scope)).unwrap(),
+            namespace: "fixture-namespace".into(),
+            resource,
+            name: "fixture-object".into(),
+            request_digest: "fixture-request-digest".into(),
+        };
+        let literal = format!(
+            r#"{{"allocation":{allocation},"scope":"{scope}","namespace":"fixture-namespace","resource":"{tag}","name":"fixture-object","request_digest":"fixture-request-digest"}}"#,
+        );
+        assert_eq!(provider_request_digest(&post).unwrap(), marker);
+        assert_json(post, &literal);
+        reject_field_changes::<AllocationPost>(
+            &literal,
+            &[
+                "allocation",
+                "scope",
+                "namespace",
+                "resource",
+                "name",
+                "request_digest",
+            ],
+            true,
+        );
+    }
 }
 
 #[test]

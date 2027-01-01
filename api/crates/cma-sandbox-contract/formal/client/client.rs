@@ -9,10 +9,12 @@ use cma_sandbox_contract::sandbox_metrics::{
 use vstd::prelude::*;
 
 include!("contract_access_client.rs");
+mod create_allocation_client;
 mod native_authority_client;
 mod provider_finality_client;
 mod provider_receipts_client;
 mod provider_selection_client;
+mod workspace_removal_client;
 
 verus! {
 
@@ -808,3 +810,5 @@ pub fn check_reported_tool_exit_code_literals() {
 }
 
 mod metrics_export_client;
+
+mod runtime_retirement_client;

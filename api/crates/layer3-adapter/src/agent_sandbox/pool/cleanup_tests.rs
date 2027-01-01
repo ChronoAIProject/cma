@@ -284,7 +284,7 @@ async fn journaled_claim_replays_lost_delete_and_waits_for_original_member_pods(
     // The fixture's original Claim POST has applied, and its reply was lost.
     fixture.edit("sandboxclaims", &claim.name, |row| {
         row["metadata"]["annotations"][allocation_dispatch::DISPATCH_ANNOTATION] =
-            json!(post.marker().unwrap());
+            json!(crate::provider_request_digest(&post).unwrap());
     });
     let journal = Journal::default();
     assert_eq!(
