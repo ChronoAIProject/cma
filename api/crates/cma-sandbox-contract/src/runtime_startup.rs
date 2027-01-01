@@ -43,11 +43,15 @@ impl Clone for RuntimeStartupFailure {
 }
 
 impl PartialEq for RuntimeStartupFailure {
-    // formal: blocked — Compare every original startup-evidence field. | Tokio monotonic instant and derived probe equality | Keep the original class, count and optional complete probe comparison in that order. | boundary::errors::startup_failure_preserves_the_supplied_probe_and_diagnostic
+    // formal: core — Compare startup class and count before observing the complete optional probe. | Tokio monotonic instant and derived probe equality | Compare the original retained probes, including their deadlines, only after the class and count agree. | error::startup_equality::same_startup_evidence
     fn eq(&self, other: &Self) -> bool {
-        self.class == other.class
-            && self.consecutive == other.consecutive
-            && self.probe == other.probe
+        crate::error::startup_equality::same_startup_evidence(
+            self.class,
+            other.class,
+            self.consecutive,
+            other.consecutive,
+            || self.probe == other.probe,
+        )
     }
 }
 

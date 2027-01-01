@@ -1,0 +1,7 @@
+--- a/src/error/startup_equality.rs
++++ b/src/error/startup_equality.rs
+@@ -27,3 +27,3 @@
+         | (OutOfMemory, OutOfMemory)
+-        | (Terminated, Terminated) => consecutive == other_consecutive && same_probe(),
++        | (Terminated, Terminated) => consecutive == other_consecutive,
+         _ => false,

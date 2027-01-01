@@ -280,3 +280,35 @@ fn conflict_reports_only_the_exact_decoded_fence() {
     });
     assert_eq!(not_read, None);
 }
+
+#[test]
+fn startup_failure_equality_checks_the_original_probe() {
+    use cma_runtime_wire::runtime::RuntimeHandle;
+    use cma_sandbox_contract::error::{RuntimeStartupFailure, RuntimeStartupProbe};
+
+    let probe = RuntimeStartupProbe {
+        runtime: RuntimeHandle("fixture-runtime".into()),
+        sandbox_id: "fixture-sandbox".into(),
+        generation: 2,
+        next_probe_at: tokio::time::Instant::now(),
+    };
+    let failure = RuntimeStartupFailure::new(RuntimeStartupFailureClass::Terminated, 3);
+    let registered = failure.clone().with_probe(probe.clone());
+    assert_eq!(registered, registered.clone());
+    assert_ne!(registered, failure);
+    assert_ne!(
+        registered,
+        failure.clone().with_probe(RuntimeStartupProbe {
+            next_probe_at: probe.next_probe_at + std::time::Duration::from_secs(1),
+            ..probe.clone()
+        }),
+    );
+    assert_ne!(
+        registered,
+        failure.with_probe(RuntimeStartupProbe { generation: 3, ..probe.clone() }),
+    );
+    assert_ne!(
+        registered,
+        RuntimeStartupFailure::new(RuntimeStartupFailureClass::OutOfMemory, 3).with_probe(probe),
+    );
+}

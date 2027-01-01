@@ -60,6 +60,7 @@ pub struct RuntimeTargetStartupExit {
 
 mod adapter_error;
 mod stale_fence;
+pub mod startup_equality;
 pub use adapter_error::{
     from_wire_value, AdapterError, ContextApplication, ContextCategory,
     Result,
