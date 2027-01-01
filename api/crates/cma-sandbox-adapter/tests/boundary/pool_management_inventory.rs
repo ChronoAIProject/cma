@@ -6,8 +6,11 @@ use std::{
 
 use cma_sandbox_adapter::{
     claim_inventory_policy::InventoryPageError,
-    management_inventory::{list_pool_inventory, PoolInventoryError},
-    management_inventory_policy::{pool_inventory_next_page, pool_inventory_register_identity},
+    management_inventory::{discover_pool_inventory_row, list_pool_inventory, PoolInventoryError},
+    management_inventory_policy::{
+        pool_inventory_next_page, pool_inventory_register_identity, pool_inventory_source,
+        PoolInventoryRow, PoolInventorySource,
+    },
 };
 use http::{Request, Response};
 use kube::{
@@ -181,4 +184,131 @@ fn inventory_identity_and_cursor_refusals_keep_their_priority() {
         pool_inventory_next_page(1, None, 1),
         Err(ContinuationDidNotAdvance)
     );
+}
+
+#[test]
+fn inventory_source_prefers_the_exact_cache() {
+    for enabled in [false, true] {
+        let cache = String::from("original reflector");
+        assert!(matches!(
+            pool_inventory_source(Some(&cache), enabled),
+            PoolInventorySource::Cached(actual) if std::ptr::eq(actual, &cache)
+        ));
+    }
+    assert!(matches!(
+        pool_inventory_source::<()>(None, true),
+        PoolInventorySource::WaitForCache
+    ));
+    assert!(matches!(
+        pool_inventory_source::<()>(None, false),
+        PoolInventorySource::List
+    ));
+}
+
+#[tokio::test]
+async fn inventory_discovery_preserves_skip_and_provider_order() {
+    let resource = ApiResource::from_gvk(&GroupVersionKind::gvk(
+        "agents.x-k8s.io",
+        "v1alpha1",
+        "SandboxTemplate",
+    ));
+    for (case, code, expected_events) in [
+        ("terminating", 200u16, &[][..]),
+        ("invalid", 200, &["prepare"][..]),
+        ("provider", 500, &["prepare", "get"][..]),
+        ("absent", 404, &["prepare", "get", "verify"][..]),
+        ("unhealthy", 200, &["prepare", "get", "verify"][..]),
+        ("include", 200, &["prepare", "get", "verify"][..]),
+    ] {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let provider_events = events.clone();
+        let service = service_fn(move |request: Request<Body>| {
+            assert_eq!(request.method(), http::Method::GET);
+            assert_eq!(
+                request.uri().path(),
+                "/apis/agents.x-k8s.io/v1alpha1/namespaces/native/sandboxtemplates/template"
+            );
+            provider_events.lock().unwrap().push("get");
+            async move {
+                let body = if code == 200 {
+                    json!({"apiVersion":"agents.x-k8s.io/v1alpha1","kind":"SandboxTemplate",
+                        "metadata":{"name":"template","uid":"observed-template"}})
+                } else {
+                    json!({"apiVersion":"v1","kind":"Status","status":"Failure","code":code,
+                        "reason":"unavailable","message":"original provider refusal"})
+                };
+                Ok::<_, Infallible>(
+                    Response::builder()
+                        .status(code)
+                        .header("content-type", "application/json")
+                        .body(Body::from(serde_json::to_vec(&body).unwrap()))
+                        .unwrap(),
+                )
+            }
+        });
+        let templates = Api::namespaced_with(Client::new(service, "native"), "native", &resource);
+        let mut pool_json = json!({"apiVersion":"agents.x-k8s.io/v1alpha1","kind":"SandboxWarmPool",
+            "metadata":{"name":"original-pool","uid":"pool-uid"}});
+        if case == "terminating" {
+            pool_json["metadata"]["deletionTimestamp"] = json!("2026-01-01T00:00:00Z");
+        }
+        let pool: DynamicObject = serde_json::from_value(pool_json).unwrap();
+        let mut desired = DynamicObject::new("template", &resource);
+        desired.metadata.annotations = Some([("input".into(), "rendered".into())].into());
+        let result = discover_pool_inventory_row(
+            &templates,
+            &pool,
+            |input| {
+                assert!(std::ptr::eq(input, &pool));
+                events.lock().unwrap().push("prepare");
+                if case == "invalid" {
+                    Err("original render refusal")
+                } else {
+                    Ok((18, desired))
+                }
+            },
+            |context, definition, template, input| {
+                assert_eq!(context, 18);
+                assert_eq!(definition.annotations()["input"], "rendered");
+                assert!(std::ptr::eq(input, &pool));
+                events.lock().unwrap().push("verify");
+                if case == "absent" {
+                    assert!(template.is_none());
+                    return Err("template absent");
+                }
+                let observed_uid = template.unwrap().uid().unwrap();
+                assert_eq!(observed_uid, "observed-template");
+                if case == "unhealthy" {
+                    Err("original verification refusal")
+                } else {
+                    Ok(observed_uid)
+                }
+            },
+        )
+        .await;
+        match case {
+            "terminating" => assert!(matches!(result, Ok(PoolInventoryRow::Terminating))),
+            "invalid" => assert!(matches!(
+                result,
+                Ok(PoolInventoryRow::Invalid("original render refusal"))
+            )),
+            "provider" => assert!(matches!(
+                result,
+                Err(kube::Error::Api(ref error)) if error.code == 500
+                    && error.message == "original provider refusal"
+            )),
+            "absent" => assert!(matches!(
+                result,
+                Ok(PoolInventoryRow::Skip("template absent"))
+            )),
+            "unhealthy" => assert!(matches!(
+                result,
+                Ok(PoolInventoryRow::Skip("original verification refusal"))
+            )),
+            _ => assert!(
+                matches!(result, Ok(PoolInventoryRow::Include(uid)) if uid == "observed-template")
+            ),
+        }
+        assert_eq!(*events.lock().unwrap(), expected_events, "{case}");
+    }
 }

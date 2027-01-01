@@ -13,7 +13,10 @@ use super::{
         inventory_continuation, inventory_snapshot_version, inventory_token_length,
         InventoryPageError,
     },
-    management_inventory_policy::{pool_inventory_next_page, pool_inventory_register_identity},
+    management_inventory_policy::{
+        pool_inventory_next_page, pool_inventory_reads_definition,
+        pool_inventory_register_identity, pool_inventory_row, PoolInventoryRow,
+    },
     OWNER_LABEL,
 };
 
@@ -83,4 +86,25 @@ where
         params = params.continue_token(cursor);
         page_number += 1;
     }
+}
+
+// formal: blocked — Keep verified inventory rows and propagate the original named GET failure. | Kubernetes template GET and typed definition preparation and verification | Skip terminating and invalid definitions before the GET. Isolate a verification failure after the GET and forward any provider error. | pool_management_inventory::inventory_discovery_preserves_skip_and_provider_order
+pub async fn discover_pool_inventory_row<C, S, E>(
+    templates: &Api<DynamicObject>,
+    pool: &DynamicObject,
+    prepare: impl FnOnce(&DynamicObject) -> Result<(C, DynamicObject), E>,
+    verify: impl FnOnce(C, &DynamicObject, Option<DynamicObject>, &DynamicObject) -> Result<S, E>,
+) -> Result<PoolInventoryRow<S, E>, kube::Error> {
+    if !pool_inventory_reads_definition(pool.metadata.deletion_timestamp.is_some()) {
+        return Ok(PoolInventoryRow::Terminating);
+    }
+    let (config, desired) = match prepare(pool) {
+        Ok(prepared) => prepared,
+        Err(error) => return Ok(PoolInventoryRow::Invalid(error)),
+    };
+    let observed = templates
+        .get_opt(&desired.name_any())
+        .await
+        .map(|template| verify(config, &desired, template, pool));
+    pool_inventory_row(observed)
 }

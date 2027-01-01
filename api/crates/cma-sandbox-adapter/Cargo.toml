@@ -2036,6 +2036,23 @@ items = [
     "management_inventory::INVENTORY_DISCOVERY_CONCURRENCY", "management_inventory::list_pool_inventory",
     "management_inventory_policy", "management_inventory_policy::pool_inventory_register_identity",
     "management_inventory_policy::pool_inventory_next_page",
+    "management_inventory::discover_pool_inventory_row",
+    "management_inventory_policy::PoolInventorySource",
+    "management_inventory_policy::PoolInventorySource::Cached",
+    "management_inventory_policy::PoolInventorySource::Cached::0",
+    "management_inventory_policy::PoolInventorySource::WaitForCache",
+    "management_inventory_policy::PoolInventorySource::List",
+    "management_inventory_policy::pool_inventory_source",
+    "management_inventory_policy::pool_inventory_reads_definition",
+    "management_inventory_policy::PoolInventoryRow",
+    "management_inventory_policy::PoolInventoryRow::Terminating",
+    "management_inventory_policy::PoolInventoryRow::Invalid",
+    "management_inventory_policy::PoolInventoryRow::Invalid::0",
+    "management_inventory_policy::PoolInventoryRow::Include",
+    "management_inventory_policy::PoolInventoryRow::Include::0",
+    "management_inventory_policy::PoolInventoryRow::Skip",
+    "management_inventory_policy::PoolInventoryRow::Skip::0",
+    "management_inventory_policy::pool_inventory_row",
 ]
 
 [[package.metadata.cma.does]]

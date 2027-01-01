@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_inventory_policy.rs
++++ b/src/agent_sandbox/pool/management_inventory_policy.rs
+@@ -45,3 +45,3 @@
+         Some(cache) => PoolInventorySource::Cached(cache),
+-        None if zero_list => PoolInventorySource::WaitForCache,
++        None if zero_list => PoolInventorySource::List,
+         None => PoolInventorySource::List,

@@ -30,4 +30,31 @@ pub open spec fn pool_inventory_page_rule(
     }
 }
 
+pub open spec fn pool_inventory_source_rule<C>(
+    cache: Option<C>, zero_list: bool, result: PoolInventorySource<C>,
+) -> bool {
+    if let Some(cache) = cache {
+        result == PoolInventorySource::Cached(cache)
+    } else if zero_list {
+        result == PoolInventorySource::WaitForCache
+    } else {
+        result == PoolInventorySource::List
+    }
+}
+
+pub open spec fn pool_inventory_read_definition_rule(deleting: bool, result: bool) -> bool {
+    result != deleting
+}
+
+pub open spec fn pool_inventory_row_rule<S, E, P>(
+    observed: Result<Result<S, E>, P>,
+    result: Result<PoolInventoryRow<S, E>, P>,
+) -> bool {
+    match observed {
+        Ok(Ok(status)) => result == Ok(PoolInventoryRow::Include(status)),
+        Ok(Err(error)) => result == Ok(PoolInventoryRow::Skip(error)),
+        Err(error) => result == Err(error),
+    }
+}
+
 }

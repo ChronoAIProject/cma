@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_inventory_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_inventory_policy_spec.rs
+@@ -37,3 +37,3 @@
+         result == PoolInventorySource::Cached(cache)
+-    } else if zero_list {
++    } else if !zero_list {
+         result == PoolInventorySource::WaitForCache

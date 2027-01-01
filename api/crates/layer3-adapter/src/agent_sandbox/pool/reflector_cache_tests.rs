@@ -104,6 +104,7 @@ async fn steady_state_select_inventory_and_static_netpol_execute_zero_http_and_z
         assert_eq!(view.op_fence, Some(3));
         assert_eq!(view.status.ready_replicas, 2);
         let inv = v2_pools.inventory_cached().unwrap();
+        assert_eq!(v2_pools.inventory().await.unwrap(), inv);
         assert_eq!(inv.len(), 1);
         assert_eq!(inv[0].binding.name, created.binding.name);
         v2_pools

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_inventory_policy.rs
++++ b/src/agent_sandbox/pool/management_inventory_policy.rs
+@@ -52,3 +52,3 @@
+ pub fn pool_inventory_reads_definition(deleting: bool) -> bool {
+-    !deleting
++    true
+ }

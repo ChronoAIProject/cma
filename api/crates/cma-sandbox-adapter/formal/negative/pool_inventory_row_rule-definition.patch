@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_inventory_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_inventory_policy_spec.rs
+@@ -54,3 +54,3 @@
+         Ok(Ok(status)) => result == Ok(PoolInventoryRow::Include(status)),
+-        Ok(Err(error)) => result == Ok(PoolInventoryRow::Skip(error)),
++        Ok(Err(error)) => result == Ok(PoolInventoryRow::Invalid(error)),
+         Err(error) => result == Err(error),

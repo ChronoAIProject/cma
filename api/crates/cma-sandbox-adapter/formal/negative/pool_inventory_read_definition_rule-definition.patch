@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/management_inventory_policy_spec.rs
++++ b/src/agent_sandbox/pool/management_inventory_policy_spec.rs
+@@ -45,3 +45,3 @@
+ pub open spec fn pool_inventory_read_definition_rule(deleting: bool, result: bool) -> bool {
+-    result != deleting
++    result
+ }

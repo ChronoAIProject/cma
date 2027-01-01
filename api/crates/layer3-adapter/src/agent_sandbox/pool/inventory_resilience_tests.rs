@@ -51,7 +51,34 @@ async fn inventory_returns_healthy_pools_when_another_pool_is_terminating_missin
             }
         }
 
+        let before = fixture.state.lock().unwrap().calls.len();
         let listed = fixture.client.inventory().await.unwrap();
+        let broken_read = format!("GET {}/sandboxtemplates/{}", prefix(), broken.template_name);
+        let healthy_read = format!(
+            "GET {}/sandboxtemplates/{}",
+            prefix(),
+            healthy.template_name
+        );
+        {
+            let state = fixture.state.lock().unwrap();
+            let calls = &state.calls[before..];
+            assert_eq!(
+                calls
+                    .iter()
+                    .filter(|(call, _)| *call == broken_read)
+                    .count(),
+                usize::from(matches!(fault, "missing_template" | "drifted")),
+                "{fault}"
+            );
+            assert_eq!(
+                calls
+                    .iter()
+                    .filter(|(call, _)| *call == healthy_read)
+                    .count(),
+                1,
+                "{fault}"
+            );
+        }
         assert_eq!(listed.len(), 1, "{fault}");
         assert_eq!(listed[0].binding, healthy, "{fault}");
         assert_eq!(listed[0].ready_replicas, 2, "{fault}");

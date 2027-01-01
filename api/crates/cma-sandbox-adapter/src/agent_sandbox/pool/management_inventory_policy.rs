@@ -30,3 +30,45 @@ pub fn pool_inventory_next_page(
         page_number,
     )
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug)]
+pub enum PoolInventorySource<C> {
+    Cached(C),
+    WaitForCache,
+    List,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_inventory_source_rule(cache, zero_list, result)))]
+pub fn pool_inventory_source<C>(cache: Option<C>, zero_list: bool) -> PoolInventorySource<C> {
+    match cache {
+        Some(cache) => PoolInventorySource::Cached(cache),
+        None if zero_list => PoolInventorySource::WaitForCache,
+        None => PoolInventorySource::List,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_inventory_read_definition_rule(deleting, result)))]
+pub fn pool_inventory_reads_definition(deleting: bool) -> bool {
+    !deleting
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug)]
+pub enum PoolInventoryRow<S, E> {
+    Terminating,
+    Invalid(E),
+    Include(S),
+    Skip(E),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_inventory_row_rule(observed, result)))]
+pub fn pool_inventory_row<S, E, P>(
+    observed: Result<Result<S, E>, P>,
+) -> Result<PoolInventoryRow<S, E>, P> {
+    match observed {
+        Ok(Ok(status)) => Ok(PoolInventoryRow::Include(status)),
+        Ok(Err(error)) => Ok(PoolInventoryRow::Skip(error)),
+        Err(error) => Err(error),
+    }
+}

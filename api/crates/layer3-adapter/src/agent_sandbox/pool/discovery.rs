@@ -1,6 +1,10 @@
 //! Pool discovery and per-pool isolation for bounded inventory reads.
-use cma_sandbox_adapter::management_definition::{
-    decode_pool_definition as decode_definition, NativePoolDefinition, PoolDefinitionError,
+use cma_sandbox_adapter::{
+    management_definition::{
+        decode_pool_definition as decode_definition, NativePoolDefinition, PoolDefinitionError,
+    },
+    management_inventory::discover_pool_inventory_row,
+    management_inventory_policy::PoolInventoryRow,
 };
 use kube::{api::DynamicObject, ResourceExt};
 
@@ -16,41 +20,36 @@ impl AgentSandboxPools {
     /// failures still abort the scan, while individual terminating, broken,
     /// drifted or template-missing pools are isolated so healthy pools remain
     /// visible and operable.
+    // formal: blocked — Preserve the live inventory row and provider error types. | Kubernetes GET and typed pool reconstruction | Pass the original row and rendered template through Adapter and preserve the original provider failure. | agent_sandbox::pool::inventory_resilience_tests::inventory_returns_healthy_pools_when_another_pool_is_terminating_missing_template_or_drifted
     pub(super) async fn discover_for_inventory(
         &self,
         pool: &DynamicObject,
     ) -> Result<Option<NativePoolStatus>> {
-        if pool.metadata.deletion_timestamp.is_some() {
-            tracing::warn!(
-                pool = %pool.name_any(),
-                "skipping terminating native warm pool in inventory"
-            );
-            return Ok(None);
-        }
-        let (config, spec, desired) = match parse_pool_definition(&self.config, pool) {
-            Ok(parsed) => parsed,
-            Err(error) => {
-                tracing::warn!(
-                    pool = %pool.name_any(),
-                    %error,
-                    "skipping invalid native warm pool in inventory"
-                );
-                return Ok(None);
+        match discover_pool_inventory_row(
+            &self.templates,
+            pool,
+            |pool| {
+                parse_pool_definition(&self.config, pool)
+                    .map(|(config, spec, desired)| ((config, spec), desired))
+            },
+            |(config, spec), desired, template, pool| {
+                verify_discovered(&config, &spec, desired, template, pool)
+            },
+        )
+        .await
+        .map_err(api_error)?
+        {
+            PoolInventoryRow::Include(status) => Ok(Some(status)),
+            PoolInventoryRow::Terminating => {
+                tracing::warn!(pool = %pool.name_any(), "skipping terminating native warm pool in inventory");
+                Ok(None)
             }
-        };
-        let template = self
-            .templates
-            .get_opt(&desired.name_any())
-            .await
-            .map_err(api_error)?;
-        match verify_discovered(&config, &spec, &desired, template, pool) {
-            Ok(status) => Ok(Some(status)),
-            Err(error) => {
-                tracing::warn!(
-                    pool = %pool.name_any(),
-                    %error,
-                    "skipping unhealthy native warm pool in inventory"
-                );
+            PoolInventoryRow::Invalid(error) => {
+                tracing::warn!(pool = %pool.name_any(), %error, "skipping invalid native warm pool in inventory");
+                Ok(None)
+            }
+            PoolInventoryRow::Skip(error) => {
+                tracing::warn!(pool = %pool.name_any(), %error, "skipping unhealthy native warm pool in inventory");
                 Ok(None)
             }
         }

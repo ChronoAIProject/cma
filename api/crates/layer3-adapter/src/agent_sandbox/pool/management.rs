@@ -3,6 +3,7 @@ use cma_sandbox_adapter::{
     claim_inventory_policy::InventoryPageError,
     management_definition::encode_pool_definition,
     management_inventory::{list_pool_inventory, PoolInventoryError},
+    management_inventory_policy::{pool_inventory_source, PoolInventorySource},
     management_observation::verify_pool_spec_pair,
     management_plan_policy::{
         pool_cold_authority_matches, pool_plan_authority_matches, pool_plan_scope_matches,
@@ -243,11 +244,13 @@ impl AgentSandboxPools {
     // formal: blocked — Authorize cached or live inventory and sort the complete result. | Kubernetes reflector and provider inventory | Keep the synced cache ahead of the zero-list gate, forward the existing discovery, and sort only a completed scan. | agent_sandbox::pool::management_tests::inventory_requires_complete_consistent_nonduplicating_bounded_pages
     pub async fn inventory(&self) -> Result<Vec<NativePoolStatus>> {
         metrics::counter!(LEGACY_INVENTORY_CALLS).increment(1);
-        if let Some(cache) = self.reflector.as_deref().filter(|c| c.is_synced()) {
-            return Ok(cache.inventory_cached());
-        }
-        if self.zero_list_enabled() {
-            return Err(unavailable("warm pool reflector not synced"));
+        let cache = self.reflector.as_deref().filter(|cache| cache.is_synced());
+        match pool_inventory_source(cache, self.zero_list_enabled()) {
+            PoolInventorySource::Cached(cache) => return Ok(cache.inventory_cached()),
+            PoolInventorySource::WaitForCache => {
+                return Err(unavailable("warm pool reflector not synced"));
+            }
+            PoolInventorySource::List => {}
         }
         let mut result =
             list_pool_inventory(&self.pools, &self.config.deployment, |pool| async move {
