@@ -7,6 +7,7 @@ use axum::{
     http::HeaderMap,
     response::{sse::Event, Response},
 };
+use cma_conversation_service::conversation_live_attachment;
 use layer2_core::{
     agent_ownership::OwnershipToken,
     sandbox::{
@@ -113,7 +114,7 @@ async fn open_request(
     let fallback_due = tokio::time::Instant::now() + state.fallback_poll;
     let initial_owner = watching
         .as_ref()
-        .and_then(AgentLiveSubscription::attached_owner);
+        .and_then(conversation_live_attachment::attached_owner);
     let mut durable_recovery = false;
     // Only the cursor is checked against this head. The first page and
     // every released frame have their own fresh authorization fence.
@@ -145,8 +146,9 @@ async fn open_request(
     };
     let drained_attachment = initial_owner.and_then(|owner| {
         let lane = watching.as_ref()?;
-        (lane.is_empty() && lane.attached_owner().as_ref() == Some(&owner))
-            .then(|| (owner, header.clone()))
+        (lane.is_empty()
+            && conversation_live_attachment::attached_owner(lane).as_ref() == Some(&owner))
+        .then(|| (owner, header.clone()))
     });
     let identity = cursor::incarnation(&header);
     let after = after

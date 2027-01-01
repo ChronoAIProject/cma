@@ -1,0 +1,7 @@
+--- a/src/live_attachment_rules_spec.rs
++++ b/src/live_attachment_rules_spec.rs
+@@ -28,3 +28,3 @@
+         AttachmentLeaseCheck::ObserveCoordinator => live_window && authority == Some(true) && coordinator is None,
+-        AttachmentLeaseCheck::Refuse => !live_window || authority == Some(false)
++        AttachmentLeaseCheck::Refuse => !live_window || authority == Some(false) || coordinator is None
+             || (authority == Some(true) && coordinator == Some(false)),

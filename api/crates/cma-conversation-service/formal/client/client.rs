@@ -72,6 +72,7 @@ mod poke_inbound_policy_client;
 mod poke_outbound_policy_client;
 mod prepared_wake_policy_client;
 mod reconcile_wake_policy_client;
+mod live_attachment_rules_client;
 mod relay_diagnostic_policy_client;
 mod relay_diagnostics_client;
 mod relay_live_policy_client;

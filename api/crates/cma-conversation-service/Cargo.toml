@@ -3034,6 +3034,11 @@ text = "Agent Manager and the REST interface use this service to drive durable A
 crates = ["cma", "cma-api-rest"]
 
 [[package.metadata.cma.use_when]]
+check = "callers"
+text = "The Conversation API uses live attachment custody during authorized replay."
+crates = ["cma-api-conversation"]
+
+[[package.metadata.cma.use_when]]
 check = "person"
 text = "Use the service when composing authorized Agent command execution and reconciliation."
 
@@ -3428,3 +3433,27 @@ items = [
 check = "exports"
 text = "Retain exact runtime wake coalescing and capacity admission."
 items = ["outbound_wake_admission", "outbound_wake_admission::OutboundWakeAdmission", "outbound_wake_admission::outbound_peer_wake"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Confirm exact successor attachment custody under the captured live lease."
+items = [
+    "conversation_live_attachment",
+    "conversation_live_attachment::attached_owner",
+    "conversation_live_attachment::successor",
+    "conversation_live_attachment::confirm",
+    "live_attachment_rules",
+    "live_attachment_rules::attachment_online",
+    "live_attachment_rules::successor_admission",
+    "live_attachment_rules::SuccessorAdmission",
+    "live_attachment_rules::SuccessorAdmission::Refuse",
+    "live_attachment_rules::SuccessorAdmission::ObserveAuthority",
+    "live_attachment_rules::SuccessorAdmission::ObserveCoordinator",
+    "live_attachment_rules::SuccessorAdmission::Replace",
+    "live_attachment_rules::attachment_lease_check",
+    "live_attachment_rules::AttachmentLeaseCheck",
+    "live_attachment_rules::AttachmentLeaseCheck::Refuse",
+    "live_attachment_rules::AttachmentLeaseCheck::ObserveAuthority",
+    "live_attachment_rules::AttachmentLeaseCheck::ObserveCoordinator",
+    "live_attachment_rules::AttachmentLeaseCheck::Confirm",
+]

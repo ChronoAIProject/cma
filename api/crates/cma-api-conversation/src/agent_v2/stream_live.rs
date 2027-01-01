@@ -4,6 +4,7 @@ use super::{
     stream::{Following, Frame},
 };
 use axum::response::sse::Event;
+use cma_conversation_service::conversation_live_attachment;
 use layer2_core::sandbox::{
     agent_event_read_diagnostics as read_diagnostics, AgentLiveDelivery, AgentLiveEvent,
     AgentLiveFragmentKind, AgentLiveInterruption,
@@ -44,7 +45,7 @@ impl Following {
         let owner = self
             .watching
             .as_ref()
-            .and_then(|lane| lane.attached_owner());
+            .and_then(conversation_live_attachment::attached_owner);
         let mut fragments: Vec<AgentLiveDelivery> = Vec::new();
         for _ in 0..128 {
             let received = match self.held.take() {
@@ -103,7 +104,7 @@ impl Following {
                         let bound = self
                             .watching
                             .as_ref()
-                            .and_then(|lane| lane.attached_owner());
+                            .and_then(conversation_live_attachment::attached_owner);
                         let new_owner = self
                             .drained_attachment
                             .as_ref()
@@ -145,7 +146,9 @@ impl Following {
                 let Some(lane) = &mut self.watching else {
                     return Ok(None);
                 };
-                let Some(successor) = lane.successor(&interruption).await else {
+                let Some(successor) =
+                    conversation_live_attachment::successor(lane, &interruption).await
+                else {
                     return Ok(None);
                 };
                 // The successor is already subscribed before the authorized read.
@@ -161,7 +164,10 @@ impl Following {
                 if cursor::incarnation(&current) != self.identity {
                     return Err(Error::Incarnation);
                 }
-                if current == *baseline && successor.confirm().await && lane.is_empty() {
+                if current == *baseline
+                    && conversation_live_attachment::confirm(&successor).await
+                    && lane.is_empty()
+                {
                     Ok(Some(successor.owner().clone()))
                 } else {
                     Ok(None)

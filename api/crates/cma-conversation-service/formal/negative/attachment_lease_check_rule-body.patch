@@ -1,0 +1,7 @@
+--- a/src/live_attachment_rules.rs
++++ b/src/live_attachment_rules.rs
+@@ -60,3 +60,3 @@
+ ) -> AttachmentLeaseCheck {
+-    if !matches!(remaining_ns, Some(remaining) if remaining > 0) {
++    if !matches!(remaining_ns, Some(_)) {
+         return AttachmentLeaseCheck::Refuse;

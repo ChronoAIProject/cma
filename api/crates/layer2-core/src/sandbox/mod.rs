@@ -351,7 +351,7 @@ pub use conversation::{
     AgentUpdateRecorder, MAX_DURABLE_AGENT_MESSAGE_BYTES,
 };
 pub use conversation_recorder::{
-    AgentHeadSubscription, AgentLiveDelivery, AgentLiveError, AgentLiveEvent, AgentLiveFragment,
+    AgentHeadSubscription, AgentLiveAttachment, AgentLiveDelivery, AgentLiveError, AgentLiveEvent, AgentLiveFragment,
     AgentLiveFragmentKind, AgentLiveInterruption, AgentLivePublisher, AgentLiveSource,
     AgentLiveSubscription, AgentOutputCoalescePolicy, DurableAgentUpdateRecorder,
 };

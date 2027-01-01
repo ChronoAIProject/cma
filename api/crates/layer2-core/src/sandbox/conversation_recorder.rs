@@ -40,7 +40,7 @@ mod live_budget;
 mod live_fragment;
 pub use live::AgentHeadSubscription;
 pub use live::{
-    AgentLiveError, AgentLiveEvent, AgentLiveFragment, AgentLiveFragmentKind,
+    AgentLiveAttachment, AgentLiveError, AgentLiveEvent, AgentLiveFragment, AgentLiveFragmentKind,
     AgentLiveInterruption, AgentLivePublisher, AgentLiveSource, AgentLiveSubscription,
 };
 pub use live_budget::AgentLiveDelivery;

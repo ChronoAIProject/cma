@@ -530,6 +530,7 @@ dependencies = [
  "async-trait",
  "axum",
  "cma-api-rest",
+ "cma-conversation-service",
  "futures-util",
  "layer2-core",
  "meteroid-utoipa",

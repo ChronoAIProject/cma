@@ -1,4 +1,5 @@
 use super::*;
+use cma_conversation_service::conversation_live_attachment;
 use layer2_core::sandbox::{AgentLiveEvent, AgentUpdateRecorder};
 
 #[tokio::test]
@@ -9,7 +10,7 @@ async fn owner_and_peer_keep_their_subscriptions_across_clean_idle_retirement() 
     let mut lanes = Vec::new();
     for instance in &instances {
         let lane = instance.updates.admit_live(&id).await.unwrap().unwrap();
-        assert_eq!(lane.attached_owner(), Some(first.token.clone()));
+        assert_eq!(conversation_live_attachment::attached_owner(&lane), Some(first.token.clone()));
         lanes.push(lane);
     }
     subscribed(&instances[owner], &id, lanes.len()).await;
@@ -31,12 +32,15 @@ async fn owner_and_peer_keep_their_subscriptions_across_clean_idle_retirement() 
         };
         assert_eq!(interruption.owner, first.token);
         let replacement =
-            tokio::time::timeout_at(interruption.deadline, lane.successor(&interruption))
+            tokio::time::timeout_at(
+                interruption.deadline,
+                conversation_live_attachment::successor(lane, &interruption),
+            )
                 .await
                 .unwrap()
                 .unwrap();
         assert_eq!(replacement.owner(), &successor.token);
-        assert!(replacement.confirm().await);
+        assert!(conversation_live_attachment::confirm(&replacement).await);
     }
     subscribed(&instances[next_owner], &id, lanes.len()).await;
     let marker = fragment(&id, "successor data");

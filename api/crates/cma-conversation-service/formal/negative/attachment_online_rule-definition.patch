@@ -1,0 +1,7 @@
+--- a/src/live_attachment_rules_spec.rs
++++ b/src/live_attachment_rules_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn attachment_online_rule(authority: bool, coordinator: Option<bool>, online: bool) -> bool {
+-    online <==> authority && coordinator is Some && coordinator->0
++    online ==> authority && coordinator is Some && coordinator->0
+ }

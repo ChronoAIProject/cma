@@ -1,0 +1,7 @@
+--- a/src/live_attachment_rules_spec.rs
++++ b/src/live_attachment_rules_spec.rs
+@@ -8,3 +8,3 @@
+     match result {
+-        SuccessorAdmission::Refuse => !exact || authority == Some(false)
++        SuccessorAdmission::Refuse => !exact || authority == Some(false) || coordinator is None
+             || (authority == Some(true) && coordinator == Some(false)),

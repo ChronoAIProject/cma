@@ -1,101 +1,98 @@
 //! Exact owner evidence for a replacement live subscription.
-use std::{sync::Arc, time::Duration};
+
+use std::time::Duration;
 use tokio::time::Instant;
 
-use super::{AgentLivePublisher, AgentLiveSubscription, LiveFrame};
-use crate::agent_ownership::{Authority, OwnershipCoordinator, OwnershipToken};
+use layer2_core::{
+    agent_ownership::OwnershipToken,
+    sandbox::{AgentLiveAttachment, AgentLiveInterruption, AgentLiveSubscription},
+};
 
-#[derive(Clone)]
-pub struct AgentLiveInterruption {
-    pub owner: OwnershipToken,
-    pub deadline: Instant,
+use crate::live_attachment_rules::{
+    attachment_lease_check, attachment_online, successor_admission, AttachmentLeaseCheck,
+    SuccessorAdmission,
+};
+
+// formal: core — Observe currency before readiness, on the same attachment. | live_attachment_rules::attachment_online
+fn online(attachment: &AgentLiveAttachment) -> bool {
+    let current = attachment.authority().is_current();
+    let ready = current.then(|| attachment.coordinator().is_ready());
+    attachment_online(current, ready)
 }
 
-#[derive(Clone)]
-pub struct AgentLiveAttachment {
-    authority: Arc<Authority>,
-    coordinator: Arc<OwnershipCoordinator>,
+// formal: core — The exact Agent and protocol need a strictly newer epoch before authority and readiness are observed in order. | live_attachment_rules::successor_admission
+fn succeeds(attachment: &AgentLiveAttachment, interruption: &AgentLiveInterruption) -> bool {
+    let owner = attachment.owner();
+    let previous = (
+        interruption.owner.agent_id.as_str(),
+        interruption.owner.epoch,
+        interruption.owner.protocol,
+    );
+    let next = (owner.agent_id.as_str(), owner.epoch, owner.protocol);
+    if successor_admission(previous, next, None, None) != SuccessorAdmission::ObserveAuthority {
+        return false;
+    }
+    let authority = Some(attachment.authority().is_current());
+    if successor_admission(previous, next, authority, None)
+        != SuccessorAdmission::ObserveCoordinator
+    {
+        return false;
+    }
+    let coordinator = Some(attachment.coordinator().is_ready());
+    successor_admission(previous, next, authority, coordinator) == SuccessorAdmission::Replace
 }
 
-impl AgentLiveAttachment {
-    pub fn owner(&self) -> &OwnershipToken {
-        &self.authority.token
+/// Recheck the exact owner and member after the authorized head read.
+/// The read can shorten the usable lifetime but cannot renew authority.
+// formal: core — Open the lease read only for a current attachment, and recheck currency and readiness only before the strict captured deadline. | live_attachment_rules::attachment_lease_check
+pub async fn confirm(attachment: &AgentLiveAttachment) -> bool {
+    if !online(attachment) {
+        return false;
     }
-
-    fn succeeds(&self, interruption: &AgentLiveInterruption) -> bool {
-        let owner = &self.authority.token;
-        owner.agent_id == interruption.owner.agent_id
-            && owner.epoch > interruption.owner.epoch
-            && owner.protocol == interruption.owner.protocol
-            && self.authority.is_current()
-            && self.coordinator.is_ready()
+    let started = Instant::now();
+    let Ok(remaining) = attachment
+        .coordinator()
+        .store
+        .live_lease_remaining_ms(attachment.owner())
+        .await
+    else {
+        return false;
+    };
+    let remaining_ns = started
+        .checked_add(Duration::from_millis(remaining))
+        .and_then(|deadline| deadline.checked_duration_since(Instant::now()))
+        .map(|duration| duration.as_nanos());
+    if attachment_lease_check(remaining_ns, None, None) != AttachmentLeaseCheck::ObserveAuthority {
+        return false;
     }
-
-    /// Recheck the exact owner and member after the authorized head read.
-    /// The read can shorten the usable lifetime but cannot renew authority.
-    pub async fn confirm(&self) -> bool {
-        if !self.authority.is_current() || !self.coordinator.is_ready() {
-            return false;
-        }
-        let started = Instant::now();
-        let Ok(remaining) = self
-            .coordinator
-            .store
-            .live_lease_remaining_ms(&self.authority.token)
-            .await
-        else {
-            return false;
-        };
-        started
-            .checked_add(Duration::from_millis(remaining))
-            .is_some_and(|deadline| Instant::now() < deadline)
-            && self.authority.is_current()
-            && self.coordinator.is_ready()
+    let current = Some(attachment.authority().is_current());
+    if attachment_lease_check(remaining_ns, current, None)
+        != AttachmentLeaseCheck::ObserveCoordinator
+    {
+        return false;
     }
+    let ready = Some(attachment.coordinator().is_ready());
+    attachment_lease_check(remaining_ns, current, ready) == AttachmentLeaseCheck::Confirm
 }
 
-impl AgentLivePublisher {
-    pub fn attached(&self, authority: Arc<Authority>, coordinator: Arc<OwnershipCoordinator>) {
-        self.attachment.send_replace(Some(AgentLiveAttachment {
-            authority,
-            coordinator,
-        }));
-    }
-
-    pub fn interrupted(&self, owner: OwnershipToken, deadline: Instant) {
-        let _ = self
-            .sender
-            .send(LiveFrame::Interrupted(AgentLiveInterruption {
-                owner,
-                deadline,
-            }));
-    }
+// formal: core — Return the original token only for the checked current attachment. | live_attachment_rules::attachment_online
+pub fn attached_owner(lane: &AgentLiveSubscription) -> Option<OwnershipToken> {
+    let attachment = lane.attachment()?;
+    attachment
+        .as_ref()
+        .filter(|attachment| online(attachment))
+        .map(|attachment| attachment.owner().clone())
 }
 
-impl AgentLiveSubscription {
-    pub fn attached_owner(&self) -> Option<OwnershipToken> {
-        let attachment = self.attachment.as_ref()?.borrow();
-        attachment
+// formal: core — Wait for the same lane's first eligible replacement, preserving absence on channel close. | live_attachment_rules::successor_admission
+pub async fn successor(
+    lane: &mut AgentLiveSubscription,
+    interruption: &AgentLiveInterruption,
+) -> Option<AgentLiveAttachment> {
+    lane.wait_for_attachment(|value| {
+        value
             .as_ref()
-            .filter(|attachment| {
-                attachment.authority.is_current() && attachment.coordinator.is_ready()
-            })
-            .map(|attachment| attachment.owner().clone())
-    }
-
-    pub async fn successor(
-        &mut self,
-        interruption: &AgentLiveInterruption,
-    ) -> Option<AgentLiveAttachment> {
-        let observer = self.attachment.as_mut()?;
-        let value = observer
-            .wait_for(|value| {
-                value
-                    .as_ref()
-                    .is_some_and(|value| value.succeeds(interruption))
-            })
-            .await
-            .ok()?;
-        value.clone()
-    }
+            .is_some_and(|value| succeeds(value, interruption))
+    })
+    .await
 }

@@ -3301,3 +3301,6 @@ fn provider_tool_decoded_fields_keep_empty_and_matching_text_distinct() {
 
 #[path = "boundary/outbound_wake_admission.rs"]
 mod outbound_wake_admission;
+
+#[path = "boundary/live_attachment_rules.rs"]
+mod live_attachment_rules;

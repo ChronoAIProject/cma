@@ -1,0 +1,7 @@
+--- a/src/live_attachment_rules.rs
++++ b/src/live_attachment_rules.rs
+@@ -24,3 +24,3 @@
+ ) -> SuccessorAdmission {
+-    if previous.0 != next.0 || next.1 <= previous.1 || previous.2 != next.2 {
++    if previous.0 != next.0 || next.1 < previous.1 || previous.2 != next.2 {
+         return SuccessorAdmission::Refuse;

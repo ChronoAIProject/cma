@@ -14,10 +14,9 @@ use super::live_fragment::{LiveDelta, LiveFragmentRef, PendingLiveFragment};
 #[path = "conversation_head.rs"]
 mod head;
 pub use head::AgentHeadSubscription;
-#[path = "conversation_live_attachment.rs"]
-mod attachment;
-use attachment::AgentLiveAttachment;
-pub use attachment::AgentLiveInterruption;
+#[path = "conversation_live_carrier.rs"]
+mod carrier;
+pub use carrier::{AgentLiveAttachment, AgentLiveInterruption};
 
 pub(crate) const LIVE_BUFFER_FRAGMENTS: usize = 256;
 const LIVE_FRAGMENT_BYTES: usize = 16 * 1024;

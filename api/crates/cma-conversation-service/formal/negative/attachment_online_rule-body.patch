@@ -1,0 +1,7 @@
+--- a/src/live_attachment_rules.rs
++++ b/src/live_attachment_rules.rs
+@@ -41,3 +41,3 @@
+ pub fn attachment_online(authority: bool, coordinator: Option<bool>) -> bool {
+-    authority && coordinator == Some(true)
++    authority || coordinator == Some(true)
+ }
