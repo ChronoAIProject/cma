@@ -3,7 +3,7 @@ use layer2_core::{
     sandbox::{
         store::SandboxStoreError, Agent, AgentLogCheckpoint, AgentLogEntry, AgentLogKind,
         AgentOperationDelivery, AgentOperationKind, AgentOrigin, AgentStatus, AgentUpdateOutcome,
-        AgentWorkState, ConversationState, TypedFailure,
+        AgentWorkState, ConversationState, ExternalApprovalResolution, TypedFailure,
     },
     AgentId, AgentProfileId, RuntimeCapabilities, RuntimeCapability, SandboxId, SubjectId,
     WorkspaceId, WorktreeId,
@@ -796,28 +796,72 @@ fn only_the_exact_active_turn_completion_counts_anywhere_in_the_append() {
         previous.id.clone(),
         AgentLogKind::TurnCompleted { turn_sequence: 4 },
     );
-    let interrupted = entry(
-        previous.id.clone(),
+    let non_completions = [
+        AgentLogKind::TurnFailed {
+            turn_sequence: 3,
+            failure: TypedFailure {
+                class: "fixture".into(),
+                detail: "failed".into(),
+            },
+        },
         AgentLogKind::TurnInterrupted { turn_sequence: 3 },
-    );
+        AgentLogKind::TurnStarted {
+            turn_sequence: 3,
+            origin_key: None,
+            model: None,
+        },
+        AgentLogKind::TurnMetadataSet {
+            turn_sequence: 3,
+            metadata: Default::default(),
+        },
+        AgentLogKind::ExternalApprovalRequested {
+            approval_id: "approval".into(),
+            provider: "provider".into(),
+            turn_sequence: 3,
+            revision: 1,
+            waiting_since: AT.into(),
+            deadline_at: AT.into(),
+        },
+        AgentLogKind::ExternalApprovalResolved {
+            approval_id: "approval".into(),
+            provider: "provider".into(),
+            turn_sequence: 3,
+            revision: 2,
+            resolution: ExternalApprovalResolution::Approved,
+        },
+        AgentLogKind::UsageUpdated {
+            input_tokens: 1,
+            output_tokens: 1,
+            context_used: 2,
+            context_window: Some(20),
+            turn_sequence: Some(3),
+            turn_input_tokens: 1,
+            turn_output_tokens: 1,
+        },
+    ]
+    .map(|kind| entry(previous.id.clone(), kind));
     let exact = entry(
         previous.id.clone(),
         AgentLogKind::TurnCompleted { turn_sequence: 3 },
     );
-    for appended in [
-        vec![],
-        vec![foreign.clone()],
-        vec![wrong_turn.clone()],
-        vec![interrupted.clone()],
-    ] {
+    let refused = [foreign, wrong_turn]
+        .into_iter()
+        .chain(non_completions)
+        .collect::<Vec<_>>();
+    for appended in std::iter::once(vec![]).chain(refused.iter().cloned().map(|row| vec![row])) {
         let outcome = AgentUpdateOutcome {
             appended,
             turn_closed: true,
         };
-        assert_eq!(outcome.completed_turn(&previous), None);
+        assert_eq!(
+            outcome.completed_turn(&previous),
+            None,
+            "{:?}",
+            outcome.appended
+        );
     }
-    for index in 0..=3 {
-        let mut appended = vec![foreign.clone(), wrong_turn.clone(), interrupted.clone()];
+    for index in 0..=refused.len() {
+        let mut appended = refused.clone();
         appended.insert(index, exact.clone());
         for (position, entry) in appended.iter_mut().enumerate() {
             entry.seq += position as u64;

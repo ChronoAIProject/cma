@@ -151,7 +151,7 @@ impl AgentUpdateOutcome {
     }
 }
 
-// formal: no decision — Project only the TurnCompleted event's Agent ID and turn sequence.
+// formal: blocked — Project the original Agent ID and sequence only from TurnCompleted. | Layer 2 AgentLogKind event representation and Serde types | A failed, interrupted, started or otherwise turn-bearing event supplies no completion evidence. | checkpoint_turn::only_the_exact_active_turn_completion_counts_anywhere_in_the_append
 fn completed_entry(entry: &AgentLogEntry) -> Option<(&str, u64)> {
     match &entry.kind {
         AgentLogKind::TurnCompleted { turn_sequence } => {
