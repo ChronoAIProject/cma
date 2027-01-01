@@ -1,0 +1,9 @@
+--- a/src/execution_policy.rs
++++ b/src/execution_policy.rs
+@@ -108,5 +108,5 @@
+     match (current, route) {
+         (Some(authority), CommandReadbackRoute::ReuseInterruptClaim) => {
+-            CommandClaimRoute::ReuseInterruptClaim(authority)
++            CommandClaimRoute::ReadDurableClaim(authority)
+         }
+         (Some(authority), CommandReadbackRoute::ReadDurableClaim) => {

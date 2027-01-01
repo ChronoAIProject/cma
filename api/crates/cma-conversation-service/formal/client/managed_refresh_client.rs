@@ -219,6 +219,23 @@ pub fn check_refresh_replay_authorized(
 }
 
 
+pub fn retained_refresh_has_the_original_context() {
+    use cma_conversation_service::managed_refresh::rules::{project_retained_refresh, RetainedRefresh};
+    let settings = 23u64;
+    let incoming = RetainedRefresh::Context {
+        origin: Some("service origin"),
+        receipt: "receipt",
+        revision: 11,
+        guidance: "new instructions",
+        prior_guidance: &[],
+        settings: &settings,
+        working_directory: None,
+    };
+    let request = project_retained_refresh(incoming);
+    let absent = project_retained_refresh(RetainedRefresh::<u64>::Other);
+    assert(absent is None && request is Some && request->Some_0.origin == Some("service origin") && request->Some_0.working_directory is None && request->Some_0.revision == 11 && request->Some_0.settings == &settings); // checks retained_refresh_projection_rule with managed_refresh_client::retained_refresh_has_the_original_context in managed_refresh::refresh_writer_preserves_the_retained_request_and_sequence
+}
+
 pub fn check_refresh_write_request(record: Option<cma_conversation_service::managed_refresh::rules::RefreshRequest<'_, u64>>) {
     use cma_conversation_service::managed_refresh::rules::{refresh_write_request, RefreshRequest};
     let settings = 23u64;

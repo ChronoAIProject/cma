@@ -70,6 +70,17 @@ pub open spec fn upload_action_rule(has_receipt: bool, result: UploadAction) -> 
     &&& result is RevalidateThenWriteAndConfirm ==> !has_receipt
 }
 
+pub open spec fn media_access_observation_rule(
+    source: MediaAccessSource,
+    result: MediaAccessObservation,
+) -> bool {
+    &&& (result is StoreUnavailable) == (source is StoreUnavailable)
+    &&& (result is StoreCorrupt) == (source is StoreCorrupt)
+    &&& (result is StoreConflict) == (source is StoreConflict)
+    &&& (result is MembershipUnavailable) == (source is MembershipUnavailable)
+    &&& (result is RevalidationRequired) == (source is AccessRevalidationRequired)
+}
+
 pub open spec fn media_access_failure_rule(observed: MediaAccessObservation, result: MediaAccessFailure) -> bool {
     &&& result is Unavailable ==> !(observed is Refused)
     &&& result is Forbidden ==> observed is Refused

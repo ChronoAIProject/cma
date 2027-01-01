@@ -31,9 +31,9 @@ use crate::managed_refresh::rules::{
     guidance as valid_guidance, refresh_commit, refresh_cooldown, refresh_failure, refresh_guard,
     refresh_guidance, refresh_parent, refresh_preflight, refresh_receipt, refresh_replay_authorized,
     refresh_replay_reply, refresh_replay_revision, refresh_settings_ready, refresh_source,
-    refresh_write_request, RefreshAdmission, RefreshCommit, RefreshGuardActivity,
+    project_retained_refresh, refresh_write_request, RefreshAdmission, RefreshCommit, RefreshGuardActivity,
     RefreshReplayActivity, RefreshReplayDisposition, RefreshReplayIntent, RefreshReplayRecord,
-    RefreshReplayReply, RefreshRequest, RefreshSource,
+    RefreshReplayReply, RefreshRequest, RefreshSource, RetainedRefresh,
 };
 use crate::operation_authority::rules::operation_agent_identity;
 use crate::settings_replay::rules::replay_runtime;
@@ -383,28 +383,33 @@ fn refresh_intent(intent: &AgentOperationIntent) -> Option<RefreshReplayIntent<'
     })
 }
 
+// formal: core — Project the original refresh fields and preserve the absence of a retained refresh. | managed_refresh::rules::project_retained_refresh
 fn refresh_request(intent: &AgentOperationIntent) -> Option<RefreshRequest<'_, super::AgentSettings>> {
-    let AgentOperationIntent::RefreshContext {
-        service_origin,
-        revision,
-        readiness_receipt,
-        guidance,
-        previous_guidance,
-        settings,
-        working_directory,
-    } = intent
-    else {
-        return None;
+    let observed = match intent {
+        AgentOperationIntent::RefreshContext {
+            service_origin,
+            revision,
+            readiness_receipt,
+            guidance,
+            previous_guidance,
+            settings,
+            working_directory,
+        } => RetainedRefresh::Context {
+            origin: service_origin.as_deref(),
+            revision: *revision,
+            receipt: readiness_receipt,
+            guidance,
+            prior_guidance: previous_guidance,
+            settings,
+            working_directory: working_directory.as_deref(),
+        },
+        AgentOperationIntent::UpdateSettings { .. }
+        | AgentOperationIntent::SendMessage { .. }
+        | AgentOperationIntent::Steer { .. }
+        | AgentOperationIntent::Interrupt
+        | AgentOperationIntent::AnswerApproval { .. } => RetainedRefresh::Other,
     };
-    Some(RefreshRequest {
-        origin: service_origin.as_deref(),
-        revision: *revision,
-        receipt: readiness_receipt,
-        guidance,
-        prior_guidance: previous_guidance,
-        settings,
-        working_directory: working_directory.as_deref(),
-    })
+    project_retained_refresh(observed)
 }
 
 struct ContextReplayGuard {

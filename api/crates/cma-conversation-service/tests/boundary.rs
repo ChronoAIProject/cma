@@ -460,6 +460,23 @@ fn command_fast_paths_keep_exact_authority_and_queue_window() {
     );
 
     assert_eq!(
+        command_claim_route(Some(19u64), true, Some(equal)),
+        CommandClaimRoute::ReuseInterruptClaim(19),
+    );
+    assert_eq!(
+        command_claim_route(Some(71u64), true, Some(short)),
+        CommandClaimRoute::ReadDurableClaim(71),
+    );
+    assert_eq!(
+        command_claim_route(Some(81u64), false, Some(longer)),
+        CommandClaimRoute::ReadDurableClaim(81),
+    );
+    assert_eq!(
+        command_claim_route::<u64>(None, true, Some(equal)),
+        CommandClaimRoute::Reauthorize,
+    );
+
+    assert_eq!(
         cached_lineage_route(CachedLineage::Eligible, true, false, true, false, false),
         CachedLineageRoute::UseCachedLineage
     );

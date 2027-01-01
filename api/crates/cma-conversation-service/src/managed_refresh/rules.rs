@@ -334,6 +334,45 @@ pub struct RefreshRequest<'a, S> {
     pub working_directory: Option<&'a str>,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RetainedRefresh<'a, S> {
+    Other,
+    Context {
+        origin: Option<&'a str>,
+        revision: u64,
+        receipt: &'a str,
+        guidance: &'a str,
+        prior_guidance: &'a [String],
+        settings: &'a S,
+        working_directory: Option<&'a str>,
+    },
+}
+
+// Rule — Only a retained refresh produces a request, borrowing its exact context fields.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_refresh_projection_rule(observed, result)))]
+pub fn project_retained_refresh<S>(observed: RetainedRefresh<'_, S>) -> Option<RefreshRequest<'_, S>> {
+    match observed {
+        RetainedRefresh::Other => None,
+        RetainedRefresh::Context {
+            origin,
+            revision,
+            receipt,
+            guidance,
+            prior_guidance,
+            settings,
+            working_directory,
+        } => Some(RefreshRequest {
+            origin,
+            revision,
+            receipt,
+            guidance,
+            prior_guidance,
+            settings,
+            working_directory,
+        }),
+    }
+}
+
 // Rule — A writer request uses the exact retained refresh and the supplied operation sequence.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_write_request_rule(request, operation_sequence, result)))]
 pub fn refresh_write_request<S>(

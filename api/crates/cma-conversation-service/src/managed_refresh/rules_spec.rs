@@ -128,6 +128,25 @@ pub open spec fn refresh_replay_authorized_rule(
 }
 
 
+pub open spec fn retained_refresh_projection_rule<S>(
+    observed: RetainedRefresh<'_, S>,
+    result: Option<RefreshRequest<'_, S>>,
+) -> bool {
+    match result {
+        None => observed is Other,
+        Some(request) => match observed {
+            RetainedRefresh::Other => false,
+            RetainedRefresh::Context { origin, revision, receipt, guidance, prior_guidance, settings, working_directory } => {
+                &&& request.origin == origin
+                &&& (request.revision, request.receipt@) == (revision, receipt@)
+                &&& (request.guidance@, request.prior_guidance@) == (guidance@, prior_guidance@)
+                &&& request.settings == settings
+                &&& request.working_directory == working_directory
+            },
+        },
+    }
+}
+
 pub open spec fn refresh_write_request_rule<S>(
     request: Option<RefreshRequest<'_, S>>,
     operation_sequence: u64,

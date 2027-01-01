@@ -16,20 +16,36 @@ pub open spec fn readback_claim_rule(expected: Option<ReadbackClaim<'_>>, observ
             && readback_claim_identity(expected->Some_0) == readback_claim_identity(observed->Some_0))
 }
 
-pub open spec fn command_readback_route_rule(
-    current: bool, interrupt_target: bool, window: Option<QueueLeaseWindow>, result: CommandReadbackRoute,
-) -> bool {
-    let covers_queue = match window {
+pub open spec fn queue_lease_covers_deadline(window: Option<QueueLeaseWindow<'_>>) -> bool {
+    match window {
         Some(window) => window.expiry@ == window.deadline@ || match (window.expiry_second, window.deadline_second) {
             (Some(expiry), Some(deadline)) => deadline < expiry,
             _ => false,
         },
         None => false,
-    };
+    }
+}
+
+pub open spec fn command_readback_route_rule(
+    current: bool, interrupt_target: bool, window: Option<QueueLeaseWindow>, result: CommandReadbackRoute,
+) -> bool {
+    let covers_queue = queue_lease_covers_deadline(window);
     &&& result is Reauthorize ==> !current
     &&& result is ReuseInterruptClaim ==> current && interrupt_target
     &&& result is ReuseInterruptClaim ==> covers_queue
     &&& result is ReadDurableClaim ==> current && (!interrupt_target || !covers_queue)
+}
+
+pub open spec fn command_claim_route_rule<A>(
+    current: Option<A>, interrupt_target: bool, window: Option<QueueLeaseWindow<'_>>,
+    result: CommandClaimRoute<A>,
+) -> bool {
+    let covers_queue = queue_lease_covers_deadline(window);
+    match result {
+        CommandClaimRoute::Reauthorize => current is None,
+        CommandClaimRoute::ReadDurableClaim(authority) => current == Some(authority) && (!interrupt_target || !covers_queue),
+        CommandClaimRoute::ReuseInterruptClaim(authority) => current == Some(authority) && interrupt_target && covers_queue,
+    }
 }
 
 pub open spec fn cached_lineage_route_rule(

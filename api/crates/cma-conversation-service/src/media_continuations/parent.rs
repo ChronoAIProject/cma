@@ -1,5 +1,8 @@
 use super::attestation_policy::{exact_media_binding_grant, parent_lookup_allowed};
-use super::upload_policy::{media_access_failure, MediaAccessFailure, MediaAccessObservation};
+use super::upload_policy::{
+    media_access_failure, observe_media_access, MediaAccessFailure, MediaAccessObservation,
+    MediaAccessSource,
+};
 use super::{
     parent_source_is_valid, MediaCaller, MediaContinuations, MediaError as Error, MediaPath,
 };
@@ -81,46 +84,49 @@ impl MediaContinuations {
     }
 }
 
+// formal: core — Preserve each legacy error kind and apply the checked media classification. | media_continuations::upload_policy::observe_media_access
 pub(super) fn project_media_access(
     error: layer2_core::resource_access::ResourceAccessError,
 ) -> MediaAccessObservation {
     use layer2_core::resource_access::{
         AccessError, MembershipError, ResourceAccessError, ResourceAccessStoreError,
     };
-    match error {
-        ResourceAccessError::Store(ResourceAccessStoreError::Unavailable) => {
-            MediaAccessObservation::StoreUnavailable
-        }
-        ResourceAccessError::Store(ResourceAccessStoreError::Corrupt) => {
-            MediaAccessObservation::StoreCorrupt
-        }
-        ResourceAccessError::Store(ResourceAccessStoreError::Conflict) => {
-            MediaAccessObservation::StoreConflict
-        }
-        ResourceAccessError::Membership(MembershipError::Unavailable) => {
-            MediaAccessObservation::MembershipUnavailable
-        }
+    let source = match error {
+        ResourceAccessError::Store(ResourceAccessStoreError::Unavailable) => MediaAccessSource::StoreUnavailable,
+        ResourceAccessError::Store(ResourceAccessStoreError::Corrupt) => MediaAccessSource::StoreCorrupt,
+        ResourceAccessError::Store(ResourceAccessStoreError::Conflict) => MediaAccessSource::StoreConflict,
+        ResourceAccessError::Membership(MembershipError::Unavailable) => MediaAccessSource::MembershipUnavailable,
         ResourceAccessError::Access(AccessError::RevalidationRequired) => {
-            MediaAccessObservation::RevalidationRequired
+            MediaAccessSource::AccessRevalidationRequired
         }
-        ResourceAccessError::AccountDeletionInProgress
-        | ResourceAccessError::OwnerAgentSandboxMissing
-        | ResourceAccessError::Access(
-            AccessError::NotFound | AccessError::Forbidden | AccessError::UnsafeInteractiveShare,
-        )
-        | ResourceAccessError::Membership(
-            MembershipError::NotMember | MembershipError::InvalidEvidence,
-        )
-        | ResourceAccessError::Store(
-            ResourceAccessStoreError::ShareRecipientUnavailable
-            | ResourceAccessStoreError::NotFound
-            | ResourceAccessStoreError::AgentSandboxAbsent(_)
-            | ResourceAccessStoreError::UnsafeInteractiveShare
-            | ResourceAccessStoreError::Capacity
-            | ResourceAccessStoreError::Invalid
-            | ResourceAccessStoreError::IdempotencyConflict,
-        ) => MediaAccessObservation::Refused,
-    }
+        ResourceAccessError::AccountDeletionInProgress => MediaAccessSource::AccountDeletionInProgress,
+        ResourceAccessError::OwnerAgentSandboxMissing => MediaAccessSource::OwnerAgentSandboxMissing,
+        ResourceAccessError::Access(AccessError::NotFound) => MediaAccessSource::AccessNotFound,
+        ResourceAccessError::Access(AccessError::Forbidden) => MediaAccessSource::AccessForbidden,
+        ResourceAccessError::Access(AccessError::UnsafeInteractiveShare) => {
+            MediaAccessSource::AccessUnsafeInteractiveShare
+        }
+        ResourceAccessError::Membership(MembershipError::NotMember) => MediaAccessSource::MembershipNotMember,
+        ResourceAccessError::Membership(MembershipError::InvalidEvidence) => {
+            MediaAccessSource::MembershipInvalidEvidence
+        }
+        ResourceAccessError::Store(ResourceAccessStoreError::ShareRecipientUnavailable) => {
+            MediaAccessSource::StoreShareRecipientUnavailable
+        }
+        ResourceAccessError::Store(ResourceAccessStoreError::NotFound) => MediaAccessSource::StoreNotFound,
+        ResourceAccessError::Store(ResourceAccessStoreError::AgentSandboxAbsent(_)) => {
+            MediaAccessSource::StoreAgentSandboxAbsent
+        }
+        ResourceAccessError::Store(ResourceAccessStoreError::UnsafeInteractiveShare) => {
+            MediaAccessSource::StoreUnsafeInteractiveShare
+        }
+        ResourceAccessError::Store(ResourceAccessStoreError::Capacity) => MediaAccessSource::StoreCapacity,
+        ResourceAccessError::Store(ResourceAccessStoreError::Invalid) => MediaAccessSource::StoreInvalid,
+        ResourceAccessError::Store(ResourceAccessStoreError::IdempotencyConflict) => {
+            MediaAccessSource::StoreIdempotencyConflict
+        }
+    };
+    observe_media_access(source)
 }
 
 // formal: core — Apply the exact access result to the legacy media error. | media_continuations::upload_policy::media_access_failure

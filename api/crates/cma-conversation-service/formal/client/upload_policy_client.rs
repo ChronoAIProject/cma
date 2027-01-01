@@ -114,6 +114,16 @@ pub fn completed_receipt_revalidates_then_replays() {
     assert(completed is RevalidateThenReplay && pending is RevalidateThenWriteAndConfirm); // checks upload_action_rule with completed_receipt_revalidates_then_replays in media_upload_policy_requires_exact_record_body_and_receipt
 }
 
+pub fn original_access_failures_keep_distinct_observations(source: MediaAccessSource) {
+    let observed = observe_media_access(source);
+    let corrupt = observe_media_access(MediaAccessSource::StoreCorrupt);
+    let conflict = observe_media_access(MediaAccessSource::StoreConflict);
+    let invalid_member = observe_media_access(MediaAccessSource::MembershipInvalidEvidence);
+    let deleted = observe_media_access(MediaAccessSource::AccountDeletionInProgress);
+    let recheck = observe_media_access(MediaAccessSource::AccessRevalidationRequired);
+    assert((observed is MembershipUnavailable <==> source is MembershipUnavailable) && (observed is StoreCorrupt <==> source is StoreCorrupt) && corrupt is StoreCorrupt && conflict is StoreConflict && invalid_member is Refused && deleted is Refused && recheck is RevalidationRequired); // checks media_access_observation_rule with original_access_failures_keep_distinct_observations in media_access_projection_covers_every_original_refusal
+}
+
 pub fn media_access_keeps_dependency_failure_transient() {
     let revalidate = media_access_failure(MediaAccessObservation::RevalidationRequired);
     let refused = media_access_failure(MediaAccessObservation::Refused);

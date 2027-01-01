@@ -215,6 +215,7 @@ pub fn sha256(bytes: &[u8]) -> String {
 }
 
 /// Digest the complete original retained Activity without dropping any fields.
+// formal: no decision — Pass the whole JSON value to the existing content digest and retain its serialization expectation.
 pub fn activity_digest(value: serde_json::Value) -> String {
     cma_types::content_digest(&value).expect("JSON serialization")
 }

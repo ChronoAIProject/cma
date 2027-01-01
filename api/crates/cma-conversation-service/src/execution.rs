@@ -12,11 +12,11 @@ use crate::AgentOperationService;
 
 use crate::command_entry::{command_entry, CommandEntry};
 use crate::execution_policy::{
-    authorized_command_route, cached_lineage_route, command_dispatch_result, command_readback_route,
+    authorized_command_route, cached_lineage_route, command_claim_route, command_dispatch_result,
     conflict_target_outcome, current_command_target, interrupt_queue_expired,
     queued_authority_readiness, requested_execution_authority, same_readback_claim,
     trigger_claim_readiness, AuthorizedCommand, AuthorizedCommandRoute, CachedLineage,
-    CachedLineageRoute, CommandDispatchAction, CommandDispatchObservation, CommandReadbackRoute,
+    CachedLineageRoute, CommandClaimRoute, CommandDispatchAction, CommandDispatchObservation,
     ConflictTargetOutcome, QueueLeaseWindow, QueuedAuthorityReadiness, ReadbackClaim,
     TriggerClaimReadiness,
 };
@@ -239,11 +239,12 @@ impl AgentCommandExecution for ResourceCommandExecution {
         .await
     }
 
+    // formal: no decision — Forward the given command with absent prechecked execution authority.
     async fn execute(&self, command: &AdmittedAgentCommand) -> CommandAttempt {
         self.execute_with_authority(command, None).await
     }
 
-    // Retrieve the latest durable receipt and recheck custody before applying the domain readback rule.
+    // formal: core — Reuse the original interrupt authority only on the checked fast path. Otherwise reauthorize or read the original durable claim. | execution_policy::command_claim_route
     async fn execute_with_authority(
         &self,
         command: &AdmittedAgentCommand,
@@ -290,14 +291,13 @@ impl AgentCommandExecution for ResourceCommandExecution {
                     deadline_second,
                 }
             });
-        let route = command_readback_route(prechecked.is_some(), interrupt_target, lease_window);
-        let authority = match (prechecked, route) {
+        let authority = match command_claim_route(prechecked, interrupt_target, lease_window) {
             // The binding transaction checks the durable lane, command and authority.
-            (Some(authority), CommandReadbackRoute::ReuseInterruptClaim) => {
+            CommandClaimRoute::ReuseInterruptClaim(authority) => {
                 return self.execute_current(&authority, command).await;
             }
-            (Some(authority), CommandReadbackRoute::ReadDurableClaim) => authority,
-            _ => {
+            CommandClaimRoute::ReadDurableClaim(authority) => authority,
+            CommandClaimRoute::Reauthorize => {
                 let observed = match self.checked(command).await {
                     Ok(authority) => Ok(authority),
                     Err(CommandReadiness::Reject(code)) => Err(Some(code)),

@@ -43,6 +43,7 @@ impl AgentOperationService {
     ///
     /// This never retries the runtime input. Later runtime evidence or a late confirmed
     /// receipt may still promote the operation and queue item to a delivered state.
+    // formal: no decision — Read the Agent and submit the exact recovery proposal under the captured parent guard, propagating the original errors.
     pub async fn recover_stale_lifecycle_queue_dispatch(
         &self,
         sandbox: &Sandbox,

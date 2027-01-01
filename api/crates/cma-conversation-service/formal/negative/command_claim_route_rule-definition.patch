@@ -1,0 +1,9 @@
+--- a/src/execution_policy_spec.rs
++++ b/src/execution_policy_spec.rs
+@@ -45,5 +45,5 @@
+         CommandClaimRoute::Reauthorize => current is None,
+         CommandClaimRoute::ReadDurableClaim(authority) => current == Some(authority) && (!interrupt_target || !covers_queue),
+-        CommandClaimRoute::ReuseInterruptClaim(authority) => current == Some(authority) && interrupt_target && covers_queue,
++        CommandClaimRoute::ReuseInterruptClaim(_) => current is Some && interrupt_target && covers_queue,
+     }
+ }

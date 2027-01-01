@@ -37,6 +37,17 @@ pub fn short_lease_requires_durable_readback(current: bool, target: bool, window
     assert((selected is ReuseInterruptClaim ==> current && target) && same_text is ReuseInterruptClaim && too_short is ReadDurableClaim && stale is Reauthorize); // checks command_readback_route_rule with short_lease_requires_durable_readback in command_fast_paths_keep_exact_authority_and_queue_window
 }
 
+pub fn claim_route_keeps_exact_authority_and_requires_a_covering_lease(authority: u64) {
+    let equal = QueueLeaseWindow { expiry: "same", deadline: "same", expiry_second: None, deadline_second: None };
+    let short = QueueLeaseWindow { expiry: "short", deadline: "same", expiry_second: Some(8), deadline_second: Some(9) };
+    let interrupt = command_claim_route(Some(authority), true, Some(equal));
+    let ordinary = command_claim_route(Some(73u64), false, Some(equal));
+    let short_interrupt = command_claim_route(Some(91u64), true, Some(short));
+    let no_authority = command_claim_route::<u64>(None, true, Some(equal));
+    proof { reveal_strlit("same"); reveal_strlit("short"); }
+    assert(interrupt == CommandClaimRoute::ReuseInterruptClaim(authority) && ordinary == CommandClaimRoute::ReadDurableClaim(73u64) && short_interrupt == CommandClaimRoute::ReadDurableClaim(91u64) && no_authority == CommandClaimRoute::Reauthorize); // checks command_claim_route_rule with claim_route_keeps_exact_authority_and_requires_a_covering_lease in command_fast_paths_keep_exact_authority_and_queue_window
+}
+
 pub fn wait_and_startup_do_not_use_cached_lineage() {
     let ready = cached_lineage_route(CachedLineage::Eligible, false, true, false, true, true);
     let startup = cached_lineage_route(CachedLineage::Eligible, false, true, true, true, true);

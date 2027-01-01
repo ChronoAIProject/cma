@@ -1,0 +1,8 @@
+--- a/src/media_continuations/upload_policy_spec.rs
++++ b/src/media_continuations/upload_policy_spec.rs
+@@ -76,5 +76,4 @@
+ ) -> bool {
+     &&& (result is StoreUnavailable) == (source is StoreUnavailable)
+-    &&& (result is StoreCorrupt) == (source is StoreCorrupt)
+     &&& (result is StoreConflict) == (source is StoreConflict)
+     &&& (result is MembershipUnavailable) == (source is MembershipUnavailable)

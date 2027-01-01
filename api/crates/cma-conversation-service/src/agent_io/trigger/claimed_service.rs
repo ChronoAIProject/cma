@@ -29,6 +29,7 @@ impl AgentOperationService {
         Ok(())
     }
 
+    // formal: no decision — Pass the original Store and claimed command directly to the Trigger authorization constructor.
     pub async fn authorize_trigger_claim(
         &self,
         command: &AdmittedAgentCommand,

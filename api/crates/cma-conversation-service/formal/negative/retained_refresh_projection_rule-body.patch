@@ -1,0 +1,9 @@
+--- a/src/managed_refresh/rules.rs
++++ b/src/managed_refresh/rules.rs
+@@ -363,5 +363,5 @@
+             working_directory,
+         } => Some(RefreshRequest {
+-            origin,
++            origin: working_directory,
+             revision,
+             receipt,

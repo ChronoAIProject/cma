@@ -117,6 +117,7 @@ impl AgentOperationService {
 }
 
 impl AgentOperationService {
+    // formal: no decision — Forward the original preferences request and its resulting caller and authority, propagating the first error.
     pub async fn update_preferences_authorized(
         &self,
         authority: &layer2_core::sandbox::AgentSettingsAuthorization,

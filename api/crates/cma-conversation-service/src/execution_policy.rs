@@ -90,6 +90,33 @@ pub fn command_readback_route(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum CommandClaimRoute<A> {
+    Reauthorize,
+    ReadDurableClaim(A),
+    ReuseInterruptClaim(A),
+}
+
+// Rule — Only an interrupt with the exact current authority and a covering lease skips durable readback.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures command_claim_route_rule(current, interrupt_target, window, result)))]
+pub fn command_claim_route<A>(
+    current: Option<A>,
+    interrupt_target: bool,
+    window: Option<QueueLeaseWindow<'_>>,
+) -> CommandClaimRoute<A> {
+    let route = command_readback_route(current.is_some(), interrupt_target, window);
+    match (current, route) {
+        (Some(authority), CommandReadbackRoute::ReuseInterruptClaim) => {
+            CommandClaimRoute::ReuseInterruptClaim(authority)
+        }
+        (Some(authority), CommandReadbackRoute::ReadDurableClaim) => {
+            CommandClaimRoute::ReadDurableClaim(authority)
+        }
+        _ => CommandClaimRoute::Reauthorize,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub enum CachedLineage {
     Eligible,

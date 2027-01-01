@@ -190,6 +190,7 @@ impl AgentOperationService {
 impl AgentOperationService {
     /// Preserve the real caller and the existing durable Configure intent;
     /// recheck the same share before admission and at the ordered runtime write.
+    // formal: no decision — Forward the original Configure request with its caller and authority, propagating the first error.
     pub async fn update_settings_authorized(
         &self,
         authority: &layer2_core::sandbox::AgentSettingsAuthorization,

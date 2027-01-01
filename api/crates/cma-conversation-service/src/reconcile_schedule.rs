@@ -17,6 +17,7 @@ pub struct ReconcileSchedule {
 }
 
 impl ReconcileSchedule {
+    // formal: no decision — Store the supplied enable flag and initialize both process-local maps empty.
     pub fn new(enabled: bool) -> Self {
         Self {
             enabled,
@@ -25,6 +26,7 @@ impl ReconcileSchedule {
         }
     }
 
+    // formal: core — Retain each cache entry through the checked freshness predicate on its original elapsed time. | reconcile_retry::confirmed_fold_is_fresh
     pub fn prune(&mut self, now: Instant) {
         self.last_fold.retain(|_, folded| {
             confirmed_fold_is_fresh(true, Some(now.duration_since(*folded).as_secs()), false)

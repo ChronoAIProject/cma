@@ -165,6 +165,56 @@ pub enum MediaAccessFailure {
     Forbidden,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MediaAccessSource {
+    StoreUnavailable,
+    StoreCorrupt,
+    StoreConflict,
+    MembershipUnavailable,
+    AccessRevalidationRequired,
+    AccountDeletionInProgress,
+    OwnerAgentSandboxMissing,
+    AccessNotFound,
+    AccessForbidden,
+    AccessUnsafeInteractiveShare,
+    MembershipNotMember,
+    MembershipInvalidEvidence,
+    StoreShareRecipientUnavailable,
+    StoreNotFound,
+    StoreAgentSandboxAbsent,
+    StoreUnsafeInteractiveShare,
+    StoreCapacity,
+    StoreInvalid,
+    StoreIdempotencyConflict,
+}
+
+// Rule — Preserve all five transient access observations and classify every other denial as refused.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures media_access_observation_rule(source, result)))]
+pub fn observe_media_access(source: MediaAccessSource) -> MediaAccessObservation {
+    match source {
+        MediaAccessSource::StoreUnavailable => MediaAccessObservation::StoreUnavailable,
+        MediaAccessSource::StoreCorrupt => MediaAccessObservation::StoreCorrupt,
+        MediaAccessSource::StoreConflict => MediaAccessObservation::StoreConflict,
+        MediaAccessSource::MembershipUnavailable => MediaAccessObservation::MembershipUnavailable,
+        MediaAccessSource::AccessRevalidationRequired => MediaAccessObservation::RevalidationRequired,
+        MediaAccessSource::AccountDeletionInProgress
+        | MediaAccessSource::OwnerAgentSandboxMissing
+        | MediaAccessSource::AccessNotFound
+        | MediaAccessSource::AccessForbidden
+        | MediaAccessSource::AccessUnsafeInteractiveShare
+        | MediaAccessSource::MembershipNotMember
+        | MediaAccessSource::MembershipInvalidEvidence
+        | MediaAccessSource::StoreShareRecipientUnavailable
+        | MediaAccessSource::StoreNotFound
+        | MediaAccessSource::StoreAgentSandboxAbsent
+        | MediaAccessSource::StoreUnsafeInteractiveShare
+        | MediaAccessSource::StoreCapacity
+        | MediaAccessSource::StoreInvalid
+        | MediaAccessSource::StoreIdempotencyConflict => MediaAccessObservation::Refused,
+    }
+}
+
 // Rule — Wait for transient authority effects and refuse all other denied media access.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures media_access_failure_rule(observed, result)))]
 pub fn media_access_failure(observed: MediaAccessObservation) -> MediaAccessFailure {

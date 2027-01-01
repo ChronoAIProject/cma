@@ -90,6 +90,7 @@ pub struct AgentOperationService {
 }
 
 impl AgentOperationService {
+    // formal: no decision — Initialize the operation service with fixed defaults and the supplied Store and runtime registry.
     pub fn new<S, R>(store: Arc<S>, runtimes: Arc<R>) -> Arc<Self>
     where
         S: AgentOperationStore + 'static,
@@ -119,6 +120,7 @@ impl AgentOperationService {
         operation_agent_read(observed).map_err(|()| AgentOperationError::NotFound)
     }
 
+    // formal: no decision — Replace the connection prerequisite with the supplied instance and copy the other fields.
     pub fn with_connections(
         &self,
         connections: Arc<dyn SandboxCredentialPrerequisite>,
@@ -139,6 +141,7 @@ impl AgentOperationService {
         })
     }
 
+    // formal: no decision — Store the supplied model-credit flag and clone the other fields.
     pub fn with_model_credit_required(&self, required: bool) -> Arc<Self> {
         Arc::new(Self {
             model_credit_required: required,

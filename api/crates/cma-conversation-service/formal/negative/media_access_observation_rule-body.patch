@@ -1,0 +1,9 @@
+--- a/src/media_continuations/upload_policy.rs
++++ b/src/media_continuations/upload_policy.rs
+@@ -195,5 +195,5 @@
+     match source {
+         MediaAccessSource::StoreUnavailable => MediaAccessObservation::StoreUnavailable,
+-        MediaAccessSource::StoreCorrupt => MediaAccessObservation::StoreCorrupt,
++        MediaAccessSource::StoreCorrupt => MediaAccessObservation::Refused,
+         MediaAccessSource::StoreConflict => MediaAccessObservation::StoreConflict,
+         MediaAccessSource::MembershipUnavailable => MediaAccessObservation::MembershipUnavailable,

@@ -196,11 +196,13 @@ fn replay_needs_the_current_owner_and_settled_agent() {
 
 #[test]
 fn refresh_writer_preserves_the_retained_request_and_sequence() {
-    use cma_conversation_service::managed_refresh::rules::{refresh_write_request, RefreshRequest};
+    use cma_conversation_service::managed_refresh::rules::{
+        project_retained_refresh, refresh_write_request, RefreshRequest, RetainedRefresh,
+    };
 
     let settings = (17, "model-a");
     let old = ["old prompt".to_owned()];
-    let request = RefreshRequest {
+    let request = project_retained_refresh(RetainedRefresh::Context {
         origin: Some("observed origin"),
         receipt: "writer receipt",
         revision: 9,
@@ -208,8 +210,8 @@ fn refresh_writer_preserves_the_retained_request_and_sequence() {
         prior_guidance: &old,
         settings: &settings,
         working_directory: None,
-    };
-    let (sent, sequence) = refresh_write_request(Some(request), 12).unwrap();
+    });
+    let (sent, sequence) = refresh_write_request(request, 12).unwrap();
     assert_eq!(sequence, 12);
     assert_eq!(sent.revision, 9);
     assert_eq!(sent.origin, Some("observed origin"));
@@ -219,6 +221,7 @@ fn refresh_writer_preserves_the_retained_request_and_sequence() {
     assert_eq!(*sent.settings, (17, "model-a"));
     assert_eq!(sent.working_directory, None);
     assert!(refresh_write_request(None::<RefreshRequest<'_, u8>>, 12).is_none());
+    assert!(project_retained_refresh(RetainedRefresh::<u8>::Other).is_none());
 }
 
 #[test]
