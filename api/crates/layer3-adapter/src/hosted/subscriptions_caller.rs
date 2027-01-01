@@ -1,8 +1,4 @@
 use crate::ingress_budget::diagnostic::text;
-#[cfg(test)]
-use std::sync::Arc;
-#[cfg(test)]
-use crate::RuntimeCredential;
 
 use crate::{AgentSlot, RuntimeHandle};
 use cma_sandbox_adapter::hosted_subscription_owner;

@@ -1,5 +1,7 @@
 //! Bind the original ingress receipts to the lower stock split.
 use super::*;
+#[cfg(test)]
+use futures_util::StreamExt;
 use crate::ingress_budget::{sizing, AdmissionRefusal, AllocationPlan, IngressClass};
 use cma_sandbox_adapter::hosted_acp_split::{self, SplitTransport};
 

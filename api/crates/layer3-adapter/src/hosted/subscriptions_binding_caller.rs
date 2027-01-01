@@ -13,6 +13,7 @@ use std::sync::OnceLock;
 
 #[async_trait::async_trait]
 impl crate::ConversationInputGuard for NativeLogin {
+    // formal: blocked — Await the already-held login confirmation. | Futures Shared and typed refusal | Keep the same confirmation future and original refusal text. | hosted::acp::tests::backpressure_tests::retained_rejoin_tests::subscription_tests::subscription_recovery_holds_new_work_until_native_login_but_allows_stop
     async fn check(&self) -> crate::Result<()> {
         if self.confirmed().await {
             Ok(())

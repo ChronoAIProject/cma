@@ -11,7 +11,7 @@ impl NativeLogin {
         Self(confirmed.boxed().shared())
     }
 
-    // formal: blocked — Await the same shared confirmation for every original input. | Futures Shared | Observe the original single completion without re-invoking the provider. | hosted::acp::retained_subscription_tests::subscription_recovery_holds_new_work_until_native_login_but_allows_stop
+    // formal: blocked — Await the same shared confirmation for every original input. | Futures Shared | Observe the original single completion without re-invoking the provider. | hosted::acp::tests::backpressure_tests::retained_rejoin_tests::subscription_tests::subscription_recovery_holds_new_work_until_native_login_but_allows_stop
     pub async fn confirmed(&self) -> bool {
         self.0.clone().await
     }
@@ -31,7 +31,7 @@ impl<L, A> SubscriptionBinding<L, A> {
         }
     }
 
-    // formal: blocked — Defer only the original pinned legacy login. | OnceLock and typed binding | Supply the actual binding variant to the checked rule and pass the exact original source and latch. | hosted::acp::retained_subscription_tests::subscription_recovery_holds_new_work_until_native_login_but_allows_stop
+    // formal: blocked — Defer only the original pinned legacy login. | OnceLock and typed binding | Supply the actual binding variant to the checked rule and pass the exact original source and latch. | hosted::acp::tests::backpressure_tests::retained_rejoin_tests::subscription_tests::subscription_recovery_holds_new_work_until_native_login_but_allows_stop
     pub fn deferred_login(&self, pinned_prompt: bool) -> Option<(&L, &OnceLock<NativeLogin>)> {
         if !subscription_deferred_login(pinned_prompt, matches!(self, Self::Legacy(..))) {
             return None;
