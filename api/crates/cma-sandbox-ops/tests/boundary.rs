@@ -2792,6 +2792,9 @@ mod native_claim_cadence;
 #[path = "boundary/outbox_debt_write.rs"]
 mod outbox_debt_write;
 
+#[path = "boundary/outbox_record.rs"]
+mod outbox_record;
+
 #[path = "boundary/outbox_debt_settlement.rs"]
 mod outbox_debt_settlement;
 

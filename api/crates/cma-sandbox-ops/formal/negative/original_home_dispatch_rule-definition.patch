@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules_spec.rs
++++ b/src/outbox_record_rules_spec.rs
+@@ -3,7 +3,7 @@
+     request: HomeRequestFacts<'_>, sandbox: &str, dispatch: (u64, &str), origin: (u64, &str), generation: u64, result: bool
+ ) -> bool {
+     exists|fence: bool| #[trigger] crate::outbox_home_rules::home_dispatch_fence_rule(dispatch, origin, generation, fence)
+-        && (result <==> (request.valid && request.scoped && !request.native && request.sandbox@ == sandbox@ && fence))
++        && (result <== (request.valid && request.scoped && !request.native && request.sandbox@ == sandbox@ && fence))
+ }
+ pub open spec fn confirmed_home_target_rule(
+     home: &str, sandbox: &str, receipt: bool, allocation: (&str, &str), evidence: ConfirmedHomeEvidence<'_>, result: bool

@@ -1,30 +1,36 @@
 //! Durable resource, operation, and mint identities for outbox rows.
 
-use cma_sandbox_ops::{
+use crate::{
     home_retirement_rules::{
         explicit_historical_home_reference_matches, historical_home_generation_target,
         historical_home_identity, historical_home_members_agree, historical_storage_member,
         historical_storage_reference_matches, native_home_attachment_coordinates,
         native_home_claim_coordinates, recorded_claims_agree,
     },
+    outbox_record_rules::{
+        historical_field_recorded, historical_generation, historical_home_is_complete,
+        historical_home_recorded, historical_pool_identity, historical_receipt_claims,
+        identities_valid, mint_guard_identity, mint_guard_payload, native_origin_is_valid,
+        not_refused, reference_only_receipt, same_generation, HistoricalPool,
+    },
     outbox_settlement_rules::debt_origin_lineage,
     outbox_shared_values::{
         debt_resource_text, outbox_origin_debt_key, outbox_origin_key_tree, outbox_origin_shard,
     },
 };
-use layer2_core::{CompensationDebtKind, DeterministicKeyTree};
+use bson::{doc, Bson, Document};
+use cma_types::{CompensationDebtKind, DeterministicKeyTree};
 use layer3_adapter::{
     agent_sandbox::{native_member_identity, NativePoolClaim},
     RuntimeHandle,
 };
-use mongodb::bson::{doc, Bson, Document};
 
 use super::{
     integer, optional_document, signed, string, CredentialTarget, DebtRef, DebtResource, GuardRef,
     Origin, PreparedMintIdentity, WriterError, CREDENTIAL,
 };
 
-pub(crate) trait DebtOriginExt {
+pub trait DebtOriginExt {
     fn key_tree(&self) -> DeterministicKeyTree;
     fn debt_key(&self, kind: CompensationDebtKind) -> String;
     fn shard_id(&self) -> u16;
@@ -47,7 +53,7 @@ impl DebtOriginExt for Origin {
     }
 }
 
-pub(super) trait DebtOriginStorageExt {
+pub trait DebtOriginStorageExt {
     fn validate(&self) -> Result<(), WriterError>;
     fn envelope(&self, kind: CompensationDebtKind) -> Result<Document, WriterError>;
     fn reference(&self, kind: CompensationDebtKind) -> DebtRef;
@@ -55,14 +61,15 @@ pub(super) trait DebtOriginStorageExt {
 }
 
 impl DebtOriginStorageExt for Origin {
+    // formal: core — Name all four identities, then check the lineage and both fences. | outbox_settlement_rules::debt_origin_lineage
     fn validate(&self) -> Result<(), WriterError> {
-        for value in [
+        if !identities_valid(&[
             debt_resource_text(&self.resource).0,
             self.sandbox_id.as_str(),
             self.owner_id.as_str(),
             &self.op_id,
-        ] {
-            nonempty(value)?;
+        ]) {
+            return Err(WriterError::Invalid("empty or malformed identity"));
         }
         if !debt_origin_lineage(
             matches!(self.resource, DebtResource::Sandbox(_)),
@@ -76,6 +83,7 @@ impl DebtOriginStorageExt for Origin {
         Ok(())
     }
 
+    // formal: no decision — Store the checked origin under the key of its debt.
     fn envelope(&self, kind: CompensationDebtKind) -> Result<Document, WriterError> {
         self.validate()?;
         let key = self.debt_key(kind);
@@ -88,6 +96,7 @@ impl DebtOriginStorageExt for Origin {
         })
     }
 
+    // formal: no decision — Name the debt by key, kind and original fence.
     fn reference(&self, kind: CompensationDebtKind) -> DebtRef {
         DebtRef {
             key: self.debt_key(kind),
@@ -96,25 +105,34 @@ impl DebtOriginStorageExt for Origin {
         }
     }
 
+    // formal: core — Read the stored key and compare it with the key of this origin. | outbox_record_rules::mint_guard_payload
     fn mint_guard_key<'a>(&self, payload: &'a Document) -> Option<&'a str> {
-        if !matches!(self.resource, DebtResource::Sandbox(_)) || payload.len() != 1 {
-            return None;
-        }
         let key = payload.get_str("mint_op_id").ok()?;
-        (key == self.key_tree().credential_issuance_key().as_str()).then_some(key)
+        mint_guard_payload(
+            matches!(self.resource, DebtResource::Sandbox(_)),
+            payload.len(),
+            key,
+            self.key_tree().credential_issuance_key().as_str(),
+        )
+        .then_some(key)
     }
 }
 
-pub(super) trait GuardStorageExt {
+pub trait GuardStorageExt {
     fn envelope(&self) -> Result<Document, WriterError>;
 }
 
 impl GuardStorageExt for GuardRef {
+    // formal: core — Compare both stored keys with the keys of the origin. | outbox_record_rules::mint_guard_identity
     fn envelope(&self) -> Result<Document, WriterError> {
-        if !matches!(self.origin.resource, DebtResource::Sandbox(_))
-            || self.debt_key != self.origin.debt_key(CREDENTIAL)
-            || self.mint_key != self.origin.key_tree().credential_issuance_key()
-        {
+        if !mint_guard_identity(
+            matches!(self.origin.resource, DebtResource::Sandbox(_)),
+            (&self.debt_key, &self.origin.debt_key(CREDENTIAL)),
+            (
+                self.mint_key.as_str(),
+                self.origin.key_tree().credential_issuance_key().as_str(),
+            ),
+        ) {
             return Err(WriterError::Invalid("mint guard identity"));
         }
         let mut envelope = self.origin.envelope(CREDENTIAL)?;
@@ -123,12 +141,13 @@ impl GuardStorageExt for GuardRef {
     }
 }
 
-pub(super) trait MintIdentityStorageExt {
+pub trait MintIdentityStorageExt {
     fn validate(&self) -> Result<(), WriterError>;
     fn target(&self, mint_op_id: &str) -> CredentialTarget;
 }
 
 impl MintIdentityStorageExt for PreparedMintIdentity {
+    // formal: core — Name the provider, then check the request digest. | rules::history_digest_valid
     fn validate(&self) -> Result<(), WriterError> {
         nonempty(&self.provider_identity)?;
         if !digest(&self.request_digest) {
@@ -137,6 +156,7 @@ impl MintIdentityStorageExt for PreparedMintIdentity {
         Ok(())
     }
 
+    // formal: no decision — Name the original mint request.
     fn target(&self, mint_op_id: &str) -> CredentialTarget {
         CredentialTarget::Mint {
             mint_op_id: mint_op_id.to_owned(),
@@ -147,7 +167,8 @@ impl MintIdentityStorageExt for PreparedMintIdentity {
 }
 
 /// U4 can retain the runtime allocation even when no home request was recorded.
-pub(super) fn validate_migrated_home(
+// formal: core — Read the three allocations, then check scope, reference and generation in this order. | outbox_record_rules::historical_home_recorded
+pub fn validate_migrated_home(
     payload: &Document,
     sandbox_id: &str,
     owner_id: &str,
@@ -155,7 +176,7 @@ pub(super) fn validate_migrated_home(
     let home = optional_document(payload, "legacy_home")?;
     let runtime = optional_document(payload, "legacy_runtime")?;
     let reservation = optional_document(payload, "legacy_runtime_provision")?;
-    if home.is_none() && runtime.is_none() && reservation.is_none() {
+    if !historical_home_recorded(home.is_some(), runtime.is_some(), reservation.is_some()) {
         return Err(WriterError::Invalid("missing historical home allocation"));
     }
 
@@ -182,7 +203,7 @@ pub(super) fn validate_migrated_home(
     }
     if let Some(reservation) = reservation {
         string(reservation, "operation_id")?;
-        if integer(reservation, "generation")? <= 0 {
+        if !historical_generation(integer(reservation, "generation")?) {
             return Err(WriterError::Invalid("historical allocation generation"));
         }
     }
@@ -197,6 +218,7 @@ const REPEATED_HOME_IDENTITIES: &[&str] = &[
     "request_sha256",
 ];
 
+// formal: core — Compare each recorded owner and Sandbox field, and refuse at the first difference. | home_retirement_rules::historical_home_identity
 fn validate_recorded_scope(
     row: &Document,
     sandbox_id: &str,
@@ -216,6 +238,7 @@ fn validate_recorded_scope(
     Ok(())
 }
 
+// formal: core — Compare the repeated fields, then ask for the complete check when full evidence is stored. | outbox_record_rules::historical_home_is_complete
 fn migrated_home_reference<'a>(
     home: &'a Document,
     sandbox_id: &str,
@@ -237,8 +260,11 @@ fn migrated_home_reference<'a>(
     for field in REPEATED_HOME_IDENTITIES {
         let mut observed = None;
         for record in records.into_iter().flatten().filter(|record| {
-            record.contains_key(field)
-                && !(*field == "scope" && record.get(field) == Some(&Bson::Null))
+            historical_field_recorded(
+                record.contains_key(field),
+                *field == "scope",
+                record.get(field) == Some(&Bson::Null),
+            )
         }) {
             observed = Some(
                 historical_home_identity(observed, string(record, field)?).ok_or(
@@ -262,14 +288,15 @@ fn migrated_home_reference<'a>(
             .any(|field| receipt.contains_key(field))
     });
     // Reference-only receipts predate the full request digest and native custody.
-    if records
-        .into_iter()
-        .flatten()
-        .any(|record| record.contains_key("request_sha256"))
-        || full_receipt
-        || native_pool.is_some()
-        || native_authority.is_some()
-    {
+    if historical_home_is_complete(
+        records
+            .into_iter()
+            .flatten()
+            .any(|record| record.contains_key("request_sha256")),
+        full_receipt,
+        native_pool.is_some(),
+        native_authority.is_some(),
+    ) {
         let request: layer3_adapter::HomeVolumeRequest = decode_home_request(request)?;
         request
             .validate()
@@ -290,16 +317,19 @@ fn migrated_home_reference<'a>(
     Ok(storage)
 }
 
+// formal: core — Read the document, and take null for absent. | outbox_record_rules::historical_field_recorded
 fn historical_optional_document<'a>(
     row: &'a Document,
     field: &str,
 ) -> Result<Option<&'a Document>, WriterError> {
-    if row.get(field) == Some(&Bson::Null) {
+    let null = row.get(field) == Some(&Bson::Null);
+    if !historical_field_recorded(row.contains_key(field), true, null) {
         return Ok(None);
     }
     optional_document(row, field)
 }
 
+// formal: no decision — Remove the repeated fields, which are compared before, and decode the request.
 fn decode_home_request(
     record: &Document,
 ) -> Result<layer3_adapter::HomeVolumeRequest, WriterError> {
@@ -318,6 +348,7 @@ fn decode_home_request(
     super::decode(&request)
 }
 
+// formal: core — Check the recorded pool, then the receipt, its Claims, its members and the runtime. | outbox_record_rules::historical_pool_identity
 fn validate_native_home_identity(
     request: &layer3_adapter::HomeVolumeRequest,
     pool: Option<&Document>,
@@ -333,20 +364,25 @@ fn validate_native_home_identity(
         pool.validate_for(request).map_err(|_| invalid())?;
         let cleanup = pool.cleanup.as_ref();
         let cleanup_claim = cleanup.and_then(|cleanup| cleanup.claim.as_ref());
-        if &pool.request.home != request
-            || pool.request.pool.spec.home != request.policy
-            || pool.request.runtime_generation == 0
-            || cleanup.is_some_and(|cleanup| cleanup.request != pool.request)
-            || [pool.claim.as_ref(), cleanup_claim]
-                .into_iter()
-                .flatten()
-                .any(|claim| claim.request != pool.request || !valid_native_claim_identity(claim))
-            || pool
+        let recorded = |claim: &NativePoolClaim| {
+            (
+                claim.request == pool.request,
+                valid_native_claim_identity(claim),
+            )
+        };
+        if !historical_pool_identity(HistoricalPool {
+            home: &pool.request.home == request,
+            policy: pool.request.pool.spec.home == request.policy,
+            generation: pool.request.runtime_generation,
+            cleanup: cleanup.map(|cleanup| cleanup.request == pool.request),
+            claim: pool.claim.as_ref().map(recorded),
+            cleanup_claim: cleanup_claim.map(recorded),
+            claims_agree: pool
                 .claim
                 .as_ref()
                 .zip(cleanup_claim)
-                .is_some_and(|(claim, cleanup)| !same_recorded_claim(claim, cleanup))
-        {
+                .map(|(claim, cleanup)| same_recorded_claim(claim, cleanup)),
+        }) {
             return Err(invalid());
         }
         let member = historical_storage_member(
@@ -365,12 +401,12 @@ fn validate_native_home_identity(
     let Some(receipt) = receipt else {
         return Ok(());
     };
-    if !request.policy.is_native_vct()
-        && !["volume_id", "storage_generation", "request_sha256"]
-            .iter()
-            .any(|field| receipt.contains_key(field))
-        && historical_optional_document(receipt, "native_authority")?.is_none()
-    {
+    let native = request.policy.is_native_vct();
+    let full = ["volume_id", "storage_generation", "request_sha256"]
+        .iter()
+        .any(|field| receipt.contains_key(field));
+    let authority = historical_optional_document(receipt, "native_authority")?.is_some();
+    if reference_only_receipt(native, full, authority) {
         return Ok(());
     }
     let mut receipt = receipt.clone();
@@ -379,25 +415,22 @@ fn validate_native_home_identity(
     }
     let receipt: layer3_adapter::HomeVolumeReceipt = super::decode(&receipt)?;
     receipt.validate_for(request).map_err(|_| invalid())?;
-    if receipt
-        .native_authority
-        .as_ref()
-        .is_some_and(|origin| !valid_native_home_origin(origin))
-    {
+    if !not_refused(
+        receipt
+            .native_authority
+            .as_deref()
+            .map(valid_native_home_origin),
+    ) {
         return Err(invalid());
     }
     if let (Some(pool), Some(origin)) = (&pool, &receipt.native_authority) {
         let cleanup = pool.cleanup.as_ref();
-        let claims = [
-            pool.claim.as_ref(),
-            cleanup.and_then(|cleanup| cleanup.claim.as_ref()),
-        ];
-        if origin.claim.request != pool.request
-            || claims
-                .into_iter()
-                .flatten()
-                .any(|claim| !same_recorded_claim(claim, &origin.claim))
-        {
+        let same = |claim: &NativePoolClaim| same_recorded_claim(claim, &origin.claim);
+        if !historical_receipt_claims(
+            origin.claim.request == pool.request,
+            pool.claim.as_ref().map(same),
+            cleanup.and_then(|cleanup| cleanup.claim.as_ref()).map(same),
+        ) {
             return Err(invalid());
         }
         if let Some(cleanup) = cleanup {
@@ -439,7 +472,7 @@ fn validate_native_home_identity(
             observed,
             runtime.contains_key("provision_generation"),
         ) {
-            if integer(runtime, "provision_generation")? != signed(expected)? {
+            if !same_generation(integer(runtime, "provision_generation")?, signed(expected)?) {
                 return Err(invalid());
             }
         }
@@ -447,8 +480,8 @@ fn validate_native_home_identity(
     Ok(())
 }
 
-// formal: core — Borrow all four original provider coordinates for the shared Claim check. | cma_sandbox_ops::home_retirement_rules::native_home_claim_coordinates
-pub(super) fn valid_native_claim_identity(claim: &NativePoolClaim) -> bool {
+// formal: core — Borrow all four original provider coordinates for the shared Claim check. | home_retirement_rules::native_home_claim_coordinates
+pub fn valid_native_claim_identity(claim: &NativePoolClaim) -> bool {
     native_home_claim_coordinates(
         &claim.name,
         &claim.uid,
@@ -457,15 +490,18 @@ pub(super) fn valid_native_claim_identity(claim: &NativePoolClaim) -> bool {
     )
 }
 
-pub(super) fn valid_native_home_origin(
+// formal: core — Check the Claim, its request and both attachment names. | outbox_record_rules::native_origin_is_valid
+pub fn valid_native_home_origin(
     origin: &layer3_adapter::agent_sandbox::NativePoolHomeOrigin,
 ) -> bool {
-    valid_native_claim_identity(&origin.claim)
-        && origin.claim.request.validate().is_ok()
-        && native_home_attachment_coordinates(&origin.sandbox_uid, &origin.pvc_uid)
+    native_origin_is_valid(
+        valid_native_claim_identity(&origin.claim),
+        origin.claim.request.validate().is_ok(),
+        native_home_attachment_coordinates(&origin.sandbox_uid, &origin.pvc_uid),
+    )
 }
 
-// formal: core — Borrow both exact identities from the original Adapter records. | cma_sandbox_ops::home_retirement_rules::recorded_claims_agree
+// formal: core — Borrow both exact identities from the original Adapter records. | home_retirement_rules::recorded_claims_agree
 fn same_recorded_claim(left: &NativePoolClaim, right: &NativePoolClaim) -> bool {
     recorded_claims_agree(
         (&left.name, &left.uid, left.sandbox_name.as_deref()),
@@ -473,16 +509,14 @@ fn same_recorded_claim(left: &NativePoolClaim, right: &NativePoolClaim) -> bool 
     )
 }
 
-pub(super) fn digest(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+// formal: core — Pass the exact bytes to the shared digest form. | rules::history_digest_valid
+pub fn digest(value: &str) -> bool {
+    crate::rules::history_digest_valid(value.as_bytes())
 }
 
-// formal: core — Preserve the stored identity error selected by the proved text predicate. | cma_sandbox_ops::outbox_claim_metadata::outbox_identity_text_valid
-pub(super) fn nonempty(value: &str) -> Result<(), WriterError> {
-    if !cma_sandbox_ops::outbox_claim_metadata::outbox_identity_text_valid(value) {
+// formal: core — Preserve the stored identity error selected by the proved text predicate. | outbox_claim_metadata::outbox_identity_text_valid
+pub fn nonempty(value: &str) -> Result<(), WriterError> {
+    if !crate::outbox_claim_metadata::outbox_identity_text_valid(value) {
         return Err(WriterError::Invalid("empty or malformed identity"));
     }
     Ok(())

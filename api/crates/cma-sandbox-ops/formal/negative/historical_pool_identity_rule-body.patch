@@ -1,0 +1,10 @@
+--- a/src/outbox_record_rules.rs
++++ b/src/outbox_record_rules.rs
+@@ -219,7 +219,6 @@
+             Some((request, coordinates)) => request && coordinates,
+             None => true,
+         }
+-        && pool.claims_agree != Some(false)
+ }
+ 
+ /// Rule — The native origin of a receipt has the pool's request, and every recorded Claim is its Claim.

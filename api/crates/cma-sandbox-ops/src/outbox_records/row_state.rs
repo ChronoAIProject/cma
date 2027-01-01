@@ -1,8 +1,7 @@
-pub(super) use super::home_state::validate_reservation_finality;
+pub use super::home_state::validate_reservation_finality;
 use super::home_state::{validate_home, validate_home_reservation};
-use super::retire_plan::{mint_projection, origin_identity};
 use super::*;
-use cma_sandbox_ops::{
+use crate::{
     outbox_debt_rules::historical_credential_evidence,
     outbox_retire_plan_rules::{
         retirement_guard_lineage, RetirementMintTarget, RetirementPlanLink,
@@ -22,10 +21,10 @@ use cma_sandbox_ops::{
 use cma_core_store::outbox_debt_state::{
     permits_resolution, permits_settlement, DebtClass, DebtPhase, DebtState,
 };
-pub(super) use cma_core_store::outbox_debt_state::{GuardResolution, RetireLink};
+pub use cma_core_store::outbox_debt_state::{GuardResolution, RetireLink};
 
 // formal: no decision — Copy the original operation ID and fence into the stored link.
-pub(super) fn retirement_link_from_origin(origin: &Origin) -> RetireLink {
+pub fn retirement_link_from_origin(origin: &Origin) -> RetireLink {
     RetireLink {
         op_id: origin.op_id.clone(),
         fence: origin.op_fence,
@@ -38,7 +37,7 @@ fn targets<T: serde::de::DeserializeOwned>(payload: &Document) -> Result<Vec<T>,
 }
 
 // formal: blocked — Decode the original BSON payload through observe_native_payload and historical_debt_payload_route. | outbox_row_state::original_outbox_decoder_routes
-pub(super) fn decode_payload(
+pub fn decode_payload(
     row: &Document,
     kind: CompensationDebtKind,
     origin: Option<&Origin>,
@@ -53,8 +52,8 @@ pub(super) fn decode_payload(
                 let mint = origin
                     .mint_guard_key(payload)
                     .ok_or(WriterError::Invalid("guard mint identity"))?;
-                let prepared = super::settlement::prepared(row)?
-                    .ok_or(WriterError::Invalid("payable mint reservation"))?;
+                let prepared =
+                    prepared(row)?.ok_or(WriterError::Invalid("payable mint reservation"))?;
                 PendingIntent::CredentialRevoke(vec![prepared.target(mint)])
             }
             NativeDebtPayloadRoute::CredentialTargets => {
@@ -91,7 +90,7 @@ pub(super) fn decode_payload(
     }
     match observe_historical_payload(kind) {
         HistoricalDebtPayloadRoute::Credential => {
-            let mint = if cma_sandbox_ops::outbox_row_state::observe_historical_mint(payload) {
+            let mint = if crate::outbox_row_state::observe_historical_mint(payload) {
                 let prepared = PreparedMintIdentity {
                     provider_identity: string(payload, "provider_identity")?.to_owned(),
                     request_digest: string(payload, "request_digest")?.to_owned(),
@@ -160,7 +159,7 @@ fn normalized_targets<T: Eq, K: Ord>(
 impl PendingIntent {
     /// The same target invariants govern publication, dispatch, and settlement.
     // formal: blocked — Validate original typed targets and BSON write range after debt_resource_kind and normalize_debt_targets. | outbox_row_state::outbox_targets_keep_sorted_identity_and_first_refusal
-    pub(super) fn validated(self, origin: &Origin) -> Result<Self, WriterError> {
+    pub fn validated(self, origin: &Origin) -> Result<Self, WriterError> {
         let kind = match &self {
             Self::ChannelUnbind(_) => CompensationDebtKind::ChannelUnbind,
             Self::CredentialRevoke(_) => CompensationDebtKind::CredentialRevoke,
@@ -236,19 +235,56 @@ impl PendingIntent {
     }
 }
 
-pub(super) fn guard_resolution(row: &Document) -> Result<Option<GuardResolution>, WriterError> {
+impl PendingIntent {
+    // formal: blocked — Encode the validated targets under the stored field names of their kind. | BSON boundary | The stored document is outside the proof. | outbox::debt_store_mongo_tests::outbox_writer_pins_ws0_wire_key_and_shard_vectors
+    pub fn immutable_payload(
+        &self,
+        origin: &Origin,
+    ) -> Result<(CompensationDebtKind, Document), WriterError> {
+        let (kind, targets) = match self.clone().validated(origin)? {
+            Self::CredentialRevoke(targets) => (CREDENTIAL, bson::serialize_to_bson(&targets)),
+            Self::ChannelUnbind(targets) => (
+                CompensationDebtKind::ChannelUnbind,
+                bson::serialize_to_bson(&targets),
+            ),
+            Self::HomeStorageRelease(target) => {
+                return Ok((
+                    CompensationDebtKind::HomeStorageRelease,
+                    encode(target.as_ref())?,
+                ));
+            }
+            Self::HomeReservationRelease(reservation) => {
+                return Ok((
+                    CompensationDebtKind::HomeStorageRelease,
+                    doc! {"reservation": encode(reservation.as_ref())?},
+                ));
+            }
+            Self::HomeReleaseGroup(targets) => (
+                CompensationDebtKind::HomeStorageRelease,
+                bson::serialize_to_bson(&targets),
+            ),
+        };
+        Ok((
+            kind,
+            doc! {"targets": targets.map_err(|_| WriterError::Invalid("target BSON"))?},
+        ))
+    }
+}
+
+// formal: no decision — Decode the optional stored resolution.
+pub fn guard_resolution(row: &Document) -> Result<Option<GuardResolution>, WriterError> {
     optional_document(row, "guard_resolution")?
         .map(decode)
         .transpose()
 }
 
 // formal: no decision — Translate the original source-guard decoder refusal.
-pub(super) fn source_guard(row: &Document) -> Result<Option<&str>, WriterError> {
+pub fn source_guard(row: &Document) -> Result<Option<&str>, WriterError> {
     observe_source_guard(row).ok_or(WriterError::Invalid("source guard key"))
 }
 
 // formal: blocked — Read the original BSON fields and apply Core Store phase rules around outbox_row_class. | state_tests::settlement_outside_the_terminal_phase_wins_over_invalid_resolution
-pub(super) fn validate_state(
+pub fn validate_state(
     row: &Document,
     kind: CompensationDebtKind,
     origin: Option<&Origin>,
@@ -257,7 +293,7 @@ pub(super) fn validate_state(
         .get_document("payload")
         .map_err(|_| WriterError::Invalid("stored debt payload"))?;
     let resolution = guard_resolution(row)?;
-    let reservation = super::settlement::prepared(row)?;
+    let reservation = prepared(row)?;
     let successor = optional_document(row, "retirement_successor")?;
     let source = source_guard(row)?;
     let phase = match status(row)? {
@@ -307,14 +343,13 @@ fn retirement_link(link: &RetireLink) -> RetirementPlanLink<'_> {
 }
 
 // formal: blocked — Decode and validate the exact persisted source and successor through retirement_guard_lineage, row_link_identity and row_mint_included. | outbox_row_state::outbox_targets_keep_sorted_identity_and_first_refusal
-pub(super) fn linked_guard_matches(
+pub fn linked_guard_matches(
     source: &Document,
     successor: &Document,
+    verify_identity: impl Fn(&Document) -> Result<(), WriterError>,
 ) -> Result<bool, WriterError> {
-    use super::settlement::{native_origin, prepared, verify_stored_identity};
-    use super::worker::kind;
-    verify_stored_identity(source)?;
-    verify_stored_identity(successor)?;
+    verify_identity(source)?;
+    verify_identity(successor)?;
     let (Some(from), Some(to)) = (native_origin(source)?, native_origin(successor)?) else {
         return Ok(false);
     };
@@ -371,7 +406,7 @@ pub(super) fn linked_guard_matches(
     ) else {
         return Ok(false);
     };
-    let Some(prepared) = prepared(source)? else {
+    let Some(prepared) = super::prepared(source)? else {
         return Ok(false);
     };
     let DebtPayload::Credentials(targets) = decode_payload(successor, CREDENTIAL, Some(&to))?

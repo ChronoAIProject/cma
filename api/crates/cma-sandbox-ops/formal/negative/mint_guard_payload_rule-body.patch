@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules.rs
++++ b/src/outbox_record_rules.rs
+@@ -145,7 +145,7 @@
+ /// Rule — A payload is a mint guard when a Sandbox operation stored only the key that it derives itself.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures mint_guard_payload_rule(sandbox, fields, key, derived, result)))]
+ pub fn mint_guard_payload(sandbox: bool, fields: usize, key: &str, derived: &str) -> bool {
+-    sandbox && fields == 1 && key == derived
++    sandbox && key == derived
+ }
+ 
+ /// Rule — A mint guard belongs to a Sandbox, and both its keys are derived from its own origin.

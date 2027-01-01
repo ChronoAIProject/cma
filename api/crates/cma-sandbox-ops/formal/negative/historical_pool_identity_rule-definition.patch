@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules_spec.rs
++++ b/src/outbox_record_rules_spec.rs
+@@ -59,7 +59,7 @@
+     !result <==> (native || full || authority)
+ }
+ pub open spec fn historical_pool_identity_rule(pool: HistoricalPool, result: bool) -> bool {
+-    result <==> {
++    result <== {
+         &&& pool.home && pool.policy && pool.generation >= 1
+         &&& pool.cleanup != Some(false) && pool.claims_agree != Some(false)
+         &&& pool.claim matches Some(claim) ==> claim == (true, true)

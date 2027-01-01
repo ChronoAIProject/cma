@@ -1,10 +1,12 @@
 //! Home-storage target and finality validation helpers for outbox debts.
 
-use cma_sandbox_ops::{
+use crate::{
     outbox_home::cleanup_extension,
-    outbox_home_rules::{
-        confirmed_home_allocation, home_dispatch_fence, home_evidence_id_fits,
-        home_finality_count_matches, home_finality_evidence, HomeFinalityEvidence, HomeTargetKind,
+    outbox_home_rules::{home_finality_evidence, HomeFinalityEvidence, HomeTargetKind},
+    outbox_record_rules::{
+        confirmed_home_target, home_group_finality, home_reservation_finality,
+        home_reservation_target, home_target_finality, original_home_dispatch,
+        ConfirmedHomeEvidence, HomeProof, HomeRequestFacts,
     },
 };
 
@@ -13,7 +15,7 @@ use super::*;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct HomeTarget {
+pub struct HomeTarget {
     pub allocation_id: String,
     pub allocation_uid: String,
     pub home: layer3_adapter::HomeVolumeRequest,
@@ -27,7 +29,7 @@ pub(crate) struct HomeTarget {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-pub(crate) enum HomeReleaseTarget {
+pub enum HomeReleaseTarget {
     Dispatched(Box<DispatchedHome>),
     Confirmed(Box<HomeTarget>),
     Reservation(Box<layer3_adapter::agent_sandbox::NativePoolCleanup>),
@@ -36,7 +38,7 @@ pub(crate) enum HomeReleaseTarget {
 /// The exact original dispatch. Its immutable payload survives a late response.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct DispatchedHome {
+pub struct DispatchedHome {
     pub request: layer3_adapter::HomeVolumeRequest,
     pub operation_id: String,
     pub origin_fence: u64,
@@ -44,13 +46,15 @@ pub(crate) struct DispatchedHome {
 }
 
 impl DispatchedHome {
-    pub(crate) fn marker(&self) -> Result<Document, WriterError> {
-        let mut marker = crate::store::sandbox_admission::atomic_create::allocation_marker(
-            &self.operation_id,
-            signed(self.origin_fence)?,
-            &layer2_core::DeterministicKeyTree::runtime_allocation_name(&self.request.sandbox_id),
-            signed(self.runtime_generation)?,
-        );
+    // formal: no decision — Name the allocation, its operation, both counters and the request digest.
+    pub fn marker(&self) -> Result<Document, WriterError> {
+        let mut marker =
+            cma_core_store::create_rollback::create_allocation_dispatch::allocation_marker(
+                &self.operation_id,
+                signed(self.origin_fence)?,
+                &cma_types::DeterministicKeyTree::runtime_allocation_name(&self.request.sandbox_id),
+                signed(self.runtime_generation)?,
+            );
         marker.insert("request_digest", self.request.computed_sha256());
         Ok(marker)
     }
@@ -58,7 +62,7 @@ impl DispatchedHome {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct HomeReleaseFinality {
+pub struct HomeReleaseFinality {
     pub target: HomeReleaseTarget,
     pub evidence_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -68,29 +72,32 @@ pub(crate) struct HomeReleaseFinality {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct HomeReservationFinality {
+pub struct HomeReservationFinality {
     pub evidence_id: String,
     pub observed: layer3_adapter::agent_sandbox::NativePoolCleanup,
 }
 
 impl HomeReleaseTarget {
-    pub(super) fn validated_identity(
+    // formal: core — Check the target against the origin of its debt, then name its Home. | outbox_record_rules::original_home_dispatch
+    pub fn validated_identity(
         &self,
         origin: &Origin,
     ) -> Result<(String, bool, String, String), WriterError> {
         Ok(match self {
             Self::Dispatched(home) => {
                 nonempty(&home.operation_id)?;
-                if home.request.validate().is_err()
-                    || home.request.scope.is_none()
-                    || home.request.policy.is_native_vct()
-                    || home.request.sandbox_id != origin.sandbox_id.as_str()
-                    || !home_dispatch_fence(
-                        (home.origin_fence, &home.operation_id),
-                        (origin.op_fence, &origin.op_id),
-                        home.runtime_generation,
-                    )
-                {
+                if !original_home_dispatch(
+                    HomeRequestFacts {
+                        valid: home.request.validate().is_ok(),
+                        scoped: home.request.scope.is_some(),
+                        native: home.request.policy.is_native_vct(),
+                        sandbox: &home.request.sandbox_id,
+                    },
+                    origin.sandbox_id.as_str(),
+                    (home.origin_fence, &home.operation_id),
+                    (origin.op_fence, &origin.op_id),
+                    home.runtime_generation,
+                ) {
                     return Err(WriterError::Invalid("original Home dispatch"));
                 }
                 home.marker()?;
@@ -136,108 +143,115 @@ impl HomeReleaseTarget {
     }
 }
 
-pub(super) fn validate_home(target: &HomeTarget, origin: &Origin) -> Result<(), WriterError> {
+// formal: core — Name the allocation, require its receipt, then compare the receipt. | outbox_record_rules::confirmed_home_target
+pub fn validate_home(target: &HomeTarget, origin: &Origin) -> Result<(), WriterError> {
     nonempty(&target.allocation_id)?;
     nonempty(&target.allocation_uid)?;
     let receipt = target
         .receipt
         .as_ref()
         .ok_or(WriterError::Invalid("confirmed home receipt"))?;
-    let valid = target.home.sandbox_id == origin.sandbox_id.as_str()
-        && receipt.validate_for(&target.home).is_ok()
-        && match &receipt.native_authority {
-            Some(native) => {
-                valid_native_home_origin(native)
-                    && confirmed_home_allocation(
-                        &target.allocation_id,
-                        &target.allocation_uid,
-                        native.claim.sandbox_name.as_deref(),
-                        &native.sandbox_uid,
-                    )
-            }
-            None => {
-                receipt.storage_reference == target.allocation_id
-                    && receipt.storage_generation == target.allocation_uid
-            }
-        };
-    if !valid {
+    let evidence = match &receipt.native_authority {
+        Some(native) => ConfirmedHomeEvidence::Native {
+            valid: valid_native_home_origin(native),
+            member: native.claim.sandbox_name.as_deref(),
+            member_uid: &native.sandbox_uid,
+        },
+        None => ConfirmedHomeEvidence::Ordinary {
+            reference: &receipt.storage_reference,
+            generation: &receipt.storage_generation,
+        },
+    };
+    if !confirmed_home_target(
+        &target.home.sandbox_id,
+        origin.sandbox_id.as_str(),
+        receipt.validate_for(&target.home).is_ok(),
+        (&target.allocation_id, &target.allocation_uid),
+        evidence,
+    ) {
         return Err(WriterError::Invalid("original home authority"));
     }
     Ok(())
 }
 
-pub(super) fn validate_home_reservation(
+// formal: core — Compare the reservation and its Claim with the origin. | outbox_record_rules::home_reservation_target
+pub fn validate_home_reservation(
     reservation: &layer3_adapter::agent_sandbox::NativePoolCleanup,
     origin: &Origin,
 ) -> Result<(), WriterError> {
-    if reservation.request.home.sandbox_id != origin.sandbox_id.as_str()
-        || reservation.validate().is_err()
-        || reservation
-            .claim
-            .as_ref()
-            .is_some_and(|claim| !valid_native_claim_identity(claim))
-    {
+    if !home_reservation_target(
+        &reservation.request.home.sandbox_id,
+        origin.sandbox_id.as_str(),
+        reservation.validate().is_ok(),
+        reservation.claim.as_ref().map(valid_native_claim_identity),
+    ) {
         return Err(WriterError::Invalid("original home reservation authority"));
     }
     Ok(())
 }
 
-pub(super) fn validate_reservation_finality(
+// formal: core — Name the evidence, then compare the observation with the recorded cleanup. | outbox_record_rules::home_reservation_finality
+pub fn validate_reservation_finality(
     initial: &layer3_adapter::agent_sandbox::NativePoolCleanup,
     finality: &HomeReservationFinality,
 ) -> Result<(), WriterError> {
     nonempty(&finality.evidence_id)?;
     let observed = &finality.observed;
-    if !home_evidence_id_fits(&finality.evidence_id)
-        || observed.validate().is_err()
-        || observed
-            .claim
-            .as_ref()
-            .is_some_and(|claim| !valid_native_claim_identity(claim))
-        || !cleanup_extension(initial, observed)
-    {
+    if !home_reservation_finality(
+        &finality.evidence_id,
+        observed.validate().is_ok(),
+        observed.claim.as_ref().map(valid_native_claim_identity),
+        cleanup_extension(initial, observed),
+    ) {
         return Err(WriterError::Invalid("home reservation finality identity"));
     }
     Ok(())
 }
 
-pub(super) fn valid_home_group_finality(
+// formal: core — Match each target with the proof at its place and ask for the whole group. | outbox_record_rules::home_group_finality
+pub fn valid_home_group_finality(
     debt_key: &str,
     targets: &[HomeReleaseTarget],
     evidence: &[HomeReleaseFinality],
 ) -> bool {
-    home_finality_count_matches(targets.len(), evidence.len())
-        && targets.iter().zip(evidence).all(|(target, proof)| {
-            if target != &proof.target
-                || nonempty(&proof.evidence_id).is_err()
-                || !home_evidence_id_fits(&proof.evidence_id)
-            {
-                return false;
+    let mut finals = Vec::with_capacity(evidence.len());
+    for (place, proof) in evidence.iter().enumerate() {
+        finals.push(
+            targets
+                .get(place)
+                .is_some_and(|target| home_is_final(debt_key, target, proof)),
+        );
+    }
+    home_group_finality(targets.len(), &finals)
+}
+
+// formal: core — Pair the target's kind with its receipt, then compare the receipt with this debt. | outbox_record_rules::home_target_finality
+fn home_is_final(debt_key: &str, target: &HomeReleaseTarget, proof: &HomeReleaseFinality) -> bool {
+    let kind = match target {
+        HomeReleaseTarget::Confirmed(_) => HomeTargetKind::Confirmed,
+        HomeReleaseTarget::Dispatched(_) => HomeTargetKind::Dispatched,
+        HomeReleaseTarget::Reservation(_) => HomeTargetKind::Reservation,
+    };
+    let evidence = home_finality_evidence(kind, proof.dispatched.as_ref(), proof.observed.as_ref());
+    let receipt_id = proof
+        .dispatched
+        .as_ref()
+        .and_then(|receipt| layer3_adapter::provider_request_digest(receipt).ok());
+    let observed = match (target, evidence) {
+        (HomeReleaseTarget::Confirmed(_), HomeFinalityEvidence::Confirmed) => HomeProof::Confirmed,
+        (HomeReleaseTarget::Dispatched(home), HomeFinalityEvidence::Dispatched(receipt)) => {
+            HomeProof::Dispatched {
+                valid: receipt.validate().is_ok(),
+                original: receipt
+                    .original()
+                    .matches_original(&home.request, &home.operation_id),
+                operation: receipt.delete_operation_id(),
+                receipt_id: receipt_id.as_deref(),
             }
-            let kind = match target {
-                HomeReleaseTarget::Confirmed(_) => HomeTargetKind::Confirmed,
-                HomeReleaseTarget::Dispatched(_) => HomeTargetKind::Dispatched,
-                HomeReleaseTarget::Reservation(_) => HomeTargetKind::Reservation,
-            };
-            let evidence =
-                home_finality_evidence(kind, proof.dispatched.as_ref(), proof.observed.as_ref());
-            match (target, evidence) {
-                (HomeReleaseTarget::Confirmed(_), HomeFinalityEvidence::Confirmed) => true,
-                (
-                    HomeReleaseTarget::Dispatched(home),
-                    HomeFinalityEvidence::Dispatched(receipt),
-                ) => {
-                    let original = receipt.original();
-                    receipt.validate().is_ok()
-                        && receipt.delete_operation_id() == debt_key
-                        && layer3_adapter::provider_request_digest(receipt)
-                            .is_ok_and(|id| id == proof.evidence_id)
-                        && original.matches_original(&home.request, &home.operation_id)
-                }
-                (
-                    HomeReleaseTarget::Reservation(original),
-                    HomeFinalityEvidence::Reservation(observed),
-                ) => validate_reservation_finality(
+        }
+        (HomeReleaseTarget::Reservation(original), HomeFinalityEvidence::Reservation(observed)) => {
+            HomeProof::Reservation {
+                finished: validate_reservation_finality(
                     original,
                     &HomeReservationFinality {
                         evidence_id: proof.evidence_id.clone(),
@@ -245,7 +259,15 @@ pub(super) fn valid_home_group_finality(
                     },
                 )
                 .is_ok(),
-                _ => false,
             }
-        })
+        }
+        _ => HomeProof::Mismatched,
+    };
+    home_target_finality(
+        target == &proof.target,
+        &proof.evidence_id,
+        nonempty(&proof.evidence_id).is_ok(),
+        debt_key,
+        observed,
+    )
 }
