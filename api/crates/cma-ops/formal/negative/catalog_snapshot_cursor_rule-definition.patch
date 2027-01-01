@@ -1,0 +1,7 @@
+--- a/src/catalog_snapshot_rules_spec.rs
++++ b/src/catalog_snapshot_rules_spec.rs
+@@ -75,3 +75,3 @@
+ pub open spec fn catalog_snapshot_cursor_rule(result: CatalogSnapshotCursor) -> bool {
+-    result.snapshot_session && result.key@ == "_id"@ && result.direction == 1
++    result.snapshot_session && result.key@ == "_id"@ && result.direction == -1
+         && result.locale@ == "simple"@ && result.hint@ == "_id_"@ && result.cursor_seconds == 5

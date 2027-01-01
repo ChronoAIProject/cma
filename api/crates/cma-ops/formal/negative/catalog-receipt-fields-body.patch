@@ -1,0 +1,9 @@
+--- a/src/catalog_projection_rules.rs
++++ b/src/catalog_projection_rules.rs
+@@ -72,4 +72,4 @@
+     [
+-        ("storage_generation", generation),
+-        ("home_identity", identity),
++        ("storage_generation", identity),
++        ("home_identity", generation),
+         ("storage_reference", reference),

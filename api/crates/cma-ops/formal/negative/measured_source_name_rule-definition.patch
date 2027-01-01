@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules_spec.rs
++++ b/src/measured_capture_rules_spec.rs
+@@ -140,3 +140,3 @@
+ pub open spec fn measured_source_name_rule(volume: bool, pvc: &str, pod: Option<&str>, name: Option<&str>) -> bool {
+-    name == if volume { Some(pvc) } else { pod }
++    name == if volume { Some(pvc) } else { pod } || (volume && name == pod)
+ }

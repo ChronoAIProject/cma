@@ -1,0 +1,7 @@
+--- a/src/archive_command_rules.rs
++++ b/src/archive_command_rules.rs
+@@ -67,3 +67,3 @@
+ ) -> Option<Config> {
+-    if has_writer_token {
++    if !has_writer_token {
+         None

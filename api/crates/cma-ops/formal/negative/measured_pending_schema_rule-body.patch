@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules.rs
++++ b/src/measured_capture_rules.rs
+@@ -245,3 +245,3 @@
+ pub fn measured_pending_schema(pending: usize) -> bool {
+-    pending == 0
++    pending <= 1
+ }

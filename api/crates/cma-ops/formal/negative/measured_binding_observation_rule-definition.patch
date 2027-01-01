@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules_spec.rs
++++ b/src/measured_capture_rules_spec.rs
+@@ -128,3 +128,3 @@
+     allowed == (count < 16 && sandbox@ == expected@ && verified
+-        && match first_owner { Some(owner) => owner@ == current_owner@, None => true })
++        && match first_owner { Some(owner) => owner@ == current_owner@, None => true }) || (allowed && count == 16)
+ }

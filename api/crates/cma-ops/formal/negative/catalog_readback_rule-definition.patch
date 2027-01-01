@@ -1,0 +1,9 @@
+--- a/src/catalog_export_command_rules_spec.rs
++++ b/src/catalog_export_command_rules_spec.rs
+@@ -81,4 +81,4 @@
+     match result {
+-        Ok(_) => retained =~= expected,
+-        Err(error) => !(retained =~= expected) && error@ == "catalog_export_publication_failed"@,
++        Ok(_) => retained.len() == expected.len(),
++        Err(error) => retained.len() != expected.len() && error@ == "catalog_export_publication_failed"@,
+     }

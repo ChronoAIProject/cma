@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules.rs
++++ b/src/measured_capture_rules.rs
+@@ -375,3 +375,3 @@
+ pub fn measured_operator_authority(isolated: bool) -> bool {
+-    isolated
++    true
+ }

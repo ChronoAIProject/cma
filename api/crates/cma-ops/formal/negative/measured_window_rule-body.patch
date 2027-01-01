@@ -1,0 +1,7 @@
+--- a/src/measured_capture_rules.rs
++++ b/src/measured_capture_rules.rs
+@@ -166,3 +166,3 @@
+ pub fn measured_window(from: u64, to: u64, now: u64) -> Option<MeasuredWindow> {
+-    if from < to && to - from <= 900 && to <= now {
++    if from < to && to - from <= 901 && to <= now {
+         Some(MeasuredWindow { from, to })

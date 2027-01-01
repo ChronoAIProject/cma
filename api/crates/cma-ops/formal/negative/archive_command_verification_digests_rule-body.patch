@@ -1,0 +1,7 @@
+--- a/src/archive_command_rules.rs
++++ b/src/archive_command_rules.rs
+@@ -118,3 +118,3 @@
+ ) -> bool {
+-    observed_policy == retained_policy && valid_restore
++    observed_policy == retained_policy || valid_restore
+ }

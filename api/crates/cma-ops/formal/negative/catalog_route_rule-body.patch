@@ -1,0 +1,7 @@
+--- a/src/catalog_export_command_rules.rs
++++ b/src/catalog_export_command_rules.rs
+@@ -25,3 +25,3 @@
+             if offset == flag.len() {
+-                return true;
++                return false;
+             }
