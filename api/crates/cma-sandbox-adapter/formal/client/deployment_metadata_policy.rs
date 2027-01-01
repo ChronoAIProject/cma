@@ -22,4 +22,35 @@ pub fn check_metadata_generation(first: &[u8], noncanonical: &[u8])
     assert(decimal_bytes_value(first@) == 1);
     assert(canonical == Some(1) && leading_zero is None); // checks metadata_generation_rule with check_metadata_generation in deployment_metadata_policy::metadata_keeps_original_positive_generation_and_labels
 }
+
+pub fn check_absolute_deployment_path(absolute: &[u8], nul: &[u8])
+    requires absolute@.len() == 1, absolute@[0] == 47,
+        nul@.len() == 2, nul@[0] == 47, nul@[1] == 0,
+{
+    let good = absolute_deployment_path(absolute);
+    let bad = absolute_deployment_path(nul);
+    assert(forall|i:int| 0 <= i < absolute@.len() ==> absolute@[i] != 0u8);
+    assert(good && !bad); // checks absolute_deployment_path_rule with check_absolute_deployment_path in deployment_metadata_policy::deployment_refusals_keep_original_order
+}
+
+pub fn check_deployment_spec_admission(sandbox: &str)
+    requires metadata_text_rule(sandbox, 256, true),
+{
+    let capacity = deployment_spec_admission(sandbox, 0, 2, &[], &[]);
+    let paths = deployment_spec_admission(sandbox, 1, 2, &[], &[]);
+    assert(capacity == DeploymentSpecAdmission::InvalidCapacity && paths == DeploymentSpecAdmission::InvalidPaths); // checks deployment_spec_admission_rule with check_deployment_spec_admission in deployment_metadata_policy::deployment_refusals_keep_original_order
+}
+
+pub fn check_fingerprint_metadata_included() {
+    let owner = fingerprint_metadata_included("cma/control-plane");
+    let allocation = fingerprint_metadata_included("cma/runtime-allocation-key");
+    let image = fingerprint_metadata_included("cma/image-sha256");
+    assert(!owner && !allocation && image); // checks fingerprint_metadata_included_rule with check_fingerprint_metadata_included in deployment_metadata_policy::deployment_refusals_keep_original_order
+}
+
+pub fn check_image_identity_matches() {
+    let matching = image_identity_matches("alpha", "alpha");
+    let differing = image_identity_matches("alpha", "beta");
+    assert(matching && !differing); // checks image_identity_matches_rule with check_image_identity_matches in deployment_metadata_policy::deployment_refusals_keep_original_order
+}
 }

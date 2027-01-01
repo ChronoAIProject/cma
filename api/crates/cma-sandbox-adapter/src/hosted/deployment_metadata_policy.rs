@@ -71,3 +71,61 @@ pub fn metadata_generation(bytes: &[u8]) -> Option<u64> {
     }
 }
 
+
+/// The original absolute path admission rejects an empty or relative path and
+/// every embedded NUL, including the final byte.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures absolute_deployment_path_rule(path@, valid)))]
+pub fn absolute_deployment_path(path: &[u8]) -> bool {
+    if path.is_empty() || path[0] != b'/' {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= path.len(), path.len() > 0, path@[0] == 47u8,
+            forall|i:int| 0 <= i < index ==> (#[trigger] path@[i]) != 0u8,
+        decreases path.len() - index,
+    ))]
+    while index < path.len() {
+        if path[index] == 0 {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeploymentSpecAdmission {
+    InvalidSandbox,
+    InvalidCapacity,
+    InvalidPaths,
+    Accepted,
+}
+
+/// Return the first refusal over the original sandbox, capacity and path fields.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures deployment_spec_admission_rule(sandbox, cpu, memory, home@, supervisor@, result)))]
+pub fn deployment_spec_admission(sandbox: &str, cpu: u32, memory: u32, home: &[u8], supervisor: &[u8]) -> DeploymentSpecAdmission {
+    if !metadata_text_valid(sandbox, 256) {
+        return DeploymentSpecAdmission::InvalidSandbox;
+    }
+    if !super::deployment_policy::positive_capacity(cpu, memory) {
+        return DeploymentSpecAdmission::InvalidCapacity;
+    }
+    if !absolute_deployment_path(home) || !absolute_deployment_path(supervisor) {
+        return DeploymentSpecAdmission::InvalidPaths;
+    }
+    DeploymentSpecAdmission::Accepted
+}
+
+/// Exclude only the two original volatile provider metadata keys from the fingerprint.
+#[cfg_attr(verus_keep_ghost, verus_spec(include => ensures fingerprint_metadata_included_rule(name, include)))]
+pub fn fingerprint_metadata_included(name: &str) -> bool {
+    name != "cma/control-plane" && name != "cma/runtime-allocation-key"
+}
+
+/// Correlate the supplied provider image identity with the actual rendered digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures image_identity_matches_rule(recorded, rendered, matches)))]
+pub fn image_identity_matches(recorded: &str, rendered: &str) -> bool {
+    recorded == rendered
+}

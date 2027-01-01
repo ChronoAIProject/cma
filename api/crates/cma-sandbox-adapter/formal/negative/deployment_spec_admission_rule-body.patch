@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_metadata_policy.rs
++++ b/src/hosted/deployment_metadata_policy.rs
+@@ -112,3 +112,3 @@
+     if !super::deployment_policy::positive_capacity(cpu, memory) {
+-        return DeploymentSpecAdmission::InvalidCapacity;
++        return DeploymentSpecAdmission::InvalidPaths;
+     }

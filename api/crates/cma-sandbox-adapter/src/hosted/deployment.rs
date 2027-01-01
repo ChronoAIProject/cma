@@ -25,7 +25,10 @@ pub const RUNTIME_CONTRACT_METADATA: &str = "cma/runtime-contract";
 
 pub use super::provider_identity::ProviderIdentity;
 use super::deployment_route_policy::{environment_entry, model_route, EnvironmentEntry, ModelRoute};
-use super::deployment_metadata_policy::{metadata_text_valid, metadata_generation};
+use super::deployment_metadata_policy::{
+    deployment_spec_admission, fingerprint_metadata_included, image_identity_matches,
+    metadata_generation, metadata_text_valid, DeploymentSpecAdmission,
+};
 
 /// Borrow the public deployment configuration without moving caller ownership.
 pub struct DeploymentRef<'a> {
@@ -284,12 +287,7 @@ pub fn provider_request_fingerprint(
         }
         None => digest.update([0]),
     }
-    let stable_metadata = metadata.iter().filter(|(name, _)| {
-        !matches!(
-            name.as_str(),
-            CONTROL_PLANE_METADATA | ProviderSandboxRequest::NATIVE_ALLOCATION_KEY
-        )
-    });
+    let stable_metadata = metadata.iter().filter(|(name, _)| fingerprint_metadata_included(name));
     hash_length(&mut digest, stable_metadata.clone().count());
     for (name, value) in stable_metadata {
         hash_string(&mut digest, name);
@@ -310,7 +308,7 @@ pub fn provider_request_identity(
     request: &ProviderSandboxRequest,
 ) -> DeploymentResult<ProviderIdentity> {
     let identity = provider_metadata_identity(&request.metadata)?;
-    if identity.image_sha256 != image_sha256(&request.image.uri) {
+    if !image_identity_matches(&identity.image_sha256, &image_sha256(&request.image.uri)) {
         return Err(DeploymentError::Rejected(
             "provider request has an invalid image identity".into(),
         ));
@@ -404,24 +402,15 @@ fn hash_length(digest: &mut Sha256, length: usize) {
     digest.update(u64::try_from(length).unwrap_or(u64::MAX).to_be_bytes());
 }
 
+// formal: core — Preserve first refusal for the actual sandbox, both capacity fields and both paths. | hosted::deployment_metadata_policy::deployment_spec_admission
 fn validate_spec(spec: &DeploymentSpecRef<'_>) -> DeploymentResult<()> {
-    if !metadata_text_valid(spec.sandbox_id, 256)
-    {
-        return Err(DeploymentError::Rejected("sandbox id is invalid".into()));
+    match deployment_spec_admission(
+        spec.sandbox_id, spec.capacity.cpu_millis, spec.capacity.memory_mib,
+        spec.home_directory.as_bytes(), spec.supervisor_program.as_bytes(),
+    ) {
+        DeploymentSpecAdmission::InvalidSandbox => Err(DeploymentError::Rejected("sandbox id is invalid".into())),
+        DeploymentSpecAdmission::InvalidCapacity => Err(DeploymentError::Rejected("sandbox capacity must be greater than zero".into())),
+        DeploymentSpecAdmission::InvalidPaths => Err(DeploymentError::Rejected("sandbox home and supervisor program must be absolute paths".into())),
+        DeploymentSpecAdmission::Accepted => Ok(()),
     }
-    if !super::deployment_policy::positive_capacity(spec.capacity.cpu_millis, spec.capacity.memory_mib) {
-        return Err(DeploymentError::Rejected(
-            "sandbox capacity must be greater than zero".into(),
-        ));
-    }
-    if !spec.home_directory.starts_with('/')
-        || !spec.supervisor_program.starts_with('/')
-        || spec.home_directory.contains('\0')
-        || spec.supervisor_program.contains('\0')
-    {
-        return Err(DeploymentError::Rejected(
-            "sandbox home and supervisor program must be absolute paths".into(),
-        ));
-    }
-    Ok(())
 }

@@ -1,6 +1,8 @@
 use cma_runtime_wire::provider_finality::provider_finality_identifier_rule;
 use vstd::string::StringSliceAdditionalSpecFns;
 
+use super::deployment_policy::positive_capacity_rule;
+
 verus! {
 pub open spec fn metadata_text_rule(text: &str, bound: usize, valid: bool) -> bool {
     valid <==> (text.spec_bytes().len() <= bound && provider_finality_identifier_rule(text@))
@@ -27,4 +29,29 @@ pub open spec fn metadata_generation_rule(bytes: Seq<u8>, result: Option<u64>) -
     }
 }
 
+
+pub open spec fn absolute_deployment_path_rule(path: Seq<u8>, valid: bool) -> bool {
+    valid <==> (path.len() > 0 && path[0] == 47u8
+        && forall|i:int| 0 <= i < path.len() ==> (#[trigger] path[i]) != 0u8)
+}
+
+pub open spec fn deployment_spec_admission_rule(
+    sandbox: &str, cpu: u32, memory: u32, home: Seq<u8>, supervisor: Seq<u8>, result: DeploymentSpecAdmission,
+) -> bool {
+    let sandbox_ok = metadata_text_rule(sandbox, 256, true);
+    let capacity_ok = positive_capacity_rule(cpu, memory, true);
+    let paths_ok = absolute_deployment_path_rule(home, true) && absolute_deployment_path_rule(supervisor, true);
+    result == if !sandbox_ok { DeploymentSpecAdmission::InvalidSandbox }
+        else if !capacity_ok { DeploymentSpecAdmission::InvalidCapacity }
+        else if !paths_ok { DeploymentSpecAdmission::InvalidPaths }
+        else { DeploymentSpecAdmission::Accepted }
+}
+
+pub open spec fn fingerprint_metadata_included_rule(name: &str, include: bool) -> bool {
+    include <==> (name@ != "cma/control-plane"@ && name@ != "cma/runtime-allocation-key"@)
+}
+
+pub open spec fn image_identity_matches_rule(recorded: &str, rendered: &str, matches: bool) -> bool {
+    matches <==> recorded@ == rendered@
+}
 }

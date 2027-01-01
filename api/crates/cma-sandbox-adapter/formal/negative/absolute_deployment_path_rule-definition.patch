@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_metadata_policy_spec.rs
++++ b/src/hosted/deployment_metadata_policy_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn absolute_deployment_path_rule(path: Seq<u8>, valid: bool) -> bool {
+-    valid <==> (path.len() > 0 && path[0] == 47u8
++    valid ==> (path.len() > 0 && path[0] == 47u8
+         && forall|i:int| 0 <= i < path.len() ==> (#[trigger] path[i]) != 0u8)

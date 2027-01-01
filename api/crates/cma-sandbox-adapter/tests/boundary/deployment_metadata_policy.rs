@@ -13,3 +13,20 @@ fn metadata_keeps_original_positive_generation_and_labels() {
         assert_eq!(metadata_generation(value), None);
     }
 }
+
+#[test]
+fn deployment_refusals_keep_original_order() {
+    use DeploymentSpecAdmission::*;
+    assert!(absolute_deployment_path(b"/"));
+    assert!(!absolute_deployment_path(b"/a\0"));
+    assert!(!absolute_deployment_path(b"relative"));
+    assert_eq!(deployment_spec_admission("", 0, 0, b"", b""), InvalidSandbox);
+    assert_eq!(deployment_spec_admission("sandbox", 0, 1, b"", b""), InvalidCapacity);
+    assert_eq!(deployment_spec_admission("sandbox", 1, 1, b"/home", b"bad"), InvalidPaths);
+    assert_eq!(deployment_spec_admission("sandbox", 1, 1, b"/home", b"/program"), Accepted);
+    assert!(!fingerprint_metadata_included("cma/control-plane"));
+    assert!(!fingerprint_metadata_included("cma/runtime-allocation-key"));
+    assert!(fingerprint_metadata_included("cma/image-sha256"));
+    assert!(image_identity_matches("alpha", "alpha"));
+    assert!(!image_identity_matches("alpha", "beta"));
+}

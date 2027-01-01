@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_metadata_policy_spec.rs
++++ b/src/hosted/deployment_metadata_policy_spec.rs
+@@ -43,3 +43,3 @@
+     let paths_ok = absolute_deployment_path_rule(home, true) && absolute_deployment_path_rule(supervisor, true);
+-    result == if !sandbox_ok { DeploymentSpecAdmission::InvalidSandbox }
++    result == DeploymentSpecAdmission::InvalidPaths || result == if !sandbox_ok { DeploymentSpecAdmission::InvalidSandbox }
+         else if !capacity_ok { DeploymentSpecAdmission::InvalidCapacity }

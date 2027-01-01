@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_metadata_policy.rs
++++ b/src/hosted/deployment_metadata_policy.rs
+@@ -129,3 +129,3 @@
+ pub fn image_identity_matches(recorded: &str, rendered: &str) -> bool {
+-    recorded == rendered
++    recorded != rendered
+ }

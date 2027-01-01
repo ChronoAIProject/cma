@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_metadata_policy.rs
++++ b/src/hosted/deployment_metadata_policy.rs
+@@ -123,3 +123,3 @@
+ pub fn fingerprint_metadata_included(name: &str) -> bool {
+-    name != "cma/control-plane" && name != "cma/runtime-allocation-key"
++    name != "cma/control-plane"
+ }

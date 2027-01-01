@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_metadata_policy_spec.rs
++++ b/src/hosted/deployment_metadata_policy_spec.rs
+@@ -50,3 +50,3 @@
+ pub open spec fn fingerprint_metadata_included_rule(name: &str, include: bool) -> bool {
+-    include <==> (name@ != "cma/control-plane"@ && name@ != "cma/runtime-allocation-key"@)
++    include ==> (name@ != "cma/control-plane"@ && name@ != "cma/runtime-allocation-key"@)
+ }
