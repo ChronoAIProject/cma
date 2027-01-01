@@ -7363,3 +7363,24 @@ items = [
     "operator_ceilings_store::CeilingsRecords::validate",
     "operator_ceilings_store::decode_ceilings",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+description = "Count occupied child slots under the parent admission fence and require migration for retained reservations."
+items = [
+    "shared_child_capacity",
+    "shared_child_capacity::ChildCapacityError",
+    "shared_child_capacity::ChildCapacityError::Domain",
+    "shared_child_capacity::ChildCapacityError::Domain::0",
+    "shared_child_capacity::ChildCapacityError::Driver",
+    "shared_child_capacity::ChildCapacityError::Driver::0",
+    "shared_child_capacity::ChildCapacityError::RetainedReservation",
+    "shared_child_capacity::count_children",
+    "shared_child_capacity_rules",
+    "shared_child_capacity_rules::ChildCapacityRead",
+    "shared_child_capacity_rules::ChildCapacityRead::Count",
+    "shared_child_capacity_rules::ChildCapacityRead::Count::0",
+    "shared_child_capacity_rules::ChildCapacityRead::LegacyReservation",
+    "shared_child_capacity_rules::child_capacity_read",
+    "shared_child_capacity_rules::child_capacity_retained",
+]

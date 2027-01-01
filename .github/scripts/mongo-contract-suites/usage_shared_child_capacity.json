@@ -1,0 +1,5 @@
+{
+  "package": "cma-usage",
+  "binary": "boundary",
+  "test": "shared_child_capacity::child_count_and_legacy_lookup_share_the_supplied_transaction"
+}

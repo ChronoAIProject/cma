@@ -453,3 +453,6 @@ pub mod registration_capacity_store;
 pub mod operator_ceilings_rules;
 #[cfg(feature = "reporting")]
 pub mod operator_ceilings_store;
+pub mod shared_child_capacity_rules;
+#[cfg(feature = "reporting")]
+pub mod shared_child_capacity;

@@ -1,0 +1,5 @@
+--- a/src/shared_child_capacity_rules_spec.rs
++++ b/src/shared_child_capacity_rules_spec.rs
+@@ -8,1 +8,1 @@
+-    if reservation { result == Err(()) } else { result == Ok(count) }
++    if reservation { result == Err(()) || result == Ok(count) } else { result == Ok(count) }

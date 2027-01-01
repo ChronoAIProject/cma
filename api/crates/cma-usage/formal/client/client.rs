@@ -1034,3 +1034,4 @@ mod global_admission_client;
 mod sandbox_owner_quota_client;
 mod registration_capacity_client;
 mod operator_ceilings_client;
+mod shared_child_capacity_client;

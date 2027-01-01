@@ -365,6 +365,7 @@ pub(crate) mod segment_operations;
 pub mod settings;
 mod settings_barrier;
 pub(crate) use cma_platform::settings_defaults;
+#[path = "shared_child_capacity_ports.rs"]
 mod shared_child_capacity;
 pub(crate) mod suggestion_control;
 mod suggestions;

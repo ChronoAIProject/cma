@@ -1305,3 +1305,4 @@ mod global_admission;
 mod sandbox_owner_quota;
 mod registration_capacity;
 mod operator_ceilings;
+mod shared_child_capacity;
