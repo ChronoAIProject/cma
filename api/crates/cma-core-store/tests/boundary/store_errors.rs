@@ -27,6 +27,7 @@ errors! {
     AccountDeletionInProgress,
     Budget(BudgetError::OwnerExhausted),
     AdmissionPaused,
+    CreditRestricted,
     SessionCapacityUnavailable,
     TransactionCleanupCapacityExhausted,
     NotFound,

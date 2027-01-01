@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_publication_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_publication_rules_spec.rs
+@@ -43,5 +43,5 @@
+ 
+ pub open spec fn every_agent_reopens_rule(agents: Seq<((&str, &str), AgentStatus)>, sandbox: (&str, &str), reopens: bool) -> bool {
+-    reopens <==> forall |i: int| 0 <= i < agents.len()
++    reopens <==> forall |i: int| i == agents.len() - 1
+         ==> reopening_agent_rule((#[trigger] agents[i]).0, sandbox, agents[i].1, true)
+ }

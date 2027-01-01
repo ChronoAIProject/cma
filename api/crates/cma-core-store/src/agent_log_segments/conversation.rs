@@ -1,7 +1,7 @@
 //! Ordinary publication in the root's exclusive snapshot transaction.
 //! The domain work that the application lends here never starts, restarts,
 //! commits or aborts a transaction.
-use crate::agent_log_segments::log_store::AgentLogs;
+use crate::agent_log_segments::log_store::{agent_database, AgentLogs};
 use crate::agent_log_segments::transaction_scope::TransactionIdentity;
 use crate::agent_log_storage::scan_telemetry::ScanCaller;
 use futures_util::future::BoxFuture;
@@ -32,12 +32,21 @@ use super::{
     writer_readback, TransactionLogError,
 };
 use crate::{
+    checkpoint_replay_authority::{checkpoint_lease_record, require_checkpoint_replay},
     cleanup_admission,
     conversation_checkpoint_storage::{
-        carry_fields, finish_published_text, read as read_checkpoint, Publication,
+        carry_fields, finish_published_text, read as read_checkpoint, CheckpointWritePort,
+        Publication,
+    },
+    conversation_mutation_validation::validate_mutation,
+    conversation_publication::{
+        bind_domain, checkpoint_refusal, publish_unsegmented, scan_caller, validate_preconditions,
+        TurnPublicationPort, UnsegmentedPublication,
     },
     conversation_terminal_text::rules::next_sequence,
+    notice_publication::{AgentNoticeBefore, NoticePublication, NoticePublicationSink},
     sandbox_storage::agent_records::agent_replacement_fields,
+    CoreStore,
 };
 
 pub mod adoption;
@@ -73,18 +82,6 @@ pub struct ReplayAuthority<'a> {
     pub repair_anchor: bool,
 }
 
-/// One publication on a log without segments.
-pub struct UnsegmentedPublication<'a> {
-    /// The ordinary writer publishes, not the one of a checkpoint.
-    pub conversation: bool,
-    pub observed: (Agent, Document),
-    pub mutation: &'a AgentConversationMutation,
-    pub capacity: Option<&'a AgentConversationCapacitySettlement>,
-    pub checkpoint: Option<Publication<'a>>,
-    /// Finish the text that was published before the turn closes.
-    pub finishes_text: bool,
-}
-
 /// Fence the ownership that this member holds.
 pub type FenceOwner<S> =
     for<'a> fn(&'a S, &'a OwnershipToken, &'a mut ClientSession) -> BoxFuture<'a, Applied<()>>;
@@ -95,30 +92,6 @@ pub struct WriterOwnership<S> {
     pub fence: FenceOwner<S>,
 }
 
-/// Compare a repeated checkpoint with the Agent and the row that hold it.
-pub type RequireCheckpointReplay = fn(
-    ReplayAuthority<'_>,
-    &Agent,
-    &Document,
-    &AgentMessageCheckpoint,
-    &AgentMessageCheckpoint,
-) -> Result<(), SandboxStoreError>;
-
-/// Update the checkpoint metadata of the row that was read.
-pub type UpdateCheckpointMetadata<S> = for<'a> fn(
-    &'a S,
-    &'a Agent,
-    &'a Document,
-    Document,
-    &'a mut ClientSession,
-) -> BoxFuture<'a, Applied<()>>;
-
-/// What a repeated checkpoint borrows from the application.
-pub struct ReplayFence<S> {
-    pub require: RequireCheckpointReplay,
-    pub update: UpdateCheckpointMetadata<S>,
-}
-
 /// Keep the document that holds the time limit of a turn.
 pub type RetainTurnTimeout<S> =
     for<'a> fn(&'a S, &'a mut ClientSession) -> BoxFuture<'a, mongodb::error::Result<()>>;
@@ -127,37 +100,12 @@ pub type RetainTurnTimeout<S> =
 pub type SequenceInterrupt =
     fn(&Document, &Agent, &AgentConversationMutation) -> Option<Box<AgentConversationMutation>>;
 
-/// Compare a mutation with the stored Agent and the last entry of its log.
-pub type ValidateMutation =
-    fn(&Agent, u64, &AgentConversationMutation) -> Result<(), SandboxStoreError>;
-
 /// Record which output an interrupt may still pass.
 pub type RecordPassedOutput = fn(&Document, &Agent, &Agent, &[AgentLogKind], &mut Document);
 
-/// Validate the preconditions of a mutation in the transaction.
-pub type ValidatePreconditions<S> = for<'a> fn(
-    &'a S,
-    &'a Agent,
-    &'a AgentConversationMutation,
-    &'a mut ClientSession,
-) -> BoxFuture<'a, Applied<()>>;
-
-/// Bind the command, the settings and the queue that belong to a mutation.
-pub type BindDomain<S> = for<'a> fn(
-    &'a S,
-    &'a Agent,
-    Option<u64>,
-    &'a AgentConversationMutation,
-    bool,
-    &'a mut ClientSession,
-) -> BoxFuture<'a, Applied<Option<CommandDispatch>>>;
-
-/// Publish on a log without segments.
-pub type PublishUnsegmented<S> = for<'a> fn(
-    &'a S,
-    UnsegmentedPublication<'a>,
-    &'a mut ClientSession,
-) -> BoxFuture<'a, Applied<ConversationReceipt>>;
+/// Fence the work that runs for this Agent.
+pub type FenceRunningWork<S> =
+    for<'a> fn(&'a S, &'a AgentId, &'a mut ClientSession) -> BoxFuture<'a, Applied<()>>;
 
 /// Ask for the suggestions that follow the stored entries.
 pub type EnqueueSuggestions<S> = for<'a> fn(
@@ -167,30 +115,20 @@ pub type EnqueueSuggestions<S> = for<'a> fn(
     &'a mut ClientSession,
 ) -> BoxFuture<'a, Applied<()>>;
 
-/// What a publication on a segmented log borrows from the application.
-pub struct SegmentWork<S> {
-    /// Fence the running work, then validate the preconditions.
-    pub fence_and_validate: ValidatePreconditions<S>,
-    pub validate_mutation: ValidateMutation,
-    pub bind_domain: BindDomain<S>,
-    pub record_passed_output: RecordPassedOutput,
-    /// The lease that a stored checkpoint belongs to.
-    pub checkpoint_lease_record: fn(&Document, &str) -> Document,
-    pub enqueue_suggestions: EnqueueSuggestions<S>,
-}
-
 /// What one publication borrows from the application. All of it runs in the
 /// caller's transaction and returns its refusal unchanged.
 pub struct ConversationWork<'c, S, P> {
     pub store: AgentLogs<'c, S, P>,
     pub retain_turn_timeout: RetainTurnTimeout<S>,
     pub sequence_interrupt: SequenceInterrupt,
-    pub publish_unsegmented: PublishUnsegmented<S>,
-    pub segments: SegmentWork<S>,
+    pub notice_publication: Option<&'c dyn NoticePublicationSink>,
+    pub fence_running_work: FenceRunningWork<S>,
+    pub record_passed_output: RecordPassedOutput,
+    pub enqueue_suggestions: EnqueueSuggestions<S>,
 }
 
 // formal: blocked — Read the Agent row in the exclusive transaction and report an absent one. | MongoDB driver | The driver answers the read. | agent_log_conversation::an_absent_agent_is_reported
-async fn read_agent_row<A: Sync, P: ReadPort>(
+pub(crate) async fn read_agent_row<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     id: &AgentId,
     scope: &mut impl CaptureScope<Identity = TransactionIdentity>,
@@ -220,10 +158,9 @@ pub async fn fence_checkpoint_writer<A: Sync, P: ReadPort>(
     }
 }
 
-// formal: core — Read the Agent with its checkpoint, and fence a repeated update against preemption. | MongoDB transaction and BSON | The application compares the repeated update with its authority. | agent_log_segments::conversation::rules::answers_replay
-pub async fn read_and_fence_checkpoint<A: Sync, P: ReadPort>(
+// formal: core — Read the Agent with its checkpoint, and fence a repeated update against preemption. | MongoDB transaction and BSON | Decided before the fence by require_checkpoint_replay. | agent_log_segments::conversation::rules::answers_replay
+pub async fn read_and_fence_checkpoint<A: CheckpointWritePort, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
-    fence: &ReplayFence<A>,
     id: &AgentId,
     authority: Option<ReplayAuthority<'_>>,
     next: &AgentMessageCheckpoint,
@@ -235,22 +172,25 @@ pub async fn read_and_fence_checkpoint<A: Sync, P: ReadPort>(
     let stored = checkpoint.as_ref().map(|saved| saved.update_id.as_str());
     let answers = answers_replay(authority.is_some(), stored, next.update_id.as_str());
     if let (true, Some(authority), Some(saved)) = (answers, authority, &checkpoint) {
-        (fence.require)(authority, &actual, &row, saved, next)?;
+        require_checkpoint_replay(authority, &actual, &row, saved, next)?;
         // A write to this Agent serializes a replay acknowledgement with preemption.
-        (fence.update)(
-            store.application,
-            &actual,
-            &row,
-            doc! {"$inc": {"agent_message_replay_fence": 1_i64}},
-            scope.session(),
-        )
-        .await?;
+        let fence = doc! {"$inc": {"agent_message_replay_fence": 1_i64}};
+        CoreStore::new(agent_database(store))
+            .write_message_checkpoint_metadata(
+                &actual,
+                &row,
+                fence,
+                scope.session(),
+                store.application,
+            )
+            .await
+            .map_err(checkpoint_refusal)?;
     }
     Ok((row, actual, checkpoint))
 }
 
 // formal: core — Refuse a publication that its source may not make now, then hand it to the writer of its log format. | MongoDB transaction and domain validation | The domain function decides the turn timeout. Also decided by agent_log_segments::conversation::rules::publication_open, agent_log_segments::conversation::rules::uses_segments. | agent_log_segments::conversation::rules::source_plan
-pub async fn apply<A: Sync, P: ReadPort>(
+pub async fn apply<A: TurnPublicationPort, P: ReadPort>(
     mut source: PublicationSource<'_>,
     work: &ConversationWork<'_, A, P>,
     mutation: &AgentConversationMutation,
@@ -290,33 +230,53 @@ pub async fn apply<A: Sync, P: ReadPort>(
         InstalledCheckpoint::Live => Some(Publication::Live(required()?)),
         InstalledCheckpoint::Settlement => Some(Publication::Settlement(required()?)),
     };
-    if !uses_segments(read_format(&row)?.is_some(), adoption.is_some()) {
+    let before = work.notice_publication.map(|_| AgentNoticeBefore {
+        id: current.id.clone(),
+        owner: current.owner.clone(),
+        status: current.status,
+    });
+    let receipt = if !uses_segments(read_format(&row)?.is_some(), adoption.is_some()) {
         let publication = UnsegmentedPublication {
-            conversation: plan.conversation,
+            caller: scan_caller(plan.conversation),
             observed: (current, row),
             mutation,
             capacity,
-            checkpoint: installed,
-            finishes_text: checkpoint.is_none(),
+            checkpoint,
+            installs: plan.installs,
+            installed,
         };
-        return (work.publish_unsegmented)(store.application, publication, scope.session()).await;
+        Box::pin(publish_unsegmented(work, publication, scope.session())).await?
+    } else {
+        Box::pin(apply_segmented(
+            work,
+            mutation,
+            capacity,
+            checkpoint,
+            adoption,
+            scope,
+            (row, current, installed),
+        ))
+        .await?
+    };
+    if let (Some(sink), Some(before)) = (work.notice_publication, before) {
+        sink.stage(
+            scope.session(),
+            NoticePublication::AgentLogs {
+                before,
+                after: &receipt.agent,
+                new_entries: &receipt.logs,
+            },
+        )
+        .await
+        .map_err(TransactionLogError::Driver)?;
     }
-    Box::pin(apply_segmented(
-        work,
-        mutation,
-        capacity,
-        checkpoint,
-        adoption,
-        scope,
-        (row, current, installed),
-    ))
-    .await
+    Ok(receipt)
 }
 
 // Keep the two format implementations in separate futures. A legacy call must
 // not reserve the segmented planner's temporary stack frames while it polls.
-// formal: core — Settle capacity only for entries that fit no normal segment, then bind the domain work and publish. | MongoDB transaction, BSON and domain validation | The domain functions validate the mutation and the captured proof. Also decided by agent_log_segments::conversation::rules::batch_capacity. | agent_log_segments::conversation::rules::capacity_answer
-async fn apply_segmented<A: Sync, P: ReadPort>(
+// formal: core — Settle capacity only for entries that fit no normal segment, then bind the command and publish. | MongoDB transaction, BSON and domain validation | The domain functions validate the mutation and the captured proof. Decided before by require_full_log and bind_domain. | agent_log_segments::conversation::rules::batch_capacity
+async fn apply_segmented<A: TurnPublicationPort, P: ReadPort>(
     work: &ConversationWork<'_, A, P>,
     mutation: &AgentConversationMutation,
     capacity: Option<&AgentConversationCapacitySettlement>,
@@ -326,7 +286,7 @@ async fn apply_segmented<A: Sync, P: ReadPort>(
     source: (Document, Agent, Option<Publication<'_>>),
 ) -> Applied<ConversationReceipt> {
     let (row, current, installed) = source;
-    let (store, work) = (work.store, &work.segments);
+    let store = work.store;
     let captured = Box::pin(capture::capture_transaction_row(
         store,
         &current,
@@ -335,7 +295,8 @@ async fn apply_segmented<A: Sync, P: ReadPort>(
         ScanCaller::Other,
     ))
     .await?;
-    (work.fence_and_validate)(store.application, &current, mutation, scope.session()).await?;
+    (work.fence_running_work)(store.application, &mutation.agent.id, scope.session()).await?;
+    validate_preconditions(store, &current, mutation, scope.session()).await?;
     if let Some(proof) = capacity {
         proof.validate_snapshot(&current, read_checkpoint(&row)?.as_ref())?;
         // A closed rollover gate is uncertainty, never deterministic capacity.
@@ -345,25 +306,21 @@ async fn apply_segmented<A: Sync, P: ReadPort>(
             proof.refused(),
             current.conversation.active_turn,
         );
-        match (capacity_answer(capacity_probe(&probe)), probe) {
-            (CapacityAnswer::Settle, _) => {}
-            (CapacityAnswer::Failed, Err(error)) => return Err(error.into()),
-            _ => return Err(SandboxStoreError::Conflict.into()),
-        }
+        require_full_log(probe)?;
     } else {
-        (work.validate_mutation)(&current, captured.through(), mutation)?;
+        validate_mutation(&current, captured.through(), mutation)?;
     }
     cleanup_admission::require(&row, &current, mutation)?;
     let prepared = prepare_mutation(&row, &current, mutation, checkpoint)?;
     let effective = prepared.effective();
-    let command_dispatch = (work.bind_domain)(
-        store.application,
+    let command_dispatch = Box::pin(bind_domain(
+        store,
         &current,
         captured.projection().latest_turn,
         effective,
         capacity.is_some(),
         scope.session(),
-    )
+    ))
     .await?;
     let operation = identity(effective, capacity.is_some(), checkpoint)?;
     let mut fields = agent_replacement_fields(&effective.agent)?;
@@ -375,7 +332,7 @@ async fn apply_segmented<A: Sync, P: ReadPort>(
         &mut fields,
     );
     if let Some(value) = installed {
-        value.install(&row, &mut fields, work.checkpoint_lease_record)?;
+        value.install(&row, &mut fields, checkpoint_lease_record)?;
     } else {
         carry_fields(&row, &current, &effective.agent, &mut fields)?;
     }
@@ -411,6 +368,16 @@ async fn apply_segmented<A: Sync, P: ReadPort>(
         agent: effective.agent.clone(),
         logs: prepared.logs,
     })
+}
+
+/// A settlement of capacity needs entries that do not fit, and nothing else.
+// formal: core — Accept only the answer that the log is full, and keep every other error of the planner. | layer2_core SandboxStoreError | Entries that fit are a conflict. | agent_log_segments::conversation::rules::capacity_answer
+pub fn require_full_log(fits: Result<bool, SandboxStoreError>) -> Result<(), SandboxStoreError> {
+    match (capacity_answer(capacity_probe(&fits)), fits) {
+        (CapacityAnswer::Settle, _) => Ok(()),
+        (CapacityAnswer::Failed, Err(error)) => Err(error),
+        _ => Err(SandboxStoreError::Conflict),
+    }
 }
 
 // formal: blocked — Tell a full segment from every other answer of the planner. | layer2_core SandboxStoreError | The error type of the application has no specification here. | agent_log_conversation::only_a_full_segment_is_a_capacity_answer

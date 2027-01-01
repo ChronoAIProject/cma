@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_agents/rules.rs
++++ b/src/sandbox_transactions/retained_agents/rules.rs
+@@ -97,5 +97,5 @@
+ pub fn publishes_after_scope<F>(segments: Option<F>) -> bool {
+     match segments {
+-        Some(_) => false,
++        Some(_) => true,
+         None => true,
+     }

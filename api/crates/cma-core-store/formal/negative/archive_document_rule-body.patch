@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/export_rules.rs
++++ b/src/retirement_archive/export_rules.rs
+@@ -103,3 +103,3 @@
+ pub fn archive_document_objects(deleted: bool, version: Option<i64>) -> DocumentObjects {
+-    if deleted {
++    if !deleted {
+         return DocumentObjects::None;

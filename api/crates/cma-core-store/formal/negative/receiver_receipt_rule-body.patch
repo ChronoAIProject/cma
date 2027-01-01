@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/receiver_incarnation_rules.rs
++++ b/src/sandbox_transactions/receiver_incarnation_rules.rs
+@@ -324,5 +324,5 @@
+     match binding {
+         Some(binding) => ReceiverReceipt::Bound(binding),
+-        None => ReceiverReceipt::Reserved(predecessor),
++        None => ReceiverReceipt::Reserved(None),
+     }
+ }

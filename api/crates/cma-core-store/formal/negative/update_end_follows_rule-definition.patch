@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_terminal_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_terminal_rules_spec.rs
+@@ -7,5 +7,5 @@
+     follows <==> lower_hex_rule(receipt, true) && next.id@ == current.id@ && next.owner@ == current.owner@
+         && same_home.ensures((next.home, current.home), true)
+-        && next.revision == current.revision + 1
++        && next.revision >= current.revision
+ }
+ 

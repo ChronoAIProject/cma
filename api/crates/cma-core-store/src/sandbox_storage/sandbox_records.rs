@@ -19,10 +19,10 @@ use crate::legacy_finalization::validate_document;
 
 pub mod rules;
 use rules::{
-    admitted_profile_agrees, new_row, origin_key_admitted, replacement_row_allowed, row_route,
-    sandbox_identity_matches, sandbox_progress_matches, sandbox_row_agrees, sandbox_work_columns,
-    work_hint_matches, NewRow, NewRowRefusal, RowRoute, SandboxIdentity, SandboxProgress,
-    TextColumn,
+    admitted_profile_agrees, new_row, new_row_refusal_text, origin_key_admitted,
+    replacement_row_allowed, row_route, sandbox_identity_matches, sandbox_progress_matches,
+    sandbox_row_agrees, sandbox_work_columns, work_hint_matches, NewRow, NewRowRefusal, RowRoute,
+    SandboxIdentity, SandboxProgress, TextColumn,
 };
 
 /// The ordinary-work envelope and the detached Home check. Their owners are not in Core Store yet.
@@ -171,12 +171,9 @@ fn origin_key(sandbox: &Sandbox) -> Option<&str> {
     sandbox.origin.replay_key().map(|(_, key)| key)
 }
 
-// formal: no decision — Name the refusal of a new row.
+// formal: core — Return the text of the refused row as an invalid transaction. | sandbox_storage::sandbox_records::rules::new_row_refusal_text
 fn new_row_refusal(refusal: NewRowRefusal) -> SandboxStoreError {
-    SandboxStoreError::InvalidTransaction(match refusal {
-        NewRowRefusal::NeedsAdmission => "origin-bound sandboxes require atomic admission",
-        NewRowRefusal::Fingerprint => "sandbox admission fingerprint is invalid",
-    })
+    SandboxStoreError::InvalidTransaction(new_row_refusal_text(refusal))
 }
 
 // formal: core — Write the row of an admitted Sandbox with the metadata its origin requires. | sandbox_storage::sandbox_records::rules::new_row
@@ -360,8 +357,9 @@ fn validate_sandbox_record(
     Ok(sandbox)
 }
 
+#[doc(hidden)]
 // formal: blocked — Read the stored text column. | BSON value | The driver distinguishes missing, null, text and every other type. | sandbox_records::sandbox_text_columns_distinguish_missing_null_text_and_other
-fn text_column<'a>(document: &'a Document, field: &str) -> TextColumn<'a> {
+pub fn text_column<'a>(document: &'a Document, field: &str) -> TextColumn<'a> {
     match document.get(field) {
         None => TextColumn::Missing,
         Some(Bson::Null) => TextColumn::Null,

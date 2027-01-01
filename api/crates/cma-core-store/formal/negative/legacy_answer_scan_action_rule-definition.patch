@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules_spec.rs
++++ b/src/legacy_answer/rules_spec.rs
+@@ -174,3 +174,3 @@
+             || (scan != AnswerScan::Ready && event == AnswerEvent::Other);
+-        (action == ScanAction::FoundStart <==> start)
++        (start ==> action == ScanAction::FoundStart)
+             && (action == ScanAction::FoundEnd <==> end)

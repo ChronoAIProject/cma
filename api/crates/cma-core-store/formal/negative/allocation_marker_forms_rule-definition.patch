@@ -1,6 +1,6 @@
 --- a/src/create_rollback/create_allocation_dispatch/rules_spec.rs
 +++ b/src/create_rollback/create_allocation_dispatch/rules_spec.rs
-@@ -57,3 +57,3 @@
+@@ -72,3 +72,3 @@
      ) -> bool {
 -        &&& forms@[0].dispatch == dispatch && forms@[0].version is None
 +        &&& forms@[0].dispatch == dispatch

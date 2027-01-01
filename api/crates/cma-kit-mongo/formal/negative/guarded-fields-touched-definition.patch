@@ -1,0 +1,9 @@
+--- a/src/guarded_rules_spec.rs
++++ b/src/guarded_rules_spec.rs
+@@ -152,5 +152,5 @@
+     protected: Seq<&str>, touched: bool,
+ ) -> bool {
+-    touched <==> exists |i: int| 0 <= i < protected.len()
++    touched <==> exists |i: int| i == protected.len() - 1
+         && guarded_update_touches_rule(operator, path, destination, (#[trigger] protected[i]).spec_bytes(), true)
+ }

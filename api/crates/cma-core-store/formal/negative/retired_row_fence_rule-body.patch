@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_terminal_log/rules.rs
++++ b/src/sandbox_storage/retirement_terminal_log/rules.rs
+@@ -35,3 +35,3 @@
+         PreemptionOutcome::Applied { fence } => Ok(fence),
+-        PreemptionOutcome::StaleFence | PreemptionOutcome::Superseded => Err(conflict),
++        PreemptionOutcome::StaleFence | PreemptionOutcome::Superseded => Ok(0),
+     }

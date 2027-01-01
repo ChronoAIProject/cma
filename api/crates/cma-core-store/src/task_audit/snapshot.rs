@@ -3,30 +3,26 @@ use super::{
     cohort_rules::{audit_snapshot_abort, audit_snapshot_recheck, CollectionIdentity},
     sample, AuditEvidencePort, Phase, Report, Result, SampleTiming, Selection,
 };
-use crate::CoreStore;
-use mongodb::{bson::Binary, options::ReadConcern, ClientSession, Database};
+use crate::{transaction_terminal::GuardedTerminal as _, CoreStore};
+use mongodb::{bson::Binary, options::ReadConcern, Database};
 use std::{
     future::Future,
     time::{SystemTime, UNIX_EPOCH},
 };
 
-/// Use the existing index qualification and guarded terminal commands.
-pub trait AuditSnapshotPort: AuditEvidencePort {
+/// What the application knows about the index of the command cohort.
+pub trait AuditSnapshotPort: Sync {
     fn command_cohort_identity(
         &self,
         database: &Database,
     ) -> impl Future<Output = Result<Binary>> + Send;
-
-    fn abort_snapshot(
-        &self,
-        session: &mut ClientSession,
-    ) -> impl Future<Output = mongodb::error::Result<()>> + Send;
 }
 
 impl CoreStore {
     // formal: blocked — Supply the sample's observed time and opening identity. | System clock, MongoDB index read and Tokio timeout | Decided by audit_sample_deadline, audit_sample_outcome and audit_bounds in task_audit::rules. | task_audit::an_audit_rechecks_its_index_and_ends_its_snapshot
     pub async fn observe_task_audit(
         &self,
+        evidence: &impl AuditEvidencePort,
         port: &impl AuditSnapshotPort,
         selection: &Selection,
     ) -> Result<Report> {
@@ -40,7 +36,7 @@ impl CoreStore {
                 .command_cohort_identity(&database)
                 .await
                 .map_err(|_| "database")?;
-            self.observe_audit_snapshot(port, selection, observed, &identity, timing)
+            self.observe_audit_snapshot(evidence, port, selection, observed, &identity, timing)
                 .await
         })
         .await
@@ -56,6 +52,7 @@ impl CoreStore {
     // formal: blocked — Read the cohort on one snapshot session between both observed identities. | MongoDB driver | Decided by task_audit::cohort_rules::audit_snapshot_recheck and task_audit::cohort_rules::audit_snapshot_abort. | task_audit::an_audit_rechecks_its_index_and_ends_its_snapshot
     pub async fn observe_audit_snapshot(
         &self,
+        evidence: &impl AuditEvidencePort,
         port: &impl AuditSnapshotPort,
         selection: &Selection,
         observed: u64,
@@ -79,7 +76,7 @@ impl CoreStore {
             .map_err(|_| "database")?;
         let result = async {
             let report = self
-                .read_task_audit(port, selection, bounds, observed, &mut session, timing)
+                .read_task_audit(evidence, selection, bounds, observed, &mut session, timing)
                 .await?;
             // A drop before the snapshot's first read can make the hinted
             // count and find return a false healthy zero.
@@ -102,6 +99,6 @@ impl CoreStore {
         }
         .await;
         timing.enter(Phase::TransactionAbort);
-        audit_snapshot_abort(result, port.abort_snapshot(&mut session).await)
+        audit_snapshot_abort(result, session.abort_guarded().await)
     }
 }

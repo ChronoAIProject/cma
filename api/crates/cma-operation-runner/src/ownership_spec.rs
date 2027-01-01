@@ -8,6 +8,13 @@ pub open spec fn lease_span_minimum_result(remaining_ns: u128, minimum_ns: u128,
     !result <==> remaining_ns <= minimum_ns
 }
 
+pub open spec fn signed_duration_difference_ns_result(
+    ahead: (u64, u32), behind: (u64, u32), result: i128,
+) -> bool {
+    (result as int) + (behind.0 as int) * 1_000_000_000 + (behind.1 as int)
+        == (ahead.0 as int) * 1_000_000_000 + (ahead.1 as int)
+}
+
 pub open spec fn owner_identity_result(
     admitted: OwnerIdentity<'_>, received: OwnerIdentity<'_>, result: bool,
 ) -> bool {

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_permit_rules.rs
++++ b/src/sandbox_transactions/image_update_permit_rules.rs
+@@ -357,5 +357,5 @@
+             let quiet = match recovery {
+                 Some(recovery) => {
+-                    runtime.is_none() && recovery.boot.is_none() && recovery.quiescence.is_some()
++                    recovery.boot.is_none() && recovery.quiescence.is_some()
+                 }
+                 None => false,

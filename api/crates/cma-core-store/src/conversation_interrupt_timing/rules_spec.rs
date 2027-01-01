@@ -7,6 +7,10 @@ verus! {
         !result <==> code != Some(112i32)
     }
 
+    pub open spec fn report_aborted_write_rule(transient: bool, code: Option<i32>, report: bool) -> bool {
+        !report <==> (!transient || code != Some(112i32))
+    }
+
     pub open spec fn interrupt_record_rule(committed: bool, elapsed_ms: u128, result: Record) -> bool {
         &&& (result == Record::Uncommitted <==> !committed)
         &&& (result == Record::Skip <==> committed && elapsed_ms < 100)

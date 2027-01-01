@@ -1,0 +1,7 @@
+--- a/src/agent_titles/effects/rules_spec.rs
++++ b/src/agent_titles/effects/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn title_shown_ready_rule(effect: Effect, custody: bool, ready: bool) -> bool {
+-    ready <==> effect is Legacy && custody
++    ready ==> effect is Legacy && custody
+ }

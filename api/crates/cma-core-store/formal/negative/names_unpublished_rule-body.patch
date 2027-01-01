@@ -1,0 +1,7 @@
+--- a/src/conversation_commit/rules.rs
++++ b/src/conversation_commit/rules.rs
+@@ -24,3 +24,3 @@
+ pub fn names_unpublished(checkpoint: bool, unavailable: bool) -> bool {
+-    checkpoint && unavailable
++    checkpoint || unavailable
+ }

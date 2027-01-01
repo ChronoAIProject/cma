@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/revive_publication/rules_spec.rs
++++ b/src/sandbox_transactions/revive_publication/rules_spec.rs
+@@ -117,3 +117,3 @@
+ ) -> bool {
+-    proved == (revived_agent_rule(agent, sandbox, true) && attachment_proof_rule(answer, reopened, generation, true))
++    proved == (revived_agent_rule(agent, sandbox, true) || attachment_proof_rule(answer, reopened, generation, true))
+ }

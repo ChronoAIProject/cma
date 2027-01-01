@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_terminal_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_terminal_rules_spec.rs
+@@ -60,5 +60,5 @@
+ pub open spec fn request_fails_rule<T>(target: &str, request: Option<EndedRequest<'_, T>>, fails: bool) -> bool {
+     fails <==> (request matches Some(request) && request.target@ == target@
+-        && request.started is Some && request.completed is None && request.failed is None)
++        && request.started is Some && request.failed is None)
+ }
+ 

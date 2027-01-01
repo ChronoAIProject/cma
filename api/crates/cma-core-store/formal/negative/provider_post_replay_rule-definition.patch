@@ -1,6 +1,6 @@
 --- a/src/create_rollback/create_allocation_dispatch/rules_spec.rs
 +++ b/src/create_rollback/create_allocation_dispatch/rules_spec.rs
-@@ -206,3 +206,3 @@
+@@ -221,3 +221,3 @@
              } else {
 -                replay matches ProviderPostReplay::Observe { object } && object == record.object
 +                replay is Observe

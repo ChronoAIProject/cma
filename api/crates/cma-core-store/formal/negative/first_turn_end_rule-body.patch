@@ -1,0 +1,7 @@
+--- a/src/conversation_commit/rules.rs
++++ b/src/conversation_commit/rules.rs
+@@ -119,3 +119,3 @@
+         ) {
+-            return Some(index);
++            return Some(index + 1);
+         }

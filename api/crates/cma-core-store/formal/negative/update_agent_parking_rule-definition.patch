@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_admission_rules_spec.rs
++++ b/src/sandbox_transactions/retained_admission_rules_spec.rs
+@@ -53,5 +53,5 @@
+ ) -> bool {
+     parks <==> agent.0@ == sandbox.0@ && agent.1@ == sandbox.1@ && status is Ready
+-        && quiet_activity_rule(activity, true) && turn_timeout is None
++        && quiet_activity_rule(activity, true) && turn_timeout is Some
+ }
+ 

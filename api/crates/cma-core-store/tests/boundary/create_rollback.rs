@@ -374,7 +374,7 @@ fn startup_parent_failure_requires_unclaimed_custody() {
     ));
 }
 
-fn cold_startup() -> (
+pub(super) fn cold_startup() -> (
     layer2_core::sandbox::Sandbox,
     cma_core_store::create_rollback::CreateStartup,
 ) {
@@ -1095,18 +1095,6 @@ impl cma_core_store::create_rollback::children::RollbackChildWrites for Recorded
         Ok(doc! {"status": agent.status.as_str()})
     }
 
-    fn startup_filter(
-        &self,
-        agent_id: &str,
-        fence: u64,
-        revision: i64,
-        lease: mongodb::bson::Document,
-    ) -> Result<mongodb::bson::Document, cma_core_store::sandbox_transactions::ApplyError> {
-        Ok(
-            doc! {"_id": agent_id, "fence": fence as i64, "revision": revision, "op": lease.get_str("op_id").unwrap()},
-        )
-    }
-
     async fn write_failed_startup(
         &self,
         _session: &mut mongodb::ClientSession,
@@ -1115,15 +1103,25 @@ impl cma_core_store::create_rollback::children::RollbackChildWrites for Recorded
         log: &layer2_core::sandbox::AgentLogEntry,
         fields: mongodb::bson::Document,
         filter: mongodb::bson::Document,
-    ) -> Result<(), cma_core_store::sandbox_transactions::ApplyError> {
+    ) -> Result<
+        cma_core_store::guarded::TransitionOutcome,
+        cma_core_store::guarded::GuardedWriteError,
+    > {
         assert_eq!(log.seq, next.conversation.last_seq);
+        assert_eq!(filter.get_str("_id").unwrap(), current.id.as_str());
+        assert_eq!(filter.get_i64("op_lease.op_fence").unwrap(), 1);
+        let conditions = filter.get_array("$and").unwrap();
+        let condition =
+            |part: Option<&mongodb::bson::Bson>| part.unwrap().as_document().unwrap().clone();
+        assert_eq!(condition(conditions.first()), doc! {"status": "starting"});
+        let admission = condition(conditions.last());
+        assert_eq!(admission.len(), 2);
         assert_eq!(
-            filter,
-            doc! {
-                "_id": current.id.as_str(), "fence": 1_i64,
-                "revision": current.revision as i64, "op": "create:sbx_lifecycle",
-            }
+            admission.get_i64("revision").unwrap(),
+            current.revision as i64
         );
+        let lease = admission.get_document("op_lease").unwrap();
+        assert_eq!(lease.get_str("op_id").unwrap(), "create:sbx_lifecycle");
         assert_eq!(
             fields,
             doc! {
@@ -1134,7 +1132,11 @@ impl cma_core_store::create_rollback::children::RollbackChildWrites for Recorded
                 },
             }
         );
-        self.record(format!("agent {}", next.id.as_str()))
+        // A write that finds no row must stop the publication.
+        Ok(match self.record(format!("agent {}", next.id.as_str())) {
+            Ok(()) => cma_core_store::guarded::TransitionOutcome::Applied,
+            Err(_) => cma_core_store::guarded::TransitionOutcome::StaleFence,
+        })
     }
 
     async fn append_event(

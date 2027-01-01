@@ -1,0 +1,7 @@
+--- a/src/home_backup/clock_value.rs
++++ b/src/home_backup/clock_value.rs
+@@ -19,3 +19,3 @@
+ pub fn stored_timestamp(value: &str) -> Result<u64, HomeBackupError> {
+-    cma_types::seconds_from_rfc3339(value).ok_or(HomeBackupError::Invalid("noncanonical timestamp"))
++    cma_types::seconds_from_rfc3339(value).ok_or(HomeBackupError::Exhausted)
+ }

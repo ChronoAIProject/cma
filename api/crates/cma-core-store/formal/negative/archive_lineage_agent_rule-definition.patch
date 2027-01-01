@@ -1,0 +1,9 @@
+--- a/src/retirement_archive/lineage_rules_spec.rs
++++ b/src/retirement_archive/lineage_rules_spec.rs
+@@ -11,4 +11,4 @@
+ pub open spec fn archive_lineage_agent_rule(agent: LineageAgent, required: bool, step: LineageStep) -> bool {
+-    &&& (step == LineageStep::Take <==> agent == LineageAgent::Text)
+-    &&& (step == LineageStep::Skip <==>
++    &&& (step == LineageStep::Take ==> agent == LineageAgent::Text)
++    &&& (step == LineageStep::Skip ==>
+             !required && (agent == LineageAgent::Missing || agent == LineageAgent::Null))

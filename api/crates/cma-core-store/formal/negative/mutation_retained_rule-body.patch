@@ -1,0 +1,6 @@
+--- a/src/conversation_mutation_validation/rules.rs
++++ b/src/conversation_mutation_validation/rules.rs
+@@ -224,3 +224,2 @@
+         && values.origin
+-        && !matches!(values.work, WorkChange::Other)
+ }

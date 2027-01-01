@@ -31,6 +31,7 @@ async fn fixture(prefix: &str) -> (Client, String, MongoSandboxStore, Sandbox) {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn sandbox_usage_checkpoint_sweep_continues_after_persistent_identity_conflict() {
+    use crate::store::sandbox_usage::checkpoint::LowCheckpointSchedule;
     use cma_usage::checkpoint_sweep::CheckpointConflicts;
 
     let (client, name, store, first) = fixture("usage_sweep_conflict").await;
@@ -44,6 +45,19 @@ async fn sandbox_usage_checkpoint_sweep_continues_after_persistent_identity_conf
         .append_sandbox_event(&second.id, NOW.into(), SandboxEventKind::Created)
         .await
         .unwrap();
+
+    let mut covered = first.clone();
+    covered.id = SandboxId("usage-sandbox-p".into());
+    covered.owner = SubjectId("covered-owner".into());
+    covered.name = "fixture-covered-usage-sandbox".into();
+    covered.runtime.as_mut().unwrap().runtime_id = "usage-runtime-p".into();
+    assert!(first.id.as_str() < covered.id.as_str() && covered.id.as_str() < second.id.as_str());
+    store.create_sandbox(covered.clone()).await.unwrap();
+    store
+        .append_sandbox_event(&covered.id, NOW.into(), SandboxEventKind::Created)
+        .await
+        .unwrap();
+    let covered_before = store.usage(&covered.id).await.unwrap().unwrap();
 
     let mut inconsistent = store.usage(&first.id).await.unwrap().unwrap();
     inconsistent.created_at -= 1;
@@ -65,10 +79,13 @@ async fn sandbox_usage_checkpoint_sweep_continues_after_persistent_identity_conf
         Err(SandboxStoreError::Conflict)
     );
 
+    let (_schedule_writer, schedule) = tokio::sync::watch::channel(
+        LowCheckpointSchedule::with_owner_for_test(covered.owner.as_str().into(), u64::MAX),
+    );
     for _ in 0..2 {
         let mut conflicts = CheckpointConflicts::default();
         store
-            .checkpoint_usage(|| MINUTE.to_owned(), &mut conflicts)
+            .checkpoint_usage(&schedule, || MINUTE.to_owned(), &mut conflicts)
             .await
             .unwrap();
         assert_eq!(
@@ -86,6 +103,15 @@ async fn sandbox_usage_checkpoint_sweep_continues_after_persistent_identity_conf
         .await
         .unwrap();
     assert_eq!(first_events.items.len(), 1);
+    assert_eq!(
+        store.usage(&covered.id).await.unwrap().unwrap(),
+        covered_before
+    );
+    let covered_events = store
+        .usage_events(&covered.id, &PageRequest::default())
+        .await
+        .unwrap();
+    assert_eq!(covered_events.items.len(), 1);
     let second_state = store.usage(&second.id).await.unwrap().unwrap();
     assert_eq!(second_state.revision, 2);
     assert_eq!(second_state.last_observed_at, timestamp(MINUTE).unwrap());

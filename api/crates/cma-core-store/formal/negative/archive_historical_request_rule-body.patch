@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/export_rules.rs
++++ b/src/retirement_archive/export_rules.rs
+@@ -23,3 +23,3 @@
+ pub fn archive_historical_request(operation: bool, request: bool, source: bool) -> bool {
+-    operation && request && source
++    operation && request
+ }

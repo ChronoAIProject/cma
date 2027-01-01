@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/image_update_recovery_rules.rs
++++ b/src/sandbox_transactions/image_update_recovery_rules.rs
+@@ -182,3 +182,3 @@
+ ) -> bool {
+-    returns_image(kind, phase) && target_ended()
++    returns_image(kind, phase) || target_ended()
+ }

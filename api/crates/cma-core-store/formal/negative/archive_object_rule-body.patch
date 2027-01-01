@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/export_rules.rs
++++ b/src/retirement_archive/export_rules.rs
+@@ -78,3 +78,3 @@
+ pub fn archive_object_matches(bytes: u64, length: u64, content: bool) -> bool {
+-    bytes == length && content
++    bytes == length
+ }

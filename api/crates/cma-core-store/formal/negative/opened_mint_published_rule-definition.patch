@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/issued_rules_spec.rs
++++ b/src/credential_issuance/issued_rules_spec.rs
+@@ -57,3 +57,3 @@
+         && credential.owners.0@ == credential.owners.1@
+-        && credential.same_source && credential.same_authority && credential.fits_connection)
++        && credential.same_source && credential.fits_connection)
+ }

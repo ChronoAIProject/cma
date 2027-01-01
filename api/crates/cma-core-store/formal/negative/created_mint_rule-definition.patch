@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/issued_rules_spec.rs
++++ b/src/credential_issuance/issued_rules_spec.rs
+@@ -47,3 +47,3 @@
+ pub open spec fn created_mint_rule(mint: StoredMint<'_>, request: Option<(&String, &String)>) -> bool {
+-    &&& request is Some <==> stored_mint_same_request(mint) && mint.state is Accepted
++    &&& request is Some <==> stored_mint_same_request(mint)
+         && mint.identity is Prepared

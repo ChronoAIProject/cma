@@ -1,0 +1,7 @@
+--- a/src/checkpoint_publication/rules_spec.rs
++++ b/src/checkpoint_publication/rules_spec.rs
+@@ -44,3 +44,3 @@
+         Err(error) => (stored == Ok::<bool, E>(false) && error == refusal)
+-            || stored == Err::<bool, E>(error),
++            || stored is Err,
+     }

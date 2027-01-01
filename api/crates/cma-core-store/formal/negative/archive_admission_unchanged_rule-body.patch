@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/original_rules.rs
++++ b/src/retirement_archive/original_rules.rs
+@@ -42,3 +42,3 @@
+ ) -> bool {
+-    expected < u64::MAX && revision == expected + 1 && record == admitted
++    expected < u64::MAX && revision > expected && record == admitted
+ }

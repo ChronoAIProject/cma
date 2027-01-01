@@ -1,0 +1,7 @@
+--- a/src/suggestions/rules_spec.rs
++++ b/src/suggestions/rules_spec.rs
+@@ -87,3 +87,3 @@
+     pub open spec fn claim_selection_rule<T>(selected: Option<T>, found: T, row: T) -> bool {
+-        row == (if selected is Some { selected->0 } else { found })
++        row == found || selected == Some(row)
+     }

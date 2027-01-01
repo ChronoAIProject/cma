@@ -1,0 +1,5 @@
+--- a/src/checkpoint_sweep_spec.rs
++++ b/src/checkpoint_sweep_spec.rs
+@@ -7,1 +7,1 @@
+-        && (owner_expiry matches Some(expires) && now_ms < expires))
++        && (owner_expiry matches Some(expires) && now_ms < expires)) || (result && owner_expiry == Some(now_ms))

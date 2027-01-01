@@ -1,0 +1,8 @@
+--- a/src/create_progress/rules.rs
++++ b/src/create_progress/rules.rs
+@@ -284,5 +284,4 @@
+         && progress.stored_revision < u64::MAX
+         && progress.next_revision == progress.stored_revision + 1
+-        && runtime_is_own
+     {
+         Some("$lt")

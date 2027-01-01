@@ -120,7 +120,7 @@ async fn exercise_owner_stop_restart(
     }
     let client = mongodb::Client::with_options(options).unwrap();
     let database = client.database(&name);
-    crate::store::MongoOperationStore::open_for_test(&client, database.name())
+    crate::store::open_operation_ledger(&client, database.name())
         .await
         .unwrap();
     let store = MongoSandboxStore::open(&client, database.name())

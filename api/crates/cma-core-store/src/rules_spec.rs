@@ -518,3 +518,43 @@ verus! {
             ==> one == other
     }
 }
+
+verus! {
+    /// The predecessor is compared only for adjacent segments. It then has one answer.
+    #[verifier::prophetic]
+    pub open spec fn segment_link_answers<F: FnOnce() -> bool>(
+        previous: SegmentEnd<'_>, next: SegmentStart<'_>, predecessor: F,
+    ) -> bool {
+        adjacent_segments(previous, next) ==> answers_one_result(predecessor)
+    }
+
+    /// The roots are read only for a receipt of this request. They then have one answer, an error included.
+    #[verifier::prophetic]
+    pub open spec fn exclusion_receipt_answers<E, F: FnOnce() -> Result<bool, E>>(
+        expected: ExclusionBinding<'_>, observed: ExclusionBinding<'_>, evidence: ExclusionEvidence<'_>, roots_match: F,
+    ) -> bool {
+        exclusion_names_request(expected, observed, evidence.format) ==> answers_one_result(roots_match)
+    }
+
+    /// The archive is verified only for the same receipt. The check then has one answer.
+    #[verifier::prophetic]
+    pub open spec fn archive_receipt_answers<F: FnOnce() -> bool>(
+        expected: ReceiptFields<'_>, observed: ReceiptFields<'_>, read: F,
+    ) -> bool {
+        same_receipt_fields(expected, observed) ==> answers_one_result(read)
+    }
+
+    /// The receipt is read only after the source is settled. It then has one answer, an error included.
+    #[verifier::prophetic]
+    pub open spec fn archive_release_answers<E, F: FnOnce() -> Result<(), E>>(source: Result<(), E>, receipt: F) -> bool {
+        source is Ok ==> answers_one_result(receipt)
+    }
+
+    /// The digest is compared only for an empty collection that was never owned. The comparison then has one answer.
+    #[verifier::prophetic]
+    pub open spec fn historical_namespace_answers<F: FnOnce() -> bool>(
+        formerly_owned: bool, documents: u64, bytes: u64, empty_digest: F,
+    ) -> bool {
+        !formerly_owned && documents == 0 && bytes == 0 ==> answers_one_result(empty_digest)
+    }
+}

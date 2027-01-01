@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_seal/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_seal/rules_spec.rs
+@@ -106,3 +106,3 @@
+             RetirementFinalityStep::ReadArchive => observation == RetirementFinality::PoolCleanupPending(false),
+-            RetirementFinalityStep::Publish => observation == RetirementFinality::ArchivePending(false),
++            RetirementFinalityStep::Publish => true,
+             RetirementFinalityStep::Pending =>

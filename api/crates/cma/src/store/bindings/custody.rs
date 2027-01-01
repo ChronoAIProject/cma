@@ -1,12 +1,24 @@
+//! The application side of binding custody: it checks and builds the supplied key. Core Store owns
+//! the transaction and never sees the key.
+
 use super::*;
 use crate::sandbox::ManagedSandboxCredentials;
+use crate::store::sandbox_credentials::binding::{Passed, Supplied};
 use crate::store::sandbox_credentials::MongoSandboxCredentialStore;
-use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
-use crate::store::transaction_terminal::GuardedTerminal as _;
+use crate::store::sandbox_usage::save::record_saved;
+use crate::store::sandboxes::read_sandbox;
+use cma_core_store::binding_custody::{fence_binding, BindingCustody, BindingRows};
 use layer2_core::sandbox::binding::{BindingCredentialCustody, ProvidedCredential};
 use layer2_core::{CoreError, SandboxId, ServiceId, SubjectId};
 use mongodb::ClientSession;
 use std::sync::Arc;
+
+const ROWS: BindingRows = BindingRows {
+    version: DOCUMENT_SCHEMA_VERSION,
+    read: read_binding,
+    write: binding_document,
+    sandbox: read_sandbox,
+};
 
 pub(crate) struct MongoBindingCredentials {
     pub(super) store: Arc<MongoSandboxStore>,
@@ -37,94 +49,21 @@ impl MongoBindingCredentials {
         expected: &ProviderBinding,
         session: &mut ClientSession,
     ) -> Result<(), BindingTransactionError> {
-        let records = &self.store.bindings.records;
-        let result = records.update_one(doc! {"_id": &expected.binding_id,
-            "revision": integer(expected.revision).map_err(unavailable)?, "document_schema_version": DOCUMENT_SCHEMA_VERSION},
-            doc! {"$inc": {"admission_fence": 1_i64}}).session(&mut *session).await.map_err(BindingTransactionError::Driver)?;
-        if result.matched_count != 1 {
-            return Err(CoreError::InvalidState("binding credential fence changed".into()).into());
-        }
-        let actual = records
-            .find_one(doc! {"_id": &expected.binding_id})
-            .session(&mut *session)
-            .await
-            .map_err(BindingTransactionError::Driver)?
-            .map(read_binding)
-            .transpose()
-            .map_err(unavailable)?;
-        if actual.as_ref() != Some(expected) {
-            return Err(
-                CoreError::InvalidState("binding credential identity changed".into()).into(),
-            );
-        }
-        Ok(())
+        fence_binding(&self.store.bindings.records, ROWS, session, expected).await
     }
 
-    async fn apply(
-        &self,
-        binding: &ProviderBinding,
-        credential: Option<&ProvidedCredential>,
-        id: &SandboxId,
-    ) -> Result<(), CoreError> {
-        if credential.is_some() {
-            self.store
-                .bindings
-                .safety
-                .require_keys()
-                .map_err(unavailable)?;
+    fn rows<'a>(&'a self, database: &'a str) -> BindingCustody<'a, Supplied<'a>> {
+        BindingCustody {
+            client: &self.store.client,
+            bindings: &self.store.bindings.records,
+            sandboxes: &self.store.sandboxes,
+            credentials: self.custody.of_binding(database),
+            rows: ROWS,
         }
-        let mut session = self
-            .store
-            .client
-            .start_session()
-            .await
-            .map_err(unavailable)?;
-        start_transaction(&mut session).await.map_err(unavailable)?;
-        let result = async {
-            self.fence(binding, &mut session).await?;
-            let database = self.store.bindings.records.namespace().db;
-            if let Some(credential) = credential {
-                binding.require_credential_admission(credential)?;
-                let material = ManagedSandboxCredentials::binding_material(binding, credential)?;
-                self.custody
-                    .retain_binding_material(&database, &material, &mut session)
-                    .await
-            } else {
-                binding.require_credential_retirement(id)?;
-                if let Some(document) = self
-                    .store
-                    .sandboxes
-                    .find_one(doc! {"_id": id.as_str()})
-                    .session(&mut session)
-                    .await
-                    .map_err(unavailable)?
-                {
-                    let sandbox =
-                        crate::store::sandboxes::read_sandbox(&document).map_err(unavailable)?;
-                    if sandbox.owner != binding.owner
-                        || sandbox.status != layer2_core::sandbox::SandboxStatus::Retired
-                    {
-                        return Err(CoreError::InvalidState(
-                            "binding sandbox has not retired".into(),
-                        ));
-                    }
-                }
-                self.custody
-                    .forget_binding_material(&database, id, &binding.owner, &mut session)
-                    .await
-            }
-        }
-        .await;
-        if let Err(error) = result {
-            let _ = session.abort_guarded().await;
-            return Err(error);
-        }
-        match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => Ok(()),
-            CommitOutcome::Retry(_) | CommitOutcome::Unknown(_) | CommitOutcome::Failed(_) => Err(
-                unavailable("binding credential commit was not acknowledged"),
-            ),
-        }
+    }
+
+    fn database(&self) -> String {
+        self.store.bindings.records.namespace().db
     }
 }
 
@@ -141,8 +80,16 @@ impl BindingCredentialCustody for MongoBindingCredentials {
         binding: &ProviderBinding,
         credential: &ProvidedCredential,
     ) -> Result<(), CoreError> {
-        self.apply(binding, Some(credential), &binding.sandbox_id)
-            .await
+        let keys = self.store.bindings.safety.require_keys();
+        keys.map_err(unavailable)?;
+        let (database, mut place) = (self.database(), None);
+        let held = &mut place;
+        let material = move || {
+            binding.require_credential_admission(credential)?;
+            let material = ManagedSandboxCredentials::binding_material(binding, credential)?;
+            Ok(Passed::given(held.insert(material)))
+        };
+        self.rows(&database).retain(binding, material).await
     }
 
     async fn rotate_binding(
@@ -150,7 +97,28 @@ impl BindingCredentialCustody for MongoBindingCredentials {
         binding: &ProviderBinding,
         credential: &ProvidedCredential,
     ) -> Result<ProviderBinding, CoreError> {
-        self.rotate(binding, credential).await
+        let keys = self.store.bindings.safety.require_keys();
+        keys.map_err(rotation_unavailable)?;
+        let (database, mut place) = (self.database(), None);
+        let held = &mut place;
+        let material = move |next: &ProviderBinding, generation: Option<u64>| {
+            let mut material = ManagedSandboxCredentials::binding_material(next, credential)?;
+            Ok(generation.map(|generation| {
+                material.authority.generation = generation;
+                Passed::given(held.insert(material))
+            }))
+        };
+        self.rows(&database)
+            .rotate(
+                binding,
+                credential.sha256(),
+                material,
+                self.store.as_ref(),
+                |store, session, sandbox, revision| {
+                    Box::pin(record_saved(store, session, sandbox, revision))
+                },
+            )
+            .await
     }
 
     async fn retry_recovered_binding(
@@ -181,7 +149,8 @@ impl BindingCredentialCustody for MongoBindingCredentials {
         binding: &ProviderBinding,
         id: &SandboxId,
     ) -> Result<(), CoreError> {
-        self.apply(binding, None, id).await
+        let database = self.database();
+        self.rows(&database).remove(binding, id).await
     }
 
     async fn retain(
@@ -199,4 +168,8 @@ impl BindingCredentialCustody for MongoBindingCredentials {
 
 fn unavailable(_: impl std::fmt::Display) -> CoreError {
     CoreError::RuntimeUnavailable("binding credential custody is unavailable".into())
+}
+
+fn rotation_unavailable(_: impl std::fmt::Display) -> CoreError {
+    CoreError::RuntimeUnavailable("binding credential rotation unavailable".into())
 }

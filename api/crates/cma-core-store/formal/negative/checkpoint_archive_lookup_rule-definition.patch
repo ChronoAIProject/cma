@@ -1,0 +1,7 @@
+--- a/src/checkpoint_objects/model_rules_spec.rs
++++ b/src/checkpoint_objects/model_rules_spec.rs
+@@ -80,3 +80,3 @@
+         && filter.object_reference@ == object_reference@
+-        && filter.state@ == "published"@
++        && filter.state@.len() > 0
+ }

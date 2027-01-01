@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/retirement_child_close/rules.rs
++++ b/src/sandbox_storage/retirement_child_close/rules.rs
+@@ -34,5 +34,5 @@
+     match stored {
+         Some(stored) => stored == expected,
+-        None => false,
++        None => true,
+     }
+ }

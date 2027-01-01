@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/catalog_rules.rs
++++ b/src/retirement_archive/catalog_rules.rs
+@@ -160,3 +160,3 @@
+ pub fn archive_sandbox_collection(collection: &str) -> bool {
+-    collection == "sandboxes"
++    collection != "sandboxes"
+ }

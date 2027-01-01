@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_seal/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_seal/rules_spec.rs
+@@ -161,3 +161,3 @@
+     ) -> bool {
+-        retirement_debt_group_contains_rule(&groups.home, RetirementDebtIdentity {
++        found ==> retirement_debt_group_contains_rule(&groups.home, RetirementDebtIdentity {
+             key,

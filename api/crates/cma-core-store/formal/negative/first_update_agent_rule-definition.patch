@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_reopen_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_reopen_rules_spec.rs
+@@ -4,5 +4,5 @@
+     match position {
+         Some(position) => position < ids.len() && ids[position as int]@ == id@
+-            && forall |i: int| 0 <= i < position ==> (#[trigger] ids[i])@ != id@,
++            && forall |i: int| position < i < ids.len() ==> (#[trigger] ids[i])@ != id@,
+         None => forall |i: int| 0 <= i < ids.len() ==> (#[trigger] ids[i])@ != id@,
+     }

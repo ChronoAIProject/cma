@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_reopen_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_reopen_rules_spec.rs
+@@ -6,5 +6,5 @@
+ ) -> bool {
+     admitted == (update.held_kind is UpdateSandboxImage && update.held_operation@ == update.operation@
+-        && answer.fence == update.fence && own_attachment_rule(agent, sandbox, answer, reopened, generation, true))
++        && answer.fence <= update.fence && own_attachment_rule(agent, sandbox, answer, reopened, generation, true))
+ }
+ 

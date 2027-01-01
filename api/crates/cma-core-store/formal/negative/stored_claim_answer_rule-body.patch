@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_admission/rules.rs
++++ b/src/sandbox_transactions/retirement_admission/rules.rs
+@@ -45,3 +45,3 @@
+         FoldedClaimDecision::Replay(stored) => FoldedClaimOutcome::Replayed(stored),
+-        FoldedClaimDecision::FingerprintMismatch => FoldedClaimOutcome::FingerprintMismatch,
++        FoldedClaimDecision::FingerprintMismatch => FoldedClaimOutcome::Fallback,
+         FoldedClaimDecision::Fallback => FoldedClaimOutcome::Fallback,

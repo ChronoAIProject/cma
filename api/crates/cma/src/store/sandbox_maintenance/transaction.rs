@@ -318,6 +318,7 @@ async fn prepare(
         MaintenanceRequest::RetainedTransition {
             request,
             requested_at,
+            ..
         } => {
             if super::evidence::queued_control(store, &current.id, session).await?
                 || !super::evidence::agent_commands_clear(store, &agents, session).await?
@@ -478,7 +479,7 @@ async fn prepare(
             .await
             .map_err(ApplyError::Driver)?;
     }
-    use cma_am_mongo_primitives::guarded::TransitionOutcome;
+    use cma_core_store::guarded::TransitionOutcome;
     match request::publish_retained_abort(
         store,
         session,

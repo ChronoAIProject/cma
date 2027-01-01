@@ -1,0 +1,7 @@
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -269,3 +269,3 @@
+ ) -> Result<Option<AdminWithdrawal<'_>>, SendError> {
+-    if !allowed {
++    if allowed {
+         return Err(SendError::Forbidden);

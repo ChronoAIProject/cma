@@ -1,0 +1,9 @@
+--- a/src/create_rollback/create_terminal_rules.rs
++++ b/src/create_rollback/create_terminal_rules.rs
+@@ -164,5 +164,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(committed => ensures end_committed_rule(staged, committed)))]
+ pub fn end_is_committed(staged: Option<Confirmed<()>>) -> bool {
+-    matches!(staged, Some(Confirmed::Applied(())))
++    matches!(staged, Some(Confirmed::Applied(()) | Confirmed::Replayed(())))
+ }
+ 

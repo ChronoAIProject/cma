@@ -14,6 +14,7 @@ pub mod message_checkpoint;
 pub mod output_change_rules;
 pub mod published_text;
 pub mod queued_input_rules;
+pub mod recorder_state;
 pub mod reopen_guard;
 pub mod retained_text;
 pub mod title_fold;

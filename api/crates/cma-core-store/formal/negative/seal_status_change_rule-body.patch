@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_finish/rules.rs
++++ b/src/sandbox_transactions/retirement_finish/rules.rs
+@@ -41,3 +41,3 @@
+     match previous {
+-        SandboxStatus::Retiring => None,
++        SandboxStatus::Retired => None,
+         _ => Some((previous, SandboxStatus::Retiring)),

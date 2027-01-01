@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_seal/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_seal/rules_spec.rs
+@@ -7,3 +7,3 @@
+         match result {
+-            Ok(fence) => (stored == StoredRetirementFence::Absent && fence == current)
++            Ok(fence) => stored == StoredRetirementFence::Absent
+                 || (exists |original: i64| stored == StoredRetirementFence::Integer(original)

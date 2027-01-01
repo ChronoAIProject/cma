@@ -1,0 +1,7 @@
+--- a/src/checkpoint_objects/model_rules_spec.rs
++++ b/src/checkpoint_objects/model_rules_spec.rs
+@@ -75,3 +75,3 @@
+ ) -> bool {
+-    valid <==> stage_valid
++    valid <==> !stage_valid
+         && checkpoint_archive_lifecycle_rule(state, confirmed, cleanup_ms, true)

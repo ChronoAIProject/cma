@@ -1,0 +1,6 @@
+--- a/src/home_backup/deletion_spec.rs
++++ b/src/home_backup/deletion_spec.rs
+@@ -129,3 +129,2 @@
+                 &&& next.revision as int == record.revision as int + 1
+-                &&& next.lease is None
+                 &&& next.erasure is Some

@@ -1,0 +1,6 @@
+--- a/src/conversation_mutation_validation/rules.rs
++++ b/src/conversation_mutation_validation/rules.rs
+@@ -89,3 +89,2 @@
+         && current.cursor.last == expected.last
+-        && current.actual_last == expected.last
+         && next.cursor.last == candidate.last

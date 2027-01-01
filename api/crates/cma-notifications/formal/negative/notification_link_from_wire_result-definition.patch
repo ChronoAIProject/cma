@@ -1,0 +1,6 @@
+--- a/src/service_spec.rs
++++ b/src/service_spec.rs
+@@ -500,2 +500,3 @@
+         (NotificationLinkWire::Agent(text), NotificationLink::Agent(id)) => id.0@ == text@,
++        (NotificationLinkWire::Agent(text), NotificationLink::Sandbox(id)) => id.0@ == text@,
+         (NotificationLinkWire::PlatformSettings, NotificationLink::PlatformSettings) => true,

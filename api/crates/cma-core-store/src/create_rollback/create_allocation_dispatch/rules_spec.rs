@@ -1,15 +1,30 @@
 use vstd::string::StringSliceAdditionalSpecFns;
+use vstd::utf8::encode_utf8;
 
 verus! {
+    /// The name of an allocation that has neither a claim nor a controller.
+    pub open spec fn unclaimed_allocation(target: &QuiescenceTarget) -> Option<Seq<char>> {
+        match *target {
+            QuiescenceTarget::Allocation { allocation_id, claim: None, controller: None } => Some(allocation_id@),
+            _ => None,
+        }
+    }
+
+    pub open spec fn cold_allocation_target_rule(
+        resource: &OperationResource, target: &QuiescenceTarget, allocation: Option<&str>,
+    ) -> bool {
+        &&& allocation is Some <==> *resource is Sandbox && unclaimed_allocation(target) is Some
+        &&& allocation is Some ==> unclaimed_allocation(target) == Some(allocation->0@)
+    }
+
     pub open spec fn cold_dispatch_identity_rule(
         context: &ColdDispatchContext<'_>,
         qualified: Result<ColdDispatch<'_>, ColdDispatchRefusal>,
     ) -> bool {
-        let target = context.target;
-        let eligible = target is Some
-            && !target->0.has_claim && !target->0.has_controller
-            && cold_allocation_name_rule(context.sandbox_id.spec_bytes(), target->0.allocation_id.spec_bytes())
-            && context.kind is ProvisionSandbox && context.uses_sandbox_resource
+        let allocation = unclaimed_allocation(context.target);
+        let eligible = *context.resource is Sandbox && allocation is Some
+            && cold_allocation_name_rule(context.sandbox_id.spec_bytes(), encode_utf8(allocation->0))
+            && context.kind is ProvisionSandbox
             && context.operation_id@.len() > 0
             && 0 < context.originating_fence <= context.write_fence
             && context.runtime_generation > 0;
@@ -23,7 +38,7 @@ verus! {
                 &&& eligible && origin_fits && generation_fits
                 &&& (dispatch.sandbox_id@, dispatch.allocation_id@, dispatch.operation_id@,
                     dispatch.originating_fence, dispatch.runtime_generation)
-                    == (context.sandbox_id@, target->0.allocation_id@, context.operation_id@,
+                    == (context.sandbox_id@, allocation->0, context.operation_id@,
                         context.originating_fence, context.runtime_generation)
                 &&& dispatch.bson_origin_fence as int == context.originating_fence as int
                 &&& dispatch.bson_runtime_generation as int == context.runtime_generation as int

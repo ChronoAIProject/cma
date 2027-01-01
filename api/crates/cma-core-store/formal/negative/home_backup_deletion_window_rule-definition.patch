@@ -1,0 +1,6 @@
+--- a/src/home_backups/expiry_rules_spec.rs
++++ b/src/home_backups/expiry_rules_spec.rs
+@@ -42,3 +42,2 @@
+     &&& home_backup_time_test(tests[1], "$gt"@, "$lease.expires_at"@, Some(now@))
+-    &&& home_backup_time_test(tests[2], "$lte"@, observed_at@, None)
+ }

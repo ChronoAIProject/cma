@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -699,3 +699,3 @@
+     if manual {
+-        Some(true)
++        Some(false)
+     } else {

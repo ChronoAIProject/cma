@@ -1,21 +1,24 @@
 use super::{
     agent_log_capture::Scope,
     agent_log_conversation::{
-        answer, checkpoint, conversing, done, holding, in_segments, mutation, row, turn_completed,
-        work, REPLAY_FENCE, TURN, UPDATE,
+        answer, checkpoint, conversing, done, holding, in_segments, installed, mutation, row,
+        turn_completed, with_proof, work, PUBLISHED, TURN, UPDATE,
     },
     agent_log_legacy_proof::{FixtureReads, LentStore},
     retained_decisions::sandbox,
 };
 use cma_core_store::agent_log_segments::conversation::{
-    checkpoint::{apply, rules, rules::*, Authority, CheckpointWork, ReplayCheckpoint},
+    checkpoint::{apply, prefix_refusal, rules, rules::*, Authority, CheckpointWork},
     conversation_logs,
     rules::Source,
 };
-use cma_core_store::compared::rules::Compared;
+use cma_core_store::{
+    compared::rules::Compared, conversation_capacity_prefix::PrefixPersistenceError,
+};
 use layer2_core::sandbox::{
     store::{
         AgentConversationMutation, AgentMessageCheckpoint, AgentReopenGuard, SandboxMutationGuard,
+        SandboxStoreError,
     },
     AgentStatus,
 };
@@ -203,34 +206,11 @@ fn a_turn_is_settled_once() {
     assert_eq!(again, [true, false, false, true, true]);
 }
 
-const REPLAY: ReplayCheckpoint = |stored, next| {
-    let same = stored.filter(|stored| stored.update_id == next.update_id);
-    Ok(same.map(|stored| stored.outcome.clone()))
-};
-
 /// Every lent work only names itself, in the order in which it is asked for.
-fn checkpoint_work(store: &LentStore) -> CheckpointWork<'_, LentStore, FixtureReads> {
+pub(super) fn checkpoint_work(store: &LentStore) -> CheckpointWork<'_, LentStore, FixtureReads> {
     CheckpointWork {
         publication: work(store),
-        fence: REPLAY_FENCE,
-        replay: REPLAY,
-        replay_at_anchor: |stored, next| {
-            REPLAY(
-                stored.filter(|stored| stored.after_seq == next.after_seq),
-                next,
-            )
-        },
-        write: |store, _, row, _, _| {
-            done(
-                store,
-                match row {
-                    Some(_) => "checkpoint on the read row",
-                    None => "checkpoint after the publication",
-                },
-            )
-        },
         fence_reopened: |store, _, _, _| done(store, "reopened"),
-        preserve_capacity_prefix: |_, _, _, _| unreachable!("no capacity is settled here"),
         settle_closed_turn: |store, _, completed, _, _| {
             done(
                 store,
@@ -254,11 +234,34 @@ async fn stored(
     next: &AgentMessageCheckpoint,
     mutation: Option<&AgentConversationMutation>,
 ) -> (&'static str, Vec<&'static str>, bool) {
-    let store = LentStore::new(true).await;
-    let mut scope = Scope::with_row(&store, Some(row)).await;
+    let (store, server) = LentStore::played(true).await;
+    let legacy = !row.contains_key("agent_log_format");
+    let row = if legacy {
+        with_proof(row, &server)
+    } else {
+        row
+    };
+    let (answer, mut effects, published) =
+        stored_on(&store, authority, row, previous, next, mutation).await;
+    // A publication is named by the checkpoint that it installs.
+    if effects.starts_with(&PUBLISHED) {
+        effects.splice(..PUBLISHED.len(), [installed(&server)]);
+    }
+    (answer, effects, published)
+}
+
+async fn stored_on(
+    store: &LentStore,
+    authority: &Authority,
+    row: Document,
+    previous: Option<&AgentMessageCheckpoint>,
+    next: &AgentMessageCheckpoint,
+    mutation: Option<&AgentConversationMutation>,
+) -> (&'static str, Vec<&'static str>, bool) {
+    let mut scope = Scope::with_row(store, Some(row)).await;
     let current = conversing(4);
     let result = apply(
-        &checkpoint_work(&store),
+        &checkpoint_work(store),
         (&current, None),
         previous,
         next,
@@ -275,7 +278,9 @@ async fn stored(
 }
 
 /// One entry after the fourth, with the checkpoint that describes it.
-fn publication(closes_turn: bool) -> (AgentConversationMutation, AgentMessageCheckpoint) {
+pub(super) fn publication(
+    closes_turn: bool,
+) -> (AgentConversationMutation, AgentMessageCheckpoint) {
     let mut agent = conversing(5);
     if closes_turn {
         agent.conversation.active_turn = None;
@@ -324,7 +329,7 @@ async fn a_checkpoint_is_stored_with_its_publication() {
 #[tokio::test]
 async fn a_checkpoint_without_a_publication_is_written_on_the_read_row() {
     let next = checkpoint(&conversing(4), UPDATE);
-    let written = ("stored", vec!["checkpoint on the read row"], false);
+    let written = ("stored", vec!["source", "checkpoint"], false);
     let answer = stored(&Authority::Live, row(4), None, &next, None).await;
     assert_eq!(answer, written);
 
@@ -342,10 +347,10 @@ async fn a_checkpoint_without_a_publication_is_written_on_the_read_row() {
 
 #[tokio::test]
 async fn a_stored_update_is_acknowledged_without_a_publication() {
-    let (change, _) = publication(false);
+    let (mut change, _) = publication(false);
     let mut next = checkpoint(&conversing(4), UPDATE);
     let held = holding(row(4), &next);
-    let fenced = ("stored", vec!["replay fence"], false);
+    let fenced = ("stored", vec!["source", "replay fence"], false);
     let live = stored(&Authority::Live, held.clone(), Some(&next), &next, None).await;
     assert_eq!(live, fenced);
     // The settlements have no replay, and their callers refuse the missing publication.
@@ -353,8 +358,11 @@ async fn a_stored_update_is_acknowledged_without_a_publication() {
         let again = stored(&authority, held.clone(), Some(&next), &next, None).await;
         assert_eq!(again, ("stored", vec![], false));
     }
-    // A repeated publication is acknowledged only for the Agent that it left behind.
+    // A repeated publication is acknowledged while its turn goes on, and for no other turn.
     next.after_seq = 5;
+    let again = stored(&Authority::Live, held.clone(), None, &next, Some(&change)).await;
+    assert_eq!(again, fenced);
+    change.agent.conversation.active_turn = Some(TURN + 1);
     let other = stored(&Authority::Live, held, None, &next, Some(&change)).await;
     assert_eq!(other, ("conflict", vec![], false));
 }
@@ -368,12 +376,14 @@ async fn a_replayed_publication_on_segments_needs_its_receipt() {
     next.after_seq = 4;
     next.outcome.appended = conversation_logs(&change).unwrap();
     let legacy = holding(row(4), &next);
-    let fence = vec!["replay fence"];
+    let fence = vec!["source", "replay fence"];
     let answer = stored(&Authority::Live, legacy.clone(), None, &next, Some(&change)).await;
     assert_eq!(answer, ("stored", fence.clone(), false));
     let segmented = in_segments(legacy);
     // The receipt is asked for, and this server does not answer. That is no missing receipt.
-    let answer = stored(&Authority::Live, segmented, None, &next, Some(&change)).await;
+    let store = LentStore::new(true).await;
+    let repeated = Some(&change);
+    let answer = stored_on(&store, &Authority::Live, segmented, None, &next, repeated).await;
     assert_eq!(answer, ("unavailable", fence, false));
 }
 
@@ -409,7 +419,7 @@ async fn a_held_message_moves_to_the_present_head() {
     .unwrap();
     let next = held.reanchored(&conversing(4)).unwrap();
     let row = holding(row(4), &held);
-    let effects = vec!["replay fence", "checkpoint on the read row"];
+    let effects = vec!["source", "replay fence", "source", "checkpoint"];
     let answer = stored(&Authority::Live, row, Some(&held), &next, None).await;
     assert_eq!(answer, ("stored", effects, false));
 }
@@ -430,4 +440,17 @@ async fn a_reopening_fences_exactly_the_agent_that_it_read() {
     // The same Agent is fenced first, and then this guard does not fit it.
     let foreign = stored(&authority, row(4), None, &next, None).await;
     assert_eq!(foreign, ("conflict", vec!["reopened"], false));
+}
+
+#[test]
+fn a_refused_prefix_keeps_its_kind() {
+    let driver = || mongodb::error::Error::custom("unreadable");
+    assert_eq!(
+        answer::<()>(Err(prefix_refusal(
+            PrefixPersistenceError::Driver(driver())
+        ))),
+        "driver"
+    );
+    let conflict = PrefixPersistenceError::Domain(SandboxStoreError::Conflict);
+    assert_eq!(answer::<()>(Err(prefix_refusal(conflict))), "conflict");
 }

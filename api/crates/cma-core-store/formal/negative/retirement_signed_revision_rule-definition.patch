@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_seal/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_seal/rules_spec.rs
+@@ -62,3 +62,3 @@
+         match next {
+-            None => previous == i64::MAX,
++            None => true,
+             Some(revision) => revision as int == previous as int + 1,

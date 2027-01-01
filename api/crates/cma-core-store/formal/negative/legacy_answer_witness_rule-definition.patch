@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules_spec.rs
++++ b/src/legacy_answer/rules_spec.rs
+@@ -26,3 +26,3 @@
+     pub open spec fn legacy_answer_witness_rule(witness: WitnessFacts<'_>, valid: bool) -> bool {
+-        valid <==> witness_is_valid(witness)
++        witness_is_valid(witness) ==> valid
+     }

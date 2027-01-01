@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/original_rules_spec.rs
++++ b/src/retirement_archive/original_rules_spec.rs
+@@ -27,3 +27,3 @@
+ pub open spec fn archive_source_owned_rule(stored: Option<&str>, sandbox: &str, same_owner: bool, owned: bool) -> bool {
+-    owned == (stored is Some && stored->0@ == sandbox@ && same_owner)
++    owned == (stored is Some && stored->0@ == sandbox@)
+ }

@@ -1,0 +1,7 @@
+--- a/src/conversation_admission/rules.rs
++++ b/src/conversation_admission/rules.rs
+@@ -73,3 +73,3 @@
+         WriterProof::Execution
+-    } else if claimed && !trigger {
++    } else if claimed && trigger {
+         WriterProof::Policy

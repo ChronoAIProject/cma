@@ -1,0 +1,7 @@
+--- a/src/checkpoint_publication/rules_spec.rs
++++ b/src/checkpoint_publication/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn checkpoint_schema_rule(version: i64, known: bool) -> bool {
+-    known == (version == 1)
++    known ==> 0 < version
+ }

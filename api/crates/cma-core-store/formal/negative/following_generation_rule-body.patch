@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_admission_rules.rs
++++ b/src/sandbox_transactions/retained_admission_rules.rs
+@@ -194,5 +194,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(next => ensures following_generation_rule(used, high_water, next)))]
+ pub fn following_generation(used: u64, high_water: u64) -> Option<u64> {
+-    let highest = if used > high_water { used } else { high_water };
++    let highest = if used > high_water { high_water } else { used };
+     highest.checked_add(1)
+ }

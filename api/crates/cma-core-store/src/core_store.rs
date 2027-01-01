@@ -16,6 +16,11 @@ impl CoreStore {
         Self { database }
     }
 
+    // formal: no decision — Borrow the retained database handle.
+    pub(crate) fn database(&self) -> &Database {
+        &self.database
+    }
+
     // formal: no decision — Construct the existing majority handle for operation claims.
     pub(crate) fn operation_rows(&self) -> Collection<crate::operation_claims::OperationDoc> {
         cma_kit_mongo::majority_collection(&self.database, crate::operation_claims::OPERATIONS)
@@ -55,6 +60,21 @@ impl CoreStore {
     // formal: no decision — Construct the existing majority handle for owned Sandbox rows.
     pub(crate) fn sandboxes(&self) -> Collection<Document> {
         cma_kit_mongo::majority_collection(&self.database, SANDBOXES)
+    }
+
+    // formal: no decision — Construct the existing majority handle for the access policy rows.
+    pub(crate) fn resource_policy_rows(&self) -> Collection<Document> {
+        cma_kit_mongo::majority_collection(&self.database, "resource_policies")
+    }
+
+    // formal: no decision — Construct the existing majority handle for the owner admission rows.
+    pub(crate) fn sandbox_admissions(&self) -> Collection<Document> {
+        cma_kit_mongo::majority_collection(&self.database, "sandbox_admissions")
+    }
+
+    // formal: no decision — Construct the existing majority handle for owned Workspace rows.
+    pub(crate) fn workspaces(&self) -> Collection<Document> {
+        cma_kit_mongo::majority_collection(&self.database, WORKSPACES)
     }
 
     // formal: no decision — Construct the existing majority handle for owned Sandbox session rows.
@@ -102,6 +122,12 @@ impl CoreStore {
         cma_kit_mongo::majority_collection(&self.database, crate::message_feedback::COLLECTION)
     }
 
+    // formal: no decision — Construct the existing default handle for credential issuance rows.
+    pub(crate) fn credential_issuance_documents(&self) -> Collection<Document> {
+        self.database
+            .collection(crate::credential_issuance::COLLECTION)
+    }
+
     // formal: no decision — Construct the existing majority handle for suggestion rows.
     pub(crate) fn suggestion_rows(&self) -> Collection<Document> {
         cma_kit_mongo::majority_collection(&self.database, crate::suggestions::COLLECTION)
@@ -112,6 +138,7 @@ impl CoreStore {
 pub const AGENTS: &str = "agents";
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const SANDBOXES: &str = "sandboxes";
+pub const WORKSPACES: &str = "workspaces";
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const SANDBOX_SESSIONS: &str = "sandbox_sessions";
 #[cfg_attr(verus_keep_ghost, verus_verify)]

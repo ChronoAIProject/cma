@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/revive_publication/rules_spec.rs
++++ b/src/sandbox_transactions/revive_publication/rules_spec.rs
+@@ -31,5 +31,5 @@
+ #[verifier::prophetic]
+ pub open spec fn pinned_image_rule<F: FnOnce(&str) -> bool>(image: Option<&str>, immutable: F, pinned: Option<&str>) -> bool {
+-    &&& pinned is Some <==> image is Some && immutable.ensures((image->0,), true)
++    &&& pinned is Some ==> image is Some
+     &&& pinned is Some ==> pinned == image
+ }

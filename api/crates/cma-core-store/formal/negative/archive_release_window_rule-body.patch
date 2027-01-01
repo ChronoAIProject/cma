@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/original_rules.rs
++++ b/src/retirement_archive/original_rules.rs
+@@ -119,3 +119,3 @@
+         from: qualified,
+-        open: "$lt",
++        open: "$lte",
+         until: expires,

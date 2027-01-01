@@ -125,7 +125,7 @@ async fn tx_claim_guard_replay_and_adoption_preserve_exact_i64_active_claims() {
         .unwrap();
     assert_eq!(
         draining,
-        cma_am_mongo_primitives::guarded::TransitionOutcome::Applied
+        cma_core_store::guarded::TransitionOutcome::Applied
     );
     let err = store
         .tx_transition_pool_status(&PoolStatusTransitionInput {

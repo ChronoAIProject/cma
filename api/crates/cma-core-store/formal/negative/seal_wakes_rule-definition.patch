@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/aggregate_commit/rules_spec.rs
++++ b/src/sandbox_transactions/aggregate_commit/rules_spec.rs
+@@ -76,5 +76,5 @@
+ 
+ pub open spec fn seal_wakes_rule(seal: Option<SealAnswer<'_>>, wakes: bool) -> bool {
+-    wakes <==> seal is Some && seal->0 is Sealed
++    wakes ==> seal is Some && seal->0 is Sealed
+ }
+ 

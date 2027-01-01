@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_claim_rules_spec.rs
++++ b/src/sandbox_transactions/operation_claim_rules_spec.rs
+@@ -72,5 +72,5 @@
+         PreemptionOutcome::Applied { fence: written } => {
+             &&& written == fence ==> result == Ok::<Confirmed<T>, OtherFence>(Confirmed::Applied(successor))
+-            &&& written != fence ==> result is Err
++            &&& written < fence ==> result is Err
+         },
+         PreemptionOutcome::StaleFence => result == Ok::<Confirmed<T>, OtherFence>(Confirmed::StaleFence),

@@ -1,0 +1,7 @@
+--- a/src/checkpoint_replay_authority/rules_spec.rs
++++ b/src/checkpoint_replay_authority/rules_spec.rs
+@@ -2,3 +2,3 @@
+     pub open spec fn record_of_update_rule(recorded: Option<&str>, update: &str, found: bool) -> bool {
+-        found == (recorded is Some && recorded->0@ == update@)
++        found ==> recorded is Some
+     }

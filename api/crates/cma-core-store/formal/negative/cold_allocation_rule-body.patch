@@ -1,0 +1,9 @@
+--- a/src/create_progress/cold_allocation_rules.rs
++++ b/src/create_progress/cold_allocation_rules.rs
+@@ -91,5 +91,5 @@
+         StoredMarker::Missing => Ok(ColdAllocation::Undispatched),
+         StoredMarker::Document(marker) => {
+-            if same(marker, plain) || same(marker, journaled) {
++            if same(marker, plain) {
+                 Ok(ColdAllocation::Recorded)
+             } else {

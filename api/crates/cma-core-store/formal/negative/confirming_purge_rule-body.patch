@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/repository_failure/rules.rs
++++ b/src/sandbox_transactions/repository_failure/rules.rs
+@@ -583,5 +583,5 @@
+ pub fn confirming_purge<'a>(answer: SealAnswer<'a>) -> Option<&'a str> {
+     match answer {
+-        SealAnswer::Retired(purge_after) => Some(purge_after),
++        SealAnswer::Retired(_) => None,
+         SealAnswer::Sealed | SealAnswer::Replayed => None,
+     }

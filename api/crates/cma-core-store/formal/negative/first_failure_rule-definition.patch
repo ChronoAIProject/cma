@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_terminal_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_terminal_rules_spec.rs
+@@ -71,5 +71,5 @@
+ pub open spec fn first_failure_rule<F>(recorded: Option<F>, named: F, failure: F) -> bool {
+     failure == match recorded {
+-        Some(recorded) => recorded,
++        Some(recorded) => named,
+         None => named,
+     }

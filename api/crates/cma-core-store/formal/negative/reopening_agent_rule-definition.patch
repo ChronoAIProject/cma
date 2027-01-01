@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_publication_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_publication_rules_spec.rs
+@@ -39,5 +39,5 @@
+ 
+ pub open spec fn reopening_agent_rule(agent: (&str, &str), sandbox: (&str, &str), status: AgentStatus, reopens: bool) -> bool {
+-    reopens <==> agent.0@ == sandbox.0@ && agent.1@ == sandbox.1@ && status is Paused
++    reopens <==> agent.0@ == sandbox.0@ && (agent.1@ == sandbox.1@ || status is Paused)
+ }
+ 

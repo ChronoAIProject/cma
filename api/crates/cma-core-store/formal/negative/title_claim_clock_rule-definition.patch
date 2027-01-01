@@ -1,0 +1,7 @@
+--- a/src/agent_titles/claims/rules_spec.rs
++++ b/src/agent_titles/claims/rules_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn title_claim_clock_rule(custody: bool, effect: Effect, server: bool) -> bool {
+-    server <==> (effect is Legacy ==> custody)
++    server ==> (effect is Legacy ==> custody)
+ }

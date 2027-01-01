@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules.rs
++++ b/src/legacy_answer/rules.rs
+@@ -506,3 +506,3 @@
+     );
+-    if has_text {
++    if !has_text {
+         Some(content)

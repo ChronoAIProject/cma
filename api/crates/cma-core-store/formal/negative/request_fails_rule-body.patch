@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/image_update_terminal_rules.rs
++++ b/src/sandbox_transactions/image_update_terminal_rules.rs
+@@ -179,5 +179,4 @@
+             request.target == target
+                 && request.started.is_some()
+-                && request.completed.is_none()
+                 && request.failed.is_none()
+         }

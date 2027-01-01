@@ -1,6 +1,6 @@
 --- a/src/preference.rs
 +++ b/src/preference.rs
-@@ -112,3 +112,3 @@
+@@ -152,3 +152,3 @@
      if byte.is_ascii_uppercase() {
 -        byte + 32
 +        byte

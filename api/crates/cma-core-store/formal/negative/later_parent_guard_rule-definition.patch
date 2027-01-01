@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_finish/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_finish/rules_spec.rs
+@@ -50,3 +50,3 @@
+             &&& events >= 0
+-            &&& guard.fence == Some(fence) && guard.status is Retiring
++            &&& guard.status is Retiring
+             &&& guard.last_event == LastEvent::Between { least: 0, most: (i64::MAX - events) as i64 }

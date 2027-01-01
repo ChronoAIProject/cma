@@ -1,0 +1,7 @@
+--- a/src/checkpoint_objects/model_rules.rs
++++ b/src/checkpoint_objects/model_rules.rs
+@@ -117,3 +117,3 @@
+ pub fn checkpoint_archive_manifest_identity_valid(version: i64, sandbox: &[u8], id: &[u8]) -> bool {
+-    version == crate::DOCUMENT_SCHEMA_VERSION
++    version <= crate::DOCUMENT_SCHEMA_VERSION
+         && checkpoint_archive_sandbox_id_valid(sandbox)

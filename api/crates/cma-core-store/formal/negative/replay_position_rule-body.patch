@@ -1,0 +1,7 @@
+--- a/src/checkpoint_replay_authority/rules.rs
++++ b/src/checkpoint_replay_authority/rules.rs
+@@ -108,3 +108,3 @@
+ pub fn replay_position_holds(at: ReplayPosition) -> bool {
+-    if !at.stored && !matches!(at.repaired, Some(true)) {
++    if !at.stored && at.repaired.is_none() {
+         return false;

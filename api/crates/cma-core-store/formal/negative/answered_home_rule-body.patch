@@ -1,0 +1,9 @@
+--- a/src/create_progress/rules.rs
++++ b/src/create_progress/rules.rs
+@@ -205,5 +205,5 @@
+     same: impl FnOnce(H, H) -> bool,
+ ) -> bool {
+-    accepted && same(answered, home)
++    accepted || same(answered, home)
+ }
+ 

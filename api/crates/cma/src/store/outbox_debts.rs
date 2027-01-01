@@ -1,7 +1,11 @@
 //! Transaction-local persistence for lifecycle compensation debts.
 
-use cma_am_mongo_primitives::guarded::{
+pub(crate) use cma_core_store::create_rollback::create_terminal::OwnerSlotReleaseOrigin;
+use cma_core_store::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError, TransitionOutcome,
+};
+pub(crate) use cma_core_store::sandbox_transactions::retirement_finish::{
+    DebtRef, ExpectedDebtGroup, ExpectedDebtGroups, RetirementNoEffectProof,
 };
 use cma_service_migrations::{
     atomic_lifecycle::OUTBOX_DEBTS,
@@ -84,50 +88,6 @@ pub(crate) enum InsertOutcome {
 pub(crate) enum GuardOutcome {
     Applied(OutboxStatus),
     Existing(OutboxStatus),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct DebtRef {
-    pub key: String,
-    pub kind: CompensationDebtKind,
-    pub origin_fence: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "disposition", rename_all = "snake_case", deny_unknown_fields)]
-pub(crate) enum ExpectedDebtGroup {
-    Debts { debts: Vec<DebtRef> },
-    NoEffect { evidence_id: String },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ExpectedDebtGroups {
-    pub credential: ExpectedDebtGroup,
-    pub channel: ExpectedDebtGroup,
-    pub home: ExpectedDebtGroup,
-}
-
-/// Written with the first slot release and retained across later operations.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct OwnerSlotReleaseOrigin {
-    pub op_id: Option<String>,
-    pub op_fence: u64,
-}
-
-/// The Sandbox retirement seal transaction stores this proof after inventory
-/// finds that the group has no owned targets.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct RetirementNoEffectProof {
-    pub evidence_id: String,
-    pub kind: CompensationDebtKind,
-    pub owner_id: SubjectId,
-    pub sandbox_id: SandboxId,
-    pub op_id: String,
-    pub origin_fence: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -473,8 +433,7 @@ use identity::{digest, nonempty};
 pub(crate) use identity::{DebtResource, GuardRef, Origin, PreparedMintIdentity};
 pub(crate) use pool_claim_diagnostic::PoolClaimDiagnostic;
 pub(crate) use pool_claim_guard::{
-    PoolClaimCleanupPayload, PoolClaimSettlement, RollbackClaimGuardState,
-    POOL_CLAIM_ADOPTED_EVIDENCE,
+    pre_upgrade_cleanup, PoolClaimCleanupPayload, PoolClaimSettlement, POOL_CLAIM_ADOPTED_EVIDENCE,
 };
 pub(crate) use prepared_home::{prepared_home_from_doc, prepared_home_release_intent};
 pub(super) use stored_identity::verify_stored_identity;

@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_admission/rules.rs
++++ b/src/sandbox_transactions/retirement_admission/rules.rs
+@@ -74,3 +74,3 @@
+         Some(FenceCheck::Current) => ReplayHold::Held,
+-        Some(FenceCheck::StaleFence | FenceCheck::Superseded) => ReplayHold::Conflict,
++        Some(FenceCheck::StaleFence | FenceCheck::Superseded) => ReplayHold::Held,
+     }

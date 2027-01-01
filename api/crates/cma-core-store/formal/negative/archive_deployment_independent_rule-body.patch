@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/catalog_rules.rs
++++ b/src/retirement_archive/catalog_rules.rs
+@@ -175,3 +175,3 @@
+     while index < policies.len() {
+-        if !matches!(policies[index], Some(Policy::Independent)) {
++        if policies[index].is_none() {
+             return false;

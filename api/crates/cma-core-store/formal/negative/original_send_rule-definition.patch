@@ -1,0 +1,9 @@
+--- a/src/create_rollback/home_dispatch_rules_spec.rs
++++ b/src/create_rollback/home_dispatch_rules_spec.rs
+@@ -72,5 +72,5 @@
+             same.ensures((sent, single), false) || same.ensures((sender, single), false)
+         },
+-        _ => !retained,
++        _ => true,
+     }
+ }

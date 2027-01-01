@@ -1,6 +1,6 @@
 --- a/src/create_rollback/create_allocation_dispatch/rules_spec.rs
 +++ b/src/create_rollback/create_allocation_dispatch/rules_spec.rs
-@@ -231,3 +231,2 @@
+@@ -246,3 +246,2 @@
          &&& runtime.is_some() <==> current_key@ == request_key@
 -        &&& runtime is Some ==> runtime->0 == original
      }

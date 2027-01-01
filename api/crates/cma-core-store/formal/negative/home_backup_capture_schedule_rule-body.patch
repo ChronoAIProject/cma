@@ -1,0 +1,7 @@
+--- a/src/home_backups/capture_rules.rs
++++ b/src/home_backups/capture_rules.rs
+@@ -212,3 +212,3 @@
+         && matches!(schedule.state, HomeBackupScheduleState::Active)
+-        && schedule.next_fence == claimed.next_fence
++        && schedule.next_fence >= claimed.next_fence
+ }

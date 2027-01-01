@@ -1,0 +1,9 @@
+--- a/src/create_progress/cold_allocation_rules.rs
++++ b/src/create_progress/cold_allocation_rules.rs
+@@ -116,5 +116,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(absent => ensures claim_absent_rule(lease_exists, debt_exists, absent)))]
+ pub fn claim_is_absent(lease_exists: bool, debt_exists: Option<bool>) -> bool {
+-    !lease_exists && matches!(debt_exists, Some(false))
++    matches!(debt_exists, Some(false))
+ }
+ 

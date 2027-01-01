@@ -1,0 +1,7 @@
+--- a/src/checkpoint_publication/rules_spec.rs
++++ b/src/checkpoint_publication/rules_spec.rs
+@@ -43,3 +43,3 @@
+     let older = previous is Some && previous->0@ == held@;
+-    evicted == (!newest && !older)
++    (!newest && !older) ==> evicted
+ }

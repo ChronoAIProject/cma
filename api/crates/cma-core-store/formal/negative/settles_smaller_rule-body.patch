@@ -1,0 +1,7 @@
+--- a/src/conversation_commit/rules.rs
++++ b/src/conversation_commit/rules.rs
+@@ -139,3 +139,3 @@
+ pub fn settles_smaller(end: SettlementEnd) -> bool {
+-    matches!(end, SettlementEnd::Full)
++    !matches!(end, SettlementEnd::Stored)
+ }

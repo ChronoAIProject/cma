@@ -1,0 +1,11 @@
+--- a/src/owner_pause/stop_commit.rs
++++ b/src/owner_pause/stop_commit.rs
+@@ -145,6 +145,6 @@
+         | CreditInterruptBodyFailure::StaleClaim
+-        | CreditInterruptBodyFailure::NotAdmissible => CreditInterruptBodyError::Changed,
++        | CreditInterruptBodyFailure::NotAdmissible
++        | CreditInterruptBodyFailure::QueueFull => CreditInterruptBodyError::Changed,
+         CreditInterruptBodyFailure::Conflict
+         | CreditInterruptBodyFailure::ControlBusy
+-        | CreditInterruptBodyFailure::QueueFull
+         | CreditInterruptBodyFailure::Driver {

@@ -1,0 +1,7 @@
+--- a/src/agent_titles/effects/rules.rs
++++ b/src/agent_titles/effects/rules.rs
+@@ -54,3 +54,3 @@
+     own_claim
+-        && matches!(
++        || matches!(
+             request,

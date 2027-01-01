@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_publication_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_publication_rules_spec.rs
+@@ -34,5 +34,5 @@
+     match pause {
+         Some(_) => answer is Replayed,
+-        None => answer is StaleFence,
++        None => answer is Superseded,
+     }
+ }

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_terminal_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_terminal_rules_spec.rs
+@@ -87,5 +87,5 @@
+ 
+ pub open spec fn ended_phase_rule(rolled_back: bool, phase: OpExecPhase) -> bool {
+-    phase is FencingRollback <==> rolled_back
++    phase is FencingRollback <==> !rolled_back
+ }
+ 

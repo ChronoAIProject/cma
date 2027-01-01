@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/retirement_child_close/rules.rs
++++ b/src/sandbox_storage/retirement_child_close/rules.rs
+@@ -69,5 +69,5 @@
+         && sides_agree(child.status, same)
+         && sides_agree(child.revision, same);
+-    if !named || !equal {
++    if !named {
+         return RetiredChild::Disagrees;
+     }

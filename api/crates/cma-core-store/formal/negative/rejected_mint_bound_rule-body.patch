@@ -1,0 +1,6 @@
+--- a/src/credential_issuance/rejected_mint_rules.rs
++++ b/src/credential_issuance/rejected_mint_rules.rs
+@@ -32,3 +32,2 @@
+         && mint.sandboxes.0 == mint.sandboxes.1
+-        && mint.owners.0 == mint.owners.1
+         && mint.generations.0 == mint.generations.1

@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/removal_rules.rs
++++ b/src/retirement_archive/removal_rules.rs
+@@ -28,3 +28,3 @@
+     match now_ms {
+-        Some(now) => now >= deadline_ms,
++        Some(_) => true,
+         None => true,

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/revive_rollback/rules.rs
++++ b/src/sandbox_transactions/revive_rollback/rules.rs
+@@ -27,5 +27,5 @@
+     match issued {
+         Some(_) => Some(generation),
+-        None => None,
++        None => Some(generation),
+     }
+ }

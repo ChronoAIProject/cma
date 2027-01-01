@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/rejected_mint_rules_spec.rs
++++ b/src/credential_issuance/rejected_mint_rules_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn late_key_recorded_rule(matched: u64, recorded: bool) -> bool {
+-    recorded == (matched == 1)
++    recorded == (matched != 0)
+ }

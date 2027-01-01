@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/sandbox_save_rules_spec.rs
++++ b/src/sandbox_transactions/sandbox_save_rules_spec.rs
+@@ -15,5 +15,5 @@
+ 
+ pub open spec fn revision_follows_rule(expected: u64, saved: u64, follows: bool) -> bool {
+-    follows <==> saved as int == expected as int + 1
++    follows ==> saved as int == expected as int + 1
+ }
+ 

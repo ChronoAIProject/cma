@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_terminal_rules.rs
++++ b/src/sandbox_transactions/image_update_terminal_rules.rs
+@@ -227,5 +227,5 @@
+     while index < now.len() && index < kept.len() {
+         if now[index] < kept[index] {
+-            return stored;
++            return observed;
+         }
+         if now[index] > kept[index] {

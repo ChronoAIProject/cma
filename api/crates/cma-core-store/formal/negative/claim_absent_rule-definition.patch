@@ -1,0 +1,9 @@
+--- a/src/create_progress/cold_allocation_rules_spec.rs
++++ b/src/create_progress/cold_allocation_rules_spec.rs
+@@ -76,5 +76,5 @@
+ 
+ pub open spec fn claim_absent_rule(lease_exists: bool, debt_exists: Option<bool>, absent: bool) -> bool {
+-    absent <==> !lease_exists && debt_exists == Some(false)
++    absent <==> debt_exists == Some(false)
+ }
+ 

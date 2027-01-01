@@ -1,0 +1,9 @@
+--- a/src/create_rollback/home_dispatch_rules.rs
++++ b/src/create_rollback/home_dispatch_rules.rs
+@@ -262,5 +262,5 @@
+ pub fn late_answer_plan(origin: i64) -> LateAnswerPlan {
+     LateAnswerPlan {
+-        origin,
++        origin: if origin < i64::MAX { origin + 1 } else { origin },
+         failed_terminal: "$eq",
+         failed: "$eq",

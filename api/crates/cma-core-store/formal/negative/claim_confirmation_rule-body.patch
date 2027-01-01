@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_entry/rules.rs
++++ b/src/sandbox_transactions/retirement_entry/rules.rs
+@@ -82,3 +82,3 @@
+         Some(true) => ClaimConfirmation::Keep,
+-        Some(false) => ClaimConfirmation::Unconfirmed,
++        Some(false) => ClaimConfirmation::Keep,
+     }

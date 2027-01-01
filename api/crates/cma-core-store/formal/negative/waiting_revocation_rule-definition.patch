@@ -1,0 +1,7 @@
+--- a/src/credential_custody/rules_spec.rs
++++ b/src/credential_custody/rules_spec.rs
+@@ -11,3 +11,3 @@
+     &&& result is Unsupported <==> !complete
+-    &&& result is Usable <==> complete && row.ids.0@ == row.ids.1@
++    &&& result is Usable <==> complete
+ }

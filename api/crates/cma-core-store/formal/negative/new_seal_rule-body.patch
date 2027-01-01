@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/repository_failure/rules.rs
++++ b/src/sandbox_transactions/repository_failure/rules.rs
+@@ -570,5 +570,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(new => ensures new_seal_rule(answer, new)))]
+ pub fn seal_is_new(answer: SealAnswer<'_>) -> bool {
+-    matches!(answer, SealAnswer::Sealed)
++    matches!(answer, SealAnswer::Sealed | SealAnswer::Replayed)
+ }
+ 

@@ -1,0 +1,7 @@
+--- a/src/owner_pause_spec.rs
++++ b/src/owner_pause_spec.rs
+@@ -43,2 +43,4 @@
+             && phase.is_some() && resume_pause))
++        || (result && matches!(status, SandboxStatus::Pausing)
++            && matches!(phase, Some(OpExecPhase::FencingRollback)) && has_runtime)
+ }

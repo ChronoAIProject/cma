@@ -264,7 +264,7 @@ async fn application_modes_count_command_attempts_independently_of_checkouts() {
         drain(&counts).await;
         *counts.lock().unwrap() = Counts::default();
 
-        let (_, attempts) = crate::telemetry::agent_output::count_commands(async {
+        let (_, attempts) = cma_core_store::agent_output_telemetry::count_commands(async {
             let agents = db.collection::<Document>("agents");
             let rows: Vec<Document> = agents
                 .find(doc! {})

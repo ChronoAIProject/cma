@@ -1,12 +1,13 @@
 use super::retained_decisions::agent;
 use cma_core_store::agent_log_segments::{
-    evidence::EvidenceRecord,
+    evidence::{Evidence, EvidenceRecord},
     projection_output::{call_id, document, fold, tool_key},
     Head, MIGRATION, READER,
 };
 use layer2_core::ids::AgentId;
 use layer2_core::sandbox::{
     agent_output_index::{AgentOutputTool, AgentToolOutputState, AgentTurnOutputIndex},
+    store::SandboxStoreError,
     AgentLogEntry, AgentLogKind,
 };
 use mongodb::bson::{self, Bson, Document};
@@ -98,6 +99,7 @@ fn output_rows_follow_one_turn_and_refuse_another_record() {
     assert_eq!(rows[1].get_i64("turn_sequence").unwrap(), 2);
     assert_eq!(rows[1].get_i64("change_ordinal").unwrap(), 0);
     assert_eq!(rows[2].get_str("entity_key").unwrap(), tool_key(2, "call"));
+    assert_output_document_budget(&rows[1]);
     let tool: AgentToolOutputState = bson::deserialize_from_document(
         rows[2]
             .get_document("record")
@@ -149,4 +151,37 @@ fn output_rows_follow_one_turn_and_refuse_another_record() {
         consumed_by: None,
     };
     assert!(document(&head(4), message).is_err(), "no output record");
+}
+
+fn assert_output_document_budget(row: &Document) {
+    const LIMIT: usize = 256 * 1024;
+    let evidence: Evidence = bson::deserialize_from_document(row.clone()).unwrap();
+    let EvidenceRecord::OutputChange { mut change } = evidence.record else {
+        panic!("expected a tool change");
+    };
+    let size = bson::serialize_to_vec(row).unwrap().len();
+    // The call ID appears once in a change's payload and does not enter its key.
+    change
+        .tool
+        .as_mut()
+        .unwrap()
+        .call_id
+        .push_str(&"x".repeat(LIMIT - size));
+    let at_limit = document(
+        &head(3),
+        EvidenceRecord::OutputChange {
+            change: change.clone(),
+        },
+    )
+    .unwrap();
+    assert_eq!(bson::serialize_to_vec(&at_limit).unwrap().len(), LIMIT);
+
+    change.tool.as_mut().unwrap().call_id.push('x');
+    let over_limit = document(&head(3), EvidenceRecord::OutputChange { change });
+    assert_eq!(
+        over_limit,
+        Err(SandboxStoreError::Unavailable(
+            "Agent output evidence exceeds its record budget".into(),
+        )),
+    );
 }

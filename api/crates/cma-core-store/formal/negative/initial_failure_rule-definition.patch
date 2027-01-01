@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/repository_failure/rules_spec.rs
++++ b/src/sandbox_transactions/repository_failure/rules_spec.rs
+@@ -40,5 +40,5 @@
+     initial <==> {
+         &&& failed.before is Preparing && failed.after is Failed
+-        &&& names_repository(failed.class) && !(failed.source is Other)
++        &&& !(failed.source is Other)
+         &&& failed.is_initial && !failed.was_ready
+         &&& failed.profile_slot == Some(0u16)

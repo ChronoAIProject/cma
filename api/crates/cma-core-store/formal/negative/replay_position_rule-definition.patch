@@ -1,0 +1,7 @@
+--- a/src/checkpoint_replay_authority/rules_spec.rs
++++ b/src/checkpoint_replay_authority/rules_spec.rs
+@@ -30,3 +30,3 @@
+         let turn = if at.closes_turn { at.after == at.last } else { !at.timeout_blocks };
+-        holds == (stands && turn)
++        holds ==> stands
+     }

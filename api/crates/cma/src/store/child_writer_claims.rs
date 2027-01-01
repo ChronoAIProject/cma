@@ -2,9 +2,8 @@
 
 use cma_core_store::agent_log_segments::{Head, TransactionLogError};
 use cma_core_store::child_writer_claims::{
-    self, ClaimError, ClaimHolds, ClaimLog, ClaimOwner, ClaimReaders, OpenFailure, WriterClaim,
+    self, ClaimError, ClaimHolds, ClaimLog, ClaimOwner, ClaimReaders, WriterClaim,
 };
-use cma_core_store::transaction_terminal::guarded::{AdmittedTransaction, GuardedSession};
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::store::{AgentWorkClaimError, SandboxStoreError};
 use layer2_core::sandbox::{Agent, Sandbox};
@@ -14,7 +13,6 @@ use mongodb::ClientSession;
 
 use super::agent_failure_pacing::ownership;
 use super::agent_log_segments::{active_proof, ordinary};
-use super::agent_ownership::admission::{store_deadline, AdmittedOpenError};
 use super::agent_ownership::{FenceError, ObservedFenceError};
 use super::agent_worker_transaction::pending_adoption::witness;
 use super::sandbox_mongo::{wait_for_reconciliation, MongoSandboxStore};
@@ -40,7 +38,7 @@ pub(super) async fn persist_observed(
         store,
         owner: ClaimOwner {
             member: store.admitted_owner_member(&agent.id),
-            open,
+            admission: store.member_write_admission(),
             fence,
             fields: MongoSandboxStore::agent_work_owner_fields,
         },
@@ -85,22 +83,6 @@ pub(super) async fn persist_observed(
         claim,
     )
     .await
-}
-
-/// Open a session under the admission of the member, and keep a timeout apart.
-fn open<'a>(
-    store: &'a MongoSandboxStore,
-    member: Option<&'a str>,
-) -> BoxFuture<'a, Result<(GuardedSession, Option<AdmittedTransaction>), OpenFailure>> {
-    Box::pin(async move {
-        store
-            .open_admitted_session(member, store_deadline(), "child_writer_claim")
-            .await
-            .map_err(|error| match error {
-                AdmittedOpenError::Timeout => OpenFailure::Timeout,
-                AdmittedOpenError::Driver(error) => OpenFailure::Driver(error),
-            })
-    })
 }
 
 /// Fence the owner of the running work, and keep a failed read apart.

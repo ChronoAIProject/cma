@@ -3,7 +3,7 @@ use super::{document, model::Record, unavailable};
 use crate::sandbox::worker::native_create::{CreateStartup, PreparedCreateLineage};
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_transactions::ApplyError;
-use cma_am_mongo_primitives::guarded::GuardedWriteError;
+use cma_core_store::guarded::GuardedWriteError;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{AgentAdmission, AgentCreation};
 use layer2_core::sandbox::{

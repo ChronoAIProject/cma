@@ -1,0 +1,7 @@
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -154,3 +154,3 @@
+         if record.identity.actor != actor || record.identity.key != key {
+-            return Err(SendError::Corrupt);
++            return Ok(None);
+         }

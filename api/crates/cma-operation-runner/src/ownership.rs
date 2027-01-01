@@ -21,6 +21,14 @@ pub fn lease_span_exceeds_minimum(remaining_ns: u128, minimum_ns: u128) -> bool 
     remaining_ns > minimum_ns
 }
 
+// Rule — Express the exact difference between two sampled durations without truncating seconds or fractional nanoseconds.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures signed_duration_difference_ns_result(ahead, behind, result)))]
+pub fn signed_duration_difference_ns(ahead: (u64, u32), behind: (u64, u32)) -> i128 {
+    let ahead_ns = (ahead.0 as i128) * 1_000_000_000 + (ahead.1 as i128);
+    let behind_ns = (behind.0 as i128) * 1_000_000_000 + (behind.1 as i128);
+    ahead_ns - behind_ns
+}
+
 /// Identity carried by an admitted owner and by a renewed lease.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/revive_publication/rules.rs
++++ b/src/sandbox_transactions/revive_publication/rules.rs
+@@ -119,5 +119,5 @@
+     phase: OpExecPhase,
+ ) -> bool {
+-    matches!(resource, OperationResource::Sandbox)
++    !matches!(resource, OperationResource::Workspace(_))
+         && matches!(kind, MajorOpKind::ReviveSandbox)
+         && matches!(phase, OpExecPhase::Executing)

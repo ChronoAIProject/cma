@@ -1,4 +1,4 @@
-import { ApiError } from '@cma/client';
+import { ApiError, creditStopRecoveryPage } from '@cma/client';
 import { limitMessage, retryDeadline } from '../vocabulary/limits';
 import { AgentLifecycleCreateError } from '../api/client';
 import { createAccountMessages } from '../auth/createAccount';
@@ -14,7 +14,12 @@ export type LifecycleFailure =
   | { readonly kind: 'message'; readonly message: string }
   | { readonly kind: 'account' }
   | { readonly kind: 'account-unconfirmed' }
-  | { readonly kind: 'limit'; readonly message: string; readonly retryAt?: number }
+  | {
+      readonly kind: 'limit';
+      readonly message: string;
+      readonly retryAt?: number;
+      readonly creditRecoveryPage?: string;
+    }
   | { readonly kind: 'quota'; readonly limit: number; readonly live: number }
   | { readonly kind: 'unconfirmed' | 'status-unavailable'; readonly task: boolean };
 
@@ -37,7 +42,13 @@ export function lifecycleFailure(
     if (phase === 'submit') {
       const retryAt = retryDeadline(error.retryAfterMs);
       const message = limitMessage(error, retryAt);
-      if (message !== undefined) return { kind: 'limit', message, retryAt };
+      if (message !== undefined)
+        return {
+          kind: 'limit',
+          message,
+          retryAt,
+          creditRecoveryPage: creditStopRecoveryPage(error),
+        };
     }
     const message = error.message.trim();
     const noDetail =

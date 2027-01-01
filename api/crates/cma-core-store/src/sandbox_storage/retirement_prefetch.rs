@@ -6,7 +6,18 @@ use mongodb::bson::{doc, Bson, Document, RawDocument, RawDocumentBuf};
 
 use layer2_core::sandbox::store::SandboxStoreError;
 
+mod load;
 pub mod rules;
+#[doc(hidden)]
+pub use load::{
+    account_deletions_lookup, document_part, group_by_field, index_by_field, list_part, take_doc,
+    take_docs, take_first_doc,
+};
+pub use load::{
+    holds_migrated_debt, retirement_prefetch_pipeline, PrefetchedCommandSettlement,
+    PrefetchedSegmentedCapture, RetirePrefetch, RetirementPrefetchNames, RetirementPrefetchRequest,
+    SegmentedAgentPrefetch, PREFETCH_AGENT_LIMIT,
+};
 
 use rules::{
     missing_evidence_text, prefetch_agent_evidence, prefetch_agent_field, prefetch_batch_evidence,

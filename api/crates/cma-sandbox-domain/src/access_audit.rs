@@ -39,15 +39,27 @@ pub struct ResourceAuthorizationAudit {
     pub observations: Vec<ResourceAuthorityObservation>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("resource authorization data is inconsistent")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    error("resource authorization data is inconsistent")
+)]
 pub struct InvalidResourceAudit;
 
 impl ResourceAuthorizationAudit {
     /// Structural historical validation only. Time passing or membership loss
     /// must not invalidate accepted audit evidence or turn it into permission.
-    // formal: core — Use the typed authority and its requested capability for every observation before checking the list. | access_audit::observation_facts
+    // formal: core — Validate the complete stored audit using the owner constant converted from Duration to seconds. | access_audit::ResourceAuthorizationAudit::validate_retained
     pub fn validate(&self) -> Result<(), InvalidResourceAudit> {
+        self.validate_retained(MAX_MEMBERSHIP_AGE.as_secs())
+    }
+
+    /// Validate the recorded evidence against the membership evidence lifetime in whole seconds.
+    #[doc(hidden)]
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures audit_validation(self, max_age, result)))]
+    pub fn validate_retained(&self, max_age: u64) -> Result<(), InvalidResourceAudit> {
         let header = checks::Header {
             sandbox_present: !self.sandbox_id.as_str().is_empty(),
             created: cma_types::seconds_from_rfc3339(&self.sandbox_created_at),
@@ -58,16 +70,31 @@ impl ResourceAuthorizationAudit {
         if !checks::valid_header(header, MAX_ACTIVE_RESOURCE_SHARES) {
             return Err(InvalidResourceAudit);
         }
-        let observations: Vec<_> = self
-            .observations
-            .iter()
-            .map(|observation| observation_facts(observation, self.capability))
-            .collect();
-        if !checks::valid_observations(
-            &observations,
-            self.policy_revision,
-            MAX_MEMBERSHIP_AGE.as_secs(),
-        ) {
+        let mut observations = Vec::with_capacity(self.observations.len());
+        let mut index = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                index <= self.observations.len(),
+                observations@.len() == index,
+                audit_has_header(self),
+                forall |i: int| 0 <= i < index ==> #[trigger] audit_observation_facts(
+                    &self.observations@[i], self.capability, observations@[i],
+                ),
+            decreases self.observations.len() - index,
+        ))]
+        while index < self.observations.len() {
+            observations.push(observation_facts(
+                &self.observations[index],
+                self.capability,
+            ));
+            index += 1;
+        }
+        let valid = checks::valid_observations(&observations, self.policy_revision, max_age);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            audit_projected_answer(self, observations@, max_age, valid);
+        }
+        if !valid {
             return Err(InvalidResourceAudit);
         }
         Ok(())

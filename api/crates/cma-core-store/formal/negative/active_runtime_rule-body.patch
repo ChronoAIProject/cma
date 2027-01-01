@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_terminal_rules.rs
++++ b/src/sandbox_transactions/image_update_terminal_rules.rs
+@@ -126,5 +126,5 @@
+     let booted = match runtime.boot {
+         Some(boot) => boot == receiver.boot_id,
+-        None => false,
++        None => true,
+     };
+     runtime.image == image

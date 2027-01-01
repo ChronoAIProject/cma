@@ -1,0 +1,9 @@
+--- a/src/create_progress/rules_spec.rs
++++ b/src/create_progress/rules_spec.rs
+@@ -91,5 +91,5 @@
+ ) -> bool {
+     if unpublished {
+-        holds_lease.ensures((), true) && untouched_start(agent)
++        holds_lease.ensures((), true)
+     } else {
+         holds_lease.ensures((), false) || !untouched_start(agent)

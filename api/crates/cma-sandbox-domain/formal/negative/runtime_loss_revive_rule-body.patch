@@ -1,0 +1,9 @@
+--- a/src/sandbox_operation.rs
++++ b/src/sandbox_operation.rs
+@@ -42,5 +42,5 @@
+ ) -> bool {
+     match (kind, named) {
+-        (MajorOpKind::ReviveSandbox, Some(named)) if named <= revision => canonical(named),
++        (_, Some(named)) if named <= revision => canonical(named),
+         _ => false,
+     }

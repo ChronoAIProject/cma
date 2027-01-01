@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_admission/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_admission/rules_spec.rs
+@@ -30,3 +30,3 @@
+ pub open spec fn replay_answer_rule(status: SandboxStatus, sealed: bool, answer: ReplayAnswer) -> bool {
+-    &&& (answer is CompleteAdmission) == (status is Retiring && !sealed)
++    &&& (answer is CompleteAdmission) ==> (status is Retiring)
+     &&& (answer is Retired) == (status is Retired)

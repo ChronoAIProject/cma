@@ -1,6 +1,6 @@
 --- a/src/create_rollback/create_allocation_dispatch/rules_spec.rs
 +++ b/src/create_rollback/create_allocation_dispatch/rules_spec.rs
-@@ -49,3 +49,3 @@
+@@ -66,3 +66,3 @@
          &&& marker.version matches Some(version)
 -        &&& version.field@ == "provider_post_version"@ && version.value == 1
 +        &&& version.field@ == "provider_post_version"@

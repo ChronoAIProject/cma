@@ -74,7 +74,9 @@ mod agent_operation_service;
 mod agent_operation_settlement;
 mod agent_read_types;
 mod agent_reply_preview;
-pub use agent_failure_projection::{public_agent_turn_failure, sanitize_agent_transcript};
+pub use agent_failure_projection::{
+    public_agent_turn_failure, sanitize_agent_transcript, INSUFFICIENT_CREDIT_DETAIL,
+};
 pub use agent_reply_preview::{normalize_reply_preview, AgentReplyPreview, AssistantReplyPreview};
 pub mod agent_event_read_diagnostics;
 mod agent_reads;
@@ -127,6 +129,7 @@ pub use conversation_observation::{
 pub mod agent_ledger_recovery;
 mod conversation_fold_support;
 mod conversation_record_observation;
+mod conversation_head_subscription;
 mod conversation_recorder;
 pub use conversation_record_observation::{observe_agent_output, AgentOutputCategory};
 mod creation_admission;
@@ -217,6 +220,7 @@ pub use retained_suspended_reopen::{
 };
 mod revive;
 mod rotate;
+pub mod runtime_credit;
 mod runtime_generation;
 mod runtime_health;
 mod runtime_recovery;
@@ -507,6 +511,8 @@ mod runtime_update_tests;
 mod sandbox_usage_tests;
 #[cfg(test)]
 mod service_tests;
+#[cfg(test)]
+mod stored_selection_tests;
 mod suspended_runtime;
 #[cfg(test)]
 mod tests;

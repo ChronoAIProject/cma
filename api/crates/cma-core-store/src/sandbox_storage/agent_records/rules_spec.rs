@@ -122,3 +122,12 @@ pub open spec fn turn_policy_checks<'a, T, A, V: FnOnce(&'a T) -> bool, F: FnOnc
 }
 
 }
+
+verus! {
+pub open spec fn signed_column_rule(column: LeaseColumn<'_>, fence: Option<i64>) -> bool {
+    match column {
+        LeaseColumn::Signed(number) => fence == Some(number),
+        _ => fence is None,
+    }
+}
+}

@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_entry/rules.rs
++++ b/src/sandbox_transactions/retirement_entry/rules.rs
+@@ -140,3 +140,3 @@
+     };
+-    if refused {
++    if true {
+         ClaimedEnd::Refused

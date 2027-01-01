@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules_spec.rs
++++ b/src/legacy_answer/rules_spec.rs
+@@ -103,3 +103,3 @@
+     pub open spec fn legacy_answer_point_query_rule(agent: &str, sequence: i64, snapshot: bool, plan: PointQuery<'_>) -> bool {
+-        plan.agent@ == agent@ && plan.sequence == sequence && plan.snapshot == snapshot
++        plan.agent@ == agent@ && plan.sequence == sequence
+             && plan.agent_field@ == "agent_id"@ && plan.sequence_field@ == "seq"@

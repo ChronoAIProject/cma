@@ -1,0 +1,10 @@
+--- a/src/sandbox_transactions/repository_failure/rules.rs
++++ b/src/sandbox_transactions/repository_failure/rules.rs
+@@ -496,6 +496,5 @@
+     let never_sent = match first {
+         Some(first) => {
+-            matches!(first.state, FirstMessageDelivery::Failed)
+-                && first.attempt == 0
++            first.attempt == 0
+                 && first.is_valid
+                 && match first.code {

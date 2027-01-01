@@ -1,0 +1,7 @@
+--- a/src/conversation_commit/rules.rs
++++ b/src/conversation_commit/rules.rs
+@@ -36,3 +36,3 @@
+ pub fn fenced_after(published: bool) -> bool {
+-    !published
++    published
+ }

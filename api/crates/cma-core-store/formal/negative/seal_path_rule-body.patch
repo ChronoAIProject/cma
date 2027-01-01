@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_finish/rules.rs
++++ b/src/sandbox_transactions/retirement_finish/rules.rs
+@@ -60,3 +60,3 @@
+     match waiting {
+-        Some(parent) => SealPath::WithParent(parent),
++        Some(_) => SealPath::AfterChildren,
+         None => SealPath::AfterChildren,

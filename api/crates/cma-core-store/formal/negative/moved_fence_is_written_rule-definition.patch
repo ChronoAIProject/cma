@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_admission/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_admission/rules_spec.rs
+@@ -56,3 +56,3 @@
+     written == (match outcome {
+-        PreemptionOutcome::Applied { fence } => fence == held,
++        PreemptionOutcome::Applied { fence } => written,
+         _ => false,

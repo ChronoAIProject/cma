@@ -12,6 +12,7 @@ use mongodb::{
 };
 
 use crate::agent_log_segments::transaction_scope::TransactionScope;
+use crate::sandbox_transactions::ApplyError;
 
 mod retained_page;
 mod roster;
@@ -27,16 +28,10 @@ use rules::{
 };
 pub use settlement::{ready_settlement, RetainedAgentPublication};
 
-const CAPACITY: u32 = {
+pub(crate) const CAPACITY: u32 = {
     assert!(MAX_SANDBOX_LIFECYCLE_AGENTS <= u32::MAX as usize);
     MAX_SANDBOX_LIFECYCLE_AGENTS as u32
 };
-
-#[derive(Debug)]
-pub enum RetainedReviveAgentReadError {
-    Domain(SandboxStoreError),
-    Driver(mongodb::error::Error),
-}
 
 /// Read through the caller's current transaction with its collection schema and page limits.
 pub trait RetainedAgentReadScope {
@@ -161,8 +156,8 @@ pub async fn read_paused_agents(
     sandbox_id: &str,
     owner: &str,
     decode: impl Fn(&Document) -> Result<Agent, SandboxStoreError>,
-) -> Result<Vec<Agent>, RetainedReviveAgentReadError> {
-    use RetainedReviveAgentReadError::{Domain, Driver};
+) -> Result<Vec<Agent>, ApplyError> {
+    use ApplyError::{Domain, Driver};
 
     let (filter, sort, limit) = paused_agent_query(sandbox_id);
     let mut cursor = collection

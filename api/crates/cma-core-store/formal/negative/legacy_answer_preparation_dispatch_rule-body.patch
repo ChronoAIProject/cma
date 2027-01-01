@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules.rs
++++ b/src/legacy_answer/rules.rs
+@@ -334,3 +334,3 @@
+     match phase {
+-        Phase::Ready { start, end } => (Some((start, end)), preparation_status(true)),
++        Phase::Ready { start, end } => (Some((end, start)), preparation_status(true)),
+         Phase::Prefix { .. } | Phase::Suffix { .. } => (None, preparation_status(false)),

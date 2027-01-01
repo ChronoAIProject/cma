@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_admission_rules.rs
++++ b/src/sandbox_transactions/retained_admission_rules.rs
+@@ -35,5 +35,5 @@
+ pub fn pause_reason<C>(cause: &RetainedPauseCause<'_, C>) -> PauseReason {
+     match cause {
+-        RetainedPauseCause::Manual => PauseReason::Manual,
++        RetainedPauseCause::Manual => PauseReason::SpendStop,
+         RetainedPauseCause::PrepaidFunding => PauseReason::PrepaidFunding,
+         RetainedPauseCause::Inactivity { .. } => PauseReason::Inactivity,

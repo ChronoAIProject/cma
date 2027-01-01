@@ -2,6 +2,7 @@ use crate::store::agent_log_telemetry::ScanCaller;
 use cma_core_store::agent_commands::command_custody_rules::{
     launch_reservation_admitted, LaunchReservation,
 };
+use cma_core_store::credit_standing::{CreditPreflight, CreditRead, CreditStart};
 use layer2_core::sandbox::agent_io::{
     validate_command_reservation, validate_command_reservation_policy, AdmittedAgentCommand,
     AgentCommand, CommandLedgerError, CommandReservation, CommandReservationResult,
@@ -73,6 +74,7 @@ pub(in crate::store) async fn apply_with_cause(
         cause,
         false,
         ReservationGuard::Exact,
+        None,
         session,
     )
     .await
@@ -85,6 +87,7 @@ pub(super) async fn apply_guarded(
     store: &MongoSandboxStore,
     request: &CommandReservation,
     guard: ReservationGuard<'_>,
+    credit: Option<&CreditPreflight>,
     session: &mut ClientSession,
 ) -> Result<ReservationResult, ApplyError> {
     apply_reservation(
@@ -93,6 +96,7 @@ pub(super) async fn apply_guarded(
         layer2_core::admission::AdmissionCause::Fresh,
         false,
         guard,
+        credit,
         session,
     )
     .await
@@ -110,9 +114,44 @@ impl MongoSandboxStore {
         if !matches!(request.envelope.command, AgentCommand::Message { .. }) {
             return Err(CommandLedgerError::Invalid.into());
         }
-        apply_reservation(self, request, cause, true, ReservationGuard::Exact, tx)
-            .await
-            .map(|(result, _)| result)
+        apply_reservation(
+            self,
+            request,
+            cause,
+            true,
+            ReservationGuard::Exact,
+            None,
+            tx,
+        )
+        .await
+        .map(|(result, _)| result)
+    }
+}
+
+pub(super) async fn check_work_credit(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    parent: &layer2_core::sandbox::Sandbox,
+    command: &AgentCommand,
+    preflight: Option<&CreditPreflight>,
+) -> Result<(), ApplyError> {
+    if *command == AgentCommand::Interrupt || store.credit_standing().is_none() {
+        return Ok(());
+    }
+    let cached = CreditPreflight {
+        payer: parent.owner.clone(),
+        start: CreditStart::Ordinary,
+        read: CreditRead::Cached,
+    };
+    match store
+        .check_parent_credit(session, parent, preflight.or(Some(&cached)))
+        .await?
+    {
+        Ok(()) => Ok(()),
+        Err(layer2_core::sandbox::store::SandboxStoreError::CreditRestricted) => {
+            Err(CommandLedgerError::CreditRestricted.into())
+        }
+        Err(_) => Err(CommandLedgerError::Unavailable.into()),
     }
 }
 
@@ -123,6 +162,7 @@ async fn apply_reservation(
     cause: layer2_core::admission::AdmissionCause,
     pending_startup: bool,
     guard: ReservationGuard<'_>,
+    credit: Option<&CreditPreflight>,
     session: &mut ClientSession,
 ) -> Result<ReservationResult, ApplyError> {
     let replacement = match guard {
@@ -251,6 +291,9 @@ async fn apply_reservation(
         && steers_guild_turn(store, &agent, &request.envelope.command, session).await?
     {
         return Err(CommandLedgerError::NotAdmissible.into());
+    }
+    if !pending_startup {
+        check_work_credit(store, session, &parent, &message.envelope.command, credit).await?;
     }
     if has_message
         && admit(

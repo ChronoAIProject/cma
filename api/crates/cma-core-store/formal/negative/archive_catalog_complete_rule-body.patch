@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/catalog_rules.rs
++++ b/src/retirement_archive/catalog_rules.rs
+@@ -101,3 +101,3 @@
+ ) -> bool {
+-    distinct >= audited && distinct - audited == outside && declared && deployment
++    distinct >= audited && distinct - audited == outside && declared
+ }

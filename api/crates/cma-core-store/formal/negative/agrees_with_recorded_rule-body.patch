@@ -1,0 +1,7 @@
+--- a/src/retired_credentials/settlement_rules.rs
++++ b/src/retired_credentials/settlement_rules.rs
+@@ -198,3 +198,3 @@
+     };
+-    issuer == provider && mint && sealed && recorded.same_grant
++    issuer == provider && mint && sealed
+ }

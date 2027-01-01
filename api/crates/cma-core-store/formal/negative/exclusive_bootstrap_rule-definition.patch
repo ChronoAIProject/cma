@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/repository_failure/rules_spec.rs
++++ b/src/sandbox_transactions/repository_failure/rules_spec.rs
+@@ -324,5 +324,5 @@
+     own: bool, authority: Option<bool>, sibling: Option<bool>, worktree: Option<bool>, exclusive: bool,
+ ) -> bool {
+-    exclusive <==> own && authority == Some(false) && sibling == Some(false) && worktree == Some(false)
++    exclusive <==> own && authority != Some(true) && sibling == Some(false) && worktree == Some(false)
+ }
+ 

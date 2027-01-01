@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_admission_rules_spec.rs
++++ b/src/sandbox_transactions/retained_admission_rules_spec.rs
+@@ -37,5 +37,5 @@
+ 
+ pub open spec fn quiet_cohort_rule<T, R>(agents: Seq<(AgentStatus, AgentActivity<T, R>)>, accepted: bool) -> bool {
+-    accepted <==> forall |i: int| 0 <= i < agents.len() ==> quiet_member(#[trigger] agents[i])
++    accepted <==> forall |i: int| 0 <= i < agents.len() && i + 1 == agents.len() ==> quiet_member(#[trigger] agents[i])
+ }
+ 

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/lifecycle_command_rules.rs
++++ b/src/sandbox_transactions/lifecycle_command_rules.rs
+@@ -177,5 +177,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(readmits => ensures revive_readmission_rule(origin, readmits)))]
+ pub fn revive_readmits_agents(origin: CommandOrigin) -> bool {
+-    matches!(origin, CommandOrigin::LostRevive)
++    matches!(origin, CommandOrigin::Control)
+ }
+ 

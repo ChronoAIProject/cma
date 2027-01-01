@@ -1,0 +1,5 @@
+--- a/src/binding_custody/rules_spec.rs
++++ b/src/binding_custody/rules_spec.rs
+@@ -51,1 +51,1 @@
+-    confirmed <==> outcome is Committed
++    confirmed ==> outcome is Committed

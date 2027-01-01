@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_phase_rules.rs
++++ b/src/sandbox_transactions/operation_phase_rules.rs
+@@ -121,5 +121,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(retry => ensures retry_admission_rule(ready_at_ms, deadline_at_ms, attempt, retry)))]
+ pub fn retry_admission(ready_at_ms: i64, deadline_at_ms: i64, attempt: u32) -> RetryAdmission {
+-    if ready_at_ms > deadline_at_ms {
++    if ready_at_ms >= deadline_at_ms {
+         return RetryAdmission::PastDeadline;
+     }

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_agents/rules_spec.rs
++++ b/src/sandbox_transactions/retained_agents/rules_spec.rs
+@@ -18,5 +18,5 @@
+ pub open spec fn admission_publication_rule(kind: MajorOpKind, publication: Option<AgentPublicationKind>) -> bool {
+     &&& kind is PauseSandbox ==> publication == Some(AgentPublicationKind::PauseAdmission)
+-    &&& kind is UpdateSandboxImage ==> publication == Some(AgentPublicationKind::UpdateAdmission)
++    &&& kind is UpdateSandboxImage ==> publication is Some
+     &&& !(kind is PauseSandbox || kind is UpdateSandboxImage) ==> publication is None
+ }

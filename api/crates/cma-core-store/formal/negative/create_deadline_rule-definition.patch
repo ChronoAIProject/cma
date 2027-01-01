@@ -1,0 +1,9 @@
+--- a/src/create_admission/rules_spec.rs
++++ b/src/create_admission/rules_spec.rs
+@@ -46,5 +46,5 @@
+     let end = deadline_ms + if kind is ProvisionSandbox && extra_wait_ms is Some { extra_wait_ms->0 as int } else { 0 };
+     match moved {
+-        Some(moved) => moved == end,
++        Some(moved) => moved <= end,
+         None => end < i64::MIN || end > i64::MAX,
+     }

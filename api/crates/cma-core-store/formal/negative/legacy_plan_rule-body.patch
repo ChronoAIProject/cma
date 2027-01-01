@@ -1,0 +1,7 @@
+--- a/src/conversation_publication/rules.rs
++++ b/src/conversation_publication/rules.rs
+@@ -113,3 +113,3 @@
+         head_only: matches!(installs, InstalledCheckpoint::Settlement),
+-        carries: matches!(installs, InstalledCheckpoint::Carried),
++        carries: !matches!(installs, InstalledCheckpoint::Live),
+     }

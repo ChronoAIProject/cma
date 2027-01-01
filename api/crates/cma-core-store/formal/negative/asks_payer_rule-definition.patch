@@ -1,0 +1,7 @@
+--- a/src/conversation_admission/rules_spec.rs
++++ b/src/conversation_admission/rules_spec.rs
+@@ -33,3 +33,3 @@
+     pub open spec fn asks_payer_rule(claimed: bool, interrupt: Option<bool>, delivery: bool, asks: bool) -> bool {
+-        asks == (!claimed && (interrupt == Some(true) ==> !delivery))
++        asks ==> !claimed
+     }

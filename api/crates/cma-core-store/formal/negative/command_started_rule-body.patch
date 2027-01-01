@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/lifecycle_command_rules.rs
++++ b/src/sandbox_transactions/lifecycle_command_rules.rs
+@@ -193,4 +193,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(started => ensures command_started_rule(answer, started)))]
+ pub fn command_started(answer: CommandAnswer) -> bool {
+-    matches!(answer, CommandAnswer::Scheduled)
++    matches!(answer, CommandAnswer::AlreadyScheduled)
+ }

@@ -18,14 +18,19 @@ use mongodb::{
 
 use super::{
     adoption, read_and_fence_checkpoint, require_replay, Applied, ConversationReceipt,
-    ConversationWork, ReplayAuthority, ReplayFence,
+    ConversationWork, ReplayAuthority,
 };
 use crate::{
     agent_commands::lane_records,
     agent_log_segments::{
-        capture::CaptureScope, writer_commit::rules::stored_exactly, TransactionLogError,
+        capture::CaptureScope, log_store::agent_database, writer_commit::rules::stored_exactly,
+        TransactionLogError,
     },
+    checkpoint_replay_authority::replay_at_anchor,
     compared::rules::Compared,
+    conversation_capacity_prefix::PrefixPersistenceError,
+    conversation_publication::{checkpoint_refusal, TurnPublicationPort},
+    CoreStore,
 };
 
 #[doc(hidden)]
@@ -45,34 +50,11 @@ fn conflict() -> TransactionLogError {
     SandboxStoreError::Conflict.into()
 }
 
-/// Return the outcome of the same update when it is stored already.
-pub type ReplayCheckpoint = fn(
-    Option<&AgentMessageCheckpoint>,
-    &AgentMessageCheckpoint,
-) -> Result<Option<AgentUpdateOutcome>, SandboxStoreError>;
-
-/// Write the checkpoint against the row that was read, or against the present one.
-pub type WriteCheckpoint<S> = for<'a> fn(
-    &'a S,
-    &'a Agent,
-    Option<&'a Document>,
-    &'a AgentMessageCheckpoint,
-    &'a mut ClientSession,
-) -> BoxFuture<'a, Applied<()>>;
-
 /// Fence the Agent that is reopened.
 pub type FenceReopened<S> = for<'a> fn(
     &'a S,
     &'a Agent,
     &'a AgentReopenGuard,
-    &'a mut ClientSession,
-) -> BoxFuture<'a, Applied<()>>;
-
-/// Keep the prefix that was stored before the capacity was settled.
-pub type PreserveCapacityPrefix<S> = for<'a> fn(
-    &'a S,
-    &'a Document,
-    &'a AgentConversationCapacitySettlement,
     &'a mut ClientSession,
 ) -> BoxFuture<'a, Applied<()>>;
 
@@ -88,13 +70,7 @@ pub type SettleClosedTurn<S> = for<'a> fn(
 /// What one stored checkpoint borrows from the application.
 pub struct CheckpointWork<'c, S, P> {
     pub publication: ConversationWork<'c, S, P>,
-    pub fence: ReplayFence<S>,
-    pub replay: ReplayCheckpoint,
-    /// The same, but only for a checkpoint that has reached the anchor.
-    pub replay_at_anchor: ReplayCheckpoint,
-    pub write: WriteCheckpoint<S>,
     pub fence_reopened: FenceReopened<S>,
-    pub preserve_capacity_prefix: PreserveCapacityPrefix<S>,
     pub settle_closed_turn: SettleClosedTurn<S>,
 }
 
@@ -115,7 +91,7 @@ pub struct TurnCommandWork<'c, S> {
 
 /// Close a turn that passed its time limit, with the command that opened it.
 // formal: core — Settle the command on its present lane, publish the closed turn once and write both. | MongoDB transaction and domain validation | The domain proof settles the command, and any refusal is a conflict. | agent_log_segments::conversation::checkpoint::rules::settles_once
-pub async fn apply_turn_policy<A: Sync, P: ReadPort>(
+pub async fn apply_turn_policy<A: TurnPublicationPort, P: ReadPort>(
     work: &CheckpointWork<'_, A, P>,
     command: TurnCommandWork<'_, A>,
     proof: &TurnTimeoutSettlement,
@@ -156,7 +132,7 @@ pub async fn apply_turn_policy<A: Sync, P: ReadPort>(
 
 /// Close a turn whose Runtime is gone.
 // formal: core — Publish the closed turn once. | MongoDB transaction | The proof of the application names the turn and its owner. | agent_log_segments::conversation::checkpoint::rules::settles_once
-pub async fn apply_stale_turn<A: Sync, P: ReadPort>(
+pub async fn apply_stale_turn<A: TurnPublicationPort, P: ReadPort>(
     work: &CheckpointWork<'_, A, P>,
     proof: &StaleTurnSettlement,
     scope: &mut impl CaptureScope<Identity = TransactionIdentity>,
@@ -181,7 +157,7 @@ pub async fn apply_stale_turn<A: Sync, P: ReadPort>(
 }
 
 // formal: core — Acknowledge a repeated update, or store the next checkpoint with the work that it describes. | MongoDB transaction and domain validation | The domain functions compare updates and project a reopened Agent. Also decided by agent_log_segments::conversation::checkpoint::rules::authority_plan, agent_log_segments::conversation::checkpoint::rules::authority_source, agent_log_segments::conversation::checkpoint::rules::reanchors, agent_log_segments::conversation::checkpoint::rules::checkpoint_unchanged, agent_log_segments::conversation::checkpoint::rules::updates_own_agent, agent_log_segments::conversation::checkpoint::rules::describes_work, agent_log_segments::conversation::checkpoint::rules::settles_turn, agent_log_segments::conversation::checkpoint::rules::checkpoint_write, agent_log_segments::writer_commit::rules::stored_exactly. | agent_log_segments::conversation::checkpoint::rules::checkpoint_open
-pub async fn apply<A: Sync, P: ReadPort>(
+pub async fn apply<A: TurnPublicationPort, P: ReadPort>(
     work: &CheckpointWork<'_, A, P>,
     source: (&Agent, Option<&adoption::Prepared>),
     previous: Option<&AgentMessageCheckpoint>,
@@ -192,6 +168,7 @@ pub async fn apply<A: Sync, P: ReadPort>(
 ) -> Applied<(AgentUpdateOutcome, Option<ConversationReceipt>)> {
     let (current, adoption) = source;
     let store = work.publication.store;
+    let core = CoreStore::new(agent_database(store));
     let plan = authority_plan(authority);
     let (guard, capacity) = match authority {
         Authority::Reopen(guard) => (Some(guard.as_ref()), None),
@@ -212,15 +189,8 @@ pub async fn apply<A: Sync, P: ReadPort>(
         capacity: capacity.is_some(),
         repair_anchor: reanchor,
     });
-    let (mut row, actual_agent, actual) = read_and_fence_checkpoint(
-        store,
-        &work.fence,
-        &current.id,
-        replay_authority,
-        next,
-        scope,
-    )
-    .await?;
+    let (mut row, actual_agent, actual) =
+        read_and_fence_checkpoint(store, &current.id, replay_authority, next, scope).await?;
     let found = CurrentAgent {
         agent: Compared {
             actual: &actual_agent,
@@ -241,12 +211,8 @@ pub async fn apply<A: Sync, P: ReadPort>(
         Some(guard) => guard.project(agent),
         None => Ok(agent.clone()),
     };
-    let stored = if reanchor {
-        (work.replay_at_anchor)(actual.as_ref(), next)?
-    } else {
-        (work.replay)(actual.as_ref(), next)?
-    };
-    if let Some(outcome) = stored {
+    // A repair is answered only by a stored checkpoint that has reached the position it asks for.
+    if let Some(outcome) = replay_at_anchor(actual.as_ref(), next, reanchor)? {
         Box::pin(require_replay(
             store,
             mutation,
@@ -273,14 +239,15 @@ pub async fn apply<A: Sync, P: ReadPort>(
         return Err(conflict());
     }
     if reanchor {
-        (work.write)(
-            store.application,
+        core.write_message_checkpoint_from_row(
             current,
-            Some(&row),
-            next,
+            &row,
+            Some(next),
             scope.session(),
+            store.application,
         )
-        .await?;
+        .await
+        .map_err(checkpoint_refusal)?;
         return Ok((next.outcome.clone(), None));
     }
     let updated = mutation.map_or(current, |mutation| &mutation.agent);
@@ -338,19 +305,40 @@ pub async fn apply<A: Sync, P: ReadPort>(
     }
     // The authorities that write afterwards require the envelope of the
     // publication. The others install the exact checkpoint with it.
-    let against = match checkpoint_write(mutation.is_some(), plan.writes_after) {
-        CheckpointWrite::OnReadRow => Some(Some(&row)),
-        CheckpointWrite::AfterPublication => Some(None),
-        CheckpointWrite::Installed => None,
-    };
-    if let Some(against) = against {
-        (work.write)(store.application, updated, against, next, scope.session()).await?;
+    let (stored, application) = (Some(next), store.application);
+    match checkpoint_write(mutation.is_some(), plan.writes_after) {
+        CheckpointWrite::OnReadRow => {
+            core.write_message_checkpoint_from_row(
+                updated,
+                &row,
+                stored,
+                scope.session(),
+                application,
+            )
+            .await
+        }
+        CheckpointWrite::AfterPublication => {
+            core.write_message_checkpoint(updated, stored, scope.session(), application)
+                .await
+        }
+        CheckpointWrite::Installed => Ok(()),
     }
+    .map_err(checkpoint_refusal)?;
     if let Some(proof) = capacity {
         // Replace the active checkpoint with the compact receipt before adding
         // the retained prefix, avoiding two large checkpoints in one document.
         // Both writes remain part of this same transaction.
-        (work.preserve_capacity_prefix)(store.application, &row, proof, scope.session()).await?;
+        core.preserve_conversation_capacity_prefix(&row, proof, scope.session())
+            .await
+            .map_err(prefix_refusal)?;
     }
     Ok((next.outcome.clone(), publication))
+}
+
+// formal: blocked — Keep the refusal of the store and the driver error apart. | MongoDB driver error | The driver error has no verified form. Each variant keeps its kind, nothing is chosen. | agent_log_checkpoint::a_refused_prefix_keeps_its_kind
+pub fn prefix_refusal(error: PrefixPersistenceError) -> TransactionLogError {
+    match error {
+        PrefixPersistenceError::Domain(error) => TransactionLogError::Domain(error),
+        PrefixPersistenceError::Driver(error) => TransactionLogError::Driver(error),
+    }
 }

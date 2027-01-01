@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_terminal_rules.rs
++++ b/src/sandbox_transactions/image_update_terminal_rules.rs
+@@ -201,5 +201,5 @@
+             UpdateFailure::Refused
+         }
+-        RollbackCause::Deadline => UpdateFailure::TimedOut,
++        RollbackCause::Deadline => UpdateFailure::Refused,
+     }
+ }

@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_seal/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_seal/rules_spec.rs
+@@ -190,3 +190,3 @@
+     ) -> bool {
+-        found == (exists|i: int| 0 <= i < keys@.len()
++        found == (exists|i: int| 0 <= i < keys@.len() && i + 1 == keys@.len()
+             && #[trigger] matches_key.ensures((&keys@[i],), true))

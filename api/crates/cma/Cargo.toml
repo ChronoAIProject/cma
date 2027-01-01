@@ -31,7 +31,7 @@ cma-allocator-qualification = { path = "../cma-allocator-qualification" }
 cma-auth = { path = "../cma-auth" }
 cma-am-mongo-primitives = { path = "../cma-am-mongo-primitives" }
 cma-documents = { workspace = true, features = ["storage"] }
-cma-usage = { workspace = true, features = ["reporting"] }
+cma-usage = { workspace = true, features = ["reporting", "nyxid-standing"] }
 async-trait = { workspace = true }
 axum = { workspace = true }
 base64 = { workspace = true }
@@ -80,6 +80,7 @@ zeroize = { workspace = true }
 serde_json_canonicalizer = "=0.3.2"
 
 [dev-dependencies]
+cma-agent-manager = { path = "../cma-agent-manager", features = ["test-support"] }
 cma-auth = { path = "../cma-auth", features = ["test-support"] }
 cma-connections = { path = "../cma-connections", features = ["test-support"] }
 cma-usage = { workspace = true, features = ["test-support"] }
@@ -96,6 +97,9 @@ layer1-public = { workspace = true, features = ["test-support"] }
 cma-kit-http = { path = "../cma-kit-http", features = ["test-support"] }
 tokio = { workspace = true, features = ["io-std", "test-util"] }
 tokio-tungstenite = { workspace = true }
+
+[dependencies.cma-notifications]
+path = "../cma-notifications"
 
 [dependencies.cma-core-store]
 path = "../cma-core-store"

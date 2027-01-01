@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/lifecycle_command_rules.rs
++++ b/src/sandbox_transactions/lifecycle_command_rules.rs
+@@ -169,5 +169,5 @@
+         CommitResolution::Committed => CommandCommit::Written(result),
+         CommitResolution::Retry(_) => CommandCommit::Repeat,
+-        CommitResolution::Unknown(error) => CommandCommit::Unknown(result, receipt, error),
++        CommitResolution::Unknown(_) => CommandCommit::Repeat,
+         CommitResolution::Failed(error) => CommandCommit::Failed(error),
+     }

@@ -1,0 +1,7 @@
+--- a/src/checkpoint_objects/cleanup/rules_spec.rs
++++ b/src/checkpoint_objects/cleanup/rules_spec.rs
+@@ -10,3 +10,3 @@
+             &&& next.completed == tally.completed
+-            &&& next.first_failure == if tally.first_failure is Some { tally.first_failure } else { Some(failure) }
++            &&& next.first_failure is Some
+         },

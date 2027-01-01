@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_agents/rules_spec.rs
++++ b/src/sandbox_transactions/retained_agents/rules_spec.rs
+@@ -41,5 +41,5 @@
+ 
+ pub open spec fn child_fenced_rule(written: PreemptionOutcome, planned: u64, fenced: bool) -> bool {
+-    fenced <==> written == (PreemptionOutcome::Applied { fence: planned })
++    fenced ==> written is Applied
+ }
+ 

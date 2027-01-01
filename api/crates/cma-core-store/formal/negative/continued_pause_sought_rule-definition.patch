@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_publication_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_publication_rules_spec.rs
+@@ -28,5 +28,5 @@
+ 
+ pub open spec fn continued_pause_sought_rule(refused: &Confirmed<()>, looks: bool) -> bool {
+-    looks <==> refused is StaleFence
++    looks <==> refused is Superseded
+ }
+ 

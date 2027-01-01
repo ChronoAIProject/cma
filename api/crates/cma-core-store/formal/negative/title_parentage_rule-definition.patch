@@ -1,0 +1,7 @@
+--- a/src/agent_titles/claims/rules_spec.rs
++++ b/src/agent_titles/claims/rules_spec.rs
+@@ -66,3 +66,3 @@
+     match parentage {
+-        TitleParentage::Refused => !bound,
++        TitleParentage::Refused => true,
+         TitleParentage::Corrupt => bound && (facts.agent_generation->0 > i64::MAX || facts.parent_generation->0 > i64::MAX),

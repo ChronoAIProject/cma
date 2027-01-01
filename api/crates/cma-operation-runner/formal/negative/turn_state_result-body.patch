@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_turns.rs
++++ b/src/agent_ownership/member_turns.rs
+@@ -108,1 +108,1 @@
+-    let priority_turns = if priority.is_none() || normals_waiting == 0 {
++    let priority_turns = if priority.is_none() {

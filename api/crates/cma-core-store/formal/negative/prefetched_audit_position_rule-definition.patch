@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules_spec.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules_spec.rs
+@@ -102,5 +102,5 @@
+             Some(position) => position < stored.len()
+                 && prefetched_audit_applies_rule(stored[position as int], incarnation, true)
+-                && forall |i: int| 0 <= i < position ==> prefetched_audit_applies_rule(#[trigger] stored[i], incarnation, false),
++                && forall |i: int| position < i < stored.len() ==> prefetched_audit_applies_rule(#[trigger] stored[i], incarnation, false),
+             None => forall |i: int| 0 <= i < stored.len() ==> prefetched_audit_applies_rule(#[trigger] stored[i], incarnation, false),
+         }

@@ -1,6 +1,6 @@
 --- a/src/preference.rs
 +++ b/src/preference.rs
-@@ -106,3 +106,3 @@
+@@ -146,3 +146,3 @@
  pub fn is_whitespace(byte: u8) -> bool {
 -    matches!(byte, b' ' | 9..=13)
 +    matches!(byte, b' ' | 10..=13)

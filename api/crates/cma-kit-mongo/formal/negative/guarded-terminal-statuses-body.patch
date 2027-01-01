@@ -1,0 +1,7 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -103,3 +103,3 @@
+     let [first, second, third] = schema.terminal;
+-    [first, second, third]
++    [first, second, second]
+ }

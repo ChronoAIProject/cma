@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/original_rules_spec.rs
++++ b/src/retirement_archive/original_rules_spec.rs
+@@ -33,3 +33,3 @@
+ ) -> bool {
+-    continued == (held && admitted.0@ == current.0@ && admitted.1 == current.1)
++    continued == (held && admitted.0@ == current.0@)
+ }

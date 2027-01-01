@@ -1,0 +1,7 @@
+--- a/src/suggestions/rules_spec.rs
++++ b/src/suggestions/rules_spec.rs
+@@ -112,3 +112,3 @@
+         &&& revision > i64::MAX ==> fence == Err::<(i64, u64), _>(ParentFenceRefusal::InvalidRevision)
+-        &&& revision <= i64::MAX && generation is None ==> fence == Err::<(i64, u64), _>(ParentFenceRefusal::MissingGeneration)
++        &&& revision <= i64::MAX && generation is None ==> fence is Err
+         &&& revision <= i64::MAX && generation is Some ==> fence == Ok::<_, ParentFenceRefusal>((revision as i64, generation->0))

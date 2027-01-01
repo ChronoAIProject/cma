@@ -38,7 +38,7 @@ fn counters() -> Arc<Counters> {
 /// One measured find traversal, including store validation. Drop preserves
 /// partial consumption on query/decode/domain failure or cancellation.
 /// getMore documents belong to this find; this is not a command/batch counter.
-pub(super) struct Read {
+pub struct Read {
     counters: Arc<Counters>,
     class: usize,
     documents: u64,

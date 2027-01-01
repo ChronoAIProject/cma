@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/lineage_rules.rs
++++ b/src/retirement_archive/lineage_rules.rs
+@@ -25,3 +25,3 @@
+ pub fn archive_lineage_same_sandbox(stored: &str, sandbox: &str) -> bool {
+-    stored == sandbox
++    stored != sandbox
+ }

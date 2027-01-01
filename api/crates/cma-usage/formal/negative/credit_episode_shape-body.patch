@@ -1,0 +1,5 @@
+--- a/src/credit_standing/episode.rs
++++ b/src/credit_standing/episode.rs
+@@ -12,1 +12,1 @@
+-            entered > 0 && entered <= evidence.revision && entered <= i64::MAX as u64
++            entered > 0 && entered <= evidence.revision.saturating_add(1) && entered <= i64::MAX as u64

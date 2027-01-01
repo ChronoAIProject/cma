@@ -1,6 +1,6 @@
 --- a/src/create_rollback/create_allocation_dispatch/rules.rs
 +++ b/src/create_rollback/create_allocation_dispatch/rules.rs
-@@ -346,3 +346,3 @@
+@@ -354,3 +354,3 @@
      allocation_identity_matches(expected, actual)
 -        && requested_claim == stored_claim
 +        && requested_claim != stored_claim

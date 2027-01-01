@@ -1,0 +1,7 @@
+--- a/src/conversation_publication/rules_spec.rs
++++ b/src/conversation_publication/rules_spec.rs
+@@ -8,3 +8,3 @@
+     &&& (step is Ask <==> ready && answers && done.accepted is None)
+-    &&& (step is End <==> ready && done.accepted == Some(false))
++    &&& (step is End ==> ready && done.accepted == Some(false))
+ }

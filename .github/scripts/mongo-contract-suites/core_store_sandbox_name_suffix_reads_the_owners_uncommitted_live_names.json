@@ -1,0 +1,5 @@
+{
+  "package": "cma-core-store",
+  "binary": "sandbox_names_mongo",
+  "test": "sandbox_name_suffix_reads_the_owners_uncommitted_live_names"
+}

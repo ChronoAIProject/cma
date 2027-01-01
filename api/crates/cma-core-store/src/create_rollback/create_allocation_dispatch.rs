@@ -1,7 +1,7 @@
 //! Serialize provider send authorization and rollback on the exact Create row.
 use std::{sync::Arc, time::Duration};
 
-use cma_operation_runner::fenced_timeout::{OperationContext, OperationResource, QuiescenceTarget};
+use cma_operation_runner::fenced_timeout::{OperationContext, OperationResource};
 use layer2_core::sandbox::{lifecycle::ActiveOpLease, store::SandboxStoreError};
 use layer3_adapter::create_allocation::{
     AllocationDispatchJournal, AllocationObject, AllocationPost, AllocationResource,
@@ -31,10 +31,9 @@ use rules::{
     provider_post_replay, provider_receipt_authority, provider_receipt_matches,
     provider_receipt_update, provider_receipt_write, provider_send_update, send_acknowledgement,
     send_phase_is_open, AllocationIdentity, AllocationMarker, CheckpointPost, CheckpointWrite,
-    ColdAllocationTarget, ColdDispatch, ColdDispatchContext, ColdDispatchRefusal,
-    FencedPostCustody, JournalSlot, ProviderPostIdentity, ProviderPostRead, ProviderPostReplay,
-    ProviderReceiptObservation, ProviderReceiptWrite, ProviderSendObservation, ReceiptEquality,
-    SendAcknowledgement,
+    ColdDispatch, ColdDispatchContext, ColdDispatchRefusal, FencedPostCustody, JournalSlot,
+    ProviderPostIdentity, ProviderPostRead, ProviderPostReplay, ProviderReceiptObservation,
+    ProviderReceiptWrite, ProviderSendObservation, ReceiptEquality, SendAcknowledgement,
 };
 
 struct MongoAllocationDispatch {
@@ -600,18 +599,14 @@ pub fn cold_allocation_dispatch(
 fn cold_dispatch_parts(
     ctx: &OperationContext,
 ) -> std::result::Result<ColdDispatch<'_>, SandboxStoreError> {
-    let target = match &ctx.quiescence_target {
-        QuiescenceTarget::Allocation {
-            allocation_id,
-            claim,
-            controller,
-        } => Some(ColdAllocationTarget {
-            allocation_id,
-            has_claim: claim.is_some(),
-            has_controller: controller.is_some(),
-        }),
-        _ => None,
-    };
+    cold_dispatch(ctx).map_err(refused_dispatch)
+}
+
+/// The dispatch that the original operation names, or why it is no cold Create.
+// formal: core — Hand the resource and the target of the operation to the rule as they are. | create_rollback::create_allocation_dispatch::rules::cold_dispatch_identity
+pub(crate) fn cold_dispatch(
+    ctx: &OperationContext,
+) -> std::result::Result<ColdDispatch<'_>, ColdDispatchRefusal> {
     cold_dispatch_identity(ColdDispatchContext {
         sandbox_id: ctx.sandbox_id.as_str(),
         operation_id: &ctx.lease.op_id,
@@ -619,10 +614,15 @@ fn cold_dispatch_parts(
         write_fence: ctx.lease.op_fence,
         runtime_generation: ctx.runtime_generation,
         kind: ctx.lease.op_kind,
-        uses_sandbox_resource: matches!(&ctx.resource, OperationResource::Sandbox),
-        target,
+        resource: &ctx.resource,
+        target: &ctx.quiescence_target,
     })
-    .map_err(|error| match error {
+}
+
+/// The store error of each refusal.
+// formal: blocked — Name the refusal of the rule as a store error. | Layer 2 store errors | Decided by create_rollback::create_allocation_dispatch::rules::cold_dispatch_identity. Each refusal keeps its own error. | cold_allocation::a_damaged_create_is_no_foreign_one
+pub(crate) fn refused_dispatch(refusal: ColdDispatchRefusal) -> SandboxStoreError {
+    match refusal {
         ColdDispatchRefusal::Invalid => {
             SandboxStoreError::InvalidTransaction("invalid cold allocation dispatch")
         }
@@ -632,7 +632,7 @@ fn cold_dispatch_parts(
         ColdDispatchRefusal::RuntimeGeneration => {
             SandboxStoreError::Corrupt("runtime_generation exceeds the BSON integer range".into())
         }
-    })
+    }
 }
 
 // formal: no decision — Encode each supplied field unchanged in the stored allocation marker.
@@ -660,7 +660,7 @@ pub fn cold_allocation_dispatch_forms(
 }
 
 // formal: blocked — Render the original signed fields and the supplied optional BSON version tag. | BSON Document builder | Decided by create_rollback::create_allocation_dispatch::rules::cold_dispatch_identity and create_rollback::create_allocation_dispatch::rules::allocation_marker_forms. | create_allocation_dispatch::create_dispatch_markers_retain_origin_and_bson_width
-fn render_marker(marker: AllocationMarker<'_>) -> Document {
+pub(crate) fn render_marker(marker: AllocationMarker<'_>) -> Document {
     let dispatch = marker.dispatch;
     let mut document = allocation_marker(
         dispatch.operation_id,

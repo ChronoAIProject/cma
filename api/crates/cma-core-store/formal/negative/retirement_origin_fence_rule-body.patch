@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_seal/rules.rs
++++ b/src/sandbox_transactions/retirement_seal/rules.rs
+@@ -31,3 +31,3 @@
+     match stored {
+-        StoredRetirementFence::Absent => Ok(current),
++        StoredRetirementFence::Absent => Ok(0),
+         StoredRetirementFence::Integer(value) if value >= 0 => Ok(value as u64),

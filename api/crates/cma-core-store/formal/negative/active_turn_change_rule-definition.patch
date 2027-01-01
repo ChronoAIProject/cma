@@ -1,0 +1,9 @@
+--- a/src/lifecycle_transaction/commit/rules_spec.rs
++++ b/src/lifecycle_transaction/commit/rules_spec.rs
+@@ -27,5 +27,5 @@
+ 
+ pub open spec fn active_turn_change_rule(stored: Option<u64>, next: Option<u64>, changes: bool) -> bool {
+-    changes <==> stored != next
++    changes ==> stored != next
+ }
+ 

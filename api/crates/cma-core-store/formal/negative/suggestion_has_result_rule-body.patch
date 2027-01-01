@@ -1,0 +1,7 @@
+--- a/src/suggestions/rules.rs
++++ b/src/suggestions/rules.rs
+@@ -273,3 +273,3 @@
+ pub fn suggestion_has_result(ready: bool, set: bool) -> bool {
+-    ready && set
++    ready || set
+ }

@@ -84,7 +84,7 @@ pub(in crate::store) mod capture {
 
     pub(in crate::store) use source::{
         capture, capture_transaction, points, points_transaction, stale_turn_segment_bytes,
-        CaptureMode, CapturedFormat, PrefetchedSegmentedCapture,
+        CaptureMode, CapturedFormat,
     };
 
     pub(in crate::store) type CapturedLog = source::CapturedLog<TransactionIdentity>;
@@ -107,7 +107,7 @@ mod collections {
 pub(in crate::store) mod command_evidence {
     //! Name the shared command evidence for the existing application callers.
     pub(in crate::store) use cma_core_store::agent_log_segments::command_evidence::{
-        read_for_audit, read_source, read_transaction, EvidenceSource, ReadError,
+        read_transaction, ReadError,
     };
 
     #[cfg(test)]
@@ -131,23 +131,23 @@ use cma_core_store::agent_log_segments::{corrupt, digest};
 pub(in crate::store) mod ordinary {
     //! Name the shared bounded admission proofs for the existing application callers.
     pub(in crate::store) use cma_core_store::agent_log_segments::ordinary::{
-        answer, approval, source, source_with_prefetched, title, PrefetchedSource,
+        answer, approval, source, source_with_prefetched, PrefetchedSource,
     };
 }
 pub(in crate::store) mod projection {
     //! Name the shared projection readers for the existing application callers.
     #[cfg(test)]
-    pub(in crate::store) use cma_core_store::agent_log_segments::evidence::plan;
+    pub(in crate::store) use cma_core_store::agent_log_segments::evidence::{plan, read_evidence};
     #[cfg(test)]
     pub(in crate::store) use cma_core_store::agent_log_segments::writer_projection::Projection;
+    pub(in crate::store) use cma_core_store::agent_log_segments::{
+        evidence::EvidenceRecord,
+        projection::stored::{evidence, read},
+    };
     #[cfg(test)]
     pub(super) use cma_core_store::agent_log_segments::{
         evidence::{identity, Evidence},
         projection_output as output, Head,
-    };
-    pub(in crate::store) use cma_core_store::agent_log_segments::{
-        evidence::{read_evidence, EvidenceRecord},
-        projection::stored::{evidence, read},
     };
 
     #[cfg(test)]

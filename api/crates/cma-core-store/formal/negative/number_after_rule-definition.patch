@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_admission_rules_spec.rs
++++ b/src/sandbox_transactions/retained_admission_rules_spec.rs
+@@ -104,5 +104,5 @@
+ pub open spec fn number_after_rule(last: u64, steps: u64, next: Option<u64>) -> bool {
+     match next {
+-        Some(next) => next as int == last as int + steps as int,
++        Some(next) => next as int == last as int + 1,
+         None => last as int + steps as int > u64::MAX,
+     }

@@ -1,0 +1,7 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -280,3 +280,3 @@
+     match observed {
+-        Some((_, Some(status))) if guarded_terminal(schema, status) => None,
++        Some((_, Some(status))) if !guarded_terminal(schema, status) => None,
+         Some((record, _)) => Some(record),

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_admission_rules.rs
++++ b/src/sandbox_transactions/retained_admission_rules.rs
+@@ -83,5 +83,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(waits => ensures quiet_pause_rule(reason, waits)))]
+ pub fn pause_waits_for_quiet(reason: PauseReason) -> bool {
+-    matches!(reason, PauseReason::Inactivity | PauseReason::SpendStop)
++    matches!(reason, PauseReason::Inactivity | PauseReason::Manual)
+ }
+ 

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_admission_rules.rs
++++ b/src/sandbox_transactions/retained_admission_rules.rs
+@@ -142,5 +142,5 @@
+         && matches!(status, AgentStatus::Ready)
+         && agent_is_quiet(activity)
+-        && turn_timeout.is_none()
++        && turn_timeout.is_some()
+ }
+ 

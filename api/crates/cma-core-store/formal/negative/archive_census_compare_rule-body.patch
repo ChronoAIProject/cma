@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/catalog_rules.rs
++++ b/src/retirement_archive/catalog_rules.rs
+@@ -146,3 +146,3 @@
+ pub fn archive_census_compare(current: bool, same: bool) -> CensusCompare {
+-    if !current {
++    if !current && !same {
+         CensusCompare::Refuse

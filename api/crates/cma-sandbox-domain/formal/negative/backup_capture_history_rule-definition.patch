@@ -1,0 +1,7 @@
+--- a/src/home_backup/model_spec.rs
++++ b/src/home_backup/model_spec.rs
+@@ -347,3 +347,3 @@
+                     Err(error) => result == Err(error),
+-                    Ok(captured) if captured < requested =>
++                    Ok(captured) if captured <= requested =>
+                         result == Err(HomeBackupError::Invalid("capture predates request")),

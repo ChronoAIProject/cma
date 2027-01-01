@@ -4,6 +4,9 @@ use crate::store::{
     agent_observation, allocation_buckets, creation_outcomes, durability::majority_collection,
     migrations::usage_projections,
 };
+use cma_notifications::rules::{
+    NOTIFICATION_COMMANDS, NOTIFICATION_ITEMS, NOTIFICATION_RECEIPTS, NOTIFICATION_USER_STATE,
+};
 use mongodb::{
     bson::{doc, Document},
     error::ErrorKind,
@@ -24,13 +27,16 @@ pub(super) struct Receipt {
     pub guild_launch_uses_absent: bool,
     pub guild_launch_marks_absent: bool,
     pub account_notices_absent: bool,
+    pub notification_namespaces_absent: BTreeSet<&'static str>,
+    pub credit_standing_absent: bool,
     pub pool_claim_leases_absent: bool,
     pub execution_namespaces: BTreeSet<String>,
 }
 impl Receipt {
     pub fn skips(&self, collection: &str) -> bool {
-        (super::resource_execution::managed(collection)
-            && !self.execution_namespaces.contains(collection))
+        self.notification_namespaces_absent.contains(collection)
+            || (super::resource_execution::managed(collection)
+                && !self.execution_namespaces.contains(collection))
             || (self.allocation_absent && collection == allocation_buckets::COLLECTION)
             || (self.observer_absent && collection == agent_observation::COLLECTION)
             || (self.creation_proofs_absent && collection == creation_outcomes::COLLECTION)
@@ -45,6 +51,8 @@ impl Receipt {
             || (self.guild_launch_marks_absent && collection == crate::store::guild_launch::MARKS)
             || (self.account_notices_absent
                 && collection == crate::store::account_notices::COLLECTION)
+            || (self.credit_standing_absent
+                && collection == cma_usage::credit_standing::CREDIT_STANDING_COLLECTION)
             || (self.pool_claim_leases_absent
                 && collection == cma_service_migrations::warm_pool_v2::POOL_CLAIM_LEASES)
     }
@@ -69,7 +77,19 @@ pub(super) async fn inspect(
     allocation_rollups_enabled: Option<bool>,
     agent_shared_observation: Option<bool>,
 ) -> Result<Receipt, Error> {
+    let mut notification_namespaces_absent = BTreeSet::new();
+    for collection in [
+        NOTIFICATION_ITEMS,
+        NOTIFICATION_COMMANDS,
+        NOTIFICATION_RECEIPTS,
+        NOTIFICATION_USER_STATE,
+    ] {
+        if absent(db, collection, Some(false)).await? {
+            notification_namespaces_absent.insert(collection);
+        }
+    }
     Ok(Receipt {
+        notification_namespaces_absent,
         allocation_absent: absent(
             db,
             allocation_buckets::COLLECTION,
@@ -106,6 +126,12 @@ pub(super) async fn inspect(
         // A notice not yet acted on still names its person with the switch off.
         account_notices_absent: absent(db, crate::store::account_notices::COLLECTION, Some(false))
             .await?,
+        credit_standing_absent: absent(
+            db,
+            cma_usage::credit_standing::CREDIT_STANDING_COLLECTION,
+            Some(false),
+        )
+        .await?,
         pool_claim_leases_absent: absent(
             db,
             cma_service_migrations::warm_pool_v2::POOL_CLAIM_LEASES,

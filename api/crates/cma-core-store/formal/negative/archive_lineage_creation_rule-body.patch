@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/lineage_rules.rs
++++ b/src/retirement_archive/lineage_rules.rs
+@@ -70,3 +70,3 @@
+ pub fn archive_lineage_creation_binds(sequence: u64, workspace: bool, worktree: bool) -> bool {
+-    sequence == 1 && workspace && worktree
++    workspace && worktree
+ }

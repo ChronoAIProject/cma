@@ -1,6 +1,6 @@
 --- a/src/create_rollback/create_allocation_dispatch/rules_spec.rs
 +++ b/src/create_rollback/create_allocation_dispatch/rules_spec.rs
-@@ -156,3 +156,2 @@
+@@ -171,3 +171,2 @@
          &&& (next is Applied) <==> modified == 1
 -        &&& (next matches ProviderReceiptWrite::ReadExisting { expected_uid: uid } ==> uid == expected_uid)
      }

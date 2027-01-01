@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_admission/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_admission/rules_spec.rs
+@@ -6,3 +6,3 @@
+         (Some(claim), Some(stored)) => gate == (if erasing { ClaimGate::Erasing } else { ClaimGate::Stored(claim, stored) }),
+-        (Some(_), None) => gate == (if erasing { ClaimGate::<F, C>::Erasing } else { ClaimGate::Open }),
++        (Some(_), None) => true,
+     }

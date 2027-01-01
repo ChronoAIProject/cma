@@ -1,0 +1,6 @@
+--- a/src/agent_titles/claims/rules.rs
++++ b/src/agent_titles/claims/rules.rs
+@@ -177,3 +177,2 @@
+     if matches!(facts.agent_status, AgentStatus::Deleted)
+-        || !matches!(facts.parent_status, SandboxStatus::Active)
+         || facts.parent != facts.agent_sandbox

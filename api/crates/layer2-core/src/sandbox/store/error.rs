@@ -4,6 +4,8 @@ use crate::sandbox::{SandboxLifecycleBlocker, SandboxQuotaUsage, SandboxStatus};
 pub enum SandboxStoreError {
     #[error("account deletion is in progress")]
     AccountDeletionInProgress,
+    #[error("the Sandbox owner's billing account has insufficient credits")]
+    CreditRestricted,
     #[error(transparent)]
     Budget(crate::budget::BudgetError),
     #[error("new work is temporarily paused; existing work continues")]
@@ -81,6 +83,18 @@ pub enum SandboxStoreError {
     AgentMessageUpdateUnpublished(String),
     #[error("stored sandbox data is not usable: {0}")]
     Corrupt(String),
+}
+
+impl cma_operation_runner::agent_ownership::member_admission::MemberWriteError
+    for SandboxStoreError
+{
+    fn conflict() -> Self {
+        Self::Conflict
+    }
+
+    fn unavailable(reason: String) -> Self {
+        Self::Unavailable(reason)
+    }
 }
 
 impl cma_operation_runner::fenced_timeout::TimeoutError for SandboxStoreError {

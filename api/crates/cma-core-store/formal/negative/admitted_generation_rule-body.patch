@@ -1,0 +1,10 @@
+--- a/src/sandbox_transactions/retained_admission_rules.rs
++++ b/src/sandbox_transactions/retained_admission_rules.rs
+@@ -148,6 +148,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(agrees => ensures admitted_generation_rule(image, stored, running, agrees)))]
+ pub fn pause_runtime_agrees(image: &str, stored: StoredGeneration, running: i64) -> bool {
+-    !image.is_empty()
+-        && match stored {
++    match stored {
+             StoredGeneration::Absent | StoredGeneration::Null => true,
+             StoredGeneration::Integer(stored) => stored == running,

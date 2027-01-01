@@ -1,0 +1,7 @@
+--- a/src/owner_pause/interrupt_reservation_spec.rs
++++ b/src/owner_pause/interrupt_reservation_spec.rs
+@@ -26,4 +26,2 @@
+     &&& ((route is Missing) <==> count == 0)
+-    &&& ((route is Single) <==> count == 1)
+-    &&& ((route is Conflicting) <==> count >= 2)
+ }

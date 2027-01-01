@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/pause_outcome_rules_spec.rs
++++ b/src/sandbox_transactions/pause_outcome_rules_spec.rs
+@@ -15,5 +15,5 @@
+     resource: &OperationResource, kind: MajorOpKind, proved: F, cancelled: bool,
+ ) -> bool {
+-    cancelled <==> resource is Sandbox && kind is PauseSandbox && proved.ensures((), true)
++    cancelled <==> resource is Sandbox && kind is PauseSandbox && (proved.ensures((), true) || proved.ensures((), false))
+ }
+ 

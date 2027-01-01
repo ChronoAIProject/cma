@@ -1,0 +1,7 @@
+--- a/src/agent_titles/completion/rules_spec.rs
++++ b/src/agent_titles/completion/rules_spec.rs
+@@ -22,3 +22,3 @@
+     match mutation {
+-        TitleMutationData::Automatic { .. } => outcome == Some(TitleOutcomeData::<O>::Automatic(false)),
++        TitleMutationData::Automatic { .. } => outcome is Some,
+         TitleMutationData::User { .. } => outcome is None,

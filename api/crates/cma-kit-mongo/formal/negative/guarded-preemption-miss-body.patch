@@ -1,0 +1,7 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -177,3 +177,3 @@
+     match guarded_transition_miss(fence) {
+-        TransitionOutcome::StaleFence => PreemptionOutcome::StaleFence,
++        TransitionOutcome::StaleFence => PreemptionOutcome::Superseded,
+         TransitionOutcome::Applied | TransitionOutcome::Superseded => PreemptionOutcome::Superseded,

@@ -1,0 +1,7 @@
+--- a/src/retired_credentials/settlement_rules.rs
++++ b/src/retired_credentials/settlement_rules.rs
+@@ -142,3 +142,3 @@
+             },
+-        ) if provider_identity.as_str() == issuer => Some(recorded.generation),
++        ) if provider_identity.as_str() != issuer => Some(recorded.generation),
+         _ => None,

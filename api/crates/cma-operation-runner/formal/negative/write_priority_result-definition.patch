@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_turns_spec.rs
++++ b/src/agent_ownership/member_turns_spec.rs
+@@ -54,1 +54,1 @@
+-    &&& (upkeep ==> priority == Some(Priority::Maintenance))
++    &&& true

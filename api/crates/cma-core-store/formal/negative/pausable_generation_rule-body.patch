@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_admission_rules.rs
++++ b/src/sandbox_transactions/retained_admission_rules.rs
+@@ -186,5 +186,5 @@
+ pub fn pausable_generation(provisioned: Option<u64>) -> Option<u64> {
+     match provisioned {
+-        Some(generation) if generation > 0 => Some(generation),
++        Some(generation) => Some(generation),
+         _ => None,
+     }

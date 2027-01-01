@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operator_recovery_rules.rs
++++ b/src/sandbox_transactions/operator_recovery_rules.rs
+@@ -27,5 +27,5 @@
+     match lease {
+         Some((MajorOpKind::RetireSandbox, held, fence))
+-            if held == operation && fence == write_fence =>
++            if held == operation =>
+         {
+             if sealed {

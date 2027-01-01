@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/receiver_incarnation_rules.rs
++++ b/src/sandbox_transactions/receiver_incarnation_rules.rs
+@@ -367,5 +367,5 @@
+ pub fn field_guard<T>(stored: Option<T>) -> FieldGuard<T> {
+     match stored {
+-        Some(value) => FieldGuard::Exact(value),
++        Some(_) => FieldGuard::Absent,
+         None => FieldGuard::Absent,
+     }

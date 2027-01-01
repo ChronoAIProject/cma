@@ -173,13 +173,6 @@ pub fn operation_schema_matches(observed: i64) -> bool {
     observed == crate::DOCUMENT_SCHEMA_VERSION
 }
 
-/// Only MongoDB's DuplicateKey code from a single write triggers a conflicting-row read.
-/// https://www.mongodb.com/docs/manual/reference/error-codes/
-#[cfg_attr(verus_keep_ghost, verus_spec(duplicate => ensures single_write_duplicate_rule(code, duplicate)))]
-pub fn single_write_duplicate_key(code: Option<i32>) -> bool {
-    matches!(code, Some(11_000))
-}
-
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct ClaimScope<'a> {
@@ -326,6 +319,19 @@ pub struct FoldedClaimEvidence<'a, O> {
 pub enum FoldedClaimDecision<O> {
     Replay(O),
     FingerprintMismatch,
+    Fallback,
+}
+
+/// The answer of a retirement that runs under its operation claim.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum FoldedClaimOutcome<O> {
+    /// Retirement sealed or replayed and persisted the completed operation claim.
+    Committed { outcome: O, encoded: Vec<u8> },
+    /// Replayed an already-completed claim from `operation_claims` (read-only).
+    Replayed(Vec<u8>),
+    /// Active claim exists with a different request fingerprint (read-only).
+    FingerprintMismatch,
+    /// Claim or sandbox state requires standard outer reservation fallback.
     Fallback,
 }
 

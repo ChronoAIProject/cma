@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_admission_rules_spec.rs
++++ b/src/sandbox_transactions/retained_admission_rules_spec.rs
+@@ -89,5 +89,5 @@
+ pub open spec fn pausable_generation_rule(provisioned: Option<u64>, generation: Option<u64>) -> bool {
+     match generation {
+-        Some(generation) => provisioned == Some(generation) && generation > 0,
++        Some(generation) => provisioned == Some(generation) && generation >= 0,
+         None => provisioned is None || provisioned == Some(0u64),
+     }

@@ -1,0 +1,6 @@
+--- a/src/owner_pause.rs
++++ b/src/owner_pause.rs
+@@ -60,3 +60,2 @@
+         && left.service == right.service
+-        && left.restricted_since_revision == right.restricted_since_revision
+ }

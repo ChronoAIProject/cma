@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules.rs
++++ b/src/legacy_answer/rules.rs
+@@ -71,3 +71,3 @@
+     }
+-    true
++    witness.sequence > 1
+ }

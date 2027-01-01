@@ -1,170 +1,25 @@
-use super::*;
-use crate::sandbox::ManagedSandboxCredentials;
-use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
-use crate::store::sandboxes::read_sandbox;
-use crate::store::transaction_terminal::GuardedTerminal as _;
-use cma_am_mongo_primitives::guarded::{side_write_with_generation, TransitionOutcome};
-use cma_am_mongo_primitives::record_bson;
-use layer2_core::sandbox::binding::ProvidedCredential;
-use layer2_core::sandbox::{Sandbox, SandboxStatus};
-use layer2_core::CoreError;
-use mongodb::bson::Bson;
-
-impl MongoBindingCredentials {
-    pub(super) async fn rotate(
-        &self,
-        binding: &ProviderBinding,
-        credential: &ProvidedCredential,
-    ) -> Result<ProviderBinding, CoreError> {
-        self.store
-            .bindings
-            .safety
-            .require_keys()
-            .map_err(unavailable)?;
-        let next = binding.rotate_credential(credential.sha256(), layer2_core::now_rfc3339())?;
-        let mut session = self
-            .store
-            .client
-            .start_session()
-            .await
-            .map_err(unavailable)?;
-        start_transaction(&mut session).await.map_err(unavailable)?;
-        let result = async {
-            self.fence(binding, &mut session).await?;
-            let document = self
-                .store
-                .sandboxes
-                .find_one(doc! {"_id": binding.sandbox_id.as_str()})
-                .session(&mut session)
-                .await
-                .map_err(unavailable)?
-                .ok_or_else(conflict)?;
-            let sandbox = read_sandbox(&document).map_err(unavailable)?;
-            let generation = captured_runtime_generation(&sandbox, &document)?;
-            let mut material = ManagedSandboxCredentials::binding_material(&next, credential)?;
-            material.authority.generation =
-                sandbox.credential.next_generation().ok_or_else(conflict)?;
-            let updated = next.admit_credential_delivery(&sandbox, material.authority.clone())?;
-            let revision = integer(updated.revision).map_err(unavailable)?;
-            let authority = record_bson(&updated.credential).map_err(unavailable)?;
-            // Guard the exact runtime snapshot before writing either custody record.
-            let outcome = side_write_with_generation(
-                &self.store.sandboxes,
-                &mut session,
-                sandbox.id.as_str(),
-                generation,
-                doc! {"$set": {
-                    "record.credential": authority,
-                    "record.updated_at": &updated.updated_at,
-                    "record.revision": revision,
-                    "updated_at": &updated.updated_at,
-                    "revision": revision,
-                }},
-            )
-            .await
-            .map_err(unavailable)?;
-            if outcome != TransitionOutcome::Applied {
-                return Err(conflict());
-            }
-            let database = self.store.bindings.records.namespace().db;
-            self.custody
-                .retain_binding_material(&database, &material, &mut session)
-                .await?;
-            crate::store::sandbox_usage::save::record_saved(
-                &self.store,
-                &mut session,
-                &updated,
-                sandbox.revision,
-            )
-            .await
-            .map_err(|_| unavailable("usage persistence failed"))?;
-            let mut document = binding_document(&next).map_err(unavailable)?;
-            document.remove("_id");
-            let update = doc! {
-                "$set": document,
-                "$addToSet": {"key_history": {"$each": [&binding.key_sha256, &next.key_sha256]}},
-            };
-            let changed = self
-                .store
-                .bindings
-                .records
-                .update_one(doc! {"_id": &binding.binding_id}, update)
-                .session(&mut session)
-                .await
-                .map_err(unavailable)?;
-            if changed.matched_count != 1 {
-                return Err(conflict());
-            }
-            Ok(())
-        }
-        .await;
-        if let Err(error) = result {
-            if session.abort_guarded().await.is_err() {
-                tracing::warn!("could not confirm abort of binding credential transaction");
-            }
-            return Err(error);
-        }
-        match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => Ok(next),
-            _ => Err(unavailable("binding rotation commit was not acknowledged")),
-        }
-    }
-}
-
-fn captured_runtime_generation(sandbox: &Sandbox, document: &Document) -> Result<u64, CoreError> {
-    let expected = match sandbox.status {
-        SandboxStatus::Active => sandbox
-            .runtime
-            .as_ref()
-            .and_then(|runtime| runtime.provision_generation)
-            .filter(|generation| *generation > 0)
-            .ok_or_else(conflict)?,
-        // No live receiver is being mutated. Guard the persisted generation of
-        // the paused sandbox whose current custody will be used on revival.
-        SandboxStatus::Paused => sandbox.lifecycle.runtime_generation_high_water,
-        _ => return Err(conflict()),
-    };
-    if runtime_generation(document)? != expected {
-        tracing::warn!(sandbox_id = %sandbox.id, "binding credential rotation found inconsistent runtime authority");
-        return Err(conflict());
-    }
-    Ok(expected)
-}
-
-fn runtime_generation(document: &Document) -> Result<u64, CoreError> {
-    let value = match document.get("runtime_generation") {
-        Some(Bson::Int32(value)) => i64::from(*value),
-        Some(Bson::Int64(value)) => *value,
-        _ => {
-            return Err(unavailable(
-                "sandbox runtime generation is missing or invalid",
-            ))
-        }
-    };
-    u64::try_from(value).map_err(unavailable)
-}
-
-fn unavailable(_: impl std::fmt::Display) -> CoreError {
-    CoreError::RuntimeUnavailable("binding credential rotation unavailable".into())
-}
-fn conflict() -> CoreError {
-    CoreError::InvalidState("binding credential rotation changed".into())
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::mongo_tests::{binding, fixture, NOW};
-    use super::*;
+    use super::super::*;
+    use crate::sandbox::ManagedSandboxCredentials;
     use crate::sandbox::SandboxCredentialCustody;
     use crate::store::{AuthEncryptionKey, MongoSandboxCredentialStore};
     use base64::Engine;
+    use cma_core_store::binding_custody::stored_generation;
+    use layer2_core::sandbox::binding::ProvidedCredential;
     use layer2_core::sandbox::binding::{BindingCredentialCustody, BindingState, BindingWork};
     use layer2_core::sandbox::store::SandboxStore;
+    use layer2_core::sandbox::SandboxStatus;
     use layer2_core::sandbox::{
         RuntimeBinding, SandboxHome, SandboxHomeRecovery, SandboxWorkState,
     };
     use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
     use std::sync::Arc;
+
+    fn runtime_generation(document: &Document) -> Option<u64> {
+        stored_generation(document).and_then(|value| u64::try_from(value).ok())
+    }
 
     #[test]
     fn binding_rotation_requires_a_scalar_runtime_generation() {
@@ -182,7 +37,7 @@ mod tests {
             doc! {"runtime_generation": [7_i64]},
             doc! {"runtime_generation": 7.0},
         ] {
-            assert!(runtime_generation(&document).is_err());
+            assert!(runtime_generation(&document).is_none());
         }
     }
 

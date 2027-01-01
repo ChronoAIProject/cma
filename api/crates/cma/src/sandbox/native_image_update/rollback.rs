@@ -10,7 +10,7 @@ use crate::sandbox::worker::fenced_timeout::{
     QuiescenceProof, QuiescenceTarget,
 };
 use crate::sandbox::worker::lifecycle::reopen_owned::ReopenAttempt;
-use crate::store::{ImageUpdateEffect, ImageUpdateTargetFinality};
+use crate::store::{ImageUpdateEffect, ImageUpdateTargetFinality, IMAGE_UPDATE_READS};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::RuntimeBinding;
 use layer3_adapter::{
@@ -27,7 +27,8 @@ impl NativeImageUpdate {
     ) -> Result<Option<RetainedStartupPolicyPredecessor>, PhaseBError> {
         let Some(admission) = self
             .store
-            .read_image_update_unlaunched_source(ctx)
+            .core()
+            .read_image_update_unlaunched_source(IMAGE_UPDATE_READS, ctx)
             .await
             .map_err(store_error)?
         else {
@@ -84,7 +85,8 @@ impl NativeImageUpdate {
         if stopped.is_none()
             || self
                 .store
-                .read_image_update_unlaunched_source(ctx)
+                .core()
+                .read_image_update_unlaunched_source(IMAGE_UPDATE_READS, ctx)
                 .await
                 .map_err(store_error)?
                 .as_ref()
@@ -106,7 +108,8 @@ impl NativeImageUpdate {
         }
         let (sandbox, target) = self
             .store
-            .read_image_update_target(ctx)
+            .core()
+            .read_image_update_target(IMAGE_UPDATE_READS, ctx)
             .await
             .map_err(store_error)?
             .ok_or(PhaseBError::CustodyLost)?;
@@ -118,7 +121,8 @@ impl NativeImageUpdate {
         let successor = image_runtime(&original, &target.target_image, target.generation);
         let leg = match self
             .store
-            .read_anchored_image_rollback(ctx)
+            .core()
+            .read_anchored_image_rollback(IMAGE_UPDATE_READS, ctx)
             .await
             .map_err(store_error)?
         {
@@ -159,7 +163,8 @@ impl NativeImageUpdate {
                 let evidence = rollback_proof(ctx, &finality)?;
                 match self
                     .store
-                    .reserve_anchored_image_rollback(ctx, &evidence, finality)
+                    .core()
+                    .reserve_anchored_image_rollback(IMAGE_UPDATE_READS, ctx, &evidence, finality)
                     .await
                     .map_err(store_error)?
                 {
@@ -256,7 +261,8 @@ impl NativeImageUpdate {
                     // against the observed stopped UID and resource version.
                     if self
                         .store
-                        .read_anchored_image_rollback(ctx)
+                        .core()
+                        .read_anchored_image_rollback(IMAGE_UPDATE_READS, ctx)
                         .await
                         .map_err(store_error)?
                         .as_ref()
@@ -328,7 +334,8 @@ impl NativeImageUpdate {
     ) -> Result<Option<RuntimeTransitionPermit>, PhaseBError> {
         let permit = self
             .store
-            .image_update_launch_permit_for_rollback(ctx, effect)
+            .core()
+            .image_update_launch_permit_for_rollback(IMAGE_UPDATE_READS, ctx, effect)
             .await
             .map_err(store_error)
             .and_then(confirmed_permit)?;

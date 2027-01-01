@@ -1,6 +1,6 @@
 use super::*;
 use crate::segment_indexed_turn::{load_turn, rules::required_turn_record, TurnRead};
-use layer2_core::sandbox::agent_output_index::AgentTurnOutputIndex;
+use layer2_core::sandbox::{agent_output_index::AgentTurnOutputIndex, AgentLogTurnFacts};
 
 impl<P: ReadPort> Reader<P> {
     // formal: core — Retain the turn facts and index only after their proved lineage and source checks. | segment_indexed_turn::rules::turn_index_matches
@@ -17,28 +17,12 @@ impl<P: ReadPort> Reader<P> {
 impl<P: ReadPort> TurnRead for Reader<P> {
     // formal: core — Look up the requested turn under the captured head. | Certified evidence read | A missing record has only the fixed corrupt refusal. | segment_indexed_turn::rules::required_turn_record
     async fn read_facts(&mut self, turn: u64) -> Result<Box<AgentLogTurnFacts>, SandboxStoreError> {
-        let facts = self
-            .store
-            .turn_evidence(
-                self.captured.active_head(),
-                &turn.to_string(),
-                &mut self.session,
-            )
-            .await?;
-        required_turn_record(facts, corrupt)
+        required_turn_record(self.turn_evidence(turn).await?, corrupt)
     }
 
     // formal: core — Look up the requested turn index under the captured head. | Certified evidence read | A missing record has only the fixed corrupt refusal. | segment_indexed_turn::rules::required_turn_record
     async fn read_index(&mut self, turn: u64) -> Result<AgentTurnOutputIndex, SandboxStoreError> {
-        let index = self
-            .store
-            .turn_output_evidence(
-                self.captured.active_head(),
-                &turn.to_string(),
-                &mut self.session,
-            )
-            .await?;
-        required_turn_record(index, corrupt)
+        required_turn_record(self.index_evidence(turn).await?, corrupt)
     }
 
     // formal: no decision — Forward the planned points to the certified point read.

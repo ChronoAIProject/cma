@@ -1,6 +1,6 @@
 --- a/src/create_rollback/create_allocation_dispatch/rules.rs
 +++ b/src/create_rollback/create_allocation_dispatch/rules.rs
-@@ -573,3 +573,3 @@
+@@ -581,3 +581,3 @@
  pub fn cleanup_claim_uid_matches(object_uid: &str, cleanup_uid: Option<&str>) -> bool {
 -    matches!(cleanup_uid, Some(uid) if uid == object_uid)
 +    matches!(cleanup_uid, Some(uid) if uid != object_uid)

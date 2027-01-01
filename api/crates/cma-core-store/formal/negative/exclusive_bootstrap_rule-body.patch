@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/repository_failure/rules.rs
++++ b/src/sandbox_transactions/repository_failure/rules.rs
+@@ -751,5 +751,5 @@
+     worktree: Option<bool>,
+ ) -> bool {
+-    own && matches!(authority, Some(false))
++    own && authority.is_some()
+         && matches!(sibling, Some(false))
+         && matches!(worktree, Some(false))

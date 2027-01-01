@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/revive_publication/rules_spec.rs
++++ b/src/sandbox_transactions/revive_publication/rules_spec.rs
+@@ -57,5 +57,5 @@
+ 
+ pub open spec fn attachment_status_rule(attached: bool, status: AgentStatus, matches: bool) -> bool {
+-    matches <==> (attached <==> status is Ready)
++    (attached <==> status is Ready) ==> matches
+ }
+ 

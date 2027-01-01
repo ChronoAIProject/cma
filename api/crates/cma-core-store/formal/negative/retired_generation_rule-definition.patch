@@ -1,0 +1,7 @@
+--- a/src/retired_credentials/settlement_rules_spec.rs
++++ b/src/retired_credentials/settlement_rules_spec.rs
+@@ -70,3 +70,3 @@
+     } else if disagrees {
+-        generation is Refused
++        true
+     } else {

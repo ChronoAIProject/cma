@@ -1,0 +1,7 @@
+--- a/src/suggestions/rules.rs
++++ b/src/suggestions/rules.rs
+@@ -195,3 +195,3 @@
+     match selected {
+-        Some(first) => first,
++        Some(_) => found,
+         None => found,

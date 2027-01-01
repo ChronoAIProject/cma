@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/catalog_rules_spec.rs
++++ b/src/retirement_archive/catalog_rules_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn archive_manifest_collection_rule(creation: bool, outside: bool, deployment: bool, covered: bool) -> bool {
+-    covered == !(creation || outside || deployment)
++    covered ==> !(creation || outside)
+ }

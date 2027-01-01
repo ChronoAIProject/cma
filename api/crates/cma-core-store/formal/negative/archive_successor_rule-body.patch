@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/release_rules.rs
++++ b/src/retirement_archive/release_rules.rs
+@@ -80,3 +80,3 @@
+ pub fn archive_successor(capturing: bool, revision: u64) -> Option<u64> {
+-    if capturing || revision == u64::MAX {
++    if revision == u64::MAX {
+         None

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_batch_rules.rs
++++ b/src/sandbox_transactions/image_update_batch_rules.rs
+@@ -94,5 +94,5 @@
+     match phase {
+         OpExecPhase::Executing => Ok(Some(operation)),
+-        OpExecPhase::FencingRollback => reserved(),
++        OpExecPhase::FencingRollback => Ok(Some(operation)),
+     }
+ }

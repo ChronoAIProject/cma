@@ -1,0 +1,10 @@
+--- a/src/access_audit.rs
++++ b/src/access_audit.rs
+@@ -89,6 +89,6 @@
+             audit_projected_answer(self, observations@, max_age, valid);
+         }
+         if !valid {
+-            return Err(InvalidResourceAudit);
++            return Ok(());
+         }
+         Ok(())

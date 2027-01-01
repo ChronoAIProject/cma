@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_finish/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_finish/rules_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn seal_status_change_rule(previous: SandboxStatus, change: Option<(SandboxStatus, SandboxStatus)>) -> bool {
+-    change == (if previous is Retiring { None } else { Some((previous, SandboxStatus::Retiring)) })
++    change == (if previous is Retired { None } else { Some((previous, SandboxStatus::Retiring)) })
+ }

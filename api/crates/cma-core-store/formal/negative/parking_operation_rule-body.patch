@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/revive_publication/rules.rs
++++ b/src/sandbox_transactions/revive_publication/rules.rs
+@@ -49,5 +49,5 @@
+         kind,
+         MajorOpKind::PauseSandbox | MajorOpKind::UpdateSandboxImage
+-    ) && fence < revive_fence
++    ) && fence <= revive_fence
+ }
+ 

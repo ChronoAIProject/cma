@@ -24,6 +24,7 @@ use mongodb::{
     ClientSession,
 };
 
+mod evidence;
 mod output;
 mod points;
 mod turn;
@@ -193,11 +194,7 @@ impl<P: ReadPort> Reader<P> {
             .ok_or_else(corrupt)?
             .turn_sequence;
         let key = format!("{turn}:{}:{call}", call.len());
-        let tool = self
-            .store
-            .tool_evidence(self.captured.active_head(), &key, &mut self.session)
-            .await?
-            .ok_or_else(corrupt)?;
+        let tool = self.tool_evidence(&key).await?.ok_or_else(corrupt)?;
         if !tool_identity(call, &tool.call_id, turn, tool.turn_sequence) {
             return Err(corrupt());
         }

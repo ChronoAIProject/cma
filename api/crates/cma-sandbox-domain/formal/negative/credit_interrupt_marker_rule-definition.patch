@@ -1,0 +1,7 @@
+--- a/src/owner_pause/interrupt_authority_spec.rs
++++ b/src/owner_pause/interrupt_authority_spec.rs
+@@ -6,3 +6,3 @@
+     match route {
+-        CreditInterruptMarker::Ordinary => marker == Ok(None) && !dispatch,
++        CreditInterruptMarker::Ordinary => marker == Ok(None),
+         CreditInterruptMarker::Credit(original) => marker == Ok(Some(original)),

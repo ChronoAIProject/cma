@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/sandbox_save_rules.rs
++++ b/src/sandbox_transactions/sandbox_save_rules.rs
+@@ -28,5 +28,5 @@
+ pub fn missing_row(exists: bool) -> MissingRow {
+     if exists {
+-        MissingRow::OtherSchema
++        MissingRow::Absent
+     } else {
+         MissingRow::Absent

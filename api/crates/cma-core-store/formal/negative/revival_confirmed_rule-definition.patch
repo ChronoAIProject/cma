@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/command_revival_rules_spec.rs
++++ b/src/sandbox_transactions/command_revival_rules_spec.rs
+@@ -14,5 +14,5 @@
+ 
+ pub open spec fn revival_confirmed_rule(found: Option<bool>, confirmed: bool) -> bool {
+-    confirmed <==> found != Some(false)
++    found == Some(true) ==> confirmed
+ }
+ 

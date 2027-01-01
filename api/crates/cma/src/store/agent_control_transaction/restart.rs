@@ -1,6 +1,6 @@
 use super::*;
 use super::{restart_publication, restart_receipt as receipts};
-use crate::store::agent_log_segments::transaction_scope::StoreScope;
+use crate::store::agent_log_segments::transaction_scope::{CreditScope, StoreScope};
 use crate::store::{
     agent_control_lineage::fence_restart_lineage,
     agent_control_receipt::{
@@ -15,9 +15,10 @@ use crate::store::{
     sandbox_mongo::{is_duplicate_key, record_bson},
     work_publication::FenceError,
 };
-use cma_am_mongo_primitives::guarded::{
+use cma_core_store::guarded::{
     lifecycle_admission_filter, transition_with_fence_where, GuardedWriteError, TransitionOutcome,
 };
+use cma_core_store::credit_standing::CreditPreflight;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::{
     store::{AgentRestartAcceptance, AgentRestartRequest, AgentRestartSource},
@@ -51,6 +52,11 @@ pub(in crate::store) async fn schedule_restart(
     {
         return Err(AgentControlStoreError::NotFound);
     }
+    let credit = store
+        .credit_preflight_for_sandbox(&request.target.sandbox_id)
+        .await
+        .ok()
+        .flatten();
     for attempt in 0..CONTROL_ATTEMPTS {
         super::super::workspace_admission::retry::retry_delay(attempt).await;
         let mut session = store.client.start_session().await.map_err(unavailable)?;
@@ -59,21 +65,22 @@ pub(in crate::store) async fn schedule_restart(
             Err(error) if is_transient(&error) => continue,
             Err(error) => return Err(unavailable(error)),
         };
-        let (acceptance, publication, fresh, wake) = match apply(store, &request, scope).await {
-            Ok(result) => result,
-            Err(error) => {
-                let _ = session.abort_guarded().await;
-                match error {
-                    ApplyError::Driver(error)
-                        if is_transient(&error) || is_duplicate_key(&error) =>
-                    {
-                        continue;
+        let (acceptance, publication, fresh, wake) =
+            match apply(store, &request, credit.as_ref(), scope).await {
+                Ok(result) => result,
+                Err(error) => {
+                    let _ = session.abort_guarded().await;
+                    match error {
+                        ApplyError::Driver(error)
+                            if is_transient(&error) || is_duplicate_key(&error) =>
+                        {
+                            continue;
+                        }
+                        ApplyError::Driver(error) => return Err(unavailable(error)),
+                        ApplyError::Domain(error) => return Err(error),
                     }
-                    ApplyError::Driver(error) => return Err(unavailable(error)),
-                    ApplyError::Domain(error) => return Err(error),
                 }
-            }
-        };
+            };
         match commit_transaction(&mut session).await {
             CommitOutcome::Committed => {
                 if let Some(sandbox_id) = wake {
@@ -115,6 +122,7 @@ type ApplyRestart = (
 async fn apply(
     store: &MongoSandboxStore,
     request: &AgentRestartRequest,
+    credit: Option<&CreditPreflight>,
     mut scope: TransactionScope<'_>,
 ) -> Result<ApplyRestart, ApplyError> {
     let mut current = scope.control_snapshot(store, &request.target).await?;
@@ -131,6 +139,16 @@ async fn apply(
         return Ok((acceptance, None, false, wake));
     }
 
+    scope
+        .check_parent_credit(store, &current.sandbox, credit)
+        .await
+        .map_err(ApplyError::Driver)?
+        .map_err(|error| match error {
+            SandboxStoreError::CreditRestricted => {
+                ApplyError::Domain(AgentControlStoreError::CreditRestricted)
+            }
+            other => ApplyError::Domain(AgentControlStoreError::Unavailable(other.to_string())),
+        })?;
     let restored = if let Some(source) = request
         .observed_process
         .as_ref()

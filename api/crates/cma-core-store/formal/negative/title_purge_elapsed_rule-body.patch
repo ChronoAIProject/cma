@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/effect/purge_rules.rs
++++ b/src/agent_title_state/effect/purge_rules.rs
+@@ -58,3 +58,3 @@
+ pub fn title_purge_elapsed(now: i64, deadline: i64) -> bool {
+-    now >= deadline
++    now > deadline
+ }

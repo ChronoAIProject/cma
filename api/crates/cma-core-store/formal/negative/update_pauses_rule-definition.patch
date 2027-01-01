@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_publication_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_publication_rules_spec.rs
+@@ -11,5 +11,5 @@
+     kind: MajorOpKind, phase: OpExecPhase, proved: F, pauses: bool,
+ ) -> bool {
+-    pauses <==> kind is UpdateSandboxImage && phase is FencingRollback && proved.ensures((), true)
++    pauses <==> kind is UpdateSandboxImage && phase is FencingRollback && (proved.ensures((), true) || proved.ensures((), false))
+ }
+ 

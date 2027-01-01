@@ -1,0 +1,7 @@
+--- a/src/home_backups/discovery_rules.rs
++++ b/src/home_backups/discovery_rules.rs
+@@ -87,3 +87,3 @@
+     match status {
+-        SandboxStatus::Retiring | SandboxStatus::Retired => HomeBackupScheduleStep::Retire,
++        SandboxStatus::Retired => HomeBackupScheduleStep::Retire,
+         _ => HomeBackupScheduleStep::Ensure,

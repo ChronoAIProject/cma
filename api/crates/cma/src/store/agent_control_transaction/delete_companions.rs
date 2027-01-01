@@ -5,7 +5,7 @@ use crate::store::{
     workspace_removal::{IncarnationPath, TombstoneParent},
     worktrees::worktree_replacement_fields,
 };
-use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
+use cma_core_store::guarded::{preempt_with_fence, PreemptionOutcome};
 use cma_core_store::{
     delete_publication::{
         checkout::CheckoutIdentity,
@@ -63,7 +63,7 @@ pub(super) fn offline_paths(
     Ok(paths)
 }
 
-// formal: blocked — Accept a removed checkout only with the evidence of its own startup. | cross-crate call | Core Store proves removed_checkout_opened and lower_hex_64. This function decodes the stored receipt and compares the keyless and the unpublished startup. | store::agent_control_transaction::delete_companions::tests::removed_ready_checkout_requires_consistent_original_conversation
+// formal: blocked — Accept a removed checkout only with the evidence of its own startup. | cross-crate call | Core Store proves removed_checkout_opened and lower_hex_64. This function decodes the stored receipt and compares the keyless and the unpublished startup. | store::agent_control_transaction::delete::companions::tests::removed_ready_checkout_requires_consistent_original_conversation
 fn qualify_removed_checkout(snapshot: &ControlSnapshot, key: Option<&str>) -> Option<()> {
     let tree = &snapshot.worktree;
     let workspace = &snapshot.workspace;

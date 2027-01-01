@@ -1,0 +1,9 @@
+--- a/src/create_rollback/rollback_home_rules_spec.rs
++++ b/src/create_rollback/rollback_home_rules_spec.rs
+@@ -112,5 +112,5 @@
+             _ => !matches,
+         },
+-        _ => matches == (observed is Missing),
++        _ => matches <== (observed is Missing),
+     }
+ }

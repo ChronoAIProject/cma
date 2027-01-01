@@ -1,0 +1,7 @@
+--- a/src/legacy_answer/rules.rs
++++ b/src/legacy_answer/rules.rs
+@@ -586,3 +586,3 @@
+         Ok(false) => AccountReadiness::Proceed,
+-        Ok(true) => AccountReadiness::Erasing,
++        Ok(true) => AccountReadiness::Proceed,
+         Err(error) => AccountReadiness::Unavailable(error),

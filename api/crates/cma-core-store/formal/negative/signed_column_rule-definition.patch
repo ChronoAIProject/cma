@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/agent_records/rules_spec.rs
++++ b/src/sandbox_storage/agent_records/rules_spec.rs
+@@ -128,5 +128,5 @@
+     match column {
+         LeaseColumn::Signed(number) => fence == Some(number),
+-        _ => fence is None,
++        _ => true,
+     }
+ }

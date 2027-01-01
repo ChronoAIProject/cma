@@ -66,7 +66,7 @@ async fn execute(arguments: &[String]) -> Result<Value> {
         {
             return Err("legacy answer preparation requires its completed schema migration");
         }
-        let status = super::legacy_answer::advance(&client, &database, agent, *sequence)
+        let status = super::legacy_answer::advance(&database, agent, *sequence)
             .await
             .map_err(|error| match error {
                 layer2_core::sandbox::store::SandboxStoreError::NotFound => {

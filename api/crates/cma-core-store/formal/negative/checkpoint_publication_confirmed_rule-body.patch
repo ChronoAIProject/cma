@@ -1,0 +1,7 @@
+--- a/src/checkpoint_publication/rules.rs
++++ b/src/checkpoint_publication/rules.rs
+@@ -31,3 +31,3 @@
+     };
+-    sandbox_matches && checkpoint
++    checkpoint
+ }

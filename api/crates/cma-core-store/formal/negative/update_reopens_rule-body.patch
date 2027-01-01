@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_publication_rules.rs
++++ b/src/sandbox_transactions/image_update_publication_rules.rs
+@@ -43,5 +43,5 @@
+ pub fn update_reopens(kind: MajorOpKind, phase: OpExecPhase, rolled_back: bool) -> bool {
+     let expected = matches!(
+-        (ended_phase(rolled_back), phase),
++        (ended_phase(!rolled_back), phase),
+         (OpExecPhase::FencingRollback, OpExecPhase::FencingRollback)
+             | (OpExecPhase::Executing, OpExecPhase::Executing)

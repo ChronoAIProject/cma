@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/original_rules_spec.rs
++++ b/src/retirement_archive/original_rules_spec.rs
+@@ -7,3 +7,3 @@
+         && stored.source@ == wanted.source@ && stored.exclusion@ == wanted.exclusion@
+-        && stored.sandbox@ == wanted.sandbox@ && request_kept)
++        && stored.sandbox@ == wanted.sandbox@)
+ }

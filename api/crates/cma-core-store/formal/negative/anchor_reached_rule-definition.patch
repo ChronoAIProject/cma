@@ -1,0 +1,7 @@
+--- a/src/checkpoint_replay_authority/rules_spec.rs
++++ b/src/checkpoint_replay_authority/rules_spec.rs
+@@ -42,3 +42,3 @@
+     pub open spec fn anchor_reached_rule(required: bool, stored: Option<u64>, next: u64, reached: bool) -> bool {
+-        reached == (required ==> stored is Some && next <= stored->0)
++        reached ==> (required ==> stored is Some)
+     }

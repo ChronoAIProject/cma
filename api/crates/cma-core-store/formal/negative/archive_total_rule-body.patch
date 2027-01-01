@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/export_rules.rs
++++ b/src/retirement_archive/export_rules.rs
+@@ -62,3 +62,3 @@
+ pub fn archive_total_allowed(documents: u64, bytes: u64) -> bool {
+-    documents <= MAX_DOCUMENTS && bytes <= MAX_BYTES
++    documents <= MAX_DOCUMENTS
+ }

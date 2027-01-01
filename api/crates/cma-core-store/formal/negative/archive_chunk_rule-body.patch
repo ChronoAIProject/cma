@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/export_rules.rs
++++ b/src/retirement_archive/export_rules.rs
+@@ -70,3 +70,3 @@
+ pub fn archive_chunk_full(held: usize, next: usize) -> bool {
+-    held != 0 && (held > CHUNK || next > CHUNK - held)
++    held > CHUNK || next > CHUNK - held
+ }

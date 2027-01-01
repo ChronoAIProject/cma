@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/takeover_guards/rules.rs
++++ b/src/sandbox_transactions/takeover_guards/rules.rs
+@@ -267,5 +267,5 @@
+         Some(settlement) => {
+             let evidenced = match settlement.evidence {
+-                Some((text, length)) => !text.is_empty() && length <= 256,
++                Some((text, length)) => !text.is_empty(),
+                 None => false,
+             };

@@ -1,3 +1,8 @@
+use cma_api_rest::notifications::{
+    notification_audience, notification_failure, notification_link, notification_timestamp,
+    withdrawal_response, AudienceBody, LinkBody, WithdrawalResponse,
+};
+use cma_notifications::service::{AdminAudience, NotificationLink, SendError};
 use cma_api_rest::{request_activity_plan, ticket_redeemable, OutcomeCodeEdit, RequestActivity, RequestActivityPlan};
 use cma_api_rest::{
     entity_tag_closes, entity_tag_equal, entity_tag_wildcard, idempotency_header, key_allowed, operator_key_valid, page_limit,
@@ -13,6 +18,55 @@ use cma_api_rest::{
 use cma_api_rest::{embed_identifier_valid, lower_hex_bytes, read_idempotent_body};
 
 verus! {
+
+pub fn check_notification_failure() {
+    let invalid = notification_failure(SendError::Invalid);
+    let conflict = notification_failure(SendError::Conflict);
+    let unavailable = notification_failure(SendError::Unavailable);
+    let ghost exact = invalid.0 == 400 && invalid.3@ == "invalid_notification"@
+        && conflict.0 == 409 && conflict.1@ == "idempotency-key-reused"@ && conflict.3@ == "idempotency_key_reused"@
+        && unavailable.0 == 503 && unavailable.3@ == "notification_unavailable"@;
+    assert(exact); // checks notification_failure_result with check_notification_failure in notification_withdrawal_route_projects_store_outcomes
+}
+
+pub fn check_withdrawal_response() {
+    let ok = withdrawal_response(Ok(Some(7u64)));
+    let missing = withdrawal_response::<u64>(Ok(None));
+    let forbidden = withdrawal_response::<u64>(Err(SendError::Forbidden));
+    let conflict = withdrawal_response::<u64>(Err(SendError::Conflict));
+    let unavailable = withdrawal_response::<u64>(Err(SendError::Unavailable));
+    let ghost exact_missing = match missing { WithdrawalResponse::Problem(p) => p.0 == 404 && p.3@ == "notification_not_found"@, _ => false };
+    let ghost exact_forbidden = match forbidden { WithdrawalResponse::Problem(p) => p.0 == 403 && p.2@ == "This caller cannot withdraw notifications."@, _ => false };
+    let ghost exact_conflict = match conflict { WithdrawalResponse::Problem(p) => p.0 == 409 && p.3@ == "idempotency_key_reused"@, _ => false };
+    let ghost exact_unavailable = match unavailable { WithdrawalResponse::Problem(p) => p.0 == 503 && p.3@ == "notification_unavailable"@, _ => false };
+    assert(ok == WithdrawalResponse::Item(7u64) && exact_missing && exact_forbidden && exact_conflict && exact_unavailable); // checks withdrawal_response_result with check_withdrawal_response in notification_withdrawal_route_projects_store_outcomes
+}
+
+pub fn check_notification_timestamp() {
+    let exact = notification_timestamp(Some(i64::MAX as u128));
+    let overflow = notification_timestamp(Some(i64::MAX as u128 + 1));
+    let unavailable = notification_timestamp(None);
+    assert(exact == Ok(i64::MAX) && overflow == Err(SendError::Unavailable) && unavailable == Err(SendError::Unavailable)); // checks notification_timestamp_result with check_notification_timestamp in notification_wire_preserves_targets_and_timestamp
+}
+
+pub fn check_notification_audience(subject: String) {
+    let ghost expected = subject@;
+    let direct = notification_audience(AudienceBody::Direct(subject));
+    let broadcast = notification_audience(AudienceBody::Broadcast);
+    let ghost exact = match &direct { AdminAudience::Direct(actual) => actual@ == expected, _ => false };
+    assert(exact && broadcast == AdminAudience::Broadcast); // checks notification_audience_result with check_notification_audience in notification_wire_preserves_targets_and_timestamp
+}
+
+pub fn check_notification_link(sandbox: String, agent: String) {
+    let ghost sandbox_id = sandbox@;
+    let ghost agent_id = agent@;
+    let sandbox = notification_link(LinkBody::Sandbox(sandbox));
+    let agent = notification_link(LinkBody::Agent(agent));
+    let platform = notification_link(LinkBody::PlatformSettings);
+    let ghost exact_sandbox = match &sandbox { NotificationLink::Sandbox(actual) => actual.0@ == sandbox_id, _ => false };
+    let ghost exact_agent = match &agent { NotificationLink::Agent(actual) => actual.0@ == agent_id, _ => false };
+    assert(exact_sandbox && exact_agent && platform == NotificationLink::PlatformSettings); // checks notification_link_result with check_notification_link in notification_wire_preserves_targets_and_timestamp
+}
 
 pub fn check_sandbox_renewal_event(event: Result<i64, u64>) {
     use cma_api_rest::sandbox_renewal_event;
@@ -1105,3 +1159,6 @@ pub fn check_management_audit<T>(
 }
 
 }
+
+#[path = "notification_inbox.rs"]
+mod notification_inbox;

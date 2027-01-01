@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_publication_rules.rs
++++ b/src/sandbox_transactions/image_update_publication_rules.rs
+@@ -81,5 +81,5 @@
+     same_deletions: impl FnOnce() -> bool,
+ ) -> bool {
+-    answered == held && same_deletions()
++    answered == held && !same_deletions()
+ }
+ 

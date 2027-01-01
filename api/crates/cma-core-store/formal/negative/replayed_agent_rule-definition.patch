@@ -1,0 +1,7 @@
+--- a/src/checkpoint_replay_authority/rules_spec.rs
++++ b/src/checkpoint_replay_authority/rules_spec.rs
+@@ -20,3 +20,3 @@
+         let turn = same.conversation && same.generation && same.turn_timeout && same.active_turn;
+-        unchanged == (created && state && turn)
++        unchanged ==> (created && state)
+     }

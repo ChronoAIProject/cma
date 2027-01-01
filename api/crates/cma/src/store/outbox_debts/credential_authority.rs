@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use layer2_core::sandbox::RetirementAuthorityVersion;
 
 use super::*;
-use crate::store::sandbox_credentials::retirement_identity::{
+use cma_core_store::retired_credentials::identity::{
     valid_issuance_digest, valid_issuance_mint_id,
 };
 

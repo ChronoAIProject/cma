@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_admission_rules.rs
++++ b/src/sandbox_transactions/retained_admission_rules.rs
+@@ -221,5 +221,5 @@
+         decreases entries.len() - index
+     ))]
+-    while index < entries.len() {
++    while index < entries.len() && index < 1 {
+         if matches!(entries[index], ParkedEntry::TurnInterrupted) {
+             return Some(index);

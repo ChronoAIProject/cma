@@ -1,0 +1,12 @@
+--- a/src/sandbox_transactions/aggregate_commit/rules.rs
++++ b/src/sandbox_transactions/aggregate_commit/rules.rs
+@@ -161,6 +161,7 @@
+ pub fn aggregate_refusal(result: PhaseResult) -> AggregateRefusal {
+     match result {
+-        PhaseResult::CommitUnknown | PhaseResult::CommitFailed => AggregateRefusal::Unresolved,
+-        PhaseResult::StartFailed { .. }
++        PhaseResult::CommitUnknown => AggregateRefusal::Unresolved,
++        PhaseResult::CommitFailed
++        | PhaseResult::StartFailed { .. }
+         | PhaseResult::Applied
+         | PhaseResult::Replayed

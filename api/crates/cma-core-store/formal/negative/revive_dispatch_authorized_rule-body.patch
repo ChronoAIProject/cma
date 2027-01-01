@@ -1,0 +1,8 @@
+--- a/src/retained_provider_readback/revive_dispatch_rules.rs
++++ b/src/retained_provider_readback/revive_dispatch_rules.rs
+@@ -80,5 +80,4 @@
+         && matches!(facts.phase, OpExecPhase::Executing)
+         && matches!(facts.status, SandboxStatus::Reviving)
+-        && facts.operation_sandbox == facts.sandbox
+         && facts.generation == facts.newest_generation
+         && facts.owner_epoch != 0

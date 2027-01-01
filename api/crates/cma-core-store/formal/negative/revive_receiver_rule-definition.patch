@@ -1,0 +1,8 @@
+--- a/src/retained_provider_readback/revive_dispatch_rules_spec.rs
++++ b/src/retained_provider_readback/revive_dispatch_rules_spec.rs
+@@ -14,5 +14,4 @@
+ pub open spec fn revive_receiver_rule(boot: &str, stopped_boot: Option<&str>, payload: &str, named: bool) -> bool {
+     named == (lower_hex_32_rule(boot.spec_bytes(), true)
+-        && crate::rules::lower_hex_rule(payload.spec_bytes(), true)
+         && !(stopped_boot is Some && stopped_boot->0@ == boot@))
+ }

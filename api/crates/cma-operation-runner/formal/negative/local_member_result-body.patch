@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_turns.rs
++++ b/src/agent_ownership/member_turns.rs
+@@ -190,1 +190,1 @@
+-        Some(admitted) => !member.is_empty() && admitted == member,
++        Some(admitted) => admitted == member,

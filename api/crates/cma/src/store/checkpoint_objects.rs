@@ -14,15 +14,22 @@ use mongodb::{Client, Collection};
 use super::checkpoint_storage::CheckpointBlobStore;
 use super::durability::majority_collection;
 
-mod download;
-mod model;
-mod purge;
-mod retention;
-#[path = "checkpoint_objects/tombstone_authority.rs"]
-mod tombstones;
+use cma_core_store::checkpoint_objects::{
+    cleanup::{CheckpointCleanup, CheckpointObjects},
+    download::published_archive,
+    model,
+    purge::CheckpointArchiveRows,
+    tombstones::checkpoint_tombstone_index,
+};
+#[cfg(test)]
+#[path = "checkpoint_objects/model_fixtures.rs"]
+mod model_fixtures;
 
-use model::{ensure_indexes, validate_sandbox_id, GATES, MANIFESTS, TOMBSTONES};
-pub(super) use retention::{prune_evicted, RetentionError};
+use model::{manifest_indexes, validate_sandbox_id};
+
+const MANIFESTS: &str = "checkpoint_objects";
+const GATES: &str = "checkpoint_archive_gates";
+const TOMBSTONES: &str = "checkpoint_archive_tombstones";
 
 /// Mongo-backed archive authority shared by all sandbox-confined views.
 #[derive(Clone)]
@@ -64,10 +71,20 @@ impl MongoCheckpointObjectStore {
     ) -> Result<(), StoreError> {
         super::schema::ensure_collections(database, &[MANIFESTS, GATES, TOMBSTONES]).await?;
 
-        let manifests = majority_collection(database, MANIFESTS);
-        ensure_indexes(&manifests).await?;
-        let tombstones = majority_collection(database, TOMBSTONES);
-        tombstones::ensure_indexes(&tombstones).await?;
+        let manifests = majority_collection::<Document>(database, MANIFESTS);
+        super::schema::startup_indexes(&manifests, manifest_indexes())
+            .await
+            .map_err(|_| {
+                StoreError::Unavailable("checkpoint archive indexes are not usable".into())
+            })?;
+        let tombstones = majority_collection::<Document>(database, TOMBSTONES);
+        super::schema::startup_indexes(&tombstones, [checkpoint_tombstone_index()])
+            .await
+            .map_err(|_| {
+                StoreError::Unavailable(
+                    "checkpoint cleanup tombstone indexes are not usable".into(),
+                )
+            })?;
 
         Ok(())
     }
@@ -96,6 +113,10 @@ impl MongoCheckpointObjectStore {
         )
     }
 
+    pub(super) fn manifests(&self) -> &Collection<Document> {
+        &self.manifests
+    }
+
     pub(super) fn for_sandbox(
         &self,
         sandbox_id: &str,
@@ -108,22 +129,37 @@ impl MongoCheckpointObjectStore {
     }
 
     /// Retire one sandbox and delete its external objects and durable upload stages.
-    ///
-    /// Work is deliberately bounded. `Unavailable` after partial progress asks the
-    /// lifecycle worker to retry; each retry continues idempotently.
     #[allow(dead_code)]
     pub async fn purge_sandbox(&self, sandbox_id: &str) -> AdapterResult<()> {
-        validate_sandbox_id(sandbox_id)?;
-        purge::purge_sandbox(self, sandbox_id).await
+        self.cleanup().purge_sandbox(sandbox_id).await
     }
 
     #[allow(dead_code)]
     pub(crate) async fn cleanup_due(&self, now: std::time::SystemTime) -> AdapterResult<usize> {
-        let now = mongodb::bson::DateTime::from_system_time(now);
-        let retired = purge::retire_deleted_sandboxes(self, now).await;
-        let manifests = purge::cleanup_due(self, now).await;
-        let tombstones = tombstones::cleanup_due(self, now).await;
-        Ok(retired? + manifests? + tombstones?)
+        self.cleanup().run(now).await
+    }
+
+    // formal: no decision — Bind the collections, the Sandbox reader and the object storage of the application.
+    pub(in crate::store) fn cleanup(&self) -> CheckpointCleanup<'_, Self> {
+        CheckpointCleanup {
+            client: &self.client,
+            rows: CheckpointArchiveRows {
+                database: self.client.database(&self.sandboxes.namespace().db),
+                manifests: &self.manifests,
+                gates: &self.gates,
+                tombstones: &self.tombstones,
+                sandboxes: &self.sandboxes,
+                read_sandbox: super::sandboxes::read_sandbox,
+            },
+            objects: self,
+        }
+    }
+}
+
+impl CheckpointObjects for MongoCheckpointObjectStore {
+    // formal: no decision — Ask the configured object storage.
+    async fn finalize_delete(&self, key: &str) -> AdapterResult<bool> {
+        self.objects.finalize_delete(key).await
     }
 }
 
@@ -140,10 +176,21 @@ impl CheckpointArchiveStore for SandboxCheckpointArchiveStore {
     }
 
     async fn download(&self, object_reference: &str) -> AdapterResult<CheckpointArchiveDownload> {
-        download::download(&self.store, &self.sandbox_id, object_reference).await
+        let archive =
+            published_archive(&self.store.manifests, &self.sandbox_id, object_reference).await?;
+        self.store
+            .objects
+            .download(
+                &archive.object_key,
+                object_reference,
+                &archive.sha256,
+                archive.size_bytes,
+            )
+            .await
     }
 }
 
+#[cfg(test)]
 fn unavailable(message: &'static str) -> AdapterError {
     AdapterError::Unavailable(message.into())
 }

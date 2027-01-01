@@ -1,0 +1,7 @@
+--- a/src/conversation_admission/rules.rs
++++ b/src/conversation_admission/rules.rs
+@@ -48,3 +48,3 @@
+     match same {
+-        Some(true) => ParentSource::Access,
++        Some(_) => ParentSource::Access,
+         _ => ParentSource::Stored,

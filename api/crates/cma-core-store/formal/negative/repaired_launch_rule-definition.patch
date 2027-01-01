@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/sandbox_save_rules_spec.rs
++++ b/src/sandbox_transactions/sandbox_save_rules_spec.rs
+@@ -58,5 +58,5 @@
+     current: SandboxStatus, next: SandboxStatus, launch: Option<&str>, repaired: Option<&str>,
+ ) -> bool {
+-    repaired == if current is Failed && next is Provisioning { launch } else { None::<&str> }
++    repaired == if next is Provisioning { launch } else { None::<&str> }
+ }
+ 

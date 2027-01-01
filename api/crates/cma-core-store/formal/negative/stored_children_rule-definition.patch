@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/aggregate_commit/rules_spec.rs
++++ b/src/sandbox_transactions/aggregate_commit/rules_spec.rs
+@@ -99,3 +99,3 @@
+     exists |first: bool| #[trigger] stored_row_rule(worktree.0, worktree.1, same_worktree, first)
+-        && if first { stored_row_rule(agent.0, agent.1, same_agent, stored) } else { !stored }
++        && if first { stored_row_rule(agent.0, agent.1, same_agent, stored) } else { stored }
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_titles/completion/rules_spec.rs
++++ b/src/agent_titles/completion/rules_spec.rs
+@@ -53,3 +53,3 @@
+     match same_entry {
+-        Some(same) => if same { read is Written } else { read is Other },
++        Some(same) => if same { read is Written } else { !(read is Written) },
+         None => read is Missing,

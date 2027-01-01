@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/admission_rules_spec.rs
++++ b/src/credential_issuance/admission_rules_spec.rs
+@@ -73,3 +73,3 @@
+     &&& staged is Written <==> parent is Applied
+-    &&& staged is AuthorityLost <==> reserves && !(parent is Applied)
++    &&& staged is AuthorityLost ==> !(parent is Applied)
+ }

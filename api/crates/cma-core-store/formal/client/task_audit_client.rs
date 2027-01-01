@@ -215,6 +215,13 @@ verus! {
         });
     }
 
+    fn evidence_failure() {
+        let driver = audit_evidence_failure(true, false);
+        let unavailable = audit_evidence_failure(false, true);
+        let damaged = audit_evidence_failure(false, false);
+        assert(driver is Driver && unavailable is Unavailable && damaged is Invalid); // checks audit_evidence_failure_rule with task_audit_client::evidence_failure in task_audit::a_stored_error_keeps_its_kind
+    }
+
     fn read_failure(error: AuditReadError) {
         let failure = audit_read_failure(AuditReadError::Unavailable);
         assert(failure matches Ok(label) && label@ == "evidence_unavailable"@); // checks audit_read_failure_rule with task_audit_client::read_failure in task_audit::evidence_errors_preserve_driver_and_domain_classification

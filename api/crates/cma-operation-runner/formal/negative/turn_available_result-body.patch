@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_turns.rs
++++ b/src/agent_ownership/member_turns.rs
+@@ -94,1 +94,1 @@
+-        Some(next) => !held && next == ticket,
++        Some(next) => next == ticket,

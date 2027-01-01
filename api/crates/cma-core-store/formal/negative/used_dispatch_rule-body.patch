@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_terminal_rules.rs
++++ b/src/sandbox_transactions/image_update_terminal_rules.rs
+@@ -88,5 +88,5 @@
+             }
+         }
+-        _ => None,
++        (stored, _) => stored,
+     }
+ }

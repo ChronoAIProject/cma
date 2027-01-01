@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_terminal_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_terminal_rules_spec.rs
+@@ -84,5 +84,5 @@
+ 
+ pub open spec fn later_time_rule(observed: &str, stored: &str, later: &str) -> bool {
+-    later@ == if text_precedes(observed.spec_bytes(), stored.spec_bytes()) { stored@ } else { observed@ }
++    later@ == if text_precedes(observed.spec_bytes(), stored.spec_bytes()) { observed@ } else { observed@ }
+ }
+ 

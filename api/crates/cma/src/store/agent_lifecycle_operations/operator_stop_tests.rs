@@ -293,3 +293,52 @@ async fn unreadable_control_pauses_new_lifecycle_work_but_preserves_admitted_rep
     assert!(store.claim(&id).await.unwrap().is_some());
     client.database(&name).drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn lifecycle_admission_refuses_credit_without_a_ticket_and_replays_an_existing_ticket() {
+    use crate::store::sandbox_mongo::runtime_credit_fixture::FreshRuntimeStanding;
+    use cma_core_store::credit_standing::{CreditAdmission, CreditStart};
+
+    let (client, name, store) = fixture().await;
+    let sandboxes = Arc::new(
+        crate::store::MongoSandboxStore::open(&client, &name)
+            .await
+            .unwrap(),
+    );
+    let standing = Arc::new(FreshRuntimeStanding::for_start(
+        CreditStart::Ordinary,
+        CreditAdmission::Restricted,
+    ));
+    sandboxes.install_credit_standing(standing.clone()).unwrap();
+    store.install_credit_store(sandboxes).unwrap();
+    let owner = SubjectId::new("payer");
+    assert!(matches!(
+        store.create(&owner, "paid-admission", input()).await,
+        Err(LifecycleCreateError::CreditRestricted)
+    ));
+    assert_eq!(store.operations.count_documents(doc! {}).await.unwrap(), 0);
+
+    standing.set(CreditAdmission::Allowed);
+    let CreateResult::Created(id) = store
+        .create(&owner, "paid-admission", input())
+        .await
+        .unwrap()
+    else {
+        panic!("new durable operation expected");
+    };
+    let calls = ["preflight", "session", "preflight", "session"].map(|phase| (phase, owner.clone()));
+    assert_eq!(standing.calls(), calls);
+    standing.set(CreditAdmission::Restricted);
+    let CreateResult::Existing(row) = store
+        .create(&owner, "paid-admission", input())
+        .await
+        .unwrap()
+    else {
+        panic!("exact accepted operation must replay");
+    };
+    assert_eq!(row.id, id);
+    assert_eq!(standing.calls(), calls);
+    assert_eq!(store.operations.count_documents(doc! {}).await.unwrap(), 1);
+    client.database(&name).drop().await.unwrap();
+}

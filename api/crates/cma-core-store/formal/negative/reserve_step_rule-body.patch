@@ -1,0 +1,7 @@
+--- a/src/credential_issuance/admission_rules.rs
++++ b/src/credential_issuance/admission_rules.rs
+@@ -133,3 +133,3 @@
+         (IssuanceState::Accepted, _) | (IssuanceState::Unknown, Some(true)) => ReserveStep::Replace,
+-        (IssuanceState::Unknown, None) => ReserveStep::ReadSettlement,
++        (IssuanceState::Unknown, None) => ReserveStep::Replace,
+         (IssuanceState::Unknown, Some(false)) => ReserveStep::Refuse,

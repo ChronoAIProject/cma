@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_seal/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_seal/rules_spec.rs
+@@ -149,3 +149,3 @@
+             ExpectedDebtGroup::Debts { debts } =>
+-                exists|index: int| 0 <= index < debts@.len()
++                exists|index: int| 0 <= index < debts@.len() && index + 1 == debts@.len()
+                     && retirement_reference_names(#[trigger] debts@[index], candidate),

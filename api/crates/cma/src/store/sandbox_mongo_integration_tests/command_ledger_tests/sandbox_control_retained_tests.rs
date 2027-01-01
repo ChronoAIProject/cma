@@ -3,6 +3,7 @@ use crate::sandbox::worker::fenced_timeout::Confirmed;
 use crate::store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests::{
     active_pause_fixture, assert_parked_cohort,
     commit_tests::{pause_context, publish_pause},
+    stage_pause,
 };
 use layer2_core::sandbox::{lifecycle::MajorOpKind, FixedSandboxCredentialPrerequisite};
 
@@ -336,3 +337,364 @@ async fn durable_pause_rejects_pending_reuse_before_parking_any_agent() {
 
 #[path = "sandbox_control_retirement_tests.rs"]
 mod retirement;
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn durable_revive_reservation_checks_fresh_credit_after_exact_replay() {
+    use crate::store::sandbox_mongo::runtime_credit_fixture::FreshRuntimeStanding;
+    use cma_core_store::credit_standing::CreditAdmission;
+
+    let (client, name) = database("control_credit_reservation").await;
+    let store = open(&client, &name).await;
+    let paused = store
+        .seed_retained_paused_sandbox("credit-reservation-parent")
+        .await;
+    let standing = Arc::new(FreshRuntimeStanding::new(CreditAdmission::Restricted));
+    store.install_credit_standing(standing.clone()).unwrap();
+    let (service, _) = controls(&store);
+    let owner = context(paused.owner.as_str());
+    let request = SandboxControlSubmission {
+        sandbox_id: paused.id.clone(),
+        command: SandboxControl::Revive,
+        expected_revision: paused.revision,
+        idempotency_key: "credit-reservation".into(),
+    };
+
+    assert!(matches!(
+        service.admit(&owner, "fixture", request.clone()).await,
+        Err(SandboxControlServiceError::Store(
+            SandboxControlError::CreditRestricted
+        ))
+    ));
+    assert_eq!(
+        store
+            .sandbox_controls
+            .count_documents(doc! {})
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        store.get_sandbox(&paused.id).await.unwrap(),
+        Some(paused.clone())
+    );
+
+    standing.set(CreditAdmission::Allowed);
+    let queued = service
+        .admit(&owner, "fixture", request.clone())
+        .await
+        .unwrap();
+    assert!(queued.queued());
+    let calls = ["preflight", "session", "preflight", "session"].map(|phase| (phase, paused.owner.clone()));
+    assert_eq!(standing.calls(), calls);
+
+    standing.set(CreditAdmission::Restricted);
+    assert_eq!(
+        service.admit(&owner, "fixture", request).await.unwrap(),
+        queued
+    );
+    assert_eq!(standing.calls(), calls);
+    assert_eq!(store.get_sandbox(&paused.id).await.unwrap(), Some(paused));
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn restricted_direct_revive_leaves_the_retained_sandbox_and_events_unchanged() {
+    use crate::store::sandbox_mongo::runtime_credit_fixture::FreshRuntimeStanding;
+    use cma_core_store::credit_standing::CreditAdmission;
+    use layer2_core::sandbox::{
+        store::{SandboxLifecycleCommand, SandboxLifecycleCommandStore},
+        SandboxReviveCause,
+    };
+
+    let (client, name) = database("direct_revive_credit").await;
+    let store = open(&client, &name).await;
+    let paused = store
+        .seed_retained_paused_sandbox("direct-credit-parent")
+        .await;
+    let standing = Arc::new(FreshRuntimeStanding::new(CreditAdmission::Restricted));
+    store.install_credit_standing(standing.clone()).unwrap();
+    let original_events = store.sandbox_events(&paused.id, 0, 10).await.unwrap();
+    let command = SandboxLifecycleCommand::revive(
+        paused.id.clone(),
+        paused.owner.clone(),
+        layer2_core::now_rfc3339(),
+        SandboxReviveCause::ExplicitRequest,
+    )
+    .at_revision(paused.revision);
+
+    assert_eq!(
+        store.schedule_sandbox_lifecycle(command).await,
+        Err(SandboxStoreError::CreditRestricted)
+    );
+    assert_eq!(
+        standing.calls(),
+        vec![
+            ("preflight", paused.owner.clone()),
+            ("session", paused.owner.clone()),
+        ]
+    );
+    assert_eq!(
+        store.get_sandbox(&paused.id).await.unwrap().as_ref(),
+        Some(&paused)
+    );
+    assert_eq!(
+        store.sandbox_events(&paused.id, 0, 10).await.unwrap(),
+        original_events
+    );
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn restricted_revive_cannot_cancel_a_live_pause() {
+    use crate::store::sandbox_mongo::{
+        commit_transaction, runtime_credit_fixture::FreshRuntimeStanding, CommitOutcome,
+    };
+    use cma_core_store::credit_standing::CreditAdmission;
+    use layer2_core::sandbox::{
+        store::{SandboxLifecycleCommand, SandboxLifecycleCommandStore},
+        SandboxReviveCause,
+    };
+
+    let (client, name) = database("cancel_pause_credit").await;
+    let store = open(&client, &name).await;
+    let (active, _) = active_pause_fixture(&store, "cancel-credit").await;
+    let at = layer2_core::now_rfc3339();
+    let mut tx = client.start_session().await.unwrap();
+    let (tx, pausing, _) = stage_pause(&store, &mut tx, &active, "cancel-credit-pause", &at)
+        .await
+        .unwrap();
+    assert!(matches!(
+        commit_transaction(tx).await,
+        CommitOutcome::Committed
+    ));
+    let standing = Arc::new(FreshRuntimeStanding::new(CreditAdmission::Restricted));
+    store.install_credit_standing(standing.clone()).unwrap();
+    assert!(pausing.can_cancel_pause());
+    let before_events = store.sandbox_events(&pausing.id, 0, 10).await.unwrap();
+    let command = SandboxLifecycleCommand::revive(
+        pausing.id.clone(),
+        pausing.owner.clone(),
+        layer2_core::now_rfc3339(),
+        SandboxReviveCause::ExplicitRequest,
+    )
+    .at_revision(pausing.revision);
+
+    assert_eq!(
+        store.schedule_sandbox_lifecycle(command).await,
+        Err(SandboxStoreError::CreditRestricted)
+    );
+    assert_eq!(
+        standing.calls(),
+        vec![
+            ("preflight", pausing.owner.clone()),
+            ("session", pausing.owner.clone()),
+        ]
+    );
+    assert_eq!(
+        store.get_sandbox(&pausing.id).await.unwrap(),
+        Some(pausing.clone())
+    );
+    assert_eq!(
+        store.sandbox_events(&pausing.id, 0, 10).await.unwrap(),
+        before_events
+    );
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn restricted_revive_preserves_the_pending_pause_of_retained_recovery() {
+    use crate::store::sandbox_mongo::runtime_credit_fixture::FreshRuntimeStanding;
+    use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
+    use cma_core_store::credit_standing::CreditAdmission;
+    use layer2_core::sandbox::{
+        SandboxReviveCause,
+        store::{
+            SandboxLifecycleCommand, SandboxLifecycleCommandDisposition,
+            SandboxLifecycleCommandResult, SandboxLifecycleCommandStore,
+            SandboxReconciliationStore, SandboxRuntimeLossOutcome, SandboxRuntimeLossRequest,
+        },
+    };
+
+    let (client, name) = database("recovery_pause_credit").await;
+    let store = open(&client, &name).await;
+    let paused = store
+        .seed_retained_paused_sandbox("recovery-credit-parent")
+        .await;
+    let request = || {
+        SandboxLifecycleCommand::revive(
+            paused.id.clone(),
+            paused.owner.clone(),
+            layer2_core::now_rfc3339(),
+            SandboxReviveCause::ExplicitRequest,
+        )
+    };
+    let SandboxLifecycleCommandResult::Accepted(scheduled) =
+        store.schedule_sandbox_lifecycle(request()).await.unwrap()
+    else {
+        panic!("expected the retained Revive to be scheduled");
+    };
+    assert_eq!(
+        scheduled.disposition,
+        SandboxLifecycleCommandDisposition::Scheduled
+    );
+    // This test exercises the parent's interrupted Pause. Keep the cohort empty
+    // so a live child Pause lease does not block runtime-loss recovery.
+    let active = MongoSandboxStore::retained_pause_fixture_sandbox();
+    store.create_sandbox(active.clone()).await.unwrap();
+    let at = layer2_core::now_rfc3339();
+    let mut tx = client.start_session().await.unwrap();
+    let (tx, pausing, pause) = stage_pause(&store, &mut tx, &active, "recovery-credit-pause", &at)
+        .await
+        .unwrap();
+    assert!(matches!(
+        commit_transaction(tx).await,
+        CommitOutcome::Committed
+    ));
+    assert_eq!(
+        store
+            .recover_runtime_loss(SandboxRuntimeLossRequest {
+                sandbox_id: pausing.id.clone(),
+                expected_revision: pausing.revision,
+                expected_runtime: pausing.runtime.clone(),
+                expected_lease: Some(pause),
+                retain_runtime: true,
+                native_retirement_finality: false,
+                interruption_cause: Default::default(),
+                observed_at: layer2_core::now_rfc3339(),
+            })
+            .await
+            .unwrap(),
+        SandboxRuntimeLossOutcome::RecoveryScheduled
+    );
+    let before = store.get_sandbox(&pausing.id).await.unwrap().unwrap();
+    assert_eq!(before.status, SandboxStatus::Reviving);
+    assert!(before.runtime.is_none());
+    assert!(before.lifecycle.interruption.is_some());
+    assert!(
+        before
+            .retained_home_recovery()
+            .unwrap()
+            .resume_pause
+            .is_some()
+    );
+
+    let standing = Arc::new(FreshRuntimeStanding::new(CreditAdmission::Restricted));
+    store.install_credit_standing(standing.clone()).unwrap();
+    let SandboxLifecycleCommandResult::Accepted(replayed) =
+        store.schedule_sandbox_lifecycle(request()).await.unwrap()
+    else {
+        panic!("expected the read-only Reviving replay");
+    };
+    assert_eq!(
+        replayed.disposition,
+        SandboxLifecycleCommandDisposition::AlreadyScheduled
+    );
+    assert_eq!(replayed.sandbox, scheduled.sandbox);
+    assert!(standing.calls().is_empty());
+
+    let before_events = store.sandbox_events(&before.id, 0, 10).await.unwrap();
+    let clear_pending_pause = SandboxLifecycleCommand::revive(
+        before.id.clone(),
+        before.owner.clone(),
+        layer2_core::now_rfc3339(),
+        SandboxReviveCause::ExplicitRequest,
+    )
+    .at_revision(before.revision);
+    assert_eq!(
+        store.schedule_sandbox_lifecycle(clear_pending_pause).await,
+        Err(SandboxStoreError::CreditRestricted)
+    );
+    assert_eq!(
+        standing.calls(),
+        vec![
+            ("preflight", before.owner.clone()),
+            ("session", before.owner.clone()),
+        ]
+    );
+    assert_eq!(
+        store.get_sandbox(&before.id).await.unwrap(),
+        Some(before.clone())
+    );
+    assert_eq!(
+        store.sandbox_events(&before.id, 0, 10).await.unwrap(),
+        before_events
+    );
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn queued_revive_checks_credit_again_before_creating_the_runtime_lease() {
+    use crate::store::sandbox_mongo::runtime_credit_fixture::FreshRuntimeStanding;
+    use cma_core_store::credit_standing::CreditAdmission;
+
+    let (client, name) = database("queued_revive_execution_credit").await;
+    let store = open(&client, &name).await;
+    let paused = store
+        .seed_retained_paused_sandbox("queued-credit-parent")
+        .await;
+    let standing = Arc::new(FreshRuntimeStanding::new(CreditAdmission::Allowed));
+    store.install_credit_standing(standing.clone()).unwrap();
+    let original_events = store.sandbox_events(&paused.id, 0, 10).await.unwrap();
+    let (service, worker) = controls(&store);
+    let owner = context(paused.owner.as_str());
+    let queued = service
+        .admit(
+            &owner,
+            "fixture",
+            SandboxControlSubmission {
+                sandbox_id: paused.id.clone(),
+                command: SandboxControl::Revive,
+                expected_revision: paused.revision,
+                idempotency_key: "credit-execution".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(queued.queued());
+
+    let id = &queued.envelope.command_id;
+    standing.set(CreditAdmission::Unavailable);
+    assert_eq!(
+        worker.run_one(id).await,
+        Err(SandboxControlError::Unavailable)
+    );
+    assert_eq!(service.read(&owner, "fixture", id).await.unwrap(), queued);
+    let before_restriction = standing.calls();
+
+    standing.set(CreditAdmission::Restricted);
+    worker.run_one(id).await.unwrap();
+    let receipt = service.read(&owner, "fixture", id).await.unwrap();
+    assert!(matches!(
+        receipt.status,
+        SandboxControlStatus::Rejected {
+            reason: SandboxControlFailure::NotEligible,
+            ..
+        }
+    ));
+    assert_eq!(
+        &standing.calls()[before_restriction.len()..],
+        &[
+            ("preflight", paused.owner.clone()),
+            ("session", paused.owner.clone()),
+        ]
+    );
+    let settled_calls = standing.calls();
+    standing.set(CreditAdmission::Allowed);
+    worker.run_one(id).await.unwrap();
+    assert_eq!(service.read(&owner, "fixture", id).await.unwrap(), receipt);
+    assert_eq!(standing.calls(), settled_calls);
+    assert_eq!(
+        store.get_sandbox(&paused.id).await.unwrap().as_ref(),
+        Some(&paused)
+    );
+    assert_eq!(
+        store.sandbox_events(&paused.id, 0, 10).await.unwrap(),
+        original_events
+    );
+    client.database(&name).drop().await.unwrap();
+}

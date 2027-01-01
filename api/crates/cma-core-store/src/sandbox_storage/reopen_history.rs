@@ -83,20 +83,23 @@ impl Receipt {
 }
 
 /// A receipt that passed its validation, with the source that wrote it.
-type SourcedReceipt = (ReceiptSource, RetainedReopenReplay);
+#[doc(hidden)]
+pub type SourcedReceipt = (ReceiptSource, RetainedReopenReplay);
 
 // formal: no decision — Read the event sequence of a suspended receipt.
 fn suspended_event(receipt: &RetainedSuspendedReopenReceipt) -> u64 {
     receipt.event_seq
 }
 
+#[doc(hidden)]
 // formal: core — Name the source of a receipt with the evidence only that source carries. | Layer 2 receipts | Read the numbered fence of an idle receipt and the event of a suspended one. | sandbox_storage::reopen_history::rules::reopen_receipt_source
-fn receipt_source(receipt: &Receipt) -> ReceiptSource {
+pub fn receipt_source(receipt: &Receipt) -> ReceiptSource {
     reopen_receipt_source(receipt, reopen_receipt::numbered_fence, suspended_event)
 }
 
+#[doc(hidden)]
 // formal: core — Keep the source beside the common replay fields. | Layer 2 receipts | Convert each kind with its own Layer 2 conversion. | sandbox_storage::reopen_history::rules::reopen_sourced_receipt
-fn sourced(receipt: Receipt) -> SourcedReceipt {
+pub fn sourced(receipt: Receipt) -> SourcedReceipt {
     reopen_sourced_receipt(
         receipt,
         reopen_receipt::numbered_fence,
@@ -106,8 +109,9 @@ fn sourced(receipt: Receipt) -> SourcedReceipt {
     )
 }
 
+#[doc(hidden)]
 // formal: blocked — Read the event sequence in its exact stored type. | BSON value | The driver distinguishes an absent field, an Int64 and any other value. | reopen_history::a_stored_sequence_must_be_present_and_int64
-fn stored_sequence(document: &Document, field: &str) -> StoredSequence {
+pub fn stored_sequence(document: &Document, field: &str) -> StoredSequence {
     match document.get(field) {
         None => StoredSequence::Absent,
         Some(Bson::Int64(value)) => StoredSequence::Long(*value),

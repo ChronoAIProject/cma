@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_terminal_rules.rs
++++ b/src/sandbox_transactions/image_update_terminal_rules.rs
+@@ -231,5 +231,5 @@
+ ) -> Result<Option<&'a str>, UnnamedImage> {
+     match (rolled_back, from, to) {
+-        (false, SandboxStatus::Rotating, SandboxStatus::Active) => match running {
++        (_, SandboxStatus::Rotating, SandboxStatus::Active) => match running {
+             Some(image) => {
+                 if image.is_empty() {

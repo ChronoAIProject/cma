@@ -160,16 +160,6 @@ where
     .await
 }
 
-pub(in crate::store) async fn publication_summary(
-    caller: ScanCaller,
-    store: &MongoSandboxStore,
-    agent: &Agent,
-    row: &Document,
-    session: &mut mongodb::ClientSession,
-) -> Result<LogSummary, TransactionLogError> {
-    complete_scan::publication_summary(store.logs(), caller, agent, row, session).await
-}
-
 pub(in crate::store) async fn scan_collection<F, C: Clock>(
     caller: ScanCaller,
     collection: &mongodb::Collection<Document>,

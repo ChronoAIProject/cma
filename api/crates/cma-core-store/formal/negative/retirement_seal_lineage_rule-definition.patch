@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_seal/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_seal/rules_spec.rs
+@@ -24,3 +24,3 @@
+     ) -> bool {
+-        matches == (kind == MajorOpKind::RetireSandbox
++        matches ==> (kind == MajorOpKind::RetireSandbox
+             && 1 <= sealed.fence <= parent.fence

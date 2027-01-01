@@ -1,0 +1,7 @@
+--- a/src/suggestions/context/rules.rs
++++ b/src/suggestions/context/rules.rs
+@@ -70,3 +70,3 @@
+ pub fn suggestion_row_accepted(sequence: u64, turn: SuggestionTurn, stored: bool) -> bool {
+-    sequence <= turn.after || sequence > turn.through || stored
++    sequence <= turn.after || sequence >= turn.through || stored
+ }

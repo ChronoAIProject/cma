@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/launch_repair_readback/provider_rules.rs
++++ b/src/sandbox_transactions/launch_repair_readback/provider_rules.rs
+@@ -127,3 +127,3 @@
+     same_request(requests.0, requests.1)
+-        && launch_claim_identity(
++        || launch_claim_identity(
+             current_generation,

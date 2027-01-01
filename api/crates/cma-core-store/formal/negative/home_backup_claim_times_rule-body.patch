@@ -1,0 +1,7 @@
+--- a/src/home_backups/expiry_rules.rs
++++ b/src/home_backups/expiry_rules.rs
+@@ -34,3 +34,3 @@
+ pub fn home_backup_claim_times_allowed(now: Option<u64>, until: Option<u64>) -> bool {
+-    now.is_some() && until.is_some()
++    now.is_some()
+ }

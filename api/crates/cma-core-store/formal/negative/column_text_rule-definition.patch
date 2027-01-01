@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_child_close/rules_spec.rs
++++ b/src/sandbox_storage/retirement_child_close/rules_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn column_text_rule(stored: Option<&str>, expected: &str, named: bool) -> bool {
+-    named == names_text(stored, expected)
++    named ==> names_text(stored, expected)
+ }
