@@ -1,3 +1,4 @@
+use vstd::string::StringSliceAdditionalSpecFns;
 use vstd::std_specs::iter::IteratorSpec;
 
 verus! {
