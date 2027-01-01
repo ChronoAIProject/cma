@@ -234,3 +234,89 @@ fn retirement_recovery_checks_header_before_authority() {
         |_| panic!("a refused field must not validate later authority"),
     ));
 }
+
+#[test]
+fn capture_runtime_checks_original_inputs_in_order() {
+    let identity = [Some("runtime"), Some("version")];
+    assert!(capture_runtime_valid(
+        &identity,
+        Some(1),
+        CaptureBoot::Text(&"a".repeat(32)),
+        || true,
+        || vec!["runtime_id", "bound_at"]
+    ));
+    assert!(!capture_runtime_valid(
+        &[None, Some("version")],
+        None,
+        CaptureBoot::Absent,
+        || panic!("missing identity must not check the timestamp"),
+        Vec::new
+    ));
+    for (generation, boot, timestamp) in [
+        (Some(1), CaptureBoot::Absent, false),
+        (Some(0), CaptureBoot::Absent, true),
+        (None, CaptureBoot::Text("missing-generation"), true),
+        (Some(1), CaptureBoot::Invalid, true),
+    ] {
+        assert!(!capture_runtime_valid(
+            &identity,
+            generation,
+            boot,
+            || timestamp,
+            || panic!("a refused runtime must not project its keys")
+        ));
+    }
+    assert!(!capture_runtime_valid(
+        &identity,
+        None,
+        CaptureBoot::Absent,
+        || true,
+        || vec!["runtime_id", "foreign"]
+    ));
+}
+
+#[test]
+fn capture_release_checks_original_authority_in_order() {
+    let operation = "sandbox-lifecycle-v1:sandbox:3";
+    let expected = || operation.to_owned();
+    assert!(capture_release_authority_valid(
+        3,
+        Some(4),
+        operation,
+        expected,
+        || true,
+        || vec!["operation_id", "generation", "requested_at"]
+    ));
+    assert!(!capture_release_authority_valid(
+        3,
+        Some(3),
+        operation,
+        || panic!("a refused generation must not render the operation"),
+        || true,
+        Vec::new
+    ));
+    assert!(!capture_release_authority_valid(
+        3,
+        Some(4),
+        "unrelated",
+        expected,
+        || panic!("a refused operation must not check the timestamp"),
+        Vec::new
+    ));
+    assert!(!capture_release_authority_valid(
+        3,
+        Some(4),
+        operation,
+        expected,
+        || false,
+        || panic!("a refused timestamp must not project its keys")
+    ));
+    assert!(!capture_release_authority_valid(
+        3,
+        Some(4),
+        operation,
+        expected,
+        || true,
+        || vec!["operation_id", "foreign"]
+    ));
+}

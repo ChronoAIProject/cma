@@ -10,17 +10,16 @@ use crate::capture_rules::{
     attempts_fit, capture_fence_present, capture_release_acknowledged, capture_write,
     expected_release_token, fence_field, may_abandon_capture, nonnegative_timestamp,
     release_work_lease_valid, resume_generation_plan, valid_admitted_fence,
-    valid_capture_operation_fence, valid_capture_work_step, valid_release_authority_generation,
-    valid_release_revision, FenceField, ReleaseObservations, ResumeGeneration,
-    CAPTURE_FENCE_CHANGED,
+    valid_capture_operation_fence, valid_capture_work_step, valid_release_revision, FenceField,
+    ReleaseObservations, ResumeGeneration, CAPTURE_FENCE_CHANGED,
 };
 use crate::{database_error, Result};
 
 use crate::capture_validation::{
-    capture_keys_known, capture_nonempty_text, capture_retirement_array_budget,
-    capture_retirement_authority_valid, capture_retirement_recovery_valid, capture_runtime_generation,
-    capture_runtime_texts_valid, capture_timestamp_shape, plan_capture_boot, plan_capture_work_field,
-    valid_capture_execution, CaptureBoot, CaptureBootPlan, CaptureFieldValue, CaptureKeySet,
+    capture_keys_known, capture_nonempty_text, capture_release_authority_valid,
+    capture_retirement_array_budget, capture_retirement_authority_valid,
+    capture_retirement_recovery_valid, capture_runtime_valid, capture_timestamp_shape,
+    plan_capture_work_field, valid_capture_execution, CaptureBoot, CaptureFieldValue, CaptureKeySet,
     CaptureWorkField,
 };
 
@@ -194,7 +193,7 @@ fn valid_timestamp(row: &Document, key: &str) -> bool {
     })
 }
 
-// formal: core — Validate both runtime identity fields and every retained key. | BSON and timestamp decoding | Supply the original decoded fields to the capture rules. | capture_validation::capture_keys_known
+// formal: core — Validate both runtime identity fields and every retained key. | BSON and timestamp decoding | Supply the original decoded fields to the capture rules. | capture_validation::capture_runtime_valid
 fn validate_runtime(runtime: &Document) -> Result<()> {
     let generation = match runtime.get("provision_generation") {
         None | Some(Bson::Null) => None,
@@ -205,23 +204,15 @@ fn validate_runtime(runtime: &Document) -> Result<()> {
         Some(Bson::String(text)) => CaptureBoot::Text(text),
         _ => CaptureBoot::Invalid,
     };
-    let valid_boot_id = match plan_capture_boot(boot, generation) {
-        CaptureBootPlan::Accept => true,
-        CaptureBootPlan::Check(text) => crate::release::is_lower_hex(text.as_bytes(), 32),
-        CaptureBootPlan::Refuse => false,
-    };
     let identity =
         ["runtime_id", "runtime_version"].map(|key| runtime.get_str(key).ok().map(str::trim));
-    let has_runtime_identity = capture_runtime_texts_valid(&identity);
-    if !has_runtime_identity
-        || !valid_timestamp(runtime, "bound_at")
-        || !capture_runtime_generation(generation)
-        || !valid_boot_id
-        || !capture_keys_known(
-            &runtime.keys().map(String::as_str).collect::<Vec<_>>(),
-            CaptureKeySet::Runtime,
-        )
-    {
+    if !capture_runtime_valid(
+        &identity,
+        generation,
+        boot,
+        || valid_timestamp(runtime, "bound_at"),
+        || runtime.keys().map(String::as_str).collect(),
+    ) {
         return Err(INVALID_HOLD);
     }
     Ok(())
@@ -324,7 +315,7 @@ fn capture_bytes(row: &Document, key: &str) -> Option<Vec<Option<i64>>> {
         })
 }
 
-// formal: core — Guard the release token with the original retained key lists and authority evidence. | BSON, timestamps and token encoding | Pass every original hold and authority key to the list check. | capture_validation::capture_keys_known
+// formal: core — Guard the release token with the original retained key lists and authority evidence. | BSON, timestamps and token encoding | Pass every original hold and authority key to the list check. | capture_validation::capture_release_authority_valid
 fn release_token<'a>(id: &str, lifecycle: &Document, hold: &'a Document) -> Result<&'a str> {
     if !capture_keys_known(
         &hold.keys().map(String::as_str).collect::<Vec<_>>(),
@@ -335,14 +326,14 @@ fn release_token<'a>(id: &str, lifecycle: &Document, hold: &'a Document) -> Resu
     let authority = hold.get_document("authority").map_err(|_| INVALID_HOLD)?;
     let generation = int(authority, "generation").map_err(|_| INVALID_HOLD)?;
     let operation_id = required_string(authority, "operation_id").map_err(|_| INVALID_HOLD)?;
-    if !valid_release_authority_generation(generation, int(lifecycle, "next_authority").ok())
-        || operation_id != format!("sandbox-lifecycle-v1:{id}:{generation}")
-        || !valid_timestamp(authority, "requested_at")
-        || !capture_keys_known(
-            &authority.keys().map(String::as_str).collect::<Vec<_>>(),
-            CaptureKeySet::Authority,
-        )
-    {
+    if !capture_release_authority_valid(
+        generation,
+        int(lifecycle, "next_authority").ok(),
+        operation_id,
+        || format!("sandbox-lifecycle-v1:{id}:{generation}"),
+        || valid_timestamp(authority, "requested_at"),
+        || authority.keys().map(String::as_str).collect(),
+    ) {
         return Err(INVALID_HOLD);
     }
     let resume_generation = authority

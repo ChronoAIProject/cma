@@ -14,6 +14,10 @@ use cma_service_migrations::{
     capture_retirement_recovery_answers, capture_retirement_recovery_rule,
     capture_retirement_recovery_valid, one_answer_per_recovery_authority,
     one_capture_field_projection, scope_bytes, CaptureKeySet,
+    capture_keys_answer, capture_operation_answer, capture_operation_matches,
+    capture_projected_keys_known, capture_release_authority_answers, capture_release_authority_rule,
+    capture_release_authority_valid, capture_runtime_answers, capture_runtime_valid,
+    capture_runtime_valid_rule, capture_timestamp_answer,
 };
 
 verus! {
@@ -276,6 +280,119 @@ proof fn capture_retirement_recovery_has_one_answer<'a, T, F, A>(
         capture_retirement_recovery_answers(scope, stamp, project, authority),
         capture_retirement_recovery_rule(scope, stamp, project, authority, one),
         capture_retirement_recovery_rule(scope, stamp, project, authority, other),
+    ensures one == other,
+{}
+
+pub fn check_capture_runtime_join() {
+    let identity: &[Option<&str>] = &[Some("runtime"), Some("version")];
+    let mut accepted_keys: Vec<&str> = Vec::new();
+    accepted_keys.push("runtime_id");
+    accepted_keys.push("bound_at");
+    let ghost accepted_answer = accepted_keys;
+    let ghost accepted_view = accepted_keys@;
+    let good_keys = move || -> (output: Vec<&str>) ensures output@ == accepted_view { accepted_keys };
+    let mut refused_keys: Vec<&str> = Vec::new();
+    refused_keys.push("runtime_id");
+    refused_keys.push("foreign");
+    let ghost refused_answer = refused_keys;
+    let ghost refused_view = refused_keys@;
+    let bad_keys = move || -> (output: Vec<&str>) ensures output@ == refused_view { refused_keys };
+    let good_time = || -> (accepted: bool) ensures accepted { true };
+    let bad_time = || -> (accepted: bool) ensures !accepted { false };
+    proof {
+        reveal_strlit("runtime");
+        reveal_strlit("version");
+        assert(good_keys.ensures((), accepted_answer));
+        assert(bad_keys.ensures((), refused_answer));
+        assert(capture_keys_answer(good_keys));
+        assert(capture_keys_answer(bad_keys));
+        assert(capture_projected_keys_known(good_keys, CaptureKeySet::Runtime)) by {
+            assert forall |i: int| 0 <= i < accepted_view.len() implies
+                cma_service_migrations::capture_key_in_schema(#[trigger] accepted_view[i], CaptureKeySet::Runtime) by {
+                assert(i == 0 || i == 1);
+            }
+        };
+        assert(!cma_service_migrations::capture_key_in_schema(refused_view[1], CaptureKeySet::Runtime));
+        assert(!capture_projected_keys_known(bad_keys, CaptureKeySet::Runtime));
+        assert(capture_timestamp_answer(good_time));
+        assert(capture_timestamp_answer(bad_time));
+    }
+    let accepted = capture_runtime_valid(identity, Some(1), CaptureBoot::Absent, good_time, good_keys);
+    let missing = capture_runtime_valid(&[None, Some("version")], None, CaptureBoot::Absent, good_time, Vec::new);
+    let mistimed = capture_runtime_valid(identity, None, CaptureBoot::Absent, bad_time, Vec::new);
+    let old_generation = capture_runtime_valid(identity, Some(0), CaptureBoot::Absent, good_time, Vec::new);
+    let invalid_boot = capture_runtime_valid(identity, Some(1), CaptureBoot::Invalid, good_time, Vec::new);
+    let foreign = capture_runtime_valid(identity, None, CaptureBoot::Absent, good_time, bad_keys);
+    assert(accepted && !missing && !mistimed && !old_generation && !invalid_boot && !foreign); // checks capture_runtime_valid_rule with validation::check_capture_runtime_join in capture_validation::tests::capture_runtime_checks_original_inputs_in_order
+}
+
+proof fn capture_runtime_join_has_one_answer<'a, Time: FnOnce() -> bool, Keys: FnOnce() -> Vec<&'a str>>(
+    identity: &[Option<&str>], generation: Option<i64>, boot: &CaptureBoot<'_>, timestamp: Time, keys: Keys,
+    one: bool, other: bool,
+)
+    requires
+        capture_runtime_answers(identity, generation, boot, timestamp, keys),
+        capture_runtime_valid_rule(identity, generation, boot, timestamp, keys, one),
+        capture_runtime_valid_rule(identity, generation, boot, timestamp, keys, other),
+    ensures one == other,
+{}
+
+pub fn check_capture_release_authority(expected: String, actual: &str, other: &str)
+    requires actual@ == expected@, other@ != expected@,
+{
+    let ghost expected_answer = expected;
+    let ghost expected_view = expected@;
+    let render = || -> (operation: String) ensures operation@ == expected_view { expected.clone() };
+    let mut accepted_keys: Vec<&str> = Vec::new();
+    accepted_keys.push("operation_id");
+    accepted_keys.push("requested_at");
+    let ghost accepted_answer = accepted_keys;
+    let ghost accepted_view = accepted_keys@;
+    let good_keys = || -> (output: Vec<&str>) ensures output@ == accepted_view { accepted_keys.clone() };
+    let mut foreign_keys: Vec<&str> = Vec::new();
+    foreign_keys.push("operation_id");
+    foreign_keys.push("foreign");
+    let ghost foreign_answer = foreign_keys;
+    let ghost foreign_view = foreign_keys@;
+    let bad_keys = move || -> (output: Vec<&str>) ensures output@ == foreign_view { foreign_keys };
+    let good_time = || -> (accepted: bool) ensures accepted { true };
+    let bad_time = || -> (accepted: bool) ensures !accepted { false };
+    proof {
+        assert(render.ensures((), expected_answer));
+        assert(capture_operation_answer(render));
+        assert(capture_operation_matches(actual, render));
+        assert(!capture_operation_matches(other, render));
+        assert(good_keys.ensures((), accepted_answer));
+        assert(bad_keys.ensures((), foreign_answer));
+        assert(capture_keys_answer(good_keys));
+        assert(capture_keys_answer(bad_keys));
+        assert(capture_projected_keys_known(good_keys, CaptureKeySet::Authority)) by {
+            assert forall |i: int| 0 <= i < accepted_view.len() implies
+                cma_service_migrations::capture_key_in_schema(#[trigger] accepted_view[i], CaptureKeySet::Authority) by {
+                assert(i == 0 || i == 1);
+            }
+        };
+        assert(!cma_service_migrations::capture_key_in_schema(foreign_view[1], CaptureKeySet::Authority));
+        assert(!capture_projected_keys_known(bad_keys, CaptureKeySet::Authority));
+        assert(capture_timestamp_answer(good_time));
+        assert(capture_timestamp_answer(bad_time));
+    }
+    let accepted = capture_release_authority_valid(3, Some(4), actual, render, good_time, good_keys);
+    let generation = capture_release_authority_valid(3, Some(3), actual, render, good_time, good_keys);
+    let operation = capture_release_authority_valid(3, Some(4), other, render, good_time, good_keys);
+    let timestamp = capture_release_authority_valid(3, Some(4), actual, render, bad_time, good_keys);
+    let foreign = capture_release_authority_valid(3, Some(4), actual, render, good_time, bad_keys);
+    assert(accepted && !generation && !operation && !timestamp && !foreign); // checks capture_release_authority_rule with validation::check_capture_release_authority in capture_validation::tests::capture_release_checks_original_authority_in_order
+}
+
+proof fn capture_release_authority_has_one_answer<'a, Render: FnOnce() -> String, Time: FnOnce() -> bool, Keys: FnOnce() -> Vec<&'a str>>(
+    generation: i64, next: Option<i64>, operation: &str, render: Render, timestamp: Time, keys: Keys,
+    one: bool, other: bool,
+)
+    requires
+        capture_release_authority_answers(generation, next, operation, render, timestamp, keys),
+        capture_release_authority_rule(generation, next, operation, render, timestamp, keys, one),
+        capture_release_authority_rule(generation, next, operation, render, timestamp, keys, other),
     ensures one == other,
 {}
 

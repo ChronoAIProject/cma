@@ -212,6 +212,84 @@ pub open spec fn capture_retirement_recovery_rule<'a, T, F, A>(
             && capture_recovery_fields_rule(fields@, authority, true))
 }
 
+pub open spec fn capture_boot_evidence_valid(boot: &CaptureBoot<'_>, generation: Option<i64>) -> bool {
+    match boot {
+        CaptureBoot::Absent => true,
+        CaptureBoot::Text(text) => generation is Some && super::lower_hex_rule(text.spec_bytes(), 32, true),
+        CaptureBoot::Invalid => false,
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn capture_timestamp_answer<Time: FnOnce() -> bool>(timestamp: Time) -> bool {
+    timestamp.requires(()) && (timestamp.ensures((), true) == !timestamp.ensures((), false))
+}
+
+#[verifier::prophetic]
+pub open spec fn capture_keys_answer<'a, Keys: FnOnce() -> Vec<&'a str>>(keys: Keys) -> bool {
+    &&& keys.requires(())
+    &&& exists |fields: Vec<&'a str>| #[trigger] keys.ensures((), fields)
+    &&& forall |one: Vec<&'a str>, other: Vec<&'a str>|
+        #[trigger] keys.ensures((), one) && #[trigger] keys.ensures((), other) ==> one@ == other@
+}
+
+#[verifier::prophetic]
+pub open spec fn capture_projected_keys_known<'a, Keys: FnOnce() -> Vec<&'a str>>(keys: Keys, schema: CaptureKeySet) -> bool {
+    exists |fields: Vec<&'a str>| #[trigger] keys.ensures((), fields) && capture_keys_known_rule(fields@, schema)
+}
+
+#[verifier::prophetic]
+pub open spec fn capture_runtime_answers<'a, Time: FnOnce() -> bool, Keys: FnOnce() -> Vec<&'a str>>(
+    identity: &[Option<&str>], generation: Option<i64>, boot: &CaptureBoot<'_>, timestamp: Time, keys: Keys,
+) -> bool {
+    &&& (capture_runtime_texts_rule(identity@) ==> capture_timestamp_answer(timestamp))
+    &&& (capture_runtime_texts_rule(identity@) && timestamp.ensures((), true)
+        && capture_runtime_generation_rule(generation, true) && capture_boot_evidence_valid(boot, generation)
+        ==> capture_keys_answer(keys))
+}
+
+#[verifier::prophetic]
+pub open spec fn capture_runtime_valid_rule<'a, Time: FnOnce() -> bool, Keys: FnOnce() -> Vec<&'a str>>(
+    identity: &[Option<&str>], generation: Option<i64>, boot: &CaptureBoot<'_>, timestamp: Time, keys: Keys, accepted: bool,
+) -> bool {
+    accepted == (capture_runtime_texts_rule(identity@) && timestamp.ensures((), true)
+        && capture_runtime_generation_rule(generation, true) && capture_boot_evidence_valid(boot, generation)
+        && capture_projected_keys_known(keys, CaptureKeySet::Runtime))
+}
+
+#[verifier::prophetic]
+pub open spec fn capture_operation_answer<Render: FnOnce() -> String>(render: Render) -> bool {
+    &&& render.requires(())
+    &&& exists |operation: String| #[trigger] render.ensures((), operation)
+    &&& forall |one: String, other: String|
+        #[trigger] render.ensures((), one) && #[trigger] render.ensures((), other) ==> one@ == other@
+}
+
+#[verifier::prophetic]
+pub open spec fn capture_operation_matches<Render: FnOnce() -> String>(operation: &str, render: Render) -> bool {
+    exists |expected: String| #[trigger] render.ensures((), expected) && operation@ == expected@
+}
+
+#[verifier::prophetic]
+pub open spec fn capture_release_authority_answers<'a, Render: FnOnce() -> String, Time: FnOnce() -> bool, Keys: FnOnce() -> Vec<&'a str>>(
+    generation: i64, next: Option<i64>, operation: &str, render: Render, timestamp: Time, keys: Keys,
+) -> bool {
+    super::capture_rules::release_authority_generation_rule(generation, next, true) ==> {
+        &&& capture_operation_answer(render)
+        &&& (capture_operation_matches(operation, render) ==> capture_timestamp_answer(timestamp))
+        &&& (capture_operation_matches(operation, render) && timestamp.ensures((), true) ==> capture_keys_answer(keys))
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn capture_release_authority_rule<'a, Render: FnOnce() -> String, Time: FnOnce() -> bool, Keys: FnOnce() -> Vec<&'a str>>(
+    generation: i64, next: Option<i64>, operation: &str, render: Render, timestamp: Time, keys: Keys, accepted: bool,
+) -> bool {
+    accepted == (super::capture_rules::release_authority_generation_rule(generation, next, true)
+        && capture_operation_matches(operation, render) && timestamp.ensures((), true)
+        && capture_projected_keys_known(keys, CaptureKeySet::Authority))
+}
+
 pub open spec fn capture_retirement_array_budget_rule(fields: usize, result: bool) -> bool {
     !result <==> fields > 32
 }

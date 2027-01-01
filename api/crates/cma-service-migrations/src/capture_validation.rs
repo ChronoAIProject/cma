@@ -3,9 +3,11 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
+#[cfg(verus_keep_ghost)]
 include!("capture_validation_spec.rs");
 
-use super::capture_rules::{capture_byte, nonnegative_timestamp};
+use super::capture_rules::{capture_byte, nonnegative_timestamp, valid_release_authority_generation};
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_timestamp_byte_rule(index, byte, result)))]
 pub fn capture_timestamp_byte(index: usize, byte: u8) -> bool {
@@ -417,6 +419,58 @@ where
     }
     let fields = project();
     capture_recovery_fields_valid(&fields, authority)
+}
+
+// Rule — A retained capture runtime needs both original identities, a valid timestamp and generation, valid boot evidence, and its complete key set.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    requires capture_runtime_answers(identity, generation, &boot, timestamp, keys),
+    ensures capture_runtime_valid_rule(identity, generation, &boot, timestamp, keys, accepted),
+))]
+pub fn capture_runtime_valid<'a, Time, Keys>(
+    identity: &[Option<&str>],
+    generation: Option<i64>,
+    boot: CaptureBoot<'_>,
+    timestamp: Time,
+    keys: Keys,
+) -> bool
+where
+    Time: FnOnce() -> bool,
+    Keys: FnOnce() -> Vec<&'a str>,
+{
+    let valid_boot = match plan_capture_boot(boot, generation) {
+        CaptureBootPlan::Accept => true,
+        CaptureBootPlan::Check(text) => super::release::is_lower_hex(text.as_bytes(), 32),
+        CaptureBootPlan::Refuse => false,
+    };
+    capture_runtime_texts_valid(identity)
+        && timestamp()
+        && capture_runtime_generation(generation)
+        && valid_boot
+        && capture_keys_known(&keys(), CaptureKeySet::Runtime)
+}
+
+// Rule — Release authority needs a valid generation, the exact original operation, a valid timestamp and its complete key set.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    requires capture_release_authority_answers(generation, next, operation, render, timestamp, keys),
+    ensures capture_release_authority_rule(generation, next, operation, render, timestamp, keys, accepted),
+))]
+pub fn capture_release_authority_valid<'a, Render, Time, Keys>(
+    generation: i64,
+    next: Option<i64>,
+    operation: &str,
+    render: Render,
+    timestamp: Time,
+    keys: Keys,
+) -> bool
+where
+    Render: FnOnce() -> String,
+    Time: FnOnce() -> bool,
+    Keys: FnOnce() -> Vec<&'a str>,
+{
+    valid_release_authority_generation(generation, next)
+        && operation == render().as_str()
+        && timestamp()
+        && capture_keys_known(&keys(), CaptureKeySet::Authority)
 }
 
 /// A retained retirement grant has at most 32 integer elements per field.

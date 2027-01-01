@@ -474,3 +474,48 @@ fn retirement_recovery_checks_original_grant_and_recovery_fields() {
     recovery.insert("admitted", admitted);
     assert!(!valid_retirement_recovery(&recovery));
 }
+
+#[test]
+fn capture_runtime_and_release_token_keep_original_bson_guards() {
+    let id = "runtime-release-guard";
+    let row = predecessor(id, "resume_writers", 2);
+    let record = row.get_document("record").unwrap();
+    let lifecycle = record.get_document("lifecycle").unwrap();
+    let hold = lifecycle.get_document("checkpoint_capture").unwrap();
+    let runtime = hold.get_document("runtime").unwrap();
+    assert_eq!(validate_runtime(runtime), Ok(()));
+    let mut malformed_runtime = runtime.clone();
+    malformed_runtime.insert("boot_id", "A".repeat(32));
+    assert_eq!(validate_runtime(&malformed_runtime), Err(INVALID_HOLD));
+    malformed_runtime = runtime.clone();
+    malformed_runtime.insert("foreign", Bson::Null);
+    assert_eq!(validate_runtime(&malformed_runtime), Err(INVALID_HOLD));
+
+    let authority = hold.get_document("authority").unwrap();
+    assert_eq!(
+        release_token(id, lifecycle, hold),
+        authority
+            .get_str("writer_resume_token")
+            .map_err(|_| INVALID_HOLD)
+    );
+    assert_eq!(
+        release_token("different", lifecycle, hold),
+        Err(INVALID_HOLD)
+    );
+    let mut malformed_hold = hold.clone();
+    let malformed_authority = malformed_hold.get_document_mut("authority").unwrap();
+    malformed_authority.insert("requested_at", "2026-02-30T00:00:00Z");
+    assert_eq!(
+        release_token(id, lifecycle, &malformed_hold),
+        Err(INVALID_HOLD)
+    );
+    malformed_hold = hold.clone();
+    malformed_hold
+        .get_document_mut("authority")
+        .unwrap()
+        .insert("foreign", Bson::Null);
+    assert_eq!(
+        release_token(id, lifecycle, &malformed_hold),
+        Err(INVALID_HOLD)
+    );
+}
