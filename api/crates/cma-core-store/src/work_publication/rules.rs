@@ -135,7 +135,7 @@ pub struct RenewalClaim<'a, T, P> {
 
 // Rule — A renewal reuses the parent fence only under exactly one claim, of the renewed Workspace itself, with a captured parent.
 #[cfg_attr(verus_keep_ghost, verus_spec(covered =>
-    requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
+    requires renewed_claim_answers(renewal, equal),
     ensures covered_renewal_rule(renewal, equal, covered),
 ))]
 pub fn renewal_is_covered<'a, T, P, F: Fn(&'a T, &'a T) -> bool>(

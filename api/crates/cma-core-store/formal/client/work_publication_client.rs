@@ -72,9 +72,22 @@ verus! {
         let later = Row { id: 1, revision: 5 };
         let exact = renewal_is_covered(&RenewalClaim { claims: 1, claimed: Some(&row), parent: Some(parent), renewed: &row }, same_row);
         let changed = renewal_is_covered(&RenewalClaim { claims: 1, claimed: Some(&row), parent: Some(parent), renewed: &later }, same_row);
-        let nested = renewal_is_covered(&RenewalClaim { claims: 2, claimed: Some(&row), parent: Some(parent), renewed: &row }, same_row);
-        let orphan = renewal_is_covered(&RenewalClaim { claims: 1, claimed: Some(&row), parent: None::<&u64>, renewed: &row }, same_row);
-        let sandbox = renewal_is_covered(&RenewalClaim { claims: 1, claimed: None, parent: Some(parent), renewed: &row }, same_row);
+        let nested = renewal_is_covered(&RenewalClaim { claims: 2, claimed: Some(&row), parent: Some(parent), renewed: &row }, |left: &Row, right: &Row| -> bool requires false, { true });
+        let orphan = renewal_is_covered(&RenewalClaim { claims: 1, claimed: Some(&row), parent: None::<&u64>, renewed: &row }, |left: &Row, right: &Row| -> bool requires false, { true });
+        let sandbox = renewal_is_covered(&RenewalClaim { claims: 1, claimed: None, parent: Some(parent), renewed: &row }, |left: &Row, right: &Row| -> bool requires false, { true });
         assert(exact && !nested && !orphan && !changed && !sandbox); // checks covered_renewal_rule as work-publication-renewal with work_publication_client::only_the_exact_workspace_reuses_the_parent_fence in work_publication::publication_rules_bind_claims_retries_and_fences
+    }
+
+    /// The same renewal has one answer.
+    proof fn a_renewal_has_one_answer<'a, T, P, F: Fn(&'a T, &'a T) -> bool>(
+        renewal: &RenewalClaim<'a, T, P>, equal: F, one: bool, other: bool,
+    )
+        requires
+            renewed_claim_answers(renewal, equal),
+            covered_renewal_rule(renewal, equal, one),
+            covered_renewal_rule(renewal, equal, other),
+        ensures
+            one == other,
+    {
     }
 }

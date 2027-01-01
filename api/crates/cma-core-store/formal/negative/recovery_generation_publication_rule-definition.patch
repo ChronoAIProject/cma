@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/executing_home_recovery/rules_spec.rs
 +++ b/src/sandbox_storage/executing_home_recovery/rules_spec.rs
-@@ -11,3 +11,3 @@
+@@ -20,3 +20,3 @@
      ) -> bool {
 -        published <==> (required && (generation matches Some(target) && (target <= opened || target <= retired)))
 +        published ==> (required && (generation matches Some(target) && (target <= opened || target <= retired)))

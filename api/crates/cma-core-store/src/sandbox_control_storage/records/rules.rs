@@ -6,9 +6,7 @@ include!("rules_spec.rs");
 
 /// Preserve the validation refusal or encode the same validated record.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires
-        validate.requires((record,)),
-        encode.requires((record,)),
+    requires control_write_answers(record, validate, encode),
     ensures validated_control_write_rule(record, validate, encode, result)
 ))]
 pub fn validated_control_write<T, D, E>(
@@ -22,7 +20,7 @@ pub fn validated_control_write<T, D, E>(
 
 /// Return the decoded record only after its validated indexed fields agree.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires decoded matches Ok(record) ==> compare.requires((&record,)),
+    requires control_read_answers(decoded, compare),
     ensures indexed_control_read_rule(decoded, compare, mismatch, result)
 ))]
 pub fn indexed_control_read<T, E>(

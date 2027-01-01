@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/exclusive_sessions/rules.rs
 +++ b/src/sandbox_storage/exclusive_sessions/rules.rs
-@@ -253,3 +253,3 @@
+@@ -308,3 +308,3 @@
          previous_expiry: ("expires_at_ms", previous_expiry),
 -        live: ("lease_expires_at", "$gt", now),
 +        live: ("lease_expires_at", "$gte", now),

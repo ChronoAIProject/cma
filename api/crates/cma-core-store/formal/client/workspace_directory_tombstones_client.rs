@@ -91,4 +91,17 @@ verus! {
         }
         assert((any ==> incarnation@.len() > 0 && path@.take(10) == "/home/cma/"@) && good && !no_run && !root && !parent && !dot && !empty && !home && !control && !last_control); // checks tombstone_path_rule as directory-tombstone-path with workspace_directory_tombstones_client::a_tombstone_names_one_incarnation_and_one_path_under_the_home in workspace_directory_tombstones::tombstone_text_preserves_home_and_component_rules
     }
+
+    /// The same two parents have one answer.
+    proof fn a_tombstone_parent_has_one_answer<'a, H, F: Fn(&'a Option<H>, &'a Option<H>) -> bool>(
+        expected: &TombstoneParentFacts<'a, H>, observed: &TombstoneParentFacts<'a, H>, same_home: F, one: bool, other: bool,
+    )
+        requires
+            parent_home_answers(expected, observed, same_home),
+            tombstone_parent_rule(expected, observed, same_home, one),
+            tombstone_parent_rule(expected, observed, same_home, other),
+        ensures
+            one == other,
+    {
+    }
 }

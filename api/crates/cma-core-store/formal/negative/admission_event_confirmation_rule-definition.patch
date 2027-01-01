@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/admission_replay/rules_spec.rs
 +++ b/src/sandbox_storage/admission_replay/rules_spec.rs
-@@ -67,5 +67,5 @@
+@@ -73,5 +73,5 @@
      ) -> bool {
          match stored {
 -            None => !confirmed,

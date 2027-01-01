@@ -3,5 +3,5 @@
 @@ -156,3 +156,3 @@
                  && stored.path == requested.path
 -                && same_profile(reserved.stored, reserved.requested)
-+                && same_profile(reserved.stored, reserved.stored)
++                && !same_profile(reserved.stored, reserved.requested)
          }

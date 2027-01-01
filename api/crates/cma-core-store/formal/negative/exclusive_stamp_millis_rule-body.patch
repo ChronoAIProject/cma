@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/exclusive_sessions/rules.rs
 +++ b/src/sandbox_storage/exclusive_sessions/rules.rs
-@@ -22,3 +22,3 @@
+@@ -26,3 +26,3 @@
      } else {
 -        millis as u64
 +        0

@@ -1,6 +1,6 @@
 --- a/src/sandbox_control_storage/records/rules.rs
 +++ b/src/sandbox_control_storage/records/rules.rs
-@@ -115,3 +115,3 @@
+@@ -146,3 +146,3 @@
          schema: ("document_schema_version", schema),
 -        sandbox: ("sandbox_id", sandbox),
 +        sandbox: ("sandbox_id", command),

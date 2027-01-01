@@ -21,7 +21,7 @@ pub struct ChangedAgent;
 
 /// Rule — An absent capture is distinct from an empty captured head. A changed Agent refuses reuse.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires forall |a: &'a A, b: &'a A| #[trigger] equal.requires((a, b)),
+    requires captured_activity_answers(observed, agent, equal),
     ensures scoped_activity_rule(observed, agent, equal, result)
 ))]
 pub fn scoped_activity<'a, A, E, F: Fn(&'a A, &'a A) -> bool>(

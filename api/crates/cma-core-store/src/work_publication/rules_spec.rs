@@ -53,6 +53,17 @@ pub open spec fn domain_report_rule<S, D>(failure: FenceFailure<S, D>, unavailab
     }
 }
 
+/// The Workspace is compared only under exactly one claim with a captured parent. The comparison then has one answer.
+#[verifier::prophetic]
+pub open spec fn renewed_claim_answers<'a, T, P, F: Fn(&'a T, &'a T) -> bool>(
+    renewal: &RenewalClaim<'a, T, P>, equal: F,
+) -> bool {
+    match (renewal.claimed, renewal.parent) {
+        (Some(claimed), Some(_)) => renewal.claims == 1 ==> crate::rules::answers_one_result_for(equal, claimed, renewal.renewed),
+        _ => true,
+    }
+}
+
 #[verifier::prophetic]
 pub open spec fn covered_renewal_rule<'a, T, P, F: Fn(&'a T, &'a T) -> bool>(
     renewal: &RenewalClaim<'a, T, P>, equal: F, covered: bool,

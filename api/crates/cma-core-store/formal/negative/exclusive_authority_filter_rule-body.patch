@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/exclusive_sessions/rules.rs
 +++ b/src/sandbox_storage/exclusive_sessions/rules.rs
-@@ -133,3 +133,3 @@
+@@ -161,3 +161,3 @@
          runtime: ("runtime_id", runtime),
 -        boot: ("boot_id", boot),
 +        boot: ("runtime_boot", boot),

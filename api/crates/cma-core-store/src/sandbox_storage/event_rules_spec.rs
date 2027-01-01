@@ -1,4 +1,10 @@
 verus! {
+    /// Only a stored event is compared. The comparison then has one answer.
+    #[verifier::prophetic]
+    pub open spec fn snapshot_event_answers<T, F: FnOnce(&T, &T) -> bool>(stored: Option<T>, expected: &T, same_event: F) -> bool {
+        stored matches Some(actual) ==> crate::rules::answers_one_result_for(same_event, &actual, expected)
+    }
+
     #[verifier::prophetic]
     pub open spec fn snapshot_event_confirmation_rule<T, F: FnOnce(&T, &T) -> bool>(
         stored: Option<T>, expected: &T, same_event: F, result: Result<Option<T>, SnapshotEventConflict>,

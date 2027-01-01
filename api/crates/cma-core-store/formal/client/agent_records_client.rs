@@ -101,4 +101,22 @@ fn check_agent_row() {
     assert(exact && !texts && !shard && !state && !lease && !numbers); // checks agent_row_rule with agent_records_client::check_agent_row in joined_evidence::one_foreign_group_of_columns_refuses_an_agent_row
 }
 
+/// The same timeout and Agent have one answer.
+proof fn a_turn_policy_has_one_answer<'a, T, A, V: FnOnce(&'a T) -> bool, F: FnOnce(&'a T, &'a A) -> bool>(
+    timeout: &'a T, agent: &'a A, valid: V, same_incarnation: F, one: Result<(), TurnPolicyRefusal>, other: Result<(), TurnPolicyRefusal>,
+)
+    requires
+        turn_policy_checks(timeout, agent, valid, same_incarnation),
+        turn_policy_rule(timeout, agent, valid, same_incarnation, one),
+        turn_policy_rule(timeout, agent, valid, same_incarnation, other),
+    ensures
+        one == other,
+{
+    match (one, other) {
+        (Ok(one), Ok(other)) => assert(one == other),
+        (Err(one), Err(other)) => assert(one == other),
+        _ => {},
+    }
+}
+
 }

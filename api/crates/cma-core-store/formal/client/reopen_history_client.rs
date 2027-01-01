@@ -134,8 +134,21 @@ pub fn check_reopen_event_receipt_exact(expected: &StoredReceipt, other: &Stored
 {
     let same = reopen_event_receipt_exact(Some(expected), expected, same_event);
     let changed = reopen_event_receipt_exact(Some(other), expected, same_event);
-    let missing = reopen_event_receipt_exact(None, expected, same_event);
+    let missing = reopen_event_receipt_exact(None, expected, |left: &StoredReceipt, right: &StoredReceipt| -> bool requires false, { true });
     assert(same && !changed && !missing); // checks reopen_event_receipt_exact_rule with reopen_history_client::check_reopen_event_receipt_exact in reopen_history::only_the_equal_stored_receipt_confirms_a_reopening
+}
+
+/// The same stored receipt has one answer.
+proof fn a_stored_receipt_has_one_answer<'a, T, Equal: Fn(&'a T, &'a T) -> bool>(
+    stored: Option<&'a T>, expected: &'a T, equal: Equal, one: bool, other: bool,
+)
+    requires
+        stored_receipt_answers(stored, expected, equal),
+        reopen_event_receipt_exact_rule(stored, expected, equal, one),
+        reopen_event_receipt_exact_rule(stored, expected, equal, other),
+    ensures
+        one == other,
+{
 }
 
 }

@@ -17,6 +17,12 @@ verus! {
         &&& ((row is Some) <==> (observed matches Ok(Some(_))))
     }
 
+    /// Only an unpinned request decodes the row. The decoder then has one result.
+    #[verifier::prophetic]
+    pub open spec fn unpinned_row_decodes<T, S, E, F: FnOnce(T) -> Result<S, E>>(revision: Option<u64>, document: T, decode: F) -> bool {
+        revision is None ==> crate::rules::answers_one_result_to(decode, document)
+    }
+
     #[verifier::prophetic]
     pub open spec fn decode_pause_row_rule<T, S, E, F: FnOnce(T) -> Result<S, E>>(
         revision: Option<u64>, document: T, decode: F, row: Option<S>,

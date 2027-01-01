@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/reopen_history/rules_spec.rs
 +++ b/src/sandbox_storage/reopen_history/rules_spec.rs
-@@ -124,3 +124,3 @@
+@@ -132,3 +132,3 @@
      match stored {
 -        Some(row) => equal.ensures((row, expected), exact),
 +        Some(row) => exact || equal.ensures((row, expected), exact),

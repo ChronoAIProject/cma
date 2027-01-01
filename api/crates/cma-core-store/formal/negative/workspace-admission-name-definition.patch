@@ -1,6 +1,6 @@
 --- a/src/workspace_admission/rules_spec.rs
 +++ b/src/workspace_admission/rules_spec.rs
-@@ -53,3 +53,3 @@
+@@ -106,3 +106,3 @@
  pub open spec fn free_name_rule(holder: Option<()>, free: bool) -> bool {
 -    free <==> holder is None
 +    free ==> holder is None

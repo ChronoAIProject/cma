@@ -57,4 +57,17 @@ verus! {
         let extra = legacy_field_count(4);
         assert(candidate == (count == 3) && old && !extra); // checks legacy_field_count_rule with legacy_sessions_client::linked_legacy_field_count in legacy_sessions::legacy_session_targets_require_the_bounded_identity
     }
+
+    /// The same target and time have one answer.
+    proof fn a_timed_target_has_one_answer<T, F: FnOnce() -> Option<T>>(
+        target: LegacySessionTarget<'_>, time: F, one: bool, other: bool,
+    )
+        requires
+            timed_target_answers(target, time),
+            legacy_timed_target_rule(target, time, one),
+            legacy_timed_target_rule(target, time, other),
+        ensures
+            one == other,
+    {
+    }
 }

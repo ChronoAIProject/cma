@@ -1,6 +1,6 @@
 --- a/src/workspace_admission/rules_spec.rs
 +++ b/src/workspace_admission/rules_spec.rs
-@@ -38,3 +38,3 @@
+@@ -53,3 +53,3 @@
              (same_profile.ensures((reserved.stored, reserved.requested), true) && repeats)
 -                || (same_profile.ensures((reserved.stored, reserved.requested), false) && !repeats)
 +                || same_profile.ensures((reserved.stored, reserved.requested), false)

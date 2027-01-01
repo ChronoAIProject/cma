@@ -117,6 +117,14 @@ pub open spec fn reopen_history_fence_rule(
     }
 }
 
+/// Only a stored receipt is compared. The comparison then has one answer.
+#[verifier::prophetic]
+pub open spec fn stored_receipt_answers<'a, T, Equal: Fn(&'a T, &'a T) -> bool>(
+    stored: Option<&'a T>, expected: &'a T, equal: Equal,
+) -> bool {
+    stored matches Some(row) ==> crate::rules::answers_one_result_for(equal, row, expected)
+}
+
 #[verifier::prophetic]
 pub open spec fn reopen_event_receipt_exact_rule<'a, T, Equal: Fn(&'a T, &'a T) -> bool>(
     stored: Option<&'a T>, expected: &'a T, equal: Equal, exact: bool,

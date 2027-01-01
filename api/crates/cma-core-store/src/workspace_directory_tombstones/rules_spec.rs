@@ -1,5 +1,13 @@
 verus! {
 
+/// The two complete Homes are always compared first, with one answer.
+#[verifier::prophetic]
+pub open spec fn parent_home_answers<'a, H, F: Fn(&'a Option<H>, &'a Option<H>) -> bool>(
+    expected: &TombstoneParentFacts<'a, H>, observed: &TombstoneParentFacts<'a, H>, same_home: F,
+) -> bool {
+    crate::rules::answers_one_result_for(same_home, observed.home, expected.home)
+}
+
 #[verifier::prophetic]
 pub open spec fn tombstone_parent_rule<'a, H, F: Fn(&'a Option<H>, &'a Option<H>) -> bool>(
     expected: &TombstoneParentFacts<'a, H>, observed: &TombstoneParentFacts<'a, H>, same_home: F, matches: bool,

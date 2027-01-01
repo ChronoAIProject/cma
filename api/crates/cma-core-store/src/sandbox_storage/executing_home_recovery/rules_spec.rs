@@ -21,6 +21,12 @@ verus! {
         published <==> (required && (generation matches Some(target) && (target <= opened || target <= retired)))
     }
 
+    /// Only a captured Agent is compared. The comparison then has one answer.
+    #[verifier::prophetic]
+    pub open spec fn captured_agent_answers<T, F: FnOnce(&T, &T) -> bool>(source: Option<(&T, u64, u64)>, agent: &T, same_agent: F) -> bool {
+        source matches Some((captured, _, _)) ==> crate::rules::answers_one_result_for(same_agent, captured, agent)
+    }
+
     #[verifier::prophetic]
     pub open spec fn recovery_agent_generations_rule<T, F: FnOnce(&T, &T) -> bool>(
         source: Option<(&T, u64, u64)>, agent: &T, same_agent: F,

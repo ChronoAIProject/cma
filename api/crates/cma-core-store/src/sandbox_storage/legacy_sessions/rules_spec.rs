@@ -16,6 +16,12 @@ verus! {
         }
     }
 
+    /// The time is read only for a valid target. It then has one answer.
+    #[verifier::prophetic]
+    pub open spec fn timed_target_answers<T, F: FnOnce() -> Option<T>>(target: LegacySessionTarget<'_>, time: F) -> bool {
+        legacy_target_rule(target) ==> crate::rules::answers_one_result(time)
+    }
+
     #[verifier::prophetic]
     pub open spec fn legacy_timed_target_rule<T, F: FnOnce() -> Option<T>>(
         target: LegacySessionTarget<'_>, time: F, accepted: bool,

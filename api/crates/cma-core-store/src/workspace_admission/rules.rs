@@ -134,7 +134,7 @@ pub fn earlier_admission(kind: AdmissionKind, origin: AdmissionKind) -> EarlierA
 
 // Rule — An earlier admission is repeated only for the same owner and Profile revision. A reserved Workspace needs all its reserved fields and its complete Profile again.
 #[cfg_attr(verus_keep_ghost, verus_spec(repeats =>
-    requires forall |left: &'a P, right: &'a P| #[trigger] same_profile.requires((left, right)),
+    requires reserved_profile_answers(stored, requested, reserved, same_profile),
     ensures repeated_admission_rule(stored, requested, reserved, same_profile, repeats),
 ))]
 pub fn admission_is_repeated<'a, P, F: Fn(&'a P, &'a P) -> bool>(
@@ -250,7 +250,7 @@ pub fn insert_failure(duplicate: bool, transient: bool) -> InsertFailure {
 
 // Rule — A stored Workspace is the expected one only when the complete aggregates are equal.
 #[cfg_attr(verus_keep_ghost, verus_spec(found =>
-    requires forall |left: &'a W, right: &'a W| #[trigger] equal.requires((left, right)),
+    requires stored_workspace_answers(stored, expected, equal),
     ensures stored_workspace_rule(stored, expected, equal, found),
 ))]
 pub fn stored_workspace_is_exact<'a, W, F: Fn(&'a W, &'a W) -> bool>(

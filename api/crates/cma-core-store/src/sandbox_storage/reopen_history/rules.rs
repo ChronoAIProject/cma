@@ -286,7 +286,7 @@ pub fn reopen_history_fence(
 
 /// Rule — A receipt is confirmed only by a stored receipt that equals it. A missing one confirms nothing.
 #[cfg_attr(verus_keep_ghost, verus_spec(exact =>
-    requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
+    requires stored_receipt_answers(stored, expected, equal),
     ensures reopen_event_receipt_exact_rule(stored, expected, equal, exact),
 ))]
 pub fn reopen_event_receipt_exact<'a, T, Equal: Fn(&'a T, &'a T) -> bool>(

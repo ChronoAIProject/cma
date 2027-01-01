@@ -9,6 +9,7 @@ use cma_core_store::sandbox_storage::executing_home_recovery::rules::{
 use cma_core_store::sandbox_storage::executing_home_recovery::rules::{
     recovery_legacy_event_published, LegacyPublication,
 };
+use cma_core_store::sandbox_storage::executing_home_recovery::rules::{captured_agent_answers, recovery_agent_generations_rule};
 use vstd::prelude::*;
 
 verus! {
@@ -114,5 +115,18 @@ verus! {
         let exact = recover_guarded_pool(true, 29u64);
         let refused = recover_guarded_pool(false, 29u64);
         assert((candidate matches Some(value) ==> qualified && value == pool) && exact == Some(29) && (refused is None)); // checks guarded_pool_rule with executing_home_recovery_client::linked_guarded_pool in executing_home_recovery::pool_recovery_returns_the_exact_guarded_pool
+    }
+
+    /// The same captured Agent has one result.
+    proof fn captured_generations_have_one_result<T, F: FnOnce(&T, &T) -> bool>(
+        source: Option<(&T, u64, u64)>, agent: &T, same_agent: F, one: Result<Option<(u64, u64)>, RecoveryAgentConflict>, other: Result<Option<(u64, u64)>, RecoveryAgentConflict>,
+    )
+        requires
+            captured_agent_answers(source, agent, same_agent),
+            recovery_agent_generations_rule(source, agent, same_agent, one),
+            recovery_agent_generations_rule(source, agent, same_agent, other),
+        ensures
+            one == other,
+    {
     }
 }

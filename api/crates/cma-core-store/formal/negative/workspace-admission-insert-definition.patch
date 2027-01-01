@@ -1,6 +1,6 @@
 --- a/src/workspace_admission/rules_spec.rs
 +++ b/src/workspace_admission/rules_spec.rs
-@@ -72,3 +72,3 @@
+@@ -124,3 +124,3 @@
  pub open spec fn insert_failure_rule(duplicate: bool, transient: bool, failure: InsertFailure) -> bool {
 -    &&& (duplicate ==> failure is Duplicate)
 +    &&& (duplicate ==> !(failure is Driver))

@@ -3,6 +3,7 @@ use cma_core_store::sandbox_storage::inactivity_precheck::rules::{
     DesktopFence, PauseSnapshot, PauseStatus,
 };
 use cma_sandbox_domain::{pause::InactivityPauseCause, status::SandboxStatus};
+use cma_core_store::sandbox_storage::inactivity_precheck::rules::{decode_pause_row_rule, unpinned_row_decodes};
 use vstd::prelude::*;
 
 verus! {
@@ -104,5 +105,18 @@ verus! {
         let ghost exact = (active_override ==> (actual <==> !(cause is PlatformSpendStop)))
             && operator && !spend_stop;
         assert(exact); // checks pause_cause_rule with inactivity_precheck_client::linked_pause_cause in inactivity_precheck::only_spend_stop_bypasses_the_explicit_keep_alive_override
+    }
+
+    /// The same row has one result.
+    proof fn a_pause_row_has_one_reading<T, S, E, F: FnOnce(T) -> Result<S, E>>(
+        revision: Option<u64>, document: T, decode: F, one: Option<S>, other: Option<S>,
+    )
+        requires
+            unpinned_row_decodes(revision, document, decode),
+            decode_pause_row_rule(revision, document, decode, one),
+            decode_pause_row_rule(revision, document, decode, other),
+        ensures
+            one == other,
+    {
     }
 }

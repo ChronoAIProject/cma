@@ -3,6 +3,7 @@ use cma_core_store::sandbox_storage::event_rules::{
     renewal_notice, sandbox_event_identity_matches, sandbox_retry_cursor, stored_renewal,
     CredentialEvent, RenewalMarker, StoredRenewal,
 };
+use cma_core_store::sandbox_storage::event_rules::{snapshot_event_answers, snapshot_event_confirmation_rule};
 use vstd::prelude::*;
 
 verus! {
@@ -61,5 +62,18 @@ verus! {
         let empty = sandbox_retry_cursor(None);
         let seen = sandbox_retry_cursor(Some(4));
         assert((progress matches Some(sequence) ==> cursor == sequence) && empty == 0 && seen == 4); // checks sandbox_retry_cursor_rule with sandbox_events_client::linked_sandbox_retry_cursor in sandbox_event_storage::sandbox_retry_cursor_uses_latest_progress_or_zero
+    }
+
+    /// The same stored event has one result.
+    proof fn a_snapshot_event_has_one_result<T, F: FnOnce(&T, &T) -> bool>(
+        stored: Option<T>, expected: &T, same_event: F, one: Result<Option<T>, SnapshotEventConflict>, other: Result<Option<T>, SnapshotEventConflict>,
+    )
+        requires
+            snapshot_event_answers(stored, expected, same_event),
+            snapshot_event_confirmation_rule(stored, expected, same_event, one),
+            snapshot_event_confirmation_rule(stored, expected, same_event, other),
+        ensures
+            one == other,
+    {
     }
 }

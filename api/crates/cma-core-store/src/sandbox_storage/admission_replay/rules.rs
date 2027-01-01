@@ -129,7 +129,7 @@ pub fn required_replay_filter<T>(filter: Option<T>) -> Result<T, &'static str> {
 
 /// A duplicate insert may have a retained winner. Other failures keep the driver error.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires duplicate_key.requires((&error,)),
+    requires insert_failure_answers(error, duplicate_key),
     ensures admission_insert_failure_rule(error, duplicate_key, result)
 ))]
 pub fn admission_insert_failure<E>(
@@ -152,7 +152,7 @@ pub enum AdmissionSettingsFailure<E> {
 
 /// Retry a duplicate settings fence on the original driver error.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires driver matches Some(error) ==> duplicate_key.requires((&error,)),
+    requires settings_failure_answers(driver, duplicate_key),
     ensures admission_settings_failure_rule(driver, duplicate_key, result)
 ))]
 pub fn admission_settings_failure<E>(
@@ -177,7 +177,7 @@ pub fn admission_replay_event<E>(replayed_id: &str, created: Option<(&str, E)>) 
 
 /// Confirm a replay of this attempt from its exact stored event.
 #[cfg_attr(verus_keep_ghost, verus_spec(confirmed =>
-    requires stored matches Some(row) ==> same_event.requires((row, expected)),
+    requires stored_event_answers(stored, expected, same_event),
     ensures admission_event_confirmation_rule(stored, expected, same_event, confirmed)
 ))]
 pub fn confirm_admission_event<E>(
@@ -193,9 +193,9 @@ pub fn confirm_admission_event<E>(
 
 /// Without a durable replay, require both the original Sandbox and its event.
 #[cfg_attr(verus_keep_ghost, verus_spec(confirmed =>
-    requires
-        stored_sandbox matches Some(row) ==> same_sandbox.requires((row, expected_sandbox)),
-        stored_event matches Some(row) ==> same_event.requires((row, expected_event)),
+    requires stored_rows_answer(
+        stored_sandbox, expected_sandbox, same_sandbox, stored_event, expected_event, same_event,
+    ),
     ensures admission_row_confirmation_rule(
         stored_sandbox, expected_sandbox, same_sandbox,
         stored_event, expected_event, same_event, confirmed,

@@ -38,7 +38,7 @@ pub fn valid_legacy_timed_target(
 /// Validate the exact target before reading any supplied timestamp.
 #[allow(clippy::needless_as_bytes)]
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
-    requires legacy_target_rule(target) ==> time.requires(()),
+    requires timed_target_answers(target, time),
     ensures legacy_timed_target_rule(target, time, accepted)
 ))]
 pub fn legacy_target_and_time<T>(

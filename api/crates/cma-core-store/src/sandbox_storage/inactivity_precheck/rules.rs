@@ -57,7 +57,7 @@ pub fn pause_read_row<T, E>(observed: Result<Option<T>, E>) -> Option<T> {
 
 /// Decode the same retained record only for an unpinned request.
 #[cfg_attr(verus_keep_ghost, verus_spec(row =>
-    requires revision.is_none() ==> decode.requires((document,)),
+    requires unpinned_row_decodes(revision, document, decode),
     ensures decode_pause_row_rule(revision, document, decode, row)
 ))]
 pub fn decode_pause_row<T, S, E>(

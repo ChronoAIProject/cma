@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/inactivity_precheck/rules_spec.rs
 +++ b/src/sandbox_storage/inactivity_precheck/rules_spec.rs
-@@ -28,3 +28,3 @@
+@@ -34,3 +34,3 @@
                  && match output {
 -                    Ok(sandbox) => row == Some(sandbox),
 +                    Ok(_) => true,

@@ -1,6 +1,6 @@
 --- a/src/work_schema/writer_floor/rules_spec.rs
 +++ b/src/work_schema/writer_floor/rules_spec.rs
-@@ -42,3 +42,3 @@
+@@ -50,3 +50,3 @@
  pub open spec fn writer_floor_ids_rule(ids: [&'static str; 4]) -> bool {
 -    forall |id: Seq<char>| #[trigger] floor_id_listed(ids, id) <==> (
 +    forall |id: Seq<char>| #[trigger] floor_id_listed(ids, id) ==> (

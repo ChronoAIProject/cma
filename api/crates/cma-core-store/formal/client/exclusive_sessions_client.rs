@@ -269,4 +269,30 @@ verus! {
             && literal.expires.1 == 105_000 && literal.expiry_text.1@ == "next"@;
         assert(exact); // checks exclusive_fresh_write_rule with exclusive_sessions_client::linked_exclusive_fresh_write in exclusive_sessions::fresh_claim_inserts_the_same_exact_authority_used_after_reclaim
     }
+
+    /// The same delete has one result.
+    proof fn a_release_has_one_result<T, E, R, F: FnOnce() -> R>(
+        observed: Result<T, E>, unavailable: F, one: Result<(), R>, other: Result<(), R>,
+    )
+        requires
+            release_refusal_answers(observed, unavailable),
+            exclusive_release_result_rule(observed, unavailable, one),
+            exclusive_release_result_rule(observed, unavailable, other),
+        ensures
+            one == other,
+    {
+    }
+
+    /// The same epoch and clock have one result.
+    proof fn a_claim_has_one_evidence<F: FnOnce() -> Option<i64>>(
+        retained_epoch: Option<i64>, clock: F, one: Result<ExclusiveClaimEvidence, ExclusiveClaimEvidenceError>, other: Result<ExclusiveClaimEvidence, ExclusiveClaimEvidenceError>,
+    )
+        requires
+            claim_clock_answers(retained_epoch, clock),
+            exclusive_claim_evidence_rule(retained_epoch, clock, one),
+            exclusive_claim_evidence_rule(retained_epoch, clock, other),
+        ensures
+            one == other,
+    {
+    }
 }

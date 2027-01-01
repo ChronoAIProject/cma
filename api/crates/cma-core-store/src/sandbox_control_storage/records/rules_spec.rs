@@ -1,4 +1,14 @@
 verus! {
+    /// The record is validated once. Only a valid one is encoded, with one result.
+    #[verifier::prophetic]
+    pub open spec fn control_write_answers<T, D, E, V: FnOnce(&T) -> Result<(), E>, F: FnOnce(&T) -> Result<D, E>>(
+        record: &T, validate: V, encode: F,
+    ) -> bool {
+        &&& crate::rules::answers_one_result_to(validate, record)
+        &&& forall |checked: Result<(), E>| #[trigger] validate.ensures((record,), checked) && checked is Ok
+            ==> crate::rules::answers_one_result_to(encode, record)
+    }
+
     #[verifier::prophetic]
     pub open spec fn validated_control_write_rule<
         T, D, E, V: FnOnce(&T) -> Result<(), E>, F: FnOnce(&T) -> Result<D, E>,
@@ -8,6 +18,12 @@ verus! {
                 Err(error) => result == Err(error),
                 Ok(()) => encode.ensures((record,), result),
             }
+    }
+
+    /// Only a decoded record is compared. The comparison has one result, an error included.
+    #[verifier::prophetic]
+    pub open spec fn control_read_answers<T, E, F: FnOnce(&T) -> Result<bool, E>>(decoded: Result<T, E>, compare: F) -> bool {
+        decoded matches Ok(record) ==> crate::rules::answers_one_result_to(compare, &record)
     }
 
     #[verifier::prophetic]

@@ -65,7 +65,7 @@ pub fn writer_floor_record(floor: WriterFloor) -> FloorRecord {
 
 /// `equal` compares two complete rows.
 #[cfg_attr(verus_keep_ghost, verus_spec(state =>
-    requires forall |left: &'a D, right: &'a D| #[trigger] equal.requires((left, right)),
+    requires retained_floor_answers(retained, expected, equal),
     ensures writer_floor_startup_rule(retained, expected, equal, state),
 ))]
 pub fn startup_floor<'a, D, F: Fn(&'a D, &'a D) -> bool>(
