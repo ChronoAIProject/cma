@@ -9,8 +9,8 @@ fn a_server_check_names_the_exact_signed_fence() {
     let publish = server_lease(7, LeaseUse::Publish);
     let retire = server_lease(i64::MAX as u64, LeaseUse::Retire);
     let too_large = server_lease(i64::MAX as u64 + 1, LeaseUse::Publish);
-    let ghost checks_both_uses_and_the_signed_limit = (publish matches Some(plan) && plan.fence == 7 && plan.purpose is Publish)
-        && (retire matches Some(retire_plan) && retire_plan.fence == i64::MAX && retire_plan.purpose is Retire)
+    let ghost checks_both_uses_and_the_signed_limit = (publish matches Some(ref plan) && plan.fence == 7 && plan.purpose is Publish)
+        && (retire matches Some(ref plan) && plan.fence == i64::MAX && plan.purpose is Retire)
         && too_large is None;
     assert(checks_both_uses_and_the_signed_limit); // checks adoption_server_lease_rule with adoption_postimage_client::a_server_check_names_the_exact_signed_fence in adoption_witness::the_server_checks_the_same_live_lease
 }
