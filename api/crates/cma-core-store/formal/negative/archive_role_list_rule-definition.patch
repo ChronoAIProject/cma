@@ -1,5 +1,11 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -166,1 +166,1 @@
+@@ -165,3 +165,7 @@
+     ) -> bool {
 -        result == archive_role_prefix(roots, roots.len())
-+        result == archive_role_prefix(roots, if roots.len() > 3 { 3nat } else { roots.len() })
++        result == if roots.len() == 0 {
++            Some(EMPTY_ARCHIVE_ROOTS)
++        } else {
++            archive_registered_role(Some(EMPTY_ARCHIVE_ROOTS), roots[roots.len() - 1])
++        }
+     }
