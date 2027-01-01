@@ -167,3 +167,41 @@ pub fn maintenance_sample_progress(
         Some(before) => maintenance_member_progress(before, observe_member()),
     }
 }
+
+
+// Rule — Retain the first exact member identity in the sample's stored order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures maintenance_member_index_rule(addressed, members@, result)))]
+pub fn maintenance_member_index(addressed: &str, members: &[(&str, i64, bool)]) -> Option<usize> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= index <= members.len(),
+            forall |i: int| 0 <= i < index ==> (#[trigger] members@[i]).0@ != addressed@,
+        decreases members.len() - index,
+    ))]
+    while index < members.len() {
+        if members[index].0 == addressed {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
+// Rule — Wait only for a live, draining first identity match. Later duplicate identities cannot replace it.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures maintenance_draining_owner_rule(addressed, at, members@, result)))]
+pub fn maintenance_draining_owner(
+    addressed: &str,
+    at: i64,
+    members: &[(&str, i64, bool)],
+) -> Option<usize> {
+    let Some(index) = maintenance_member_index(addressed, members) else {
+        return None;
+    };
+    let (_, expiry, draining) = members[index];
+    if maintenance_draining_member(draining, expiry, at) {
+        Some(index)
+    } else {
+        None
+    }
+}

@@ -1,0 +1,8 @@
+--- a/src/relay_maintenance_policy_spec.rs
++++ b/src/relay_maintenance_policy_spec.rs
+@@ -149,3 +149,4 @@
+         Some(index) => maintenance_member_index_rule(addressed, members, Some(index))
+-            && maintenance_draining_member_rule(members[index as int].2, members[index as int].1, at, true),
++            && (maintenance_draining_member_rule(members[index as int].2, members[index as int].1, at, true)
++                || maintenance_draining_member_rule(!members[index as int].2, members[index as int].1, at, true)),
+         None => maintenance_member_index_rule(addressed, members, None)

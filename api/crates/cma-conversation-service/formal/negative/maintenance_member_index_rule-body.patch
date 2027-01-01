@@ -1,0 +1,7 @@
+--- a/src/relay_maintenance_policy.rs
++++ b/src/relay_maintenance_policy.rs
+@@ -181,3 +181,3 @@
+     ))]
+-    while index < members.len() {
++    while index < members.len() && index == 0 {
+         if members[index].0 == addressed {

@@ -521,6 +521,8 @@ items = [
     "relay_maintenance_policy::maintenance_missing_agent",
     "relay_maintenance_policy::maintenance_exchange",
     "relay_maintenance_policy::maintenance_draining_member",
+    "relay_maintenance_policy::maintenance_member_index",
+    "relay_maintenance_policy::maintenance_draining_owner",
     "relay_maintenance_policy::maintenance_resume_current_owner",
     "relay_maintenance_policy::maintenance_sample_progress",
     "relay_maintenance_policy::SettingsOwnerResolution",

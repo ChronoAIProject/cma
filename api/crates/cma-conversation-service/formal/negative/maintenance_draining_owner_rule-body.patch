@@ -1,0 +1,7 @@
+--- a/src/relay_maintenance_policy.rs
++++ b/src/relay_maintenance_policy.rs
+@@ -201,3 +201,3 @@
+     let (_, expiry, draining) = members[index];
+-    if maintenance_draining_member(draining, expiry, at) {
++    if maintenance_draining_member(!draining, expiry, at) {
+         Some(index)

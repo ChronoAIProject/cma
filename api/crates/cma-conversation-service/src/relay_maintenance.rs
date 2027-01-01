@@ -10,7 +10,7 @@ use crate::{
         live_observation_scope, live_owner_is_local, live_peer_reply, LivePeerReply,
     },
     relay_maintenance_policy::{
-        maintenance_claim_invitation, maintenance_draining_member, maintenance_exchange,
+        maintenance_claim_invitation, maintenance_draining_owner, maintenance_exchange, maintenance_member_index,
         maintenance_invitation_reply, maintenance_lease_live, maintenance_missing_agent,
         maintenance_reply_capacity, maintenance_reply_owner, maintenance_request_capacity,
         maintenance_resume_current_owner, maintenance_runtime_matches, maintenance_sample_progress,
@@ -209,20 +209,16 @@ async fn claim_destination<H: MaintenanceHost>(
     })
 }
 
-// formal: core — Keep the current owner except when the existing draining-member handoff must wait. | relay_maintenance_policy::maintenance_draining_member
+// formal: core — Keep the first identity match and wait only while that member remains live and draining. | relay_maintenance_policy::maintenance_draining_owner
 async fn settings_destination<H: MaintenanceHost>(
     host: &H,
     id: &AgentId,
     deadline: tokio::time::Instant,
 ) -> Result<Destination, Refusal> {
     let (started, membership, owner) = host.read_owner(id).await?;
-    let Some(draining) = membership
-        .members
-        .iter()
-        .find(|member| live_owner_is_local(&member.instance_id, &owner.token.instance_id))
-        .filter(|member| {
-            maintenance_draining_member(member.draining, member.expires_at_ms, membership.now_ms)
-        })
+    let observed = member_rows(&membership.members);
+    let Some(draining) = maintenance_draining_owner(&owner.token.instance_id, membership.now_ms, &observed)
+        .and_then(|index| membership.members.get(index))
     else {
         return host
             .destination_for_owner(id, owner, membership, started)
@@ -230,6 +226,11 @@ async fn settings_destination<H: MaintenanceHost>(
     };
 
     after_owner_change(host, id, started, deadline, Some(draining)).await
+}
+
+// formal: no decision — Borrow each original membership row in the same order for owner selection.
+fn member_rows(members: &[Member]) -> Vec<(&str, i64, bool)> {
+    members.iter().map(|member| (member.instance_id.as_str(), member.expires_at_ms, member.draining)).collect()
 }
 
 // A heartbeat may wake a request during a handoff or pending acquisition.
@@ -251,10 +252,10 @@ async fn after_owner_change<H: MaintenanceHost>(
             draining.map(|member| member.owned_agents),
             || {
                 draining.and_then(|draining| {
-                    view.membership
-                        .members
-                        .iter()
-                        .find(|member| member.instance_id == draining.instance_id)
+                    let members = &view.membership.members;
+                    let observed = member_rows(members);
+                    maintenance_member_index(&draining.instance_id, &observed)
+                        .and_then(|index| members.get(index))
                         .map(|member| member.owned_agents)
                 })
             },

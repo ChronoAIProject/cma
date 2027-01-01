@@ -132,4 +132,26 @@ pub open spec fn maintenance_observation_answers_once<T, R: FnOnce() -> T>(read:
         #[trigger] read.ensures((), first) && #[trigger] read.ensures((), second)
             ==> first == second
 }
+pub open spec fn maintenance_member_index_rule(
+    addressed: &str, members: Seq<(&str, i64, bool)>, result: Option<usize>,
+) -> bool {
+    match result {
+        Some(index) => index < members.len() && members[index as int].0@ == addressed@
+            && (forall |i: int| 0 <= i < index ==> (#[trigger] members[i]).0@ != addressed@),
+        None => forall |i: int| 0 <= i < members.len() ==> (#[trigger] members[i]).0@ != addressed@,
+    }
+}
+
+pub open spec fn maintenance_draining_owner_rule(
+    addressed: &str, at: i64, members: Seq<(&str, i64, bool)>, result: Option<usize>,
+) -> bool {
+    match result {
+        Some(index) => maintenance_member_index_rule(addressed, members, Some(index))
+            && maintenance_draining_member_rule(members[index as int].2, members[index as int].1, at, true),
+        None => maintenance_member_index_rule(addressed, members, None)
+            || (exists |index: usize| #[trigger] maintenance_member_index_rule(addressed, members, Some(index))
+                && !maintenance_draining_member_rule(members[index as int].2, members[index as int].1, at, true)),
+    }
+}
+
 }

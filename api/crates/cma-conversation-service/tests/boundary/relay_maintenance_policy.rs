@@ -4,7 +4,7 @@ use cma_conversation_service::relay_maintenance_policy::{
 use cma_conversation_service::{
     relay_diagnostics::Refusal,
     relay_maintenance_policy::{
-        maintenance_claim_invitation, maintenance_draining_member, maintenance_exchange,
+        maintenance_claim_invitation, maintenance_draining_member, maintenance_draining_owner, maintenance_member_index, maintenance_exchange,
         maintenance_invitation_reply, maintenance_lease_live, maintenance_member_progress,
         maintenance_missing_agent, maintenance_reply_capacity, maintenance_reply_owner,
         maintenance_request_capacity, maintenance_resume_owner, maintenance_runtime_matches,
@@ -179,4 +179,21 @@ fn current_sample_precedes_the_original_drain_progress_check() {
     assert!(!maintenance_sample_progress(true, Some(5), || Some(5)));
     assert!(maintenance_sample_progress(true, Some(5), || Some(4)));
     assert!(maintenance_sample_progress(true, Some(5), || None));
+}
+
+#[test]
+fn the_first_identity_match_wins_even_if_a_later_member_is_live() {
+    let multiple = maintenance_member_index("replica", &[("other", 31, true), ("replica", 17, false), ("replica", 29, true)]);
+    let missing = maintenance_member_index("replica", &[("other", 31, true)]);
+    let empty = maintenance_member_index("replica", &[]);
+    assert!(multiple == Some(1) && missing == None && empty == None);
+}
+
+#[test]
+fn a_later_duplicate_cannot_turn_a_non_draining_or_expired_owner_into_a_wait() {
+    let active = maintenance_draining_owner("replica", 17, &[("replica", 29, false), ("replica", 31, true)]);
+    let expired = maintenance_draining_owner("replica", 17, &[("replica", 17, true), ("replica", 31, true)]);
+    let first = maintenance_draining_owner("replica", 17, &[("other", 31, true), ("replica", 19, true), ("replica", 31, true)]);
+    let missing = maintenance_draining_owner("replica", 17, &[("other", 31, true)]);
+    assert!(active == None && expired == None && first == Some(1) && missing == None);
 }

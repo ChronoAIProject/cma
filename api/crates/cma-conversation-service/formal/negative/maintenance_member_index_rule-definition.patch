@@ -1,0 +1,8 @@
+--- a/src/relay_maintenance_policy_spec.rs
++++ b/src/relay_maintenance_policy_spec.rs
+@@ -139,3 +139,4 @@
+         Some(index) => index < members.len() && members[index as int].0@ == addressed@
+-            && (forall |i: int| 0 <= i < index ==> (#[trigger] members[i]).0@ != addressed@),
++            && ((forall |i: int| 0 <= i < index ==> (#[trigger] members[i]).0@ != addressed@)
++                || (forall |i: int| index < i < members.len() ==> (#[trigger] members[i]).0@ != addressed@)),
+         None => forall |i: int| 0 <= i < members.len() ==> (#[trigger] members[i]).0@ != addressed@,
