@@ -1,39 +1,25 @@
 //! Transfer a recovered operation back to ordinary exact-claim effect recovery.
 use super::*;
-use cma_core_store::agent_inspection_park::settlement::{
-    settle_confirmation, AdmittedSession, ClaimedPark,
-};
-use futures_util::future::BoxFuture;
-use layer2_core::agent_ownership::execution_owner;
+use cma_core_store::agent_inspection_park::settlement::{confirm_consumed_park, ConsumingClaim};
 use mongodb::error::Error;
 
+// formal: no decision — Supply the switch, the sessions and the Agent fence of this store.
 pub(in crate::store) async fn confirm(
     store: &MongoSandboxStore,
     claimed: &Agent,
     lease: &ActiveOpLease,
     binding: &RuntimeBinding,
 ) -> Result<(), SandboxStoreError> {
-    if !store.agent_inspection_parking || store.agent_ownership.is_none() {
-        return Ok(());
-    }
-    let Some(confirmation) = store
-        .core()
-        .inspection_confirmation(claimed, execution_owner().as_ref(), lease, binding)
-        .await?
-    else {
-        return Ok(());
+    let parking = (
+        store.agent_inspection_parking,
+        store.agent_ownership.is_some(),
+    );
+    let claim = ConsumingClaim {
+        claimed,
+        lease,
+        binding,
     };
-    let park = ClaimedPark {
-        store,
-        core: store.core(),
-        agent: &claimed.id,
-        confirmation: &confirmation,
-        open,
-        fence,
-    };
-    bounded(settle_confirmation(&park))
-        .await
-        .map_err(unavailable)
+    confirm_consumed_park(store.core(), parking, (store, open, fence), &claim).await
 }
 
 fn open<'a>(

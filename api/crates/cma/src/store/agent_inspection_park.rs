@@ -1,18 +1,19 @@
-//! Open the transactions that record, consume and confirm an Agent inspection park.
+//! Lend this store's sessions and owner rows to the inspection parks of Core Store.
 use super::agent_ownership::admission::{store_deadline, AdmittedOpenError};
-use super::agent_ownership::FenceError;
-use super::sandbox_mongo::{
-    commit_transaction, is_transient, start_transaction, CommitOutcome, MongoSandboxStore,
-    TRANSACTION_ATTEMPTS,
-};
+use super::agent_ownership::{FenceError, MongoAgentOwnership};
+use super::sandbox_mongo::MongoSandboxStore;
 use super::sandbox_transactions::ApplyError;
 use super::sandboxes::read_sandbox;
-use super::transaction_terminal::{with_member_permit, GuardedTerminal as _};
 use cma_core_store::agent_inspection_park::{
-    self as core_park, agent_hash, ClaimStep, NumberedPark,
+    self as core_park,
+    parking::{park_refused_inspection, ParkSteps, RefusedInspection},
+    settlement::AdmittedSession,
+    ParkedClaim,
 };
+use cma_core_store::work_publication::FenceError as CoreFenceError;
+use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::{
-    bounded, OwnershipError, OwnershipFailure, OwnershipStore, OwnershipToken,
+    OwnershipError, OwnershipFailure, OwnershipStore, OwnershipToken,
 };
 use layer2_core::sandbox::{
     lifecycle::ActiveOpLease, store::SandboxStoreError, Agent, RuntimeBinding, Sandbox,
@@ -49,6 +50,7 @@ pub(super) async fn parked(
 }
 
 /// Bind an admitted retry to the new work fence in the claim transaction.
+// formal: no decision — Supply the switch and the clock of this store.
 pub(super) async fn for_claim(
     store: &MongoSandboxStore,
     row: &Document,
@@ -57,23 +59,26 @@ pub(super) async fn for_claim(
     successor: &ActiveOpLease,
     session: &mut ClientSession,
 ) -> Result<ClaimPark, SandboxStoreError> {
-    match core_park::for_claim(
-        store.agent_inspection_parking,
+    let server_time: core_park::ReadServerTime<MongoSandboxStore> = |store, id, session| {
+        Box::pin(async move {
+            let row = super::agent_failure_pacing::ownership::server_row(store, id, session);
+            Ok(row.await?.map(|(_, now)| now))
+        })
+    };
+    let claim = ParkedClaim {
         row,
         current,
         parent,
         successor,
-    )? {
-        ClaimStep::Settled(claim) => Ok(claim),
-        ClaimStep::Probe(probe) => {
-            let observed =
-                super::agent_failure_pacing::ownership::server_row(store, &current.id, session)
-                    .await?;
-            probe.settle(observed.map(|(_, now)| now))
-        }
-    }
+    };
+    let enabled = store.agent_inspection_parking;
+    core_park::claim_in_session(enabled, &claim, (store, server_time), session).await
 }
 
+/// This store with the owner rows of its Agents.
+type OwnedStore<'s> = (&'s MongoSandboxStore, &'s MongoAgentOwnership);
+
+// formal: no decision — Supply the switch, the sessions and the owner rows of this store.
 pub(super) async fn park(
     store: &MongoSandboxStore,
     owner: &OwnershipToken,
@@ -82,117 +87,54 @@ pub(super) async fn park(
     binding: &RuntimeBinding,
     failure: OwnershipFailure,
 ) -> Result<bool, SandboxStoreError> {
-    if !store.agent_inspection_parking {
-        return Ok(false);
-    }
-    let Some(ownership) = &store.agent_ownership else {
-        return Ok(false);
+    let steps = ParkSteps {
+        open,
+        fence,
+        check: |(_, ownership): &OwnedStore<'_>, owner| Box::pin(ownership.check(owner)),
+        read_sandbox,
     };
-    let Some(park) = NumberedPark::new(owner, claimed, lease, failure)? else {
-        return Ok(false);
+    let owned = store.agent_ownership.as_deref();
+    let owned = owned.map(|ownership| (store, ownership));
+    let application = owned.as_ref().map(|owned| (owned, &steps));
+    let refused = RefusedInspection {
+        owner,
+        claimed,
+        lease,
+        binding,
+        failure,
     };
-    let result = bounded(async {
-        for _ in 0..TRANSACTION_ATTEMPTS {
-            let (mut session, admission) = store
-                .open_admitted_session(
-                    Some(owner.instance_id.as_str()),
-                    store_deadline(),
-                    "inspection_park",
-                )
-                .await
-                .map_err(|error| match error {
-                    AdmittedOpenError::Timeout => OwnershipError::Unavailable(
-                        "member write admission deadline exceeded".into(),
-                    ),
-                    AdmittedOpenError::Driver(error) => ownership_unavailable(error),
-                })?;
-            let step = with_member_permit(admission, async {
-                start_transaction(&mut session)
-                    .await
-                    .map_err(ownership_unavailable)?;
-                let settlement = async {
-                    ownership
-                        .fence_transaction_typed(owner, &mut session)
-                        .await?;
-                    store
-                        .core()
-                        .park_inspected_work(claimed, binding, &park, read_sandbox, &mut session)
-                        .await
-                        .map_err(fence_error)
-                }
-                .await;
-                match settlement {
-                    Ok(Some(id)) => match commit_transaction(&mut session).await {
-                        CommitOutcome::Committed => Ok(Some(Ok(Some(id)))),
-                        CommitOutcome::Retry(_) => Ok(None),
-                        CommitOutcome::Unknown(error) => Ok(Some(Err((id, error)))),
-                        CommitOutcome::Failed(error) => Err(ownership_unavailable(error)),
-                    },
-                    outcome => {
-                        session
-                            .abort_guarded()
-                            .await
-                            .map_err(ownership_unavailable)?;
-                        match outcome {
-                            Ok(None) | Err(FenceError::Domain(SandboxStoreError::Conflict)) => {
-                                Ok(Some(Ok(None)))
-                            }
-                            Err(FenceError::Driver(ref error)) if is_transient(error) => Ok(None),
-                            Ok(Some(_)) => unreachable!(),
-                            Err(error) => Err(ownership_unavailable(error.into_store())),
-                        }
-                    }
-                }
-            })
-            .await?;
-            match step {
-                None => continue,
-                Some(Ok(done)) => return Ok(done),
-                Some(Err((id, error))) => {
-                    let matches = store
-                        .core()
-                        .inspection_park_recorded(&park, &id)
-                        .await
-                        .map_err(ownership_unavailable)?;
-                    return match ownership.check(owner).await {
-                        Err(OwnershipError::Stale) => Ok(None),
-                        Err(error) => Err(error),
-                        Ok(()) if matches => Ok(Some(id)),
-                        Ok(()) => Err(OwnershipError::Unavailable(format!(
-                            "inspection park commit remained unknown: {error}"
-                        ))),
-                    };
-                }
+    let enabled = store.agent_inspection_parking;
+    park_refused_inspection(store.core(), enabled, application, &refused).await
+}
+
+// formal: no decision — Open the admitted session of this owner; each refusal keeps its text.
+fn open<'a>(
+    (store, _): &'a OwnedStore<'_>,
+    owner: &'a OwnershipToken,
+) -> BoxFuture<'a, Result<AdmittedSession, OwnershipError>> {
+    Box::pin(async move {
+        let member = Some(owner.instance_id.as_str());
+        let opened = store.open_admitted_session(member, store_deadline(), "inspection_park");
+        opened.await.map_err(|error| match error {
+            AdmittedOpenError::Timeout => {
+                OwnershipError::Unavailable("member write admission deadline exceeded".into())
             }
-        }
-        Err(OwnershipError::Unavailable(
-            "inspection park transaction did not settle".into(),
-        ))
+            AdmittedOpenError::Driver(error) => OwnershipError::Unavailable(error.to_string()),
+        })
     })
-    .await
-    .map_err(unavailable)?;
-    if let Some(id) = &result {
-        tracing::warn!(
-            agent_hash = %agent_hash(&claimed.id), epoch = park.epoch, park_id = %id,
-            operation = ?lease.op_kind, phase = failure.phase.as_str(),
-            reason = failure.reason.as_str(), http_status = failure.http_status,
-            "Agent runtime inspection parked"
-        );
-    }
-    Ok(result.is_some())
 }
 
-fn fence_error(error: ApplyError) -> FenceError {
-    match error {
-        ApplyError::Domain(error) => FenceError::Domain(error),
-        ApplyError::Driver(error) => FenceError::Driver(error),
-    }
-}
-
-fn unavailable(error: impl std::fmt::Display) -> SandboxStoreError {
-    SandboxStoreError::Unavailable(error.to_string())
-}
-
-fn ownership_unavailable(error: impl std::fmt::Display) -> OwnershipError {
-    OwnershipError::Unavailable(error.to_string())
+// formal: no decision — Write the owner row with the store's typed fence; each refusal keeps its category.
+fn fence<'a>(
+    (_, ownership): &'a OwnedStore<'_>,
+    owner: &'a OwnershipToken,
+    session: &'a mut ClientSession,
+) -> BoxFuture<'a, Result<(), CoreFenceError>> {
+    Box::pin(async move {
+        let fenced = ownership.fence_transaction_typed(owner, session).await;
+        fenced.map_err(|error| match error {
+            FenceError::Domain(error) => CoreFenceError::Domain(error),
+            FenceError::Driver(error) => CoreFenceError::Driver(error),
+        })
+    })
 }

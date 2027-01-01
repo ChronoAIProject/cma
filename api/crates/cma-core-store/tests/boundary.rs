@@ -1487,6 +1487,8 @@ mod agent_displaced_lease;
 mod agent_due_work;
 #[path = "boundary/agent_inspection_park.rs"]
 mod agent_inspection_park;
+#[path = "boundary/inspection_parking.rs"]
+mod inspection_parking;
 #[path = "boundary/agent_lifecycle_startup.rs"]
 mod agent_lifecycle_startup;
 #[path = "boundary/agent_log_bson_views.rs"]

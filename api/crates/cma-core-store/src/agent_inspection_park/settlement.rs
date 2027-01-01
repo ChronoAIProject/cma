@@ -1,5 +1,5 @@
 //! Settle one confirmation through a bounded number of transactions.
-use super::InspectionConfirmation;
+use super::{parking::rules::parking_owned, InspectionConfirmation};
 use crate::{
     sandbox_storage::retirement_receipt::rules::retirement_receipt_attempts,
     sandbox_transactions::ApplyError,
@@ -11,7 +11,11 @@ use crate::{
 };
 use cma_kit_mongo::{retry::transient_retry_delay, transactions::is_transient};
 use futures_util::future::BoxFuture;
-use layer2_core::{agent_ownership::OwnershipError, sandbox::store::SandboxStoreError, AgentId};
+use layer2_core::{
+    agent_ownership::{bounded, execution_owner, OwnershipError},
+    sandbox::{lifecycle::ActiveOpLease, store::SandboxStoreError, Agent, RuntimeBinding},
+    AgentId,
+};
 use mongodb::{error::Error, ClientSession};
 use std::{fmt::Display, future::Future};
 
@@ -39,6 +43,43 @@ pub struct ClaimedPark<'a, S> {
     pub confirmation: &'a InspectionConfirmation,
     pub open: OpenSession<S>,
     pub fence: FenceAgent<S>,
+}
+
+/// The claim that may have consumed a park.
+pub struct ConsumingClaim<'a> {
+    pub claimed: &'a Agent,
+    pub lease: &'a ActiveOpLease,
+    pub binding: &'a RuntimeBinding,
+}
+
+/// Confirm the park that this claim consumed. A process that parks nothing has nothing to confirm.
+// formal: core — Confirm only while parking is enabled and Agents have owners. | MongoDB driver, clock and the running owner | A claim without a park is settled, and the whole confirmation has one time limit. | agent_inspection_park::parking::rules::parking_owned
+pub async fn confirm_consumed_park<S: Sync>(
+    core: &CoreStore,
+    (enabled, owned): (bool, bool),
+    (store, open, fence): (&S, OpenSession<S>, FenceAgent<S>),
+    claim: &ConsumingClaim<'_>,
+) -> Result<(), SandboxStoreError> {
+    if !parking_owned(enabled, owned) {
+        return Ok(());
+    }
+    let owner = execution_owner();
+    let confirmation = core
+        .inspection_confirmation(claim.claimed, owner.as_ref(), claim.lease, claim.binding)
+        .await?;
+    let Some(confirmation) = confirmation else {
+        return Ok(());
+    };
+    let park = ClaimedPark {
+        store,
+        core,
+        agent: &claim.claimed.id,
+        confirmation: &confirmation,
+        open,
+        fence,
+    };
+    let confirmed = bounded(settle_confirmation(&park)).await;
+    confirmed.map_err(super::unavailable)
 }
 
 /// Confirm once, and repeat only what is known to have left nothing behind.
@@ -160,6 +201,6 @@ fn refused(error: ApplyError) -> OwnershipError {
 }
 
 // formal: blocked — Report an error as unavailable ownership with its text. | Rust Display and String | The text is copied unchanged. | inspection_settlement::a_refused_write_keeps_its_text
-fn unavailable(error: impl Display) -> OwnershipError {
+pub(super) fn unavailable(error: impl Display) -> OwnershipError {
     OwnershipError::Unavailable(error.to_string())
 }
