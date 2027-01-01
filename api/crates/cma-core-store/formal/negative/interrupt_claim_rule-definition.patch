@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_custody_rules_spec.rs
++++ b/src/agent_commands/command_custody_rules_spec.rs
+@@ -15,3 +15,3 @@
+     } else {
+-        claimed == Ok::<bool, E>(false)
++        same_command || claimed == Ok::<bool, E>(false)
+     }

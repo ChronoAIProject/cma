@@ -2232,3 +2232,103 @@ items = [
     "stale_turns::scan::ScanStore::page",
     "stale_turns::scan::ScanStore::state",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Keep the receipt of a Stop and settle its Agent only for the exact operation, parents and runtime."
+items = [
+    "sandbox_transactions::stop_receipt_rules",
+    "sandbox_transactions::stop_receipt_rules::StopOperation",
+    "sandbox_transactions::stop_receipt_rules::StopOperation::kind",
+    "sandbox_transactions::stop_receipt_rules::StopOperation::phase",
+    "sandbox_transactions::stop_receipt_rules::StoppedRuntime",
+    "sandbox_transactions::stop_receipt_rules::StoppedRuntime::generation",
+    "sandbox_transactions::stop_receipt_rules::StoppedRuntime::boot",
+    "sandbox_transactions::stop_receipt_rules::StoppedRuntime::home",
+    "sandbox_transactions::stop_receipt_rules::StopParentRevisions",
+    "sandbox_transactions::stop_receipt_rules::StopParentRevisions::sandbox",
+    "sandbox_transactions::stop_receipt_rules::StopParentRevisions::workspace",
+    "sandbox_transactions::stop_receipt_rules::StopParentRevisions::worktree",
+    "sandbox_transactions::stop_receipt_rules::stop_receipt_kept",
+    "sandbox_transactions::stop_receipt_rules::stop_answered",
+    "sandbox_transactions::stop_receipt_rules::stop_parents_kept",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Finish a Restart only on its guarded parents, its checkout and its retained runtime."
+items = [
+    "restart_ready_finish",
+    "restart_ready_finish::restart_parents_hold",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Publish a failed startup only for its claimed Agent and pinned parents."
+items = [
+    "agent_log_segments::startup_failure_rules",
+    "agent_log_segments::startup_failure_rules::FailureCustody",
+    "agent_log_segments::startup_failure_rules::FailureCustody::Superseded",
+    "agent_log_segments::startup_failure_rules::FailureCustody::PinParents",
+    "agent_log_segments::startup_failure_rules::FailureCustody::Held",
+    "agent_log_segments::startup_failure_rules::failure_custody",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Claim, reserve and reconcile a stored Agent command only under its own custody."
+items = [
+    "agent_commands::command_custody_rules",
+    "agent_commands::command_custody_rules::LaunchReservation",
+    "agent_commands::command_custody_rules::LaunchReservation::launch_guard",
+    "agent_commands::command_custody_rules::LaunchReservation::control_guard",
+    "agent_commands::command_custody_rules::LaunchReservation::queued_target",
+    "agent_commands::command_custody_rules::LaunchReservation::replacement",
+    "agent_commands::command_custody_rules::LaunchReservation::requested",
+    "agent_commands::command_custody_rules::LaunchReservation::interrupt",
+    "agent_commands::command_custody_rules::interrupt_claimed",
+    "agent_commands::command_custody_rules::launch_reservation_admitted",
+    "agent_commands::command_custody_rules::reconciliation_unchanged",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Accept a removed checkout only with the complete evidence of its own startup."
+items = [
+    "delete_publication::removed_checkout",
+    "delete_publication::removed_checkout::RemovedCheckout",
+    "delete_publication::removed_checkout::RemovedCheckout::agent",
+    "delete_publication::removed_checkout::RemovedCheckout::created_at",
+    "delete_publication::removed_checkout::RemovedCheckout::operation",
+    "delete_publication::removed_checkout::RemovedCheckout::key",
+    "delete_publication::removed_checkout::RemovedCheckout::original_branch",
+    "delete_publication::removed_checkout::RemovedCheckout::opened_branch",
+    "delete_publication::removed_checkout::RemovedCheckout::branch",
+    "delete_publication::removed_checkout::RemovedCheckout::base_commit",
+    "delete_publication::removed_checkout::RemovedCheckout::identity",
+    "delete_publication::removed_checkout::StartupReceipt",
+    "delete_publication::removed_checkout::StartupReceipt::operation",
+    "delete_publication::removed_checkout::StartupReceipt::fence",
+    "delete_publication::removed_checkout::StartupReceipt::provenance_fence",
+    "delete_publication::removed_checkout::StartupReceipt::created_at",
+    "delete_publication::removed_checkout::StartupReceipt::request",
+    "delete_publication::removed_checkout::StartupReceipt::kept_open",
+    "delete_publication::removed_checkout::OpenedProcess",
+    "delete_publication::removed_checkout::OpenedProcess::agent",
+    "delete_publication::removed_checkout::OpenedProcess::key",
+    "delete_publication::removed_checkout::OpenedProcess::path",
+    "delete_publication::removed_checkout::OpenedProcess::branch",
+    "delete_publication::removed_checkout::OpenedProcess::base_commit",
+    "delete_publication::removed_checkout::OpenedProcess::request",
+    "delete_publication::removed_checkout::OpenedProcess::conversation",
+    "delete_publication::removed_checkout::OpenedProcess::generation",
+    "delete_publication::removed_checkout::OpeningEntry",
+    "delete_publication::removed_checkout::OpeningEntry::agent",
+    "delete_publication::removed_checkout::OpeningEntry::opened",
+    "delete_publication::removed_checkout::CheckoutStage",
+    "delete_publication::removed_checkout::CheckoutStage::status",
+    "delete_publication::removed_checkout::CheckoutStage::branch",
+    "delete_publication::removed_checkout::CheckoutStage::base_commit",
+    "delete_publication::removed_checkout::CheckoutStage::identity",
+    "delete_publication::removed_checkout::removed_checkout_opened",
+]
