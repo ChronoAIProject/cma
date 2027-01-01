@@ -311,7 +311,7 @@ name = "cma-sandbox-ops"
 manifest = "api/crates/cma-sandbox-ops/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = ["cma-auth", "cma-kit-http", "cma-operation-runner", "cma-sandbox-domain", "layer2-core", "layer3-adapter"]
+allow = ["cma-auth", "cma-core-store", "cma-kit-http", "cma-operation-runner", "cma-sandbox-domain", "layer2-core", "layer3-adapter"]
 
 [[packages]]
 id = "cma-service-auth"
