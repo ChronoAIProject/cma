@@ -74,7 +74,7 @@ fn apply_in_scope<'a>(
 
 impl MongoSandboxStore {
     /// Read the standing of the Sandbox's owner once, before the first transaction of an admission.
-    // formal: blocked — Name the payer by the stored Workspace and its Sandbox, and read nothing where no standing port is installed. | MongoDB Workspace lookup, the row reader and the standing port | The result only refreshes what the admission judges again in its own transaction. Without it that judgment uses the stored standing. | store::agent_admission::mongo_integration_tests::credit_standing::a_restricted_owner_gets_no_new_agent
+    // formal: blocked — Name the payer by the stored Workspace and its Sandbox, and read nothing where no standing port is installed. | MongoDB Workspace lookup, the row reader and the standing port | The result only refreshes what the admission judges again in its own transaction. Where a port is installed, a request without it is refused as unavailable. | store::agent_admission::mongo_integration_tests::credit_standing::a_restricted_owner_gets_no_new_agent
     async fn agent_credit_preflight(
         &self,
         admission: &AgentAdmission,
