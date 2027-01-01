@@ -1501,3 +1501,38 @@ async fn worker_discovery_keeps_membership_and_pending_scan_order() {
     .await;
     assert_eq!(seen.into_inner(), ["pending", "closed"]);
 }
+
+#[test]
+fn sandbox_worker_roster_keeps_the_original_order() {
+    use cma_sandbox_ops::sandbox_worker_registration::register_sandbox_workers;
+    use cma_sandbox_ops::sandbox_worker_registration_rules::SandboxWorkerRegistration::*;
+    let ordinary = [
+        AgentTurnTimeout,
+        SandboxReconciliation,
+        Agents,
+        AgentTitles,
+        SandboxFundingRenewal,
+        AgentSuggestions,
+        Sandboxes,
+        Workspaces,
+    ];
+    let register = |inline, capacity, retirement, stale| {
+        let mut seen = Vec::new();
+        register_sandbox_workers(inline, capacity, retirement, stale, |worker| {
+            seen.push(worker)
+        });
+        seen
+    };
+    assert_eq!(register(false, false, false, false), ordinary);
+    let mut all = vec![
+        InlineLifecycle,
+        AgentCapacityRecovery,
+        SandboxRetirementWakes,
+        AgentStaleTurnReconciliation,
+    ];
+    all.extend(ordinary);
+    assert_eq!(register(true, true, true, true), all);
+    let mut mixed = vec![AgentCapacityRecovery, AgentStaleTurnReconciliation];
+    mixed.extend(ordinary);
+    assert_eq!(register(false, true, false, true), mixed);
+}

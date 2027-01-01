@@ -1753,3 +1753,5 @@ mod lifecycle_worker_claim_client;
 mod lifecycle_worker_terminal_client;
 
 mod lifecycle_worker_discovery_client;
+
+mod sandbox_worker_registration_client;

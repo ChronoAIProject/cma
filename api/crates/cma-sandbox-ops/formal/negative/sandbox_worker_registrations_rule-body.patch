@@ -1,0 +1,7 @@
+--- a/src/sandbox_worker_registration_rules.rs
++++ b/src/sandbox_worker_registration_rules.rs
+@@ -35,3 +35,3 @@
+         if inline { Some(InlineLifecycle) } else { None },
+-        if capacity { Some(AgentCapacityRecovery) } else { None },
++        if retirement { Some(AgentCapacityRecovery) } else { None },
+         if retirement { Some(SandboxRetirementWakes) } else { None },

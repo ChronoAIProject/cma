@@ -1,0 +1,9 @@
+--- a/src/sandbox_worker_registration_rules_spec.rs
++++ b/src/sandbox_worker_registration_rules_spec.rs
+@@ -10,4 +10,4 @@
+     &&& (entries[0].is_none() <==> !inline)
+-    &&& (entries[1] == Some(AgentCapacityRecovery) <==> capacity)
+-    &&& (entries[1].is_none() <==> !capacity)
++    &&& ((entries[1] == Some(AgentCapacityRecovery) <==> capacity) || (capacity && !retirement))
++    &&& ((entries[1].is_none() <==> !capacity) || (capacity && !retirement))
+     &&& (entries[2] == Some(SandboxRetirementWakes) <==> retirement)
