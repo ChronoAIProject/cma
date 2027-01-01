@@ -2209,3 +2209,23 @@ items = [
     "ingress_budget::watch_layout::WatchLayout::word_size",
     "ingress_budget::watch_layout::watch_backing_bytes",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Provide the original receiver authority fixture to development test targets."
+items = [
+    "owner_protocol::test_support",
+    "owner_protocol::test_support::TestAuthority",
+    "owner_protocol::test_support::TestAuthority::owner",
+    "owner_protocol::test_support::TestAuthority::renewals",
+    "owner_protocol::test_support::TestAuthority::fail_renewal",
+    "owner_protocol::test_support::TestAuthority::events",
+    "owner_protocol::test_support::TestAuthority::confirmed_bindings",
+    "owner_protocol::test_support::TestAuthority::failure",
+    "owner_protocol::test_support::TestAuthority::diagnostics_enabled",
+    "owner_protocol::test_support::TestAuthority::diagnostic_gate",
+    "owner_protocol::test_support::TestAuthority::diagnostic_entered",
+    "owner_protocol::test_support::TestAuthority::failure_before_revocation",
+    "owner_protocol::test_support::TestAuthority::receivers",
+    "owner_protocol::test_support::TestAuthority::new",
+]

@@ -24,7 +24,7 @@ pub(super) async fn write_owner_response(socket: &mut tokio::io::DuplexStream, b
 
 #[tokio::test]
 async fn native_owned_status_negotiates_receiver_before_reused_status() {
-    use crate::owner_protocol::{scope, test_support::TestAuthority, TransportAuthority};
+    use cma_sandbox_contract::owner_protocol::{scope, test_support::TestAuthority, TransportAuthority};
     let fixture = owned_fixture().await;
     let authority = TestAuthority::new(2);
     *fixture.stream.owner.lock().unwrap() = Some(authority.owner());
@@ -51,7 +51,7 @@ async fn native_owned_status_negotiates_receiver_before_reused_status() {
 
 #[tokio::test]
 async fn native_owned_status_refused_receiver_never_sends_status() {
-    use crate::owner_protocol::{scope, test_support::TestAuthority, TransportAuthority};
+    use cma_sandbox_contract::owner_protocol::{scope, test_support::TestAuthority, TransportAuthority};
     let fixture = owned_fixture().await;
     let authority = TestAuthority::new(2);
     *fixture.stream.owner.lock().unwrap() = Some(authority.owner());

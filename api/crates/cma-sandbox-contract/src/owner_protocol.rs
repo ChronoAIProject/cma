@@ -52,4 +52,7 @@ include!("owner_evidence_exports_spec.rs");
 mod authority;
 mod revocation;
 pub mod authority_rules;
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod test_support;
 pub use authority::*;

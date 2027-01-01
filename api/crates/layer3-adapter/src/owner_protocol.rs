@@ -20,5 +20,4 @@ pub(crate) use cma_sandbox_contract::owner_protocol::{
 #[path = "receiver_settlement.rs"]
 pub(crate) mod settlement;
 #[cfg(test)]
-#[path = "owner_protocol_test_support.rs"]
-pub(crate) mod test_support;
+pub(crate) use cma_sandbox_contract::owner_protocol::test_support;

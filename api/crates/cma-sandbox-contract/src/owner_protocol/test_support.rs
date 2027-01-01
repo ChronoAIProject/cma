@@ -4,7 +4,8 @@ use std::sync::{
     Arc, Mutex,
 };
 
-pub(crate) struct TestAuthority {
+#[doc(hidden)]
+pub struct TestAuthority {
     pub owner: TransportOwner,
     pub renewals: AtomicUsize,
     pub fail_renewal: AtomicBool,
@@ -116,6 +117,7 @@ impl TransportAuthority for TestAuthority {
     }
 }
 
+#[cfg(test)]
 #[tokio::test]
 async fn revoked_authority_cannot_emit_an_ownership_header() {
     let authority = TestAuthority::new(7);
