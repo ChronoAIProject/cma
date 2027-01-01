@@ -62,3 +62,24 @@ pub fn scope_for_sharing<S>(scope: Option<S>) -> Result<S, &'static str> {
         None => Err("unowned result sharing"),
     }
 }
+
+// Rule — Preserve the result variant, payload and original scope together.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures attach_result_scope_rule(value, scope, result)))]
+pub fn attach_result_scope<T, E, S>(
+    value: Result<T, E>,
+    scope: Option<S>,
+) -> Result<(T, Option<S>), (E, Option<S>)> {
+    match value {
+        Ok(value) => Ok((value, scope)),
+        Err(error) => Err((error, scope)),
+    }
+}
+
+// Rule — Use the original scope when present and carry the exact future in either branch.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inherit_scope_rule(scope, future, result)))]
+pub fn inherit_scope<S, F>(scope: Option<S>, future: F) -> Result<(S, F), F> {
+    match scope {
+        Some(owner) => Ok((owner, future)),
+        None => Err(future),
+    }
+}

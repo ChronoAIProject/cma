@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/custody_rules.rs
++++ b/src/ingress_budget/custody_rules.rs
+@@ -81,3 +81,3 @@
+     match scope {
+-        Some(owner) => Ok((owner, future)),
++        Some(_) => Err(future),
+         None => Err(future),
