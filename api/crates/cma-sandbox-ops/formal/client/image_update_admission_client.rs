@@ -1,3 +1,4 @@
+use cma_operation_runner::fenced_timeout::Confirmed;
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
 use cma_sandbox_ops::rules::RuntimeBindingEvidence;
 use cma_sandbox_ops::worker::lifecycle::image_update_admission::*;
@@ -151,16 +152,16 @@ pub fn check_image_update_refusal_rule(fault: ImageUpdateFault) {
     assert(fatal == ImageUpdateRefusal::Fatal);
 }
 
-pub fn check_image_update_confirmation_rule(observed: ImageUpdateConfirmation<u64>) {
+pub fn check_image_update_confirmation_rule(observed: Confirmed<u64>) {
     let accepted = image_update_confirmed(observed);
-    assert(match observed { ImageUpdateConfirmation::Replayed(value) => accepted == Some(value), _ => true }); // checks image_update_confirmation_rule with image_update_admission_client::check_image_update_confirmation_rule in image_update_admission::confirmation_preserves_exact_values_and_absence
+    assert(match observed { Confirmed::Replayed(value) => accepted == Some(value), _ => true }); // checks image_update_confirmation_rule with image_update_admission_client::check_image_update_confirmation_rule in image_update_admission::confirmation_preserves_exact_values_and_absence
     assert(match observed {
-        ImageUpdateConfirmation::Applied(value) => accepted == Some(value),
+        Confirmed::Applied(value) => accepted == Some(value),
         _ => true,
     });
     assert((observed is StaleFence || observed is Superseded) <==> accepted.is_none());
-    let empty = image_update_confirmed(ImageUpdateConfirmation::Replayed(None::<u64>));
-    let stale = image_update_confirmed(ImageUpdateConfirmation::<u64>::StaleFence);
+    let empty = image_update_confirmed(Confirmed::Replayed(None::<u64>));
+    let stale = image_update_confirmed(Confirmed::<u64>::StaleFence);
     assert(empty == Some(None));
     assert(stale.is_none());
 }

@@ -5636,12 +5636,6 @@ check = "exports"
 text = "Preserve the exact accepted image permit or rollback reservation."
 items = [
     "worker::lifecycle::image_update_admission::ImageUpdateConfirmation",
-    "worker::lifecycle::image_update_admission::ImageUpdateConfirmation::Applied",
-    "worker::lifecycle::image_update_admission::ImageUpdateConfirmation::Applied::0",
-    "worker::lifecycle::image_update_admission::ImageUpdateConfirmation::Replayed",
-    "worker::lifecycle::image_update_admission::ImageUpdateConfirmation::Replayed::0",
-    "worker::lifecycle::image_update_admission::ImageUpdateConfirmation::StaleFence",
-    "worker::lifecycle::image_update_admission::ImageUpdateConfirmation::Superseded",
     "worker::lifecycle::image_update_admission::image_update_confirmed",
 ]
 

@@ -1,5 +1,6 @@
 //! Admit the numbered image-update leg and classify its exact refusal.
 
+use cma_operation_runner::fenced_timeout::Confirmed;
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
 
 use crate::rules::{retained_binding_exact, RuntimeBindingEvidence};
@@ -143,23 +144,14 @@ pub fn image_permit_preparation<T, P, E>(
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ImageUpdateConfirmation<T> {
-    Applied(T),
-    Replayed(T),
-    StaleFence,
-    Superseded,
-}
+pub use cma_operation_runner::fenced_timeout::Confirmed as ImageUpdateConfirmation;
 
 // Rule — A committed or replayed write preserves its exact value. Displaced or stale custody confirms nothing.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures image_update_confirmation_rule(observed, accepted)))]
-pub fn image_update_confirmed<T>(observed: ImageUpdateConfirmation<T>) -> Option<T> {
+pub fn image_update_confirmed<T>(observed: Confirmed<T>) -> Option<T> {
     match observed {
-        ImageUpdateConfirmation::Applied(value) | ImageUpdateConfirmation::Replayed(value) => {
-            Some(value)
-        }
-        ImageUpdateConfirmation::StaleFence | ImageUpdateConfirmation::Superseded => None,
+        Confirmed::Applied(value) | Confirmed::Replayed(value) => Some(value),
+        Confirmed::StaleFence | Confirmed::Superseded => None,
     }
 }
 

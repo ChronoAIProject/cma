@@ -339,9 +339,8 @@ async fn suspension_replay_requires_a_stored_permit_and_confirmed_stop() {
 
 #[test]
 fn confirmation_preserves_exact_values_and_absence() {
-    use cma_sandbox_ops::worker::lifecycle::image_update_admission::{
-        image_update_confirmed, ImageUpdateConfirmation::*,
-    };
+    use cma_operation_runner::fenced_timeout::Confirmed::*;
+    use cma_sandbox_ops::worker::lifecycle::image_update_admission::image_update_confirmed;
 
     assert_eq!(
         image_update_confirmed(Applied(Some("permit-a"))),

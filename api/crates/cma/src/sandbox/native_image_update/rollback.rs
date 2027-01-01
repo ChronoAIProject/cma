@@ -322,7 +322,7 @@ impl NativeImageUpdate {
         .await
     }
 
-    // formal: core — Supply the original runtime and the same admitted suspension effect. | ensure_image_suspended
+    // formal: blocked — Supply the original runtime for provider verification and the same admitted suspension effect. | SandboxAdapter verification and suspension futures | cma_sandbox_ops::native_image_anchor::ensure_image_suspended | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::b4_mongo_contracts::runtime_update_rollback_refreshes_target_suspend_after_takeover
     async fn ensure_suspended(
         &self,
         ctx: &OperationContext,

@@ -20,10 +20,9 @@ use crate::worker::lifecycle::{
     image_stopped_source::{image_runtime_request, StoppedImageTarget},
     image_update_admission::{
         image_anchor_reservation, image_launch_permit_current, image_rollback_quiescence,
-        image_rollback_stopped_source, image_rollback_target,
-        image_suspend_replay_confirmed, image_update_confirmed, image_update_leg_admitted,
-        AnchorReservation, ImageLaunchPermitRead, ImageStoppedSource, ImageUpdateConfirmation,
-        ImageUpdateLeg,
+        image_rollback_stopped_source, image_rollback_target, image_suspend_replay_confirmed,
+        image_update_confirmed, image_update_leg_admitted, AnchorReservation, ImageLaunchPermitRead,
+        ImageStoppedSource, ImageUpdateLeg,
     },
     image_update_refusal::{
         image_update_phase_refusal, image_update_provider_error, image_update_store_error,
@@ -94,12 +93,7 @@ pub async fn admit_image_rollback<Target>(
 
 // formal: core — Carry the original Store confirmation and its exact value through the image update rule. | worker::lifecycle::image_update_admission::image_update_confirmed
 pub fn confirmed_image_update_value<T>(confirmation: Confirmed<T>) -> Option<T> {
-    image_update_confirmed(match confirmation {
-        Confirmed::Applied(value) => ImageUpdateConfirmation::Applied(value),
-        Confirmed::Replayed(value) => ImageUpdateConfirmation::Replayed(value),
-        Confirmed::StaleFence => ImageUpdateConfirmation::StaleFence,
-        Confirmed::Superseded => ImageUpdateConfirmation::Superseded,
-    })
+    image_update_confirmed(confirmation)
 }
 
 // formal: blocked — Await the original reservation read and use the Runner's actual stopped-source receipt for the missing leg. | Store and provider futures | image_anchor_reservation, image_rollback_stopped_source, image_update_confirmed | native_image_anchor::anchor_reservation_uses_only_the_confirmed_stopped_source
@@ -258,7 +252,7 @@ pub async fn ensure_image_suspended(
     suspend.await
 }
 
-// formal: core — Convert the proved exact positive clock interval into a Duration. | anchor_budget_ms
+// formal: blocked — Sample the Store clock and turn the remaining budget into a Duration. | Store clock future and cma_operation_runner::fenced_timeout::image_update_rules::anchor_budget_ms | image_update_store_error | native_image_anchor::anchor_reopen_and_stop_keep_the_original_call_order
 async fn anchor_remaining_time(
     deadline_ms: i64,
     clock: impl Future<Output = Result<i64, SandboxStoreError>>,

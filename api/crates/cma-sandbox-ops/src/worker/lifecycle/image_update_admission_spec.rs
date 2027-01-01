@@ -97,12 +97,12 @@ pub open spec fn image_permit_preparation_rule<T, P, E>(
 }
 
 pub open spec fn image_update_confirmation_rule<T>(
-    observed: ImageUpdateConfirmation<T>, accepted: Option<T>,
+    observed: Confirmed<T>, accepted: Option<T>,
 ) -> bool {
     match accepted {
         Some(value) =>
-            observed == ImageUpdateConfirmation::Applied(value)
-                || observed == ImageUpdateConfirmation::Replayed(value),
+            observed == Confirmed::Applied(value)
+                || observed == Confirmed::Replayed(value),
         None => observed is StaleFence || observed is Superseded,
     }
 }
