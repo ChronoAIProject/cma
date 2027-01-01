@@ -3771,12 +3771,12 @@ items = [
     "startup_breaker::StartupBreaker::has_uninspected_delivery",
     "startup_breaker::StartupBreaker::observe_waiting", "startup_breaker::StartupBreaker::observe",
     "startup_breaker::StartupBreaker::admit", "startup_breaker::StartupBreaker::delivered",
-    "startup_breaker::RuntimeStartupFailure", "startup_breaker::RuntimeStartupFailure::class",
-    "startup_breaker::RuntimeStartupFailure::consecutive", "startup_breaker::RuntimeStartupFailure::START_LIMIT",
-    "startup_breaker::RuntimeStartupFailure::new", "startup_breaker::RuntimeStartupFailure::with_probe",
-    "startup_breaker::RuntimeStartupFailure::probe", "startup_breaker::RuntimeStartupProbe",
-    "startup_breaker::RuntimeStartupProbe::runtime", "startup_breaker::RuntimeStartupProbe::sandbox_id",
-    "startup_breaker::RuntimeStartupProbe::generation", "startup_breaker::RuntimeStartupProbe::next_probe_at",
+    "startup_breaker::RuntimeStartupFailure",
+
+
+ "startup_breaker::RuntimeStartupProbe",
+
+
     "startup_breaker_policy", "startup_breaker_policy::START_LIMIT",
     "startup_breaker_policy::MAX_RECORDS", "startup_breaker_policy::FIRST_PROBE_SECONDS",
     "startup_breaker_policy::startup_restart_limit", "startup_breaker_policy::startup_recovery_history",
