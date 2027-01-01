@@ -145,7 +145,7 @@ async fn response_open_trace_joins_concurrent_attempts_without_changing_wire_res
         assert!(row["source_file"]
             .as_str()
             .unwrap()
-            .ends_with("/observation.rs"));
+            .ends_with("/relay_observation.rs"));
         assert!(row["source_line"].as_u64().unwrap() > 0);
     }
 
