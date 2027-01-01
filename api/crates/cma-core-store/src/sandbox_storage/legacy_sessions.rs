@@ -12,8 +12,9 @@ use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 pub mod rules;
 
 use rules::{
-    legacy_field_count, legacy_session_write, valid_legacy_target, valid_legacy_timed_target,
-    LegacySessionTarget, LegacySessionWrite, LegacyWriteRefusal,
+    legacy_field_count, legacy_refusal_answer, legacy_session_write, valid_legacy_target,
+    valid_legacy_timed_target, LegacyRefusalAnswers, LegacySessionTarget, LegacySessionWrite,
+    LegacyWriteRefusal,
 };
 
 impl CoreStore {
@@ -202,18 +203,33 @@ fn validate(
     Ok(())
 }
 
-// formal: no decision — Translate each checked acknowledgement refusal to its existing public error.
+// formal: blocked — Hand the two public errors to legacy_refusal_answer, which chooses between them. | Layer 2 store error | A missing session is NotFound and a changed parent is Conflict. | sandbox_storage::legacy_sessions::tests::each_refused_write_keeps_its_public_error
 fn write_refusal(refusal: LegacyWriteRefusal) -> SandboxStoreError {
-    match refusal {
-        LegacyWriteRefusal::MissingSession => SandboxStoreError::NotFound,
-        LegacyWriteRefusal::ParentConflict => SandboxStoreError::Conflict,
-    }
+    legacy_refusal_answer(
+        refusal,
+        LegacyRefusalAnswers {
+            not_found: SandboxStoreError::NotFound,
+            conflict: SandboxStoreError::Conflict,
+        },
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use rules::MAX_SESSION_ID_BYTES;
+
+    #[test]
+    fn each_refused_write_keeps_its_public_error() {
+        assert_eq!(
+            write_refusal(LegacyWriteRefusal::MissingSession),
+            SandboxStoreError::NotFound
+        );
+        assert_eq!(
+            write_refusal(LegacyWriteRefusal::ParentConflict),
+            SandboxStoreError::Conflict
+        );
+    }
 
     #[test]
     fn legacy_shape_requires_exact_fields_and_original_writer_validation() {

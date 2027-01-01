@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/startup_containment/rules.rs
++++ b/src/sandbox_storage/startup_containment/rules.rs
+@@ -25,3 +25,3 @@
+ pub fn legacy_warm_states() -> [&'static str; 4] {
+-    ["preparing", "installing", "ready", "retiring"]
++    ["preparing", "installing", "ready", "retired"]
+ }

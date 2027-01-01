@@ -113,6 +113,18 @@ fn control_document_keeps_the_validated_record_and_its_indexed_copies() {
         assert_eq!(refused, Err(SandboxControlError::Corrupt));
     }
 
+    for (key, wrong) in [
+        ("_id", mongodb::bson::Bson::Null),
+        ("revision", mongodb::bson::Bson::Int32(1)),
+        ("queued", mongodb::bson::Bson::Int32(1)),
+    ] {
+        let mut changed = stored.clone();
+        changed.insert(key, wrong);
+        assert_eq!(read(&changed), Err(SandboxControlError::Corrupt));
+        changed.remove(key);
+        assert_eq!(read(&changed), Err(SandboxControlError::Corrupt));
+    }
+
     record.revision = 2;
     assert_eq!(document(&record), Err(SandboxControlError::Corrupt));
 }

@@ -129,3 +129,58 @@ fn renewal_changes_only_after_the_original_write_or_readback() {
     assert!(!renew_readback_proves_applied(7, 9, 20, 30, 8, 9, 35));
     assert!(!renew_readback_proves_applied(7, 9, 20, 30, 7, 9, 29));
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable replica set"]
+async fn renewal_keeps_the_latest_of_stored_requested_and_server_deadlines() {
+    use mongodb::bson::Document;
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable MongoDB replica set");
+    let client = Client::with_uri_str(uri).await.unwrap();
+    let db = client.database(&format!(
+        "receiver_renewal_{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let rows = db.collection::<Document>("sandboxes");
+    let server_time = || async {
+        client
+            .database("admin")
+            .run_command(doc! {"hello": 1})
+            .await
+            .unwrap()
+            .get_datetime("localTime")
+            .unwrap()
+            .timestamp_millis()
+    };
+
+    for (id, stored, requested) in [
+        ("stored", i64::MAX, 1_i64),
+        ("requested", 1_i64, i64::MAX - 1),
+        ("clock", 1_i64, 2_i64),
+    ] {
+        rows.insert_one(doc! {
+            "_id": id,
+            "active_credential_receiver": {"expires_at_ms": stored, "epoch": 7_i64},
+        })
+        .await
+        .unwrap();
+        let before = server_time().await;
+        let result = rows
+            .update_one(doc! {"_id": id}, renewal_update(requested))
+            .await
+            .unwrap();
+        let after = server_time().await;
+        assert_eq!(result.matched_count, 1);
+        let row = rows.find_one(doc! {"_id": id}).await.unwrap().unwrap();
+        let grant = row.get_document("active_credential_receiver").unwrap();
+        assert_eq!(grant.get_i64("epoch").unwrap(), 7);
+        let expiry = grant.get_i64("expires_at_ms").unwrap();
+        match id {
+            "stored" => assert_eq!(expiry, i64::MAX),
+            "requested" => assert_eq!(expiry, i64::MAX - 1),
+            "clock" => assert!((before + 3_000..=after + 3_000).contains(&expiry)),
+            _ => unreachable!(),
+        }
+    }
+    db.drop().await.unwrap();
+}
