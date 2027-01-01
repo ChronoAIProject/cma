@@ -107,7 +107,7 @@ pub(super) async fn park(
     park_refused_inspection(store.core(), enabled, application, &refused).await
 }
 
-// formal: no decision — Open the admitted session of this owner; each refusal keeps its text.
+// formal: no decision — Open the admitted session of this owner.
 fn open<'a>(
     (store, _): &'a OwnedStore<'_>,
     owner: &'a OwnershipToken,
@@ -115,16 +115,21 @@ fn open<'a>(
     Box::pin(async move {
         let member = Some(owner.instance_id.as_str());
         let opened = store.open_admitted_session(member, store_deadline(), "inspection_park");
-        opened.await.map_err(|error| match error {
-            AdmittedOpenError::Timeout => {
-                OwnershipError::Unavailable("member write admission deadline exceeded".into())
-            }
-            AdmittedOpenError::Driver(error) => OwnershipError::Unavailable(error.to_string()),
-        })
+        opened.await.map_err(open_error)
     })
 }
 
-// formal: no decision — Write the owner row with the store's typed fence; each refusal keeps its category.
+// formal: blocked — Report an admitted session that did not open as an unavailable store. | Admission error with a MongoDB driver payload | A missed deadline has its own text, and a driver error keeps its text. | store::agent_inspection_park::tests::a_session_that_does_not_open_is_unavailable
+fn open_error(error: AdmittedOpenError) -> OwnershipError {
+    match error {
+        AdmittedOpenError::Timeout => {
+            OwnershipError::Unavailable("member write admission deadline exceeded".into())
+        }
+        AdmittedOpenError::Driver(error) => OwnershipError::Unavailable(error.to_string()),
+    }
+}
+
+// formal: no decision — Write the owner row with the store's typed fence.
 fn fence<'a>(
     (_, ownership): &'a OwnedStore<'_>,
     owner: &'a OwnershipToken,
@@ -132,9 +137,48 @@ fn fence<'a>(
 ) -> BoxFuture<'a, Result<(), CoreFenceError>> {
     Box::pin(async move {
         let fenced = ownership.fence_transaction_typed(owner, session).await;
-        fenced.map_err(|error| match error {
-            FenceError::Domain(error) => CoreFenceError::Domain(error),
-            FenceError::Driver(error) => CoreFenceError::Driver(error),
-        })
+        fenced.map_err(fence_error)
     })
+}
+
+// formal: blocked — Name a fence refusal for Core Store. | Ownership fence error with a MongoDB driver payload | Each of the two categories keeps its payload. | store::agent_inspection_park::tests::a_fence_refusal_keeps_its_category
+fn fence_error(error: FenceError) -> CoreFenceError {
+    match error {
+        FenceError::Domain(error) => CoreFenceError::Domain(error),
+        FenceError::Driver(error) => CoreFenceError::Driver(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mongodb::error::Error;
+
+    #[test]
+    fn a_session_that_does_not_open_is_unavailable() {
+        let text = |error| match open_error(error) {
+            OwnershipError::Unavailable(text) => text,
+            other => panic!("{other:?}"),
+        };
+        let late = text(AdmittedOpenError::Timeout);
+        assert_eq!(late, "member write admission deadline exceeded");
+        let driver = Error::custom("no primary");
+        let expected = driver.to_string();
+        assert_eq!(text(AdmittedOpenError::Driver(driver)), expected);
+    }
+
+    #[test]
+    fn a_fence_refusal_keeps_its_category() {
+        let corrupt = SandboxStoreError::Corrupt("the row".into());
+        let refused = fence_error(FenceError::Domain(corrupt));
+        assert!(matches!(
+            refused,
+            CoreFenceError::Domain(SandboxStoreError::Corrupt(text)) if text == "the row"
+        ));
+        let driver = fence_error(FenceError::Driver(Error::custom("no primary")));
+        assert!(matches!(
+            driver,
+            CoreFenceError::Driver(error) if error.get_custom::<&str>() == Some(&"no primary")
+        ));
+    }
 }
