@@ -1460,6 +1460,16 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Read named native lanes and pool targets and list the member's owned shards in order."
+items = [
+    "PoolsStore::read_native_target", "PoolsStore::list_native_live_targets",
+    "PoolsStore::read_native_lane", "PoolsStore::list_native_lane_releases",
+    "PoolReadError", "PoolReadError::Mongo", "PoolReadError::Mongo::0",
+    "PoolReadError::Invalid", "PoolReadError::Invalid::0",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Read an operator's lane and target inventory from one snapshot."
 items = [
     "PoolsStore::native_admin_inventory", "PoolAdminInventory", "PoolAdminInventory::targets",

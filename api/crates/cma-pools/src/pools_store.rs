@@ -22,6 +22,7 @@ pub(crate) mod lease_ops;
 pub(crate) mod mutation_permit_policy;
 pub(crate) mod mutation_permits;
 mod native_queries;
+pub(crate) mod native_reads;
 pub(crate) mod op_lease_bson;
 pub(crate) mod op_lease_policy;
 pub(crate) mod operator_lane;

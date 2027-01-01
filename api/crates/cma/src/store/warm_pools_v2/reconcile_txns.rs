@@ -13,7 +13,6 @@ use cma_pools::{
     },
     warm_pool::{lease_fault, target_lease_step, TargetLeaseStep},
 };
-use futures_util::TryStreamExt as _;
 use layer2_core::warm_pool::{
     pool_shard_id, PoolOpKind, PoolOpLease, WarmPoolMode, WarmPoolStatus, WarmPoolTarget,
     DEFAULT_COLD_IDLE_TTL_MS,
@@ -430,32 +429,26 @@ impl MongoWarmPoolV2Store {
         .await
     }
 
-    // formal: blocked — Decode the owned live targets in cursor order. | mongodb::Cursor and tokio::task::yield_now | target_scan_should_yield fixes the yield cadence. | store::warm_pools_v2::tests::release_admin_txn_tests::admin_idempotency_reuses_operation_claims_for_three_state_lifecycle
+    // formal: blocked — Decode the owned live targets in cursor order. | mongodb::Cursor and tokio::task::yield_now | list_native_live_targets preserves the original sort and target_scan_should_yield fixes the yield cadence. | store::warm_pools_v2::tests::release_admin_txn_tests::admin_idempotency_reuses_operation_claims_for_three_state_lifecycle
     pub(super) async fn list_owned_non_retired_targets_impl(
         &self,
         shards: &[u16],
     ) -> Result<Vec<WarmPoolTargetDoc>, WarmPoolV2StoreError> {
-        if shards.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut cursor = self.pools.native_targets_for_shards(shards).await?;
-        let mut rows = Vec::new();
-        while let Some(doc) = cursor.try_next().await? {
-            rows.push(decode_target(&doc)?);
-            if cma_pools::target_scan_should_yield(rows.len()) {
-                tokio::task::yield_now().await;
-            }
-        }
-        Ok(rows)
+        self.pools
+            .list_native_live_targets(shards)
+            .await
+            .map_err(Into::into)
     }
 
-    // formal: no decision — Forward the pool ID and decode the optional result.
+    // formal: blocked — Read the named target through the typed Pools boundary. | mongodb::Collection and BSON | read_native_target supplies the optional record and preserves the first invalid field. | store::warm_pools_v2::tests::release_admin_txn_tests::admin_idempotency_reuses_operation_claims_for_three_state_lifecycle
     pub(super) async fn get_target_impl(
         &self,
         pool_id: &str,
     ) -> Result<Option<WarmPoolTargetDoc>, WarmPoolV2StoreError> {
-        let raw = self.pools.native_target(pool_id).await?;
-        raw.as_ref().map(decode_target).transpose()
+        self.pools
+            .read_native_target(pool_id)
+            .await
+            .map_err(Into::into)
     }
 }
 

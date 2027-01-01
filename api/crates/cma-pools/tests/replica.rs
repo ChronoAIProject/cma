@@ -1256,3 +1256,177 @@ async fn admin_inventory_keeps_one_snapshot_and_the_original_query_order() {
     assert_eq!(inventory.targets[1].target.status, WarmPoolStatus::Removing);
     db.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable loopback replica set"]
+async fn owned_target_reads_keep_shards_order_and_exact_errors() {
+    use cma_pools::PoolReadError;
+
+    let (_, db) = replica_database(&["warm_pool_targets_v2"]).await;
+    let targets = cma_kit_mongo::majority_collection::<Document>(&db, "warm_pool_targets_v2");
+    let store = PoolsStore::new(db.clone());
+    let row = |id: &str, shard: i64, status: &str| {
+        doc! {
+            "_id": id, "shard_id": shard, "lane_machine": false, "mode": "lane_default",
+            "status": status, "image": "runtime-a", "target_replicas": 2_i64,
+            "active_claims": 0_i64, "release_seq": 4_i64, "isolation_profile_sha256": "0".repeat(64),
+        }
+    };
+    targets
+        .insert_many([
+            row("owned-866", 425, "active"),
+            row("owned-0", 425, "active"),
+            row("owned-2174", 425, "draining"),
+            row("owned-2328", 425, "preparing"),
+            row("owned-2", 133, "removing"),
+            row("owned-3", 19, "retired"),
+            doc! {"_id": "unowned-broken", "shard_id": 12_i64, "status": "active"},
+        ])
+        .await
+        .unwrap();
+
+    let live = store
+        .list_native_live_targets::<Document, Document>(&[425, 19, 133])
+        .await
+        .unwrap();
+    let ids: Vec<_> = live.iter().map(|row| row.target.pool_id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "owned-2",
+            "owned-0",
+            "owned-866",
+            "owned-2174",
+            "owned-2328"
+        ]
+    );
+    assert_eq!(live[0].target.status, WarmPoolStatus::Removing);
+    assert_eq!(live[1].revision, 1);
+    assert_eq!(live[1].last_op_fence, 0);
+    assert!(store
+        .list_native_live_targets::<Document, Document>(&[])
+        .await
+        .unwrap()
+        .is_empty());
+    let retired = store
+        .read_native_target::<Document, Document>("owned-3")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(retired.target.status, WarmPoolStatus::Retired);
+    assert!(store
+        .read_native_target::<Document, Document>("missing")
+        .await
+        .unwrap()
+        .is_none());
+
+    targets
+        .update_one(
+            doc! {"_id": "owned-0"},
+            doc! {"$set": {"target_replicas": "bad"}},
+        )
+        .await
+        .unwrap();
+    targets
+        .update_one(doc! {"_id": "owned-866"}, doc! {"$set": {"image": ""}})
+        .await
+        .unwrap();
+    assert!(matches!(
+        store
+            .list_native_live_targets::<Document, Document>(&[425])
+            .await,
+        Err(PoolReadError::Invalid("target_replicas"))
+    ));
+    assert!(matches!(
+        store
+            .read_native_target::<Document, Document>("owned-866")
+            .await,
+        Err(PoolReadError::Invalid("image"))
+    ));
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable loopback replica set"]
+async fn owned_lane_reads_keep_shards_order_and_exact_errors() {
+    use cma_pools::PoolReadError;
+
+    let (_, db) = replica_database(&["lane_releases"]).await;
+    let lanes = cma_kit_mongo::majority_collection::<Document>(&db, "lane_releases");
+    let store = PoolsStore::new(db.clone());
+
+    assert_eq!(
+        store.read_native_lane(WarmPoolLane::Machine).await.unwrap(),
+        None
+    );
+    lanes
+        .insert_many([
+            doc! {
+                "_id": "machine", "shard_id": 900_i64, "status": "active",
+                "release_seq": 8_i64, "active_image": "runtime-m", "updated_at_ms": 121_i64,
+            },
+            doc! {
+                "_id": "agent", "shard_id": 157_i64, "status": "active",
+                "release_seq": 4_i64, "active_image": "runtime-a", "updated_at_ms": 120_i64,
+            },
+            doc! {"_id": "unowned-broken", "shard_id": 42_i64},
+        ])
+        .await
+        .unwrap();
+
+    let releases = store
+        .list_native_lane_releases(&[900, 157, 900])
+        .await
+        .unwrap();
+    let summaries: Vec<_> = releases
+        .iter()
+        .map(|doc| {
+            (
+                doc.release.lane,
+                doc.release.release_seq,
+                doc.release.active_image.as_deref(),
+                doc.updated_at_ms,
+            )
+        })
+        .collect();
+    assert_eq!(
+        summaries,
+        [
+            (WarmPoolLane::Agent, 4, Some("runtime-a"), 120),
+            (WarmPoolLane::Machine, 8, Some("runtime-m"), 121),
+        ]
+    );
+    assert_eq!(
+        store.read_native_lane(WarmPoolLane::Machine).await.unwrap(),
+        Some(releases[1].clone())
+    );
+    assert!(store
+        .list_native_lane_releases(&[])
+        .await
+        .unwrap()
+        .is_empty());
+
+    lanes
+        .update_one(
+            doc! {"_id": "agent"},
+            doc! {"$set": {"release_seq": "broken"}},
+        )
+        .await
+        .unwrap();
+    lanes
+        .update_one(
+            doc! {"_id": "machine"},
+            doc! {"$set": {"status": "retired"}},
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.list_native_lane_releases(&[900, 157]).await,
+        Err(PoolReadError::Invalid("release_seq"))
+    ));
+    assert!(matches!(
+        store.read_native_lane(WarmPoolLane::Machine).await,
+        Err(PoolReadError::Invalid("lane_release.status"))
+    ));
+    db.drop().await.unwrap();
+}

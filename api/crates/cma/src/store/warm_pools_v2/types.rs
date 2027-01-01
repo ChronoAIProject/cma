@@ -1,7 +1,7 @@
 //! Shared request, outcome, and error types for `WarmPoolV2Store`.
 
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
-use cma_pools::provision_route::StoreFailure;
+use cma_pools::{provision_route::StoreFailure, PoolReadError};
 use layer2_core::{
     warm_pool::{
         CandidatePromotionError, PoolOpLease, WarmPoolLane, WarmPoolStatus, WarmPoolTransitionError,
@@ -76,6 +76,16 @@ impl WarmPoolV2StoreError {
             | Self::Outbox(_)
             | Self::Unavailable(_)
             | Self::Mongo(_) => None,
+        }
+    }
+}
+
+impl From<PoolReadError> for WarmPoolV2StoreError {
+    // formal: blocked — Keep the original driver error or invalid field. | mongodb::error::Error and PoolReadError | Each Pools failure maps to the corresponding store variant without changing its payload. | store::warm_pools_v2::types::tests::native_pool_read_errors_keep_the_variant_and_payload
+    fn from(error: PoolReadError) -> Self {
+        match error {
+            PoolReadError::Mongo(error) => Self::Mongo(error),
+            PoolReadError::Invalid(field) => Self::Invalid(field),
         }
     }
 }
@@ -307,6 +317,19 @@ mod tests {
         ] {
             assert_eq!(failure(other), StoreFailure::Other);
         }
+    }
+
+    #[test]
+    fn native_pool_read_errors_keep_the_variant_and_payload() {
+        assert!(matches!(
+            WarmPoolV2StoreError::from(PoolReadError::Invalid("target_replicas")),
+            WarmPoolV2StoreError::Invalid("target_replicas")
+        ));
+        let driver = mongodb::error::Error::custom(42_u64);
+        let WarmPoolV2StoreError::Mongo(mapped) = PoolReadError::Mongo(driver).into() else {
+            panic!("expected the original MongoDB error");
+        };
+        assert_eq!(mapped.get_custom::<u64>(), Some(&42));
     }
 
     #[test]

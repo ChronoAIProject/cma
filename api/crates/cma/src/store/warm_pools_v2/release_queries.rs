@@ -8,7 +8,6 @@ use cma_pools::{
     writable_shape_scan::{ShapeFit, StoredShape, WritableShapeScan, WritableShapeStep},
     PoolWritableShapeError, WritablePoolShape,
 };
-use futures_util::TryStreamExt as _;
 use layer2_core::warm_pool::{LaneRelease, WarmPoolLane, LANE_RELEASE_ACTIVE_STATUS};
 use layer3_adapter::agent_sandbox::{
     NativePoolBinding, NativePoolConfiguration, NativePoolPodPolicy, NativePoolSpec,
@@ -210,31 +209,23 @@ impl MongoWarmPoolV2Store {
         .await
     }
 
-    // formal: blocked — Read the lanes of the given shards in a fixed order. | mongodb::Cursor | the filter names the shards, and no shard reads nothing | store::warm_pools_v2::tests::release_admin_txn_tests::lane_bootstrap_staging_preemption_promotion_and_expiry_work_atomically
+    // formal: blocked — Read the lanes of the given shards in the original order. | mongodb::Cursor and BSON | list_native_lane_releases preserves the original sort and returns immediately when no shards are owned. | store::warm_pools_v2::tests::release_admin_txn_tests::lane_bootstrap_staging_preemption_promotion_and_expiry_work_atomically
     pub(super) async fn list_owned_lane_releases_impl(
         &self,
         shards: &[u16],
     ) -> Result<Vec<LaneReleaseDoc>, WarmPoolV2StoreError> {
-        if shards.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut cursor = self.pools.native_lanes_for_shards(shards).await?;
-        let mut rows = Vec::new();
-        while let Some(doc) = cursor.try_next().await? {
-            rows.push(decode_lane_release(&doc)?);
-        }
-        Ok(rows)
+        self.pools
+            .list_native_lane_releases(shards)
+            .await
+            .map_err(Into::into)
     }
 
-    // formal: blocked — Read one lane. | mongodb::Collection | the filter names the lane, and no row is none | store::warm_pools_v2::tests::release_admin_txn_tests::lane_bootstrap_staging_preemption_promotion_and_expiry_work_atomically
+    // formal: blocked — Read the original optional lane record. | mongodb::Collection and BSON | read_native_lane fixes the key and preserves the first invalid field. | store::warm_pools_v2::tests::release_admin_txn_tests::lane_bootstrap_staging_preemption_promotion_and_expiry_work_atomically
     pub(super) async fn get_lane_release_impl(
         &self,
         lane: WarmPoolLane,
     ) -> Result<Option<LaneReleaseDoc>, WarmPoolV2StoreError> {
-        let Some(raw) = self.pools.native_lane(lane).await? else {
-            return Ok(None);
-        };
-        Ok(Some(decode_lane_release(&raw)?))
+        self.pools.read_native_lane(lane).await.map_err(Into::into)
     }
 
     /// Resolve the authoritative writable WPv2 target (or next non-retired generation) for a
