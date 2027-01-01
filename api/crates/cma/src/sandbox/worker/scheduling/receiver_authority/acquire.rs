@@ -4,13 +4,13 @@ use layer2_core::agent_ownership::WorkScope;
 use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandboxClaim};
 use cma_sandbox_ops::worker::receiver_acquisition::{
     acquire_observed_worker_lease, acquire_receiver_grant, confirm_receiver_dispatch,
-    current_provider_window, prepare_receiver_rollback, qualify_placed_receiver,
-    read_provider_entry, read_receiver_acquisition, reclaim_receiver, select_receiver_dispatch,
-    settle_displaced_receiver, ProviderEntryPorts, ReceiverGrantPorts, ReceiverProviderEntry,
-    WorkerLeasePorts,
+    current_provider_window, finish_receiver_qualification, prepare_receiver_rollback,
+    qualify_placed_receiver, read_provider_entry, read_receiver_acquisition, reclaim_receiver,
+    select_receiver_dispatch, settle_displaced_receiver, ProviderEntryPorts, ReceiverGrantPorts,
+    ReceiverProviderEntry, WorkerLeasePorts,
 };
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
-    receiver_qualification_displaced, OperationGrantRenewal, ReceiverDispatchSource,
+    OperationGrantRenewal, ReceiverDispatchSource,
 };
 use cma_sandbox_ops::worker::receiver_placement_observation::{
     observe_displaced_claim, receiver_grant_placement_matches,
@@ -79,7 +79,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         .await;
     }
 
-    // formal: blocked — Read and write the admitted claim using the original phase and routing handles. | MongoSandboxStore and DispatchRouting | read_receiver_acquisition, acquire_observed_worker_lease, receiver_qualification_displaced | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::mixed_version_pause_rollback
+    // formal: blocked — Read and write the admitted claim using the original phase and routing handles. | MongoSandboxStore and DispatchRouting | read_receiver_acquisition, acquire_observed_worker_lease, finish_receiver_qualification | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::mixed_version_pause_rollback
     pub(in crate::sandbox::worker::scheduling) async fn claim_operation(
         &self,
         routing: &DispatchRouting,
@@ -138,11 +138,11 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         let qualified = self
             .qualify_claimed_operation(routing, scope, candidate, status, &mut claim, initial_clock)
             .await;
-        if receiver_qualification_displaced(&qualified) {
-            self.handle_displaced_claim(routing, &claim, candidate)
-                .await;
-        }
-        qualified
+        finish_receiver_qualification(
+            qualified,
+            self.handle_displaced_claim(routing, &claim, candidate),
+        )
+        .await
     }
 
     // formal: blocked — Supply the original phase, provider, placement and custody calls to the receiver driver. | MongoSandboxStore and DispatchRouting | prepare_receiver_rollback, qualify_placed_receiver, read_provider_entry, select_receiver_dispatch, acquire_receiver_grant, confirm_receiver_dispatch | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::mixed_version_pause_rollback

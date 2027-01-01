@@ -36,13 +36,14 @@ use super::receiver_acquisition_rules::{
     provider_preparation, receiver_authority_live, receiver_authority_window,
     receiver_binding_action, receiver_claim_gate, receiver_dispatch, receiver_dispatch_witness,
     receiver_grant_clock_window, receiver_initial_renewal, receiver_operation_support,
-    receiver_provider_window, receiver_refresh_progress, receiver_renewed_window,
-    receiver_rollback_entry, reclaimed_receiver, refreshed_grant_readback, scoped_receiver_read,
-    scoped_receiver_readback, stopped_provider_observation, stopped_provider_window,
-    ConfirmedReceiverTarget, ObservedProviderEntry, OperationGrantRenewal, PinnedProviderPlacement,
-    ProviderPreparation, ReceiverAuthorityObservation, ReceiverBindingAction, ReceiverClaimGate,
-    ReceiverDispatch, ReceiverDispatchSource, ReceiverOperationAdmission, ReceiverRefreshProgress,
-    ReceiverRollbackEntry, RefreshedGrantReadback, ScopedReceiverReadback,
+    receiver_provider_window, receiver_qualification_displaced, receiver_refresh_progress,
+    receiver_renewed_window, receiver_rollback_entry, reclaimed_receiver, refreshed_grant_readback,
+    scoped_receiver_read, scoped_receiver_readback, stopped_provider_observation,
+    stopped_provider_window, ConfirmedReceiverTarget, ObservedProviderEntry, OperationGrantRenewal,
+    PinnedProviderPlacement, ProviderPreparation, ReceiverAuthorityObservation,
+    ReceiverBindingAction, ReceiverClaimGate, ReceiverDispatch, ReceiverDispatchSource,
+    ReceiverOperationAdmission, ReceiverRefreshProgress, ReceiverRollbackEntry,
+    RefreshedGrantReadback, ScopedReceiverReadback,
 };
 
 // formal: blocked — Wake immediately for retained placement or after the selected release finishes. | Store release future and discovery notification | displaced_claim_action | receiver_placement::displacement_finishes_release_before_waking_discovery
@@ -57,6 +58,17 @@ pub async fn settle_displaced_receiver<Release: Future<Output = ()>>(
         DisplacedClaimAction::ReleaseThenWake(status) => release(status).await,
     }
     wake();
+}
+
+// formal: blocked — Finish displacement only after qualification refuses or fails, retaining its original result. | displacement future | receiver_qualification_displaced | receiver_incarnation::receiver_qualification_finishes_displacement_before_returning
+pub async fn finish_receiver_qualification<Claim, Error>(
+    qualified: Result<Option<Claim>, Error>,
+    displace: impl Future<Output = ()>,
+) -> Result<Option<Claim>, Error> {
+    if receiver_qualification_displaced(&qualified) {
+        displace.await;
+    }
+    qualified
 }
 
 // formal: blocked — Query provider capability only after the exact operation passes admission. | configured provider capability | receiver_operation_support | receiver_placement::receiver_admission_observes_only_an_eligible_provider

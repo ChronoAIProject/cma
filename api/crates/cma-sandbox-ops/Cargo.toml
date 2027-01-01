@@ -2019,6 +2019,7 @@ items = [
     "worker::receiver_acquisition::WorkerLeasePorts::renew",
     "worker::receiver_acquisition::acquire_observed_worker_lease",
     "worker::receiver_acquisition::settle_displaced_receiver",
+    "worker::receiver_acquisition::finish_receiver_qualification",
     "worker::receiver_acquisition::refresh_grant_placement",
     "worker::receiver_acquisition::read_refreshed_grant",
     "worker::receiver_acquisition::read_scoped_receiver",

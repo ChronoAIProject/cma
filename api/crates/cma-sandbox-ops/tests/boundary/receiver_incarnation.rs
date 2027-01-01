@@ -66,6 +66,34 @@ fn context(lease: ActiveOpLease, epoch: u64) -> OperationContext {
 }
 
 #[tokio::test(start_paused = true)]
+async fn receiver_qualification_finishes_displacement_before_returning() {
+    use cma_sandbox_ops::worker::receiver_acquisition::finish_receiver_qualification;
+    use std::{cell::Cell, time::Duration};
+    use tokio::time::{sleep, Instant};
+
+    let claim = context(lease(Some(6), 100), 3);
+    for (qualified, displaced) in [
+        (Ok(Some(claim.clone())), false),
+        (Ok(None), true),
+        (Err("Store unavailable"), true),
+    ] {
+        let selected = Cell::new(false);
+        let started = Instant::now();
+        let result = finish_receiver_qualification(qualified.clone(), async {
+            sleep(Duration::from_millis(11)).await;
+            selected.set(true);
+        })
+        .await;
+        assert_eq!(result, qualified);
+        assert_eq!(selected.get(), displaced);
+        assert_eq!(
+            started.elapsed(),
+            Duration::from_millis(if displaced { 11 } else { 0 })
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn worker_lease_plans_from_the_admitted_claim_and_clock() {
     use cma_operation_runner::receiver::WorkerReclaim;
     use cma_sandbox_ops::worker::{
