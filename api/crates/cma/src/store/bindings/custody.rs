@@ -105,7 +105,7 @@ impl BindingCredentialCustody for MongoBindingCredentials {
         let material = move |next: &ProviderBinding, generation: Option<u64>| {
             let slot = held;
             let mut material = ManagedSandboxCredentials::binding_material(next, credential)?;
-            Ok(generation.map(|generation| {
+            Ok(generation.map(move |generation| {
                 material.authority.generation = generation;
                 Passed::given(slot.insert(material))
             }))
