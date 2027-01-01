@@ -259,3 +259,27 @@ fn issuance_custody_distinguishes_absent_damaged_and_foreign_evidence() {
         MintRetention::MissingProof,
     );
 }
+
+#[test]
+fn issued_inventory_matches_the_full_list_by_original_key_or_mint() {
+    let retained = Retained {
+        keys: BTreeSet::from(["known-key".into()]),
+        operations: BTreeSet::from(["mint-kept".into()]),
+        missing_proof: false,
+    };
+    let issued = [
+        ("unrelated", "foreign-mint"),
+        ("from-mint", "mint-kept"),
+        ("known-key", "different-mint"),
+        ("last-mint", "mint-kept"),
+    ]
+    .map(|(id, operation)| IssuedKey {
+        id: id.into(),
+        operation: operation.into(),
+    });
+    assert_eq!(
+        issued_key_matches(&issued, &retained),
+        ["from-mint", "known-key", "last-mint"],
+    );
+    assert!(issued_key_matches(&issued[..1], &retained).is_empty());
+}

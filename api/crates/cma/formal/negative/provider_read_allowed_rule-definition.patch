@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/provider_inventory_rules_spec.rs
++++ b/src/store/account_erasure/provider_inventory_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn provider_read_allowed_rule(missing_proof: bool, allowed: bool) -> bool {
+-    allowed <==> !missing_proof
++    (allowed <==> !missing_proof) || missing_proof
+ }

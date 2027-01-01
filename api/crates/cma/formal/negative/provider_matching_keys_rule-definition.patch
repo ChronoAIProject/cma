@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/provider_inventory_rules_spec.rs
++++ b/src/store/account_erasure/provider_inventory_rules_spec.rs
+@@ -19,3 +19,3 @@
+ pub open spec fn provider_matching_keys_rule<'a>(observed: Seq<ProviderKeyMatch<'a>>, keys: Seq<&'a str>) -> bool {
+-    keys == provider_key_prefix(observed, observed.len())
++    keys == provider_key_prefix(observed, observed.len()) || keys.len() == 0
+ }

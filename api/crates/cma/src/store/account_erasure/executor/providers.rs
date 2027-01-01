@@ -11,6 +11,9 @@ use super::super::provider_custody_rules::{
     issuance_aggregate_matches, issuance_fence, retained_mint, CanonicalMint, MintObservation,
     MintRetention,
 };
+use super::super::provider_inventory_rules::{
+    matching_provider_keys, provider_read_allowed, ProviderKeyMatch,
+};
 use super::*;
 use crate::auth::keys::KeyIssuer;
 use crate::sandbox::OwnerTokenSource;
@@ -371,15 +374,29 @@ fn collect_nested_targets(value: &Bson, retained: &mut Retained) -> Result<(), E
     }
 }
 
+// formal: core — Match every listed provider key to its retained Mint or exact key ID. | Retained identity sets | Project the complete returned list and retain the original key IDs selected by the checked rule. | store::account_erasure::provider_inventory_rules::matching_provider_keys
+fn issued_key_matches<'a>(issued: &'a [IssuedKey], retained: &Retained) -> Vec<&'a str> {
+    let observed: Vec<_> = issued
+        .iter()
+        .map(|key| ProviderKeyMatch {
+            key: key.id.as_str(),
+            retained_operation: retained.operations.contains(&key.operation),
+            retained_key: retained.keys.contains(&key.id),
+        })
+        .collect();
+    matching_provider_keys(&observed)
+}
+
 /// Whether the provider proves every retained key and Mint operation inactive.
 /// With complete custody evidence, read the owner's inventory even if no IDs are known.
+// formal: core — Clear provider custody only after complete identity evidence and a fresh provider read. | NyxID managed-key authority | Read the actual custody's issued inventory, reject every matching key or Mint, and confirm each retained key in the raw inventory. | store::account_erasure::provider_inventory_rules::provider_read_allowed
 pub(super) async fn keys_absent(
     executor: &ErasureExecutor,
     owner: &SubjectId,
     custody: Option<&Sandbox>,
     retained: &Retained,
 ) -> Result<bool, ErasureFailure> {
-    if retained.missing_proof {
+    if !provider_read_allowed(retained.missing_proof) {
         return Ok(false);
     }
     let issued = executor
@@ -387,10 +404,7 @@ pub(super) async fn keys_absent(
         .issued_keys(owner, custody)
         .await
         .map_err(|_| unavailable())?;
-    if issued
-        .iter()
-        .any(|key| retained.operations.contains(&key.operation) || retained.keys.contains(&key.id))
-    {
+    if !issued_key_matches(&issued, retained).is_empty() {
         return Ok(false);
     }
     for key in &retained.keys {
@@ -448,6 +462,7 @@ pub(super) async fn revoke_credentials(
 /// Revoke every active key the provider attributes to a retained Mint
 /// operation or exact key ID. Deletion is idempotent per key ID, so a replay or
 /// a concurrent Op 9 revocation converges on the same provider state.
+// formal: core — Revoke each exact provider key attributed to retained custody. | NyxID managed-key authority | Carry the checked issued IDs and each raw active exact ID into the existing ordered, deduplicated revoke loop. | store::account_erasure::provider_inventory_rules::matching_provider_keys
 async fn revoke_active(
     executor: &ErasureExecutor,
     owner: &SubjectId,
@@ -459,12 +474,9 @@ async fn revoke_active(
         .issued_keys(owner, custody)
         .await
         .map_err(|_| unavailable())?;
-    let mut targets: BTreeSet<String> = issued
+    let mut targets: BTreeSet<String> = issued_key_matches(&issued, retained)
         .into_iter()
-        .filter(|key| {
-            retained.operations.contains(&key.operation) || retained.keys.contains(&key.id)
-        })
-        .map(|key| key.id)
+        .map(str::to_owned)
         .collect();
     for key in &retained.keys {
         if executor
