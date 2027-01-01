@@ -25,7 +25,28 @@ pub(super) async fn insert_admin_claim_in_session(
     selected: Option<&super::WarmPoolTargetDoc>,
     disabled: Option<&super::types::DisabledWarmPool>,
 ) -> Result<(), WarmPoolV2StoreError> {
-    let mut claim = doc! {
+    let mut claim = accepted_admin_receipt_doc(id_doc, req, fingerprint, digest_hex);
+    if let Some(row) = selected {
+        claim.insert("selected_target", super::documents::encode_target(row)?);
+        if let Some(old) = disabled {
+            claim.insert(
+                "disabled_pool",
+                super::documents::encode_serde(old, "disabled_pool")?,
+            );
+        }
+    }
+    operation_claims.insert_one(claim).session(tx).await?;
+    Ok(())
+}
+
+// formal: no decision — Render the original accepted receipt fields in order.
+fn accepted_admin_receipt_doc(
+    id_doc: &Document,
+    req: &AdminPoolWriteRequest,
+    fingerprint: &[u8; 32],
+    digest_hex: &str,
+) -> Document {
+    doc! {
         "_id": id_doc.clone(),
         "document_schema_version": DOCUMENT_SCHEMA_VERSION,
         "claim_id": &req.op_id,
@@ -40,18 +61,7 @@ pub(super) async fn insert_admin_claim_in_session(
         "pool_id": &req.pool_id,
         "admin_state": "accepted",
         "created_at_ms": req.now_ms,
-    };
-    if let Some(row) = selected {
-        claim.insert("selected_target", super::documents::encode_target(row)?);
-        if let Some(old) = disabled {
-            claim.insert(
-                "disabled_pool",
-                super::documents::encode_serde(old, "disabled_pool")?,
-            );
-        }
     }
-    operation_claims.insert_one(claim).session(tx).await?;
-    Ok(())
 }
 
 // formal: blocked — Store the outcome of an operator request once. | mongodb::ClientSession | the filter takes only a receipt without an outcome, so the first outcome stays | store::warm_pools_v2::tests::release_admin_txn_tests::admin_idempotency_reuses_operation_claims_for_three_state_lifecycle
@@ -64,6 +74,23 @@ pub(super) async fn settle_admin_idempotency_in_session(
     superseded_by: Option<&str>,
 ) -> Result<(), WarmPoolV2StoreError> {
     let id_doc = operation_claim_id(&key.subject, &key.route, &key.idempotency_key);
+    let settled = settled_admin_receipt_doc(outcome, now_ms, superseded_by)?;
+    operation_claims
+        .update_one(
+            doc! { "_id":id_doc, "outcome":Bson::Null },
+            doc! {"$set":settled},
+        )
+        .session(tx)
+        .await?;
+    Ok(())
+}
+
+// formal: blocked — Preserve the storage representation of the settled response and expiry. | serde_json and BSON | The original saturated one-day retention and supplied supersession key are rendered as stored. | store::warm_pools_v2::admin_ledger::tests::settled_receipt_keeps_its_bytes_and_saturated_expiry
+fn settled_admin_receipt_doc(
+    outcome: &AdminSettledOutcome,
+    now_ms: i64,
+    superseded_by: Option<&str>,
+) -> Result<Document, WarmPoolV2StoreError> {
     let bytes = serde_json::to_vec(outcome)
         .map_err(|_| WarmPoolV2StoreError::Invalid("settled_outcome_json"))?;
     let expires_at = DateTime::from_millis(now_ms.saturating_add(ADMIN_OUTCOME_RETENTION_MS));
@@ -75,14 +102,7 @@ pub(super) async fn settle_admin_idempotency_in_session(
     if let Some(op) = superseded_by {
         settled.insert("superseded_by", op);
     }
-    operation_claims
-        .update_one(
-            doc! { "_id":id_doc, "outcome":Bson::Null },
-            doc! {"$set":settled},
-        )
-        .session(tx)
-        .await?;
-    Ok(())
+    Ok(settled)
 }
 
 // formal: blocked — Name the receipt of a request by its subject, its route and the hash of its key. | sha2 through layer2_core::operation_keys | each of the three names is part of the ID | store::warm_pools_v2::admin_ledger::tests::every_name_of_a_request_is_part_of_its_receipt_id
@@ -162,6 +182,60 @@ mod tests {
             configuration: None,
             now_ms: 1,
         }
+    }
+
+    #[test]
+    fn accepted_receipt_preserves_wire_fields_and_fingerprint_subtype() {
+        let req = request("pool-1", AdminPoolWriteKind::Reconcile);
+        let id = doc! {"subject": "subject", "operation": "route", "key": "scoped-key"};
+        let fingerprint = [7_u8; 32];
+        let stored = accepted_admin_receipt_doc(&id, &req, &fingerprint, "digest");
+        let expected = doc! {
+            "_id": id,
+            "document_schema_version": 1_i64,
+            "claim_id": "op",
+            "fingerprint": Binary { subtype: BinarySubtype::Generic, bytes: vec![7; 32] },
+            "payload_digest": "digest",
+            "outcome": Bson::Null,
+            "recovery_required": false,
+            "expires_at": Bson::Null,
+            "pool_id": "pool-1",
+            "admin_state": "accepted",
+            "created_at_ms": 1_i64,
+        };
+        assert_eq!(stored.to_vec().unwrap(), expected.to_vec().unwrap());
+    }
+
+    #[test]
+    fn settled_receipt_keeps_its_bytes_and_saturated_expiry() {
+        let outcome = AdminSettledOutcome {
+            pool_id: "pool-1".into(),
+            status_code: 202,
+            status: layer2_core::warm_pool::WarmPoolStatus::Active,
+            target_replicas: 3,
+            settled_at_ms: 10,
+        };
+        let base = settled_admin_receipt_doc(&outcome, 10, None).unwrap();
+        let expected = doc! {
+            "outcome": Binary {
+                subtype: BinarySubtype::Generic,
+                bytes: br#"{"pool_id":"pool-1","status_code":202,"status":"active","target_replicas":3,"settled_at_ms":10}"#.to_vec(),
+            },
+            "admin_state": "settled",
+            "expires_at": DateTime::from_millis(86_400_010),
+        };
+        assert_eq!(base.to_vec().unwrap(), expected.to_vec().unwrap());
+
+        let stored = settled_admin_receipt_doc(&outcome, i64::MAX - 1, Some("next-op")).unwrap();
+        assert_eq!(
+            stored
+                .get_datetime("expires_at")
+                .unwrap()
+                .timestamp_millis(),
+            i64::MAX
+        );
+        assert_eq!(stored.get_str("superseded_by").unwrap(), "next-op");
+        assert_eq!(stored.get("outcome"), expected.get("outcome"));
     }
 
     #[test]
