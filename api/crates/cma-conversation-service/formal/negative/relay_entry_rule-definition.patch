@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission_spec.rs
++++ b/src/relay_http_admission_spec.rs
+@@ -158,3 +158,3 @@
+         RelayEntry::RouteOwner => routed && (private || subject == Some(true)),
+-        RelayEntry::RejectSubject => routed && !private && subject == Some(false),
++        RelayEntry::RejectSubject => routed && !private && subject is Some,
+     }

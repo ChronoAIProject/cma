@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission_spec.rs
++++ b/src/relay_http_admission_spec.rs
+@@ -168,3 +168,3 @@
+         HandoffObservation::Observe => eligible_route && observed is None,
+-        HandoffObservation::Qualify => eligible_route && observed == Some(true),
++        HandoffObservation::Qualify => eligible_route && observed is Some,
+         HandoffObservation::Skip => !eligible_route || observed == Some(false),

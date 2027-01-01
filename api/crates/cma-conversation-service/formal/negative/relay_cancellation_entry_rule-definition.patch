@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission_spec.rs
++++ b/src/relay_http_admission_spec.rs
+@@ -178,3 +178,3 @@
+     match result {
+-        CancellationEntry::Local(selected) => !proof && agent == Some(selected),
++        CancellationEntry::Local(selected) => agent == Some(selected),
+         CancellationEntry::Route(selected) => selected == agent && (proof || agent is None),

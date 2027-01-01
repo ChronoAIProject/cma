@@ -148,3 +148,44 @@ fn read_and_write_handoff_use_the_actual_refusal() {
         && draining == PeerRefusalPlan::ReadReceipt && active == PeerRefusalPlan::Ordinary
         && signed == PeerRefusalPlan::ReadReceipt);
 }
+
+#[test]
+fn public_and_private_ingress_observe_only_the_reached_subject() {
+    let stop = relay_entry(false, false, false, None, None, None);
+    let owner = relay_entry(false, false, false, Some(false), None, None);
+    let stop_subject = relay_entry(false, false, true, Some(true), Some(true), None);
+    let local = relay_entry(false, false, true, Some(true), Some(true), Some(false));
+    let control = relay_entry(false, false, true, Some(true), Some(false), Some(true));
+    let private = relay_entry(true, true, false, None, None, None);
+    let signed = relay_entry(false, true, false, None, None, None);
+    let unsigned_refused = relay_entry(false, false, false, Some(false), Some(true), Some(false));
+    let unsigned_allowed = relay_entry(false, false, false, Some(false), Some(true), Some(true));
+    let ordinary = relay_entry(false, false, false, Some(false), Some(false), None);
+    assert!(stop == RelayEntry::ObserveStop && owner == RelayEntry::ObserveOwner
+        && stop_subject == RelayEntry::ObserveSubject && local == RelayEntry::LocalHandler
+        && control == RelayEntry::LocalControl && private == RelayEntry::RouteOwner
+        && signed == RelayEntry::ObserveSubject && unsigned_refused == RelayEntry::RejectSubject
+        && unsigned_allowed == RelayEntry::RouteOwner && ordinary == RelayEntry::LocalHandler);
+}
+
+#[test]
+fn only_an_unsigned_cancellation_uses_the_local_agent() {
+    let local = relay_cancellation_entry(Some(17u64), false);
+    let signed = relay_cancellation_entry(Some(17u64), true);
+    let absent = relay_cancellation_entry::<u64>(None, false);
+    let signed_absent = relay_cancellation_entry::<u64>(None, true);
+    assert!(local == CancellationEntry::Local(17) && signed == CancellationEntry::Route(Some(17))
+        && absent == CancellationEntry::Route(None) && signed_absent == CancellationEntry::Route(None));
+}
+
+#[test]
+fn only_a_reached_matching_handoff_observation_qualifies() {
+    let skip = relay_handoff_observation(false, None);
+    let other_route = relay_handoff_observation(false, Some(true));
+    let reached = relay_handoff_observation(true, None);
+    let rejected = relay_handoff_observation(true, Some(false));
+    let accepted = relay_handoff_observation(true, Some(true));
+    assert!(skip == HandoffObservation::Skip && other_route == HandoffObservation::Skip
+        && reached == HandoffObservation::Observe && rejected == HandoffObservation::Skip
+        && accepted == HandoffObservation::Qualify);
+}

@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission.rs
++++ b/src/relay_http_admission.rs
+@@ -373,3 +373,3 @@
+         (true, None) => HandoffObservation::Observe,
+-        (true, Some(true)) => HandoffObservation::Qualify,
++        (true, Some(false)) => HandoffObservation::Qualify,
+         _ => HandoffObservation::Skip,

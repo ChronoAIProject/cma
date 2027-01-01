@@ -3,9 +3,11 @@ use crate::relay_authentication::{Authentication, Proof, RelayAuthenticationHost
 use crate::relay_capacity as capacity;
 use crate::relay_diagnostics::{AuthorityCheck, RecoveryTrigger, Refusal};
 use crate::relay_http_admission::{
-    DrainRead, FileOwnerPlan, PeerRefusalEvidence, PeerRefusalPlan, PublicAccessPlan, RelayIngress, WriteReport,
+    CancellationEntry, DrainRead, FileOwnerPlan, HandoffObservation, PeerRefusalEvidence,
+    PeerRefusalPlan, PublicAccessPlan, RelayEntry, WriteReport,
     relay_browser_proof, relay_control_allowed, relay_file_owner, relay_handoff_drain,
-    relay_ingress, relay_keep_body, relay_local_environment, relay_typed_peer_refusal,
+    relay_cancellation_entry, relay_entry, relay_handoff_observation, relay_keep_body,
+    relay_local_environment, relay_typed_peer_refusal,
     relay_public_access, relay_public_needs_owner, relay_reject_missing_agent,
     relay_settings_deadline, relay_write_handoff, relay_write_report,
 };
@@ -170,9 +172,10 @@ async fn route_request_inner<Host: RelayHttpHost>(
     let cancellation = queued_cancellation::agent_id(&request);
     let is_cancellation = cancellation.is_some();
     let mut diagnostic = relay.diagnostic(&request);
-    if let Some(id) = cancellation.as_ref().filter(|_| proof.is_none()) {
-        return relay.try_local_cancellation(id, request, next).await;
-    }
+    let cancellation = match relay_cancellation_entry(cancellation, proof.is_some()) {
+        CancellationEntry::Local(id) => return relay.try_local_cancellation(&id, request, next).await,
+        CancellationEntry::Route(agent) => agent,
+    };
     let Some(id) = cancellation.or_else(|| agent_path(request.uri().path(), private)) else {
         return if relay_reject_missing_agent(private, proof.is_some()) {
             peer_live_forbidden(diagnostic.as_ref(), Refusal::InvalidAgent)
@@ -191,34 +194,28 @@ async fn route_request_inner<Host: RelayHttpHost>(
         SettingsHop::RefusePeer => return StatusCode::FORBIDDEN.into_response(),
     };
     // Stop admits durable work locally and keeps its control permit through the reply.
-    let direct = !private && proof.is_none();
-    let stop = direct && capacity::local_stop(request.uri().path(), request.method());
-    let entry = relay_ingress(private, proof.is_some(), stop, settings, false);
-    let entry = match entry {
-        RelayIngress::PublicHandler => relay_ingress(
-            private,
-            proof.is_some(),
-            stop,
-            settings,
-            needs_owner(request.uri().path(), request.method()),
-        ),
-        other => other,
-    };
-    match entry {
-        RelayIngress::LocalStop => {
-            if !relay.authenticated(&request) {
-                return next.run(request).await;
+    let mut stop = None;
+    let mut owner = None;
+    let mut subject = None;
+    loop {
+        match relay_entry(private, proof.is_some(), settings, stop, owner, subject) {
+            RelayEntry::ObserveStop => {
+                stop = Some(capacity::local_stop(request.uri().path(), request.method()));
             }
-            let Ok(permit) = relay.acquire_public(capacity::Class::Control).await else {
-                return relay.capacity_refused(false);
-            };
-            return retain(next.run(request).await, permit);
+            RelayEntry::ObserveOwner => {
+                owner = Some(needs_owner(request.uri().path(), request.method()));
+            }
+            RelayEntry::ObserveSubject => subject = Some(relay.authenticated(&request)),
+            RelayEntry::LocalHandler => return next.run(request).await,
+            RelayEntry::LocalControl => {
+                let Ok(permit) = relay.acquire_public(capacity::Class::Control).await else {
+                    return relay.capacity_refused(false);
+                };
+                return retain(next.run(request).await, permit);
+            }
+            RelayEntry::RejectSubject => return relay.unauthenticated(),
+            RelayEntry::RouteOwner => break,
         }
-        RelayIngress::PublicHandler => return next.run(request).await,
-        RelayIngress::AuthenticatedRoute => {}
-    }
-    if !private && !relay.authenticated(&request) {
-        return relay.unauthenticated();
     }
     let class = capacity::class(request.uri().path(), request.method());
     let observer = class == capacity::Class::Observer;
@@ -283,9 +280,9 @@ async fn route_request_inner<Host: RelayHttpHost>(
                 proof.is_some(),
             )
         });
-    let file_write = write_handoff_route
-        .then(|| file_write::eligible(request.uri().path(), request.method(), &bytes))
-        .unwrap_or(false);
+    let file_write = checked_handoff(write_handoff_route, || {
+        file_write::eligible(request.uri().path(), request.method(), &bytes)
+    });
     let access_plan = relay_public_access(private, is_cancellation, file_write, proof.is_some());
     let write_target = match access_plan {
         PublicAccessPlan::Skip => None,
@@ -350,12 +347,8 @@ async fn route_request_inner<Host: RelayHttpHost>(
         request.extensions_mut().insert(VerifiedPeer);
         (destination, true)
     } else if let Some((raw, (verified, membership))) = peer {
-        let reports_handoff = file_read
-            .then(|| verified.reports_file_handoff())
-            .unwrap_or(false);
-        let file_proof = file_write
-            .then(|| verified.reports_file_write_handoff())
-            .unwrap_or(false);
+        let reports_handoff = checked_handoff(file_read, || verified.reports_file_handoff());
+        let file_proof = checked_handoff(file_write, || verified.reports_file_write_handoff());
         let report = relay_write_report(file_write, settings, file_proof, None);
         let report = if report == WriteReport::ObserveSettings {
             relay_write_report(
@@ -821,6 +814,14 @@ pub fn retain_until(
         },
     );
     Response::from_parts(parts, Body::new(http_body_util::StreamBody::new(stream)))
+}
+
+// formal: core — Read the original handoff evidence only on the admitted route and use the checked answer. | crate::relay_http_admission::relay_handoff_observation
+fn checked_handoff(route: bool, observe: impl FnOnce() -> bool) -> bool {
+    if relay_handoff_observation(route, None) != HandoffObservation::Observe {
+        return false;
+    }
+    relay_handoff_observation(route, Some(observe())) == HandoffObservation::Qualify
 }
 
 // formal: core — Recover only after one of the existing authorized owner changes. | crate::file_read::destination_changed

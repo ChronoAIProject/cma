@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission.rs
++++ b/src/relay_http_admission.rs
+@@ -389,3 +389,3 @@
+     match (agent, proof) {
+-        (Some(agent), false) => CancellationEntry::Local(agent),
++        (Some(agent), true) => CancellationEntry::Local(agent),
+         (agent, _) => CancellationEntry::Route(agent),

@@ -140,4 +140,45 @@ pub open spec fn relay_typed_peer_refusal_rule(
     relay_peer_refusal_rule(reports_write, reports_read, write_change, read_change, ready_failure, draining, result)
 }
 
+
+pub open spec fn relay_entry_rule(
+    private: bool, proof: bool, settings: bool, stop: Option<bool>,
+    owner: Option<bool>, subject: Option<bool>, next: RelayEntry,
+) -> bool {
+    let direct = !private && !proof;
+    let local_stop = direct && stop == Some(true);
+    let ordinary = direct && stop == Some(false) && !settings;
+    let routed = !direct || (stop == Some(false) && (settings || owner == Some(true)));
+    match next {
+        RelayEntry::ObserveStop => direct && stop is None,
+        RelayEntry::ObserveOwner => ordinary && owner is None,
+        RelayEntry::ObserveSubject => (local_stop || (routed && !private)) && subject is None,
+        RelayEntry::LocalHandler => (local_stop && subject == Some(false)) || (ordinary && owner == Some(false)),
+        RelayEntry::LocalControl => local_stop && subject == Some(true),
+        RelayEntry::RouteOwner => routed && (private || subject == Some(true)),
+        RelayEntry::RejectSubject => routed && !private && subject == Some(false),
+    }
+}
+
+
+pub open spec fn relay_handoff_observation_rule(
+    eligible_route: bool, observed: Option<bool>, result: HandoffObservation,
+) -> bool {
+    match result {
+        HandoffObservation::Observe => eligible_route && observed is None,
+        HandoffObservation::Qualify => eligible_route && observed == Some(true),
+        HandoffObservation::Skip => !eligible_route || observed == Some(false),
+    }
+}
+
+
+pub open spec fn relay_cancellation_entry_rule<Agent>(
+    agent: Option<Agent>, proof: bool, result: CancellationEntry<Agent>,
+) -> bool {
+    match result {
+        CancellationEntry::Local(selected) => !proof && agent == Some(selected),
+        CancellationEntry::Route(selected) => selected == agent && (proof || agent is None),
+    }
+}
+
 }

@@ -313,3 +313,81 @@ pub fn relay_typed_peer_refusal(
     };
     relay_peer_refusal(reports_write, reports_read, owner_lost, read_changed, not_ready, draining)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RelayEntry {
+    ObserveStop,
+    ObserveOwner,
+    ObserveSubject,
+    LocalHandler,
+    LocalControl,
+    RouteOwner,
+    RejectSubject,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures relay_entry_rule(private, proof, settings, stop, owner, subject, next)))]
+pub fn relay_entry(
+    private: bool,
+    proof: bool,
+    settings: bool,
+    stop: Option<bool>,
+    owner: Option<bool>,
+    subject: Option<bool>,
+) -> RelayEntry {
+    if !private && !proof && stop.is_none() {
+        return RelayEntry::ObserveStop;
+    }
+    let route = relay_ingress(private, proof, stop == Some(true), settings, owner == Some(true));
+    match route {
+        RelayIngress::LocalStop => match subject {
+            None => RelayEntry::ObserveSubject,
+            Some(true) => RelayEntry::LocalControl,
+            Some(false) => RelayEntry::LocalHandler,
+        },
+        RelayIngress::PublicHandler if owner.is_none() => RelayEntry::ObserveOwner,
+        RelayIngress::PublicHandler => RelayEntry::LocalHandler,
+        RelayIngress::AuthenticatedRoute if private => RelayEntry::RouteOwner,
+        RelayIngress::AuthenticatedRoute => match subject {
+            None => RelayEntry::ObserveSubject,
+            Some(true) => RelayEntry::RouteOwner,
+            Some(false) => RelayEntry::RejectSubject,
+        },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HandoffObservation {
+    Observe,
+    Qualify,
+    Skip,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures relay_handoff_observation_rule(eligible_route, observed, result)))]
+pub fn relay_handoff_observation(
+    eligible_route: bool,
+    observed: Option<bool>,
+) -> HandoffObservation {
+    match (eligible_route, observed) {
+        (true, None) => HandoffObservation::Observe,
+        (true, Some(true)) => HandoffObservation::Qualify,
+        _ => HandoffObservation::Skip,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum CancellationEntry<Agent> {
+    Local(Agent),
+    Route(Option<Agent>),
+}
+
+// Rule — Only a cancellation without a peer proof may take the immediate local path.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures relay_cancellation_entry_rule(agent, proof, result)))]
+pub fn relay_cancellation_entry<Agent>(agent: Option<Agent>, proof: bool) -> CancellationEntry<Agent> {
+    match (agent, proof) {
+        (Some(agent), false) => CancellationEntry::Local(agent),
+        (agent, _) => CancellationEntry::Route(agent),
+    }
+}

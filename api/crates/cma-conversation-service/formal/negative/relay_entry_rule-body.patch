@@ -1,0 +1,7 @@
+--- a/src/relay_http_admission.rs
++++ b/src/relay_http_admission.rs
+@@ -349,3 +349,3 @@
+         RelayIngress::PublicHandler => RelayEntry::LocalHandler,
+-        RelayIngress::AuthenticatedRoute if private => RelayEntry::RouteOwner,
++        RelayIngress::AuthenticatedRoute if private || proof => RelayEntry::RouteOwner,
+         RelayIngress::AuthenticatedRoute => match subject {
