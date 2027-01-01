@@ -3,7 +3,7 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
-use crate::warm_pool::WarmPoolStatus;
+use crate::warm_pool::{WarmPoolStatus, DEFAULT_COLD_IDLE_TTL_MS};
 use cma_types::nonblank;
 
 #[cfg(verus_keep_ghost)]
@@ -48,6 +48,15 @@ pub fn cold_target_request_complete(request: &ColdTargetRequest<'_>) -> bool {
         && !request.operation.is_empty()
         && !request.owner.is_empty()
         && !matches!(request.idle_ttl_ms, Some(ttl) if ttl < 0)
+}
+
+/// Rule — A new on-demand target stores its configured TTL or the default when omitted.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures cold_target_initial_idle_ttl_rule(configured, r)))]
+pub const fn cold_target_initial_idle_ttl(configured: Option<i64>) -> i64 {
+    match configured {
+        Some(ttl) => ttl,
+        None => DEFAULT_COLD_IDLE_TTL_MS,
+    }
 }
 
 /// Rule — A stored on-demand target is used again only while it is preparing or active.

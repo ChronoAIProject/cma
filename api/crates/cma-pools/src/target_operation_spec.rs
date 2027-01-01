@@ -10,6 +10,11 @@ pub open spec fn cold_target_request_rule(request: &ColdTargetRequest<'_>, compl
     }
 }
 
+pub open spec fn cold_target_initial_idle_ttl_rule(configured: Option<i64>, stored: i64) -> bool {
+    &&& (configured is None ==> stored == 300_000)
+    &&& (configured matches Some(requested) ==> stored == requested)
+}
+
 pub open spec fn cold_target_reuse_rule(status: WarmPoolStatus, reusable: bool) -> bool {
     reusable <==> status is Preparing || status is Active
 }

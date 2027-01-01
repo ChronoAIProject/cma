@@ -1430,3 +1430,107 @@ async fn owned_lane_reads_keep_shards_order_and_exact_errors() {
     ));
     db.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable loopback replica set"]
+async fn cold_target_ensure_keeps_its_original_row_and_lease() {
+    use cma_pools::{ensure_native_cold_target, EnsureColdTargetInput, PoolColdTargetError};
+
+    let (client, db) = replica_database(&["warm_pool_targets_v2"]).await;
+    let targets = cma_kit_mongo::majority_collection::<Document>(&db, "warm_pool_targets_v2");
+    let id = "pools-cold-target";
+    let configuration = doc! {"provider_generation": 4_i64};
+    let mut input = EnsureColdTargetInput {
+        pool_id: id.into(),
+        lane: WarmPoolLane::Machine,
+        image: "runtime-a".into(),
+        isolation_profile_sha256: "0".repeat(64),
+        configuration: Some(configuration.clone()),
+        idle_ttl_ms: Some(-1),
+        op_id: "ensure-cold".into(),
+        owner_member: "member-a".into(),
+        now_ms: 100,
+    };
+    assert!(matches!(
+        input.validate(),
+        Err(PoolColdTargetError::Invalid("ensure_cold_target_input"))
+    ));
+    input.idle_ttl_ms = None;
+    let admitted = input.validate().unwrap();
+    let mut session = client.start_session().await.unwrap();
+    session.start_transaction().await.unwrap();
+    let created = ensure_native_cold_target::<Document, Document>(&targets, &mut session, &admitted)
+        .await
+        .unwrap();
+    assert_eq!(created.target.pool_id, id);
+    assert_eq!(created.target.shard_id, 611);
+    assert_eq!(created.target.mode, WarmPoolMode::OnDemandCold);
+    assert_eq!(created.target.status, WarmPoolStatus::Preparing);
+    assert_eq!(created.target.target_replicas, 0);
+    assert_eq!(created.target.idle_ttl_ms, Some(300_000));
+    assert_eq!(created.image, "runtime-a");
+    assert_eq!(created.configuration, Some(configuration.clone()));
+    assert_eq!(created.binding, None);
+    assert_eq!(created.revision, 1);
+    assert_eq!(created.last_op_fence, 1);
+    assert_eq!(created.created_at_ms, 100);
+    assert_eq!(created.updated_at_ms, 100);
+    assert!(targets.find_one(doc! {"_id": id}).await.unwrap().is_none());
+    session.commit_transaction().await.unwrap();
+
+    let original = targets.find_one(doc! {"_id": id}).await.unwrap().unwrap();
+    assert!(original.get_bool("lane_machine").unwrap());
+    assert_eq!(original.get_i64("shard_id").unwrap(), 611);
+    assert_eq!(original.get_i64("idle_ttl_ms").unwrap(), 300_000);
+    assert_eq!(original.get_i64("last_detached_at_ms").unwrap(), 100);
+    assert_eq!(original.get_document("configuration").unwrap(), &configuration);
+    assert_eq!(
+        original.get_document("op_lease").unwrap(),
+        &doc! {
+            "op_id": "ensure-cold", "op_kind": "ensure_cold_pool", "op_fence": 1_i64,
+            "owner_member": "member-a", "lease_until_ms": 5_100_i64,
+            "deadline_at_ms": 60_100_i64, "phase": "executing",
+        }
+    );
+
+    input.image = "runtime-b".into();
+    input.idle_ttl_ms = Some(0);
+    input.now_ms = 201;
+    let admitted = input.validate().unwrap();
+    session.start_transaction().await.unwrap();
+    let existing = ensure_native_cold_target::<Document, Document>(&targets, &mut session, &admitted)
+        .await
+        .unwrap();
+    assert_eq!(existing, created);
+    session.commit_transaction().await.unwrap();
+    assert_eq!(
+        targets.find_one(doc! {"_id": id}).await.unwrap(),
+        Some(original)
+    );
+
+    targets
+        .update_one(doc! {"_id": id}, doc! {"$set": {"status": "draining"}})
+        .await
+        .unwrap();
+    session.start_transaction().await.unwrap();
+    assert!(matches!(
+        ensure_native_cold_target::<Document, Document>(&targets, &mut session, &admitted).await,
+        Err(PoolColdTargetError::NotWritable { status: WarmPoolStatus::Draining })
+    ));
+    session.abort_transaction().await.unwrap();
+
+    input.pool_id = "pools-cold-other".into();
+    let admitted = input.validate().unwrap();
+    session.start_transaction().await.unwrap();
+    let explicit = ensure_native_cold_target::<Document, Document>(&targets, &mut session, &admitted)
+        .await
+        .unwrap();
+    assert_eq!(explicit.target.idle_ttl_ms, Some(0));
+    session.abort_transaction().await.unwrap();
+    assert!(targets
+        .find_one(doc! {"_id": "pools-cold-other"})
+        .await
+        .unwrap()
+        .is_none());
+    db.drop().await.unwrap();
+}

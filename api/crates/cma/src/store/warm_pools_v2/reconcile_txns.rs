@@ -7,102 +7,34 @@ use cma_am_mongo_primitives::guarded::{
 use cma_pools::{
     claim_cleanup_policy::pool_write_matched,
     reconcile_pool_policy::{plan_pool_status_write, PoolStatusWrite},
-    target_operation::{
-        cold_target_request_complete, cold_target_reusable, finished_request, observation_write,
-        operation_names_complete, ColdTargetRequest, FinishedRequest,
-    },
+    target_operation::{finished_request, observation_write, operation_names_complete, FinishedRequest},
     warm_pool::{lease_fault, target_lease_step, TargetLeaseStep},
+    PoolColdTargetError,
 };
-use layer2_core::warm_pool::{
-    pool_shard_id, PoolOpKind, PoolOpLease, WarmPoolMode, WarmPoolStatus, WarmPoolTarget,
-    DEFAULT_COLD_IDLE_TTL_MS,
-};
+use layer2_core::warm_pool::{PoolOpKind, WarmPoolStatus};
 use mongodb::bson::{doc, Bson, Document};
 
 use super::{
     admin_ledger::settle_admin_idempotency_in_session,
-    documents::{decode_target, encode_serde, encode_target, signed_u64, AdminSettledOutcome},
+    documents::{decode_target, encode_serde, signed_u64, AdminSettledOutcome},
     lease_ops::{install_monotonic_pool_lease, renew_pool_lease_in_place},
     EnsureColdTargetInput, MongoWarmPoolV2Store, OpLeaseTakeoverOutcome, PoolStatusTransitionInput,
     ReconcileObservation, WarmPoolTargetDoc, WarmPoolV2StoreError,
 };
 
 impl MongoWarmPoolV2Store {
-    // formal: blocked — Use the stored on-demand target again, or write a new one with its first lease. | mongodb::ClientSession | cma_pools::target_operation::cold_target_request_complete and cold_target_reusable decide. The fields of a new target are fixed. | store::warm_pools_v2::tests::release_admin_txn_tests::admin_idempotency_reuses_operation_claims_for_three_state_lifecycle
+    // formal: blocked — Validate the original cold-target request before opening its transaction. | mongodb::ClientSession | validate retains the early refusal and ensure_native_cold_target reads or inserts using the same session. | store::warm_pools_v2::tests::release_admin_txn_tests::admin_idempotency_reuses_operation_claims_for_three_state_lifecycle
     pub(super) async fn tx_ensure_on_demand_cold_target_impl(
         &self,
         input: &EnsureColdTargetInput,
     ) -> Result<WarmPoolTargetDoc, WarmPoolV2StoreError> {
-        if !cold_target_request_complete(&ColdTargetRequest {
-            pool: &input.pool_id,
-            image: &input.image,
-            operation: &input.op_id,
-            owner: &input.owner_member,
-            idle_ttl_ms: input.idle_ttl_ms,
-        }) {
-            return Err(WarmPoolV2StoreError::Invalid("ensure_cold_target_input"));
-        }
-
+        let input = input.validate()?;
         self.run_snapshot_tx(|tx, _| {
+            let input = &input;
             Box::pin(async move {
-                if let Some(existing_raw) = self
-                    .targets
-                    .find_one(doc! { "_id": &input.pool_id })
-                    .session(&mut *tx)
-                    .await?
-                {
-                    let existing = decode_target(&existing_raw)?;
-                    let status = existing.target.status;
-                    return if cold_target_reusable(status) {
-                        Ok(existing)
-                    } else {
-                        Err(WarmPoolV2StoreError::NotWritable { status })
-                    };
-                }
-
-                let lease = PoolOpLease::successor(
-                    None,
-                    input.op_id.clone(),
-                    PoolOpKind::EnsureColdPool,
-                    input.owner_member.clone(),
-                    input.now_ms,
-                )
-                .ok_or(WarmPoolV2StoreError::Invalid("cold_pool_op_lease"))?;
-                let lease_fence = lease.op_fence;
-                let row = WarmPoolTargetDoc {
-                    target: WarmPoolTarget {
-                        pool_id: input.pool_id.clone(),
-                        shard_id: pool_shard_id(&input.pool_id),
-                        lane_machine: input.lane.is_machine(),
-                        mode: WarmPoolMode::OnDemandCold,
-                        status: WarmPoolStatus::Preparing,
-                        isolation_profile_sha256: input.isolation_profile_sha256.clone(),
-                        target_replicas: 0,
-                        operator_replicas: None,
-                        active_claims: 0,
-                        release_seq: 0,
-                        retire_eligible_after_ms: None,
-                        last_detached_at_ms: input.now_ms,
-                        idle_ttl_ms: Some(input.idle_ttl_ms.unwrap_or(DEFAULT_COLD_IDLE_TTL_MS)),
-                        op_lease: Some(lease),
-                    },
-                    image: input.image.clone(),
-                    configuration: input.configuration.clone(),
-                    binding: None,
-                    revision: 1,
-                    last_op_fence: lease_fence,
-                    reconcile_requested: false,
-                    pending_admin_settlement: None,
-                    observed_ready_replicas: 0,
-                    observed_spec_replicas: 0,
-                    last_reconciled_at_ms: None,
-                    last_error: None,
-                    created_at_ms: input.now_ms,
-                    updated_at_ms: input.now_ms,
-                };
-                let encoded = encode_target(&row)?;
-                self.targets.insert_one(encoded).session(&mut *tx).await?;
-                Ok(row)
+                cma_pools::ensure_native_cold_target(&self.targets, tx, input)
+                    .await
+                    .map_err(Into::into)
             })
         })
         .await
@@ -449,6 +381,17 @@ impl MongoWarmPoolV2Store {
             .read_native_target(pool_id)
             .await
             .map_err(Into::into)
+    }
+}
+
+impl From<PoolColdTargetError> for WarmPoolV2StoreError {
+    // formal: blocked — Keep the exact cold-target refusal. | mongodb::error::Error | Each Pools variant maps to the matching store variant with its original payload. | store::warm_pools_v2::tests::release_admin_txn_tests::admin_idempotency_reuses_operation_claims_for_three_state_lifecycle
+    fn from(error: PoolColdTargetError) -> Self {
+        match error {
+            PoolColdTargetError::Mongo(error) => Self::Mongo(error),
+            PoolColdTargetError::Invalid(field) => Self::Invalid(field),
+            PoolColdTargetError::NotWritable { status } => Self::NotWritable { status },
+        }
     }
 }
 

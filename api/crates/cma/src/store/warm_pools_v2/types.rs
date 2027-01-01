@@ -161,19 +161,8 @@ pub(crate) struct PromoteLaneCandidateInput {
     pub now_ms: i64,
 }
 
-/// Inputs for ensuring an on-demand zero-replica cold pool target (`PoolOp 3`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct EnsureColdTargetInput {
-    pub pool_id: String,
-    pub lane: WarmPoolLane,
-    pub image: String,
-    pub isolation_profile_sha256: String,
-    pub configuration: Option<NativePoolConfiguration>,
-    pub idle_ttl_ms: Option<i64>,
-    pub op_id: String,
-    pub owner_member: String,
-    pub now_ms: i64,
-}
+/// Inputs for ensuring a cold pool with the installed provider configuration.
+pub(crate) type EnsureColdTargetInput = cma_pools::EnsureColdTargetInput<NativePoolConfiguration>;
 
 /// Inputs for a guarded warm-pool lifecycle status transition.
 #[derive(Debug, Clone, PartialEq, Eq)]

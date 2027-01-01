@@ -7,7 +7,7 @@ use cma_pools::lane_default::{first_image, retarget_keeps_operator, retarget_req
 use cma_pools::operator_write::{existing_pool_agrees, operator_replay, operator_request_complete, replaced_pool_agrees, resize_admitted, resize_selection, resize_start, selected_configuration_agrees, selected_size_valid, selection_step, OperatorReplay, OperatorRequest, ResizeSelection, ResizeStart, SelectionStep, ServingPool, StoredShape, StoredSize};
 use cma_pools::predecessor_retirement::{claim_absence_proved, cleanup_fields_kept, cleanup_identities_missing, cleanup_waits, detached_member_agrees, predecessor_guard, predecessor_owner_refusal, predecessor_refusal, predecessor_step, retirement_step, CleanupReceipt, DetachedMember, DetachedRow, EndedClaim, PredecessorGuard, PredecessorRefusal, PredecessorStep, RetirementDebt, RetirementStep};
 use cma_pools::spare_retirement::{RetiringSpare, StoredSpare, names_row, recount_spares, retirable_spare, retiring_spares, spare_may_go};
-use cma_pools::target_operation::{cold_target_request_complete, cold_target_reusable, finished_request, observation_write, operation_names_complete, ColdTargetRequest, FinishedRequest};
+use cma_pools::target_operation::{cold_target_initial_idle_ttl, cold_target_request_complete, cold_target_reusable, finished_request, observation_write, operation_names_complete, ColdTargetRequest, FinishedRequest};
 use cma_pools::warm_pool::{lease_fault, target_lease_step, LeaseFault, TargetLeaseStep};
 use cma_pools::text_order::{text_after};
 use cma_pools::writable_shape_scan::{cold_target, fits_request, leaving_target, outranks, selected_default, serves_lane, shape_choice, shape_scan_holds, shape_scan_step_rule, stored_generation, StoredShape, WritableShapeScan, WritableShapeStep};
@@ -2446,6 +2446,13 @@ pub fn check_cold_target_request(name: &str, empty: &str)
     }
     assert(complete && at_once && !negative && !no_pool && !no_image && !no_operation && !no_owner && !blank_image); // checks cold_target_request_rule as cold-target-request with check_cold_target_request in target_operation::an_on_demand_target_names_everything_it_needs
 }
+pub fn check_cold_target_initial_idle_ttl(ttl: i64) {
+    let fallback = cold_target_initial_idle_ttl(None);
+    let at_once = cold_target_initial_idle_ttl(Some(0));
+    let requested = cold_target_initial_idle_ttl(Some(ttl));
+    assert(fallback == 300_000 && at_once == 0 && requested == ttl); // checks cold_target_initial_idle_ttl_rule as cold-target-initial-idle-ttl with check_cold_target_initial_idle_ttl in cold_target_ensure_keeps_its_original_row_and_lease
+}
+
 pub fn check_cold_target_reuse() {
     let preparing = cold_target_reusable(WarmPoolStatus::Preparing);
     let active = cold_target_reusable(WarmPoolStatus::Active);

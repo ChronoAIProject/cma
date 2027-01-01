@@ -1561,3 +1561,18 @@ instead = ["cma", "layer2-core"]
 check = "person"
 text = "Use cma for prepared-buffer scheduling and layer3-adapter for provider effects."
 instead = ["cma", "layer3-adapter"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Admit a cold target request and read or install the initial target and lease in the caller's transaction."
+items = [
+    "EnsureColdTargetInput", "EnsureColdTargetInput::pool_id", "EnsureColdTargetInput::lane",
+    "EnsureColdTargetInput::image", "EnsureColdTargetInput::isolation_profile_sha256",
+    "EnsureColdTargetInput::configuration", "EnsureColdTargetInput::idle_ttl_ms",
+    "EnsureColdTargetInput::op_id", "EnsureColdTargetInput::owner_member",
+    "EnsureColdTargetInput::now_ms", "EnsureColdTargetInput::validate",
+    "ValidatedColdTargetInput", "PoolColdTargetError", "PoolColdTargetError::Mongo",
+    "PoolColdTargetError::Mongo::0", "PoolColdTargetError::Invalid", "PoolColdTargetError::Invalid::0",
+    "PoolColdTargetError::NotWritable", "PoolColdTargetError::NotWritable::status",
+    "ensure_native_cold_target", "target_operation::cold_target_initial_idle_ttl",
+]
