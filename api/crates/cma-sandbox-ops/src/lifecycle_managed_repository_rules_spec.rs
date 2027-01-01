@@ -100,4 +100,29 @@ pub open spec fn lifecycle_managed_repository_enabled_rule(
     result == (pin || (enabled is Some && enabled.unwrap()))
 }
 
+
+pub open spec fn canonical_commit_byte(byte: u8) -> u8 {
+    if 65 <= byte <= 70 {
+        (byte as int + 32) as u8
+    } else {
+        byte
+    }
+}
+
+pub open spec fn valid_repository_commit(commit: Seq<u8>) -> bool {
+    (commit.len() == 40 || commit.len() == 64)
+        && forall|j: int| 0 <= j < commit.len()
+            ==> crate::lifecycle_readiness_rules::commit_hex(#[trigger] commit[j])
+}
+
+pub open spec fn lifecycle_normalized_commit_rule(commit: &[u8], result: Option<Vec<u8>>) -> bool {
+    match result {
+        None => !valid_repository_commit(commit@),
+        Some(normalized) => valid_repository_commit(commit@)
+            && normalized@.len() == commit@.len()
+            && (forall|j: int| 0 <= j < normalized@.len()
+                ==> #[trigger] normalized@[j] == canonical_commit_byte(commit@[j])),
+    }
+}
+
 }

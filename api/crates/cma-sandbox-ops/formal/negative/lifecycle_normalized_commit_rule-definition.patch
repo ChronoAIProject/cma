@@ -1,0 +1,7 @@
+--- a/src/lifecycle_managed_repository_rules_spec.rs
++++ b/src/lifecycle_managed_repository_rules_spec.rs
+@@ -123,3 +123,3 @@
+             && (forall|j: int| 0 <= j < normalized@.len()
+-                ==> #[trigger] normalized@[j] == canonical_commit_byte(commit@[j])),
++                ==> #[trigger] normalized@[j] == canonical_commit_byte(commit@[j]) || normalized@[j] == commit@[j]),
+     }

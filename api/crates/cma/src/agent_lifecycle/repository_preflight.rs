@@ -490,11 +490,13 @@ async fn resolve(
     }
 }
 
+// formal: blocked — Convert the proved normalized commit bytes to Rust UTF-8 text. | String::from_utf8 | cma_sandbox_ops::lifecycle_managed_repository_rules::lifecycle_normalized_commit | lifecycle_validation::managed_repository_normalizes_only_valid_object_ids
 fn valid_commit(commit: &str) -> Result<String, AgentLifecycleProvisioningError> {
-    if cma_sandbox_ops::lifecycle_readiness_rules::lifecycle_commit(commit.as_bytes()) {
-        return Ok(commit.to_ascii_lowercase());
-    }
-    Err(AgentLifecycleProvisioningError::Unavailable)
+    let bytes = cma_sandbox_ops::lifecycle_managed_repository_rules::lifecycle_normalized_commit(
+        commit.as_bytes(),
+    )
+    .ok_or(AgentLifecycleProvisioningError::Unavailable)?;
+    String::from_utf8(bytes).map_err(|_| AgentLifecycleProvisioningError::Unavailable)
 }
 
 #[cfg(test)]

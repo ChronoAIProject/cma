@@ -1478,3 +1478,31 @@ fn managed_repository_pin_bypasses_new_pin_feature_gate() {
     assert!(!lifecycle_managed_repository_enabled(false, Some(false)));
     assert!(!lifecycle_managed_repository_enabled(false, None));
 }
+
+#[test]
+fn managed_repository_normalizes_only_valid_object_ids() {
+    use cma_sandbox_ops::lifecycle_managed_repository_rules::lifecycle_normalized_commit;
+
+    for (original, exact) in [
+        (
+            &b"ABCDEF0123456789abcdef0123456789ABCDEF01"[..],
+            &b"abcdef0123456789abcdef0123456789abcdef01"[..],
+        ),
+        (
+            &b"ABCDEF0123456789abcdef0123456789ABCDEF0123456789abcdef0123456789"[..],
+            &b"abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"[..],
+        ),
+    ] {
+        assert_eq!(
+            lifecycle_normalized_commit(original).as_deref(),
+            Some(exact)
+        );
+        let mut invalid = original.to_vec();
+        invalid[original.len() - 1] = b'g';
+        assert_eq!(lifecycle_normalized_commit(&invalid), None);
+        assert_eq!(
+            lifecycle_normalized_commit(&original[..original.len() - 1]),
+            None
+        );
+    }
+}

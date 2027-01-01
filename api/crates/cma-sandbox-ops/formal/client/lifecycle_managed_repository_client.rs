@@ -89,4 +89,23 @@ pub fn check_lifecycle_managed_repository_enabled_rule() {
     assert(retained && opted_in && !absent && !disabled); // checks lifecycle_managed_repository_enabled_rule with lifecycle_managed_repository_client::check_lifecycle_managed_repository_enabled_rule in lifecycle_validation::managed_repository_pin_bypasses_new_pin_feature_gate
 }
 
+
+pub fn check_lifecycle_normalized_commit_rule() {
+    let uppercase = [b'F'; 40];
+    let extended = [b'B'; 64];
+    let bad = [b'G'; 40];
+    let short = [b'7'; 39];
+
+    proof {
+        assert(forall|j: int| 0 <= j < uppercase@.len() ==> #[trigger] uppercase@[j] == b'F');
+        assert(forall|j: int| 0 <= j < extended@.len() ==> #[trigger] extended@[j] == b'B');
+        assert(bad@[0] == b'G');
+    }
+    let conventional = lifecycle_normalized_commit(&uppercase);
+    let other_width = lifecycle_normalized_commit(&extended);
+    let invalid = lifecycle_normalized_commit(&bad);
+    let too_short = lifecycle_normalized_commit(&short);
+    assert(conventional.is_some() && conventional.unwrap()@.len() == 40 && conventional.unwrap()@[39] == b'f' && other_width.is_some() && other_width.unwrap()@.len() == 64 && other_width.unwrap()@[63] == b'b' && invalid.is_none() && too_short.is_none()); // checks lifecycle_normalized_commit_rule with lifecycle_managed_repository_client::check_lifecycle_normalized_commit_rule in lifecycle_validation::managed_repository_normalizes_only_valid_object_ids
+}
+
 }

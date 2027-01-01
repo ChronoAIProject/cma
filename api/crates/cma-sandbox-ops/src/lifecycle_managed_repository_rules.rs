@@ -1,6 +1,7 @@
 //! Bind retained managed repository authorization and runtime image to the request.
 
 use crate::credential_material_rules::{github_connection_matches, RepositoryRequirement};
+use crate::lifecycle_readiness_rules::lifecycle_commit;
 use crate::outbox_debt_write_rules::debt_lease_text;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -212,4 +213,31 @@ pub fn lifecycle_legacy_repository<'a>(
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_managed_repository_enabled_rule(pin, enabled, result)))]
 pub fn lifecycle_managed_repository_enabled(pin: bool, enabled: Option<bool>) -> bool {
     pin || matches!(enabled, Some(true))
+}
+
+// Rule — Accept the existing Git object ID encodings and return their exact
+// lowercase hexadecimal spelling.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_normalized_commit_rule(commit, result)))]
+pub fn lifecycle_normalized_commit(commit: &[u8]) -> Option<Vec<u8>> {
+    if !lifecycle_commit(commit) {
+        return None;
+    }
+    let mut normalized = Vec::with_capacity(commit.len());
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= commit.len(),
+        normalized@.len() == index,
+        forall|j: int| 0 <= j < index
+            ==> #[trigger] normalized@[j] == canonical_commit_byte(commit@[j]),
+        decreases commit.len() - index,
+    ))]
+    while index < commit.len() {
+        let byte = commit[index];
+        normalized.push(match byte {
+            b'A'..=b'F' => byte + (b'a' - b'A'),
+            _ => byte,
+        });
+        index += 1;
+    }
+    Some(normalized)
 }
