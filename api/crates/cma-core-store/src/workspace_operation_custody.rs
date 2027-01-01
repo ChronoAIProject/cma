@@ -154,7 +154,7 @@ pub trait SettlementPort: Sync {
     ) -> BoxFuture<'a, Result<(), ApplyError>>;
 }
 
-// formal: core — Remember the directories of a removal under a Paused Sandbox, then settle it. | MongoDB session | layer2_core::profiles::validate_workspace_name checks the name. Also decided by workspace_operation_custody::rules::removal_can_settle, workspace_operation_custody::rules::directory_is_admitted. | workspace_operation_custody::rules::offline_removal_can_settle
+// formal: core — Remember the directories of a removal under a Paused Sandbox, then settle it. | MongoDB session | layer2_core::profiles::validate_workspace_name checks the name. Also decided by workspace_operation_custody::rules::directory_is_admitted. | workspace_operation_custody::rules::offline_removal_can_settle
 pub async fn settle_paused_workspace_removal<P: SettlementPort>(
     tx: &mut ClientSession,
     port: &P,
@@ -175,9 +175,10 @@ pub async fn settle_paused_workspace_removal<P: SettlementPort>(
             .map(|runtime| runtime.runtime_id.as_str()),
         sandbox: workspace.sandbox_id.as_str(),
         owner: workspace.owner.as_str(),
+        status: workspace.status,
+        kind: lease.op_kind,
     };
-    if !offline_removal_can_settle(removal) || !removal_can_settle(workspace.status, lease.op_kind)
-    {
+    if !offline_removal_can_settle(removal) {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
     if !directory_is_admitted(

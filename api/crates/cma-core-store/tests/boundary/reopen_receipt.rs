@@ -46,8 +46,16 @@ fn receipt_envelope_fences_parent_and_revision() {
         snapshot: b"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         result: b"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
         accepted_at: Some(0),
+        authorized: true,
     };
     assert!(reopen_envelope(first, parent));
+    assert!(!reopen_envelope(
+        ReceiptEnvelope {
+            authorized: false,
+            ..first
+        },
+        parent
+    ));
     assert!(!reopen_envelope(
         ReceiptEnvelope {
             version: 2,

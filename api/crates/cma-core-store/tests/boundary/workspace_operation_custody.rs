@@ -72,6 +72,8 @@ fn custody_rules_bind_the_lease_and_the_paused_sandbox() {
         parent_runtime: None,
         sandbox: "sbx_a",
         owner: "owner",
+        status: WorkspaceStatus::Removing,
+        kind: removes,
     };
     assert!(offline_removal_can_settle(removal));
     for other in [
@@ -89,6 +91,14 @@ fn custody_rules_bind_the_lease_and_the_paused_sandbox() {
         },
         OfflineRemoval {
             owner: "other",
+            ..removal
+        },
+        OfflineRemoval {
+            status: WorkspaceStatus::Failed,
+            ..removal
+        },
+        OfflineRemoval {
+            kind: creates,
             ..removal
         },
     ] {

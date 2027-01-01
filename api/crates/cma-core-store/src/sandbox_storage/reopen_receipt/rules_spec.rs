@@ -25,6 +25,7 @@ pub open spec fn reopen_envelope_rule(
         &&& crate::rules::lower_hex_rule(receipt.snapshot@, true)
         &&& crate::rules::lower_hex_rule(receipt.result@, true)
         &&& receipt.accepted_at is Some
+        &&& receipt.authorized
     }
 }
 

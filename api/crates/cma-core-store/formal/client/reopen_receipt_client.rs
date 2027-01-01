@@ -23,13 +23,17 @@ pub fn check_reopen_envelope(sandbox: &str, owner: &str) {
     let parent = ReceiptParent { sandbox, owner, revision: 9 };
     let valid = reopen_envelope(ReceiptEnvelope {
         version: 1, sandbox, owner, predecessor: 8, revision: 9,
-        key, snapshot: key, result: key, accepted_at: Some(0),
+        key, snapshot: key, result: key, accepted_at: Some(0), authorized: true,
     }, parent);
     let skipped = reopen_envelope(ReceiptEnvelope {
         version: 1, sandbox, owner, predecessor: 7, revision: 9,
-        key, snapshot: key, result: key, accepted_at: Some(0),
+        key, snapshot: key, result: key, accepted_at: Some(0), authorized: true,
     }, parent);
-    let ghost exact = valid && !skipped;
+    let unauthorized = reopen_envelope(ReceiptEnvelope {
+        version: 1, sandbox, owner, predecessor: 8, revision: 9,
+        key, snapshot: key, result: key, accepted_at: Some(0), authorized: false,
+    }, parent);
+    let ghost exact = valid && !skipped && !unauthorized;
     assert(exact); // checks reopen_envelope_rule with reopen_receipt_client::check_reopen_envelope in reopen_receipt::receipt_envelope_fences_parent_and_revision
 }
 

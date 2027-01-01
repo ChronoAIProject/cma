@@ -1,6 +1,6 @@
 --- a/src/workspace_operation_custody/rules.rs
 +++ b/src/workspace_operation_custody/rules.rs
-@@ -57,3 +57,3 @@
+@@ -59,3 +59,3 @@
  pub fn operation_can_be_claimed(lease: Option<()>, unclaimed: bool) -> bool {
 -    lease.is_some() || unclaimed
 +    lease.is_some()
