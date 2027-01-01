@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/legacy_home_policy.rs
++++ b/src/agent_sandbox/pool/legacy_home_policy.rs
+@@ -52,3 +52,3 @@
+ ) -> bool {
+-    owner_valid && !allocation_recorded && !marked_managed
++    owner_valid && !allocation_recorded
+ }

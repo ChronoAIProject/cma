@@ -1,6 +1,8 @@
 //! Native Sandbox pool provider policies.
 
 pub mod claim_admission;
+pub mod legacy_home;
+pub mod legacy_home_policy;
 pub mod association;
 pub mod claim_inventory;
 pub mod claim_inventory_policy;
@@ -8,6 +10,11 @@ pub mod claims;
 pub mod claims_policy;
 pub mod reconciliation_policy;
 pub mod home_recovery_policy;
+pub mod home_origin_policy;
+pub mod native_home_adoption;
+pub mod native_home_adoption_policy;
+pub mod native_pvc;
+pub mod native_pvc_policy;
 pub mod native_home_recovery;
 pub mod pod_policy;
 pub mod pod_policy_rules;

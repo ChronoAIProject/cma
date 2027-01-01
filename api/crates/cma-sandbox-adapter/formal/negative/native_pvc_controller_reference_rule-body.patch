@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_pvc_policy.rs
++++ b/src/agent_sandbox/pool/native_pvc_policy.rs
+@@ -73,3 +73,3 @@
+ pub fn native_pvc_controller_reference(api: &str, kind: &str, role: Option<bool>) -> bool {
+-    api == "agents.x-k8s.io/v1beta1" && kind == "Sandbox" && role == Some(true)
++    api == "agents.x-k8s.io/v1beta1" && kind == "Sandbox"
+ }

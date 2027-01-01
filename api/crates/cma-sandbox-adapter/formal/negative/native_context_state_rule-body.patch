@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/native_context_policy.rs
++++ b/src/agent_sandbox/native_context_policy.rs
+@@ -14,3 +14,3 @@
+ pub fn native_context_state(deleting: bool, mode: Option<&str>, ready: bool) -> &'static str {
+-    if deleting {
++    if deleting && !ready {
+         "terminating"

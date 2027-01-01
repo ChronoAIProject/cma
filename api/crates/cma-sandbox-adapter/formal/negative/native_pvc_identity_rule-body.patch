@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_pvc_policy.rs
++++ b/src/agent_sandbox/pool/native_pvc_policy.rs
+@@ -22,3 +22,3 @@
+         && matches!(observed.2, Some(value) if !value.is_empty())
+-        && !deleting
++
+ }

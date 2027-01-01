@@ -860,3 +860,85 @@ async fn native_pause_prepared_handoff_invalidates_on_fence_and_rejects_stale_pe
         Err(crate::AdapterError::Rejected(_))
     ));
 }
+
+#[tokio::test]
+async fn native_pvc_requires_original_storage_and_unique_controller() {
+    let fixture = Fixture::new().await;
+    let claim = assigned_spec(&fixture, &spec()).await;
+    let home = adopted(&fixture, &claim).await;
+    let origin = home.receipt.native_authority.as_deref().unwrap();
+    let original = fixture.state.lock().unwrap().rows[VOLUME].clone();
+    let validate = |row| {
+        fixture
+            .client
+            .validate_native_volume(&serde_json::from_value(row).unwrap(), origin)
+    };
+    validate(original.clone()).unwrap();
+    let mut default_mode = original.clone();
+    default_mode["spec"]
+        .as_object_mut()
+        .unwrap()
+        .remove("volumeMode");
+    validate(default_mode).unwrap();
+
+    for (section, key, value) in [
+        ("metadata", "namespace", json!("other")),
+        ("metadata", "name", json!("different")),
+        ("metadata", "uid", json!("different")),
+        ("metadata", "resourceVersion", json!("")),
+        ("spec", "storageClassName", json!("other")),
+        ("spec", "accessModes", json!(["ReadWriteOnce"])),
+        ("spec", "volumeMode", json!("Block")),
+        ("spec", "resources", json!({"requests":{"storage":"7Gi"}})),
+        (
+            "spec",
+            "dataSource",
+            json!({"kind":"PersistentVolumeClaim","name":"different"}),
+        ),
+        (
+            "spec",
+            "dataSourceRef",
+            json!({"kind":"PersistentVolumeClaim","name":"different"}),
+        ),
+        ("spec", "selector", json!({})),
+        ("spec", "volumeAttributesClassName", json!("different")),
+    ] {
+        let mut replaced = original.clone();
+        replaced[section][key] = value;
+        assert!(
+            matches!(
+                validate(replaced),
+                Err(crate::AdapterError::Rejected(message))
+                    if message == "native PVC differs from its admitted storage and controller authority"
+            ),
+            "{section}.{key}"
+        );
+    }
+    for (key, value) in [
+        ("apiVersion", json!("wrong/v1")),
+        ("kind", json!("Pod")),
+        ("name", json!("different")),
+        ("uid", json!("different")),
+        ("controller", json!(false)),
+    ] {
+        let mut replaced = original.clone();
+        replaced["metadata"]["ownerReferences"][0][key] = value;
+        assert!(validate(replaced).is_err(), "{key}");
+    }
+    let mut duplicate = original.clone();
+    let owner = original["metadata"]["ownerReferences"][0].clone();
+    duplicate["metadata"]["ownerReferences"] = json!([owner.clone(), owner]);
+    assert!(validate(duplicate).is_err());
+    let mut missing = original.clone();
+    missing["metadata"]["ownerReferences"] = json!([]);
+    assert!(validate(missing).is_err());
+    let mut deleting = original.clone();
+    deleting["metadata"]["deletionTimestamp"] = json!("2026-12-31T10:00:00Z");
+    assert!(validate(deleting).is_err());
+    let mut digest = original.clone();
+    digest["metadata"]["labels"]["cma/pool-config"] = json!("different");
+    assert!(validate(digest).is_err());
+    let mut layout = original;
+    layout["metadata"]["annotations"]["cma/home-layout"] = json!("different");
+    assert!(validate(layout).is_err());
+}

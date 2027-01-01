@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/home_origin_policy_spec.rs
++++ b/src/agent_sandbox/pool/home_origin_policy_spec.rs
+@@ -9,3 +9,3 @@
+         && observed.pool_name@ == expected.3@
+-        && observed.template_name@ == expected.4@
++
+         && observed.resource_version@.len() > 0

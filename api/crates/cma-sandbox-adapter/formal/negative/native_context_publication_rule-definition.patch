@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/native_context_policy_spec.rs
++++ b/src/agent_sandbox/native_context_policy_spec.rs
+@@ -36,3 +36,3 @@
+     match result {
+-        NativeContextPublication::Reuse => current == Some((true, true)),
++        NativeContextPublication::Reuse => current == Some((true, true)) || current == Some((true, false)),
+         NativeContextPublication::Changed => current != Some((true, true)) && !unchanged,

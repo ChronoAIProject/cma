@@ -3959,3 +3959,79 @@ items = [
     "native_claims_policy::NativeClaimPlan::Observe::1", "native_claims_policy::NativeClaimPlan::Create",
     "native_claims_policy::NativeClaimPlan::Create::0",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check the retained native Home Claim and original allocation coordinates."
+items = [
+    "native_home_origin_policy",
+    "native_home_origin_policy::HomeOriginCoordinates",
+    "native_home_origin_policy::HomeOriginCoordinates::claim_name",
+    "native_home_origin_policy::HomeOriginCoordinates::resource_version",
+    "native_home_origin_policy::HomeOriginCoordinates::pool_digest",
+    "native_home_origin_policy::HomeOriginCoordinates::pool_name",
+    "native_home_origin_policy::HomeOriginCoordinates::template_name",
+    "native_home_origin_policy::home_origin_coordinates_match",
+    "native_home_origin_policy::home_origin_authority_matches",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify a native Home PVC using the original storage and unique controller authority."
+items = [
+    "native_pvc",
+    "native_pvc::volume_origin",
+    "native_pvc_policy",
+    "native_pvc_policy::native_pvc_namespace_matches",
+    "native_pvc_policy::native_pvc_identity_matches",
+    "native_pvc_policy::native_pvc_storage_matches",
+    "native_pvc_policy::native_pvc_storage_identity_matches",
+    "native_pvc_policy::native_pvc_owner_matches",
+    "native_pvc_policy::native_pvc_controller_reference",
+    "native_pvc_policy::native_pvc_first_controller",
+    "native_pvc_policy::native_pvc_owner_uid_matches",
+    "native_pvc_policy::native_pvc_binding_matches",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read retained native Home evidence in the original order and publish its exact annotation."
+items = [
+    "native_home_adoption",
+    "native_home_adoption::read_adoption_dependents",
+    "native_home_adoption::read_published_home",
+    "native_home_adoption::publish_home_annotation",
+    "native_home_adoption::write_home_annotation",
+    "native_home_adoption::admit_native_home",
+    "native_home_adoption_policy",
+    "native_home_adoption_policy::runtime_home_precedence",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Verify native Runtime context and bound file-read authority before publishing assignments or accepting receipts."
+items = [
+    "native_context_policy", "native_context_policy::ADOPTION_REFRESH_ATTEMPTS",
+    "native_context_policy::native_context_state", "native_context_policy::native_context_refresh_delay",
+    "native_context_policy::native_context_hydration_matches", "native_context_policy::native_context_publication",
+    "native_context_policy::NativeContextPublication", "native_context_policy::NativeContextPublication::Reuse",
+    "native_context_policy::NativeContextPublication::Changed", "native_context_policy::NativeContextPublication::Publish",
+    "native_context_policy::NativeContextPublication::EvictAndPublish",
+    "native_file_read_policy", "native_file_read_policy::native_file_read_eligible",
+    "native_file_read_policy::native_file_read_cache_matches", "native_file_read_policy::native_file_read_receipt_matches",
+    "native_file_read_policy::native_file_read_legacy_refusal",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify and preserve the original legacy warm-pool member and Home PVC through adoption."
+items = [
+    "legacy_home", "legacy_home::legacy_member_owned", "legacy_home::has_readiness_probe",
+    "legacy_home::matches_member_spec", "legacy_home::convert_legacy_member", "legacy_home::retain_legacy_volume",
+    "legacy_home_policy", "legacy_home_policy::legacy_home_member_matches",
+    "legacy_home_policy::legacy_home_pvc_lineage_matches", "legacy_home_policy::legacy_home_owned_pvc_allowed",
+    "legacy_home_policy::legacy_home_template_edits", "legacy_home_policy::LegacyHomeMember",
+    "legacy_home_policy::LegacyHomeMember::name", "legacy_home_policy::LegacyHomeMember::namespace",
+    "legacy_home_policy::LegacyHomeMember::uid", "legacy_home_policy::LegacyHomeMember::version",
+    "legacy_home_policy::LegacyHomeMember::deleting", "legacy_home_policy::LegacyHomeMember::owners",
+]

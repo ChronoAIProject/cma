@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/native_context_policy.rs
++++ b/src/agent_sandbox/native_context_policy.rs
+@@ -43,3 +43,3 @@
+ ) -> bool {
+-    graph_matches && running
++    graph_matches
+         && matches!(container, Some(container) if !container.is_empty())

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_pvc_policy_spec.rs
++++ b/src/agent_sandbox/pool/native_pvc_policy_spec.rs
+@@ -46,3 +46,3 @@
+             api@ == "agents.x-k8s.io/v1beta1"@ && kind@ == "Sandbox"@
+-                && native_pvc_text(member, name) && owner_uid@ == uid@
++                && native_pvc_text(member, name)
+                 && controller == Some(true)

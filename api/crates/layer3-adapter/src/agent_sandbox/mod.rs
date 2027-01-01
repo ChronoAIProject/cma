@@ -93,6 +93,7 @@ use cma_sandbox_adapter::pods;
 mod pool;
 mod pool_runtime;
 pub(crate) use cma_sandbox_adapter::provision_timing;
+#[path = "resume_placement_caller.rs"]
 mod resume_placement;
 pub(crate) use cma_sandbox_adapter::resume_timing;
 #[path = "runtime_recovery_caller.rs"]
@@ -101,10 +102,12 @@ mod runtime_recovery;
 mod runtime_stream;
 #[path = "startup_termination_caller.rs"]
 mod startup_termination;
+#[path = "suspension_caller.rs"]
 mod suspension;
 use cma_sandbox_adapter::target_startup;
 pub(crate) use startup_termination::{startup_boot_identity, startup_incarnation};
 pub(crate) use target_startup::TargetStartupExpectation;
+#[path = "upgrade_caller.rs"]
 mod upgrade;
 #[path = "watch_ready_caller.rs"]
 mod watch_ready;

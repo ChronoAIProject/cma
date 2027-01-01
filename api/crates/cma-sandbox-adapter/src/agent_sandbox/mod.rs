@@ -60,6 +60,8 @@ pub mod nonexecuting;
 pub mod nonexecuting_policy;
 
 pub mod native_runtime_proof;
+pub mod native_context_policy;
+pub mod native_file_read_policy;
 pub mod runtime_proof_policy;
 pub mod runtime_recovery;
 pub mod runtime_recovery_policy;

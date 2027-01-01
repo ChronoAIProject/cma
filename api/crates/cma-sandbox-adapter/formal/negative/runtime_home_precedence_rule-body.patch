@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_home_adoption_policy.rs
++++ b/src/agent_sandbox/pool/native_home_adoption_policy.rs
+@@ -80,3 +80,3 @@
+ ) -> Option<&'a E> {
+-    if binding_hold && home.is_some() {
++    if home.is_some() {
+         home

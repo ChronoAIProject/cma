@@ -3,11 +3,13 @@ use crate::hosted::RetainedPredecessor;
 use super::*;
 use crate::agent_sandbox::NativeRuntimeProof;
 use crate::hosted::inspection_timing;
+use cma_sandbox_adapter::native_context_policy::{
+    native_context_hydration_matches, native_context_publication, native_context_refresh_delay,
+    native_context_state, NativeContextPublication, ADOPTION_REFRESH_ATTEMPTS,
+};
 use std::future::Future;
 use std::pin::Pin;
 use std::time::{Duration, Instant};
-
-const ADOPTION_REFRESH_ATTEMPTS: usize = 3;
 
 pub struct NativeRuntimeHydration {
     pub(super) request: ProviderSandboxRequest,
@@ -24,20 +26,11 @@ impl NativeRuntimeHydration {
 
 pub(super) fn observation(object: &DynamicObject) -> Result<RuntimeObservation> {
     let identity = crate::hosted::deployment::provider_metadata_identity(object.annotations())?;
-    let state = if object.metadata.deletion_timestamp.is_some() {
-        "terminating"
-    } else if object
-        .data
-        .pointer("/spec/operatingMode")
-        .and_then(|value| value.as_str())
-        == Some("Suspended")
-    {
-        "suspended"
-    } else if crate::agent_sandbox::ready(object) {
-        "running"
-    } else {
-        "pending"
-    };
+    let state = native_context_state(
+        object.metadata.deletion_timestamp.is_some(),
+        object.data.pointer("/spec/operatingMode").and_then(serde_json::Value::as_str),
+        crate::agent_sandbox::ready(object),
+    );
     Ok(RuntimeObservation {
         sandbox_id: identity.sandbox_id,
         generation: identity.generation,
@@ -89,13 +82,8 @@ impl AgentSandboxBackend {
             if !observed.lifecycle.state.eq_ignore_ascii_case("pending") {
                 return Ok(Some(observed));
             }
-            if attempt + 1 < ADOPTION_REFRESH_ATTEMPTS {
-                let delay = if started.elapsed() < Duration::from_secs(30) {
-                    Duration::from_millis(250)
-                } else {
-                    Duration::from_millis(500)
-                };
-                tokio::time::sleep(delay).await;
+            if let Some(delay) = native_context_refresh_delay(attempt, started.elapsed().as_nanos()) {
+                tokio::time::sleep(Duration::from_millis(delay)).await;
             }
         }
         Err(AdapterError::Unavailable(
@@ -137,18 +125,12 @@ impl AgentSandboxBackend {
         self.client
             .complete_native_runtime_policy(home, proof.member(), policy)?;
         let observed = observation(proof.member())?;
-        if !proof.matches(&request, home)?
-            || !observed.lifecycle.is_running()
-            || proof
-                .pod()
-                .runtime_container_id
-                .as_deref()
-                .is_none_or(str::is_empty)
-            || proof
-                .pod()
-                .runtime_restart_count
-                .is_none_or(|count| count < 0)
-        {
+        if !native_context_hydration_matches(
+            proof.matches(&request, home)?,
+            observed.lifecycle.is_running(),
+            proof.pod().runtime_container_id.as_deref(),
+            proof.pod().runtime_restart_count,
+        ) {
             return Err(AdapterError::Rejected(
                 "bound Sandbox receiver changed".into(),
             ));
@@ -186,19 +168,23 @@ impl AgentSandboxBackend {
         candidate.native_home = Some(home.clone());
         let mut assignments = self.assignments.lock().unwrap();
         let current = assignments.get(handle);
-        if current
-            .is_some_and(|entry| **entry == candidate && entry.native_home == candidate.native_home)
-        {
-            return Ok(());
-        }
         // A new assignment or invalidation during the proof wins.
-        if current.map(Arc::as_ptr) != hydration.prior_assignment.as_ref().map(Arc::as_ptr) {
-            return Err(AdapterError::Rejected(
-                "retained assignment changed before publication".into(),
-            ));
-        }
-        if current.is_none() && assignments.len() >= binding::MAX_ASSIGNMENTS {
-            assignments.pop_first();
+        match native_context_publication(
+            current.map(|entry| (**entry == candidate, entry.native_home == candidate.native_home)),
+            current.map(Arc::as_ptr) == hydration.prior_assignment.as_ref().map(Arc::as_ptr),
+            assignments.len(),
+            binding::MAX_ASSIGNMENTS,
+        ) {
+            NativeContextPublication::Reuse => return Ok(()),
+            NativeContextPublication::Changed => {
+                return Err(AdapterError::Rejected(
+                    "retained assignment changed before publication".into(),
+                ));
+            }
+            NativeContextPublication::Publish => {}
+            NativeContextPublication::EvictAndPublish => {
+                assignments.pop_first();
+            }
         }
         assignments.insert(handle.clone(), Arc::new(candidate));
         Ok(())

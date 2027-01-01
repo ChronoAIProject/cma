@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_pvc_policy.rs
++++ b/src/agent_sandbox/pool/native_pvc_policy.rs
+@@ -10,3 +10,3 @@
+ pub fn native_pvc_namespace_matches(native: bool, namespace: Option<&str>, expected: &str) -> bool {
+-    native && matches!(namespace, Some(value) if value == expected)
++    matches!(namespace, Some(value) if value == expected)
+ }

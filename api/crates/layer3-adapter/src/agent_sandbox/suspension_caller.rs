@@ -5,7 +5,7 @@ use crate::{HomeVolumeAttachment, RuntimeTransitionAction, RuntimeTransitionPerm
 use kube::api::{Patch, PatchParams};
 use serde_json::json;
 
-#[path = "suspension_native.rs"]
+#[path = "suspension_native_caller.rs"]
 mod native;
 use native::{
     runtime_generation, suspension_patch_error, transition_version, validate_permit,

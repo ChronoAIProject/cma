@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/native_context_policy_spec.rs
++++ b/src/agent_sandbox/native_context_policy_spec.rs
+@@ -25,3 +25,3 @@
+ ) -> bool {
+-    result <==> graph_matches && running && match (container, restart_count) {
++    result <==> running && match (container, restart_count) {
+         (Some(container), Some(count)) => container@.len() > 0 && 0 <= count,

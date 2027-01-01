@@ -5,6 +5,7 @@ use cma_sandbox_adapter::resume_placement::{self as placement, PauseNode, Reques
 use kube::{api::DynamicObject, ResourceExt};
 use serde_json::Value;
 
+#[path = "resume_placement/affinity_caller.rs"]
 mod affinity;
 pub(super) use affinity::{generation_patch, verify_affinity};
 #[cfg(test)]

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_pvc_policy_spec.rs
++++ b/src/agent_sandbox/pool/native_pvc_policy_spec.rs
+@@ -23,3 +23,3 @@
+     };
+-    result <==> !deleting && versioned && observed.0@ == expected.0@
++    result <==> !deleting && observed.0@ == expected.0@
+         && native_pvc_text(observed.1, expected.1)

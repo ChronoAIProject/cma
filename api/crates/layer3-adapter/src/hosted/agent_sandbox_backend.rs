@@ -28,9 +28,9 @@ mod startup_breaker;
 
 #[path = "agent_sandbox_binding.rs"]
 mod binding;
-#[path = "agent_sandbox_context.rs"]
+#[path = "agent_sandbox_context_caller.rs"]
 mod context;
-#[path = "agent_sandbox_file_read.rs"]
+#[path = "agent_sandbox_file_read_caller.rs"]
 mod file_read;
 #[path = "agent_sandbox_retirement.rs"]
 mod retirement;

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_pvc_policy.rs
++++ b/src/agent_sandbox/pool/native_pvc_policy.rs
+@@ -52,3 +52,3 @@
+     match (observed, member) {
+-        ((1, Some((api, kind, name, owner_uid, controller))), Some(member)) => {
++        ((_, Some((api, kind, name, owner_uid, controller))), Some(member)) => {
+             native_pvc_controller_reference(api, kind, controller)

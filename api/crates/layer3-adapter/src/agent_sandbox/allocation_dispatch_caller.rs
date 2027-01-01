@@ -2,7 +2,7 @@
 use cma_sandbox_adapter::{
     allocation_dispatch_policy::allocation_observed_uid_matches,
     native_allocation_dispatch::{
-        observe_provider_post, raw_create_once, read_original_post,
+        observe_provider_post, read_original_post,
         request_digest as native_request_digest, send_admitted_post, ProviderPost,
     },
     CreatePolicy,
@@ -59,14 +59,6 @@ where
     K: kube::Resource + Clone + serde::Serialize + serde::de::DeserializeOwned,
 {
     cma_sandbox_adapter::connection::single_create_request(api, desired).map_err(Into::into)
-}
-
-// formal: blocked — Enact the original single provider send. | Kube request and response | Preserve request-construction and provider errors independently. | allocation_dispatch::tests::unanswered_post_is_observed_without_sending_a_second_post
-pub(super) async fn send_once<K>(api: &Api<K>, desired: &K) -> Result<kube::Result<K>>
-where
-    K: kube::Resource + Clone + serde::Serialize + serde::de::DeserializeOwned,
-{
-    raw_create_once(api, desired).await.map_err(Into::into)
 }
 
 // formal: blocked — Preserve the durable journal gate and settle only the original observed POST. | Layer 3 task-local authority and journal effects | Begin under the original allocation, preserve the three journal outcomes, verify the object and bind the optional recorded UID before settlement. | allocation_dispatch::tests::unanswered_post_is_observed_without_sending_a_second_post

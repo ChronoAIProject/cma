@@ -1,0 +1,8 @@
+--- a/src/agent_sandbox/native_file_read_policy.rs
++++ b/src/agent_sandbox/native_file_read_policy.rs
+@@ -19,4 +19,3 @@
+ ) -> bool {
+-    observed_boot == requested_boot
+-        && super::relay_readiness_retry_policy::relay_retry_before_deadline(margin, remaining)
++    super::relay_readiness_retry_policy::relay_retry_before_deadline(margin, remaining)
+ }

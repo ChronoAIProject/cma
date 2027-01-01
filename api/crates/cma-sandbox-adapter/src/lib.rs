@@ -242,12 +242,17 @@ pub use agent_sandbox::{nonexecuting, nonexecuting_policy};
 
 pub use agent_sandbox::pool::{native_proof as native_home_proof, native_proof_policy};
 pub use agent_sandbox::{native_runtime_proof, runtime_proof_policy, runtime_recovery, runtime_recovery_policy};
+pub use agent_sandbox::native_file_read_policy;
+pub use agent_sandbox::native_context_policy;
 
 pub use agent_sandbox::{assignment, assignment_policy, native_assignment, native_assignment_policy};
 
 pub use agent_sandbox::pool::{reflector_cache, reflector_cache_policy};
 pub use agent_sandbox::pool::{reflector_watch, reflector_watch_policy};
 pub use agent_sandbox::pool::discovery_policy;
+pub use agent_sandbox::pool::home_origin_policy as native_home_origin_policy;
+pub use agent_sandbox::pool::{legacy_home, legacy_home_policy};
+pub use agent_sandbox::pool::{native_home_adoption, native_home_adoption_policy, native_pvc, native_pvc_policy};
 pub use agent_sandbox::pool::{claims as native_claims, claims_policy as native_claims_policy, reconciliation_policy};
 
 pub use agent_sandbox::{funding, funding_policy};

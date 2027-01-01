@@ -13,6 +13,9 @@ mod archive_attributes;
 #[path = "boundary/codex_config.rs"]
 mod codex_config;
 
+#[path = "boundary/legacy_home.rs"]
+mod legacy_home;
+
 #[path = "boundary/native_capacity_admission.rs"]
 mod native_capacity_admission;
 
@@ -21,6 +24,12 @@ mod native_capacity_model;
 
 #[path = "boundary/native_claim_inventory.rs"]
 mod native_claim_inventory;
+
+#[path = "boundary/native_file_read.rs"]
+mod native_file_read;
+
+#[path = "boundary/native_context.rs"]
+mod native_context;
 
 #[path = "boundary/native_connection.rs"]
 mod native_connection;
@@ -1032,6 +1041,15 @@ mod home_snapshot_identity;
 
 #[path = "boundary/native_home_store.rs"]
 mod native_home_store;
+
+#[path = "boundary/native_home_origin.rs"]
+mod native_home_origin;
+
+#[path = "boundary/native_home_adoption.rs"]
+mod native_home_adoption;
+
+#[path = "boundary/native_pvc.rs"]
+mod native_pvc;
 
 #[path = "boundary/runtime_dispatch.rs"]
 mod runtime_dispatch;

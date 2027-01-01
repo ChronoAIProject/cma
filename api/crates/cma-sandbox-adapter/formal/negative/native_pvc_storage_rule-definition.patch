@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_pvc_policy_spec.rs
++++ b/src/agent_sandbox/pool/native_pvc_policy_spec.rs
+@@ -36,3 +36,3 @@
+     result <==> shape.0 && shape.1 && shape.3 && filesystem
+-        && !(references.0 || references.1 || references.2 || references.3)
++        && !(references.0 || references.1 || references.3)
+ }

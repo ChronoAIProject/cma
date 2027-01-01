@@ -2,13 +2,23 @@
 use super::*;
 use crate::agent_sandbox::{NativeHomeRevision, NativeRuntimeProof};
 use crate::file_read_diagnostics::{measure, measure_by_result, Stage as ReadStage};
+use cma_sandbox_adapter::{
+    native_file_read_policy::{
+        native_file_read_cache_matches, native_file_read_eligible, native_file_read_legacy_refusal,
+        native_file_read_receipt_matches,
+    },
+    relay_readiness_retry_policy::relay_retry_before_deadline,
+    runtime_proof_policy::native_status_scope,
+};
 use tokio::time::{Duration, Instant};
 
 const BINDING_VALIDITY: Duration = Duration::from_millis(crate::owner_protocol::RECEIVER_LEASE_MS);
 const DISPATCH_MARGIN: Duration = Duration::from_secs(2);
 
+// formal: blocked — Keep the original file-read dispatch deadline. | Tokio monotonic time | Pass the exact remaining nanoseconds and strict dispatch margin to the checked comparison. | hosted::agent_sandbox_backend::file_read::tests::binding_reuse_requires_exact_boot_and_enough_validity_for_dispatch
 fn dispatch_deadline(expires: Instant, now: Instant) -> Result<Instant> {
-    if expires > now + DISPATCH_MARGIN {
+    let remaining = expires.checked_duration_since(now).map(|duration| duration.as_nanos());
+    if relay_retry_before_deadline(DISPATCH_MARGIN.as_nanos(), remaining) {
         Ok(expires)
     } else {
         Err(AdapterError::Unavailable(
@@ -31,9 +41,15 @@ struct VerifiedBinding {
 }
 
 impl FileReadBinding {
+    // formal: blocked — Reuse only a live proof for the exact requested boot. | Tokio monotonic time and the retained proof | Forward original boot IDs and the remaining nanoseconds without extending expiry. | hosted::agent_sandbox_backend::file_read::tests::binding_reuse_requires_exact_boot_and_enough_validity_for_dispatch
     fn current(&self, boot: &str, now: Instant) -> Option<&VerifiedBinding> {
         self.verified.as_ref().filter(|binding| {
-            binding.boot == boot && dispatch_deadline(binding.expires, now).is_ok()
+            native_file_read_cache_matches(
+                &binding.boot,
+                boot,
+                binding.expires.checked_duration_since(now).map(|duration| duration.as_nanos()),
+                DISPATCH_MARGIN.as_nanos(),
+            )
         })
     }
 }
@@ -62,7 +78,7 @@ impl AgentSandboxBackend {
         home: &HomeVolumeAttachment,
         request: &AgentFileReadRequest,
     ) -> Result<Option<AgentFileReadReceipt>> {
-        if !self.single_exchange_file_reads || !home.request.policy.is_native_vct() {
+        if !native_file_read_eligible(self.single_exchange_file_reads, home.request.policy.is_native_vct()) {
             return Ok(None);
         }
         let assigned = self.assignments.lock().unwrap().get(handle).cloned();
@@ -71,10 +87,14 @@ impl AgentSandboxBackend {
         };
         let identity = crate::hosted::provider_request_identity(&assigned.request)?;
         let home_identity = home.identity()?;
-        if identity.sandbox_id != request.sandbox_id
-            || identity.generation != request.runtime_generation
-            || assigned.request.metadata.get("cma/home-identity") != Some(&home_identity)
-        {
+        if !native_status_scope(
+            (&request.sandbox_id, request.runtime_generation, &home_identity),
+            (
+                &identity.sandbox_id,
+                identity.generation,
+                assigned.request.metadata.get("cma/home-identity").map(String::as_str),
+            ),
+        ) {
             return Err(binding_changed());
         }
         let started = Instant::now();
@@ -164,7 +184,10 @@ impl AgentSandboxBackend {
         match reply {
             ResponseFrame::ReadAgentFile(receipt) => {
                 measure(ReadStage::ReceiptValidation, async {
-                    if receipt.path != request.path || receipt.size_bytes > request.max_bytes {
+                    if !native_file_read_receipt_matches(
+                        (&receipt.path, receipt.size_bytes),
+                        (&request.path, request.max_bytes),
+                    ) {
                         return Err(AdapterError::unexpected_reply("file read"));
                     }
                     receipt.content()?;
@@ -177,10 +200,7 @@ impl AgentSandboxBackend {
             {
                 // A pre-extension Runtime rejects the extra field before dispatch.
                 // Never repeat a sent read after a transport or authority failure.
-                if !failure.retryable
-                    && failure.code == "malformed_frame"
-                    && failure.detail == "runtime frame does not match the shared schema"
-                {
+                if native_file_read_legacy_refusal(failure.retryable, &failure.code, &failure.detail) {
                     let mut proof = assigned.file_read.lock().await;
                     proof.legacy_boot = Some(request.boot_id.clone());
                     proof.verified = None;

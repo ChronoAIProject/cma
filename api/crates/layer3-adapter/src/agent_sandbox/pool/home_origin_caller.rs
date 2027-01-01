@@ -1,5 +1,8 @@
 use super::NativePoolSpecValidation;
 use cma_sandbox_adapter::native_pool_pod_policy::policy_digest;
+use cma_sandbox_adapter::native_home_origin_policy::{
+    home_origin_authority_matches, home_origin_coordinates_match, HomeOriginCoordinates,
+};
 use super::{
     rejected, AgentSandboxConfig, NativePoolClaim, NativePoolPodPolicy, NativePoolSpec, Result,
 };
@@ -28,6 +31,7 @@ impl NativePoolHomeOrigin {
         }
     }
 
+    // formal: blocked — Check the retained provider Home against its original allocation. | Layer 3 typed Home request, recorded digests and Runtime Wire DNS labels | Produce both exact Claim names before applying all coordinate and authority checks. | agent_sandbox::pool::home_origin::tests::native_origin_requires_original_coordinates_and_every_valid_uid
     pub fn validate_for(
         &self,
         namespace: &str,
@@ -47,16 +51,33 @@ impl NativePoolHomeOrigin {
             &request.sandbox_id,
             self.claim.request.runtime_generation,
         );
-        if &self.claim.request.home != request
-            || pool.config_sha256 != config_sha256
-            || (self.claim.name != legacy_claim_name && self.claim.name != expected_v2_claim_name)
-            || self.claim.resource_version.is_empty()
-            || [&self.claim.uid, &self.sandbox_uid, &self.pvc_uid]
-                .into_iter()
-                .any(|v| !super::super::model::dns_label(v))
-            || pool.name != format!("cma-pool-{}", &pool.config_sha256[..48])
-            || pool.template_name != format!("cma-template-{}", &pool.config_sha256[..48])
-        {
+        let coordinates = HomeOriginCoordinates {
+            claim_name: &self.claim.name,
+            resource_version: &self.claim.resource_version,
+            pool_digest: &pool.config_sha256,
+            pool_name: &pool.name,
+            template_name: &pool.template_name,
+        };
+        let pool_name = format!("cma-pool-{}", &config_sha256[..48]);
+        let template_name = format!("cma-template-{}", &config_sha256[..48]);
+        let coordinates_match = home_origin_coordinates_match(
+            &coordinates,
+            (
+                &legacy_claim_name,
+                &expected_v2_claim_name,
+                &config_sha256,
+                &pool_name,
+                &template_name,
+            ),
+        );
+        use super::super::model::dns_label;
+        if !home_origin_authority_matches(
+            &self.claim.request.home == request,
+            coordinates_match,
+            dns_label(&self.claim.uid),
+            dns_label(&self.sandbox_uid),
+            dns_label(&self.pvc_uid),
+        ) {
             return Err(rejected("native home origin does not match its allocation"));
         }
         self.storage_reference()?;
@@ -141,6 +162,69 @@ mod tests {
         assert_eq!(name, claim_name("fixture", "sbx_one", 1).unwrap());
         assert_ne!(name, claim_name("fixture", sandbox_id, 2).unwrap());
         assert!(allocation_sandbox_id("sbx-sbx_other", "sbx_one").is_err());
+    }
+
+    #[tokio::test]
+    async fn native_origin_requires_original_coordinates_and_every_valid_uid() {
+        let fixture = fixture::Fixture::new().await;
+        let claim = super::super::home_tests::assigned(&fixture).await;
+        let original = NativePoolHomeOrigin::new(claim, "member-uid".into(), "home-uid".into());
+        let config = &fixture.client.config;
+        let request = &original.claim.request.home;
+        original
+            .validate_for(&config.namespace, &config.deployment, request)
+            .unwrap();
+
+        let mut scoped = original.clone();
+        scoped.claim.name = v2_claim_name(
+            &config.deployment,
+            &request.sandbox_id,
+            scoped.claim.request.runtime_generation,
+        );
+        scoped
+            .validate_for(&config.namespace, &config.deployment, request)
+            .unwrap();
+
+        for change in [
+            "claim name",
+            "claim version",
+            "pool digest",
+            "pool name",
+            "template name",
+            "claim UID",
+            "member UID",
+            "PVC UID",
+        ] {
+            let mut changed = original.clone();
+            match change {
+                "claim name" => changed.claim.name = "unrelated-claim".into(),
+                "claim version" => changed.claim.resource_version.clear(),
+                "pool digest" => changed.claim.request.pool.config_sha256 = "0".repeat(64),
+                "pool name" => changed.claim.request.pool.name = "other-pool".into(),
+                "template name" => {
+                    changed.claim.request.pool.template_name = "other-template".into()
+                }
+                "claim UID" => changed.claim.uid = "bad/uid".into(),
+                "member UID" => changed.sandbox_uid = "bad/uid".into(),
+                "PVC UID" => changed.pvc_uid = "bad/uid".into(),
+                _ => unreachable!(),
+            }
+            assert!(
+                matches!(
+                    changed.validate_for(&config.namespace, &config.deployment, request),
+                    Err(crate::AdapterError::Rejected(message))
+                        if message == "native home origin does not match its allocation"
+                ),
+                "{change}"
+            );
+        }
+        let mut another_request = request.clone();
+        another_request.volume_id = "different-home".into();
+        assert!(matches!(
+            original.validate_for(&config.namespace, &config.deployment, &another_request),
+            Err(crate::AdapterError::Rejected(message))
+                if message == "native home origin does not match its allocation"
+        ));
     }
 
     #[test]

@@ -18,10 +18,15 @@ mod control;
 mod create_rollback;
 #[path = "discovery_caller.rs"]
 mod discovery;
+#[path = "home_caller.rs"]
 mod home;
+#[path = "home_origin_caller.rs"]
 mod home_origin;
+#[path = "native_home_caller.rs"]
 mod native_home;
+#[path = "native_home_recovery_caller.rs"]
 mod native_home_recovery;
+#[path = "native_home_snapshots_caller.rs"]
 mod native_home_snapshots;
 mod native_home_store;
 #[path = "native_proof_caller.rs"]
@@ -49,6 +54,7 @@ mod recovery;
 #[path = "runtime_caller.rs"]
 mod runtime;
 pub(super) use runtime::is_resumed_native_vct_generation;
+#[path = "runtime_upgrade_caller.rs"]
 pub(crate) mod runtime_upgrade;
 mod sandbox_census;
 #[path = "v2_claim_caller.rs"]

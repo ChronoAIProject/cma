@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_pvc_policy.rs
++++ b/src/agent_sandbox/pool/native_pvc_policy.rs
+@@ -42,3 +42,3 @@
+         && !selector
+-        && !attributes_class
++
+ }

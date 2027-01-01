@@ -1,17 +1,24 @@
 //! Adopt the actual pre-created PVC without restarting the warm Pod. The claim
 //! records its physical identities before any change to controller ownership.
 use k8s_openapi::api::core::v1::PersistentVolumeClaim;
-use kube::{
-    api::{DynamicObject, Patch, PatchParams},
-    ResourceExt,
-};
+use kube::{api::DynamicObject, ResourceExt};
 use serde_json::{json, Value};
 
 use super::{
     api_error, claims, model, rejected, unavailable, AgentSandboxPools, NativePoolClaim,
-    NativePoolHomeOrigin, Result, API_VERSION, NATIVE_HOME_ANNOTATION, NATIVE_HOME_REQUEST_LABEL,
+    NativePoolHomeOrigin, Result, API_VERSION, NATIVE_HOME_ANNOTATION,
 };
 use crate::{provider::PersistentHomeVolumes, HomeVolumeAttachment};
+use cma_sandbox_adapter::{
+    assignment_policy::assignment_annotations_match,
+    legacy_home::{convert_legacy_member, has_readiness_probe, legacy_member_owned, matches_member_spec, retain_legacy_volume},
+    legacy_home_policy::{
+        legacy_home_owned_pvc_allowed, legacy_home_pvc_lineage_matches, legacy_home_template_edits,
+    },
+    native_claims_policy::native_claim_assignment_matches,
+    native_home_adoption::write_home_annotation,
+    native_pvc_policy::{native_pvc_identity_matches, native_pvc_owner_matches},
+};
 
 impl AgentSandboxPools {
     /// The original claim receipt must already be durable. Repeated calls advance
@@ -34,7 +41,10 @@ impl AgentSandboxPools {
             return Err(rejected("native claim UID changed"));
         }
         let current = claims::receipt(&original.request, &claim)?;
-        if original.sandbox_name.is_some() && current.sandbox_name != original.sandbox_name {
+        if !native_claim_assignment_matches(
+            original.sandbox_name.as_deref(),
+            current.sandbox_name.as_deref(),
+        ) {
             return Err(rejected("native claim changed its assigned Sandbox"));
         }
         let name = current
@@ -57,11 +67,13 @@ impl AgentSandboxPools {
                 &self.config.deployment,
                 &original.request.home,
             )?;
-            if origin.claim.request != current.request
-                || origin.claim.name != current.name
-                || origin.claim.uid != current.uid
-                || origin.claim.sandbox_name != current.sandbox_name
-            {
+            if origin.claim.request != current.request {
+                return Err(rejected("native home adoption authority changed"));
+            }
+            if !assignment_annotations_match(
+                (Some(&origin.claim.name), Some(&origin.claim.uid), origin.claim.sandbox_name.as_deref()),
+                (Some(&current.name), Some(&current.uid), current.sandbox_name.as_deref()),
+            ) {
                 return Err(rejected("native home adoption authority changed"));
             }
             origin
@@ -82,19 +94,12 @@ impl AgentSandboxPools {
             )?;
             self.member_spec(&member, &origin, false)?;
             self.volume_candidate(&volume, &origin, false)?;
-            let patch = json!({"metadata":{"uid":claim.uid(),"resourceVersion":claim.resource_version(),
-                "annotations":{NATIVE_HOME_ANNOTATION:encode(&origin)?}}});
             // Losing this acknowledgement leaves a recoverable claim-side record.
             // Do not proceed to either physical mutation until it is acknowledged.
-            let updated = self
-                .claims
-                .patch(
-                    &claim.name_any(),
-                    &PatchParams::default(),
-                    &Patch::Merge(patch),
-                )
-                .await
-                .map_err(api_error)?;
+            let updated = write_home_annotation(
+                &self.claims, &claim.name_any(), &claim, &encode(&origin)?,
+            )
+            .await?;
             if updated.uid() != claim.uid()
                 || updated.annotations().get(NATIVE_HOME_ANNOTATION) != Some(&encode(&origin)?)
             {
@@ -108,13 +113,10 @@ impl AgentSandboxPools {
         self.volume_candidate(&volume, &origin, true)?;
         let converted = self.member_spec(&member, &origin, true)?;
         if !converted {
-            let patch = json!({"metadata":{"uid":member.uid(),"resourceVersion":member.resource_version(),
-                    "annotations":{NATIVE_HOME_ANNOTATION:encode(&origin)?}},
-                "spec":{"volumeClaimTemplates":[],"podTemplate":{"spec":{"volumes":explicit_volumes(&origin)?}}}});
-            self.members
-                .patch(name, &PatchParams::default(), &Patch::Merge(patch))
-                .await
-                .map_err(api_error)?;
+            convert_legacy_member(
+                &self.members, name, &member, &encode(&origin)?, explicit_volumes(&origin)?,
+            )
+            .await?;
             return Err(unavailable(
                 "native home is waiting for controller observation",
             ));
@@ -133,19 +135,14 @@ impl AgentSandboxPools {
             .is_some_and(|refs| !refs.is_empty());
         let retained = if attached {
             let request = &original.request.home;
-            let patch = json!({"metadata":{"uid":volume.uid(),"resourceVersion":volume.resource_version(),
-                "ownerReferences":[],"labels":{"cma/home-managed-by":self.config.deployment,
-                    NATIVE_HOME_REQUEST_LABEL:&request.computed_sha256()[..52]},
-                "annotations":{"cma/home-allocation":serde_json::to_string(request).map_err(|_|rejected("invalid home allocation"))?,
-                    "cma/home-request-sha256":request.computed_sha256(),NATIVE_HOME_ANNOTATION:encode(&origin)?}}});
-            self.volumes
-                .patch(
-                    &origin.storage_reference()?,
-                    &PatchParams::default(),
-                    &Patch::Merge(patch),
-                )
-                .await
-                .map_err(api_error)?
+            let digest = request.computed_sha256();
+            let allocation = serde_json::to_string(request).map_err(|_| rejected("invalid home allocation"))?;
+            let encoded = encode(&origin)?;
+            retain_legacy_volume(
+                &self.volumes, &origin.storage_reference()?, &volume, &self.config.deployment,
+                &allocation, &digest, &encoded,
+            )
+            .await?
         } else {
             volume
         };
@@ -174,28 +171,11 @@ impl AgentSandboxPools {
         member: &DynamicObject,
         claim: &NativePoolClaim,
     ) -> Result<()> {
-        let references = member
-            .metadata
-            .owner_references
-            .as_deref()
-            .unwrap_or_default();
-        if member.namespace().as_deref() != Some(&self.config.namespace)
-            || member.metadata.deletion_timestamp.is_some()
-            || member.uid().as_deref().is_none_or(str::is_empty)
-            || member
-                .resource_version()
-                .as_deref()
-                .is_none_or(str::is_empty)
-            || member.name_any() != claim.sandbox_name.as_deref().unwrap_or_default()
-            || references.len() != 1
-            || !references.iter().all(|owner| {
-                owner.api_version == API_VERSION
-                    && owner.kind == "SandboxClaim"
-                    && owner.name == claim.name
-                    && owner.uid == claim.uid
-                    && owner.controller == Some(true)
-            })
-        {
+        if !legacy_member_owned(
+            member,
+            (claim.sandbox_name.as_deref().unwrap_or_default(), &self.config.namespace),
+            (API_VERSION, &claim.name, &claim.uid),
+        ) {
             return Err(rejected(
                 "native pool member is not owned by the admitted claim",
             ));
@@ -318,18 +298,20 @@ impl AgentSandboxPools {
             request,
             volume,
         )?;
-        if volume.name_any() != origin.storage_reference()?
-            || volume.uid().as_deref() != Some(&origin.pvc_uid)
-            || volume
-                .resource_version()
-                .as_deref()
-                .is_none_or(str::is_empty)
-            || volume.metadata.deletion_timestamp.is_some()
-            || volume.annotations().get("cma/pool-seed-uid")
-                != Some(&request.policy.template_generation)
-            || volume.labels().get("cma/pool-config").map(String::as_str)
-                != Some(&origin.claim.request.pool.config_sha256[..52])
-        {
+        if !native_pvc_identity_matches(
+            (&volume.name_any(), volume.metadata.uid.as_deref(), volume.metadata.resource_version.as_deref()),
+            (&origin.storage_reference()?, &origin.pvc_uid),
+            volume.metadata.deletion_timestamp.is_some(),
+        ) {
+            return Err(rejected("native pool PVC differs from its recorded lineage"));
+        }
+        if !legacy_home_pvc_lineage_matches(
+            (
+                volume.annotations().get("cma/pool-seed-uid").map(String::as_str),
+                volume.labels().get("cma/pool-config").map(String::as_str),
+            ),
+            (&request.policy.template_generation, &origin.claim.request.pool.config_sha256[..52]),
+        ) {
             return Err(rejected(
                 "native pool PVC differs from its recorded lineage",
             ));
@@ -351,20 +333,20 @@ impl AgentSandboxPools {
             {
                 return Err(rejected("retained native home has another adoption record"));
             }
-        } else if owners.len() != 1
-            || !owners.iter().all(|owner| {
-                owner.api_version == "agents.x-k8s.io/v1beta1"
-                    && owner.kind == "Sandbox"
-                    && Some(owner.name.as_str()) == origin.claim.sandbox_name.as_deref()
-                    && owner.uid == origin.sandbox_uid
-                    && owner.controller == Some(true)
-            })
-            || volume.annotations().contains_key("cma/home-allocation")
-            || volume.labels().contains_key("cma/home-managed-by")
-        {
-            return Err(rejected(
-                "native pool PVC ownership conflicts with adoption",
+        } else {
+            let owner = owners.first().map(|owner| (
+                owner.api_version.as_str(), owner.kind.as_str(), owner.name.as_str(),
+                owner.uid.as_str(), owner.controller,
             ));
+            if !legacy_home_owned_pvc_allowed(
+                native_pvc_owner_matches((owners.len(), owner), origin.claim.sandbox_name.as_deref(), &origin.sandbox_uid),
+                volume.annotations().contains_key("cma/home-allocation"),
+                volume.labels().contains_key("cma/home-managed-by"),
+            ) {
+                return Err(rejected(
+                    "native pool PVC ownership conflicts with adoption",
+                ));
+            }
         }
         Ok(())
     }
@@ -390,9 +372,10 @@ impl AgentSandboxPools {
             .pointer("/spec/podTemplate/spec/initContainers")
             .and_then(Value::as_array)
             .is_some_and(|items| !items.is_empty());
-        let needs_legacy_init = desired_empty && actual_non_empty;
-        let needs_legacy_probe = !has_readiness_probe(&desired.data["spec"])
-            && has_readiness_probe(&actual.data["spec"]);
+        let (needs_legacy_init, needs_legacy_probe) = legacy_home_template_edits(
+            (desired_empty, actual_non_empty),
+            (has_readiness_probe(&desired.data["spec"]), has_readiness_probe(&actual.data["spec"])),
+        );
         if !needs_legacy_init && !needs_legacy_probe {
             return Ok(None);
         }
@@ -430,30 +413,6 @@ impl AgentSandboxPools {
             .insert(super::super::SPEC_ANNOTATION.into(), digest);
         Ok(Some(legacy))
     }
-}
-
-fn has_readiness_probe(spec: &Value) -> bool {
-    spec.pointer("/podTemplate/spec/containers/0/readinessProbe")
-        .is_some_and(|value| !value.is_null())
-}
-
-fn matches_member_spec(actual: &Value, desired: &Value, allow_resumed_stripped: bool) -> bool {
-    if model::contains(actual, desired) {
-        return true;
-    }
-    if !allow_resumed_stripped {
-        return false;
-    }
-    let mut resumed = desired.clone();
-    resumed["podTemplate"]["spec"]["initContainers"] = json!([]);
-    if model::contains(actual, &resumed) {
-        return true;
-    }
-    if has_readiness_probe(actual) {
-        return false;
-    }
-    super::runtime::strip_resumed_native_vct_spec(&mut resumed);
-    model::contains(actual, &resumed)
 }
 
 pub(super) fn explicit_volumes(origin: &NativePoolHomeOrigin) -> Result<Value> {

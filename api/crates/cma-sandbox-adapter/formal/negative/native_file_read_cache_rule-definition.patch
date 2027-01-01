@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/native_file_read_policy_spec.rs
++++ b/src/agent_sandbox/native_file_read_policy_spec.rs
+@@ -10,3 +10,3 @@
+     result <==> observed_boot@ == requested_boot@ && match remaining {
+-        Some(remaining) => remaining > margin,
++        Some(remaining) => remaining >= margin,
+         None => false,
