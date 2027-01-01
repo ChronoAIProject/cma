@@ -17,6 +17,7 @@ pub open spec fn cold_home_begin_result_rule(
     observed: Option<ColdHomeWrite>, route: Result<bool, ColdHomeWriteRefusal>,
 ) -> bool {
     &&& (route == Ok(true) <==> observed == Some(ColdHomeWrite::Applied))
+    &&& (route is Err <==> observed == Some(ColdHomeWrite::StoreError))
     &&& (route == Err(ColdHomeWriteRefusal::Retry) <==> observed == Some(ColdHomeWrite::StoreError))
     &&& (route == Ok(false) <==> (observed is None
         || observed == Some(ColdHomeWrite::StaleFence)

@@ -4,4 +4,4 @@
  ) -> bool {
 -    &&& (route == Ok(true) <==> observed == Some(ColdHomeWrite::Applied))
 +    &&& (route == Ok(true) ==> observed == Some(ColdHomeWrite::Applied))
-     &&& (route == Err(ColdHomeWriteRefusal::Retry) <==> observed == Some(ColdHomeWrite::StoreError))
+     &&& (route is Err <==> observed == Some(ColdHomeWrite::StoreError))
