@@ -121,6 +121,7 @@ mod file_rename_rules_client;
 mod outbound_wake_admission_client;
 mod observation_batch_rules_client;
 mod observation_cache_admission_rules_client;
+mod observation_generation_rules_client;
 mod observation_command_rules_client;
 mod observation_refresh_rules_client;
 mod observation_release_rules_client;

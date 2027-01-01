@@ -1,0 +1,8 @@
+--- a/src/observation_generation_rules_spec.rs
++++ b/src/observation_generation_rules_spec.rs
+@@ -16,4 +16,3 @@
+     match found {
+-        Some(index) => index < count && matches.ensures((index,), true)
+-            && forall |earlier: usize| earlier < index ==> #[trigger] matches.ensures((earlier,), false),
++        Some(index) => index < count && matches.ensures((index,), true),
+         None => forall |i: usize| i < count ==> #[trigger] matches.ensures((i,), false),

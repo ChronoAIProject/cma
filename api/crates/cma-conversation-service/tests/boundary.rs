@@ -4,6 +4,8 @@ mod observation_command_rules;
 mod observation_batch_rules;
 #[path = "boundary/observation_cache_admission_rules.rs"]
 mod observation_cache_admission_rules;
+#[path = "boundary/observation_generation_rules.rs"]
+mod observation_generation_rules;
 #[path = "boundary/observation_refresh_rules.rs"]
 mod observation_refresh_rules;
 #[path = "boundary/observation_release_rules.rs"]

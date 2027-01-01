@@ -4,6 +4,9 @@ use super::*;
 use crate::observation_cache_admission_rules::{
     observation_memo_admission, observation_window_admission, ObservationOutputAdmission,
 };
+use crate::observation_generation_rules::{
+    first_generation_cohort, generation_cohort_join, observation_cohort_room, GenerationCohortJoin,
+};
 use layer2_core::sandbox::{store::SandboxStoreError, Agent};
 
 type OutputGeneration = (Vec<u8>, uuid::Uuid);
@@ -18,31 +21,32 @@ struct GenerationCohort {
 }
 
 impl GenerationWaiters {
+    // formal: core — Prune closed replies, check the full surviving queue, and join the first exact Agent cohort. | observation_generation_rules::generation_cohort_join
     fn join(&mut self, agent: &Agent) -> oneshot::Receiver<OutputGeneration> {
-        let mut queued = 0;
         self.0.retain_mut(|cohort| {
             cohort.replies.retain(|reply| !reply.is_closed());
-            queued += cohort.replies.len();
             !cohort.replies.is_empty()
         });
+        let room = observation_cohort_room(
+            self.0.len(),
+            |index| self.0[index].replies.len(),
+            MAX_OBSERVATION_COHORT,
+        );
         let (reply, receive) = oneshot::channel();
-        if queued < MAX_OBSERVATION_COHORT {
-            if let Some(cohort) = self.0.iter_mut().find(|cohort| &cohort.agent == agent) {
-                cohort.replies.push(reply);
-            } else {
-                self.0.push(GenerationCohort {
-                    agent: agent.clone(),
-                    replies: vec![reply],
-                });
-            }
+        match generation_cohort_join(self.0.len(), room, |index| &self.0[index].agent == agent) {
+            GenerationCohortJoin::Full => {}
+            GenerationCohortJoin::Existing(index) => self.0[index].replies.push(reply),
+            GenerationCohortJoin::New => self.0.push(GenerationCohort {
+                agent: agent.clone(),
+                replies: vec![reply],
+            }),
         }
         receive
     }
 
+    // formal: core — Take the first exact Agent cohort with the original swap removal. | observation_generation_rules::first_generation_cohort
     fn take(&mut self, agent: &Agent) -> Vec<GenerationReply> {
-        self.0
-            .iter()
-            .position(|cohort| &cohort.agent == agent)
+        first_generation_cohort(self.0.len(), |index| &self.0[index].agent == agent)
             .map(|index| self.0.swap_remove(index).replies)
             .unwrap_or_default()
     }
@@ -215,5 +219,39 @@ impl AgentObservationService {
         if let Some((value, bytes)) = update(cached, MAX_PAGE_BYTES) {
             cache.insert(key, value, bytes);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use layer2_core::sandbox::observer_read_test_support::{history, setup, Reply};
+
+    #[tokio::test]
+    async fn generation_waiters_count_live_replies_across_distinct_full_agents() {
+        let (store, _, _, _) = setup(Reply::Missing).await;
+        let agent = history(&store).await;
+        let mut updated = agent.clone();
+        updated.revision += 1;
+        let mut waiters = GenerationWaiters::default();
+        let mut first: Vec<_> = (0..60).map(|_| waiters.join(&agent)).collect();
+        let mut second: Vec<_> = (0..40).map(|_| waiters.join(&updated)).collect();
+
+        assert!(matches!(
+            waiters.join(&agent).try_recv(),
+            Err(oneshot::error::TryRecvError::Closed)
+        ));
+        drop(first.pop());
+        first.push(waiters.join(&agent));
+
+        let updated_replies = waiters.take(&updated);
+        assert_eq!(updated_replies.len(), second.len());
+        for sender in updated_replies {
+            sender.send((vec![9], uuid::Uuid::nil())).unwrap();
+        }
+        assert_eq!(second[0].try_recv().unwrap().0, vec![9]);
+        assert!(matches!(first[0].try_recv(), Err(oneshot::error::TryRecvError::Empty)));
+        assert_eq!(waiters.take(&agent).len(), first.len());
+        assert!(waiters.take(&updated).is_empty());
     }
 }

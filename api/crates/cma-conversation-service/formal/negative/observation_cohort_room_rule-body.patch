@@ -1,0 +1,7 @@
+--- a/src/observation_generation_rules.rs
++++ b/src/observation_generation_rules.rs
+@@ -46,3 +46,3 @@
+     ))]
+-    while index < count {
++    while index < count && index == 0 {
+         let next = size(index);

@@ -1,0 +1,7 @@
+--- a/src/observation_generation_rules_spec.rs
++++ b/src/observation_generation_rules_spec.rs
+@@ -68,3 +68,3 @@
+             && first_generation_cohort_rule(count, matches, Some(index)),
+-        GenerationCohortJoin::New => room && first_generation_cohort_rule(count, matches, None),
++        GenerationCohortJoin::New => room,
+     }

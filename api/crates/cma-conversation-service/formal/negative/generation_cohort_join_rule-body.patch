@@ -1,0 +1,7 @@
+--- a/src/observation_generation_rules.rs
++++ b/src/observation_generation_rules.rs
+@@ -84,3 +84,3 @@
+     if !room {
+-        return GenerationCohortJoin::Full;
++        return GenerationCohortJoin::New;
+     }
