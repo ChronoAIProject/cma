@@ -1,0 +1,5 @@
+--- a/src/allocation_read_rules.rs
++++ b/src/allocation_read_rules.rs
+@@ -122,1 +122,1 @@
+-    AllocationEventBatchLimit { count, bytes, admitted: count <= 100_000 && bytes <= 64 * 1024 * 1024 }
++    AllocationEventBatchLimit { count, bytes, admitted: count < 100_000 && bytes <= 64 * 1024 * 1024 }

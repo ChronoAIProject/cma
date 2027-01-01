@@ -1,6 +1,9 @@
 use super::*;
-use layer2_core::sandbox_usage::{Allocation, SandboxUsage, UsageEventKind, UsageTotals};
-use layer2_core::{SandboxId, SubjectId};
+use crate::{
+    sandbox_metrics::allocation,
+    sandbox_usage::{Allocation, SandboxUsage, UsageEventKind, UsageTotals},
+};
+use cma_types::{SandboxId, SubjectId};
 
 fn state(id: &str) -> SandboxUsage {
     SandboxUsage {
@@ -43,7 +46,22 @@ fn event(state: &SandboxUsage, revision: u64) -> UsageEvent {
 }
 
 fn document(event: &UsageEvent) -> mongodb::bson::Document {
-    crate::store::sandbox_usage::event_document(event).unwrap()
+    doc! {
+        "_id": event.transaction_id(), "sandbox_id": event.sandbox_id.as_str(),
+        "owner": event.owner.as_str(), "document_schema_version": 1_i64,
+        "revision": i64::try_from(event.revision).unwrap(),
+        "started_at": i64::try_from(event.started_at).unwrap(),
+        "ended_at": i64::try_from(event.ended_at).unwrap(),
+        "billing_delivered": false, "billing_retry_at": 0_i64, "billing_lease_until": 0_i64,
+        "record": mongodb::bson::serialize_to_bson(event).unwrap(),
+    }
+}
+
+impl Default for EventBatch {
+    // formal: no decision — Use the original schema and reporter in the allocation fixture.
+    fn default() -> Self {
+        Self::new(1, unavailable)
+    }
 }
 
 #[test]
@@ -55,7 +73,7 @@ fn allocation_interval_restores_each_sandbox_revision_order_and_exact_projection
             batch.push(&raw(document(&event(state, revision)))).unwrap();
         }
     }
-    let result = batch.finish(false);
+    let result = batch.finish(AllocationReadPath::Overlap);
     assert_eq!(
         result.keys().map(String::as_str).collect::<Vec<_>>(),
         ["a", "b"]
@@ -74,7 +92,9 @@ fn allocation_interval_restores_each_sandbox_revision_order_and_exact_projection
             serde_json::to_value(allocation::project(state, &expected, range)).unwrap()
         );
     }
-    assert!(EventBatch::default().finish(false).is_empty());
+    assert!(EventBatch::default()
+        .finish(AllocationReadPath::Overlap)
+        .is_empty());
 }
 
 #[test]
@@ -88,7 +108,7 @@ fn allocation_interval_orders_large_revisions_without_precision_loss() {
         batch.push(&raw(document(&e))).unwrap();
     }
     assert_eq!(
-        batch.finish(false)["a"]
+        batch.finish(AllocationReadPath::Overlap)["a"]
             .iter()
             .map(|e| e.revision)
             .collect::<Vec<_>>(),
@@ -106,7 +126,7 @@ fn allocation_interval_keeps_gaps_duplicates_and_foreign_owners_incomplete() {
                 .push(&raw(document(&event(&state, revision))))
                 .unwrap();
         }
-        let events = batch.finish(false);
+        let events = batch.finish(AllocationReadPath::Overlap);
         assert!(
             !allocation::project(&state, &events["a"], Range { from: 100, to: 340 })
                 .period
@@ -120,7 +140,7 @@ fn allocation_interval_keeps_gaps_duplicates_and_foreign_owners_incomplete() {
     assert!(
         !allocation::project(
             &state,
-            &batch.finish(false)["a"],
+            &batch.finish(AllocationReadPath::Overlap)["a"],
             Range { from: 100, to: 160 }
         )
         .period
@@ -177,4 +197,38 @@ fn allocation_interval_keeps_exact_event_and_byte_caps() {
 
 fn raw(document: mongodb::bson::Document) -> mongodb::bson::RawDocumentBuf {
     mongodb::bson::RawDocumentBuf::try_from(document).unwrap()
+}
+
+#[test]
+fn allocation_read_retains_revision_seeks_and_exact_start_rows() {
+    let filter = doc! {"$or":[{"sandbox_id":"a","revision":{"$gt":3_i64,"$lte":7_i64}}]};
+    let range = Range { from: 100, to: 200 };
+    let (seek, sorted) = allocation_filter(filter.clone(), range, AllocationReadPath::RevisionSeek);
+    assert!(sorted);
+    assert_eq!(
+        seek,
+        doc! {
+            "$or":[{"sandbox_id":"a","revision":{"$gt":3_i64,"$lte":7_i64}}],
+            "started_at":{"$lt":200_i64},
+            "ended_at":{"$gte":100_i64},
+            "$and":[{"$or":[
+                {"ended_at":{"$gt":100_i64}},
+                {"started_at":100_i64,"ended_at":100_i64},
+            ]}],
+        }
+    );
+    let (overlap, sorted) = allocation_filter(
+        doc! {"sandbox_id":{"$in":["a"]}},
+        range,
+        AllocationReadPath::Overlap,
+    );
+    assert!(!sorted);
+    assert_eq!(
+        overlap,
+        doc! {
+            "sandbox_id":{"$in":["a"]},
+            "started_at":{"$lt":200_i64},
+            "ended_at":{"$gt":100_i64},
+        }
+    );
 }

@@ -14,6 +14,7 @@ pub mod allocated_stream_rules;
 pub mod allocated_transport_rules;
 pub mod nyxid_cursor_page_rules;
 pub mod raw_allocation_rules;
+pub mod allocation_read_rules;
 mod owner_labels;
 mod allocation_deadline_rule;
 mod capacity_request;
@@ -136,6 +137,7 @@ use cma_types::{SandboxId, SubjectId};
 #[cfg(feature = "reporting")]
 mod store {
     pub mod allocation_buckets;
+    pub mod allocation_rollup_source;
     pub mod completeness_outcome;
     pub mod measured_delivery;
     pub mod measured_discovery;
@@ -207,6 +209,8 @@ pub mod allocated_transport;
 pub mod nyxid_wire;
 #[cfg(feature = "reporting")]
 pub mod raw_allocation_event;
+#[cfg(feature = "reporting")]
+pub use store::allocation_rollup_source;
 #[cfg(feature = "reporting")]
 pub mod metric_bindings;
 #[cfg(feature = "reporting")]

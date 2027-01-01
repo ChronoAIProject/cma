@@ -9,6 +9,7 @@ use layer2_core::{
 };
 use mongodb::bson::doc;
 mod cold_range;
+#[path = "source_ports.rs"]
 mod source;
 pub(crate) use cma_usage::usage_rollups::COLLECTION;
 pub(crate) use source::AllocationDelta;

@@ -943,6 +943,7 @@ mod allocated_producer_rules;
 mod allocated_transport_rules;
 mod nyxid_cursor_page_rules;
 mod raw_allocation_rules;
+mod allocation_read_rules;
 mod allocated_delivery_rules;
 mod completeness_delivery_rules;
 mod completeness_delivery;
