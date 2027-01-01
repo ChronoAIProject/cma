@@ -9,7 +9,7 @@ pub fn check_workspace_displacement(
     requires !same_workspace_runtime_rule(pin, successor, true),
 {
     let unproved = workspace_displacement(Some(pin), Some(successor), None);
-    assert(unproved is WaitForStop); // checks workspace_displacement_rule with workspace_displacement_client::check_workspace_displacement in workspace_displacement::displaced_create_uses_only_the_exact_old_runtime
+    assert(unproved is WaitForStop);
     let proved = workspace_displacement(Some(pin), Some(successor), Some(pin));
     assert(proved is SettleInterrupted); // checks workspace_displacement_rule with workspace_displacement_client::check_workspace_displacement in workspace_displacement::displaced_create_uses_only_the_exact_old_runtime
     let foreign = workspace_displacement(Some(pin), Some(successor), Some(successor));

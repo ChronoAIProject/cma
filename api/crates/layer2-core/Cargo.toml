@@ -6400,6 +6400,7 @@ items = [
     "sandbox::store::WorkspaceWorkerStore::renew_workspace_authority",
     "sandbox::store::WorkspaceWorkerStore::renew_workspace_work",
     "sandbox::store::WorkspaceWorkerStore::scope_workspace_publication",
+    "sandbox::store::WorkspaceWorkerStore::reconcile_workspace_initialization",
     "sandbox::store::WorkspaceWorkerStore::settle_offline_workspace_work",
     "sandbox::store::WorkspaceWorkerStore::workspace_operation",
     "sandbox::store::WorktreeStore",
