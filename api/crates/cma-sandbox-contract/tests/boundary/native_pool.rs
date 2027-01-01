@@ -29,6 +29,12 @@ fn cleanup_preserves_authority_and_refuses_invalid_data_before_repeated_names() 
     const RECEIPT: &[u8] = br#"{"request":3,"claim":{"request":3,"name":"claim","uid":"u","resource_version":"003","sandbox_name":null},"members":[{"name":"pod","uid":"id"}]}"#;
     let mut plan: NativePoolCleanup<Request> = serde_json::from_slice(RECEIPT).unwrap();
     assert_eq!(serde_json::to_vec(&plan).unwrap(), RECEIPT);
+    let mut unknown_cleanup: serde_json::Value = serde_json::from_slice(RECEIPT).unwrap();
+    unknown_cleanup["future_field"] = serde_json::json!(true);
+    assert!(serde_json::from_value::<NativePoolCleanup<Request>>(unknown_cleanup).is_err());
+    let mut unknown_member: serde_json::Value = serde_json::from_slice(RECEIPT).unwrap();
+    unknown_member["members"][0]["future_field"] = serde_json::json!(true);
+    assert!(serde_json::from_value::<NativePoolCleanup<Request>>(unknown_member).is_err());
     assert_eq!(plan.validate(), Ok(()));
     let invalid = Err("native cleanup authority is invalid");
     plan.members.push(plan.members[0].clone());
