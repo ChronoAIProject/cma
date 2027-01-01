@@ -167,6 +167,51 @@ pub open spec fn capture_retirement_grant_rule(
         && (timestamp matches Some(date) && date >= 0)
 }
 
+#[verifier::prophetic]
+pub open spec fn one_capture_field_projection<'a, T, F>(project: F) -> bool
+    where F: FnOnce() -> Vec<(&'a str, CaptureFieldValue<'a, T>)>,
+{
+    &&& project.requires(())
+    &&& exists |fields: Vec<(&'a str, CaptureFieldValue<'a, T>)>| #[trigger] project.ensures((), fields)
+    &&& forall |one: Vec<(&'a str, CaptureFieldValue<'a, T>)>, other: Vec<(&'a str, CaptureFieldValue<'a, T>)>|
+        #[trigger] project.ensures((), one) && #[trigger] project.ensures((), other) ==> one@ == other@
+}
+
+#[verifier::prophetic]
+pub open spec fn capture_retirement_authority_rule<'a, T, F>(
+    grant: Option<&[Option<i64>]>, scope: Option<&[Option<i64>]>, timestamp: Option<i64>, project: F, accepted: bool,
+) -> bool
+    where F: FnOnce() -> Vec<(&'a str, CaptureFieldValue<'a, T>)>,
+{
+    accepted == (capture_retirement_grant_rule(grant, scope, timestamp, true)
+        && exists |fields: Vec<(&'a str, CaptureFieldValue<'a, T>)>| #[trigger] project.ensures((), fields)
+            && capture_grant_fields_rule(fields@))
+}
+
+#[verifier::prophetic]
+pub open spec fn capture_retirement_recovery_answers<'a, T, F, A>(
+    scope: Option<&[Option<i64>]>, timestamp: Option<i64>, project: F, authority: A,
+) -> bool
+    where F: FnOnce() -> Vec<(&'a str, CaptureFieldValue<'a, T>)>, A: Fn(T) -> bool,
+{
+    capture_retirement_scope_rule(scope, timestamp, true) ==> {
+        &&& one_capture_field_projection(project)
+        &&& forall |fields: Vec<(&'a str, CaptureFieldValue<'a, T>)>|
+            #[trigger] project.ensures((), fields) ==> one_answer_per_recovery_authority(fields@, authority)
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn capture_retirement_recovery_rule<'a, T, F, A>(
+    scope: Option<&[Option<i64>]>, timestamp: Option<i64>, project: F, authority: A, accepted: bool,
+) -> bool
+    where F: FnOnce() -> Vec<(&'a str, CaptureFieldValue<'a, T>)>, A: Fn(T) -> bool,
+{
+    accepted == (capture_retirement_scope_rule(scope, timestamp, true)
+        && exists |fields: Vec<(&'a str, CaptureFieldValue<'a, T>)>| #[trigger] project.ensures((), fields)
+            && capture_recovery_fields_rule(fields@, authority, true))
+}
+
 pub open spec fn capture_retirement_array_budget_rule(fields: usize, result: bool) -> bool {
     !result <==> fields > 32
 }

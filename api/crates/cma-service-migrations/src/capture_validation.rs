@@ -376,6 +376,49 @@ pub fn valid_capture_retirement_grant(
         && nonnegative_timestamp(timestamp)
 }
 
+// Rule — A retirement grant needs valid authority bytes and time before its complete retained fields can be accepted.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    requires capture_retirement_grant_rule(grant, scope, timestamp, true) ==> one_capture_field_projection(project),
+    ensures capture_retirement_authority_rule(grant, scope, timestamp, project, accepted),
+))]
+pub fn capture_retirement_authority_valid<'a, T: Copy, F>(
+    grant: Option<&[Option<i64>]>,
+    scope: Option<&[Option<i64>]>,
+    timestamp: Option<i64>,
+    project: F,
+) -> bool
+where
+    F: FnOnce() -> Vec<(&'a str, CaptureFieldValue<'a, T>)>,
+{
+    if !valid_capture_retirement_grant(grant, scope, timestamp) {
+        return false;
+    }
+    let fields = project();
+    capture_grant_fields_valid(&fields)
+}
+
+// Rule — Retirement recovery accepts valid scope and time followed by every retained field and its admitted authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    requires capture_retirement_recovery_answers(scope, timestamp, project, authority),
+    ensures capture_retirement_recovery_rule(scope, timestamp, project, authority, accepted),
+))]
+pub fn capture_retirement_recovery_valid<'a, T: Copy, F, A>(
+    scope: Option<&[Option<i64>]>,
+    timestamp: Option<i64>,
+    project: F,
+    authority: A,
+) -> bool
+where
+    F: FnOnce() -> Vec<(&'a str, CaptureFieldValue<'a, T>)>,
+    A: Fn(T) -> bool,
+{
+    if !valid_capture_retirement_scope(scope, timestamp) {
+        return false;
+    }
+    let fields = project();
+    capture_recovery_fields_valid(&fields, authority)
+}
+
 /// A retained retirement grant has at most 32 integer elements per field.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_retirement_array_budget_rule(fields, result)))]
 pub fn capture_retirement_array_budget(fields: usize) -> bool {

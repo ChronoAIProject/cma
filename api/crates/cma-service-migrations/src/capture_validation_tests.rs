@@ -178,3 +178,59 @@ fn authority_custody() {
         Some(-1)
     ));
 }
+
+#[test]
+fn retirement_authority_checks_header_before_fields() {
+    use CaptureFieldValue::*;
+    let grant = [Some(1); 16];
+    let scope = [Some(2); 32];
+    assert!(!capture_retirement_authority_valid::<(), _>(
+        Some(&grant),
+        Some(&scope),
+        Some(-1),
+        || panic!("a refused header must not project authority fields"),
+    ));
+    assert!(capture_retirement_authority_valid::<(), _>(
+        Some(&grant),
+        Some(&scope),
+        Some(0),
+        || vec![("grant", Other), ("token_generation", Number(0))],
+    ));
+    assert!(!capture_retirement_authority_valid::<(), _>(
+        Some(&grant),
+        Some(&scope),
+        Some(0),
+        || vec![("grant", Other), ("foreign", Other)],
+    ));
+}
+
+#[test]
+fn retirement_recovery_checks_header_before_authority() {
+    use CaptureFieldValue::*;
+    let scope = [Some(2); 32];
+    let projected = || vec![("expected_scope", Other), ("admitted", Document(true))];
+    assert!(!capture_retirement_recovery_valid(
+        None,
+        Some(0),
+        || panic!("a refused header must not project recovery fields"),
+        |admitted: bool| admitted,
+    ));
+    assert!(capture_retirement_recovery_valid(
+        Some(&scope),
+        Some(0),
+        projected,
+        |admitted| admitted,
+    ));
+    assert!(!capture_retirement_recovery_valid(
+        Some(&scope),
+        Some(0),
+        projected,
+        |admitted| !admitted,
+    ));
+    assert!(!capture_retirement_recovery_valid(
+        Some(&scope),
+        Some(0),
+        || vec![("previous_token_generation", Number(-1)), ("admitted", Document(true))],
+        |_| panic!("a refused field must not validate later authority"),
+    ));
+}

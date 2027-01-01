@@ -17,11 +17,10 @@ use crate::capture_rules::{
 use crate::{database_error, Result};
 
 use crate::capture_validation::{
-    capture_grant_fields_valid, capture_keys_known, capture_nonempty_text,
-    capture_recovery_fields_valid, capture_retirement_array_budget, capture_runtime_generation,
-    capture_runtime_texts_valid, capture_timestamp_shape, plan_capture_boot,
-    plan_capture_work_field, valid_capture_execution, valid_capture_retirement_grant,
-    valid_capture_retirement_scope, CaptureBoot, CaptureBootPlan, CaptureFieldValue, CaptureKeySet,
+    capture_keys_known, capture_nonempty_text, capture_retirement_array_budget,
+    capture_retirement_authority_valid, capture_retirement_recovery_valid, capture_runtime_generation,
+    capture_runtime_texts_valid, capture_timestamp_shape, plan_capture_boot, plan_capture_work_field,
+    valid_capture_execution, CaptureBoot, CaptureBootPlan, CaptureFieldValue, CaptureKeySet,
     CaptureWorkField,
 };
 
@@ -266,31 +265,33 @@ fn valid_work_field(key: &str, value: &Bson) -> bool {
     }
 }
 
-// formal: core — Check the typed recovery scope and classify every stored evidence field. | capture_validation::capture_recovery_fields_valid
+// formal: core — Check the typed recovery scope and classify every stored evidence field. | capture_validation::capture_retirement_recovery_valid
 fn valid_retirement_recovery(recovery: &Document) -> bool {
-    valid_capture_retirement_scope(
+    capture_retirement_recovery_valid(
         capture_bytes(recovery, "expected_scope").as_deref(),
         int(recovery, "newer_than_ms").ok(),
-    ) && capture_recovery_fields_valid(
-        &recovery
-            .iter()
-            .map(|(key, value)| (key.as_str(), capture_field_value(value)))
-            .collect::<Vec<_>>(),
+        || {
+            recovery
+                .iter()
+                .map(|(key, value)| (key.as_str(), capture_field_value(value)))
+                .collect()
+        },
         valid_retirement_authority,
     )
 }
 
-// formal: core — Validate the grant, scope, timestamp and all retained authority fields. | capture_validation::capture_grant_fields_valid
+// formal: core — Validate the grant, scope, timestamp and all retained authority fields. | capture_validation::capture_retirement_authority_valid
 fn valid_retirement_authority(admitted: &Document) -> bool {
-    valid_capture_retirement_grant(
+    capture_retirement_authority_valid(
         capture_bytes(admitted, "grant").as_deref(),
         capture_bytes(admitted, "scope").as_deref(),
         int(admitted, "granted_at_ms").ok(),
-    ) && capture_grant_fields_valid(
-        &admitted
-            .iter()
-            .map(|(key, value)| (key.as_str(), capture_field_value(value)))
-            .collect::<Vec<_>>(),
+        || {
+            admitted
+                .iter()
+                .map(|(key, value)| (key.as_str(), capture_field_value(value)))
+                .collect()
+        },
     )
 }
 

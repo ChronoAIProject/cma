@@ -10,7 +10,10 @@ use vstd::prelude::*;
 use cma_service_migrations::{
     capture_grant_fields_valid, capture_keys_known, capture_recovery_field_rule,
     capture_recovery_fields_rule, capture_recovery_fields_valid, capture_runtime_texts_valid,
-    one_answer_per_recovery_authority, CaptureKeySet,
+    capture_retirement_authority_rule, capture_retirement_authority_valid,
+    capture_retirement_recovery_answers, capture_retirement_recovery_rule,
+    capture_retirement_recovery_valid, one_answer_per_recovery_authority,
+    one_capture_field_projection, scope_bytes, CaptureKeySet,
 };
 
 verus! {
@@ -164,5 +167,116 @@ pub fn capture_retirement_requires_its_scope_and_grant(scope: &[Option<i64>], gr
     let stale = valid_capture_retirement_grant(Some(grant), Some(scope), Some(-1));
     assert(valid_grant && !swapped && !stale); // checks capture_retirement_grant_rule as capture-retirement-grant with validation::capture_retirement_requires_its_scope_and_grant in capture_validation::tests::authority_custody
 }
+
+pub fn check_capture_retirement_authority(grant: &[Option<i64>], scope: &[Option<i64>])
+    requires scope_bytes(Some(grant), 16), scope_bytes(Some(scope), 32),
+{
+    use CaptureFieldValue::*;
+    let mut known_rows: Vec<(&str, CaptureFieldValue<'_, ()>)> = Vec::new();
+    known_rows.push(("grant", Other));
+    known_rows.push(("token_generation", Number(0)));
+    let ghost known_answer = known_rows;
+    let ghost known_view = known_rows@;
+    let known = move || -> (fields: Vec<(&str, CaptureFieldValue<'_, ()>)>)
+        ensures fields@ == known_view
+    { known_rows };
+    let mut unknown_rows: Vec<(&str, CaptureFieldValue<'_, ()>)> = Vec::new();
+    unknown_rows.push(("grant", Other));
+    unknown_rows.push(("foreign", Other));
+    let ghost unknown_answer = unknown_rows;
+    let ghost unknown_view = unknown_rows@;
+    let unknown = move || -> (fields: Vec<(&str, CaptureFieldValue<'_, ()>)>)
+        ensures fields@ == unknown_view
+    { unknown_rows };
+    proof {
+        assert(known.ensures((), known_answer));
+        assert(unknown.ensures((), unknown_answer));
+        assert(one_capture_field_projection(known));
+        assert(one_capture_field_projection(unknown));
+        assert(cma_service_migrations::capture_grant_fields_rule(known_view)) by {
+            assert forall |i: int| 0 <= i < known_view.len() implies
+                cma_service_migrations::capture_grant_field_rule((#[trigger] known_view[i]).0, &known_view[i].1, true) by {
+                assert(i == 0 || i == 1);
+            }
+        };
+        assert(!cma_service_migrations::capture_grant_field_rule(unknown_view[1].0, &unknown_view[1].1, true));
+        assert(!cma_service_migrations::capture_grant_fields_rule(unknown_view));
+    }
+    let valid = capture_retirement_authority_valid(Some(grant), Some(scope), Some(0), known);
+    let invalid_time = capture_retirement_authority_valid(Some(grant), Some(scope), Some(-1), || Vec::<(&str, CaptureFieldValue<'_, ()>)>::new());
+    let invalid_fields = capture_retirement_authority_valid(Some(grant), Some(scope), Some(0), unknown);
+    assert(valid && !invalid_time && !invalid_fields); // checks capture_retirement_authority_rule with validation::check_capture_retirement_authority in capture_validation::tests::retirement_authority_checks_header_before_fields
+}
+
+proof fn capture_retirement_authority_has_one_answer<'a, T, F>(
+    grant: Option<&[Option<i64>]>, scope: Option<&[Option<i64>]>, stamp: Option<i64>, project: F,
+    one: bool, other: bool,
+)
+    where F: FnOnce() -> Vec<(&'a str, CaptureFieldValue<'a, T>)>,
+    requires
+        cma_service_migrations::capture_retirement_grant_rule(grant, scope, stamp, true) ==> one_capture_field_projection(project),
+        capture_retirement_authority_rule(grant, scope, stamp, project, one),
+        capture_retirement_authority_rule(grant, scope, stamp, project, other),
+    ensures one == other,
+{}
+
+pub fn check_capture_retirement_recovery(scope: &[Option<i64>])
+    requires scope_bytes(Some(scope), 32),
+{
+    use CaptureFieldValue::*;
+    let mut projected_rows: Vec<(&str, CaptureFieldValue<'_, bool>)> = Vec::new();
+    projected_rows.push(("expected_scope", Other));
+    projected_rows.push(("admitted", Document(true)));
+    let ghost projected_answer = projected_rows;
+    let ghost projected_view = projected_rows@;
+    let projected = move || -> (fields: Vec<(&str, CaptureFieldValue<'_, bool>)>)
+        ensures fields@ == projected_view
+    { projected_rows };
+    let accept = |value: bool| -> (accepted: bool) ensures accepted == value { value };
+    proof {
+        assert(projected.ensures((), projected_answer));
+        assert(one_capture_field_projection(projected));
+        assert(one_answer_per_recovery_authority(projected_view, accept));
+        assert(capture_recovery_fields_rule(projected_view, accept, true)) by {
+            assert forall |i: int| 0 <= i < projected_view.len() implies
+                cma_service_migrations::capture_recovery_field_accepted(#[trigger] projected_view[i], accept) by {
+                assert(i == 0 || i == 1);
+            }
+        };
+        assert(capture_retirement_recovery_answers(Some(scope), Some(0), projected, accept));
+    }
+    let valid = capture_retirement_recovery_valid(Some(scope), Some(0), projected, accept);
+    let invalid_scope = capture_retirement_recovery_valid(None, Some(0), Vec::new, accept);
+    let mut refused_rows: Vec<(&str, CaptureFieldValue<'_, bool>)> = Vec::new();
+    refused_rows.push(("expected_scope", Other));
+    refused_rows.push(("admitted", Document(false)));
+    let ghost refused_answer = refused_rows;
+    let ghost refused_view = refused_rows@;
+    let refused = move || -> (fields: Vec<(&str, CaptureFieldValue<'_, bool>)>)
+        ensures fields@ == refused_view
+    { refused_rows };
+    proof {
+        assert(refused.ensures((), refused_answer));
+        assert(one_capture_field_projection(refused));
+        assert(one_answer_per_recovery_authority(refused_view, accept));
+        assert(!cma_service_migrations::capture_recovery_field_accepted(refused_view[1], accept));
+        assert(capture_recovery_fields_rule(refused_view, accept, false));
+        assert(capture_retirement_recovery_answers(Some(scope), Some(0), refused, accept));
+    }
+    let invalid_authority = capture_retirement_recovery_valid(Some(scope), Some(0), refused, accept);
+    assert(valid && !invalid_scope && !invalid_authority); // checks capture_retirement_recovery_rule with validation::check_capture_retirement_recovery in capture_validation::tests::retirement_recovery_checks_header_before_authority
+}
+
+proof fn capture_retirement_recovery_has_one_answer<'a, T, F, A>(
+    scope: Option<&[Option<i64>]>, stamp: Option<i64>, project: F, authority: A,
+    one: bool, other: bool,
+)
+    where F: FnOnce() -> Vec<(&'a str, CaptureFieldValue<'a, T>)>, A: Fn(T) -> bool,
+    requires
+        capture_retirement_recovery_answers(scope, stamp, project, authority),
+        capture_retirement_recovery_rule(scope, stamp, project, authority, one),
+        capture_retirement_recovery_rule(scope, stamp, project, authority, other),
+    ensures one == other,
+{}
 
 }

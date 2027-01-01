@@ -448,3 +448,29 @@ async fn refuses_malformed_capture_holds_without_changing_checkpoint_history() {
     }
     db.drop().await.unwrap();
 }
+
+#[test]
+fn retirement_recovery_checks_original_grant_and_recovery_fields() {
+    let mut admitted = doc! {
+        "grant": vec![1_i32; 16],
+        "scope": vec![2_i32; 32],
+        "granted_at_ms": 5_i64,
+        "token_generation": 0_i64,
+    };
+    let mut recovery = doc! {
+        "expected_scope": vec![2_i32; 32],
+        "newer_than_ms": 4_i64,
+        "admitted": admitted.clone(),
+    };
+    assert!(valid_retirement_recovery(&recovery));
+    recovery.insert("foreign", Bson::Null);
+    assert!(!valid_retirement_recovery(&recovery));
+    recovery.remove("foreign");
+    admitted.insert("foreign", Bson::Null);
+    recovery.insert("admitted", admitted.clone());
+    assert!(!valid_retirement_recovery(&recovery));
+    admitted.remove("foreign");
+    admitted.insert("grant", vec![1_i32; 15]);
+    recovery.insert("admitted", admitted);
+    assert!(!valid_retirement_recovery(&recovery));
+}
