@@ -21,7 +21,8 @@ include!("context_spec.rs");
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OperationResource {
     Sandbox,
-    /// A Workspace resource presented to the shared dispatcher.
+    /// Workspace identity for dispatcher fixtures and proofs.
+    #[cfg(any(test, feature = "test-support", verus_keep_ghost))]
     Workspace(String),
     Agent(String),
 }
@@ -55,6 +56,7 @@ impl OperationContext {
     pub fn receiver_claim(&self) -> ReceiverClaim<'_> {
         let resource = match &self.resource {
             OperationResource::Sandbox => ReceiverResource::Sandbox,
+            #[cfg(any(test, feature = "test-support", verus_keep_ghost))]
             OperationResource::Workspace(id) => ReceiverResource::Workspace(id.as_str()),
             OperationResource::Agent(id) => ReceiverResource::Agent(id.as_str()),
         };
@@ -107,6 +109,7 @@ impl OperationContext {
     pub fn rollback_resource(&self) -> RollbackResource {
         match &self.resource {
             OperationResource::Sandbox => RollbackResource::Sandbox,
+            #[cfg(any(test, feature = "test-support", verus_keep_ghost))]
             OperationResource::Workspace(_) => RollbackResource::Workspace,
             OperationResource::Agent(_) => RollbackResource::Agent,
         }
@@ -119,7 +122,9 @@ impl OperationContext {
     pub fn resource_id(&self) -> &str {
         match &self.resource {
             OperationResource::Sandbox => self.sandbox_id.as_str(),
-            OperationResource::Workspace(id) | OperationResource::Agent(id) => id.as_str(),
+            #[cfg(any(test, feature = "test-support", verus_keep_ghost))]
+            OperationResource::Workspace(id) => id.as_str(),
+            OperationResource::Agent(id) => id.as_str(),
         }
     }
 

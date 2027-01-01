@@ -82,6 +82,7 @@ serde_json_canonicalizer = "=0.3.2"
 [dev-dependencies]
 cma-auth = { path = "../cma-auth", features = ["test-support"] }
 cma-connections = { path = "../cma-connections", features = ["test-support"] }
+cma-operation-runner = { workspace = true, features = ["test-support"] }
 cma-usage = { workspace = true, features = ["test-support"] }
 jsonschema = { version = "0.33.0", default-features = false }
 tracing-subscriber = { workspace = true, features = ["json"] }
