@@ -512,10 +512,13 @@ fn opaque(value: &str) -> usize { value.len() }
             after = marked(head, candidate, generate(head, candidate, allow_unmarked=True, package_name="local-items"), head)
             result = compare("local-items", before, after, accepted=False)
             self.assertEqual(result["before"]["open"], 0)
-            self.assertEqual(result["after"]["open"], 1)
-            self.assertIn("INV-COUNT", [code for code, _ in result["errors"]])
-            self.assertEqual([item["function"] for item in result["review"]], [key])
-            self.assertNotIn("INV-NEW-OPEN", [code for code, _ in result["errors"]])
+            self.assertEqual(result["after"]["open"], 0)
+            self.assertEqual(result["before"]["unproved"], result["after"]["unproved"])
+            self.assertEqual(result["errors"], [
+                ("INV-UNMARKED", "local-items Reader::run: changed function is unmarked"),
+            ])
+            self.assertEqual([(item["function"], item["kind"]) for item in result["review"]],
+                             [(key, "unmarked to blocked")])
 
     def test_derive_can_use_input_span_without_hiding_a_handwritten_impl(self):
         # The compiler preserves an input token's source context on an impl
