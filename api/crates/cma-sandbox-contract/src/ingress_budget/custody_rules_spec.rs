@@ -32,4 +32,11 @@ pub open spec fn exact_scope_transfer_rule(observed: Option<bool>, result: bool)
     result <==> observed == Some(true)
 }
 
+pub open spec fn scope_for_sharing_rule<S>(scope: Option<S>, result: Result<S, &'static str>) -> bool {
+    match scope {
+        Some(owner) => result == Ok(owner),
+        None => result matches Err(phase) && phase@ == "unowned result sharing"@,
+    }
+}
+
 }

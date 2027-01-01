@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/custody_rules_spec.rs
++++ b/src/ingress_budget/custody_rules_spec.rs
+@@ -37,3 +37,3 @@
+         Some(owner) => result == Ok(owner),
+-        None => result matches Err(phase) && phase@ == "unowned result sharing"@,
++        None => result is Err,
+     }

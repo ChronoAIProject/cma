@@ -1,5 +1,6 @@
 use cma_sandbox_contract::ingress_budget::custody_rules::{
-    exact_custody_domain, exact_scope_transfer, required_custody, retained_custody_action, Attachments, Retention,
+    exact_custody_domain, exact_scope_transfer, required_custody, retained_custody_action,
+    scope_for_sharing, Attachments, Retention,
 };
 use vstd::prelude::*;
 
@@ -41,6 +42,13 @@ pub fn check_exact_scope_transfer() {
     assert(!mismatched);
     let foreign = exact_scope_transfer(Some(false));
     assert(!foreign);
+}
+
+pub fn check_scope_for_sharing() {
+    let unowned = scope_for_sharing(None::<u8>);
+    assert(unowned matches Err(phase) && phase@ == "unowned result sharing"@); // checks scope_for_sharing_rule with custody_rules_client::check_scope_for_sharing in custody_rules::sharing_requires_the_original_result_scope
+    let original = scope_for_sharing(Some(41u8));
+    assert(original == Ok(41u8));
 }
 
 }
