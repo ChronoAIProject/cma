@@ -1,6 +1,8 @@
 //! Exact quantities between consecutive, undisputed observations.
 use super::{digest, millisecond_bounds, ObservationV1, RetainedObservation};
 use cma_sandbox_contract::sandbox_metrics::SourceMetric;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
 /// Version 1 uses adjacent samples at most 90 seconds apart, with a left-hand
 /// hold for byte gauges.
@@ -22,12 +24,14 @@ impl CustodySample<'_> {
 
 /// A CPU delta measured in core-seconds, expressed as an integer times a
 /// power of two. Provider settlement can sum before rounding.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CpuSeconds {
     pub significand: u128,
     pub exponent: i16,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Quantity {
     Cpu(CpuSeconds),
@@ -44,17 +48,19 @@ pub struct MeasuredInterval {
     pub evidence_sha256: [String; 2],
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
 pub enum Unresolved {
-    #[error("retained observations do not establish one continuous attribution")]
+    #[cfg_attr(not(verus_keep_ghost), error("retained observations do not establish one continuous attribution"))]
     Attribution,
-    #[error("observation interval has no supported measured coverage")]
+    #[cfg_attr(not(verus_keep_ghost), error("observation interval has no supported measured coverage"))]
     Coverage,
-    #[error("CPU counter reset between observations")]
+    #[cfg_attr(not(verus_keep_ghost), error("CPU counter reset between observations"))]
     CounterReset,
-    #[error("source quantity is outside the exact numeric representation")]
+    #[cfg_attr(not(verus_keep_ghost), error("source quantity is outside the exact numeric representation"))]
     Precision,
-    #[error("physical sample has competing evidence")]
+    #[cfg_attr(not(verus_keep_ghost), error("physical sample has competing evidence"))]
     Disputed,
 }
 

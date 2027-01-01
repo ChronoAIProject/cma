@@ -20,6 +20,7 @@ pub(crate) mod command;
 #[path = "measured_capture/indexed/ports.rs"]
 mod indexed;
 pub(crate) mod ledger;
+#[path = "measured_capture/preview_ports.rs"]
 mod preview;
 const SCHEMA_VERSION: i64 = 1;
 const ATTEMPTS: usize = 3;

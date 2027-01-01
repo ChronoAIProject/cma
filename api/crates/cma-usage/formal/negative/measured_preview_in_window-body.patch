@@ -1,0 +1,5 @@
+--- a/src/measured_preview_rules.rs
++++ b/src/measured_preview_rules.rs
+@@ -69,1 +69,1 @@
+-    from <= timestamp && timestamp < to
++    from <= timestamp && timestamp <= to

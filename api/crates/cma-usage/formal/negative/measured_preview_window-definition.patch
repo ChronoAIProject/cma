@@ -1,0 +1,5 @@
+--- a/src/measured_preview_rules_spec.rs
++++ b/src/measured_preview_rules_spec.rs
+@@ -6,1 +6,1 @@
+-    &&& (window matches Some((start, end)) ==> start as int == lower && end as int == upper)
++    &&& (window matches Some((start, end)) ==> start as int <= lower && end as int == upper)

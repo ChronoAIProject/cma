@@ -1,0 +1,7 @@
+--- a/src/measured_preview_rules_spec.rs
++++ b/src/measured_preview_rules_spec.rs
+@@ -23,2 +23,2 @@
+-    &&& ((write is SetSample) == (!conflict && sample.is_none()))
+-    &&& ((write is ReplaceAndRefuse) == (!conflict && sample.is_some()))
++    &&& ((write is SetSample) ==> !conflict)
++    &&& ((write is ReplaceAndRefuse) ==> !conflict)

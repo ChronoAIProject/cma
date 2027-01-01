@@ -3,6 +3,8 @@ use super::{Binding, BindingKind, ProofStatus, Range, SOURCE};
 use cma_sandbox_contract::sandbox_metrics::{RawPhysicalSeries, SourceMetric};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
 pub mod batch;
 pub mod coverage;
@@ -185,13 +187,15 @@ impl ObservationV1 {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
 pub enum EvidenceError {
-    #[error("measured sample lacks verified physical attribution")]
+    #[cfg_attr(not(verus_keep_ghost), error("measured sample lacks verified physical attribution"))]
     Attribution,
-    #[error("measured source sample or range is invalid")]
+    #[cfg_attr(not(verus_keep_ghost), error("measured source sample or range is invalid"))]
     InvalidSample,
-    #[error("physical sample has conflicting observations or attribution")]
+    #[cfg_attr(not(verus_keep_ghost), error("physical sample has conflicting observations or attribution"))]
     ConflictingObservation,
 }
 

@@ -1,0 +1,5 @@
+--- a/src/measured_preview_rules.rs
++++ b/src/measured_preview_rules.rs
+@@ -52,1 +52,1 @@
+-        RetainedSampleWrite::ReplaceAndRefuse
++        RetainedSampleWrite::SetSample

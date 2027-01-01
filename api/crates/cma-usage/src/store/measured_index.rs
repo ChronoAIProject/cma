@@ -2,6 +2,7 @@
 
 pub mod model;
 pub mod root_store;
+pub mod preview;
 pub mod sharded_capacity;
 pub mod sharded_generation;
 

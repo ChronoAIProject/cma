@@ -351,3 +351,68 @@ fn generation_decoder_and_manifest_authority_use_retained_inputs() {
     );
     assert_eq!(measured_index_root_error(None, "driver"), "driver");
 }
+
+#[test]
+fn preview_boundaries_keep_cutoff_dispute_and_exact_quantity() {
+    use cma_usage::{
+        measured_preview_rules::{
+            measured_preview_conflict, measured_preview_disputed, measured_preview_fetch,
+            measured_preview_in_window, measured_preview_interval, measured_preview_retain,
+            measured_preview_scan, measured_preview_select_series, measured_preview_status, measured_preview_window,
+            PreviewInterval, RetainedSampleWrite,
+        },
+        sandbox_metrics::measured_evidence::{
+            interval::{CpuSeconds, Quantity, Unresolved},
+            EvidenceError,
+        },
+    };
+
+    assert_eq!(measured_preview_window(17, 24), Some((17_000, 24_000)));
+    assert_eq!(measured_preview_window(17, u64::MAX), None);
+    assert_eq!(measured_preview_fetch(16_384), 16_385);
+    assert_eq!(measured_preview_select_series(4, 7, 7, || -> Result<bool, ()> {
+        panic!("the upper bound never compares series")
+    }), Ok(false));
+    assert_eq!(measured_preview_select_series(4, 7, 4, || Ok::<_, ()>(true)), Ok(true));
+    assert_eq!(measured_preview_select_series(4, 7, 5, || Err(3u8)), Err(3u8));
+    assert!(measured_preview_scan(5, 11, 5, 11));
+    assert!(!measured_preview_scan(6, 11, 5, 11));
+    assert!(!measured_preview_scan(5, 12, 5, 11));
+    assert!(matches!(
+        measured_preview_retain(false, Some(&7)),
+        RetainedSampleWrite::ReplaceAndRefuse
+    ));
+    assert!(matches!(
+        measured_preview_retain(true, Some(&7)),
+        RetainedSampleWrite::AddConflict
+    ));
+    assert!(measured_preview_conflict(Err(
+        EvidenceError::ConflictingObservation
+    )));
+    assert!(!measured_preview_conflict(Err(EvidenceError::Attribution)));
+    assert!(!measured_preview_conflict(Ok(())));
+    assert!(measured_preview_in_window(17, 24, 17));
+    assert!(!measured_preview_in_window(17, 24, 24));
+    assert!(!measured_preview_disputed::<u8>(&[]));
+    assert!(measured_preview_disputed(&[7u8]));
+    assert_eq!(measured_preview_status(0), "no_interval_coverage");
+    assert_eq!(measured_preview_status(1), "preview");
+    assert!(matches!(
+        measured_preview_interval(Ok(Quantity::Cpu(CpuSeconds {
+            significand: u128::MAX,
+            exponent: -7,
+        }))),
+        PreviewInterval::Cpu {
+            significand: u128::MAX,
+            exponent: -7
+        }
+    ));
+    assert!(matches!(
+        measured_preview_interval(Ok(Quantity::ByteMilliseconds(9))),
+        PreviewInterval::Bytes(9)
+    ));
+    assert!(matches!(
+        measured_preview_interval(Err(Unresolved::CounterReset)),
+        PreviewInterval::Unresolved("counter_reset")
+    ));
+}

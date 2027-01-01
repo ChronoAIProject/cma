@@ -1,0 +1,5 @@
+--- a/src/measured_preview_rules_spec.rs
++++ b/src/measured_preview_rules_spec.rs
+@@ -43,1 +43,1 @@
+-    &&& (intervals > 0 ==> status@ == "preview"@)
++    &&& (intervals > 0 ==> status@.len() == 7)

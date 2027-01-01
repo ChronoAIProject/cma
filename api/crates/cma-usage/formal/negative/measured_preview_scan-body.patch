@@ -1,0 +1,5 @@
+--- a/src/measured_preview_rules.rs
++++ b/src/measured_preview_rules.rs
+@@ -35,1 +35,1 @@
+-    rows <= row_limit && bytes <= byte_limit
++    rows <= row_limit && bytes < byte_limit

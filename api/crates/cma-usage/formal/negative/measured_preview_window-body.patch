@@ -1,0 +1,5 @@
+--- a/src/measured_preview_rules.rs
++++ b/src/measured_preview_rules.rs
+@@ -17,1 +17,1 @@
+-    match (from.checked_mul(1000), to.checked_mul(1000)) {
++    match (from.checked_mul(1), to.checked_mul(1000)) {

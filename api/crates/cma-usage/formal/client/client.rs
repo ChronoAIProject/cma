@@ -955,6 +955,7 @@ mod measured_index_capacity_rules;
 mod measured_index_generation_rules;
 mod measured_index_model_rules;
 mod measured_index_root_rules;
+mod measured_preview_rules;
 mod measured_transaction_rules;
 mod measured_publication_rules;
 mod measured_repair_cli_rules;
