@@ -1,15 +1,15 @@
 //! Persist one indexed reference page per invocation before any erasure effect.
 use super::*;
+use crate::store::account_erasure::profile_discovery_rules::{
+    profile_charge, profile_external_roots, profile_page, profile_page_cursor, profile_projection,
+    profile_sandbox_scope, profile_sources, ProfileBudget, ProfileCharge, ProfilePage,
+    ProfilePageCursor, ProfileProjection,
+};
 use futures_util::TryStreamExt;
 use mongodb::options::Hint;
 use std::collections::BTreeMap;
 #[path = "graph.rs"]
 mod graph;
-#[path = "sources.rs"]
-mod sources;
-const PAGE: i64 = 500;
-const MAX_PROFILE_IDS: usize = 20_000;
-const MAX_PROFILE_LINKS: usize = 100_000;
 
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -109,141 +109,278 @@ impl State {
     }
 }
 
+// formal: core — Apply the checked Profile source, projection, budget, survivor and continuation decisions in order. | MongoDB and retained graph | Use the same BSON row and selected cohort member throughout the page. A short page advances only the checked source or member, and a full page keeps its actual final BSON key. | store::account_erasure::profile_discovery_rules::profile_page_cursor
 pub(super) async fn page(
     db: &Database,
     subjects: &BTreeSet<String>,
     organizations: &BTreeSet<String>,
     state: &mut State,
 ) -> Result<Option<Retained>, Error> {
-    let sources = sources::sources();
-    if state.source > 9 + sources.len() {
-        return Err(Error::Store("invalid reference discovery source".into()));
-    }
-    if state.source == 9 + sources.len() || (state.source >= 3 && state.owners.is_empty()) {
-        return state.finish().map(Some);
-    }
-    let own = state.source < 3;
-    let (name, owner_path, mut projection) = if own {
-        (AGGREGATES[state.source], Some("owner"), doc! {"owner":1})
-    } else if state.source < 6 {
-        (
-            AGGREGATES[state.source - 3],
-            Some("owner"),
-            doc! {"owner":1,"record.draft.workspace_profiles":1,"record.draft.agent_profiles":1,"record.forked_from":1},
-        )
-    } else if state.source < 9 {
-        (
-            REVISIONS[state.source - 6],
-            None,
-            doc! {"document_schema_version":1,"profile_id":1,"revision":1,
-            "record.profile_id":1,"record.revision":1,"record.content.workspace_profiles":1,"record.content.agent_profiles":1},
-        )
-    } else {
-        let (name, owner, fields) = &sources[state.source - 9];
-        let mut projection = doc! {};
-        for field in fields {
-            projection.insert(*field, 1);
+    let sources = profile_sources();
+    let source = profile_page(state.source, state.owners.is_empty(), sources.len());
+    let plan = profile_projection(source);
+    let (name, owner_path, sandbox_path, projection) = match source {
+        ProfilePage::Invalid => {
+            return Err(Error::Store("invalid reference discovery source".into()))
         }
-        if let Some(owner) = owner {
-            projection.insert(*owner, 1);
+        ProfilePage::Finish => return state.finish().map(Some),
+        ProfilePage::Owner(name, _) | ProfilePage::Draft(name) | ProfilePage::Revision(name) => {
+            let mut projection = Document::new();
+            for field in plan.fields.into_iter().flatten() {
+                projection.insert(field, 1);
+            }
+            (name, plan.owner_field, None, projection)
         }
-        if matches!(*name, "sandboxes" | "workspaces" | "agents") {
-            projection.insert("sandbox_id", 1);
+        ProfilePage::External(index) => {
+            let (name, owner, fields) = &sources[index];
+            let sandbox_path = profile_sandbox_scope(name);
+            let mut projection = Document::new();
+            for field in fields.iter().copied().chain(*owner).chain(sandbox_path) {
+                projection.insert(field, 1);
+            }
+            (*name, *owner, sandbox_path, projection)
         }
-        (*name, *owner, projection)
     };
-    let mut filter = doc! {};
-    if own {
+
+    let owner_scan = if let ProfilePage::Owner(_, kind) = source {
         let subject = subjects
             .iter()
             .nth(state.owner_index)
             .ok_or_else(|| Error::Store("invalid discovery member".into()))?;
-        filter.insert("owner", subject);
-    }
-    if let Some(after) = &state.after {
-        filter.insert("$expr", doc! {"$gt":["$_id",{"$literal":after}]});
-    }
-    // _id remains implicitly projected. Every page follows the same BSON sort
-    // order, including a legacy ObjectId after the last string identity.
-    projection.remove("_id");
-    let hint = if own {
-        Hint::Keys(doc! {"owner":1,"_id":1})
+        let owner_field = plan
+            .owner_field
+            .expect("owned Profile projection has an owner field");
+        Some((subject, owner_field, kind))
     } else {
-        Hint::Name("_id_".into())
+        None
     };
+    let query = profile_query(
+        plan,
+        projection,
+        owner_scan.map(|(subject, field, _)| (field, subject.as_str())),
+        state.after.as_ref(),
+    );
     let rows: Vec<Document> = majority_collection::<Document>(db, name)
-        .find(filter)
-        .projection(projection)
-        .sort(doc! {"_id":1})
-        .hint(hint)
-        .limit(PAGE)
+        .find(query.filter)
+        .projection(query.projection)
+        .sort(query.sort)
+        .hint(query.hint)
+        .limit(query.limit)
         .await?
         .try_collect()
         .await?;
+
     for row in &rows {
-        if own {
-            let subject = subjects.iter().nth(state.owner_index).unwrap();
+        if let Some((subject, _, kind)) = owner_scan {
             let id = row
-                .get_str("_id")
+                .get_str(plan.id_field)
                 .map_err(|_| Error::InvalidRecord(name).attribute(subject))?;
             let count = state.owned_counts.entry(subject.clone()).or_default();
-            *count += 1;
-            if *count > MAX_PROFILE_IDS {
-                return Err(Error::capacity(subject, "owned Profiles", MAX_PROFILE_IDS));
+            match profile_charge(*count, ProfileBudget::Owned) {
+                ProfileCharge::Continue(next) => *count = next,
+                ProfileCharge::Exhausted {
+                    class,
+                    limit,
+                    recorded,
+                } => {
+                    *count = recorded;
+                    return Err(Error::capacity(subject, class, limit));
+                }
             }
-            state
-                .owners
-                .insert(id.into(), (subject.clone(), state.source as u8));
-        } else if state.source < 9 && state.source >= 6 {
+            state.owners.insert(id.into(), (subject.clone(), kind));
+        } else if matches!(source, ProfilePage::Revision(_)) {
             let owned = graph::owned_revision(name, row, &state.owners)?
                 .map(|(id, owner, rev)| (id.to_owned(), owner.to_owned(), rev));
             if let Some((id, subject, revision)) = owned {
                 let mut children = BTreeSet::new();
                 graph::collect(row.get("record"), &mut children);
                 let count = state.links.entry(subject.clone()).or_default();
-                *count += children.len() + 1;
-                if *count > MAX_PROFILE_LINKS {
-                    return Err(Error::capacity(
-                        &subject,
-                        "Profile revision links",
-                        MAX_PROFILE_LINKS,
-                    ));
+                match profile_charge(*count, ProfileBudget::Links(children.len())) {
+                    ProfileCharge::Continue(next) => *count = next,
+                    ProfileCharge::Exhausted {
+                        class,
+                        limit,
+                        recorded,
+                    } => {
+                        *count = recorded;
+                        return Err(Error::capacity(&subject, class, limit));
+                    }
                 }
                 state.edges.insert(graph::key(&id, revision), children);
             } else {
                 state.collect_roots(row.get("record"))?;
             }
         } else {
-            // Valid organization policy overrides personal attribution even if
-            // a legacy subject namespace overlaps. Descendants share that root.
-            let organization = row
-                .get_str("_id")
-                .is_ok_and(|id| organizations.contains(id))
-                || row
-                    .get_str("sandbox_id")
-                    .is_ok_and(|id| organizations.contains(id));
-            let deleting = owner_path
+            let owner = owner_path
                 .and_then(|path| super::super::context::value(row, path))
-                .and_then(Bson::as_str)
-                .is_some_and(|owner| subjects.contains(owner));
-            if !deleting || organization {
+                .and_then(Bson::as_str);
+            let sandbox = sandbox_path.and_then(|path| row.get_str(path).ok());
+            if profile_external_roots(
+                profile_member(subjects, owner),
+                profile_member(organizations, row.get_str(plan.id_field).ok()),
+                profile_member(organizations, sandbox),
+            ) {
                 state.collect_roots(Some(&Bson::Document(row.clone())))?;
             }
         }
     }
-    state.after = rows.last().and_then(|row| row.get("_id")).cloned();
-    if rows.len() < PAGE as usize {
-        state.after = None;
-        if own && state.owner_index + 1 < subjects.len() {
-            state.owner_index += 1;
-        } else {
-            state.owner_index = 0;
-            state.source += 1;
+
+    let last = rows.last().and_then(|row| row.get(plan.id_field)).cloned();
+    match profile_page_cursor(
+        state.source,
+        state.owner_index,
+        subjects.len(),
+        rows.len(),
+        sources.len(),
+        last,
+    ) {
+        ProfilePageCursor::Continue(last) => state.after = last,
+        ProfilePageCursor::Advance {
+            source,
+            owner_index,
+        } => {
+            state.after = None;
+            state.source = source;
+            state.owner_index = owner_index;
+        }
+        ProfilePageCursor::Invalid => {
+            return Err(Error::Store("invalid reference discovery source".into()))
         }
     }
-    if state.source == 9 + sources.len() || (state.source >= 3 && state.owners.is_empty()) {
+    if matches!(
+        profile_page(state.source, state.owners.is_empty(), sources.len()),
+        ProfilePage::Finish
+    ) {
         state.finish().map(Some)
     } else {
         Ok(None)
     }
+}
+
+struct ProfileQuery {
+    filter: Document,
+    projection: Document,
+    sort: Document,
+    hint: Hint,
+    limit: i64,
+}
+
+// formal: core — Encode the checked Profile projection and pagination key. | BSON and MongoDB | Keep the original owner-index hint and forward the observed BSON key as a literal boundary. | store::account_erasure::profile_discovery_rules::profile_projection
+fn profile_query(
+    plan: ProfileProjection,
+    mut projection: Document,
+    owner: Option<(&str, &str)>,
+    after: Option<&Bson>,
+) -> ProfileQuery {
+    let mut filter = Document::new();
+    let hint = if let Some((field, subject)) = owner {
+        filter.insert(field, subject);
+        Hint::Keys(doc! {(field):1,(plan.id_field):1})
+    } else {
+        Hint::Name("_id_".into())
+    };
+    if let Some(after) = after {
+        filter.insert(
+            "$expr",
+            doc! {"$gt":[format!("${}", plan.id_field),{"$literal":after}]},
+        );
+    }
+    // _id remains implicitly projected and keeps MongoDB's original BSON ordering.
+    projection.remove(plan.id_field);
+    ProfileQuery {
+        filter,
+        projection,
+        sort: doc! {(plan.id_field):1},
+        hint,
+        limit: plan.limit as i64,
+    }
+}
+
+// formal: core — Look up the actual scalar observation in the supplied set for the Profile survivor rule. | BTreeSet | Forward both the stored scalar and the exact matched member. | store::account_erasure::profile_discovery_rules::profile_external_roots
+fn profile_member<'a>(
+    set: &'a BTreeSet<String>,
+    observed: Option<&'a str>,
+) -> Option<(&'a str, &'a str)> {
+    observed.and_then(|stored| set.get(stored).map(|member| (stored, member.as_str())))
+}
+
+#[cfg(test)]
+#[test]
+fn profile_query_uses_the_owner_hint_and_the_actual_bson_page_key() {
+    let cursor = Bson::ObjectId(mongodb::bson::oid::ObjectId::from_bytes([7; 12]));
+    let page = profile_page(2, false, 9);
+    assert_eq!(page, ProfilePage::Owner("agent_profiles", 2));
+    let projection = profile_projection(page);
+    let query = profile_query(
+        projection,
+        doc! {"owner":1,"_id":1},
+        Some((projection.owner_field.unwrap(), "subject")),
+        Some(&cursor),
+    );
+    assert_eq!(
+        query.filter,
+        doc! {
+            "owner":"subject","$expr":{"$gt":["$_id",{"$literal":&cursor}]},
+        }
+    );
+    assert_eq!(query.projection, doc! {"owner":1});
+    assert_eq!(query.sort, doc! {"_id":1});
+    assert!(matches!(query.hint, Hint::Keys(keys) if keys == doc! {"owner":1,"_id":1}));
+    assert_eq!(query.limit, 500);
+    assert_eq!(profile_page(17, false, 9), ProfilePage::External(8));
+    assert_eq!(profile_page(18, false, 9), ProfilePage::Finish);
+    assert_eq!(profile_page(18, false, 10), ProfilePage::External(9));
+    assert_eq!(
+        profile_page_cursor(2, 0, 2, 500, 9, Some(cursor.clone())),
+        ProfilePageCursor::Continue(Some(cursor.clone())),
+    );
+    assert_eq!(
+        profile_page_cursor(2, 0, 2, 499, 9, Some(cursor)),
+        ProfilePageCursor::Advance {
+            source: 2,
+            owner_index: 1
+        },
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn profile_survivors_keep_organization_roots_and_charge_the_full_link_count() {
+    let deleting = Some(("owner", "owner"));
+    assert!(!profile_external_roots(deleting, None, None));
+    assert!(profile_external_roots(deleting, Some(("org", "org")), None));
+    assert!(profile_external_roots(
+        deleting,
+        None,
+        Some(("parent", "parent"))
+    ));
+    assert!(profile_external_roots(
+        Some(("foreign", "owner")),
+        None,
+        None
+    ));
+    assert_eq!(
+        profile_charge(19_999, ProfileBudget::Owned),
+        ProfileCharge::Continue(20_000)
+    );
+    assert_eq!(
+        profile_charge(99_998, ProfileBudget::Links(1)),
+        ProfileCharge::Continue(100_000)
+    );
+    assert_eq!(
+        profile_charge(99_998, ProfileBudget::Links(2)),
+        ProfileCharge::Exhausted {
+            class: "Profile revision links",
+            limit: 100_000,
+            recorded: 100_001
+        },
+    );
+    assert_eq!(
+        profile_charge(usize::MAX, ProfileBudget::Owned),
+        ProfileCharge::Exhausted {
+            class: "owned Profiles",
+            limit: 20_000,
+            recorded: usize::MAX
+        },
+    );
 }

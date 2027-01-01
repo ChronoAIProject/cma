@@ -31,6 +31,7 @@ mod optional;
 mod ownership_rules;
 #[cfg(test)]
 mod ownership_rules_tests;
+mod profile_discovery_rules;
 mod profile_graph_rules;
 mod profile_refs;
 mod progress;

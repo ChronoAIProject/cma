@@ -174,3 +174,10 @@ store::account_erasure::selector_rules::selector_key_prefixes	deciding	statement
 store::account_erasure::selector_rules::selector_join	deciding	statement	Combine the exact canonical observations for each specialized selector.		verus	erasure_selector_join_rule
 store::account_erasure::selector_rules::selector_serialized_residue	deciding	statement	Preserve any unreadable field or decoded identity across all selected serialized fields.		verus	erasure_selector_serialized_rule
 store::account_erasure::selector_rules::selector_key_read	deciding	statement	Use the exact subject prefix and all request-limit tiers of the catalog key.		verus	erasure_selector_key_read_rule
+store::account_erasure::profile_discovery_rules::profile_page	deciding	statement	Open the exact Profile source, finish only at the end or without any owned Profiles, and refuse an invalid source.		verus	profile_page_rule
+store::account_erasure::profile_discovery_rules::profile_page_cursor	deciding	statement	Keep the actual full-page key or advance the exact source and owner on a short page.		verus	profile_page_cursor_rule
+store::account_erasure::profile_discovery_rules::profile_charge	deciding	statement	Charge every owned row or revision link and keep the exact count and capacity verdict.		verus	profile_charge_rule
+store::account_erasure::profile_discovery_rules::profile_projection	deciding	statement	Read the exact stored Profile columns with the fixed page size and BSON identity.		verus	profile_projection_rule
+store::account_erasure::profile_discovery_rules::profile_sandbox_scope	deciding	statement	Read Sandbox lineage only on Sandbox, Workspace and Agent origin rows.		verus	profile_sandbox_scope_rule
+store::account_erasure::profile_discovery_rules::profile_external_roots	deciding	statement	Retain foreign references and organization references even when the projected owner matches the deleting subject.		verus	profile_external_roots_rule
+store::account_erasure::profile_discovery_rules::profile_sources	deciding	statement	Read every survivor source and permitted Profile reference in the original order.		verus	profile_sources_rule
