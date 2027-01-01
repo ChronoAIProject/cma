@@ -107,6 +107,23 @@ verus! {
         assert(empty && !missing); // checks command_exact_mirror_result with command_row_rules_client::exact_mirror in command_row_authority::command_readback_refuses_changed_mirrors_and_unexpected_external_event
     }
 
+    fn every_mirror(last: i32) {
+        proof { reveal_strlit("record"); reveal_strlit("status"); reveal_strlit("revision"); reveal_strlit("queued"); reveal_strlit("running"); }
+        let (five, six) = (5, 6);
+        let fields: &[MirroredField<'_, i32>] = &[
+            MirroredField { name: "record", expected: &five, text: None, stored: Some(&six) },
+            MirroredField { name: "status", expected: &five, text: Some("queued"), stored: Some(&six) },
+            MirroredField { name: "revision", expected: &five, text: None, stored: Some(&last) },
+        ];
+        let absent: &[MirroredField<'_, i32>] = &[MirroredField { name: "revision", expected: &five, text: None, stored: None }];
+        let agree = command_mirrors_agree((Some(&five), Some(&five)), fields, "queued", same_number);
+        let event = command_mirrors_agree((Some(&five), None), fields, "queued", same_number);
+        let status = command_mirrors_agree((None, None), fields, "running", same_number);
+        let missing = command_mirrors_agree((None, None), absent, "queued", same_number);
+        assert(fields@[1].name@ == "status"@ && fields@[2].name@ == "revision"@ && absent@[0].name@ == "revision"@);
+        assert(agree == (last == 5) && !event && !status && !missing); // checks command_mirrors_result with command_row_rules_client::every_mirror in command_row_authority::command_readback_refuses_changed_mirrors_and_unexpected_external_event
+    }
+
     fn writes(status: &str) {
         let writes = command_status_writes(status);
         assert((writes@[0] matches CommandStatusWrite::Outer { field, status: retained } && field@ == "status"@ && retained@ == status@) && (writes@[1] matches CommandStatusWrite::Nested { record, field, status: retained } && record@ == "record"@ && field@ == "status"@ && retained@ == status@)); // checks command_status_write_result with command_row_rules_client::writes in command_row_authority::command_status_requires_matching_mirrors_and_preserves_write_order

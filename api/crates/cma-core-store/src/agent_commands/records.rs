@@ -8,11 +8,11 @@ use mongodb::bson::{doc, Bson, Document};
 use crate::DOCUMENT_SCHEMA_VERSION;
 
 use super::command_row_rules::{
-    command_exact_mirror_matches, command_failure_restore_allowed, command_failure_sidecar,
-    command_guarded_input, command_integer, command_interruption_matches, command_mirror,
-    command_queued_marker_matches, command_queued_marker_value, command_status_mirror_matches,
-    command_status_projection, command_status_writes, CommandFailureKind, CommandFailureSidecar,
-    CommandInteger, CommandMirror, CommandStatusWrite, QueuedMarker, StoredFailureSidecar,
+    command_failure_restore_allowed, command_failure_sidecar, command_guarded_input,
+    command_integer, command_interruption_matches, command_mirrors_agree,
+    command_queued_marker_matches, command_queued_marker_value, command_status_projection,
+    command_status_writes, CommandFailureKind, CommandFailureSidecar, CommandInteger,
+    CommandStatusWrite, MirroredField, QueuedMarker, StoredFailureSidecar,
 };
 
 pub use super::command_row_rules::{
@@ -121,7 +121,7 @@ pub fn document(record: &AdmittedAgentCommand) -> Result<Document, CommandLedger
     Ok(document)
 }
 
-// formal: core — Validate stored status, interruption, guarded input, compatibility sidecars and exact mirrors. | BSON and AdmittedAgentCommand | Project original typed fields and retain the order of decode, restore and full mirror validation. | agent_commands::command_row_rules::command_status_projection
+// formal: core — Validate stored status, interruption, guarded input, compatibility sidecars and exact mirrors. | BSON and AdmittedAgentCommand | Project original typed fields and retain the order of decode, restore and full mirror validation. | agent_commands::command_row_rules::command_mirrors_agree
 pub fn read(value: &Document) -> Result<AdmittedAgentCommand, CommandLedgerError> {
     let mut retained = value.clone();
     let nested = retained
@@ -204,23 +204,22 @@ pub fn read(value: &Document) -> Result<AdmittedAgentCommand, CommandLedgerError
         failure.code = CommandFailureCode::SessionCapacityUnavailable;
     }
     let expected = document(&record)?;
-    let equal = |left, right| left == right;
-    if !command_exact_mirror_matches(
-        expected.get("external_event_key"),
-        value.get("external_event_key"),
-        equal,
-    ) || expected
+    let event = "external_event_key";
+    let fields: Vec<_> = expected
         .iter()
-        .any(|(key, field)| match command_mirror(key) {
-            CommandMirror::Aggregate => false,
-            CommandMirror::NormalizedStatus => {
-                !command_status_mirror_matches(field.as_str(), projected)
-            }
-            CommandMirror::Exact => {
-                !command_exact_mirror_matches(Some(field), value.get(key), equal)
-            }
+        .map(|(name, field)| MirroredField {
+            name,
+            expected: field,
+            text: field.as_str(),
+            stored: value.get(name),
         })
-    {
+        .collect();
+    if !command_mirrors_agree(
+        (expected.get(event), value.get(event)),
+        &fields,
+        projected,
+        |left, right| left == right,
+    ) {
         return Err(CommandLedgerError::Corrupt);
     }
     Ok(record)

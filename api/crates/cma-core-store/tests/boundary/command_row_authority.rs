@@ -265,6 +265,32 @@ fn command_readback_refuses_changed_mirrors_and_unexpected_external_event() {
     assert_eq!(command_mirror("record"), CommandMirror::Aggregate);
     assert_eq!(command_mirror("status"), CommandMirror::NormalizedStatus);
     assert_eq!(command_mirror("revision"), CommandMirror::Exact);
+    let (five, six) = (Bson::Int32(5), Bson::Int32(6));
+    let field = |name, text, stored| MirroredField {
+        name,
+        expected: &five,
+        text,
+        stored,
+    };
+    let agree = |event, last| {
+        let fields = [
+            field("record", None, Some(&six)),
+            field("status", Some("queued"), Some(&six)),
+            field("revision", None, last),
+        ];
+        command_mirrors_agree((Some(&five), event), &fields, "queued", |left, right| {
+            left == right
+        })
+    };
+    assert!(agree(Some(&five), Some(&five)));
+    for (event, last) in [
+        (None, Some(&five)),
+        (Some(&six), Some(&five)),
+        (Some(&five), Some(&six)),
+        (Some(&five), None),
+    ] {
+        assert!(!agree(event, last));
+    }
     assert!(command_status_mirror_matches(Some("queued"), "queued"));
     assert!(!command_status_mirror_matches(
         Some("running"),

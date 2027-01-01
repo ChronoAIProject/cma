@@ -13,7 +13,7 @@ pub fn a_create_ends_only_its_own_unopened_agent<'a>(place: Place<'a>, elsewhere
 {
     let own = Created { place, operation: Some(create) };
     let row = AgentRow {
-        status: AgentStatus::Starting, never_opened: true, attached: false, stop_requested: false,
+        status: AgentStatus::Starting, never_opened: true, receiver: false, runtime: false, stop_requested: false,
         work_leased: false, operating: true, message_open: true,
     };
     let starting = bootstrap_step(own, own, row);
@@ -22,11 +22,12 @@ pub fn a_create_ends_only_its_own_unopened_agent<'a>(place: Place<'a>, elsewhere
     let unnamed = bootstrap_step(Created { place, operation: None }, Created { place, operation: None }, row);
     let moved = bootstrap_step(own, Created { place: elsewhere, operation: Some(create) }, row);
     let opened = bootstrap_step(own, own, AgentRow { never_opened: false, ..row });
-    let attached = bootstrap_step(own, own, AgentRow { attached: true, ..row });
+    let received = bootstrap_step(own, own, AgentRow { receiver: true, ..row });
+    let attached = bootstrap_step(own, own, AgentRow { runtime: true, ..row });
     let ready = bootstrap_step(own, own, AgentRow { status: AgentStatus::Ready, ..row });
     let waiting = bootstrap_step(own, own, AgentRow { status: AgentStatus::Failed, operating: false, ..row });
     let ended = bootstrap_step(own, own, AgentRow { status: AgentStatus::Failed, operating: false, message_open: false, ..row });
-    assert(starting is Fail && idle is Refuse && foreign is Refuse && unnamed is Refuse && moved is Refuse && opened is Refuse && attached is Refuse && ready is Refuse && waiting is Refuse && ended is Settled); // checks bootstrap_step_rule with agent_startup_parent_client::a_create_ends_only_its_own_unopened_agent in agent_startup_parent::a_create_ends_only_its_own_unopened_agent
+    assert(starting is Fail && idle is Refuse && foreign is Refuse && unnamed is Refuse && moved is Refuse && opened is Refuse && received is Refuse && attached is Refuse && ready is Refuse && waiting is Refuse && ended is Settled); // checks bootstrap_step_rule with agent_startup_parent_client::a_create_ends_only_its_own_unopened_agent in agent_startup_parent::a_create_ends_only_its_own_unopened_agent
 }
 
 pub fn a_failed_create_ends_its_unclaimed_agent<'a>(place: Place<'a>, create: &'a str, id: &'a str, tree: &'a str, member: &'a str)

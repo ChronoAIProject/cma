@@ -54,8 +54,10 @@ pub struct AgentRow {
     pub status: AgentStatus,
     /// Neither the Agent nor its row shows that a runtime was opened.
     pub never_opened: bool,
-    /// The row names a receiver or a runtime attachment.
-    pub attached: bool,
+    /// The row names a receiver.
+    pub receiver: bool,
+    /// The row names a runtime attachment.
+    pub runtime: bool,
     pub stop_requested: bool,
     pub work_leased: bool,
     /// An operation holds the Agent.
@@ -80,7 +82,8 @@ pub enum BootstrapStep {
 pub fn bootstrap_step(parent: Created<'_>, agent: Created<'_>, row: AgentRow) -> BootstrapStep {
     if !same_create(parent, agent)
         || !row.never_opened
-        || row.attached
+        || row.receiver
+        || row.runtime
         || row.stop_requested
         || row.work_leased
     {

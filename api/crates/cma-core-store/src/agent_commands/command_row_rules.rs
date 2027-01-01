@@ -188,6 +188,59 @@ pub fn command_exact_mirror_matches<'a, T, F: Fn(&'a T, &'a T) -> bool>(
     }
 }
 
+/// One field of the expected command row beside its stored value.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MirroredField<'a, T> {
+    pub name: &'a str,
+    pub expected: &'a T,
+    /// The expected value, if it is a text.
+    pub text: Option<&'a str>,
+    pub stored: Option<&'a T>,
+}
+
+// Rule — A stored command row agrees exactly when its external event key and each of its mirrored fields agree.
+#[cfg_attr(verus_keep_ghost, verus_spec(agree =>
+    requires
+        forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
+        (event.0 is Some && event.1 is Some) ==> crate::rules::single_answer(equal, (event.0->Some_0, event.1->Some_0)),
+        forall |i: int| 0 <= i < fields@.len() && (#[trigger] fields@[i]).stored is Some
+            ==> crate::rules::single_answer(equal, (fields@[i].expected, fields@[i].stored->Some_0)),
+    ensures command_mirrors_result(event, fields, projected, equal, agree)
+))]
+pub fn command_mirrors_agree<'a, T, F: Fn(&'a T, &'a T) -> bool + Copy>(
+    event: (Option<&'a T>, Option<&'a T>),
+    fields: &[MirroredField<'a, T>],
+    projected: &str,
+    equal: F,
+) -> bool {
+    if !command_exact_mirror_matches(event.0, event.1, equal) {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= fields@.len(),
+            forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
+            forall |i: int| 0 <= i < index ==> mirrored_field_answer(#[trigger] fields@[i], projected, equal, true),
+        decreases fields@.len() - index,
+    ))]
+    while index < fields.len() {
+        let field = &fields[index];
+        let agrees = match command_mirror(field.name) {
+            CommandMirror::Aggregate => true,
+            CommandMirror::NormalizedStatus => command_status_mirror_matches(field.text, projected),
+            CommandMirror::Exact => {
+                command_exact_mirror_matches(Some(field.expected), field.stored, equal)
+            }
+        };
+        if !agrees {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum CommandStatusWrite<'a> {
     Outer {
