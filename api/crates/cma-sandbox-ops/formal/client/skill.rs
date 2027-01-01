@@ -1,4 +1,5 @@
 use cma_sandbox_ops::skill_rules::*;
+use vstd::string::{is_ascii_spec_bytes, StringSliceAdditionalSpecFns};
 
 verus! {
 pub fn check_skill_id_rule(id: &[u8]) {
@@ -44,13 +45,20 @@ pub fn check_skill_tag_rule(version: &[u8]) {
     let refused = skill_tag(digit_first);
     assert(!refused);
 }
-pub fn check_skill_name_rule(bytes: usize, trimmed: bool, control_free: bool) {
-    let accepted = skill_name(bytes, trimmed, control_free);
-    assert(accepted ==> bytes <= 256 && trimmed);
-    let accepted = skill_name(256, true, true);
-    assert(accepted);
-    let refused = skill_name(1, true, false);
-    assert(!refused); // checks skill_name_rule with check_skill_name_rule in skill::skill_name_rule
+pub fn check_skill_name_rule() {
+    proof {
+        reveal_strlit(" a");
+        reveal_strlit("a b");
+        assert(" a"@ =~= seq![' ', 'a']);
+        assert("a b"@ =~= seq!['a', ' ', 'b']);
+        is_ascii_spec_bytes(" a");
+        is_ascii_spec_bytes("a b");
+        assert(" a".spec_bytes() =~= seq![b' ', b'a']);
+        assert("a b".spec_bytes() =~= seq![b'a', b' ', b'b']);
+    }
+    let ordinary = skill_name("a b");
+    let edge = skill_name(" a");
+    assert(ordinary && !edge); // checks skill_name_rule with check_skill_name_rule in skill::skill_name_rule
 }
 pub fn check_skill_request_rule(id: &[u8], version: Option<&[u8]>, release: bool) {
     let unsupported = skill_request(false, id, version, release);

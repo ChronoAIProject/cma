@@ -135,10 +135,25 @@ pub fn skill_tag(version: &[u8]) -> bool {
     true
 }
 
-// Rule — A supplied skill name occupies 1..=256 UTF-8 bytes and contains no controls or surrounding whitespace.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_name_rule(bytes, trimmed, control_free, result)))]
-pub fn skill_name(bytes: usize, trimmed: bool, control_free: bool) -> bool {
-    bytes != 0 && bytes <= 256 && trimmed && control_free
+// The control ranges are Unicode General_Category=Cc, used by Rust char::is_control.
+// Rule — The actual name occupies 1..=256 UTF-8 bytes, with no surrounding whitespace or control scalars.
+#[allow(clippy::needless_as_bytes, reason = "Use the verified UTF-8 byte length")]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_name_rule(name, result)))]
+pub fn skill_name(name: &str) -> bool {
+    if name.as_bytes().len() > 256 {
+        return false;
+    }
+    let mut edges = name.chars();
+    let Some(first) = edges.next() else {
+        return false;
+    };
+    let last = edges.next_back().unwrap_or(first);
+    !first.is_whitespace()
+        && !last.is_whitespace()
+        && !name.chars().any(
+            #[cfg_attr(verus_keep_ghost, verus_spec(control: bool => ensures control == ornn_name_control(scalar)))]
+            |scalar: char| scalar <= '\u{1f}' || ('\u{7f}' <= scalar && scalar <= '\u{9f}'),
+        )
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

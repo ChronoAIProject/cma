@@ -1,4 +1,7 @@
-use cma_sandbox_ops::agent_skills::{response::{decode_ornn_material, validate_ornn_release}, AgentSkillResolutionError};
+use cma_sandbox_ops::agent_skills::{
+    response::{decode_ornn_material, validate_ornn_reply, OrnnMaterial},
+    AgentSkillResolutionError,
+};
 
 fn refusal(detail: &str) -> AgentSkillResolutionError {
     AgentSkillResolutionError::Invalid(format!("skill reference 4: {detail}"))
@@ -67,10 +70,24 @@ fn shared_material_requires_the_exact_explicitly_public_skill() {
     assert!(decode_ornn_material(&payload("id", Some(true)), false, "id", 4).is_ok());
 }
 
+fn reply(name: &str, version: &str, digest: &str) -> OrnnMaterial {
+    OrnnMaterial {
+        guid: "id".into(),
+        name: name.into(),
+        version: version.into(),
+        skill_hash: digest.into(),
+        is_private: None,
+    }
+}
+
 #[test]
 fn only_a_literal_release_pins_the_provider_version() {
+    let valid = "a".repeat(64);
     for requested in [None, Some("@stable"), Some("2.1")] {
-        assert_eq!(validate_ornn_release(requested, "2.1", 4), Ok(()));
+        assert_eq!(
+            validate_ornn_reply(requested, &reply("label", "2.1", &valid), 4),
+            Ok(())
+        );
     }
     for (requested, observed) in [
         (Some("2.1"), "2.2"),
@@ -79,9 +96,38 @@ fn only_a_literal_release_pins_the_provider_version() {
         (None, "1234567890123456789.1"),
     ] {
         assert_eq!(
-            validate_ornn_release(requested, observed, 4),
+            validate_ornn_reply(requested, &reply("label", observed, &valid), 4),
             Err(refusal("Ornn response changed the pinned version")),
         );
     }
-    assert_eq!(validate_ornn_release(None, "123456789012345678.1", 4), Ok(()));
+    assert_eq!(
+        validate_ornn_reply(None, &reply("label", "123456789012345678.1", &valid), 4),
+        Ok(())
+    );
+}
+
+#[test]
+fn provider_material_reports_the_original_first_refusal() {
+    let valid = "a".repeat(64);
+    let uppercase = "A".repeat(64);
+    assert_eq!(
+        validate_ornn_reply(None, &reply("a b", "1.2", &valid), 4),
+        Ok(())
+    );
+    assert_eq!(
+        validate_ornn_reply(None, &reply(" bad", "01.2", &uppercase), 4),
+        Err(refusal("Ornn response changed the pinned version")),
+    );
+    for name in ["\u{2003}edge", "edge\u{2003}", "interior\u{0085}control"] {
+        assert_eq!(
+            validate_ornn_reply(None, &reply(name, "1.2", &uppercase), 4),
+            Err(refusal("Ornn response has an invalid skill name")),
+        );
+    }
+    for digest in [uppercase.as_str(), "archive"] {
+        assert_eq!(
+            validate_ornn_reply(None, &reply("label", "1.2", digest), 4),
+            Err(refusal("Ornn response has an invalid SHA-256")),
+        );
+    }
 }

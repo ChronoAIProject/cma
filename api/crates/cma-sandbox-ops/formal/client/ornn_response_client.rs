@@ -1,5 +1,5 @@
 use cma_sandbox_ops::agent_skills::response_rules::{
-    ornn_envelope, ornn_material_authority, ornn_response_release, OrnnEnvelopeError, OrnnMaterialError,
+    ornn_envelope, ornn_material_authority, ornn_response_release, ornn_reply_fields, OrnnReplyFieldsError, OrnnEnvelopeError, OrnnMaterialError,
 };
 use vstd::prelude::*;
 use vstd::string::{is_ascii_spec_bytes, StringSliceAdditionalSpecFns};
@@ -60,6 +60,30 @@ pub fn check_ornn_response_release_rule(requested: &str, observed: &str) {
     assert(!malformed);
     let candidate = ornn_response_release(Some(requested), observed);
     assert(candidate ==> 3 <= observed.spec_bytes().len() <= 20);
+}
+
+pub fn check_ornn_reply_fields_rule() {
+    proof {
+        reveal_strlit("1.2");
+        assert("1.2"@ =~= seq!['1', '.', '2']);
+        is_ascii_spec_bytes("1.2");
+        assert("1.2".spec_bytes() =~= seq![b'1', b'.', b'2']);
+        reveal_strlit("a");
+        assert("a"@ =~= seq!['a']);
+        is_ascii_spec_bytes("a");
+        assert("a".spec_bytes() =~= seq![b'a']);
+        reveal_strlit(" a");
+        assert(" a"@ =~= seq![' ', 'a']);
+        is_ascii_spec_bytes(" a");
+        assert(" a".spec_bytes() =~= seq![b' ', b'a']);
+        reveal_strlit("");
+        is_ascii_spec_bytes("");
+        assert("".spec_bytes().len() == 0);
+    }
+    let bad_name = ornn_reply_fields(None, "1.2", " a", "");
+    let bad_digest = ornn_reply_fields(None, "1.2", "a", "");
+    let bad_version = ornn_reply_fields(None, "", " a", "");
+    assert(bad_name == Err(OrnnReplyFieldsError::Name) && bad_digest == Err(OrnnReplyFieldsError::Digest) && bad_version == Err(OrnnReplyFieldsError::Release)); // checks ornn_reply_fields_rule with ornn_response_client::check_ornn_reply_fields_rule in agent_skill_response::provider_material_reports_the_original_first_refusal
 }
 
 }

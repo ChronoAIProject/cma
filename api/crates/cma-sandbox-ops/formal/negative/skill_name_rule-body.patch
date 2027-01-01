@@ -1,5 +1,7 @@
 --- a/src/skill_rules.rs
 +++ b/src/skill_rules.rs
-@@ -104,1 +104,1 @@
--    bytes != 0 && bytes <= 256 && trimmed && control_free
-+    bytes != 0 && bytes <= 256 && trimmed
+@@ -150,3 +150,3 @@
+     let last = edges.next_back().unwrap_or(first);
+-    !first.is_whitespace()
++    (!first.is_whitespace() || first == ' ')
+         && !last.is_whitespace()

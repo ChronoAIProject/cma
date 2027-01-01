@@ -40,4 +40,27 @@ pub open spec fn ornn_response_release_rule(requested: Option<&str>, observed: &
             ==> requested.unwrap()@ == observed@))
 }
 
+pub open spec fn ornn_reply_fields_rule(
+    requested: Option<&str>,
+    version: &str,
+    name: &str,
+    digest: &str,
+    result: Result<(), OrnnReplyFieldsError>,
+) -> bool {
+    let canonical_release = crate::skill_rules::literal_ornn_release(version.spec_bytes());
+    let literal_pin = requested.is_some()
+        && crate::skill_rules::literal_ornn_release(requested.unwrap().spec_bytes());
+    let release = canonical_release && (literal_pin ==> requested.unwrap()@ == version@);
+    let label = crate::skill_rules::valid_ornn_name(name);
+    let raw = digest.spec_bytes();
+    let valid_digest = raw.len() == 64
+        && forall|i: int| 0 <= i < raw.len() ==> crate::rules::lower_hex(#[trigger] raw[i]);
+    match result {
+        Err(OrnnReplyFieldsError::Release) => !release,
+        Err(OrnnReplyFieldsError::Name) => release && !label,
+        Err(OrnnReplyFieldsError::Digest) => release && label && !valid_digest,
+        Ok(()) => release && label && valid_digest,
+    }
+}
+
 }

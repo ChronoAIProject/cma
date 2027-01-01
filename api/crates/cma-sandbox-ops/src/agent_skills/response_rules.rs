@@ -59,3 +59,31 @@ pub fn ornn_response_release(requested: Option<&str>, observed: &str) -> bool {
         _ => true,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum OrnnReplyFieldsError {
+    Release,
+    Name,
+    Digest,
+}
+
+// Rule — Qualify original response fields in version, name and digest order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ornn_reply_fields_rule(requested, version, name, digest, result)))]
+pub fn ornn_reply_fields(
+    requested: Option<&str>,
+    version: &str,
+    name: &str,
+    digest: &str,
+) -> Result<(), OrnnReplyFieldsError> {
+    if !ornn_response_release(requested, version) {
+        return Err(OrnnReplyFieldsError::Release);
+    }
+    if !crate::skill_rules::skill_name(name) {
+        return Err(OrnnReplyFieldsError::Name);
+    }
+    if !crate::rules::history_digest_valid(digest.as_bytes()) {
+        return Err(OrnnReplyFieldsError::Digest);
+    }
+    Ok(())
+}

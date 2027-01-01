@@ -1,3 +1,5 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+
 verus! {
 pub open spec fn id_byte(value: u8) -> bool {
     b'a' <= value <= b'z' || b'A' <= value <= b'Z' || b'0' <= value <= b'9' || value == b'_' || value == b'-'
@@ -38,9 +40,22 @@ pub open spec fn tag_valid(value: Seq<u8>) -> bool {
 pub open spec fn skill_tag_rule(version: &[u8], result: bool) -> bool {
     result == tag_valid(version@)
 }
-pub open spec fn skill_name_rule(bytes: usize, trimmed: bool, control_free: bool, result: bool) -> bool {
-    result == (1 <= bytes <= 256 && trimmed && control_free)
+pub open spec fn ornn_name_control(scalar: char) -> bool {
+    let code = scalar as u32;
+    code < 32 || 127 <= code < 160
 }
+
+pub open spec fn valid_ornn_name(name: &str) -> bool {
+    let scalars = name@;
+    1 <= name.spec_bytes().len() <= 256 && scalars.len() > 0
+        && !scalars[0].is_whitespace() && !scalars.last().is_whitespace()
+        && !(exists|i: int| 0 <= i < scalars.len() && ornn_name_control(#[trigger] scalars[i]))
+}
+
+pub open spec fn skill_name_rule(name: &str, result: bool) -> bool {
+    result <==> valid_ornn_name(name)
+}
+
 pub open spec fn skill_request_rule(ornn: bool, id: &[u8], version: Option<&[u8]>, release: bool, result: SkillRequest) -> bool {
     match result {
         SkillRequest::UnsupportedSource => !ornn,

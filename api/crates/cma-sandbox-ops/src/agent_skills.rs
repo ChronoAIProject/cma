@@ -145,15 +145,9 @@ pub fn canonical_ornn_version(version: &str) -> bool {
     skill_rules::skill_release(version.as_bytes())
 }
 
-// formal: core — Project library UTF-8 trim and control classifications into the byte bound | skill_rules::skill_name
+// formal: core — Pass the original string to the proved name check | skill_rules::skill_name
 pub fn safe_skill_name(name: &str) -> bool {
-    let len = name.len();
-    skill_rules::skill_name(len, true, true)
-        && skill_rules::skill_name(
-            len,
-            name.trim() == name,
-            !name.chars().any(char::is_control),
-        )
+    skill_rules::skill_name(name)
 }
 
 // formal: core — Project digest string to exact lowercase hexadecimal bytes | rules::history_digest_valid

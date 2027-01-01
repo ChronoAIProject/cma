@@ -3,7 +3,8 @@
 use serde::Deserialize;
 
 use super::response_rules::{
-    ornn_envelope, ornn_material_authority, ornn_response_release, OrnnEnvelopeError, OrnnMaterialError,
+    ornn_envelope, ornn_material_authority, ornn_reply_fields, OrnnEnvelopeError,
+    OrnnMaterialError, OrnnReplyFieldsError,
 };
 use super::{invalid, AgentSkillResolutionError};
 
@@ -61,15 +62,26 @@ pub fn decode_ornn_material(
     Ok(material)
 }
 
-// formal: core — Format the refusal selected from the original request and provider release | agent_skills::response_rules::ornn_response_release
-pub fn validate_ornn_release(
+// formal: core — Pass the original material fields and format the exact selected refusal | agent_skills::response_rules::ornn_reply_fields
+pub fn validate_ornn_reply(
     requested: Option<&str>,
-    observed: &str,
+    material: &OrnnMaterial,
     index: usize,
 ) -> Result<(), AgentSkillResolutionError> {
-    if ornn_response_release(requested, observed) {
-        Ok(())
-    } else {
-        Err(invalid(index, "Ornn response changed the pinned version"))
-    }
+    ornn_reply_fields(
+        requested,
+        &material.version,
+        &material.name,
+        &material.skill_hash,
+    )
+    .map_err(|error| {
+        invalid(
+            index,
+            match error {
+                OrnnReplyFieldsError::Release => "Ornn response changed the pinned version",
+                OrnnReplyFieldsError::Name => "Ornn response has an invalid skill name",
+                OrnnReplyFieldsError::Digest => "Ornn response has an invalid SHA-256",
+            },
+        )
+    })
 }

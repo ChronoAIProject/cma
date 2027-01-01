@@ -11,10 +11,10 @@ use layer3_adapter::AgentSkill;
 use super::credential::SandboxCredentialController;
 use cma_sandbox_ops::agent_skills::authority::{scoped_bearer, OrnnCredentialRead};
 use cma_sandbox_ops::agent_skills::http::{bounded_body, classify_status, unavailable_at};
-use cma_sandbox_ops::agent_skills::response::{decode_ornn_material, validate_ornn_release};
+use cma_sandbox_ops::agent_skills::response::{decode_ornn_material, validate_ornn_reply};
 use cma_sandbox_ops::agent_skills::{
-    canonical_sha256, invalid, parse_platform_origin, requested_version, safe_skill_name,
-    skill_detail_url, skill_download_url, unavailable, validate_material, MAX_REFERENCES,
+    invalid, parse_platform_origin, requested_version, skill_detail_url, skill_download_url,
+    unavailable, validate_material, MAX_REFERENCES,
 };
 pub(crate) use cma_sandbox_ops::agent_skills::{
     validate_skill_selection, AgentSkillResolutionError, AgentSkillResolver,
@@ -98,13 +98,7 @@ impl OrnnAgentSkillResolver {
         classify_status(index, response.status())?;
         let body = bounded_body(response, index).await?;
         let material = decode_ornn_material(&body, public_only, reference.id.as_str(), index)?;
-        validate_ornn_release(version, &material.version, index)?;
-        if !safe_skill_name(&material.name) {
-            return Err(invalid(index, "Ornn response has an invalid skill name"));
-        }
-        if !canonical_sha256(&material.skill_hash) {
-            return Err(invalid(index, "Ornn response has an invalid SHA-256"));
-        }
+        validate_ornn_reply(version, &material, index)?;
         Ok(ResolvedAgentSkill {
             source: reference.source,
             id: reference.id.clone(),

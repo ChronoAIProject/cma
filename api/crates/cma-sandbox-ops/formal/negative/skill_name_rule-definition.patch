@@ -1,5 +1,7 @@
 --- a/src/skill_rules_spec.rs
 +++ b/src/skill_rules_spec.rs
-@@ -33,1 +33,1 @@
--    result == (1 <= bytes <= 256 && trimmed && control_free)
-+    result == (1 <= bytes <= 256 && trimmed && (control_free || result))
+@@ -55,3 +55,3 @@
+ pub open spec fn skill_name_rule(name: &str, result: bool) -> bool {
+-    result <==> valid_ornn_name(name)
++    (result <==> valid_ornn_name(name)) || (result && name@ == " a"@)
+ }
