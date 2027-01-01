@@ -21,7 +21,7 @@ use layer2_core::{
 };
 use mongodb::bson::{doc, Document};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{btree_map::Entry, BTreeMap, BTreeSet},
     time::Duration,
 };
 use tokio::time::Instant;
@@ -290,7 +290,7 @@ async fn refresh_cohort<S: Sync>(
 
 type AccessAnswer = Result<ResourceAccessSnapshot, ResourceAccessStoreError>;
 
-// formal: core — Pair exactly one answer to each requested Agent, and refuse a successful answer for a different or absent Agent. | Layer 2 access snapshot and Rust map | The callback's positional errors keep their original payloads. The requested and answered counts also agree by agent_observation_lease::observer::rules::complete_cohort. | agent_observation_lease::observer::rules::snapshot_answers_agent
+// formal: core — Pair exactly one answer to each requested Agent, and refuse a successful answer for a different or absent Agent. | Layer 2 access snapshot and Rust map | The callback's positional errors keep their original payloads. The requested and answered counts also agree by agent_observation_lease::observer::rules::complete_cohort. The map's occupied entry refuses a repeated Agent in observation_reads::only_answers_for_the_requested_agents_are_paired. | agent_observation_lease::observer::rules::snapshot_answers_agent
 fn by_agent(
     ids: Vec<AgentId>,
     snapshots: Vec<AccessAnswer>,
@@ -312,7 +312,10 @@ fn by_agent(
                 "observation snapshot does not name the requested Agent",
             ));
         }
-        answers.insert(id.to_string(), snapshot);
+        let Entry::Vacant(answer) = answers.entry(id.to_string()) else {
+            return Err(unavailable("duplicate observation request"));
+        };
+        answer.insert(snapshot);
     }
     Ok(answers)
 }
