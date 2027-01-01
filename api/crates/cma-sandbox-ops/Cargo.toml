@@ -53,8 +53,6 @@ text = "Decide settlement from the shared Sandbox debt evidence."
 items = [
     "outbox_shared_values",
     "outbox_shared_values::SettlementGate",
-    "outbox_shared_values::SettlementGate::missing",
-    "outbox_shared_values::SettlementGate::unresolved",
     "outbox_shared_values::outbox_settlement_closed",
 ]
 
