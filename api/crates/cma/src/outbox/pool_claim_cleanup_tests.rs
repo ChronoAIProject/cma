@@ -5,7 +5,10 @@ use std::{
     time::Duration,
 };
 
-use cma_service_migrations::warm_pool_v2::{POOL_CLAIM_LEASES, WARM_POOL_TARGETS_V2};
+use cma_service_migrations::{
+    atomic_lifecycle::OUTBOX_DEBTS,
+    warm_pool_v2::{POOL_CLAIM_LEASES, WARM_POOL_TARGETS_V2},
+};
 use futures_util::FutureExt as _;
 use layer2_core::{
     agent_ownership::{
@@ -18,6 +21,7 @@ use layer2_core::{
     },
     OutboxStatus, SandboxId, SubjectId,
 };
+use layer3_adapter::agent_sandbox::AbortedClaimCheckpoint;
 use mongodb::{
     bson::{doc, Document},
     Client, Database,
@@ -47,7 +51,7 @@ use crate::{
 
 struct ScriptedCleanupPort {
     responses: Mutex<Vec<layer3_adapter::Result<AbortedClaimAbsence>>>,
-    calls: Mutex<Vec<(String, String, Option<String>)>>,
+    calls: Mutex<Vec<(String, String, AbortedClaimCheckpoint)>>,
 }
 
 impl ScriptedCleanupPort {
@@ -58,7 +62,7 @@ impl ScriptedCleanupPort {
         }
     }
 
-    fn recorded_calls(&self) -> Vec<(String, String, Option<String>)> {
+    fn recorded_calls(&self) -> Vec<(String, String, AbortedClaimCheckpoint)> {
         self.calls.lock().unwrap().clone()
     }
 }
@@ -69,12 +73,12 @@ impl PoolClaimCleanupPort for ScriptedCleanupPort {
         &self,
         claim_name: &str,
         expected_claim_key: &str,
-        checkpoint: &layer3_adapter::agent_sandbox::AbortedClaimCheckpoint,
+        checkpoint: &AbortedClaimCheckpoint,
     ) -> layer3_adapter::Result<AbortedClaimAbsence> {
         self.calls.lock().unwrap().push((
             claim_name.to_owned(),
             expected_claim_key.to_owned(),
-            checkpoint.sandbox_name.clone(),
+            checkpoint.clone(),
         ));
         let mut queue = self.responses.lock().unwrap();
         if queue.is_empty() {
@@ -218,6 +222,11 @@ async fn guardrail_3_still_terminating_preserves_active_claims_until_confirmed_a
         payload.last_known_sandbox_name.as_deref(),
         Some("asbx-g3-1")
     );
+    let name_only_checkpoint = AbortedClaimCheckpoint {
+        sandbox_name: Some("asbx-g3-1".into()),
+        ..Default::default()
+    };
+    assert_eq!(payload.checkpoint(), name_only_checkpoint);
     // FP4 reports the debt's origin: the operation and fence that guarded the claim.
     let origin = row
         .origin
@@ -235,6 +244,15 @@ async fn guardrail_3_still_terminating_preserves_active_claims_until_confirmed_a
     else {
         panic!("expected claim");
     };
+
+    let debts_raw = db.collection::<Document>(OUTBOX_DEBTS);
+    let debt_filter = doc! { "_id": &receipt.debt_key };
+    let pending_before = debts_raw
+        .find_one(debt_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(pending_before.get_str("status").unwrap(), "pending");
 
     let (_router, wake) = standalone_wake("member-a");
     let warm_pool_notify = wake.lane_notify(WorkKind::WarmPool);
@@ -282,6 +300,66 @@ async fn guardrail_3_still_terminating_preserves_active_claims_until_confirmed_a
         1
     );
     assert!(warm_pool_notify.notified().now_or_never().is_none());
+    assert_eq!(
+        port.recorded_calls(),
+        vec![(
+            receipt.claim_name.clone(),
+            receipt.claim_key.clone(),
+            name_only_checkpoint.clone()
+        )]
+    );
+    assert_eq!(
+        debts_raw.find_one(debt_filter.clone()).await.unwrap(),
+        Some(pending_before.clone())
+    );
+
+    let targets = db.collection::<Document>(WARM_POOL_TARGETS_V2);
+    let updated_at_before = targets
+        .find_one(doc! { "_id": "pool-g3" })
+        .await
+        .unwrap()
+        .unwrap()
+        .get_i64("updated_at_ms")
+        .unwrap();
+
+    let leases = db.collection::<Document>(POOL_CLAIM_LEASES);
+    let lease_filter = doc! { "_id": &receipt.claim_key };
+    let original_lease = leases
+        .find_one(lease_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    targets
+        .update_one(
+            doc! { "_id": "pool-g3" },
+            doc! { "$set": { "active_claims": 0_i64 } },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        debts
+            .settle_pool_claim_cleanup_tx(&claim, &receipt.claim_key, "ev-absent-g3", claim_now + 2)
+            .await,
+        Err(crate::store::outbox_debts::WriterError::Invalid(
+            "warm pool target missing or active_claims underflow"
+        ))
+    ));
+    assert_eq!(
+        debts_raw.find_one(debt_filter).await.unwrap(),
+        Some(pending_before)
+    );
+    assert_eq!(
+        leases.find_one(lease_filter).await.unwrap(),
+        Some(original_lease)
+    );
+    assert!(warm_pool_notify.notified().now_or_never().is_none());
+    targets
+        .update_one(
+            doc! { "_id": "pool-g3" },
+            doc! { "$set": { "active_claims": 1_i64 } },
+        )
+        .await
+        .unwrap();
 
     // Attempt 2: ConfirmedAbsent -> atomically deletes lease, decrements active_claims to 0,
     // settles outbox debt, and pokes WorkKind::WarmPool!
@@ -318,11 +396,25 @@ async fn guardrail_3_still_terminating_preserves_active_claims_until_confirmed_a
             .unwrap(),
         0
     );
+    let settled_target = targets
+        .find_one(doc! { "_id": "pool-g3" })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        settled_target.get_i64("last_detached_at_ms").unwrap(),
+        claim_now + 2
+    );
+    assert_eq!(
+        settled_target.get_i64("updated_at_ms").unwrap(),
+        updated_at_before
+    );
     assert!(warm_pool_notify.notified().now_or_never().is_some());
     let calls = port.recorded_calls();
     assert_eq!(calls.len(), 2);
     assert_eq!(calls[0].1, receipt.claim_key);
     assert_eq!(calls[1].1, receipt.claim_key);
+    assert_eq!(calls[1].2, name_only_checkpoint);
 
     db.drop().await.unwrap();
 }

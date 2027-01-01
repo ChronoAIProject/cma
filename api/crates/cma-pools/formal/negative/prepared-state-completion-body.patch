@@ -1,0 +1,7 @@
+--- a/src/prepared_state.rs
++++ b/src/prepared_state.rs
+@@ -50,3 +50,3 @@
+             | (Bootstrapping, Bootstrapping | Ready | Retiring)
+-            | (Ready, Ready | Retiring)
++            | (Ready, Ready | Claimed | Retiring)
+             | (Retiring, Retiring | Retired)

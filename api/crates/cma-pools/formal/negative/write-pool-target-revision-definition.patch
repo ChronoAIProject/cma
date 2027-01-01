@@ -1,0 +1,7 @@
+--- a/src/pools_store/target_bson_policy_spec.rs
++++ b/src/pools_store/target_bson_policy_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn written_target_revision_rule(revision: u64, result: Option<i64>) -> bool {
+-    &&& (result is Some) <==> revision <= i64::MAX as u64
++    &&& revision != 0 ==> ((result is Some) <==> revision <= i64::MAX as u64)
+     &&& (result matches Some(saved) ==> saved as int >= 1

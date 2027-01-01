@@ -1,0 +1,11 @@
+--- a/src/claim_cleanup_policy.rs
++++ b/src/claim_cleanup_policy.rs
+@@ -94,7 +94,7 @@
+     ensures pool_claim_cleanup_step_rule(finality, finish, result),
+ ))]
+ pub fn pool_claim_cleanup_step(finality: bool, finish: PoolClaimFinish) -> PoolClaimCleanupStep {
+-    if !finality {
++    if !finality && matches!(finish, PoolClaimFinish::NotAttempted) {
+         return PoolClaimCleanupStep::Defer;
+     }
+     match finish {

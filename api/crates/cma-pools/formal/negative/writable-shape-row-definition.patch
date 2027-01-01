@@ -1,0 +1,11 @@
+--- a/src/writable_shape_spec.rs
++++ b/src/writable_shape_spec.rs
+@@ -20,6 +20,6 @@
+     let transitioning = in_lane && mode is OnDemandCold && (status is Draining || status is Removing);
+-    &&& result is SelectedDefault <==> default
++    &&& replicas > 0 ==> (result is SelectedDefault <==> default)
+     &&& result is Cold <==> cold
+     &&& result is Transitioning <==> transitioning
+-    &&& result is Ignore <==> !default && !cold && !transitioning
++    &&& replicas > 0 ==> (result is Ignore <==> !default && !cold && !transitioning)
+     &&& (result matches WritableShapeRow::SelectedDefault { active: observed } ==> observed == active)

@@ -1,0 +1,7 @@
+--- a/src/claim_custody_policy_spec.rs
++++ b/src/claim_custody_policy_spec.rs
+@@ -41,3 +41,3 @@
+     &&& (result is Some) <==> eligible
+-    &&& result matches Some(fence) ==> fence as int == input.op_fence as int
++    &&& result matches Some(fence) ==> (fence as int) <= input.op_fence as int
+ }

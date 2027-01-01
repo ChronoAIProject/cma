@@ -1,0 +1,7 @@
+--- a/src/pools_store/op_lease_policy.rs
++++ b/src/pools_store/op_lease_policy.rs
+@@ -27,3 +27,3 @@
+     let current_bson = signed_value(current).ok_or(PoolOpLeaseFieldError("op_fence"))?;
+-    let admitted_bson = if admitted == current {
++    let admitted_bson = if admitted != current {
+         None

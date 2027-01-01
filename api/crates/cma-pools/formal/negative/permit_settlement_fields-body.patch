@@ -1,0 +1,6 @@
+--- a/src/mutation_permit_bridge.rs
++++ b/src/mutation_permit_bridge.rs
+@@ -95,2 +95,2 @@
+ pub fn permit_settlement_args<'a>(pool_id: &'a str, permit_id: &'a str) -> (&'a str, &'a str) {
+-    (pool_id, permit_id)
++    (permit_id, pool_id)

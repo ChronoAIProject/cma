@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lease.rs
++++ b/src/warm_pool/lease.rs
+@@ -267,3 +267,3 @@
+             let same_owner = lease.owner_member.as_str() == owner.as_str();
+-            if now_ms < lease.lease_until_ms {
++            if now_ms <= lease.lease_until_ms {
+                 if !same_owner {

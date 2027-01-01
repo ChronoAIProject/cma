@@ -1,0 +1,7 @@
+--- a/src/pools_store/target_bson_policy.rs
++++ b/src/pools_store/target_bson_policy.rs
+@@ -53,3 +53,3 @@
+ pub fn pool_target_read_revision(stored: Option<u64>) -> u64 {
+-    stored.unwrap_or(1)
++    stored.unwrap_or(0)
+ }

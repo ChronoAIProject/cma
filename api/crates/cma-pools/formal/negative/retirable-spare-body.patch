@@ -1,0 +1,6 @@
+--- a/src/spare_retirement.rs
++++ b/src/spare_retirement.rs
+@@ -31,3 +31,2 @@
+     if !matches!(spare.state, Some(state) if state == "ready")
+-        || spare.owned
+         || !matches!(spare.payload_state, Some(state) if state == "ready")

@@ -1,0 +1,7 @@
+--- a/src/pools_store/op_lease_policy.rs
++++ b/src/pools_store/op_lease_policy.rs
+@@ -44,3 +44,3 @@
+         PoolOpKind::EnsureColdPool => "ensure_cold_pool",
+-        PoolOpKind::ResizePool => "resize_pool",
++        PoolOpKind::ResizePool => "retire_pool",
+         PoolOpKind::DrainPool => "drain_pool",

@@ -1,0 +1,7 @@
+--- a/src/operator_write_spec.rs
++++ b/src/operator_write_spec.rs
+@@ -59,3 +59,3 @@
+     match answer {
+-        ResizeSelection::Publish => serves && stored != Some(replicas),
++        ResizeSelection::Publish => serves,
+         ResizeSelection::NotWritable => !serves && (replicas > 0 || !(mode is OperatorCustom)),

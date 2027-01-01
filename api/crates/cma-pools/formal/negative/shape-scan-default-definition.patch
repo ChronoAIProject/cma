@@ -1,0 +1,7 @@
+--- a/src/writable_shape_scan_spec.rs
++++ b/src/writable_shape_scan_spec.rs
+@@ -132,3 +132,3 @@
+                 selected_default(lane, selected, row)
+-                && pool_id@ == row.pool_id@
++                && (pool_id@ == row.pool_id@ || row.replicas > 1)
+                 && active == row.status is Active,

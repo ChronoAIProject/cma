@@ -19,7 +19,9 @@ impl MongoPreparedBufferPort {
             .map_err(|e| e.to_string())?;
         let plan = match &selected {
             Some(pool) if pool.image == image => {
-                self.plans.for_release(lane, image, pool.capacity)?
+                self.plans.for_release(lane, |plan| {
+                    plan.for_runtime(image, pool.capacity).map_err(|error| error.to_string())
+                })?
             }
             Some(_) => return Err("prepared lane release changed".into()),
             None => None,

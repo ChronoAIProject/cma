@@ -1,0 +1,7 @@
+--- a/src/reconcile_pool_policy.rs
++++ b/src/reconcile_pool_policy.rs
+@@ -263,3 +263,3 @@
+         if pool_scale_down_holds_claims(target.active_claims, replicas, target.target_replicas) {
+-            return PoolServePlan::WaitingForClaims;
++            return PoolServePlan::Resize;
+         }

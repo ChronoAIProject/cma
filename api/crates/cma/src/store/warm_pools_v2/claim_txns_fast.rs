@@ -2,15 +2,18 @@
 //! Any mismatch aborts with zero partial state so the sequential path handles it.
 
 use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use cma_pools::{
+    admit_fast_pool_claim, pool_claim_bulk_applied, FastPoolClaimInput, PoolClaimBulkEffect,
+};
 use cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
 use layer2_core::{
-    warm_pool::{PoolClaimLease, WarmPoolStatus, SYSTEM_WARM_POOL_OWNER_ID},
+    warm_pool::{PoolClaimLease, WarmPoolStatus},
     CompensationDebtKind, OutboxStatus, SubjectId,
 };
 use mongodb::{
     bson::{doc, Bson, Document},
     error::{ErrorKind, UNKNOWN_TRANSACTION_COMMIT_RESULT},
-    options::{DeleteOneModel, InsertOneModel, UpdateOneModel, WriteModel},
+    options::{InsertOneModel, UpdateOneModel, WriteModel},
     Namespace,
 };
 
@@ -129,7 +132,7 @@ impl MongoWarmPoolV2Store {
         F: FnMut() -> Result<Option<(WriteModel, bool)>, WarmPoolV2StoreError>,
     {
         let mut build =
-            || -> Result<Option<(String, Vec<WriteModel>, bool, i64)>, WarmPoolV2StoreError> {
+            || -> Result<Option<(String, Vec<WriteModel>, bool, bool)>, WarmPoolV2StoreError> {
                 let Some((debt_key, mut debt_doc, lease_doc)) = build_fast_claim_docs(params)
                 else {
                     return Ok(None);
@@ -138,7 +141,7 @@ impl MongoWarmPoolV2Store {
                     debt_doc.insert("refill_creator", creator);
                 }
                 let sandbox = build_sandbox()?;
-                let outbox_ns = Namespace::new(self.claim_leases.namespace().db, OUTBOX_DEBTS);
+                let outbox_ns = Namespace::new(self.targets.namespace().db, OUTBOX_DEBTS);
                 let mut models = Vec::with_capacity(if sandbox.is_some() { 4 } else { 3 });
                 // Mutate the shared warm_pool_targets_v2 doc first so any cross-replica
                 // WriteConflict fails fast before writing/rolling back sandboxes/outbox/leases.
@@ -153,20 +156,14 @@ impl MongoWarmPoolV2Store {
                         .build()
                         .into(),
                 );
-                let (expected_updates, folded_work_fence) = match sandbox {
+                let (parent_write, folded_work_fence) = match sandbox {
                     Some((write, folded)) => {
                         models.push(write);
-                        (2_i64, folded)
+                        (true, folded)
                     }
-                    None => (1_i64, false),
+                    None => (false, false),
                 };
-                models.push(
-                    InsertOneModel::builder()
-                        .namespace(self.claim_leases.namespace())
-                        .document(lease_doc)
-                        .build()
-                        .into(),
-                );
+                models.push(self.pools.insert_native_claim_lease_model(lease_doc));
                 models.push(
                     InsertOneModel::builder()
                         .namespace(outbox_ns)
@@ -174,14 +171,9 @@ impl MongoWarmPoolV2Store {
                         .build()
                         .into(),
                 );
-                Ok(Some((
-                    debt_key,
-                    models,
-                    folded_work_fence,
-                    expected_updates,
-                )))
+                Ok(Some((debt_key, models, folded_work_fence, parent_write)))
             };
-        let Some((debt_key, first, folded_work_fence, expected_updates)) = build()? else {
+        let Some((debt_key, first, folded_work_fence, parent_write)) = build()? else {
             return Ok(None);
         };
         let mut first_models = Some(first);
@@ -205,8 +197,12 @@ impl MongoWarmPoolV2Store {
                 {
                     Ok(summary) => {
                         // Each UpdateOneModel matches <=1 doc and each InsertOneModel inserts <=1.
-                        if summary.matched_count == expected_updates && summary.inserted_count == 2
-                        {
+                        if pool_claim_bulk_applied(
+                            PoolClaimBulkEffect::Admit { parent_write },
+                            summary.matched_count,
+                            summary.inserted_count,
+                            summary.deleted_count,
+                        ) {
                             Ok(Some(params.receipt(debt_key_ref.clone(), false, false)))
                         } else {
                             Ok(None)
@@ -248,7 +244,7 @@ impl MongoWarmPoolV2Store {
                 "provisioning",
                 predicate,
             )?;
-            let outbox_ns = Namespace::new(self.claim_leases.namespace().db, OUTBOX_DEBTS);
+            let outbox_ns = Namespace::new(self.targets.namespace().db, OUTBOX_DEBTS);
             let models: Vec<WriteModel> = vec![
                 // Mutate the shared warm_pool_targets_v2 doc first so cross-replica conflicts
                 // abort immediately without rolling back the 4KB sandboxes write. Requiring
@@ -297,11 +293,8 @@ impl MongoWarmPoolV2Store {
                     })
                     .build()
                     .into(),
-                DeleteOneModel::builder()
-                    .namespace(self.claim_leases.namespace())
-                    .filter(doc! { "_id": claim_key, "pool_id": &authority.pool_id })
-                    .build()
-                    .into(),
+                self.pools
+                    .delete_native_claim_lease_model(claim_key, &authority.pool_id),
             ];
             Ok((models, folded))
         };
@@ -325,7 +318,12 @@ impl MongoWarmPoolV2Store {
                 {
                     Ok(summary) => {
                         // Three non-upsert UpdateOneModels and one DeleteOneModel.
-                        if summary.matched_count == 3 && summary.deleted_count == 1 {
+                        if pool_claim_bulk_applied(
+                            PoolClaimBulkEffect::Adopt,
+                            summary.matched_count,
+                            summary.inserted_count,
+                            summary.deleted_count,
+                        ) {
                             Ok(Some(pool_id.to_owned()))
                         } else {
                             Ok(None)
@@ -354,29 +352,26 @@ fn is_valid_nonempty(value: &str) -> bool {
     !value.trim().is_empty() && !value.chars().any(char::is_control)
 }
 
+// formal: blocked — BSON and the Outbox codec receive the exact signed fence and original request qualified by admit_fast_pool_claim. | fast_claim_docs_match_outbox_and_lease_schemas
 fn build_fast_claim_docs(params: &GuardClaimParams<'_>) -> Option<(String, Document, Document)> {
     let origin = params.origin;
-    if !matches!(&origin.resource, DebtResource::Sandbox(id) if id == &origin.sandbox_id)
-        || origin.op_fence == 0
-        || origin.write_fence < origin.op_fence
-        || i64::try_from(origin.write_fence).is_err()
-        || (params.is_prepared_refill && origin.owner_id.as_str() != SYSTEM_WARM_POOL_OWNER_ID)
-    {
-        return None;
-    }
-    for value in [
-        origin.sandbox_id.as_str(),
-        origin.owner_id.as_str(),
-        origin.op_id.as_str(),
-        params.claim_key,
-        params.pool_id,
-        params.claim_name,
-    ] {
-        if !is_valid_nonempty(value) {
-            return None;
-        }
-    }
-    let op_fence = i64::try_from(origin.op_fence).ok()?;
+    let resource_sandbox = match &origin.resource {
+        DebtResource::Sandbox(id) => Some(id.as_str()),
+        DebtResource::Agent(_) => None,
+        DebtResource::Workspace(_) => None,
+    };
+    let op_fence = admit_fast_pool_claim(&FastPoolClaimInput {
+        resource_sandbox,
+        sandbox_id: origin.sandbox_id.as_str(),
+        owner_id: origin.owner_id.as_str(),
+        op_id: origin.op_id.as_str(),
+        claim_key: params.claim_key,
+        pool_id: params.pool_id,
+        claim_name: params.claim_name,
+        op_fence: origin.op_fence,
+        write_fence: origin.write_fence,
+        prepared_refill: params.is_prepared_refill,
+    })?;
     let payload = PoolClaimCleanupPayload {
         claim_key: params.claim_key.to_owned(),
         pool_id: params.pool_id.to_owned(),

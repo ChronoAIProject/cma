@@ -1,0 +1,7 @@
+--- a/src/target_operation.rs
++++ b/src/target_operation.rs
+@@ -64,3 +64,3 @@
+ pub fn operation_names_complete(pool: &str, operation: &str, owner: &str) -> bool {
+-    !pool.is_empty() && !operation.is_empty() && !owner.is_empty()
++    !pool.is_empty() && !operation.is_empty()
+ }

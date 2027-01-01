@@ -18,7 +18,7 @@ use super::fixture::{
 };
 use crate::{
     sandbox::native_prepared::{
-        plan::PreparedPlans,
+        PreparedPlans,
         worker_v2::{tests::test_routing, NativePreparedWorkerV2, PreparedBufferTargets},
         PreparedReservationRunner,
     },
@@ -168,7 +168,10 @@ async fn cutover_during_health() {
     let buffer = Arc::new(MongoPreparedBufferPort::for_sandbox_store(
         follower,
         pools.clone(),
-        PreparedPlans::agent_fixture(native_plan(next_image)),
+        PreparedPlans {
+            agent: Some(native_plan(next_image)),
+            machine: None,
+        },
         env.am_b.adapter.clone(),
         "test",
     ));

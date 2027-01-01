@@ -1,5 +1,5 @@
 use super::*;
-use layer2_core::SandboxId;
+use layer2_core::{AgentId, SandboxId, WorkspaceId};
 use mongodb::bson::Bson;
 
 #[test]
@@ -23,11 +23,43 @@ fn fast_claim_docs_match_outbox_and_lease_schemas() {
         now_ms: 1_700_000_000_000,
     };
     let (debt_key, debt_doc, lease_doc) = build_fast_claim_docs(&params).unwrap();
+    for claim_name in ["   ", "bad\nkey"] {
+        let malformed = GuardClaimParams { claim_name, ..params };
+        assert!(build_fast_claim_docs(&malformed).is_none());
+    }
+    for resource in [
+        DebtResource::Sandbox(SandboxId("sbx-fast-other".into())),
+        DebtResource::Agent(AgentId("sbx-fast-1".into())),
+        DebtResource::Workspace(WorkspaceId("sbx-fast-1".into())),
+    ] {
+        let foreign_origin = Origin {
+            resource,
+            ..origin.clone()
+        };
+        let foreign_params = GuardClaimParams {
+            origin: &foreign_origin,
+            ..params
+        };
+        assert!(
+            build_fast_claim_docs(&foreign_params).is_none(),
+            "{:?} must not produce Claim documents",
+            foreign_origin.resource,
+        );
+    }
     assert_eq!(debt_doc.get_str("_id").unwrap(), debt_key);
     assert_eq!(debt_doc.get_str("debt_key").unwrap(), debt_key);
     assert_eq!(debt_doc.get_str("kind").unwrap(), "pool_claim_cleanup");
     assert_eq!(debt_doc.get_str("resource_kind").unwrap(), "sandbox");
     assert_eq!(debt_doc.get_str("status").unwrap(), "guard_pending");
+    let payload = debt_doc.get_document("payload").unwrap();
+    for field in [
+        "claim_uid",
+        "last_known_sandbox_name",
+        "last_known_sandbox_uid",
+        "last_known_pvc_uid",
+    ] {
+        assert!(!payload.contains_key(field), "{field}");
+    }
     assert_eq!(debt_doc.get("op_fence"), Some(&Bson::Int64(3)));
     assert_eq!(
         debt_doc.get("shard_id"),

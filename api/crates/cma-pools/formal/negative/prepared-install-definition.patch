@@ -1,0 +1,7 @@
+--- a/src/member_custody_spec.rs
++++ b/src/member_custody_spec.rs
+@@ -94,3 +94,3 @@
+ ) -> bool {
+-    reusable <==> {
++    reusable ==> {
+         &&& status is Provisioning

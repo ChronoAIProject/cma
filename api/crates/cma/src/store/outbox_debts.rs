@@ -3,10 +3,7 @@
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
-use cma_service_migrations::{
-    atomic_lifecycle::OUTBOX_DEBTS,
-    warm_pool_v2::{POOL_CLAIM_LEASES, WARM_POOL_TARGETS_V2},
-};
+use cma_service_migrations::{atomic_lifecycle::OUTBOX_DEBTS, warm_pool_v2::POOL_CLAIM_LEASES};
 use layer2_core::{
     sandbox_shard_id, AgentId, CompensationDebtKind, DerivedOpKey, OutboxStatus, SandboxId,
     SubjectId, WorkspaceId,
@@ -321,7 +318,7 @@ pub(crate) struct OutboxDebtStore {
     workspaces: Collection<Document>,
     agents: Collection<Document>,
     pool_claim_leases: Collection<Document>,
-    warm_pool_targets_v2: Collection<Document>,
+    pools: cma_pools::PoolsStore,
 }
 
 impl MongoSandboxStore {
@@ -350,7 +347,7 @@ impl OutboxDebtStore {
             workspaces: majority_collection(database, "workspaces"),
             agents: majority_collection(database, "agents"),
             pool_claim_leases: majority_collection(database, POOL_CLAIM_LEASES),
-            warm_pool_targets_v2: majority_collection(database, WARM_POOL_TARGETS_V2),
+            pools: cma_pools::PoolsStore::new(database.clone()),
         }
     }
 

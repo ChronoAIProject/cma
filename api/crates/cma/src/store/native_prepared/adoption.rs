@@ -1,14 +1,23 @@
 //! Only the exact claimed lifecycle may adopt its reserved identities/session.
-use super::{document, model::Record, unavailable};
+use super::{
+    document,
+    model::{Ownership, Record},
+    unavailable,
+};
 use crate::sandbox::worker::native_create::{CreateStartup, PreparedCreateLineage};
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use cma_pools::member_custody::{
+    agent_adoption, asks_first_workspace, install_matches_plan, member_belongs,
+    prepared_install_reusable, prepared_workspace_counts, reserved_agent, reserved_workspace,
+    AdoptingSandbox, AgentAdoption, AgentRequest, AskingSandbox, FirstCredential, MemberAgent,
+    MemberOwner, MemberRuntime, MemberWorkspace, WaitingWorkspace,
+};
 use layer2_core::sandbox::store::{AgentAdmission, AgentCreation};
 use layer2_core::sandbox::{
-    AgentOrigin, Sandbox, SandboxOrigin, SandboxStatus, SandboxStoreError, Workspace,
-    WorkspaceOrigin, WorkspaceStatus,
+    AgentOrigin, RuntimeBinding, Sandbox, SandboxOrigin, SandboxStoreError, Workspace,
+    WorkspaceOrigin,
 };
 use mongodb::{bson::doc, ClientSession};
 
@@ -126,16 +135,22 @@ impl MongoSandboxStore {
             .map_err(unavailable)?
             .ok_or(SandboxStoreError::Conflict)?;
         let agent = crate::store::agents::read_agent(&row)?;
-        if agent.sandbox_id != parent.id
-            || agent.owner != parent.owner
-            || agent.workspace_id != reserved.id
-            || agent.worktree_id != member.worktree_id
-            || pending
-                .ownership
-                .as_ref()
-                .and_then(|owned| owned.agent.as_ref())
-                != Some(&agent.profile)
-        {
+        let owned = pending.ownership.as_ref();
+        if !reserved_agent(
+            &MemberAgent {
+                sandbox: agent.sandbox_id.as_str(),
+                owner: agent.owner.as_str(),
+                workspace: agent.workspace_id.as_str(),
+                worktree: agent.worktree_id.as_str(),
+            },
+            &MemberAgent {
+                sandbox: parent.id.as_str(),
+                owner: parent.owner.as_str(),
+                workspace: reserved.id.as_str(),
+                worktree: member.worktree_id.as_str(),
+            },
+            owned.and_then(|owned| owned.agent.as_ref()) == Some(&agent.profile),
+        ) {
             return Err(SandboxStoreError::Conflict);
         }
         let corrupt =
@@ -190,30 +205,31 @@ fn create_guarded_error(error: GuardedWriteError) -> ApplyError {
     }
 }
 
+// formal: blocked — Return the digest of a prepared install only while the Create may still reuse it. | mongodb::ClientSession and layer2_core::sandbox::Sandbox | cma_pools::member_custody decides in prepared_install_reusable before the stored install is read, and in install_matches_plan after it. | store::native_prepared::tests::installation_transfer_tests::installation_transfer_digest_requires_exact_claimed_owner_and_runtime
 pub(in crate::store) async fn completed_installation_digest(
     store: &MongoSandboxStore,
     sandbox: &Sandbox,
 ) -> Result<Option<String>, SandboxStoreError> {
-    if sandbox.status != SandboxStatus::Provisioning
-        || sandbox.operation_lease().is_none_or(|lease| {
-            lease.op_kind != layer2_core::sandbox::lifecycle::MajorOpKind::ClaimPreparedSandbox
-                || lease.phase != layer2_core::sandbox::lifecycle::OpExecPhase::Executing
-        })
-        || !matches!(sandbox.origin, SandboxOrigin::Lifecycle { .. })
-        || !sandbox.credential.source.is_managed()
-        || sandbox.credential.key_generation != 0
-        || sandbox.credential.delivered
-        || sandbox.credential.current.is_some()
-        || sandbox.credential.pending.is_some()
-        || !sandbox.credential.revoke_debt.is_empty()
-        || !sandbox.credential.service_grants.is_empty()
-        || sandbox.credential.service_scope.is_some()
-        || sandbox
-            .lifecycle
-            .home
-            .as_ref()
-            .is_none_or(|home| home.retained_native_claim().is_none())
-    {
+    let credential = &sandbox.credential;
+    let home = sandbox.lifecycle.home.as_ref();
+    if !prepared_install_reusable(
+        sandbox.status,
+        sandbox
+            .operation_lease()
+            .map(|lease| (lease.op_kind, lease.phase)),
+        matches!(sandbox.origin, SandboxOrigin::Lifecycle { .. }),
+        &FirstCredential {
+            managed: credential.source.is_managed(),
+            key_generation: credential.key_generation,
+            delivered: credential.delivered,
+            current: credential.current.is_some(),
+            pending: credential.pending.is_some(),
+            revoke_debt: !credential.revoke_debt.is_empty(),
+            service_grants: !credential.service_grants.is_empty(),
+            service_scope: credential.service_scope.is_some(),
+        },
+        home.and_then(|home| home.retained_native_claim()).is_some(),
+    ) {
         return Ok(None);
     }
     let mut session = store.client.start_session().await.map_err(unavailable)?;
@@ -223,9 +239,11 @@ pub(in crate::store) async fn completed_installation_digest(
     let mut reaches = sandbox.credential.reaches.clone();
     reaches.sort();
     reaches.dedup();
-    if sandbox.work.execution != Some(record.payload.plan.execution)
-        || reaches != record.payload.plan.reaches
-    {
+    let plan = &record.payload.plan;
+    if !install_matches_plan(
+        sandbox.work.execution == Some(plan.execution),
+        reaches == plan.reaches,
+    ) {
         return Ok(None);
     }
     Ok(record.payload.installed_request_sha256)
@@ -241,18 +259,47 @@ pub(super) async fn claimed(
         .map_err(|error| error.into_store_error(unavailable))
 }
 
-pub(super) fn same_runtime(record: &Record, sandbox: &Sandbox) -> bool {
-    record
-        .payload
-        .runtime
-        .as_ref()
-        .zip(sandbox.runtime.as_ref())
-        .is_some_and(|(a, b)| {
-            a.runtime_id == b.runtime_id
-                && a.provision_generation == b.provision_generation
-                && a.runtime_version == b.runtime_version
-                && a.boot_id == b.boot_id
-        })
+// formal: blocked — Compare the operation, owner, profile, runtime and Home of a member with its Sandbox. | layer2_core::sandbox::SandboxOrigin and Layer 2 equality of the profile and the Home | cma_pools::member_custody::member_belongs decides. The match names every origin, and only a lifecycle Create names an operation. | store::native_prepared::tests::workspace_proof_tests::workspace_completion_requires_exact_owned_admission_and_parent
+pub(super) fn belongs_to(record: &Record, owned: &Ownership, sandbox: &Sandbox) -> bool {
+    let operation = match &sandbox.origin {
+        SandboxOrigin::Lifecycle { operation_id } => Some(operation_id.as_str()),
+        SandboxOrigin::Manual | SandboxOrigin::Trigger { .. } => None,
+    };
+    member_belongs(
+        &MemberOwner {
+            operation: &owned.operation_id,
+            owner: owned.owner.as_str(),
+        },
+        record.payload.runtime.as_ref().map(member_runtime),
+        &AskingSandbox {
+            operation,
+            owner: sandbox.owner.as_str(),
+            runtime: sandbox.runtime.as_ref().map(member_runtime),
+        },
+        sandbox.profile == owned.sandbox,
+        sandbox.lifecycle.home.as_ref() == record.payload.home.as_ref(),
+    )
+}
+
+// formal: no decision — Borrow the four compared fields of a runtime.
+fn member_runtime(runtime: &RuntimeBinding) -> MemberRuntime<'_> {
+    MemberRuntime {
+        id: &runtime.runtime_id,
+        generation: runtime.provision_generation,
+        version: &runtime.runtime_version,
+        boot: runtime.boot_id.as_deref(),
+    }
+}
+
+/// The place of a Workspace in the profile of its Sandbox.
+// formal: blocked — Read the place from the origin, and none from an origin without a profile. | layer2_core::sandbox::WorkspaceOrigin | The match names every origin. cma_pools::member_custody decides in prepared_workspace_counts and asks_first_workspace. | store::native_prepared::tests::workspace_proof_tests::workspace_completion_reads_every_origin_and_source
+fn profile_index(origin: &WorkspaceOrigin) -> Option<u16> {
+    match origin {
+        WorkspaceOrigin::SandboxProfile { index } => Some(*index),
+        WorkspaceOrigin::Manual
+        | WorkspaceOrigin::Trigger { .. }
+        | WorkspaceOrigin::Lifecycle { .. } => None,
+    }
 }
 
 pub(in crate::store) async fn completed_workspace(
@@ -316,6 +363,7 @@ pub(in crate::store) async fn completed_workspace(
     workspace_completion(&record, &proof, sandbox, workspace)
 }
 
+// formal: blocked — Use the prepared Workspace only for the stored one that the member reserved. | layer2_core::sandbox values and the Layer 2 equality of the profile, the source and the execution | cma_pools::member_custody::prepared_workspace_counts decides with the stored lease, the Sandbox ID and the place in the profile. | store::native_prepared::tests::workspace_proof_tests::workspace_completion_reads_every_origin_and_source
 pub(super) fn workspace_completion(
     record: &Record,
     proof: &super::NativePreparedWorkspaceProof,
@@ -331,41 +379,41 @@ pub(super) fn workspace_completion(
     let Some(setup) = proof.setup.as_ref() else {
         return Ok(None);
     };
-    if sandbox.origin
-        != (SandboxOrigin::Lifecycle {
-            operation_id: owned.operation_id.clone(),
-        })
-        || sandbox.owner != owned.owner
-        || sandbox.profile != owned.sandbox
-        || !same_runtime(record, sandbox)
-        || sandbox.lifecycle.home.as_ref() != record.payload.home.as_ref()
-        || workspace.origin != (WorkspaceOrigin::SandboxProfile { index: 0 })
-        || workspace.owner != owned.owner
-        || workspace.sandbox_id != sandbox.id
-        || workspace.profile != owned.workspace
-        || workspace.id != record.payload.workspaces[0].id
-        || workspace.name != proof.prepare.name
-        || workspace.path != proof.prepare.path
-        || workspace.source != layer2_core::sandbox::WorkspaceSource::Empty
-        || workspace.work.execution != Some(record.payload.plan.execution)
-        || workspace.status != WorkspaceStatus::Preparing
-        || workspace.work.lease.is_none()
-        || workspace
-            .resolved_commit
-            .as_ref()
-            .is_some_and(|commit| commit != &proof.prepare.resolved_commit)
-        || !sandbox.credential.delivered
-        || !matches!(
-            sandbox.status,
-            SandboxStatus::Provisioning | SandboxStatus::Active
-        )
-        || sandbox.operation_lease().is_none_or(|lease| {
-            lease.op_kind != MajorOpKind::ClaimPreparedSandbox
-                || lease.phase != OpExecPhase::Executing
-                || lease.op_id != format!("create:{}", sandbox.id)
-        })
-        || sandbox.lifecycle.checkpoint_capture.is_some()
-    {
+    let lease = sandbox.operation_lease();
+    if !prepared_workspace_counts(
+        belongs_to(record, owned, sandbox),
+        &MemberWorkspace {
+            id: workspace.id.as_str(),
+            owner: workspace.owner.as_str(),
+            sandbox: workspace.sandbox_id.as_str(),
+            name: &workspace.name,
+            path: &workspace.path,
+        },
+        &MemberWorkspace {
+            id: record.payload.workspaces[0].id.as_str(),
+            owner: owned.owner.as_str(),
+            sandbox: sandbox.id.as_str(),
+            name: &proof.prepare.name,
+            path: &proof.prepare.path,
+        },
+        &WaitingWorkspace {
+            profile_index: profile_index(&workspace.origin),
+            same_profile: workspace.profile == owned.workspace,
+            empty_source: workspace.source == layer2_core::sandbox::WorkspaceSource::Empty,
+            same_execution: workspace.work.execution == Some(record.payload.plan.execution),
+            status: workspace.status,
+            leased: workspace.work.lease.is_some(),
+            commit: workspace.resolved_commit.as_deref(),
+        },
+        &proof.prepare.resolved_commit,
+        &AdoptingSandbox {
+            id: sandbox.id.as_str(),
+            status: sandbox.status,
+            operation: lease.map(|lease| (lease.op_kind, lease.phase, lease.op_id.as_str())),
+            credential_delivered: sandbox.credential.delivered,
+            capture: sandbox.lifecycle.checkpoint_capture.is_some(),
+        },
+    ) {
         return Ok(None);
     }
     Ok(Some(
@@ -376,22 +424,29 @@ pub(super) fn workspace_completion(
     ))
 }
 
+// formal: blocked — Give a new Workspace the identity that the member reserved. | mongodb::ClientSession and the Layer 2 equality of the profile | cma_pools::member_custody decides in asks_first_workspace before the member is read, and in reserved_workspace after it. Another Workspace is created in the ordinary way. | store::native_prepared::tests::adoption_tests::native_prepared_adoption_waits_for_parent_and_tool_marker_requires_exact_receipt
 pub(in crate::store) async fn adopt_workspace(
     store: &MongoSandboxStore,
     sandbox: &Sandbox,
     candidate: &Workspace,
     session: &mut ClientSession,
 ) -> Result<Option<Workspace>, SandboxStoreError> {
-    if candidate.origin != (WorkspaceOrigin::SandboxProfile { index: 0 })
-        || candidate.sandbox_id != sandbox.id
-    {
+    if !asks_first_workspace(
+        profile_index(&candidate.origin),
+        candidate.sandbox_id.as_str(),
+        sandbox.id.as_str(),
+    ) {
         return Ok(None);
     }
     let Some(record) = claimed(store, sandbox, session).await? else {
         return Ok(None);
     };
     let owned = record.ownership.as_ref().expect("validated ownership");
-    if candidate.profile != owned.workspace || candidate.owner != owned.owner {
+    if !reserved_workspace(
+        candidate.profile == owned.workspace,
+        candidate.owner.as_str(),
+        owned.owner.as_str(),
+    ) {
         return Ok(None);
     }
     let prepared = &record.payload.workspaces[0];
@@ -405,6 +460,7 @@ pub(in crate::store) async fn adopt_workspace(
     Ok(Some(next))
 }
 
+// formal: blocked — Give a new Agent the identity that the member reserved, once. | mongodb::ClientSession and the Layer 2 equality of the content and the profile | cma_pools::member_custody::agent_adoption decides. A reserved Agent that is published or stored already is a conflict. | store::native_prepared::tests::adoption_tests::native_prepared_adoption_waits_for_parent_and_tool_marker_requires_exact_receipt
 pub(in crate::store) async fn adopt_agent(
     store: &MongoSandboxStore,
     sandbox: &Sandbox,
@@ -418,36 +474,49 @@ pub(in crate::store) async fn adopt_agent(
     let owned = record.ownership.as_mut().expect("validated ownership");
     let prepared = &record.payload.workspaces[0];
     let agent = &prepared.agents[0];
-    if admission.origin
-        != (AgentOrigin::Lifecycle {
-            operation_id: owned.operation_id.clone(),
-        })
-        || admission.owner != owned.owner
-        || admission.binding.is_some()
-        || admission.profile.content != owned.agent_content
-        || workspace.profile != owned.workspace
-        || workspace.id != prepared.id
-    {
-        return Ok(None);
+    let operation = match &admission.origin {
+        AgentOrigin::Lifecycle { operation_id } => Some(operation_id.as_str()),
+        AgentOrigin::Manual
+        | AgentOrigin::WorkspaceProfile { .. }
+        | AgentOrigin::Trigger { .. } => None,
+    };
+    match agent_adoption(
+        &MemberOwner {
+            operation: &owned.operation_id,
+            owner: owned.owner.as_str(),
+        },
+        prepared.id.as_str(),
+        &AgentRequest {
+            operation,
+            owner: admission.owner.as_str(),
+            bound: admission.binding.is_some(),
+            same_content: admission.profile.content == owned.agent_content,
+            same_workspace_profile: workspace.profile == owned.workspace,
+            workspace: workspace.id.as_str(),
+        },
+        sandbox.status,
+        workspace.status,
+        (
+            prepared.resolved_commit.as_deref(),
+            workspace.resolved_commit.as_deref(),
+        ),
+    ) {
+        AgentAdoption::NotReserved => return Ok(None),
+        // A prepared conversation must never enter effect-free WaitForWorkspace.
+        AgentAdoption::SandboxNotReady => return Err(SandboxStoreError::SandboxNotReady),
+        AgentAdoption::WorkspaceNotReady => return Err(SandboxStoreError::WorkspaceNotReady),
+        AgentAdoption::Adopt => {}
     }
-    // A prepared conversation must never enter effect-free WaitForWorkspace.
-    if sandbox.status != SandboxStatus::Active {
-        return Err(SandboxStoreError::SandboxNotReady);
+    if owned.agent.is_some() {
+        return Err(SandboxStoreError::Conflict);
     }
-    if workspace.status != WorkspaceStatus::Ready
-        || prepared.resolved_commit != workspace.resolved_commit
-    {
-        return Err(SandboxStoreError::WorkspaceNotReady);
-    }
-    if owned.agent.is_some()
-        || store
-            .agents
-            .find_one(doc! {"_id":agent.id.as_str()})
-            .session(&mut *session)
-            .await
-            .map_err(unavailable)?
-            .is_some()
-    {
+    let taken = store
+        .agents
+        .find_one(doc! {"_id":agent.id.as_str()})
+        .session(&mut *session)
+        .await
+        .map_err(unavailable)?;
+    if taken.is_some() {
         return Err(SandboxStoreError::Conflict);
     }
     let mut admitted = admission.clone();

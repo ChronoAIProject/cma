@@ -1,5 +1,6 @@
 //! Credential-free runtime reservations, transferred atomically at admission.
 
+pub use cma_pools::WarmSandboxState;
 use serde::{Deserialize, Serialize};
 
 use crate::profiles::{content_digest, SandboxProfileSnapshot};
@@ -53,31 +54,6 @@ impl WarmSandboxPlan {
         self.profile == sandbox.profile
             && self.reaches == reaches
             && self.runtime_version == runtime_version
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WarmSandboxState {
-    Preparing,
-    #[serde(rename = "installing")]
-    Bootstrapping,
-    Ready,
-    Claimed,
-    Retiring,
-    Retired,
-}
-
-impl WarmSandboxState {
-    pub fn owns_runtime(self) -> bool {
-        matches!(
-            self,
-            Self::Preparing | Self::Bootstrapping | Self::Ready | Self::Retiring
-        )
-    }
-
-    pub fn counts_toward_target(self) -> bool {
-        matches!(self, Self::Preparing | Self::Bootstrapping | Self::Ready)
     }
 }
 

@@ -1,0 +1,7 @@
+--- a/src/provision_route_spec.rs
++++ b/src/provision_route_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn awaited_cold_pool_rule<C>(active: bool, cold_pools: Option<C>, awaited: Option<C>) -> bool {
+-    awaited == if active { None } else { cold_pools }
++    awaited is Some ==> !active
+ }

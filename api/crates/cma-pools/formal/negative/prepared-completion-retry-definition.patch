@@ -1,0 +1,10 @@
+--- a/src/prepared_work_spec.rs
++++ b/src/prepared_work_spec.rs
+@@ -36,4 +36,5 @@
+ ) -> bool {
+-    retry <==> (attempt < limit && (observation is CommitRetry
+-        || (observation matches PreparedRetryObservation::BodyError { transient } && transient)))
++    (retry <==> (attempt < limit && (observation is CommitRetry
++        || (observation matches PreparedRetryObservation::BodyError { transient } && transient))))
++        || (attempt < limit && observation is CommitUnknown)
+ }

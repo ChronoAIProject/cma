@@ -1,0 +1,7 @@
+--- a/src/legacy_drain.rs
++++ b/src/legacy_drain.rs
+@@ -61,3 +61,3 @@
+             Some((selected_replicas, selected_image)) => {
+-                selected_replicas > 0 || selected_image != image
++                selected_replicas > 1 || selected_image != image
+             }

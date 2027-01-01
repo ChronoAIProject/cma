@@ -1,0 +1,7 @@
+--- a/src/writable_shape.rs
++++ b/src/writable_shape.rs
+@@ -63,3 +63,3 @@
+ pub fn observe_occupied_pool_generation(occupied: Option<u64>, generation: u64) -> u64 {
+-    occupied.unwrap_or(0).max(generation)
++    generation
+ }

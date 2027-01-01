@@ -1,0 +1,7 @@
+--- a/src/writable_shape_scan_spec.rs
++++ b/src/writable_shape_scan_spec.rs
+@@ -122,3 +122,3 @@
+ ) -> bool {
+-    shape_scan_holds(scan, lane, selected, Seq::<StoredShape<'_>>::empty())
++    lane is Agent ==> shape_scan_holds(scan, lane, selected, Seq::<StoredShape<'_>>::empty())
+ }

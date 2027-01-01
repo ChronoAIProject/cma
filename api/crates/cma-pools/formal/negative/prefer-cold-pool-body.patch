@@ -1,0 +1,7 @@
+--- a/src/writable_shape.rs
++++ b/src/writable_shape.rs
+@@ -76,3 +76,3 @@
+     if candidate.0 != prior.0 {
+-        return candidate.0;
++        return true;
+     }

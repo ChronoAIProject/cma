@@ -1,0 +1,7 @@
+--- a/src/writable_shape_spec.rs
++++ b/src/writable_shape_spec.rs
+@@ -64,3 +64,3 @@
+         None => next_generation == 0,
+-        Some(last) => (last < u64::MAX && next_generation as int == last as int + 1)
++        Some(last) => (last < u64::MAX && next_generation as int >= last as int)
+             || (last == u64::MAX && next_generation == last),

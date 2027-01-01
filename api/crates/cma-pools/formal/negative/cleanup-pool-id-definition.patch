@@ -1,0 +1,13 @@
+--- a/src/claim_cleanup_policy_spec.rs
++++ b/src/claim_cleanup_policy_spec.rs
+@@ -7,6 +7,6 @@
+ pub open spec fn cleanup_pool_id_rule(value: &str, result: bool) -> bool {
+-    result <==> {
+-        &&& exists |i: int| 0 <= i < value@.len() && !(#[trigger] value@[i]).is_whitespace()
+-        &&& forall |i: int| 0 <= i < value@.len() ==> !cleanup_control_character(#[trigger] value@[i])
+-    }
++    let nonblank = exists |i: int| 0 <= i < value@.len() && !(#[trigger] value@[i]).is_whitespace();
++    let clean = forall |i: int| 0 <= i < value@.len() ==> !cleanup_control_character(#[trigger] value@[i]);
++    &&& (nonblank && clean ==> result)
++    &&& (result ==> nonblank)
+ }

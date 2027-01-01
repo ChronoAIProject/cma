@@ -1,0 +1,7 @@
+--- a/src/target_operation_spec.rs
++++ b/src/target_operation_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn cold_target_request_rule(request: &ColdTargetRequest<'_>, complete: bool) -> bool {
+-    complete <==> {
++    complete ==> {
+         &&& request.pool@.len() > 0 && has_non_whitespace(request.image@)

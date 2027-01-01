@@ -362,7 +362,31 @@ fn document_codecs_encode_strict_i64_and_active_lane_status() {
     };
     let claim_bson = encode_claim_lease(&claim).unwrap();
     assert!(matches!(claim_bson.get("op_fence"), Some(Bson::Int64(1))));
-    assert_eq!(decode_claim_lease(&claim_bson).unwrap().lease, claim);
+    assert_eq!(decode_claim_lease(&claim_bson).unwrap(), claim);
+    let expected = doc! {
+        "_id": "c".repeat(64),
+        "pool_id": "pool-alpha",
+        "sandbox_id": "sbx-1",
+        "owner_id": "user-1",
+        "claim_name": "d".repeat(48),
+        "op_id": "op-1",
+        "op_fence": 1_i64,
+        "created_at_ms": 1_000_i64,
+    };
+    assert_eq!(
+        mongodb::bson::serialize_to_vec(&claim_bson).unwrap(),
+        mongodb::bson::serialize_to_vec(&expected).unwrap(),
+    );
+    let mut historical = expected;
+    historical.insert("op_fence", 1_i32);
+    historical.insert("created_at_ms", 1_000_i32);
+    assert_eq!(decode_claim_lease(&historical).unwrap(), claim);
+    historical.insert("op_fence", -1_i64);
+    historical.remove("created_at_ms");
+    assert!(matches!(
+        decode_claim_lease(&historical),
+        Err(super::WarmPoolV2StoreError::Invalid("op_fence"))
+    ));
 }
 
 impl super::MongoWarmPoolV2Store {

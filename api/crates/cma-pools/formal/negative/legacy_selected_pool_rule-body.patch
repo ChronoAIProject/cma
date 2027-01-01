@@ -1,0 +1,7 @@
+--- a/src/legacy_drain.rs
++++ b/src/legacy_drain.rs
+@@ -48,3 +48,3 @@
+         if lanes[index].0 == machine {
+-            return lanes[index].1;
++            return None;
+         }

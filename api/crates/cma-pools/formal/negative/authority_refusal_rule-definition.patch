@@ -1,0 +1,6 @@
+--- a/src/warm_pool/lease/provider_authority_spec.rs
++++ b/src/warm_pool/lease/provider_authority_spec.rs
+@@ -51,2 +51,2 @@
+-    &&& after.refusal == Some(before.refusal.unwrap_or(fallback))
++    &&& after.refusal.is_some()
+     &&& after.record == before.record

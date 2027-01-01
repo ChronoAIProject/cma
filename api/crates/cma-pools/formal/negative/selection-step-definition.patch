@@ -1,0 +1,7 @@
+--- a/src/operator_write_spec.rs
++++ b/src/operator_write_spec.rs
+@@ -93,3 +93,3 @@
+     let spares = serving is Some && serving->0.target.target_replicas > 0;
+-    step == if !sound {
++    sound ==> step == if !sound {
+         SelectionStep::Ambiguous

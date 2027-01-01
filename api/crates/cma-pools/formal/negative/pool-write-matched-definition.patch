@@ -1,0 +1,11 @@
+--- a/src/claim_cleanup_policy_spec.rs
++++ b/src/claim_cleanup_policy_spec.rs
+@@ -1,7 +1,7 @@
+ verus! {
+
+ pub open spec fn pool_write_matched_rule(matched: u64, result: bool) -> bool {
+-    result <==> matched == 1
++    result ==> matched == 1
+ }
+
+ pub open spec fn pool_claim_cleanup_step_rule(

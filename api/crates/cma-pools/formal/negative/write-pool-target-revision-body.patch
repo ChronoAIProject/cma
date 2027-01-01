@@ -1,0 +1,7 @@
+--- a/src/pools_store/target_bson_policy.rs
++++ b/src/pools_store/target_bson_policy.rs
+@@ -61,3 +61,3 @@
+ pub fn pool_target_write_revision(revision: u64) -> Option<i64> {
+-    signed_value(if revision == 0 { 1 } else { revision })
++    signed_value(revision)
+ }

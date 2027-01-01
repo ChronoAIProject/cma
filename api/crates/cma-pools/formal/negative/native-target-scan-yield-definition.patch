@@ -1,0 +1,7 @@
+--- a/src/native_read_policy_spec.rs
++++ b/src/native_read_policy_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn target_scan_yield_rule(decoded: usize, result: bool) -> bool {
+-    result <==> decoded % 4 == 0
++    result ==> decoded % 4 == 0
+ }

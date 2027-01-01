@@ -3,6 +3,11 @@
 
 use std::{sync::Arc, time::Duration};
 
+use cma_pools::provision_route::{
+    absent_pool_route, awaited_cold_pool, awaits_first_default, claim_refusal, failed_adoption,
+    failed_detach_cleans_up, AbsentPoolRoute, AdoptionFailure, ClaimRefusal, FailedAdoption,
+    StagedDefault,
+};
 use layer2_core::{
     warm_pool::{WarmPoolHolder, WarmPoolLane, WarmPoolPoint},
     SubjectId,
@@ -21,7 +26,7 @@ use crate::{
             V2ClaimRequest,
         },
         layer3_bridge::cached_create_pool,
-        Op1BClaimGuardInput, WarmPoolV2Store, WarmPoolV2StoreError, WritablePoolShape,
+        Op1BClaimGuardInput, WarmPoolV2Store, WritablePoolShape,
     },
     warm_pools_v2::{
         cold::ColdPools, commit_events, failpoints, metrics::timed_txn,
@@ -29,13 +34,11 @@ use crate::{
     },
 };
 
-mod cleanup;
 mod cold;
-use cleanup::activate_abort_cleanup;
 #[cfg(test)]
 use cold::deterministic_cold_pool_id;
 use cold::{
-    await_cold_pool_ready, classify_cached_hit, ensure_cold_pool_ready, resolve_or_ensure_pool,
+    await_cold_pool_ready, ensure_cold_pool_ready, hit_label, resolve_or_ensure_pool,
     wait_for_cached_pool,
 };
 
@@ -115,6 +118,7 @@ pub(crate) struct ProvisionPoolV2Request {
 
 impl ProvisionPoolV2Request {
     /// Bind a direct Create to the durable WPv2 definition for its full admitted shape.
+    // formal: blocked — Follow the route that the rules give for the exact shape of this Create. | async store and provider traits | cma_pools::provision_route::{awaited_cold_pool, awaits_first_default, absent_pool_route} decide, and every route has its own arm. | sandbox::provision_pool_v2::tests
     pub(crate) async fn adopt_matching_pool(
         mut self,
         deps: &ProvisionPoolV2Deps,
@@ -146,15 +150,12 @@ impl ProvisionPoolV2Request {
             .map_err(|error| ProvisionPoolV2Error::Retryable(error.to_string()))?
         {
             WritablePoolShape::Live { pool_id, active } => {
-                let initial = if let (false, Some(cold)) = (active, &deps.cold_pools) {
+                let cold = awaited_cold_pool(active, deps.cold_pools.as_ref());
+                let initial = if let Some(cold) = cold {
                     Some(await_cold_pool_ready(deps, &self, cold, &pool_id).await?)
                 } else if deps.adapter.get_cached(&pool_id).is_none() {
                     let view = wait_for_cached_pool(deps, &self, &pool_id).await?;
-                    let label = if view.mode == layer2_core::warm_pool::WarmPoolMode::OnDemandCold {
-                        "cold_pool_created"
-                    } else {
-                        classify_cached_hit(&view)
-                    };
+                    let label = hit_label(&view, true);
                     Some((view, label))
                 } else {
                     None
@@ -170,59 +171,65 @@ impl ProvisionPoolV2Request {
             WritablePoolShape::Absent { next_generation } => {
                 // Only a never-configured lane may wait for CD bootstrap. A disabled
                 // selection or an earlier immutable Agent shape provisions cold.
-                let bootstrap = deps
+                let release = deps
                     .store
                     .get_lane_release(self.lane)
                     .await
-                    .map_err(|e| ProvisionPoolV2Error::Retryable(e.to_string()))?
-                    .is_none_or(|doc| doc.release.active_default_pool_id.is_none());
-                if let Some(source) = deps.release_source.as_ref().filter(|_| bootstrap) {
-                    match source.desired_for_lane(self.lane).await {
-                        Ok(Some(desired))
-                            if plan.spec.same_logical_shape(&desired.configuration.spec)
-                                && plan.pod_policy == desired.configuration.pod_policy =>
-                        {
-                            deps.wake.lane_committed(self.lane);
-                            return Err(ProvisionPoolV2Error::Retryable(format!(
-                                "lane `{}` default warm pool is not yet staged",
-                                self.lane
-                            )));
-                        }
-                        Ok(_) => {}
-                        Err(error) => {
-                            return Err(ProvisionPoolV2Error::Retryable(error.to_string()))
-                        }
+                    .map_err(|e| ProvisionPoolV2Error::Retryable(e.to_string()))?;
+                let first_default = awaits_first_default(
+                    release
+                        .as_ref()
+                        .map(|doc| doc.release.active_default_pool_id.as_deref()),
+                );
+                let desired = match deps.release_source.as_ref().filter(|_| first_default) {
+                    Some(source) => source
+                        .desired_for_lane(self.lane)
+                        .await
+                        .map_err(|error| ProvisionPoolV2Error::Retryable(error.to_string()))?,
+                    None => None,
+                };
+                let staged = desired.map(|desired| StagedDefault {
+                    same_shape: plan.spec.same_logical_shape(&desired.configuration.spec),
+                    same_pod_policy: plan.pod_policy == desired.configuration.pod_policy,
+                });
+                match absent_pool_route(staged, deps.cold_pools.as_ref(), next_generation) {
+                    AbsentPoolRoute::AwaitDefault => {
+                        deps.wake.lane_committed(self.lane);
+                        Err(ProvisionPoolV2Error::Retryable(format!(
+                            "lane `{}` default warm pool is not yet staged",
+                            self.lane
+                        )))
+                    }
+                    AbsentPoolRoute::CreateCold(cold) => {
+                        record_select_outcome("cold_miss");
+                        let next_spec = plan.spec.with_generation(next_generation);
+                        let (view, label) =
+                            ensure_cold_pool_ready(deps, &self, cold, &next_spec).await?;
+                        self.custom_pool_id = Some(view.pool_id.clone());
+                        select_and_adopt_with_initial(deps, &self, Some((view, label)))
+                            .await
+                            .map(Some)
+                    }
+                    AbsentPoolRoute::AwaitReplacement => Err(ProvisionPoolV2Error::Retryable(
+                        "retired warm pool generation awaits WPv2 replacement".into(),
+                    )),
+                    AbsentPoolRoute::UseCached => {
+                        let selected = cached_create_pool(
+                            deps.adapter.as_ref(),
+                            pool_control,
+                            &self.image,
+                            self.capacity,
+                            &self.home_volume_request.policy,
+                        )
+                        .map_err(|error| ProvisionPoolV2Error::Fatal(error.to_string()))?;
+                        let Some(selected) = selected else {
+                            record_select_outcome("cold_miss");
+                            return Ok(None);
+                        };
+                        self.custom_pool_id = Some(selected.pool_id);
+                        select_and_adopt_v2(deps, &self).await.map(Some)
                     }
                 }
-                if let Some(cold) = &deps.cold_pools {
-                    record_select_outcome("cold_miss");
-                    let next_spec = plan.spec.with_generation(next_generation);
-                    let (view, label) =
-                        ensure_cold_pool_ready(deps, &self, cold, &next_spec).await?;
-                    self.custom_pool_id = Some(view.pool_id.clone());
-                    return select_and_adopt_with_initial(deps, &self, Some((view, label)))
-                        .await
-                        .map(Some);
-                }
-                if next_generation > 0 {
-                    return Err(ProvisionPoolV2Error::Retryable(
-                        "retired warm pool generation awaits WPv2 replacement".into(),
-                    ));
-                }
-                let selected = cached_create_pool(
-                    deps.adapter.as_ref(),
-                    pool_control,
-                    &self.image,
-                    self.capacity,
-                    &self.home_volume_request.policy,
-                )
-                .map_err(|error| ProvisionPoolV2Error::Fatal(error.to_string()))?;
-                let Some(selected) = selected else {
-                    record_select_outcome("cold_miss");
-                    return Ok(None);
-                };
-                self.custom_pool_id = Some(selected.pool_id);
-                select_and_adopt_v2(deps, &self).await.map(Some)
             }
         }
     }
@@ -255,6 +262,7 @@ pub(crate) async fn select_and_adopt_v2(
     select_and_adopt_with_initial(deps, req, None).await
 }
 
+// formal: blocked — Claim a member, let the provider adopt it and detach it, and end each failure as its rule says. | async store and provider traits | cma_pools::provision_route::{claim_refusal, failed_adoption, failed_detach_cleans_up} decide, and every answer has its own arm. | sandbox::provision_pool_v2::tests
 async fn select_and_adopt_with_initial(
     deps: &ProvisionPoolV2Deps,
     req: &ProvisionPoolV2Request,
@@ -283,26 +291,26 @@ async fn select_and_adopt_with_initial(
         let select = deps.store.tx_select_pool_and_guard_claim(&guard_input);
         let receipt = match timed_txn("select_guard", select).await {
             Ok(receipt) => receipt,
-            Err(WarmPoolV2StoreError::NotWritable { .. }) if attempt + 1 < max_attempts => {
-                record_select_outcome("reroute_draining");
-                continue;
-            }
-            Err(WarmPoolV2StoreError::NotWritable { status }) => {
-                record_select_outcome("pool_not_writable");
-                return Err(ProvisionPoolV2Error::Retryable(format!(
-                    "selected pool `{}` is not writable ({status})",
-                    selected.pool_id
-                )));
-            }
-            Err(WarmPoolV2StoreError::StaleFence | WarmPoolV2StoreError::Superseded) => {
-                return Err(ProvisionPoolV2Error::CustodyLost);
-            }
-            Err(WarmPoolV2StoreError::Invalid(reason)) => {
-                return Err(ProvisionPoolV2Error::Fatal(reason.to_owned()));
-            }
-            Err(error) => {
-                return Err(ProvisionPoolV2Error::Retryable(error.to_string()));
-            }
+            Err(error) => match claim_refusal(error.failure(), attempt, max_attempts) {
+                ClaimRefusal::Reroute => {
+                    record_select_outcome("reroute_draining");
+                    continue;
+                }
+                ClaimRefusal::NotWritable(status) => {
+                    record_select_outcome("pool_not_writable");
+                    return Err(ProvisionPoolV2Error::Retryable(format!(
+                        "selected pool `{}` is not writable ({status})",
+                        selected.pool_id
+                    )));
+                }
+                ClaimRefusal::CustodyLost => return Err(ProvisionPoolV2Error::CustodyLost),
+                ClaimRefusal::Permanent(reason) => {
+                    return Err(ProvisionPoolV2Error::Fatal(reason.to_owned()));
+                }
+                ClaimRefusal::Retry => {
+                    return Err(ProvisionPoolV2Error::Retryable(error.to_string()));
+                }
+            },
         };
 
         commit_events::claim_guard_committed(req, &receipt, outcome_label, attempt);
@@ -358,27 +366,18 @@ async fn select_and_adopt_with_initial(
                     %error,
                     "warm pool claim and adoption failed"
                 );
-                let detail = match error {
-                    AdapterError::OperationIdentityConflict(detail) => detail,
-                    AdapterError::Rejected(detail)
-                        if matches!(
-                            detail.as_str(),
-                            AdapterError::CREATE_DISPATCH_EXHAUSTED
-                                | AdapterError::CREATE_DISPATCH_REFUSED
-                        ) =>
-                    {
-                        detail
-                    }
-                    other => {
+                let detail = match adoption_end(&error) {
+                    FailedAdoption::CleanUp(detail) => detail,
+                    FailedAdoption::KeepClaim => {
                         // Retry with the admitted Claim and its existing cleanup guard.
                         record_select_outcome("adopt_retry");
-                        return Err(ProvisionPoolV2Error::Retryable(other.to_string()));
+                        return Err(ProvisionPoolV2Error::Retryable(error.to_string()));
                     }
                 };
                 activate_abort_cleanup(deps, &receipt.debt_key, req.ctx.sandbox_id.as_str(), None)
                     .await;
                 record_select_outcome("adopt_aborted");
-                return Err(ProvisionPoolV2Error::Fatal(detail));
+                return Err(ProvisionPoolV2Error::Fatal(detail.to_owned()));
             }
         };
 
@@ -428,7 +427,7 @@ async fn select_and_adopt_with_initial(
                     promoted_from_preparing: receipt.promoted_from_preparing,
                 });
             }
-            Err(WarmPoolV2StoreError::StaleFence | WarmPoolV2StoreError::Superseded) => {
+            Err(error) if failed_detach_cleans_up(error.failure()) => {
                 activate_abort_cleanup(
                     deps,
                     &receipt.debt_key,
@@ -450,8 +449,75 @@ async fn select_and_adopt_with_initial(
     ))
 }
 
+/// What a provider error means for the admitted claim.
+// formal: blocked — Map every provider error to the tag that the rule reads, with its own text. | layer3_adapter::AdapterError | cma_pools::provision_route::failed_adoption compares the text and decides. | sandbox::provision_pool_v2::tests::only_a_closed_or_foreign_claim_is_cleaned_up
+fn adoption_end(error: &AdapterError) -> FailedAdoption<'_> {
+    use AdapterError as E;
+    let failure = match error {
+        E::OperationIdentityConflict(detail) => AdoptionFailure::IdentityConflict(detail),
+        E::Rejected(detail) => AdoptionFailure::Rejected(detail),
+        E::PromptNotWritten(_)
+        | E::InputAuthorityUnavailable(_)
+        | E::Unavailable(_)
+        | E::DesktopStarting
+        | E::DesktopFailed
+        | E::NativeClaimNotReady(_)
+        | E::InitializeWorkspaceDiscarded(_)
+        | E::AdmittedSandboxSpecDrift
+        | E::NativePoolConfigurationDrift
+        | E::NativePoolBindingUidMismatch
+        | E::NativePoolTargetWatermarkDrift
+        | E::NativePoolTargetSuperseded
+        | E::NativePoolDrainUnrecordedClaim
+        | E::NativePoolDrainAttachedMember
+        | E::NativePoolDefinitionAbsent { .. }
+        | E::AccessRevoked
+        | E::StaleFence { .. }
+        | E::SkillUpgradeRefused(_)
+        | E::RuntimeLedgerHold(_)
+        | E::RuntimeStartupHold(_)
+        | E::AtCapacity(_)
+        | E::TransactionCleanupCapacityExhausted
+        | E::RuntimeCapacity(_)
+        | E::Unsupported(_)
+        | E::RuntimeContractMismatch(_)
+        | E::RuntimeTargetStartupExited(_) => AdoptionFailure::Other,
+    };
+    failed_adoption(
+        failure,
+        E::CREATE_DISPATCH_EXHAUSTED,
+        E::CREATE_DISPATCH_REFUSED,
+    )
+}
+
 fn record_select_outcome(outcome: &'static str) {
     metrics::counter!("cma_warm_pool_select_outcome_total", "outcome" => outcome).increment(1);
+}
+
+async fn activate_abort_cleanup(
+    deps: &ProvisionPoolV2Deps,
+    debt_key: &str,
+    sandbox_id: &str,
+    last_known_sandbox_name: Option<&str>,
+) {
+    let activate = deps.store.tx_activate_pool_claim_cleanup_on_abort(
+        debt_key,
+        last_known_sandbox_name,
+        now_ms(),
+    );
+    let outcome = timed_txn("activate_cleanup", activate).await;
+    cma_pools::abort_cleanup::activate_abort_cleanup(
+        outcome,
+        || deps.wake.outbox_committed(sandbox_id),
+        |error| {
+            tracing::warn!(
+                debt_key,
+                sandbox_id,
+                %error,
+                "failed to activate PoolClaimCleanup on abort; recovery sweep will reconcile"
+            );
+        },
+    );
 }
 
 fn now_ms() -> i64 {

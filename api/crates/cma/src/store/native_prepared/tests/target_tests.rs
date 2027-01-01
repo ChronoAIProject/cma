@@ -103,3 +103,102 @@ async fn native_prepared_concurrent_target_fence_caps_and_expiry_preserves_lease
         .is_err());
     client.database(&name).drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
+async fn prepared_home_debt_requires_the_exact_replacement_receipt() {
+    use cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
+
+    let (client, name, store) = database().await;
+    store
+        .reconcile_native_prepared_target(Some(&plan()), 1, NOW)
+        .await
+        .unwrap();
+    let ready = publish_ready(&store).await;
+    let at = layer2_core::now_rfc3339();
+    let claim = store
+        .claim_native_prepared_work(&at, &lease_deadline())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(claim.record.id, ready.payload.id);
+    assert_eq!(claim.record.state, WarmSandboxState::Ready);
+    assert!(
+        crate::store::outbox_debts::prepared_home_release_intent(
+            claim.record.home.as_deref().unwrap()
+        )
+        .is_some(),
+        "fixture must exercise the Home debt transaction"
+    );
+
+    let mut retiring = claim.record.clone();
+    retiring.state = WarmSandboxState::Retiring;
+    let db = client.database(&name);
+    let debts = db.collection::<Document>(OUTBOX_DEBTS);
+    let debt = doc! {
+        "sandbox_id": claim.record.id.as_str(),
+        "op_id": format!("retire-prepared:{}", claim.record.id),
+        "kind": "home_storage_release",
+    };
+    assert_eq!(debts.count_documents(debt.clone()).await.unwrap(), 0);
+    store
+        .finish_native_prepared_work(&claim, retiring.clone(), &at, &at)
+        .await
+        .unwrap();
+
+    let stored = store
+        .native_prepared_record(&claim.record.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.payload.state, WarmSandboxState::Retiring);
+    assert_eq!(stored.payload.revision, claim.record.revision + 1);
+    let pending = debts.find_one(debt.clone()).await.unwrap().unwrap();
+    assert_eq!(pending.get_str("status").unwrap(), "pending");
+
+    let replay = store
+        .finish_native_prepared_work(&claim, retiring, &at, &at)
+        .await;
+    assert!(matches!(replay, Err(SandboxStoreError::Conflict)));
+    let after_replay = store
+        .native_prepared_record(&claim.record.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after_replay.payload, stored.payload);
+    assert_eq!(debts.count_documents(debt.clone()).await.unwrap(), 1);
+    assert_eq!(debts.find_one(debt.clone()).await.unwrap(), Some(pending));
+
+    // An existing Retiring reservation must not create debt on a self-loop,
+    // even when its Home still has a valid release intent.
+    assert_eq!(
+        debts.delete_one(debt.clone()).await.unwrap().deleted_count,
+        1
+    );
+    let at = layer2_core::now_rfc3339();
+    let retained = store
+        .claim_native_prepared_work(&at, &lease_deadline())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(retained.record.id, claim.record.id);
+    assert_eq!(retained.record.state, WarmSandboxState::Retiring);
+    assert!(crate::store::outbox_debts::prepared_home_release_intent(
+        retained.record.home.as_deref().unwrap()
+    )
+    .is_some());
+    store
+        .finish_native_prepared_work(&retained, retained.record.clone(), &at, &at)
+        .await
+        .unwrap();
+    let stored = store
+        .native_prepared_record(&retained.record.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.payload.state, WarmSandboxState::Retiring);
+    assert_eq!(stored.payload.revision, retained.record.revision + 1);
+    assert_eq!(debts.count_documents(debt).await.unwrap(), 0);
+
+    db.drop().await.unwrap();
+}

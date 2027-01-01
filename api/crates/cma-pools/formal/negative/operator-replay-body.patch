@@ -1,0 +1,7 @@
+--- a/src/operator_write.rs
++++ b/src/operator_write.rs
+@@ -128,3 +128,3 @@
+ pub fn operator_replay(stored: &str, asked: &str, settled: bool) -> OperatorReplay {
+-    if stored != asked {
++    if settled && stored != asked {
+         OperatorReplay::OtherRequest

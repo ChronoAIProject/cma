@@ -1,0 +1,7 @@
+--- a/src/predecessor_retirement.rs
++++ b/src/predecessor_retirement.rs
+@@ -191,3 +191,3 @@
+     };
+-    (evidence == claim.absent || named) && same_optional_text(receipt.member, claim.member)
++    (evidence == claim.absent || named) || same_optional_text(receipt.member, claim.member)
+ }

@@ -1,6 +1,6 @@
 --- a/src/warm_pool/lease_spec.rs
 +++ b/src/warm_pool/lease_spec.rs
-@@ -60,3 +60,3 @@
+@@ -124,3 +124,3 @@
      match r {
 -        None => refused,
 +        None => refused || kind is ResizePool,

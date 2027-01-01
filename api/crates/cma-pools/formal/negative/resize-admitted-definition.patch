@@ -1,0 +1,7 @@
+--- a/src/operator_write_spec.rs
++++ b/src/operator_write_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn resize_admitted_rule(state: WarmPoolAdmissionState, replicas: u32, admitted: bool) -> bool {
+-    admitted <==> size_fits(state, replicas)
++    state.violates_lane_minimum_replicas || (admitted <==> size_fits(state, replicas))
+ }

@@ -1,0 +1,6 @@
+--- a/src/text_order_spec.rs
++++ b/src/text_order_spec.rs
+@@ -20,2 +20,2 @@
+-    result == text_before(other.spec_bytes(), text.spec_bytes())
++    text_before(other.spec_bytes(), text.spec_bytes()) ==> result
+ }

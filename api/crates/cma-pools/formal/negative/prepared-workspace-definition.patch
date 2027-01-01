@@ -1,0 +1,7 @@
+--- a/src/member_custody_spec.rs
++++ b/src/member_custody_spec.rs
+@@ -116,3 +116,3 @@
+ ) -> bool {
+-    counts <==> {
++    counts ==> {
+         &&& belongs

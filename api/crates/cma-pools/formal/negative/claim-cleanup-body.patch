@@ -1,0 +1,7 @@
+--- a/src/member_custody.rs
++++ b/src/member_custody.rs
+@@ -278,3 +278,3 @@
+         MajorOpKind::ClaimPreparedSandbox => ClaimCleanup::Prepared,
+-        MajorOpKind::ProvisionSandbox => ClaimCleanup::Detached,
++        MajorOpKind::ProvisionSandbox => ClaimCleanup::Prepared,
+         MajorOpKind::CreateWorkspace

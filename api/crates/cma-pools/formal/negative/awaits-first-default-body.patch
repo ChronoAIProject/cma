@@ -1,0 +1,7 @@
+--- a/src/provision_route.rs
++++ b/src/provision_route.rs
+@@ -96,3 +96,3 @@
+ pub fn awaits_first_default(release: Option<Option<&str>>) -> bool {
+-    !matches!(release, Some(Some(_)))
++    release.is_none()
+ }

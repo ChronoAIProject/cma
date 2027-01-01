@@ -1,0 +1,6 @@
+--- a/src/pools_store/op_lease_policy_spec.rs
++++ b/src/pools_store/op_lease_policy_spec.rs
+@@ -25,3 +25,2 @@
+     &&& (kind is EnsureColdPool ==> label@ == "ensure_cold_pool"@)
+-    &&& (kind is ResizePool ==> label@ == "resize_pool"@)
+     &&& (kind is DrainPool ==> label@ == "drain_pool"@)

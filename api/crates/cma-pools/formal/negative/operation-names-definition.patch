@@ -1,0 +1,7 @@
+--- a/src/target_operation_spec.rs
++++ b/src/target_operation_spec.rs
+@@ -16,3 +16,3 @@
+ pub open spec fn operation_names_rule(pool: &str, operation: &str, owner: &str, complete: bool) -> bool {
+-    complete <==> pool@.len() > 0 && operation@.len() > 0 && owner@.len() > 0
++    complete ==> pool@.len() > 0 && operation@.len() > 0 && owner@.len() > 0
+ }

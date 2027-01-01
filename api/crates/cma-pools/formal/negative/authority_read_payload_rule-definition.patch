@@ -1,0 +1,6 @@
+--- a/src/warm_pool/lease/provider_authority_spec.rs
++++ b/src/warm_pool/lease/provider_authority_spec.rs
+@@ -44,2 +44,2 @@
+-    &&& (result.1 matches Some(error) ==> read == Err(error))
++    &&& (result.1.is_some() ==> read.is_err())
+     &&& (read matches Ok(record) ==> result.0 == record)

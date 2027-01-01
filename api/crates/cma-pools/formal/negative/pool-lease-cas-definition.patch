@@ -1,0 +1,7 @@
+--- a/src/lease_fence_spec.rs
++++ b/src/lease_fence_spec.rs
+@@ -28,3 +28,3 @@
+     &&& (result.revision is Overflow) <==> (bump && revision >= i64::MAX as u64)
+-    &&& result.revision matches PoolLeaseRevision::Set(next) ==> next as int == revision as int + 1
++    &&& result.revision matches PoolLeaseRevision::Set(next) ==> next as int > revision as int
+ }

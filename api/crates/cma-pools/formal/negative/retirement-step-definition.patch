@@ -1,0 +1,7 @@
+--- a/src/predecessor_retirement_spec.rs
++++ b/src/predecessor_retirement_spec.rs
+@@ -129,3 +129,3 @@
+ pub open spec fn retirement_step_rule(debt: Option<RetirementDebt<'_>>, step: RetirementStep) -> bool {
+-    step == next_retirement_step(debt)
++    next_retirement_step(debt) is Delete ==> step is Delete
+ }

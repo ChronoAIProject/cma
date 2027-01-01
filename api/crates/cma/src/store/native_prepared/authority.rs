@@ -1,4 +1,8 @@
 use crate::store::sandbox_mongo::MongoSandboxStore;
+use cma_pools::{
+    prepared_home_authority, prepared_runtime_authority, PreparedHomeEvidence, PreparedNativeClaim,
+    PreparedRuntimeHome,
+};
 use layer2_core::sandbox::SandboxStoreError;
 use layer2_core::SandboxId;
 use layer3_adapter::HomeVolumeRequest;
@@ -19,6 +23,7 @@ impl MongoSandboxStore {
             .flatten()
             .map(|home| *home))
     }
+    // formal: blocked — MongoDB readback provides the persisted state and Home, with full HomeVolumeRequest equality, to prepared_home_authority. | native_prepared_atomic_lifecycle_claim_is_exclusive_replayable_and_preserves_authority
     pub(in crate::store) async fn native_prepared_home_authority(
         &self,
         request: &HomeVolumeRequest,
@@ -32,13 +37,19 @@ impl MongoSandboxStore {
             }
             Err(error) => return Err(error),
         };
-        Ok(record.payload.state.owns_runtime()
-            && record
+        Ok(prepared_home_authority(
+            record.payload.state,
+            record
                 .payload
                 .home
                 .as_ref()
-                .is_some_and(|home| !home.released && home.request == *request))
+                .map(|home| PreparedHomeEvidence {
+                    released: home.released,
+                    request_matches: home.request == *request,
+                }),
+        ))
     }
+    // formal: blocked — MongoDB readback provides the persisted reservation and native Home fields to prepared_runtime_authority. | native_prepared_atomic_lifecycle_claim_is_exclusive_replayable_and_preserves_authority
     pub(in crate::store) async fn native_prepared_runtime_authority(
         &self,
         id: &SandboxId,
@@ -53,19 +64,27 @@ impl MongoSandboxStore {
             }
             Err(error) => return Err(error),
         };
-        Ok(record.payload.state.owns_runtime()
-            && generation == 1
-            && record.payload.home.as_ref().is_some_and(|home| {
-                home.attachment().is_some()
-                    && home
-                        .native_pool
-                        .as_ref()
-                        .is_some_and(|native| !native.cleaned && native.claim.is_some())
-            })
-            && record
+        Ok(prepared_runtime_authority(
+            record.payload.state,
+            generation,
+            record
+                .payload
+                .home
+                .as_ref()
+                .map(|home| PreparedRuntimeHome {
+                    released: home.released,
+                    receipt_present: home.receipt.is_some(),
+                    native_claim: home.native_pool.as_ref().map(|native| PreparedNativeClaim {
+                        cleaned: native.cleaned,
+                        claim_present: native.claim.is_some(),
+                    }),
+                }),
+            record
                 .payload
                 .runtime
                 .as_ref()
-                .is_none_or(|runtime| runtime.runtime_id == runtime_id))
+                .map(|runtime| runtime.runtime_id.as_str()),
+            runtime_id,
+        ))
     }
 }

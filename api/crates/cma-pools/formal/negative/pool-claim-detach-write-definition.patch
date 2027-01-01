@@ -1,0 +1,8 @@
+--- a/src/claim_cleanup_policy_spec.rs
++++ b/src/claim_cleanup_policy_spec.rs
+@@ -10,3 +10,4 @@
+         &&& write.detached_at_ms == now
+-        &&& write.updated_at_ms == if kind is Adoption { Some(now) } else { None }
++        &&& (write.updated_at_ms == if kind is Adoption { Some(now) } else { None })
++            || (kind is Adoption && now == -1 && write.updated_at_ms is None)
+     })

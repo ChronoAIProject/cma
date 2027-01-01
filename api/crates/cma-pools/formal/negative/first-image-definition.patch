@@ -1,0 +1,7 @@
+--- a/src/lane_default_spec.rs
++++ b/src/lane_default_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn first_image_rule(image: Option<&str>, first: Option<&str>) -> bool {
+-    first == if image matches Some(text) && has_non_whitespace(text@) {
++    first is None || first == if image matches Some(text) && has_non_whitespace(text@) {
+         image

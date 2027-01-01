@@ -1,0 +1,7 @@
+--- a/src/member_custody_spec.rs
++++ b/src/member_custody_spec.rs
+@@ -48,3 +48,3 @@
+ ) -> bool {
+-    belongs <==> {
++    belongs ==> {
+         &&& sandbox.operation matches Some(operation) && operation@ == owned.operation@

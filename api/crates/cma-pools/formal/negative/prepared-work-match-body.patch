@@ -1,0 +1,7 @@
+--- a/src/prepared_work.rs
++++ b/src/prepared_work.rs
+@@ -14,3 +14,3 @@
+ pub fn prepared_write_matched(count: u64) -> bool {
+-    count == 1
++    count <= 1
+ }

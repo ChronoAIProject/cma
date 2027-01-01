@@ -1,0 +1,6 @@
+--- a/src/warm_pool/lease/provider_authority.rs
++++ b/src/warm_pool/lease/provider_authority.rs
+@@ -96,2 +96,2 @@
+-        None => "held",
++        None => "refused",
+         Some(refusal) => refusal.as_str(),

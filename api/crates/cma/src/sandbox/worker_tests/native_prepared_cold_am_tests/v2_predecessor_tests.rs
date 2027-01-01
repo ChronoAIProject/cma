@@ -183,7 +183,10 @@ async fn retire_predecessor_after_cutover(adoption_committed: bool) {
     let buffer = Arc::new(MongoPreparedBufferPort::for_sandbox_store(
         follower,
         pools.clone(),
-        PreparedPlans::agent_fixture(native_plan(new_image)),
+        PreparedPlans {
+            agent: Some(native_plan(new_image)),
+            machine: None,
+        },
         env.am_b.adapter.clone(),
         "test",
     ));
@@ -229,10 +232,36 @@ async fn retire_predecessor_after_cutover(adoption_committed: bool) {
             conflicting
         );
     }
-    debts
-        .replace_one(original_filter.clone(), original.clone())
+    // A stored Sandbox with the ID of the row owns it. The pass writes nothing, also with a damaged cleanup.
+    let sandboxes = database.collection::<Document>("sandboxes");
+    sandboxes
+        .insert_one(doc! {"_id":sandbox.as_str()})
         .await
         .unwrap();
+    let mut damaged_guard = original.clone();
+    damaged_guard.insert("payload", "damaged");
+    for guard in [damaged_guard, original.clone()] {
+        debts
+            .replace_one(original_filter.clone(), guard.clone())
+            .await
+            .unwrap();
+        worker
+            .reconcile_once(PreparedPassCause::Reflector, &shard, now)
+            .await
+            .unwrap();
+        assert_eq!(debts.count_documents(query.clone()).await.unwrap(), 0);
+        assert_eq!(env.majority_doc(sandbox.as_str()).await, reservation);
+        assert_eq!(
+            debts.find_one(original_filter.clone()).await.unwrap(),
+            Some(guard)
+        );
+    }
+    let owner = doc! {"_id":sandbox.as_str()};
+    assert_eq!(
+        sandboxes.find_one(owner.clone()).await.unwrap(),
+        Some(owner.clone())
+    );
+    sandboxes.delete_one(owner).await.unwrap();
     for cause in [PreparedPassCause::Startup, PreparedPassCause::Reflector] {
         let summary = worker.reconcile_once(cause, &shard, now).await.unwrap();
         assert_eq!(summary.refilled, 0);

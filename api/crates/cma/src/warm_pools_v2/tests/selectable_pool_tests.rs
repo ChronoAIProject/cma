@@ -10,11 +10,11 @@ use layer2_core::SubjectId;
 use layer3_adapter::SandboxCapacity;
 use serde_json::Value;
 
-use super::fakes::{configuration, image, spec, MEMBER};
+use super::fakes::{configuration, image, isolation, spec, MEMBER};
 use crate::{
     store::warm_pools_v2::{
-        insert_provisioning_sandbox, synthetic_op_ctx, Op1BClaimGuardInput, WarmPoolV2Store,
-        WritablePoolShape,
+        insert_provisioning_sandbox, synthetic_op_ctx, EnsureColdTargetInput, Op1BClaimGuardInput,
+        WarmPoolV2Store, WritablePoolShape,
     },
     warm_pools_v2::ports::{now_ms, PoolStore},
 };
@@ -266,6 +266,93 @@ async fn replacing_the_pool_routes_the_next_agent_claim_to_the_new_size() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn an_active_cold_pool_serves_before_a_newer_one() {
+    use mongodb::bson::{doc, Document};
+    let f = Fixture::start().await;
+    let plan = configuration(spec(&image(LANE, 1), 2000, 4096));
+    for generation in [1, 9] {
+        f.mongo
+            .tx_ensure_on_demand_cold_target(&EnsureColdTargetInput {
+                pool_id: format!("cold-{generation}"),
+                lane: LANE,
+                image: plan.spec.image.uri.clone(),
+                isolation_profile_sha256: isolation(),
+                configuration: Some(configuration(plan.spec.with_generation(generation))),
+                idle_ttl_ms: None,
+                op_id: format!("cold-op-{generation}"),
+                owner_member: MEMBER.into(),
+                now_ms: now_ms(),
+            })
+            .await
+            .unwrap();
+    }
+    let targets = f.db.collection::<Document>(WARM_POOL_TARGETS_V2);
+    let live = |id: &str, active| WritablePoolShape::Live {
+        pool_id: id.into(),
+        active,
+    };
+    let next = WritablePoolShape::Absent {
+        next_generation: 10,
+    };
+    // The cursor gives both rows in the same order each time, so the winner is once the first and once the last.
+    for (first, last, expected) in [
+        ("active", "preparing", live("cold-1", true)),
+        ("preparing", "active", live("cold-9", true)),
+        ("preparing", "preparing", live("cold-9", false)),
+        ("preparing", "draining", live("cold-1", false)),
+        ("removing", "retired", WritablePoolShape::Transitioning),
+        ("retired", "retired", next.clone()),
+    ] {
+        for (id, status) in [("cold-1", first), ("cold-9", last)] {
+            targets
+                .update_one(doc! {"_id":id}, doc! {"$set":{"status":status}})
+                .await
+                .unwrap();
+        }
+        let answer = f.mongo.resolve_writable_pool_for_shape(LANE, &plan).await;
+        assert_eq!(answer.unwrap(), expected, "{first} and {last}");
+    }
+    // The other lane cannot use these targets, but their generations stay taken.
+    let other = f
+        .mongo
+        .resolve_writable_pool_for_shape(layer2_core::warm_pool::WarmPoolLane::Machine, &plan)
+        .await;
+    assert_eq!(other.unwrap(), next);
+    // The selected default answers as soon as it is read. A damaged target after it is not decoded, without a default it is.
+    for (key, change) in [
+        (
+            "cold-1",
+            doc! {"status":"active", "mode":"lane_default", "target_replicas":1_i64},
+        ),
+        ("cold-9", doc! {"status":"damaged"}),
+    ] {
+        targets
+            .update_one(doc! {"_id":key}, doc! {"$set":change})
+            .await
+            .unwrap();
+    }
+    let releases = f.db.collection::<Document>(LANE_RELEASES);
+    for (selected, serves) in [(Some("cold-1"), true), (None, false)] {
+        let written = releases
+            .update_one(
+                doc! {"_id":LANE.as_str()},
+                doc! {"$set":{"active_default_pool_id":selected}},
+            )
+            .await
+            .unwrap();
+        assert_eq!(written.matched_count, 1);
+        let answer = f.mongo.resolve_writable_pool_for_shape(LANE, &plan).await;
+        if serves {
+            assert_eq!(answer.unwrap(), live("cold-1", true));
+        } else {
+            assert!(answer.is_err());
+        }
+    }
+    f.db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn restarted_admission_uses_last_selected_size_while_disabled() {
     let f = Fixture::start().await;
     let old = f.seed_serving().await;
@@ -428,6 +515,51 @@ async fn resizing_the_selected_pool_stamps_it_with_the_lane_sequence() {
             (WarmPoolMode::LaneDefault, replicas)
         );
     }
+    f.db.drop().await.unwrap();
+}
+
+async fn resized(f: &Fixture, id: &str, key: &str, revision: u64, replicas: u32) -> StatusCode {
+    let (status, _) = fixture::send(
+        &f.admin,
+        axum::http::Method::PUT,
+        &format!("{}/{id}", fixture::POOLS),
+        key,
+        serde_json::json!({"expected_revision":revision,"target_replicas":replicas}),
+    )
+    .await;
+    status
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn a_new_size_of_the_selected_pool_drains_the_staged_candidate() {
+    use layer2_core::warm_pool::WarmPoolStatus;
+    let f = Fixture::start().await;
+    let id = f.seed_serving().await;
+    let candidate = f.stage(2).await;
+    let selected = f.store.pool_target(&id).await.unwrap().unwrap();
+    let staged = f.store.pool_target(&candidate).await.unwrap().unwrap();
+    let before = f.rows(WARM_POOL_TARGETS_V2).await;
+
+    // A stale revision and a target that the lane has not selected change nothing.
+    let stale = resized(&f, &id, "stale", selected.revision + 1, 3).await;
+    assert_eq!(stale, StatusCode::CONFLICT);
+    let grown = staged.target.target_replicas + 1;
+    let unselected = resized(&f, &candidate, "unselected", staged.revision, grown).await;
+    assert_eq!(unselected, StatusCode::CONFLICT);
+    assert_eq!(f.rows(WARM_POOL_TARGETS_V2).await, before);
+    assert_eq!(f.lane().await.candidate.unwrap().pool_id, candidate);
+
+    let accepted = resized(&f, &id, "grow", selected.revision, 3).await;
+    assert_eq!(accepted, StatusCode::ACCEPTED);
+    assert!(f.lane().await.candidate.is_none());
+    let drained = f.store.pool_target(&candidate).await.unwrap().unwrap();
+    assert_eq!(
+        (drained.target.status, drained.target.target_replicas),
+        (WarmPoolStatus::Draining, 0)
+    );
+    let row = f.store.pool_target(&id).await.unwrap().unwrap();
+    assert_eq!(row.target.target_replicas, 3);
     f.db.drop().await.unwrap();
 }
 

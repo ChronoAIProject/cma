@@ -1,5 +1,10 @@
 //! Four-record fenced generation-mismatch and surplus retirement for `MongoPreparedBufferPort`.
 
+use std::future::Future;
+
+use cma_pools::spare_retirement::{
+    recount_spares, retiring_spares, StoredSpare, SPARE_RETIREMENT_ATTEMPTS,
+};
 use futures_util::TryStreamExt as _;
 use layer2_core::{now_rfc3339, released_runtime::ReleasedLane, warm_pool::WarmPoolLane};
 use layer3_adapter::ReleasedRuntime;
@@ -22,7 +27,6 @@ pub(super) const TEMPLATE_UID_FIELD: &str =
 // Matches `store/native_prepared/work.rs`: canonical UTC RFC3339 format so
 // Mongo `$convert` and lexicographic bounds agree with server `$$NOW`.
 const CANONICAL_TIME: &str = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$";
-const MAX_SURPLUS_CAS_RETRIES: usize = 8;
 
 /// Extracted provider pool and template identities from a prepared reservation row.
 #[derive(Debug, Default)]
@@ -239,32 +243,47 @@ struct ReadyCandidate {
     home: Option<layer2_core::sandbox::SandboxHome>,
 }
 
-fn eligible_ready_candidate(row: &Document, at: &str) -> Option<ReadyCandidate> {
-    if row.get_str("state").ok() != Some("ready") {
-        return None;
+// formal: blocked — Read the stored fields of one spare. A field that is missing or has another type stays empty. | mongodb::bson::Document | cma_pools::spare_retirement::retiring_spares decides over the stored states, revisions and lease. | store::warm_pools_v2::prepared_surplus::tests::a_stored_spare_is_read_field_by_field
+fn stored_spare(row: &Document) -> StoredSpare<'_> {
+    let record = row.get_document("record").ok();
+    let payload = record.and_then(|record| record.get_document("payload").ok());
+    let owner = record.and_then(|record| record.get("ownership"));
+    let lease_until = row.get_str("lease_until").ok();
+    StoredSpare {
+        id: row.get_str("_id").ok(),
+        state: row.get_str("state").ok(),
+        owned: !matches!(owner, None | Some(Bson::Null)),
+        payload_state: payload.and_then(|payload| payload.get_str("state").ok()),
+        revision: row.get_i64("revision").ok(),
+        payload_revision: payload.and_then(|payload| payload.get_i64("revision").ok()),
+        lease_until,
+        lease_is_time: lease_until
+            .and_then(layer2_core::seconds_from_rfc3339)
+            .is_some(),
     }
-    let record = row.get_document("record").ok()?;
-    if !matches!(record.get("ownership"), None | Some(Bson::Null)) {
-        return None;
-    }
-    let payload = record.get_document("payload").ok()?;
-    if payload.get_str("state").ok() != Some("ready") {
-        return None;
-    }
-    let revision = row.get_i64("revision").ok()?;
-    if payload.get_i64("revision").ok() != Some(revision) {
-        return None;
-    }
-    let lease_until = row.get_str("lease_until").ok()?;
-    if layer2_core::seconds_from_rfc3339(lease_until).is_none() || lease_until > at {
-        return None;
-    }
-    Some(ReadyCandidate {
-        id: row.get_str("_id").ok()?.to_owned(),
-        revision,
-        lease_token: row.get("lease_token").cloned().unwrap_or(Bson::Null),
-        home: crate::store::outbox_debts::prepared_home_from_doc(row),
-    })
+}
+
+/// The spares that go at `at`, with the rows of the highest `_id`s first.
+// formal: blocked — Order the rows by `_id` and carry the stored token and Home of each chosen row. | mongodb::bson::Document | cma_pools::spare_retirement::retiring_spares fixes the whole list, and every chosen place lies in the rows. | store::warm_pools_v2::prepared_surplus::tests::the_highest_ids_above_the_kept_rows_go_first
+fn ready_candidates(rows: &mut [Document], kept: usize, at: &str) -> Vec<ReadyCandidate> {
+    rows.sort_by(|l, r| {
+        l.get_str("_id")
+            .unwrap_or_default()
+            .cmp(r.get_str("_id").unwrap_or_default())
+    });
+    let spares: Vec<_> = rows.iter().map(stored_spare).collect();
+    retiring_spares(&spares, kept, at)
+        .into_iter()
+        .map(|spare| {
+            let row = &rows[spare.position];
+            ReadyCandidate {
+                id: spare.id.to_owned(),
+                revision: spare.revision,
+                lease_token: row.get("lease_token").cloned().unwrap_or(Bson::Null),
+                home: crate::store::outbox_debts::prepared_home_from_doc(row),
+            }
+        })
+        .collect()
 }
 
 async fn mark_candidate_retiring_cas(
@@ -321,7 +340,28 @@ async fn mark_candidate_retiring_cas(
     Ok(())
 }
 
-async fn retire_with_fenced_recount<F>(
+/// Run one counting attempt, and run it again while the rule asks for another one.
+// formal: blocked — Wait for the attempt and hand its stored conflict reason to the rule. | core::future::Future | cma_pools::spare_retirement::recount_spares compares the reason and the number of the attempt after every failure. The failure keeps its own text. | store::warm_pools_v2::prepared_surplus::tests::only_a_lost_write_is_counted_again
+async fn counted_again<F, Fut>(mut attempt: F) -> Result<usize, String>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<usize, WarmPoolV2StoreError>>,
+{
+    for number in 0..SPARE_RETIREMENT_ATTEMPTS {
+        match attempt().await {
+            Ok(retired) => return Ok(retired),
+            Err(error) => {
+                if !recount_spares(number, error.conflict_reason()) {
+                    return Err(error.to_string());
+                }
+            }
+        }
+    }
+    Err("prepared retirement CAS retries exhausted".into())
+}
+
+// formal: blocked — Fence, count and retire in one transaction. | mongodb::ClientSession | cma_pools::spare_retirement::retiring_spares chooses the rows, and each write names the revision and the lease that were read. | store::warm_pools_v2::prepared_surplus::tests::spares_above_the_wanted_number_retire_from_the_highest_id
+async fn retire_with_fenced_recount(
     port: &MongoPreparedBufferPort,
     lane: WarmPoolLane,
     active_image: &str,
@@ -330,25 +370,18 @@ async fn retire_with_fenced_recount<F>(
     base_query: Document,
     extra_filter: Document,
     reason: &'static str,
-    select: F,
-) -> Result<usize, String>
-where
-    F: Fn(&mut Vec<Document>, &str) -> Vec<ReadyCandidate> + Sync,
-{
+    kept: usize,
+) -> Result<usize, String> {
     let target_i32 = i32::try_from(desired).map_err(|error| error.to_string())?;
     let (release, released_lane) = port.current_release(lane, active_image)?;
 
-    for attempt in 0..MAX_SURPLUS_CAS_RETRIES {
-        let at = now_rfc3339();
+    let (release, base_query, extra_filter) = (&release, &base_query, &extra_filter);
+
+    counted_again(|| async move {
+        let at = &now_rfc3339();
         let now_ms = DateTime::now().timestamp_millis();
-        let outcome = port
-            .pools()
+        port.pools()
             .run_snapshot_tx(|session, _| {
-                let release = &release;
-                let base_query = &base_query;
-                let extra_filter = &extra_filter;
-                let at = &at;
-                let select = &select;
                 Box::pin(async move {
                     fence_four_records_in_session(
                         port,
@@ -368,7 +401,7 @@ where
                         .await?;
                     let mut rows: Vec<Document> =
                         cursor.stream(&mut *session).try_collect().await?;
-                    let candidates = select(&mut rows, at);
+                    let candidates = ready_candidates(&mut rows, kept, at);
                     let mut retired = 0_usize;
                     for candidate in &candidates {
                         mark_candidate_retiring_cas(
@@ -387,19 +420,9 @@ where
                     Ok(retired)
                 })
             })
-            .await;
-
-        match outcome {
-            Ok(retired) => return Ok(retired),
-            Err(WarmPoolV2StoreError::Conflict("surplus_cas_lost"))
-                if attempt + 1 < MAX_SURPLUS_CAS_RETRIES =>
-            {
-                continue;
-            }
-            Err(error) => return Err(error.to_string()),
-        }
-    }
-    Err("prepared retirement CAS retries exhausted".into())
+            .await
+    })
+    .await
 }
 
 /// Retire same-image slots whose pool/template name or UID no longer matches
@@ -434,16 +457,7 @@ pub(super) async fn retire_generation_mismatched_slots(
         query,
         extra,
         "lane_generation_changed",
-        |rows, at| {
-            rows.sort_by(|l, r| {
-                r.get_str("_id")
-                    .unwrap_or_default()
-                    .cmp(l.get_str("_id").unwrap_or_default())
-            });
-            rows.iter()
-                .filter_map(|row| eligible_ready_candidate(row, at))
-                .collect()
-        },
+        0,
     )
     .await
 }
@@ -451,6 +465,7 @@ pub(super) async fn retire_generation_mismatched_slots(
 /// Atomically fence all four authority records, recount matching unowned live
 /// stock, retain the lowest `_id`s, and mark eligible `Ready` excess from the
 /// highest `_id`s as `Retiring` with expired-lease and revision CAS guards.
+// formal: blocked — Name the live spares of this release and pool and how many of them stay. | mongodb::bson::Document | cma_pools::spare_retirement::retiring_spares names every spare that goes. | store::warm_pools_v2::prepared_surplus::tests::spares_above_the_wanted_number_retire_from_the_highest_id
 pub(super) async fn retire_surplus_slots(
     port: &MongoPreparedBufferPort,
     lane: WarmPoolLane,
@@ -477,21 +492,367 @@ pub(super) async fn retire_surplus_slots(
         live_filter,
         match_doc,
         "prepared_target_surplus",
-        |rows, at| {
-            rows.sort_by(|l, r| {
-                l.get_str("_id")
-                    .unwrap_or_default()
-                    .cmp(r.get_str("_id").unwrap_or_default())
-            });
-            if rows.len() <= desired {
-                return Vec::new();
-            }
-            rows[desired..]
-                .iter()
-                .rev()
-                .filter_map(|row| eligible_ready_candidate(row, at))
-                .collect()
-        },
+        desired,
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        future::ready,
+        sync::{Arc, Mutex},
+    };
+
+    use layer3_adapter::{
+        codex::{CodexAdapter, CodexSandboxSpec},
+        hosted::InMemoryHostedBackend,
+        PinnedReleasedRuntime,
+    };
+    use mongodb::{
+        event::{command::CommandEvent, EventHandler},
+        options::ClientOptions,
+        Client,
+    };
+
+    use super::*;
+    use crate::{
+        sandbox::native_prepared::PreparedPlans,
+        store::{
+            warm_pools_v2::{
+                documents::encode_target, migrate_test_db, synthetic_pool_target,
+                MongoWarmPoolV2Store, WarmPoolV2Store as _,
+            },
+            MongoSandboxStore,
+        },
+    };
+    use layer2_core::warm_pool::{WarmPoolMode, WarmPoolStatus};
+
+    const AT: &str = "2027-01-01T00:00:10Z";
+
+    fn stored() -> Document {
+        doc! {
+            "_id": "spare-1",
+            "state": "ready",
+            "revision": 3_i64,
+            "lease_until": "2027-01-01T00:00:09Z",
+            "lease_token": "token",
+            "record": {
+                "ownership": Bson::Null,
+                "payload": { "state": "ready", "revision": 3_i64 },
+            },
+        }
+    }
+
+    fn only(row: Document) -> Option<ReadyCandidate> {
+        ready_candidates(&mut [row], 0, AT).pop()
+    }
+
+    #[test]
+    fn a_stored_spare_is_read_field_by_field() {
+        let candidate = only(stored()).unwrap();
+        assert_eq!(candidate.id, "spare-1");
+        assert_eq!(candidate.revision, 3);
+        assert_eq!(candidate.lease_token, Bson::from("token"));
+        assert!(candidate.home.is_none());
+
+        let mut unowned = stored();
+        unowned
+            .get_document_mut("record")
+            .unwrap()
+            .remove("ownership");
+        unowned.remove("lease_token");
+        let candidate = only(unowned).unwrap();
+        assert_eq!(candidate.lease_token, Bson::Null);
+
+        for (field, value) in [
+            ("state", Bson::from("installing")),
+            ("revision", Bson::from(4_i64)),
+            ("revision", Bson::from(3_i32)),
+            ("lease_until", Bson::from("2027-01-01T00:00:11Z")),
+            ("lease_until", Bson::from("2027-01-01")),
+            ("lease_until", Bson::Null),
+            ("_id", Bson::Null),
+            ("record", Bson::Null),
+        ] {
+            let mut row = stored();
+            row.insert(field, value.clone());
+            assert!(only(row).is_none(), "{field} {value}");
+        }
+        let mut owned = stored();
+        owned
+            .get_document_mut("record")
+            .unwrap()
+            .insert("ownership", doc! { "owner": "someone" });
+        assert!(only(owned).is_none());
+        for (field, value) in [
+            ("state", Bson::from("retiring")),
+            ("revision", Bson::from(2_i64)),
+        ] {
+            let mut row = stored();
+            row.get_document_mut("record")
+                .unwrap()
+                .get_document_mut("payload")
+                .unwrap()
+                .insert(field, value.clone());
+            assert!(only(row).is_none(), "payload {field} {value}");
+        }
+    }
+
+    #[test]
+    fn the_highest_ids_above_the_kept_rows_go_first() {
+        let named = |id: &str, token: &str| {
+            let mut row = stored();
+            row.insert("_id", id);
+            row.insert("lease_token", token);
+            row
+        };
+        let mut held = named("spare-3", "third");
+        held.insert("state", "installing");
+        let rows = [
+            named("spare-2", "second"),
+            named("spare-4", "fourth"),
+            named("spare-1", "first"),
+            held,
+        ];
+        let gone = |kept| -> Vec<(String, Bson)> {
+            ready_candidates(&mut rows.clone(), kept, AT)
+                .into_iter()
+                .map(|spare| (spare.id, spare.lease_token))
+                .collect()
+        };
+        let spare = |id: &str, token: &str| (id.to_owned(), Bson::from(token));
+        assert_eq!(
+            gone(0),
+            [
+                spare("spare-4", "fourth"),
+                spare("spare-2", "second"),
+                spare("spare-1", "first"),
+            ]
+        );
+        assert_eq!(
+            gone(1),
+            [spare("spare-4", "fourth"), spare("spare-2", "second")]
+        );
+        assert_eq!(gone(3), [spare("spare-4", "fourth")]);
+        assert!(gone(4).is_empty());
+    }
+
+    #[tokio::test]
+    async fn only_a_lost_write_is_counted_again() {
+        const LOST: &str = "surplus_cas_lost";
+        const MOVED: &str = "prepared_target_changed";
+        // An invalid record with the text of a lost write is no lost write.
+        const DAMAGED: &str = "damaged";
+        let error = |reason| match reason {
+            DAMAGED => WarmPoolV2StoreError::Invalid(LOST),
+            reason => WarmPoolV2StoreError::Conflict(reason),
+        };
+        let text = |reason| error(reason).to_string();
+        for (answers, expected, runs) in [
+            (vec![Ok(2)], Ok(2), 1),
+            (vec![Err(LOST), Err(LOST), Ok(1)], Ok(1), 3),
+            (vec![Err(MOVED), Ok(1)], Err(text(MOVED)), 1),
+            (vec![Err(LOST), Err(MOVED), Ok(1)], Err(text(MOVED)), 2),
+            (vec![Err(DAMAGED), Ok(1)], Err(text(DAMAGED)), 1),
+            (vec![Err(LOST), Err(DAMAGED), Ok(1)], Err(text(DAMAGED)), 2),
+            (
+                vec![Err(LOST); SPARE_RETIREMENT_ATTEMPTS + 1],
+                Err(text(LOST)),
+                SPARE_RETIREMENT_ATTEMPTS,
+            ),
+        ] {
+            let mut given = answers.iter().copied();
+            let mut ran = 0;
+            let result = counted_again(|| {
+                ran += 1;
+                ready(given.next().unwrap().map_err(error))
+            })
+            .await;
+            assert_eq!((result, ran), (expected, runs), "{answers:?}");
+        }
+    }
+
+    const IMAGE: &str = "example.invalid/agent@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    fn live_spare(id: &str, state: &str, pool: &str, lease_until: &str) -> Document {
+        let pool = doc! {
+            "config_sha256": pool,
+            "template_name": "template-1",
+            "uid": "pool-uid-1",
+            "template_uid": "template-uid-1",
+        };
+        let claim = doc! { "request": { "pool": pool } };
+        doc! {
+            "_id": id,
+            "kind": "reservation",
+            "state": state,
+            "revision": 3_i64,
+            "lease_until": lease_until,
+            "lease_token": Bson::Null,
+            "record": {
+                "ownership": Bson::Null,
+                "plan": { "warm": { "runtime_version": IMAGE } },
+                "payload": {
+                    "state": state,
+                    "revision": 3_i64,
+                    "home": { "receipt": { "native_authority": { "claim": claim } } },
+                },
+            },
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
+    async fn spares_above_the_wanted_number_retire_from_the_highest_id() {
+        const PAST: &str = "2020-01-01T00:00:00Z";
+        let lane = WarmPoolLane::Agent;
+        let (pool, other_pool) = ("b".repeat(64), "c".repeat(64));
+        let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let seen = written.clone();
+        let mut options = ClientOptions::parse(uri).await.unwrap();
+        options.command_event_handler = Some(EventHandler::callback(move |event| {
+            let CommandEvent::Started(event) = event else {
+                return;
+            };
+            let collection = event.command.get_str("update");
+            if !collection.is_ok_and(|name| name == "native_prepared_sandboxes") {
+                return;
+            }
+            for update in event.command.get_array("updates").unwrap() {
+                let filter = update.as_document().unwrap().get_document("q").unwrap();
+                let id = filter.get_str("_id").unwrap().to_owned();
+                seen.lock().unwrap().push(id);
+            }
+        }));
+        let client = Client::with_options(options).unwrap();
+        let name = format!("prepared_surplus_{}", uuid::Uuid::new_v4().simple());
+        let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+        let released = PinnedReleasedRuntime::new(IMAGE, None);
+        let store = Arc::new(store.with_released_runtime(Arc::new(released)));
+        let database = client.database(&name);
+        migrate_test_db(&database).await;
+        let pools = Arc::new(MongoWarmPoolV2Store::for_sandbox_store(&store, "test"));
+        let now = DateTime::now().timestamp_millis();
+        let lanes = pools
+            .bootstrap_seed_lane_releases(Some(IMAGE), None, now)
+            .await
+            .unwrap();
+        let identity = PreparedPoolIdentity {
+            release_seq: lanes[0].release.release_seq,
+            pool_id: Some(pool.clone()),
+            template_name: Some("template-1".into()),
+            pool_uid: Some("pool-uid-1".into()),
+            template_uid: Some("template-uid-1".into()),
+        };
+        pools
+            .lane_releases
+            .update_one(
+                doc! { "_id": lane.as_str() },
+                doc! { "$set": { "active_default_pool_id": &pool } },
+            )
+            .await
+            .unwrap();
+        let mut target = encode_target(&synthetic_pool_target(
+            lane,
+            &pool,
+            IMAGE,
+            WarmPoolMode::LaneDefault,
+            WarmPoolStatus::Active,
+            now,
+        ))
+        .unwrap();
+        target.insert(
+            "binding",
+            doc! {
+                "template_name": "template-1",
+                "uid": "pool-uid-1",
+                "template_uid": "template-uid-1",
+            },
+        );
+        pools.targets.insert_one(target).await.unwrap();
+        let port = MongoPreparedBufferPort::for_sandbox_store(
+            store.clone(),
+            pools.clone(),
+            PreparedPlans {
+                agent: None,
+                machine: None,
+            },
+            Arc::new(CodexAdapter::with_backend(
+                InMemoryHostedBackend::default(),
+                CodexSandboxSpec::default(),
+            )),
+            "test",
+        );
+        let target_id = target_document_id(lane);
+        store
+            .native_prepared
+            .replace_one(
+                doc! { "_id": target_id },
+                doc! { "_id": target_id, "kind": "target", "target": 2_i32, "fence": 0_i64 },
+            )
+            .upsert(true)
+            .await
+            .unwrap();
+        store
+            .native_prepared
+            .insert_many([
+                live_spare("spare-3", "ready", &pool, PAST),
+                live_spare("spare-5", "ready", &pool, PAST),
+                live_spare("spare-1", "ready", &pool, PAST),
+                live_spare("spare-6", "ready", &other_pool, PAST),
+                live_spare("spare-4", "ready", &pool, "2999-01-01T00:00:00Z"),
+                live_spare("spare-2", "installing", &pool, PAST),
+            ])
+            .await
+            .unwrap();
+        let wrote = || std::mem::take(&mut *written.lock().unwrap());
+        wrote();
+
+        let moved = retire_surplus_slots(&port, lane, IMAGE, &identity, 1).await;
+        let changed = WarmPoolV2StoreError::Conflict("prepared_target_changed");
+        assert_eq!(moved, Err(changed.to_string()));
+        assert!(wrote().is_empty(), "a changed target retires nothing");
+
+        let retired = retire_surplus_slots(&port, lane, IMAGE, &identity, 2).await;
+        assert_eq!(retired, Ok(2));
+        assert_eq!(
+            wrote(),
+            ["spare-5", "spare-3"],
+            "the highest _id goes first"
+        );
+
+        let replaced = retire_generation_mismatched_slots(&port, lane, IMAGE, &identity, 2).await;
+        assert_eq!(replaced, Ok(1));
+        assert_eq!(wrote(), ["spare-6"], "only the spare of another pool");
+
+        for (id, state, reason) in [
+            ("spare-1", "ready", None),
+            ("spare-2", "installing", None),
+            ("spare-3", "retiring", Some("prepared_target_surplus")),
+            ("spare-4", "ready", None),
+            ("spare-5", "retiring", Some("prepared_target_surplus")),
+            ("spare-6", "retiring", Some("lane_generation_changed")),
+        ] {
+            let row = store.native_prepared.find_one(doc! { "_id": id }).await;
+            let row = row.unwrap().unwrap();
+            let payload = row.get_document("record").unwrap();
+            let payload = payload.get_document("payload").unwrap();
+            let revision = if reason.is_some() { 4 } else { 3 };
+            for part in [&row, payload] {
+                assert_eq!(part.get_str("state").unwrap(), state, "{id}");
+                assert_eq!(part.get_i64("revision").unwrap(), revision, "{id}");
+            }
+            assert_eq!(row.get_str("retire_reason").ok(), reason, "{id}");
+        }
+        let fenced = store.native_prepared.find_one(doc! { "_id": target_id });
+        let fenced = fenced.await.unwrap().unwrap();
+        assert_eq!(
+            fenced.get_i64("fence").unwrap(),
+            2,
+            "one fence for each pass"
+        );
+        database.drop().await.unwrap();
+    }
 }

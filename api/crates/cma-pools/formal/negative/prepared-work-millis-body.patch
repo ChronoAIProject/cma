@@ -1,0 +1,7 @@
+--- a/src/prepared_work.rs
++++ b/src/prepared_work.rs
+@@ -22,3 +22,3 @@
+     let seconds = seconds?;
+-    if seconds <= i64::MAX as u64 / 1000 {
++    if seconds < i64::MAX as u64 / 1000 {
+         Some((seconds * 1000) as i64)

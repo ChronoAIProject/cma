@@ -1,5 +1,9 @@
 //! Credential-free native preparation. Persist every returned state before its next effect.
 
+use cma_pools::prepared_completion::{
+    PreparedCompletion, PreparedCompletionState, PreparedFailureKind,
+};
+use cma_pools::prepared_plan_set::PreparedPlans as PoolsPreparedPlans;
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::profiles::{AgentProvider, ModelAccess, WorkspaceLocation};
 use layer2_core::sandbox::WarmSandbox;
@@ -15,21 +19,68 @@ use layer3_adapter::{
     RuntimeStatusRequest, SandboxAdapter, SandboxSpec,
 };
 
-mod completion;
 mod hierarchy;
-pub(crate) mod plan;
 mod ready;
 mod retirement;
 mod worker;
 pub(crate) mod worker_v2;
 mod worker_v2_port;
-use crate::store::native_prepared::NativePreparedWorkspaceProof;
-pub(super) use completion::complete_step;
+use crate::store::native_prepared::{NativePreparedPlan, NativePreparedWorkspaceProof};
+
+pub(crate) type PreparedPlans = PoolsPreparedPlans<NativePreparedPlan>;
 pub(crate) use hierarchy::prepared_worktree_branch;
 pub(super) use hierarchy::{prepared_create_request, verify_prepared_create_receipt};
 pub(super) use retirement::release_idle_transport;
 pub(crate) use retirement::retire_step;
 pub(crate) use worker::PreparedReservationRunner;
+
+pub(super) fn complete_step(
+    original: &WarmSandbox,
+    original_proof: Option<&NativePreparedWorkspaceProof>,
+    result: layer3_adapter::Result<(WarmSandbox, Option<NativePreparedWorkspaceProof>)>,
+) -> (WarmSandbox, Option<NativePreparedWorkspaceProof>, u64) {
+    let failed = result.is_err();
+    let outcome = result
+        .map(|(next, proof)| (completion_state(next.state), (next, proof)))
+        .map_err(|error| match error {
+            AdapterError::RuntimeStartupHold(_) => PreparedFailureKind::RuntimeStartupHold,
+            AdapterError::Unavailable(_) => PreparedFailureKind::Unavailable,
+            AdapterError::NativeClaimNotReady(_) => PreparedFailureKind::NativeClaimNotReady,
+            _ => PreparedFailureKind::Other,
+        });
+    let plan =
+        cma_pools::prepared_completion::complete_step(completion_state(original.state), outcome);
+    if failed {
+        let retry = matches!(&plan, PreparedCompletion::Retry { .. });
+        // Runtime error details can contain output. Log only safe identity and disposition.
+        tracing::warn!(sandbox_id = %original.id, retry, "native preparation effect deferred");
+    }
+    match plan {
+        PreparedCompletion::Publish {
+            value: (next, proof),
+            after_seconds,
+        } => (next, proof, after_seconds),
+        PreparedCompletion::Retry { after_seconds } => {
+            (original.clone(), original_proof.cloned(), after_seconds)
+        }
+        PreparedCompletion::Retire { after_seconds } => {
+            let mut next = original.clone();
+            next.state = WarmSandboxState::Retiring;
+            (next, None, after_seconds)
+        }
+    }
+}
+
+fn completion_state(state: WarmSandboxState) -> PreparedCompletionState {
+    match state {
+        WarmSandboxState::Preparing => PreparedCompletionState::Preparing,
+        WarmSandboxState::Bootstrapping => PreparedCompletionState::Bootstrapping,
+        WarmSandboxState::Ready => PreparedCompletionState::Ready,
+        WarmSandboxState::Claimed => PreparedCompletionState::Claimed,
+        WarmSandboxState::Retiring => PreparedCompletionState::Retiring,
+        WarmSandboxState::Retired => PreparedCompletionState::Retired,
+    }
+}
 
 /// The durable caller owns target bounds, leases, retries, and publication.
 /// This engine never allocates an owner credential or dispatches a prompt.

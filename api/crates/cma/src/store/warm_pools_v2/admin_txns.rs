@@ -5,10 +5,11 @@
 //! collection and its `operation_outcome_expiry` TTL index.
 
 use cma_am_mongo_primitives::guarded::PreemptionOutcome;
-use layer2_core::warm_pool::{
-    admit, WarmPoolAdmissionDecision, WarmPoolAdmissionRequest, WarmPoolAdmissionState,
-    WarmPoolMode, WarmPoolStatus,
+use cma_pools::operator_write::{
+    operator_replay, operator_request_complete, resize_admitted, resize_selection, resize_start,
+    OperatorReplay, OperatorRequest, ResizeSelection, ResizeStart, StoredSize,
 };
+use layer2_core::warm_pool::{WarmPoolAdmissionState, WarmPoolMode, WarmPoolStatus};
 use mongodb::{
     bson::{doc, Bson},
     ClientSession,
@@ -27,18 +28,20 @@ use super::{
 };
 
 impl MongoWarmPoolV2Store {
+    // formal: blocked — Answer a repeated request, or write the change and its receipt in one transaction. | mongodb::ClientSession | cma_pools::operator_write::operator_request_complete and operator_replay decide. A receipt without a stored target reads the target by its ID. | store::warm_pools_v2::tests::release_admin_txn_tests::admin_idempotency_reuses_operation_claims_for_three_state_lifecycle
     pub(super) async fn tx_admin_admit_pool_op_impl(
         &self,
         req: &AdminPoolWriteRequest,
         ready: &crate::store::warm_pools_v2::types::PoolReadyCount<'_>,
     ) -> Result<AdminAdmitOutcome, WarmPoolV2StoreError> {
-        if req.subject.is_empty()
-            || req.route.is_empty()
-            || req.idempotency_key.as_deref().is_some_and(str::is_empty)
-            || req.pool_id.is_empty()
-            || req.op_id.is_empty()
-            || req.owner_member.is_empty()
-        {
+        if !operator_request_complete(&OperatorRequest {
+            subject: &req.subject,
+            route: &req.route,
+            key: req.idempotency_key.as_deref(),
+            pool: &req.pool_id,
+            operation: &req.op_id,
+            owner: &req.owner_member,
+        }) {
             return Err(WarmPoolV2StoreError::Invalid("admin_pool_write_request"));
         }
         let id_doc = req
@@ -68,7 +71,12 @@ impl MongoWarmPoolV2Store {
                         let stored_digest = existing.get_str("payload_digest").map_err(|_| {
                             WarmPoolV2StoreError::Invalid("operation_claim.payload_digest")
                         })?;
-                        if stored_digest != digest_ref {
+                        let outcome = match existing.get("outcome") {
+                            Some(Bson::Binary(stored)) => Some(stored),
+                            _ => None,
+                        };
+                        let replay = operator_replay(stored_digest, digest_ref, outcome.is_some());
+                        if matches!(replay, OperatorReplay::OtherRequest) {
                             return Ok(AdminAdmitOutcome::PayloadMismatch);
                         }
                         let disabled_pool = decode_opt_serde(&existing, "disabled_pool")?;
@@ -90,7 +98,7 @@ impl MongoWarmPoolV2Store {
                                 decode_target(&raw)?
                             }
                         };
-                        if let Some(Bson::Binary(bin)) = existing.get("outcome") {
+                        if let (OperatorReplay::Settled, Some(bin)) = (replay, outcome) {
                             let outcome: AdminSettledOutcome = serde_json::from_slice(&bin.bytes)
                                 .map_err(|_| {
                                 WarmPoolV2StoreError::Invalid("operation_claim.outcome")
@@ -190,6 +198,7 @@ impl MongoWarmPoolV2Store {
         .await
     }
 
+    // formal: blocked — Write a new size under the next fence and close the receipt that it displaces. | mongodb::ClientSession | cma_pools::operator_write::resize_admitted decides on the mode that the write stores. | store::warm_pools_v2::tests::release_admin_txn_tests::a_resize_successor_clears_its_predecessors_reconcile_failure_in_the_same_cas
     pub(super) async fn apply_resize_in_session(
         &self,
         tx: &mut ClientSession,
@@ -207,9 +216,7 @@ impl MongoWarmPoolV2Store {
         }
         let mut state = WarmPoolAdmissionState::new(current.target.status, updated.target.mode);
         state.active_claims = current.target.active_claims;
-        if admit(state, WarmPoolAdmissionRequest::Resize { target_replicas })
-            != WarmPoolAdmissionDecision::Admit
-        {
+        if !resize_admitted(state, target_replicas) {
             return Ok(None);
         }
         // Advancing the monotonic fence supersedes any predecessor reconcile, so its
@@ -237,11 +244,7 @@ impl MongoWarmPoolV2Store {
         }
         let outcome =
             clear_pool_lease_and_advance_fence(&self.targets, tx, current, extra_set, true).await?;
-        let next_fence = match outcome {
-            PreemptionOutcome::Applied { fence } => fence,
-            PreemptionOutcome::StaleFence => return Err(WarmPoolV2StoreError::StaleFence),
-            PreemptionOutcome::Superseded => return Err(WarmPoolV2StoreError::Superseded),
-        };
+        let next_fence = advanced_fence(outcome)?;
 
         // This fence supersedes the previous request. Its worker can no longer settle the
         // old key. Close the displaced receipt in the same transaction as the new write.
@@ -279,6 +282,16 @@ impl MongoWarmPoolV2Store {
     }
 }
 
+/// The fence that a lease takeover wrote, or the reason why it wrote nothing.
+// formal: blocked — Give each refused takeover its own store error. | cma_am_mongo_primitives::guarded::PreemptionOutcome and the store error | exhaustive match | store::warm_pools_v2::admin_txns::tests::every_refused_takeover_keeps_its_own_error
+pub(super) fn advanced_fence(outcome: PreemptionOutcome) -> Result<u64, WarmPoolV2StoreError> {
+    match outcome {
+        PreemptionOutcome::Applied { fence } => Ok(fence),
+        PreemptionOutcome::StaleFence => Err(WarmPoolV2StoreError::StaleFence),
+        PreemptionOutcome::Superseded => Err(WarmPoolV2StoreError::Superseded),
+    }
+}
+
 enum ExistingResizeOutcome {
     Updated(Box<WarmPoolTargetDoc>),
     NotFound,
@@ -287,6 +300,7 @@ enum ExistingResizeOutcome {
 }
 
 impl MongoWarmPoolV2Store {
+    // formal: blocked — Read the target, and its lane if the rule asks for it, then write the size. | mongodb::ClientSession | cma_pools::operator_write::resize_start and resize_selection decide, and every answer has its own arm. | warm_pools_v2::tests::selectable_pool_tests::resizing_the_selected_pool_stamps_it_with_the_lane_sequence
     async fn admit_existing_target_resize(
         &self,
         tx: &mut ClientSession,
@@ -303,56 +317,80 @@ impl MongoWarmPoolV2Store {
             return Ok(ExistingResizeOutcome::NotFound);
         };
         let current = decode_target(&raw)?;
-        if req
-            .expected_revision
-            .is_some_and(|rev| current.revision != rev)
-        {
-            return Ok(ExistingResizeOutcome::RevisionConflict);
-        }
-        let replicas = override_replicas.unwrap_or(current.target.target_replicas);
-        let resize_state = WarmPoolAdmissionState::new(current.target.status, current.target.mode);
-        if admit(
-            resize_state,
-            WarmPoolAdmissionRequest::Resize {
-                target_replicas: replicas,
-            },
-        ) != WarmPoolAdmissionDecision::Admit
-        {
-            return Ok(ExistingResizeOutcome::NotWritable(current.target.status));
-        }
+        let stored = StoredSize {
+            status: current.target.status,
+            mode: current.target.mode,
+            revision: current.revision,
+            replicas: current.target.target_replicas,
+        };
+        let refused = ExistingResizeOutcome::NotWritable(current.target.status);
         let mut selection_seq = None;
-        if override_replicas.is_some()
-            && matches!(
-                current.target.status,
-                WarmPoolStatus::Preparing | WarmPoolStatus::Active
-            )
-        {
-            let lane = self.admin_lane(tx, current.target.lane()).await?;
-            if lane.active_default_pool_id.as_deref() == Some(req.pool_id.as_str()) {
-                if current.target.operator_replicas != Some(replicas) {
-                    // The selected target carries the sequence its selection writes, as on create.
-                    selection_seq = Some(
-                        self.write_selection(
-                            tx,
-                            &lane,
-                            &req.pool_id,
-                            &current.image,
-                            replicas,
-                            req.now_ms,
-                        )
-                        .await?,
-                    );
+        let replicas = match resize_start(stored, req.expected_revision, override_replicas) {
+            ResizeStart::OtherRevision => return Ok(ExistingResizeOutcome::RevisionConflict),
+            ResizeStart::NotWritable => return Ok(refused),
+            ResizeStart::Write { replicas } => replicas,
+            ResizeStart::AskLane { replicas } => {
+                let lane = self.admin_lane(tx, current.target.lane()).await?;
+                match resize_selection(
+                    lane.active_default_pool_id.as_deref(),
+                    &req.pool_id,
+                    current.target.mode,
+                    current.target.operator_replicas,
+                    replicas,
+                ) {
+                    ResizeSelection::Publish => {
+                        // The selected target carries the sequence its selection writes, as on create.
+                        selection_seq = Some(
+                            self.write_selection(
+                                tx,
+                                &lane,
+                                &req.pool_id,
+                                &current.image,
+                                replicas,
+                                req.now_ms,
+                            )
+                            .await?,
+                        );
+                    }
+                    ResizeSelection::Keep => {}
+                    ResizeSelection::NotWritable => return Ok(refused),
                 }
-            } else if replicas > 0 || current.target.mode != WarmPoolMode::OperatorCustom {
-                return Ok(ExistingResizeOutcome::NotWritable(current.target.status));
+                replicas
             }
-        }
+        };
         match self
             .apply_resize_in_session(tx, req, &current, replicas, pending, selection_seq)
             .await?
         {
             Some(updated) => Ok(ExistingResizeOutcome::Updated(Box::new(updated))),
             None => Err(WarmPoolV2StoreError::Superseded),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_refused_takeover_keeps_its_own_error() {
+        for outcome in [
+            PreemptionOutcome::Applied { fence: 7 },
+            PreemptionOutcome::StaleFence,
+            PreemptionOutcome::Superseded,
+        ] {
+            let answer = advanced_fence(outcome);
+            match outcome {
+                PreemptionOutcome::Applied { fence } => {
+                    assert!(matches!(answer, Ok(written) if written == fence));
+                }
+                PreemptionOutcome::StaleFence => {
+                    assert!(matches!(answer, Err(WarmPoolV2StoreError::StaleFence)));
+                }
+                PreemptionOutcome::Superseded => {
+                    assert!(matches!(answer, Err(WarmPoolV2StoreError::Superseded)));
+                }
+            }
         }
     }
 }

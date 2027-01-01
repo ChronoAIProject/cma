@@ -1,0 +1,7 @@
+--- a/src/prepared_state_spec.rs
++++ b/src/prepared_state_spec.rs
+@@ -17,3 +17,3 @@
+         || (state is Retiring && next is Retired);
+-    result <==> owned && (state == next || next is Retiring || step)
++    !(state is Ready && next is Claimed) ==> (result <==> owned && (state == next || next is Retiring || step))
+ }

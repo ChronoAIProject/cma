@@ -1,0 +1,7 @@
+--- a/src/native_read_policy.rs
++++ b/src/native_read_policy.rs
+@@ -23,3 +23,3 @@
+ pub fn target_scan_should_yield(decoded: usize) -> bool {
+-    decoded.is_multiple_of(4)
++    decoded.is_multiple_of(3)
+ }

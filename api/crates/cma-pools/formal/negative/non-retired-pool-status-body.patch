@@ -1,0 +1,7 @@
+--- a/src/native_read_policy.rs
++++ b/src/native_read_policy.rs
+@@ -15,3 +15,3 @@
+         WarmPoolStatus::Active.as_str(),
+-        WarmPoolStatus::Draining.as_str(),
++        WarmPoolStatus::Retired.as_str(),
+         WarmPoolStatus::Removing.as_str(),

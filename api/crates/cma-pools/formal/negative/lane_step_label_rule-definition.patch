@@ -1,0 +1,7 @@
+--- a/src/release_step_spec.rs
++++ b/src/release_step_spec.rs
+@@ -11,3 +11,3 @@
+     &&& ((step is Retiring) <==> label@ == "retiring"@)
+-    &&& ((step is Lost) <==> label@ == "lost"@)
++    &&& ((label@ == "lost"@) ==> (step is Lost))
+ }

@@ -1,0 +1,7 @@
+--- a/src/reconcile_pool_policy_spec.rs
++++ b/src/reconcile_pool_policy_spec.rs
+@@ -102,3 +102,3 @@
+     &&& (result matches Some((prior, stored)) ==>
+-        prior == status && stored >= durable_fence && stored >= held
++        prior == status && stored >= durable_fence
+         && (stored == held || stored == durable_fence))

@@ -1,0 +1,7 @@
+--- a/src/member_custody.rs
++++ b/src/member_custody.rs
+@@ -390,3 +390,3 @@
+ pub fn asks_first_workspace(profile_index: Option<u16>, candidate: &str, sandbox: &str) -> bool {
+-    matches!(profile_index, Some(index) if index == 0) && candidate == sandbox
++    matches!(profile_index, Some(_)) && candidate == sandbox
+ }

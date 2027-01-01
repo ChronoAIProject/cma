@@ -1,0 +1,7 @@
+--- a/src/target_operation_spec.rs
++++ b/src/target_operation_spec.rs
+@@ -29,3 +29,3 @@
+     let own = operation is Some && stored is Some && operation->0@ == stored->0@;
+-    finished == if written && named {
++    written ==> finished == if written && named {
+         FinishedRequest::Named

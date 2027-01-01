@@ -1,0 +1,7 @@
+--- a/src/writable_shape_scan.rs
++++ b/src/writable_shape_scan.rs
+@@ -192,3 +192,3 @@
+                 };
+-                if prefer_cold_pool((active, fit.generation, row.pool_id), previous) {
++                if prefer_cold_pool((active, fit.generation, row.pool_id), None) {
+                     cold = Some((active, fit.generation, row.pool_id.to_owned()));

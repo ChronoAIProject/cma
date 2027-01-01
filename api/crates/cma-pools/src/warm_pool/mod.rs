@@ -17,8 +17,9 @@ pub use lane_release::{
     LANE_RELEASE_ACTIVE_STATUS,
 };
 pub use lease::{
-    select_promotion_lease, PermitAdmission, PoolClaimLease, PoolMutationPermit, PoolOpKind,
-    PoolOpLease, PromotionLeaseAction, PromotionLeaseRefusal,
+    lease_fault, select_promotion_lease, target_lease_step, LeaseFault, PermitAdmission,
+    PoolClaimLease, PoolMutationPermit, PoolOpKind, PoolOpLease, PromotionLeaseAction,
+    PromotionLeaseRefusal, TargetLeaseStep,
 };
 pub use model::{
     WarmPoolLane, WarmPoolMode, WarmPoolModelError, WarmPoolStatus, WarmPoolTarget,

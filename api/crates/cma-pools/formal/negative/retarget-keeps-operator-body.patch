@@ -1,0 +1,7 @@
+--- a/src/lane_default.rs
++++ b/src/lane_default.rs
+@@ -30,3 +30,3 @@
+         None => true,
+-        Some(chosen) => chosen == replicas,
++        Some(chosen) => chosen <= replicas,
+     }

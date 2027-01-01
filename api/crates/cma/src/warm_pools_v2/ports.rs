@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+pub(crate) use cma_pools::mutation_permit_bridge::MutationRequest;
 use layer2_core::warm_pool::{
     LaneCandidateRelease, LaneRelease, PermitAdmission, PoolMutationPermit, PoolOpKind,
     PoolOpLease, WarmPoolLane, WarmPoolModelError, WarmPoolStatus, WarmPoolTarget,
@@ -80,17 +81,6 @@ pub(crate) struct ColdTargetRequest<'a> {
     pub(crate) isolation_profile_sha256: &'a str,
     pub(crate) idle_ttl_ms: i64,
     pub(crate) owner_member: &'a str,
-    pub(crate) now_ms: i64,
-}
-
-/// A request to admit one provider reconcile of `lease` on `pool_id`.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct MutationRequest<'a> {
-    pub(crate) pool_id: &'a str,
-    pub(crate) lease: &'a PoolOpLease,
-    pub(crate) permit: &'a PoolMutationPermit,
-    /// How long the lease must still run at `now_ms`.
-    pub(crate) margin_ms: i64,
     pub(crate) now_ms: i64,
 }
 

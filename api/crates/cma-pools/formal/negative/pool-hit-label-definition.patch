@@ -1,0 +1,7 @@
+--- a/src/provision_route_spec.rs
++++ b/src/provision_route_spec.rs
+@@ -60,3 +60,3 @@
+ pub open spec fn pool_hit_label_rule(ready_replicas: u32, mode: WarmPoolMode, awaited: bool, label: &str) -> bool {
+-    label@ == if mode is OnDemandCold && awaited {
++    !awaited || label@ == if mode is OnDemandCold && awaited {
+         "cold_pool_created"@

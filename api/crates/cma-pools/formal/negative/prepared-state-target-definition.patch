@@ -1,0 +1,7 @@
+--- a/src/prepared_state_spec.rs
++++ b/src/prepared_state_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn prepared_counts_toward_target_rule(state: WarmSandboxState, result: bool) -> bool {
+-    !result <==> state is Claimed || state is Retiring || state is Retired
++    !(state is Retiring) ==> (!result <==> state is Claimed || state is Retired)
+ }

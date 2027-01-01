@@ -681,6 +681,96 @@ async fn assert_claim_abort_activates_outbox_cleanup(error: AdapterError, detail
     assert!(outbox_notify.notified().now_or_never().is_some());
 }
 
+#[test]
+fn only_a_closed_or_foreign_claim_is_cleaned_up() {
+    use cma_pools::provision_route::FailedAdoption;
+    use layer3_adapter::{
+        agent_sandbox::{
+            NativeClaimGuardReason, RuntimeCapacityFailure, RuntimeCapacityReason,
+            RuntimePermitKind, RuntimeWorkloadClass,
+        },
+        wire::v4::InitializeWorkspaceFailureEvidence,
+        AgentSkillUpgradeRefusal, RuntimeContractMismatch, RuntimeStartupFailure,
+        RuntimeStartupFailureClass, RuntimeTargetStartupExit,
+    };
+
+    let end = |error: &AdapterError| match super::adoption_end(error) {
+        FailedAdoption::CleanUp(detail) => Some(detail.to_owned()),
+        FailedAdoption::KeepClaim => None,
+    };
+    let exhausted = "Create provider request was not sent after three attempts";
+    let refused = "provider refused the original Create POST";
+    for (error, detail) in [
+        (
+            AdapterError::OperationIdentityConflict("foreign".into()),
+            "foreign",
+        ),
+        (AdapterError::Rejected(exhausted.into()), exhausted),
+        (AdapterError::Rejected(refused.into()), refused),
+    ] {
+        assert_eq!(end(&error).as_deref(), Some(detail));
+    }
+    for error in [
+        AdapterError::Rejected("another refusal".into()),
+        AdapterError::PromptNotWritten(refused.into()),
+        AdapterError::InputAuthorityUnavailable(refused.into()),
+        AdapterError::Unavailable(refused.into()),
+        AdapterError::DesktopStarting,
+        AdapterError::DesktopFailed,
+        AdapterError::NativeClaimNotReady(NativeClaimGuardReason::Pending),
+        AdapterError::InitializeWorkspaceDiscarded(InitializeWorkspaceFailureEvidence {
+            rt_op_id: "workspace-op".into(),
+            workspace_id: "wks_test".into(),
+            name: "project".into(),
+            authority_fence: 9,
+            reason: refused.into(),
+        }),
+        AdapterError::AdmittedSandboxSpecDrift,
+        AdapterError::NativePoolConfigurationDrift,
+        AdapterError::NativePoolBindingUidMismatch,
+        AdapterError::NativePoolTargetWatermarkDrift,
+        AdapterError::NativePoolTargetSuperseded,
+        AdapterError::NativePoolDrainUnrecordedClaim,
+        AdapterError::NativePoolDrainAttachedMember,
+        AdapterError::NativePoolDefinitionAbsent {
+            pool: true,
+            template: false,
+        },
+        AdapterError::AccessRevoked,
+        AdapterError::StaleFence { current_fence: 2 },
+        AdapterError::SkillUpgradeRefused(AgentSkillUpgradeRefusal::Modified),
+        AdapterError::RuntimeLedgerHold(refused.into()),
+        AdapterError::RuntimeStartupHold(RuntimeStartupFailure::new(
+            RuntimeStartupFailureClass::ExitedBeforeServing,
+            3,
+        )),
+        AdapterError::AtCapacity(refused.into()),
+        AdapterError::TransactionCleanupCapacityExhausted,
+        AdapterError::RuntimeCapacity(RuntimeCapacityFailure {
+            kind: RuntimePermitKind::Request,
+            class: RuntimeWorkloadClass::Ordinary,
+            reason: RuntimeCapacityReason::Exhausted,
+        }),
+        AdapterError::Unsupported(refused.into()),
+        AdapterError::RuntimeContractMismatch(RuntimeContractMismatch {
+            image: "fixture".into(),
+            expected: "4".into(),
+            found: None,
+        }),
+        AdapterError::RuntimeTargetStartupExited(RuntimeTargetStartupExit {
+            sandbox_uid: "fixture-sandbox".into(),
+            pod_uid: "fixture-pod".into(),
+            generation: 1,
+            target_image: "fixture".into(),
+            container_id: "fixture-container".into(),
+            exit_code: 1,
+            reason: None,
+        }),
+    ] {
+        assert_eq!(end(&error), None, "{error:?}");
+    }
+}
+
 #[tokio::test]
 async fn claim_and_adopt_once_retry_keeps_custody_open() {
     let (_router, wake) = test_wake();

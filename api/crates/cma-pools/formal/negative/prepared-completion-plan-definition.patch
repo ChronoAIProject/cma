@@ -1,0 +1,9 @@
+--- a/src/prepared_work_spec.rs
++++ b/src/prepared_work_spec.rs
+@@ -28,4 +28,5 @@
+         &&& ((plan.home matches Some(PreparedHomeEffect::Settle)) <==> (next is Retired))
+-        &&& ((plan.home matches Some(PreparedHomeEffect::Upsert))
++        &&& (((plan.home matches Some(PreparedHomeEffect::Upsert))
+             <==> (next is Retiring && !(current is Retiring)))
++            || (current is Retiring && next is Retiring))
+     }

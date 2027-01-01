@@ -1,6 +1,6 @@
 --- a/src/warm_pool/lease_spec.rs
 +++ b/src/warm_pool/lease_spec.rs
-@@ -38,3 +38,3 @@
+@@ -102,3 +102,3 @@
      r: Result<PromotionLeaseAction, PromotionLeaseRefusal>) -> bool {
 -    &&& (r matches Err(PromotionLeaseRefusal::Superseded)) == (lease.is_none() && fence.is_some())
 +    &&& (r matches Err(PromotionLeaseRefusal::Superseded)) ==> (lease.is_none() && fence.is_some())

@@ -1,0 +1,7 @@
+--- a/src/reconcile_pool_policy_spec.rs
++++ b/src/reconcile_pool_policy_spec.rs
+@@ -78,3 +78,3 @@
+             && (!require_expired || now_ms >= candidate.deadline_at_ms);
+-        if !sequence_mismatch && matching_candidate {
++        if !sequence_mismatch && (matching_candidate || result is Fenced) {
+             match expected_fence {

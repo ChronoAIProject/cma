@@ -1,0 +1,7 @@
+--- a/src/claim_custody_policy_spec.rs
++++ b/src/claim_custody_policy_spec.rs
+@@ -82,3 +82,3 @@
+ pub open spec fn normalized_pool_claim_name_rule(raw: &str, result: String) -> bool {
+-    result@ == canonical_pool_claim_name(raw)
++    result@ == canonical_pool_claim_name(raw) || (raw@.len() == 0 && result@ == raw@)
+ }

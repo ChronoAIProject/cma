@@ -1,0 +1,7 @@
+--- a/src/member_custody_spec.rs
++++ b/src/member_custody_spec.rs
+@@ -156,3 +156,3 @@
+ pub open spec fn install_plan_rule(same_execution: bool, same_reaches: bool, planned: bool) -> bool {
+-    planned <==> same_execution && same_reaches
++    planned ==> same_execution && same_reaches
+ }

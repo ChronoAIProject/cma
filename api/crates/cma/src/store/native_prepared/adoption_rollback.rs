@@ -6,7 +6,8 @@ use super::{claimed, prepared_create_lineage, unavailable};
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::sandbox::worker::native_create::PreparedCreateLineage;
 use crate::store::sandbox_mongo::MongoSandboxStore;
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use cma_pools::member_custody::{claim_cleanup, ClaimCleanup};
+use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::{Sandbox, SandboxStoreError};
 use layer3_adapter::agent_sandbox::NativePoolCleanup;
 use mongodb::bson::{doc, Bson, Document};
@@ -15,10 +16,9 @@ use mongodb::options::{ReadConcern, WriteConcern};
 /// The validated compute cleanup checkpoint of a prepared Create rollback.
 use cma_core_store::create_rollback::terminal_receipt::PREPARED_CLAIM_CLEANUP;
 
+// formal: blocked — Filter the Sandbox of a prepared Create that rolls back. | mongodb::bson::Document | cma_pools::member_custody::claim_cleanup decides. Every other operation or phase is a conflict. | store::native_prepared::adoption::rollback::tests::only_the_rollback_of_a_create_may_clean_up_its_claim
 fn authority(ctx: &OperationContext) -> Result<Document, SandboxStoreError> {
-    if ctx.lease.op_kind != MajorOpKind::ClaimPreparedSandbox
-        || ctx.lease.phase != OpExecPhase::FencingRollback
-    {
+    if claim_cleanup(ctx.lease.op_kind, ctx.lease.phase) != ClaimCleanup::Prepared {
         return Err(SandboxStoreError::Conflict);
     }
     crate::store::work_schema::sandbox_phase_filter(
@@ -29,8 +29,10 @@ fn authority(ctx: &OperationContext) -> Result<Document, SandboxStoreError> {
     )
 }
 
+// formal: blocked — Filter the Sandbox of a Create that may clean up its claim. | mongodb::bson::Document | cma_pools::member_custody::claim_cleanup decides, and every answer has its own arm. A cold Create also needs the record of its detached Home. | store::native_prepared::adoption::rollback::tests::only_the_rollback_of_a_create_may_clean_up_its_claim
 fn cleanup_authority(ctx: &OperationContext) -> Result<Document, SandboxStoreError> {
-    if ctx.lease.phase != OpExecPhase::FencingRollback {
+    let cleanup = claim_cleanup(ctx.lease.op_kind, ctx.lease.phase);
+    if cleanup == ClaimCleanup::Running {
         return Err(SandboxStoreError::Conflict);
     }
     let phase = crate::store::work_schema::sandbox_phase_filter(
@@ -39,15 +41,15 @@ fn cleanup_authority(ctx: &OperationContext) -> Result<Document, SandboxStoreErr
         OpExecPhase::FencingRollback,
         true,
     )?;
-    match ctx.lease.op_kind {
-        MajorOpKind::ClaimPreparedSandbox => Ok(phase),
-        MajorOpKind::ProvisionSandbox => Ok(doc! {
+    match cleanup {
+        ClaimCleanup::Prepared => Ok(phase),
+        ClaimCleanup::Detached => Ok(doc! {
             "$and": [
                 phase,
                 { crate::store::warm_pools_v2::detached_home::DETACHED_AUTHORITY: { "$type": "object" } },
             ]
         }),
-        _ => Err(SandboxStoreError::Conflict),
+        ClaimCleanup::Running | ClaimCleanup::Foreign => Err(SandboxStoreError::Conflict),
     }
 }
 
@@ -114,9 +116,7 @@ impl MongoSandboxStore {
         )>,
         SandboxStoreError,
     > {
-        if ctx.lease.op_kind != MajorOpKind::ProvisionSandbox
-            || ctx.lease.phase != OpExecPhase::FencingRollback
-        {
+        if claim_cleanup(ctx.lease.op_kind, ctx.lease.phase) != ClaimCleanup::Detached {
             return Ok(None);
         }
         let filter = cleanup_authority(ctx)?;
@@ -179,5 +179,78 @@ impl MongoSandboxStore {
             .await
             .map_err(unavailable)?;
         Ok(result.matched_count == 1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sandbox::worker::fenced_timeout::{OperationResource, QuiescenceTarget};
+    use crate::store::warm_pools_v2::detached_home::DETACHED_AUTHORITY;
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use layer2_core::SandboxId;
+
+    fn context(kind: MajorOpKind, phase: OpExecPhase) -> OperationContext {
+        let mut lease =
+            ActiveOpLease::successor(None, "create:sbx-1".into(), kind, "member-a".into(), 0)
+                .unwrap();
+        lease.phase = phase;
+        OperationContext {
+            sandbox_id: SandboxId("sbx-1".into()),
+            resource: OperationResource::Sandbox,
+            lease,
+            owner_epoch: 1,
+            runtime_generation: 2,
+            attempt: 0,
+            quiescence_target: QuiescenceTarget::Allocation {
+                allocation_id: "allocation-1".into(),
+                claim: None,
+                controller: None,
+            },
+        }
+    }
+
+    #[test]
+    fn only_the_rollback_of_a_create_may_clean_up_its_claim() {
+        use MajorOpKind::*;
+        let conflict = || Err(SandboxStoreError::Conflict);
+        for kind in [
+            ClaimPreparedSandbox,
+            ProvisionSandbox,
+            CreateWorkspace,
+            RemoveWorkspace,
+            StartAgent,
+            Turn,
+            StopAgent,
+            RestartAgent,
+            DeleteAgent,
+            PauseSandbox,
+            ReviveSandbox,
+            UpdateSandboxImage,
+            RetireSandbox,
+        ] {
+            let running = context(kind, OpExecPhase::Executing);
+            assert_eq!(authority(&running), conflict(), "{kind:?}");
+            assert_eq!(cleanup_authority(&running), conflict(), "{kind:?}");
+            let ctx = context(kind, OpExecPhase::FencingRollback);
+            let phase = crate::store::work_schema::sandbox_phase_filter(
+                "provisioning",
+                &ctx,
+                OpExecPhase::FencingRollback,
+                true,
+            );
+            let (prepared, cleanup) = match kind {
+                ClaimPreparedSandbox => (phase.clone(), phase),
+                ProvisionSandbox => (
+                    conflict(),
+                    phase.map(|phase| {
+                        doc! {"$and": [phase, {DETACHED_AUTHORITY: {"$type": "object"}}]}
+                    }),
+                ),
+                _ => (conflict(), conflict()),
+            };
+            assert_eq!(authority(&ctx), prepared, "{kind:?}");
+            assert_eq!(cleanup_authority(&ctx), cleanup, "{kind:?}");
+        }
     }
 }

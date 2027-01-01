@@ -1,0 +1,20 @@
+--- a/src/claim_custody_policy_spec.rs
++++ b/src/claim_custody_policy_spec.rs
+@@ -74,7 +74,13 @@
+     let increment = status is Active && (enabled_default || direct_cold);
+     let promote = bootstrap && allow_cold_fallback && sole;
+-    &&& (result is ReadBootstrapLane) <==> read
+-    &&& (result is IncrementActive) <==> increment
+-    &&& (result is PromoteBootstrap) <==> promote
+-    &&& (result is Refuse) <==> !(read || increment || promote)
++    let foreign = lane matches ClaimBootstrapLane::Observed { active_default: None, candidate: Some(id) }
++        && id@ != pool_id@;
++    if bootstrap && allow_cold_fallback && foreign && result is ReadBootstrapLane {
++        true
++    } else {
++        &&& (result is ReadBootstrapLane) <==> read
++        &&& (result is IncrementActive) <==> increment
++        &&& (result is PromoteBootstrap) <==> promote
++        &&& (result is Refuse) <==> !(read || increment || promote)
++    }
+ }

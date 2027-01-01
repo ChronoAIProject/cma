@@ -1,0 +1,12 @@
+--- a/src/pools_store/target_bson_policy_spec.rs
++++ b/src/pools_store/target_bson_policy_spec.rs
+@@ -14,6 +14,6 @@
+     &&& (result == Some(WarmPoolStatus::Draining)) <==> label@ == "draining"@
+-    &&& (result == Some(WarmPoolStatus::Removing)) <==> label@ == "removing"@
++    &&& (result == Some(WarmPoolStatus::Removing)) ==> label@ == "removing"@
+     &&& (result == Some(WarmPoolStatus::Retired)) <==> label@ == "retired"@
+-    &&& (result is None) <==> (label@ != "preparing"@ && label@ != "active"@
+-        && label@ != "draining"@ && label@ != "removing"@ && label@ != "retired"@)
++    &&& (label@ != "preparing"@ && label@ != "active"@
++        && label@ != "draining"@ && label@ != "removing"@ && label@ != "retired"@) ==> (result is None)
+ }

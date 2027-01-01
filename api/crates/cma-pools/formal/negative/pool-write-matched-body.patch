@@ -1,0 +1,11 @@
+--- a/src/claim_cleanup_policy.rs
++++ b/src/claim_cleanup_policy.rs
+@@ -69,7 +69,7 @@
+ /// Rule — Require exactly one row to match the guarded pool write.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_write_matched_rule(matched, result)))]
+ pub fn pool_write_matched(matched: u64) -> bool {
+-    matched == 1
++    matched >= 1
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_verify)]

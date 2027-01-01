@@ -499,10 +499,20 @@ async fn k1_rollback_after_adoption_keeps_settled_custody_without_readmitting_th
         .tx_select_pool_and_guard_claim(&claim(&ctx))
         .await
         .unwrap();
-    assert_eq!(
-        adopt(&store, &ctx, &receipt).await.unwrap().as_deref(),
-        Some(POOL)
-    );
+    let authority =
+        synthetic_detached_authority(ctx.sandbox_id.as_str(), POOL, &receipt.claim_name, IMAGE);
+    let (decremented, wake) = store
+        .tx_commit_adoption_and_detach_with_wake(
+            &receipt.claim_key,
+            &receipt.debt_key,
+            &ctx,
+            &authority,
+            now_ms(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(decremented.as_deref(), Some(POOL));
+    assert!(!wake, "steady-state adoption must commit through ordered bulk write");
     let adopted = debt(&db, &receipt).await;
     assert_eq!(adopted.get_str("status").unwrap(), "settled");
     assert_eq!(

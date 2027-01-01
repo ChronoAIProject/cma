@@ -260,7 +260,7 @@ name = "cma-pools"
 manifest = "api/crates/cma-pools/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = ["cma-sandbox-domain", "cma-types"]
+allow = ["cma-kit-mongo", "cma-sandbox-domain", "cma-service-migrations", "cma-types"]
 
 [[packages]]
 id = "cma-runtime-policy"

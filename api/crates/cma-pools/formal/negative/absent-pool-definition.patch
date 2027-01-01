@@ -1,0 +1,7 @@
+--- a/src/provision_route_spec.rs
++++ b/src/provision_route_spec.rs
+@@ -17,3 +17,3 @@
+     &&& route is CreateCold <==> !default_comes && cold_pools is Some
+-    &&& route is AwaitReplacement <==> !default_comes && cold_pools is None && next_generation > 0
++    &&& route is AwaitReplacement ==> !default_comes && cold_pools is None && next_generation > 0
+ }

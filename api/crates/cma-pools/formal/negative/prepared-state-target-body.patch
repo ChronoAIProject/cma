@@ -1,0 +1,7 @@
+--- a/src/prepared_state.rs
++++ b/src/prepared_state.rs
+@@ -37,3 +37,3 @@
+     pub fn counts_toward_target(self) -> bool {
+-        matches!(self, Self::Preparing | Self::Bootstrapping | Self::Ready)
++        matches!(self, Self::Preparing | Self::Bootstrapping | Self::Ready | Self::Retiring)
+     }

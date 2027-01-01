@@ -1,0 +1,7 @@
+--- a/src/claim_custody_policy.rs
++++ b/src/claim_custody_policy.rs
+@@ -77,3 +77,3 @@
+         || input.op_fence == 0
+-        || input.write_fence < input.op_fence
++        || input.write_fence <= input.op_fence
+         || input.write_fence > i64::MAX as u64

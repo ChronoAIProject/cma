@@ -1,0 +1,7 @@
+--- a/src/operator_write.rs
++++ b/src/operator_write.rs
+@@ -267,3 +267,3 @@
+             } => same_digest && same_spec && same_policy,
+-            StoredShape::Missing => false,
++            StoredShape::Missing => true,
+         }

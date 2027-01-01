@@ -1,0 +1,11 @@
+--- a/src/lease_fence_spec.rs
++++ b/src/lease_fence_spec.rs
+@@ -11,7 +11,7 @@
+     &&& (result is Applied <==> matched == 1)
+     &&& (result is ReadHeldFence <==> matched != 1 && held && readback is None)
+     &&& (result matches PoolLeaseWriteStep::ReadHeldFence(actual) ==>
+-        predecessor matches PoolLeasePredecessor::Held(expected) && actual == expected)
++        predecessor matches PoolLeasePredecessor::Held(expected) && actual >= expected)
+     &&& (result is StaleFence <==> matched != 1 && held && stale)
+     &&& (result is Superseded <==> matched != 1 && (!held || readback is Some && !stale))
+ }

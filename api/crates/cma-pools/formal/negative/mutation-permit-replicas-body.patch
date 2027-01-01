@@ -1,0 +1,7 @@
+--- a/src/pools_store/mutation_permit_policy.rs
++++ b/src/pools_store/mutation_permit_policy.rs
+@@ -71,3 +71,3 @@
+ pub fn mutation_permit_replicas(stored: i64) -> Option<u32> {
+-    if stored >= 0 && stored <= u32::MAX as i64 {
++    if stored > 0 && stored <= u32::MAX as i64 {
+         Some(stored as u32)

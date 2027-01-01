@@ -1,6 +1,6 @@
 --- a/src/warm_pool/lease.rs
 +++ b/src/warm_pool/lease.rs
-@@ -198,3 +198,3 @@
+@@ -180,3 +180,3 @@
      pub fn originating_fence(&self) -> u64 {
 -        self.admitted_fence.unwrap_or(self.op_fence)
 +        self.op_fence

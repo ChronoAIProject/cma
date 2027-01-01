@@ -1,6 +1,6 @@
 --- a/src/warm_pool/lease_spec.rs
 +++ b/src/warm_pool/lease_spec.rs
-@@ -99,3 +99,3 @@
+@@ -163,3 +163,3 @@
      let (owner, until, _, _) = lease_custody(old);
 -    if now < until || owner.len() == 0 { r.is_none() }
 +    if now < until || owner.len() == 0 { r.is_none() || now + 1 == until }

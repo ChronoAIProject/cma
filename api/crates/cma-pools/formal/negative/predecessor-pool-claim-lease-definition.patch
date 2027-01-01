@@ -1,0 +1,7 @@
+--- a/src/pools_store/claim_lease_policy_spec.rs
++++ b/src/pools_store/claim_lease_policy_spec.rs
+@@ -24,3 +24,3 @@
+     &&& (result is Skip) <==> guard is Ended
+-    &&& (result matches PredecessorClaimLeaseLookup::Exact(fields) ==> fields.identity == identity && fields.fence == 1)
++    &&& (result matches PredecessorClaimLeaseLookup::Exact(fields) ==> fields.identity == identity)
+     &&& (result matches PredecessorClaimLeaseLookup::ClaimKey(key) ==> key == identity.claim_key)

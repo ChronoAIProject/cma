@@ -1,0 +1,7 @@
+--- a/src/pools_store/selected_lane_policy_spec.rs
++++ b/src/pools_store/selected_lane_policy_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn lane_activation_write_rule(matched: u64, result: bool) -> bool {
+-    result <==> matched > 0
++    result ==> matched > 0
+ }

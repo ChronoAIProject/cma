@@ -1,0 +1,7 @@
+--- a/src/writable_shape_scan.rs
++++ b/src/writable_shape_scan.rs
+@@ -214,3 +214,3 @@
+     pub fn finish(self) -> WritablePoolShape {
+-        finish_writable_pool(self.cold, self.transitioning, self.occupied)
++        finish_writable_pool(self.cold, self.transitioning, None)
+     }

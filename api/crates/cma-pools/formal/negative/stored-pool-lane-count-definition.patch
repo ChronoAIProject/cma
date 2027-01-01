@@ -1,0 +1,7 @@
+--- a/src/pools_store/lane_release_bson_policy_spec.rs
++++ b/src/pools_store/lane_release_bson_policy_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn pool_lane_count_rule(stored: i64, maximum: u32, result: Option<u32>) -> bool {
+-    &&& (result is Some) <==> 0 <= stored as int <= maximum as int
++    &&& stored != 0 ==> ((result is Some) <==> 0 <= stored as int <= maximum as int)
+     &&& (result matches Some(count) ==> count as int == stored as int)

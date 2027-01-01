@@ -1,0 +1,7 @@
+--- a/src/operator_write_spec.rs
++++ b/src/operator_write_spec.rs
+@@ -42,3 +42,3 @@
+     let replicas = if wanted is Some { wanted->0 } else { stored.replicas };
+-    start == if !current {
++    current ==> start == if !current {
+         ResizeStart::OtherRevision

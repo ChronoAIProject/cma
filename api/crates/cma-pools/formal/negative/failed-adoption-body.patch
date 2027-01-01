@@ -1,0 +1,7 @@
+--- a/src/provision_route.rs
++++ b/src/provision_route.rs
+@@ -149,3 +149,3 @@
+         AdoptionFailure::Rejected(detail) => {
+-            if detail == exhausted || detail == refused {
++            if detail == exhausted {
+                 FailedAdoption::CleanUp(detail)

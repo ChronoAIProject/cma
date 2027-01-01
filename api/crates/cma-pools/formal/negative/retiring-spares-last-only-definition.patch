@@ -1,0 +1,6 @@
+--- a/src/spare_retirement_spec.rs
++++ b/src/spare_retirement_spec.rs
+@@ -43,2 +43,3 @@
+     &&& forall |row: int| #![trigger spares[row]] kept <= row < spares.len() && spare_may_go(&spares[row], at)
++        && (forall |other: int| #![trigger spares[other]] row < other < spares.len() ==> !spare_may_go(&spares[other], at))
+         ==> names_row(chosen, row)
