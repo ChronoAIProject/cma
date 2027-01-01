@@ -76,7 +76,7 @@ impl Shape {
         Ok(())
     }
 
-    // formal: core — Preserve the actual retained layout arithmetic. | typed_layout_mul_rule
+    // formal: core — Preserve the actual retained layout arithmetic. | hosted::acp_typed_policy::typed_layout_mul
     pub fn retained_terms(&self) -> SizedResult<[usize; 4]> {
         // A BTree node has at most eleven key/value pairs and twelve edges.
         // Charging one whole node per input entry also covers sparse maps and
@@ -90,7 +90,7 @@ impl Shape {
         ])
     }
 
-    // formal: core — Preserve the actual decoder overlap arithmetic. | typed_layout_mul_rule
+    // formal: core — Preserve the actual decoder overlap arithmetic. | hosted::acp_typed_policy::typed_layout_mul
     pub fn working_terms(&self) -> SizedResult<[usize; 3]> {
         // Serde's Content variants are at most a Vec/String plus discriminant
         // and scalar alignment. Schema 1.11's longest buffering path is:
@@ -110,7 +110,7 @@ impl Shape {
     }
 }
 
-// formal: core — Compare every original schema element size. | typed_peak_rule
+// formal: core — Compare every original schema element size. | hosted::acp_typed_policy::typed_peak
 pub fn largest_element() -> usize {
     // Every owned sequence element reachable from SessionUpdate, permissions
     // and prompt results in schema 1.11. Root inline storage is charged separately.
@@ -131,15 +131,15 @@ pub fn largest_element() -> usize {
     .fold(0, typed_peak)
 }
 
-// formal: core — Preserve checked addition and map the refusal. | typed_layout_add_rule
+// formal: core — Preserve checked addition and map the refusal. | hosted::acp_typed_policy::typed_layout_add
 fn add(a: usize, b: usize) -> SizedResult<usize> {
     typed_layout_add(a, b).ok_or(SizingError)
 }
-// formal: core — Preserve checked multiplication and map the refusal. | typed_layout_mul_rule
+// formal: core — Preserve checked multiplication and map the refusal. | hosted::acp_typed_policy::typed_layout_mul
 fn mul(a: usize, b: usize) -> SizedResult<usize> {
     typed_layout_mul(a, b).ok_or(SizingError)
 }
-// formal: core — Preserve empty and nonempty growth charges. | typed_growth_slots_rule
+// formal: core — Preserve empty and nonempty growth charges. | hosted::acp_typed_policy::typed_growth_slots
 fn growth(length: usize, factor: usize) -> SizedResult<usize> {
     typed_growth_slots(length, factor).ok_or(SizingError)
 }
@@ -171,7 +171,7 @@ impl serde::ser::Error for SizingError {
 type SizedResult<T> = Result<T, SizingError>;
 
 impl SerializedShape {
-    // formal: core — Check the actual updated count and depth. | typed_shape_rule
+    // formal: core — Check the actual updated count and depth. | hosted::acp_typed_policy::typed_shape_allowed
     fn node(&mut self) -> SizedResult<()> {
         self.shape.nodes += 1;
         if !typed_shape_allowed(self.shape.nodes, self.depth) {
@@ -179,7 +179,7 @@ impl SerializedShape {
         }
         Ok(())
     }
-    // formal: core — Check the actual accumulated string bytes. | typed_string_rule
+    // formal: core — Check the actual accumulated string bytes. | hosted::acp_typed_policy::typed_string_allowed
     fn string(&mut self, bytes: usize) -> SizedResult<()> {
         self.node()?;
         self.shape.string_bytes = add(self.shape.string_bytes, bytes)?;
@@ -371,7 +371,7 @@ impl<'a> serde::Serializer for &'a mut SerializedShape {
     fn collect_str<T: std::fmt::Display + ?Sized>(self, value: &T) -> SizedResult<()> {
         struct Length(usize);
         impl std::fmt::Write for Length {
-            // formal: core — Apply exact checked length addition before retaining the count. | typed_layout_add_rule
+            // formal: core — Apply exact checked length addition before retaining the count. | hosted::acp_typed_policy::typed_layout_add
             fn write_str(&mut self, text: &str) -> std::fmt::Result {
                 self.0 = typed_layout_add(self.0, text.len()).ok_or(std::fmt::Error)?;
                 Ok(())
