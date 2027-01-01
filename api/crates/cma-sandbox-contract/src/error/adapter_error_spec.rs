@@ -13,15 +13,6 @@ pub open spec fn adapter_runtime_loss_rule(error: &AdapterError, result: bool) -
     result <==> (error is Unavailable || error is RuntimeStartupHold)
 }
 
-#[verifier::external_type_specification]
-pub struct CheckedNativeClaimGuardReason(NativeClaimGuardReason);
-
-#[verifier::external_type_specification]
-pub struct CheckedRuntimeContractMismatch(RuntimeContractMismatch);
-
-#[verifier::external_type_specification]
-pub struct CheckedWireValueError(WireValueError);
-
 pub open spec fn adapter_error_context_rule(error: &AdapterError, result: &ContextApplication) -> bool {
     match error {
         AdapterError::PromptNotWritten(message) =>
