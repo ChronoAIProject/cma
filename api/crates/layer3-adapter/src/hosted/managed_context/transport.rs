@@ -119,6 +119,7 @@ impl HostedContextRefresh {
         })))
     }
 
+    // formal: blocked — Prepare only the checked original unique tool authority. | RwLock and asynchronous source binding | Forward the checked Access or Provider route to the matching typed source with the original installed binding. | hosted::managed_context::transport_admission::tests::admitted_tool_binding_is_shared_through_installation_and_repeated_preparation
     pub(in crate::hosted) async fn prepare_transport(
         &self,
         session: &str,
@@ -138,33 +139,28 @@ impl HostedContextRefresh {
             self.0.access.is_some(), self.0.provider.is_some(),
             installed.as_ref().map(ToolTransport::authority_kind),
         );
-        if route.is_none() {
-            return Err(AdapterError::Unsupported(
-                "conversation has no unique tool transport authority".into(),
-            ));
-        }
-        let result = match (&self.0.access, &self.0.provider, installed.as_ref()) {
-            (Some((source, binding)), None, None) => source
+        let result = match (route, &self.0.access, &self.0.provider, installed.as_ref()) {
+            (Some(ContextToolAuthority::Access), Some((source, binding)), None, None) => source
                 .prepare_transport(binding, origin, session, sequence)
                 .await
                 .map(ToolTransport::Access),
-            (Some((source, _)), None, Some(ToolTransport::Access(binding))) => source
+            (Some(ContextToolAuthority::Access), Some((source, _)), None, Some(ToolTransport::Access(binding))) => source
                 .prepare_transport(binding, origin, session, sequence)
                 .await
                 .map(ToolTransport::Access),
-            (Some((source, _)), None, Some(ToolTransport::AdmittedAccess(binding))) => source
+            (Some(ContextToolAuthority::Access), Some((source, _)), None, Some(ToolTransport::AdmittedAccess(binding))) => source
                 .prepare_transport(binding, origin, session, sequence)
                 .await
                 .map(ToolTransport::Access),
-            (None, Some((source, binding)), None) => source
+            (Some(ContextToolAuthority::Provider), None, Some((source, binding)), None) => source
                 .prepare_transport(binding, origin, session, sequence)
                 .await
                 .map(|binding| ToolTransport::Provider(Box::new(binding))),
-            (None, Some((source, _)), Some(ToolTransport::Provider(binding))) => source
+            (Some(ContextToolAuthority::Provider), None, Some((source, _)), Some(ToolTransport::Provider(binding))) => source
                 .prepare_transport(binding, origin, session, sequence)
                 .await
                 .map(|binding| ToolTransport::Provider(Box::new(binding))),
-            (None, Some((source, _)), Some(ToolTransport::AdmittedProvider(binding))) => source
+            (Some(ContextToolAuthority::Provider), None, Some((source, _)), Some(ToolTransport::AdmittedProvider(binding))) => source
                 .prepare_transport(binding, origin, session, sequence)
                 .await
                 .map(|binding| ToolTransport::Provider(Box::new(binding))),
@@ -210,6 +206,7 @@ impl HostedContextRefresh {
         Ok(tools)
     }
 
+    // formal: blocked — Confirm and install only the checked exact tool authority. | Source confirmation and RwLock | Use the checked Access or Provider route with the original bound source before installing its successful acknowledgement. | hosted::managed_context::transport_admission::tests::admitted_tool_failures_keep_categories_and_never_install_unconfirmed_bindings
     pub(in crate::hosted) async fn confirm_transport(
         &self,
         transport: &ToolTransport,
@@ -224,20 +221,17 @@ impl HostedContextRefresh {
         let route = context_tool_authority(
             self.0.access.is_some(), self.0.provider.is_some(), Some(transport.authority_kind()),
         );
-        if route.is_none() {
-            return Err(AdapterError::Unavailable("tool confirmation source is unavailable".into()));
-        }
-        match (transport, &self.0.access, &self.0.provider) {
-            (ToolTransport::Access(binding), Some((source, _)), None) => {
+        match (route, transport, &self.0.access, &self.0.provider) {
+            (Some(ContextToolAuthority::Access), ToolTransport::Access(binding), Some((source, _)), None) => {
                 source.confirm_transport(binding, session, sequence).await?;
             }
-            (ToolTransport::AdmittedAccess(binding), Some((source, _)), None) => {
+            (Some(ContextToolAuthority::Access), ToolTransport::AdmittedAccess(binding), Some((source, _)), None) => {
                 source.confirm_transport(binding, session, sequence).await?;
             }
-            (ToolTransport::Provider(binding), None, Some((source, _))) => {
+            (Some(ContextToolAuthority::Provider), ToolTransport::Provider(binding), None, Some((source, _))) => {
                 source.confirm_transport(binding, session, sequence).await?;
             }
-            (ToolTransport::AdmittedProvider(binding), None, Some((source, _))) => {
+            (Some(ContextToolAuthority::Provider), ToolTransport::AdmittedProvider(binding), None, Some((source, _))) => {
                 source.confirm_transport(binding, session, sequence).await?;
             }
             _ => {
