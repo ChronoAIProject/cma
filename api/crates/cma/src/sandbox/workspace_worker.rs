@@ -5,7 +5,6 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 mod authority;
-mod config;
 mod execute;
 
 use layer2_core::agent_ownership::ScopedCursor;
@@ -45,7 +44,7 @@ pub(crate) struct WorkspaceWorkerDependencies {
     pub adapter: Arc<dyn SandboxAdapter>,
 }
 
-pub(crate) use config::WorkspaceWorkerConfig;
+pub(crate) use cma_sandbox_ops::workspace_worker::config::WorkspaceWorkerConfig;
 
 // formal: no decision — Borrow the legacy parent fields for the Runner's snapshot rule.
 fn parent_witness(parent: &Sandbox) -> WorkspaceParentWitness<'_> {

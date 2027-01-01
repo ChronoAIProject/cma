@@ -26,7 +26,11 @@ mod capacity;
 #[cfg(test)]
 pub(crate) use capacity::reconnect::RecoveryReconnect;
 pub(crate) use capacity::reconnect::{CapacityRecoveryReconnect, ReconnectAction};
-mod cleanup;
+#[path = "agent_worker"]
+mod cleanup {
+    #[path = "cleanup_process.rs"]
+    mod process;
+}
 #[cfg(test)]
 pub(super) use cleanup_retry::same_cleanup_claim;
 use cma_sandbox_ops::agent_worker::cleanup_retry;
