@@ -101,3 +101,4 @@ pub mod outbox_debt_evidence_rules;
 pub mod outbox_row_state;
 pub mod outbox_row_state_rules;
 pub mod outbox_debt_write_rules;
+pub mod outbox_record_rules;

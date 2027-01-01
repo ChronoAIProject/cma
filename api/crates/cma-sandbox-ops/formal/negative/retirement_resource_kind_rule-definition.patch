@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules_spec.rs
++++ b/src/outbox_record_rules_spec.rs
+@@ -49,7 +49,7 @@
+ pub open spec fn retirement_resource_kind_rule(resource: &DebtResource, result: RetirementResourceKind) -> bool {
+     match resource {
+         DebtResource::Sandbox(_) => result is Sandbox,
+-        DebtResource::Workspace(_) => result is Workspace,
++        DebtResource::Workspace(_) => true,
+         DebtResource::Agent(_) => result is Agent,
+     }
+ }

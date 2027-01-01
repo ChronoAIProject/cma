@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules.rs
++++ b/src/outbox_record_rules.rs
+@@ -187,7 +187,7 @@
+ /// Rule — A runtime of the original native member has the generation that its Claim requested.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures same_generation_rule(recorded, requested, result)))]
+ pub fn same_generation(recorded: i64, requested: i64) -> bool {
+-    recorded == requested
++    recorded >= requested
+ }
+ 
+ /// The comparisons of a recorded pool with the Home request. An absent cleanup or Claim has no answer.

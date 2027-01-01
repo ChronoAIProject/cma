@@ -1,0 +1,11 @@
+--- a/src/outbox_record_rules_spec.rs
++++ b/src/outbox_record_rules_spec.rs
+@@ -101,7 +101,7 @@
+     match result {
+         RepeatedIdentity::Damaged => home is Damaged || request is Damaged || (receipt_read && receipt is Damaged),
+         RepeatedIdentity::Different => both_read && (copies_differ(home, request) || copies_differ(home, receipt) || copies_differ(request, receipt)),
+-        RepeatedIdentity::Agreed => receipt_read && !(receipt is Damaged) && !copies_differ(home, receipt) && !copies_differ(request, receipt),
++        RepeatedIdentity::Agreed => receipt_read && !(receipt is Damaged) && !copies_differ(request, receipt),
+     }
+ }
+ pub open spec fn historical_home_recorded_rule(home: bool, runtime: bool, reservation: bool, result: bool) -> bool {
