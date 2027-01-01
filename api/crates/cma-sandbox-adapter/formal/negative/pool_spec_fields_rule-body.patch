@@ -1,6 +1,6 @@
 --- a/src/agent_sandbox/pool/management_plan_policy.rs
 +++ b/src/agent_sandbox/pool/management_plan_policy.rs
-@@ -120,3 +120,3 @@
+@@ -130,3 +130,3 @@
          && fields.storage_class_valid
 -        && (fields.native_home || fields.seed_name_valid)
 +        && fields.native_home

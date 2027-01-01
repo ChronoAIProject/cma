@@ -90,6 +90,7 @@ pub fn pool_spec_admits_the_last_encoded_byte() {
 }
 
 pub fn pool_image_uri_checks_whitespace_in_every_position(uri: &str) {
+    proof { reveal_strlit(""); }
     let found = pool_image_uri_has_whitespace(uri);
     let empty = pool_image_uri_has_whitespace("");
     let ghost position_with_whitespace = exists |index: int|
@@ -98,9 +99,14 @@ pub fn pool_image_uri_checks_whitespace_in_every_position(uri: &str) {
 }
 
 pub fn pool_spec_checks_actual_fields_and_skips_only_the_native_seed() {
-    proof { reveal_strlit("a"); }
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("");
+        assert("a".spec_bytes().len() == 1) by (compute);
+        assert("".spec_bytes().len() == 0) by (compute);
+    }
     let fields = PoolSpecFields {
-        uri: "a", repository: "a", digest_valid: true, cpu_millis: 1_048_576, memory_mib: 1,
+        uri: "", repository: "a", digest_valid: true, cpu_millis: 1_048_576, memory_mib: 1,
         storage_class_valid: true, native_home: true, seed_name_valid: false,
     };
     let native = pool_spec_fields_allowed(fields);

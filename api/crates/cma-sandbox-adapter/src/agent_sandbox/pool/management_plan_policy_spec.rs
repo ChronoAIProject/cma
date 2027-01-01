@@ -80,7 +80,7 @@ pub open spec fn pool_image_uri_whitespace_rule(uri: Seq<char>, result: bool) ->
 }
 
 pub open spec fn pool_spec_fields_rule(fields: PoolSpecFields<'_>, result: bool) -> bool {
-    !result <==> fields.repository@.len() == 0 || !fields.digest_valid
+    !result <==> fields.repository.spec_bytes().len() == 0 || !fields.digest_valid
         || fields.uri.spec_bytes().len() > 2048 || pool_image_uri_whitespace_rule(fields.uri@, true)
         || fields.cpu_millis < 1 || fields.cpu_millis > 1_048_576
         || fields.memory_mib < 1 || fields.memory_mib > 1_048_576

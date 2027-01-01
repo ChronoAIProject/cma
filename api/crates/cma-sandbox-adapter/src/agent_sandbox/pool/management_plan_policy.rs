@@ -116,10 +116,15 @@ pub fn pool_image_uri_has_whitespace(uri: &str) -> bool {
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_spec_fields_rule(fields, result)))]
 pub fn pool_spec_fields_allowed(fields: PoolSpecFields<'_>) -> bool {
-    !fields.repository.is_empty()
-        && fields.digest_valid
-        && fields.uri.len() <= 2048
-        && !pool_image_uri_has_whitespace(fields.uri)
+    if fields.repository.as_bytes().is_empty() || !fields.digest_valid || fields.uri.as_bytes().len() > 2048 {
+        return false;
+    }
+    let has_whitespace = pool_image_uri_has_whitespace(fields.uri);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(pool_image_uri_whitespace_rule(fields.uri@, true) == has_whitespace);
+    }
+    !has_whitespace
         && 1 <= fields.cpu_millis && fields.cpu_millis <= 1_048_576
         && 1 <= fields.memory_mib && fields.memory_mib <= 1_048_576
         && fields.storage_class_valid
