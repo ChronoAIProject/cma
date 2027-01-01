@@ -5,6 +5,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("billing_config_decision_spec.rs");
 
+use crate::process_endpoint_decision::{https_endpoint_valid, EndpointParts};
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum FundingCredentialPlan {
     Reference,
@@ -50,4 +52,10 @@ pub fn usage_api_path_valid(path: &[u8]) -> bool {
         && path[n - 3] == b'v'
         && path[n - 2] == b'1'
         && path[n - 1] == b'/'
+}
+
+// Rule — Deliver billing records only to a clean HTTPS endpoint with the exact provider API suffix.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures billing_target_rule(parts, path@, valid)))]
+pub fn billing_target_valid(parts: &EndpointParts<'_>, path: &[u8]) -> bool {
+    https_endpoint_valid(parts) && usage_api_path_valid(path)
 }
