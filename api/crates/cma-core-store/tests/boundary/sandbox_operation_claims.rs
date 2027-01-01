@@ -263,7 +263,7 @@ fn a_renewal_is_the_same_longer_lease() {
     let changes: [fn(&mut OperationContext); 15] = [
         |ctx| ctx.sandbox_id = SandboxId("sbx_other".into()),
         |ctx| ctx.resource = OperationResource::Agent("agent-a".into()),
-        |ctx| ctx.resource = OperationResource::Workspace("ws-a".into()),
+        |ctx| ctx.resource = OperationResource::Workspace { id: "ws-a".into() },
         |ctx| ctx.owner_epoch += 1,
         |ctx| ctx.runtime_generation += 1,
         |ctx| ctx.attempt += 1,
@@ -418,7 +418,7 @@ async fn a_released_lease_names_its_phases() {
     ));
     let released = |resource| lease_release_admitted(&resource, "member-a");
     assert!(released(OperationResource::Sandbox));
-    assert!(!released(OperationResource::Workspace("ws-a".into())));
+    assert!(!released(OperationResource::Workspace { id: "ws-a".into() }));
     assert!(!released(OperationResource::Agent("agent-a".into())));
 }
 
