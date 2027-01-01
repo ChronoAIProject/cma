@@ -85,3 +85,61 @@ fn permit_count_and_split_keep_the_exact_boundaries() {
     assert_eq!(exact.requested_bytes(), 64);
     assert_eq!(reservation.requested_bytes(), 0);
 }
+
+#[test]
+fn container_layout_uses_the_original_checked_counts() {
+    use cma_sandbox_contract::ingress_budget::{
+        sizing::{array_bytes, channel_bytes_checked},
+        sizing_rules::channel_capacity,
+        AdmissionRefusal,
+    };
+
+    assert_eq!(array_bytes::<u16>(7).unwrap(), 14);
+    assert!(array_bytes::<u16>(usize::MAX).is_err());
+    assert_eq!(array_bytes::<()>(usize::MAX).unwrap(), 0);
+    assert_eq!(channel_capacity(33, 3, 64, 2, 12, 4, 11), Some(571));
+    assert_eq!(channel_capacity(17, 1, 32, 2, 12, 4, 11), Some(251));
+    assert_eq!(channel_capacity(1, usize::MAX, 64, 0, 0, 0, 0), None);
+
+    let fixed_bytes = 3 * 128
+        + size_of::<tokio::sync::Notify>()
+        + size_of::<tokio::sync::Semaphore>()
+        + size_of::<[usize; 8]>();
+    let slots = if usize::BITS == 64 { 32 } else { 16 };
+    let block_bytes = slots * size_of::<u16>() + 4 * size_of::<usize>() + align_of::<u16>();
+    assert_eq!(channel_bytes_checked::<u16>(slots + 1, 3), Ok(7 * block_bytes + fixed_bytes));
+    assert_eq!(
+        channel_bytes_checked::<u16>(1, usize::MAX),
+        Err(AdmissionRefusal::InvalidPlan { phase: "bounded channel layout" }),
+    );
+}
+
+#[test]
+fn class_pool_storage_keeps_the_target_layout_and_refusal() {
+    use cma_sandbox_contract::ingress_budget::{
+        sizing::semaphore_storage_bytes, sizing_rules::semaphore_storage_capacity, AdmissionRefusal,
+    };
+    use tokio::sync::Semaphore;
+
+    let expected = if cfg!(any(target_os = "linux", target_vendor = "apple")) {
+        #[cfg(target_vendor = "apple")]
+        let lock_bytes = size_of::<libc::pthread_mutex_t>();
+        #[cfg(not(target_vendor = "apple"))]
+        let lock_bytes = 0;
+        Ok(size_of::<Semaphore>() + 2 * size_of::<usize>() + align_of::<Semaphore>() + lock_bytes)
+    } else {
+        Err(AdmissionRefusal::InvalidPlan {
+            phase: "unsupported class pool layout",
+        })
+    };
+    assert_eq!(semaphore_storage_bytes(), expected);
+    assert_eq!(
+        semaphore_storage_capacity(false, usize::MAX, 5, 7, 11),
+        Err("unsupported class pool layout"),
+    );
+    assert_eq!(semaphore_storage_capacity(true, 3, 5, 7, 11), Ok(26));
+    assert_eq!(
+        semaphore_storage_capacity(true, usize::MAX, 5, 7, 11),
+        Err("semaphore storage"),
+    );
+}

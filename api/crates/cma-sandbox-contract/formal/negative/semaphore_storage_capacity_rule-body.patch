@@ -1,0 +1,9 @@
+--- a/src/ingress_budget/sizing_rules.rs
++++ b/src/ingress_budget/sizing_rules.rs
+@@ -111,5 +111,5 @@
+ ) -> Result<usize, &'static str> {
+     if !supported {
+-        return Err("unsupported class pool layout");
++        return Err("semaphore storage");
+     }
+     let layouts = [semaphore, owners, alignment, lock];

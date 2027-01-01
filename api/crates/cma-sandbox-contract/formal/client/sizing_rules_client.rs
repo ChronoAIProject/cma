@@ -1,5 +1,7 @@
-use cma_sandbox_contract::ingress_budget::sizing_rules::{allocation_size_suffix, allocation_total, available_capacity, data_capacity,
-    initial_floors_fit, permit_count, split_fits, with_process_floor,
+use cma_sandbox_contract::ingress_budget::sizing_rules::{
+    allocation_size_suffix, allocation_total, array_capacity, available_capacity, channel_capacity, channel_capacity_rule,
+    data_capacity, initial_floors_fit, permit_count, semaphore_storage_capacity, split_fits,
+    with_process_floor,
 };
 use vstd::prelude::*;
 
@@ -69,6 +71,39 @@ pub fn check_split_fits() {
     assert(!excess);
     let empty = split_fits(0, 0);
     assert(empty);
+}
+
+
+pub fn check_array_capacity() {
+    let bytes = array_capacity(7, 3);
+    assert(bytes == Some(21)); // checks array_capacity_rule with sizing_rules_client::check_array_capacity in sizing_rules::container_layout_uses_the_original_checked_counts
+    let overflow = array_capacity(usize::MAX, 2);
+    assert(overflow is None);
+    let zero = array_capacity(usize::MAX, 0);
+    assert(zero == Some(0));
+}
+
+pub fn check_semaphore_storage_capacity() {
+    let unsupported = semaphore_storage_capacity(false, usize::MAX, 5, 7, 11);
+    assert(unsupported matches Err(phase) && phase@ == "unsupported class pool layout"@); // checks semaphore_storage_capacity_rule with sizing_rules_client::check_semaphore_storage_capacity in sizing_rules::class_pool_storage_keeps_the_target_layout_and_refusal
+    let fits = semaphore_storage_capacity(true, 3, 5, 7, 11);
+    assert(fits == Ok(26));
+    let overflow = semaphore_storage_capacity(true, usize::MAX, 5, 7, 11);
+    assert(overflow matches Err(phase) && phase@ == "semaphore storage"@);
+}
+
+pub fn check_channel_capacity() {
+    let bytes = channel_capacity(33, 3, 64, 2, 12, 4, 11);
+    assert(usize::MAX as int >= 571);
+    assert(channel_capacity_rule(33, 3, 64, 2, 12, 4, 11, Some(571))) by (compute);
+    assert(channel_capacity_rule(33, 3, 64, 2, 12, 4, 11, bytes));
+    assert(bytes == Some(571)); // checks channel_capacity_rule with sizing_rules_client::check_channel_capacity in sizing_rules::container_layout_uses_the_original_checked_counts
+    let small_word = channel_capacity(17, 1, 32, 2, 12, 4, 11);
+    assert(channel_capacity_rule(17, 1, 32, 2, 12, 4, 11, Some(251))) by (compute);
+    assert(channel_capacity_rule(17, 1, 32, 2, 12, 4, 11, small_word));
+    assert(small_word == Some(251));
+    let overflow = channel_capacity(1, usize::MAX, 64, 0, 0, 0, 0);
+    assert(overflow is None);
 }
 
 }

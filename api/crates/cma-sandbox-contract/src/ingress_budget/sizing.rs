@@ -1,6 +1,9 @@
 //! Checked requested-capacity manifests, separate from wire bytes and RSS.
 
-use super::sizing_rules::{allocation_total, initial_floors_fit, with_process_floor};
+use super::sizing_rules::{
+    allocation_total, array_capacity, channel_capacity, initial_floors_fit,
+    semaphore_storage_capacity, with_process_floor,
+};
 use crate::{AdapterError, Result};
 use std::alloc::{Layout, LayoutError};
 use std::num::NonZeroUsize;
@@ -143,27 +146,22 @@ impl ClassBounds {
     }
 }
 
+// formal: core — Multiply by the exact element size and retain the original overflow refusal. | Rust layout observation | Pass the real type size to the checked product. | ingress_budget::sizing_rules::array_capacity
 pub fn array_bytes<T>(capacity: usize) -> Result<usize> {
-    capacity.checked_mul(size_of::<T>()).ok_or_else(invalid)
+    array_capacity(capacity, size_of::<T>()).ok_or_else(invalid)
 }
 
+// formal: core — Charge the actual class pool layouts or return the original typed refusal. | Rust and Tokio layouts | Forward the original platform and layout observations. | ingress_budget::sizing_rules::semaphore_storage_capacity
 pub fn semaphore_storage_bytes() -> std::result::Result<usize, super::AdmissionRefusal> {
-    if !cfg!(any(target_os = "linux", target_vendor = "apple")) {
-        return Err(super::AdmissionRefusal::InvalidPlan {
-            phase: "unsupported class pool layout",
-        });
-    }
     // Tokio 1.53.3 releases permits through the pinned std mutex.
-    AllocationPlan::checked(
-        "semaphore storage",
-        &[
-            size_of::<tokio::sync::Semaphore>(),
-            2 * size_of::<usize>(),
-            align_of::<tokio::sync::Semaphore>(),
-            super::root_storage::lazy_lock_bytes(),
-        ],
+    semaphore_storage_capacity(
+        super::root_storage::SUPPORTS_PLATFORM_LAYOUT,
+        size_of::<tokio::sync::Semaphore>(),
+        2 * size_of::<usize>(),
+        align_of::<tokio::sync::Semaphore>(),
+        super::root_storage::LAZY_LOCK_BYTES,
     )
-    .map(AllocationPlan::requested_bytes)
+    .map_err(|phase| super::AdmissionRefusal::InvalidPlan { phase })
 }
 
 /// Both Arc headers, the payload layout and the separately shared reservation.
@@ -219,33 +217,27 @@ pub fn channel_bytes<T>(capacity: usize, concurrent_senders: usize) -> Result<us
     channel_bytes_checked::<T>(capacity, concurrent_senders).map_err(Into::into)
 }
 
+// formal: core — Charge the exact bounded channel layout or retain the original refusal phase. | Tokio and Rust layouts | Use the platform word width and the measured element, header and channel layouts. | ingress_budget::sizing_rules::channel_capacity
 pub fn channel_bytes_checked<T>(
     capacity: usize,
     concurrent_senders: usize,
 ) -> std::result::Result<usize, super::AdmissionRefusal> {
-    let invalid = || super::AdmissionRefusal::InvalidPlan {
-        phase: "bounded channel layout",
-    };
-    let slots = if usize::BITS == 64 { 32 } else { 16 };
-    let blocks = capacity
-        .div_ceil(slots)
-        .checked_add(2)
-        .and_then(|n| n.checked_add(concurrent_senders))
-        .ok_or_else(invalid)?;
-    let block = slots
-        .checked_mul(size_of::<T>())
-        .ok_or_else(invalid)?
-        .checked_add(4 * size_of::<usize>())
-        .and_then(|n| n.checked_add(align_of::<T>()))
-        .ok_or_else(invalid)?;
     let channel = 3 * 128
         + size_of::<tokio::sync::Notify>()
         + size_of::<tokio::sync::Semaphore>()
         + size_of::<[usize; 8]>();
-    blocks
-        .checked_mul(block)
-        .and_then(|n| n.checked_add(channel))
-        .ok_or_else(invalid)
+    channel_capacity(
+        capacity,
+        concurrent_senders,
+        usize::BITS,
+        size_of::<T>(),
+        4 * size_of::<usize>(),
+        align_of::<T>(),
+        channel,
+    )
+    .ok_or(super::AdmissionRefusal::InvalidPlan {
+        phase: "bounded channel layout",
+    })
 }
 
 pub(super) fn invalid() -> AdapterError {
