@@ -800,3 +800,5 @@ mod snapshot_conversation_set;
 mod home_port_client;
 
 mod create_allocation_client;
+
+mod deployment_adoption_client;

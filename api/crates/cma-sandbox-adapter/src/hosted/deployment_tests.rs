@@ -423,3 +423,23 @@ fn new_work_renders_its_admitted_release_and_recorded_images_win() {
     );
     assert_eq!(release.image(&recorded), None);
 }
+
+#[test]
+fn adoption_render_preserves_expected_image_identity() {
+    use crate::{RuntimeAdoptionRequest, RuntimeHandle};
+
+    let deployment = HostedDeployment::default();
+    assert!(deployment.capabilities().conversation);
+    let mut unsupported = deployment.clone();
+    unsupported.image.labels.clear();
+    assert!(!unsupported.capabilities().conversation);
+    let spec = SandboxSpec { sandbox_id: "fixture-sandbox".into(), ..SandboxSpec::default() };
+    let adoption = RuntimeAdoptionRequest::new(1, RuntimeHandle::new("fixture-runtime"), spec);
+    assert_eq!(deployment.render_adoption(&adoption, 1).unwrap().image.uri, deployment.image.uri);
+    let pinned = format!("registry.example/runtime@sha256:{}", "a".repeat(64));
+    let mut expected = adoption.with_expected_image(pinned.clone());
+    assert_eq!(deployment.render_adoption(&expected, 1).unwrap().image.uri, pinned);
+    expected.spec.runtime_image = Some(format!("registry.example/runtime@sha256:{}", "b".repeat(64)));
+    assert!(matches!(deployment.render_adoption(&expected, 1),
+        Err(AdapterError::Rejected(detail)) if detail.as_str() == "persisted runtime image conflicts with its specification"));
+}

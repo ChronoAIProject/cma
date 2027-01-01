@@ -63,4 +63,7 @@ pub mod volumes;
 pub mod reclaimer;
 pub mod reclaimer_refresh;
 
-pub(crate) use model::{ProviderImage, ProviderPersistentVolumeClaim, ProviderSandboxRequest, ProviderVolume};
+#[cfg(test)]
+pub(crate) use model::ProviderImage;
+pub(crate) use model::ProviderSandboxRequest;
+pub(crate) use volumes::{ProviderPersistentVolumeClaim, ProviderVolume};

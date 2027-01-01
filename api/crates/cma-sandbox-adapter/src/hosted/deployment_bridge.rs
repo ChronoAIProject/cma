@@ -1,13 +1,13 @@
 use std::collections::BTreeMap;
 
 use super::deployment::{self, DeploymentRef, DeploymentSpecRef};
+use super::deployment_adoption_policy::adopted_image_matches;
 #[cfg(test)]
 use crate::provider::ProviderImage;
 use crate::provider::ProviderSandboxRequest;
 use crate::{AdapterError, RuntimeImage, SandboxSpec};
 use cma_runtime_wire::{
-    capabilities::{AdapterCapabilities, RUNTIME_CONTRACT_LABEL},
-    runtime_contract::RuntimeContract,
+    capabilities::{AdapterCapabilities, RuntimeContract, RUNTIME_CONTRACT_LABEL},
     runtime_versions::RUNTIME_CONTRACT_VERSION,
 };
 
@@ -64,11 +64,7 @@ impl HostedDeployment {
             retained.image.uri.clone_from(image);
         }
         let request = retained.render_runtime(&adoption.spec, generation)?;
-        if adoption
-            .expected_image
-            .as_ref()
-            .is_some_and(|image| image != &request.image.uri)
-        {
+        if !adopted_image_matches(adoption.expected_image.as_deref(), &request.image.uri) {
             return Err(AdapterError::Rejected(
                 "persisted runtime image conflicts with its specification".into(),
             ));
@@ -76,7 +72,7 @@ impl HostedDeployment {
         Ok(request)
     }
 
-    // formal: core — Admit the actual image and label through Runtime Wire. | cma_runtime_wire::runtime_contract::RuntimeContract::admit
+    // formal: core — Admit the actual image and label through Runtime Wire. | cma_runtime_wire::capabilities::RuntimeContract::admit
     pub fn contract(&self) -> crate::Result<RuntimeContract> {
         RuntimeContract::admit(&self.image.uri, &self.image.labels).map_err(Into::into)
     }
