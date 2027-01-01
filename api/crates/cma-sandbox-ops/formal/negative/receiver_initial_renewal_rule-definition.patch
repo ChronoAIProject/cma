@@ -1,0 +1,6 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -127,3 +127,2 @@
+     &&& (claim is None <==> renewal is Mismatch)
+-    &&& (renewal is AtDeadline ==> claim == Some(incumbent))
+     &&& (renewal matches OperationGrantRenewal::Renewed(renewed) ==> claim == Some(renewed))

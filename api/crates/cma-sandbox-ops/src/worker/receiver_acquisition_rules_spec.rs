@@ -121,6 +121,14 @@ pub open spec fn operation_grant_readback_rule<Claim>(
     &&& (renewal matches OperationGrantRenewal::Renewed(claim) ==> readback == Some(Some(claim)))
 }
 
+pub open spec fn receiver_initial_renewal_rule<Claim>(
+    incumbent: Claim, renewal: OperationGrantRenewal<Claim>, claim: Option<Claim>,
+) -> bool {
+    &&& (claim is None <==> renewal is Mismatch)
+    &&& (renewal is AtDeadline ==> claim == Some(incumbent))
+    &&& (renewal matches OperationGrantRenewal::Renewed(renewed) ==> claim == Some(renewed))
+}
+
 pub open spec fn receiver_grant_clock_window_rule(
     lease: &ActiveOpLease, server_ms: i64, elapsed_ms: u128, placement_ms: u128,
     window: ReceiverGrantWindow,

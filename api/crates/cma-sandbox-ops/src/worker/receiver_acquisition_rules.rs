@@ -288,6 +288,19 @@ pub fn operation_grant_readback<Claim>(
     }
 }
 
+// Rule — Use the exact renewed claim, or the incumbent when renewal reaches the deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(claim => ensures receiver_initial_renewal_rule(incumbent, renewal, claim)))]
+pub fn receiver_initial_renewal<Claim>(
+    incumbent: Claim,
+    renewal: OperationGrantRenewal<Claim>,
+) -> Option<Claim> {
+    match operation_grant_readback(renewal) {
+        Some(Some(renewed)) => Some(renewed),
+        Some(None) => Some(incumbent),
+        None => None,
+    }
+}
+
 // Rule — Build the receiver window from the exact lease bounds and the two saturated clock observations.
 #[cfg_attr(verus_keep_ghost, verus_spec(window => ensures receiver_grant_clock_window_rule(lease, server_ms, elapsed_ms, placement_ms, window)))]
 pub fn receiver_grant_clock_window(

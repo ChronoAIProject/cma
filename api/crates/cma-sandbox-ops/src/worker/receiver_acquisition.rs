@@ -7,7 +7,7 @@ use cma_operation_runner::{
     receiver::{
         receiver_grant_plan, receiver_window_live, DisplacedClaimAction, ProviderEntry,
         ReceiverGrantPlan, ReceiverGrantRefresh, ReceiverGrantStep, ReceiverGrantWindow,
-        ReceiverRollbackPlan, WorkerReclaim,
+        ReceiverRollbackPlan, WorkerLeaseAcquisition, WorkerReclaim,
     },
 };
 use cma_runtime_wire::owner_protocol::SANDBOX_RECEIVER_LEASE_MS;
@@ -23,10 +23,10 @@ use super::receiver_placement::RENEWAL_GRANT_MIN_REMAINING;
 
 use super::receiver_acquisition_rules::{
     operation_grant_readback, provider_entry_outcome, receiver_claim_gate,
-    receiver_grant_clock_window, receiver_provider_window, receiver_refresh_progress,
-    receiver_rollback_entry, reclaimed_receiver, refreshed_grant_readback, ObservedProviderEntry,
-    OperationGrantRenewal, ReceiverClaimGate, ReceiverRefreshProgress, ReceiverRollbackEntry,
-    RefreshedGrantReadback,
+    receiver_grant_clock_window, receiver_initial_renewal, receiver_provider_window,
+    receiver_refresh_progress, receiver_rollback_entry, reclaimed_receiver,
+    refreshed_grant_readback, ObservedProviderEntry, OperationGrantRenewal, ReceiverClaimGate,
+    ReceiverRefreshProgress, ReceiverRollbackEntry, RefreshedGrantReadback,
 };
 
 // formal: blocked — Wake immediately for retained placement or after the selected release finishes. | Store release future and discovery notification | displaced_claim_action | receiver_placement::displacement_finishes_release_before_waking_discovery
@@ -62,6 +62,39 @@ pub async fn reclaim_receiver<Claim, Error>(
         }
     }?;
     Ok(reclaimed_receiver(result))
+}
+
+// formal: blocked — Execute only the selected initial lease action and retain the sampled clock on Keep. | Store and displacement futures | worker_lease_acquisition, receiver_initial_renewal | receiver_placement::worker_lease_execution_keeps_the_selected_claim_and_clock
+pub async fn acquire_worker_lease<Claim: Clone, Error, Release, Reclaim, Renew>(
+    plan: WorkerLeaseAcquisition,
+    incumbent: Claim,
+    sample: (i64, Instant),
+    release: impl FnOnce(Claim) -> Release,
+    reclaim: impl FnOnce(Claim, u64, WorkerReclaim) -> Reclaim,
+    renew: impl FnOnce(Claim) -> Renew,
+    exhausted: Error,
+) -> Result<Option<(Claim, Option<(i64, Instant)>)>, Error>
+where
+    Release: Future<Output = ()>,
+    Reclaim: Future<Output = Result<Option<Claim>, Error>>,
+    Renew: Future<Output = Result<OperationGrantRenewal<Claim>, Error>>,
+{
+    match plan {
+        WorkerLeaseAcquisition::Yield => Ok(None),
+        WorkerLeaseAcquisition::ReleaseDisplaced => {
+            release(incumbent).await;
+            Ok(None)
+        }
+        WorkerLeaseAcquisition::EpochExhausted => Err(exhausted),
+        WorkerLeaseAcquisition::Reclaim { epoch, source } => Ok(reclaim(incumbent, epoch, source)
+            .await?
+            .map(|claim| (claim, None))),
+        WorkerLeaseAcquisition::Renew => {
+            let result = renew(incumbent.clone()).await?;
+            Ok(receiver_initial_renewal(incumbent, result).map(|claim| (claim, None)))
+        }
+        WorkerLeaseAcquisition::Keep => Ok(Some((incumbent, Some(sample)))),
+    }
 }
 
 // formal: blocked — Read the renewed placement only after refresh succeeds and report a strict deadline advance. | routing refresh future and Tokio Instant | receiver_window_live, receiver_grant_in_scope | receiver_placement::receiver_grant_refresh_keeps_exact_placement_expiry

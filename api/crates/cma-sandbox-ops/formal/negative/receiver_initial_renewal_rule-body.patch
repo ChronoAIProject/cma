@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_acquisition_rules.rs
++++ b/src/worker/receiver_acquisition_rules.rs
+@@ -298,3 +298,3 @@
+         Some(Some(renewed)) => Some(renewed),
+-        Some(None) => Some(incumbent),
++        Some(None) => None,
+         None => None,

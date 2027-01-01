@@ -1276,3 +1276,93 @@ async fn receiver_reclaim_reads_and_writes_only_the_selected_route() {
         assert_eq!(calls.into_inner().as_slice(), order);
     }
 }
+
+#[tokio::test]
+async fn worker_lease_execution_keeps_the_selected_claim_and_clock() {
+    use cma_operation_runner::receiver::{WorkerLeaseAcquisition as Plan, WorkerReclaim};
+    use cma_sandbox_ops::worker::{
+        receiver_acquisition::acquire_worker_lease,
+        receiver_acquisition_rules::OperationGrantRenewal as Renewal,
+    };
+    use std::{cell::RefCell, future::ready};
+    use tokio::time::Instant;
+
+    let sampled = (100, Instant::now());
+    let cases = [
+        (Plan::Yield, Ok(Renewal::Mismatch), Ok(None), &[][..]),
+        (
+            Plan::ReleaseDisplaced,
+            Ok(Renewal::Mismatch),
+            Ok(None),
+            &["release"][..],
+        ),
+        (
+            Plan::EpochExhausted,
+            Ok(Renewal::Mismatch),
+            Err("exhausted"),
+            &[][..],
+        ),
+        (
+            Plan::Keep,
+            Ok(Renewal::Mismatch),
+            Ok(Some((17, Some(sampled)))),
+            &[][..],
+        ),
+        (
+            Plan::Reclaim {
+                epoch: 9,
+                source: WorkerReclaim::AfterTermination,
+            },
+            Ok(Renewal::Mismatch),
+            Ok(Some((23, None))),
+            &["reclaim"][..],
+        ),
+        (
+            Plan::Renew,
+            Ok(Renewal::Renewed(31)),
+            Ok(Some((31, None))),
+            &["renew"][..],
+        ),
+        (
+            Plan::Renew,
+            Ok(Renewal::AtDeadline),
+            Ok(Some((17, None))),
+            &["renew"][..],
+        ),
+        (Plan::Renew, Ok(Renewal::Mismatch), Ok(None), &["renew"][..]),
+        (
+            Plan::Renew,
+            Err("unavailable"),
+            Err("unavailable"),
+            &["renew"][..],
+        ),
+    ];
+    for (plan, renewal, expected, order) in cases {
+        let calls = RefCell::new(Vec::new());
+        let actual = acquire_worker_lease(
+            plan,
+            17,
+            sampled,
+            |claim| async {
+                assert_eq!(claim, 17);
+                calls.borrow_mut().push("release");
+            },
+            |claim, epoch, source| {
+                assert_eq!(claim, 17);
+                assert_eq!(epoch, 9);
+                assert!(matches!(source, WorkerReclaim::AfterTermination));
+                calls.borrow_mut().push("reclaim");
+                ready(Ok(Some(23)))
+            },
+            |claim| {
+                assert_eq!(claim, 17);
+                calls.borrow_mut().push("renew");
+                ready(renewal)
+            },
+            "exhausted",
+        )
+        .await;
+        assert_eq!(actual, expected);
+        assert_eq!(calls.into_inner(), order);
+    }
+}

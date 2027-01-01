@@ -2,14 +2,14 @@ use cma_operation_runner::fenced_timeout::image_recovery::ImageRecoveryFailure;
 use cma_operation_runner::receiver::{
     advance_receiver_server_time, provider_entry, provider_startup_window_ms,
     provider_startup_window_required, receiver_rollback_plan, worker_lease_acquisition,
-    ReceiverRollbackPlan, WorkerLeaseAcquisition,
+    ReceiverRollbackPlan,
 };
 use layer2_core::agent_ownership::WorkScope;
 
 use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandboxClaim};
 use cma_sandbox_ops::receiver_incarnation::resolve_receiver_server_clock;
 use cma_sandbox_ops::worker::receiver_acquisition::{
-    acquire_receiver_grant, confirm_placed_receiver, current_provider_window,
+    acquire_receiver_grant, acquire_worker_lease, confirm_placed_receiver, current_provider_window,
     enter_receiver_rollback, observe_provider_entry, observe_provider_window, reclaim_receiver,
     reread_receiver_rollback, settle_displaced_receiver, ReceiverGrantPorts,
 };
@@ -26,6 +26,17 @@ use super::*;
 use crate::sandbox::worker::execution::SandboxOperationEffects;
 use crate::sandbox::worker::fenced_timeout::RollbackCause;
 use crate::store::{LostIssuance, OwnedLeaseRenewal};
+
+impl From<OwnedLeaseRenewal> for OperationGrantRenewal<OperationContext> {
+    // formal: no decision — Carry each Store variant and its original claim to Sandbox Ops.
+    fn from(renewal: OwnedLeaseRenewal) -> Self {
+        match renewal {
+            OwnedLeaseRenewal::Renewed(updated) => Self::Renewed(*updated),
+            OwnedLeaseRenewal::AtDeadline => Self::AtDeadline,
+            OwnedLeaseRenewal::Mismatch => Self::Mismatch,
+        }
+    }
+}
 
 // formal: blocked — Supply the exact Sandbox phase's server clock lazily. | MongoSandboxStore and Tokio Instant | resolve_receiver_server_clock | sandbox::worker::scheduling::receiver_authority::tests::renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_custody
 async fn resolve_server_clock(
@@ -129,41 +140,37 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
             i64::try_from(layer3_adapter::owner_protocol::SANDBOX_RECEIVER_LEASE_MS + 1_000)
                 .unwrap_or(2_000),
         );
-        let (mut claim, initial_clock) = match acquisition {
-            WorkerLeaseAcquisition::Yield => return Ok(None),
-            WorkerLeaseAcquisition::ReleaseDisplaced => {
+        let phases = &phases;
+        let member = scope.member_instance_id;
+        let Some((mut claim, initial_clock)) = acquire_worker_lease(
+            acquisition,
+            incumbent,
+            (now_ms, sampled_at),
+            |incumbent| async move {
                 self.handle_displaced_claim(routing, &incumbent, candidate)
                     .await;
-                return Ok(None);
-            }
-            WorkerLeaseAcquisition::EpochExhausted => {
-                return Err(SandboxStoreError::InvalidTransaction(
-                    "receiver owner epoch is exhausted",
-                ));
-            }
-            WorkerLeaseAcquisition::Reclaim { epoch, source } => {
-                let member = scope.member_instance_id;
-                let Some(claim) = reclaim_receiver(
+            },
+            |incumbent: OperationContext, epoch, source| async move {
+                reclaim_receiver(
                     source,
                     phases.claim_expired_operation(&incumbent, member, epoch),
                     phases.claim_unclaimed_operation(&incumbent, member, epoch),
                     phases.is_member_terminated(&incumbent.lease.owner_member),
                     phases.claim_terminated_owner_operation(&incumbent, member, epoch),
                 )
-                .await?
-                else {
-                    return Ok(None);
-                };
-                (claim, None)
-            }
-            WorkerLeaseAcquisition::Renew => {
-                match phases.renew_owned_operation_lease(&incumbent).await? {
-                    OwnedLeaseRenewal::Renewed(updated) => (*updated, None),
-                    OwnedLeaseRenewal::AtDeadline => (incumbent, None),
-                    OwnedLeaseRenewal::Mismatch => return Ok(None),
-                }
-            }
-            WorkerLeaseAcquisition::Keep => (incumbent, Some((now_ms, sampled_at))),
+                .await
+            },
+            |incumbent| async move {
+                phases
+                    .renew_owned_operation_lease(&incumbent)
+                    .await
+                    .map(Into::into)
+            },
+            SandboxStoreError::InvalidTransaction("receiver owner epoch is exhausted"),
+        )
+        .await?
+        else {
+            return Ok(None);
         };
         let qualified = self
             .qualify_claimed_operation(routing, scope, candidate, status, &mut claim, initial_clock)
@@ -305,17 +312,10 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                         },
                         server_time: || phases.server_time_ms(),
                         renew: |claim| async move {
-                            Ok::<_, SandboxStoreError>(
-                                match phases.renew_owned_operation_lease(&claim).await? {
-                                    OwnedLeaseRenewal::Renewed(updated) => {
-                                        OperationGrantRenewal::Renewed(*updated)
-                                    }
-                                    OwnedLeaseRenewal::AtDeadline => {
-                                        OperationGrantRenewal::AtDeadline
-                                    }
-                                    OwnedLeaseRenewal::Mismatch => OperationGrantRenewal::Mismatch,
-                                },
-                            )
+                            phases
+                                .renew_owned_operation_lease(&claim)
+                                .await
+                                .map(Into::into)
                         },
                         refresh: |minimum| routing.refresh_placement_view(minimum),
                         readback: |claim| async move {

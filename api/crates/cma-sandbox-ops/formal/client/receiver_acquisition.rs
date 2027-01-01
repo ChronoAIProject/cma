@@ -7,7 +7,7 @@ use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     receiver_claim_gate, receiver_provider_window, receiver_rollback_entry, stopped_provider_window,
     provider_entry_outcome, ObservedProviderEntry, ReceiverClaimGate, ReceiverRollbackEntry,
     RefreshedGrantReadback, OperationGrantRenewal, ReceiverRefreshProgress,
-    operation_grant_readback, receiver_grant_clock_window, receiver_refresh_progress,
+    operation_grant_readback, receiver_grant_clock_window, receiver_initial_renewal, receiver_refresh_progress,
 };
 use vstd::prelude::*;
 
@@ -43,6 +43,18 @@ pub fn check_operation_grant_readback_rule(renewal: OperationGrantRenewal<u64>) 
     let result = operation_grant_readback(renewal);
     assert(input matches OperationGrantRenewal::Renewed(current) ==> result == Some(Some(current)));
     assert(result is None <==> input is Mismatch);
+}
+
+pub fn check_receiver_initial_renewal_rule(incumbent: u64, renewal: OperationGrantRenewal<u64>) {
+    let at_deadline = receiver_initial_renewal(17u64, OperationGrantRenewal::AtDeadline);
+    let renewed = receiver_initial_renewal(17u64, OperationGrantRenewal::Renewed(31u64));
+    let mismatched = receiver_initial_renewal(17u64, OperationGrantRenewal::Mismatch);
+    assert(at_deadline == Some(17u64) && renewed == Some(31u64) && mismatched is None); // checks receiver_initial_renewal_rule with receiver_acquisition::check_receiver_initial_renewal_rule in receiver_placement::worker_lease_execution_keeps_the_selected_claim_and_clock
+    let ghost input = renewal;
+    let claim = receiver_initial_renewal(incumbent, renewal);
+    assert(input is AtDeadline ==> claim == Some(incumbent));
+    assert(input matches OperationGrantRenewal::Renewed(written) ==> claim == Some(written));
+    assert(claim is None <==> input is Mismatch);
 }
 
 pub fn check_receiver_candidate_parent_rule(candidate: &str, parent: &str) {
