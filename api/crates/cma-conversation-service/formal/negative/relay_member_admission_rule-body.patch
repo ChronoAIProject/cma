@@ -1,0 +1,7 @@
+--- a/src/relay_assembly_rules.rs
++++ b/src/relay_assembly_rules.rs
+@@ -17,3 +17,3 @@
+ ) -> bool {
+-    addressed == instance && expires_at_ms > now_ms && !draining
++    addressed == instance && expires_at_ms >= now_ms && !draining
+ }

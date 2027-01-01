@@ -109,3 +109,5 @@ mod relay_auth_rules_client;
 
 mod relay_http_rules_client;
 mod relay_http_admission_client;
+
+mod relay_assembly_rules_client;

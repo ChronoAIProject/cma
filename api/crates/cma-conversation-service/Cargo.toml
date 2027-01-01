@@ -3278,3 +3278,32 @@ items = [
     "relay_http_admission::PeerRefusalPlan",
     "relay_http_admission::relay_peer_refusal",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Resolve Conversation relay owner authority and assemble its mounted peer routes."
+items = [
+    "relay_assembly",
+    "relay_assembly::MembershipSample",
+    "relay_assembly::verify_peer_sender",
+    "relay_assembly::destination_for_request",
+    "relay_assembly::read_owner",
+    "relay_assembly::destination_for_owner",
+    "relay_assembly::peer_client",
+    "relay_assembly::forward_deadline",
+    "relay_assembly::RelayRoutes",
+    "relay_assembly::relay_routes",
+    "relay_assembly::WorkKind",
+    "relay_assembly::PeerTransport",
+    "relay_assembly_rules",
+    "relay_assembly_rules::relay_member_admission",
+    "relay_assembly_rules::relay_owner_expiry",
+    "relay_assembly_rules::relay_owner_lifetime",
+    "relay_assembly_rules::relay_sample_clock",
+    "relay_assembly_rules::relay_owner_diagnostic",
+    "relay_assembly_rules::ResolvedAuthority",
+    "relay_assembly_rules::relay_resolved_authority",
+    "relay_assembly_rules::OwnerRead",
+    "relay_assembly_rules::relay_owner_read",
+    "relay_assembly::PeerTransport::new",
+]

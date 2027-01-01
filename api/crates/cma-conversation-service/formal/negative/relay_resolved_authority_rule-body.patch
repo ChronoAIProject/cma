@@ -1,0 +1,7 @@
+--- a/src/relay_assembly_rules.rs
++++ b/src/relay_assembly_rules.rs
+@@ -74,3 +74,3 @@
+         ResolvedAuthority::Stale
+-    } else if exact_owner(authority, Some(owner)) {
++    } else if exact_owner(authority, Some(authority)) {
+         ResolvedAuthority::Use

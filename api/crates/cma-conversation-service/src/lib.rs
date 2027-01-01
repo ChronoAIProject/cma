@@ -216,3 +216,6 @@ pub mod relay_auth_rules;
 pub mod relay_http;
 pub mod relay_http_rules;
 pub mod relay_http_admission;
+
+pub mod relay_assembly;
+pub mod relay_assembly_rules;

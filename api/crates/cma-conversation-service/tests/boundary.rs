@@ -3271,3 +3271,6 @@ mod relay_auth_rules;
 mod relay_http_rules;
 #[path = "boundary/relay_http_admission.rs"]
 mod relay_http_admission;
+
+#[path = "boundary/relay_assembly_rules.rs"]
+mod relay_assembly_rules;

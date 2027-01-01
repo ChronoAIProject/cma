@@ -1,0 +1,7 @@
+--- a/src/relay_assembly_rules_spec.rs
++++ b/src/relay_assembly_rules_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    admitted <==> (addressed@ == instance@ && now_ms < expires_at_ms && !draining)
++    admitted ==> (addressed@ == instance@ && now_ms < expires_at_ms && !draining)
+ }

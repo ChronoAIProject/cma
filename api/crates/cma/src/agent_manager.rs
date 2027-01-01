@@ -11,6 +11,7 @@ mod receiver_containment;
 pub(crate) use drain::handoff as drain_receiver_for_test;
 pub(crate) use drain_episode::DrainCause;
 mod maintenance;
+#[path = "agent_manager/relay/assembly_host.rs"]
 pub(crate) mod relay;
 mod renewal;
 mod retirement;

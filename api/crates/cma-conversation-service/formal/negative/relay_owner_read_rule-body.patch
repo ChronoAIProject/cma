@@ -1,0 +1,7 @@
+--- a/src/relay_assembly_rules.rs
++++ b/src/relay_assembly_rules.rs
+@@ -92,3 +92,3 @@
+ pub fn relay_owner_read<Sample>(ready: bool, sampled: Option<Sample>) -> OwnerRead<Sample> {
+-    if !ready {
++    if !ready && matches!(sampled, None) {
+         OwnerRead::Refuse

@@ -1,0 +1,7 @@
+--- a/src/relay_assembly_rules_spec.rs
++++ b/src/relay_assembly_rules_spec.rs
+@@ -15,3 +15,3 @@
+         Some(ms) => ms > 0 && ms as int == remaining_ms as int,
+-        None => remaining_ms <= 0,
++        None => true,
+     }

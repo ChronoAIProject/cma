@@ -1,0 +1,7 @@
+--- a/src/relay_assembly_rules.rs
++++ b/src/relay_assembly_rules.rs
+@@ -54,3 +54,3 @@
+ pub fn relay_owner_diagnostic<Request: Copy>(peer: Option<Request>, enabled: bool) -> Option<Request> {
+-    if enabled { peer } else { None }
++    if !enabled { peer } else { None }
+ }

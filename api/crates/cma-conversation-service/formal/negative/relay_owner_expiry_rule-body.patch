@@ -1,0 +1,7 @@
+--- a/src/relay_assembly_rules.rs
++++ b/src/relay_assembly_rules.rs
+@@ -23,3 +23,3 @@
+ pub fn relay_owner_expiry(owner: i64, member: i64) -> i64 {
+-    if owner < member { owner } else { member }
++    if owner > member { owner } else { member }
+ }

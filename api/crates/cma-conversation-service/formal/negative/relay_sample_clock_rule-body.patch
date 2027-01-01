@@ -1,0 +1,7 @@
+--- a/src/relay_assembly_rules.rs
++++ b/src/relay_assembly_rules.rs
+@@ -42,3 +42,3 @@
+     } else {
+-        i64::MAX
++        i64::MAX - 1
+     };

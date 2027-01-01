@@ -1,0 +1,7 @@
+--- a/src/relay_assembly_rules_spec.rs
++++ b/src/relay_assembly_rules_spec.rs
+@@ -38,3 +38,3 @@
+         ResolvedAuthority::Stale => !current,
+-        ResolvedAuthority::WrongToken => current && !exact,
++        ResolvedAuthority::WrongToken => current,
+         ResolvedAuthority::Use => current && exact,

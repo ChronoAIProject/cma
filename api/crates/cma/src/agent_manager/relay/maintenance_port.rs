@@ -1,26 +1,26 @@
 use super::*;
 use axum::{
+    Extension, Json,
     extract::{Request, State},
     http::{HeaderMap, Method, Uri},
     response::{IntoResponse, Response},
-    Extension, Json,
 };
 use cma_conversation_service::{
-    call_failure::{relay_failure_detail, relay_failure_response, CallFailure, CapacityKind},
+    call_failure::{CallFailure, CapacityKind, relay_failure_detail, relay_failure_response},
     relay_maintenance::{self, MaintenanceHost},
 };
 use layer2_core::sandbox::{
-    store::{AgentStore, SandboxStore},
     RetainedRuntimeHydrator, RuntimeBinding, Sandbox,
+    store::{AgentStore, SandboxStore},
 };
 use layer3_adapter::agent_sandbox::{
     RuntimeCapacityFailure, RuntimeCapacityReason, RuntimePermitKind, RuntimeWorkloadClass,
 };
 use layer3_adapter::{
-    hosted::HostedControlTransport,
-    owner_control::{agent_target, OwnerControlRoute, OwnerControlRouter},
-    wire::{RequestFrame, ResponseFrame},
     AdapterError, RuntimeHandle,
+    hosted::HostedControlTransport,
+    owner_control::{OwnerControlRoute, OwnerControlRouter, agent_target},
+    wire::{RequestFrame, ResponseFrame},
 };
 use std::collections::BTreeMap;
 use tokio::time::Instant;
@@ -140,7 +140,7 @@ impl MaintenanceHost for Relay {
         deadline: Instant,
     ) -> Result<reqwest::Response, forward::Failure> {
         forward::send(
-            &PeerTransport(self),
+            &self.peer_transport(),
             destination,
             &request,
             &[],

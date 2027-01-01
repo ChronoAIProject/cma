@@ -17,7 +17,7 @@ use tokio::time::Instant;
 #[cfg(test)]
 use cma_conversation_service::relay_http::needs_owner;
 pub(super) use cma_conversation_service::relay_http::{
-    agent_path, retain, retain_until, settings_patch, unavailable, unavailable_with, VerifiedPeer,
+    VerifiedPeer, agent_path, retain, retain_until, settings_patch, unavailable, unavailable_with,
 };
 
 pub(super) async fn route(
@@ -160,7 +160,7 @@ impl RelayHttpHost for Relay {
     }
 
     fn peer(&self) -> PeerTransport<'_> {
-        PeerTransport(self)
+        self.peer_transport()
     }
 
     fn forward_deadline(&self) -> Instant {

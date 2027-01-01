@@ -1,0 +1,7 @@
+--- a/src/relay_assembly_rules_spec.rs
++++ b/src/relay_assembly_rules_spec.rs
+@@ -46,3 +46,3 @@
+         OwnerRead::Refuse => !ready,
+-        OwnerRead::UseMembership(sample) => ready && sampled == Some(sample),
++        OwnerRead::UseMembership(sample) => sampled == Some(sample),
+         OwnerRead::ReadMembership => ready && sampled is None,
