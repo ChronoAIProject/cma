@@ -1,7 +1,7 @@
 use cma_sandbox_adapter::{
     home_export_observation_policy::{
         export_observation_receipt_matches, export_observation_transition,
-        export_observation_view_allowed, ExportLifecycle, ExportObservationReceipt,
+        export_observation_view_allowed, ExportObservationReceipt,
     },
     home_snapshot_jobs::{read_export_pod, schedule_export_pod, ExportScheduleError},
 };
@@ -16,7 +16,7 @@ use crate::{
 
 use super::{failure, PersistentHomeVolumes};
 
-#[path = "home_snapshot_job_cleanup_caller.rs"]
+#[path = "home_snapshot_job_cleanup.rs"]
 mod cleanup;
 #[path = "home_snapshot_job_identity_caller.rs"]
 mod identity;
@@ -26,16 +26,17 @@ mod spec;
 mod transfer;
 
 use spec::invalid;
+use transfer::export_phase;
 
 impl PersistentHomeVolumes {
-    // formal: core — Read the Pod at the proved deterministic name. | cma_sandbox_adapter::home_export_job_name::home_export_job_prefix
+    // formal: blocked — Read the exact deterministic exporter name. | Kubernetes and Sandbox Adapter read_export_pod | Keep the actual request-derived name and original read result. | provider::home_volumes::snapshot_jobs::tests::schedule_replays_one_pending_export_and_observes_ready_without_repeating_work
     async fn read_export_job(&self, request: &HomeSnapshotExportJobRequest) -> Result<Option<Pod>> {
         read_export_pod(&self.export_pods, &spec::name(request)?)
             .await
             .map_err(|error| failure("read snapshot exporter", error))
     }
 
-    // formal: core — Bind the live Pod to the original exporter request. | cma_sandbox_adapter::home_export_pod_identity::export_pod_metadata_matches
+    // formal: blocked — Bind the live Pod to the original exporter request. | Kubernetes Pod and Sandbox Adapter validate_export_pod | Preserve exact retained receipt and manifest verification. | provider::home_volumes::snapshot_jobs::tests::exporter_observation_preserves_structural_policy_and_original_request_spelling
     fn export_job_receipt(
         &self,
         request: &HomeSnapshotExportJobRequest,
@@ -44,7 +45,7 @@ impl PersistentHomeVolumes {
         identity::receipt(&self.namespace, &self.controller, request, pod)
     }
 
-    // formal: core — Preserve prior view identity and require a bound source for an active Pod. | cma_sandbox_adapter::home_export_observation_policy::export_observation_view_allowed
+    // formal: blocked — Preserve prior view identity before observing the provider. | Kubernetes view and Pod observation | Check the actual prior view receipt and the observed phase and bound volume. | provider::home_volumes::snapshot_jobs::tests::wrong_prior_view_refuses_before_reading_the_restored_volume
     async fn export_job_observation(
         &self,
         request: &HomeSnapshotExportJobRequest,
@@ -73,12 +74,12 @@ impl PersistentHomeVolumes {
 
 #[async_trait::async_trait]
 impl HomeSnapshotExportJobStore for PersistentHomeVolumes {
-    // formal: core — Return the complete exporter inventory qualified by Adapter. | cma_sandbox_adapter::home_inventory_policy::durable_home_cursor
+    // formal: blocked — Forward the original exporter inventory request. | Kubernetes Pod list through cleanup::inventory | Retain the existing inventory identity and continuation checks. | provider::home_volumes::snapshot_jobs::tests::complete_job_inventory_includes_failed_and_deleting_attempts
     async fn export_job_inventory(&self) -> Result<Vec<HomeSnapshotExportJobInventoryEntry>> {
         cleanup::inventory(self).await
     }
 
-    // formal: core — Preserve desired view and route the exact prior Pod or one creation. | cma_sandbox_adapter::home_export_observation_policy::export_creation_route
+    // formal: blocked — Preserve the observed view and original create/readback order. | Kubernetes Pod reads and Create through schedule_export_pod | Use the exact retained Pod name and preserve the original readback or Create error. | provider::home_volumes::snapshot_jobs::tests::failed_create_with_absent_readback_keeps_the_create_error
     async fn prepare_export_job(
         &self,
         request: &HomeSnapshotExportJobRequest,
@@ -93,20 +94,19 @@ impl HomeSnapshotExportJobStore for PersistentHomeVolumes {
                 },
             )
             .await?;
-        let pod = schedule_export_pod(&self.export_pods, &desired, || {
-            self.read_export_job(request)
-        })
-        .await
-        .map_err(|error| match error {
-            ExportScheduleError::Read(error) => error,
-            ExportScheduleError::Create(error) => failure("schedule snapshot exporter", error),
-        })?;
+        let name = spec::name(request)?;
+        let pod = schedule_export_pod(&self.export_pods, &desired, &name)
+            .await
+            .map_err(|error| match error {
+                ExportScheduleError::Read(error) => failure("read snapshot exporter", error),
+                ExportScheduleError::Create(error) => failure("schedule snapshot exporter", error),
+            })?;
         let receipt = self.export_job_receipt(request, &pod)?;
         self.export_job_observation(request, receipt, &pod, &view)
             .await
     }
 
-    // formal: core — Require the original receipt and preserve legal exporter phase order. | cma_sandbox_adapter::home_export_observation_policy::export_observation_transition
+    // formal: blocked — Require the original receipt and legal exporter phase order. | Kubernetes named Pod and view observations | Read the retained Pod and check the original receipt and the two actual phases. | provider::home_volumes::snapshot_jobs::tests::recorded_job_loss_replacement_or_regression_never_reschedules
     async fn observe_export_job(
         &self,
         request: &HomeSnapshotExportJobRequest,
@@ -131,7 +131,7 @@ impl HomeSnapshotExportJobStore for PersistentHomeVolumes {
         Ok(current)
     }
 
-    // formal: core — Forward the original typed archive authority. | cma_sandbox_adapter::home_export_transfer_policy::export_archive_identity_matches
+    // formal: blocked — Forward the original typed archive authority. | Kubernetes exporter and CheckpointArchiveStore through transfer::upload | Preserve the live request and original storage port. | provider::home_volumes::snapshot_jobs::transfer::tests::full_upload_checks_receipt_stream_remote_success_and_original_pod
     async fn upload_export(
         &self,
         request: &HomeSnapshotExportJobRequest,
@@ -141,23 +141,13 @@ impl HomeSnapshotExportJobStore for PersistentHomeVolumes {
         transfer::upload(self, request, ready, store).await
     }
 
-    // formal: core — Forward the original fenced Pod retirement. | cma_sandbox_adapter::home_export_job_release_policy::export_release_action
+    // formal: blocked — Forward the original fenced Pod retirement. | Kubernetes named Pod removal through cleanup::remove | Preserve the exact original request and optional receipt. | provider::home_volumes::snapshot_jobs::tests::job_cleanup_preserves_replacements_and_waits_for_finalizers_without_source_reads
     async fn remove_export_job(
         &self,
         request: &HomeSnapshotExportJobRequest,
         receipt: Option<&HomeSnapshotExportJobReceipt>,
     ) -> Result<()> {
         cleanup::remove(self, request, receipt).await
-    }
-}
-
-// formal: no decision — Project the exact original phase variant.
-fn export_phase(phase: Phase) -> ExportLifecycle {
-    match phase {
-        Phase::Pending => ExportLifecycle::Pending,
-        Phase::Exporting => ExportLifecycle::Exporting,
-        Phase::Ready => ExportLifecycle::Ready,
-        Phase::Failed => ExportLifecycle::Failed,
     }
 }
 

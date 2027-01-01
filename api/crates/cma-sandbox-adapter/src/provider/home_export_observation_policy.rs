@@ -4,14 +4,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("home_export_observation_policy_spec.rs");
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy)]
-pub enum ExportLifecycle {
-    Pending,
-    Exporting,
-    Ready,
-    Failed,
-}
+pub use super::home_export_transfer_policy::ExportLifecycle;
 
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures export_observation_transition_rule(previous, observed, accepted)))]
 pub fn export_observation_transition(previous: ExportLifecycle, observed: ExportLifecycle) -> bool {

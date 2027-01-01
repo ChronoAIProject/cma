@@ -143,7 +143,7 @@ fn observation_fields(observation: &HomeSnapshotExportJobObservation) -> [Export
 }
 
 // formal: blocked — Keep every observed Contract phase. | Sandbox Contract HomeSnapshotExportJobPhase | Carry each foreign phase to the corresponding Adapter lifecycle variant. | provider::home_volumes::snapshot_jobs::transfer::raw_contract_export_phases_keep_lifecycle_and_tag
-fn export_phase(phase: Phase) -> ExportLifecycle {
+pub(super) fn export_phase(phase: Phase) -> ExportLifecycle {
     match phase {
         Phase::Pending => ExportLifecycle::Pending,
         Phase::Exporting => ExportLifecycle::Exporting,
