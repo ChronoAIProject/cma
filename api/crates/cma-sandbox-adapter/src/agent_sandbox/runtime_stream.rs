@@ -94,7 +94,6 @@ impl RuntimeStreamAdmission {
 ///     runtime_stream_policy::RuntimeStreamKind,
 /// };
 /// use std::sync::Arc;
-use teardown::TeardownFixture;
 ///
 /// fn open_request(authority: &Arc<RuntimeCapacityAuthority>) {
 ///     let _permit = admit_stream(authority, RuntimeStreamKind::Request);
