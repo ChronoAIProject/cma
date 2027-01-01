@@ -83,7 +83,8 @@ pub open spec fn channel_capacity_rule(
     header: usize, alignment: usize, channel: usize, bytes: Option<usize>,
 ) -> bool {
     let slots = if word_bits == 64 { 32int } else { 16int };
-    let queued = capacity as int / slots + if capacity as int % slots == 0 { 0 } else { 1 };
+    let partial = if capacity as int % slots == 0 { 0int } else { 1int };
+    let queued = capacity as int / slots + partial;
     let blocks = queued + 2 + senders as int;
     let block = slots * element_size as int + header as int + alignment as int;
     let total = blocks * block + channel as int;

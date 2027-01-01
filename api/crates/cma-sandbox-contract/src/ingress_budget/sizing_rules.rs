@@ -112,7 +112,8 @@ pub fn channel_capacity(
     channel: usize,
 ) -> Option<usize> {
     let slots = if word_bits == 64 { 32 } else { 16 };
-    let queued_blocks = capacity / slots + usize::from(capacity % slots != 0);
+    let partial = if capacity % slots == 0 { 0 } else { 1 };
+    let queued_blocks = capacity / slots + partial;
     let blocks = queued_blocks.checked_add(2)?.checked_add(senders)?;
     let block = slots.checked_mul(element_size)?.checked_add(header)?.checked_add(alignment)?;
     blocks.checked_mul(block)?.checked_add(channel)

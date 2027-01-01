@@ -1,6 +1,8 @@
 //! Checked requested-capacity manifests, separate from wire bytes and RSS.
 
-use super::sizing_rules::{allocation_total, array_capacity, channel_capacity, initial_floors_fit, with_process_floor};
+use super::sizing_rules::{
+    allocation_total, array_capacity, channel_capacity, initial_floors_fit, with_process_floor,
+};
 use crate::{AdapterError, Result};
 use std::alloc::{Layout, LayoutError};
 use std::num::NonZeroUsize;
