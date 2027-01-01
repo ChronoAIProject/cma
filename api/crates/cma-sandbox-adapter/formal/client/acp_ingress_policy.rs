@@ -53,8 +53,8 @@ pub fn attachment(count: usize) {
 
 pub fn prompt(value: &str) {
     let actual = ingress_prompt_id(value);
-    let bytes = value.spec_bytes();
-    let prefix = "cma-prompt-v1-".spec_bytes();
+    let ghost bytes = value.spec_bytes();
+    let ghost prefix = "cma-prompt-v1-".spec_bytes();
     assert(actual == (bytes.len() == prefix.len() + 64 && (forall |i: int| 0 <= i < prefix.len() ==> #[trigger] bytes[i] == prefix[i]) && (forall |i: int| prefix.len() <= i < bytes.len() ==> { let b = #[trigger] bytes[i]; (b'0' <= b <= b'9') || (b'a' <= b <= b'f') || (b'A' <= b <= b'F') }))); // checks ingress_prompt_id_rule with acp_ingress_policy::prompt in acp_ingress_policy::original_admitted_ingress_boundaries
 }
 
