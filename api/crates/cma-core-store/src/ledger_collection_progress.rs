@@ -222,7 +222,7 @@ async fn set_marker(
     Ok(())
 }
 
-// formal: no decision — Name one parent at its expected revision. | BSON | Refuse a revision above the signed range.
+// formal: blocked — Select one parent at its expected revision. | BSON and MongoDB filter | The server matches the id, format and revision. A revision above the signed range is refused as corrupt. | collector_two_workers_use_parent_and_progress_cas_and_preserve_restart_identity
 fn parent_filter(sandbox: &SandboxId, revision: u64) -> Result<Document, SandboxStoreError> {
     Ok(
         doc! {"_id":sandbox.as_str(),"document_schema_version":DOCUMENT_SCHEMA_VERSION,
