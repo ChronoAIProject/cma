@@ -73,4 +73,35 @@ pub open spec fn observation_refresh_lane_rule<'a, Subscriber: 'a, F: Fn(&'a Sub
     }
 }
 
+
+pub open spec fn observation_refresh_snapshot_rule<Snapshot, Error>(
+    observed: &Option<Result<Snapshot, Error>>,
+    unavailable: Option<bool>,
+    action: &ObservationRefreshSnapshot<Snapshot, Error>,
+) -> bool {
+    match action {
+        ObservationRefreshSnapshot::Skip => observed is None,
+        ObservationRefreshSnapshot::InspectError(error) =>
+            unavailable is None && (observed matches Some(Err(original)) && error == original),
+        ObservationRefreshSnapshot::Revoke =>
+            unavailable == Some(true) && observed matches Some(Err(_)),
+        ObservationRefreshSnapshot::Deliver(snapshot) =>
+            observed matches Some(original) && snapshot == original
+                && (original is Ok || unavailable == Some(false)),
+    }
+}
+
+pub open spec fn observation_refresh_publication_rule<Header, Error>(
+    terminal: bool,
+    notice: Option<&Result<Header, Error>>,
+    action: &ObservationRefreshPublication<Header, Error>,
+) -> bool {
+    match action {
+        ObservationRefreshPublication::Keep => terminal,
+        ObservationRefreshPublication::End => !terminal && notice is None,
+        ObservationRefreshPublication::Publish(ends, original) =>
+            !terminal && (notice matches Some(current) && original == current && ends == (current is Err)),
+    }
+}
+
 }

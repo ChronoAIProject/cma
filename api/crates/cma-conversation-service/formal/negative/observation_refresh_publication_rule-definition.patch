@@ -1,0 +1,7 @@
+--- a/src/observation_refresh_rules_spec.rs
++++ b/src/observation_refresh_rules_spec.rs
+@@ -99,3 +99,3 @@
+     match action {
+-        ObservationRefreshPublication::Keep => terminal,
++        ObservationRefreshPublication::Keep => true,
+         ObservationRefreshPublication::End => !terminal && notice is None,

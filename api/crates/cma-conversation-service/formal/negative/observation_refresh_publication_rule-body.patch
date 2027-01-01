@@ -1,0 +1,7 @@
+--- a/src/observation_refresh_rules.rs
++++ b/src/observation_refresh_rules.rs
+@@ -185,3 +185,3 @@
+     match notice {
+-        Some(result) => ObservationRefreshPublication::Publish(result.is_err(), result),
++        Some(result) => ObservationRefreshPublication::Publish(false, result),
+         None => ObservationRefreshPublication::End,

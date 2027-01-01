@@ -76,4 +76,25 @@ pub proof fn one_refresh_hint_answer<H: FnOnce() -> bool>(hinted: H, a: bool, b:
 {
 }
 
+
+pub fn refresh_snapshot_forwards_only_the_exact_reached_store_result() {
+    let none = None::<Result<u64, u8>>;
+    let valid = Some(Ok::<u64, u8>(41));
+    let failed = Some(Err::<u64, u8>(16));
+    let skip = observation_refresh_snapshot(&none, None);
+    let success = observation_refresh_snapshot(&valid, None);
+    let inspect = observation_refresh_snapshot(&failed, None);
+    let revoke = observation_refresh_snapshot(&failed, Some(true));
+    let error = observation_refresh_snapshot(&failed, Some(false));
+    assert(skip is Skip && (success matches ObservationRefreshSnapshot::Deliver(receipt) && *receipt == Ok(41)) && (inspect matches ObservationRefreshSnapshot::InspectError(code) && *code == 16) && revoke is Revoke && (error matches ObservationRefreshSnapshot::Deliver(receipt) && *receipt == Err(16))); // checks observation_refresh_snapshot_rule with observation_refresh_rules_client::refresh_snapshot_forwards_only_the_exact_reached_store_result in observation_refresh_rules::refresh_snapshot_forwards_only_the_exact_reached_store_result
+}
+
+pub fn refresh_publication_preserves_terminal_notice_and_binds_the_new_result() {
+    let ended = observation_refresh_publication(true, Some(&Ok::<u64, u8>(62)));
+    let live_ended = observation_refresh_publication::<u64, u8>(false, None);
+    let continued = observation_refresh_publication(false, Some(&Ok::<u64, u8>(99)));
+    let failed = observation_refresh_publication(false, Some(&Err::<u64, u8>(32)));
+    assert(ended is Keep && live_ended is End && (continued matches ObservationRefreshPublication::Publish(false, notice) && *notice == Ok(99)) && (failed matches ObservationRefreshPublication::Publish(true, notice) && *notice == Err(32))); // checks observation_refresh_publication_rule with observation_refresh_rules_client::refresh_publication_preserves_terminal_notice_and_binds_the_new_result in observation_refresh_rules::refresh_publication_preserves_terminal_notice_and_binds_the_new_result
+}
+
 }

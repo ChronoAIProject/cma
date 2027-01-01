@@ -134,3 +134,56 @@ pub fn observation_refresh_lane<'a, Subscriber: 'a>(
     }
     false
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ObservationRefreshSnapshot<'a, Snapshot, Error> {
+    Skip,
+    InspectError(&'a Error),
+    Revoke,
+    Deliver(&'a Result<Snapshot, Error>),
+}
+
+// Rule — A returned snapshot is delivered exactly. An unavailable Store error revokes rather than publishes.
+#[cfg_attr(verus_keep_ghost, verus_spec(action =>
+    ensures observation_refresh_snapshot_rule(observed, unavailable, &action),
+))]
+pub fn observation_refresh_snapshot<Snapshot, Error>(
+    observed: &Option<Result<Snapshot, Error>>,
+    unavailable: Option<bool>,
+) -> ObservationRefreshSnapshot<'_, Snapshot, Error> {
+    let Some(snapshot) = observed else {
+        return ObservationRefreshSnapshot::Skip;
+    };
+    match snapshot {
+        Ok(_) => ObservationRefreshSnapshot::Deliver(snapshot),
+        Err(error) => match unavailable {
+            None => ObservationRefreshSnapshot::InspectError(error),
+            Some(true) => ObservationRefreshSnapshot::Revoke,
+            Some(false) => ObservationRefreshSnapshot::Deliver(snapshot),
+        },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ObservationRefreshPublication<'a, Header, Error> {
+    Keep,
+    End,
+    Publish(bool, &'a Result<Header, Error>),
+}
+
+// Rule — A terminal subscriber keeps its notice. A live subscriber receives the original result and ends only on error.
+#[cfg_attr(verus_keep_ghost, verus_spec(action =>
+    ensures observation_refresh_publication_rule(terminal, notice, &action),
+))]
+pub fn observation_refresh_publication<Header, Error>(
+    terminal: bool,
+    notice: Option<&Result<Header, Error>>,
+) -> ObservationRefreshPublication<'_, Header, Error> {
+    if terminal {
+        return ObservationRefreshPublication::Keep;
+    }
+    match notice {
+        Some(result) => ObservationRefreshPublication::Publish(result.is_err(), result),
+        None => ObservationRefreshPublication::End,
+    }
+}

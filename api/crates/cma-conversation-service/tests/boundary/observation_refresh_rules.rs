@@ -1,6 +1,7 @@
 use cma_conversation_service::observation_refresh_rules::{
     observation_refresh, observation_refresh_lane, observation_retained_lane, ObservationLaneAdmission,
-    ObservationRefresh,
+    ObservationRefresh, observation_refresh_publication, observation_refresh_snapshot,
+    ObservationRefreshPublication, ObservationRefreshSnapshot,
 };
 use std::cmp::Ordering;
 
@@ -72,4 +73,25 @@ fn observation_refresh_uses_the_whole_lane_and_reads_the_reached_hint() {
         true,
         || panic!("a terminal lane must not read the hint set"),
     ));
+}
+
+#[test]
+fn refresh_snapshot_forwards_only_the_exact_reached_store_result() {
+    use ObservationRefreshSnapshot::{Deliver, InspectError, Revoke, Skip};
+    let valid = Some(Ok::<u64, u8>(41));
+    let failed = Some(Err::<u64, u8>(16));
+    assert!(matches!(observation_refresh_snapshot(&None::<Result<u64, u8>>, None), Skip));
+    assert!(matches!(observation_refresh_snapshot(&valid, None), Deliver(Ok(41))));
+    assert!(matches!(observation_refresh_snapshot(&failed, None), InspectError(16)));
+    assert!(matches!(observation_refresh_snapshot(&failed, Some(true)), Revoke));
+    assert!(matches!(observation_refresh_snapshot(&failed, Some(false)), Deliver(Err(16))));
+}
+
+#[test]
+fn refresh_publication_preserves_terminal_notice_and_binds_the_new_result() {
+    use ObservationRefreshPublication::{End, Keep, Publish};
+    assert!(matches!(observation_refresh_publication(true, Some(&Ok::<u64, u8>(62))), Keep));
+    assert!(matches!(observation_refresh_publication::<u64, u8>(false, None), End));
+    assert!(matches!(observation_refresh_publication(false, Some(&Ok::<u64, u8>(99))), Publish(false, Ok(99))));
+    assert!(matches!(observation_refresh_publication(false, Some(&Err::<u64, u8>(32))), Publish(true, Err(32))));
 }

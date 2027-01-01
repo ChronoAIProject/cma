@@ -1,0 +1,7 @@
+--- a/src/observation_refresh_rules.rs
++++ b/src/observation_refresh_rules.rs
+@@ -160,3 +160,3 @@
+             None => ObservationRefreshSnapshot::InspectError(error),
+-            Some(true) => ObservationRefreshSnapshot::Revoke,
++            Some(true) => ObservationRefreshSnapshot::Deliver(snapshot),
+             Some(false) => ObservationRefreshSnapshot::Deliver(snapshot),

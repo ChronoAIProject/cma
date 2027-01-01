@@ -1,7 +1,9 @@
 use super::*;
 use crate::observation_batch_rules::{observation_batch, ObservationBatchFailure};
 use crate::observation_refresh_rules::{
-    observation_refresh, observation_refresh_lane, ObservationRefresh,
+    observation_refresh, observation_refresh_lane, observation_refresh_publication,
+    observation_refresh_snapshot, ObservationRefresh, ObservationRefreshPublication,
+    ObservationRefreshSnapshot,
 };
 use crate::observation_release_rules::{
     observation_release_dispatch, observation_release_failure, observation_release_receive,
@@ -307,13 +309,21 @@ async fn periodic(service: &AgentObservationService, hint: bool) {
                 fail(service, authority);
                 continue;
             }
-            let Some(snapshot) = row.snapshot else {
-                continue;
+            let snapshot = match observation_refresh_snapshot(&row.snapshot, None) {
+                ObservationRefreshSnapshot::Deliver(snapshot) => snapshot,
+                ObservationRefreshSnapshot::InspectError(error) => {
+                    let unavailable = matches!(error, AgentReadError::Unavailable(_));
+                    match observation_refresh_snapshot(&row.snapshot, Some(unavailable)) {
+                        ObservationRefreshSnapshot::Deliver(snapshot) => snapshot,
+                        ObservationRefreshSnapshot::Revoke => {
+                            fail(service, authority);
+                            continue;
+                        }
+                        _ => continue,
+                    }
+                }
+                _ => continue,
             };
-            if matches!(snapshot, Err(AgentReadError::Unavailable(_))) {
-                fail(service, authority);
-                continue;
-            }
             let subscribers: Vec<_> = service
                 .registry
                 .lock()
@@ -372,16 +382,20 @@ async fn periodic(service: &AgentObservationService, hint: bool) {
                     .lanes
                     .get_mut(authority.token.agent_id.as_str())
                     .and_then(|lane| lane.subscribers.get_mut(&id))
-                    .filter(|subscriber| !subscriber.terminal)
                 {
-                    subscriber.terminal = result.is_err();
-                    subscriber.notice.send_replace(Some(result));
+                    if let ObservationRefreshPublication::Publish(terminal, _) =
+                        observation_refresh_publication(subscriber.terminal, Some(&result))
+                    {
+                        subscriber.terminal = terminal;
+                        subscriber.notice.send_replace(Some(result));
+                    }
                 }
             }
         }
     }
 }
 
+// formal: core — Revoke the supplied authority and notify only live subscribers of its exact retained lane. | observation_refresh_rules::observation_retained_lane, observation_refresh_rules::observation_refresh_publication
 fn fail(service: &AgentObservationService, authority: &AgentObservationAuthority) {
     authority.revoke();
     if let Some(lane) = service
@@ -398,7 +412,13 @@ fn fail(service: &AgentObservationService, authority: &AgentObservationAuthority
         ) == ObservationLaneAdmission::InspectCurrent
         {
             for subscriber in lane.subscribers.values_mut() {
-                if !subscriber.terminal {
+                if matches!(
+                    observation_refresh_publication::<AgentEventStreamHeader, AgentReadError>(
+                        subscriber.terminal,
+                        None,
+                    ),
+                    ObservationRefreshPublication::End,
+                ) {
                     subscriber.terminal = true;
                     subscriber.notice.send_replace(Some(Err(unavailable())));
                 }
