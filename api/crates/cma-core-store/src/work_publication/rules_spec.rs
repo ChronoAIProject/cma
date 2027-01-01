@@ -60,34 +60,6 @@ pub open spec fn shortest_deadline_rule<'a, T, F: Fn(&'a T, &'a T) -> bool>(
     }
 }
 
-proof fn the_shorter_deadline_leads<'a, T, F: Fn(&'a T, &'a T) -> bool>(
-    earlier: F, deadlines: &'a [T], shortest: int, index: int, sooner: bool,
-)
-    requires
-        0 <= shortest < index < deadlines@.len(),
-        deadline_order_answers(deadlines, earlier),
-        earlier.ensures((&deadlines@[index], &deadlines@[shortest]), sooner),
-        forall |i: int| 0 <= i < index ==> !(#[trigger] deadline_before(earlier, deadlines, i, shortest)),
-        forall |i: int| 0 <= i < shortest ==> #[trigger] deadline_before(earlier, deadlines, shortest, i),
-    ensures
-        sooner ==> forall |i: int| 0 <= i <= index ==> !(#[trigger] deadline_before(earlier, deadlines, i, index)),
-        sooner ==> forall |i: int| 0 <= i < index ==> #[trigger] deadline_before(earlier, deadlines, index, i),
-        !sooner ==> forall |i: int| 0 <= i <= index ==> !(#[trigger] deadline_before(earlier, deadlines, i, shortest)),
-{
-    assert(crate::rules::answers_one_result_for(earlier, &deadlines@[index], &deadlines@[shortest]));
-    assert(sooner == deadline_before(earlier, deadlines, index, shortest));
-    if sooner {
-        assert forall |i: int| 0 <= i < index implies #[trigger] deadline_before(earlier, deadlines, index, i) by {
-            assert(!deadline_before(earlier, deadlines, i, shortest));
-        }
-        assert forall |i: int| 0 <= i <= index implies !(#[trigger] deadline_before(earlier, deadlines, i, index)) by {
-            if i < index {
-                assert(deadline_before(earlier, deadlines, index, i));
-            }
-        }
-    }
-}
-
 pub open spec fn write_retry_rule(attempt: usize, attempts: usize, aborted: bool, retried: bool) -> bool {
     retried <==> aborted && attempt as int + 1 < attempts as int
 }
