@@ -24,9 +24,9 @@ pub mod rules;
 
 use rules::{
     candidate_plan, name_release, optional_text_agrees, origin_index_agrees, origin_name,
-    save_route, workspace_counters_agree, workspace_shard_agrees, workspace_texts_agree,
-    CandidateField, OriginKind, SaveRoute, StoredColumn, WorkspaceCounters, WorkspaceSave,
-    WorkspaceTexts,
+    save_route, workspace_counters_agree, workspace_row_agrees, workspace_shard_agrees,
+    workspace_texts_agree, CandidateField, OriginKind, SaveRoute, StoredColumn, WorkspaceCounters,
+    WorkspaceRowColumns, WorkspaceSave, WorkspaceTexts,
 };
 
 // The existing unique index and capacity query both use the top-level
@@ -159,7 +159,7 @@ pub fn read_list_workspace(document: &mut Document) -> Result<Workspace, Sandbox
     validate_workspace_record(document, workspace)
 }
 
-// formal: core — Refuse a row whose query columns disagree with its record. | BSON Document | Read every column only in the type that the writer uses. Also decided by workspaces::rules::optional_text_agrees, workspaces::rules::origin_index_agrees, workspaces::rules::workspace_shard_agrees, workspaces::rules::workspace_counters_agree. | workspaces::rules::workspace_texts_agree
+// formal: core — Refuse a row whose query columns disagree with its record. | BSON Document | Read every column only in the type that the writer uses. Also decided by workspaces::rules::optional_text_agrees, workspaces::rules::origin_index_agrees, workspaces::rules::workspace_shard_agrees, workspaces::rules::workspace_counters_agree, workspaces::rules::workspace_texts_agree. | workspaces::rules::workspace_row_agrees
 fn validate_workspace_record(
     document: &Document,
     workspace: Workspace,
@@ -202,15 +202,17 @@ fn validate_workspace_record(
     };
     let text =
         |field, value, may_be_absent| optional_text_matches(document, field, value, may_be_absent);
-    if !workspace_texts_agree(stored, value)
-        || !shard_matches(document, workspace.sandbox_id.as_str())
-        || !origin_index_matches(document, origin.index)
-        || !text("origin_launch_id", origin.launch, false)
-        || !text("origin_operation_id", origin.operation, true)
-        || !text("removed_at", reservation_release(&workspace), false)
-        || !text("work_lease_expires_at", lease_expiry(&workspace), false)
-        || !workspace_counters_agree(counters, expected)
-    {
+    let columns = WorkspaceRowColumns {
+        texts: workspace_texts_agree(stored, value),
+        shard: shard_matches(document, workspace.sandbox_id.as_str()),
+        origin_index: origin_index_matches(document, origin.index),
+        origin_launch: text("origin_launch_id", origin.launch, false),
+        origin_operation: text("origin_operation_id", origin.operation, true),
+        removed_at: text("removed_at", reservation_release(&workspace), false),
+        lease_expiry: text("work_lease_expires_at", lease_expiry(&workspace), false),
+        counters: workspace_counters_agree(counters, expected),
+    };
+    if !workspace_row_agrees(columns) {
         return Err(SandboxStoreError::Corrupt(
             "workspace query fields disagree with its aggregate".into(),
         ));

@@ -1,6 +1,6 @@
 --- a/src/workspace_removal_children/rules.rs
 +++ b/src/workspace_removal_children/rules.rs
-@@ -148,3 +148,3 @@
+@@ -176,3 +176,3 @@
          VictimField::Status,
 -        VictimField::Revision,
 +        VictimField::Status,

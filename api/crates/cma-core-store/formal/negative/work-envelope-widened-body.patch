@@ -1,6 +1,6 @@
 --- a/src/work_schema/envelope/rules.rs
 +++ b/src/work_schema/envelope/rules.rs
-@@ -288,3 +288,3 @@
+@@ -294,3 +294,3 @@
  pub fn version_is_widened(version: Option<i64>) -> bool {
 -    matches!(version, Some(version) if version == ORDINARY_VERSION)
 +    matches!(version, Some(version) if version <= ORDINARY_VERSION)

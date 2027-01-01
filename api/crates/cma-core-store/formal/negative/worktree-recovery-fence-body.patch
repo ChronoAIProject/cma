@@ -1,6 +1,6 @@
 --- a/src/agent_worktree_recovery/rules.rs
 +++ b/src/agent_worktree_recovery/rules.rs
-@@ -186,3 +186,3 @@
+@@ -188,3 +188,3 @@
  pub fn predecessor_fence(fence: u64) -> Option<u64> {
 -    if fence > 0 {
 +    if fence > 1 {

@@ -1,6 +1,6 @@
 --- a/src/work_schema/envelope/rules.rs
 +++ b/src/work_schema/envelope/rules.rs
-@@ -270,3 +270,3 @@
+@@ -276,3 +276,3 @@
          StoredText::Text => Some(true),
 -        StoredText::Blank if blank_allowed => Some(true),
 +        StoredText::Blank => Some(true),

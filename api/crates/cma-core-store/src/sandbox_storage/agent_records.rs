@@ -19,9 +19,9 @@ use crate::DOCUMENT_SCHEMA_VERSION;
 
 pub mod rules;
 use rules::{
-    agent_lease_matches, agent_numbers_match, agent_state_matches, agent_texts_match,
-    stored_shard_matches, turn_policy, AgentNumbers, AgentTexts, HeldLease, LeaseColumn,
-    StoredLease, StoredShard, TurnPolicyRefusal,
+    agent_lease_matches, agent_numbers_match, agent_row_agrees, agent_state_matches,
+    agent_texts_match, stored_shard_matches, turn_policy, AgentNumbers, AgentRowColumns,
+    AgentTexts, HeldLease, LeaseColumn, StoredLease, StoredShard, TurnPolicyRefusal,
 };
 
 /// The column that carries the permanent Trigger binding of a first message.
@@ -242,7 +242,7 @@ pub fn read_agent(
     validate_agent_record(document, agent, repairs)
 }
 
-// formal: core — Refuse a decoded Agent when any column of its row says something else. | sandbox_storage::agent_records::rules::agent_texts_match
+// formal: core — Refuse a decoded Agent when any column of its row says something else. | BSON Document | Read each column in its stored type. Also decided by sandbox_storage::agent_records::rules::agent_texts_match, sandbox_storage::agent_records::rules::agent_state_matches, sandbox_storage::agent_records::rules::agent_lease_matches, sandbox_storage::agent_records::rules::agent_numbers_match. | sandbox_storage::agent_records::rules::agent_row_agrees
 pub fn validate_agent_record(
     document: &Document,
     mut agent: Agent,
@@ -285,31 +285,33 @@ pub fn validate_agent_record(
         .map_err(SandboxStoreError::Corrupt)?;
     let text = |field| document.get_str(field).ok();
     let number = |field| document.get_i64(field).ok();
-    if !agent_texts_match(
-        AgentTexts {
-            id: text("_id"),
-            owner: text("owner"),
-            sandbox: text("sandbox_id"),
-            workspace: text("workspace_id"),
-            worktree: text("worktree_id"),
-            creation_key: text("creation_key"),
-            creation_fingerprint: text("creation_fingerprint"),
-            updated_at: text("updated_at"),
-            work_ready_at: text("work_ready_at"),
-        },
-        AgentTexts {
-            id: agent.id.as_str(),
-            owner: agent.owner.as_str(),
-            sandbox: agent.sandbox_id.as_str(),
-            workspace: agent.workspace_id.as_str(),
-            worktree: agent.worktree_id.as_str(),
-            creation_key: &agent.creation_key,
-            creation_fingerprint: &agent.creation_fingerprint,
-            updated_at: agent_updated_at(&agent),
-            work_ready_at: &agent.work.ready_at,
-        },
-    ) || !valid_shard_projection(document, sandbox_shard_id(agent.sandbox_id.as_str()))
-        || !agent_state_matches(
+    let columns = AgentRowColumns {
+        texts: agent_texts_match(
+            AgentTexts {
+                id: text("_id"),
+                owner: text("owner"),
+                sandbox: text("sandbox_id"),
+                workspace: text("workspace_id"),
+                worktree: text("worktree_id"),
+                creation_key: text("creation_key"),
+                creation_fingerprint: text("creation_fingerprint"),
+                updated_at: text("updated_at"),
+                work_ready_at: text("work_ready_at"),
+            },
+            AgentTexts {
+                id: agent.id.as_str(),
+                owner: agent.owner.as_str(),
+                sandbox: agent.sandbox_id.as_str(),
+                workspace: agent.workspace_id.as_str(),
+                worktree: agent.worktree_id.as_str(),
+                creation_key: &agent.creation_key,
+                creation_fingerprint: &agent.creation_fingerprint,
+                updated_at: agent_updated_at(&agent),
+                work_ready_at: &agent.work.ready_at,
+            },
+        ),
+        shard: valid_shard_projection(document, sandbox_shard_id(agent.sandbox_id.as_str())),
+        state: agent_state_matches(
             document.get("status"),
             &status,
             document.get_bool("work_pending").ok(),
@@ -317,8 +319,8 @@ pub fn validate_agent_record(
             document.get("runtime_generation"),
             &runtime_generation,
             Bson::eq,
-        )
-        || !agent_lease_matches(
+        ),
+        lease: agent_lease_matches(
             StoredLease {
                 holder: lease_column(document, "work_lease_holder"),
                 fence: lease_column(document, "work_lease_fence"),
@@ -329,8 +331,8 @@ pub fn validate_agent_record(
                 fence,
                 expires_at: &lease.expires_at,
             }),
-        )
-        || !agent_numbers_match(
+        ),
+        numbers: agent_numbers_match(
             AgentNumbers {
                 next_fence: number("work_next_fence"),
                 revision: number("revision"),
@@ -341,8 +343,9 @@ pub fn validate_agent_record(
                 revision,
                 last_seq,
             },
-        )
-    {
+        ),
+    };
+    if !agent_row_agrees(columns) {
         return Err(SandboxStoreError::Corrupt(
             "agent query fields disagree with its aggregate".into(),
         ));

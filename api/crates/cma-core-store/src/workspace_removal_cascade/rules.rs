@@ -1,5 +1,6 @@
 //! Decide who may advance a Workspace removal, what it locks and which child controls follow.
 
+use crate::worktrees::rules::cas_matched_one;
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
 use cma_sandbox_domain::status::{AgentStatus, SandboxStatus};
 
@@ -131,6 +132,12 @@ pub fn cascade_parent_terms() -> [ParentTerm; 6] {
 #[cfg_attr(verus_keep_ghost, verus_spec(same => ensures cascade_origin_rule(stored, claimed, same)))]
 pub fn origin_is_unchanged(stored: u64, claimed: u64) -> bool {
     stored == claimed
+}
+
+// Rule — The children advance only when the fence has reached exactly one Sandbox and exactly one Workspace.
+#[cfg_attr(verus_keep_ghost, verus_spec(locked => ensures cascade_lock_rule(sandboxes, workspaces, locked)))]
+pub fn parents_are_locked(sandboxes: u64, workspaces: u64) -> bool {
+    cas_matched_one(sandboxes) && cas_matched_one(workspaces)
 }
 
 // Rule — A page with fewer rows than the limit is the last one.

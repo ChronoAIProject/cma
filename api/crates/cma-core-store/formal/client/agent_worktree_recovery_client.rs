@@ -164,4 +164,14 @@ verus! {
         let forgotten = agent_proves_recovery(found(&1, revision + 1, &2, &9, revision, same));
         assert(exact && later && !released && !earlier && !other && !forgotten); // checks recovery_agent_evidence_rule as worktree-recovery-evidence with agent_worktree_recovery_client::a_later_agent_still_proves_its_recovery in agent_worktree_recovery::a_commit_stays_unknown_without_its_exact_evidence
     }
+
+    pub fn each_worktree_must_prove_the_recovery() {
+        let proved = recovery_is_proved(true, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) }, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) });
+        let agent = recovery_is_proved(false, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) }, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) });
+        let retained = recovery_is_proved(true, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(false) { Ok(false) }, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) });
+        let successor = recovery_is_proved(true, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) }, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(false) { Ok(false) });
+        let unread = recovery_is_proved(true, || -> (r: Result<bool, u8>) ensures r == Err::<bool, u8>(7) { Err(7) }, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) });
+        let later = recovery_is_proved(true, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) }, || -> (r: Result<bool, u8>) ensures r == Err::<bool, u8>(8) { Err(8) });
+        assert(proved == Ok::<bool, u8>(true) && agent == Ok::<bool, u8>(false) && retained == Ok::<bool, u8>(false) && successor == Ok::<bool, u8>(false) && unread == Err::<bool, u8>(7) && later == Err::<bool, u8>(8)); // checks recovery_proof_rule as worktree-recovery-proof with agent_worktree_recovery_client::each_worktree_must_prove_the_recovery in joined_evidence::a_recovery_needs_its_agent_and_both_worktrees
+    }
 }

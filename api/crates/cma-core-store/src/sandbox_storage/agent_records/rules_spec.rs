@@ -99,4 +99,14 @@ pub open spec fn agent_create_rule(
     }
 }
 
+pub open spec fn agent_row_rule(columns: AgentRowColumns, agrees: bool) -> bool {
+    agrees <==> {
+        &&& columns.texts
+        &&& columns.shard
+        &&& columns.state
+        &&& columns.lease
+        &&& columns.numbers
+    }
+}
+
 }

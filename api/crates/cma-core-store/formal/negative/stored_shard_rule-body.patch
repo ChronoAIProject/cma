@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/agent_records/rules.rs
 +++ b/src/sandbox_storage/agent_records/rules.rs
-@@ -112,3 +112,3 @@
+@@ -129,3 +129,3 @@
          StoredShard::Wide(shard) => shard == bucket as i64,
 -        StoredShard::Other => false,
 +        StoredShard::Other => true,

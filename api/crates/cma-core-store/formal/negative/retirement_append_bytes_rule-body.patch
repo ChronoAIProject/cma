@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/retirement_log_tail/rules.rs
 +++ b/src/sandbox_storage/retirement_log_tail/rules.rs
-@@ -96,3 +96,3 @@
+@@ -102,3 +102,3 @@
      const MAX_DOCUMENT: usize = 16 * 1024 * 1024;
 -    if document > MAX_DOCUMENT {
 +    if document >= MAX_DOCUMENT {

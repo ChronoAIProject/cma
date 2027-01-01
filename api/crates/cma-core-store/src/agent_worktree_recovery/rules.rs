@@ -271,3 +271,22 @@ where
         && same_values(recoveries)
         && (revision > written_revision || (revision == written_revision && same_values(lease)))
 }
+
+// Rule — The Agent proves the recovery only together with both Worktrees. Each Worktree is read only after the evidence before it has held.
+#[cfg_attr(verus_keep_ghost, verus_spec(proved =>
+    requires retained.requires(()), successor.requires(()),
+    ensures recovery_proof_rule(agent, retained, successor, proved),
+))]
+pub fn recovery_is_proved<E, F, G>(agent: bool, retained: F, successor: G) -> Result<bool, E>
+where
+    F: FnOnce() -> Result<bool, E>,
+    G: FnOnce() -> Result<bool, E>,
+{
+    if !agent {
+        return Ok(false);
+    }
+    match retained() {
+        Ok(true) => successor(),
+        refused => refused,
+    }
+}

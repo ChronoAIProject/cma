@@ -1,6 +1,6 @@
 --- a/src/workspace_removal_children/rules.rs
 +++ b/src/workspace_removal_children/rules.rs
-@@ -120,3 +120,3 @@
+@@ -148,3 +148,3 @@
          if !settles {
 -            return false;
 +            return true;

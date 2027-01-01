@@ -90,4 +90,15 @@ pub fn check_agent_create() {
     assert(new is Ok && later == conflict && resolved == conflict && live == conflict && logged == sequence); // checks agent_create_rule with agent_records_client::check_agent_create in agent_records::a_new_agent_starts_at_revision_one_with_an_empty_log
 }
 
+fn check_agent_row() {
+    let all = AgentRowColumns { texts: true, shard: true, state: true, lease: true, numbers: true };
+    let exact = agent_row_agrees(all);
+    let texts = agent_row_agrees(AgentRowColumns { texts: false, ..all });
+    let shard = agent_row_agrees(AgentRowColumns { shard: false, ..all });
+    let state = agent_row_agrees(AgentRowColumns { state: false, ..all });
+    let lease = agent_row_agrees(AgentRowColumns { lease: false, ..all });
+    let numbers = agent_row_agrees(AgentRowColumns { numbers: false, ..all });
+    assert(exact && !texts && !shard && !state && !lease && !numbers); // checks agent_row_rule with agent_records_client::check_agent_row in joined_evidence::one_foreign_group_of_columns_refuses_an_agent_row
+}
+
 }

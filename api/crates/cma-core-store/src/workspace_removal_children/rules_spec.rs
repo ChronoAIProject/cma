@@ -65,4 +65,14 @@ pub open spec fn victim_lock_rule(fields: [VictimField; 6]) -> bool {
             &&& cell_matches(row(VictimField::Revision), observed(VictimField::Revision))
         }
 }
+
+#[verifier::prophetic]
+pub open spec fn victim_verdict_rule<F: FnOnce() -> bool>(
+    belongs: bool, admission: VictimAgentAdmission, settled: F, verdict: VictimVerdict,
+) -> bool {
+    &&& (verdict is Foreign <==> !belongs || admission is InconsistentLineage)
+    &&& (verdict is Unsettled ==> admission is RequireSettledDelete && settled.ensures((), false))
+    &&& (verdict is Accepted && admission is RequireSettledDelete ==> settled.ensures((), true))
+}
+
 }

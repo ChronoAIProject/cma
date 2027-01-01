@@ -150,4 +150,18 @@ pub open spec fn candidate_rule(plan: CandidatePlan) -> bool {
             &&& !row.fields.contains("owned_workspace_cleanup_admission_v1"@)
         }
 }
+
+pub open spec fn workspace_row_rule(columns: WorkspaceRowColumns, agrees: bool) -> bool {
+    agrees <==> {
+        &&& columns.texts
+        &&& columns.shard
+        &&& columns.origin_index
+        &&& columns.origin_launch
+        &&& columns.origin_operation
+        &&& columns.removed_at
+        &&& columns.lease_expiry
+        &&& columns.counters
+    }
+}
+
 }

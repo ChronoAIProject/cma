@@ -80,4 +80,18 @@ verus! {
         let ghost exact = StoredCandidate { cell: |field: CandidateField| StoredCell::One(observed@(field)), fields: Set::empty() };
         assert((candidate_selected(plan, exact, observed@, scope@) <==> scope@.contains(observed@(CandidateField::Shard))) && (candidate_selected(plan, row@, observed@, scope@) ==> (row@.cell)(CandidateField::RecordWork) == StoredCell::One(observed@(CandidateField::RecordWork)) && (row@.cell)(CandidateField::RecordRevision) == StoredCell::One(observed@(CandidateField::RecordRevision)) && !((row@.cell)(CandidateField::Shard) is Many) && !row@.fields.contains("channel_reuse_cleanup_execution"@))); // checks candidate_rule as workspaces-candidate with workspaces_client::another_shard_revision_or_copy_is_not_claimed in workspaces::a_scoped_claim_keeps_its_exact_document
     }
+
+    pub fn every_column_of_a_workspace_row_counts() {
+        let all = WorkspaceRowColumns { texts: true, shard: true, origin_index: true, origin_launch: true, origin_operation: true, removed_at: true, lease_expiry: true, counters: true };
+        let exact = workspace_row_agrees(all);
+        let texts = workspace_row_agrees(WorkspaceRowColumns { texts: false, ..all });
+        let shard = workspace_row_agrees(WorkspaceRowColumns { shard: false, ..all });
+        let origin_index = workspace_row_agrees(WorkspaceRowColumns { origin_index: false, ..all });
+        let origin_launch = workspace_row_agrees(WorkspaceRowColumns { origin_launch: false, ..all });
+        let origin_operation = workspace_row_agrees(WorkspaceRowColumns { origin_operation: false, ..all });
+        let removed_at = workspace_row_agrees(WorkspaceRowColumns { removed_at: false, ..all });
+        let lease_expiry = workspace_row_agrees(WorkspaceRowColumns { lease_expiry: false, ..all });
+        let counters = workspace_row_agrees(WorkspaceRowColumns { counters: false, ..all });
+        assert(exact && !texts && !shard && !origin_index && !origin_launch && !origin_operation && !removed_at && !lease_expiry && !counters); // checks workspace_row_rule as workspace-row-agreement with workspaces_client::every_column_of_a_workspace_row_counts in joined_evidence::one_foreign_column_refuses_a_workspace_row
+    }
 }

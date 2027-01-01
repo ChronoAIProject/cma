@@ -13,8 +13,9 @@ use mongodb::{
 
 use super::rules::{
     agent_lock_terms, agent_proves_recovery, agent_write, lock_path, parent_lock_terms,
-    parents_prove_recovery, predecessor_fence, recovery_is_visible, workspace_lock_terms,
-    worktree_lock_terms, AgentWrite, LockTerm, RecoveredAgent, RecoveryCaller, RecoveryParents,
+    parents_prove_recovery, predecessor_fence, recovery_is_proved, recovery_is_visible,
+    workspace_lock_terms, worktree_lock_terms, AgentWrite, LockTerm, RecoveredAgent,
+    RecoveryCaller, RecoveryParents,
 };
 use super::{RecoveredPublication, RecoveryReaders, RecoveryWriter};
 use crate::agent_log_segments::{
@@ -327,7 +328,7 @@ pub async fn replace<C: Sync>(
 }
 
 /// Prove the exact change of an uncertain commit at one durable snapshot.
-// formal: core — Accept the stored Agent only when all five records prove the written recovery. | MongoDB snapshot session and domain equality | Worktree equality compares both Worktrees. Also decided by agent_worktree_recovery::rules::parents_prove_recovery. | agent_worktree_recovery::rules::agent_proves_recovery
+// formal: core — Accept the stored Agent only when all five records prove the written recovery. | MongoDB snapshot session and domain equality | Worktree equality compares both Worktrees. Also decided by agent_worktree_recovery::rules::parents_prove_recovery, agent_worktree_recovery::rules::agent_proves_recovery. | agent_worktree_recovery::rules::recovery_is_proved
 pub async fn reconcile(
     client: &Client,
     store: &CoreStore,
@@ -420,10 +421,12 @@ pub async fn reconcile(
                 equal: PartialEq::eq,
             },
         };
-        if !agent_proves_recovery(found)
-            || read_worktree(&retained)? != expected.retained_worktree
-            || read_worktree(&successor)? != expected.successor_worktree
-        {
+        let proved = recovery_is_proved(
+            agent_proves_recovery(found),
+            || read_worktree(&retained).map(|stored| stored == expected.retained_worktree),
+            || read_worktree(&successor).map(|stored| stored == expected.successor_worktree),
+        )?;
+        if !proved {
             return Err(Domain::WorktreeRecoveryConflict.into());
         }
         Ok(current)

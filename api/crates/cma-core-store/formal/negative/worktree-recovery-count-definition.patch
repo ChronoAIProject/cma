@@ -1,6 +1,6 @@
 --- a/src/agent_worktree_recovery/rules_spec.rs
 +++ b/src/agent_worktree_recovery/rules_spec.rs
-@@ -8,3 +8,3 @@
+@@ -9,3 +9,3 @@
  pub open spec fn recovery_count_rule(live: u64, counted: u8) -> bool {
 -    counted == if live <= 255 { live as int } else { 255 }
 +    live <= 255 ==> counted == live

@@ -1,6 +1,6 @@
 --- a/src/workspace_removal_cascade/rules.rs
 +++ b/src/workspace_removal_cascade/rules.rs
-@@ -115,3 +115,3 @@
+@@ -125,3 +125,3 @@
          ParentTerm::Revision,
 -        ParentTerm::Absent("ledger_maintenance"),
 +        ParentTerm::Revision,

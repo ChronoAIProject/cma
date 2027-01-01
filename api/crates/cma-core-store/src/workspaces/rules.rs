@@ -176,6 +176,33 @@ pub fn workspace_counters_agree(
         && matches!(stored.pending, Some(pending) if pending == value.pending)
 }
 
+/// Which columns of a Workspace row say the same as its record.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct WorkspaceRowColumns {
+    pub texts: bool,
+    pub shard: bool,
+    pub origin_index: bool,
+    pub origin_launch: bool,
+    pub origin_operation: bool,
+    pub removed_at: bool,
+    pub lease_expiry: bool,
+    pub counters: bool,
+}
+
+// Rule — A Workspace row is read only when every one of its columns agrees with the record.
+#[cfg_attr(verus_keep_ghost, verus_spec(agrees => ensures workspace_row_rule(columns, agrees)))]
+pub fn workspace_row_agrees(columns: WorkspaceRowColumns) -> bool {
+    columns.texts
+        && columns.shard
+        && columns.origin_index
+        && columns.origin_launch
+        && columns.origin_operation
+        && columns.removed_at
+        && columns.lease_expiry
+        && columns.counters
+}
+
 // Rule — A save follows its expected revision. A Ready Workspace keeps its parent, and the first Ready is written with its event.
 #[cfg_attr(verus_keep_ghost, verus_spec(route => ensures save_route_rule(save, route)))]
 pub fn save_route<'a>(save: WorkspaceSave<'a>) -> SaveRoute<'a> {

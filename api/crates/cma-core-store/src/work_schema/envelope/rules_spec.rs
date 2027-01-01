@@ -99,4 +99,8 @@ pub open spec fn envelope_collection_rule(collection: &str, carries: bool) -> bo
     carries <==> collection@ == "sandboxes"@ || collection@ == "workspaces"@
 }
 
+pub open spec fn lease_fields_rule(kind: bool, phase: bool, named: bool) -> bool {
+    named <==> kind && phase
+}
+
 }

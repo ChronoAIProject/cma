@@ -129,4 +129,9 @@ pub open spec fn cascade_child_rule(
 pub open spec fn cascade_attempt_rule(failure: AttemptFailure, again: bool) -> bool {
     again <==> (failure matches AttemptFailure::Driver { transient } && transient)
 }
+
+pub open spec fn cascade_lock_rule(sandboxes: u64, workspaces: u64, locked: bool) -> bool {
+    locked <==> sandboxes == 1 && workspaces == 1
+}
+
 }

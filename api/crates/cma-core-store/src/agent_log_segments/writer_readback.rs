@@ -28,7 +28,10 @@ mod keyed;
 #[doc(hidden)]
 pub mod rules;
 pub use keyed::replay;
-use rules::{attempted_row, recorded_time, retained_rows, retained_source, rows_settled};
+use rules::{
+    attempted_row, recorded_time, retained_log_applies, retained_rows, retained_source,
+    rows_settled,
+};
 
 /// `expected` and `logs` are the original attempted result, not a reconstructed
 /// result against the latest lease. Related domain receipts are also checked by
@@ -150,7 +153,7 @@ async fn reconcile_mode<A: Sync, P: ReadPort>(
 
 /// Verify a publication retained by an immutable domain receipt. The domain
 /// adapter validates its request identity and expected event kinds separately.
-// formal: core — Return the original rows of a retained publication of exactly this Agent. | BSON and MongoDB driver | Bind the receipt to the current head before its range is read on the same session. | agent_log_segments::writer_readback::rules::retained_source
+// formal: core — Return the original rows of a retained publication of exactly this Agent. | BSON and MongoDB driver | Bind the receipt to the current head before its range is read on the same session. Also decided by agent_log_segments::writer_readback::rules::retained_source. | agent_log_segments::writer_readback::rules::retained_log_applies
 pub async fn retained<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     expected: &Publication,
@@ -160,15 +163,18 @@ pub async fn retained<A: Sync, P: ReadPort>(
     snapshot: bool,
 ) -> Result<Vec<AgentLogEntry>, TransactionLogError> {
     expected.validate()?;
-    if reads_legacy(read_format(row)?.as_ref())
-        || !retained_source(
-            &P::read_agent(row)?,
-            current,
-            <Agent as PartialEq>::eq,
-            (&expected.agent_id, current.id.as_str()),
-            (&expected.incarnation, &digest::incarnation(current)),
-        )
-    {
+    let applies = retained_log_applies(reads_legacy(read_format(row)?.as_ref()), || {
+        P::read_agent(row).map(|stored| {
+            retained_source(
+                &stored,
+                current,
+                <Agent as PartialEq>::eq,
+                (&expected.agent_id, current.id.as_str()),
+                (&expected.incarnation, &digest::incarnation(current)),
+            )
+        })
+    })?;
+    if !applies {
         return Err(corrupt().into());
     }
     storage::require_retained_receipt(&store.segments.publications, expected, session, snapshot)

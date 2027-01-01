@@ -52,6 +52,34 @@ pub fn victim_agent_admission(
     }
 }
 
+/// What becomes of one stored Agent of a Workspace removal.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VictimVerdict {
+    Foreign,
+    Unsettled,
+    Accepted,
+}
+
+// Rule — An Agent outside the scope or without its pair is foreign. A Deleted one is accepted only with its settled Delete, which is read last.
+#[cfg_attr(verus_keep_ghost, verus_spec(verdict =>
+    requires settled.requires(()),
+    ensures victim_verdict_rule(belongs, admission, settled, verdict),
+))]
+pub fn victim_verdict<F: FnOnce() -> bool>(
+    belongs: bool,
+    admission: VictimAgentAdmission,
+    settled: F,
+) -> VictimVerdict {
+    if !belongs || matches!(admission, VictimAgentAdmission::InconsistentLineage) {
+        return VictimVerdict::Foreign;
+    }
+    if matches!(admission, VictimAgentAdmission::RequireSettledDelete) && !settled() {
+        return VictimVerdict::Unsettled;
+    }
+    VictimVerdict::Accepted
+}
+
 // Rule — Every Agent that a Worktree names must be among the victims and name that Worktree.
 #[cfg_attr(verus_keep_ghost, verus_spec(complete => ensures victim_backlinks_rule(agents@, worktrees@, complete)))]
 pub fn victim_backlinks_complete(

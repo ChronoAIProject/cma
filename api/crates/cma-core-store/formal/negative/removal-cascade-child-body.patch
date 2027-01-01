@@ -1,6 +1,6 @@
 --- a/src/workspace_removal_cascade/rules.rs
 +++ b/src/workspace_removal_cascade/rules.rs
-@@ -153,3 +153,3 @@
+@@ -169,3 +169,3 @@
          (SandboxStatus::Active, AgentStatus::Stopping) => ChildControl::Stop,
 -        (SandboxStatus::Active, AgentStatus::Deleting) => ChildControl::Delete,
 +        (SandboxStatus::Active, AgentStatus::Deleting) => ChildControl::Stop,

@@ -1,6 +1,6 @@
 --- a/src/workspace_removal_cascade/rules.rs
 +++ b/src/workspace_removal_cascade/rules.rs
-@@ -55,3 +55,3 @@
+@@ -56,3 +56,3 @@
              stored: "executing",
 -            guard: PhaseGuard::DeadlineIsAhead,
 +            guard: PhaseGuard::TargetIsPinned,

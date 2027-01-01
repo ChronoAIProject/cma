@@ -1,6 +1,6 @@
 --- a/src/workspace_removal_cascade/rules.rs
 +++ b/src/workspace_removal_cascade/rules.rs
-@@ -68,3 +68,3 @@
+@@ -69,3 +69,3 @@
      match phase {
 -        OpExecPhase::Executing => false,
 +        OpExecPhase::Executing => true,

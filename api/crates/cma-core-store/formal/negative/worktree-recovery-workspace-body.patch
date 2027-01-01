@@ -1,6 +1,6 @@
 --- a/src/agent_worktree_recovery/rules.rs
 +++ b/src/agent_worktree_recovery/rules.rs
-@@ -166,3 +166,3 @@
+@@ -168,3 +168,3 @@
          LockTerm::Absent("owned_workspace_cleanup_admission_v1"),
 -        LockTerm::NextNumber,
 +        LockTerm::Revision,

@@ -98,4 +98,22 @@ pub fn check_replacement_row(evidence: &u8) {
     assert(ordinary && verified && !pending); // checks replacement_row_rule with sandbox_records_client::check_replacement_row in sandbox_records::a_pending_retirement_archive_blocks_replacement
 }
 
+fn check_sandbox_row() {
+    let exact = sandbox_row_agrees(true, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) }, true, true);
+    let identity = sandbox_row_agrees(false, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) }, true, true);
+    let generation = sandbox_row_agrees(true, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(false) { Ok(false) }, true, true);
+    let unread = sandbox_row_agrees(true, || -> (r: Result<bool, u8>) ensures r == Err::<bool, u8>(7) { Err(7) }, true, true);
+    let progress = sandbox_row_agrees(true, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) }, false, true);
+    let hint = sandbox_row_agrees(true, || -> (r: Result<bool, u8>) ensures r == Ok::<bool, u8>(true) { Ok(true) }, true, false);
+    assert(exact == Ok::<bool, u8>(true) && identity == Ok::<bool, u8>(false) && generation == Ok::<bool, u8>(false) && unread == Err::<bool, u8>(7) && progress == Ok::<bool, u8>(false) && hint == Ok::<bool, u8>(false)); // checks sandbox_row_rule with sandbox_records_client::check_sandbox_row in joined_evidence::a_foreign_sandbox_row_is_refused_before_its_generation
+}
+
+fn check_admitted_profile() {
+    let exact = admitted_profile_agrees(true, true, true);
+    let other = admitted_profile_agrees(false, true, true);
+    let invalid = admitted_profile_agrees(true, false, true);
+    let changed = admitted_profile_agrees(true, true, false);
+    assert(exact && !other && !invalid && !changed); // checks admitted_profile_rule with sandbox_records_client::check_admitted_profile in joined_evidence::an_admitted_profile_needs_its_revision_content_and_digest
+}
+
 }

@@ -23,15 +23,15 @@ use crate::work_claim_authority::workspace_claim;
 use crate::workspace_admission_retry::ApplyError;
 use crate::workspace_numbered_renewal::live_workspace_operation_claim;
 use crate::workspace_removal_children::RemovalChildren;
-use crate::worktrees::rules::cas_matched_one;
 use crate::CoreStore;
 use cma_kit_mongo::{retry::contention_backoff, transactions::is_transient};
 
 pub mod rules;
 use rules::{
     another_page_follows, attempt_is_repeated, cascade_custody_terms, cascade_parent_terms,
-    child_control, origin_is_unchanged, phase_proof, removal_may_cascade, rollback_is_fencing,
-    AttemptFailure, CascadeParent, ChildControl, CustodyTerm, ParentTerm, PhaseGuard,
+    child_control, origin_is_unchanged, parents_are_locked, phase_proof, removal_may_cascade,
+    rollback_is_fencing, AttemptFailure, CascadeParent, ChildControl, CustodyTerm, ParentTerm,
+    PhaseGuard,
 };
 
 /// Stage one control of a child in the transaction of the removal. `C` is the store of the application.
@@ -164,7 +164,7 @@ pub async fn advance<C: Sync>(
     Err(SandboxStoreError::Conflict)
 }
 
-// formal: core — Prove the custody and the victims of one removal in the caller's transaction, lock both parents and stage the child controls. | MongoDB transaction, BSON and domain aggregates | Sandbox equality decides whether the parent is the one that was read. Also decided by cma_operation_runner::removal::removal_cascade, workspace_removal_cascade::rules::rollback_is_fencing, worktrees::rules::cas_matched_one. | workspace_removal_cascade::rules::origin_is_unchanged
+// formal: core — Prove the custody and the victims of one removal in the caller's transaction, lock both parents and stage the child controls. | MongoDB transaction, BSON and domain aggregates | Sandbox equality decides whether the parent is the one that was read. Also decided by cma_operation_runner::removal::removal_cascade, workspace_removal_cascade::rules::rollback_is_fencing, workspace_removal_cascade::rules::parents_are_locked. | workspace_removal_cascade::rules::origin_is_unchanged
 async fn advance_in_scope<C: Sync>(
     store: &CoreStore,
     scope: &mut TransactionScope<'_>,
@@ -233,9 +233,7 @@ async fn advance_in_scope<C: Sync>(
         )
         .await
         .map_err(ApplyError::Driver)?;
-    if !cas_matched_one(locked_parent.matched_count)
-        || !cas_matched_one(locked_workspace.matched_count)
-    {
+    if !parents_are_locked(locked_parent.matched_count, locked_workspace.matched_count) {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
     let admitted = stage_child_controls(

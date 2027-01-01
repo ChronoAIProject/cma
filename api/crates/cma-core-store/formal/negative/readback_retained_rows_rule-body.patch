@@ -1,6 +1,6 @@
 --- a/src/agent_log_segments/writer_readback/rules.rs
 +++ b/src/agent_log_segments/writer_readback/rules.rs
-@@ -66,3 +66,3 @@
+@@ -81,3 +81,3 @@
              count,
 -            limit: if count == 0 { 1 } else { count },
 +            limit: count,

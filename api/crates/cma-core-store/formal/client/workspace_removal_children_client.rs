@@ -70,4 +70,14 @@ verus! {
         let ghost ended = |field: VictimField| if field is Status { StoredCell::One(other@) } else { exact(field) };
         assert(victim_selected(fields, exact, observed@) && !victim_selected(fields, later, observed@) && !victim_selected(fields, moved, observed@) && !victim_selected(fields, ended, observed@) && (victim_selected(fields, row@, observed@) ==> cell_matches(row@(VictimField::Id), observed@(VictimField::Id)) && cell_matches(row@(VictimField::Owner), observed@(VictimField::Owner)) && cell_matches(row@(VictimField::Sandbox), observed@(VictimField::Sandbox)))); // checks victim_lock_rule as workspace-removal-lock with workspace_removal_children_client::a_changed_child_is_not_locked in workspace_removal_children::removal_children_keep_the_original_refusals_and_order
     }
+
+    pub fn a_deleted_agent_is_accepted_only_settled() {
+        use VictimAgentAdmission::{InconsistentLineage, Live, RequireSettledDelete};
+        let foreign = victim_verdict(false, Live, || -> (r: bool) ensures r { true });
+        let broken = victim_verdict(true, InconsistentLineage, || -> (r: bool) ensures r { true });
+        let open = victim_verdict(true, RequireSettledDelete, || -> (r: bool) ensures !r { false });
+        let settled = victim_verdict(true, RequireSettledDelete, || -> (r: bool) ensures r { true });
+        let live = victim_verdict(true, Live, || -> (r: bool) ensures !r { false });
+        assert(foreign is Foreign && broken is Foreign && open is Unsettled && settled is Accepted && live is Accepted); // checks victim_verdict_rule as workspace-removal-verdict with workspace_removal_children_client::a_deleted_agent_is_accepted_only_settled in joined_evidence::an_agent_of_a_removal_needs_its_scope_and_its_settled_delete
+    }
 }

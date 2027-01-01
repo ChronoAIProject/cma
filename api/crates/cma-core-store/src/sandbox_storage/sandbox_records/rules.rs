@@ -96,6 +96,33 @@ pub fn work_hint_matches(stored: Option<bool>, claimed: bool) -> bool {
     }
 }
 
+/// A Sandbox row is read only when its identity, generation, progress and work hint agree with the record.
+/// A row of another Sandbox is refused before its generation is read.
+#[cfg_attr(verus_keep_ghost, verus_spec(agrees =>
+    requires generation.requires(()),
+    ensures sandbox_row_rule(identity, generation, progress, hint, agrees),
+))]
+pub fn sandbox_row_agrees<E, F: FnOnce() -> Result<bool, E>>(
+    identity: bool,
+    generation: F,
+    progress: bool,
+    hint: bool,
+) -> Result<bool, E> {
+    if !identity {
+        return Ok(false);
+    }
+    match generation() {
+        Ok(true) => Ok(progress && hint),
+        refused => refused,
+    }
+}
+
+/// An admitted Workspace profile counts only as the named revision, with valid content and the digest of that content.
+#[cfg_attr(verus_keep_ghost, verus_spec(agrees => ensures admitted_profile_rule(named, valid, digest, agrees)))]
+pub fn admitted_profile_agrees(named: bool, valid: bool, digest: bool) -> bool {
+    named && valid && digest
+}
+
 // The byte slice supplies Verus with a length that fits in usize.
 /// Rule — An origin key has visible text, at most 128 bytes and no control character.
 #[allow(clippy::needless_as_bytes)]
