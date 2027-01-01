@@ -1626,3 +1626,14 @@ items = [
     "cold_generation::ColdGenerationStep::UseCurrent", "cold_generation::ColdGenerationStep::Advance",
     "cold_generation::ColdGenerationStep::Advance::0", "cold_generation::ColdGenerationStep::Exhausted",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the deployed lane's desired release and exact fallback capacity before provider planning."
+items = [
+    "desired_release", "desired_release::desired_release_plan", "desired_release::inventory_capacity",
+    "desired_release::DesiredReleasePlan", "desired_release::DesiredReleasePlan::Unconfigured",
+    "desired_release::DesiredReleasePlan::EmptyImage", "desired_release::DesiredReleasePlan::Present",
+    "desired_release::DesiredReleasePlan::Present::image",
+    "desired_release::DesiredReleasePlan::Present::defaults",
+]

@@ -1,0 +1,6 @@
+--- a/src/desired_release_spec.rs
++++ b/src/desired_release_spec.rs
+@@ -21,3 +21,2 @@
+     &&& (selected is None ==> result == default)
+-    &&& (selected matches Some(retained) ==> result == retained)
+ }

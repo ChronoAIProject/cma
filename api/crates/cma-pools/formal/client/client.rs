@@ -104,6 +104,8 @@ use cma_pools::cold_activation_policy::{cold_target_is_active, usable_cold_obser
 
 use cma_pools::cold_generation::{cold_generation_step, ColdGenerationStep};
 
+use cma_pools::desired_release::{desired_release_plan, inventory_capacity, DesiredReleasePlan};
+
 verus! {
 
 pub fn check_pool_admin_receipt_expiry(now: i64) {
@@ -366,6 +368,26 @@ pub fn check_cold_generation_step(target: &WarmPoolTarget)
     let last = cold_generation_step(Some(target), WarmPoolLane::Machine, 8, 1_024);
     let ceiling = cold_generation_step(Some(target), WarmPoolLane::Machine, u64::MAX, 1);
     assert(missing is UseCurrent && same_lane is UseCurrent && other_lane == ColdGenerationStep::Advance(8) && last is Exhausted && ceiling is Exhausted); // checks cold_generation_rule as cold-generation-step with check_cold_generation_step in cold_generation::cold_generation_keeps_exact_lane_and_attempt_bounds
+}
+
+pub fn check_desired_release_plan(agent_image: String, machine_image: String, second_agent: String, second_machine: String)
+    requires agent_image@.len() > 0, machine_image@.len() > 0,
+        second_agent@.len() > 0, second_machine@.len() > 0,
+{
+    let ghost agent_view = agent_image@;
+    let ghost machine_view = second_machine@;
+    let agent = desired_release_plan(WarmPoolLane::Agent, agent_image, Some(machine_image), &12u64, Some(&47u64));
+    let machine = desired_release_plan(WarmPoolLane::Machine, second_agent, Some(second_machine), &12u64, Some(&47u64));
+    let missing = desired_release_plan(WarmPoolLane::Machine, String::new(), Some(String::new()), &12u64, None);
+    let empty = desired_release_plan(WarmPoolLane::Agent, String::new(), Some(String::new()), &12u64, Some(&47u64));
+    assert((agent matches DesiredReleasePlan::Present { image, defaults } && image@ == agent_view && *defaults == 12) && (machine matches DesiredReleasePlan::Present { image, defaults } && image@ == machine_view && *defaults == 47) && missing is Unconfigured && empty is EmptyImage); // checks desired_release_rule as desired-release-plan with check_desired_release_plan in desired_release::desired_release_keeps_exact_images_and_capacity_precedence
+}
+
+pub fn check_inventory_capacity(selected: u64, default: u64) {
+    let zero = inventory_capacity(Some(0u64), 7);
+    let retained = inventory_capacity(Some(selected), default);
+    let missing = inventory_capacity(None, default);
+    assert(zero == 0 && retained == selected && missing == default); // checks inventory_capacity_rule as release-inventory-capacity with check_inventory_capacity in desired_release::desired_release_keeps_exact_images_and_capacity_precedence
 }
 
 pub fn check_cold_target_active() {

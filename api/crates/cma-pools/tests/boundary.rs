@@ -64,6 +64,8 @@ mod target_operation;
 mod cold_activation;
 #[path = "cases/cold_generation.rs"]
 mod cold_generation;
+#[path = "cases/desired_release.rs"]
+mod desired_release;
 #[path = "cases/target_step.rs"]
 mod target_step;
 #[path = "cases/target_bson.rs"]

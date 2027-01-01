@@ -1,0 +1,7 @@
+--- a/src/desired_release_spec.rs
++++ b/src/desired_release_spec.rs
+@@ -14,3 +14,3 @@
+     &&& (result matches DesiredReleasePlan::Present { image: chosen, defaults }
+-        ==> chosen@ == image@ && defaults == if lane is Agent { agent_defaults } else { machine_defaults->0 })
++        ==> chosen@ == image@)
+ }
