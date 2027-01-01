@@ -7100,3 +7100,30 @@ items = [
     "home_room_rules::HomeActivation::Driver", "home_room_rules::HomeActivation::Driver::0",
     "home_room_rules::home_precheck_activation",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain and release Launch home receipts on the original fenced MongoDB session."
+items = [
+    "launch_home", "launch_home::LaunchHomeError", "launch_home::LaunchHomeError::Capacity",
+    "launch_home::LaunchHomeError::Driver", "launch_home::LaunchHomeError::Driver::0",
+    "launch_home::LaunchHomeSource", "launch_home::LaunchHomeSource::key", "launch_home::LaunchHomeSource::owner",
+    "launch_home::LaunchHomeSource::reused", "launch_home::receipt_key", "launch_home::fence_key",
+    "launch_home::pending_homes", "launch_home::reserve", "launch_home::release", "launch_home::fence",
+    "launch_home_rules", "launch_home_rules::LaunchHomeReservation", "launch_home_rules::LaunchHomeReservation::Skip",
+    "launch_home_rules::LaunchHomeReservation::Refused", "launch_home_rules::LaunchHomeReservation::Driver",
+    "launch_home_rules::LaunchHomeReservation::Driver::0", "launch_home_rules::LaunchHomeReservation::ReusedReceipt",
+    "launch_home_rules::LaunchHomeReservation::ReusedReceipt::state",
+    "launch_home_rules::LaunchHomeReservation::NewReceipt", "launch_home_rules::LaunchHomeReservation::NewReceipt::limit",
+    "launch_home_rules::LaunchHomeReservation::NewReceipt::reserve", "launch_home_rules::LaunchHomeReservation::NewReceipt::state",
+    "launch_home_rules::launch_home_reservation", "launch_home_rules::launch_home_read_receipt",
+    "launch_home_rules::LaunchHomeRelease", "launch_home_rules::LaunchHomeRelease::Skip",
+    "launch_home_rules::LaunchHomeRelease::Refused", "launch_home_rules::LaunchHomeRelease::Update",
+    "launch_home_rules::LaunchHomeRelease::Update::state", "launch_home_rules::LaunchHomeRelease::Update::next",
+    "launch_home_rules::LaunchHomeRelease::Update::decrement_pending", "launch_home_rules::launch_home_release",
+    "launch_home_rules::PendingHomeField", "launch_home_rules::PendingHomeField::Missing",
+    "launch_home_rules::PendingHomeField::Integer", "launch_home_rules::PendingHomeField::Integer::0",
+    "launch_home_rules::PendingHomeField::InvalidType", "launch_home_rules::PendingHomeError",
+    "launch_home_rules::PendingHomeError::InvalidType", "launch_home_rules::PendingHomeError::Negative",
+    "launch_home_rules::pending_home_field", "launch_home_rules::launch_home_can_decrement",
+]

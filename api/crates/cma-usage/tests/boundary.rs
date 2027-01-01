@@ -1298,3 +1298,5 @@ mod admission_session;
 mod fresh_admission;
 
 mod home_room;
+
+mod launch_home;

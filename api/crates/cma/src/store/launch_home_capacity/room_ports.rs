@@ -12,7 +12,7 @@ use mongodb::{bson::Document, error::Error, ClientSession, Collection};
 
 pub(in crate::store) use cma_usage::fresh_admission_rules::FreshHomeRoom as Room;
 
-struct ApplicationHomeRoom;
+pub(super) struct ApplicationHomeRoom;
 
 #[async_trait::async_trait]
 impl HomeRoomPort for ApplicationHomeRoom {

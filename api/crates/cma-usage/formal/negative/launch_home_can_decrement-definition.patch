@@ -1,0 +1,5 @@
+--- a/src/launch_home_rules_spec.rs
++++ b/src/launch_home_rules_spec.rs
+@@ -50,1 +50,1 @@
+-    decrement == (pending > 0)
++    pending > 0 ==> decrement
