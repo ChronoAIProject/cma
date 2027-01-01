@@ -14,6 +14,7 @@ pub struct LeafSource<'a> {
 // Rule — Keep the predecessor prefix only on append and fold the original rows in signed sequence order.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires forall|sequence: i64, row: &'a Row| #[trigger] emit.requires((source.agent, source.incarnation, sequence, row)),
+        emitted_leaf_answers_once(source, rows, emit),
     ensures active_certificate_successor_rule(source, prior@, rollover, rows, emit, result),
 ))]
 pub fn successor_leaves<'a, Row>(

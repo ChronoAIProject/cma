@@ -2102,4 +2102,21 @@ pub open spec fn single_membership_current_result<F: FnOnce() -> bool>(single: b
     }
 }
 
+// The comparison with the clocks has one answer.
+#[verifier::prophetic]
+pub open spec fn single_current_answer<F: FnOnce() -> bool>(current: F) -> bool {
+    !(current.ensures((), true) && current.ensures((), false))
+}
+
+// The scope is read only behind the origin.
+pub open spec fn erasure_operation_scope_asked(operation: &RevocationKeyV1, control: &GrantFamilyKey) -> bool {
+    erasure_operation_origin_result(operation, control, true)
+}
+
+// The scope is read with one result.
+#[verifier::prophetic]
+pub open spec fn single_scope_answer<E, S: FnOnce() -> Result<bool, E>>(scope: S) -> bool {
+    forall |a: Result<bool, E>, b: Result<bool, E>| #[trigger] scope.ensures((), a) && #[trigger] scope.ensures((), b) ==> a == b
+}
+
 }

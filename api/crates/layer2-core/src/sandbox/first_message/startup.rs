@@ -89,9 +89,18 @@ impl FirstMessageRecord {
         self.startup_decision().unattempted
     }
 
-    // formal: blocked — Pass the stored state as the state of the same name, with every attempt field and the terminal evidence, and return both answers. | cross-crate call | Sandbox Domain proves both answers. This function names each of the seven stored states and passes every field. | sandbox::agent_capacity_recovery::tests::first_message_outcome_survives_repeated_dry_runs_and_restart
+    // formal: blocked — Return both startup answers for this record. | cross-crate call | Sandbox Domain proves both answers. This function asks both rules about the same record. | sandbox::first_message::startup::tests::every_stored_state_reaches_the_startup_rules_under_its_own_name
     fn startup_decision(&self) -> StartupDecision {
-        let record = FirstMessageShape {
+        let record = self.startup_shape();
+        StartupDecision {
+            unattempted: first_message_unattempted(&record),
+            step: first_message_startup_step(&record),
+        }
+    }
+
+    // formal: blocked — Pass the stored state as the state of the same name, with every attempt field and the terminal evidence. | cross-crate call | Sandbox Domain proves both answers for this record. This function names each of the seven stored states and passes every field. | sandbox::first_message::startup::tests::every_stored_state_reaches_the_startup_rules_under_its_own_name
+    fn startup_shape(&self) -> FirstMessageShape<'_> {
+        FirstMessageShape {
             state: match self.state {
                 FirstMessageDelivery::Queued => shape::FirstMessageDelivery::Queued,
                 FirstMessageDelivery::DispatchFenced => shape::FirstMessageDelivery::DispatchFenced,
@@ -124,10 +133,69 @@ impl FirstMessageRecord {
                     retryable: failure.retryable,
                     occurred_at: &failure.occurred_at,
                 }),
-        };
-        StartupDecision {
-            unattempted: first_message_unattempted(&record),
-            step: first_message_startup_step(&record),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: &str = "2026-09-05T00:30:00Z";
+
+    #[test]
+    fn every_stored_state_reaches_the_startup_rules_under_its_own_name() {
+        use FirstMessageDelivery as Stored;
+        use FirstMessageStartupStep::{Fail, Refuse, Retain};
+        let queued = FirstMessageRecord::new("launch-1", "Prove the theorem", NOW).unwrap();
+        let mut failed = queued.clone();
+        failed.fail_startup(NOW.into()).unwrap();
+        for (record, step) in [(&queued, Fail), (&failed, Retain)] {
+            record.validate().unwrap();
+            let decision = record.startup_decision();
+            assert!(decision.unattempted);
+            assert_eq!(decision.step, step);
+        }
+        for (stored, named, step) in [
+            (Stored::Queued, shape::FirstMessageDelivery::Queued, Fail),
+            (
+                Stored::DispatchFenced,
+                shape::FirstMessageDelivery::DispatchFenced,
+                Refuse,
+            ),
+            (
+                Stored::WriteConfirmed,
+                shape::FirstMessageDelivery::WriteConfirmed,
+                Refuse,
+            ),
+            (
+                Stored::ExecutionObserved,
+                shape::FirstMessageDelivery::ExecutionObserved,
+                Refuse,
+            ),
+            (
+                Stored::Completed,
+                shape::FirstMessageDelivery::Completed,
+                Refuse,
+            ),
+            (Stored::Failed, shape::FirstMessageDelivery::Failed, Retain),
+            (
+                Stored::RecoveryRequired,
+                shape::FirstMessageDelivery::RecoveryRequired,
+                Refuse,
+            ),
+        ] {
+            let mut record = queued.clone();
+            record.state = stored;
+            // Five states share one answer, so the name itself is checked too.
+            assert_eq!(record.startup_shape().state, named);
+            let decision = record.startup_decision();
+            assert!(decision.unattempted);
+            assert_eq!(decision.step, step);
+            record.attempt = 1;
+            let decision = record.startup_decision();
+            assert!(!decision.unattempted);
+            assert_eq!(decision.step, Refuse);
         }
     }
 }

@@ -53,4 +53,17 @@ verus! {
         &&& plan.fields@[3]@ == "op_create_provider_posts.claim"@
         &&& plan.fields@[4]@ == "warm_pool_v2_claim_guard"@
     }
+
+    #[verifier::prophetic]
+    pub open spec fn prepare_rollback_documents_one_answer<G, E, D, F: FnOnce(&G) -> Result<D, E>>(
+        phase: Result<D, E>, guard: &G, encode_guard: F,
+    ) -> bool {
+        (phase.is_ok()) ==> {
+            &&& encode_guard.requires((guard,))
+            &&& exists |answer: Result<D, E>| #[trigger] encode_guard.ensures((guard,), answer)
+            &&& forall |one: Result<D, E>, other: Result<D, E>|
+                #[trigger] encode_guard.ensures((guard,), one) && #[trigger] encode_guard.ensures((guard,), other)
+                    ==> one == other
+        }
+    }
 }

@@ -71,4 +71,26 @@ verus! {
         let unknown_version = current_marker(Some(2), Some(&null), None, &null, None, None, same_numeric_value);
         assert(no_dispatch && exact && !wrong_dispatch && !absent_dispatch && !wrong_revision && null_revision && !absent_revision && !unknown_version); // checks current_reconciliation_marker_rule with reconciliation_park_client::marker_requires_the_exact_revision_and_dispatch in reconciliation_park::marker_keeps_exact_bson_revision_and_dispatch
     }
+
+    fn a_vague_comparison_is_no_answer() {
+        let value = 7i64;
+        let equal = |left: &i64, right: &i64| -> (r: bool) ensures r || !r { true };
+        assert(!cma_core_store::agent_commands::reconciliation_park::rules::single_marker_answer(equal, &value, &value));
+        let unread = current_marker(Some(2), Some(&value), Some(&value), &value, None, None, equal);
+        assert(!unread);
+    }
+
+    /// The same marker has one answer.
+    proof fn a_marker_has_one_answer<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+        version: Option<i32>, marker_revision: Option<&'a T>, row_revision: Option<&'a T>, missing_revision: &'a T,
+        marker_sequence: Option<&'a T>, dispatch_sequence: Option<&'a T>, equal: F, one: bool, other: bool,
+    )
+        requires
+            cma_core_store::agent_commands::reconciliation_park::rules::current_marker_answers(version, marker_revision, row_revision, missing_revision, marker_sequence, dispatch_sequence, equal),
+            cma_core_store::agent_commands::reconciliation_park::rules::current_reconciliation_marker_rule(version, marker_revision, row_revision, missing_revision, marker_sequence, dispatch_sequence, equal, one),
+            cma_core_store::agent_commands::reconciliation_park::rules::current_reconciliation_marker_rule(version, marker_revision, row_revision, missing_revision, marker_sequence, dispatch_sequence, equal, other),
+        ensures
+            one == other,
+    {
+    }
 }

@@ -79,7 +79,7 @@ pub fn blocked_at(disposition: StoredDisposition, now: Option<i64>) -> bool {
 
 // Rule — Select only the current stored marker with version one and its original revision and dispatch sequence.
 #[cfg_attr(verus_keep_ghost, verus_spec(current =>
-    requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
+    requires current_marker_answers(version, marker_revision, row_revision, missing_revision, marker_sequence, dispatch_sequence, equal),
     ensures current_reconciliation_marker_rule(version, marker_revision, row_revision,
         missing_revision, marker_sequence, dispatch_sequence, equal, current)
 ))]

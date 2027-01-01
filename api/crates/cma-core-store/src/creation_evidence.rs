@@ -158,8 +158,7 @@ const SECONDS_PER_DAY: u64 = 86_400;
 
 /// Apply the retained Account watermark before relying on Creation day coverage.
 #[cfg_attr(verus_keep_ghost, verus_spec(covered =>
-    requires (status matches Some(value) && value@ == "completed"@)
-        ==> request_seconds.requires(()),
+    requires retained_owner_day_coverage_one_answer(status, request_seconds),
     ensures creation_owner_day_coverage(day, status, request_seconds, covered)
 ))]
 pub fn retained_owner_day_coverage(
@@ -223,7 +222,7 @@ pub fn has_no_existing_target(sandbox_target: bool, workspace_target: bool) -> b
 
 /// A missing origin can be in progress only without a saved Sandbox and with a live status.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires saved_sandbox.is_none() ==> status.requires(()),
+    requires legacy_origin_absence_one_answer(saved_sandbox, status),
     ensures creation_legacy_absence(saved_sandbox, status, result)
 ))]
 pub fn legacy_origin_absence<'a>(
@@ -256,10 +255,7 @@ pub enum LegacyWireEvidence {
 
 /// A retained wire envelope proves the original request only when both values match exactly.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires creation_wire_readable(
-        envelope, uses_wire,
-        read_fields
-    ),
+    requires legacy_wire_evidence_one_answer(envelope, uses_wire, read_fields),
     ensures creation_legacy_wire(envelope, uses_wire, deployment, digest, read_fields, result)
 ))]
 pub fn legacy_wire_evidence<'a, T>(

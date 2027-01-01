@@ -14,6 +14,9 @@ use cma_core_store::agent_capacity_recovery::{
     source_receipt::{source_head, source_predecessor},
 };
 use cma_core_store::agent_log_segments::writer_reconcile::rules::ReceiptHead;
+use cma_core_store::agent_log_storage::{
+    publication_admission::fingerprint, rollout_slots::rules::slot_fingerprint_matches,
+};
 use layer2_core::sandbox::{
     agent_capacity_recovery::state::RecoveryRequest, store::SandboxStoreError, Agent,
 };
@@ -94,7 +97,7 @@ pub(super) fn request_values(request: &RecoveryRequest) -> ReceiptRequest<'_> {
 /// Call only with an original witness verified by `read` in this same scope.
 /// A later Completed result needs positive current publication evidence; a
 /// revision increase or matching incarnation alone never grants this proof.
-// formal: blocked — Select retained Agent validation or current publication readback from the original coordinates. | MongoDB driver | Decided by current_result_action and current_result_publication_matches of the core store. | store::sandbox_mongo_integration_tests::agent_capacity_recovery_tests::composition::later_progress::capacity_later_service_requires_the_exact_sequence_only_publication
+// formal: blocked — Select retained Agent validation or current publication readback from the original coordinates. | MongoDB driver | Decided by current_result_action, slot_fingerprint_matches and current_result_publication_matches of the core store. | store::sandbox_mongo_integration_tests::agent_capacity_recovery_tests::composition::later_progress::capacity_later_service_requires_the_exact_sequence_only_publication
 pub(super) async fn require_current_result(
     store: &MongoSandboxStore,
     current: &Agent,
@@ -108,7 +111,11 @@ pub(super) async fn require_current_result(
         result_phase(stored.work.phase),
     ) {
         CurrentResultAction::CheckRetainedAgent => {
-            if stored.result.agent_digest != publication::result_digest(current)? {
+            let computed = publication::result_digest(current)?;
+            if !slot_fingerprint_matches(
+                &fingerprint(&stored.result.agent_digest),
+                &fingerprint(&computed),
+            ) {
                 return Err(SandboxStoreError::Conflict.into());
             }
             return Ok(());
@@ -152,7 +159,7 @@ fn retained_position(stored: &StoredRecovery) -> ResultPosition {
     }
 }
 
-// formal: blocked — Apply the recovery publication source and continuity checks after verifying the original request and result. | cross-crate state update | Core Store proves recovery_receipt_bound and recovery_digest_kept, and recovery_identity_matches refuses before the incarnation is hashed. Layer 2 validates the work and the admission before them. | store::agent_capacity_recovery::receipts::tests::capacity_recovery_receipt_rejects_carrier_and_publication_tampering
+// formal: blocked — Apply the recovery publication source and continuity checks after verifying the original request and result. | cross-crate state update | Core Store proves recovery_receipt_bound, recovery_digest_kept and slot_fingerprint_matches, and recovery_identity_matches refuses before the incarnation is hashed. Layer 2 validates the work and the admission before them. | store::agent_capacity_recovery::receipts::tests::capacity_recovery_receipt_rejects_carrier_and_publication_tampering
 fn verify_binding(
     current: &Agent,
     stored: &StoredRecovery,
@@ -210,9 +217,11 @@ fn verify_binding(
         return Err(SandboxStoreError::Conflict);
     }
     let kept = recovery_digest_kept(same_result_position(current, stored), || {
-        Ok::<_, SandboxStoreError>(
-            stored.result.agent_digest == publication::result_digest(current)?,
-        )
+        let computed = publication::result_digest(current)?;
+        Ok::<_, SandboxStoreError>(slot_fingerprint_matches(
+            &fingerprint(&stored.result.agent_digest),
+            &fingerprint(&computed),
+        ))
     })?;
     if !kept {
         return Err(SandboxStoreError::Conflict);

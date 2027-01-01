@@ -36,4 +36,28 @@ pub open spec fn same_checkpoint_confirmed<'a, C, Equal: FnOnce(&'a C, &'a C) ->
     same_checkpoint.ensures((saved, expected), true)
 }
 
+
+#[verifier::prophetic]
+pub open spec fn checkpoint_replay_answers<'a, C, E, Equal: FnOnce(&'a C, &'a C) -> bool, Prefix: FnOnce() -> Result<bool, E>>(
+    actual: Option<&'a C>, expected: &'a C, phase: CheckpointReplay, compare: Equal, prefix: Prefix,
+) -> bool {
+    actual matches Some(saved) ==> {
+        &&& compare.requires((saved, expected))
+        &&& exists |answer: bool| #[trigger] compare.ensures((saved, expected), answer)
+        &&& !(compare.ensures((saved, expected), true) && compare.ensures((saved, expected), false))
+        &&& (phase is Capacity && same_checkpoint_confirmed(compare, saved, expected)
+            ==> checkpoint_read_answers_once(prefix))
+    }
+}
+
+/// A reached observation gives one complete result, including any error.
+#[verifier::prophetic]
+pub open spec fn checkpoint_read_answers_once<T, F: FnOnce() -> T>(read: F) -> bool {
+    &&& read.requires(())
+    &&& exists |answer: T| #[trigger] read.ensures((), answer)
+    &&& forall |first: T, second: T|
+        #[trigger] read.ensures((), first) && #[trigger] read.ensures((), second)
+            ==> first == second
+}
+
 }

@@ -89,7 +89,7 @@ pub fn retained_runtime_home_matches(expected: &str, observed: Option<&str>) -> 
 
 /// A Sandbox still runs the retained runtime only with its binding and its original Home. The Home is read only after the binding.
 #[cfg_attr(verus_keep_ghost, verus_spec(qualified =>
-    requires home.requires(()),
+    requires retained_runtime_bound(retained, sandbox, generation, boot) ==> home.requires(()) && single_home_answer(home),
     ensures retained_runtime_result(retained, sandbox, generation, boot, home, qualified)
 ))]
 pub fn retained_runtime_matches<H: FnOnce() -> bool>(

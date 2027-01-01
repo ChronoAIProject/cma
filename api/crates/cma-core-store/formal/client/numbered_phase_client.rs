@@ -76,10 +76,38 @@ verus! {
     fn one_tag_is_a_scalar_and_several_stay_a_list() {
         let scalar = |tag: &'static str| -> (shape: u8) ensures shape == 1 { 1 };
         let list = |tags: &'static [&'static str]| -> (shape: u8) ensures shape == 2 { 2 };
-        let one = accepted_operand(PhaseBsonTypes::One("object"), scalar, list);
-        let several = accepted_operand(PhaseBsonTypes::Any(&["int", "long"]), scalar, list);
-        let empty = accepted_operand(PhaseBsonTypes::Any(&[]), scalar, list);
+        let no_scalar = |tag: &'static str| -> (shape: u8) requires false { 1 };
+        let no_list = |tags: &'static [&'static str]| -> (shape: u8) requires false { 2 };
+        let one = accepted_operand(PhaseBsonTypes::One("object"), scalar, no_list);
+        let several = accepted_operand(PhaseBsonTypes::Any(&["int", "long"]), no_scalar, list);
+        let empty = accepted_operand(PhaseBsonTypes::Any(&[]), no_scalar, list);
         assert(one == 1 && several == 2 && empty == 2); // checks numbered_phase_operand_rule with one_tag_is_a_scalar_and_several_stay_a_list in numbered_phase::one_type_is_a_scalar_and_several_types_stay_a_list
+    }
+
+    proof fn the_selected_operand_has_one_answer<
+        T, Scalar: FnOnce(&'static str) -> T, List: FnOnce(&'static [&'static str]) -> T,
+    >(
+        accepted: PhaseBsonTypes, scalar: Scalar, list: List, one: T, other: T,
+    )
+        requires numbered_phase_operand_single_answer(accepted, scalar, list),
+            numbered_phase_operand_rule(accepted, scalar, list, one),
+            numbered_phase_operand_rule(accepted, scalar, list, other),
+        ensures one == other,
+    {
+    }
+
+    fn a_vague_scalar_or_list_is_refused_only_when_selected() {
+        let scalar = |tag: &'static str| -> (shape: u8) ensures shape == 1 { 1 };
+        let list = |tags: &'static [&'static str]| -> (shape: u8) ensures shape == 2 { 2 };
+        let vague_scalar = |tag: &'static str| -> (shape: u8) ensures true { 1 };
+        let vague_list = |tags: &'static [&'static str]| -> (shape: u8) ensures true { 2 };
+        let tags: &'static [&'static str] = &[];
+        assert(vague_scalar.ensures(("object",), 1u8) && vague_scalar.ensures(("object",), 2u8));
+        assert(vague_list.ensures((tags,), 1u8) && vague_list.ensures((tags,), 2u8));
+        assert(!numbered_phase_operand_single_answer(PhaseBsonTypes::One("object"), vague_scalar, list));
+        assert(!numbered_phase_operand_single_answer(PhaseBsonTypes::Any(tags), scalar, vague_list));
+        assert(numbered_phase_operand_single_answer(PhaseBsonTypes::One("object"), scalar, vague_list));
+        assert(numbered_phase_operand_single_answer(PhaseBsonTypes::Any(tags), vague_scalar, list));
     }
 
     fn scalar_types_and_live_clock_follow_the_admitted_plan(plan: &PhaseFilterPlan) {

@@ -11,6 +11,33 @@ pub open spec fn settlement_readback_plan_result<T>(
 }
 
 #[verifier::prophetic]
+pub open spec fn settlement_readback_single_answers<
+    'a,
+    Receipt,
+    Dispatch,
+    MatchReceipt: Fn(&'a Receipt, &'a Receipt) -> bool,
+    MatchDispatch: Fn(&'a Dispatch, &'a Dispatch) -> bool,
+>(
+    status: AgentResponseStatus,
+    observed: &SettlementEvidence<'a, Receipt, Dispatch>,
+    expected: &SettlementEvidence<'a, Receipt, Dispatch>,
+    same_receipt: MatchReceipt,
+    same_dispatch: MatchDispatch,
+) -> bool {
+    let publishable = status is Completed || status is Failed || status is Cancelled;
+    let receipt = (observed.receipt, expected.receipt);
+    let dispatch = (observed.dispatch, expected.dispatch);
+    (publishable && observed.revision >= expected.revision) ==> {
+        &&& same_receipt.requires(receipt)
+        &&& (same_receipt.ensures(receipt, true) != same_receipt.ensures(receipt, false))
+        &&& (same_receipt.ensures(receipt, true) ==> (
+            same_dispatch.requires(dispatch)
+                && (same_dispatch.ensures(dispatch, true) != same_dispatch.ensures(dispatch, false))
+        ))
+    }
+}
+
+#[verifier::prophetic]
 pub open spec fn settled_readback_result<
     'a,
     Receipt,

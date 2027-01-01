@@ -298,4 +298,64 @@ verus! {
         );
         assert(failed == Err(error));
     }
+
+    /// The same stored checkpoint has one plan.
+    proof fn a_checkpoint_carry_has_one_answer<C, Advance: FnOnce(C) -> Option<C>>(
+        stored: Option<C>, advance: Advance, one: CheckpointCarry<C>, other: CheckpointCarry<C>,
+    )
+        requires
+            checkpoint_advance_answers_once(stored, advance),
+            checkpoint_carry_rule(stored, advance, one),
+            checkpoint_carry_rule(stored, advance, other),
+        ensures
+            one == other,
+    {
+    }
+
+    /// The same row has one pair or one error.
+    proof fn a_snapshot_pair_has_one_answer<
+        'a, Row, A, C, E,
+        AgentDecode: FnOnce(&'a Row) -> Result<A, E>, CheckpointDecode: FnOnce(&'a Row) -> Result<Option<C>, E>,
+    >(
+        row: &'a Row, decode_agent: AgentDecode, decode_checkpoint: CheckpointDecode,
+        one: Result<(A, Option<C>), E>, other: Result<(A, Option<C>), E>,
+    )
+        requires
+            snapshot_pair_answers_once(row, decode_agent, decode_checkpoint),
+            checkpoint_snapshot_pair_rule(row, decode_agent, decode_checkpoint, one),
+            checkpoint_snapshot_pair_rule(row, decode_agent, decode_checkpoint, other),
+        ensures
+            one == other,
+    {
+    }
+
+    /// The same checkpoint is read with one result, the exact error included.
+    proof fn a_read_checkpoint_has_one_answer<T, E, Validate: FnOnce(&T) -> Result<(), E>>(
+        checkpoint: Option<T>, validate: Validate, one: Result<Option<T>, E>, other: Result<Option<T>, E>,
+    )
+        requires
+            read_validation_answers_once(checkpoint, validate),
+            checkpoint_read_validation_rule(checkpoint, validate, one),
+            checkpoint_read_validation_rule(checkpoint, validate, other),
+        ensures
+            one == other,
+    {
+    }
+
+    /// The same checkpoint is written as one field with one value, or refused with one error.
+    proof fn a_written_checkpoint_has_one_answer<
+        'a, T, B, E, Validate: FnOnce(&'a T) -> Result<(), E>, Encode: FnOnce(&'a T) -> Result<B, E>,
+    >(
+        checkpoint: &'a T, validate: Validate, encode: Encode, one: Result<(&str, B), E>, other: Result<(&str, B), E>,
+    )
+        requires
+            write_encoding_answers_once(checkpoint, validate, encode),
+            checkpoint_write_encoding_rule(checkpoint, validate, encode, one),
+            checkpoint_write_encoding_rule(checkpoint, validate, encode, other),
+        ensures
+            one is Ok == other is Ok,
+            one matches Ok((field, value)) ==> other matches Ok((name, also)) && field@ == name@ && value == also,
+            one matches Err(error) ==> other == Err::<(&str, B), E>(error),
+    {
+    }
 }

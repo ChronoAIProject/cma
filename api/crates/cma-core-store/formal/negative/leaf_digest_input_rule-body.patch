@@ -1,6 +1,6 @@
 --- a/src/agent_log_segments/codec_rules.rs
 +++ b/src/agent_log_segments/codec_rules.rs
-@@ -139,3 +139,3 @@
+@@ -140,3 +140,3 @@
              DigestPart::Text(incarnation),
 -            DigestPart::Signed(seq),
 +            DigestPart::Signed(0),

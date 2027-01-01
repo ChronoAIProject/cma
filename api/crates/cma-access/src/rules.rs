@@ -3640,7 +3640,7 @@ pub fn erasure_member_removable(
 
 /// A scanned operation may be removed only with the origin of its family and the same scope. The scope is read only after the origin.
 #[cfg_attr(verus_keep_ghost, verus_spec(out =>
-    requires scope.requires(()),
+    requires erasure_operation_scope_asked(operation, control) ==> scope.requires(()) && single_scope_answer(scope),
     ensures erasure_operation_removable_result(operation, control, scope, out)
 ))]
 pub fn erasure_operation_removable<E, S: FnOnce() -> Result<bool, E>>(
@@ -3657,7 +3657,7 @@ pub fn erasure_operation_removable<E, S: FnOnce() -> Result<bool, E>>(
 
 /// A membership is compared with the clocks only when it is the single match for its organization and credential.
 #[cfg_attr(verus_keep_ghost, verus_spec(out =>
-    requires single ==> current.requires(()),
+    requires single ==> current.requires(()) && single_current_answer(current),
     ensures single_membership_current_result(single, current, out)
 ))]
 pub fn single_membership_current<F: FnOnce() -> bool>(single: bool, current: F) -> bool {

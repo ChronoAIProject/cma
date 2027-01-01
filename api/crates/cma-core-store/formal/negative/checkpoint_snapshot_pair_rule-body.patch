@@ -1,6 +1,6 @@
 --- a/src/conversation_checkpoint_storage/rules.rs
 +++ b/src/conversation_checkpoint_storage/rules.rs
-@@ -261,3 +261,3 @@
+@@ -263,3 +263,3 @@
      let agent = decode_agent(row)?;
 -    let checkpoint = decode_checkpoint(row)?;
 +    let checkpoint = None;

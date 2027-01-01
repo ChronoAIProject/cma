@@ -39,6 +39,13 @@ verus! {
             && (next_turn.is_none() || next_turn == last_turn)))
     }
 
+    // The selection is asked only when the reader is on. It then has one answer.
+    #[verifier::prophetic]
+    pub open spec fn window_selection_answers_once<F: FnOnce() -> bool>(bounded: bool, selected: F) -> bool {
+        bounded ==> forall |one: bool, other: bool|
+            #[trigger] selected.ensures((), one) && #[trigger] selected.ensures((), other) ==> one == other
+    }
+
     #[verifier::prophetic]
     pub open spec fn response_window_gate_rule<F: FnOnce() -> bool>(bounded: bool, selected: F, open: bool) -> bool {
         if open { bounded && selected.ensures((), true) } else { !bounded || selected.ensures((), false) }

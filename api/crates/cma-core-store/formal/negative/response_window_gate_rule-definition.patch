@@ -1,6 +1,6 @@
 --- a/src/segment_response_window/rules_spec.rs
 +++ b/src/segment_response_window/rules_spec.rs
-@@ -43,3 +43,3 @@
+@@ -50,3 +50,3 @@
      pub open spec fn response_window_gate_rule<F: FnOnce() -> bool>(bounded: bool, selected: F, open: bool) -> bool {
 -        if open { bounded && selected.ensures((), true) } else { !bounded || selected.ensures((), false) }
 +        open ==> bounded && selected.ensures((), true)

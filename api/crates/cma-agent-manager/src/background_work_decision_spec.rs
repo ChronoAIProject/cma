@@ -15,6 +15,18 @@ pub open spec fn pending_start_rule<T>(previous: Option<T>, sample: T, next: T) 
     }
 }
 
+/// The shared budget is checked only when startup has no permit. Its entire answer is unique.
+#[verifier::prophetic]
+pub open spec fn shared_permit_answers_once<T, F: FnOnce() -> Option<T>>(
+    startup: Option<T>, shared: F,
+) -> bool {
+    startup is None ==> (
+        shared.requires(())
+        && forall |one: Option<T>, other: Option<T>|
+            #[trigger] shared.ensures((), one) && #[trigger] shared.ensures((), other) ==> one == other
+    )
+}
+
 #[verifier::prophetic]
 pub open spec fn permit_selection_rule<T, F: FnOnce() -> Option<T>>(
     startup: Option<T>, shared: F, selected: WorkAdmission<T>,

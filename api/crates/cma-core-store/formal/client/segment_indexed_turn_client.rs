@@ -1,6 +1,7 @@
 use cma_core_store::segment_indexed_turn::rules::{
-    output_metadata, point_request, required_turn_record, source_matches, turn_in_snapshot,
-    turn_index_matches, validate_turn_evidence, FollowingPoint, TurnStart,
+    indexed_turn_record_rule, indexed_turn_validation_rule, output_metadata, point_request, required_turn_record,
+    source_matches, turn_in_snapshot, turn_index_matches, turn_refusal_answers_once, turn_validation_answers_once,
+    validate_turn_evidence, FollowingPoint, TurnStart,
 };
 use vstd::prelude::*;
 
@@ -100,5 +101,34 @@ verus! {
         let kept = required_turn_record(Some(stored), refusal);
         let missing = required_turn_record(None::<u64>, refusal);
         assert(kept == Ok::<u64, u16>(stored) && missing == Err::<u64, u16>(9)); // checks indexed_turn_record_rule with segment_indexed_turn_client::record in segment_indexed_turn::a_missing_turn_record_has_only_the_callers_refusal
+    }
+
+    /// The same index and facts have one verdict, the exact error included.
+    proof fn a_turn_validation_has_one_answer<
+        'a, I, F, E, IndexCheck: FnOnce(&'a I) -> Result<(), E>, FactsCheck: FnOnce(&'a I, &'a F) -> Result<(), E>,
+    >(
+        index: &'a I, facts: &'a F, validate_index: IndexCheck, validate_facts: FactsCheck,
+        one: Result<(), E>, other: Result<(), E>,
+    )
+        requires
+            turn_validation_answers_once(index, facts, validate_index, validate_facts),
+            indexed_turn_validation_rule(index, facts, validate_index, validate_facts, one),
+            indexed_turn_validation_rule(index, facts, validate_index, validate_facts, other),
+        ensures
+            one == other,
+    {
+    }
+
+    /// The same record is kept, or its absence has one error.
+    proof fn a_turn_record_has_one_answer<T, E, Refusal: FnOnce() -> E>(
+        record: Option<T>, refusal: Refusal, one: Result<T, E>, other: Result<T, E>,
+    )
+        requires
+            turn_refusal_answers_once(record, refusal),
+            indexed_turn_record_rule(record, refusal, one),
+            indexed_turn_record_rule(record, refusal, other),
+        ensures
+            one == other,
+    {
     }
 }

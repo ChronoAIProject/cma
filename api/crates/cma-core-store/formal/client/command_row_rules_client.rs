@@ -158,4 +158,32 @@ verus! {
         let statuses = claimable_statuses();
         assert(statuses@[0]@ == "queued"@ && statuses@[1]@ == "waiting_action"@); // checks claimable_status_list_rule with command_row_rules_client::claimable_status_list in command_row_authority::command_status_requires_matching_mirrors_and_preserves_write_order
     }
+
+    /// The same two values have one answer.
+    proof fn an_exact_mirror_has_one_answer<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+        expected: Option<&'a T>, stored: Option<&'a T>, equal: F, one: bool, other: bool,
+    )
+        requires
+            exact_mirror_answers_once(expected, stored, equal),
+            command_exact_mirror_result(expected, stored, equal, one),
+            command_exact_mirror_result(expected, stored, equal, other),
+        ensures
+            one == other,
+    {
+    }
+
+    /// The same rows keep the same Sandbox ID, or both keep none.
+    proof fn a_reconciled_sandbox_has_one_answer<'a, F: Fn(&'a str) -> u16>(
+        outer: Option<&'a str>, nested: Option<&str>, shard: Option<u64>, shard_for: F,
+        one: Option<&str>, other: Option<&str>,
+    )
+        requires
+            sandbox_shard_answers_once(outer, nested, shard_for),
+            reconcile_sandbox_identity_result(outer, nested, shard, shard_for, one),
+            reconcile_sandbox_identity_result(outer, nested, shard, shard_for, other),
+        ensures
+            one is Some == other is Some,
+            one matches Some(kept) ==> other matches Some(also) && kept@ == also@,
+    {
+    }
 }

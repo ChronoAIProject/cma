@@ -51,7 +51,7 @@ pub fn admitted_numeric_value(field: AdmittedNumericField, kind: AdmittedNumber)
 
 /// Rule — Compare the observed and expected statuses, preserving the first refusal.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires observed.is_ok() ==> expected.requires(()),
+    requires observed.is_ok() ==> expected.requires(()) && single_status_text_answer(expected),
     ensures admitted_status_read_rule(observed, expected, result)
 ))]
 pub fn read_admitted_status<E>(
@@ -65,8 +65,8 @@ pub fn read_admitted_status<E>(
 /// Rule — Only Revive and image update use the retained-epoch decoder and its historical absence.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires
-        (kind is ReviveSandbox || kind is UpdateSandboxImage) ==> retained.requires(()),
-        !(kind is ReviveSandbox || kind is UpdateSandboxImage) ==> required.requires(()),
+        (kind is ReviveSandbox || kind is UpdateSandboxImage) ==> retained.requires(()) && single_retained_epoch_answer(retained),
+        !(kind is ReviveSandbox || kind is UpdateSandboxImage) ==> required.requires(()) && single_required_epoch_answer(required),
     ensures admitted_owner_epoch_rule(kind, retained, required, result)
 ))]
 pub fn admitted_owner_epoch<E>(
@@ -97,7 +97,7 @@ pub fn admitted_shard_matches(requested: u16, sandbox: u16) -> bool {
 
 /// Rule — Read the sampled clock only after a valid operation and retain both exact values.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires operation.is_ok() ==> clock.requires(()),
+    requires operation.is_ok() ==> clock.requires(()) && single_clock_sample_answer(clock),
     ensures admitted_clock_read_rule(operation, clock, result)
 ))]
 pub fn read_admitted_with_clock<O, E>(

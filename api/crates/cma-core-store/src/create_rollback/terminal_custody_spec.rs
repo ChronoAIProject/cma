@@ -130,4 +130,59 @@ verus! {
             },
         }
     }
+
+    #[verifier::prophetic]
+    pub open spec fn recorded_cleanup_one_answer<R, E, F: FnOnce(R) -> Result<bool, E>>(
+        recorded: Option<R>, same: F,
+    ) -> bool {
+        match recorded {
+            Some(found) => {
+                &&& same.requires((found,))
+                &&& exists |answer: Result<bool, E>| #[trigger] same.ensures((found,), answer)
+                &&& forall |one: Result<bool, E>, other: Result<bool, E>|
+                    #[trigger] same.ensures((found,), one) && #[trigger] same.ensures((found,), other)
+                        ==> one == other
+            },
+            _ => true,
+        }
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn settled_confirmation_one_answer<L, E, F: FnOnce(L) -> Result<bool, E>, G: FnOnce() -> Result<(), E>>(
+        lease: Option<L>, custody: F, cleanup: G,
+    ) -> bool {
+        match lease {
+            Some(held) => {
+                &&& custody.requires((held,))
+                &&& exists |answer: Result<bool, E>| #[trigger] custody.ensures((held,), answer)
+                &&& forall |one: Result<bool, E>, other: Result<bool, E>|
+                    #[trigger] custody.ensures((held,), one) && #[trigger] custody.ensures((held,), other)
+                        ==> one == other
+                &&& (custody.ensures((held,), Ok::<bool, E>(true)) ==> {
+                    &&& cleanup.requires(())
+                    &&& exists |answer: Result<(), E>| #[trigger] cleanup.ensures((), answer)
+                    &&& forall |one: Result<(), E>, other: Result<(), E>|
+                        #[trigger] cleanup.ensures((), one) && #[trigger] cleanup.ensures((), other)
+                            ==> one == other
+                })
+            },
+            _ => true,
+        }
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn settled_replay_one_answer<R, E, F: FnOnce(R) -> Result<(), E>>(
+        matched: Option<R>, confirm: F,
+    ) -> bool {
+        match matched {
+            Some(row) => {
+                &&& confirm.requires((row,))
+                &&& exists |answer: Result<(), E>| #[trigger] confirm.ensures((row,), answer)
+                &&& forall |one: Result<(), E>, other: Result<(), E>|
+                    #[trigger] confirm.ensures((row,), one) && #[trigger] confirm.ensures((row,), other)
+                        ==> one == other
+            },
+            _ => true,
+        }
+    }
 }

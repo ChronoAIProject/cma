@@ -76,4 +76,17 @@ pub fn whole_receipt_keeps_agent_digest(id: &str) {
     assert(same && !missing); // checks retained_receipt_rule with writer_reconcile_client::whole_receipt_keeps_agent_digest in agent_log_strand_c::receipt_reconciliation_keeps_original_witness
 }
 
+/// The same stored and new request have one answer.
+proof fn a_keyed_request_has_one_answer<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    stored: &'a T, requested: &'a T, expected: &str, actual: &str, equal: F, one: bool, other: bool,
+)
+    requires
+        keyed_comparison_answers_once(stored, requested, equal),
+        keyed_request_rule(stored, requested, expected, actual, equal, one),
+        keyed_request_rule(stored, requested, expected, actual, equal, other),
+    ensures
+        one == other,
+{
+}
+
 }

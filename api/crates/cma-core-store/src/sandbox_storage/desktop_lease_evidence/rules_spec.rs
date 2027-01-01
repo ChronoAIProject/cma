@@ -90,4 +90,17 @@ verus! {
         &&& (expired == Some(false) ==> result == Some(live))
         &&& (expired is None ==> result == Some(unclear))
     }
+
+    #[verifier::prophetic]
+    pub open spec fn desktop_query_session_answer<R: FnOnce() -> bool>(
+        clock: Option<i64>, local_session: R,
+    ) -> bool {
+        clock.is_some() ==> {
+            &&& local_session.requires(())
+            &&& exists |answer: bool| #[trigger] local_session.ensures((), answer)
+            &&& forall |first: bool, second: bool|
+                #[trigger] local_session.ensures((), first) && #[trigger] local_session.ensures((), second)
+                    ==> first == second
+        }
+    }
 }
