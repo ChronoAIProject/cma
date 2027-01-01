@@ -1,0 +1,5 @@
+--- a/src/registration_capacity_rules_spec.rs
++++ b/src/registration_capacity_rules_spec.rs
+@@ -66,1 +66,1 @@
+-            Err(()) => false,
++            Err(()) => upper == 0,

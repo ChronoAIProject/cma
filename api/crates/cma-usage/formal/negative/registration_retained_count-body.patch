@@ -1,0 +1,5 @@
+--- a/src/registration_capacity_rules.rs
++++ b/src/registration_capacity_rules.rs
+@@ -107,1 +107,1 @@
+-        return Err(RegistrationCountError::Activation);
++        return Err(RegistrationCountError::Count);

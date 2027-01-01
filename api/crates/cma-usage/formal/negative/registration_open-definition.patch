@@ -1,0 +1,5 @@
+--- a/src/registration_capacity_rules_spec.rs
++++ b/src/registration_capacity_rules_spec.rs
+@@ -27,1 +27,1 @@
+-            &&& quarantine == (marker is Unreadable)
++            &&& quarantine ==> (marker is Unreadable)

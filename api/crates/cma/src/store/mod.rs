@@ -119,6 +119,7 @@ pub(crate) mod legal_consents;
 mod media_uploads;
 mod online_backfill;
 pub(crate) mod provenance_progress;
+#[path = "registration_capacity_ports.rs"]
 pub(crate) mod registration_capacity;
 mod retained_consents;
 mod segment_response;

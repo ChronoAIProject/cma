@@ -442,3 +442,11 @@ pub mod global_home;
 pub mod sandbox_owner_quota_rules;
 #[cfg(feature = "reporting")]
 pub mod sandbox_owner_quota;
+
+#[cfg(feature = "reporting")]
+pub mod registration_activation;
+#[cfg(feature = "reporting")]
+pub mod registration_capacity_reads;
+pub mod registration_capacity_rules;
+#[cfg(feature = "reporting")]
+pub mod registration_capacity_store;

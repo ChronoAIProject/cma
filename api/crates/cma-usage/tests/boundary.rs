@@ -1303,3 +1303,4 @@ mod launch_home;
 #[path = "global_admission/mod.rs"]
 mod global_admission;
 mod sandbox_owner_quota;
+mod registration_capacity;

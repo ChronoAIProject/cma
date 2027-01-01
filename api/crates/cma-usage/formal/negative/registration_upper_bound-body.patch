@@ -1,0 +1,5 @@
+--- a/src/registration_capacity_rules.rs
++++ b/src/registration_capacity_rules.rs
+@@ -119,1 +119,1 @@
+-        None => i64::MAX,
++        None => 0,

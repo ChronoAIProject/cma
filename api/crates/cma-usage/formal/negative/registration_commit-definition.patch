@@ -1,0 +1,5 @@
+--- a/src/registration_capacity_rules_spec.rs
++++ b/src/registration_capacity_rules_spec.rs
+@@ -8,1 +8,1 @@
+-        CommitResolution::Unknown(error) => disposition == RegistrationCommit::Unknown(error),
++        CommitResolution::Unknown(error) => disposition == RegistrationCommit::Unknown(error) || disposition is Retry,

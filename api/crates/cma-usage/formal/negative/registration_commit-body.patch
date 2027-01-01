@@ -1,0 +1,5 @@
+--- a/src/registration_capacity_rules.rs
++++ b/src/registration_capacity_rules.rs
+@@ -85,1 +85,1 @@
+-        CommitResolution::Unknown(error) => RegistrationCommit::Unknown(error),
++        CommitResolution::Unknown(_) => RegistrationCommit::Retry,

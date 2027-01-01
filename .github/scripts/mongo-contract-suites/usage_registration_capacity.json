@@ -1,0 +1,5 @@
+{
+  "package": "cma-usage",
+  "binary": "boundary",
+  "test": "registration_capacity::public_lookup_uses_only_receipt_presence"
+}
