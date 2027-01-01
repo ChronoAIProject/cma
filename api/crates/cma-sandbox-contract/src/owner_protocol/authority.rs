@@ -1,17 +1,14 @@
 //! Internal Agent Manager ownership negotiation, independent of public APIs.
+use cma_runtime_wire::runtime::RuntimeHandle;
 use std::{future::Future, sync::Arc, time::SystemTime};
 
-#[path = "hosted/provider_ownership_revocation.rs"]
-mod revocation;
-pub(crate) use cma_sandbox_contract::owner_protocol::OwnershipExchangeFailure;
+use super::revocation;
 
-pub use cma_sandbox_contract::owner_protocol::{
+use super::{
     FirstOwnershipFailure, OwnershipEvidence, OwnershipFailure, OwnershipFailureReason,
     OwnershipPhase, OwnershipReceiver, ReceiverRevocationSource,
 };
-#[path = "receiver_settlement.rs"]
-pub(crate) mod settlement;
-pub use cma_sandbox_contract::receiver_settlement::{
+pub use crate::receiver_settlement::{
     ReceiverSettlementFailure, ReceiverSettlementWatch,
 };
 
@@ -48,7 +45,7 @@ pub trait ReceiverRevocation: Send + Sync {
     }
 }
 
-pub use cma_sandbox_contract::owner_protocol::{
+use super::{
     CommittedReceiverStop, ReceiverCleanup, ReceiverConfirmationCustody, ReceiverReplacement,
 };
 
@@ -58,14 +55,14 @@ pub trait ReceiverPauseLookup: Send + Sync {
     async fn committed_pause_generation(
         &self,
         sandbox_id: &str,
-        runtime: &crate::RuntimeHandle,
+        runtime: &RuntimeHandle,
     ) -> Result<Option<u64>, ReceiverSettlementFailure>;
 
     /// Read the successor installed by a committed replacement of this generation.
     async fn committed_receiver_replacement(
         &self,
         sandbox_id: &str,
-        runtime: &crate::RuntimeHandle,
+        runtime: &RuntimeHandle,
         predecessor_generation: u64,
     ) -> Result<Option<ReceiverReplacement>, ReceiverSettlementFailure>;
 
@@ -73,7 +70,7 @@ pub trait ReceiverPauseLookup: Send + Sync {
     async fn committed_receiver_stop(
         &self,
         sandbox_id: &str,
-        runtime: &crate::RuntimeHandle,
+        runtime: &RuntimeHandle,
         generation: u64,
     ) -> Result<CommittedReceiverStop, ReceiverSettlementFailure> {
         let paused_generation = self
@@ -177,12 +174,12 @@ impl StagingInspectionRefusal {
         }
     }
 
-    fn applies(&self, runtime: &crate::RuntimeHandle, now: SystemTime) -> bool {
+    fn applies(&self, runtime: &RuntimeHandle, now: SystemTime) -> bool {
         runtime.as_str() == self.runtime_id && now < self.expires_at
     }
 }
 
-pub(crate) fn staging_inspection_refused(runtime: &crate::RuntimeHandle) -> bool {
+pub fn staging_inspection_refused(runtime: &RuntimeHandle) -> bool {
     INSPECTION
         .try_with(|scope| {
             scope
@@ -217,7 +214,7 @@ pub struct InspectionRefusal {
     pub failure: OwnershipFailure,
 }
 
-pub(crate) fn record_inspection_refusal(
+pub fn record_inspection_refusal(
     owner: TransportOwner,
     receiver: OwnershipReceiver,
     failure: OwnershipFailure,
@@ -263,7 +260,3 @@ pub use cma_runtime_wire::owner_protocol::{
     SandboxOwnerConfirmation, SandboxOwnerRecord, SandboxOwnerWatermark, SandboxTransportOwner,
     TransportOwner,
 };
-
-#[cfg(test)]
-#[path = "owner_protocol_test_support.rs"]
-pub(crate) mod test_support;

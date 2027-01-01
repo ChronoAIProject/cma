@@ -7,6 +7,7 @@ publish.workspace = true
 
 [features]
 test-support = []
+qualification-hooks = []
 
 [dependencies]
 base64.workspace = true

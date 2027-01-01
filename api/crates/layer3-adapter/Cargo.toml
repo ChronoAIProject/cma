@@ -9,7 +9,7 @@ publish = false
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
 
 [features]
-qualification-hooks = []
+qualification-hooks = ["cma-sandbox-contract/qualification-hooks"]
 # Deterministic provider proofs for fixture backends in dependent crates.
 test-support = ["cma-sandbox-adapter/test-support"]
 

@@ -48,3 +48,7 @@ pub use evidence::{
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("owner_evidence_exports_spec.rs");
+
+mod authority;
+mod revocation;
+pub use authority::*;
