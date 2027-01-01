@@ -1,0 +1,7 @@
+--- a/src/observation_rules_spec.rs
++++ b/src/observation_rules_spec.rs
+@@ -277,3 +277,3 @@
+         if !owned {
+-            refusal == Some(Code::Unregistered)
++            true
+         } else if crate::descriptor::valid_descriptor_instance(descriptor, true) {

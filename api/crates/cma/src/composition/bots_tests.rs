@@ -233,3 +233,76 @@ async fn retirement_refuses_fresh_bot_images_and_replays_an_admitted_pin() {
         Err(BotError::ImageSelectionUnsupported)
     ));
 }
+
+#[tokio::test]
+async fn inline_bot_names_keep_their_full_title_and_replay_all_three_profiles() {
+    use layer2_core::profiles::{AgentProfileStore, SandboxProfileStore, WorkspaceProfileStore};
+
+    let caller = Caller::new(
+        SubjectId::new("owner"),
+        Authorization::new([Capability::ManageOwnBots]),
+    );
+    for (name, workspace_stem, sandbox_stem) in [
+        ("a".repeat(70), "a".repeat(70), "a".repeat(70)),
+        ("a".repeat(71), "a".repeat(70), "a".repeat(71)),
+        ("a".repeat(72), "a".repeat(70), "a".repeat(72)),
+        ("a".repeat(73), "a".repeat(70), "a".repeat(72)),
+        ("a".repeat(80), "a".repeat(70), "a".repeat(72)),
+        (
+            format!("{}🦀", "a".repeat(69)),
+            "a".repeat(69),
+            "a".repeat(69),
+        ),
+    ] {
+        let profiles = Arc::new(InMemoryProfileStore::default());
+        let inline = inline_bot_profiles(profiles.clone());
+        let service = BotService::new(
+            Arc::new(InMemoryBotStore::default()),
+            Arc::new(NoExternalResolver),
+            "cma_codex".into(),
+        )
+        .with_inline_profiles(inline.clone());
+        let mut request = input();
+        request.name.clone_from(&name);
+        let bot = service
+            .create(&caller, "creation", request.clone())
+            .await
+            .unwrap();
+        assert_eq!(bot.request.name, name);
+        let agent = profiles
+            .agent_profile(&bot.profiles.agent.profile_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let workspace = profiles
+            .workspace_profile(&bot.profiles.workspace.profile_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let sandbox = profiles
+            .sandbox_profile(&bot.profiles.sandbox.profile_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(agent.name, name);
+        assert_eq!(workspace.name, format!("{workspace_stem} workspace"));
+        assert_eq!(sandbox.name, format!("{sandbox_stem} sandbox"));
+
+        // Exercise the pre-admission retry as well as the stored Bot receipt.
+        let repeated = inline
+            .resolve_inline(
+                &caller.subject,
+                &request,
+                None,
+                "creation",
+                &Default::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(repeated, bot.profiles);
+        assert_eq!(
+            service.create(&caller, "creation", request).await.unwrap(),
+            bot
+        );
+    }
+}

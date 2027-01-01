@@ -4,6 +4,8 @@ mod first_message_shape_client;
 mod queued_message_equality_client;
 include!("queued_message_client.rs");
 mod agent_operation_delivery_client;
+mod agent_creation_title_client;
+mod agent_preference_record_client;
 mod connection_scope_client;
 mod mounted_file_runtime_client;
 use cma_sandbox_domain::{status::*, SandboxModelError};
@@ -16,6 +18,7 @@ include!("command_parent_client.rs");
 include!("command_readiness_client.rs");
 include!("credential_prerequisite_error_client.rs");
 include!("home_backup_client.rs");
+include!("key_expiry_client.rs");
 include!("lease_client.rs");
 include!("placement_client.rs");
 

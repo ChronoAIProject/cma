@@ -94,6 +94,10 @@ it.each([false, true])(
       await vi.advanceTimersByTimeAsync(0);
     });
     fireEvent.click(screen.getByRole('button', { name: 'Show Agent computer' }));
+    await act(async () => {
+      await vi.dynamicImportSettled();
+      await vi.advanceTimersByTimeAsync(0);
+    });
     const panel = screen.getByTestId('desktop');
     expect(panel).toHaveTextContent('Desktop ready');
     const message = screen.getByRole('textbox', { name: 'Message' });

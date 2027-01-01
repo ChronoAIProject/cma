@@ -1,0 +1,11 @@
+--- a/src/store/outbox_debts/worker/custody_policy.rs
++++ b/src/store/outbox_debts/worker/custody_policy.rs
+@@ -40,7 +40,7 @@
+ pub fn custody_abort<E>(failure: Option<StageFailure<E>>, retry_available: bool) -> AbortStep<E> {
+     match failure {
+         None | Some(StageFailure::Superseded) => AbortStep::Superseded,
+-        Some(StageFailure::Retryable(_)) if retry_available => AbortStep::Retry,
++        Some(StageFailure::Retryable(_)) => AbortStep::Retry,
+         Some(StageFailure::Retryable(error) | StageFailure::Failed(error)) => {
+             AbortStep::Failed(error)
+         }

@@ -18,9 +18,13 @@ import { accountCan, managerAccess } from './auth/accessPolicy';
 import type { AppRoute } from './routing/routes';
 import { RouteNavigationContext } from './routing/RouteNavigation';
 import { recoverFocus } from './ui/plate';
-import { TaskHome } from './create/TaskHome';
 import { WelcomeView } from './ConsoleViews';
 import type { TaskHomeOverview } from './create/TaskHomeLayout';
+import { lazyRoute } from './routing/lazyRoute';
+
+const TaskHome = lazyRoute(() =>
+  import('./create/TaskHome').then((module) => ({ default: module.TaskHome })),
+);
 
 type SupportSource = {
   readonly client: CmaWebClient;

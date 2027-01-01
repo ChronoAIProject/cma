@@ -169,7 +169,12 @@ it('blocks approval when the legacy catalog cannot name a proposed addition', as
   const decide = vi.spyOn(accessRequests, 'decide');
   catalog.listServices.mockResolvedValue([{ id: 'storage', name: 'Storage' }]);
   show();
-  await screen.findByText('Service names could not be verified.');
+  const dialog = await screen.findByRole('dialog', { name: 'GitHub (not connected)' });
+  expect(dialog).toHaveTextContent('Connect GitHub before approving access.');
+  expect(within(dialog).getByRole('list', { name: 'Services to approve' })).toHaveTextContent(
+    'GitHub (not connected)',
+  );
+  expect(connectionClient.check).not.toHaveBeenCalled();
   const approve = screen.getByRole('button', { name: 'Approve' });
   expect(approve).toBeDisabled();
   await userEvent.click(approve);

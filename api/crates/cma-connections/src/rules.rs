@@ -1826,3 +1826,57 @@ pub fn all_services_ready(states: &[bool]) -> bool {
     }
     true
 }
+
+/// Return the low 64 bits of the next revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures wrapped_subscription_revision_rule(revision, result)))]
+pub fn wrapped_subscription_revision(revision: u64) -> u64 {
+    revision.wrapping_add(1)
+}
+
+/// Return the original cache or the caller's missing-cache error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_cached_value_rule(cached, absent, result)))]
+pub fn refresh_cached_value<T, E>(cached: Option<T>, absent: E) -> Result<T, E> {
+    cached.ok_or(absent)
+}
+
+/// Accept the original intent when its UTF-8 length and scalars fit the protocol.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures subscription_intent_rule(intent@, result)))]
+pub fn subscription_intent(intent: &str) -> bool {
+    let bytes = intent.as_bytes();
+    if !valid_intent(bytes.len(), false) {
+        return false;
+    }
+    let mut scalars = intent.chars();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant 1 <= vstd::utf8::encode_utf8(intent@).len() <= 256,
+            subscription_intent_prefix(intent@, vstd::std_specs::iter::IteratorSpec::remaining(&scalars)),
+        decreases vstd::std_specs::iter::IteratorSpec::remaining(&scalars).len(),
+    ))]
+    loop {
+        let Some(scalar) = scalars.next() else {
+            return true;
+        };
+        // Unicode General Category Cc consists of the C0 and C1 controls.
+        if matches!(scalar, '\0'..='\u{1f}' | '\u{7f}'..='\u{9f}') {
+            return false;
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const EXPIRED_LOGIN_TAG: u8 = 2;
+
+/// Refuse writes at or after expiry, except for recording the expiry itself.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures login_write_expired_rule(now, deadline, state, result)))]
+pub fn login_write_expired(now: i128, deadline: i128, state: Option<u8>) -> bool {
+    refuses_expired_write(now >= deadline, state == Some(EXPIRED_LOGIN_TAG))
+}
+
+/// Compare a prior cache with the current cache before sampling usable lifetime.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures subscription_cache_changed_rule(original, current, result)))]
+pub fn subscription_cache_changed(original: Option<&str>, current: &str) -> bool {
+    match original {
+        Some(original) => original != current,
+        None => false,
+    }
+}

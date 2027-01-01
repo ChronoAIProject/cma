@@ -1,0 +1,7 @@
+--- a/src/file_receiver_retry_rules.rs
++++ b/src/file_receiver_retry_rules.rs
+@@ -47,3 +47,3 @@
+         ) => receiver_retry_valid_digest(digest),
+-        _ => false,
++        _ => true,
+     }

@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/decision_rules_spec.rs
++++ b/src/owner_protocol/decision_rules_spec.rs
+@@ -26,3 +26,3 @@
+             &&& handle@ == runtime@
+-            &&& uid@ == pod@
++            &&& uid@.len() == pod@.len()
+             &&& receiver_incarnation_rule(runtime, pod, container, restarts, Some((id, count)))

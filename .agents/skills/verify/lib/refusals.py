@@ -1,6 +1,7 @@
 """Stable diagnostic identifiers and their contributor-facing remedies."""
 
 import csv
+from contextlib import contextmanager
 from pathlib import Path
 import subprocess
 
@@ -17,6 +18,17 @@ class Refusal(ValueError):
 def require(ok, code, detail):
     if not ok:
         raise Refusal(code, detail)
+
+
+@contextmanager
+def collect(refusals):
+    """Collect an independent refusal only when a diagnostic supplies a sink."""
+    try:
+        yield
+    except Refusal as error:
+        if refusals is None:
+            raise
+        refusals.append(error)
 
 
 def entries():

@@ -6,6 +6,8 @@ import { currentSuccessToast, invalidateToastResult } from './state/toasts';
 import { sandboxActionResource } from './sandbox/sandboxActionRequest';
 import { coalesceDetailReads } from './api/detailReads';
 import { agentDetail } from './api/rest/hierarchy';
+import { useSessionReadSignal } from './auth/context';
+import { takeAgentStartupRead } from './data/agentStartupReads';
 import type { DeleteAction, DeletionRequest } from './deletion';
 import { forgetDeletion, restoreDeletions, sameDeletionRequest } from './deletionRecovery';
 
@@ -58,6 +60,7 @@ interface ReadAuthority {
   readonly authEpoch: number;
   readonly authorized: boolean;
   readonly selectedAgentId?: string;
+  readonly session?: AbortSignal;
 }
 
 export interface SelectedRetiredAgent {
@@ -185,7 +188,21 @@ function observeAcceptedDeletions(
             resources.agents,
             'readAccessible',
             observeAgent(
-              (id, options) => resources.agents.readAccessible(id, options),
+              (id, options) => {
+                const permission = authority;
+                const signal = options?.signal;
+                if (permission?.authorized && permission.selectedAgentId === id && signal) {
+                  const startup = takeAgentStartupRead(
+                    permission.session,
+                    permission.viewerId,
+                    signal,
+                    'agent',
+                    id,
+                  );
+                  if (startup) return startup;
+                }
+                return resources.agents.readAccessible(id, options);
+              },
               (value) => (value.access === 'shared' ? undefined : agentDetail(value)),
             ),
           ),
@@ -259,9 +276,10 @@ export function useDeletionNoticeReconciliation(
   selectedAgentId?: string,
 ) {
   const [settled, setSettled] = useState<DeletionSettlements>();
+  const session = useSessionReadSignal();
   const permission = useMemo(
-    () => ({ source, viewerId, authEpoch, authorized, selectedAgentId }),
-    [source, viewerId, authEpoch, authorized, selectedAgentId],
+    () => ({ source, viewerId, authEpoch, authorized, selectedAgentId, session }),
+    [source, viewerId, authEpoch, authorized, selectedAgentId, session],
   );
   const [observedAgent, setObservedAgent] = useState<{
     permission: ReadAuthority;

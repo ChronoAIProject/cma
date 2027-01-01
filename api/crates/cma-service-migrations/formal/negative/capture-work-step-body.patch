@@ -1,0 +1,7 @@
+--- a/src/capture_rules.rs
++++ b/src/capture_rules.rs
+@@ -106,3 +106,3 @@
+ pub fn valid_capture_work_step(field_count: usize, kind: Option<&str>, next_fence: i64) -> bool {
+-    field_count == 1
++    field_count == 2
+         && matches!(kind, Some(kind) if kind == "run_lifecycle_operation")

@@ -1,0 +1,13 @@
+--- a/src/owner_grant_fence.rs
++++ b/src/owner_grant_fence.rs
+@@ -59,9 +59,9 @@
+     owner: &'a str,
+     state: &OwnerGrantObservation<'a>,
+     token: &'a str,
+ ) -> Option<OwnerGrantFence<'a>> {
+-    if state.subject != owner || !owner_grant_credential_matches(&state.credential, token) {
++    if !owner_grant_credential_matches(&state.credential, token) {
+         return None;
+     }
+     Some(OwnerGrantFence {
+         owner,

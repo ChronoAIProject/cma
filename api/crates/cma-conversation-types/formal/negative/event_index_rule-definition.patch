@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_io/interaction_input_spec.rs
++++ b/src/sandbox/agent_io/interaction_input_spec.rs
+@@ -44,3 +44,3 @@
+         Some(index) => earliest_event_index(input, index as int),
+-        None => no_input_events(input),
++        None => true,
+     }

@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { accessRequests } from '../agent/accessRequests';
 import type { SandboxDetail, WorkspaceDetail } from '../api/types';
+import type { AgentAccessRequest } from '../agent/accessRequests';
 import { CmaClientProvider } from '../api/context';
 import { deferred } from '../data/testing/deferred.test-support';
 import type { TreePermissions } from '../shell/Tree';
@@ -42,6 +44,62 @@ function page(
     />,
   );
 }
+
+it('reapproves the exact current tools using the same idempotency key after a lost reply', async () => {
+  const services = ['drive', 'calendar'];
+  const response = {
+    id: 'aar_renewed',
+    agent_id: 'agt_approval',
+    status: 'applying',
+    services,
+    reason: 'Tool approval',
+  } as const satisfies AgentAccessRequest;
+  const replace = vi
+    .spyOn(accessRequests, 'replace')
+    .mockRejectedValueOnce(new TypeError('reply lost'))
+    .mockResolvedValueOnce(response);
+  const list = vi.spyOn(accessRequests, 'list').mockResolvedValue([response]);
+  try {
+    render(
+      <SandboxPage
+        client={agentClient({
+          readSandbox: async () => ({
+            ...sandboxFixture(),
+            owner: 'owner',
+            credentialRenewalRequiresApproval: true,
+            credentialRenewalAgentId: 'agt_approval',
+            credentialRenewalExpiresAt: '2027-01-29T12:00:00Z',
+            nyxidServices: services,
+          }),
+        })}
+        sandboxId="sbx_1"
+        viewerId="owner"
+        revision={0}
+        permissions={permissions}
+        busy={false}
+        onAction={vi.fn()}
+        onNavigate={vi.fn()}
+      />,
+    );
+    const button = await screen.findByRole('button', { name: 'Approve again' });
+    fireEvent.click(button);
+    expect(
+      await screen.findByText('The approval could not be confirmed. Try again.'),
+    ).toBeVisible();
+    fireEvent.click(button);
+    await waitFor(() => expect(replace).toHaveBeenCalledTimes(2));
+    const key = replace.mock.calls[0]?.[3];
+    expect(key).toBeTruthy();
+    expect(replace.mock.calls.map((call) => call.slice(0, 4))).toEqual([
+      ['agt_approval', ['drive', 'calendar'], ['drive', 'calendar'], key],
+      ['agt_approval', ['drive', 'calendar'], ['drive', 'calendar'], key],
+    ]);
+    expect(await screen.findByText('Tool approval is being applied.')).toBeVisible();
+  } finally {
+    replace.mockRestore();
+    list.mockRestore();
+  }
+});
 
 it('uses the same header and scroller while the initial detail is pending', async () => {
   let resolveDetail: (detail: SandboxDetail) => void = () => {};

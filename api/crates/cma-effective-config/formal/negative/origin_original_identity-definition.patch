@@ -1,0 +1,7 @@
+--- a/src/projection_rules_spec.rs
++++ b/src/projection_rules_spec.rs
+@@ -88,3 +88,3 @@
+             && parsed.normalized_len < 256;
+-        accepted == if acceptable { Some(original) } else { None }
++        accepted is None || accepted == if acceptable { Some(original) } else { None }
+     }

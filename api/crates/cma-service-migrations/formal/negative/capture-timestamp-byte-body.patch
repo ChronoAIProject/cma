@@ -1,0 +1,7 @@
+--- a/src/capture_validation.rs
++++ b/src/capture_validation.rs
+@@ -15,3 +15,3 @@
+         13 | 16 => byte == b':',
+-        17 => (b'0'..=b'5').contains(&byte),
++        17 => (b'0'..=b'6').contains(&byte),
+         19 => byte == b'Z',

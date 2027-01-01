@@ -8,8 +8,8 @@ use crate::RuntimeCapabilities;
 use super::SandboxStoreError;
 use crate::sandbox::lifecycle::ActiveOpLease;
 use crate::sandbox::{
-    Agent, AgentLogEntry, AgentOrigin, AgentStatus, AgentWorkState, ConversationState,
-    FirstMessageRecord, Workspace, Worktree, WorktreeStatus,
+    Agent, AgentLogEntry, AgentOrigin, AgentPreferences, AgentStatus, AgentWorkState,
+    ConversationState, FirstMessageRecord, Workspace, Worktree, WorktreeStatus,
 };
 
 #[derive(Debug, Clone)]
@@ -244,6 +244,11 @@ impl AgentAdmission {
             agent_id: Some(self.agent_id.clone()),
             revision: 1,
         };
+        // The fingerprint below keeps the raw request, including any decoration.
+        let (title, preferences) =
+            AgentPreferences::for_creation(self.title.as_deref(), &self.origin, 0).ok_or(
+                SandboxStoreError::InvalidTransaction("invalid initial Agent title"),
+            )?;
         let agent = Agent {
             id: self.agent_id.clone(),
             worktree_id: self.worktree_id.clone(),
@@ -257,7 +262,7 @@ impl AgentAdmission {
             status: AgentStatus::Starting,
             conversation: ConversationState {
                 turn_timeout: None,
-                preferences: Default::default(),
+                preferences,
                 managed_guidance_revision: 0,
                 observations: Default::default(),
                 settings: None,
@@ -271,7 +276,7 @@ impl AgentAdmission {
             },
             work: AgentWorkState::settled(self.event_at.clone()),
             failure: None,
-            title: self.title.clone(),
+            title,
             created_at: self.event_at.clone(),
             updated_at: self.event_at.clone(),
             ready_at: None,

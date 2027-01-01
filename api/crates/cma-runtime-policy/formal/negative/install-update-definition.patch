@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -56,3 +56,4 @@
+     &&& (update is Keep) == (decision == InstallResult::Unchanged)
+-    &&& (update == InstallationUpdate::Replace { snapshot, observed_at, source_age, stale }) == replace
++    &&& ((update == InstallationUpdate::Replace { snapshot, observed_at, source_age, stale }) == replace
++        || (stale && replace && update == InstallationUpdate::Replace { snapshot, observed_at, source_age, stale: false }))
+ }

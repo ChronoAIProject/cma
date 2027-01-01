@@ -1,0 +1,7 @@
+--- a/src/registry_rows_spec.rs
++++ b/src/registry_rows_spec.rs
+@@ -110,3 +110,3 @@
+     match result {
+-        Ok(total) => collected_budget(rows, Some(total)),
++        Ok(total) => total == 0 || collected_budget(rows, Some(total)),
+         Err(EncodeError::RegistryTooLarge) => collected_budget(rows, None)

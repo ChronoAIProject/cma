@@ -1,0 +1,7 @@
+--- a/src/rules/removal_inventory.rs
++++ b/src/rules/removal_inventory.rs
+@@ -71,3 +71,3 @@
+         (InventoryOwner::Organization(owner), Some((field, subject))) => {
+-            field == "org_id" && subject == owner
++            field == "org_id" && subject == subject
+         }

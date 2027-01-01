@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_settings_rules_spec.rs
++++ b/src/hosted/acp_settings_rules_spec.rs
+@@ -59,3 +59,3 @@
+     };
+-    checked == expected
++    refusal is Other || checked == expected
+ }

@@ -1,0 +1,7 @@
+--- a/src/convergence_rules.rs
++++ b/src/convergence_rules.rs
+@@ -80,3 +80,3 @@
+ pub fn convergence_write_confirmed(modified: u64) -> bool {
+-    modified == 1
++    modified > 0
+ }

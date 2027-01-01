@@ -1069,3 +1069,93 @@ instead = ["layer3-adapter", "layer1-public"]
 check = "person"
 text = "Use layer2-core for atomic claim, renewal, and effect publication through the store ports."
 instead = ["layer2-core"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide whether qualified managed key expiry can close retirement custody from two store clock observations."
+items = [
+    "key_expiry",
+    "key_expiry::key_expired_for_retirement",
+    "key_expiry::retirement_expiry_ceiling_ms",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the unique sealed credential Key and match retirement expiry evidence."
+items = [
+    "retirement_expiry_evidence",
+    "retirement_expiry_evidence::AcceptedExpiryIdentity",
+    "retirement_expiry_evidence::ExpiryIssuance",
+    "retirement_expiry_evidence::ExpiryTarget",
+    "retirement_expiry_evidence::ExpiryTarget::Key",
+    "retirement_expiry_evidence::ExpiryTarget::Mint",
+    "retirement_expiry_evidence::RetirementExpiryEvidence",
+    "retirement_expiry_evidence::RetirementExpiryEvidence::Accepted",
+    "retirement_expiry_evidence::RetirementExpiryEvidence::CreatedAt",
+    "retirement_expiry_evidence::RetirementExpiryEvidence::Material",
+    "retirement_expiry_evidence::RetirementExpiryEvidence::Receipt",
+    "retirement_expiry_evidence::SealedExpiryTarget",
+    "retirement_expiry_evidence::covered_expiry_key",
+    "retirement_expiry_evidence::retirement_expiry_evidence_matches",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide which cleaned Agent title and exact owner preference can be stored together at creation."
+items = [
+    "agent_creation_title",
+    "agent_creation_title::creation_title",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate a user-supplied Agent title at creation, rename and record validation."
+items = [
+    "agent_preference_record",
+    "agent_preference_record::valid_title",
+]
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Use only supplied domain values. Membership selection, clock sampling, store access, runtime calls, orchestration, timers, random identifiers, and public protocol projection belong to callers."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Use the shared lifecycle, admission, placement, authorization, capacity, and retention rules from the named consumers."
+crates = ["cma-access", "cma-core-store", "cma-conversation-service", "cma-operation-runner", "cma-ops", "cma-pools", "cma-usage", "layer2-core"]
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Use the retained operation kind and execution phase to qualify a Sandbox startup receiver."
+crates = ["cma-sandbox-ops"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Read recorded lifecycle status for Agent Manager usage metering and report filters."
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Classify lifecycle requests from a supplied snapshot and apply status rules before updating a resource record. Retain the existing typed result at the core boundary."
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Check a cursor or candidate against the worker's supplied placement revision and buckets. The caller supplies and validates membership and retains authority for any resulting work."
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Calculate numbered operation custody from a caller-supplied clock sample and retained lease. The caller validates authority and commits under the store guards."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use layer2-core for aggregate operations and the existing public paths."
+instead = ["layer2-core"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Use layer3-adapter for runtime effects and layer1-public for public protocol projections."
+instead = ["layer3-adapter", "layer1-public"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Use layer2-core for atomic claim, renewal, and effect publication through the store ports."
+instead = ["layer2-core"]

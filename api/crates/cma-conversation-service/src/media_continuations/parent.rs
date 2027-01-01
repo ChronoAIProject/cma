@@ -3,6 +3,7 @@ use super::upload_policy::{media_access_failure, MediaAccessFailure, MediaAccess
 use super::{
     parent_source_is_valid, MediaCaller, MediaContinuations, MediaError as Error, MediaPath,
 };
+use layer2_core::sandbox::agent_io::AdmissionIntegrity as _;
 use layer2_core::{
     resource_access::{
         AccessPurpose, AuthorizedResource, CredentialSource, ResourceCapability, ResourceTarget,

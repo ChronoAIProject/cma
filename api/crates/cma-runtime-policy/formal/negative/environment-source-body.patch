@@ -1,0 +1,7 @@
+--- a/src/authority.rs
++++ b/src/authority.rs
+@@ -132,3 +132,3 @@
+ pub fn environment_source(source: SourceMode) -> bool {
+-    matches!(source, SourceMode::Environment)
++    matches!(source, SourceMode::Platform)
+ }

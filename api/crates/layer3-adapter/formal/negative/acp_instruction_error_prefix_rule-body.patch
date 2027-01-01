@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_settings_rules.rs
++++ b/src/hosted/acp_settings_rules.rs
+@@ -125,3 +125,3 @@
+     match refusal {
+-        InstructionRefusal::Rejected(detail) if instruction_prefix_matches(detail.as_bytes()) => {
++        InstructionRefusal::Rejected(detail) if !instruction_prefix_matches(detail.as_bytes()) => {
+             Some(detail)

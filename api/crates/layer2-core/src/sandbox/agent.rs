@@ -220,7 +220,10 @@ impl Agent {
             || self.conversation.active_turn.is_some()
             || self.conversation.turn_timeout.is_some()
             || self.conversation.settings.is_some()
-            || !self.conversation.preferences.is_empty()
+            || !self
+                .conversation
+                .preferences
+                .valid_at_admission(&self.origin, self.title.as_deref())
             || self.conversation.managed_guidance_revision != 0
             || !self.conversation.observations.is_empty()
             || self.conversation.operation.is_some()

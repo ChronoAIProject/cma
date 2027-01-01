@@ -1,5 +1,6 @@
 //! Immutable inline profiles use the capacity captured at operation admission.
 use super::*;
+use cma_sandbox_ops::agent_lifecycle_profiles::display_name;
 use layer2_core::profiles::EnvironmentVariable;
 
 #[cfg(test)]
@@ -54,7 +55,7 @@ pub(super) async fn create_profiles(
                 .create_agent_for_owner(
                     &caller.subject,
                     &profile_key("agent"),
-                    request.name.clone(),
+                    display_name(&request.name, ""),
                     "Inline Agent Manager configuration".into(),
                     agent,
                 )
@@ -219,18 +220,6 @@ pub(super) fn inline_sandbox_content(
             Vec::new()
         },
     })
-}
-
-pub(super) fn display_name(agent_name: &str, suffix: &str) -> String {
-    // Internal profile names have their own byte limit. Keep already valid
-    // names identical for retained operation replay; the visible Agent title
-    // and the operation-derived profile IDs always keep their original values.
-    let available = layer2_core::profiles::MAX_PROFILE_NAME_BYTES - suffix.len();
-    let mut end = agent_name.len().min(available);
-    while !agent_name.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}{suffix}", &agent_name[..end])
 }
 
 #[cfg(test)]

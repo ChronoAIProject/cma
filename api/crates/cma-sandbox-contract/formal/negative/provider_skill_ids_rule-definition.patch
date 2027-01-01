@@ -1,0 +1,7 @@
+--- a/src/provider_selection_spec.rs
++++ b/src/provider_selection_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn provider_skill_ids_rule(names: [&str; 2]) -> bool {
+-    names[0] == "nyxid" && names[1] == "ornn-agent-manual-cli"
++    names[0] == "ornn-agent-manual-cli" && names[1] == "nyxid"
+ }

@@ -13,7 +13,10 @@ use sha2::{Digest, Sha256};
 
 pub mod atomic_lifecycle;
 mod authority_rules;
+mod capture_rules;
+mod capture_validation;
 mod claim_order;
+mod convergence_rules;
 mod effect_outcome;
 mod effects;
 mod ledger;
@@ -38,6 +41,12 @@ pub use schema::{
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("authority_rules_spec.rs");
+#[cfg(verus_keep_ghost)]
+include!("capture_rules_exports_spec.rs");
+#[cfg(verus_keep_ghost)]
+include!("capture_validation_exports_spec.rs");
+#[cfg(verus_keep_ghost)]
+include!("convergence_rules_exports_spec.rs");
 #[cfg(verus_keep_ghost)]
 include!("claim_order_spec.rs");
 #[cfg(verus_keep_ghost)]

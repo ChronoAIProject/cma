@@ -1,0 +1,6 @@
+--- a/src/snapshot_spec.rs
++++ b/src/snapshot_spec.rs
+@@ -9,3 +9,2 @@
+ ) -> bool {
+-    &&& version.epoch == epoch
+     &&& version.revision == revision

@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -8,4 +8,3 @@
+ pub open spec fn failure_wire_tag(failure: isize, tag: &'static str) -> bool {
+-    (tag@ == "deny_new_when_stale"@) == (failure == 1)
+-        && (tag@ == "hold_last_valid"@) == (failure != 1)
++    (tag@ == "hold_last_valid"@) == (failure != 1)
+ }

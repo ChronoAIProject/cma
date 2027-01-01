@@ -234,3 +234,211 @@ async fn task_titles_queued_task_retains_a_bounded_preview_without_waiting_for_r
         "prompt_preview"
     );
 }
+
+#[tokio::test]
+async fn create_and_rename_preserve_64_unicode_scalars_on_read() {
+    for (initial, replacement) in [("测", "🦀"), ("🦀", "测")] {
+        let fixture = fixture().await;
+        let path = format!("/api/v1/workspaces/{}/agents", fixture.workspace_id);
+        let title = initial.repeat(64);
+        let (status, created) = json_response(
+            &fixture.router,
+            request(
+                Method::POST,
+                &path,
+                OWNER,
+                Some("create-unicode"),
+                Some(json!({"agent_profile":{"id":"agp_route","revision":1},"title":title})),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{created}");
+        let id = AgentId(created["id"].as_str().unwrap().into());
+        let detail = format!("/api/v1/agents/{id}");
+        assert_eq!(created["title"], title);
+        assert_eq!(read_title(&fixture, &detail).await["title"], title);
+
+        // Rename requires a live runtime generation on the created Agent.
+        let mut agent = fixture.store.get_agent(&id).await.unwrap().unwrap();
+        let revision = agent.revision;
+        agent.conversation.conversation_id = Some("unicode-conversation".into());
+        agent.conversation.runtime_generation = Some(1);
+        agent
+            .transition(AgentStatus::Ready, layer2_core::now_rfc3339(), None)
+            .unwrap();
+        fixture.store.save_agent(revision, agent).await.unwrap();
+        let name = replacement.repeat(64);
+        let preferences = format!("{detail}/preferences");
+        let (status, updated) = json_response(
+            &fixture.router,
+            request(
+                Method::PATCH,
+                &preferences,
+                OWNER,
+                Some("rename-unicode"),
+                Some(json!({"expected_revision":0,"title":format!("  {name}\u{3000}")})),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{updated}");
+        assert_eq!(updated["title"], name);
+        assert_eq!(read_title(&fixture, &preferences).await["title"], name);
+        let detail = read_title(&fixture, &detail).await;
+        assert_eq!(detail["title"], title);
+        assert_eq!(detail["owner_title"], name);
+    }
+}
+
+#[tokio::test]
+async fn invalid_names_share_the_detail_and_keep_each_routes_problem_code_and_type() {
+    let fixture = fixture().await;
+    let agent = seeded_agent("agt_invalid_title", AgentStatus::Ready, 2, None);
+    insert_agent(&fixture.store, agent, vec![]).await;
+    let workspace = format!("/api/v1/workspaces/{}/agents", fixture.workspace_id);
+    let preferences = "/api/v1/agents/agt_invalid_title/preferences";
+    let lifecycle = crate::rest::AgentLifecycleProvisioningError::Invalid(
+        layer2_core::INVALID_AGENT_NAME.into(),
+    )
+    .into_response();
+    assert_eq!(lifecycle.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let bytes = to_bytes(lifecycle.into_body(), usize::MAX).await.unwrap();
+    let lifecycle: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(lifecycle["code"], "invalid_request");
+    assert_eq!(
+        lifecycle["type"],
+        format!(
+            "{}/agent-manager-invalid-request",
+            crate::rest::PROBLEM_BASE
+        )
+    );
+    assert_eq!(lifecycle["detail"], layer2_core::INVALID_AGENT_NAME);
+
+    let expected = crate::rest::problem_document(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "invalid-agent-request",
+        layer2_core::INVALID_AGENT_NAME,
+        "invalid_agent_request",
+    );
+
+    for (index, title) in [
+        "测".repeat(65),
+        "🦀".repeat(65),
+        "".into(),
+        "   ".into(),
+        "a\nb".into(),
+        "a\u{85}b".into(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let create = request(
+            Method::POST,
+            &workspace,
+            OWNER,
+            Some(&format!("invalid-create-{index}")),
+            Some(json!({"agent_profile":{"id":"agp_route","revision":1},"title":title})),
+        );
+        let rename = request(
+            Method::PATCH,
+            preferences,
+            OWNER,
+            Some(&format!("invalid-rename-{index}")),
+            Some(json!({"expected_revision":0,"title":title})),
+        );
+        for call in [create, rename] {
+            let (status, problem) = json_response(&fixture.router, call).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
+            assert_eq!(problem, expected, "{title:?}");
+        }
+    }
+    for (index, title) in [" leading", "trailing "].into_iter().enumerate() {
+        let create = request(
+            Method::POST,
+            &workspace,
+            OWNER,
+            Some(&format!("padded-create-{index}")),
+            Some(json!({"agent_profile":{"id":"agp_route","revision":1},"title":title})),
+        );
+        let (status, problem) = json_response(&fixture.router, create).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(problem, expected);
+    }
+    assert_eq!(read_title(&fixture, preferences).await["revision"], 0);
+}
+
+#[tokio::test]
+async fn decoration_survives_workspace_creation_replay_and_two_preference_updates() {
+    let fixture = fixture().await;
+    let path = format!("/api/v1/workspaces/{}/agents", fixture.workspace_id);
+    let create = |title: &str| {
+        request(
+            Method::POST,
+            &path,
+            OWNER,
+            Some("workspace-name"),
+            Some(json!({"agent_profile":{"id":"agp_route","revision":1},"title":title})),
+        )
+    };
+    let (status, problem) = json_response(&fixture.router, create("★")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
+    assert_eq!(
+        problem,
+        crate::rest::problem_document(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid-agent-request",
+            "The Agent name is empty after removing decorative symbols and formatting. Include some text.",
+            "invalid_agent_request",
+        )
+    );
+
+    // The failed input must leave this key free for the first real command.
+    let original = "【测试】";
+    let (status, created) = json_response(&fixture.router, create(original)).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["title"], "测试");
+    assert_eq!(created["owner_title"], original);
+    let replay = json_response(&fixture.router, create(original)).await;
+    assert_eq!(replay, (status, created.clone()));
+    let id = AgentId(created["id"].as_str().unwrap().into());
+    let path = format!("/api/v1/agents/{id}");
+    let preferences = format!("{path}/preferences");
+    let initial = read_title(&fixture, &preferences).await;
+    assert_eq!(initial["title"], original);
+    assert_eq!(initial["revision"], 0);
+
+    let mut agent = fixture.store.get_agent(&id).await.unwrap().unwrap();
+    let revision = agent.revision;
+    agent.conversation.conversation_id = Some("decorated-conversation".into());
+    agent.conversation.runtime_generation = Some(1);
+    agent
+        .transition(AgentStatus::Ready, layer2_core::now_rfc3339(), None)
+        .unwrap();
+    fixture.store.save_agent(revision, agent).await.unwrap();
+    for (expected, title, key) in [(0, "Another name", "rename"), (1, original, "rename-back")] {
+        let (status, updated) = json_response(
+            &fixture.router,
+            request(
+                Method::PATCH,
+                &preferences,
+                OWNER,
+                Some(key),
+                Some(json!({"expected_revision":expected,"title":title})),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{updated}");
+        assert_eq!(updated["revision"], expected + 1);
+        assert_eq!(updated["title"], title);
+        // Replaying creation returns its immutable response without overwriting this rename.
+        assert_eq!(
+            json_response(&fixture.router, create(original)).await,
+            (StatusCode::CREATED, created.clone())
+        );
+        let read = read_title(&fixture, &preferences).await;
+        assert_eq!(read["revision"], expected + 1);
+        assert_eq!(read["title"], title);
+        let detail = read_title(&fixture, &path).await;
+        assert_eq!(detail["owner_title"], title);
+        assert_eq!(detail["title"], "测试");
+    }
+}

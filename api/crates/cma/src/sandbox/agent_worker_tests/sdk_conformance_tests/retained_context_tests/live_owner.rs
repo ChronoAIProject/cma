@@ -164,6 +164,8 @@ async fn live_owner_context_recovery(target_only: bool) {
                 native: native.clone(),
                 transient: false,
                 revoke_on_receipt: None,
+                choice_restore: RetainedChoiceRestore::NotAttempted,
+                reload_refused: false,
                 store: store.clone(),
                 registry: registry.clone(),
                 target: target.clone(),

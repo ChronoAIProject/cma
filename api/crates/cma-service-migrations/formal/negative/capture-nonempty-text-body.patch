@@ -1,0 +1,7 @@
+--- a/src/capture_validation.rs
++++ b/src/capture_validation.rs
+@@ -43,3 +43,3 @@
+ pub fn capture_nonempty_text(text: Option<&str>) -> bool {
+-    matches!(text, Some(value) if !value.is_empty())
++    matches!(text, Some(value) if value.is_empty())
+ }

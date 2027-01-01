@@ -3,9 +3,10 @@
 //! how requests stand is read from the records the owner's answer changes.
 use super::*;
 use crate::store::{
-    agent_access_requests::{tests::approved_fixture, AgentAccessNotificationIntent},
+    agent_access_requests::{document, tests::approved_fixture, AgentAccessNotificationIntent},
     guild_runs::MongoGuildRunStore,
 };
+use cma_core_store::agent_access_requests::{digest, request_id};
 use cma_trigger::guild_shares::{
     launch::{GuildLaunchUseId, GuildLaunchUseState},
     work::{GuildRunOpening, GuildRunStore as _},
@@ -53,8 +54,20 @@ async fn a_wait_is_written_once_and_one_replica_looks_at_it_at_a_time() {
     assert_eq!(one.claim().await, Ok(None));
     let mut other = work("run_1");
     other.requests = vec!["aar_9".into()];
-    one.open(&work("run_1")).await.unwrap();
-    two.open(&other).await.unwrap();
+    let until = seconds(DateTime::now()).unwrap() + 500_000;
+    one.open(&work("run_1"), until).await.unwrap();
+    two.open(&other, until + 9).await.unwrap();
+
+    // Read by the attempt that ended with it, and only for its share.
+    let share = GuildShareId("gsh_a".into());
+    let runs = ["run_0".to_owned(), "run_1".to_owned()];
+    let read = two.of(&share, &runs).await.unwrap().unwrap();
+    assert_eq!((&read.work, read.claim), (&work("run_1"), 1));
+    assert!(read.until == until && read.now.abs_diff(until - 500_000) < 30);
+    assert_eq!(two.of(&share, &runs[..1]).await, Ok(None));
+    assert_eq!(two.of(&share, &[]).await, Ok(None));
+    let stranger = GuildShareId("gsh_b".into());
+    assert_eq!(two.of(&stranger, &runs).await, Ok(None));
 
     let (first, second) = tokio::join!(one.claim(), two.claim());
     let claimed = [first.unwrap(), second.unwrap()];
@@ -65,7 +78,7 @@ async fn a_wait_is_written_once_and_one_replica_looks_at_it_at_a_time() {
         (&held.work, held.claim, held.refusals),
         (&work("run_1"), 2, 0)
     );
-    assert!(held.until.abs_diff(held.now + ACCESS_WAIT_SECONDS) < 30);
+    assert!(held.until == until && held.now.abs_diff(until - 500_000) < 30);
     // Held work goes at its `expire_at`. A wait never goes by itself.
     let rows = database.collection::<Document>(COLLECTION);
     let row = rows.find_one(doc! {"_id":id("run_1")}).await.unwrap();
@@ -101,7 +114,7 @@ async fn due_gone(database: &Database) {
 async fn a_wait_leaves_its_share_free_and_neither_store_reads_the_other() {
     let (database, waits) = migrated().await;
     let runs = MongoGuildRunStore::handles(&database);
-    waits.open(&work("run_1")).await.unwrap();
+    waits.open(&work("run_1"), 2_000_000_000).await.unwrap();
     assert_eq!(runs.claim().await, Ok(None));
     let next = GuildRunOpening {
         share_id: GuildShareId("gsh_a".into()),
@@ -128,7 +141,7 @@ async fn a_wait_leaves_its_share_free_and_neither_store_reads_the_other() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable MongoDB replica set"]
 async fn a_process_from_before_waits_only_delays_one() {
     let (database, waits) = migrated().await;
-    waits.open(&work("run_1")).await.unwrap();
+    waits.open(&work("run_1"), 2_000_000_000).await.unwrap();
     let rows = database.collection::<Document>(COLLECTION);
     let row = || async { rows.find_one(doc! {}).await.unwrap().unwrap() };
     let written = row().await;
@@ -203,34 +216,47 @@ async fn an_open_request_is_found_behind_any_number_of_newer_ones() {
         layer2_core::rfc3339_at(std::time::UNIX_EPOCH + since)
     };
     used.settled_at = Some(later(100));
-    let rows = &store.agent_access_requests;
-    let row = rows
-        .find_one(doc! {"_id":&first.id})
+    let proposal = AgentAccessProposal {
+        retry_of: None,
+        request_key: "denied".into(),
+        services: vec!["calendar".into()],
+        reason: "Read the calendar".into(),
+    };
+    let requester = first.requester.clone();
+    let denied = store.request_agent_access(requester.clone(), proposal);
+    let denied = denied.await.unwrap();
+    let denied = store
+        .deny_agent_access(&requester.owner, &requester.agent_id, &denied.id, "deny")
         .await
-        .unwrap()
         .unwrap();
     // Replacements the owner made for the Agent, and denied requests of
     // the same turn, one of them in the same second and with a lower id.
+    // An id comes from the key, and a record with another id is not read.
     let copies = (0..140_u64).map(|at| {
-        let mut row = row.clone();
-        let id = if at == 0 {
-            "aar_0".to_owned()
-        } else {
-            format!("{}_{at}", first.id)
-        };
-        row.insert("_id", &id);
-        let record = row.get_document_mut("record").unwrap();
-        record.insert("id", &id);
-        record.insert("created_at", later(at / 2));
-        match at % 2 {
-            0 => record.insert("phase", "denied"),
-            _ => record.insert("scope_mode", doc! {"type":"replace","expected_services":[]}),
-        };
-        row
+        let mut copy = denied.clone();
+        if at % 2 == 1 {
+            copy = first.clone();
+            // A worker still holds the first one, under the id of that one.
+            copy.lease = None;
+            copy.scope_mode = AgentAccessScopeMode::Replace {
+                expected_services: Vec::new(),
+            };
+        }
+        let mut keys = (0_u64..).map(|n| format!("copy_{at}_{n}")).map(|key| {
+            let id = request_id(&requester, &key).unwrap();
+            (key, id)
+        });
+        let (key, id) = keys.find(|(_, id)| at != 0 || *id < first.id).unwrap();
+        copy.proposal.request_key = key;
+        copy.id = id;
+        copy.body_sha256 = digest(&copy.proposal).unwrap();
+        copy.created_at = later(at / 2);
+        document(&copy).unwrap()
     });
+    let rows = &store.agent_access_requests;
     rows.insert_many(copies).await.unwrap();
     let asked = store.asked(&used).await.unwrap();
-    assert_eq!(asked.len(), 71);
+    assert_eq!(asked.len(), 72);
     let open: Vec<_> = asked.iter().filter(|one| one.open()).collect();
     assert_eq!(open.len(), 1);
     assert_eq!(open[0].id, first.id);
@@ -273,7 +299,20 @@ async fn a_turn_answers_for_the_requests_it_made_and_a_share_for_its_own_agent()
     let stands = store.standing(&share.share_id, &ids).await.unwrap();
     assert_eq!(stands.len(), 1);
     assert_eq!(stands[0].standing, GuildAccessStanding::Denied);
+    let made = layer2_core::seconds_from_rfc3339(&second.created_at);
+    assert_eq!(Some(stands[0].asked_at), made);
     assert!(!stands[0].told);
+
+    // A turn at work has no end yet and answers for what it made so far.
+    let mut working = used.clone();
+    working.settled_at = None;
+    let made = store.asked(&working).await.unwrap();
+    assert_eq!(made.len(), 2);
+    assert!(made.iter().any(|one| one.id == first.id && one.open()));
+    working.admitted_at = "2099-01-01T00:00:00Z".into();
+    assert!(store.asked(&working).await.unwrap().is_empty());
+    working.turn_sequence = None;
+    assert!(store.asked(&working).await.unwrap().is_empty());
 
     // Nothing of another turn's time, another owner's, or another Agent's.
     let mut before = used.clone();
@@ -315,23 +354,23 @@ async fn a_turn_answers_for_the_requests_it_made_and_a_share_for_its_own_agent()
     };
     assert_eq!(made_by(&record, turn, within), Some(false));
     record.phase = AgentAccessPhase::Succeeded;
-    assert!(!standing(record.clone(), Some(turn)).told);
+    assert!(!standing(record.clone(), Some(turn)).unwrap().told);
     record.progress.notification_intent = Some(AgentAccessNotificationIntent {
         attempt: 0,
         agent_revision: 1,
         target_turn: Some(turn),
         previous_commands: Vec::new(),
     });
-    assert!(standing(record.clone(), Some(turn)).told);
-    assert!(!standing(record.clone(), Some(turn + 1)).told);
+    assert!(standing(record.clone(), Some(turn)).unwrap().told);
+    assert!(!standing(record.clone(), Some(turn + 1)).unwrap().told);
     record.phase = AgentAccessPhase::Failed;
-    let failed = standing(record.clone(), Some(turn));
+    let failed = standing(record.clone(), Some(turn)).unwrap();
     assert_eq!(
         (failed.standing, failed.told),
         (GuildAccessStanding::Failed, false)
     );
     record.decision = None;
-    let expired = standing(record, Some(turn));
+    let expired = standing(record, Some(turn)).unwrap();
     assert_eq!(expired.standing, GuildAccessStanding::Expired);
     client.database(&name).drop().await.unwrap();
 }

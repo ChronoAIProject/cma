@@ -1,0 +1,7 @@
+--- a/src/auth_rules_spec.rs
++++ b/src/auth_rules_spec.rs
+@@ -56,3 +56,3 @@
+ pub open spec fn login_segment_start_rule(text: Seq<u8>, segment: Seq<u8>, start: int, result: bool) -> bool {
+-    result <==> 0 <= start && start + segment.len() <= text.len() && segment_at(text, segment, start)
++    result ==> 0 <= start && start + segment.len() <= text.len() && segment_at(text, segment, start)
+ }

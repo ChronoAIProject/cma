@@ -1,0 +1,7 @@
+--- a/src/receiver_renewal.rs
++++ b/src/receiver_renewal.rs
+@@ -22,3 +22,3 @@
+         SandboxReceiverLease::Standard => Some(false),
+-        SandboxReceiverLease::Startup if startup_eligible && remaining_ms >= startup_floor_ms => {
++        SandboxReceiverLease::Startup if startup_eligible && remaining_ms > startup_floor_ms => {
+             Some(true)

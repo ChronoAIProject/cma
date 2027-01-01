@@ -4,7 +4,10 @@ use crate::agent_operation_service::{AgentMessageOutcome, AgentOperationReceipt,
 use crate::operation_admission::rules::{
     command_evidence, control_dispatch_result, message_route, CommandEvidence, MessageRoute,
 };
-use layer2_core::sandbox::agent_io::{AdmittedAgentCommand, AgentCommand, AgentInput, AgentInputOrder};
+use layer2_core::sandbox::agent_io::{
+    agent_input_into_text, AdmittedAgentCommand, AgentCommand, AgentCommandPolicy, AgentInput,
+    AgentInputOrder,
+};
 use layer2_core::sandbox::{AgentApprovalDecision, AgentOperationError};
 use layer2_core::{AgentId, Caller};
 
@@ -50,7 +53,7 @@ impl AgentOperationService {
                     self.command_claim.as_ref(),
                 )
                 .map_err(|detail| AgentOperationError::InvalidRequest(detail.into()))?;
-                let text = input.into_text()?;
+                let text = agent_input_into_text(input)?;
                 match message_route(order) {
                     MessageRoute::Refuse(detail) => Err(AgentOperationError::InvalidRequest(detail.into())),
                     MessageRoute::Submit => {
@@ -71,7 +74,7 @@ impl AgentOperationService {
                 }
             }
             AgentCommand::Steer { input } => self
-                .execute_steer(caller, id, input.into_text()?)
+                .execute_steer(caller, id, agent_input_into_text(input)?)
                 .await
                 .map(AgentMessageOutcome::Dispatched),
             AgentCommand::Interrupt => self

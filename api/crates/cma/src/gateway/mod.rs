@@ -115,6 +115,29 @@ async fn bounded_effect<T>(
         .map_err(|_| BotError::Unavailable)?
 }
 impl GatewayBots {
+    async fn confirm_removal(
+        &self,
+        bot: &Bot,
+        outcome: BotRemovalOutcome,
+        remaining_route_keys: Option<&[String]>,
+    ) -> BotRemovalOutcome {
+        let BotRemovalOutcome::Pending(target) = outcome else {
+            return outcome;
+        };
+        let confirmed = bounded(async {
+            let token = self.auth.bot_authority_token(bot).await?;
+            self.nyxid
+                .confirm_removal(token.expose(), bot, &target, remaining_route_keys)
+                .await
+        })
+        .await;
+        if matches!(confirmed, Ok(true)) {
+            BotRemovalOutcome::Complete
+        } else {
+            BotRemovalOutcome::Pending(target)
+        }
+    }
+
     /// The person's connection and channel records in the Event Gateway in
     /// any state, from its complete owner census under the owner's grant.
     pub(crate) async fn owner_record_census(
@@ -241,15 +264,34 @@ impl BotExternal for GatewayBots {
         })
         .await
     }
-    async fn revoke(&self, bot: &Bot, id: &str) -> Result<(), BotError> {
+    async fn revoke(&self, bot: &Bot, id: &str) -> Result<BotRemovalOutcome, BotError> {
         let admission = EffectAdmission::from_bot(bot)?;
-        bounded_effect(bot, async {
+        let outcome = bounded_effect(bot, async {
             let token = self.auth.bot_authority_token(bot).await?;
             self.nyxid
                 .revoke_key(token.expose(), bot, id, admission.as_ref())
                 .await
         })
-        .await
+        .await?;
+        Ok(self.confirm_removal(bot, outcome, None).await)
+    }
+    async fn retry_removal(
+        &self,
+        bot: &Bot,
+        target: &BotRemoval,
+    ) -> Result<BotRemovalOutcome, BotError> {
+        let admission = EffectAdmission::from_bot(bot)?;
+        let token = match bounded(self.auth.bot_authority_token(bot)).await {
+            Ok(token) => token,
+            Err(_) => return Ok(BotRemovalOutcome::Pending(target.clone())),
+        };
+        // Reads have their own request limits. The admission fence is checked
+        // immediately before the DELETE, which has its own request timeout.
+        let outcome = self
+            .nyxid
+            .retry_removal(token.expose(), bot, target, admission.as_ref())
+            .await?;
+        Ok(self.confirm_removal(bot, outcome, None).await)
     }
     async fn create_channel(
         &self,
@@ -394,15 +436,20 @@ impl BotExternal for GatewayBots {
         })
         .await
     }
-    async fn delete_routes(&self, bot: &Bot, key_ids: &[String]) -> Result<(), BotError> {
+    async fn delete_routes(
+        &self,
+        bot: &Bot,
+        key_ids: &[String],
+    ) -> Result<BotRemovalOutcome, BotError> {
         let admission = EffectAdmission::from_bot(bot)?;
-        bounded_effect(bot, async {
+        let outcome = bounded_effect(bot, async {
             let token = self.auth.bot_authority_token(bot).await?;
             self.nyxid
                 .delete_routes(token.expose(), bot, key_ids, admission.as_ref())
                 .await
         })
-        .await
+        .await?;
+        Ok(self.confirm_removal(bot, outcome, Some(key_ids)).await)
     }
     async fn test(&self, bot: &Bot) -> Result<BotTestResult, BotError> {
         bounded(async {

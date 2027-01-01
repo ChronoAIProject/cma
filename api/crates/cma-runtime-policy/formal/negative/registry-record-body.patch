@@ -1,0 +1,7 @@
+--- a/src/digest.rs
++++ b/src/digest.rs
+@@ -39,3 +39,3 @@
+     sink.append(&[9]);
+-    sink.append(failure_tag(row.failure).as_bytes());
++    sink.append(scope_tag(row.owner).as_bytes());
+     sink.append(&[10]);

@@ -1,0 +1,6 @@
+--- a/src/hosted/acp_handshake_rules.rs
++++ b/src/hosted/acp_handshake_rules.rs
+@@ -93,3 +93,2 @@
+         && error.code == Some(INTERNAL_ERROR)
+-        && error.data_fields == Some(1)
+         && match (error.message, error.details) {

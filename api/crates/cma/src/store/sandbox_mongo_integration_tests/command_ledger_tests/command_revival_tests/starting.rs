@@ -1,3 +1,4 @@
+use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use super::*;
 use crate::store::agent_commands::binding::REVIVE_TRIGGER_COMMAND;
 use layer2_core::sandbox::store::{

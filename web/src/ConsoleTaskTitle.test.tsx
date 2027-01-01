@@ -139,6 +139,7 @@ it('keeps the owner rename after a late provider title in navigation, header, br
   const messages = [...document.querySelectorAll('article.message')];
   fireEvent.click(screen.getByRole('button', { name: 'More Agent actions' }));
   fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
+  await act(() => vi.dynamicImportSettled());
   await act(() => vi.advanceTimersByTimeAsync(0));
   fireEvent.change(screen.getByRole('textbox', { name: 'Agent name' }), {
     target: { value: '工具选型' },

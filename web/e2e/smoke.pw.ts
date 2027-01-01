@@ -38,7 +38,9 @@ test('SMOKE anonymous console stays at the passive sign-in gate', async ({ page 
   const blocked: string[] = [];
   await readOnlyGuard(page.context(), blocked);
   await page.goto(`${config.baseURL}/`);
-  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+  const getStarted = page.getByRole('button', { name: 'Get Started', exact: true });
+  await expect(getStarted).toBeVisible();
+  await expect(getStarted).toBeEnabled();
   await assertPageSafe(page, config.baseURL, []);
   expect(blocked).toEqual([]);
 });

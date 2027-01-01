@@ -1,0 +1,7 @@
+--- a/src/auth/owner_renewal_rules_spec.rs
++++ b/src/auth/owner_renewal_rules_spec.rs
+@@ -120,3 +120,3 @@
+ ) -> bool {
+-    keep == ((current.is_some() && current.unwrap()@ == id@)
++    keep ==> ((current.is_some() && current.unwrap()@ == id@)
+         || (exists |i: int| 0 <= i < pending.len() && (#[trigger] pending[i])@ == id@))

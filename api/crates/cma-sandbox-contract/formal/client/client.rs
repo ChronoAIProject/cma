@@ -9,6 +9,19 @@ use cma_sandbox_contract::sandbox_metrics::{
 use vstd::prelude::*;
 
 include!("contract_access_client.rs");
+mod authority_client;
+mod authority_evidence_client;
+mod ownership_counter_client;
+mod custody_client;
+mod deliverable_output_client;
+mod file_read_diagnostics_client;
+mod file_receiver_retry_client;
+mod provider_selection_client;
+mod runtime_request_audit_client;
+mod settlement_client;
+mod tool_diff_client;
+mod warm_pool_qualification_client;
+mod workspace_prepare_observation_client;
 
 verus! {
 

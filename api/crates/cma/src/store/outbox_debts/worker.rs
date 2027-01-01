@@ -14,6 +14,7 @@ use mongodb::options::ReturnDocument;
 
 mod candidate;
 mod custody;
+mod expiry;
 mod refill_recovery;
 // The operator resume writer has no Wave 2 production surface yet.
 #[cfg(test)]

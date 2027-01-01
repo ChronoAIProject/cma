@@ -1,0 +1,68 @@
+use layer3_adapter::rules::{
+    attach_settings, confirmed_mode, loaded_for_settings, missing_mode_session, mode_recovery,
+    mode_repair_inputs, CurrentOpen, Greeting, ModeConfirmation, ModeError, SessionAttachment,
+};
+use vstd::prelude::*;
+
+verus! {
+
+fn pinned_context_never_runs_settings_early<Hello>(hello: Hello) {
+    let fresh = attach_settings(false, &Greeting::Fresh(hello), Some(3));
+    let pinned = attach_settings(true, &Greeting::<Hello>::Existing, Some(3));
+    let replay = attach_settings(false, &Greeting::<Hello>::Existing, Some(3));
+    let ordinary = attach_settings(false, &Greeting::<Hello>::Existing, None);
+    assert((pinned is DeferPermission) && (replay is ReplayContext) && (fresh is Restore) && (ordinary is Restore)); // checks attachment_settings_rule with pinned_context_never_runs_settings_early in closed_context_reconnect_loads_same_conversation_before_settings_and_unlocks_input
+}
+
+fn only_loaded_or_reloaded_session_gets_choices() {
+    let fresh = loaded_for_settings(SessionAttachment::FreshLoad, false);
+    let new = loaded_for_settings(SessionAttachment::FreshNew, false);
+    let prepared = loaded_for_settings(SessionAttachment::PreparedRebind, false);
+    let live = loaded_for_settings(SessionAttachment::LiveRejoin, false);
+    let recovered = loaded_for_settings(SessionAttachment::LiveRejoin, true);
+    assert(fresh && !new && prepared && !live && recovered); // checks attachment_loaded_rule with only_loaded_or_reloaded_session_gets_choices in restart_retries_the_same_confirmed_mode_after_exact_session_absence
+}
+
+fn repair_requires_the_actual_error_and_protocol() {
+    let allowed = mode_repair_inputs(Some(9u8), Some(&7u8));
+    let no_protocol = mode_repair_inputs(None::<u8>, Some(&7u8));
+    let no_error = mode_repair_inputs(Some(9u8), None::<&u8>);
+    assert(allowed == Some((9u8, &7u8)) && no_protocol.is_none() && no_error.is_none()); // checks mode_repair_inputs_rule with repair_requires_the_actual_error_and_protocol in interrupted_initialize_restores_only_the_exact_missing_idle_session_once
+}
+
+fn only_exact_missing_session_error_allows_recovery(
+    expected: &str, other: &str,
+)
+    requires expected@ != other@,
+{
+    let correct = missing_mode_session(ModeError {
+        error_fields: Some(3), code: Some(-32603), message: Some("Internal error"),
+        data_fields: Some(1), details: Some(expected),
+    }, expected);
+    let wrong_session = missing_mode_session(ModeError {
+        error_fields: Some(3), code: Some(-32603), message: Some("Internal error"),
+        data_fields: Some(1), details: Some(other),
+    }, expected);
+    let extra_field = missing_mode_session(ModeError {
+        error_fields: Some(3), code: Some(-32603), message: Some("Internal error"),
+        data_fields: Some(2), details: Some(expected),
+    }, expected);
+    assert(correct && !wrong_session && !extra_field); // checks missing_mode_session_rule with only_exact_missing_session_error_allows_recovery in interrupted_initialize_restores_only_the_exact_missing_idle_session_once
+}
+
+fn only_empty_open_allows_the_reload() {
+    let empty = mode_recovery(&CurrentOpen::Empty);
+    let in_flight = mode_recovery(&CurrentOpen::InFlight);
+    let unproven = mode_recovery(&CurrentOpen::Unproven);
+    let legacy = mode_recovery(&CurrentOpen::Legacy);
+    assert((empty is AfterReload) && (in_flight is InitialReply) && (unproven is InitialReply) && (legacy is InitialReply)); // checks mode_recovery_rule with only_empty_open_allows_the_reload in interrupted_initialize_restores_only_the_exact_missing_idle_session_once
+}
+
+fn only_acknowledged_reload_reports_loaded() {
+    let initial = confirmed_mode::<u8>(ModeConfirmation::InitialReply, Ok(()));
+    let reloaded = confirmed_mode::<u8>(ModeConfirmation::AfterReload, Ok(()));
+    let refusal = confirmed_mode(ModeConfirmation::AfterReload, Err(7u8));
+    assert(initial == Ok(false) && reloaded == Ok(true) && refusal == Err(7u8)); // checks mode_confirmation_rule with only_acknowledged_reload_reports_loaded in restart_retries_the_same_confirmed_mode_after_exact_session_absence
+}
+
+}

@@ -1,0 +1,7 @@
+--- a/src/store/work_schema/credential_maintenance/renewal/wake_revision_rules_spec.rs
++++ b/src/store/work_schema/credential_maintenance/renewal/wake_revision_rules_spec.rs
+@@ -3,3 +3,3 @@
+     match field {
+-        WakeRevisionField::Missing => revision == Some(0),
++        WakeRevisionField::Missing => revision is Some,
+         WakeRevisionField::Signed(value) =>

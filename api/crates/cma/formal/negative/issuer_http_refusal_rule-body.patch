@@ -1,0 +1,7 @@
+--- a/src/sandbox/credential/maintenance_rules.rs
++++ b/src/sandbox/credential/maintenance_rules.rs
+@@ -18,3 +18,3 @@
+     // See RFC 9110 §§15.5.2, 15.5.4 and 15.6 for 401, 403 and 5xx, and RFC 6585 §4 for 429.
+-    if maintenance_revoke && matches!(status, 401 | 403) {
++    if maintenance_revoke && matches!(status, 401 | 404) {
+         IssuerRefusal::ApprovalRequired

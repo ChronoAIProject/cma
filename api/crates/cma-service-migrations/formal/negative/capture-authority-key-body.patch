@@ -1,0 +1,7 @@
+--- a/src/capture_validation.rs
++++ b/src/capture_validation.rs
+@@ -245,3 +245,3 @@
+         || key == "writer_resume_generation"
+-        || key == "writer_resume_token"
++        || key == "checkpoint_epoch"
+ }

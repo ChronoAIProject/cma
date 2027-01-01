@@ -5,7 +5,7 @@ use crate::owner_protocol::{
     current_authority, OwnerAcknowledgement, OwnerChallenge, OwnerConfirmation,
     OwnershipExchangeFailure, OwnershipFailure, OwnershipFailureReason as Reason,
     OwnershipPhase as Phase, ReceiverCleanup, ReceiverSettlementFailure, TransportAuthority,
-    TransportOwner, OWNER_PROTOCOL_VERSION, RECEIVER_LEASE_MS,
+    TransportOwner, WithProviderError, OWNER_PROTOCOL_VERSION, RECEIVER_LEASE_MS,
 };
 use serde::{de::DeserializeOwned, Serialize};
 

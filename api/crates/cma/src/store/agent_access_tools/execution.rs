@@ -310,6 +310,13 @@ impl MongoAgentAccessToolSource {
                                     );
                                     AttemptOutcome::Done(Err(refused()))
                                 }
+                                Error::StartupCredentialRotationPending => {
+                                    const REASON: &str = "startup_credential_rotation_pending";
+                                    operation.diagnostic("read_write", REASON, attempt);
+                                    AttemptOutcome::Done(Err(AdapterError::Unavailable(
+                                        REASON.into(),
+                                    )))
+                                }
                                 Error::Unavailable => {
                                     operation.diagnostic(
                                         "read_write",

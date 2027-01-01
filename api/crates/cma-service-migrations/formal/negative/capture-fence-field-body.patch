@@ -1,0 +1,7 @@
+--- a/src/capture_rules.rs
++++ b/src/capture_rules.rs
+@@ -17,3 +17,3 @@
+     match value {
+-        None => FenceField::Missing { path },
++        None => FenceField::Missing { path: "$other" },
+         Some(value) => FenceField::Equal { path, value },

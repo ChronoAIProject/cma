@@ -1,7 +1,22 @@
+#[path = "owner_grant_fence_client.rs"]
+mod owner_grant_fence_client;
+
 #[path = "account_access_client.rs"]
 mod account_access_client;
 
-use cma_auth::{actor_rules::*, credential_claims::*, custody_rules::*, fencing::*, permissions::*, redirect_rules::*, rules::*, standing_rules::*};
+#[path = "service_connection_client.rs"]
+mod service_connection_client;
+
+#[path = "owner_refusal_client.rs"]
+mod owner_refusal_client;
+
+#[path = "browser_deadline_client.rs"]
+mod browser_deadline_client;
+
+use cma_auth::{
+    actor_rules::*, credential_claims::*, custody_rules::*, fencing::*, permissions::*,
+    redirect_rules::*, rules::*, standing_rules::*,
+};
 use cma_types::{Capability, StoreError, SubjectId};
 use vstd::{prelude::*, string::StringSliceAdditionalSpecFns};
 
@@ -463,6 +478,259 @@ pub fn check_publication_retry(
     let newer = may_reverify_publication(4, 5, false, true);
     let same_generation_replacement = may_reverify_publication(4, 4, false, true);
     assert(newer && !same_generation_replacement);
+}
+
+pub fn check_approval_consent_read(independent: Option<Option<u64>>) {
+    use cma_auth::auth::owner_renewal_rules::should_read_approval_consent;
+    let observed = should_read_approval_consent(independent);
+    let absent = should_read_approval_consent::<u64>(None);
+    let no_expiry = should_read_approval_consent::<u64>(Some(None));
+    let expiring = should_read_approval_consent(Some(Some(7u64)));
+    assert(!absent && no_expiry && expiring); // checks approval_consent_read_rule with check_approval_consent_read in owner_renewal::approval_evidence_uses_only_independent_credentials
+    assert(observed == independent.is_some());
+}
+
+pub fn check_unavailable_token(presence: Option<bool>) {
+    use cma_auth::auth::owner_renewal_rules::renewal_token_unavailable_requires_approval;
+    let observed = renewal_token_unavailable_requires_approval(presence);
+    let absent = renewal_token_unavailable_requires_approval(Some(false));
+    let present = renewal_token_unavailable_requires_approval(Some(true));
+    let unknown = renewal_token_unavailable_requires_approval(None);
+    assert(absent && !present && !unknown); // checks renewal_token_unavailable_rule with check_unavailable_token in owner_renewal::unavailable_token_requires_confirmed_owner_absence
+    assert(observed == (presence == Some(false)));
+}
+
+pub fn check_renewal_wake_report(outcome: Result<Result<(), u64>, u64>) {
+    use cma_auth::auth::owner_renewal_rules::renewal_wake_needs_log;
+    let logged = renewal_wake_needs_log(outcome);
+    let completed = renewal_wake_needs_log::<u64, u64>(Ok(Ok(())));
+    let failed = renewal_wake_needs_log::<u64, u64>(Ok(Err(17)));
+    let timed_out = renewal_wake_needs_log::<u64, u64>(Err(19));
+    assert(!completed && failed && timed_out); // checks renewal_wake_report_rule with check_renewal_wake_report in owner_renewal::wake_reports_only_incomplete_attempts
+    match outcome {
+        Ok(Ok(())) => assert(!logged),
+        Ok(Err(_)) | Err(_) => assert(logged),
+    }
+}
+
+pub fn check_renewal_consent_observation(read: Result<Option<u64>, ()>) {
+    use cma_auth::auth::owner_renewal_rules::observed_renewal_consent;
+    let evidence = observed_renewal_consent(read);
+    let observed = observed_renewal_consent(Ok(Some(17u64)));
+    let missing = observed_renewal_consent::<u64>(Ok(None));
+    let unsupported = observed_renewal_consent::<u64>(Err(()));
+    assert(observed == Some(17u64) && missing.is_none() && unsupported.is_none()); // checks renewal_consent_observation_rule with check_renewal_consent_observation in owner_renewal::consent_evidence_preserves_the_exact_available_value
+    assert(read.is_err() ==> evidence.is_none());
+    assert(read.is_ok() ==> evidence == read.unwrap());
+}
+
+pub fn check_sandbox_renewal_authority(
+    approved_ms: i64,
+    present: bool,
+    disabled: Option<i64>,
+    recorded: Option<Option<u128>>,
+    grant: Option<(u128, u64)>,
+) {
+    use cma_auth::auth::owner_renewal_rules::{may_renew_approved_scope};
+    let allowed = may_renew_approved_scope(approved_ms, present, disabled, recorded, grant);
+    assert(!present || grant.is_none() || disabled == Some(approved_ms) ==> !allowed);
+    let widened = may_renew_approved_scope(100, true, None, Some(Some(42)), Some((42, 101)));
+    let replaced = may_renew_approved_scope(100, true, None, Some(Some(42)), Some((43, 99)));
+    let legacy = may_renew_approved_scope(100, true, None, None, Some((42, 100)));
+    let legacy_newer = may_renew_approved_scope(100, true, None, None, Some((42, 101)));
+    let disabled = may_renew_approved_scope(100, false, None, Some(Some(42)), Some((42, 99)));
+    let unobserved = may_renew_approved_scope(100, true, None, Some(None), Some((42, 99)));
+    let withdrawn = may_renew_approved_scope(100, true, None, Some(Some(42)), None);
+    assert(widened && !replaced && legacy && !legacy_newer && !disabled && !withdrawn && !unobserved); // checks renewal_allowed with check_sandbox_renewal_authority in owner_renewal::owner_renewal_authority_is_bound_to_current_account_and_consent
+}
+
+pub fn check_sandbox_approval_route() {
+    use cma_auth::auth::owner_renewal_rules::{approval_bearer_route, ApprovalBearerRoute};
+    let api_bytes = [b'o', b'w', b'n', b'e', b'r', b'-', b'a', b'p', b'i', b':', b'X'];
+    let personal_bytes = [b'p', b'e', b'r', b's', b'o', b'n', b'a', b'l', b':', b'X'];
+    let api = api_bytes.as_slice();
+    let personal = personal_bytes.as_slice();
+    let ordinary = approval_bearer_route(Some(personal), None, 100, 1, 1, false, false);
+    let historical = approval_bearer_route(None, None, 100, 1, 1, false, false);
+    let invalid = approval_bearer_route(Some(api), Some(100), 101, 2, 1, false, false);
+    let live = approval_bearer_route(Some(api), Some(100), 99, 1, 1, false, false);
+    let boundary = approval_bearer_route(Some(api), Some(100), 100, 1, 1, false, false);
+    let passed = approval_bearer_route(Some(api), Some(100), 101, 1, 1, false, false);
+    assert(ordinary == ApprovalBearerRoute::Ordinary && historical == ApprovalBearerRoute::Ordinary);
+    assert(invalid == ApprovalBearerRoute::Refused && live == ApprovalBearerRoute::Live);
+    assert(boundary == ApprovalBearerRoute::Boundary && passed == ApprovalBearerRoute::Expired); // checks approval_expiry_result with check_sandbox_approval_route in owner_renewal::owner_approval_expiry_is_exclusive
+}
+
+pub fn check_renewal_retry_scope(generation: i64, floor: i64, held_generation: i64, held_floor: i64) {
+    use cma_auth::auth::owner_renewal_rules::renewal_scope_matches;
+    let matches = renewal_scope_matches((held_generation, held_floor), (generation, floor));
+    let exact = renewal_scope_matches((1, 2), (1, 2));
+    let new_floor = renewal_scope_matches((1, 2), (1, 3));
+    let new_generation = renewal_scope_matches((1, 2), (2, 2));
+    assert(exact && !new_floor && !new_generation); // checks renewal_scope_match_result with check_renewal_retry_scope in owner_renewal::hold_matches_only_its_original_generation_and_scope
+    assert(matches == (generation == held_generation && floor == held_floor));
+}
+
+pub fn check_renewal_wake(claim_revision: i64, owner_revision: i64) {
+    use cma_auth::auth::owner_renewal_rules::renewal_wake_is_current;
+    let current = renewal_wake_is_current(claim_revision, owner_revision);
+    let original = renewal_wake_is_current(0, 0);
+    let woken = renewal_wake_is_current(0, 1);
+    assert(original && !woken); // checks renewal_wake_result with check_renewal_wake in owner_renewal::an_owner_wake_invalidates_an_earlier_retry_claim
+    assert(current == (claim_revision == owner_revision));
+}
+
+pub fn check_renewal_notice() {
+    use cma_auth::auth::owner_renewal_rules::renewal_notice_due;
+    let early = renewal_notice_due(true, false, Some(604_801), 0);
+    let due = renewal_notice_due(true, false, Some(604_800), 0);
+    let scope_change = renewal_notice_due(true, true, Some(604_801), 0);
+    let quiet = renewal_notice_due(false, true, Some(604_800), 0);
+    assert(!early && due && scope_change && !quiet); // checks renewal_notice_result with check_renewal_notice in owner_renewal::renewal_notice_has_a_seven_day_boundary_and_scope_override
+}
+
+pub fn check_renewal_hold() {
+    use cma_auth::auth::owner_renewal_rules::next_renewal_hold;
+    let first = next_renewal_hold(None, false, 10);
+    let second = next_renewal_hold(Some((1, false)), true, 20);
+    let third = next_renewal_hold(Some((2, true)), false, 30);
+    let fourth = next_renewal_hold(Some((3, true)), true, 40);
+    assert(first.retry_at_ms == 60_010 && second.retry_at_ms == 120_020 && third.retry_at_ms == 300_030 && fourth.retry_at_ms == 900_040); // checks renewal_hold_result with check_renewal_hold in owner_renewal::hold_delays_grow_and_notification_is_emitted_once
+    assert(first.failures == 1 && !first.notice && !first.append_notice);
+    assert(second.failures == 2 && second.notice && second.append_notice);
+    assert(third.failures == 3 && third.notice && !third.append_notice);
+    assert(fourth.failures == 4 && fourth.notice && !fourth.append_notice);
+}
+
+pub fn check_renewal_scope(required: &[String], allowed: &[String]) {
+    use cma_auth::auth::owner_renewal_rules::{covered_prefix, service_is_covered};
+    use cma_auth::auth::renewal_scope_covers;
+    let all = renewal_scope_covers(true, required, allowed);
+    assert(all); // checks renewal_scope_coverage with check_renewal_scope in owner_renewal::owner_renewal_grants_cover_every_requested_service
+    let restricted = renewal_scope_covers(false, required, allowed);
+    if restricted {
+        proof {
+            assert(covered_prefix(required@, allowed@, required@.len() as int));
+            assert forall |i: int| 0 <= i < required@.len() implies
+                { let required_id = #[trigger] required@[i];
+                exists |j: int| 0 <= j < allowed@.len()
+                    && (#[trigger] allowed@[j])@ == required_id@ }
+            by {
+                assert(service_is_covered(required@[i], allowed@));
+            }
+            if allowed@.len() == 0 && required@.len() > 0 {
+                assert(service_is_covered(required@[0], allowed@));
+                assert(false);
+            }
+        }
+    }
+}
+
+pub fn check_renewal_notice_visibility() {
+    use cma_auth::auth::owner_renewal_rules::renewal_notice_visible;
+    let visible = renewal_notice_visible(true, Some(true));
+    let paused = renewal_notice_visible(false, Some(true));
+    let quiet = renewal_notice_visible(true, Some(false));
+    let none = renewal_notice_visible(true, None);
+    assert(visible && !paused && !quiet && !none); // checks renewal_notice_visibility with check_renewal_notice_visibility in owner_renewal::only_a_matching_active_notice_is_visible
+}
+
+pub fn check_live_approval_refusal() {
+    use cma_auth::auth::owner_renewal_rules::{live_approval_refusal_should_defer, ApprovalBearerRoute};
+    let live = live_approval_refusal_should_defer(ApprovalBearerRoute::Live);
+    let boundary = live_approval_refusal_should_defer(ApprovalBearerRoute::Boundary);
+    let expired = live_approval_refusal_should_defer(ApprovalBearerRoute::Expired);
+    let invalid = live_approval_refusal_should_defer(ApprovalBearerRoute::Refused);
+    let ordinary = live_approval_refusal_should_defer(ApprovalBearerRoute::Ordinary);
+    assert(!live && boundary && expired && !invalid && !ordinary); // checks live_approval_refusal_result with check_live_approval_refusal in owner_renewal::a_live_read_refusal_defers_only_when_it_crosses_expiry
+}
+
+pub fn check_renewal_approval_candidate() {
+    use cma_auth::auth::owner_renewal_rules::renewal_approval_can_offer_agent;
+    let api_bytes = [b'o', b'w', b'n', b'e', b'r', b'-', b'a', b'p', b'i', b':', b'X'];
+    let ordinary_bytes = [b'a', b'p', b'i', b':', b'X'];
+    let api = Some(api_bytes.as_slice());
+    let accepted = renewal_approval_can_offer_agent(true, false, api);
+    let pending = renewal_approval_can_offer_agent(false, false, api);
+    let busy = renewal_approval_can_offer_agent(true, true, api);
+    let ordinary = renewal_approval_can_offer_agent(true, false, Some(ordinary_bytes.as_slice()));
+    let missing = renewal_approval_can_offer_agent(true, false, None);
+    assert(accepted && !pending && !busy && !ordinary && !missing); // checks renewal_approval_candidate with check_renewal_approval_candidate in owner_renewal::only_a_settled_api_approval_offers_its_agent
+}
+
+pub fn check_renewal_agent_eligibility(
+    live: bool,
+    stopping: bool,
+    approved: cma_auth::auth::owner_renewal_rules::RenewalAgentLineage<'_>,
+    observed: cma_auth::auth::owner_renewal_rules::RenewalAgentLineage<'_>,
+) {
+    use cma_auth::auth::owner_renewal_rules::renewal_agent_is_original;
+    let original = renewal_agent_is_original(true, false, approved, approved);
+    let actual = renewal_agent_is_original(live, stopping, approved, observed);
+    assert(approved.conversation.is_some() ==> original); // checks renewal_agent_eligibility with check_renewal_agent_eligibility in owner_renewal::only_the_original_live_agent_can_renew
+    assert(actual ==> live && !stopping
+        && approved.agent@ == observed.agent@
+        && approved.sandbox@ == observed.sandbox@
+        && approved.owner@ == observed.owner@
+        && approved.created_at@ == observed.created_at@
+        && approved.conversation.is_some() && observed.conversation.is_some()
+        && approved.conversation.unwrap()@ == observed.conversation.unwrap()@);
+    let exact = cma_auth::auth::owner_renewal_rules::RenewalAgentLineage {
+        agent: "agt-a", sandbox: "sbx-a", owner: "a", created_at: "now", conversation: Some("one"),
+    };
+    let different = cma_auth::auth::owner_renewal_rules::RenewalAgentLineage {
+        conversation: Some("two"), ..exact
+    };
+    proof {
+        reveal_strlit("one");
+        reveal_strlit("two");
+    }
+    let offered = renewal_agent_is_original(true, false, exact, exact);
+    let changed = renewal_agent_is_original(true, false, exact, different);
+    assert(offered && !changed);
+}
+
+pub fn check_renewal_evidence_retention(id: &str, pending: &[String]) {
+    use cma_auth::auth::owner_renewal_rules::retain_renewal_approval_evidence;
+    let keep_current = retain_renewal_approval_evidence(id, Some(id), pending);
+    let empty: &[String] = &[];
+    let drop_old = retain_renewal_approval_evidence(id, None, empty);
+    assert(keep_current && !drop_old); // checks renewal_evidence_retention with check_renewal_evidence_retention in owner_renewal::evidence_keeps_current_and_pending_approval_ids
+    let actual_pending = retain_renewal_approval_evidence(id, None, pending);
+    assert(actual_pending == (exists |i: int| 0 <= i < pending@.len() && (#[trigger] pending@[i])@ == id@));
+}
+
+pub fn check_renewal_parent_write() {
+    use cma_auth::auth::owner_renewal_rules::renewal_parent_write_applied;
+    let one = renewal_parent_write_applied(1);
+    let missing = renewal_parent_write_applied(0);
+    let multiple = renewal_parent_write_applied(2);
+    assert(one && !missing && !multiple); // checks renewal_parent_write_result with check_renewal_parent_write in owner_renewal::approval_evidence_requires_exactly_one_parent_write
+}
+
+pub fn check_renewal_continuation() {
+    use cma_auth::auth::owner_renewal_rules::{renewal_continuation, RenewalContinuation};
+    let api_bytes = [b'o', b'w', b'n', b'e', b'r', b'-', b'a', b'p', b'i', b':', b'X'];
+    let api = Some(api_bytes.as_slice());
+    let unsettled = renewal_continuation(api, false, false, true, None);
+    let read = renewal_continuation(None, true, false, false, None);
+    let claim = renewal_continuation(None, false, false, false, Some((true, false)));
+    let hold = renewal_continuation(None, false, false, false, Some((false, true)));
+    let ordinary = renewal_continuation(None, false, false, false, Some((false, false)));
+    assert(unsettled == RenewalContinuation::Renew && read == RenewalContinuation::ReadMaintenance && claim == RenewalContinuation::Renew && hold == RenewalContinuation::Renew && ordinary == RenewalContinuation::Ordinary); // checks renewal_continuation_result with check_renewal_continuation in owner_renewal::same_scope_renewal_uses_either_maintenance_witness
+}
+
+pub fn check_renewal_revocation_debt() {
+    use cma_auth::auth::owner_renewal_rules::renewal_revocation_debt_is_retained;
+    proof {
+        reveal_strlit("1");
+        reveal_strlit("2");
+    }
+    let existing = [("key", "1")];
+    let exact = renewal_revocation_debt_is_retained(("key", "1"), &existing);
+    let changed = renewal_revocation_debt_is_retained(("key", "2"), &existing);
+    let absent = renewal_revocation_debt_is_retained(("key", "1"), &[]);
+    assert(exact && !changed && !absent); // checks renewal_revocation_debt_result with check_renewal_revocation_debt in owner_renewal::maintenance_revokes_only_the_exact_recorded_debt
 }
 
 pub fn check_audit_writer_scope(audit: bool) {

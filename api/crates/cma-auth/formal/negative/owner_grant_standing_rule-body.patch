@@ -1,0 +1,12 @@
+--- a/src/owner_grant_fence.rs
++++ b/src/owner_grant_fence.rs
+@@ -31,8 +31,8 @@
+ // Rule — Only a successful standing read reporting no erasure permits an owner grant read.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owner_grant_standing_rule(standing, &result)))]
+ pub fn owner_grant_standing<E>(standing: Result<bool, E>) -> Result<bool, E> {
+     match standing {
+-        Ok(erasing) => Ok(!erasing),
++        Ok(erasing) => Ok(erasing),
+         Err(error) => Err(error),
+     }
+ }

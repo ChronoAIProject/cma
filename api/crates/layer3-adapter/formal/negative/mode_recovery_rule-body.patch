@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_handshake_rules.rs
++++ b/src/hosted/acp_handshake_rules.rs
+@@ -111,3 +111,3 @@
+     match current {
+-        CurrentOpen::Empty => ModeConfirmation::AfterReload,
++        CurrentOpen::Empty | CurrentOpen::InFlight => ModeConfirmation::AfterReload,
+         _ => ModeConfirmation::InitialReply,

@@ -3,7 +3,8 @@ use crate::operation_admission::rules::{
     capability_operation_result, trigger_readiness_current, trigger_ready_without_dispatch,
 };
 use layer2_core::sandbox::agent_io::{
-    is_bound_trigger_first, AdmittedAgentCommand, AgentCommand, TriggerExecutionAuthorization,
+    agent_input_into_text, is_bound_trigger_first, AdmittedAgentCommand, AgentCommand,
+    TriggerExecutionAuthorization,
 };
 use layer2_core::sandbox::{operation_store_error, AgentOperationError};
 use layer2_core::{now_rfc3339, RuntimeCapability};
@@ -63,7 +64,7 @@ impl AgentOperationService {
         else {
             return Err(AgentOperationError::Forbidden);
         };
-        let text = input.clone().into_text()?;
+        let text = agent_input_into_text(input.clone())?;
         self.validate_message(&text)?;
         capability_operation_result(
             current.capabilities.require([RuntimeCapability::Conversation]),

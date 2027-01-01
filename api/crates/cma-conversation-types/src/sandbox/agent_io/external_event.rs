@@ -12,18 +12,23 @@ pub const MAX_EXTERNAL_EVENT_BYTES: usize = 1_048_576;
 
 /// Immutable external event data admitted with an input. The interface owns the
 /// payload schema; the core retains every field without projecting or fetching it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ExternalEventContext {
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
+pub struct ExternalEventContext<Payload = serde_json::Value> {
     /// Selected by the provider adapter after authenticating the source event.
     /// The original transport conversation remains immutable in `payload`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub provider_conversation_id: Option<String>,
     pub source_id: String,
     pub conversation_id: String,
     pub event_id: String,
     pub reference: String,
-    pub payload: serde_json::Value,
+    pub payload: Payload,
 }
 
 impl ExternalEventContext {

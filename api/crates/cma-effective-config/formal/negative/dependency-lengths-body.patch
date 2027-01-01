@@ -1,0 +1,7 @@
+--- a/src/registry_rows.rs
++++ b/src/registry_rows.rs
+@@ -129,3 +129,3 @@
+     }
+-    total
++    Some(0)
+ }

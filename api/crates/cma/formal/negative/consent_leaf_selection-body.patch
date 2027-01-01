@@ -1,0 +1,15 @@
+--- a/src/store/agent_access_requests/consent_chain.rs
++++ b/src/store/agent_access_requests/consent_chain.rs
+@@ -152,11 +152,7 @@
+         remaining -= 1;
+         match parents[node] {
+             None => {
+-                return if remaining == 0 {
+-                    Ok(Some(leaf))
+-                } else {
+-                    Err(())
+-                }
++                return Ok(Some(leaf));
+             }
+             Some(parent) => node = parent,
+         }

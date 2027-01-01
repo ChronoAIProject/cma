@@ -1,0 +1,7 @@
+--- a/src/bridge_open_rules.rs
++++ b/src/bridge_open_rules.rs
+@@ -152,3 +152,3 @@
+     match requested {
+-        Some(expected) => expected == installed,
++        Some(_) => true,
+         None => true,

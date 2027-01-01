@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/decision_rules_spec.rs
++++ b/src/owner_protocol/decision_rules_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn overlapping_negotiations(uncertain: bool, active: usize) -> bool {
+-    !(!uncertain && active == 0)
++    !(!uncertain && active <= 1)
+ }

@@ -1,6 +1,7 @@
 //! Starting a shared Agent for Guild under its owner's grant: taking one
 //! run key into the Agent's own command queue, and judging again, from the
 //! records alone, a command that waits there.
+use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use super::{
     valid_use_key, GuildLaunchAdmission, GuildLaunchGrant, GuildLaunchGrantId,
     GuildLaunchGrantStore, GuildLaunchLimits, GuildLaunchMarkStore, GuildLaunchPolicy,

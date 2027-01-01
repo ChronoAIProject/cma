@@ -220,6 +220,7 @@ impl AgentWorker {
             {
                 return Err(SandboxStoreError::Conflict);
             }
+            let restored = channel.input.restored_choices();
             registry
                 .attach_verified_runtime(
                     &current,
@@ -228,6 +229,9 @@ impl AgentWorker {
                     self.dependencies.updates.clone(),
                 )
                 .map_err(|_| SandboxStoreError::Conflict)?;
+            store
+                .record_advisory_choice_restore(&observed, &current, restored, true)
+                .await;
         }
         if !authority.is_current()
             || !prepared_records_attachment(registry, target, &authority.token, fence)

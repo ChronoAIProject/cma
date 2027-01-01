@@ -577,3 +577,31 @@ fn agent() -> Agent {
         revision: 1,
     }
 }
+
+#[test]
+fn initial_owner_names_serialize_together_and_keep_the_legacy_title_readable() {
+    for (name, clean) in [
+        ("【测试】", "测试"),
+        ("(draft)", "draft"),
+        ("\"a\"", "a"),
+        ("★ a", "a"),
+        ("# a", "a"),
+    ] {
+        let mut row = agent();
+        row.title = Some(name.into());
+        assert!(matches!(agent_document(&row),
+            Err(SandboxStoreError::Corrupt(reason)) if reason == "agent title is not canonical"));
+        row.title = Some(clean.into());
+        row.conversation.preferences.title = Some(name.into());
+        let document = agent_document(&row).unwrap();
+        assert_readable(&document);
+        let reopened = read_agent(&document).unwrap();
+        assert_eq!(reopened.title.as_deref(), Some(clean));
+        assert_eq!(
+            reopened.conversation.preferences.title.as_deref(),
+            Some(name)
+        );
+        assert_eq!(reopened.conversation.preferences.revision, 0);
+        reopened.conversation.preferences.validate().unwrap();
+    }
+}

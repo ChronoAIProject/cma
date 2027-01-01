@@ -65,14 +65,4 @@ pub open spec fn replay_revision_result(revision: &AgentAuthorizationRevision, a
     }
 }
 
-pub open spec fn first_message_origin_rule(
-    actor: &ResourceActor,
-    source: AgentSourceKind,
-    result: bool,
-) -> bool {
-    &&& actor is Trigger ==> result
-    &&& source is Trigger || source is Onboarding ==> result
-    &&& result ==> actor is Trigger || source is Trigger || source is Onboarding
-}
-
 }

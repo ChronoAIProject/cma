@@ -1,0 +1,7 @@
+--- a/src/session_rules.rs
++++ b/src/session_rules.rs
+@@ -53,3 +53,3 @@
+ pub fn session_access(refreshing: bool, observed: Option<bool>) -> SessionAccess {
+-    if refreshing {
++    if refreshing && observed.is_none() {
+         return SessionAccess::Refreshing;

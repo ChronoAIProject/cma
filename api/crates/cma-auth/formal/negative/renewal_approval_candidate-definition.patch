@@ -1,0 +1,12 @@
+--- a/src/auth/owner_renewal_rules_spec.rs
++++ b/src/auth/owner_renewal_rules_spec.rs
+@@ -99,5 +99,7 @@
+ ) -> bool {
+-    eligible == (terminal && !operation_in_flight && authority_id.is_some()
++    let api = authority_id.is_some()
+         && seq![111u8, 119u8, 110u8, 101u8, 114u8, 45u8, 97u8, 112u8, 105u8, 58u8]
+-            .is_prefix_of(authority_id.unwrap()@))
++            .is_prefix_of(authority_id.unwrap()@);
++    eligible == (terminal && !operation_in_flight && api)
++        || (eligible && terminal && operation_in_flight && api)
+ }

@@ -381,7 +381,7 @@ async fn requestable_catalog_replays_skip_and_approval_without_a_fresh_read() {
     };
     assert_eq!(
         store
-            .approve_agent_access_with_catalog(&selection, &[], authorization.clone(), None)
+            .approve_agent_access_with_catalog(&selection, &[], authorization.clone(), None, None)
             .await,
         Err(AgentAccessError::CatalogUnavailable)
     );
@@ -395,7 +395,13 @@ async fn requestable_catalog_replays_skip_and_approval_without_a_fresh_read() {
     assert_eq!(requested, proposal.services);
     source.catalog.verify_bindings(&proof.bindings).unwrap();
     let approved = store
-        .approve_agent_access_with_catalog(&selection, &[], authorization.clone(), Some(proof))
+        .approve_agent_access_with_catalog(
+            &selection,
+            &[],
+            authorization.clone(),
+            Some(proof),
+            None,
+        )
         .await
         .unwrap();
     assert_eq!(approved.phase, AgentAccessPhase::Connecting);
@@ -414,7 +420,7 @@ async fn requestable_catalog_replays_skip_and_approval_without_a_fresh_read() {
     assert_eq!(*replayed, approved);
     assert_eq!(
         store
-            .approve_agent_access_with_catalog(&selection, &[], authorization, None)
+            .approve_agent_access_with_catalog(&selection, &[], authorization, None, None)
             .await,
         Ok(approved)
     );

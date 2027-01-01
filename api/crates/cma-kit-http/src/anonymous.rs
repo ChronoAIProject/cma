@@ -1,18 +1,21 @@
 //! Process-wide rate, in-flight and queue budgets.
 
-use std::{future::Future, num::NonZeroU32, time::Duration};
+use std::{
+    future::{poll_fn, Future},
+    num::NonZeroU32,
+    pin::pin,
+    task::Poll,
+    time::Duration,
+};
 
 use governor::{clock::Clock, DefaultDirectRateLimiter, Quota, RateLimiter};
 use tokio::sync::{Semaphore, SemaphorePermit};
 use tokio::time::{sleep_until, Instant};
 
 use crate::outgoing::retry_after_seconds;
+use crate::rules::{anonymous_charge, queue_poll_order, queue_result, QueuePoll, QueueRefusal};
 
-#[derive(Debug)]
-pub enum Refusal {
-    Limited(u64),
-    Draining,
-}
+pub use crate::rules::Refusal;
 
 /// A process-local total budget shared by requests admitted to it.
 pub struct AnonymousPublicBudget {
@@ -43,7 +46,7 @@ impl AnonymousPublicBudget {
         }
     }
 
-    // formal: open — Tokio select! biased polls withdrawal, timeout and permit in order. The queue priority and governor charge are outside the verified pending-slot count. | pending_slots_rule
+    // formal: blocked — Tokio Semaphore and Future::poll provide readiness. queue_poll_order sets priority, queue_result maps the selected event, and anonymous_charge returns the permit or the governor's rounded wait. | caller_sets_queue_capacity_and_wait
     pub async fn acquire(
         &self,
         withdrawn: impl Future<Output = ()>,
@@ -51,24 +54,45 @@ impl AnonymousPublicBudget {
         let permit = match self.inflight.try_acquire() {
             Ok(permit) => permit,
             Err(_) => {
-                let _waiting = self
-                    .waiting
-                    .try_acquire()
-                    .map_err(|_| Refusal::Limited(1))?;
-                let until = Instant::now() + self.queue_wait;
-                tokio::select! {
-                    biased;
-                    _ = withdrawn => return Err(Refusal::Draining),
-                    _ = sleep_until(until) => return Err(Refusal::Limited(1)),
-                    permit = self.inflight.acquire() => permit.map_err(|_| Refusal::Limited(1))?,
-                }
+                let _waiting = queue_result(
+                    self.waiting
+                        .try_acquire()
+                        .map_err(|_| QueueRefusal::Capacity),
+                )?;
+                let mut withdrawn = pin!(withdrawn);
+                let mut deadline = pin!(sleep_until(Instant::now() + self.queue_wait));
+                let mut inflight = pin!(self.inflight.acquire());
+                let wait = poll_fn(|cx| {
+                    for stage in queue_poll_order() {
+                        match stage {
+                            QueuePoll::Withdrawal => {
+                                if withdrawn.as_mut().poll(cx).is_ready() {
+                                    return Poll::Ready(Err(QueueRefusal::Withdrawn));
+                                }
+                            }
+                            QueuePoll::Deadline => {
+                                if deadline.as_mut().poll(cx).is_ready() {
+                                    return Poll::Ready(Err(QueueRefusal::TimedOut));
+                                }
+                            }
+                            QueuePoll::Permit => {
+                                if let Poll::Ready(permit) = inflight.as_mut().poll(cx) {
+                                    return Poll::Ready(permit.map_err(|_| QueueRefusal::Capacity));
+                                }
+                            }
+                        }
+                    }
+                    Poll::Pending
+                });
+                // Keep Tokio's cooperative-budget check around each poll.
+                let result = tokio::select! { biased; result = wait => result };
+                queue_result(result)?
             }
         };
-        self.rate.check().map_err(|refusal| {
-            Refusal::Limited(retry_after_seconds(
-                refusal.wait_time_from(self.rate.clock().now()),
-            ))
-        })?;
-        Ok(permit)
+        let wait =
+            self.rate.check().err().map(|refusal| {
+                retry_after_seconds(refusal.wait_time_from(self.rate.clock().now()))
+            });
+        anonymous_charge(permit, wait)
     }
 }

@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_settings_rules_spec.rs
++++ b/src/hosted/acp_settings_rules_spec.rs
+@@ -38,3 +38,3 @@
+     match action {
+-        ModelReply::SetEffort => observed is Acknowledged,
++        ModelReply::SetEffort => observed is Acknowledged || observed is Rejected,
+         ModelReply::Unsupported => observed is Rejected,

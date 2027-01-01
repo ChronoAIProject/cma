@@ -12,7 +12,7 @@ use cma_resource_execution_protocol::{
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 
-#[path = "../src/sender/original_key/legacy_sender_stop.rs"]
+#[path = "../src/sender/original_key/legacy_sender_stop_test_support.rs"]
 mod legacy_sender_stop;
 #[path = "../src/sender/original_key/domain.rs"]
 mod original_key_domain;

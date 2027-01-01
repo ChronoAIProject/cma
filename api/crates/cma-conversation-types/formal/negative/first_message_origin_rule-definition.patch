@@ -1,7 +1,0 @@
---- a/src/sandbox/agent_io/admission_spec.rs
-+++ b/src/sandbox/agent_io/admission_spec.rs
-@@ -73,3 +73,3 @@
-     &&& actor is Trigger ==> result
--    &&& source is Trigger || source is Onboarding ==> result
-+    &&& source is Trigger ==> result
-     &&& result ==> actor is Trigger || source is Trigger || source is Onboarding

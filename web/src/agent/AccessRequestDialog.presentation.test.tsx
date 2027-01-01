@@ -195,7 +195,7 @@ it('keeps proposed services visible after a successful request poll while Agent 
     <AgentAccessRequests agentId={request.agent_id} owner="owner" granted={services} enabled />,
   );
 
-  const dialog = await screen.findByRole('dialog', { name: 'Allow service access?' });
+  const dialog = await screen.findByRole('dialog', { name: 'unnamed-service (not connected)' });
   const proposed = within(dialog).getByRole('list', { name: 'Services to approve' });
   expect(await within(proposed).findByText('Paper Review')).toBeVisible();
   expect(within(dialog).queryByText(/Already granted/)).toBeNull();
@@ -394,9 +394,13 @@ it('allows Skip when the exact requested service is unlisted and shows one outco
     status: 'denied',
   });
   show();
-  await screen.findByText(
-    'This service isn’t listed for this account. No new access can be granted.',
+  const dialog = await screen.findByRole('dialog', { name: 'paper-review (not connected)' });
+  expect(within(dialog).getByText('Connect paper-review before approving access.')).toBeVisible();
+  expect(within(dialog).getByRole('list', { name: 'Services to approve' })).toHaveTextContent(
+    'paper-review (not connected)',
   );
+  expect(dialog).not.toHaveTextContent('Unverified instructions');
+  expect(connectionClient.check).not.toHaveBeenCalled();
   expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
   await userEvent.click(screen.getByRole('button', { name: 'Skip' }));
   expect(await screen.findByText('Access skipped. No new access was granted.')).toBeVisible();
@@ -473,4 +477,16 @@ it('returns focus to the conversation after a dismissed decision settles', async
   expect(review).not.toBeInTheDocument();
   await waitFor(() => expect(screen.getByRole('heading', { name: 'Paper review' })).toHaveFocus());
   expect(decide).toHaveBeenCalledOnce();
+});
+
+it('names GitHub while a catalog read is unavailable without claiming it is disconnected', async () => {
+  vi.mocked(accessRequests.list).mockResolvedValue([{ ...request, services: ['api-github'] }]);
+  catalog.listRequestableServices.mockRejectedValue(new Error('offline'));
+  show();
+  await screen.findByRole('button', { name: 'Retry check' });
+  const dialog = screen.getByRole('dialog', { name: 'Allow service access?' });
+  expect(dialog).toHaveTextContent('GitHub');
+  expect(dialog).not.toHaveTextContent(/not connected|api-github|offline/);
+  expect(within(dialog).queryByRole('button', { name: 'Approve' })).toBeNull();
+  expect(connectionClient.check).not.toHaveBeenCalled();
 });

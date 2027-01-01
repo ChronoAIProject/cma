@@ -414,7 +414,7 @@ pub(super) fn api_authority(
     })
 }
 
-fn api_custody_id(authority: &str) -> Result<SecretDigest, CommandAuthorizationError> {
+pub(super) fn api_custody_id(authority: &str) -> Result<SecretDigest, CommandAuthorizationError> {
     let (hex, _) = authority
         .strip_prefix("api:")
         .and_then(|rest| rest.split_once(':'))

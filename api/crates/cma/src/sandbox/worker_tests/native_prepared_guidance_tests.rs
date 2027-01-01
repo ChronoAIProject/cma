@@ -102,13 +102,13 @@ async fn native_prepared_guidance_home_survives_owned_replay_without_identity_co
             agent.conversation_id.as_deref()
         );
         let (sender, _receiver) = tokio::sync::mpsc::channel(256);
-        let retained_permission = options.permission;
+        let retained_settings = layer3_adapter::RetainedAgentSettings::from(&options);
         let opened = runtime_adapter
             .reconnect_agent(
                 &handle,
                 2,
                 &AgentOpenRequest::new(effect, options, None),
-                retained_permission,
+                retained_settings,
                 agent.conversation_id.as_deref().unwrap(),
                 sender,
             )

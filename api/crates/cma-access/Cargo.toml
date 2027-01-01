@@ -381,3 +381,18 @@ text = "Resolve a live resource decision from current trusted authority, or proj
 check = "person"
 text = "Use the owning account, binding or store adapters for persistence and effect execution."
 instead = ["layer2-core"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide whether numbered Agent startup may enroll, wait for its managed replacement key, or refuse."
+items = [
+    "startup_credential", "startup_credential::startup_credential_access",
+    "startup_credential::StartupCredentialKey",
+    "startup_credential::StartupCredentialKey::generation",
+    "startup_credential::StartupCredentialKey::provider_key_id",
+    "startup_credential::StartupCredentialKey::expires_at",
+    "startup_credential::StartupCredentialAccess",
+    "startup_credential::StartupCredentialAccess::Enroll",
+    "startup_credential::StartupCredentialAccess::Wait",
+    "startup_credential::StartupCredentialAccess::Refuse",
+]

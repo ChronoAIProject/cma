@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { CatalogRead } from '../data/profiles/pickers';
 import type { ServiceCatalogEntry } from '../profiles/client';
+import { githubName } from '../vocabulary/needs';
 import type { AgentAccessRequest } from './accessRequests';
 import { REQUIRED_AGENT_SCOPES } from './requiredScopes';
 
@@ -25,12 +26,14 @@ const requiredServiceLabels: ReadonlyMap<string, string> = new Map([
 
 export function accessServiceScope({
   proposed,
+  requested = proposed,
   confirmedGrants,
   catalog,
   reviewGithubConnection,
   unavailableLabel = 'Service unavailable',
 }: {
   readonly proposed: readonly string[];
+  readonly requested?: readonly string[];
   readonly confirmedGrants: readonly string[];
   readonly catalog: readonly ServiceCatalogEntry[] | undefined;
   readonly reviewGithubConnection: boolean;
@@ -40,21 +43,37 @@ export function accessServiceScope({
   const names = new Map(catalog?.map(({ id, name }) => [id, name.trim()]));
   const additions: AccessServiceRow[] = [];
   const unchanged: AccessServiceRow[] = [];
+  const missing: string[] = [];
   let unnamedAddition = false;
 
   for (const id of new Set(proposed)) {
     const required = requiredServiceLabels.get(id);
     const name = required ?? names.get(id);
-    const label = name || unavailableLabel;
     if (confirmed.has(id) && !(id === 'api-github' && reviewGithubConnection)) {
-      unchanged.push({ id, label, state: 'Already granted' });
-    } else {
-      if (!name) unnamedAddition = true;
-      additions.push({ id, label, state: required ? 'Required' : 'Requested' });
+      unchanged.push({ id, label: name || unavailableLabel, state: 'Already granted' });
+      continue;
     }
+
+    // A display fallback is never evidence that this service can be granted.
+    if (!name) unnamedAddition = true;
+    let label = name || unavailableLabel;
+    if (!name && requested.includes(id) && !confirmed.has(id)) {
+      label = id === 'api-github' ? githubName : id;
+      if (catalog && !names.has(id)) {
+        missing.push(label);
+        label += ' (not connected)';
+      }
+    }
+    additions.push({ id, label, state: required ? 'Required' : 'Requested' });
   }
 
-  return { additions, unchanged, unnamedAddition };
+  const missingServices = missing.length
+    ? {
+        title: `${missing.join(', ')} (not connected)`,
+        message: `Connect ${new Intl.ListFormat('en').format(missing)} before approving access.`,
+      }
+    : undefined;
+  return { additions, unchanged, unnamedAddition, missingServices };
 }
 
 export type AccessServiceScope = ReturnType<typeof accessServiceScope>;
@@ -67,13 +86,14 @@ export interface ApprovedScope {
 export function approvedServiceScope(
   scope: Omit<
     Parameters<typeof accessServiceScope>[0],
-    'unavailableLabel' | 'reviewGithubConnection'
+    'unavailableLabel' | 'reviewGithubConnection' | 'requested'
   >,
   connection: ApprovedScope['connection'],
 ): ApprovedScope {
   return {
     services: accessServiceScope({
       ...scope,
+      requested: [],
       reviewGithubConnection: connection !== undefined,
       unavailableLabel: 'Service name unavailable',
     }),

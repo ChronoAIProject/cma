@@ -1,0 +1,7 @@
+--- a/src/session_rules_spec.rs
++++ b/src/session_rules_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn init_can_read_rule<T>(state: &InitPhase<T>, result: bool) -> bool {
+-    !result <==> state is Starting
++    result ==> !(state is Starting)
+ }

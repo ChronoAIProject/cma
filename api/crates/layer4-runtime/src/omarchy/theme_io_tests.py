@@ -1,7 +1,7 @@
 
 
 def theme_io_fixture(root, inner):
-    region = inner[inner.index("startup_event default_theme\n"):inner.index("\nchildren=()")]
+    region = default_theme_stage(inner)
     region = region.replace('wallpaper_target = "/usr/share/cma-desktop/wallpaper.png"', 'wallpaper_target = os.environ["CMA_FIXTURE_THEME_WALLPAPER"]')
     home, runtime, stock = root / "home", root / "runtime", root / "omarchy"
     home.mkdir()

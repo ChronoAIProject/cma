@@ -1,5 +1,6 @@
 //! Durable Launch aggregates, ordered events, and service handoffs.
 
+use cma_trigger::{launch_store_due as due, launch_store_indexes as indexes};
 use layer2_core::ids::{LaunchId, PublicTriggerId, ServiceHandoffId, SubjectId};
 use layer2_core::trigger_domain::{
     Launch, LaunchAdmission, LaunchAdmissionResult, LaunchCommit, LaunchEvent, LaunchPage,
@@ -8,7 +9,7 @@ use layer2_core::trigger_domain::{
 };
 use layer2_core::StoreError;
 use mongodb::bson::Document;
-use mongodb::{Collection, Database};
+use mongodb::{Collection, Database, IndexModel};
 
 use super::MongoTriggerDefinitionStore;
 use crate::store::durability::majority_collection;
@@ -18,11 +19,9 @@ mod claims;
 mod commits;
 mod counters;
 mod documents;
-mod due;
 pub(in crate::store) use due::filter as due_filter;
 mod event_log;
 mod handoffs;
-mod indexes;
 pub(super) mod input_protocol;
 mod queries;
 mod transactions;
@@ -63,7 +62,24 @@ impl LaunchCollections {
         )
         .await?;
         let collections = Self::handles(database);
-        indexes::ensure(&collections).await?;
+        create_indexes(
+            &collections.launches,
+            indexes::launch_indexes(),
+            "Trigger Launch",
+        )
+        .await?;
+        create_indexes(
+            &collections.events,
+            indexes::event_indexes(),
+            "Trigger Launch event",
+        )
+        .await?;
+        create_indexes(
+            &collections.handoffs,
+            indexes::handoff_indexes(),
+            "service connection handoff",
+        )
+        .await?;
         visitor_quota::ensure_indexes(&collections).await?;
         Ok(())
     }
@@ -81,6 +97,17 @@ impl LaunchCollections {
             input_protocols: majority_collection(database, INPUT_PROTOCOLS),
         }
     }
+}
+
+// formal: no decision — Register the supplied indexes and preserve startup error context.
+async fn create_indexes(
+    collection: &Collection<Document>,
+    indexes: Vec<IndexModel>,
+    context: &str,
+) -> Result<(), StoreError> {
+    crate::store::schema::startup_indexes(collection, indexes)
+        .await
+        .map_err(|error| StoreError::Unavailable(format!("create {context} indexes: {error}")))
 }
 
 #[async_trait::async_trait]

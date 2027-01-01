@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_handshake_rules.rs
++++ b/src/hosted/acp_handshake_rules.rs
+@@ -65,3 +65,3 @@
+         SessionAttachment::FreshLoad | SessionAttachment::PreparedRebind
+-    ) || mode_reloaded
++    )
+ }

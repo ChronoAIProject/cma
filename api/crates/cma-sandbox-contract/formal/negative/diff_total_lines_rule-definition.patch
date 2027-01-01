@@ -1,0 +1,7 @@
+--- a/src/tool_diff_spec.rs
++++ b/src/tool_diff_spec.rs
+@@ -53,3 +53,3 @@
+     &&& (total.is_some() <==> forall|n: int| 0 <= n <= files.len() ==> #[trigger] diff_counts_fit(files, n))
+-    &&& (total.is_some() ==> (total.unwrap().added as int, total.unwrap().removed as int) == diff_counts_through(files, files.len() as int))
++    &&& (total.is_some() ==> total.unwrap().added as int == diff_counts_through(files, files.len() as int).0)
+ }

@@ -10,6 +10,9 @@ cma-operation.workspace = true
 cma-runtime-wire = { path = "../cma-runtime-wire" }
 cma-sandbox-domain.workspace = true
 
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }
+
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
 
@@ -242,6 +245,77 @@ check = "exports"
 text = "Classify Workspace initialization responses using the request, current Workspace, and decoded evidence."
 items = [
     "workspace",
+    "workspace::attempt",
+    "workspace::parent",
+    "workspace::parent::WorkspaceParentComparison",
+    "workspace::parent::WorkspaceParentComparison::Changed",
+    "workspace::parent::WorkspaceParentComparison::CheckOperation",
+    "workspace::parent::WorkspaceParentComparison::Unrelated",
+    "workspace::parent::WorkspaceParentWitness",
+    "workspace::parent::WorkspaceParentWitness::sandbox_id",
+    "workspace::parent::WorkspaceParentWitness::owner",
+    "workspace::parent::WorkspaceParentWitness::status",
+    "workspace::parent::WorkspaceParentWitness::runtime",
+    "workspace::parent::WorkspaceParentWitness::credential_generation",
+    "workspace::parent::WorkspaceParentWitness::runtime_high_water",
+    "workspace::parent::WorkspaceRuntimeWitness",
+    "workspace::parent::WorkspaceRuntimeWitness::boot_id",
+    "workspace::parent::WorkspaceRuntimeWitness::runtime_id",
+    "workspace::parent::WorkspaceRuntimeWitness::runtime_version",
+    "workspace::parent::WorkspaceRuntimeWitness::provision_generation",
+    "workspace::parent::WorkspaceRuntimeWitness::bound_at",
+    "workspace::parent::workspace_parent_witness",
+    "workspace::parent::workspace_parent_operation_matches",
+    "workspace::attempt::InitializationAttempt",
+    "workspace::attempt::InitializationAttempt::Dispatched",
+    "workspace::attempt::InitializationAttempt::Dispatched::0",
+    "workspace::attempt::InitializationAttempt::FenceExpired",
+    "workspace::attempt::InitializationAttempt::Prepared",
+    "workspace::attempt::InitializationAttempt::TargetRefused",
+    "workspace::attempt::InitializationAttempt::TargetRefused::0",
+    "workspace::attempt::InitializationAttempt::WaitForCleanup",
+    "workspace::attempt::InitializationPort",
+    "workspace::attempt::InitializationPort::Error",
+    "workspace::attempt::InitializationPort::Refusal",
+    "workspace::attempt::InitializationPort::Reply",
+    "workspace::attempt::InitializationPort::Target",
+    "workspace::attempt::InitializationPort::pin_target",
+    "workspace::attempt::InitializationPort::resolve_target",
+    "workspace::attempt::InitializationPort::sample_budget",
+    "workspace::attempt::InitializationPort::send",
+    "workspace::attempt::InitializationPort::transfer_prepared",
+    "workspace::attempt::initialization_target_action",
+    "workspace::attempt::initialization_send_action",
+    "workspace::attempt::prepare_initialization",
+    "workspace::attempt::run_initialization",
+    "workspace::attempt::SetupTimeouts",
+    "workspace::attempt::SetupTimeouts::command_seconds",
+    "workspace::attempt::SetupTimeouts::total_seconds",
+    "workspace::attempt::InitializationReply",
+    "workspace::attempt::InitializationReply::context",
+    "workspace::attempt::InitializationReply::request",
+    "workspace::attempt::InitializationReply::reply",
+    "workspace::attempt::InitializationSettlement",
+    "workspace::attempt::InitializationSettlement::Context",
+    "workspace::attempt::InitializationSettlement::ReplyError",
+    "workspace::attempt::InitializationSettlement::Workspace",
+    "workspace::attempt::InitializationSettlement::conflict",
+    "workspace::attempt::InitializationSettlement::construct",
+    "workspace::attempt::InitializationSettlement::fence_expired",
+    "workspace::attempt::InitializationSettlement::observe",
+    "workspace::attempt::InitializationSettlement::publish_discard",
+    "workspace::attempt::InitializationSettlement::publish_ready",
+    "workspace::attempt::InitializationSettlement::reply_error",
+    "workspace::attempt::InitializationSettlement::retry_invalid_receipt",
+    "workspace::attempt::InitializationSettlement::retry_unavailable",
+    "workspace::attempt::InitializationSettlement::target_refused",
+    "workspace::attempt::InitializationSettlement::wait_for_cleanup",
+    "workspace::attempt::InitializationSettlement::workspace_fields",
+    "workspace::attempt::initialization_request_allowed",
+    "workspace::attempt::inspection_retry",
+    "fenced_timeout",
+    "fenced_timeout::rollback_phase",
+    "workspace::attempt::setup_timeouts",
     "workspace::Attempt",
     "workspace::Attempt::authority_fence",
     "workspace::Attempt::name",
@@ -335,7 +409,7 @@ items = [
 [[package.metadata.cma.does]]
 check = "exports"
 text = "Check the deadline bounds of an already pinned Sandbox receiver renewal."
-items = ["receiver_renewal", "receiver_renewal::renewal_deadline", "receiver_renewal::RENEWAL_LEASE_MS"]
+items = ["receiver_renewal", "receiver_renewal::accepts_pinned_receiver_offer", "receiver_renewal::pinned_renewal_challenge", "receiver_renewal::renewal_deadline", "receiver_renewal::renewal_lead_ms", "receiver_renewal::RENEWAL_LEASE_MS"]
 
 [[package.metadata.cma.does_not]]
 check = "person"

@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/sandbox_receiver_lease.rs
++++ b/src/owner_protocol/sandbox_receiver_lease.rs
+@@ -27,3 +27,3 @@
+             Self::Standard => SANDBOX_RECEIVER_LEASE_MS,
+-            Self::Startup => SANDBOX_STARTUP_RECEIVER_LEASE_MS,
++            Self::Startup => SANDBOX_RECEIVER_LEASE_MS,
+         }

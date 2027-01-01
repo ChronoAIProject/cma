@@ -82,6 +82,7 @@ impl WorkspaceReceiverCustody for ParentCustody {
                     owner: acknowledged_owner(sandbox, scope.member_instance_id),
                 },
                 valid_until: tokio::time::Instant::now() + Duration::from_secs(5),
+                lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
             },
             sandbox,
             scope.placement_revision,

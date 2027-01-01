@@ -31,6 +31,15 @@ pub trait PersonalCommandAdmissionAuthority: Send + Sync {
             .await
     }
 
+    /// Current provider consent identity observed during direct owner approval.
+    async fn owner_service_consent_id(
+        &self,
+        _context: &crate::resource_access::CallerContext,
+        _credential: &str,
+    ) -> Result<Option<[u8; 16]>, crate::sandbox::agent_access::AgentAccessError> {
+        Ok(None)
+    }
+
     /// Independent clients must already hold the requested connection authority.
     /// Interactive owners retain the existing explicit connection workflow.
     async fn confirm_owner_service_scope(

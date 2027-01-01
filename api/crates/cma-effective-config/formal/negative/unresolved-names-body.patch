@@ -1,0 +1,6 @@
+--- a/src/observation.rs
++++ b/src/observation.rs
+@@ -455,2 +455,3 @@
+     }
++    names.pop();
+     names

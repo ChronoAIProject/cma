@@ -1,0 +1,7 @@
+--- a/src/session_rules.rs
++++ b/src/session_rules.rs
+@@ -182,3 +182,3 @@
+         Some(efforts) => efforts.is_empty() || first_exact_name(efforts, value).is_some(),
+-        None => value == "low" || value == "medium" || value == "high" || value == "xhigh",
++        None => value == "low" || value == "medium" || value == "high" || value == "extra",
+     }

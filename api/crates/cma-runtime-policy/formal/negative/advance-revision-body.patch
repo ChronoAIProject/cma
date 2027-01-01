@@ -1,0 +1,8 @@
+--- a/src/snapshot.rs
++++ b/src/snapshot.rs
+@@ -43,3 +43,4 @@
+     pub fn next(self) -> Option<Self> {
+-        Some(Self(rules::next_revision(self.0)?))
++        rules::next_revision(self.0)?;
++        Some(self)
+     }

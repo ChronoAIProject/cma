@@ -1,0 +1,7 @@
+--- a/src/projection_rules.rs
++++ b/src/projection_rules.rs
+@@ -156,3 +156,3 @@
+     ) {
+-        Some(original)
++        Some("/")
+     } else {

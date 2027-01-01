@@ -15,8 +15,22 @@ verus! {
     }
 
     pub open spec fn revive_acquisition_rule(
-        is_revive: bool, is_executing: bool, claimed: &str, candidate: &str,
+        is_revive: bool, is_executing: bool, claimed: &str, candidate: &str, result: bool,
     ) -> bool {
-        (is_revive, is_executing, claimed@) == (true, true, candidate@)
+        result == ((is_revive, is_executing, claimed@) == (true, true, candidate@))
     }
+
+pub open spec fn startup_receiver_operation_rule(
+    is_sandbox: bool, phase: OpExecPhase, kind: MajorOpKind, result: bool,
+) -> bool {
+    result == (is_sandbox && phase is Executing
+        && (kind is ProvisionSandbox || kind is ClaimPreparedSandbox || kind is ReviveSandbox))
+}
+
+pub open spec fn startup_receiver_opt_in_rule(
+    eligible: bool, remaining_ms: u64, result: bool,
+) -> bool {
+    result == (eligible && 4_000 <= remaining_ms)
+}
+
 }

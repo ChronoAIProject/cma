@@ -1,3 +1,4 @@
+use crate::sandbox::agent_io::AdmissionIntegrity as _;
 use std::{sync::Arc, time::SystemTime};
 
 use crate::resource_access::{

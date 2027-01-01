@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/sandbox_receiver_lease_spec.rs
++++ b/src/owner_protocol/sandbox_receiver_lease_spec.rs
+@@ -15,3 +15,3 @@
+     } else if opted_in && advertised_ms == 3_000 {
+-        result == Some(SandboxReceiverLease::Startup)
++        result.is_none() || result == Some(SandboxReceiverLease::Startup)
+     } else {

@@ -1,0 +1,7 @@
+--- a/src/capture_rules.rs
++++ b/src/capture_rules.rs
+@@ -149,3 +149,3 @@
+     } else {
+-        Err(CAPTURE_FENCE_CHANGED)
++        Ok(())
+     }

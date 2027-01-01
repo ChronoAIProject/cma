@@ -19,7 +19,12 @@ fn external_settlement_is_valid(row: &Document) -> Result<bool, WriterError> {
         return Ok(false);
     };
     integer(settlement, "at_ms")?;
-    string(settlement, "evidence_id")?;
+    let evidence = string(settlement, "evidence_id")?;
+    if evidence.starts_with(super::credential_expiry::EVIDENCE_PREFIX)
+        || settlement.contains_key(super::credential_expiry::RECEIPT)
+    {
+        return super::credential_expiry::valid_receipt(row, settlement);
+    }
     let payload = super::row_state::decode_payload(row, kind(row)?, native_origin(row)?.as_ref());
     Ok(match payload {
         Ok(DebtPayload::HomeReservation(reservation)) => {

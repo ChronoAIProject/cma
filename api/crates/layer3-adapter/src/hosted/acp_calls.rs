@@ -21,6 +21,17 @@ impl Bridge {
         params: &(impl serde::Serialize + Sync),
         deadline: Duration,
     ) -> crate::Result<JsonFrame> {
+        let frame = self.call_prepared_frame(method, params, deadline).await?;
+        rpc_result(method, frame)
+    }
+
+    // formal: blocked — Preserve the structured reply to distinguish refusal from a lost RPC. | Serde JSON and Tokio ACP transport | Allocate request storage, serialize the borrowed parameters and await the original structured frame. | hosted::acp::tests::settings_tests::rejected_model_has_no_configuration_effect_and_keeps_writer_usable
+    pub(in crate::hosted) async fn call_prepared_frame(
+        &self,
+        method: &str,
+        params: &(impl serde::Serialize + Sync),
+        deadline: Duration,
+    ) -> crate::Result<JsonFrame> {
         let _storage = super::ingress::identity::json_storage(self.ingress.as_ref(), params)?;
         let params = serde_json::to_value(params).map_err(|_| {
             make(
@@ -28,7 +39,7 @@ impl Bridge {
                 format_args!("runtime request could not be prepared"),
             )
         })?;
-        self.call_within(method, params, deadline).await
+        self.call_frame_within(method, params, deadline).await
     }
 
     pub(in crate::hosted) async fn load_retained_session(

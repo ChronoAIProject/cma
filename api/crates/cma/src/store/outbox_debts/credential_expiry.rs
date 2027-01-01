@@ -1,0 +1,104 @@
+//! Validate that expiry evidence covers the entire sealed credential debt.
+
+use super::*;
+use layer2_core::sandbox::{
+    key_expired_for_retirement,
+    retirement_expiry_evidence::{
+        covered_expiry_key, retirement_expiry_evidence_matches, ExpiryIssuance, ExpiryTarget,
+        RetirementExpiryEvidence, SealedExpiryTarget,
+    },
+};
+
+pub(super) const RECEIPT: &str = "credential_expiry";
+pub(super) const EVIDENCE_PREFIX: &str = "credential-expiry:";
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ExpiryReceipt {
+    pub key: CredentialTarget,
+    pub issuance: SealedCredentialIssuance,
+    pub expiry_upper_bound_ms: i64,
+    pub observed_at_ms: i64,
+}
+
+// formal: no decision — Borrow the fields of the decoded credential target without changing its variant.
+fn expiry_target(target: &CredentialTarget) -> ExpiryTarget<'_> {
+    match target {
+        CredentialTarget::Key {
+            provider_identity,
+            provider_key_id,
+        } => ExpiryTarget::Key {
+            issuer: provider_identity,
+            id: provider_key_id,
+        },
+        CredentialTarget::Mint {
+            provider_identity,
+            mint_op_id,
+            request_digest,
+        } => ExpiryTarget::Mint {
+            issuer: provider_identity,
+            operation: mint_op_id,
+            digest: request_digest,
+        },
+    }
+}
+
+// formal: no decision — Borrow the original sealed issuance fields.
+fn expiry_issuance(issuance: &SealedCredentialIssuance) -> ExpiryIssuance<'_> {
+    ExpiryIssuance {
+        operation: &issuance.mint_op_id,
+        digest: &issuance.request_digest,
+        generation: issuance.generation,
+    }
+}
+
+/// The accepted issuance journal records one key. Borrow that key and its
+/// issuance only after the exact decoded target list qualifies.
+// formal: core — Borrow each decoded target, then select the original entry at the checked index. | covered_expiry_key_rule
+pub(super) fn covered_key(
+    authority: &SealedCredentialAuthority,
+) -> Option<(&SealedCredentialTargetAuthority, &SealedCredentialIssuance)> {
+    let targets: Vec<_> = authority
+        .targets
+        .iter()
+        .map(|entry| SealedExpiryTarget {
+            target: expiry_target(&entry.target),
+            issuance: entry.issuance.as_ref().map(expiry_issuance),
+        })
+        .collect();
+    let index = covered_expiry_key(&targets)?;
+    let key = &authority.targets[index];
+    Some((key, key.issuance.as_ref()?))
+}
+
+// formal: blocked — Decode and match the exact settlement and sealed debt before applying the domain rule. | retirement_expiry_settles_retrying_debt_at_sixty_six_minutes
+pub(super) fn valid_receipt(row: &Document, settlement: &Document) -> Result<bool, WriterError> {
+    let Some(authority) = decode_sealed_credential_authority(row)? else {
+        return Ok(false);
+    };
+    let Some((key, issuance)) = covered_key(&authority) else {
+        return Ok(false);
+    };
+    let Some(receipt) = optional_document(settlement, RECEIPT)? else {
+        return Ok(false);
+    };
+    let receipt: ExpiryReceipt = decode(receipt)?;
+    Ok(settlement.get_str("evidence_id").is_ok_and(|id| {
+        id.strip_prefix(EVIDENCE_PREFIX)
+            .is_some_and(|id| uuid::Uuid::try_parse(id).is_ok())
+    }) && !settlement.contains_key("reservation_finality")
+        && !settlement.contains_key("home_group_finality")
+        && row.get(LATE_MINT_WATCH_FIELD).is_none()
+        && retirement_expiry_evidence_matches(RetirementExpiryEvidence::Receipt {
+            key: expiry_target(&key.target),
+            issuance: expiry_issuance(issuance),
+            receipt_key: expiry_target(&receipt.key),
+            receipt_issuance: expiry_issuance(&receipt.issuance),
+            bound_ms: receipt.expiry_upper_bound_ms,
+        })
+        && key_expired_for_retirement(
+            Some(receipt.expiry_upper_bound_ms),
+            receipt.observed_at_ms,
+            integer(settlement, "at_ms")?,
+        ))
+}

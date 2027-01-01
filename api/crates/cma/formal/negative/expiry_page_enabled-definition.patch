@@ -1,0 +1,11 @@
+--- a/src/store/outbox_debts/worker/expiry_policy_spec.rs
++++ b/src/store/outbox_debts/worker/expiry_policy_spec.rs
+@@ -1,7 +1,7 @@
+ verus! {
+
+ pub open spec fn expiry_page_enabled(buckets: usize, limit: u16, result: bool) -> bool {
+-    result <==> buckets > 0 && limit > 0
++    result <==> buckets > 0 || limit > 0
+ }
+
+ pub open spec fn expiry_scan_wraps(examined: u16, limit: u16, result: bool) -> bool {

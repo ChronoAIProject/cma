@@ -307,7 +307,11 @@ impl BotService {
         state: BotState,
     ) -> Result<(), BotError> {
         let work = bot.work.as_ref().ok_or(BotError::Conflict)?;
-        if work.holder.as_deref() != Some(holder) || !live(work) || work.effect.is_some() {
+        if work.holder.as_deref() != Some(holder)
+            || !live(work)
+            || work.effect.is_some()
+            || work.pending_removal.is_some()
+        {
             return Err(BotError::Conflict);
         }
         let allowed = match (&work.operation, &state) {
@@ -396,6 +400,7 @@ fn work(operation: BotOperation, generation: u64, effect_reservations: bool) -> 
         id: uuid::Uuid::new_v4().to_string(),
         effect_protocol: u8::from(effect_reservations),
         effect: None,
+        pending_removal: None,
         operation,
         step: "admitted".into(),
         generation,

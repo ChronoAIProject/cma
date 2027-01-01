@@ -1,11 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -69,7 +69,7 @@
-
- #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures handoff_url_rule(https, has_user, has_password, result)))]
+@@ -101,3 +101,3 @@
  pub fn handoff_url(https: bool, has_user: bool, has_password: bool) -> bool {
 -    https && !has_user && !has_password
 +    https || (!has_user && !has_password)
  }
-
- #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures requirement_path_rule(agent, has_active, result)))]

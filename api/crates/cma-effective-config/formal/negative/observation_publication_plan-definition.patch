@@ -1,0 +1,7 @@
+--- a/src/observation_rules_spec.rs
++++ b/src/observation_rules_spec.rs
+@@ -302,3 +302,3 @@
+                 Some((true, _)) => unobserved_publication(plan.0, State::Deferred(Reason::MissingObservation))
+-                    && plan.1 == Some(Code::UnresolvedRead),
++                    ,
+                 Some((false, Some(saved))) => plan.0 == saved && plan.1 is None,

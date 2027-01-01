@@ -1,0 +1,11 @@
+--- a/src/store/retained_choice_warning/rules.rs
++++ b/src/store/retained_choice_warning/rules.rs
+@@ -164,7 +164,7 @@
+     revision: Option<i64>,
+ ) -> Option<u64> {
+     match (tag, revision) {
+-        (Some(tag), Some(revision)) if tag == "applied" && revision >= 0 => Some(revision as u64),
++        (Some(tag), Some(revision)) if tag == "applied" && revision > 0 => Some(revision as u64),
+         _ => None,
+     }
+ }

@@ -1,0 +1,9 @@
+--- a/src/auth/owner_renewal_rules.rs
++++ b/src/auth/owner_renewal_rules.rs
+@@ -214,4 +214,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(evidence => ensures renewal_consent_observation_rule(read, evidence)))]
+ pub fn observed_renewal_consent<T>(read: Result<Option<T>, ()>) -> Option<T> {
+-    read.unwrap_or(None)
++    let _ = read;
++    None
+ }

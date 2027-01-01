@@ -1,0 +1,7 @@
+--- a/src/checkpoint_sweep.rs
++++ b/src/checkpoint_sweep.rs
+@@ -102,3 +102,3 @@
+ pub fn checkpoint_exhausted<E>() -> CheckpointFailure<E> {
+-    CheckpointFailure::Conflict(CheckpointConflict::AttemptsExhausted)
++    CheckpointFailure::Conflict(CheckpointConflict::IdentityMismatch)
+ }

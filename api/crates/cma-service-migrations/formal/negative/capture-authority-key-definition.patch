@@ -1,0 +1,7 @@
+--- a/src/capture_validation_spec.rs
++++ b/src/capture_validation_spec.rs
+@@ -89,3 +89,3 @@
+ pub open spec fn capture_authority_key_rule(key: &str, result: bool) -> bool {
+-    result <==> set!["operation_id"@, "generation"@, "requested_at"@,
++    result ==> set!["operation_id"@, "generation"@, "requested_at"@,
+         "writer_resume_generation"@, "writer_resume_token"@].contains(key@)

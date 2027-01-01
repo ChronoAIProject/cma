@@ -1,0 +1,7 @@
+--- a/src/agent_manager/takeover/startup_rules.rs
++++ b/src/agent_manager/takeover/startup_rules.rs
+@@ -15,3 +15,3 @@
+         Some((sandbox, phase, kind)) => startup_receiver_operation(sandbox, phase, kind),
+-        None => false,
++        None => true,
+     }

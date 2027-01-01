@@ -1,0 +1,7 @@
+--- a/src/capture_validation_spec.rs
++++ b/src/capture_validation_spec.rs
+@@ -75,3 +75,3 @@
+ pub open spec fn capture_grant_field_rule<T>(key: &str, value: &CaptureFieldValue<'_, T>, result: bool) -> bool {
+-    result <==> set!["grant"@, "scope"@, "granted_at_ms"@].contains(key@)
++    result ==> set!["grant"@, "scope"@, "granted_at_ms"@].contains(key@)
+         || (key@ == "token_generation"@ && (value is Null || (value matches CaptureFieldValue::Number(number) && *number >= 0)))

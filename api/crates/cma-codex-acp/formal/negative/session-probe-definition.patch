@@ -1,0 +1,7 @@
+--- a/src/session_rules_spec.rs
++++ b/src/session_rules_spec.rs
+@@ -50,3 +50,3 @@
+     &&& result.closing == closing
+-    &&& (generation matches Some(gen) ==> result.generation == gen)
++    &&& (generation matches Some(gen) ==> result.generation <= gen)
+     &&& (generation is None ==> result.generation == 0)

@@ -1,0 +1,7 @@
+--- a/src/capture_validation.rs
++++ b/src/capture_validation.rs
+@@ -179,3 +179,3 @@
+             CaptureFieldValue::Null => CaptureRecoveryField::Accept,
+-            CaptureFieldValue::Number(number) if number >= 0 => CaptureRecoveryField::Accept,
++            CaptureFieldValue::Number(number) if number >= -1 => CaptureRecoveryField::Accept,
+             _ => CaptureRecoveryField::Refuse,

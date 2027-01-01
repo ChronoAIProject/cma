@@ -1,0 +1,7 @@
+--- a/src/session_rules_spec.rs
++++ b/src/session_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn init_should_queue_rule<T>(state: &InitPhase<T>, result: bool) -> bool {
+-    result <==> state is Idle || state is Failed
++    (state is Idle || state is Failed) ==> result
+ }

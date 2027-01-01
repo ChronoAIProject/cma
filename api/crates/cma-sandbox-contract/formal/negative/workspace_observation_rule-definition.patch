@@ -1,0 +1,7 @@
+--- a/src/workspace_prepare_observation_spec.rs
++++ b/src/workspace_prepare_observation_spec.rs
+@@ -15,3 +15,3 @@
+         &&& (event is Inspection ==> observed.stage is RuntimeInspection && observed.code is Local)
+-        &&& (event is InvalidReceipt ==> observed.stage is ReceiptValidation && observed.code is InvalidReceipt)
++        &&& (event is InvalidReceipt ==> observed.stage is PrepareRpc && observed.code is InvalidReceipt)
+     })

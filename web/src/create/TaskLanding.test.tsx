@@ -31,18 +31,23 @@ function draw(
   );
   return { ...view, create };
 }
-async function ready() {
-  await waitFor(() =>
-    expect(screen.queryByText('Checking task creation…')).not.toBeInTheDocument(),
-  );
+function startTaskButton() {
+  return screen.getByRole('button', { name: 'Start task' });
+}
+
+async function enabledButton(name: string) {
+  return waitFor(() => {
+    const button = screen.getByRole('button', { name });
+    expect(button).toBeEnabled();
+    return button;
+  });
 }
 
 it('validates, normalizes, edits and removes a repository while preserving the task draft', async () => {
   const actor = userEvent.setup();
   const { container, create } = draw();
-  await ready();
   await actor.type(screen.getByLabelText('Your task'), 'Preserve this task');
-  const trigger = screen.getByRole('button', { name: 'Add git repo' });
+  const trigger = await enabledButton('Add git repo');
   await actor.click(trigger);
   const dialog = screen.getByRole('dialog', { name: 'Add git repo' });
   const repo = within(dialog).getByLabelText('GitHub repository');
@@ -91,18 +96,27 @@ it.each([false, true])(
         repositoryRef: '',
       }),
     );
-    const { create } = draw({ readTaskRepositorySupport: async () => false }, { workspaceId });
-    await ready();
+    let resolveRepositorySupport!: (supported: boolean) => void;
+    const { create } = draw(
+      {
+        readTaskRepositorySupport: () =>
+          new Promise<boolean>((resolve) => {
+            resolveRepositorySupport = resolve;
+          }),
+      },
+      { workspaceId },
+    );
+    const start = await enabledButton('Start task');
+    await act(async () => resolveRepositorySupport(false));
     expect(screen.getByText('owner/repo')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'owner/repo' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Remove repository' })).toHaveAccessibleDescription(
-      contextual ? /inherited/ : /unavailable/,
-    );
+    const remove = screen.getByRole('button', { name: 'Remove repository' });
+    expect(remove).toHaveAccessibleDescription(contextual ? /inherited/ : /unavailable/);
     expect(screen.getByText('default')).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Start task' }));
-    expect(screen.getByRole('alert')).toHaveTextContent('Repository tasks are unavailable');
+    fireEvent.click(start);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Repository tasks are unavailable');
     expect(create).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Remove repository' }));
+    fireEvent.click(remove);
     const add = screen.queryByRole('button', { name: 'Add git repo' });
     if (contextual) expect(add).toBeDisabled();
     else expect(add).not.toBeInTheDocument();
@@ -122,19 +136,18 @@ it.each(['metaKey', 'ctrlKey'])(
         }),
     );
     draw({ createAgentLifecycle: create });
-    await ready();
     const input = screen.getByLabelText('Your task');
-    expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();
+    expect(startTaskButton()).toBeDisabled();
     fireEvent.change(input, { target: { value: ' \n ' } });
     fireEvent.keyDown(input, { key: 'Enter', [modifier]: true });
     expect(create).not.toHaveBeenCalled();
     fireEvent.change(input, { target: { value: 'Run once' } });
-    expect(screen.getByRole('button', { name: 'Start task' })).toBeEnabled();
+    await enabledButton('Start task');
     fireEvent.keyDown(input, { key: 'Enter', [modifier]: true, isComposing: true });
     expect(create).not.toHaveBeenCalled();
     fireEvent.keyDown(input, { key: 'Enter', [modifier]: true });
     fireEvent.keyDown(input, { key: 'Enter', [modifier]: true });
-    fireEvent.click(screen.getByRole('button', { name: 'Start task' }));
+    fireEvent.click(startTaskButton());
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     expect(screen.getByRole('status')).toHaveTextContent('Checking the original request');
     expect(screen.queryByRole('button', { name: 'Start task' })).not.toBeInTheDocument();
@@ -152,9 +165,8 @@ it.each(['queued', 'running', 'failed', 'waiting_for_connection', 'succeeded'])(
       createAgentLifecycle: async () => ({ id: 'operation', status: 'queued' }),
       readAgentLifecycle: async () => ({ id: 'operation', status, phase: 'queued', events: [] }),
     });
-    await ready();
     fireEvent.change(screen.getByLabelText('Your task'), { target: { value: 'Prepare task' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Start task' }));
+    fireEvent.click(await enabledButton('Start task'));
     const expected =
       status === 'failed'
         ? 'Setup needs attention'
@@ -181,7 +193,6 @@ it.each(['queued', 'running', 'failed', 'waiting_for_connection', 'succeeded'])(
 it('uses the shared keyboard menu, exposes the sole radio, and returns focus on dismissal', async () => {
   const actor = userEvent.setup();
   draw();
-  await ready();
   const trigger = screen.getByRole('button', { name: /^Cloud computer/ });
   await actor.click(trigger);
   expect(screen.getByRole('menuitemradio', { name: 'Cloud computer' })).toBeChecked();
@@ -204,14 +215,20 @@ it('uses the shared keyboard menu, exposes the sole radio, and returns focus on 
 it.each(['unsupported', 'permission'])(
   'keeps nonempty task admission disabled for %s',
   async (gate) => {
+    let resolveSupport!: (supported: boolean) => void;
     const { create } = draw(
-      { readTaskCreationSupport: async () => gate !== 'unsupported' },
+      {
+        readTaskCreationSupport: () =>
+          new Promise<boolean>((resolve) => {
+            resolveSupport = resolve;
+          }),
+      },
       { canCreateSandbox: gate !== 'permission' },
     );
-    await ready();
     const input = screen.getByLabelText('Your task');
     fireEvent.change(input, { target: { value: 'Task with content' } });
-    expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();
+    await act(async () => resolveSupport(gate !== 'unsupported'));
+    expect(startTaskButton()).toBeDisabled();
     fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
     expect(create).not.toHaveBeenCalled();
   },
@@ -227,7 +244,6 @@ it.each([true, false])(
           resolve = done;
         }),
     });
-    await ready();
     const add = screen.getByRole('button', { name: 'Add git repo' });
     expect(add).toBeDisabled();
     expect(add).toHaveAccessibleDescription('Checking repository support…');
@@ -257,27 +273,27 @@ it('does not call a pending repository check unsupported when submitting a retai
   );
   let resolve!: (value: boolean) => void;
   let resolveCapacity!: (value: typeof AVAILABLE_CAPACITY) => void;
+  const capacity = new Promise<typeof AVAILABLE_CAPACITY>((done) => {
+    resolveCapacity = done;
+  });
+  const readSandboxCapacity = vi.fn(() => capacity);
   const { create } = draw({
-    readSandboxCapacity: () =>
-      new Promise<typeof AVAILABLE_CAPACITY>((done) => {
-        resolveCapacity = done;
-      }),
+    readSandboxCapacity,
     readTaskRepositorySupport: () =>
       new Promise<boolean>((done) => {
         resolve = done;
       }),
   });
-  await ready();
-  expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();
+  await waitFor(() => expect(readSandboxCapacity).toHaveBeenCalled());
+  expect(startTaskButton()).toBeDisabled();
   await act(async () => resolveCapacity(AVAILABLE_CAPACITY));
-  expect(screen.getByRole('button', { name: 'Start task' })).toBeEnabled();
-  fireEvent.click(screen.getByRole('button', { name: 'Start task' }));
+  fireEvent.click(await enabledButton('Start task'));
   expect(screen.getByRole('alert')).toHaveTextContent(
     'Checking repository support. Wait for the check to finish before starting.',
   );
   expect(create).not.toHaveBeenCalled();
   await act(async () => resolve(false));
-  fireEvent.click(screen.getByRole('button', { name: 'Start task' }));
+  fireEvent.click(await enabledButton('Start task'));
   expect(screen.getByRole('alert')).toHaveTextContent('Repository tasks are unavailable');
   expect(create).not.toHaveBeenCalled();
 });
@@ -291,8 +307,7 @@ it('treats an absent repository support reader as unsupported immediately', () =
 it('explains invalid and empty repository input on blur or Enter without native validation', async () => {
   const actor = userEvent.setup();
   draw();
-  await ready();
-  await actor.click(screen.getByRole('button', { name: 'Add git repo' }));
+  await actor.click(await enabledButton('Add git repo'));
   const repo = screen.getByLabelText('GitHub repository');
   expect(repo).toHaveAttribute('aria-required', 'true');
   expect(repo).not.toHaveAttribute('required');
@@ -320,7 +335,6 @@ it('keeps contextual task entry compact and describes the existing Sandbox truth
     { createAgentLifecycle: async () => ({ id: 'contextual-operation', status: 'queued' }) },
     { workspaceId: 'workspace-owned' },
   );
-  await ready();
   expect(
     screen.queryByRole('heading', { name: 'What should your Agent work on?' }),
   ).not.toBeInTheDocument();
@@ -332,7 +346,7 @@ it('keeps contextual task entry compact and describes the existing Sandbox truth
   );
   fireEvent.keyDown(document, { key: 'Escape' });
   fireEvent.change(screen.getByLabelText('Your task'), { target: { value: 'Use this workspace' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Start task' }));
+  fireEvent.click(await enabledButton('Start task'));
   await waitFor(() =>
     expect(screen.getByRole('status')).toHaveTextContent('Getting its cloud computer ready'),
   );

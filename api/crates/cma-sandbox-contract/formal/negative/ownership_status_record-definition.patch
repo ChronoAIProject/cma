@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/failure_spec.rs
++++ b/src/owner_protocol/failure_spec.rs
+@@ -43,3 +43,3 @@
+     &&& result.protocol == prior.protocol
+-    &&& result.lease_ms == prior.lease_ms
++    &&& result.lease_ms == None
+ }

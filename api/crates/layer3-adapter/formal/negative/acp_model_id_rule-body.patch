@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_settings_rules.rs
++++ b/src/hosted/acp_settings_rules.rs
+@@ -11,3 +11,3 @@
+ pub fn model_id_allowed(model: &str) -> bool {
+-    if model.as_bytes().is_empty() || model.as_bytes().len() > 256 {
++    if model.as_bytes().is_empty() || model.as_bytes().len() >= 256 {
+         return false;

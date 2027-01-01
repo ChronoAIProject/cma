@@ -1,0 +1,6 @@
+--- a/src/capture_validation_spec.rs
++++ b/src/capture_validation_spec.rs
+@@ -71,3 +71,2 @@
+     &&& result is VerifyAuthority <==> key@ == "admitted"@ && value is Document
+-    &&& result matches CaptureRecoveryField::VerifyAuthority(document) ==> value == &CaptureFieldValue::Document(*document)
+ }

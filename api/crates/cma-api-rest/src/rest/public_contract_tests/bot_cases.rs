@@ -64,7 +64,10 @@ impl BotExternal for External {
     async fn keys(&self, _: &Bot) -> Result<Vec<BotKeyRef>, BotError> {
         unreachable!()
     }
-    async fn revoke(&self, _: &Bot, _: &str) -> Result<(), BotError> {
+    async fn revoke(&self, _: &Bot, _: &str) -> Result<BotRemovalOutcome, BotError> {
+        unreachable!()
+    }
+    async fn retry_removal(&self, _: &Bot, _: &BotRemoval) -> Result<BotRemovalOutcome, BotError> {
         unreachable!()
     }
     async fn create_channel(
@@ -102,7 +105,7 @@ impl BotExternal for External {
     async fn active_route_key(&self, _: &Bot) -> Result<Option<String>, BotError> {
         unreachable!()
     }
-    async fn delete_routes(&self, _: &Bot, _: &[String]) -> Result<(), BotError> {
+    async fn delete_routes(&self, _: &Bot, _: &[String]) -> Result<BotRemovalOutcome, BotError> {
         unreachable!()
     }
 }
@@ -201,6 +204,7 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
         bot.work = Some(BotWork {
             effect_protocol: 1,
             effect: None,
+            pending_removal: None,
             id: "work-contract".into(),
             operation: BotOperation::Rotate,
             step: "admitted".into(),

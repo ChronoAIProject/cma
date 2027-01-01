@@ -1,0 +1,7 @@
+--- a/src/registry.rs
++++ b/src/registry.rs
+@@ -288,3 +288,3 @@
+ pub fn compare_keys(left: RuntimeSwitchKey, right: RuntimeSwitchKey) -> std::cmp::Ordering {
+-    rules::compare_key_names(left.spec().name.as_bytes(), right.spec().name.as_bytes())
++    rules::compare_key_names(left.spec().name.as_bytes(), left.spec().name.as_bytes())
+ }

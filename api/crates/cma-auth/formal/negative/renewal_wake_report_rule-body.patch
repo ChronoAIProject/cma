@@ -1,0 +1,10 @@
+--- a/src/auth/owner_renewal_rules.rs
++++ b/src/auth/owner_renewal_rules.rs
+@@ -210,5 +210,6 @@
+     match outcome {
+         Ok(Ok(())) => false,
+-        Ok(Err(_)) | Err(_) => true,
++        Ok(Err(_)) => false,
++        Err(_) => true,
+     }
+ }

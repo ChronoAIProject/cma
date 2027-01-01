@@ -1,0 +1,7 @@
+--- a/src/auth_rules.rs
++++ b/src/auth_rules.rs
+@@ -49,3 +49,3 @@
+ pub fn login_declined(action: Option<&str>) -> bool {
+-    matches!(action, Some(name) if name == "decline")
++    matches!(action, Some(name) if name == "accept")
+ }

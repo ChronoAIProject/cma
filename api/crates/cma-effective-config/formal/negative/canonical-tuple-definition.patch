@@ -1,0 +1,7 @@
+--- a/src/canonical_stream_spec.rs
++++ b/src/canonical_stream_spec.rs
+@@ -36,3 +36,3 @@
+     &&& input.0 == domain
+-    &&& input.1 == service
++    &&& input.1 is AgentManager
+     &&& input.2 == value

@@ -1,0 +1,14 @@
+--- a/src/store/agent_access_requests/consent_chain_spec.rs
++++ b/src/store/agent_access_requests/consent_chain_spec.rs
+@@ -57,9 +57,9 @@
+         result == Ok(None)
+     } else {
+         match result {
+-            Ok(Some(leaf)) => eligible_consent_leaf(parents, leaf as int),
++            Ok(Some(leaf)) => valid_parent_indices(parents) && unique_leaf(parents, leaf as int),
+             Ok(None) => false,
+-            Err(()) => !(exists |i: int| #[trigger] eligible_consent_leaf(parents, i)),
++            Err(()) => !valid_parent_indices(parents) || !(exists |i: int| #[trigger] unique_leaf(parents, i)),
+         }
+     }
+ }

@@ -2,6 +2,8 @@ use cma_gateway::*;
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
+mod removal_inventory_cases;
+
 #[path = "response_cases.rs"]
 mod response;
 

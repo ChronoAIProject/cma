@@ -1,0 +1,7 @@
+--- a/src/provider_selection.rs
++++ b/src/provider_selection.rs
+@@ -69,3 +69,3 @@
+ pub fn reserved_skill_values() -> [&'static str; 2] {
+-    [NYXID_SKILL_ID, ORNN_MANUAL_SKILL_ID]
++    [ORNN_MANUAL_SKILL_ID, NYXID_SKILL_ID]
+ }

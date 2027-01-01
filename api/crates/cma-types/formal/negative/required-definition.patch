@@ -1,10 +1,9 @@
 --- a/src/authz/permissions_spec.rs
 +++ b/src/authz/permissions_spec.rs
-@@ -44,6 +44,5 @@
+@@ -29,5 +29,4 @@
  pub open spec fn required(caps: &[Capability], requested: Capability,
                           result: Result<(), CoreError>) -> bool {
 -    if permitted(caps, requested) { result == Ok(()) }
 -    else { result == Err(CoreError::Forbidden) }
 +    true
- }
  }

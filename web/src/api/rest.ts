@@ -270,6 +270,9 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
         signal: options?.signal,
       });
       return events.map((event) => ({
+        ...(event.credential_renewal_requires_approval === true
+          ? { credentialRenewalRequiresApproval: true }
+          : {}),
         sandboxId: event.sandbox_id,
         seq: event.seq,
         appendedAt: event.appended_at,

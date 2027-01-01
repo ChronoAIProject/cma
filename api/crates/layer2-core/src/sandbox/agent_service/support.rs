@@ -42,12 +42,10 @@ pub(super) fn valid_key_part(value: &str) -> bool {
 }
 
 pub(super) fn validate_title(title: Option<&str>) -> Result<(), AgentServiceError> {
-    if title.is_some_and(|value| {
-        value.trim().is_empty()
-            || value.chars().count() > MAX_TITLE_SCALARS
-            || value.chars().any(char::is_control)
-    }) {
-        return Err(AgentServiceError::InvalidRequest("title is invalid".into()));
+    if title.is_some_and(|value| !crate::valid_agent_title(value)) {
+        return Err(AgentServiceError::InvalidRequest(
+            crate::INVALID_AGENT_NAME.into(),
+        ));
     }
     Ok(())
 }

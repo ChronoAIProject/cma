@@ -1,0 +1,11 @@
+--- a/src/store/outbox_debts/worker/expiry_policy.rs
++++ b/src/store/outbox_debts/worker/expiry_policy.rs
+@@ -14,7 +14,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures expiry_scan_wraps(examined, limit, result)))]
+ pub fn reset_expiry_cursor(examined: u16, limit: u16) -> bool {
+-    examined < limit
++    examined <= limit
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures expiry_settlement_counted(applied, result)))]

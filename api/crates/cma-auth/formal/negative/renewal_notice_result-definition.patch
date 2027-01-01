@@ -1,0 +1,9 @@
+--- a/src/auth/owner_renewal_rules_spec.rs
++++ b/src/auth/owner_renewal_rules_spec.rs
+@@ -68,5 +68,5 @@
+     approval_required: bool, scope_needs_key: bool, expiry: Option<u64>, now: u64, due: bool,
+ ) -> bool {
+-    due == (approval_required && (scope_needs_key
++    due ==> (approval_required && (scope_needs_key
+         || (expiry.is_some() && expiry.unwrap() as int - now as int <= 604800)))
+ }

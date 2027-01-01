@@ -1,0 +1,11 @@
+--- a/src/store/agent_access_requests/consent_chain_spec.rs
++++ b/src/store/agent_access_requests/consent_chain_spec.rs
+@@ -1,7 +1,7 @@
+ verus! {
+
+ pub open spec fn consent_floor_readable(floor: u64, result: bool) -> bool {
+-    result <==> floor > 0
++    result <==> floor > 1
+ }
+
+ pub open spec fn consent_row_exact(check: ConsentRowCheck, result: bool) -> bool {

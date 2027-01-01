@@ -1,4 +1,5 @@
 //! Shared in-memory hierarchy and command admission fixtures for domain tests.
+use crate::sandbox::agent_io::AgentCommandPolicy as _;
 use super::{
     agent_io::*,
     store::{

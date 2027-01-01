@@ -584,3 +584,511 @@ fn observed_prompt_and_permission_are_bound_to_exact_native_text() {
     assert!(overflow.frames.is_empty());
     assert!(overflow.overflowed);
 }
+
+#[test]
+fn open_queue_counts_and_limits() {
+    use cma_codex_acp::{
+        evict_open_record, native_work_blocks_open, plan_close_open, release_open_slot,
+        reserve_open_slot, CloseOpenPlan,
+    };
+
+    assert_eq!(reserve_open_slot(31, 32), Some(32));
+    assert_eq!(reserve_open_slot(32, 32), None);
+    assert_eq!(reserve_open_slot(usize::MAX, usize::MAX), None);
+    assert_eq!(release_open_slot(32), 31);
+    assert_eq!(release_open_slot(1), 0);
+    assert_eq!(release_open_slot(0), 0);
+    assert!(!native_work_blocks_open(0));
+    assert!(native_work_blocks_open(1));
+    assert!(!evict_open_record(31, 32));
+    assert!(evict_open_record(32, 32));
+
+    assert_eq!(
+        plan_close_open(Some("other"), "closed", 63, 64),
+        CloseOpenPlan {
+            remember_closed_id: true,
+            invalidate: false
+        },
+    );
+    assert_eq!(
+        plan_close_open(Some("closed"), "closed", 63, 64),
+        CloseOpenPlan {
+            remember_closed_id: true,
+            invalidate: true
+        },
+    );
+    assert_eq!(
+        plan_close_open(None, "closed", 64, 64),
+        CloseOpenPlan {
+            remember_closed_id: false,
+            invalidate: true
+        },
+    );
+}
+
+#[test]
+fn loaded_inventory_has_no_threads_or_cursor() {
+    use cma_codex_acp::{loaded_inventory_empty, needs_loaded_inventory};
+
+    assert!(!needs_loaded_inventory(OpenKind::New, false));
+    assert!(needs_loaded_inventory(OpenKind::Load, false));
+    assert!(needs_loaded_inventory(OpenKind::Resume, false));
+    assert!(!needs_loaded_inventory(OpenKind::Resume, true));
+    assert!(loaded_inventory_empty(Some(0), true));
+    assert!(!loaded_inventory_empty(Some(0), false));
+    assert!(!loaded_inventory_empty(Some(1), true));
+    assert!(!loaded_inventory_empty(None, true));
+}
+
+#[test]
+fn open_evidence_binds_native_result() {
+    use cma_codex_acp::{
+        can_install_open_session, carry_open_record, generation_target, record_native_result,
+        NativeOpenResult,
+    };
+
+    assert_eq!(generation_target(OpenKind::New, Some("thread")), None);
+    assert_eq!(
+        generation_target(OpenKind::Load, Some("thread")),
+        Some("thread")
+    );
+    assert_eq!(generation_target(OpenKind::Resume, None), None);
+    assert!(carry_open_record(Some("v1:one"), "v1:one"));
+    assert!(!carry_open_record(Some("v1:two"), "v1:one"));
+    assert!(!carry_open_record(None, "v1:one"));
+    assert!(can_install_open_session(None, "new"));
+    assert!(can_install_open_session(Some("old"), "old"));
+    assert!(!can_install_open_session(Some("old"), "new"));
+
+    assert_eq!(
+        record_native_result(None, Some("new"), Some("/repo"), Some("/repo")),
+        NativeOpenResult {
+            session: Some("new"),
+            complete: true
+        },
+    );
+    assert_eq!(
+        record_native_result(Some("old"), Some("new"), Some("/repo"), Some("/other")),
+        NativeOpenResult {
+            session: Some("old"),
+            complete: false
+        },
+    );
+    assert_eq!(
+        record_native_result(None, None, Some("/repo"), Some("/repo")),
+        NativeOpenResult {
+            session: None,
+            complete: false
+        },
+    );
+    assert_eq!(
+        record_native_result(None, Some("new"), None, None),
+        NativeOpenResult {
+            session: Some("new"),
+            complete: false
+        },
+    );
+}
+
+#[test]
+fn open_publication_requires_the_installed_session() {
+    use cma_codex_acp::{
+        publish_open_workspace, CompletedOpen, OpenSessionObservation, SessionVersion,
+    };
+
+    let publish = |generation, instance, cwd, closed| {
+        publish_open_workspace(
+            CompletedOpen {
+                session: Some("thread"),
+                native_session: Some("thread"),
+                requested_generation: Some(3),
+                installed_instance: Some(7),
+                binding_cwd: "/repo",
+                carried_cwd: Some("/original"),
+                eligible: true,
+                invalid: false,
+                native_complete: true,
+                native_calls: 1,
+                installs: 1,
+            },
+            OpenSessionObservation {
+                id: "thread",
+                cwd,
+                version: SessionVersion {
+                    generation,
+                    instance,
+                },
+                exists: true,
+                closing: false,
+                closed_during_open: closed,
+            },
+            true,
+            false,
+        )
+    };
+    assert_eq!(publish(3, 7, Some("/repo"), false), Some("/original"));
+    assert_eq!(publish(4, 7, Some("/repo"), false), None);
+    assert_eq!(publish(3, 8, Some("/repo"), false), None);
+    assert_eq!(publish(3, 7, Some("/different"), false), None);
+    assert_eq!(publish(3, 7, Some("/repo"), true), None);
+}
+
+#[test]
+fn open_query_requires_exact_action_and_binding() {
+    use cma_codex_acp::{open_query, read_open_record, OpenQuery};
+
+    assert_eq!(open_query(Some("support")), OpenQuery::Support);
+    assert_eq!(open_query(Some("current")), OpenQuery::Current);
+    assert_eq!(open_query(Some("read")), OpenQuery::Read);
+    assert_eq!(open_query(Some("Read")), OpenQuery::Invalid);
+    assert_eq!(open_query(None), OpenQuery::Invalid);
+    assert!(read_open_record("v1:one", "v1:one"));
+    assert!(!read_open_record("v1:one", "v1:two"));
+}
+
+#[test]
+fn credentials_are_bound_to_the_previous_account() {
+    use cma_codex_acp::{credential_mode, CredentialMode};
+
+    assert_eq!(
+        credential_mode(Some("warm"), false, None, None, None),
+        CredentialMode::Warm
+    );
+    assert_eq!(
+        credential_mode(Some("warm"), true, None, None, None),
+        CredentialMode::Refuse
+    );
+    assert_eq!(
+        credential_mode(Some("warm"), false, Some("account-a"), None, None),
+        CredentialMode::Refuse,
+    );
+    assert_eq!(
+        credential_mode(
+            Some("subscription"),
+            true,
+            Some("account-a"),
+            Some("opaque"),
+            Some("account-a")
+        ),
+        CredentialMode::Subscription,
+    );
+    assert_eq!(
+        credential_mode(
+            Some("subscription"),
+            true,
+            Some("account-a"),
+            Some("opaque"),
+            Some("account-b")
+        ),
+        CredentialMode::Refuse,
+    );
+    assert_eq!(
+        credential_mode(
+            Some("subscription"),
+            true,
+            None,
+            Some(""),
+            Some("account-a")
+        ),
+        CredentialMode::Refuse,
+    );
+    assert_eq!(
+        credential_mode(Some("subscription"), true, None, Some("opaque"), Some("")),
+        CredentialMode::Refuse,
+    );
+}
+
+#[test]
+fn login_outcome_and_method_keep_protocol_precedence() {
+    use cma_codex_acp::{
+        login_declined, login_method, login_outcome, select_login_field, LoginMethod,
+    };
+
+    assert_eq!(login_outcome(Some(true), Some("ignored")), Ok(()));
+    assert_eq!(
+        login_outcome(Some(false), Some("provided")),
+        Err("provided")
+    );
+    assert_eq!(login_outcome(None, None), Err("Authentication failed"));
+    assert!(login_declined(Some("decline")));
+    assert!(!login_declined(Some("Decline")));
+    assert!(!login_declined(None));
+    assert_eq!(
+        login_method(Some("chatgpt-α-device-code".as_bytes())),
+        LoginMethod::DeviceCode
+    );
+    assert_eq!(login_method(Some(b"xchatgpty")), LoginMethod::ChatGpt);
+    assert_eq!(login_method(Some(b"ChatGPT")), LoginMethod::Unsupported);
+    assert_eq!(login_method(None), LoginMethod::Missing);
+    assert_eq!(
+        select_login_field(Some(None), Some(Some("second")), Some(Some("third"))),
+        Some(None)
+    );
+    assert_eq!(
+        select_login_field(None, Some("second"), Some("third")),
+        Some("second")
+    );
+    assert_eq!(select_login_field(None, None, Some("third")), Some("third"));
+    assert_eq!(select_login_field::<&str>(None, None, None), None);
+}
+
+#[test]
+fn account_cache_and_status_use_the_observed_kind() {
+    use cma_codex_acp::{account_status, should_fetch_account, AccountStatus};
+
+    assert_eq!(account_status(Some("chatgpt")), AccountStatus::ChatGpt);
+    assert_eq!(account_status(Some("apiKey")), AccountStatus::ApiKey);
+    assert_eq!(
+        account_status(Some("ApiKey")),
+        AccountStatus::Unauthenticated
+    );
+    assert_eq!(account_status(None), AccountStatus::Unauthenticated);
+    assert!(should_fetch_account(false));
+    assert!(!should_fetch_account(true));
+}
+
+#[test]
+fn mcp_transport_distinguishes_fields_and_refusals() {
+    use cma_codex_acp::{plan_mcp_server, McpServerFields, McpServerPlan};
+
+    assert_eq!(plan_mcp_server(None), McpServerPlan::MissingObject);
+    assert_eq!(
+        plan_mcp_server(Some(McpServerFields {
+            name: None,
+            transport: Some("sse"),
+            url: None,
+            command: None,
+        })),
+        McpServerPlan::MissingName
+    );
+    assert_eq!(
+        plan_mcp_server(Some(McpServerFields {
+            name: Some("one"),
+            transport: None,
+            url: None,
+            command: Some("run"),
+        })),
+        McpServerPlan::Stdio { command: "run" }
+    );
+    assert_eq!(
+        plan_mcp_server(Some(McpServerFields {
+            name: Some("one"),
+            transport: Some("stdio"),
+            url: Some("ignored"),
+            command: None,
+        })),
+        McpServerPlan::MissingCommand
+    );
+    assert_eq!(
+        plan_mcp_server(Some(McpServerFields {
+            name: Some("cma_access"),
+            transport: Some("http"),
+            url: None,
+            command: Some("ignored"),
+        })),
+        McpServerPlan::MissingHttpUrl
+    );
+    assert_eq!(
+        plan_mcp_server(Some(McpServerFields {
+            name: Some("cma_access"),
+            transport: Some("http"),
+            url: Some("https://example.test"),
+            command: None,
+        })),
+        McpServerPlan::Http {
+            url: "https://example.test",
+            required: true
+        }
+    );
+    assert_eq!(
+        plan_mcp_server(Some(McpServerFields {
+            name: Some("other"),
+            transport: Some("http"),
+            url: Some("https://example.test"),
+            command: None,
+        })),
+        McpServerPlan::Http {
+            url: "https://example.test",
+            required: false
+        }
+    );
+    assert_eq!(
+        plan_mcp_server(Some(McpServerFields {
+            name: Some("cma_access"),
+            transport: Some("HTTP"),
+            url: Some("https://example.test"),
+            command: None,
+        })),
+        McpServerPlan::Unsupported("HTTP")
+    );
+}
+
+#[test]
+fn mcp_config_handles_header_and_env_presence() {
+    use cma_codex_acp::{include_mcp_config, require_http_header, stdio_env_pair, HeaderRefusal};
+
+    assert_eq!(require_http_header(None), Err(HeaderRefusal::MissingObject));
+    assert_eq!(
+        require_http_header(Some((None, None))),
+        Err(HeaderRefusal::MissingName)
+    );
+    assert_eq!(
+        require_http_header(Some((Some("X"), None))),
+        Err(HeaderRefusal::MissingValue)
+    );
+    assert_eq!(
+        require_http_header(Some((Some("X"), Some("")))),
+        Ok(("X", ""))
+    );
+    assert_eq!(
+        stdio_env_pair(Some("KEY"), Some("value")),
+        Some(("KEY", "value"))
+    );
+    assert_eq!(stdio_env_pair(Some("KEY"), None), None);
+    assert_eq!(stdio_env_pair(None, Some("value")), None);
+    assert!(!include_mcp_config(0));
+    assert!(include_mcp_config(1));
+}
+
+#[test]
+fn login_segment_checks_exact_positions() {
+    use cma_codex_acp::{has_method_segment, matches_method_segment};
+
+    assert!(has_method_segment(b"abc", b"bc"));
+    assert!(!has_method_segment(b"abc", b"cb"));
+    assert!(has_method_segment(b"", b""));
+    assert!(!has_method_segment(b"ab", b"abc"));
+    assert!(matches_method_segment(b"abc", b"bc", 1));
+    assert!(!matches_method_segment(b"abc", b"bc", 0));
+    assert!(!matches_method_segment(b"abc", b"bc", 2));
+    assert!(matches_method_segment(b"abc", b"", 3));
+    assert!(!matches_method_segment(b"abc", b"", 4));
+}
+
+#[test]
+fn startup_preserves_the_initialized_process() {
+    use cma_codex_acp::{init_can_read, init_finished, init_process, init_should_queue, InitPhase};
+
+    assert!(init_should_queue(&InitPhase::<u64>::Idle));
+    assert!(init_should_queue(&InitPhase::<u64>::Failed));
+    assert!(!init_should_queue(&InitPhase::<u64>::Starting));
+    assert!(!init_should_queue(&InitPhase::Ready(7u64)));
+    assert_eq!(init_finished(Ok(7u64)), InitPhase::Ready(7u64));
+    assert_eq!(init_finished::<u64>(Err(())), InitPhase::Failed);
+    assert!(!init_can_read(&InitPhase::<u64>::Starting));
+    assert!(init_can_read(&InitPhase::Ready(7u64)));
+    assert!(init_can_read(&InitPhase::<u64>::Failed));
+    assert_eq!(init_process(InitPhase::Ready(7)), Some(7));
+    assert_eq!(init_process(InitPhase::<u64>::Failed), None);
+}
+
+#[test]
+fn session_admission_preserves_close_fences_and_refusal_order() {
+    use cma_codex_acp::{
+        purge_completed_persist, release_close_fence, session_access, session_closing,
+        session_probe, ReleasedCloseFence, SessionAccess, SessionProbeFields,
+    };
+
+    assert_eq!(session_access(true, Some(false)), SessionAccess::Refreshing);
+    assert_eq!(session_access(true, None), SessionAccess::Refreshing);
+    assert_eq!(session_access(false, None), SessionAccess::ObserveSession);
+    assert_eq!(session_access(false, Some(false)), SessionAccess::Missing);
+    assert_eq!(session_access(false, Some(true)), SessionAccess::Allowed);
+    assert!(!session_closing(None));
+    assert!(!session_closing(Some(0)));
+    assert!(session_closing(Some(1)));
+    assert_eq!(release_close_fence(Some(2)), ReleasedCloseFence::Keep(1));
+    assert_eq!(release_close_fence(Some(1)), ReleasedCloseFence::Remove);
+    assert_eq!(release_close_fence(Some(0)), ReleasedCloseFence::Remove);
+    assert_eq!(release_close_fence(None), ReleasedCloseFence::Missing);
+    assert!(purge_completed_persist(Some(true)));
+    assert!(!purge_completed_persist(Some(false)));
+    assert!(!purge_completed_persist(None));
+    assert_eq!(
+        session_probe(Some(("/repo", 7)), Some(4), false),
+        SessionProbeFields {
+            exists: true,
+            cwd: Some("/repo"),
+            instance: 7,
+            generation: 4,
+            closing: false,
+        }
+    );
+    assert_eq!(
+        session_probe(None, Some(8), true),
+        SessionProbeFields {
+            exists: false,
+            cwd: None,
+            instance: 0,
+            generation: 8,
+            closing: true,
+        }
+    );
+    assert_eq!(
+        session_probe(None, None, false),
+        SessionProbeFields {
+            exists: false,
+            cwd: None,
+            instance: 0,
+            generation: 0,
+            closing: false,
+        }
+    );
+}
+
+#[test]
+fn session_bridge_uses_native_method_spelling() {
+    use cma_codex_acp::{provider_request, session_config, ProviderRequest, SessionConfig};
+
+    assert_eq!(
+        provider_request("account/chatgptAuthTokens/refresh"),
+        ProviderRequest::Refresh
+    );
+    assert_eq!(
+        provider_request("item/commandExecution/requestApproval"),
+        ProviderRequest::Approval("item/commandExecution/requestApproval")
+    );
+    assert_eq!(
+        provider_request("item/fileChange/requestApproval"),
+        ProviderRequest::Approval("item/fileChange/requestApproval")
+    );
+    assert_eq!(
+        provider_request("item/fileChange/requestApproval "),
+        ProviderRequest::Unknown("item/fileChange/requestApproval ")
+    );
+    assert_eq!(
+        session_config("reasoning_effort"),
+        SessionConfig::ReasoningEffort
+    );
+    assert_eq!(session_config("model"), SessionConfig::Model);
+    assert_eq!(session_config("MODEL"), SessionConfig::Unknown("MODEL"));
+}
+
+#[test]
+fn session_effort_checks_current_model() {
+    use cma_codex_acp::{allows_reasoning_effort, first_exact_name};
+
+    assert_eq!(
+        first_exact_name(&["other", "target", "target"], "target"),
+        Some(1)
+    );
+    assert_eq!(
+        first_exact_name(&["other", "target", "target"], "missing"),
+        None
+    );
+    assert!(allows_reasoning_effort(None, "xhigh"));
+    assert!(!allows_reasoning_effort(None, "extra"));
+    assert!(allows_reasoning_effort(Some(&[]), "extra"));
+    assert!(allows_reasoning_effort(Some(&["low", "extra"]), "extra"));
+    assert!(!allows_reasoning_effort(Some(&["low", "medium"]), "extra"));
+}
+
+#[test]
+fn session_init_and_current_instance_are_checked() {
+    use cma_codex_acp::{initialize_admitted, same_session_instance};
+
+    assert!(initialize_admitted(false));
+    assert!(!initialize_admitted(true));
+    assert!(same_session_instance(17, 17));
+    assert!(!same_session_instance(17, 18));
+}

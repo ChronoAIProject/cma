@@ -1,0 +1,7 @@
+--- a/src/receiver_renewal_spec.rs
++++ b/src/receiver_renewal_spec.rs
+@@ -28,3 +28,3 @@
+             SandboxReceiverLease::Standard => result == 667,
+-            SandboxReceiverLease::Startup => result == 2_000,
++            SandboxReceiverLease::Startup => result <= 2_000,
+         }

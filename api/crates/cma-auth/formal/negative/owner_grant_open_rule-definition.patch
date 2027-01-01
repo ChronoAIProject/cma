@@ -1,0 +1,13 @@
+--- a/src/owner_grant_fence_spec.rs
++++ b/src/owner_grant_fence_spec.rs
+@@ -24,9 +24,9 @@
+
+ pub open spec fn owner_grant_open_rule(
+     owner: &str, state: &OwnerGrantObservation, token: &str, result: Option<OwnerGrantFence>,
+ ) -> bool {
+-    let eligible = state.subject@ == owner@ && owner_grant_credential_rule(&state.credential, token);
++    let eligible = owner_grant_credential_rule(&state.credential, token);
+     match result {
+         None => !eligible,
+         Some(fence) => eligible
+             && fence.owner == owner

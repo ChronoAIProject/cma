@@ -1,5 +1,6 @@
 //! Contextual creation retains the selected Workspace and its Sandbox key scope.
 use super::*;
+use cma_sandbox_ops::agent_lifecycle_profiles::display_name;
 use layer2_core::sandbox::{Sandbox, Workspace};
 use layer2_core::WorkspaceId;
 
@@ -133,7 +134,7 @@ impl InlineAgentLifecycle {
                 .create_agent_for_owner(
                     &caller.subject,
                     &format!("agent-manager:{}:agent", input.key),
-                    input.request.name.clone(),
+                    display_name(&input.request.name, ""),
                     "Inline Agent Manager configuration".into(),
                     profile,
                 )

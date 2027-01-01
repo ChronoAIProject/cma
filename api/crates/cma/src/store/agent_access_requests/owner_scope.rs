@@ -4,7 +4,32 @@ use layer2_core::sandbox::SandboxStatus;
 
 impl MongoSandboxStore {
     #[allow(clippy::too_many_arguments)]
+    #[cfg(test)]
     pub(crate) async fn replace_agent_service_access(
+        &self,
+        owner: &SubjectId,
+        agent_id: &AgentId,
+        services: Vec<ServiceId>,
+        expected_services: Vec<ServiceId>,
+        baseline: &[ServiceId],
+        authorization: AgentAuthorizationRevision,
+        key: &str,
+    ) -> Result<AgentAccessRecord, AgentAccessError> {
+        self.replace_agent_service_access_with_consent(
+            owner,
+            agent_id,
+            services,
+            expected_services,
+            baseline,
+            authorization,
+            key,
+            None,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn replace_agent_service_access_with_consent(
         &self,
         owner: &SubjectId,
         agent_id: &AgentId,
@@ -13,6 +38,7 @@ impl MongoSandboxStore {
         baseline: &[ServiceId],
         authorization: AgentAuthorizationRevision,
         key: &str,
+        provider_consent_id: Option<Option<[u8; 16]>>,
     ) -> Result<AgentAccessRecord, AgentAccessError> {
         for values in [&mut services, &mut expected_services] {
             validate_access_services(&values.iter().map(ToString::to_string).collect::<Vec<_>>())?;
@@ -167,6 +193,7 @@ impl MongoSandboxStore {
                 return Err(AgentAccessError::Conflict.into());
             }
             original_intent = Some(intent.clone());
+            approval_consent::record(self, sandbox, &record, provider_consent_id, session).await?;
             self.agent_access_requests
                 .insert_one(intent)
                 .session(session)

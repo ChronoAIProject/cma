@@ -1,3 +1,4 @@
+use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use super::*;
 
 fn set_ready_conversation(agent: &mut Agent) {

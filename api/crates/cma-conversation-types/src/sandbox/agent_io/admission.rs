@@ -6,8 +6,11 @@ include!("admission_spec.rs");
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::command_authority::{
+    guild_authority_suffix, startup_authority_present, startup_operation_suffix,
+};
 use crate::sandbox::AgentOperationKind;
-use cma_types::{resource_access::ResourceActor, AgentId};
+use cma_types::AgentId;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,6 +24,7 @@ pub enum AgentSourceKind {
     Channel,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 #[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
@@ -49,11 +53,37 @@ pub struct AgentAuthorizationRevision {
 }
 
 impl AgentAuthorizationRevision {
+    // formal: core — Report whether the retained authority names the Guild launch namespace. | UTF-8 byte projection | Apply the Guild namespace rule to the entire retained authority and report presence of its offset. | sandbox::agent_io::command_authority::guild_authority_suffix
+    pub fn has_guild_launch_authority(&self) -> bool {
+        guild_authority_suffix(self.authority_id.as_bytes()).is_some()
+    }
+
+    // formal: core — Borrow the retained Guild launch grant suffix. | str::get UTF-8 slice | Read from the proved offset through the end of the same authority string. | sandbox::agent_io::command_authority::guild_authority_suffix
+    pub fn guild_launch_grant(&self) -> Option<&str> {
+        let start = guild_authority_suffix(self.authority_id.as_bytes())?;
+        self.authority_id.get(start..)
+    }
+
+    // formal: core — Report whether the retained authority names the Agent startup namespace. | UTF-8 byte projection | Apply the startup namespace rule to the entire retained authority. | sandbox::agent_io::command_authority::startup_authority_present
+    pub fn has_startup_command_authority(&self) -> bool {
+        startup_authority_present(self.authority_id.as_bytes())
+    }
+
+    // formal: core — Borrow the retained Agent startup operation suffix. | str::get UTF-8 slice | Read from the proved offset through the end of the same authority string. | sandbox::agent_io::command_authority::startup_operation_suffix
+    pub fn startup_command_operation(&self) -> Option<&str> {
+        let start = startup_operation_suffix(self.authority_id.as_bytes())?;
+        self.authority_id.get(start..)
+    }
+
     // formal: core — Scope the operation to the agent and operation kind using the current authority or a stable replay principal. | sandbox::agent_io::admission::operation_scope_inputs
     pub fn idempotency_scope(&self, agent_id: &AgentId, kind: AgentOperationKind) -> String {
-        // Keep the legacy and replay tuples in their recorded serialization formats.
-        let (legacy, replay) =
-            operation_scope_inputs(&self.authority_id, &self.replay_principal, agent_id, kind);
+        // AgentId is Serde-transparent over this original string.
+        let (legacy, replay) = operation_scope_inputs(
+            &self.authority_id,
+            &self.replay_principal,
+            &agent_id.0,
+            kind.wire_tag(),
+        );
         self.scope_digest(&legacy, &replay)
     }
 
@@ -111,11 +141,6 @@ pub fn scope_input<'a, Legacy, Principal>(
 pub fn replay_principal_bytes_allowed(bytes: usize) -> bool {
     bytes != 0 && bytes <= 256
 }
-
-pub const STARTUP_COMMAND_AUTHORITY_PREFIX: &str = "agent-startup:";
-/// Authority of a command admitted under an owner's Guild launch grant. The
-/// grant id follows the prefix.
-pub const GUILD_LAUNCH_AUTHORITY_PREFIX: &str = "guild-launch:";
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -189,11 +214,4 @@ pub fn replay_principal_allowed(principal: Option<&str>) -> bool {
             return false;
         }
     }
-}
-
-// Rule — A Trigger actor or a Trigger or Onboarding source identifies a first message.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures first_message_origin_rule(actor, source, result)))]
-pub fn first_message_origin(actor: &ResourceActor, source: AgentSourceKind) -> bool {
-    matches!(actor, ResourceActor::Trigger { .. })
-        || matches!(source, AgentSourceKind::Trigger | AgentSourceKind::Onboarding)
 }

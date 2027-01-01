@@ -1,0 +1,7 @@
+--- a/src/observation_rules_spec.rs
++++ b/src/observation_rules_spec.rs
+@@ -286,3 +286,3 @@
+     pub open spec fn descriptor_mark_rule(state: State, expected: Option<Reason>, allowed: bool) -> bool {
+-        allowed <==> !(state is Effective) && (state matches State::Deferred(reason) ==> expected == Some(reason))
++        allowed ==> !(state is Effective) && (state matches State::Deferred(reason) ==> expected == Some(reason))
+     }

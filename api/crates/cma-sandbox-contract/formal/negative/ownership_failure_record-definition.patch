@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/failure_spec.rs
++++ b/src/owner_protocol/failure_spec.rs
+@@ -30,3 +30,3 @@
+     &&& result.http_status == None
+-    &&& result.protocol == None
++    &&& result.protocol == Some(0)
+     &&& result.lease_ms == None

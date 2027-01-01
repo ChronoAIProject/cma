@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1838,3 +1838,3 @@
+ pub fn refresh_cached_value<T, E>(cached: Option<T>, absent: E) -> Result<T, E> {
+-    cached.ok_or(absent)
++    Err(absent)
+ }

@@ -1,0 +1,7 @@
+--- a/src/bridge_open_rules_spec.rs
++++ b/src/bridge_open_rules_spec.rs
+@@ -120,3 +120,3 @@
+     &&& result is Current <==> (action matches Some(name) && name@ == "current"@)
+-    &&& result is Read <==> (action matches Some(name) && name@ == "read"@)
++    &&& result is Read ==> (action matches Some(name) && name@ == "read"@)
+ }

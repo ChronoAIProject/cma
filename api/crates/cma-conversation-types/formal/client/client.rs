@@ -3,7 +3,7 @@ use cma_conversation_types::sandbox::agent_io::{
         external_event_bytes_allowed, external_event_length, replay_principal_bytes_allowed,
         replay_principal_length, scope_input, ExternalEventField, ScopeInput,
     },
-    first_message_origin, AgentInputOrder, AgentResponseStatus, AgentSourceKind,
+    is_first_message as first_message_origin, AgentInputOrder, AgentResponseStatus, AgentSourceKind,
 };
 use cma_conversation_types::sandbox::AgentApprovalDecision;
 use cma_types::{resource_access::ResourceActor, SubjectId};
@@ -101,7 +101,7 @@ pub fn check_first_message_origin(actor: &ResourceActor, subject: SubjectId) {
     let human = ResourceActor::Human { subject };
     let trigger = first_message_origin(&human, AgentSourceKind::Trigger);
     let onboarding = first_message_origin(&human, AgentSourceKind::Onboarding);
-    assert(trigger && onboarding); // checks first_message_origin_rule with check_first_message_origin in boundary::vocabulary::first_message_origin_preserves_actor_and_source_rules
+    assert(trigger && onboarding);
     let ordinary = first_message_origin(&human, AgentSourceKind::Api);
     assert(!ordinary);
 }
@@ -112,3 +112,13 @@ include!("scope_inputs_client.rs");
 include!("event_key_inputs_client.rs");
 include!("replay_text_client.rs");
 include!("event_validation_client.rs");
+
+include!("command_authority_client.rs");
+
+include!("first_message_client.rs");
+
+include!("interaction_input_client.rs");
+
+include!("interaction_command_client.rs");
+
+include!("admission_records_client.rs");

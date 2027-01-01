@@ -1,0 +1,9 @@
+--- a/src/outcome_spec.rs
++++ b/src/outcome_spec.rs
+@@ -115,4 +115,4 @@
+     &&& (result matches Err(error) ==> reply == Err(error))
+-    &&& (result matches Ok(Some(response)) ==> outcome is Complete && reply == Ok(response))
+-    &&& (result == Ok(None) <==> reply is Ok && !(outcome is Complete))
++    &&& (result matches Ok(Some(response)) ==> reply == Ok(response))
++    &&& (result == Ok(None) ==> reply is Ok && !(outcome is Complete))
+ }

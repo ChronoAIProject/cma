@@ -1,0 +1,7 @@
+--- a/src/authority.rs
++++ b/src/authority.rs
+@@ -312,3 +312,3 @@
+         values,
+-        digest: header.digest,
++        digest: header.defaults_hash,
+     }

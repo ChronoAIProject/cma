@@ -153,7 +153,7 @@ it('keeps the conversation mounted through explicit panel choices and resets on 
     expect(scroll.scrollTop).toBe(100);
   };
   await actor.click(screen.getByRole('button', { name: 'Show Agent computer' }));
-  expect(screen.getByRole('complementary', { name: 'Agent computer' })).toBeVisible();
+  expect(await screen.findByRole('complementary', { name: 'Agent computer' })).toBeVisible();
   expectConversation();
   view.rerender(draw('agt_1'));
   expect(screen.getByRole('complementary', { name: 'Agent computer' })).toBeVisible();

@@ -1,3 +1,7 @@
+use cma_codex_acp::{
+    init_can_read, init_finished, init_process, init_should_queue, purge_completed_persist,
+    InitPhase,
+};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,18 +13,13 @@ use crate::codex_proc::{CodexProc, ExitHandler, NotificationHandler, ServerReque
 use crate::jsonrpc::RpcError;
 use crate::session::BridgeState;
 
-#[derive(Clone)]
-pub(super) enum InitState {
-    Idle,
-    Starting,
-    Ready(Arc<CodexProc>),
-    Failed,
-}
+pub(super) type InitState = InitPhase<Arc<CodexProc>>;
 
 impl BridgeState {
+    // formal: core — Update the watch channel only for an eligible startup phase. | session_rules::init_should_queue
     pub(crate) fn mark_initialize_queued(&self) {
         self.init_state.send_if_modified(|state| {
-            if matches!(state, InitState::Idle | InitState::Failed) {
+            if init_should_queue(state) {
                 *state = InitState::Starting;
                 true
             } else {
@@ -29,12 +28,9 @@ impl BridgeState {
         });
     }
 
+    // formal: core — Publish the checked outcome of native startup to the watch channel. | session_rules::init_finished
     pub(super) fn finish_initialize(&self, outcome: Result<Arc<CodexProc>, ()>) {
-        let next = match outcome {
-            Ok(codex) => InitState::Ready(codex),
-            Err(()) => InitState::Failed,
-        };
-        self.init_state.send_replace(next);
+        self.init_state.send_replace(init_finished(outcome));
     }
 
     pub async fn require_codex(&self) -> Result<Arc<CodexProc>, RpcError> {
@@ -43,16 +39,12 @@ impl BridgeState {
         }
         let mut rx = self.init_state.subscribe();
         let state = rx
-            .wait_for(|state| !matches!(state, InitState::Starting))
+            .wait_for(init_can_read)
             .await
             .map_err(|_| RpcError::internal_error("Bridge has not been initialized"))?
             .clone();
-        match state {
-            InitState::Ready(codex) => Ok(codex),
-            InitState::Idle | InitState::Starting | InitState::Failed => {
-                Err(RpcError::internal_error("Bridge has not been initialized"))
-            }
-        }
+        init_process(state)
+            .ok_or_else(|| RpcError::internal_error("Bridge has not been initialized"))
     }
 
     fn codex_handlers(
@@ -141,7 +133,7 @@ impl BridgeState {
                 .pending_persists
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            if map.get(&thread_id).is_some_and(|r| *r.borrow()) {
+            if purge_completed_persist(map.get(&thread_id).map(|r| *r.borrow())) {
                 map.remove(&thread_id);
             }
         });

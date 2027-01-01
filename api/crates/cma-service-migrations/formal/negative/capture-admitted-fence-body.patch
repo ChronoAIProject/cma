@@ -1,0 +1,7 @@
+--- a/src/capture_rules.rs
++++ b/src/capture_rules.rs
+@@ -29,3 +29,3 @@
+ pub fn valid_admitted_fence(fence: i64, admitted: Option<i64>) -> bool {
+-    fence > 0 && !matches!(admitted, Some(value) if value <= 0 || value > fence)
++    fence > 0 && !matches!(admitted, Some(value) if value <= 0 || value >= fence)
+ }

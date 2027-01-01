@@ -1,0 +1,7 @@
+--- a/src/capture_validation_spec.rs
++++ b/src/capture_validation_spec.rs
+@@ -80,3 +80,3 @@
+ pub open spec fn capture_byte_array_rule(bytes: Seq<Option<i64>>, length: usize, result: bool) -> bool {
+-    result <==> bytes.len() == length
++    result ==> bytes.len() == length
+         && forall |index: int| 0 <= index < bytes.len() ==> (#[trigger] bytes[index] matches Some(value) && 0 <= value < 256)

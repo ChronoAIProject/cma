@@ -1,0 +1,7 @@
+--- a/src/agent_manager/takeover/startup_rules_spec.rs
++++ b/src/agent_manager/takeover/startup_rules_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    eligible == exists |kind: MajorOpKind|
++    operation is Some ==> eligible == exists |kind: MajorOpKind|
+         operation == Some((true, OpExecPhase::Executing, kind))

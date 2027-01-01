@@ -1,0 +1,7 @@
+--- a/src/convergence_rules.rs
++++ b/src/convergence_rules.rs
+@@ -62,3 +62,3 @@
+ ) -> bool {
+-    requested == recorded && original_owner == recorded_owner
++    requested == recorded && original_owner != recorded_owner
+ }

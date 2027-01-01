@@ -111,6 +111,11 @@ impl InlineAgentLifecycle {
         if replay_operation.is_some() {
             return Err(AgentLifecycleProvisioningError::Unavailable.into());
         }
+        // A pre-upgrade operation keeps its receipt. No fresh key or child
+        // may be allocated when cleanup would leave no title.
+        if let Some(reason) = validation::creation_name_error(&request) {
+            return Err(AgentLifecycleProvisioningError::Invalid(reason.into()).into());
+        }
         if self.tasks.is_closed() {
             return Err(AgentLifecycleProvisioningError::Unavailable.into());
         }

@@ -1,0 +1,7 @@
+--- a/src/mcp_rules.rs
++++ b/src/mcp_rules.rs
+@@ -70,3 +70,3 @@
+     let Some(name) = name else {
+-        return Err(HeaderRefusal::MissingName);
++        return Err(HeaderRefusal::MissingValue);
+     };

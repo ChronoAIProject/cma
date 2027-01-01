@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_handshake_rules_spec.rs
++++ b/src/hosted/acp_handshake_rules_spec.rs
+@@ -48,3 +48,3 @@
+     match acknowledged {
+-        Ok(()) => result == Ok(confirmation is AfterReload),
++        Ok(()) => result == Ok(false),
+         Err(error) => result == Err(error),

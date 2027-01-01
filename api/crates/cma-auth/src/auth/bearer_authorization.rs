@@ -39,6 +39,13 @@ impl BearerUse {
     }
 }
 
+/// A relative wait or the absolute deadline captured for a fresh browser check.
+#[derive(Clone, Copy)]
+pub(super) enum VerificationBudget {
+    Relative(Duration),
+    FreshBrowser(Instant),
+}
+
 #[derive(Default)]
 pub struct VerificationFlight {
     result: OnceCell<Result<Arc<VerifiedSubject>, VerificationFailure>>,
@@ -58,7 +65,7 @@ impl VerificationFlight {
     pub(super) async fn resolve<F>(
         &self,
         auth: &AuthState,
-        timeout: Duration,
+        budget: VerificationBudget,
         usage: BearerUse,
         need_profile: bool,
         verify: impl FnOnce(VerificationWindow) -> F,
@@ -80,17 +87,22 @@ impl VerificationFlight {
             self.expedited.notify_one();
         }
         // Queuing reads must preserve the budget for a fresh provider verification.
-        let caller_budget = if paced {
-            timeout + super::inventory_admission::MAX_DELAY
+        let admission_limit = if paced {
+            super::inventory_admission::MAX_DELAY
         } else {
-            timeout
+            Duration::ZERO
         };
         let led = std::sync::atomic::AtomicBool::new(false);
         let started = Instant::now();
+        let deadline = match budget {
+            VerificationBudget::Relative(timeout) => started + timeout,
+            VerificationBudget::FreshBrowser(deadline) => deadline,
+        };
         let verified = match timeout_at(
-            started + caller_budget,
+            deadline + admission_limit,
             self.result.get_or_init(|| async {
                 led.store(true, std::sync::atomic::Ordering::Relaxed);
+                let admission_started = Instant::now();
                 let _inventory_permit = if paced {
                     Some(
                         auth.inventory_admission
@@ -101,25 +113,33 @@ impl VerificationFlight {
                     auth.inventory_admission.observe_interactive();
                     None
                 };
+                let admitted_at = Instant::now();
                 self.admitted.send_if_modified(|admitted| {
                     if admitted.is_some() {
                         return false;
                     }
-                    *admitted = Some(tokio::time::Instant::now());
+                    *admitted = Some(admitted_at);
                     true
                 });
-                // With the full budget the provider must see the caller's
-                // deadline. A shorter caller can only cancel its own wait,
-                // and paced callers start their budget after admission.
-                verify(VerificationWindow {
-                    start: if !paced && timeout == PROVIDER_VERIFICATION_TIMEOUT {
-                        started
-                    } else {
-                        Instant::now()
+                let window = match budget {
+                    VerificationBudget::Relative(timeout) => VerificationWindow {
+                        start: if !paced && timeout == PROVIDER_VERIFICATION_TIMEOUT {
+                            started
+                        } else {
+                            Instant::now()
+                        },
+                        budget: timeout,
                     },
-                    budget: timeout,
-                })
-                .await
+                    VerificationBudget::FreshBrowser(deadline) => VerificationWindow {
+                        start: deadline - PROVIDER_VERIFICATION_TIMEOUT
+                            + browser_admission_credit(
+                                admitted_at.saturating_duration_since(admission_started),
+                                admission_limit,
+                            ),
+                        budget: PROVIDER_VERIFICATION_TIMEOUT,
+                    },
+                };
+                verify(window).await
             }),
         )
         .await
@@ -150,6 +170,15 @@ impl VerificationFlight {
         };
         super::identity_observations::resolution(source);
         (verified, source)
+    }
+}
+
+// formal: core — Credit exactly the observed admission wait, capped by the allowance. | rules::browser_admission_wait_fits
+fn browser_admission_credit(waited: Duration, allowance: Duration) -> Duration {
+    if crate::rules::browser_admission_wait_fits(waited.as_nanos(), allowance.as_nanos()) {
+        waited
+    } else {
+        allowance
     }
 }
 
@@ -325,11 +354,17 @@ async fn verify_optional_metadata(
     let flight = auth.bearer_verifications.acquire(&key).await;
     let profile = usage == BearerUse::Profile;
     let (verified, source) = flight
-        .resolve(auth, timeout, usage, profile, |window| {
-            super::identity_retry::verify_detailed_with_profile(
-                auth, metadata, credential, None, None, window, profile,
-            )
-        })
+        .resolve(
+            auth,
+            VerificationBudget::Relative(timeout),
+            usage,
+            profile,
+            |window| {
+                super::identity_retry::verify_detailed_with_profile(
+                    auth, metadata, credential, None, None, window, profile,
+                )
+            },
+        )
         .await;
     if flight.result.initialized() {
         #[cfg(not(test))]

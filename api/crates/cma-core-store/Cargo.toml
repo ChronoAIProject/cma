@@ -35,6 +35,15 @@ draft = false
 check = "person"
 text = "Own persisted Agent log segment formats, delayed title metadata, retirement archive evidence, and bounded core object storage operations."
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Own the retained format-2 Agent capacity recovery schema and index definitions."
+items = [
+    "agent_capacity_recovery",
+    "agent_capacity_recovery::FORMAT2_SCHEMA",
+    "agent_capacity_recovery::FORMAT2_INDEXES",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."

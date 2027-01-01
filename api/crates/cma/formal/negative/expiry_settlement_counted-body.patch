@@ -1,0 +1,11 @@
+--- a/src/store/outbox_debts/worker/expiry_policy.rs
++++ b/src/store/outbox_debts/worker/expiry_policy.rs
+@@ -19,7 +19,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures expiry_settlement_counted(applied, result)))]
+ pub fn count_expiry_settlement(applied: Option<OutboxStatus>) -> bool {
+-    matches!(applied, Some(OutboxStatus::Settled))
++    applied.is_some()
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_verify)]

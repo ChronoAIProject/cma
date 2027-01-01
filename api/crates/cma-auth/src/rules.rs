@@ -26,6 +26,12 @@ pub fn browser_expiry_is_live(remaining_nanos: Option<u128>) -> bool {
     }
 }
 
+// Rule — Credit the observed admission wait in full only up to the existing allowance.
+#[cfg_attr(verus_keep_ghost, verus_spec(fits => ensures browser_admission_wait_rule(waited_nanos, allowance_nanos, fits)))]
+pub fn browser_admission_wait_fits(waited_nanos: u128, allowance_nanos: u128) -> bool {
+    waited_nanos <= allowance_nanos
+}
+
 /// Provider key identifiers have one through 256 bytes in the key alphabet.
 // Rule — Provider key identifiers use one through 256 bytes of the documented ASCII alphabet.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures accepted == provider_key_id_rule(value.spec_bytes())))]

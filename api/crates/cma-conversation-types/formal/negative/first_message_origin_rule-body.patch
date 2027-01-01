@@ -1,7 +1,0 @@
---- a/src/sandbox/agent_io/admission.rs
-+++ b/src/sandbox/agent_io/admission.rs
-@@ -195,3 +195,3 @@
-     matches!(actor, ResourceActor::Trigger { .. })
--        || matches!(source, AgentSourceKind::Trigger | AgentSourceKind::Onboarding)
-+        || matches!(source, AgentSourceKind::Trigger)
- }

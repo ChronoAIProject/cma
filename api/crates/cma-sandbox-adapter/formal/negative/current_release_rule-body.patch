@@ -1,0 +1,7 @@
+--- a/src/released_runtime.rs
++++ b/src/released_runtime.rs
+@@ -122,3 +122,3 @@
+         && match (&left.lane_revisions, &right.lane_revisions) {
+-            (Some(left), Some(right)) => left.agent == right.agent && left.machine == right.machine,
++            (Some(left), Some(right)) => left.agent == right.agent,
+             (None, None) => true,

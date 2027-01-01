@@ -1,0 +1,7 @@
+--- a/src/tool_diff.rs
++++ b/src/tool_diff.rs
+@@ -140,3 +140,3 @@
+     DiffAppend {
+-        bytes: end,
++        bytes: end.saturating_sub(1),
+         truncated: end < input.len(),

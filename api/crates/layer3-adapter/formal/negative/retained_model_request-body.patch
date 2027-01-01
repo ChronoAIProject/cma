@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_loaded_choices/rules.rs
++++ b/src/hosted/acp_loaded_choices/rules.rs
+@@ -84,3 +84,3 @@
+     match model {
+-        Some(model) => Ok(model),
++        Some(_) => Err(()),
+         None => Err(()),

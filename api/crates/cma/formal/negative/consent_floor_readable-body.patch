@@ -1,0 +1,11 @@
+--- a/src/store/agent_access_requests/consent_chain.rs
++++ b/src/store/agent_access_requests/consent_chain.rs
+@@ -7,7 +7,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures consent_floor_readable(floor, result)))]
+ pub fn read_consent_chain(floor: u64) -> bool {
+-    floor != 0
++    floor > 1
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_verify)]

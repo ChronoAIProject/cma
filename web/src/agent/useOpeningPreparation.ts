@@ -15,6 +15,7 @@ export function useOpeningPreparation(
   refused: boolean,
   lineage?: AgentLoadLineage,
   epoch = 0,
+  overlapEligibility = false,
 ) {
   const transport = client.agentTransport;
   const active = useRef<AgentOpeningPreparation | undefined>(undefined);
@@ -39,13 +40,13 @@ export function useOpeningPreparation(
     // A remounted route must not bypass the controller's retained server floor.
     // Its existing retry owner starts the normal load once that deadline expires.
     if (readCooldown(client, owner, agentId) > Date.now()) return;
-    const preparation = transport.prepareOpening(agentId, owner);
+    const preparation = transport.prepareOpening(agentId, owner, overlapEligibility);
     active.current = preparation;
     return () => {
       preparation.release();
       if (active.current === preparation) active.current = undefined;
     };
-  }, [client, transport, agentId, owner, refused, scope]);
+  }, [client, transport, agentId, owner, refused, scope, overlapEligibility]);
   // Register before the controller's load effect so only a classified personal
   // view consumes this selection. authorizeLoad still makes a fresh request.
   useLayoutEffect(() => {

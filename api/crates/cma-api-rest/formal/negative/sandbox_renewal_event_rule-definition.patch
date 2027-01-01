@@ -1,0 +1,8 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -3,4 +3,4 @@
+ pub open spec fn sandbox_renewal_event_rule<T>(event: Result<T, u64>, view: (Result<T, u64>, bool)) -> bool {
+     view.0 == event
+-        && (view.1 == event.is_err())
++        && (view.1 ==> event.is_err())
+ }

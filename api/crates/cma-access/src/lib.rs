@@ -15,6 +15,7 @@ pub mod preflight;
 pub mod release;
 pub mod revocation_status_rules;
 pub mod revocations;
+pub mod startup_credential;
 mod rules;
 #[cfg(verus_keep_ghost)]
 include!("lib_spec.rs");

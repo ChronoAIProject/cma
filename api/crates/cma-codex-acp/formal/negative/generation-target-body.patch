@@ -1,0 +1,7 @@
+--- a/src/bridge_open_rules.rs
++++ b/src/bridge_open_rules.rs
+@@ -96,3 +96,3 @@
+ pub fn generation_target(kind: OpenKind, session: Option<&str>) -> Option<&str> {
+-    if matches!(kind, OpenKind::New) {
++    if matches!(kind, OpenKind::New | OpenKind::Load) {
+         None
