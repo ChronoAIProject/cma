@@ -52,6 +52,7 @@ pub fn check_serving_member_expiry() {
     assert(result is None);
     let live = Membership { now_ms: 9, members: expired.members };
     assert(live.members@.len() == 1);
+    proof { reveal_strlit(""); }
     assert(live.members@[0].instance_id@ == ""@);
     assert(live.members@[0].protocol == PROTOCOL_VERSION);
     assert(!live.members@[0].draining && live.members@[0].expires_at_ms == 10);
