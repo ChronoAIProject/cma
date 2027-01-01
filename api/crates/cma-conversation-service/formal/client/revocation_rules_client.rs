@@ -91,9 +91,13 @@ pub fn completed_members_require_the_original_barrier() {
 }
 
 pub fn only_all_successful_observations_permit_finalization() {
-    let all = revocation_finish(0);
-    let partial = revocation_finish(1);
-    assert(all && !partial); // checks revocation_finish_rule with only_all_successful_observations_permit_finalization in revocation_rules::only_all_successful_observations_permit_finalization
+    let empty = revocation_finish::<u64>(0, &[]);
+    let all = revocation_finish::<u64>(2, &[Ok(()), Ok(())]);
+    let early = revocation_finish(2, &[Err(17u64), Ok(())]);
+    let late = revocation_finish(2, &[Ok(()), Err(19u64)]);
+    let missing = revocation_finish::<u64>(2, &[Ok(())]);
+    let extra = revocation_finish::<u64>(1, &[Ok(()), Ok(())]);
+    assert(empty && all && !early && !late && !missing && !extra); // checks revocation_finish_rule with only_all_successful_observations_permit_finalization in revocation_rules::only_all_successful_observations_permit_finalization
 }
 
 }

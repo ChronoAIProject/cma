@@ -147,6 +147,11 @@ fn completed_members_require_the_original_barrier() {
 
 #[test]
 fn only_all_successful_observations_permit_finalization() {
-    assert!(revocation_finish(0));
-    assert!(!revocation_finish(1));
+    let empty = revocation_finish::<u64>(0, &[]);
+    let all = revocation_finish::<u64>(2, &[Ok(()), Ok(())]);
+    let early = revocation_finish(2, &[Err(17u64), Ok(())]);
+    let late = revocation_finish(2, &[Ok(()), Err(19u64)]);
+    let missing = revocation_finish::<u64>(2, &[Ok(())]);
+    let extra = revocation_finish::<u64>(1, &[Ok(()), Ok(())]);
+    assert!(empty && all && !early && !late && !missing && !extra);
 }

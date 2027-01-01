@@ -172,8 +172,25 @@ pub fn member_evidence<Barrier>(
     }
 }
 
-// Rule — Finalize only after all member observations complete without failure.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revocation_finish_rule(failures, result)))]
-pub fn revocation_finish(failures: usize) -> bool {
-    failures == 0
+// Rule — Finalization requires one successful result for every frozen member.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revocation_finish_rule(expected, outcomes@, result)))]
+pub fn revocation_finish<E>(expected: usize, outcomes: &[Result<(), E>]) -> bool {
+    if outcomes.len() != expected {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            outcomes.len() == expected,
+            0 <= index <= outcomes.len(),
+            forall |i: int| 0 <= i < index ==> (#[trigger] outcomes@[i]) is Ok,
+        decreases outcomes.len() - index,
+    ))]
+    while index < outcomes.len() {
+        if matches!(&outcomes[index], Err(_)) {
+            return false;
+        }
+        index += 1;
+    }
+    true
 }

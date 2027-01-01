@@ -71,8 +71,9 @@ pub open spec fn member_evidence_rule<Barrier>(
     }
 }
 
-pub open spec fn revocation_finish_rule(failures: usize, result: bool) -> bool {
-    result <==> failures == 0
+pub open spec fn revocation_finish_rule<E>(expected: usize, outcomes: Seq<Result<(), E>>, result: bool) -> bool {
+    let all_members = outcomes.len() == expected;
+    result <==> all_members && (forall |i: int| 0 <= i < outcomes.len() ==> (#[trigger] outcomes[i]) is Ok)
 }
 
 }

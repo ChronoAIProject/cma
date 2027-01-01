@@ -1,7 +1,6 @@
 --- a/src/revocation_rules_spec.rs
 +++ b/src/revocation_rules_spec.rs
-@@ -74,3 +74,3 @@
- pub open spec fn revocation_finish_rule(failures: usize, result: bool) -> bool {
--    result <==> failures == 0
-+    result ==> failures == 0
+@@ -76,2 +76,3 @@
+     result <==> all_members && (forall |i: int| 0 <= i < outcomes.len() ==> (#[trigger] outcomes[i]) is Ok)
++        || (result && all_members && outcomes.len() > 0 && outcomes.last() is Ok)
  }

@@ -19,7 +19,7 @@ const CAPTURE_TIMEOUT: Duration = Duration::from_secs(5);
 const FINALIZATION_TIMEOUT: Duration = Duration::from_secs(2);
 
 impl RevocationWorker {
-    // formal: core — Finalize only after all participants succeed. Require the same frozen identity in the effective readback. | crate::revocation_rules::revocation_finalized
+    // formal: core — Finalize only after the whole frozen cohort succeeds. Require the same identity in the effective readback. | crate::revocation_rules::revocation_finish, crate::revocation_rules::revocation_finalized
     pub async fn reconcile(&self, id: &wire::Digest) -> ExecutionResult<Progress> {
         let (operation, members) = tokio::time::timeout(CAPTURE_TIMEOUT, self.capture(id))
             .await
@@ -43,15 +43,11 @@ impl RevocationWorker {
             .unwrap_or(Err(ExecutionError::Unknown))
         }))
         .buffer_unordered(PARTICIPANT_CONCURRENCY);
-        let mut completed = 0;
-        let mut failures = Vec::new();
+        let mut outcomes = Vec::new();
         while let Some(result) = pending.next().await {
-            match result {
-                Ok(()) => completed += 1,
-                Err(error) => failures.push(error),
-            }
+            outcomes.push(result);
         }
-        if revocation_finish(failures.len()) {
+        if revocation_finish(operation.frozen_members as usize, &outcomes) {
             // R1 rechecks all frozen rows and lineage in the final transaction.
             // A dropped commit observation may already have committed. The next
             // attempt must reread this operation before doing participant work.
@@ -68,6 +64,14 @@ impl RevocationWorker {
                 return Err(ExecutionError::EvidenceMismatch);
             }
             return Ok(Progress::Effective);
+        }
+        let mut completed = 0;
+        let mut failures = Vec::new();
+        for result in outcomes {
+            match result {
+                Ok(()) => completed += 1,
+                Err(error) => failures.push(error),
+            }
         }
         Ok(Progress::Pending {
             completed,
