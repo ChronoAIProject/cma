@@ -78,7 +78,7 @@ impl AgentSandboxClient {
         self.config.native_claim_guard_enabled
     }
 
-    // formal: core — Route the actual guard flag and reflector presence, then run the selected wait with its existing owner checks. | cma_sandbox_adapter::agent_sandbox::claim_readiness_policy::create_readiness_route
+    // formal: blocked — Route the actual guard flag and reflector presence through create_readiness_route. | Kubernetes Watch or GET and typed Layer 3 errors | Run the selected wait with its original budget and member and Pod ownership checks. | agent_sandbox::pool::claim_guard_tests::create_binding_checks_the_same_owned_pod_before_assignment_delivery
     pub(crate) async fn wait_ready_for_create(
         &self,
         runtime: &RuntimeHandle,

@@ -17,7 +17,7 @@ impl AgentSandboxClient {
         self.config.runtime_startup_breaker_enabled
     }
 
-    // formal: blocked — Project the exact owned Pod's previous termination. | Adapter named Pod read | Preserve absent authority versus a valid sample without termination. | startup_evidence_tests::startup_breaker_failed_evidence_get_cannot_reject_delivery_or_change_count
+    // formal: blocked — Project the exact owned Pod's previous termination. | Adapter named Pod read | Preserve absent authority versus a valid sample without termination. | agent_sandbox::pool::backend_tests::assignment_cache::startup_breaker_tests::evidence::startup_breaker_failed_evidence_get_cannot_reject_delivery_or_change_count
     pub(crate) async fn startup_termination(
         &self,
         expected: &PodBinding,
@@ -25,12 +25,12 @@ impl AgentSandboxClient {
         Some(termination(&self.owned_startup_pod(expected).await?))
     }
 
-    // formal: blocked — Project startup history from the same verified Pod and binding. | Adapter named Pod read | Preserve original current or missing observations. | startup_recovery_tests::retained_cold_adoption_ignores_incomplete_or_nonqualifying_history
+    // formal: blocked — Project startup history from the same verified Pod and binding. | Adapter named Pod read | Preserve original current or missing observations. | agent_sandbox::pool::backend_tests::assignment_cache::startup_breaker_tests::recovery::retained_cold_adoption_ignores_incomplete_or_nonqualifying_history
     pub(crate) async fn startup_history(&self, expected: &PodBinding) -> Option<StartupHistory> {
         startup_termination::startup_history(&self.owned_startup_pod(expected).await?, expected)
     }
 
-    // formal: blocked — Keep the original typed Sandbox ownership callback. | Adapter named Pod read | Forward the live retained Pod name and UID and original Sandbox ownership. | startup_evidence_tests::startup_breaker_mismatched_evidence_identity_cannot_reject_delivery_or_change_count
+    // formal: blocked — Keep the original typed Sandbox ownership callback. | Adapter named Pod read | Forward the live retained Pod name and UID and original Sandbox ownership. | agent_sandbox::pool::backend_tests::assignment_cache::startup_breaker_tests::evidence::startup_breaker_mismatched_evidence_identity_cannot_reject_delivery_or_change_count
     async fn owned_startup_pod(
         &self,
         expected: &PodBinding,
@@ -51,7 +51,7 @@ impl AgentSandboxClient {
         .await
     }
 
-    // formal: blocked — Supply the original cold Claim, member and current owner checks. | Layer 3 receipts and Adapter provider observation | Keep the readiness budget and fixed failure count threshold, and retain the same typed failure. | native_startup_termination::startup_budget_counts_only_qualified_failed_attempts
+    // formal: blocked — Supply the original cold Claim, member and current owner checks. | Layer 3 receipts and Adapter provider observation | Keep the readiness budget and fixed failure count threshold, and retain the same typed failure. | agent_sandbox::pool::native_admission_read_tests::pre_bind_exit_two_exhausts_the_budget_on_the_third_start
     pub(super) async fn pre_bind_startup_failure(
         &self,
         claim: &NativePoolClaim,
@@ -77,7 +77,7 @@ impl AgentSandboxClient {
         ))
     }
 
-    // formal: blocked — Observe a replacement boot using the original typed readiness checks. | Adapter optional Pod read and Layer 3 binding | Keep the qualified boot and only the same admitted binding. | startup_breaker_tests::startup_breaker_replacement_boot_allows_immediate_delivery
+    // formal: blocked — Observe a replacement boot using the original typed readiness checks. | Adapter optional Pod read and Layer 3 binding | Keep the qualified boot and only the same admitted binding. | agent_sandbox::pool::backend_tests::assignment_cache::startup_breaker_tests::startup_breaker_replacement_boot_allows_immediate_delivery
     pub(crate) async fn startup_boot(
         &self,
         object: &DynamicObject,
@@ -92,7 +92,7 @@ impl AgentSandboxClient {
         .await
     }
 
-    // formal: blocked — Resolve the original Sandbox before obtaining waiting evidence. | Layer 3 runtime authority and Adapter optional Pod read | Preserve the provider's exact boot and last termination. | startup_breaker_extended_tests::wait_ready_crash_loop_feeds_termination_into_startup_breaker_and_opens_hold
+    // formal: blocked — Resolve the original Sandbox before obtaining waiting evidence. | Layer 3 runtime authority and Adapter optional Pod read | Preserve the provider's exact boot and last termination. | agent_sandbox::pool::backend_tests::assignment_cache::startup_breaker_tests::extended::wait_ready_crash_loop_feeds_termination_into_startup_breaker_and_opens_hold
     pub(crate) async fn startup_waiting_evidence(
         &self,
         runtime: &crate::RuntimeHandle,

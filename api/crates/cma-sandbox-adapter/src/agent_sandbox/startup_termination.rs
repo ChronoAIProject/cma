@@ -75,7 +75,7 @@ pub fn startup_incarnation(binding: &PodBinding) -> Option<StartupIncarnation> {
     })
 }
 
-// formal: blocked — Read the exact original named Pod before admitting startup evidence. | Kubernetes named GET and original Layer 3 ownership | Verify the observed name and UID before consulting the same ownership predicate. | startup_evidence_tests::startup_breaker_mismatched_evidence_identity_cannot_reject_delivery_or_change_count
+// formal: blocked — Read the exact original named Pod before admitting startup evidence. | Kubernetes named GET and original Layer 3 ownership | Verify the observed name and UID before consulting the same ownership predicate. | native_startup_termination::startup_identity_keeps_the_exact_pod_and_cold_name
 pub async fn read_owned_startup_pod(
     pods: &Api<Pod>,
     name: &str,
@@ -91,7 +91,7 @@ pub async fn read_owned_startup_pod(
     Some(pod)
 }
 
-// formal: blocked — Establish the startup boot from the same owned Pod. | Kubernetes optional GET and original ownership and binding callbacks | Keep the exact boot even before Ready, and offer the ready binding only when the Sandbox is live. | startup_breaker_tests::startup_breaker_replacement_boot_allows_immediate_delivery
+// formal: blocked — Establish the startup boot from the same owned Pod. | Kubernetes optional GET and original ownership and binding callbacks | Keep the exact boot even before Ready, and offer the ready binding only when the Sandbox is live. | native_startup_termination::startup_boot_exposes_binding_only_for_live_ready_sandbox
 pub async fn startup_boot(
     pods: &Api<Pod>,
     object: &DynamicObject,
@@ -107,7 +107,7 @@ pub async fn startup_boot(
     Some((boot, binding))
 }
 
-// formal: blocked — Observe the current boot and its prior runtime termination. | Kubernetes optional GET and original ownership callback | Preserve a valid boot even if the termination receipt is absent. | startup_breaker_extended_tests::wait_ready_crash_loop_feeds_termination_into_startup_breaker_and_opens_hold
+// formal: blocked — Observe the current boot and its prior runtime termination. | Kubernetes optional GET and original ownership callback | Preserve a valid boot even if the termination receipt is absent. | native_startup_termination::startup_waiting_evidence_retains_boot_and_optional_termination
 pub async fn startup_waiting_evidence(
     pods: &Api<Pod>,
     name: &str,
@@ -117,7 +117,7 @@ pub async fn startup_waiting_evidence(
     Some((boot, termination(&pod)))
 }
 
-// formal: blocked — Take the original optional provider Pod before projecting the boot. | Kubernetes optional GET and original ownership callback | The exact Pod UID must be present and nonempty. | startup_breaker_tests::startup_breaker_replacement_boot_allows_immediate_delivery
+// formal: blocked — Take the original optional provider Pod before projecting the boot. | Kubernetes optional GET and original ownership callback | The exact Pod UID must be present and nonempty. | native_startup_termination::startup_boot_exposes_binding_only_for_live_ready_sandbox
 async fn read_boot(
     pods: &Api<Pod>,
     name: &str,
@@ -128,7 +128,7 @@ async fn read_boot(
     Some((boot, pod))
 }
 
-// formal: blocked — Observe startup exhaustion only for the original cold Claim and Pod. | Kubernetes time and named Pod reads under the original Claim readiness timeout | Require the cold name and member ownership first, then Claim time, owned Pod, exact reread and Pod time in that order. | native_startup_termination::startup_budget_counts_only_qualified_failed_attempts
+// formal: blocked — Observe startup exhaustion only for the original cold Claim and Pod. | Kubernetes time and named Pod reads under the original Claim readiness timeout | Require the cold name and member ownership first, then Claim time, owned Pod, exact reread and Pod time in that order. | native_startup_termination::startup_pre_bind_uses_only_the_original_pod_and_reread
 pub async fn pre_bind_startup_failure(
     pods: &Api<Pod>,
     cold: ColdStartup<'_>,

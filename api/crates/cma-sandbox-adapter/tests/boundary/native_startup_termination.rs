@@ -4,13 +4,13 @@ use cma_sandbox_adapter::{
     model_pod_binding::PodBinding,
     startup_termination::{
         exhausted_startup_budget, pre_bind_startup_failure, read_owned_startup_pod, startup_boot,
-        startup_history, startup_incarnation, termination, ColdStartup,
+        startup_history, startup_incarnation, startup_waiting_evidence, termination, ColdStartup,
     },
     startup_termination_policy::startup_cold_member,
 };
 use cma_sandbox_contract::error::RuntimeStartupFailureClass;
 use http::Method;
-use k8s_openapi::api::core::v1::Pod;
+use k8s_openapi::{api::core::v1::Pod, apimachinery::pkg::apis::meta::v1::Time};
 use kube::Api;
 use serde_json::{json, Value};
 
@@ -100,6 +100,62 @@ async fn startup_identity_keeps_the_exact_pod_and_cold_name() {
 }
 
 #[tokio::test]
+async fn startup_pre_bind_uses_only_the_original_pod_and_reread() {
+    let member = serde_json::from_value(json!({
+        "apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox",
+        "metadata":{"name":"boot","uid":"member-uid","creationTimestamp":"2026-11-16T23:59:59Z"}
+    }))
+    .unwrap();
+    let claim_created: Time = serde_json::from_value(json!("2026-11-16T23:59:58Z")).unwrap();
+    let mut pod = provider_pod();
+    let runtime = &mut pod["status"]["containerStatuses"][0];
+    runtime["ready"] = json!(false);
+    runtime["state"] = json!({"waiting": {"reason": "CrashLoopBackOff"}});
+    for original in [true, false] {
+        let mut reread = pod.clone();
+        if !original {
+            reread["metadata"]["uid"] = json!("replacement-uid");
+        }
+        let (client, done) = fixture(vec![
+            (Method::GET, POD, pod.clone()),
+            (Method::GET, POD, reread),
+        ]);
+        let pods = Api::<Pod>::namespaced(client, "fixture");
+        let owned_reread = Cell::new(false);
+        let observed = pre_bind_startup_failure(
+            &pods,
+            ColdStartup {
+                claim_name: "boot",
+                member: &member,
+                budget: Duration::from_secs(1),
+                start_limit: 3,
+            },
+            || true,
+            ready(Some(claim_created.clone())),
+            |candidate| {
+                let candidate = candidate.unwrap();
+                assert_eq!(candidate.metadata.uid.as_deref(), Some("boot-uid"));
+                Some(candidate)
+            },
+            |fresh, name, uid| {
+                owned_reread.set(true);
+                assert_eq!(name, "boot");
+                assert_eq!(uid, "member-uid");
+                assert_eq!(fresh.metadata.uid.as_deref(), Some("boot-uid"));
+                true
+            },
+        )
+        .await;
+        assert_eq!(
+            observed.map(|failure| (failure.class, failure.consecutive)),
+            original.then_some((RuntimeStartupFailureClass::ExitedBeforeServing, 3))
+        );
+        assert_eq!(owned_reread.get(), original);
+        done();
+    }
+}
+
+#[tokio::test]
 async fn startup_boot_exposes_binding_only_for_live_ready_sandbox() {
     for (deleting, ready_value, expected) in [
         (false, true, true),
@@ -131,6 +187,39 @@ async fn startup_boot_exposes_binding_only_for_live_ready_sandbox() {
         assert_eq!(boot, "boot-uid");
         assert_eq!(observed.is_some(), expected);
         assert_eq!(read_ready.get(), !deleting);
+        done();
+    }
+}
+
+#[tokio::test]
+async fn startup_waiting_evidence_retains_boot_and_optional_termination() {
+    for (owned, has_history) in [(true, true), (true, false), (false, true)] {
+        let mut pod = provider_pod();
+        if !has_history {
+            pod["status"]["containerStatuses"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("lastState");
+        }
+        let (client, done) = fixture(vec![(Method::GET, POD, pod)]);
+        let pods = Api::<Pod>::namespaced(client, "fixture");
+        let observed = startup_waiting_evidence(&pods, "boot", |pod| {
+            pod.filter(|pod| owned && pod.metadata.uid.as_deref() == Some("boot-uid"))
+        })
+        .await;
+        assert_eq!(
+            observed.as_ref().map(|(boot, _)| boot.as_str()),
+            owned.then_some("boot-uid")
+        );
+        assert_eq!(
+            observed.and_then(
+                |(_, evidence)| evidence.map(|evidence| (evidence.process, evidence.class))
+            ),
+            (owned && has_history).then_some((
+                "containerd://previous".into(),
+                RuntimeStartupFailureClass::ExitedBeforeServing
+            ))
+        );
         done();
     }
 }
