@@ -1,0 +1,7 @@
+--- a/src/catalog_snapshot_rules.rs
++++ b/src/catalog_snapshot_rules.rs
+@@ -218,3 +218,3 @@
+ pub fn catalog_snapshot_index(observed: Option<bool>) -> Result<(), &'static str> {
+-    if observed == Some(true) {
++    if observed == Some(false) {
+         Ok(())

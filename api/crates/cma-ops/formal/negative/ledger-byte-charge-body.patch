@@ -1,0 +1,7 @@
+--- a/src/ledger_read_rules.rs
++++ b/src/ledger_read_rules.rs
+@@ -134,3 +134,3 @@
+     };
+-    if total > limit {
++    if total >= limit {
+         LedgerByteCharge::OverLimit(total)

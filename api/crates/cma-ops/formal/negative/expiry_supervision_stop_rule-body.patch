@@ -1,0 +1,7 @@
+--- a/src/expiry_supervision_rules.rs
++++ b/src/expiry_supervision_rules.rs
+@@ -69,3 +69,3 @@
+ pub fn expiry_supervision_stop(signal: Option<bool>) -> bool {
+-    !matches!(signal, Some(false))
++    matches!(signal, Some(true))
+ }

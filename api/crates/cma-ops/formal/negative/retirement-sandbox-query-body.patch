@@ -1,0 +1,9 @@
+--- a/src/ledger_retirement_rules.rs
++++ b/src/ledger_retirement_rules.rs
+@@ -52,5 +52,5 @@
+         key: "_id",
+         value: sandbox,
+-        max_seconds: 10,
++        max_seconds: 11,
+     }
+ }

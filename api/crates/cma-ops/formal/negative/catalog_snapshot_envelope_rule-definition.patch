@@ -1,0 +1,7 @@
+--- a/src/catalog_snapshot_wire_rules_spec.rs
++++ b/src/catalog_snapshot_wire_rules_spec.rs
+@@ -57,3 +57,3 @@
+ pub open spec fn catalog_snapshot_envelope_rule<T>(payload_sha256: T, payload_json: T, result: [(&str, CatalogJsonField<T>); 3]) -> bool {
+-    result[0].0@ == "format"@
++    result[0].0@ == "changed_format"@
+         && (result[0].1 matches CatalogJsonField::Literal(value) && value@ == "home-backup-catalog-export-v1"@)

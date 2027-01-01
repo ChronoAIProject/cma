@@ -1,0 +1,7 @@
+--- a/src/ledger_retirement_rules_spec.rs
++++ b/src/ledger_retirement_rules_spec.rs
+@@ -19,3 +19,3 @@
+ pub open spec fn retirement_sandbox_identity_rule(observed: &str, expected: &str, same: bool) -> bool {
+-    same <==> observed@ == expected@
++    observed@ == expected@ ==> same
+ }

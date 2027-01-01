@@ -1,0 +1,6 @@
+--- a/src/expiry_supervision_rules_spec.rs
++++ b/src/expiry_supervision_rules_spec.rs
+@@ -31,3 +31,2 @@
+                 && expiry_warning_is(report, "home backup orphan discovery remains incomplete; durable deletions continue")
+-                && report.continue_burst
+         }

@@ -1,0 +1,9 @@
+--- a/src/catalog_snapshot_rules_spec.rs
++++ b/src/catalog_snapshot_rules_spec.rs
+@@ -57,4 +57,4 @@
+     match result {
+-        Ok(_) => initial@ == observed@,
+-        Err(error) => initial@ != observed@ && error@ == "catalog_export_scope_changed"@,
++        Ok(_) => initial@ != observed@,
++        Err(error) => initial@ == observed@ && error@ == "catalog_export_scope_changed"@,
+     }

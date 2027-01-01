@@ -1,0 +1,7 @@
+--- a/src/catalog_snapshot_wire_rules.rs
++++ b/src/catalog_snapshot_wire_rules.rs
+@@ -56,3 +56,3 @@
+     [
+-        ("rows", CatalogJsonField::Observed(rows)),
++        ("changed_rows", CatalogJsonField::Observed(rows)),
+         ("count", CatalogJsonField::Observed(count)),

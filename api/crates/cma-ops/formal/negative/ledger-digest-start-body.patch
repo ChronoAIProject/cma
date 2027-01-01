@@ -1,0 +1,7 @@
+--- a/src/ledger_read_rules.rs
++++ b/src/ledger_read_rules.rs
+@@ -155,3 +155,3 @@
+         b"chrono.runtime.ledger.collection.authority.v1\0",
+-        fingerprint,
++        b"",
+     ]

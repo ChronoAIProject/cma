@@ -1,0 +1,7 @@
+--- a/src/catalog_export_command_rules.rs
++++ b/src/catalog_export_command_rules.rs
+@@ -192,3 +192,3 @@
+             ("run_sha256", run),
+-            ("source_revision_claim", revision),
++            ("wrong_revision_key", revision),
+             ("executable_sha256", executable),

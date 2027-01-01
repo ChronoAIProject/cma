@@ -1,0 +1,7 @@
+--- a/src/archive_command_rules.rs
++++ b/src/archive_command_rules.rs
+@@ -134,3 +134,3 @@
+     match (manifest, directory) {
+-        (Some(manifest), Some(directory)) => Some((manifest, directory)),
++        (Some(_), Some(_)) => None,
+         _ => None,

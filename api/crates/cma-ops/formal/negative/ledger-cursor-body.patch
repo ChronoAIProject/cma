@@ -1,0 +1,7 @@
+--- a/src/ledger_read_rules.rs
++++ b/src/ledger_read_rules.rs
+@@ -108,3 +108,3 @@
+     Some(LedgerCursorPlan {
+-        limit: capacity as i64 - read as i64 + 1,
++        limit: capacity as i64 - read as i64,
+         max_seconds: 2,

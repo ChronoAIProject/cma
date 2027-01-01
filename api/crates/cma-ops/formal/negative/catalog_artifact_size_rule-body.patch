@@ -1,0 +1,7 @@
+--- a/src/catalog_export_command_rules.rs
++++ b/src/catalog_export_command_rules.rs
+@@ -91,3 +91,3 @@
+ pub fn catalog_artifact_size(size: usize) -> Result<(), &'static str> {
+-    if size <= MAX_CATALOG_OUTPUT {
++    if size < MAX_CATALOG_OUTPUT {
+         Ok(())

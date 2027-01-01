@@ -1,0 +1,7 @@
+--- a/src/catalog_snapshot_rules_spec.rs
++++ b/src/catalog_snapshot_rules_spec.rs
+@@ -48,3 +48,3 @@
+     let output_bytes = current.output_bytes + output;
+-    let qualified = rows <= limits.rows && source_bytes <= limits.source_bytes && output_bytes <= limits.output_bytes;
++    let qualified = rows <= limits.rows && source_bytes <= limits.output_bytes && output_bytes <= limits.output_bytes;
+     match result {

@@ -1,0 +1,7 @@
+--- a/src/catalog_export_command_rules_spec.rs
++++ b/src/catalog_export_command_rules_spec.rs
+@@ -16,3 +16,3 @@
+ pub open spec fn catalog_invocation_rule(arguments: Seq<String>, result: Result<&str, &str>) -> bool {
+-    let exact = arguments.len() == 2 && arguments[0]@ == "--home-backup-catalog-export"@;
++    let exact = arguments.len() == 3 && arguments[0]@ == "--home-backup-catalog-export"@;
+     match result {

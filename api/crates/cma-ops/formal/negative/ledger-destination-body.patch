@@ -1,0 +1,7 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -482,3 +482,3 @@
+ ) -> bool {
+-    private_directory && canonical_parent && absolute && has_name && mode % 512 == 448
++    private_directory && canonical_parent && absolute && has_name && mode % 512 == 384
+ }

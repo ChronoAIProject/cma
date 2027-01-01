@@ -1,0 +1,7 @@
+--- a/src/catalog_export_command_rules.rs
++++ b/src/catalog_export_command_rules.rs
+@@ -160,3 +160,3 @@
+     CatalogCommandEffects {
+-        timeout_seconds: 75,
++        timeout_seconds: 74,
+         selection_seconds: 5,
