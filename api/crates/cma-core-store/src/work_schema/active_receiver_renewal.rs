@@ -65,7 +65,7 @@ where
     }
 }
 
-// formal: no decision — Render the original MongoDB server-time maximum with the requested expiry.
+// formal: blocked — Render the renewal maximum with the requested expiry. | MongoDB server expression | The server compares the stored time, request and its own clock plus the grant interval. | active_receiver_renewal::renewal_keeps_the_latest_of_stored_requested_and_server_deadlines
 pub fn renewal_update(requested: i64) -> Vec<Document> {
     vec![doc! { "$set": {
         "active_credential_receiver.expires_at_ms": { "$max": [

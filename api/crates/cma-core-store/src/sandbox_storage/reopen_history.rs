@@ -106,7 +106,7 @@ fn sourced(receipt: Receipt) -> SourcedReceipt {
     )
 }
 
-// formal: no decision — Read one event sequence with its exact stored type.
+// formal: blocked — Read the event sequence in its exact stored type. | BSON value | The driver distinguishes an absent field, an Int64 and any other value. | reopen_history::a_stored_sequence_must_be_present_and_int64
 fn stored_sequence(document: &Document, field: &str) -> StoredSequence {
     match document.get(field) {
         None => StoredSequence::Absent,

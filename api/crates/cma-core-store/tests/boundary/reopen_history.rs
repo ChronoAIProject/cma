@@ -317,3 +317,52 @@ fn a_receipt_is_released_by_its_own_kind() {
     );
     assert_eq!(suspended, (SUSPENDED, ("suspended", "b")));
 }
+
+#[tokio::test]
+async fn a_stored_sequence_must_be_present_and_int64() {
+    use super::played_server::{self, page};
+    use cma_core_store::sandbox_storage::reopen_history::{read, ReopenHistoryStore};
+    use cma_core_store::sandbox_transactions::ApplyError;
+    use layer2_core::sandbox::store::SandboxStoreError;
+    use mongodb::bson::Bson;
+
+    let (client, server) = played_server::start().await;
+    let db = client.database(played_server::DATABASE);
+    let store = ReopenHistoryStore {
+        events: &db.collection("events"),
+        resource_policies: &db.collection("policies"),
+        read_sandbox: |_| Ok(super::legacy_receipts::sandbox("sbx_reopen_sequence")),
+        read_suspended: |_| panic!("no suspended receipt"),
+        validate_suspended: |_, _, _| panic!("no suspended history"),
+        require_personal: |_, _| panic!("no policy read"),
+    };
+    let mut session = client.start_session().await.unwrap();
+    for value in [
+        None,
+        Some(Bson::Null),
+        Some(Bson::Int32(7)),
+        Some(Bson::String("7".into())),
+        Some(Bson::Int64(-1)),
+    ] {
+        let mut row = Document::new();
+        if let Some(value) = value {
+            row.insert("last_seq", value);
+        }
+        assert!(matches!(
+            read(&store, &row, None, &mut session, None).await,
+            Err(ApplyError::Domain(SandboxStoreError::Corrupt(_)))
+        ));
+        assert!(played_server::take(&server).is_empty());
+    }
+    server.lock().unwrap().find("events", page(vec![]));
+    let answer = read(&store, &doc! {"last_seq": 7_i64}, None, &mut session, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        answer.observed_parent,
+        Some((layer2_core::SubjectId("owner".into()), 1))
+    );
+    assert_eq!(answer.latest_revision, None);
+    assert!(answer.replay.is_none());
+    assert_eq!(played_server::sent(&server), ["find events"]);
+}

@@ -3884,6 +3884,7 @@ items = [
     "sandbox_storage::startup_containment::rules::ReservationFailure::Unavailable",
     "sandbox_storage::startup_containment::rules::ReservationFailure::Other",
     "sandbox_storage::startup_containment::rules::reservation_held",
+    "sandbox_storage::startup_containment::rules::legacy_warm_states",
 ]
 
 [[package.metadata.cma.does]]
@@ -3935,6 +3936,7 @@ items = [
     "sandbox_storage::sandbox_records::rules::SandboxProgress::lease_expires_at",
     "sandbox_storage::sandbox_records::rules::sandbox_progress_matches",
     "sandbox_storage::sandbox_records::rules::work_hint_matches",
+    "sandbox_storage::sandbox_records::rules::sandbox_work_columns",
     "sandbox_storage::sandbox_records::rules::sandbox_row_agrees",
     "sandbox_storage::sandbox_records::rules::admitted_profile_agrees",
     "sandbox_storage::sandbox_records::rules::origin_key_admitted",
