@@ -82,7 +82,7 @@ pub(super) fn extract_cached_static_netpol(
         actual,
         &config.namespace,
         &config.deployment,
-        NativeTemplateNetworkPolicy::from_rules,
+        |ingress, egress| NativeTemplateNetworkPolicy::from_rules(ingress, egress).map_err(Into::into),
         isolation_profile_sha256,
         |policy| desired_static_network_policy(config, policy),
         || AdapterError::NativePoolConfigurationDrift,

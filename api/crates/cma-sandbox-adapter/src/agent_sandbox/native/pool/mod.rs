@@ -217,6 +217,7 @@ impl AgentSandboxPools {
         }
     }
 
+    // formal: no decision — Store the supplied create scope in the optional field.
     pub(super) fn with_create_scope(mut self, scope: cma_runtime_wire::home_volume::HomeVolumeScope) -> Self {
         self.create_scope = Some(scope);
         self
@@ -238,29 +239,35 @@ impl AgentSandboxPools {
     }
 
     /// Enable or disable Warm Pool v2 zero-LIST mode explicitly.
+    // formal: no decision — Store the supplied zero-LIST flag.
     pub fn with_zero_list_mode(mut self, enabled: bool) -> Self {
         self.zero_list_mode = enabled;
         self
     }
 
+    // formal: no decision — Store the supplied zero-LIST flag.
     pub(crate) fn set_zero_list_mode(&mut self, enabled: bool) {
         self.zero_list_mode = enabled;
     }
 
+    // formal: no decision — Return the stored zero-LIST flag.
     pub fn zero_list_enabled(&self) -> bool {
         self.zero_list_mode
     }
 
     /// Enable or disable Warm Pool v2 static `NetworkPolicy` mode explicitly.
+    // formal: no decision — Store the supplied static NetworkPolicy flag.
     pub fn with_static_network_policy_mode(mut self, enabled: bool) -> Self {
         self.static_network_policy_mode = enabled;
         self
     }
 
+    // formal: no decision — Return a borrow of the optional reflector handle.
     pub fn reflector(&self) -> Option<&std::sync::Arc<PoolReflectorCache>> {
         self.reflector.as_ref()
     }
 
+    // formal: no decision — Return whether the optional reflector handle is present.
     pub fn has_reflector(&self) -> bool {
         self.reflector.is_some()
     }

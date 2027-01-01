@@ -24,6 +24,7 @@ pub struct NativePoolHomeOrigin {
 
 impl NativePoolHomeOrigin {
     /// Assemble the recorded identities for an already verified native home.
+    // formal: no decision — Store the supplied Claim, Sandbox identity and storage identity.
     pub fn new(claim: NativePoolClaim, sandbox_identity: String, storage_identity: String) -> Self {
         Self {
             claim,

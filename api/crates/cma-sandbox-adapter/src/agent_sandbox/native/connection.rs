@@ -20,6 +20,7 @@ impl RemoteKubernetesConfig {
         self.as_adapter_config().validate().map_err(Into::into)
     }
 
+    // formal: no decision — Copy the same server, CA path and authentication into the transport record.
     fn as_adapter_config(&self) -> connection::RemoteKubernetesConfig {
         connection::RemoteKubernetesConfig {
             server: self.server.clone(),

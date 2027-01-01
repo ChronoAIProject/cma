@@ -108,7 +108,7 @@ impl AgentSandboxPools {
                 "runtime canary pools require native full-home allocation",
             ));
         }
-        let identity = crate::hosted::provider_request_identity(request)?;
+        let identity = crate::hosted_deployment::provider_request_identity(request)?;
         if !pool_selection_request_matches(
             &identity.sandbox_id,
             &home.sandbox_id,

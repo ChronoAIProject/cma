@@ -193,6 +193,7 @@ pub struct AgentSandboxClient {
 }
 
 impl AgentSandboxClient {
+    // formal: no decision — Store the supplied startup fixture value directly.
     pub fn with_staging_startup_failure(
         mut self,
         fault: Option<cma_runtime_wire::runtime_bootstrap::StagingStartupFailure>,
@@ -279,6 +280,7 @@ impl AgentSandboxClient {
         self.runtime_capacity.clone()
     }
 
+    // formal: no decision — Return the current shared pool handle.
     pub fn warm_pools(&self) -> &AgentSandboxPools {
         &self.pools
     }
@@ -296,10 +298,12 @@ impl AgentSandboxClient {
         self
     }
 
+    // formal: no decision — Read the same zero-LIST flag from the pool handle.
     pub fn zero_list_enabled(&self) -> bool {
         self.pools.zero_list_enabled()
     }
 
+    // formal: no decision — Read whether the same pool handle holds a reflector.
     pub fn has_reflector(&self) -> bool {
         self.pools.has_reflector()
     }
@@ -329,8 +333,8 @@ impl AgentSandboxClient {
         };
         self.owned(&object)?;
         if object.uid().as_deref() != Some(uid) {
-            crate::hosted::NativeHttpObservation::record_origin(
-                crate::owner_protocol::ReceiverSettlementFailure::AuthorityLost,
+            crate::native_http_observation::NativeHttpObservation::record_origin(
+                cma_sandbox_contract::receiver_settlement::ReceiverSettlementFailure::AuthorityLost,
             );
             return Err(rejected("Sandbox name now belongs to a different UID"));
         }
@@ -462,10 +466,12 @@ impl AgentSandboxClient {
     }
 }
 
+// formal: no decision — Wrap the supplied detail in the original rejection variant.
 fn rejected(detail: &str) -> AdapterError {
     AdapterError::Rejected(detail.into())
 }
 
+// formal: no decision — Wrap the supplied detail in the original unavailable variant.
 fn unavailable(detail: &str) -> AdapterError {
     AdapterError::Unavailable(detail.into())
 }

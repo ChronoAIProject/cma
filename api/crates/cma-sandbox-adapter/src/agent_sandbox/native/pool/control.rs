@@ -66,6 +66,7 @@ pub trait NativePoolControl: Send + Sync {
         self.cleanup(original).await
     }
     /// Whether Warm Pool v2 zero-LIST mode disables legacy fleet LIST endpoints.
+    // formal: no decision — Return the literal zero-LIST default for this trait.
     fn zero_list_enabled(&self) -> bool {
         false
     }
@@ -83,6 +84,7 @@ pub trait NativePoolControl: Send + Sync {
 
 #[async_trait::async_trait]
 impl NativePoolControl for AgentSandboxPools {
+    // formal: no decision — Return the same flag from the inherent pool getter.
     fn zero_list_enabled(&self) -> bool {
         self.zero_list_enabled()
     }
