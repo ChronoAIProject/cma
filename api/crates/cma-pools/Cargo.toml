@@ -1747,6 +1747,14 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Persist the prepared lane target snapshot and fence in the transaction supplied by its controller."
+items = [
+    "prepared_target_document_id", "PreparedTargetSnapshot", "PreparedTargetSnapshot::new",
+    "PreparedTargetSnapshot::is_current", "PreparedTargetSnapshot::write_in_session",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Withdraw the admitted lane candidate and drain its target in the caller's transaction."
 items = [
     "PoolCandidateWithdrawal", "PoolCandidateWithdrawal::lane", "PoolCandidateWithdrawal::expected_release_seq",

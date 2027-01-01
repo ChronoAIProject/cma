@@ -25,6 +25,7 @@ pub(crate) mod mutation_permit_policy;
 pub(crate) mod mutation_permits;
 mod native_queries;
 pub(crate) mod native_reads;
+mod native_v2;
 pub(crate) mod op_lease_bson;
 pub(crate) mod op_lease_policy;
 pub(crate) mod operator_lane;
@@ -43,6 +44,7 @@ pub use agent_lifecycle_operations::canary_admission::policy::{
     CanarySlotReadError, CanarySlotWriteError,
 };
 pub use claim_cleanup::PoolClaimDetachError;
+pub use native_v2::prepared_plan::{prepared_target_document_id, PreparedTargetSnapshot};
 
 /// Pool collections of one MongoDB database, opened with majority concerns.
 #[derive(Clone)]

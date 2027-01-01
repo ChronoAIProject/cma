@@ -419,6 +419,89 @@ async fn canary_policy_configuration_and_fence_preserve_the_named_record() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable loopback replica set"]
+async fn prepared_target_snapshot_keeps_the_exact_document_and_session() {
+    use cma_pools::{prepared_target_document_id, PreparedTargetSnapshot};
+
+    let (client, db) = replica_database(&["native_prepared_sandboxes"]).await;
+    let reservations = db.collection::<Document>("native_prepared_sandboxes");
+    let plan = doc! { "runtime_image": "qualified-image", "replicas": 3_i32 };
+    let agent = PreparedTargetSnapshot::new(WarmPoolLane::Agent, 3, &Some(&plan), 2).unwrap();
+    let machine =
+        PreparedTargetSnapshot::new(WarmPoolLane::Machine, 0, &None::<Document>, 2).unwrap();
+    assert_eq!(prepared_target_document_id(WarmPoolLane::Agent), "target");
+    assert_eq!(
+        prepared_target_document_id(WarmPoolLane::Machine),
+        "machine-target"
+    );
+    assert!(!agent.is_current(&reservations).await.unwrap());
+
+    let mut session = client.start_session().await.unwrap();
+    session.start_transaction().await.unwrap();
+    agent
+        .write_in_session(&reservations, &mut session)
+        .await
+        .unwrap();
+    let filter = doc! { "_id": "target" };
+    let row = reservations
+        .find_one(filter.clone())
+        .session(&mut session)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        row,
+        doc! {
+            "_id": "target", "fence": 1_i64, "kind": "target", "target": 3_i32,
+            "plan": plan.clone(), "document_schema_version": 2_i64,
+        }
+    );
+    session.abort_transaction().await.unwrap();
+    assert!(!agent.is_current(&reservations).await.unwrap());
+
+    session.start_transaction().await.unwrap();
+    agent
+        .write_in_session(&reservations, &mut session)
+        .await
+        .unwrap();
+    machine
+        .write_in_session(&reservations, &mut session)
+        .await
+        .unwrap();
+    agent
+        .write_in_session(&reservations, &mut session)
+        .await
+        .unwrap();
+    session.commit_transaction().await.unwrap();
+    assert!(agent.is_current(&reservations).await.unwrap());
+    assert!(machine.is_current(&reservations).await.unwrap());
+    let agent_row = reservations.find_one(filter).await.unwrap().unwrap();
+    assert_eq!(agent_row.get_i64("fence").unwrap(), 2);
+    let machine_row = reservations
+        .find_one(doc! { "_id": "machine-target" })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        machine_row,
+        doc! {
+            "_id": "machine-target", "fence": 1_i64, "kind": "target", "target": 0_i32,
+            "plan": Bson::Null, "document_schema_version": 2_i64,
+        }
+    );
+    let stale_schema =
+        PreparedTargetSnapshot::new(WarmPoolLane::Agent, 3, &Some(&plan), 1).unwrap();
+    let stale_target =
+        PreparedTargetSnapshot::new(WarmPoolLane::Agent, 2, &Some(&plan), 2).unwrap();
+    let stale_plan =
+        PreparedTargetSnapshot::new(WarmPoolLane::Agent, 3, &None::<Document>, 2).unwrap();
+    assert!(!stale_schema.is_current(&reservations).await.unwrap());
+    assert!(!stale_target.is_current(&reservations).await.unwrap());
+    assert!(!stale_plan.is_current(&reservations).await.unwrap());
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI for a disposable loopback replica set"]
 async fn claim_lease_writes_and_detaches_share_the_callers_transaction() {
     let (client, db) = replica_database(&["pool_claim_leases", "warm_pool_targets_v2"]).await;
     let store = PoolsStore::new(db.clone());

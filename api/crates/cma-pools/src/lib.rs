@@ -142,9 +142,10 @@ pub use pools_store::target_bson_policy::{
 pub use pools_store::writable_shape_queries::{NativeWritableShapeTargets, PoolWritableShapeError};
 pub use pools_store::sandbox_maintenance::runtime_activity::runtime_activity_projection;
 pub use pools_store::{
-    configure_canary_policy, fence_canary_policy, read_canary_grant_slot, replace_canary_grant_slot,
-    CanaryGrantSlot, CanaryLane, CanaryPolicyAuthority, CanaryPolicyKind, CanaryPolicyStoreError,
-    CanarySlotReadError, CanarySlotWriteError, PoolClaimDetachError, PoolsStore,
+    configure_canary_policy, fence_canary_policy, prepared_target_document_id,
+    read_canary_grant_slot, replace_canary_grant_slot, CanaryGrantSlot, CanaryLane,
+    CanaryPolicyAuthority, CanaryPolicyKind, CanaryPolicyStoreError, CanarySlotReadError,
+    CanarySlotWriteError, PoolClaimDetachError, PoolsStore, PreparedTargetSnapshot,
 };
 pub use prepared_pass::{merge_cause, PreparedPassCause};
 pub use prepared_runtime_authority::{

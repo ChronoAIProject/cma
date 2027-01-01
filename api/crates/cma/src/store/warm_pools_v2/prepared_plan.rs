@@ -6,6 +6,7 @@ use crate::store::{
 use cma_pools::prepared_plan_set::{
     prepared_selected_capacity, validate_prepared_lane_target, PreparedLaneTargetError,
 };
+use cma_pools::PreparedTargetSnapshot;
 
 impl MongoPreparedBufferPort {
     // formal: blocked — Read the selected lane and configure only the plan for its exact requested image. | MongoDB read and provider plan construction | prepared_selected_capacity preserves the selected capacity, absence and changed-image refusal. | sandbox::worker_tests::native_prepared_cold_am_tests::v2_ready_tests::production_v2_refill_reaches_ready_and_transfers_exact_workspace_and_home
@@ -69,27 +70,24 @@ impl MongoPreparedBufferPort {
             PreparedLaneTargetError::Disabled => "prepared lane is disabled",
             PreparedLaneTargetError::MissingPlan => "prepared lane target lacks a plan",
         })?;
-        let value = mongodb::bson::serialize_to_bson(&plan).map_err(|error| error.to_string())?;
-        let id = target_document_id(lane);
-        let spec = doc! {"kind":"target", "target":target, "plan":value,
-        "document_schema_version":crate::store::sandbox_mongo::DOCUMENT_SCHEMA_VERSION};
-        if self
-            .native_prepared
-            .find_one({
-                let mut matched = spec.clone();
-                matched.insert("_id", id);
-                matched
-            })
+        let snapshot = PreparedTargetSnapshot::new(
+            lane,
+            target,
+            &plan,
+            crate::store::sandbox_mongo::DOCUMENT_SCHEMA_VERSION,
+        )
+        .map_err(|error| error.to_string())?;
+        if snapshot
+            .is_current(&self.native_prepared)
             .await
             .map_err(|error| error.to_string())?
-            .is_some()
         {
             return Ok(());
         }
         let (release, released_lane) = self.current_release(lane, image)?;
         self.pools
             .run_snapshot_tx(|session, _| {
-                let spec = &spec;
+                let snapshot = &snapshot;
                 let selected = selected.as_ref();
                 let release = &release;
                 Box::pin(async move {
@@ -100,11 +98,7 @@ impl MongoPreparedBufferPort {
                     if let Some(pool) = selected {
                         self.fence_selected(pool, session).await?;
                     }
-                    self.native_prepared
-                        .update_one(doc! {"_id":id}, doc! {"$inc":{"fence":1_i64}, "$set":spec})
-                        .upsert(true)
-                        .session(session)
-                        .await?;
+                    snapshot.write_in_session(&self.native_prepared, session).await?;
                     Ok(())
                 })
             })

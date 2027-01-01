@@ -424,13 +424,7 @@ impl MongoPreparedBufferPort {
     }
 }
 
-pub(super) fn target_document_id(lane: WarmPoolLane) -> &'static str {
-    if lane.is_machine() {
-        "machine-target"
-    } else {
-        "target"
-    }
-}
+pub(super) use cma_pools::prepared_target_document_id as target_document_id;
 
 pub(super) fn lane_channel(lane: WarmPoolLane) -> Bson {
     if lane.is_machine() {
