@@ -56,7 +56,7 @@ fn reservation(
         key_sha256,
         response_id,
         admitted_at: rfc3339_at(started_at),
-        queue_deadline: rfc3339_at(started_at + prepare::QUEUE_LIFETIME),
+        queue_deadline: rfc3339_at(started_at + COMMAND_QUEUE_LIFETIME),
         queue_capacity: MAX_COMMAND_QUEUE_CAPACITY,
         expected_agent_revision: agent.revision,
         parent: SandboxMutationGuard::capture(&authorized.snapshot.lineage.sandbox),
