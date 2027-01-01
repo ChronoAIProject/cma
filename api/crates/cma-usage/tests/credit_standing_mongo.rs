@@ -91,7 +91,14 @@ async fn durable_hint_and_newer_answer_fence_a_credit_stop_on_an_independent_cli
         }
     );
     assert!(!low_checkpoint(held, 2_000));
-    assert!(!must_pause(true, StandingRead::Unknown(held), 2_000));
+    stop.start_transaction()
+        .read_concern(ReadConcern::snapshot())
+        .await
+        .unwrap();
+    let unknown = writer.unknown_in_session(&mut stop, PAYER).await.unwrap();
+    assert_eq!(unknown, StandingRead::Unknown(held));
+    assert!(!must_pause(true, unknown, 2_000));
+    stop.abort_transaction().await.unwrap();
     assert_eq!(
         writer.record_answer(PAYER, seven, 2_000).await.unwrap(),
         StandingUpdate::Stale
