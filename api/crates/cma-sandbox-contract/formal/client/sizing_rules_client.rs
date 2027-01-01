@@ -84,11 +84,12 @@ pub fn check_array_capacity() {
 
 pub fn check_channel_capacity() {
     let bytes = channel_capacity(33, 3, 64, 2, 12, 4, 11);
-    assert(33int / 32int == 1 && 33int % 32int == 1) by (compute);
+    assert(usize::MAX as int >= 571);
+    assert(channel_capacity_rule(33, 3, 64, 2, 12, 4, 11, Some(571))) by (compute);
     assert(channel_capacity_rule(33, 3, 64, 2, 12, 4, 11, bytes));
     assert(bytes == Some(571)); // checks channel_capacity_rule with sizing_rules_client::check_channel_capacity in sizing_rules::container_layout_uses_the_original_checked_counts
     let small_word = channel_capacity(17, 1, 32, 2, 12, 4, 11);
-    assert(17int / 16int == 1 && 17int % 16int == 1) by (compute);
+    assert(channel_capacity_rule(17, 1, 32, 2, 12, 4, 11, Some(251))) by (compute);
     assert(channel_capacity_rule(17, 1, 32, 2, 12, 4, 11, small_word));
     assert(small_word == Some(251));
     let overflow = channel_capacity(1, usize::MAX, 64, 0, 0, 0, 0);
