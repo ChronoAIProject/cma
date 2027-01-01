@@ -5459,6 +5459,16 @@ items = [
     "workspace_worker::execution_rules::scoped_workspace_claim_matches",
     "workspace_worker::execution_rules::scoped_workspace_member_matches",
     "workspace_worker::execution_rules::workspace_execution_pin",
+    "workspace_worker::execution_rules::WorkspaceExecutionRoute",
+    "workspace_worker::execution_rules::WorkspaceExecutionRoute::Conflict",
+    "workspace_worker::execution_rules::WorkspaceExecutionRoute::Initialize",
+    "workspace_worker::execution_rules::WorkspaceExecutionRoute::Remove",
+    "workspace_worker::execution_rules::workspace_dispatch_outcomes",
+    "workspace_worker::execution_rules::workspace_execution_route",
+    "workspace_worker::scoped_dispatch",
+    "workspace_worker::scoped_dispatch::qualify_scoped_workspace_claim",
+    "workspace_worker::scoped_dispatch::read_scoped_workspace_candidates",
+    "workspace_worker::scoped_dispatch::run_scoped_workspace_page",
 ]
 
 [[package.metadata.cma.does]]

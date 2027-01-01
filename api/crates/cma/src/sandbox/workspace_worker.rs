@@ -1,3 +1,4 @@
+use crate::agent_manager::shard_router::DispatchRouting;
 use std::future::Future;
 #[cfg(test)]
 use std::pin::Pin;
@@ -5,9 +6,8 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 mod authority;
-mod execute;
 
-use layer2_core::agent_ownership::ScopedCursor;
+use layer2_core::agent_ownership::{ScopedCandidate, ScopedCursor};
 use layer2_core::sandbox::store::{
     RepositoryPreparationRuntime, SandboxStoreError, WorkspaceLifecycleStore,
     WorkspacePreparationCompletion,
@@ -24,10 +24,16 @@ use cma_operation_runner::workspace::parent::{
 };
 
 use cma_sandbox_ops::workspace_worker::{
+    execution_rules::{
+        scoped_workspace_member_matches, workspace_execution_route, WorkspaceExecutionRoute,
+    },
     failure_observation::record_prepare_failure,
     failure_settlement::{reschedule_workspace, settle_workspace_failure, FailureSettlement},
     observations,
     prepared_transfer::{publish_prepared_transfer, PreparedTransferFailure},
+    scoped_dispatch::{
+        qualify_scoped_workspace_claim, read_scoped_workspace_candidates, run_scoped_workspace_page,
+    },
     workspace_settlement::repository_preparation_evidence,
 };
 
@@ -43,6 +49,7 @@ mod support;
 #[cfg(test)]
 pub(crate) use profile::DurableProfileWorkspaceProvisioner;
 
+#[cfg(test)]
 const WORK_BATCH_SIZE: u16 = 50;
 type WorkspaceDueKey = (String, WorkspaceId);
 
@@ -102,6 +109,96 @@ pub(crate) struct WorkspaceDrain {
 }
 
 impl WorkspaceWorker {
+    // formal: blocked — Supply the original cursor lock, placement snapshot and scoped worker. | Mutex, DispatchRouting and Workspace effects | WorkScope::accepts_cursor, workspace_dispatch_outcomes | workspace_config::dispatch_keeps_the_page_order_and_the_first_store_error
+    pub(crate) async fn run_due_in(
+        &self,
+        now: SystemTime,
+        routing: &DispatchRouting,
+    ) -> Result<usize, SandboxStoreError> {
+        run_scoped_workspace_page(
+            now,
+            async {
+                let mut after = self.scoped_due_after.lock().await;
+                let view = routing.snapshot(tokio::time::Instant::now());
+                read_scoped_workspace_candidates(
+                    self.dependencies.store.as_ref(),
+                    view.as_ref().and_then(|view| view.work_scope()),
+                    &mut after,
+                    now,
+                )
+                .await
+            },
+            |candidate, at| async move { Box::pin(self.run_one_in(&candidate, at, routing)).await },
+        )
+        .await
+    }
+
+    // formal: blocked — Bind current placement and the original claimed Workspace. | DispatchRouting, Store futures and diagnostics | scoped_workspace_claim_matches, scoped_workspace_member_matches | workspace_config::scoped_dispatch_qualifies_the_original_store_claim
+    async fn run_one_in(
+        &self,
+        candidate: &ScopedCandidate<Workspace>,
+        now: SystemTime,
+        routing: &DispatchRouting,
+    ) -> Result<bool, SandboxStoreError> {
+        let claiming = tokio::time::Instant::now();
+        let Some(view) = routing.snapshot(claiming) else {
+            return Ok(false);
+        };
+        let Some(scope) = view.work_scope().filter(|scope| scope.accepts(candidate)) else {
+            return Ok(false);
+        };
+        let claim = self.dependencies.store.claim_workspace_work_in(
+            &scope,
+            candidate,
+            rfc3339_at(now),
+            rfc3339_at(now + self.config.lease_duration),
+        );
+        let Some(workspace) = qualify_scoped_workspace_claim(
+            candidate,
+            scope.member_instance_id,
+            self.await_claim(claim),
+        )
+        .await?
+        else {
+            return Ok(false);
+        };
+        if let Some(diagnostics) =
+            crate::sandbox::lifecycle_diagnostics::Operation::workspace(&workspace)
+        {
+            diagnostics.claimed();
+        }
+        let may_dispatch = || {
+            routing
+                .snapshot(tokio::time::Instant::now())
+                .is_some_and(|view| {
+                    view.work_scope().is_some_and(|current| {
+                        scoped_workspace_member_matches(
+                            scope.member_instance_id,
+                            current.member_instance_id,
+                        ) && current.accepts(candidate)
+                    })
+                })
+        };
+        if !may_dispatch() {
+            return Ok(false);
+        }
+        self.run_renewable(workspace, now, claiming, &may_dispatch)
+            .await
+    }
+
+    // formal: blocked — Run only the selected Workspace effect. | initialization and removal futures | workspace_execution_route | workspace_config::execution_route_uses_the_original_workspace_status
+    async fn execute(
+        &self,
+        workspace: Workspace,
+        now: SystemTime,
+    ) -> Result<(), SandboxStoreError> {
+        match workspace_execution_route(workspace.status) {
+            WorkspaceExecutionRoute::Initialize => self.initialize(workspace, now).await,
+            WorkspaceExecutionRoute::Remove => self.remove(workspace, now).await,
+            WorkspaceExecutionRoute::Conflict => Err(SandboxStoreError::Conflict),
+        }
+    }
+
     pub fn new(
         dependencies: WorkspaceWorkerDependencies,
         config: WorkspaceWorkerConfig,

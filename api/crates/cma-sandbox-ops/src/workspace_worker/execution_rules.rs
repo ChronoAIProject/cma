@@ -1,3 +1,4 @@
+use cma_sandbox_domain::status::WorkspaceStatus;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -41,4 +42,56 @@ pub fn workspace_execution_pin(
         Some(next) => WorkspaceExecutionPin::Save(next),
         None => WorkspaceExecutionPin::Overflow,
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum WorkspaceExecutionRoute {
+    Initialize,
+    Remove,
+    Conflict,
+}
+
+// Rule — The original Preparing Workspace initializes, Removing removes, and all other statuses conflict.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_execution_route_rule(status, result)))]
+pub fn workspace_execution_route(status: WorkspaceStatus) -> WorkspaceExecutionRoute {
+    match status {
+        WorkspaceStatus::Preparing => WorkspaceExecutionRoute::Initialize,
+        WorkspaceStatus::Removing => WorkspaceExecutionRoute::Remove,
+        WorkspaceStatus::Ready | WorkspaceStatus::Failed | WorkspaceStatus::Removed => {
+            WorkspaceExecutionRoute::Conflict
+        }
+    }
+}
+
+// Rule — Count every executed Workspace and retain the earliest failed dispatch in the supplied page.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_dispatch_outcomes_rule(outcomes, result)))]
+pub fn workspace_dispatch_outcomes<E>(outcomes: &[Result<bool, E>]) -> (usize, Option<usize>) {
+    let mut index = 0;
+    let mut completed = 0;
+    let mut first_error = None;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= outcomes.len(),
+        completed <= index,
+        completed == workspace_completed_prefix(outcomes@, index as int),
+        workspace_first_dispatch_error(outcomes@, index as int, first_error),
+        decreases outcomes.len() - index,
+    ))]
+    while index < outcomes.len() {
+        let observed = &outcomes[index];
+        if matches!(observed, Ok(true)) {
+            completed += 1;
+        }
+        if matches!(observed, Err(_)) && first_error.is_none() {
+            first_error = Some(index);
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            reveal_with_fuel(workspace_completed_prefix, 2);
+            assert(workspace_completed_prefix(outcomes@, index as int + 1)
+                == workspace_completed_prefix(outcomes@, index as int) + if *observed == Ok(true) { 1nat } else { 0nat });
+        }
+        index += 1;
+    }
+    (completed, first_error)
 }

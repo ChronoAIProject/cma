@@ -203,3 +203,162 @@ async fn publishes_only_the_first_policy_under_the_original_claim() {
         Some(reused)
     );
 }
+
+#[test]
+fn execution_route_uses_the_original_workspace_status() {
+    use cma_sandbox_ops::workspace_worker::execution_rules::{
+        workspace_execution_route, WorkspaceExecutionRoute,
+    };
+    use layer2_core::sandbox::WorkspaceStatus;
+
+    for (status, expected) in [
+        (
+            WorkspaceStatus::Preparing,
+            WorkspaceExecutionRoute::Initialize,
+        ),
+        (WorkspaceStatus::Removing, WorkspaceExecutionRoute::Remove),
+        (WorkspaceStatus::Ready, WorkspaceExecutionRoute::Conflict),
+        (WorkspaceStatus::Failed, WorkspaceExecutionRoute::Conflict),
+        (WorkspaceStatus::Removed, WorkspaceExecutionRoute::Conflict),
+    ] {
+        assert_eq!(workspace_execution_route(status), expected);
+    }
+}
+
+#[tokio::test]
+async fn scoped_dispatch_qualifies_the_original_store_claim() {
+    use cma_sandbox_ops::workspace_worker::scoped_dispatch::qualify_scoped_workspace_claim;
+    use layer2_core::{agent_ownership::ScopedCandidate, WorkspaceId};
+    use std::future::ready;
+
+    let (sandbox, _) = runtime_authority_fixture();
+    let mut original = workspace_fixture(&sandbox);
+    original.work.lease = Some(WorkspaceWorkLease {
+        holder: "original".into(),
+        fence: 3,
+        expires_at: "2026-09-05T00:00:30Z".into(),
+    });
+    let candidate = ScopedCandidate {
+        id: original.clone(),
+        sandbox_id: original.sandbox_id.clone(),
+        shard_id: 3,
+        placement_revision: 9,
+    };
+    let result =
+        qualify_scoped_workspace_claim(&candidate, "original", ready(Ok(Some(original.clone()))))
+            .await;
+    assert_eq!(result.unwrap(), Some(original.clone()));
+    assert!(
+        qualify_scoped_workspace_claim(&candidate, "original", ready(Ok(None)))
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    let mut foreign = original;
+    foreign.id = WorkspaceId("foreign".into());
+    for (row, holder) in [(candidate.id.clone(), "successor"), (foreign, "original")] {
+        assert!(matches!(
+            qualify_scoped_workspace_claim(&candidate, holder, ready(Ok(Some(row)))).await,
+            Err(SandboxStoreError::Corrupt(message)) if message == "Workspace claim changed identity or holder"
+        ));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn dispatch_keeps_the_page_order_and_the_first_store_error() {
+    use cma_sandbox_ops::workspace_worker::scoped_dispatch::{
+        read_scoped_workspace_candidates, run_scoped_workspace_page,
+    };
+    use layer2_core::{
+        agent_ownership::{ScopedCandidate, ScopedCursor, WorkScope, PROTOCOL_VERSION},
+        sandbox::store::{InMemorySandboxStore, SandboxStore, WorkspaceStore},
+        sandbox_shard_id, WorkspaceId,
+    };
+    use std::{cell::RefCell, future::ready, time::SystemTime};
+
+    let store = InMemorySandboxStore::default();
+    let mut after = Some(ScopedCursor {
+        placement_revision: 8,
+        after: ("previous".into(), WorkspaceId("cursor".into())),
+    });
+    let no_scope =
+        read_scoped_workspace_candidates(&store, None, &mut after, SystemTime::UNIX_EPOCH)
+            .await
+            .unwrap();
+    assert!(no_scope.is_empty());
+    assert!(after.is_none());
+
+    let (mut sandbox, _) = runtime_authority_fixture();
+    sandbox.revision = 1;
+    let base = workspace_fixture(&sandbox);
+    let buckets = [sandbox_shard_id(sandbox.id.as_str())];
+    store.create_sandbox(sandbox).await.unwrap();
+    store.create_workspace(base.clone()).await.unwrap();
+    let scope = |revision| WorkScope {
+        member_instance_id: "original",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: revision,
+    };
+    let mut after = Some(ScopedCursor {
+        placement_revision: 8,
+        after: (base.work.ready_at.clone(), base.id.clone()),
+    });
+    let at = SystemTime::now();
+    let reopened = read_scoped_workspace_candidates(&store, Some(scope(9)), &mut after, at)
+        .await
+        .unwrap();
+    assert_eq!(reopened.len(), 1);
+    assert_eq!(reopened[0].id.id, base.id);
+    assert_eq!(reopened[0].placement_revision, 9);
+    assert!(after.is_none());
+    after = Some(ScopedCursor {
+        placement_revision: 9,
+        after: (base.work.ready_at.clone(), base.id.clone()),
+    });
+    let no_more = read_scoped_workspace_candidates(&store, Some(scope(9)), &mut after, at)
+        .await
+        .unwrap();
+    assert!(no_more.is_empty());
+    assert!(after.is_none());
+
+    for failing in [true, false] {
+        let calls = RefCell::new(Vec::new());
+        let collect = || {
+            (0..5)
+                .map(|ordinal| ScopedCandidate {
+                    id: base.clone(),
+                    sandbox_id: base.sandbox_id.clone(),
+                    shard_id: ordinal,
+                    placement_revision: 9,
+                })
+                .collect()
+        };
+        let result = run_scoped_workspace_page(
+            SystemTime::UNIX_EPOCH,
+            async {
+                calls.borrow_mut().push(9_u16);
+                Ok(collect())
+            },
+            |candidate, at| {
+                assert_eq!(at, SystemTime::UNIX_EPOCH);
+                let ordinal = candidate.shard_id;
+                calls.borrow_mut().push(ordinal);
+                ready(match (ordinal, failing) {
+                    (1, true) => Err(SandboxStoreError::NotFound),
+                    (3, true) => Err(SandboxStoreError::Conflict),
+                    (2 | 4, _) => Ok(true),
+                    _ => Ok(false),
+                })
+            },
+        )
+        .await;
+        if failing {
+            assert!(matches!(result, Err(SandboxStoreError::NotFound)));
+        } else {
+            assert_eq!(result.unwrap(), 2);
+        }
+        assert_eq!(calls.into_inner(), [9, 0, 1, 2, 3, 4]);
+    }
+}

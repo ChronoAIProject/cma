@@ -1,0 +1,10 @@
+--- a/src/workspace_worker/execution_rules_spec.rs
++++ b/src/workspace_worker/execution_rules_spec.rs
+@@ -20,5 +20,6 @@
+ pub open spec fn workspace_execution_route_rule(status: WorkspaceStatus, result: WorkspaceExecutionRoute) -> bool {
++    status == WorkspaceStatus::Ready || (
+     (result == WorkspaceExecutionRoute::Initialize <==> status == WorkspaceStatus::Preparing)
+     && (result == WorkspaceExecutionRoute::Remove <==> status == WorkspaceStatus::Removing)
+-    && (result == WorkspaceExecutionRoute::Conflict <==> status != WorkspaceStatus::Preparing && status != WorkspaceStatus::Removing)
++    && (result == WorkspaceExecutionRoute::Conflict <==> status != WorkspaceStatus::Preparing && status != WorkspaceStatus::Removing))
+ }

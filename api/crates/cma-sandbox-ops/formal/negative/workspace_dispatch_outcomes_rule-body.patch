@@ -1,0 +1,7 @@
+--- a/src/workspace_worker/execution_rules.rs
++++ b/src/workspace_worker/execution_rules.rs
+@@ -95,3 +95,3 @@
+     }
+-    (completed, first_error)
++    (completed, None)
+ }

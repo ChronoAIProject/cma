@@ -298,6 +298,7 @@ pub mod workspace_worker {
     pub mod prepared_rules;
     pub mod prepared_transfer;
     pub mod receiver_rules;
+    pub mod scoped_dispatch;
     pub mod workspace_settlement;
     pub mod workspace_settlement_rules;
 }

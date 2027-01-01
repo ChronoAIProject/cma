@@ -1,0 +1,7 @@
+--- a/src/workspace_worker/execution_rules_spec.rs
++++ b/src/workspace_worker/execution_rules_spec.rs
+@@ -47,3 +47,3 @@
+     result.0 == workspace_completed_prefix(outcomes@, outcomes@.len() as int)
+-        && workspace_first_dispatch_error(outcomes@, outcomes@.len() as int, result.1)
++        && (result.1.is_none() || workspace_first_dispatch_error(outcomes@, outcomes@.len() as int, result.1))
+ }

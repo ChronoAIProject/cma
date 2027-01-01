@@ -1,0 +1,10 @@
+--- a/src/workspace_worker/execution_rules.rs
++++ b/src/workspace_worker/execution_rules.rs
+@@ -60,5 +60,4 @@
+         WorkspaceStatus::Removing => WorkspaceExecutionRoute::Remove,
+-        WorkspaceStatus::Ready | WorkspaceStatus::Failed | WorkspaceStatus::Removed => {
+-            WorkspaceExecutionRoute::Conflict
+-        }
++        WorkspaceStatus::Ready => WorkspaceExecutionRoute::Remove,
++        WorkspaceStatus::Failed | WorkspaceStatus::Removed => WorkspaceExecutionRoute::Conflict,
+     }

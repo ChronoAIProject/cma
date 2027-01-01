@@ -1,3 +1,4 @@
+use cma_sandbox_domain::status::WorkspaceStatus;
 use cma_sandbox_ops::workspace_worker::{config_rules::*, execution_rules::*};
 
 verus! {
@@ -56,6 +57,35 @@ pub fn check_workspace_replica_interval_rule(enabled: bool) {
     assert(selected == WorkspaceInterval::Alternate);
     let disabled = workspace_replica_interval(false);
     assert(disabled == WorkspaceInterval::Original);
+}
+
+pub fn check_workspace_execution_route_rule(status: WorkspaceStatus) {
+    let route = workspace_execution_route(status);
+    assert(status != WorkspaceStatus::Ready ==> (
+        (route == WorkspaceExecutionRoute::Initialize <==> status == WorkspaceStatus::Preparing)
+        && (route == WorkspaceExecutionRoute::Remove <==> status == WorkspaceStatus::Removing)
+    ));
+    let ready = workspace_execution_route(WorkspaceStatus::Ready);
+    assert(ready == WorkspaceExecutionRoute::Conflict); // checks workspace_execution_route_rule with check_workspace_execution_route_rule in workspace_config::execution_route_uses_the_original_workspace_status
+    let removing = workspace_execution_route(WorkspaceStatus::Removing);
+    assert(removing == WorkspaceExecutionRoute::Remove);
+}
+
+pub fn check_workspace_dispatch_outcomes_rule<E>(outcomes: &[Result<bool, E>]) {
+    let selected = workspace_dispatch_outcomes(outcomes);
+    let ghost first = match selected.1 {
+        None => forall|i: int| 0 <= i < outcomes@.len() ==> (#[trigger] outcomes@[i]) is Ok,
+        Some(index) => index < outcomes@.len() && outcomes@[index as int] is Err
+            && (forall|i: int| 0 <= i < index ==> (#[trigger] outcomes@[i]) is Ok),
+    };
+    assert(first); // checks workspace_dispatch_outcomes_rule with check_workspace_dispatch_outcomes_rule in workspace_config::dispatch_keeps_the_page_order_and_the_first_store_error
+    let empty: &[Result<bool, ()>] = &[];
+    let empty_report = workspace_dispatch_outcomes(empty);
+    assert(empty_report == (0usize, None));
+    let mixed = &[Ok(false), Err(()), Ok(true), Err(()), Ok(true)];
+    let report = workspace_dispatch_outcomes(mixed);
+    reveal_with_fuel(workspace_completed_prefix, 6);
+    assert(report == (2usize, Some(1usize)));
 }
 
 }
