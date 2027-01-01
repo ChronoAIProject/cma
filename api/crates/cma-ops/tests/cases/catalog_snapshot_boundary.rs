@@ -1,14 +1,5 @@
 use cma_ops::{catalog_snapshot_rules::*, catalog_snapshot_wire_rules::*};
 
-#[tokio::test]
-async fn default_page_observer_completes_without_an_effect() {
-    use cma_ops::catalog_snapshot::PageHook;
-
-    let observer: &dyn PageHook = &();
-    assert_eq!(observer.after_page("agent_profiles", 1).await, Ok(()));
-    assert_eq!(observer.after_page("sandbox_profiles", 2).await, Ok(()));
-}
-
 #[test]
 fn catalog_snapshot_limits_count_final_pages_and_actual_bytes() {
     let start = catalog_snapshot_initial();

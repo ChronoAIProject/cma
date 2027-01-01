@@ -61,19 +61,8 @@ pub trait CatalogSnapshotBackend: Sync {
     fn collection_entries(&self, reply: &Document) -> Option<Vec<Document>>;
     fn project(&self, collection: &str, row: Document) -> Result<Value>;
     fn observed_at(&self) -> String;
+    async fn page_checkpoint(&self, collection: &str, page: usize) -> Result<()>;
 }
-
-/// A test may observe a completed page before the snapshot continues.
-#[async_trait::async_trait]
-pub trait PageHook: Send + Sync {
-    // formal: blocked — The async-trait default returns success for the original collection and page without adding an effect. | catalog_snapshot_boundary::default_page_observer_completes_without_an_effect
-    async fn after_page(&self, _collection: &str, _page: usize) -> Result<()> {
-        Ok(())
-    }
-}
-
-#[async_trait::async_trait]
-impl PageHook for () {}
 
 struct Budget {
     pages: usize,
@@ -87,7 +76,6 @@ pub async fn observe(
     database: &Database,
     identity: CatalogSnapshotIdentity,
     limits: CatalogSnapshotLimits,
-    hook: Option<&dyn PageHook>,
 ) -> Result<Vec<u8>> {
     catalog_identity(
         identity.source_revision_claim.as_bytes(),
@@ -120,7 +108,6 @@ pub async fn observe(
                 &mut session,
                 limits,
                 &mut budget,
-                hook,
             )
             .await?;
             collections.insert(collection, rows);
@@ -223,7 +210,6 @@ async fn enumerate(
     session: &mut ClientSession,
     limits: CatalogSnapshotLimits,
     budget: &mut Budget,
-    hook: Option<&dyn PageHook>,
 ) -> Result<Value> {
     let collection = database.collection_with_options::<Document>(
         name,
@@ -273,9 +259,7 @@ async fn enumerate(
             last = Some(id.to_owned());
             rows.push(projected);
         }
-        if let Some(hook) = hook {
-            hook.after_page(name, pages).await?;
-        }
+        backend.page_checkpoint(name, pages).await?;
         if eof {
             let count = rows.len();
             let fields = catalog_snapshot_collection_fields(
