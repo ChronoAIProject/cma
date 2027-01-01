@@ -4436,3 +4436,17 @@ items = [
     "hosted_provider_desktop_policy::desktop_challenge_room", "hosted_provider_desktop_policy::desktop_challenge_duration", "hosted_provider_desktop_policy::desktop_same_session", "hosted_provider_desktop_policy::desktop_renewal_allowed", "hosted_provider_desktop_policy::desktop_pending_matches",
     "hosted_provider_desktop_policy::desktop_boot_route", "hosted_provider_desktop_policy::desktop_ready_route", "hosted_provider_desktop_policy::desktop_http_refusal", "hosted_provider_desktop_policy::desktop_handshake_failed", "hosted_provider_desktop_policy::desktop_diagnostic_body_allowed", "hosted_provider_desktop_policy::desktop_diagnostic_code", "hosted_provider_desktop_policy::desktop_native_pod_ready", "hosted_provider_desktop_policy::desktop_revocation_released", "hosted_provider_desktop_policy::desktop_challenge_matches", "hosted_provider_desktop_policy::desktop_live_observation",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain the exact provider binding, Create reconciliation and native control response policy."
+items = [
+    "hosted_provider_backend", "hosted_provider_backend::ProviderState", "hosted_provider_backend::ProviderState::new",
+    "hosted_provider_backend::ProviderState::client", "hosted_provider_backend::ProviderState::transport", "hosted_provider_backend::ProviderState::ready_timeout",
+    "hosted_provider_backend::ProviderState::ready_poll", "hosted_provider_backend::ProviderState::created_by", "hosted_provider_backend::creator_matches", "hosted_provider_backend::inventory_contains_sandbox",
+    "hosted_provider_backend_policy", "hosted_provider_backend_policy::CreatedRuntimeChoice", "hosted_provider_backend_policy::CreatedRuntimeChoice::Created", "hosted_provider_backend_policy::CreatedRuntimeChoice::Reconciled", "hosted_provider_backend_policy::CreatedRuntimeChoice::Refuse",
+    "hosted_provider_backend_policy::created_runtime_choice", "hosted_provider_backend_policy::contains_provider_sandbox",
+    "hosted_provider_binding_state", "hosted_provider_binding_state::BoundRuntime", "hosted_provider_binding_state::BoundRuntime::sandbox_id", "hosted_provider_binding_state::BoundRuntime::request_sha256", "hosted_provider_binding_state::BoundRuntime::store",
+    "hosted_provider_binding_state::binding_identity_matches", "hosted_provider_binding_state::native_binding_digest_allowed",
+    "hosted_provider_control", "hosted_provider_control::fields_to_redact", "hosted_provider_control::control_request_class", "hosted_provider_control::decode_native_control_reply", "hosted_provider_control::request_capacity_class",
+]

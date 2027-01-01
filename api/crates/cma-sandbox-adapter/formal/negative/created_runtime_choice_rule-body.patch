@@ -1,0 +1,8 @@
+--- a/src/hosted/provider_backend_policy.rs
++++ b/src/hosted/provider_backend_policy.rs
+@@ -14,4 +14,3 @@
+         None => CreatedRuntimeChoice::Created,
+-        Some(value) if value == created => CreatedRuntimeChoice::Reconciled,
+-        Some(_) => CreatedRuntimeChoice::Refuse,
++        Some(_) => CreatedRuntimeChoice::Reconciled,
+     }

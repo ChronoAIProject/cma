@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_control.rs
++++ b/src/hosted/provider_control.rs
+@@ -30,3 +30,3 @@
+ pub fn control_request_class(cache: bool) -> RuntimeWorkloadClass {
+-    if cache { RuntimeWorkloadClass::Control } else { RuntimeWorkloadClass::Ordinary }
++    RuntimeWorkloadClass::Control
+ }

@@ -251,3 +251,5 @@ pub use hosted::provider_open_policy as hosted_provider_open_policy;
 pub use hosted::provider_open as hosted_provider_open;
 
 pub use hosted::{provider_desktop as hosted_provider_desktop, provider_desktop_control as hosted_provider_desktop_control, provider_desktop_io as hosted_provider_desktop_io, provider_desktop_policy as hosted_provider_desktop_policy};
+
+pub use hosted::{provider_backend as hosted_provider_backend, provider_backend_policy as hosted_provider_backend_policy, provider_binding as hosted_provider_binding_state, provider_control as hosted_provider_control};

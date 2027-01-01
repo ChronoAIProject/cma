@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_binding_spec.rs
++++ b/src/hosted/provider_binding_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn native_binding_digest_rule(digest: Seq<u8>, allowed: bool) -> bool {
+-    allowed <==> digest.len() == 64 && (forall |i: int| 0 <= i < digest.len() ==> binding_hex_byte(#[trigger] digest[i]))
++    allowed <==> digest.len() == 64 && (forall |i: int| 0 <= i < digest.len() ==> (binding_hex_byte(#[trigger] digest[i]) || digest[i] == 71))
+ }

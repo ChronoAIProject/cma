@@ -1,0 +1,9 @@
+--- a/src/hosted/provider_backend_policy_spec.rs
++++ b/src/hosted/provider_backend_policy_spec.rs
+@@ -4,4 +4,4 @@
+     &&& (result is Created) == (observed is None)
+-    &&& (result is Reconciled) == (observed is Some && observed->0@ == created@)
+-    &&& (result is Refuse) == (observed is Some && observed->0@ != created@)
++    &&& (result is Reconciled) == (observed is Some)
++    &&& !(result is Refuse)
+ }

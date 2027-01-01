@@ -498,6 +498,8 @@ pub(super) fn revoke_state(endpoint: &RuntimeEndpoint) -> Option<TransportState>
                 request_sha256: captured.request_sha256.clone(),
                 #[cfg(test)]
                 store: None,
+                #[cfg(not(test))]
+                store: (),
             },
         );
     }

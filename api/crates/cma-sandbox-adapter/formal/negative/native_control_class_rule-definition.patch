@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_control_spec.rs
++++ b/src/hosted/provider_control_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn native_control_class_rule(cache: bool, result: RuntimeWorkloadClass) -> bool {
+-    result == if cache { RuntimeWorkloadClass::Control } else { RuntimeWorkloadClass::Ordinary }
++    result == RuntimeWorkloadClass::Control
+ }

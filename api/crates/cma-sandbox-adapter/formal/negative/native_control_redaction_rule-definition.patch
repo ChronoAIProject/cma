@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_control_spec.rs
++++ b/src/hosted/provider_control_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn native_control_redaction_rule<T>(failure: Option<T>, token_bytes: usize, result: Option<T>) -> bool {
+-    result == if token_bytes == 0 { None } else { failure }
++    result == failure
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_backend_policy_spec.rs
++++ b/src/hosted/provider_backend_policy_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn provider_inventory_contains_rule(rows: Seq<&str>, sandbox: &str, result: bool) -> bool {
+-    result <==> exists |i: int| 0 <= i < rows.len() && (#[trigger] rows[i])@ == sandbox@
++    result <==> exists |i: int| 0 <= i < rows.len() && i == 0 && (#[trigger] rows[i])@ == sandbox@
+ }

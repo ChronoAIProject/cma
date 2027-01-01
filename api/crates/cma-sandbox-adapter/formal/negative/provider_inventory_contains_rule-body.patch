@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_backend_policy.rs
++++ b/src/hosted/provider_backend_policy.rs
+@@ -24,3 +24,3 @@
+     while index < rows.len() {
+-        if rows[index] == sandbox { return true; }
++        if index == 0 && rows[index] == sandbox { return true; }
+         index += 1;

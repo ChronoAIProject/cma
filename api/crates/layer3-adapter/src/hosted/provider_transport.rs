@@ -88,13 +88,10 @@ struct TransportState {
     receiver_leases: BTreeMap<(String, String), ownership::ParkedReceiverLease>,
 }
 
-#[derive(Clone)]
-struct BoundRuntime {
-    sandbox_id: String,
-    request_sha256: Option<String>,
-    #[cfg(test)]
-    store: Option<Arc<dyn CheckpointArchiveStore>>,
-}
+#[cfg(test)]
+type BoundRuntime = cma_sandbox_adapter::hosted_provider_binding_state::BoundRuntime<Option<Arc<dyn CheckpointArchiveStore>>>;
+#[cfg(not(test))]
+type BoundRuntime = cma_sandbox_adapter::hosted_provider_binding_state::BoundRuntime<()>;
 
 #[path = "provider_link_registration_caller.rs"]
 mod link_registration;
@@ -367,7 +364,7 @@ impl ProviderHostedControlTransport {
     }
 }
 
-#[path = "provider_control.rs"]
+#[path = "provider_control_caller.rs"]
 mod control;
 #[path = "native_http_pool.rs"]
 mod native_pool;
@@ -403,7 +400,7 @@ mod discovery;
 #[path = "provider_history_bridge.rs"]
 mod history;
 
-#[path = "provider_binding.rs"]
+#[path = "provider_binding_caller.rs"]
 mod binding;
 
 #[path = "provider_capacity_proof_bridge.rs"]

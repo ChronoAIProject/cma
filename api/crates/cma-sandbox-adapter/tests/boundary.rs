@@ -1153,3 +1153,6 @@ mod provider_open;
 mod provider_desktop_policy;
 #[path = "boundary/provider_desktop.rs"]
 mod provider_desktop;
+
+#[path = "boundary/provider_binding_control.rs"]
+mod provider_binding_control;

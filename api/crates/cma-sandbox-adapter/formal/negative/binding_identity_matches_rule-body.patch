@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_binding.rs
++++ b/src/hosted/provider_binding.rs
+@@ -15,3 +15,3 @@
+ pub fn binding_identity_matches(current: &str, requested: &str) -> bool {
+-    current == requested
++    current != requested
+ }

@@ -145,3 +145,8 @@ pub mod provider_desktop;
 pub mod provider_desktop_control;
 pub mod provider_desktop_io;
 pub mod provider_desktop_policy;
+
+pub mod provider_backend;
+pub mod provider_backend_policy;
+pub mod provider_binding;
+pub mod provider_control;

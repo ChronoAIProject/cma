@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_control.rs
++++ b/src/hosted/provider_control.rs
+@@ -25,3 +25,3 @@
+ pub fn fields_to_redact<T>(failure: Option<T>, token_bytes: usize) -> Option<T> {
+-    if token_bytes == 0 { None } else { failure }
++    failure
+ }

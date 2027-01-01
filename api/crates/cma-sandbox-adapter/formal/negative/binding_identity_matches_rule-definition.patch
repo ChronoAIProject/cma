@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_binding_spec.rs
++++ b/src/hosted/provider_binding_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn binding_identity_matches_rule(current: &str, requested: &str, result: bool) -> bool {
+-    result <==> current@ == requested@
++    result <==> current@ != requested@
+ }
