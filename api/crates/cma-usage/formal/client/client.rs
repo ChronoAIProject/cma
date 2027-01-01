@@ -1028,3 +1028,4 @@ mod billing_migration_client;
 mod platform_write_client;
 mod admission_session_client;
 mod fresh_admission_client;
+mod home_room_client;

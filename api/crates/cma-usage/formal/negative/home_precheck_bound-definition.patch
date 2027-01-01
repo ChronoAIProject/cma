@@ -1,0 +1,5 @@
+--- a/src/home_room_rules_spec.rs
++++ b/src/home_room_rules_spec.rs
+@@ -45,1 +45,1 @@
+-        FreshHomeCapacity::Bounded { limit, reserve } => bound == Some((limit, reserve)),
++        FreshHomeCapacity::Bounded { limit, reserve } => bound == Some((limit, reserve)) || bound == Some((limit, 0)),

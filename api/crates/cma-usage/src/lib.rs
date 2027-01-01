@@ -426,3 +426,7 @@ pub mod admission_sessions;
 pub mod fresh_admission_rules;
 #[cfg(feature = "reporting")]
 pub mod fresh_admission;
+
+pub mod home_room_rules;
+#[cfg(feature = "reporting")]
+pub mod home_room;

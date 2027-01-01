@@ -1296,3 +1296,5 @@ mod platform_write;
 mod admission_session;
 
 mod fresh_admission;
+
+mod home_room;

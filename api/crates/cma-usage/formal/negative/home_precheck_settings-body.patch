@@ -1,0 +1,5 @@
+--- a/src/home_room_rules.rs
++++ b/src/home_room_rules.rs
+@@ -81,1 +81,1 @@
+-    matches!(readable, Some(true))
++    readable.is_some()

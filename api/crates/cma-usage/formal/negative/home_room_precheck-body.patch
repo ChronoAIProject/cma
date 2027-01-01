@@ -1,0 +1,5 @@
+--- a/src/home_room_rules.rs
++++ b/src/home_room_rules.rs
+@@ -72,1 +72,1 @@
+-    if matches!(room, FreshHomeRoom::Full) {
++    if !matches!(room, FreshHomeRoom::Available) {

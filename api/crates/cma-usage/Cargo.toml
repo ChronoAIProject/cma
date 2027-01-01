@@ -7078,3 +7078,25 @@ items = [
     "fresh_admission_rules::FreshHomeRoom::Full", "fresh_admission_rules::FreshHomeRoom::Unreadable",
     "fresh_admission_rules::fresh_room_available", "fresh_admission_rules::fresh_home_needs_activation",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check current home capacity on the existing admission session and defer inconclusive prechecks."
+items = [
+    "home_room", "home_room::HomeRoomPort", "home_room::HomeRoomPort::fence_key",
+    "home_room::HomeRoomPort::pending_homes", "home_room::HomeRoomPort::settings_readable",
+    "home_room::HomeRoomPort::ceilings", "home_room::HomeRoomPort::is_public", "home_room::HomeRoomPort::activation",
+    "home_room::HomeRoomReads", "home_room::HomeRoomReads::admissions", "home_room::HomeRoomReads::sandboxes",
+    "home_room::HomeRoomReads::port", "home_room::HomeRoomReads::check", "home_room::HomeRoomReads::precheck_fresh_home",
+    "home_room_rules", "home_room_rules::HomeRoomRead", "home_room_rules::HomeRoomRead::Full",
+    "home_room_rules::HomeRoomRead::Unreadable", "home_room_rules::HomeRoomRead::Count",
+    "home_room_rules::HomeRoomRead::Count::0", "home_room_rules::home_cohort_read",
+    "home_room_rules::HomeRoomFence", "home_room_rules::HomeRoomFence::Full", "home_room_rules::HomeRoomFence::Read",
+    "home_room_rules::HomeRoomFence::Read::0", "home_room_rules::home_room_fence",
+    "home_room_rules::home_room_read", "home_room_rules::home_room_count", "home_room_rules::home_room_precheck",
+    "home_room_rules::home_precheck_settings", "home_room_rules::home_precheck_bound",
+    "home_room_rules::HomeActivation", "home_room_rules::HomeActivation::Readable",
+    "home_room_rules::HomeActivation::Readable::0", "home_room_rules::HomeActivation::Unreadable",
+    "home_room_rules::HomeActivation::Driver", "home_room_rules::HomeActivation::Driver::0",
+    "home_room_rules::home_precheck_activation",
+]

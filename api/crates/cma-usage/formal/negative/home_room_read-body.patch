@@ -1,0 +1,5 @@
+--- a/src/home_room_rules.rs
++++ b/src/home_room_rules.rs
+@@ -53,1 +53,1 @@
+-    let available = u64::from(limit).saturating_sub(pending);
++    let available = u64::from(limit).saturating_add(pending);

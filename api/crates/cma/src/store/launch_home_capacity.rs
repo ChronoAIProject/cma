@@ -11,6 +11,7 @@ use mongodb::{ClientSession, Collection};
 use super::sandbox_mongo::require_version;
 use super::schema::DOCUMENT_SCHEMA_VERSION;
 
+#[path = "launch_home_capacity/room_ports.rs"]
 mod room;
 pub(in crate::store) use room::precheck_fresh_home;
 pub(super) use room::{check as check_room, Room};
