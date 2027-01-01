@@ -1,8 +1,11 @@
 //! Qualify the identities presented to a Sandbox operation receiver.
 
-use cma_operation_runner::fenced_timeout::{
-    image_recovery::{classify_image_recovery, ImageRecoveryFailure},
-    Confirmed, PhaseBError,
+use cma_operation_runner::{
+    fenced_timeout::{
+        image_recovery::{classify_image_recovery, ImageRecoveryFailure},
+        Confirmed, PhaseBError,
+    },
+    receiver::{receiver_operation_renews, ReceiverClaim},
 };
 use cma_sandbox_domain::{
     lease::{MajorOpKind, OpExecPhase},
@@ -86,4 +89,28 @@ pub fn receiver_grant_in_scope(
 ) -> bool {
     scope.placement_revision == admitted_revision
         && scope.accepts_placement(candidate_revision, shard, canonical_shard)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RefreshedGrantReadback {
+    Refuse,
+    ConfirmOnly,
+    Adopt,
+}
+
+// Rule — Foreign custody stops immediately. A matching readback is adopted only with a held grant.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures refreshed_grant_readback_rule(observed, expected, held, route)))]
+pub fn refreshed_grant_readback(
+    observed: ReceiverClaim<'_>,
+    expected: ReceiverClaim<'_>,
+    held: bool,
+) -> RefreshedGrantReadback {
+    if !receiver_operation_renews(observed, expected) {
+        RefreshedGrantReadback::Refuse
+    } else if held {
+        RefreshedGrantReadback::Adopt
+    } else {
+        RefreshedGrantReadback::ConfirmOnly
+    }
 }

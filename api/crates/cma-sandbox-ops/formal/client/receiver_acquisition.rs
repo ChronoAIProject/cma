@@ -1,8 +1,10 @@
 use cma_operation_runner::fenced_timeout::{image_recovery::ImageRecoveryFailure, Confirmed, PhaseBError};
+use cma_operation_runner::receiver::ReceiverClaim;
 use cma_sandbox_domain::{lease::{MajorOpKind, OpExecPhase}, placement::WorkScope};
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     bound_receiver_witness, receiver_candidate_parent, receiver_grant_in_scope, receiver_operation_admitted,
-    reclaimed_receiver, stopped_provider_observation, undispatched_create_witness,
+    reclaimed_receiver, refreshed_grant_readback, stopped_provider_observation, undispatched_create_witness,
+    RefreshedGrantReadback,
 };
 use vstd::prelude::*;
 
@@ -88,5 +90,18 @@ pub fn check_receiver_grant_in_scope_rule(scope: &WorkScope<'_>, admitted: u64, 
     assert(result ==> admitted == scope.placement_revision && candidate == scope.placement_revision && recorded == canonical);
     assert(scope.buckets@.len() == 0 ==> !result);
     assert(scope.buckets@.len() == 1 ==> (result <==> admitted == scope.placement_revision && candidate == scope.placement_revision && recorded == canonical && scope.buckets@[0] == recorded));
+}
+
+pub fn check_refreshed_grant_readback_rule(exact: ReceiverClaim<'_>, observed: ReceiverClaim<'_>, held: bool) {
+    let adopted = refreshed_grant_readback(exact, exact, true);
+    let confirm = refreshed_grant_readback(exact, exact, false);
+    let wrong_epoch = ReceiverClaim { epoch: if exact.epoch == 0 { 1 } else { 0 }, ..exact };
+    let wrong = refreshed_grant_readback(wrong_epoch, exact, true);
+    assert(adopted is Adopt && confirm is ConfirmOnly && wrong is Refuse); // checks refreshed_grant_readback_rule with receiver_acquisition::check_refreshed_grant_readback_rule in receiver_incarnation::refreshed_grant_readback_keeps_custody_and_clock_order
+
+    let result = refreshed_grant_readback(observed, exact, held);
+    assert(result is Adopt ==> held && observed.epoch == exact.epoch && observed.attempt == exact.attempt);
+    assert(result is ConfirmOnly ==> !held && observed.epoch == exact.epoch && observed.attempt == exact.attempt);
+    assert(observed.sandbox@ != exact.sandbox@ || observed.generation != exact.generation ==> result is Refuse);
 }
 }

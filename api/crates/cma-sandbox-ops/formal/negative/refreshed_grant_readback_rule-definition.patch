@@ -1,0 +1,9 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -52,4 +52,4 @@
+     let same_custody = revive_operation_renewal_result(observed, expected, true);
+-    &&& (route is Refuse <==> !same_custody)
+-    &&& (route is Adopt <==> (same_custody && held))
++    &&& (route is Refuse ==> !same_custody)
++    &&& ((same_custody && held) ==> route is Adopt)
+     &&& (route is ConfirmOnly <==> (same_custody && !held))

@@ -12,7 +12,7 @@ use layer2_core::agent_ownership::WorkScope;
 use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandboxClaim};
 use cma_sandbox_ops::receiver_incarnation::resolve_receiver_server_clock;
 use cma_sandbox_ops::worker::receiver_acquisition::{
-    reclaim_receiver, refresh_grant_placement, settle_displaced_receiver,
+    read_refreshed_grant, reclaim_receiver, refresh_grant_placement, settle_displaced_receiver,
 };
 use cma_sandbox_ops::worker::receiver_acquisition_rules::{
     bound_receiver_witness, receiver_candidate_parent, receiver_operation_admitted,
@@ -404,19 +404,16 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                     clock = None;
                 }
                 if refreshed {
-                    let sampled_at = Instant::now();
-                    let Some((persisted, now, held)) = self
-                        .store
-                        .receiver_operation_observation(claim)
-                        .await?
-                        .filter(|(persisted, _, _)| persisted.renews_receiver_operation(claim))
+                    let phases = &phases;
+                    let Some((persisted, now, sampled_at)) = read_refreshed_grant(
+                        claim,
+                        self.store.receiver_operation_observation(claim),
+                        |persisted| async move { phases.confirm_claim(&persisted).await },
+                    )
+                    .await?
                     else {
                         return Ok(None);
                     };
-                    if held.is_none() {
-                        phases.confirm_claim(&persisted).await?;
-                        return Ok(None);
-                    }
                     *claim = persisted;
                     clock = Some((now, sampled_at));
                 }

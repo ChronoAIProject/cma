@@ -3,13 +3,15 @@
 use std::future::Future;
 
 use cma_operation_runner::{
-    fenced_timeout::Confirmed,
+    fenced_timeout::{Confirmed, OperationContext},
     receiver::{receiver_window_live, DisplacedClaimAction, WorkerReclaim},
 };
 use cma_sandbox_domain::status::SandboxStatus;
 use tokio::time::Instant;
 
-use super::receiver_acquisition_rules::reclaimed_receiver;
+use super::receiver_acquisition_rules::{
+    reclaimed_receiver, refreshed_grant_readback, RefreshedGrantReadback,
+};
 
 // formal: blocked — Wake immediately for retained placement or after the selected release finishes. | Store release future and discovery notification | displaced_claim_action | receiver_placement::displacement_finishes_release_before_waking_discovery
 pub async fn settle_displaced_receiver<Release: Future<Output = ()>>(
@@ -59,4 +61,31 @@ pub async fn refresh_grant_placement(
     Some(receiver_window_live(
         current.saturating_duration_since(prior).as_nanos(),
     ))
+}
+
+// formal: blocked — Read the sampled Store grant and confirm only the matching claim without a held row. | Store futures and Tokio Instant | refreshed_grant_readback | receiver_incarnation::refreshed_grant_readback_keeps_custody_and_clock_order
+pub async fn read_refreshed_grant<Held, Error, Confirmation>(
+    expected: &OperationContext,
+    read: impl Future<Output = Result<Option<(OperationContext, i64, Option<Held>)>, Error>>,
+    confirm: impl FnOnce(OperationContext) -> Confirmation,
+) -> Result<Option<(OperationContext, i64, Instant)>, Error>
+where
+    Confirmation: Future<Output = Result<Confirmed<()>, Error>>,
+{
+    let sampled_at = Instant::now();
+    let Some((observed, store_ms, held)) = read.await? else {
+        return Ok(None);
+    };
+    match refreshed_grant_readback(
+        observed.receiver_claim(),
+        expected.receiver_claim(),
+        held.is_some(),
+    ) {
+        RefreshedGrantReadback::Refuse => Ok(None),
+        RefreshedGrantReadback::ConfirmOnly => {
+            confirm(observed).await?;
+            Ok(None)
+        }
+        RefreshedGrantReadback::Adopt => Ok(Some((observed, store_ms, sampled_at))),
+    }
 }

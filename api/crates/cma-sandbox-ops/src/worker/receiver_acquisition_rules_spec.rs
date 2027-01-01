@@ -1,3 +1,4 @@
+use cma_operation_runner::receiver::revive_operation_renewal_result;
 use cma_sandbox_domain::placement::bucket_assignment_result;
 
 verus! {
@@ -43,5 +44,14 @@ pub open spec fn receiver_grant_in_scope_rule(
     let required = (admitted, candidate, shard);
     &&& (accepted ==> coordinates == required)
     &&& (coordinates == required ==> bucket_assignment_result(scope.buckets@, shard, accepted))
+}
+
+pub open spec fn refreshed_grant_readback_rule(
+    observed: ReceiverClaim<'_>, expected: ReceiverClaim<'_>, held: bool, route: RefreshedGrantReadback,
+) -> bool {
+    let same_custody = revive_operation_renewal_result(observed, expected, true);
+    &&& (route is Refuse <==> !same_custody)
+    &&& (route is Adopt <==> (same_custody && held))
+    &&& (route is ConfirmOnly <==> (same_custody && !held))
 }
 }

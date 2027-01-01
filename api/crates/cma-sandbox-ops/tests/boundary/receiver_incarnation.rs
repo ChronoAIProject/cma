@@ -65,6 +65,104 @@ fn context(lease: ActiveOpLease, epoch: u64) -> OperationContext {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn refreshed_grant_readback_keeps_custody_and_clock_order() {
+    use cma_operation_runner::fenced_timeout::Confirmed;
+    use cma_sandbox_ops::worker::receiver_acquisition::read_refreshed_grant;
+    use std::{cell::RefCell, time::Duration};
+    use tokio::time::{advance, Instant};
+
+    let expected = context(lease(None, 100), 2);
+    let renewed = context(lease(None, 101), 2);
+    let mut foreign_boot = renewed.clone();
+    foreign_boot.quiescence_target = QuiescenceTarget::RetainedRuntime {
+        runtime_id: "runtime-old".into(),
+        boot_id: "boot-other".into(),
+        home_identity: "home-one".into(),
+    };
+    let cases = [
+        (Ok(None), Ok(Confirmed::Replayed(())), Ok(false), false),
+        (
+            Ok(Some((context(lease(None, 101), 3), 52, Some(())))),
+            Ok(Confirmed::Applied(())),
+            Ok(false),
+            false,
+        ),
+        (
+            Ok(Some((context(lease(Some(7), 101), 2), 53, None))),
+            Ok(Confirmed::Applied(())),
+            Ok(false),
+            false,
+        ),
+        (
+            Ok(Some((context(lease(None, 99), 2), 54, Some(())))),
+            Ok(Confirmed::Applied(())),
+            Ok(false),
+            false,
+        ),
+        (
+            Ok(Some((foreign_boot, 55, Some(())))),
+            Ok(Confirmed::Applied(())),
+            Ok(false),
+            false,
+        ),
+        (
+            Ok(Some((renewed.clone(), 56, None))),
+            Ok(Confirmed::StaleFence),
+            Ok(false),
+            true,
+        ),
+        (
+            Ok(Some((renewed.clone(), 57, None))),
+            Err("confirm unavailable"),
+            Err("confirm unavailable"),
+            true,
+        ),
+        (
+            Ok(Some((renewed.clone(), 58, Some(())))),
+            Ok(Confirmed::Applied(())),
+            Ok(true),
+            false,
+        ),
+        (
+            Err("read unavailable"),
+            Ok(Confirmed::Applied(())),
+            Err("read unavailable"),
+            false,
+        ),
+    ];
+    for (read, confirmation, result, confirms) in cases {
+        let calls = RefCell::new(Vec::new());
+        let before_read = Instant::now();
+        let actual = read_refreshed_grant(
+            &expected,
+            async {
+                calls.borrow_mut().push("read");
+                advance(Duration::from_millis(1)).await;
+                read
+            },
+            async |claim| {
+                calls.borrow_mut().push("confirm");
+                assert_eq!(claim, renewed);
+                confirmation
+            },
+        )
+        .await;
+        assert_eq!(
+            actual,
+            result.map(|adopt| adopt.then(|| (renewed.clone(), 58, before_read)))
+        );
+        assert_eq!(
+            calls.into_inner().as_slice(),
+            if confirms {
+                &["read", "confirm"][..]
+            } else {
+                &["read"][..]
+            }
+        );
+    }
+}
+
 #[test]
 fn receiver_watermark_plan_rule() {
     use WatermarkPlan::*;
