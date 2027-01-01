@@ -24,7 +24,7 @@ use super::{failure, PersistentHomeVolumes};
 mod identity;
 
 impl PersistentHomeVolumes {
-    // formal: core — Forward the proved deterministic claimed view name to kube. | cma_sandbox_adapter::home_snapshot_view_policy::home_view_name_prefix
+    // formal: blocked — Forward the proved deterministic claimed view name to kube. | Kubernetes GET and Sandbox Adapter home_view_name | Read the original calculated view name from the recorded namespace. | provider::home_volumes::snapshot_views::tests::allocation_returns_pending_and_replays_one_distinct_snapshot_derived_volume
     async fn read_view(
         &self,
         request: &HomeSnapshotExportRequest,
@@ -35,7 +35,7 @@ impl PersistentHomeVolumes {
             .map_err(|error| failure("read snapshot export view", error))
     }
 
-    // formal: core — Verify the observed exact identity of the typed restore view. | cma_sandbox_adapter::home_snapshot_view_policy::home_view_metadata_matches
+    // formal: blocked — Verify the observed exact identity of the typed restore view. | Kubernetes PVC and Sandbox Adapter validate_home_view | Use the actual claim and the unchanged checked request and source. | provider::home_volumes::snapshot_views::tests::view_identity_rejects_cross_owner_source_and_policy_changes
     fn view_receipt(
         &self,
         request: &HomeSnapshotExportRequest,
@@ -44,7 +44,7 @@ impl PersistentHomeVolumes {
         identity::receipt(self.provider.namespace(), self.provider.controller(), request, claim)
     }
 
-    // formal: core — Read the actual Snapshot and compare every recorded source field. | cma_sandbox_adapter::home_export_job_shape::export_shapes_match
+    // formal: blocked — Read the actual Snapshot and compare every recorded source field. | Kubernetes Snapshot and Sandbox Adapter export_shapes_match | Retain all original source fields in the comparison. | provider::home_volumes::snapshot_views::tests::snapshot_uid_must_survive_allocation_and_first_observed_binding
     async fn verify_view_source(&self, request: &HomeSnapshotExportRequest) -> Result<()> {
         let observed = self
             .observe_snapshot(&request.snapshot, &request.observation)
@@ -61,7 +61,7 @@ impl PersistentHomeVolumes {
 
 #[async_trait::async_trait]
 impl HomeSnapshotViewStore for PersistentHomeVolumes {
-    // formal: core — Return only the Adapter's complete list of checked signatures. | cma_sandbox_adapter::home_inventory_policy::durable_home_cursor
+    // formal: blocked — Return only the Adapter's complete list of checked signatures. | Kubernetes list and Sandbox Adapter inventory_home_views | Preserve the complete checked inventory and earlier refusal. | provider::home_volumes::snapshot_views::tests::inventory_is_scoped_paginated_and_includes_failed_and_deleting_views
     async fn view_inventory(&self) -> Result<Vec<HomeSnapshotViewInventoryEntry>> {
         inventory_home_views(self.provider.claims(), self.provider.controller(), |claim| {
             let request = identity::recorded_request(claim)?;
@@ -79,7 +79,7 @@ impl HomeSnapshotViewStore for PersistentHomeVolumes {
         })
     }
 
-    // formal: core — Compare the actual source both before scheduling and before reporting the new binding. | cma_sandbox_adapter::home_export_job_shape::export_shapes_match
+    // formal: blocked — Compare the actual source both before scheduling and before reporting the new binding. | Kubernetes PVC and Sandbox Adapter export_shapes_match | Require the original source on both sides of scheduling. | provider::home_volumes::snapshot_views::tests::snapshot_uid_must_survive_allocation_and_first_observed_binding
     async fn prepare_view(
         &self,
         request: &HomeSnapshotExportRequest,
@@ -100,7 +100,7 @@ impl HomeSnapshotViewStore for PersistentHomeVolumes {
         identity::observe(receipt, &claim)
     }
 
-    // formal: core — Recheck the source until first binding and require exact later binding identity. | cma_sandbox_adapter::home_view_lifecycle_policy::home_view_source_check
+    // formal: blocked — Recheck the source until first binding and require exact later binding identity. | Kubernetes PVC and Sandbox Adapter home_view_source_check | Retain first-binding verification and the exact disk on later observation. | provider::home_volumes::snapshot_views::tests::verified_binding_survives_snapshot_removal_but_never_changes_disk
     async fn observe_view(
         &self,
         request: &HomeSnapshotExportRequest,
@@ -130,7 +130,7 @@ impl HomeSnapshotViewStore for PersistentHomeVolumes {
         Ok(observed)
     }
 
-    // formal: core — Retire only the original validated authority, with the actual resource version. | cma_sandbox_adapter::home_export_job_release_policy::export_release_action
+    // formal: blocked — Retire only the original validated authority, with the actual resource version. | Kubernetes DELETE and Sandbox Adapter export_release_action | Use the exact retained view and checked provider version. | provider::home_volumes::snapshot_views::tests::view_release_requires_a_version_and_a_complete_later_observation
     async fn remove_view(
         &self,
         request: &HomeSnapshotExportRequest,

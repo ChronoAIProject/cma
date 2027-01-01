@@ -90,7 +90,7 @@ impl PersistentHomeProvider {
         &self.scope
     }
 
-    // formal: blocked — Read the original claim by name. | kube Api::get_opt | Use the stored namespace and preserve the actual optional claim or provider error. | provider::home_volumes::tests::verify_never_recreates_a_missing_or_replaced_recorded_home
+    // formal: blocked — Read the original claim by name. | kube Api::get_opt | Use the stored namespace and preserve the actual optional claim or provider error. | home_volume_store::read_claim_preserves_the_namespaced_provider_result
     pub async fn read_claim(
         &self,
         reference: &str,

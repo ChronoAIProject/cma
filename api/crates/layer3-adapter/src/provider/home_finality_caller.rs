@@ -6,7 +6,7 @@ use cma_sandbox_adapter::{
 };
 
 impl PersistentHomeVolumes {
-    // formal: core — Require the original scope and operation before reading the observed PVC for its deletion fence. | cma_sandbox_adapter::home_delete_policy::home_delete_authority
+    // formal: blocked — Require the original scope and operation before reading the observed PVC for its deletion fence. | Kubernetes PVC and Sandbox Adapter home_delete_authority | Keep the actual operation and scope checked before any provider request. | provider::home_volumes::original_claim::tests::original_home_delete_refuses_foreign_scope_or_invalid_operation_before_io
     pub(super) async fn delete_home_acknowledged(
         &self,
         original: &HomeProvisionReceipt,
@@ -47,7 +47,7 @@ impl PersistentHomeVolumes {
         Ok(receipt)
     }
 
-    // formal: core — Grant finality only after the subsequent scoped GET observes absence. | cma_sandbox_adapter::home_delete_policy::home_claim_absence
+    // formal: blocked — Grant finality only after the subsequent scoped GET observes absence. | Kubernetes PVC and Sandbox Adapter home_claim_absence | Grant finality only from confirmed absence after the exact scoped read. | provider::home_volumes::original_claim::tests::original_home_delete_ack_and_claim_absence_use_only_namespaced_pvc_authority
     pub(super) async fn observe_home_claim_absence(
         &self,
         delete: &HomeDeleteReceipt,
