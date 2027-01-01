@@ -212,7 +212,7 @@ fn isolated_plain_component_arc_exposes_early_permit_release() {
             _value: Arc::new(vec![7u8; PAYLOAD]),
             storage: Arc::new(storage),
         },
-        |owner| std::ptr::from_ref(owner.reservation()) as usize,
+        |owner| std::ptr::from_ref(&*owner.storage) as usize,
     );
     pause.inspect_while_dropping(
         move || drop(owner),
