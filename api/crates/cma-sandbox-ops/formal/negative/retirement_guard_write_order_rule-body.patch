@@ -1,0 +1,13 @@
+--- a/src/outbox_retire_plan_rules.rs
++++ b/src/outbox_retire_plan_rules.rs
+@@ -309,7 +309,7 @@
+     }
++    if let Some(resolution) = resolution {
++        writes.push(resolution);
++    }
+     if let Some(insert) = insert {
+         writes.push(insert);
+-    }
+-    if let Some(resolution) = resolution {
+-        writes.push(resolution);
+     }

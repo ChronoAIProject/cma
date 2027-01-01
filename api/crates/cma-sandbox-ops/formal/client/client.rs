@@ -568,3 +568,5 @@ mod outbox_quota_release_client;
 
 mod outbox_attempt_client;
 mod outbox_refill_client;
+
+mod outbox_retire_plan_client;

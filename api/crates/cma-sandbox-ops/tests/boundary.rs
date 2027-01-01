@@ -2324,3 +2324,6 @@ mod outbox_quota_release;
 
 #[path = "boundary/outbox_refill_recovery.rs"]
 mod outbox_refill_recovery;
+
+#[path = "boundary/outbox_retire_plan.rs"]
+mod outbox_retire_plan;

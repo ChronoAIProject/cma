@@ -94,3 +94,5 @@ pub mod outbox_quota_release_rules;
 pub mod outbox_attempt_rules;
 pub mod outbox_refill_recovery;
 pub mod outbox_refill_rules;
+pub mod outbox_retire_plan;
+pub mod outbox_retire_plan_rules;

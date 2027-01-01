@@ -1,0 +1,7 @@
+--- a/src/outbox_retire_plan_rules.rs
++++ b/src/outbox_retire_plan_rules.rs
+@@ -257,3 +257,3 @@
+ pub fn retirement_key_conflict(known: bool, planned: bool) -> bool {
+-    known || planned
++    known && planned
+ }
