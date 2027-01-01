@@ -134,6 +134,11 @@ use cma_pools::runtime_activity_collection_policy::{
     valid_runtime_activity_collection_inventory, ObservedCollectionIdentity,
 };
 
+use cma_pools::runtime_activity_lease_policy::{
+    runtime_activity_lease_kind_allowed, valid_runtime_activity_lease, valid_runtime_activity_lease_bounds,
+    ActivityLeaseSubject,
+};
+
 verus! {
 
 pub fn check_ready_probe_retry(stage: ReadyProbeStage, error: ReadyProbeErrorKind) {
@@ -3045,5 +3050,35 @@ pub fn check_runtime_activity_collection_inventory(expected: &[&str]) {
     assert(empty == (expected.len() == 0));
 }
 
+pub fn check_runtime_activity_lease_kind(subject: ActivityLeaseSubject) {
+    let sandbox_pause = runtime_activity_lease_kind_allowed(ActivityLeaseSubject::Sandbox, MajorOpKind::PauseSandbox);
+    let agent_pause = runtime_activity_lease_kind_allowed(ActivityLeaseSubject::Agent, MajorOpKind::PauseSandbox);
+    let workspace_pause = runtime_activity_lease_kind_allowed(ActivityLeaseSubject::Workspace, MajorOpKind::PauseSandbox);
+    let workspace_create = runtime_activity_lease_kind_allowed(ActivityLeaseSubject::Workspace, MajorOpKind::CreateWorkspace);
+    let unexpected_agent_create = runtime_activity_lease_kind_allowed(ActivityLeaseSubject::Agent, MajorOpKind::CreateWorkspace);
+    assert(sandbox_pause && agent_pause && !workspace_pause && workspace_create && !unexpected_agent_create); // checks runtime_activity_lease_kind_rule as runtime-activity-lease-kind with check_runtime_activity_lease_kind in runtime_activity_lease::runtime_activity_lease_matches_the_record_subject_and_bounds
+    let retire = runtime_activity_lease_kind_allowed(subject, MajorOpKind::RetireSandbox);
+    assert(retire == (subject is Sandbox));
+}
+
+pub fn check_runtime_activity_lease_bounds(current: u64, origin: u64) {
+    let first = valid_runtime_activity_lease_bounds(1, 1, 0, 0);
+    let no_origin = valid_runtime_activity_lease_bounds(1, 0, 0, 0);
+    let newer_origin = valid_runtime_activity_lease_bounds(1, 2, 0, 0);
+    let negative_expiry = valid_runtime_activity_lease_bounds(1, 1, -1, 0);
+    let negative_deadline = valid_runtime_activity_lease_bounds(1, 1, 0, -1);
+    assert(first && !no_origin && !newer_origin && !negative_expiry && !negative_deadline); // checks runtime_activity_lease_bounds_rule as runtime-activity-lease-bounds with check_runtime_activity_lease_bounds in runtime_activity_lease::runtime_activity_lease_matches_the_record_subject_and_bounds
+    let valid = valid_runtime_activity_lease_bounds(current, origin, 0, 0);
+    if valid {
+        assert(current > 0 && origin > 0 && origin <= current);
+    }
+}
+
+pub fn check_runtime_activity_lease_admission() {
+    let exact = valid_runtime_activity_lease(ActivityLeaseSubject::Sandbox, MajorOpKind::ReviveSandbox, 2, 1, 0, 0);
+    let wrong_subject = valid_runtime_activity_lease(ActivityLeaseSubject::Workspace, MajorOpKind::ReviveSandbox, 2, 1, 0, 0);
+    let stale_current = valid_runtime_activity_lease(ActivityLeaseSubject::Sandbox, MajorOpKind::ReviveSandbox, 2, 3, 0, 0);
+    assert(exact && !wrong_subject && !stale_current); // checks runtime_activity_lease_admission_rule as runtime-activity-lease-admission with check_runtime_activity_lease_admission in runtime_activity_lease::runtime_activity_lease_matches_the_record_subject_and_bounds
+}
 
 }

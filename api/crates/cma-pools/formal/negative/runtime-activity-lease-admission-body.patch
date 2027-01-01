@@ -1,0 +1,7 @@
+--- a/src/runtime_activity_lease_policy.rs
++++ b/src/runtime_activity_lease_policy.rs
+@@ -78,3 +78,3 @@
+     runtime_activity_lease_kind_allowed(subject, kind)
+-        && valid_runtime_activity_lease_bounds(current, originating, until_ms, deadline_ms)
++        || valid_runtime_activity_lease_bounds(current, originating, until_ms, deadline_ms)
+ }

@@ -345,6 +345,15 @@ runtime_activity_collection_policy::other_runtime_activity_collections_are_disti
 runtime_activity_collection_policy::valid_runtime_activity_collection_inventory	runtime_activity_collection_policy.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
     ensures runtime_activity_collection_inventory_rule(expected, rows, valid),
 ))]"	proved	Contract: runtime_activity_collection_inventory_rule	runtime_activity_collection_inventory_rule	check_runtime_activity_collection_inventory	runtime-activity-collection-inventory	proof	cma-pools	runtime_activity_identity::runtime_activity_collection_inventory_matches_the_entire_set	deciding
+runtime_activity_lease_policy::runtime_activity_lease_kind_allowed	runtime_activity_lease_policy.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    ensures runtime_activity_lease_kind_rule(subject, kind, allowed),
+))]"	proved	Contract: runtime_activity_lease_kind_rule	runtime_activity_lease_kind_rule	check_runtime_activity_lease_kind	runtime-activity-lease-kind	proof	cma-pools	runtime_activity_lease::runtime_activity_lease_matches_the_record_subject_and_bounds	deciding
+runtime_activity_lease_policy::valid_runtime_activity_lease	runtime_activity_lease_policy.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures runtime_activity_lease_admission_rule(subject, kind, current, originating, until_ms, deadline_ms, valid),
+))]"	proved	Contract: runtime_activity_lease_admission_rule	runtime_activity_lease_admission_rule	check_runtime_activity_lease_admission	runtime-activity-lease-admission	proof	cma-pools	runtime_activity_lease::runtime_activity_lease_matches_the_record_subject_and_bounds	deciding
+runtime_activity_lease_policy::valid_runtime_activity_lease_bounds	runtime_activity_lease_policy.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures runtime_activity_lease_bounds_rule(current, originating, until_ms, deadline_ms, valid),
+))]"	proved	Contract: runtime_activity_lease_bounds_rule	runtime_activity_lease_bounds_rule	check_runtime_activity_lease_bounds	runtime-activity-lease-bounds	proof	cma-pools	runtime_activity_lease::runtime_activity_lease_matches_the_record_subject_and_bounds	deciding
 runtime_image::digest_bytes	runtime_image.rs	#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures crate::runtime_pointer::digest_bytes_rule(bytes@, r)))]	proved	Contract: digest_bytes_rule	digest_bytes_rule	check_pointer_digest_bytes	digest_bytes_rule	proof	cma-pools	pointer_digest_requires_exact_lowercase_hex_form	deciding
 runtime_image::pinned_image	runtime_image.rs	#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures crate::released_runtime::pinned_image_rule(image, r)))]	proved	Contract: pinned_image_rule	pinned_image_rule	check_release_image_pin	pinned_image_rule	proof	cma-pools	released_runtime::bootstrap_requires_a_pinned_image	deciding
 runtime_pointer::valid_digest	runtime_pointer.rs	#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures digest_identifier(value, r)))]	proved	Contract: digest_identifier	digest_identifier	check_pointer_digest	digest_identifier	proof	cma-pools	pointer_digest_requires_exact_lowercase_hex_form	deciding
