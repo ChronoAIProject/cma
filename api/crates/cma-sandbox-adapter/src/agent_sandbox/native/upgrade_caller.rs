@@ -1,10 +1,12 @@
 //! Explicit image replacement of a fully stopped native member, under its original UID.
-use crate::hosted::{RetainedPredecessor, RetainedStartupPolicyRequest};
+use crate::hosted_deployment_request::{
+    retained_predecessor_for_digest, retained_startup_policy_successor,
+};
 use super::pool::runtime_upgrade::{RetainedStartupPolicyProof, RuntimeUpgradeProof};
 use super::*;
-use crate::{
-    provider::ProviderSandboxRequest, HomeVolumeAttachment, RetainedStartupPolicyPredecessor,
-    RetainedStartupPolicyUpgrade,
+use crate::{provider::ProviderSandboxRequest, HomeVolumeAttachment};
+use cma_sandbox_contract::runtime_startup_policy::{
+    RetainedStartupPolicyPredecessor, RetainedStartupPolicyUpgrade,
 };
 use kube::api::{Patch, PatchParams};
 use serde_json::json;
@@ -34,7 +36,7 @@ impl AgentSandboxClient {
             .annotations()
             .get(super::pool::RUNTIME_REQUEST_ANNOTATION)
             .ok_or_else(|| rejected("stopped Sandbox runtime request digest is absent"))?;
-        let previous = previous.retained_predecessor_for_digest(Some(recorded_contract), digest)?;
+        let previous = retained_predecessor_for_digest(previous, Some(recorded_contract), digest)?;
         let mut desired = self
             .pools
             .runtime_desired_for_stopped_member(origin, home, &previous, name, &member)?;
@@ -105,8 +107,9 @@ impl AgentSandboxClient {
     ) -> Result<()> {
         let (_, uid) = parse_handle(runtime)?;
         let resource_version = &admission.predecessor.resource_version;
-        let previous = previous
-            .retained_predecessor_for_digest(None, &admission.predecessor.request_sha256)
+        let previous = retained_predecessor_for_digest(
+            previous, None, &admission.predecessor.request_sha256,
+        )
             .map_err(|_| rejected("retained startup policy predecessor differs from admission"))?;
         if resource_version.is_empty()
             || retained_predecessor(uid, resource_version, &previous, home)?
@@ -116,7 +119,8 @@ impl AgentSandboxClient {
                 "retained startup policy predecessor differs from admission",
             ));
         }
-        let next = previous.retained_startup_policy_successor(
+        let next = retained_startup_policy_successor(
+            &previous,
             admission.target_image,
             admission.successor_generation,
         )?;
@@ -266,10 +270,10 @@ fn retained_predecessor(
     request: &ProviderSandboxRequest,
     home: &HomeVolumeAttachment,
 ) -> Result<RetainedStartupPolicyPredecessor> {
-    let identity = crate::hosted::provider_request_identity(request)?;
+    let identity = crate::hosted_deployment::provider_request_identity(request)?;
     let journal_recovery = match request
         .env
-        .get(crate::hosted::JOURNAL_RECOVERY)
+        .get(crate::hosted_deployment_request::JOURNAL_RECOVERY)
         .map(String::as_str)
     {
         None | Some("0" | "false") => false,
@@ -291,14 +295,14 @@ fn validate_successor(
     previous: &ProviderSandboxRequest,
     next: &ProviderSandboxRequest,
 ) -> Result<()> {
-    crate::hosted::validate_runtime_image(&next.image.uri)?;
+    crate::hosted_deployment::validate_runtime_image(&next.image.uri)?;
     // Reuse the strict scope/generation guard, permitting only the image URI and
     // its derived metadata. Labels, mounts, policy and all other fields stay exact.
     let mut allowed = previous.clone();
     allowed.image.uri.clone_from(&next.image.uri);
     allowed.metadata.insert(
         "cma/image-sha256".into(),
-        crate::hosted::image_sha256(&next.image.uri),
+        crate::hosted_deployment::image_sha256(&next.image.uri),
     );
     super::suspension::validate_successor(&allowed, next)
 }

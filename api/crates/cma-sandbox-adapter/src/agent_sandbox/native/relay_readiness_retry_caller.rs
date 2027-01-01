@@ -1,16 +1,16 @@
 //! Layer 3 authority and provider bindings for initial relay readiness.
 use super::{rejected, AgentSandboxClient, PodBinding};
-use crate::{
-    provider::ProviderSandboxRequest, AdapterError, HomeVolumeAttachment, Result, RuntimeHandle,
-};
-use cma_sandbox_adapter::relay_readiness_retry::{retry_status, RelayTraceIdentity};
-use cma_sandbox_adapter::relay_readiness_retry_policy::{
+use crate::{provider::ProviderSandboxRequest, HomeVolumeAttachment};
+use cma_runtime_wire::runtime::RuntimeHandle;
+use cma_sandbox_contract::error::{AdapterError, Result};
+use crate::relay_readiness_retry::{retry_status, RelayTraceIdentity};
+use crate::relay_readiness_retry_policy::{
     relay_bind_scope, relay_prepare_binding, relay_retained_text, RelayErrorKind,
 };
 use std::{future::Future, sync::Arc};
 use tokio::time::Instant;
 
-pub(crate) use cma_sandbox_adapter::relay_readiness_retry::{
+pub(crate) use crate::relay_readiness_retry::{
     clear_marker, marker_failed, marker_invalid, marker_ready,
 };
 
@@ -225,10 +225,10 @@ fn relay_readiness_error_kind_preserves_existing_variants() {
 
 #[cfg(test)]
 pub(crate) fn relay_other_error_examples() -> [AdapterError; 25] {
-    use crate::{
-        agent_sandbox::NativeClaimGuardReason,
-        error::{RuntimeContractMismatch, RuntimeTargetStartupExit},
-        RuntimeStartupFailure, RuntimeStartupFailureClass,
+    use crate::agent_sandbox::native::NativeClaimGuardReason;
+    use cma_sandbox_contract::error::{
+        RuntimeContractMismatch, RuntimeStartupFailure, RuntimeStartupFailureClass,
+        RuntimeTargetStartupExit,
     };
     use cma_sandbox_contract::error::{
         AgentSkillUpgradeRefusal, InitializeWorkspaceFailureEvidence,

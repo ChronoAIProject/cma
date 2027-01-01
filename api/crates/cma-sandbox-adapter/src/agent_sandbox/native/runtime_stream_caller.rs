@@ -5,26 +5,38 @@ use super::{
     api_error, observe_receiver_dependency, rejected, unavailable, AgentSandboxClient, PodBinding,
     RuntimePermit,
 };
-use crate::hosted::{NativeHttpObservation, NativeRuntimeTransport};
-use crate::owner_protocol::ReceiverSettlementFailure;
-use crate::{AdapterError, Result, RuntimeHandle};
-use cma_sandbox_adapter::{
+use crate::hosted_conversation_transport::NativeRuntimeTransport;
+use crate::native_http_observation::NativeHttpObservation;
+use cma_sandbox_contract::receiver_settlement::ReceiverSettlementFailure;
+use cma_runtime_wire::runtime::RuntimeHandle;
+use cma_sandbox_contract::error::{AdapterError, Result};
+use crate::{
     runtime_stream::{admit_stream, open_verified_stream, portforward_stream},
     runtime_stream_policy::{runtime_stream_upgrade_refusal, StreamUpgradeRefusal},
 };
 
-pub use cma_sandbox_adapter::runtime_stream::RuntimeStream;
-pub(crate) use cma_sandbox_adapter::runtime_stream::RuntimeStreamAdmission as RuntimeStreamKind;
+pub use crate::runtime_stream::RuntimeStream;
+pub(crate) use crate::runtime_stream::RuntimeStreamAdmission as RuntimeStreamKind;
 
 #[path = "runtime_exec_caller.rs"]
 mod exec;
 #[path = "runtime_stream_receiver_caller.rs"]
 mod receiver;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "runtime_stream_test_support.rs"]
 mod test_support;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) use test_support::TeardownBarrierSlot;
+#[cfg(any(test, feature = "test-support"))]
+pub use test_support::TeardownControl;
+
+#[cfg(not(any(test, feature = "test-support")))]
+impl AgentSandboxClient {
+    // formal: no decision — Return the original production stream directly.
+    fn with_stream_teardown_fixture(&self, stream: RuntimeStream) -> RuntimeStream {
+        stream
+    }
+}
 
 impl AgentSandboxClient {
     pub(crate) async fn runtime_stream(
@@ -104,9 +116,7 @@ impl AgentSandboxClient {
                             unavailable,
                         )
                         .await?;
-                        #[cfg(test)]
-                        let stream = self.with_stream_teardown_fixture(stream);
-                        Ok(stream)
+                        Ok(self.with_stream_teardown_fixture(stream))
                     }
                     NativeRuntimeTransport::KubernetesExec => {
                         exec::open(self, expected, permit, completion_guard, deadline).await

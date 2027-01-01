@@ -1,7 +1,7 @@
 //! Layer 3 Home and provider request authority for native retained placement.
 use super::{model, rejected, AgentSandboxClient, NativePoolHomeOrigin, Result};
 use crate::{provider::ProviderSandboxRequest, provider_request_digest};
-use cma_sandbox_adapter::resume_placement::{self as placement, PauseNode, RequestIdentity};
+use crate::resume_placement::{self as placement, PauseNode, RequestIdentity};
 use kube::{api::DynamicObject, ResourceExt};
 use serde_json::Value;
 
@@ -15,7 +15,7 @@ pub(super) use placement::AttachmentReader;
 // formal: blocked — Resolve the original provider request generation before calculating its exact digest. | Layer 3 provider request identity and canonical digest | Propagate the original typed provider error. | agent_sandbox::pool::native_home_tests::resume_placement_tests::hinted_then_unhinted_resume_recovers_lost_ack_without_inheriting_placement
 fn request_identity(request: &ProviderSandboxRequest) -> Result<RequestIdentity> {
     Ok(RequestIdentity::new(
-        crate::hosted::provider_request_identity(request)?.generation,
+        crate::hosted_deployment::provider_request_identity(request)?.generation,
         provider_request_digest(request)?,
     ))
 }

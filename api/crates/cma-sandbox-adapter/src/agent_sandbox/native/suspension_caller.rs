@@ -1,7 +1,9 @@
 //! Retain one CRD and PVC while replacing only the stopped Pod incarnation.
 use super::*;
 use crate::provider::ProviderSandboxRequest;
-use crate::{HomeVolumeAttachment, RuntimeTransitionAction, RuntimeTransitionPermit};
+use crate::HomeVolumeAttachment;
+use cma_sandbox_contract::runtime::RuntimeTransitionAction;
+use super::RuntimeTransitionPermit;
 use kube::api::{Patch, PatchParams};
 use serde_json::json;
 
@@ -183,7 +185,7 @@ impl AgentSandboxClient {
         let actual = self
             .resolve_actual(runtime, prefetched, "Sandbox is absent")
             .await?;
-        let observed = match cma_sandbox_adapter::suspension_patch::prepare_suspend_patch(
+        let observed = match crate::suspension_patch::prepare_suspend_patch(
             &mut desired,
             &actual,
             |actual, desired| self.matches(actual, desired),
@@ -193,7 +195,7 @@ impl AgentSandboxClient {
             Some(mut patch) => {
                 self.capture_pause_node(&actual, request, &mut patch)
                     .await?;
-                let updated = cma_sandbox_adapter::suspension_patch::patch_suspended_member(
+                let updated = crate::suspension_patch::patch_suspended_member(
                     &self.sandboxes,
                     name,
                     &actual,
@@ -422,7 +424,7 @@ impl AgentSandboxClient {
         initial: Option<DynamicObject>,
     ) -> Result<DynamicObject> {
         let (name, uid) = parse_handle(runtime)?;
-        cma_sandbox_adapter::suspension_wait::wait_suspended_member(
+        crate::suspension_wait::wait_suspended_member(
             &self.pods,
             name,
             uid,

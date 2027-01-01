@@ -1,4 +1,4 @@
-use cma_sandbox_adapter::{
+use crate::{
     native_pool_runtime_admission as admission,
     native_pool_runtime_admission_policy::{
         runtime_admission_claim_matches, runtime_admission_generation, runtime_admission_pool_image,
@@ -11,13 +11,12 @@ use super::{
     api_error, handle, pool, rejected, unavailable, AgentSandboxClient, NativePoolClaim,
     NativePoolHomeOrigin, PodBinding, NATIVE_HOME_ANNOTATION,
 };
-use crate::{
-    provider::ProviderSandboxRequest,
-    runtime_bootstrap::{
-        RuntimeBootstrapReceipt, RuntimeBootstrapRequest, RUNTIME_BOOTSTRAP_VERSION,
-    },
-    HomeVolumeAttachment, Result, RuntimeHandle,
+use crate::{provider::ProviderSandboxRequest, HomeVolumeAttachment};
+use cma_runtime_wire::{
+    runtime::RuntimeHandle,
+    runtime_bootstrap::{RuntimeBootstrapReceipt, RuntimeBootstrapRequest, RUNTIME_BOOTSTRAP_VERSION},
 };
+use cma_sandbox_contract::error::Result;
 
 /// Native pool members are claimed, never POSTed by name. The allocation key names only a
 /// direct Sandbox create (`model::desired_at` strips it the same way), so it is validated and
@@ -30,7 +29,7 @@ pub(crate) fn native_pool_request(
         .metadata
         .remove(ProviderSandboxRequest::NATIVE_ALLOCATION_KEY)
     {
-        let identity = crate::hosted::provider_request_identity(&request)?;
+        let identity = crate::hosted_deployment::provider_request_identity(&request)?;
         super::model::allocation_sandbox_id(&key, &identity.sandbox_id)?;
     }
     Ok(request)
@@ -91,7 +90,7 @@ impl AgentSandboxClient {
         let normalized = native_member_request(request)?;
         let request: &ProviderSandboxRequest = &normalized;
         request.validate_volumes()?;
-        let identity = crate::hosted::provider_request_identity(request)?;
+        let identity = crate::hosted_deployment::provider_request_identity(request)?;
         home.validate_for(&identity.sandbox_id)?;
         if !home.request.policy.is_native_vct()
             || home.request.scope.as_ref() != Some(&self.native_home_scope)
@@ -254,7 +253,7 @@ impl AgentSandboxClient {
                 .validate_runtime_home_request(origin, home, request)?;
             // Both proofs are fresh and read-only at this admission boundary.
             // Preserve policy error precedence and the member version fence.
-            let actual = cma_sandbox_adapter::native_home_adoption::admit_native_home(
+            let actual = crate::native_home_adoption::admit_native_home(
                 self.pools
                     .verify_explicit_template_policy(&original.request.pool),
                 self.pools.prove_native_home(home),

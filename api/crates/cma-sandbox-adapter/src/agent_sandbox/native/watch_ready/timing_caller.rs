@@ -1,8 +1,8 @@
 //! Layer 3 readiness Watch state and its diagnostic projection on drop.
 
 use super::{claim_guard, model, AgentSandboxClient, Duration, ReadinessWatches, RuntimeHandle};
-use crate::agent_sandbox::AgentSandboxConfig;
-use cma_sandbox_adapter::watch_timing;
+use crate::agent_sandbox::native::AgentSandboxConfig;
+use crate::watch_timing;
 use k8s_openapi::api::core::v1::Pod;
 
 pub(super) struct SchedulingDelay(watch_timing::SchedulingDelay);

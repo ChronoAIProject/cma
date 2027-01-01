@@ -1,6 +1,6 @@
 use super::AgentSandboxClient;
 
-pub(in crate::agent_sandbox) type TeardownBarrierSlot =
+pub(in crate::agent_sandbox::native) type TeardownBarrierSlot =
     std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<TeardownBarrier>>>>;
 
 pub(crate) struct TeardownBarrier {
@@ -8,9 +8,10 @@ pub(crate) struct TeardownBarrier {
     release_rx: std::sync::Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
 }
 
-pub(crate) struct TeardownControl {
-    pub(crate) entered: tokio::sync::oneshot::Receiver<()>,
-    pub(crate) release: tokio::sync::oneshot::Sender<()>,
+#[doc(hidden)]
+pub struct TeardownControl {
+    pub entered: tokio::sync::oneshot::Receiver<()>,
+    pub release: tokio::sync::oneshot::Sender<()>,
 }
 
 impl TeardownBarrier {
@@ -47,7 +48,9 @@ impl TeardownBarrier {
 }
 
 impl AgentSandboxClient {
-    pub(crate) fn arm_next_stream_teardown_barrier(&self) -> TeardownControl {
+    #[doc(hidden)]
+    // formal: no decision — Install the exact barrier for the next stream in the fixture.
+    pub fn arm_next_stream_teardown_barrier(&self) -> TeardownControl {
         let (barrier, control) = TeardownBarrier::pair();
         *self
             .stream_teardown_barrier

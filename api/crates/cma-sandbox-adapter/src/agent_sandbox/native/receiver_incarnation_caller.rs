@@ -1,9 +1,10 @@
 //! Layer 3 access to the exact ready runtime Pod.
 
 use super::{model, rejected, AgentSandboxClient, PodBinding};
-use crate::{Result, RuntimeHandle};
-use cma_sandbox_adapter::receiver_incarnation::observe_receiver_incarnation;
-pub(crate) use cma_sandbox_adapter::receiver_incarnation::ReceiverIncarnation;
+use cma_runtime_wire::runtime::RuntimeHandle;
+use cma_sandbox_contract::error::Result;
+use crate::receiver_incarnation::observe_receiver_incarnation;
+pub(crate) use crate::receiver_incarnation::ReceiverIncarnation;
 
 impl AgentSandboxClient {
     // formal: core — Use the existing ready Pod and compare its actual binding with the captured one. | cma_sandbox_adapter::agent_sandbox::receiver_incarnation::observe_receiver_incarnation

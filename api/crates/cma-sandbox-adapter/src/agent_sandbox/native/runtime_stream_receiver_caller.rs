@@ -1,11 +1,12 @@
 //! Original Layer 3 receiver provider operations and errors.
 use kube::ResourceExt;
-use cma_sandbox_adapter::runtime_stream_receiver::{self as receiver, ReceiverSubject};
+use crate::runtime_stream_receiver::{self as receiver, ReceiverSubject};
 
 use super::super::{
     api_error, model, parse_handle, rejected, unavailable, AgentSandboxClient, PodBinding,
 };
-use crate::{Result, RuntimeHandle};
+use cma_runtime_wire::runtime::RuntimeHandle;
+use cma_sandbox_contract::error::Result;
 
 impl AgentSandboxClient {
     // formal: core — Resolve the retained handle and supply the original named provider reads. | cma_sandbox_adapter::runtime_stream_receiver::observe_replacement_receiver

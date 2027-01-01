@@ -4,7 +4,7 @@ mod timing;
 
 use std::time::Duration;
 
-use cma_sandbox_adapter::watch_ready::ReadinessWatches;
+use crate::watch_ready::ReadinessWatches;
 use k8s_openapi::api::core::v1::Pod;
 use kube::{api::DynamicObject, ResourceExt};
 
@@ -12,7 +12,8 @@ use super::{
     api_error, claim_guard, model, parse_handle, rejected, startup_termination, target_startup,
     unavailable, AgentSandboxClient, PodBinding, TargetStartupExpectation, WaitReadyOutcome,
 };
-use crate::{AdapterError, Result, RuntimeHandle};
+use cma_runtime_wire::runtime::RuntimeHandle;
+use cma_sandbox_contract::error::{AdapterError, Result};
 
 // formal: blocked — Run the original Layer 3 readiness callbacks on both selected Watch slots. | Kubernetes Watch, Tokio and Layer 3 error conversion | Keep the original provider refusal, transient classification and owned readiness result. | agent_sandbox::pool::watch_read_tests::reflector_mode_adopts_with_named_reads_and_watches_for_pod_readiness
 async fn watch_sandbox_and_pod<T>(
@@ -55,8 +56,8 @@ impl AgentSandboxClient {
     fn validate_watched_sandbox(&self, object: &DynamicObject, expected_uid: &str) -> Result<()> {
         self.owned(object)?;
         if object.uid().as_deref() != Some(expected_uid) {
-            crate::hosted::NativeHttpObservation::record_origin(
-                crate::owner_protocol::ReceiverSettlementFailure::AuthorityLost,
+            crate::native_http_observation::NativeHttpObservation::record_origin(
+                cma_sandbox_contract::receiver_settlement::ReceiverSettlementFailure::AuthorityLost,
             );
             return Err(rejected("Sandbox name now belongs to a different UID"));
         }

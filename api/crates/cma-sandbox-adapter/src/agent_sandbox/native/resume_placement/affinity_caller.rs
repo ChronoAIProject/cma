@@ -1,6 +1,6 @@
 use super::{rejected, Result};
-use cma_sandbox_adapter::resume_affinity::{self, CLEARED};
-use cma_sandbox_adapter::resume_placement::{
+use crate::resume_affinity::{self, CLEARED};
+use crate::resume_placement::{
     decode, encode, valid_node, Placement, RequestIdentity,
 };
 use kube::api::DynamicObject;
@@ -15,7 +15,7 @@ struct ClearedPlacement {
 }
 
 // formal: blocked — Keep the original cleared placement decoding and successor authority checks. | Serde and Layer 3 typed RequestIdentity | Pass the actual validated node only when both members match its retained successor. | native_resume_affinity_preserves_order_and_operator_terms
-pub(in crate::agent_sandbox) fn verify_affinity(
+pub(in crate::agent_sandbox::native) fn verify_affinity(
     actual: &DynamicObject,
     desired: &DynamicObject,
     admitted_spec: &mut Value,
@@ -42,7 +42,7 @@ pub(in crate::agent_sandbox) fn verify_affinity(
 }
 
 // formal: core — Use the original generation and digest for the retained cleared record. | cma_sandbox_adapter::resume_affinity::generation_patch
-pub(in crate::agent_sandbox) fn generation_patch(
+pub(in crate::agent_sandbox::native) fn generation_patch(
     actual: &DynamicObject,
     desired: &mut DynamicObject,
     version: &str,

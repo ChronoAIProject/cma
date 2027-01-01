@@ -378,8 +378,8 @@ async fn recovery_command_bounds_input_and_argv_and_refuses_capacity_without_kub
     }
     let permits: Vec<_> = (0..32)
         .map(|_| fixture.client.runtime_capacity.try_acquire(
-            crate::agent_sandbox::RuntimePermitKind::Request,
-            crate::agent_sandbox::RuntimeWorkloadClass::Control,
+            crate::capacity::RuntimePermitKind::Request,
+            crate::capacity::RuntimeWorkloadClass::Control,
         ).unwrap())
         .collect();
     let clone = fixture.client.clone();

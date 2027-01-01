@@ -7,7 +7,7 @@ use crate::{
     provider::{PersistentHomeVolumes, ProviderSandboxRequest},
     HomeVolumeAttachment,
 };
-use cma_sandbox_adapter::{
+use crate::{
     native_runtime_rendering::{
         prepare_runtime_template, read_legacy_runtime, read_native_runtime, render_runtime,
         retained_runtime_mounts_match, RetainedRuntimeMetadata, RetainedRuntimeVolumeEdit,
@@ -20,8 +20,8 @@ use cma_sandbox_adapter::{
     },
 };
 
-pub(super) use cma_sandbox_adapter::native_runtime_rendering::strip_readiness_probe;
-pub(crate) use cma_sandbox_adapter::resume_placement::RUNTIME_REQUEST_ANNOTATION;
+pub(super) use crate::native_runtime_rendering::strip_readiness_probe;
+pub(crate) use crate::resume_placement::RUNTIME_REQUEST_ANNOTATION;
 
 impl AgentSandboxPools {
     pub(crate) async fn runtime_desired(
@@ -142,7 +142,7 @@ impl AgentSandboxPools {
         proof: Option<&RuntimeUpgradeProof>,
     ) -> Result<DynamicObject> {
         // Members never carry the direct-POST allocation key in annotations or digests.
-        let normalized = crate::agent_sandbox::pool_runtime::native_member_request(request)?;
+        let normalized = crate::agent_sandbox::native::pool_runtime::native_member_request(request)?;
         let request: &ProviderSandboxRequest = &normalized;
         let image = match proof {
             Some(proof) => {
@@ -239,10 +239,10 @@ fn validate_request(
     request: &ProviderSandboxRequest,
     image: &str,
 ) -> Result<u64> {
-    let identity = crate::hosted::provider_request_identity(request)?;
+    let identity = crate::hosted_deployment::provider_request_identity(request)?;
     let mut unfingerprinted = request.clone();
     unfingerprinted.metadata.remove("cma/spec-sha256");
-    let fingerprint = crate::hosted::provider_request_fingerprint(&unfingerprinted)?;
+    let fingerprint = crate::hosted_deployment::provider_request_fingerprint(&unfingerprinted)?;
     let refuse = || rejected("runtime request differs from its admitted native pool/home");
     if !retained_runtime_identity_matches(
         (
@@ -326,8 +326,8 @@ fn validate_request(
     // The real token and Pod UID are inserted only immediately before exec.
     let mut environment = request.env.clone();
     environment.insert("CHRONO_RUNTIME_CONTROL_TOKEN".into(), "0".repeat(64));
-    crate::runtime_bootstrap::RuntimeBootstrapRequest {
-        version: crate::runtime_bootstrap::RUNTIME_BOOTSTRAP_VERSION,
+    cma_runtime_wire::runtime_bootstrap::RuntimeBootstrapRequest {
+        version: cma_runtime_wire::runtime_bootstrap::RUNTIME_BOOTSTRAP_VERSION,
         pod_uid: "pending-pod".into(),
         staging_startup_failure: None,
         staging_startup_confirmed: false,
@@ -386,7 +386,7 @@ impl AgentSandboxPools {
         home: &crate::HomeVolumeAttachment,
         request: &crate::provider::ProviderSandboxRequest,
     ) -> Result<(serde_json::Value, serde_json::Value, serde_json::Value)> {
-        use cma_sandbox_adapter::native_runtime_fixture::{
+        use crate::native_runtime_fixture::{
             assigned_claim, runtime_objects, FixtureHome,
         };
 

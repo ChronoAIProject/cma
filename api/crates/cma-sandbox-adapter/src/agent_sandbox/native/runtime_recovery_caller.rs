@@ -1,10 +1,11 @@
 //! Typed Layer 3 binding for the native runtime recovery transport.
-use cma_sandbox_adapter::runtime_recovery::{self, RecoveryCommand};
+use crate::runtime_recovery::{self, RecoveryCommand};
 use kube::ResourceExt;
 
 use super::{api_error, model, unavailable, AgentSandboxClient};
 use crate::hosted::RuntimeRecoveryCommand;
-use crate::{Result, RuntimeHandle, RuntimeTermination};
+use cma_runtime_wire::runtime::RuntimeHandle;
+use cma_sandbox_contract::{error::Result, runtime::RuntimeTermination};
 
 impl AgentSandboxClient {
     // formal: core — Resolve the retained Sandbox and supply its existing Pod ownership check. | cma_sandbox_adapter::termination::read_runtime_termination
@@ -19,7 +20,7 @@ impl AgentSandboxClient {
         let uid = object
             .uid()
             .ok_or_else(|| unavailable("Sandbox UID missing"))?;
-        cma_sandbox_adapter::termination::read_runtime_termination(&self.pods, &name, |pod| {
+        crate::termination::read_runtime_termination(&self.pods, &name, |pod| {
             model::owned_pod(pod, &self.config, &name, &uid)
         })
         .await
@@ -76,8 +77,8 @@ mod tests;
 #[cfg(test)]
 use crate::AdapterError;
 #[cfg(test)]
-use cma_sandbox_adapter::runtime_recovery::{IO_LIMIT, RECOVERY_TIMEOUT};
+use crate::runtime_recovery::{IO_LIMIT, RECOVERY_TIMEOUT};
 #[cfg(test)]
-use cma_sandbox_adapter::runtime_recovery_policy::ARGUMENT_LIMIT;
+use crate::runtime_recovery_policy::ARGUMENT_LIMIT;
 #[cfg(test)]
 use std::time::Duration;

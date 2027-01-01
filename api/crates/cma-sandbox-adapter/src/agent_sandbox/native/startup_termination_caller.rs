@@ -1,13 +1,13 @@
 //! Typed Layer 3 owner and lifecycle ports for native startup observations.
-use cma_sandbox_adapter::startup_termination::{self, ColdStartup};
+use crate::startup_termination::{self, ColdStartup};
 use kube::{api::DynamicObject, ResourceExt};
 
 use super::{model, AgentSandboxClient, NativePoolClaim, PodBinding};
-use crate::runtime_startup::{StartupHistory, StartupTermination};
-use crate::RuntimeStartupFailure;
+use crate::startup_termination::{StartupHistory, StartupTermination};
+use cma_sandbox_contract::error::RuntimeStartupFailure;
 
-pub(super) use cma_sandbox_adapter::startup_termination::termination;
-pub(crate) use cma_sandbox_adapter::startup_termination::{
+pub(super) use crate::startup_termination::termination;
+pub(crate) use crate::startup_termination::{
     startup_boot_identity, startup_incarnation,
 };
 

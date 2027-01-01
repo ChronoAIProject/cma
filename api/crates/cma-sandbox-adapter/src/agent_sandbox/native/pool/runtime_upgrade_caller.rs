@@ -1,7 +1,7 @@
 //! Bounded image-transition evidence on the original native Sandbox only.
 use super::{rejected, NativePoolHomeOrigin, Result};
 use crate::{provider::ProviderSandboxRequest, provider_request_digest, HomeVolumeAttachment};
-use cma_sandbox_adapter::native_runtime_upgrade_policy::{
+use crate::native_runtime_upgrade_policy::{
     retired_policy_candidate, runtime_upgrade_annotation_fits, runtime_upgrade_envelope_matches,
     runtime_upgrade_lineage_matches, runtime_upgrade_operation_fits,
     runtime_upgrade_readback_matches, runtime_upgrade_request_check,
@@ -55,10 +55,10 @@ impl RuntimeUpgradeProof {
             },
             origin_sha256: provider_request_digest(origin)?,
             previous_image: previous.image.uri.clone(),
-            previous_generation: crate::hosted::provider_request_identity(previous)?.generation,
+            previous_generation: crate::hosted_deployment::provider_request_identity(previous)?.generation,
             previous_request_sha256: provider_request_digest(previous)?,
             image: next.image.uri.clone(),
-            generation: crate::hosted::provider_request_identity(next)?.generation,
+            generation: crate::hosted_deployment::provider_request_identity(next)?.generation,
             request_sha256: provider_request_digest(next)?,
             previous_proof_sha256: prior.map(provider_request_digest).transpose()?,
             retained_policy,
@@ -88,7 +88,7 @@ impl RuntimeUpgradeProof {
             .and_then(|g| g.parse::<u64>().ok())
             .ok_or_else(|| rejected("native runtime upgrade generation is absent"))?;
         let annotations = member.annotations();
-        let image_digest = crate::hosted::image_sha256(&proof.image);
+        let image_digest = crate::hosted_deployment::image_sha256(&proof.image);
         if !runtime_upgrade_readback_matches(
             (
                 member.metadata.uid.as_deref(),
@@ -116,8 +116,8 @@ impl RuntimeUpgradeProof {
     fn validate(&self, origin: &NativePoolHomeOrigin) -> Result<()> {
         use cma_runtime_wire::provider_finality::{digest, identifier};
 
-        crate::hosted::validate_runtime_image(&self.image)?;
-        crate::hosted::validate_runtime_image(&self.previous_image)?;
+        crate::hosted_deployment::validate_runtime_image(&self.image)?;
+        crate::hosted_deployment::validate_runtime_image(&self.previous_image)?;
         let refuse = || rejected("native runtime upgrade proof changed its original lineage");
         let predecessor_version = self
             .retained_policy
@@ -163,14 +163,14 @@ impl RuntimeUpgradeProof {
 
     // formal: blocked — Qualify the actual provider request against the retained upgrade. | Layer 3 request identity and provider digest | Route the original image, generation, contract and journal setting through the upgrade rule. Compare the request digest only at the retained generation. | agent_sandbox::pool::native_home_tests::resume_read_tests::upgrade_tests::native_upgrade_request_rechecks_only_the_exact_generation_digest
     pub(crate) fn validate_request(&self, request: &ProviderSandboxRequest) -> Result<()> {
-        let identity = crate::hosted::provider_request_identity(request)?;
+        let identity = crate::hosted_deployment::provider_request_identity(request)?;
         let observed = (
             request.image.uri.as_str(),
             identity.generation,
             identity.runtime_contract.as_str(),
             request
                 .env
-                .get(crate::hosted::JOURNAL_RECOVERY)
+                .get(crate::hosted_deployment_request::JOURNAL_RECOVERY)
                 .map(String::as_str),
         );
         let retained = (
@@ -255,9 +255,9 @@ impl super::AgentSandboxPools {
         name: &str,
         member: &DynamicObject,
     ) -> Result<DynamicObject> {
-        let normalized = crate::agent_sandbox::pool_runtime::native_member_request(request)?;
+        let normalized = crate::agent_sandbox::native::pool_runtime::native_member_request(request)?;
         let request: &ProviderSandboxRequest = &normalized;
-        let identity = crate::hosted::provider_request_identity(request)?;
+        let identity = crate::hosted_deployment::provider_request_identity(request)?;
         if identity.runtime_contract == crate::RUNTIME_CONTRACT_VERSION {
             return self.runtime_desired_for_member(origin, home, request, name, member);
         }
@@ -284,7 +284,7 @@ impl super::AgentSandboxPools {
         if request.metadata.get("cma/home-identity") != Some(&home.identity()?) {
             return Err(refuse());
         }
-        let fingerprint = crate::hosted::provider_request_fingerprint(&unfingerprinted)?;
+        let fingerprint = crate::hosted_deployment::provider_request_fingerprint(&unfingerprinted)?;
         let member_digest = member
             .annotations()
             .get(super::RUNTIME_REQUEST_ANNOTATION)

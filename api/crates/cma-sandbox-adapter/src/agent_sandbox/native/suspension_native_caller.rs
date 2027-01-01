@@ -1,10 +1,10 @@
 use super::super::{api_error, model, parse_handle, rejected, AgentSandboxClient};
+use super::RuntimeTransitionPermit;
+use crate::{provider::ProviderSandboxRequest, HomeVolumeAttachment};
+use cma_runtime_wire::runtime::RuntimeHandle;
+use cma_sandbox_contract::{error::Result, runtime::RuntimeTransitionAction};
+pub(in crate::agent_sandbox::native) use crate::suspend_handoff::SuspendHandoff;
 use crate::{
-    provider::ProviderSandboxRequest, HomeVolumeAttachment, Result, RuntimeHandle,
-    RuntimeTransitionAction, RuntimeTransitionPermit,
-};
-pub(in crate::agent_sandbox) use cma_sandbox_adapter::suspend_handoff::SuspendHandoff;
-use cma_sandbox_adapter::{
     suspend_handoff::{PreparedKey, SuspendedKey},
     suspension_patch::{patch_suspended_member, SuspensionPatchError},
     suspension_policy::{
@@ -243,7 +243,7 @@ pub(super) fn runtime_generation(request: &ProviderSandboxRequest) -> Result<u64
 }
 
 // formal: blocked — Render and qualify the admitted successor request. | Layer 3 request, provider URL renderer and map defaults | Preserve parsed generation, previous volume count and full request equality after the original scope rendering. | suspension_http_tests::scope_resume_refuses_unrelated_runtime_changes_before_kubernetes_io
-pub(in crate::agent_sandbox) fn validate_successor(
+pub(in crate::agent_sandbox::native) fn validate_successor(
     previous: &ProviderSandboxRequest,
     next: &ProviderSandboxRequest,
 ) -> Result<()> {
@@ -272,7 +272,7 @@ pub(in crate::agent_sandbox) fn validate_successor(
             let reaches: Vec<_> = reaches.split(',').map(str::to_owned).collect();
             expected.env.insert(
                 "CHRONO_UPSTREAM_BASE_URL".into(),
-                crate::hosted::scoped_model_base_url(upstream, platform, &reaches),
+                crate::hosted_deployment::scoped_model_base_url(upstream, platform, &reaches),
             );
         }
     }

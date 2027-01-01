@@ -107,6 +107,8 @@ pub use cma_sandbox_contract::runtime_startup_policy::{
 };
 
 use cma_runtime_wire::{home_volume::HomeVolumeScope, runtime::RuntimeHandle};
+
+type RuntimeTransitionPermit = cma_sandbox_contract::runtime::RuntimeTransitionPermit<RuntimeHandle>;
 use cma_sandbox_contract::error::{AdapterError, Result};
 use k8s_openapi::api::core::v1::{PersistentVolumeClaim, Pod};
 use kube::api::{DynamicObject, ListParams};
@@ -144,6 +146,9 @@ pub use pool::{PoolReconcileTrace, PoolWriteDecision, ProviderWrite};
 pub(crate) use pool::{NATIVE_HOME_ANNOTATION, NATIVE_HOME_REQUEST_LABEL};
 pub use relay_readiness_retry::with_initial_relay_readiness_retry;
 pub use runtime_stream::RuntimeStream;
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub use runtime_stream::TeardownControl;
 #[path = "relay_readiness_retry_caller.rs"]
 pub(crate) mod relay_readiness_retry;
 pub(crate) use runtime_stream::RuntimeStreamKind;
@@ -176,7 +181,7 @@ pub struct AgentSandboxClient {
     staging_startup_failure: Option<cma_runtime_wire::runtime_bootstrap::StagingStartupFailure>,
     suspend_handoff: std::sync::Arc<suspension::SuspendHandoff>,
     pub(crate) runtime_capacity: std::sync::Arc<RuntimeCapacityAuthority>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     stream_teardown_barrier: runtime_stream::TeardownBarrierSlot,
 }
 
@@ -258,7 +263,7 @@ impl AgentSandboxClient {
             suspend_handoff: std::sync::Arc::default(),
             scope,
             config,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             stream_teardown_barrier: std::sync::Arc::new(std::sync::Mutex::new(None)),
             runtime_capacity,
         })

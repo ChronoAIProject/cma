@@ -1,6 +1,6 @@
 //! Original Layer 3 runtime stream, relay commands and failure observations.
 use super::*;
-use cma_sandbox_adapter::{
+use crate::{
     runtime_exec::{self, RelayOpenError, RelayReadFailure},
     runtime_exec_policy::RelayReadinessFailure,
 };
@@ -8,12 +8,12 @@ use tokio::io::AsyncRead;
 use tokio::time::Instant;
 
 #[cfg(test)]
-use cma_sandbox_adapter::runtime_exec::READY;
+use crate::runtime_exec::READY;
 #[cfg(test)]
 use tokio::io::AsyncReadExt;
 
 #[cfg(test)]
-pub(super) const RELAY: &str = crate::runtime_control_relay::SCRIPT;
+pub(super) const RELAY: &str = cma_runtime_wire::runtime_control_relay::SCRIPT;
 
 // formal: core — Record the same settled read failure from the exact readiness observation. | cma_sandbox_adapter::runtime_exec::read_ready
 async fn read_ready(
@@ -22,7 +22,7 @@ async fn read_ready(
     runtime_exec::read_ready(stream, |failure| {
         let observed = match failure {
             RelayReadFailure::Transport(error) => {
-                crate::owner_protocol::settlement::transport_failure(&error)
+                crate::native_http_observation::transport_failure(&error)
             }
             RelayReadFailure::EndOfStream => ReceiverSettlementFailure::Unavailable,
             RelayReadFailure::InvalidPrefix => ReceiverSettlementFailure::Invalid,
@@ -46,9 +46,9 @@ pub(super) async fn open(
             // Pre-relay runtime images close stdout immediately. Only that
             // unreadable native result reaches the original Python relay.
             let command: &[&str] = if legacy {
-                &crate::runtime_control_relay::command()
+                &cma_runtime_wire::runtime_control_relay::command()
             } else {
-                &crate::runtime_control_relay::native_command()
+                &cma_runtime_wire::runtime_control_relay::native_command()
             };
             open_with_command(client, expected, command, permit, completion_guard).await
         },
@@ -98,7 +98,6 @@ async fn open_with_command(
         Err(error) => return Err((RelayOpenError::Other(error), (permit, completion_guard))),
     };
     let stream = RuntimeStream::from_exec(relay, (permit, completion_guard));
-    #[cfg(test)]
     let stream = client.with_stream_teardown_fixture(stream);
     let mut stream = stream;
     match read_ready(&mut stream).await {

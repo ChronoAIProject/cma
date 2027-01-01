@@ -1,13 +1,13 @@
 //! Retirement keeps the original request and home authority across lost replies.
-use cma_sandbox_adapter::{
+use crate::{
     retirement::{self},
     retirement_policy::retirement_identity_field_matches,
 };
 
 use super::{api_error, model, parse_handle, rejected, unavailable, AgentSandboxClient};
-use crate::{
-    provider::ProviderSandboxRequest, AdapterError, HomeVolumeAttachment, Result, RuntimeHandle,
-};
+use crate::{provider::ProviderSandboxRequest, HomeVolumeAttachment};
+use cma_runtime_wire::runtime::RuntimeHandle;
+use cma_sandbox_contract::error::{AdapterError, Result};
 use kube::api::DynamicObject;
 
 impl AgentSandboxClient {
@@ -99,7 +99,7 @@ impl AgentSandboxClient {
         object: &DynamicObject,
     ) -> Result<()> {
         let (name, uid) = parse_handle(runtime)?;
-        let identity = crate::hosted::provider_request_identity(request)?;
+        let identity = crate::hosted_deployment::provider_request_identity(request)?;
         home.validate_for(&identity.sandbox_id)?;
         let home_identity = home.identity()?;
         if !retirement::retirement_identity_matches(
@@ -154,7 +154,7 @@ impl AgentSandboxClient {
         receiver: Option<&crate::RetirementPod>,
         require_suspended: bool,
     ) -> Result<()> {
-        let identity = crate::hosted::provider_request_identity(request)?;
+        let identity = crate::hosted_deployment::provider_request_identity(request)?;
         home.validate_for(&identity.sandbox_id)?;
         if !retirement_identity_field_matches(
             request
@@ -170,7 +170,7 @@ impl AgentSandboxClient {
         retirement::retire_exact(
             self.get(runtime),
             receiver.map(|receiver| {
-                cma_sandbox_adapter::retirement_policy::RetirementReceiverFields {
+                crate::retirement_policy::RetirementReceiverFields {
                     uid: &receiver.uid,
                     container_id: receiver.container_id.as_deref(),
                     restart_count: receiver.restart_count,
@@ -261,7 +261,7 @@ impl AgentSandboxClient {
             Some(self.native_runtime_home_origin(runtime, home)?)
         } else {
             parse_handle(runtime)?;
-            if !cma_sandbox_adapter::retirement_policy::retirement_legacy_scope_matches(
+            if !crate::retirement_policy::retirement_legacy_scope_matches(
                 home.request
                     .scope
                     .as_ref()
