@@ -1,0 +1,6 @@
+--- a/src/outbox_debt_settlement_rules.rs
++++ b/src/outbox_debt_settlement_rules.rs
+@@ -74,3 +74,2 @@
+         && same_kind!(stored.kind, expected.kind)
+-        && stored.fence == expected.fence
+         && stored.sandbox == expected.sandbox

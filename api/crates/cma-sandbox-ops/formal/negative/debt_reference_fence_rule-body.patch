@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_settlement_rules.rs
++++ b/src/outbox_debt_settlement_rules.rs
+@@ -43,3 +43,3 @@
+ pub fn debt_reference_fence(stored: u64, expected: u64) -> bool {
+-    stored == expected
++    stored <= expected
+ }

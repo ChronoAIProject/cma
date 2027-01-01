@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_write_rules.rs
++++ b/src/outbox_debt_write_rules.rs
+@@ -124,3 +124,3 @@
+         Some(true) => MintDispatch::Existing,
+-        Some(false) => MintDispatch::Conflict,
++        Some(false) => MintDispatch::Existing,
+     }

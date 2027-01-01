@@ -2787,3 +2787,9 @@ mod native_image_reopen;
 mod receiver_provider_replay;
 
 mod native_claim_cadence;
+
+#[path = "boundary/outbox_debt_write.rs"]
+mod outbox_debt_write;
+
+#[path = "boundary/outbox_debt_settlement.rs"]
+mod outbox_debt_settlement;

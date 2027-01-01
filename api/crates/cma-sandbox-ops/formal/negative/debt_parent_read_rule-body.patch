@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_write_rules.rs
++++ b/src/outbox_debt_write_rules.rs
+@@ -49,3 +49,3 @@
+         Some(stored) if stored == sandbox => DebtParentRead::Sandbox,
+-        _ => DebtParentRead::Foreign,
++        _ => DebtParentRead::Sandbox,
+     }

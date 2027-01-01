@@ -1670,3 +1670,9 @@ mod receiver_replay_access;
 mod receiver_acquisition;
 
 mod native_home_progress_client;
+
+#[path = "outbox_debt_write_client.rs"]
+mod outbox_debt_write_client;
+
+#[path = "outbox_debt_settlement_client.rs"]
+mod outbox_debt_settlement_client;

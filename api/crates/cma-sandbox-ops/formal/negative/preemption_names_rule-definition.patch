@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_settlement_rules_spec.rs
++++ b/src/outbox_debt_settlement_rules_spec.rs
+@@ -22,3 +22,3 @@
+ ) -> bool {
+-    exact <==> same_plan_link(stored_guard, guard) && same_plan_link(stored_retirement, retirement)
++    exact <== same_plan_link(stored_guard, guard) && same_plan_link(stored_retirement, retirement)
+ }
