@@ -94,7 +94,11 @@ pub open spec fn numbered_access_scope_rule(
     operation@ == effect@
         && cma_runtime_wire::provider_finality::provider_finality_digest_rule(effect.spec_bytes())
         && assigned_slot@ == requested_slot@
-        && retained == requested
+        && match (retained, requested) {
+            (None, None) => true,
+            (Some(retained), Some(requested)) => retained@ == requested@,
+            _ => false,
+        }
 }
 
 #[verifier::prophetic]

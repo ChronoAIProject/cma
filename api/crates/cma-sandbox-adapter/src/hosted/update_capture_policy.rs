@@ -48,7 +48,7 @@ pub fn hosted_relay_entry_observed(mode: RelayMode) -> bool {
 // Rule — The private single-frame capture has no closable receiver.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures hosted_relay_closure_rule(mode, result)))]
 pub fn hosted_relay_closure_observed(mode: RelayMode) -> bool {
-    mode != RelayMode::Capture
+    !matches!(mode, RelayMode::Capture)
 }
 
 // Rule — An ordinary relay selects its originally configured bounded or legacy queue.

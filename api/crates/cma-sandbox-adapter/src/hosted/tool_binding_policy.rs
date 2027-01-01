@@ -141,8 +141,9 @@ pub fn tool_binding_authorized(
     origin: RelayOrigin<'_>, kind: ToolKind, credential: &[u8], fence: u64,
     conversation: Option<&[u8]>, request_matches: impl FnOnce() -> bool,
 ) -> bool {
-    if tool_binding_admission(origin, kind, credential, fence, None, conversation) != ToolAdmission::ObserveRequestDigest {
-        return false;
+    match tool_binding_admission(origin, kind, credential, fence, None, conversation) {
+        ToolAdmission::ObserveRequestDigest => {},
+        _ => return false,
     }
     if !request_matches() {
         return false;
@@ -167,7 +168,11 @@ pub fn numbered_access_authority(
     operation == effect
         && cma_runtime_wire::provider_finality::digest(effect)
         && assigned_slot == requested_slot
-        && retained == requested
+        && match (retained, requested) {
+            (None, None) => true,
+            (Some(retained), Some(requested)) => retained == requested,
+            _ => false,
+        }
         && request_matches()
 }
 

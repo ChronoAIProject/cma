@@ -382,11 +382,14 @@ pub fn check_memory_command_bounds() {
     assert(admitted && !timeout && !output); // checks memory_command_bounds_rule with check_memory_command_bounds in memory_authority_policy::credential_admission_and_command_bounds_keep_original_order
 }
 
-pub fn check_memory_credential_plan() {
+pub fn check_memory_credential_plan(ordinary: &[u8], newline: &[u8])
+    requires ordinary@.len() == 1, ordinary@[0] == 97u8, newline@.len() == 1, newline@[0] == 10u8,
+{
     use MemoryCredentialPlanAdmission::*;
-    let invalid = memory_credential_plan_admission(b"bad\n", Some(1), true);
-    let route = memory_credential_plan_admission(b"valid", Some(1), true);
-    let valid = memory_credential_plan_admission(b"valid", None, false);
+    assert forall|i: int| 0 <= i < ordinary@.len() implies (#[trigger] ordinary@[i]) != 13u8 && ordinary@[i] != 10u8 by {}
+    let invalid = memory_credential_plan_admission(newline, Some(1), true);
+    let route = memory_credential_plan_admission(ordinary, Some(1), true);
+    let valid = memory_credential_plan_admission(ordinary, None, false);
     assert(invalid == Invalid && route == UnsupportedRoute && valid == Accepted); // checks memory_credential_plan_rule with check_memory_credential_plan in memory_authority_policy::credential_admission_and_command_bounds_keep_original_order
 }
 
