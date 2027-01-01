@@ -111,18 +111,24 @@ pub open spec fn erasure_selector_join_rule(observed: JoinedSelector, found: boo
     }
 }
 
-pub open spec fn selector_field_names_identity(field: SerializedSelectorField<'_>, identities: Seq<&str>) -> bool {
+pub open spec fn selector_field_identity_result(
+    field: SerializedSelectorField<'_>, identities: Seq<&str>, found: bool,
+) -> bool {
     match field {
-        SerializedSelectorField::Missing => false,
-        SerializedSelectorField::Unreadable => true,
-        SerializedSelectorField::Decoded(leaves) => erasure_selector_overlap_rule(leaves@, identities, true),
+        SerializedSelectorField::Missing => !found,
+        SerializedSelectorField::Unreadable => found,
+        SerializedSelectorField::Decoded(leaves) => erasure_selector_overlap_rule(leaves@, identities, found),
     }
 }
 
 pub open spec fn erasure_selector_serialized_rule(
     fields: Seq<SerializedSelectorField<'_>>, identities: Seq<&str>, found: bool,
 ) -> bool {
-    found == (exists |i: int| 0 <= i < fields.len() && selector_field_names_identity(#[trigger] fields[i], identities))
+    if found {
+        exists |i: int| 0 <= i < fields.len() && selector_field_identity_result(#[trigger] fields[i], identities, true)
+    } else {
+        forall |i: int| 0 <= i < fields.len() ==> selector_field_identity_result(#[trigger] fields[i], identities, false)
+    }
 }
 
 }

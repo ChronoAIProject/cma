@@ -2,7 +2,7 @@ use cma::store::account_erasure::selector_rules::{
     destructive_selector, receipt_author_matches, receipt_author_read, Erasure, ReferenceRule,
 };
 use cma::store::account_erasure::selector_rules::{
-    selector_activity_target, selector_field_names_identity, selector_join, selector_key_prefixes, selector_key_read, selector_names_overlap,
+    selector_activity_target, selector_field_identity_result, selector_join, selector_key_prefixes, selector_key_read, selector_names_overlap,
     selector_prefix_of, selector_read, selector_serialized_residue, JoinedSelector,
     SelectorIdentity, SelectorKeyRead, SelectorRead, SerializedSelectorField,
 };
@@ -122,10 +122,10 @@ fn general_selector_preserves_a_late_unreadable_serialized_field() {
         SerializedSelectorField::Decoded(vec!["unrelated", "digest"]),
     ];
     assert(fields@.len() == 3);
-    assert(exists |i: int| 0 <= i < fields@.len() && selector_field_names_identity(#[trigger] fields@[i], identities@)) by {
-        assert(selector_field_names_identity(fields@[2], identities@));
+    assert(exists |i: int| 0 <= i < fields@.len() && selector_field_identity_result(#[trigger] fields@[i], identities@, true)) by {
+        assert(selector_field_identity_result(fields@[2], identities@, true));
     }
-    assert(exists |i: int| 0 <= i < first@.len() && selector_field_names_identity(#[trigger] first@[i], identities@)) by {
+    assert(exists |i: int| 0 <= i < first@.len() && selector_field_identity_result(#[trigger] first@[i], identities@, true)) by {
         let strings = match first@[0] {
             SerializedSelectorField::Decoded(strings) => strings,
             _ => arbitrary(),
@@ -133,9 +133,9 @@ fn general_selector_preserves_a_late_unreadable_serialized_field() {
         assert(cma::store::account_erasure::selector_rules::erasure_selector_overlap_rule(strings@, identities@, true)) by {
             assert(strings@[0]@ == identities@[1]@);
         }
-        assert(selector_field_names_identity(first@[0], identities@));
+        assert(selector_field_identity_result(first@[0], identities@, true));
     }
-    assert(exists |i: int| 0 <= i < last@.len() && selector_field_names_identity(#[trigger] last@[i], identities@)) by {
+    assert(exists |i: int| 0 <= i < last@.len() && selector_field_identity_result(#[trigger] last@[i], identities@, true)) by {
         let strings = match last@[0] {
             SerializedSelectorField::Decoded(strings) => strings,
             _ => arbitrary(),
@@ -143,7 +143,7 @@ fn general_selector_preserves_a_late_unreadable_serialized_field() {
         assert(cma::store::account_erasure::selector_rules::erasure_selector_overlap_rule(strings@, identities@, true)) by {
             assert(strings@[1]@ == identities@[1]@);
         }
-        assert(selector_field_names_identity(last@[0], identities@));
+        assert(selector_field_identity_result(last@[0], identities@, true));
     }
     let found = selector_serialized_residue(fields, identities);
     let first_found = selector_serialized_residue(first, identities);

@@ -347,7 +347,7 @@ pub fn selector_serialized_residue(fields: &[SerializedSelectorField<'_>], ident
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant index <= fields.len(),
-            forall |i: int| 0 <= i < index ==> !selector_field_names_identity(#[trigger] fields@[i], identities@),
+            forall |i: int| 0 <= i < index ==> selector_field_identity_result(#[trigger] fields@[i], identities@, false),
         decreases fields.len() - index,
     ))]
     while index < fields.len() {
@@ -360,7 +360,7 @@ pub fn selector_serialized_residue(fields: &[SerializedSelectorField<'_>], ident
             #[cfg(verus_keep_ghost)]
             proof! {
                 assert(erasure_selector_serialized_rule(fields@, identities@, true)) by {
-                    assert(selector_field_names_identity(fields@[index as int], identities@));
+                    assert(selector_field_identity_result(fields@[index as int], identities@, true));
                 }
             }
             return true;
