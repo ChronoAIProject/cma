@@ -1,6 +1,5 @@
 use super::HostedAgentOpenSettings;
 use crate::ingress_budget::{AdmittedError, AdmittedOperation, IngressOwnershipPolicy, OwnedWork};
-use crate::wire::v4;
 use crate::wire::{RequestFrame, ResponseFrame};
 use crate::{AdapterError, ConversationChannel, ConversationUpdate, RuntimeHandle};
 use tokio::sync::mpsc;

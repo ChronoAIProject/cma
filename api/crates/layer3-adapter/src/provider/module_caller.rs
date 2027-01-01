@@ -5,7 +5,6 @@ mod client;
 mod error;
 #[path = "home_volumes_caller.rs"]
 mod home_volumes;
-pub(crate) use cma_sandbox_adapter::provider_metadata as metadata;
 #[path = "reclaimer_caller.rs"]
 mod reclaimer;
 

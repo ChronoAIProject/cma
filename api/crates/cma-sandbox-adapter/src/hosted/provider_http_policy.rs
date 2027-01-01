@@ -70,14 +70,15 @@ pub fn mutation_http_failure(
     {
         return None;
     }
-    if !retryable && checkout == Some(code) && !detail.is_empty() {
+    let checkout_matches = match checkout {
+        Some(expected) => expected == code,
+        None => false,
+    };
+    if !retryable && checkout_matches && !detail.is_empty() {
         return Checkout;
     }
     if !retryable
-        && matches!(
-            code,
-            "runtime_mutation_replay_mismatch" | "mutation_authority_conflict"
-        )
+        && (code == "runtime_mutation_replay_mismatch" || code == "mutation_authority_conflict")
     {
         return ExactConflict;
     }
