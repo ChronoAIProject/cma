@@ -1,0 +1,5 @@
+--- a/src/operator_ceilings_rules.rs
++++ b/src/operator_ceilings_rules.rs
+@@ -59,1 +59,1 @@
+-        Some(evidence) => Ok(evidence),
++        Some(_) => Err(()),

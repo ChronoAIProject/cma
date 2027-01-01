@@ -1,0 +1,5 @@
+--- a/src/operator_ceilings_rules_spec.rs
++++ b/src/operator_ceilings_rules_spec.rs
+@@ -7,1 +7,1 @@
+-        Some(Err(())) => plan is Malformed,
++        Some(Err(())) => plan is Malformed || plan is Default,

@@ -1,0 +1,5 @@
+--- a/src/operator_ceilings_rules.rs
++++ b/src/operator_ceilings_rules.rs
+@@ -84,1 +84,1 @@
+-        CeilingsFailure::Domain(error) => CeilingsFailureAction::Domain(error),
++        CeilingsFailure::Domain(_) => CeilingsFailureAction::Retry,

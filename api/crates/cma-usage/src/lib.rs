@@ -450,3 +450,6 @@ pub mod registration_capacity_reads;
 pub mod registration_capacity_rules;
 #[cfg(feature = "reporting")]
 pub mod registration_capacity_store;
+pub mod operator_ceilings_rules;
+#[cfg(feature = "reporting")]
+pub mod operator_ceilings_store;

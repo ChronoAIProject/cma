@@ -8,6 +8,7 @@ pub(crate) mod account_deletions;
 pub(crate) mod account_erasure;
 pub(crate) mod account_notices;
 pub mod activity;
+#[path = "admission_ceilings_ports.rs"]
 pub(crate) mod admission_ceilings;
 pub(crate) mod admission_control;
 #[cfg(test)]
