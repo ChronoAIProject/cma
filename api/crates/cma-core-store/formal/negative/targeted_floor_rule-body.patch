@@ -1,0 +1,7 @@
+--- a/src/agent_commands/targeted_control_fences/rules.rs
++++ b/src/agent_commands/targeted_control_fences/rules.rs
+@@ -10,3 +10,3 @@
+     match (text, presentation) {
+-        (Some(text), Some(presentation)) if text <= presentation => Some(text),
++        (Some(text), Some(presentation)) if text >= presentation => Some(text),
+         (Some(_), Some(presentation)) => Some(presentation),

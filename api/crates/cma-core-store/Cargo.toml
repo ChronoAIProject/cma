@@ -6334,3 +6334,37 @@ items = [
     "agent_commands::queued_resource_fences::rules::fence_plan",
     "agent_commands::queued_resource_fences::rules::matched_resource",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain observed output bounds and apply the original targeted command fences."
+items = [
+    "agent_commands::targeted_control_fences",
+    "agent_commands::targeted_control_fences::ResourceWriteError",
+    "agent_commands::targeted_control_fences::ResourceWriteError::Agent",
+    "agent_commands::targeted_control_fences::ResourceWriteError::Sandbox",
+    "agent_commands::targeted_control_fences::ResourceWriteError::SandboxRevision",
+    "agent_commands::targeted_control_fences::advance_response_fence",
+    "agent_commands::targeted_control_fences::resources",
+    "agent_commands::targeted_control_fences::response",
+    "agent_commands::targeted_control_fences::rules",
+    "agent_commands::targeted_control_fences::rules::OutputFence",
+    "agent_commands::targeted_control_fences::rules::OutputFence::fresh_floor",
+    "agent_commands::targeted_control_fences::rules::OutputFence::has_presentation",
+    "agent_commands::targeted_control_fences::rules::OutputFence::observed_advance",
+    "agent_commands::targeted_control_fences::rules::ResourceFence",
+    "agent_commands::targeted_control_fences::rules::ResourceFence::Agent",
+    "agent_commands::targeted_control_fences::rules::ResourceFence::Sandbox",
+    "agent_commands::targeted_control_fences::rules::ResponseFenceField",
+    "agent_commands::targeted_control_fences::rules::ResponseFenceField::Absent",
+    "agent_commands::targeted_control_fences::rules::ResponseFenceField::Integer",
+    "agent_commands::targeted_control_fences::rules::ResponseFenceField::Invalid",
+    "agent_commands::targeted_control_fences::rules::RevisionMode",
+    "agent_commands::targeted_control_fences::rules::RevisionMode::Exact",
+    "agent_commands::targeted_control_fences::rules::RevisionMode::PairedInterrupt",
+    "agent_commands::targeted_control_fences::rules::RevisionMode::PublicCancel",
+    "agent_commands::targeted_control_fences::rules::earliest_floor",
+    "agent_commands::targeted_control_fences::rules::next_response_fence",
+    "agent_commands::targeted_control_fences::rules::output_fence",
+    "agent_commands::targeted_control_fences::rules::resource_order",
+]

@@ -78,17 +78,23 @@ pub async fn resources(
     Ok(())
 }
 
-// formal: core — Advance only a valid retained Int64 response fence and encode its exact command filter. | MongoDB BSON | Keep the signed revision and original typed dispatch mirror. | agent_commands::targeted_control_fences::rules::next_response_fence
-pub fn response(
-    response: &AdmittedAgentCommand,
-    row: &Document,
-) -> Result<(u64, Document), ApplyError> {
+#[doc(hidden)]
+// formal: core — Distinguish absent, Int64 and malformed response fence fields. | BSON | Feed the retained signed value to the fence increment. | agent_commands::targeted_control_fences::rules::next_response_fence
+pub fn advance_response_fence(row: &Document) -> Option<u64> {
     let field = match row.get("explicit_control_admission_fence") {
         None => ResponseFenceField::Absent,
         Some(Bson::Int64(value)) => ResponseFenceField::Integer(*value),
         _ => ResponseFenceField::Invalid,
     };
-    let next = next_response_fence(field).ok_or(CommandLedgerError::Corrupt)?;
+    next_response_fence(field)
+}
+
+// formal: core — Advance only a valid retained Int64 response fence and encode its exact command filter. | MongoDB BSON | Keep the signed revision and original typed dispatch mirror. | agent_commands::targeted_control_fences::rules::next_response_fence
+pub fn response(
+    response: &AdmittedAgentCommand,
+    row: &Document,
+) -> Result<(u64, Document), ApplyError> {
+    let next = advance_response_fence(row).ok_or(CommandLedgerError::Corrupt)?;
     let revision =
         signed(response.revision, "response revision").map_err(|_| CommandLedgerError::Corrupt)?;
     let dispatch = record_bson(&response.work.dispatch).map_err(|_| CommandLedgerError::Corrupt)?;

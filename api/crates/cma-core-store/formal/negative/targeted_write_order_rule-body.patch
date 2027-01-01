@@ -1,0 +1,7 @@
+--- a/src/agent_commands/targeted_control_fences/rules.rs
++++ b/src/agent_commands/targeted_control_fences/rules.rs
+@@ -89,3 +89,3 @@
+ ) -> [ResourceFence<Agent, Parent>; 2] {
+-    [ResourceFence::Agent(agent), ResourceFence::Sandbox(parent)]
++    [ResourceFence::Sandbox(parent), ResourceFence::Agent(agent)]
+ }

@@ -1546,3 +1546,6 @@ mod agent_log_encoding;
 
 #[path = "boundary/queued_resource_fences.rs"]
 mod queued_resource_fences;
+
+#[path = "boundary/targeted_control_fences.rs"]
+mod targeted_control_fences;

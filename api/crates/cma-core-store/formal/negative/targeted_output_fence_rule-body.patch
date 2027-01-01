@@ -1,0 +1,7 @@
+--- a/src/agent_commands/targeted_control_fences/rules.rs
++++ b/src/agent_commands/targeted_control_fences/rules.rs
+@@ -47,3 +47,3 @@
+         RevisionMode::PublicCancel => minimum,
+-        RevisionMode::PairedInterrupt => presentation,
++        RevisionMode::PairedInterrupt => minimum,
+         RevisionMode::Exact => None,
