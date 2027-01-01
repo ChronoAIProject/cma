@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy_spec.rs
++++ b/src/hosted/memory_authority_policy_spec.rs
+@@ -188,3 +188,3 @@
+ pub open spec fn memory_safe_identity_rule(value: Seq<u8>, valid: bool) -> bool {
+-    valid <==> value.len() <= 64 && (value.len() == 0 || value[0] != 46u8) && memory_safe_name_rule(value, true)
++    valid ==> value.len() <= 64 && (value.len() == 0 || value[0] != 46u8) && memory_safe_name_rule(value, true)
+ }

@@ -217,3 +217,23 @@ fn memory_mutation_receipt_cache_keeps_exactly_256_completions() {
     assert!(memory_mutation_receipt_limit_exceeded(257));
     assert!(memory_mutation_receipt_limit_exceeded(usize::MAX));
 }
+
+#[test]
+fn memory_identity_guards_preserve_original_fields() {
+    use cma_sandbox_adapter::memory_authority_policy::{memory_safe_name, memory_safe_identity, memory_owner_slot, memory_status_identity};
+    for bad in [b"".as_slice(), b".", b"..", b"a/b", b"a\0", "é".as_bytes()] {
+        assert!(!memory_safe_name(bad));
+        assert!(!memory_safe_identity(bad));
+    }
+    assert!(memory_safe_name(b".hidden"));
+    assert!(!memory_safe_identity(b".hidden"));
+    assert!(memory_safe_identity(&[b'a'; 64]));
+    assert!(!memory_safe_identity(&[b'a'; 65]));
+    assert!(memory_owner_slot("agent-1", Some("agent-1")));
+    assert!(!memory_owner_slot("agent-1", Some("agent-2")));
+    assert!(!memory_owner_slot("agent-1", None));
+    assert!(memory_status_identity("s", 1, "h", "s", 1, "h"));
+    assert!(!memory_status_identity("s", 1, "h", "other", 1, "h"));
+    assert!(!memory_status_identity("s", 1, "h", "s", 2, "h"));
+    assert!(!memory_status_identity("s", 1, "h", "s", 1, "other"));
+}

@@ -232,4 +232,38 @@ pub fn check_memory_mutation_receipt_limit(count: usize) {
     assert(!full);
 }
 
+
+pub fn check_memory_safe_name(dotdot: &[u8], component: &[u8])
+    requires dotdot@.len() == 2, dotdot@[0] == 46, dotdot@[1] == 46,
+        component@.len() == 1, component@[0] == 97,
+{
+    let bad = memory_safe_name(dotdot);
+    let good = memory_safe_name(component);
+    assert(forall|i:int| 0 <= i < component@.len() ==> memory_name_byte(component@[i]));
+    assert(!bad && good); // checks memory_safe_name_rule with check_memory_safe_name in memory_authority_policy::memory_identity_guards_preserve_original_fields
+}
+
+pub fn check_memory_safe_identity(hidden: &[u8], component: &[u8])
+    requires hidden@.len() == 2, hidden@[0] == 46, hidden@[1] == 97,
+        component@.len() == 1, component@[0] == 97,
+{
+    let bad = memory_safe_identity(hidden);
+    let good = memory_safe_identity(component);
+    assert(forall|i:int| 0 <= i < component@.len() ==> memory_name_byte(component@[i]));
+    assert(!bad && good); // checks memory_safe_identity_rule with check_memory_safe_identity in memory_authority_policy::memory_identity_guards_preserve_original_fields
+}
+
+pub fn check_memory_owner_slot() {
+    let missing = memory_owner_slot("agent-1", None);
+    let different = memory_owner_slot("agent-1", Some("agent-2"));
+    let same = memory_owner_slot("agent-1", Some("agent-1"));
+    assert(!missing && !different && same); // checks memory_owner_slot_rule with check_memory_owner_slot in memory_authority_policy::memory_identity_guards_preserve_original_fields
+}
+
+pub fn check_memory_status_identity() {
+    let same = memory_status_identity("s", 1, "h", "s", 1, "h");
+    let wrong_home = memory_status_identity("s", 1, "h", "s", 1, "other");
+    let wrong_generation = memory_status_identity("s", 1, "h", "s", 2, "h");
+    assert(same && !wrong_home && !wrong_generation); // checks memory_status_identity_rule with check_memory_status_identity in memory_authority_policy::memory_identity_guards_preserve_original_fields
+}
 }

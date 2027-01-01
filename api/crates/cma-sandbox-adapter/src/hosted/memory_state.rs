@@ -11,6 +11,7 @@ use std::sync::Mutex;
 use sha2::{Digest, Sha256};
 
 use super::super::deployment::provider_request_identity;
+use cma_sandbox_adapter::memory_authority_policy::{memory_safe_name, memory_safe_identity, memory_owner_slot, memory_status_identity};
 use super::{HostedMutation, InMemoryHostedBackend, MemoryRuntime, WorkspaceRecoveryRequests};
 use crate::provider::ProviderSandboxRequest;
 use crate::wire::v4::{
@@ -267,7 +268,7 @@ pub(super) fn require_credential(runtime: &MemoryRuntime) -> crate::Result<()> {
 
 pub(super) async fn check_authority(slot: Option<&AgentSlot>) -> crate::Result<()> {
     if let Some(authority) = crate::owner_protocol::current_authority() {
-        if slot.is_none_or(|slot| authority.owner().agent_id != slot.as_str()) {
+        if !memory_owner_slot(&authority.owner().agent_id, slot.map(AgentSlot::as_str)) {
             return Err(AdapterError::AccessRevoked);
         }
         authority.check().await?;
@@ -309,17 +310,14 @@ pub(super) fn runtime_home(runtime: &MemoryRuntime) -> &str {
         .unwrap_or("/home/cma")
 }
 
+// formal: core — Validate the original relative name component. | hosted::memory_authority_policy::memory_safe_name
 pub(super) fn safe_name(value: &str) -> bool {
-    !value.is_empty()
-        && value != "."
-        && value != ".."
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+    memory_safe_name(value.as_bytes())
 }
 
+// formal: core — Validate the original identity component including its length. | hosted::memory_authority_policy::memory_safe_identity
 pub(super) fn safe_identity(value: &str) -> bool {
-    value.len() <= 64 && !value.starts_with('.') && safe_name(value)
+    memory_safe_identity(value.as_bytes())
 }
 
 pub(super) fn validate_reopen_batch(
@@ -360,11 +358,9 @@ pub(super) fn validate_reopen_batch(
     Ok(())
 }
 
+// formal: core — Validate the original 64 lowercase hexadecimal bytes. | cma_runtime_wire::runtime_ledger_maintenance::valid_sha256
 pub(super) fn valid_sha256(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    cma_runtime_wire::runtime_ledger_maintenance::valid_sha256(value)
 }
 
 pub(super) fn fingerprint(value: &impl Serialize) -> crate::Result<String> {
@@ -384,10 +380,10 @@ pub(super) fn inspect(
 ) -> crate::Result<ResponseFrame> {
     request.validate()?;
     let identity = runtime_identity(runtime)?;
-    if identity.sandbox_id != request.sandbox_id
-        || identity.generation != request.generation
-        || identity.home_identity != request.home_identity
-    {
+    if !memory_status_identity(
+        &identity.sandbox_id, identity.generation, &identity.home_identity,
+        &request.sandbox_id, request.generation, &request.home_identity,
+    ) {
         return refused(
             WireOperation::RuntimeStatus,
             "runtime_status_identity_invalid",

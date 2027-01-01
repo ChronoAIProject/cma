@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy.rs
++++ b/src/hosted/memory_authority_policy.rs
+@@ -357,3 +357,3 @@
+ pub fn memory_safe_identity(value: &[u8]) -> bool {
+-    value.len() <= 64 && !value.starts_with(b".") && memory_safe_name(value)
++    value.len() <= 64 && memory_safe_name(value)
+ }

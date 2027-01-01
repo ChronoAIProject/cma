@@ -1,0 +1,7 @@
+--- a/src/hosted/memory_authority_policy_spec.rs
++++ b/src/hosted/memory_authority_policy_spec.rs
+@@ -183,3 +183,3 @@
+ pub open spec fn memory_safe_name_rule(value: Seq<u8>, valid: bool) -> bool {
+-    valid <==> memory_name_shape(value)
++    valid ==> memory_name_shape(value)
+         && (forall|i:int| 0 <= i < value.len() ==> memory_name_byte(#[trigger] value[i]))

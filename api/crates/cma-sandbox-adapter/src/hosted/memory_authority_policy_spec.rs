@@ -168,4 +168,35 @@ pub open spec fn memory_mutation_receipt_limit_rule(count: usize, result: bool) 
     result == (256 < count)
 }
 
+
+pub open spec fn memory_name_byte(byte: u8) -> bool {
+    (48 <= byte <= 57) || (65 <= byte <= 90) || (97 <= byte <= 122)
+        || byte == 45u8 || byte == 95u8 || byte == 46u8
+}
+
+pub open spec fn memory_name_shape(value: Seq<u8>) -> bool {
+    &&& value.len() > 0
+    &&& !(value.len() == 1 && value[0] == 46u8)
+    &&& !(value.len() == 2 && value[0] == 46u8 && value[1] == 46u8)
+}
+
+pub open spec fn memory_safe_name_rule(value: Seq<u8>, valid: bool) -> bool {
+    valid <==> memory_name_shape(value)
+        && (forall|i:int| 0 <= i < value.len() ==> memory_name_byte(#[trigger] value[i]))
+}
+
+pub open spec fn memory_safe_identity_rule(value: Seq<u8>, valid: bool) -> bool {
+    valid <==> value.len() <= 64 && (value.len() == 0 || value[0] != 46u8) && memory_safe_name_rule(value, true)
+}
+
+pub open spec fn memory_owner_slot_rule(owner: &str, slot: Option<&str>, valid: bool) -> bool {
+    valid <==> (slot is Some && slot->0@ == owner@)
+}
+
+pub open spec fn memory_status_identity_rule(
+    sandbox: &str, generation: u64, home: &str,
+    requested_sandbox: &str, requested_generation: u64, requested_home: &str, valid: bool,
+) -> bool {
+    valid <==> (sandbox@ == requested_sandbox@ && generation == requested_generation && home@ == requested_home@)
+}
 }

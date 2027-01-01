@@ -1,0 +1,8 @@
+--- a/src/hosted/memory_authority_policy.rs
++++ b/src/hosted/memory_authority_policy.rs
+@@ -375,3 +375,3 @@
+ ) -> bool {
+-    sandbox == requested_sandbox && generation == requested_generation && home == requested_home
+-}
++    sandbox == requested_sandbox && generation == requested_generation
++}

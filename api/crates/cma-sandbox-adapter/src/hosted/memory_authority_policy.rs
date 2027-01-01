@@ -328,3 +328,50 @@ pub fn memory_workspace_descendant_access(action: &str, completion: Option<bool>
 pub fn memory_mutation_receipt_limit_exceeded(count: usize) -> bool {
     count > 256
 }
+
+/// Names are nonempty ASCII components, excluding the two relative directory names.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures memory_safe_name_rule(value@, valid)))]
+pub fn memory_safe_name(value: &[u8]) -> bool {
+    if value.is_empty() || (value.len() == 1 && value[0] == b'.')
+        || (value.len() == 2 && value[0] == b'.' && value[1] == b'.') {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= value.len(), memory_name_shape(value@),
+            forall|i:int| 0 <= i < index ==> memory_name_byte(#[trigger] value@[i]),
+        decreases value.len() - index,
+    ))]
+    while index < value.len() {
+        let byte = value[index];
+        if !(byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+/// Identity components additionally have a 64-byte limit and no leading dot.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures memory_safe_identity_rule(value@, valid)))]
+pub fn memory_safe_identity(value: &[u8]) -> bool {
+    value.len() <= 64 && !value.starts_with(b".") && memory_safe_name(value)
+}
+
+/// The current owner, when present, must refer to the exact requested Agent slot.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures memory_owner_slot_rule(owner, slot, valid)))]
+pub fn memory_owner_slot(owner: &str, slot: Option<&str>) -> bool {
+    match slot {
+        Some(slot) => owner == slot,
+        None => false,
+    }
+}
+
+/// Inspect only the original sandbox, generation and Home identity requested by the caller.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures memory_status_identity_rule(sandbox, generation, home, requested_sandbox, requested_generation, requested_home, valid)))]
+pub fn memory_status_identity(
+    sandbox: &str, generation: u64, home: &str,
+    requested_sandbox: &str, requested_generation: u64, requested_home: &str,
+) -> bool {
+    sandbox == requested_sandbox && generation == requested_generation && home == requested_home
+}
