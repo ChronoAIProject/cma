@@ -168,3 +168,20 @@ pub fn managed_goal_receipt_matches(fields: Option<usize>, version: bool, report
 pub fn managed_goal_stable(receipt: bool, status: Option<bool>) -> bool {
     receipt && status == Some(true)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContextToolAuthority {
+    Access,
+    Provider,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures context_tool_authority_rule(access, provider, installed, selected)))]
+pub fn context_tool_authority(access: bool, provider: bool, installed: Option<ContextToolAuthority>) -> Option<ContextToolAuthority> {
+    use ContextToolAuthority::*;
+    match (access, provider, installed) {
+        (true, false, None | Some(Access)) => Some(Access),
+        (false, true, None | Some(Provider)) => Some(Provider),
+        _ => None,
+    }
+}

@@ -82,4 +82,14 @@ pub open spec fn managed_goal_stable_rule(receipt: bool, status: Option<bool>, a
     accepted <==> receipt && status == Some(true)
 }
 
+pub open spec fn context_tool_authority_rule(access: bool, provider: bool, installed: Option<ContextToolAuthority>, selected: Option<ContextToolAuthority>) -> bool {
+    let access_ok = access && !provider && (installed is None || installed == Some(ContextToolAuthority::Access));
+    let provider_ok = provider && !access && (installed is None || installed == Some(ContextToolAuthority::Provider));
+    match selected {
+        Some(ContextToolAuthority::Access) => access_ok,
+        Some(ContextToolAuthority::Provider) => provider_ok,
+        None => !access_ok && !provider_ok,
+    }
+}
+
 }

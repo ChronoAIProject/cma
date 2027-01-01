@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context_policy_spec.rs
++++ b/src/hosted/managed_context_policy_spec.rs
+@@ -90,3 +90,3 @@
+         Some(ContextToolAuthority::Provider) => provider_ok,
+-        None => !access_ok && !provider_ok,
++        None => true,
+     }

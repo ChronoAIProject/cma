@@ -100,3 +100,20 @@ fn goal_probe_requires_exact_response_and_unchanged_runtime() {
         }
     }
 }
+
+#[test]
+fn tool_authority_requires_the_unique_matching_source() {
+    use ContextToolAuthority::*;
+    for access in [false,true] {
+        for provider in [false,true] {
+            for installed in [None,Some(Access),Some(Provider)] {
+                let expected = match (access,provider,installed) {
+                    (true,false,None|Some(Access)) => Some(Access),
+                    (false,true,None|Some(Provider)) => Some(Provider),
+                    _ => None,
+                };
+                assert_eq!(context_tool_authority(access,provider,installed),expected);
+            }
+        }
+    }
+}

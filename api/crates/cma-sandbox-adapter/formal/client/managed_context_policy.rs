@@ -126,4 +126,19 @@ pub fn goal_stable(receipt: bool, status: Option<bool>) {
     assert(actual == (receipt && status == Some(true)) && accepted && !missing && !moved && !invalid); // checks managed_goal_stable_rule with managed_context_policy::goal_stable in managed_context_policy::goal_probe_requires_exact_response_and_unchanged_runtime
 }
 
+pub fn tool_authority(access: bool, provider: bool, installed: Option<ContextToolAuthority>) {
+    use ContextToolAuthority::*;
+    let actual = context_tool_authority(access, provider, installed);
+    let access_new = context_tool_authority(true,false,None);
+    let provider_new = context_tool_authority(false,true,None);
+    let access_existing = context_tool_authority(true,false,Some(Access));
+    let provider_existing = context_tool_authority(false,true,Some(Provider));
+    let foreign = context_tool_authority(true,false,Some(Provider));
+    let ambiguous = context_tool_authority(true,true,None);
+    let missing = context_tool_authority(false,false,None);
+    let ghost expected = if access && !provider && (installed is None || installed == Some(Access)) { Some(Access) }
+        else if provider && !access && (installed is None || installed == Some(Provider)) { Some(Provider) } else { None };
+    assert(actual == expected && access_new == Some(Access) && provider_new == Some(Provider) && access_existing == Some(Access) && provider_existing == Some(Provider) && foreign is None && ambiguous is None && missing is None); // checks context_tool_authority_rule with managed_context_policy::tool_authority in managed_context_policy::tool_authority_requires_the_unique_matching_source
+}
+
 }

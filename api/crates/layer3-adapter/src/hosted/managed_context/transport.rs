@@ -1,4 +1,5 @@
 use super::*;
+use cma_sandbox_adapter::hosted_managed_context_policy::{context_tool_authority, ContextToolAuthority};
 use crate::hosted::{HostedAccessToolBinding, HostedProviderToolBinding};
 
 #[derive(Clone)]
@@ -14,6 +15,14 @@ pub(in crate::hosted) enum ToolTransport {
 mod ingress_tests;
 
 impl ToolTransport {
+    // formal: no decision — Project the original typed binding family.
+    pub(super) fn authority_kind(&self) -> ContextToolAuthority {
+        match self {
+            Self::Access(_) | Self::AdmittedAccess(_) => ContextToolAuthority::Access,
+            Self::Provider(_) | Self::AdmittedProvider(_) => ContextToolAuthority::Provider,
+        }
+    }
+
     fn name(&self) -> &'static str {
         match self {
             Self::Access(_) | Self::AdmittedAccess(_) => "cma_access",
@@ -125,6 +134,15 @@ impl HostedContextRefresh {
             .read()
             .expect("transport state lock")
             .clone();
+        let route = context_tool_authority(
+            self.0.access.is_some(), self.0.provider.is_some(),
+            installed.as_ref().map(ToolTransport::authority_kind),
+        );
+        if route.is_none() {
+            return Err(AdapterError::Unsupported(
+                "conversation has no unique tool transport authority".into(),
+            ));
+        }
         let result = match (&self.0.access, &self.0.provider, installed.as_ref()) {
             (Some((source, binding)), None, None) => source
                 .prepare_transport(binding, origin, session, sequence)
@@ -202,6 +220,12 @@ impl HostedContextRefresh {
             return Err(AdapterError::Unsupported(
                 "admitted context transport requires an ownership policy".into(),
             ));
+        }
+        let route = context_tool_authority(
+            self.0.access.is_some(), self.0.provider.is_some(), Some(transport.authority_kind()),
+        );
+        if route.is_none() {
+            return Err(AdapterError::Unavailable("tool confirmation source is unavailable".into()));
         }
         match (transport, &self.0.access, &self.0.provider) {
             (ToolTransport::Access(binding), Some((source, _)), None) => {

@@ -1,5 +1,6 @@
 use super::transport::ToolTransport;
 use super::*;
+use cma_sandbox_adapter::hosted_managed_context_policy::context_tool_authority;
 use crate::ingress_budget::{
     AdmissionRefusal, AdmittedError, AdmittedOperation, AllocationPlan, IngressClass,
     IngressOwnershipPolicy, OwnedWork, SharedOwned,
@@ -47,6 +48,12 @@ impl HostedContextRefresh {
             .as_ref()
             .map(|value| value.clone_admitted(policy))
             .transpose()?;
+        let route = context_tool_authority(
+            self.0.access.is_some(), self.0.provider.is_some(), installed.as_ref().map(ToolTransport::authority_kind),
+        );
+        if route.is_none() {
+            return Err(AdmittedError::Unsupported("conversation has no unique tool transport authority"));
+        }
         let result = match (&self.0.access, &self.0.provider, installed.as_ref()) {
             (Some((source, binding)), None, None) => {
                 let result = complete(
@@ -110,6 +117,12 @@ impl HostedContextRefresh {
     ) -> Result<(), AdmittedError> {
         self.require_owner(policy)?;
         let installed = transport.clone_admitted(policy)?;
+        let route = context_tool_authority(
+            self.0.access.is_some(), self.0.provider.is_some(), Some(installed.authority_kind()),
+        );
+        if route.is_none() {
+            return Err(AdmittedError::Unavailable("tool confirmation source is unavailable"));
+        }
         let operation = match (&installed, &self.0.access, &self.0.provider) {
             (ToolTransport::AdmittedAccess(binding), Some((source, _)), None) => {
                 source.confirm_transport_admitted(binding, session, sequence, policy)

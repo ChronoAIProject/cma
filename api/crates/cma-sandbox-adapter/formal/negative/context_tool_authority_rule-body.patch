@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context_policy.rs
++++ b/src/hosted/managed_context_policy.rs
+@@ -182,3 +182,3 @@
+     match (access, provider, installed) {
+-        (true, false, None | Some(Access)) => Some(Access),
++        (true, _, None | Some(Access)) => Some(Access),
+         (false, true, None | Some(Provider)) => Some(Provider),
