@@ -82,4 +82,26 @@ pub open spec fn retained_predecessor_selection_rule(
         },
     }
 }
+
+pub open spec fn retained_successor_admission_rule(
+    previous: u64, next: u64, volume_count: usize, home: Option<&str>,
+    environment_generation: Option<&str>, metadata_generation: Option<&str>,
+    expected: &str, observed: Option<&str>, plan: RetainedSuccessorPlan,
+) -> bool {
+    use RetainedSuccessorPlan::*;
+    let ready = retained_upgrade_ready_rule(previous, next, volume_count, home, environment_generation, metadata_generation, true);
+    plan == if !ready { RefuseGenerationOrHome } else {
+        match observed {
+            None => ReadFingerprint,
+            Some(observed) => if observed@ == expected@ { Render } else { RefuseFingerprint },
+        }
+    }
+}
+
+pub open spec fn retained_successor_fields_rule(
+    image_uri: &str, image_identity: &str, generation: &str, contract: &str, fields: RetainedSuccessorFields<'_>,
+) -> bool {
+    fields.image_uri == image_uri && fields.image_identity == image_identity
+        && fields.generation == generation && fields.contract == contract
+}
 }

@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_deployment_policy.rs
++++ b/src/hosted/retained_deployment_policy.rs
+@@ -181,3 +181,3 @@
+         Some(observed) if observed == expected => Render,
+-        Some(_) => RefuseFingerprint,
++        Some(_) => Render,
+     }

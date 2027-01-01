@@ -51,3 +51,16 @@ fn retained_predecessor_keeps_current_and_first_historical_match() {
     }
     assert_eq!(decide(Historical { index: 3, digest: "stored" }), Refuse);
 }
+
+#[test]
+fn retained_successor_requires_home_generation_and_exact_fingerprint() {
+    use RetainedSuccessorPlan::*;
+    let home = "a".repeat(43);
+    assert_eq!(retained_successor_admission(1, 2, 0, Some(&home), None, None, "old", Some("old")), RefuseGenerationOrHome);
+    assert_eq!(retained_successor_admission(1, 2, 1, Some(&home), Some("1"), Some("2"), "old", None), RefuseGenerationOrHome);
+    assert_eq!(retained_successor_admission(1, 2, 1, Some(&home), None, None, "old", None), ReadFingerprint);
+    assert_eq!(retained_successor_admission(1, 2, 1, Some(&home), None, None, "old", Some("new")), RefuseFingerprint);
+    assert_eq!(retained_successor_admission(1, 2, 1, Some(&home), None, None, "old", Some("old")), Render);
+    let fields = retained_successor_fields("new-image", "computed", "2", "4");
+    assert_eq!((fields.image_uri, fields.image_identity, fields.generation, fields.contract), ("new-image", "computed", "2", "4"));
+}

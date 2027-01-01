@@ -54,4 +54,21 @@ pub fn check_retained_predecessor_selection() {
     assert("other"@ != "stored"@) by (compute);
     assert(current == ReturnCurrent && denied == Refuse && middle == ContinueHistory && final_match == ReturnHistorical && final_miss == Refuse); // checks retained_predecessor_selection_rule with check_retained_predecessor_selection in retained_deployment_policy::retained_predecessor_keeps_current_and_first_historical_match
 }
+
+pub fn check_retained_successor_admission(home: &str)
+    requires cma_runtime_wire::runtime_status::home_identity_rule(home.spec_bytes()),
+{
+    use RetainedSuccessorPlan::*;
+    let stale = retained_successor_admission(1, 1, 1, Some(home), None, None, "original", Some("original"));
+    let pending = retained_successor_admission(1, 2, 1, Some(home), None, None, "original", None);
+    let foreign = retained_successor_admission(1, 2, 1, Some(home), None, None, "original", Some("foreign"));
+    let exact = retained_successor_admission(1, 2, 1, Some(home), None, None, "original", Some("original"));
+    assert("original"@ != "foreign"@) by (compute);
+    assert(stale == RefuseGenerationOrHome && pending == ReadFingerprint && foreign == RefuseFingerprint && exact == Render); // checks retained_successor_admission_rule with check_retained_successor_admission in retained_deployment_policy::retained_successor_requires_home_generation_and_exact_fingerprint
+}
+
+pub fn check_retained_successor_fields(image: &str, identity: &str, generation: &str, contract: &str) {
+    let fields = retained_successor_fields(image, identity, generation, contract);
+    assert(fields.image_uri == image && fields.image_identity == identity && fields.generation == generation && fields.contract == contract); // checks retained_successor_fields_rule with check_retained_successor_fields in retained_deployment_policy::retained_successor_requires_home_generation_and_exact_fingerprint
+}
 }

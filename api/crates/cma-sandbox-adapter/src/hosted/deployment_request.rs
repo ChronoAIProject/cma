@@ -2,7 +2,7 @@
 use crate::provider_model::ProviderSandboxRequest;
 use cma_runtime_wire::provider_finality::provider_request_digest;
 use cma_runtime_wire::runtime_versions::RUNTIME_CONTRACT_VERSION;
-use super::retained_deployment_policy::{historical_policy_order, retained_predecessor_selection, retained_upgrade_ready, RetainedPredecessorFacts, RetainedPredecessorFacts::*, RetainedPredecessorPlan::*};
+use super::retained_deployment_policy::{historical_policy_order, retained_predecessor_selection, retained_successor_admission, retained_successor_fields, RetainedPredecessorFacts, RetainedPredecessorFacts::*, RetainedPredecessorPlan::*};
 use super::deployment::{
     image_sha256, provider_request_fingerprint, provider_request_identity, validate_runtime_image,
     DeploymentError, RUNTIME_CONTRACT_METADATA, RUNTIME_GENERATION_METADATA,
@@ -70,7 +70,7 @@ pub fn retained_predecessor_for_digest(
         ))
     }
 
-// formal: open — Specify the full admitted successor with the original fingerprint refusal and each updated metadata and environment field. | hosted::retained_deployment_policy::retained_successor_admission
+// formal: core — Correlate the exact Home, successor generation and frozen fingerprint before updating the original metadata and runtime environment. | hosted::retained_deployment_policy::retained_successor_admission
 pub fn retained_startup_policy_successor(
         request: &ProviderSandboxRequest,
         image: &str,
@@ -78,42 +78,39 @@ pub fn retained_startup_policy_successor(
     ) -> Result<ProviderSandboxRequest, DeploymentError> {
         validate_runtime_image(&request.image.uri)?;
         validate_runtime_image(image)?;
+        use super::retained_deployment_policy::RetainedSuccessorPlan::*;
         let predecessor = provider_request_identity(request)?;
-        if !retained_upgrade_ready(
-            predecessor.generation, generation, request.volumes.len(),
-            request.metadata.get("cma/home-identity").map(String::as_str),
-            request.env.get(RUNTIME_GENERATION).map(String::as_str),
-            request.metadata.get(RUNTIME_GENERATION_METADATA).map(String::as_str),
-        ) {
+        let home = request.metadata.get("cma/home-identity").map(String::as_str);
+        let environment_generation = request.env.get(RUNTIME_GENERATION).map(String::as_str);
+        let metadata_generation = request.metadata.get(RUNTIME_GENERATION_METADATA).map(String::as_str);
+        let decide = |observed: Option<&str>| retained_successor_admission(
+            predecessor.generation, generation, request.volumes.len(), home,
+            environment_generation, metadata_generation, &predecessor.spec_fingerprint, observed,
+        );
+        if decide(None) == RefuseGenerationOrHome {
             return Err(DeploymentError::Rejected(
-                "retained startup policy requires an exact home and a reserved successor generation"
-                    .into(),
+                "retained startup policy requires an exact home and a reserved successor generation".into(),
             ));
         }
         let mut successor = request.clone();
         successor.metadata.remove(SPEC_FINGERPRINT_METADATA);
-        if !super::control_correlation_policy::hosted_receipt_digest_matches(&provider_request_fingerprint(&successor)?, &predecessor.spec_fingerprint) {
+        let fingerprint = provider_request_fingerprint(&successor)?;
+        if decide(Some(&fingerprint)) != Render {
             return Err(DeploymentError::Rejected(
                 "frozen retained runtime fingerprint does not match".into(),
             ));
         }
 
-        successor.image.uri = image.to_owned();
         let generation = generation.to_string();
-        successor
-            .metadata
-            .insert(RUNTIME_GENERATION_METADATA.into(), generation.clone());
-        successor
-            .metadata
-            .insert(RUNTIME_IMAGE_METADATA.into(), image_sha256(image));
-        successor.metadata.insert(
-            RUNTIME_CONTRACT_METADATA.into(),
-            RUNTIME_CONTRACT_VERSION.into(),
-        );
+        let image_identity = image_sha256(image);
+        let fields = retained_successor_fields(image, &image_identity, &generation, RUNTIME_CONTRACT_VERSION);
+        successor.image.uri = fields.image_uri.to_owned();
+        successor.metadata.insert(RUNTIME_GENERATION_METADATA.into(), fields.generation.to_owned());
+        successor.metadata.insert(RUNTIME_IMAGE_METADATA.into(), fields.image_identity.to_owned());
+        successor.metadata.insert(RUNTIME_CONTRACT_METADATA.into(), fields.contract.to_owned());
+        let contract = fields.contract;
         successor.env.insert(RUNTIME_GENERATION.into(), generation);
-        successor
-            .env
-            .insert(RUNTIME_CONTRACT.into(), RUNTIME_CONTRACT_VERSION.into());
+        successor.env.insert(RUNTIME_CONTRACT.into(), contract.to_owned());
         successor.env.remove(JOURNAL_RECOVERY);
         successor.metadata.insert(
             SPEC_FINGERPRINT_METADATA.into(),

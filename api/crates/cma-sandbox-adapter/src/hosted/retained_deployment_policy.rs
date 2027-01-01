@@ -151,3 +151,52 @@ pub fn retained_predecessor_selection(
         }
     }
 }
+
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RetainedSuccessorPlan {
+    RefuseGenerationOrHome,
+    ReadFingerprint,
+    RefuseFingerprint,
+    Render,
+}
+
+// Rule — Require the exact retained Home and strictly newer generation before
+// reading the frozen fingerprint; accept only the original fingerprint.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures retained_successor_admission_rule(
+    previous, next, volume_count, home, environment_generation, metadata_generation, expected, observed, plan,
+)))]
+pub fn retained_successor_admission(
+    previous: u64, next: u64, volume_count: usize, home: Option<&str>,
+    environment_generation: Option<&str>, metadata_generation: Option<&str>,
+    expected: &str, observed: Option<&str>,
+) -> RetainedSuccessorPlan {
+    use RetainedSuccessorPlan::*;
+    if !retained_upgrade_ready(previous, next, volume_count, home, environment_generation, metadata_generation) {
+        return RefuseGenerationOrHome;
+    }
+    match observed {
+        None => ReadFingerprint,
+        Some(observed) if observed == expected => Render,
+        Some(_) => RefuseFingerprint,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct RetainedSuccessorFields<'a> {
+    pub image_uri: &'a str,
+    pub image_identity: &'a str,
+    pub generation: &'a str,
+    pub contract: &'a str,
+}
+
+// Rule — Keep the original image, computed image identity, reserved generation
+// spelling and current contract in every changed retained field.
+#[cfg_attr(verus_keep_ghost, verus_spec(fields => ensures retained_successor_fields_rule(image_uri, image_identity, generation, contract, fields)))]
+pub fn retained_successor_fields<'a>(
+    image_uri: &'a str, image_identity: &'a str, generation: &'a str, contract: &'a str,
+) -> RetainedSuccessorFields<'a> {
+    RetainedSuccessorFields { image_uri, image_identity, generation, contract }
+}
