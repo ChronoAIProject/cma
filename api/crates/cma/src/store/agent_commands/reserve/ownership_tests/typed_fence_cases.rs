@@ -1,5 +1,6 @@
 //! Independent fault variants must all execute after an earlier failure.
 use super::*;
+use cma_core_store::agent_command_worker_store::AgentCommandWorkerStore;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires disposable failpoint Mongo"]

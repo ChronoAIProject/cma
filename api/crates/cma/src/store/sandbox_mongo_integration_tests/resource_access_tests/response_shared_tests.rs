@@ -1,5 +1,6 @@
 //! Paired complete authenticated routes, including relay and read custody.
 use super::*;
+use cma_core_store::agent_command_worker_store::AgentCommandWorkerStore;
 use serde_json::Value;
 #[path = "response_shared_auth_errors.rs"]
 mod auth_errors;
