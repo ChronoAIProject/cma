@@ -225,6 +225,7 @@ pub fn retirement_receiver_identity<'a>(
 pub trait RuntimeRetirement<F: SandboxAdapterTypes>: Send + Sync {
     /// Observe a valid challenge or three consecutive failures on an unchanged owned Pod.
     /// This probe grants no authority to confirm or renew a runtime lease.
+    // formal: no decision — Return the original inconclusive receiver observation.
     async fn probe_retirement_receiver(
         &self,
         _request: &RuntimeAdoptionRequest<F>,
@@ -261,5 +262,6 @@ pub trait RuntimeRetirement<F: SandboxAdapterTypes>: Send + Sync {
 
     /// Evict idle local transport sessions (for example pooled Kubernetes exec streams)
     /// for `handle` without deleting the remote runtime or mutating its binding state.
+    // formal: no decision — Complete the original no-op without a transport call.
     async fn release_idle_transport(&self, _handle: &RuntimeHandle) {}
 }

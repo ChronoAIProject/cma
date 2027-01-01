@@ -34,6 +34,7 @@ pub(super) async fn inspect<F: SandboxAdapterTypes, A: SandboxAdapter<F> + ?Size
 }
 
 /// Wait for independent read admission, then inspect through the adapter.
+// formal: blocked — Wait for the exact inspection release before reading the provider. | Tokio watch admission and provider inspection | Propagate a dropped release before making any provider call. | adapter_defaults::inspection_refuses_before_consulting_status
 pub(super) async fn inspect_after<F: SandboxAdapterTypes, A: SandboxAdapter<F> + ?Sized>(
     adapter: &A,
     request: &RuntimeAdoptionRequest<F>,

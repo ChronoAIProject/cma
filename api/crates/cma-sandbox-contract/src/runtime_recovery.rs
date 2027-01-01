@@ -80,6 +80,7 @@ impl From<RuntimeRecoveryInspectionError> for AdapterError {
 pub trait RuntimeRecovery<F: SandboxAdapterTypes>: Send + Sync {
     /// Read-only exact provider observation for one persisted runtime handle
     /// using a named provider GET without issuing any fleet inventory LIST.
+    // formal: no decision — Return the original fixed provider refusal.
     async fn observe_runtime(&self, _handle: &RuntimeHandle) -> Result<Option<RuntimeObservation>> {
         Err(AdapterError::Unsupported(
             "exact runtime observation is unavailable".into(),
@@ -89,6 +90,7 @@ pub trait RuntimeRecovery<F: SandboxAdapterTypes>: Send + Sync {
     /// Read-only proof for reopening already restored, idle conversations.
     /// Requires complete settled history and no Agent/unowned process. This
     /// grants no authority to stop a process or suspend the retained runtime.
+    // formal: no decision — Return the original fixed provider refusal.
     async fn inspect_idle_reopen(
         &self,
         _request: &RuntimeRecoveryInspectionRequest<RuntimeHandle, RuntimeStatusRequest>,
@@ -100,6 +102,7 @@ pub trait RuntimeRecovery<F: SandboxAdapterTypes>: Send + Sync {
 
     /// Read-only provider proof for the complete, empty-Agent case. Callers must
     /// establish that scope transactionally; this method grants no mutation authority.
+    // formal: no decision — Return the original successful absence.
     async fn inspect_nonexecuting_recovery(
         &self,
         _request: &RuntimeAdoptionRequest<F>,
@@ -109,6 +112,7 @@ pub trait RuntimeRecovery<F: SandboxAdapterTypes>: Send + Sync {
 
     /// Refresh stopped-container evidence while retaining the admitted immutable
     /// runtime/request/home source, then verify that exact fresh observation.
+    // formal: no decision — Return the original fixed provider refusal.
     async fn verify_nonexecuting_recovery(
         &self,
         _request: &NonexecutingRecoveryVerification<RuntimeAdoptionRequest<F>>,
@@ -121,6 +125,7 @@ pub trait RuntimeRecovery<F: SandboxAdapterTypes>: Send + Sync {
     /// Final provider observation and suspension CAS under the same source proof.
     /// The caller must already have committed the empty-Agent quiescence receipt
     /// and a Suspend permit for the exact controller resource version.
+    // formal: no decision — Return the original fixed provider refusal.
     async fn suspend_nonexecuting_recovery(
         &self,
         _request: &NonexecutingRecoveryVerification<RuntimeAdoptionRequest<F>>,
