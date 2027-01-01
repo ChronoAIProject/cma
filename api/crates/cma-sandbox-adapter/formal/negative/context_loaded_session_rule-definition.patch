@@ -1,0 +1,7 @@
+--- a/src/hosted/context_goal_policy_spec.rs
++++ b/src/hosted/context_goal_policy_spec.rs
+@@ -65,3 +65,3 @@
+ pub open spec fn context_loaded_session_rule(expected: &str, reported: Option<&str>, exact: bool) -> bool {
+-    exact <==> match reported { None => true, Some(session) => session@ == expected@ }
++    exact <==> true
+ }

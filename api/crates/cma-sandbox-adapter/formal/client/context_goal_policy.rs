@@ -88,4 +88,31 @@ pub fn check_context_refresh_admitted(busy: bool, safe: Option<bool>) {
     assert(actual == (!busy && safe != Some(false)) && unknown && !unsafe_goal && !occupied && ready); // checks context_refresh_admitted_rule with context_goal_policy::check_context_refresh_admitted in context_goal_policy::refresh_keeps_absent_and_unsafe_goal_distinct
 }
 
+pub fn refresh_identity(cwd: &[u8], model_bytes: usize) {
+    let actual = context_refresh_identity_valid(cwd, model_bytes);
+    let relative = context_refresh_identity_valid(&[b'x'],1);
+    let null = context_refresh_identity_valid(&[b'/',0],1);
+    let no_model = context_refresh_identity_valid(&[b'/'],0);
+    let root = context_refresh_identity_valid(&[b'/'],1);
+    assert(actual == (0 < cwd@.len() <= 4096 && cwd@[0] == b'/' && model_bytes > 0 && forall |i: int| 0 <= i < cwd@.len() ==> cwd@[i] != 0) && !relative && !null && !no_model && root); // checks context_refresh_identity_rule with context_goal_policy::refresh_identity in context_goal_policy::refresh_identity_has_original_path_and_model_bounds
+}
+
+pub fn remote_probe(service: bool, goal_absent: Option<bool>) {
+    let actual = context_remote_probe_allowed(service, goal_absent);
+    let none = context_remote_probe_allowed(true,None);
+    let observed = context_remote_probe_allowed(true,Some(false));
+    let unobserved = context_remote_probe_allowed(true,Some(true));
+    let no_service = context_remote_probe_allowed(false,Some(true));
+    assert(actual == (service && goal_absent == Some(true)) && !none && !observed && unobserved && !no_service); // checks context_remote_probe_rule with context_goal_policy::remote_probe in context_goal_policy::refresh_probe_and_loaded_identity_preserve_original_optional_fields
+}
+
+pub fn loaded_session(expected: &str, reported: Option<&str>) {
+    let actual = context_loaded_session_matches(expected, reported);
+    let absent = context_loaded_session_matches("s",None);
+    let exact = context_loaded_session_matches("s",Some("s"));
+    proof { reveal_strlit("s"); reveal_strlit("other"); assert("s"@.len() == 1); assert("other"@.len() == 5); }
+    let other = context_loaded_session_matches("s",Some("other"));
+    assert(actual == (match reported { None => true, Some(session) => session@ == expected@ }) && absent && exact && !other); // checks context_loaded_session_rule with context_goal_policy::loaded_session in context_goal_policy::refresh_probe_and_loaded_identity_preserve_original_optional_fields
+}
+
 }

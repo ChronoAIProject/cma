@@ -4,8 +4,9 @@ use std::sync::atomic::Ordering;
 
 use super::acp::{Bridge, CALL_DEADLINE};
 use cma_sandbox_adapter::hosted_context_goal_policy::{
-    context_busy_observations, context_local_ready, context_pending_prompt, context_readiness,
-    context_receipt_allowed, context_refresh_admitted, ContextReadiness,
+    context_busy_observations, context_loaded_session_matches, context_local_ready, context_pending_prompt,
+    context_readiness, context_receipt_allowed, context_refresh_admitted, context_refresh_identity_valid,
+    context_remote_probe_allowed, ContextReadiness,
 };
 use crate::{AdapterError, PermissionLevel, ReasoningEffort};
 
@@ -67,7 +68,7 @@ impl Bridge {
 
     /// Inspect only this attachment's local state. Receipt issuance and all
     /// runtime IO remain behind the caller's fresh admission checks.
-    // formal: blocked — Read the locally retained readiness for the active session. | Tokio lock and current session read | Use the checked busy and exact observed safe-goal decision before returning the session. | hosted::acp::tests::context_refresh_tests::managed_context_busy_checks_every_pending_prompt
+    // formal: blocked — Read the locally retained readiness for the active session. | Tokio lock and current session read | Only forward the optional goal observation to the checked busy and exact safe-goal decision before returning the session; the goal read is deliberately skipped when busy. | hosted::acp::tests::context_refresh_tests::managed_context_busy_checks_every_pending_prompt
     pub(super) async fn context_readiness_session(&self) -> Option<String> {
         self.context_refresh.as_ref()?;
         let session = self.session().await.ok()?;
@@ -209,6 +210,7 @@ impl Bridge {
         Ok(())
     }
 
+    // formal: blocked — Refresh the original idle conversation only with its exact context identity. | Tokio locks, Serde JSON, existing provider context and ACP transport | Forward optional goal observations to the two checked busy gates without reading the goal while busy; use the checked path, model, optional probe and loaded-session decisions. | hosted::acp::tests::context_refresh_tests::managed_context_null_goal_loads_exact_thread_and_settings_after_file_ack
     async fn refresh_context_with<M: mode::Mode>(
         &self,
         request: RefreshRequest<'_>,
@@ -242,13 +244,15 @@ impl Bridge {
             AdapterError::Unsupported(text("runtime has no retained context writer"))
         })?;
         let cwd = working_directory.unwrap_or_else(|| binding.cwd());
-        if !cwd.starts_with('/') || cwd.len() > 4096 || cwd.contains('\0') || model.is_empty() {
+        if !context_refresh_identity_valid(cwd.as_bytes(), model.len()) {
             return Err(
                 AdapterError::Unsupported(text("retained context identity is invalid")).into(),
             );
         }
         let transport = mode.prepare(binding, &request).await?;
-        if service_origin.is_some() && self.context_goal.lock().await.is_none() {
+        let service = service_origin.is_some();
+        let goal_absent = if service { Some(self.context_goal.lock().await.is_none()) } else { None };
+        if context_remote_probe_allowed(service, goal_absent) {
             mode.goal_absent(binding, session).await?;
         }
         let tools = binding.tools_frame_for_transport(transport.as_ref(), self.ingress.as_ref())?;
@@ -284,11 +288,9 @@ impl Bridge {
                     mcp_servers: &tools,
                 })
                 .await?;
-            if loaded
-                .get("sessionId")
-                .and_then(serde_json::Value::as_str)
-                .is_some_and(|id| id != session)
-            {
+            if !context_loaded_session_matches(
+                session, loaded.get("sessionId").and_then(serde_json::Value::as_str)
+            ) {
                 return Err(AdapterError::Rejected(text(
                     "managed refresh loaded another conversation",
                 ))

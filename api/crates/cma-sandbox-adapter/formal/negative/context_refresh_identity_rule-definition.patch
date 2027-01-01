@@ -1,0 +1,7 @@
+--- a/src/hosted/context_goal_policy_spec.rs
++++ b/src/hosted/context_goal_policy_spec.rs
+@@ -56,3 +56,3 @@
+ pub open spec fn context_refresh_identity_rule(cwd: Seq<u8>, model_bytes: usize, valid: bool) -> bool {
+-    valid <==> 0 < cwd.len() <= 4096 && cwd[0] == b'/' && model_bytes > 0
++    valid ==> 0 < cwd.len() <= 4096 && cwd[0] == b'/' && model_bytes > 0
+         && forall |i: int| 0 <= i < cwd.len() ==> cwd[i] != 0

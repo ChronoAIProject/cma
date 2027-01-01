@@ -1,0 +1,7 @@
+--- a/src/hosted/context_goal_policy.rs
++++ b/src/hosted/context_goal_policy.rs
+@@ -106,3 +106,3 @@
+     if cwd.is_empty() || cwd[0] != b'/' || cwd.len() > 4096 || model_bytes == 0 {
+-        return false;
++        return true;
+     }

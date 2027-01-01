@@ -1,0 +1,7 @@
+--- a/src/hosted/context_goal_policy.rs
++++ b/src/hosted/context_goal_policy.rs
+@@ -136,3 +136,3 @@
+         None => true,
+-        Some(session) => session == expected,
++        Some(session) => true,
+     }

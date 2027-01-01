@@ -100,3 +100,40 @@ pub fn context_local_ready(busy: bool, safe: Option<bool>) -> bool {
 pub fn context_refresh_admitted(busy: bool, safe: Option<bool>) -> bool {
     !busy && !matches!(safe, Some(false))
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures context_refresh_identity_rule(cwd@, model_bytes, valid)))]
+pub fn context_refresh_identity_valid(cwd: &[u8], model_bytes: usize) -> bool {
+    if cwd.is_empty() || cwd[0] != b'/' || cwd.len() > 4096 || model_bytes == 0 {
+        return false;
+    }
+    let mut index = 0usize;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= cwd@.len(), 0 < cwd@.len() <= 4096, cwd@[0] == b'/', model_bytes > 0,
+            forall |i: int| 0 <= i < index ==> cwd@[i] != 0,
+        decreases cwd@.len() - index,
+    ))]
+    while index < cwd.len() {
+        if cwd[index] == 0 {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(exists |i: int| 0 <= i < cwd@.len() && cwd@[i] == 0);
+            }
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures context_remote_probe_rule(service, goal_absent, allowed)))]
+pub fn context_remote_probe_allowed(service: bool, goal_absent: Option<bool>) -> bool {
+    service && matches!(goal_absent, Some(true))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(exact => ensures context_loaded_session_rule(expected, reported, exact)))]
+pub fn context_loaded_session_matches(expected: &str, reported: Option<&str>) -> bool {
+    match reported {
+        None => true,
+        Some(session) => session == expected,
+    }
+}

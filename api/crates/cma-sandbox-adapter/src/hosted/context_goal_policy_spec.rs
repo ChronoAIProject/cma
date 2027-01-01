@@ -53,4 +53,17 @@ pub open spec fn context_refresh_admitted_rule(busy: bool, safe: Option<bool>, a
     allowed <==> !busy && safe != Some(false)
 }
 
+pub open spec fn context_refresh_identity_rule(cwd: Seq<u8>, model_bytes: usize, valid: bool) -> bool {
+    valid <==> 0 < cwd.len() <= 4096 && cwd[0] == b'/' && model_bytes > 0
+        && forall |i: int| 0 <= i < cwd.len() ==> cwd[i] != 0
+}
+
+pub open spec fn context_remote_probe_rule(service: bool, goal_absent: Option<bool>, allowed: bool) -> bool {
+    allowed <==> service && goal_absent == Some(true)
+}
+
+pub open spec fn context_loaded_session_rule(expected: &str, reported: Option<&str>, exact: bool) -> bool {
+    exact <==> match reported { None => true, Some(session) => session@ == expected@ }
+}
+
 }

@@ -78,7 +78,7 @@ pub fn guidance_size(guidance: usize, owner: usize) {
     let excess = managed_guidance_size(16384, 16383);
     let empty = managed_guidance_size(16384, 0);
     let overflow = managed_guidance_size(usize::MAX, 1);
-    let ghost total = guidance as int + owner as int + if owner == 0 { 0 } else { 2 };
+    let ghost total = guidance as int + owner as int + if owner == 0 { 0int } else { 2int };
     assert((match actual { Some(bytes) => total <= 32768 && bytes == total, None => total > 32768 }) && exact == Some(32768) && excess == None && empty == Some(16384) && overflow == None); // checks managed_guidance_size_rule with managed_context_policy::guidance_size in managed_context_policy::guidance_size_preserves_separator_and_exact_limit
 }
 

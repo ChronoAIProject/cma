@@ -42,7 +42,7 @@ pub open spec fn managed_guidance_history_rule(count: usize, rows: Seq<&[u8]>, a
 }
 
 pub open spec fn managed_guidance_size_rule(guidance: usize, owner: usize, result: Option<usize>) -> bool {
-    let total = guidance as int + owner as int + if owner == 0 { 0 } else { 2 };
+    let total = guidance as int + owner as int + if owner == 0 { 0int } else { 2int };
     match result {
         Some(bytes) => total <= 32 * 1024 && bytes == total,
         None => total > 32 * 1024,

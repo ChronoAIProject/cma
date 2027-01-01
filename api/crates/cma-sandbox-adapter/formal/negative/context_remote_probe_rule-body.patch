@@ -1,0 +1,7 @@
+--- a/src/hosted/context_goal_policy.rs
++++ b/src/hosted/context_goal_policy.rs
+@@ -129,3 +129,3 @@
+ pub fn context_remote_probe_allowed(service: bool, goal_absent: Option<bool>) -> bool {
+-    service && matches!(goal_absent, Some(true))
++    matches!(goal_absent, Some(true))
+ }

@@ -109,6 +109,34 @@ fn refresh_keeps_absent_and_unsafe_goal_distinct() {
 }
 
 #[test]
+fn refresh_identity_has_original_path_and_model_bounds() {
+    use cma_sandbox_adapter::hosted_context_goal_policy::context_refresh_identity_valid;
+    assert!(context_refresh_identity_valid(b"/", 1));
+    assert!(!context_refresh_identity_valid(b"relative", 1));
+    assert!(!context_refresh_identity_valid(b"/late\0", 1));
+    assert!(!context_refresh_identity_valid(b"/", 0));
+    let mut boundary = vec![b'x'; 4096];
+    boundary[0] = b'/';
+    assert!(context_refresh_identity_valid(&boundary, 1));
+    boundary.push(b'x');
+    assert!(!context_refresh_identity_valid(&boundary, 1));
+}
+
+#[test]
+fn refresh_probe_and_loaded_identity_preserve_original_optional_fields() {
+    use cma_sandbox_adapter::hosted_context_goal_policy::{context_loaded_session_matches, context_remote_probe_allowed};
+    for service in [true, false] {
+        for absent in [None, Some(true), Some(false)] {
+            assert_eq!(context_remote_probe_allowed(service, absent), service && absent == Some(true));
+        }
+    }
+    assert!(context_loaded_session_matches("s", None));
+    assert!(context_loaded_session_matches("s", Some("s")));
+    assert!(!context_loaded_session_matches("s", Some("S")));
+    assert!(!context_loaded_session_matches("s", Some("")));
+}
+
+#[test]
 fn actual_goal_owner_keeps_original_frame_and_sticky_veto() {
     use cma_sandbox_adapter::hosted_context_goal::{ContextGoalFrame, Observation};
     use serde_json::{json, Value};

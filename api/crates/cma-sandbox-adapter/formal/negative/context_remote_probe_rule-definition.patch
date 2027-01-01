@@ -1,0 +1,7 @@
+--- a/src/hosted/context_goal_policy_spec.rs
++++ b/src/hosted/context_goal_policy_spec.rs
+@@ -61,3 +61,3 @@
+ pub open spec fn context_remote_probe_rule(service: bool, goal_absent: Option<bool>, allowed: bool) -> bool {
+-    allowed <==> service && goal_absent == Some(true)
++    allowed <==> goal_absent == Some(true)
+ }
