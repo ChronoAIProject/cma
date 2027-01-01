@@ -66,24 +66,38 @@ test('LOCAL Agents inventory withdraws prior rows when the same account loses a 
   });
 
   try {
-    await Promise.all([page.waitForResponse(inventoryRoute), page.goto('/agents')]);
     const inventory = page.getByRole('region', { name: 'Personal tasks', exact: true });
     const refresh = inventory.getByRole('button', { name: 'Refresh', exact: true });
-    await refresh.waitFor({ state: 'visible' });
     const retiring = inventory.getByRole('link', { name: 'Retiring resource' });
-    await expect(retiring).toBeVisible();
-    holdOld = true;
-    await refresh.click();
-    await oldStarted;
-    await emulateHidden(page, true);
-    reduced = true;
-    await emulateHidden(page, false);
-    await newStarted;
-    await expect(retiring).toHaveCount(0);
-    releaseOld?.();
-    releaseNew?.();
-    await expect(inventory.getByRole('link', { name: 'Current resource' })).toBeVisible();
-    await expect(retiring).toHaveCount(0);
+    await test.step('Read the initial Agent inventory', async () => {
+      // The lazy inventory route loads after navigation. Wait for its first read
+      // before testing the rendered row.
+      const initial = page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === '/api/v1/agents/provenance' && response.ok(),
+      );
+      await Promise.all([initial, page.goto('/agents')]);
+      await refresh.waitFor({ state: 'visible' });
+      await expect(retiring).toBeVisible();
+    });
+    await test.step('Hold a refresh from the original session', async () => {
+      holdOld = true;
+      await refresh.click();
+      await oldStarted;
+    });
+    await test.step('Withdraw the old row while the new inventory is pending', async () => {
+      await emulateHidden(page, true);
+      reduced = true;
+      await emulateHidden(page, false);
+      await newStarted;
+      await expect(retiring).toHaveCount(0);
+    });
+    await test.step('Show the new inventory without restoring the old row', async () => {
+      releaseOld?.();
+      releaseNew?.();
+      await expect(inventory.getByRole('link', { name: 'Current resource' })).toBeVisible();
+      await expect(retiring).toHaveCount(0);
+    });
     expect(boundary.unexpected).toEqual([]);
     expect(boundary.errors).toEqual([]);
   } finally {

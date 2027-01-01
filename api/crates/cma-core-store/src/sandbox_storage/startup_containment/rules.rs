@@ -19,3 +19,9 @@ pub enum ReservationFailure<'a, E> {
 pub fn reservation_held<E>(containment: bool, failure: ReservationFailure<'_, E>) -> bool {
     containment && matches!(failure, ReservationFailure::Corrupt(_))
 }
+
+/// Rule — The legacy warm row stays live through preparation, installation, readiness and retirement.
+#[cfg_attr(verus_keep_ghost, verus_spec(states => ensures legacy_warm_states_rule(states)))]
+pub fn legacy_warm_states() -> [&'static str; 4] {
+    ["preparing", "installing", "ready", "retiring"]
+}

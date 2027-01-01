@@ -20,8 +20,9 @@ use crate::legacy_finalization::validate_document;
 pub mod rules;
 use rules::{
     admitted_profile_agrees, new_row, origin_key_admitted, replacement_row_allowed, row_route,
-    sandbox_identity_matches, sandbox_progress_matches, sandbox_row_agrees, work_hint_matches,
-    NewRow, NewRowRefusal, RowRoute, SandboxIdentity, SandboxProgress, TextColumn,
+    sandbox_identity_matches, sandbox_progress_matches, sandbox_row_agrees, sandbox_work_columns,
+    work_hint_matches, NewRow, NewRowRefusal, RowRoute, SandboxIdentity, SandboxProgress,
+    TextColumn,
 };
 
 /// The ordinary-work envelope and the detached Home check. Their owners are not in Core Store yet.
@@ -205,7 +206,7 @@ pub fn admitted_sandbox_document(
     raw_sandbox_document(sandbox, last_seq, name, fingerprint, schema)
 }
 
-// formal: no decision — Encode a valid Sandbox beside its columns.
+// formal: core — Encode a valid Sandbox and index the exact ordinary-work lease, if present. | BSON Document and Sandbox aggregate | Render the work flag and lease time from the same checked result. | sandbox_storage::sandbox_records::rules::sandbox_work_columns
 fn raw_sandbox_document(
     sandbox: &Sandbox,
     last_seq: u64,
@@ -217,7 +218,8 @@ fn raw_sandbox_document(
         SandboxStoreError::Corrupt(format!("sandbox aggregate is invalid: {error}"))
     })?;
     let (origin_type, origin_launch_id, origin_operation_id) = sandbox_origin_fields(sandbox)?;
-    let lease_expires_at = sandbox.work.lease.as_ref().map(|lease| &lease.expires_at);
+    let lease = sandbox.work.lease.as_ref().map(|lease| &lease.expires_at);
+    let (work_pending, lease_expires_at) = sandbox_work_columns(lease);
     let mut document = doc! {
         "_id": sandbox.id.as_str(),
         "document_schema_version": (schema.version)(sandbox),
@@ -237,7 +239,7 @@ fn raw_sandbox_document(
         "purge_after": nullable(sandbox.purge_after.as_ref()),
         // Numbered operations are discovered by status and op_lease. Keep the
         // ordinary-work index entry for an existing ordinary claim.
-        "work_pending": sandbox.work.lease.is_some(),
+        "work_pending": work_pending,
         "work_ready_at": &sandbox.work.ready_at,
         "work_lease_expires_at": nullable(lease_expires_at),
         "revision": signed(sandbox.revision, "sandbox revision")
@@ -358,7 +360,7 @@ fn validate_sandbox_record(
     Ok(sandbox)
 }
 
-// formal: no decision — Read one column with its exact stored type.
+// formal: blocked — Read the stored text column. | BSON value | The driver distinguishes missing, null, text and every other type. | sandbox_records::sandbox_text_columns_distinguish_missing_null_text_and_other
 fn text_column<'a>(document: &'a Document, field: &str) -> TextColumn<'a> {
     match document.get(field) {
         None => TextColumn::Missing,

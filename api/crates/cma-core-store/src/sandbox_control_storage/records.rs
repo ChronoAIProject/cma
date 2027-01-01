@@ -69,7 +69,7 @@ pub fn read(value: &Document) -> Result<SandboxControlRecord, SandboxControlErro
     )
 }
 
-// formal: no decision — Project the existing indexed BSON string, signed long or boolean tag.
+// formal: blocked — Project an indexed BSON string, signed long or boolean. | BSON value | The driver type supplies the tag. Missing and other values are unusable. | control_records::control_document_keeps_the_validated_record_and_its_indexed_copies
 fn index_value(value: Option<&Bson>) -> IndexValue<'_> {
     match value {
         Some(Bson::String(text)) => IndexValue::Text(text),

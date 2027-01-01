@@ -115,7 +115,7 @@ where
     }))
 }
 
-// formal: no decision — Stream the optional caller projection and original sorted MongoDB rows through the caller decoder.
+// formal: blocked — Stream the caller’s sorted children and optional projection. | MongoDB session cursor | The driver supplies each row in order. The first cursor or decoder error ends the read. | snapshot_sandbox_read::children_keep_the_session_projection_and_first_refusal
 pub async fn read_children<T, E>(
     collection: &Collection<Document>,
     filter: Document,

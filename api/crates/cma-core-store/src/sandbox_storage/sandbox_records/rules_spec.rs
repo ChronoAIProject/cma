@@ -53,6 +53,11 @@ pub open spec fn work_hint_rule(stored: Option<bool>, claimed: bool, matches: bo
     matches == (stored is Some && (claimed ==> stored->0))
 }
 
+pub open spec fn sandbox_work_columns_rule<T>(lease_expiry: Option<T>, columns: (bool, Option<T>)) -> bool {
+    &&& (columns.0 <==> lease_expiry is Some)
+    &&& columns.1 == lease_expiry
+}
+
 pub open spec fn control_character(scalar: char) -> bool {
     (scalar as u32) < 32 || 127 <= (scalar as u32) < 160
 }

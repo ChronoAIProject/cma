@@ -61,6 +61,12 @@ pub fn check_work_hint() {
     assert(claimed && old && idle && !lost && !missing); // checks work_hint_rule with sandbox_records_client::check_work_hint in sandbox_records::a_claimed_sandbox_needs_its_work_hint
 }
 
+pub fn check_sandbox_work_columns(at: &str) {
+    let vacant = sandbox_work_columns::<&str>(None);
+    let claimed = sandbox_work_columns(Some(at));
+    assert(!vacant.0 && vacant.1 is None && claimed.0 && claimed.1 == Some(at)); // checks sandbox_work_columns_rule with sandbox_records_client::check_sandbox_work_columns in sandbox_records::sandbox_row_indexes_the_exact_ordinary_work_lease
+}
+
 pub fn check_origin_key(key: &str) {
     let admitted = origin_key_admitted(key);
     let ghost visible = exists |i: int| 0 <= i < key@.len() && !(#[trigger] key@[i]).is_whitespace();

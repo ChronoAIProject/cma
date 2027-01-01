@@ -110,7 +110,7 @@ impl<'s, A: Sync, P: ReadPort> LogReadIntegrity<AgentLogs<'s, A, P>> for Capture
     }
 }
 
-// formal: no decision — Read the head and its Agent and report an absent Agent as not found.
+// formal: blocked — Read the head and its Agent and report an absent Agent as not found. | MongoDB driver | A failed read keeps its own error. | agent_log_window::an_absent_agent_is_not_found_by_its_response_reader
 pub async fn read_response_head<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     agent_id: &AgentId,

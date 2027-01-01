@@ -421,7 +421,7 @@ async fn read_page<A: Sync, P: ReadPort>(
     Ok(())
 }
 
-// formal: no decision — Read one named row with its digest and encoded length.
+// formal: blocked — Read one named row with its digest and encoded length. | MongoDB driver, raw BSON and SHA-2 | The same snapshot has measured the row before, so an absent one is refused as damaged. | certified_legacy_inactivity_refuses_same_length_tail_damage
 async fn read_raw<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     agent: &Agent,
