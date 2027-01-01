@@ -1,0 +1,7 @@
+--- a/src/observation_release_rules_spec.rs
++++ b/src/observation_release_rules_spec.rs
+@@ -12,3 +12,3 @@
+             || terminal == Some(None) || terminal == Some(Some(true)),
+-        SubscriberRelease::Inspect(id) => live == Some(true) && subscriber == Some(id) && terminal is None,
++        SubscriberRelease::Inspect(id) => live == Some(true) && subscriber is Some && terminal is None,
+         SubscriberRelease::Ready => has_live_subscriber && terminal == Some(Some(false)),

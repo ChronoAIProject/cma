@@ -1,0 +1,7 @@
+--- a/src/observation_release_rules_spec.rs
++++ b/src/observation_release_rules_spec.rs
+@@ -24,3 +24,3 @@
+         Ok(agent) => observed matches Some((created, original)) && created@ == expected@ && agent == original,
+-        Err(ObservationSnapshotFailure::Missing) => observed is None,
++        Err(ObservationSnapshotFailure::Missing) => true,
+         Err(ObservationSnapshotFailure::Incarnation) =>

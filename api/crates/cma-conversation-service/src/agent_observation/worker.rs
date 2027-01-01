@@ -1,6 +1,10 @@
 use super::*;
 use crate::observation_batch_rules::{observation_batch, ObservationBatchFailure};
 use crate::observation_refresh_rules::{observation_refresh, ObservationRefresh, ObservationToken};
+use crate::observation_release_rules::{
+    observation_release_subscriber, observation_snapshot_incarnation, ObservationSnapshotFailure,
+    SubscriberRelease,
+};
 
 const RELEASE_BATCH_WINDOW: Duration = Duration::from_millis(6);
 
@@ -118,20 +122,21 @@ async fn release(service: &AgentObservationService, cohort: Vec<Fence>) {
         let result = async {
             membership?;
             let admitted = || {
-                service
-                    .registry
-                    .lock()
-                    .unwrap()
+                let registry = service.registry.lock().unwrap();
+                let lane = registry
                     .lanes
-                    .get(request.authorization.observation_agent_id().as_str())
-                    .is_some_and(|lane| {
-                        lane.authority.current()
-                            && request
-                                .authorization
-                                .observation_subscriber_id()
-                                .and_then(|id| lane.subscribers.get(&id))
-                                .is_some_and(|subscriber| !subscriber.terminal)
-                    })
+                    .get(request.authorization.observation_agent_id().as_str());
+                let live = lane.map(|lane| lane.authority.current());
+                let subscriber = request.authorization.observation_subscriber_id();
+                let (Some(lane), SubscriberRelease::Inspect(id)) = (
+                    lane,
+                    observation_release_subscriber(live, subscriber, None),
+                ) else {
+                    return false;
+                };
+                let terminal = lane.subscribers.get(&id).map(|subscriber| subscriber.terminal);
+                observation_release_subscriber(live, subscriber, Some(terminal))
+                    == SubscriberRelease::Ready
             };
             if !admitted() {
                 return Err(unavailable());
@@ -331,10 +336,17 @@ async fn periodic(service: &AgentObservationService, hint: bool) {
                         .reads
                         .validate_observation_snapshot(&authorization, snapshot)
                         .await?;
-                    let agent = snapshot.lineage.agent.as_ref().ok_or_else(unavailable)?;
-                    if agent.created_at != authority.token.created_at {
-                        return Err(AgentReadError::NotFound);
-                    }
+                    let observed = snapshot
+                        .lineage
+                        .agent
+                        .as_ref()
+                        .map(|agent| (agent.created_at.as_str(), agent));
+                    let agent =
+                        observation_snapshot_incarnation(observed, &authority.token.created_at)
+                            .map_err(|error| match error {
+                                ObservationSnapshotFailure::Missing => unavailable(),
+                                ObservationSnapshotFailure::Incarnation => AgentReadError::NotFound,
+                            })?;
                     Ok(AgentEventStreamHeader {
                         id: agent.id.clone(),
                         created_at: agent.created_at.clone(),

@@ -1,3 +1,4 @@
+mod observation_cache_client;
 use cma_conversation_domain::{
     allows_attachment_upload, attachment_upload, attachment_write_link, is_attachment_write_link,
 };

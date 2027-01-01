@@ -251,6 +251,8 @@ pub mod observation_command_rules;
 #[doc(hidden)]
 pub mod observation_refresh_rules;
 #[doc(hidden)]
+pub mod observation_release_rules;
+#[doc(hidden)]
 pub mod observation_renewal_rules;
 #[doc(hidden)]
 pub mod observation_subscription_rules;

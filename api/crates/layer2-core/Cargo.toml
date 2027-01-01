@@ -9669,6 +9669,7 @@ items = [
     "sandbox::observer_read_test_support::Source::window_delay",
     "sandbox::observer_read_test_support::Source::gate",
     "sandbox::observer_read_test_support::Reply::Role",
+    "sandbox::observer_read_test_support::Reply::Role::0",
     "sandbox::observer_read_test_support::Reply::Missing",
     "sandbox::observer_read_test_support::Reply::Outage",
     "sandbox::observer_read_test_support::Reply::Foreign",
