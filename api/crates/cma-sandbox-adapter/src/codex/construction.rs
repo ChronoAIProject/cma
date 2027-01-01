@@ -19,6 +19,7 @@ pub struct CodexAdapter {
 }
 
 impl CodexAdapter {
+    // formal: no decision — Forward the original values through Codex new.
     pub fn new(backend: Arc<dyn HostedBackend>, spec: CodexSandboxSpec) -> Self {
         let runtime = Arc::new(CodexRuntime::new(spec.config));
         Self {
@@ -26,6 +27,7 @@ impl CodexAdapter {
         }
     }
 
+    // formal: no decision — Forward the original values through Codex with backend.
     pub fn with_backend<B>(backend: B, spec: CodexSandboxSpec) -> Self
     where
         B: HostedBackend + 'static,
@@ -34,25 +36,30 @@ impl CodexAdapter {
     }
 
     /// Build the adapter and retain an inspectable hosted test double.
+    // formal: no decision — Forward the original values through Codex in memory.
     pub fn in_memory(spec: CodexSandboxSpec) -> (Self, InMemoryHostedBackend) {
         let backend = InMemoryHostedBackend::default();
         (Self::with_backend(backend.clone(), spec), backend)
     }
 
+    // formal: no decision — Forward the original values through Codex hosted.
     pub fn hosted(&self) -> &HostedAdapter {
         &self.hosted
     }
 
+    // formal: blocked — Delegate the original image validation and retain the configured adapter. | Hosted Adapter and typed error | Return the same validation result. | managed_launch_placeholder_does_not_change_the_pinned_sandbox_environment
     pub fn with_native_runtime_image(mut self, image: crate::RuntimeImage) -> crate::Result<Self> {
         self.hosted = self.hosted.with_native_runtime_image(image)?;
         Ok(self)
     }
 
+    // formal: no decision — Forward the original values through Codex with home volumes.
     pub fn with_home_volumes(mut self, store: Arc<dyn crate::HomeVolumeStore>) -> Self {
         self.hosted = self.hosted.with_home_volumes(store);
         self
     }
 
+    // formal: no decision — Forward the original values through Codex with provider tools.
     pub fn with_provider_tools(
         mut self,
         source: std::sync::Arc<dyn crate::hosted::HostedProviderToolSource>,
@@ -61,6 +68,7 @@ impl CodexAdapter {
         self
     }
 
+    // formal: no decision — Forward the original values through Codex with access tools.
     pub fn with_access_tools(
         mut self,
         source: Arc<dyn crate::hosted::HostedAccessToolSource>,
@@ -69,6 +77,7 @@ impl CodexAdapter {
         self
     }
 
+    // formal: no decision — Forward the original values through Codex with channel tools.
     pub fn with_channel_tools(
         mut self,
         source: Arc<dyn crate::hosted::HostedChannelToolSource>,
@@ -79,14 +88,17 @@ impl CodexAdapter {
 }
 
 impl HostedAgentRuntime for CodexRuntime {
+    // formal: blocked — Delegate the original Codex render inputs and error. | Wire agent records and configuration rendering | Preserve all request fields and the existing error conversion. | agent_home_contains_exact_profile_files_shared_auth_and_skills
     fn home_plan(&self, request: &AgentHomeRequest) -> crate::Result<AgentHomePlan> {
         self.render_home(request).map_err(Into::into)
     }
 
+    // formal: blocked — Delegate the original Codex render inputs and error. | Wire agent records and configuration rendering | Preserve all request fields and the existing error conversion. | bridge_launch_uses_per_agent_home_worktree_slot_and_acp_resume
     fn launch(&self, request: &AgentOpenRequest) -> crate::Result<AgentLaunch> {
         self.render_process(request).map_err(Into::into)
     }
 
+    // formal: core — Populate the existing ACP settings with the checked permission and ownership pair. | codex::hosted_runtime_policy::codex_hosted_open
     fn open_settings(&self, request: &AgentOpenRequest) -> crate::Result<HostedAgentOpenSettings> {
         use cma_sandbox_adapter::{
             codex_hosted_runtime::codex_already_initialized_error,
