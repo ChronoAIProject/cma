@@ -474,6 +474,10 @@ mod tests {
     }
 
     impl RecoveryOutput {
+        pub(crate) fn attachment(&self) -> &LiveAgentAttachment {
+            &self.attachment
+        }
+
         pub(crate) async fn stopped(&mut self) {
             let _ = (&mut self.stopped).await;
         }
