@@ -1,0 +1,7 @@
+--- a/src/home_routing_spec.rs
++++ b/src/home_routing_spec.rs
+@@ -119,3 +119,3 @@
+     if recorded_volume@ == expected_volume@
+-        && volume_identifier_rule(reference) && volume_identifier_rule(generation)
++        && volume_identifier_rule(reference)
+     {

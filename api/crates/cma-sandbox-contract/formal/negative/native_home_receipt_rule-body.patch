@@ -1,0 +1,7 @@
+--- a/src/home_routing.rs
++++ b/src/home_routing.rs
+@@ -199,3 +199,3 @@
+     if !same_request() || recorded_uid != receipt_uid {
+-        return Ok(false);
++        return Ok(true);
+     }

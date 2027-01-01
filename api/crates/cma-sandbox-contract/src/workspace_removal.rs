@@ -2,8 +2,9 @@
 //!
 //! A historical receipt alone cannot rule out a restored Workspace directory.
 
+use crate::error::{AdapterError, Result};
+
 use cma_runtime_wire::{
-    runtime_failure::WireValueError,
     runtime_status::{RuntimeStatus, RuntimeStatusRequest},
     workspace::{WorkspaceRemoveReceipt, WorkspaceRemoveRequest},
 };
@@ -33,7 +34,7 @@ pub struct WorkspaceRemovalSupport {
 
 impl WorkspaceRemovalSupport {
     // formal: core — Keep an invalid live runtime refusal before checking removal protocol support. | workspace_removal::validation::supports_removal_protocol
-    pub fn validate_for(&self, request: &RuntimeStatusRequest) -> Result<(), WireValueError> {
+    pub fn validate_for(&self, request: &RuntimeStatusRequest) -> Result<()> {
         self.runtime.validate_for(request)?;
         if !supports_removal_protocol(self.protocol_version) {
             return Err(invalid());
@@ -53,7 +54,7 @@ pub struct WorkspaceRemovalRequest {
 
 impl WorkspaceRemovalRequest {
     // formal: core — Validate the live runtime before checking readiness and exact removal identity. | Wire runtime and digest | Use the actual current digest check, original readiness flags and canonical request fields. | workspace_removal::validation::accepts_removal_request
-    pub fn validate(&self) -> Result<(), WireValueError> {
+    pub fn validate(&self) -> Result<()> {
         self.runtime.validate_for(&self.runtime_request())?;
         if !accepts_removal_request(
             self.runtime.installation_ready,
@@ -97,7 +98,7 @@ pub struct WorkspaceRemovalObservation {
 
 impl WorkspaceRemovalObservation {
     // formal: core — Validate both original runtime reads before requiring the writer and receipt to match together. | Workspace removal evidence | Compare the exact live writer and all three original receipt fields. | workspace_removal::validation::matches_removal_observation
-    pub fn validate_for(&self, request: &WorkspaceRemovalRequest) -> Result<(), WireValueError> {
+    pub fn validate_for(&self, request: &WorkspaceRemovalRequest) -> Result<()> {
         request.validate()?;
         self.runtime.validate_for(&request.runtime_request())?;
         if !matches_removal_observation(
@@ -140,6 +141,6 @@ fn writer(runtime: &RuntimeStatus) -> RemovalWriter<'_> {
 }
 
 // formal: no decision — Construct the existing exact removal-evidence rejection.
-fn invalid() -> WireValueError {
-    WireValueError::Rejected("Workspace removal evidence does not prove the exact current runtime and canonical operation".into())
+fn invalid() -> AdapterError {
+    AdapterError::Rejected("Workspace removal evidence does not prove the exact current runtime and canonical operation".into())
 }

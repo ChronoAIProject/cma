@@ -817,3 +817,15 @@ mod authority_client;
 mod authority_evidence_client;
 mod ownership_counter_client;
 mod settlement_client;
+
+mod home_inventory_client;
+
+mod home_receipts_client;
+
+mod home_routing_client;
+
+mod home_snapshot_client;
+
+mod home_snapshot_job_client;
+
+mod home_snapshot_view_client;

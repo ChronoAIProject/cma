@@ -25,3 +25,18 @@ mod runtime_retirement;
 
 #[path = "boundary/receiver_settlement.rs"]
 mod receiver_settlement;
+
+#[path = "boundary/home_receipts.rs"]
+mod home_receipts;
+
+#[path = "boundary/home_snapshot.rs"]
+mod home_snapshot;
+
+#[path = "boundary/home_snapshot_job.rs"]
+mod home_snapshot_job;
+
+#[path = "boundary/home_snapshot_view.rs"]
+mod home_snapshot_view;
+
+#[path = "boundary/home_volume.rs"]
+mod home_volume;

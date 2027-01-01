@@ -97,16 +97,16 @@ impl PersistentHomeVolumes {
                 Some(HomeReceiptRoute::WithoutReceipt) => return Ok((receipt, None)),
                 None => return Err(invalid()),
             };
-            let result = HomeProvisionReceipt {
-                provider_scope: self.provider.scope().clone(),
-                home: HomeVolumeAttachment {
+            let result = HomeProvisionReceipt::new(
+                self.provider.scope().clone(),
+                HomeVolumeAttachment {
                     request: request.clone(),
                     receipt: receipt.clone(),
                 },
-                operation_id: operation_id.to_owned(),
-                creation_resource_version: version.to_owned(),
-                creation_response_sha256: crate::provider_request_digest(&claim)?,
-            };
+                operation_id.to_owned(),
+                version.to_owned(),
+                crate::provider_request_digest(&claim)?,
+            );
             result.validate()?;
             Ok((receipt, Some(result)))
         })))

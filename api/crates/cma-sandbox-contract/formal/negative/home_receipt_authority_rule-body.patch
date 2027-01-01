@@ -1,0 +1,7 @@
+--- a/src/home_routing.rs
++++ b/src/home_routing.rs
+@@ -176,3 +176,3 @@
+         (true, None) => Err("native home authority is missing"),
+-        (false, Some(_)) => Err("legacy home cannot change controller ownership mode"),
++        (false, Some(_)) => Ok(None),
+         (false, None) => Ok(None),

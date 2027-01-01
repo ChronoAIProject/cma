@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_view/checks.rs
++++ b/src/home_snapshot_view/checks.rs
+@@ -21,3 +21,3 @@
+     if digest != expected || volume == source {
+-        return false;
++        return true;
+     }

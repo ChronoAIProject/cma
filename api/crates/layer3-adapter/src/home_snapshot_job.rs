@@ -1,11 +1,12 @@
 //! Recorded authority for one offline export attempt and its streamed publication.
 
+use cma_sandbox_contract::home_snapshot_job as contract;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    AdapterError, HomeSnapshotExportReceipt, HomeSnapshotExportRequest,
-    HomeSnapshotViewObservation, HomeSnapshotViewReceipt, Result,
+    AdapterError, HomeSnapshotExportReceipt, HomeSnapshotExportRequest, HomeSnapshotViewReceipt,
+    Result,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,43 +54,19 @@ impl HomeSnapshotExportJobRequest {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct HomeSnapshotExportJobReceipt {
-    pub request_sha256: String,
-    pub pod_reference: String,
-    pub pod_generation: String,
-}
+pub use contract::{
+    HomeSnapshotExportJobObservation, HomeSnapshotExportJobPhase, HomeSnapshotExportJobReceipt,
+};
+pub type HomeSnapshotExportJobInventoryEntry =
+    contract::HomeSnapshotExportJobInventoryEntry<HomeSnapshotExportJobRequest>;
 
-impl HomeSnapshotExportJobReceipt {
-    pub fn validate_for(&self, request: &HomeSnapshotExportJobRequest) -> Result<()> {
-        if self.request_sha256 != request.computed_sha256()?
-            || self.pod_reference != format!("cma-export-{}", &self.request_sha256[..48])
-            || self.pod_generation.is_empty()
-            || self.pod_generation.len() > 253
-            || self.pod_generation.trim() != self.pod_generation
-            || self.pod_generation.chars().any(char::is_control)
-        {
-            return Err(invalid());
-        }
-        Ok(())
+impl contract::HomeSnapshotJobReceiptSource for HomeSnapshotExportJobRequest {
+    type Error = AdapterError;
+
+    // formal: no decision — Forward the validated export job digest or its original error.
+    fn job_digest(&self) -> Result<String> {
+        self.computed_sha256()
     }
-}
-
-pub use cma_sandbox_contract::home_snapshot_job::HomeSnapshotExportJobPhase;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct HomeSnapshotExportJobObservation {
-    pub receipt: HomeSnapshotExportJobReceipt,
-    pub view: HomeSnapshotViewObservation,
-    pub phase: HomeSnapshotExportJobPhase,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HomeSnapshotExportJobInventoryEntry {
-    pub request: HomeSnapshotExportJobRequest,
-    pub receipt: HomeSnapshotExportJobReceipt,
 }
 
 #[async_trait::async_trait]

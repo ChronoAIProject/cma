@@ -7,6 +7,16 @@ use cma_sandbox_contract::{
     binding_diagnostics,
     conversation::reported_tool_exit_code,
     file_read_diagnostics,
+    home_inventory::{
+        classify_home_inventory_row, HomeInventoryRoute, HomeInventoryRowDisposition,
+    },
+    home_routing::{
+        check_home_attachment_sandbox, check_home_finality_acknowledgement,
+        check_home_provider_scopes, check_original_home_scope, classify_home_reservation,
+        home_acknowledgement_matches, home_receipt_authority, home_receipt_matches_allocation,
+        native_home_receipt_matches, scoped_home_is_native, shared_legacy_home_scope,
+        HomeReservation,
+    },
     receiver_settlement::ReceiverSettlementFailure as Failure,
     runtime::RuntimeLifecycle,
     runtime_startup_policy::{
@@ -15,7 +25,7 @@ use cma_sandbox_contract::{
     sandbox_metrics::{self, SourceMetric},
 };
 use serde_json::json;
-use std::{collections::BTreeSet, fmt::Debug};
+use std::{cell::RefCell, collections::BTreeSet, fmt::Debug};
 
 #[test]
 fn receiver_settlement_labels_and_transience() {
@@ -871,4 +881,264 @@ fn create_dispatch_requires_both_original_identity_fields() {
         "other-fixture",
         10
     ));
+}
+
+#[test]
+fn home_receipt_authority_preserves_the_original_mode() {
+    assert_eq!(
+        home_receipt_authority(true, Some("original")),
+        Ok(Some("original"))
+    );
+    assert_eq!(
+        home_receipt_authority::<&str>(true, None),
+        Err("native home authority is missing")
+    );
+    assert_eq!(
+        home_receipt_authority(false, Some("original")),
+        Err("legacy home cannot change controller ownership mode")
+    );
+    assert_eq!(home_receipt_authority::<&str>(false, None), Ok(None));
+}
+
+#[test]
+fn native_home_receipt_reads_reference_only_after_request_and_uid() {
+    for (same_request, receipt_uid) in [(false, "original"), (true, "wrong")] {
+        assert_eq!(
+            native_home_receipt_matches::<&str, _, _>(
+                "original",
+                receipt_uid,
+                || same_request,
+                || panic!("cannot read the storage reference yet")
+            ),
+            Ok(false),
+        );
+    }
+    assert_eq!(
+        native_home_receipt_matches(
+            "original",
+            "original",
+            || true,
+            || Err("original provider error")
+        ),
+        Err("original provider error"),
+    );
+    for same_reference in [false, true] {
+        assert_eq!(
+            native_home_receipt_matches::<&str, _, _>(
+                "original",
+                "original",
+                || true,
+                || Ok(same_reference)
+            ),
+            Ok(same_reference),
+        );
+    }
+}
+
+#[test]
+fn home_receipt_checks_volume_then_digest_then_physical_identity() {
+    for (recorded, digest, reference, generation, expected, calls_expected) in [
+        ("other", true, "ref", "generation", false, 0),
+        ("exact", false, "ref", "generation", false, 1),
+        ("exact", true, "", "generation", false, 1),
+        ("exact", true, "ref", "", false, 1),
+        ("exact", true, "ref", "generation", true, 1),
+    ] {
+        let mut digest_calls = 0;
+        let actual = home_receipt_matches_allocation(
+            recorded,
+            "exact",
+            || {
+                digest_calls += 1;
+                digest
+            },
+            reference,
+            generation,
+        );
+        assert_eq!(actual, expected);
+        assert_eq!(digest_calls, calls_expected);
+    }
+}
+
+#[test]
+fn home_attachment_requires_the_exact_sandbox_id() {
+    assert_eq!(
+        check_home_attachment_sandbox("sandbox-a", "sandbox-a"),
+        Ok(())
+    );
+    assert_eq!(
+        check_home_attachment_sandbox("sandbox-a", "Sandbox-a"),
+        Err("home storage belongs to another sandbox"),
+    );
+}
+
+#[test]
+fn original_home_scope_check_passes_the_exact_receipt_scope() {
+    assert_eq!(
+        check_original_home_scope("retained", |scope| scope == "retained"),
+        Ok(())
+    );
+    assert_eq!(
+        check_original_home_scope("retained", |scope| scope == "another"),
+        Err("original home receipt conflicts with its allocation authority"),
+    );
+}
+
+#[test]
+fn home_finality_requires_the_complete_delete_acknowledgement() {
+    assert_eq!(check_home_finality_acknowledgement(|| true), Ok(()));
+    assert_eq!(
+        check_home_finality_acknowledgement(|| false),
+        Err("home absence acknowledgement belongs to another allocation"),
+    );
+}
+
+#[test]
+fn legacy_home_scope_requires_both_configured_routes() {
+    assert!(!shared_legacy_home_scope(
+        Some("local"),
+        None::<&str>,
+        |_, _| { panic!("missing native provider must not be queried") }
+    ));
+    assert!(!shared_legacy_home_scope(
+        None::<&str>,
+        Some("native"),
+        |_, _| { panic!("missing local scope must not be queried") }
+    ));
+    assert!(shared_legacy_home_scope(
+        Some("local"),
+        Some("native"),
+        |scope, provider| {
+            assert_eq!((scope, provider), ("local", "native"));
+            true
+        }
+    ));
+    assert!(!shared_legacy_home_scope(
+        Some("foreign"),
+        Some("native"),
+        |_, _| false
+    ));
+}
+
+#[test]
+fn home_acknowledgement_keeps_both_original_coordinates() {
+    let mut comparisons = 0;
+    assert!(!home_acknowledgement_matches(
+        "observed",
+        "expected",
+        || {
+            comparisons += 1;
+            true
+        }
+    ));
+    assert_eq!(comparisons, 1);
+    assert!(!home_acknowledgement_matches("exact", "exact", || false));
+    assert!(home_acknowledgement_matches("exact", "exact", || true));
+}
+
+#[test]
+fn home_reservation_keeps_scope_and_propagates_recorded_provider_errors() {
+    use HomeReservation::*;
+
+    for (scope, requested_native, recorded, expected) in [
+        (None, true, Err("scope unseen"), Ok(AssignScope)),
+        (Some("fixture"), true, Ok(true), Ok(KeepScope)),
+        (Some("fixture"), false, Ok(false), Ok(KeepScope)),
+        (Some("fixture"), true, Ok(false), Ok(ConflictingProvider)),
+        (Some("fixture"), false, Ok(true), Ok(ConflictingProvider)),
+        (
+            Some("fixture"),
+            false,
+            Err("scope unseen"),
+            Err("scope unseen"),
+        ),
+    ] {
+        let mut lookups = 0;
+        let actual = classify_home_reservation(scope, requested_native, || {
+            lookups += 1;
+            recorded
+        });
+        assert_eq!(actual, expected);
+        assert_eq!(lookups, u32::from(scope.is_some()));
+    }
+}
+
+#[test]
+fn home_provider_configuration_requires_distinct_scopes() {
+    assert_eq!(
+        check_home_provider_scopes(None, None),
+        Err("no home storage authority is configured")
+    );
+    assert_eq!(
+        check_home_provider_scopes(Some("fixture-a"), Some("fixture-a")),
+        Err("home storage authorities are ambiguous")
+    );
+    assert_eq!(
+        check_home_provider_scopes(Some("fixture-a"), Some("fixture-b")),
+        Ok(())
+    );
+    assert_eq!(check_home_provider_scopes(Some("fixture-a"), None), Ok(()));
+    assert_eq!(check_home_provider_scopes(None, Some("fixture-b")), Ok(()));
+}
+
+#[test]
+fn recorded_home_provider_checks_local_before_native() {
+    for (local, native, selected, expected_calls) in [
+        (true, true, Some(false), &["local"][..]),
+        (true, false, Some(false), &["local"][..]),
+        (false, true, Some(true), &["local", "native"][..]),
+        (false, false, None, &["local", "native"][..]),
+    ] {
+        let calls = RefCell::new(Vec::new());
+        let actual = scoped_home_is_native(
+            || {
+                calls.borrow_mut().push("local");
+                local
+            },
+            || {
+                calls.borrow_mut().push("native");
+                native
+            },
+        );
+        assert_eq!(actual, selected);
+        assert_eq!(calls.into_inner().as_slice(), expected_calls);
+    }
+}
+
+#[test]
+fn home_inventory_finishes_only_after_the_native_route() {
+    assert_eq!(
+        HomeInventoryRoute::Local.next(),
+        Some(HomeInventoryRoute::Native)
+    );
+    assert_eq!(HomeInventoryRoute::Native.next(), None);
+}
+
+#[test]
+fn home_inventory_rows_keep_exact_overlap_and_volume_uniqueness() {
+    use HomeInventoryRoute::{Local, Native};
+    use HomeInventoryRowDisposition::*;
+
+    for (current, recorded_native, same_prior, inserted, expected, step) in [
+        (Local, false, false, true, Accept, "insert"),
+        (Native, true, true, false, DuplicateVolume, "insert"),
+        (Native, false, true, false, SkipOverlap, "compare"),
+        (Local, true, false, true, OutsideRoute, "compare"),
+    ] {
+        let calls = RefCell::new(Vec::new());
+        let disposition = classify_home_inventory_row(
+            current,
+            recorded_native,
+            || {
+                calls.borrow_mut().push("compare");
+                same_prior
+            },
+            || {
+                calls.borrow_mut().push("insert");
+                inserted
+            },
+        );
+        assert_eq!(disposition, expected);
+        assert_eq!(calls.into_inner(), vec![step]);
+    }
 }

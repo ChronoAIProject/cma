@@ -1,0 +1,7 @@
+--- a/src/home_routing.rs
++++ b/src/home_routing.rs
+@@ -104,3 +104,3 @@
+         (Some(scope), Some(provider)) => recognize(scope, provider),
+-        _ => false,
++        _ => true,
+     }
