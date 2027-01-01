@@ -6084,6 +6084,8 @@ items = [
 check = "exports"
 text = "Bound the evidence that one pass over stale turns may read, and keep the position of the scan."
 items = [
+    "session_point",
+    "session_point::find_in_session",
     "stale_turns",
     "stale_turns::ScanError",
     "stale_turns::ScanError::Evidence",
@@ -6091,7 +6093,6 @@ items = [
     "stale_turns::ScanError::Invalid",
     "stale_turns::ScanError::Mongo",
     "stale_turns::ScanError::Mongo::0",
-    "stale_turns::ScanError::ProofBudget",
     "stale_turns::ScanError::outcome",
     "stale_turns::positive",
     "stale_turns::progress",
