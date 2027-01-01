@@ -29,6 +29,7 @@ pub mod agent_worker {
     pub mod direct_open_rules;
     pub mod inspection_park_rules;
     pub mod ledger_telemetry;
+    pub mod ownership_pacing;
     pub mod ownership_pacing_rules;
     pub mod settings_recovery;
     pub mod support;

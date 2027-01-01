@@ -1,28 +1,29 @@
-use cma_sandbox_domain::status::WorkspaceStatus;
+use cma_sandbox_domain::status::{AgentStatus, WorkspaceStatus};
 use cma_sandbox_ops::agent_worker::ownership_pacing_rules::*;
 use cma_sandbox_ops::workspace_worker::workspace_settlement_rules::*;
 
 verus! {
 
-pub fn check_ownership_finish_rule(observed: OwnershipObservation) {
-    let ghost expected = observed;
+pub fn check_ownership_finish_rule(observed: Option<AgentStatus>) {
     let plan = ownership_finish_plan(observed);
-    assert(plan == Some(OwnershipFinishPlan::DetachThenBackgroundHandoff) ==> expected == OwnershipObservation::Failed); // checks ownership_finish_rule with check_ownership_finish_rule in ownership_pacing::handoff_preserves_work_and_background_finality
-    let running = ownership_finish_plan(OwnershipObservation::InProgress);
-    assert(running == None);
-    let failed = ownership_finish_plan(OwnershipObservation::Failed);
-    assert(failed == Some(OwnershipFinishPlan::DetachThenBackgroundHandoff));
-    let gone = ownership_finish_plan(OwnershipObservation::Deleted);
-    assert(gone == Some(OwnershipFinishPlan::DetachThenHandoff));
+    assert(plan == Some(OwnershipFinishPlan::DetachThenBackgroundHandoff) <==> observed == Some(AgentStatus::Failed)); // checks ownership_finish_rule with check_ownership_finish_rule in ownership_pacing::handoff_preserves_work_and_background_finality
+    assert(plan == Some(OwnershipFinishPlan::DetachThenHandoff) <==>
+        observed == None || observed == Some(AgentStatus::Stopped) ||
+        observed == Some(AgentStatus::Deleted));
+    let running = ownership_finish_plan(Some(AgentStatus::Working));
+    let paused = ownership_finish_plan(Some(AgentStatus::Paused));
+    let missing = ownership_finish_plan(None);
+    assert(running == None && paused == None);
+    assert(missing == Some(OwnershipFinishPlan::DetachThenHandoff));
 }
 
-pub fn check_ownership_defer_rule(live: bool, stop: bool, deleted: bool) {
-    let defer = allows_background_ownership_delay(live, stop, deleted);
-    assert(defer ==> live && !stop && !deleted); // checks ownership_defer_rule with check_ownership_defer_rule in ownership_pacing::defer_only_background_work_without_control_intent
-    let idle = allows_background_ownership_delay(true, false, false);
-    assert(idle);
-    let control = allows_background_ownership_delay(true, true, false);
-    assert(!control);
+pub fn check_ownership_defer_rule(observed: Option<(AgentStatus, bool, bool)>) {
+    let defer = allows_background_ownership_delay(observed);
+    assert(defer ==> match observed { Some((_, stopping, deleted)) => !stopping && !deleted, None => false }); // checks ownership_defer_rule with check_ownership_defer_rule in ownership_pacing::defer_only_background_work_without_control_intent
+    let ready = allows_background_ownership_delay(Some((AgentStatus::Ready, false, false)));
+    let paused = allows_background_ownership_delay(Some((AgentStatus::Paused, false, false)));
+    let stop = allows_background_ownership_delay(Some((AgentStatus::Ready, true, false)));
+    assert(ready && !paused && !stop);
 }
 
 pub fn check_workspace_failure_action_rule(retryable: bool, deferred: bool) {

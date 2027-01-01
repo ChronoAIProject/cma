@@ -44,7 +44,6 @@ mod inspection_park;
 use cma_sandbox_ops::agent_worker::ledger_telemetry;
 mod live_skills;
 mod open_concurrency;
-mod ownership_pacing;
 #[cfg(test)]
 mod prepared_open_ready;
 #[cfg(test)]

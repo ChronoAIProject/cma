@@ -1,5 +1,7 @@
 --- a/src/agent_worker/ownership_pacing_rules.rs
 +++ b/src/agent_worker/ownership_pacing_rules.rs
-@@ -27,1 +27,1 @@
--        OwnershipObservation::InProgress => None,
-+        OwnershipObservation::InProgress => Some(OwnershipFinishPlan::DetachThenBackgroundHandoff),
+@@ -22,3 +22,3 @@
+         }
+-        Some(_) => None,
++        Some(_) => Some(OwnershipFinishPlan::DetachThenBackgroundHandoff),
+     }

@@ -1,5 +1,7 @@
 --- a/src/agent_worker/ownership_pacing_rules_spec.rs
 +++ b/src/agent_worker/ownership_pacing_rules_spec.rs
-@@ -14,1 +14,1 @@
--    result == ((live, stopping, deleted) == (true, false, false))
-+    result == ((live, stopping, deleted) == (true, false, false)) || (result && stopping)
+@@ -19,3 +19,3 @@
+         Some((status, stopping, deleted)) =>
+-            !stopping && !deleted &&
++            !deleted &&
+             (status == AgentStatus::Starting || status == AgentStatus::Ready ||

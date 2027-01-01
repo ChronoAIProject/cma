@@ -1,6 +1,7 @@
 //! Bounded worker claim, ownership and continuation orchestration.
 
 use futures_util::FutureExt as _;
+use cma_sandbox_ops::agent_worker::ownership_pacing;
 use layer2_core::agent_ownership::{AgentPlacementTarget, ScopedCandidate, WorkScope};
 use layer2_core::sandbox::AgentStatus;
 
@@ -470,4 +471,41 @@ impl AgentWorker {
 
 pub(super) fn scoped_store_unavailable() -> SandboxStoreError {
     SandboxStoreError::Unavailable("scoped Agent store is unavailable".into())
+}
+
+impl AgentWorker {
+    // formal: blocked — Supply the original Agent observation, receiver detachment and foreground or background handoff. | Sandbox store and ownership coordinator futures | ownership_finish_plan | sandbox::agent_worker_tests::ownership_pacing_tests::failed_agent_handoff_records_cleanup_debt_without_replaying_terminal_work
+    pub(in crate::sandbox) async fn finish_ownership_attempt(
+        &self,
+        id: &AgentId,
+        coordinator: &layer2_core::agent_ownership::OwnershipCoordinator,
+        authority: &Arc<layer2_core::agent_ownership::Authority>,
+        attempt: &LifecycleAttempt,
+    ) -> Result<(), LifecycleTaskFailure> {
+        ownership_pacing::finish_ownership_attempt(
+            self.dependencies.store.get_agent(id),
+            || self.dependencies.registry.detach_owner(&authority.token),
+            || {
+                coordinator.handoff(
+                    authority,
+                    authority.revoke_transports_with_pauses(coordinator.pause_lookup()),
+                )
+            },
+            || async { coordinator.handoff_background(authority).await.map(|_| ()) },
+            attempt,
+        )
+        .await
+    }
+
+    // formal: blocked — Read the original coordinator and provide the lazy, bounded Agent observation. | Optional ownership coordinator, Store future and Tokio timeout | allows_background_ownership_delay | sandbox::agent_worker_tests::ownership_pacing_tests::real_stop_and_delete_intents_bypass_the_background_cooldown_without_losing_fences
+    async fn defer_ownership_retry(&self, id: &AgentId) -> bool {
+        let Some(coordinator) = &self.config.ownership else {
+            return false;
+        };
+        ownership_pacing::defer_ownership_retry(
+            coordinator.background_cleanup_deferred(id),
+            || self.dependencies.store.get_agent(id),
+        )
+        .await
+    }
 }

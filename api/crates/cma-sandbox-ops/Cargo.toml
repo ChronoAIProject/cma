@@ -5365,16 +5365,13 @@ items = [
 check = "exports"
 text = "Qualify Agent ownership handoff and terminal Workspace preparation evidence."
 items = [
+    "agent_worker::ownership_pacing",
+    "agent_worker::ownership_pacing::defer_ownership_retry",
+    "agent_worker::ownership_pacing::finish_ownership_attempt",
     "agent_worker::ownership_pacing_rules",
     "agent_worker::ownership_pacing_rules::OwnershipFinishPlan",
     "agent_worker::ownership_pacing_rules::OwnershipFinishPlan::DetachThenBackgroundHandoff",
     "agent_worker::ownership_pacing_rules::OwnershipFinishPlan::DetachThenHandoff",
-    "agent_worker::ownership_pacing_rules::OwnershipObservation",
-    "agent_worker::ownership_pacing_rules::OwnershipObservation::Deleted",
-    "agent_worker::ownership_pacing_rules::OwnershipObservation::Failed",
-    "agent_worker::ownership_pacing_rules::OwnershipObservation::InProgress",
-    "agent_worker::ownership_pacing_rules::OwnershipObservation::Missing",
-    "agent_worker::ownership_pacing_rules::OwnershipObservation::Stopped",
     "agent_worker::ownership_pacing_rules::allows_background_ownership_delay",
     "agent_worker::ownership_pacing_rules::ownership_finish_plan",
     "workspace_worker::workspace_settlement",
