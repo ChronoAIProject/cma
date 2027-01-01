@@ -29,12 +29,10 @@ pub fn check_scoped_claim_action_rule(claim: ReceiverClaim<'_>, sandbox: &str, m
     let live = scoped_claim_action(claim, claim.sandbox, lease.owner, None, Some(true));
     assert(pending is ObservePlacement && lost is Release && live is Execute); // checks scoped_claim_action_rule with receiver_acquisition::check_scoped_claim_action_rule in receiver_incarnation::scoped_claim_checks_identity_before_placement_and_pin
     let action = scoped_claim_action(claim, sandbox, member, expected, placed);
-    if claim.sandbox@ != sandbox@ || lease_facts(claim.lease).4 != member@ {
-        assert(action is Corrupt);
-    } else if placed == Some(true) {
-        assert(action is Execute <==> (expected is None ||
-            (expected.unwrap()@ == lease_facts(claim.lease).0 && lease_facts(claim.lease).7 is FencingRollback)));
-    }
+    assert((claim.sandbox@ != sandbox@ || lease_facts(claim.lease).4 != member@) ==> action is Corrupt);
+    assert((claim.sandbox@ == sandbox@ && lease_facts(claim.lease).4 == member@ && placed == Some(true)) ==>
+        (action is Execute <==> (expected is None ||
+            (expected.unwrap()@ == lease_facts(claim.lease).0 && lease_facts(claim.lease).7 is FencingRollback))));
 }
 
 pub fn check_scoped_rollback_matches_lease_rule(expected: &str, lease: &ActiveOpLease) {
