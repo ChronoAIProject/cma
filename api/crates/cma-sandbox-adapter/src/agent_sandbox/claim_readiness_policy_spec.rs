@@ -13,8 +13,12 @@ pub open spec fn claim_readiness_recheck_limit_rule(timed_out: bool, remaining_n
     result <==> timed_out && remaining_nanos.is_some() && remaining_nanos.unwrap() > 0
 }
 
+pub open spec fn claim_pending_scheduler_condition(kind: &str, status: &str) -> bool {
+    kind@ == "PodScheduled"@ && status@ == "False"@
+}
+
 pub open spec fn claim_readiness_pod_scheduled_rule(kind: &str, status: &str, result: bool) -> bool {
-    result <==> kind@ == "PodScheduled"@ && status@ == "False"@
+    result <==> claim_pending_scheduler_condition(kind, status)
 }
 
 pub open spec fn claim_readiness_unschedulable_rule(deleting: bool, reason: Option<&str>, result: bool) -> bool {
@@ -91,7 +95,7 @@ pub open spec fn claim_recheck_inactive_rule(inactive: bool, remaining: Option<u
 
 pub open spec fn claim_schedule_prefix_has_no_match(conditions: Seq<(&str, &str)>, end: int) -> bool {
     forall |index: int| 0 <= index < end ==>
-        claim_readiness_pod_scheduled_rule((#[trigger] conditions[index]).0, conditions[index].1, false)
+        !claim_pending_scheduler_condition((#[trigger] conditions[index]).0, conditions[index].1)
 }
 
 pub open spec fn claim_first_schedule_condition_rule(
@@ -99,7 +103,7 @@ pub open spec fn claim_first_schedule_condition_rule(
 ) -> bool {
     match result {
         Some(index) => index < conditions.len()
-            && claim_readiness_pod_scheduled_rule(conditions[index as int].0, conditions[index as int].1, true)
+            && claim_pending_scheduler_condition(conditions[index as int].0, conditions[index as int].1)
             && claim_schedule_prefix_has_no_match(conditions, index as int),
         None => claim_schedule_prefix_has_no_match(conditions, conditions.len() as int),
     }
