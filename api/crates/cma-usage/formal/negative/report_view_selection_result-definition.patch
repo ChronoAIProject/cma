@@ -1,0 +1,5 @@
+--- a/src/report_read_rules_spec.rs
++++ b/src/report_read_rules_spec.rs
+@@ -23,1 +23,1 @@
+-        Ok(false) => result == Err(MetricsError::Unavailable),
++        Ok(false) => result == Err(MetricsError::Unavailable) || result == Ok(()),

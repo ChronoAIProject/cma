@@ -1,0 +1,5 @@
+--- a/src/report_read_rules_spec.rs
++++ b/src/report_read_rules_spec.rs
+@@ -15,1 +15,1 @@
+-    &&& (action matches RetainedCandidate::Retry(seconds) && seconds == 2) <==> active && !eligible
++    &&& (action is Retry) <==> active && !eligible

@@ -1,0 +1,8 @@
+--- a/src/report_read_rules_spec.rs
++++ b/src/report_read_rules_spec.rs
+@@ -4,3 +4,2 @@
+-    &&& (route is Disabled) <==> !enabled
+-    &&& (route is OnDemand) <==> enabled && !allowed
+-    &&& (route is Retained) <==> enabled && allowed
++    &&& enabled ==> ((route is OnDemand) <==> !allowed)
++    &&& enabled ==> ((route is Retained) <==> allowed)

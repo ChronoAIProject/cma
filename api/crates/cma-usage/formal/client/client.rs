@@ -1003,3 +1003,4 @@ mod usage_store_client;
 mod usage_lifecycle_fold_client;
 mod usage_rebaseline_contract_client;
 mod aggregate_projection_writer_client;
+mod retained_report_view_client;

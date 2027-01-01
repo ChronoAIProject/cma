@@ -17,6 +17,7 @@ mod receipt_sources;
 use cma_usage::report_retirement as retirement;
 #[path = "schema_ports.rs"]
 mod schema;
+#[path = "retained_view_ports.rs"]
 mod views;
 #[path = "work_ports.rs"]
 mod work;

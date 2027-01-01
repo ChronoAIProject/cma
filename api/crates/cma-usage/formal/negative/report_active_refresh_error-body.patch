@@ -1,0 +1,5 @@
+--- a/src/report_read_rules.rs
++++ b/src/report_read_rules.rs
+@@ -204,1 +204,1 @@
+-        MetricsError::Expired | MetricsError::Unavailable => Ok(2),
++        MetricsError::Expired | MetricsError::Unavailable => Ok(30),

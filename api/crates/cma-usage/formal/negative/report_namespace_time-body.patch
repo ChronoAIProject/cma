@@ -1,0 +1,5 @@
+--- a/src/report_read_rules.rs
++++ b/src/report_read_rules.rs
+@@ -125,1 +125,1 @@
+-            if actual_time == Some(generated) {
++            if actual_time.is_some() {

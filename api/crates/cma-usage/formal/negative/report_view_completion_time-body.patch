@@ -1,0 +1,5 @@
+--- a/src/report_read_rules.rs
++++ b/src/report_read_rules.rs
+@@ -64,1 +64,1 @@
+-        Some(seconds) if seconds >= 0 => Ok(seconds as u64),
++        Some(seconds) if seconds > 0 => Ok(seconds as u64),

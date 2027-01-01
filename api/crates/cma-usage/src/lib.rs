@@ -27,6 +27,7 @@ pub mod report_lifecycle_rules;
 pub mod report_work_rules;
 pub mod report_inventory_rules;
 pub mod report_projection_writer_rules;
+pub mod report_read_rules;
 #[cfg(feature = "reporting")]
 pub mod usage_store_rules;
 #[cfg(feature = "reporting")]
@@ -170,6 +171,7 @@ mod store {
     pub mod report_work;
     pub mod report_inventory;
     pub mod report_projection_writer;
+    pub mod retained_report_view;
     pub mod usage_record_codec;
     pub mod usage_persistence;
     pub mod usage_batch;
@@ -262,6 +264,8 @@ pub use store::allocation_bucket_worker_store;
 pub use store::usage_snapshot_store;
 #[cfg(feature = "reporting")]
 pub use store::on_demand_views;
+#[cfg(feature = "reporting")]
+pub use store::retained_report_view;
 #[cfg(feature = "reporting")]
 pub use store::report_schema;
 #[cfg(feature = "reporting")]
