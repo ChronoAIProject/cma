@@ -91,3 +91,29 @@ pub fn permit_count(bytes: usize) -> Option<u32> {
 pub fn split_fits(held: usize, requested: usize) -> bool {
     requested <= held
 }
+
+// Rule — Charge exactly the array's element count times its retained element size.
+#[cfg_attr(verus_keep_ghost, verus_spec(bytes => ensures array_capacity_rule(count, element_size, bytes)))]
+pub fn array_capacity(count: usize, element_size: usize) -> Option<usize> {
+    count.checked_mul(element_size)
+}
+
+// Rule — Charge every bounded channel block, its padding and the shared channel once.
+#[cfg_attr(verus_keep_ghost, verus_spec(bytes => ensures channel_capacity_rule(
+    capacity, senders, word_bits, element_size, header, alignment, channel, bytes,
+)))]
+pub fn channel_capacity(
+    capacity: usize,
+    senders: usize,
+    word_bits: u32,
+    element_size: usize,
+    header: usize,
+    alignment: usize,
+    channel: usize,
+) -> Option<usize> {
+    let slots = if word_bits == 64 { 32 } else { 16 };
+    let queued_blocks = capacity / slots + usize::from(capacity % slots != 0);
+    let blocks = queued_blocks.checked_add(2)?.checked_add(senders)?;
+    let block = slots.checked_mul(element_size)?.checked_add(header)?.checked_add(alignment)?;
+    blocks.checked_mul(block)?.checked_add(channel)
+}
