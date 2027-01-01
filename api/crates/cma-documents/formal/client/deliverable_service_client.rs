@@ -1307,3 +1307,45 @@ pub fn check_deliverable_task_revision() {
 }
 
 }
+
+verus! {
+
+use cma_documents::deliverable_lookup::{
+    encoded_reference_hit, encoded_reference_lookup_result, encoded_reference_missed,
+    unique_encoded_reference_at,
+};
+
+/// The first matching index is unique for one complete encoded answer at each input.
+proof fn first_encoded_reference_has_one_answer<F: Fn(usize) -> Option<String>>(
+    length: usize, requested: &str, encode: F, one: Option<usize>, other: Option<usize>,
+)
+    requires
+        forall|index: usize| index < length ==> (#[trigger] encode.requires((index,))
+            && unique_encoded_reference_at(encode, index)),
+        encoded_reference_lookup_result(length, requested, encode, one),
+        encoded_reference_lookup_result(length, requested, encode, other),
+    ensures
+        one == other,
+{
+    if one != other {
+        let first = match (one, other) {
+            (Some(left), Some(right)) => if left < right { left } else { right },
+            (Some(index), None) | (None, Some(index)) => index,
+            (None, None) => 0usize,
+        };
+        assert(first < length);
+        assert(encoded_reference_hit(requested, encode, first));
+        assert(encoded_reference_missed(requested, encode, first));
+        let hit = choose |observed: Option<String>| #[trigger] encode.ensures((first,), observed)
+            && observed is Some && observed->Some_0@ == requested@;
+        let miss = choose |observed: Option<String>| #[trigger] encode.ensures((first,), observed)
+            && (observed is None || observed->Some_0@ != requested@);
+        assert(encode.requires((first,)));
+        assert(unique_encoded_reference_at(encode, first));
+        assert(encode.ensures((first,), hit));
+        assert(encode.ensures((first,), miss));
+        assert(false);
+    }
+}
+
+}
