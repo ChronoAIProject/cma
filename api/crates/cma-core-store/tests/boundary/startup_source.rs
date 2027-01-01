@@ -62,6 +62,7 @@ struct Server {
     parents: Vec<(&'static str, Document)>,
     /// Whether the time of the lease has passed on the server.
     expired: bool,
+    observation: Option<Document>,
     /// The collection whose write matches nothing.
     misses: Option<&'static str>,
 }
@@ -71,6 +72,7 @@ fn server(claim: &AgentStartupClaim) -> Server {
         row: Some(sent_row(claim)),
         parents: rows(claim).0,
         expired: false,
+        observation: None,
         misses: None,
     }
 }
@@ -84,6 +86,18 @@ fn steps(sent: &[Document]) -> Vec<String> {
     sent.iter().map(name).collect()
 }
 
+fn observed(mut row: Document) -> Document {
+    let lease = row.get_document("op_lease").unwrap();
+    let until = lease.get_i64("lease_until_ms").unwrap();
+    let deadline = lease.get_i64("deadline_at_ms").unwrap();
+    let now = until.min(deadline) - 1;
+    row.insert(
+        "startup_observed_at",
+        mongodb::bson::DateTime::from_millis(now),
+    );
+    row
+}
+
 async fn source(
     server: Server,
     claim: &AgentStartupClaim,
@@ -93,15 +107,24 @@ async fn source(
             let matched = i32::from(server.misses != Some(rows));
             return Some(doc! {"ok": 1, "n": matched, "nModified": matched});
         }
+        if command.get_str("aggregate") == Ok("agents") {
+            let rows = if server.expired {
+                vec![]
+            } else if let Some(observation) = &server.observation {
+                vec![observation.clone()]
+            } else {
+                server.row.iter().cloned().map(observed).collect()
+            };
+            return found(command, rows);
+        }
         let name = command.get_str("find").ok()?;
         let filter = command.get_document("filter").unwrap();
         let id = filter.get("_id");
         let agent = server.row.iter().map(|row| ("agents", row));
         let parents = server.parents.iter().map(|(name, row)| (*name, row));
-        let hidden = server.expired && filter.contains_key("$expr");
         let rows = agent
             .chain(parents)
-            .filter(|(rows, row)| *rows == name && row.get("_id") == id && !hidden);
+            .filter(|(rows, row)| *rows == name && row.get("_id") == id);
         found(command, rows.map(|(_, row)| row.clone()).collect())
     })
     .await;
@@ -134,7 +157,7 @@ async fn a_start_is_published_from_its_claimed_row() {
     let order = [
         "find agents",
         "find agents",
-        "find agents",
+        "aggregate agents",
         "find sandboxes",
         "find workspaces",
         "find worktrees",
@@ -181,8 +204,14 @@ async fn a_start_ends_by_the_clock_of_the_server() {
     let (answer, sent) = source(expired, &claim).await;
     assert_eq!(refused(answer), Answer::Superseded);
     let revision = i64::try_from(claim.agent.revision).unwrap();
+    let read = sent.last().unwrap();
+    let pipeline = read.get_array("pipeline").unwrap();
     assert_eq!(
-        sent.last().unwrap().get_document("filter").unwrap(),
+        pipeline[0]
+            .as_document()
+            .unwrap()
+            .get_document("$match")
+            .unwrap(),
         &doc! {
             "_id": "agt_fixture", "revision": revision, "status": "starting",
             "channel_reuse_cleanup_execution": {"$exists": false},
@@ -193,6 +222,52 @@ async fn a_start_ends_by_the_clock_of_the_server() {
             ]},
         }
     );
+    assert_eq!(
+        pipeline[1],
+        doc! {"$project": {
+            "_id": 1, "revision": 1, "status": 1, "op_lease": 1,
+            "channel_reuse_cleanup_execution": 1, "channel_history_seal": 1,
+            "startup_observed_at": "$$NOW",
+        }}
+        .into()
+    );
+    assert_eq!(pipeline[2], doc! {"$limit": 1_i64}.into());
+    assert_eq!(read.get_document("lsid"), sent[1].get_document("lsid"));
+
+    let row = observed(sent_row(&claim));
+    let now = row
+        .get_datetime("startup_observed_at")
+        .unwrap()
+        .timestamp_millis();
+    for (field, wrong) in [
+        ("_id", "agt_other".into()),
+        ("revision", Bson::Int64(revision + 1)),
+        ("status", "ready".into()),
+        ("channel_reuse_cleanup_execution", Bson::Null),
+        ("channel_history_seal", Bson::Null),
+        ("lease_until_ms", Bson::Int64(now)),
+        ("deadline_at_ms", Bson::Int64(now)),
+        ("startup_observed_at", Bson::Null),
+    ] {
+        let mut wrong_row = row.clone();
+        if field.ends_with("_ms") {
+            wrong_row
+                .get_document_mut("op_lease")
+                .unwrap()
+                .insert(field, wrong);
+        } else {
+            wrong_row.insert(field, wrong);
+        }
+        let mut reply = server(&claim);
+        reply.observation = Some(wrong_row);
+        let (answer, sent) = source(reply, &claim).await;
+        assert_eq!(refused(answer), Answer::Superseded, "{field}");
+        assert_eq!(
+            steps(&sent),
+            ["find agents", "find agents", "aggregate agents"],
+            "{field}"
+        );
+    }
 }
 
 #[tokio::test]
