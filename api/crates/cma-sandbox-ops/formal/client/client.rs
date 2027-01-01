@@ -549,3 +549,6 @@ include!("home_retirement_client.rs");
 mod outbox_home_client;
 
 mod pool_cleanup_client;
+
+mod outbox_pool_claim_diagnostic_client;
+mod outbox_pool_rollback_client;

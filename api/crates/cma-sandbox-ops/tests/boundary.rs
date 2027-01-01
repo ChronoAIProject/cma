@@ -2295,3 +2295,8 @@ mod outbox_home;
 
 #[path = "boundary/pool_cleanup.rs"]
 mod pool_cleanup;
+
+#[path = "boundary/outbox_pool_claim_diagnostic.rs"]
+mod outbox_pool_claim_diagnostic;
+#[path = "boundary/outbox_pool_rollback.rs"]
+mod outbox_pool_rollback;

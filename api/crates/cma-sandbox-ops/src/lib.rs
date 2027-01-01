@@ -74,3 +74,6 @@ pub mod pool_cleanup;
 pub mod pool_cleanup_delivery;
 pub mod pool_cleanup_rules;
 pub mod outbox_pool_rollback_rules;
+pub mod outbox_pool_claim_diagnostic;
+pub mod outbox_pool_claim_diagnostic_rules;
+pub mod outbox_pool_rollback;

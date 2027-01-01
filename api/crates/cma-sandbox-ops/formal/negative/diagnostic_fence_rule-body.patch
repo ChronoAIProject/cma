@@ -1,0 +1,7 @@
+--- a/src/outbox_pool_claim_diagnostic_rules.rs
++++ b/src/outbox_pool_claim_diagnostic_rules.rs
+@@ -25,3 +25,3 @@
+ pub fn diagnostic_fence(stored: i64) -> Option<u64> {
+-    if stored < 0 {
++    if stored <= 0 {
+         None
