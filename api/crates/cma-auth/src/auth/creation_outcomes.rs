@@ -12,20 +12,22 @@ use axum::{
 use layer2_core::{Authorization, Capability, SubjectId};
 
 use crate::account_access_rules::{
-    creation_ceiling_allows, creation_key_readback, creation_recheck, matches_lookup_subject,
-    observed_expiry_live, CreationRecheck,
+    creation_ceiling_allows, creation_key_readback, creation_recheck, lookup_authority,
+    matches_lookup_subject, observed_expiry_live, CreationRecheck, LookupAuthority,
 };
 
 use super::{
     cookie_authorization,
     http_projection::{IdentityMarker, Refusal},
     nyxid_proxy::{self, jwt},
-    persistence::SubjectAuthState,
+    persistence::{DurableSubjectTokens, SubjectAuthState},
     AuthMode, AuthState, AUTH_COOKIE, AUTH_COOKIE_DOMAIN,
 };
 
 struct Authority {
-    owner: SubjectAuthState,
+    subject: SubjectId,
+    /// The stored sign-in. Without one the signed statement of the person is the authority.
+    owner: Option<SubjectAuthState>,
     ceiling: Option<Authorization>,
     expires_at: Option<SystemTime>,
     key_id: Option<String>,
@@ -40,6 +42,29 @@ impl AuthState {
         self
     }
 
+    /// Read the stored sign-in, or accept the signed statement of a person alone.
+    // formal: core — Read the stored owner and compare its subject. | Auth store | A store failure stays retryable. Also decided by account_access_rules::matches_lookup_subject. | account_access_rules::lookup_authority
+    async fn lookup_owner(
+        &self,
+        subject: &SubjectId,
+        person: bool,
+    ) -> Result<Option<SubjectAuthState>, StatusCode> {
+        let stored = self
+            .store
+            .subject(subject)
+            .await
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let same = stored
+            .as_ref()
+            .map(|owner| matches_lookup_subject(subject, &owner.subject));
+        match lookup_authority(person, same) {
+            LookupAuthority::StoredOwner | LookupAuthority::Statement => Ok(stored),
+            LookupAuthority::Refuse => Err(StatusCode::FORBIDDEN),
+        }
+    }
+
+    /// Resolve the one credential of this request and the person behind it.
+    // formal: core — Verify the statement, the key or the browser session, in this order, then read the owner. | NyxID identity verifier and auth store | A provider failure stays retryable. The owner of a statement or a key is decided in lookup_owner. | account_access_rules::matches_lookup_subject
     async fn creation_reader(&self, headers: &HeaderMap) -> Result<Authority, StatusCode> {
         const UNAVAILABLE: StatusCode = StatusCode::SERVICE_UNAVAILABLE;
         if self.rejects_unverified_proxy_headers(headers) {
@@ -61,15 +86,10 @@ impl AuthState {
                 }
             })?;
             let subject = SubjectId::new(identity.subject);
-            let owner = self
-                .store
-                .subject(&subject)
-                .await
-                .map_err(|_| UNAVAILABLE)?
-                .filter(|owner| matches_lookup_subject(&subject, &owner.subject))
-                .ok_or(StatusCode::FORBIDDEN)?;
+            let owner = self.lookup_owner(&subject, identity.person).await?;
             let asserted = crate::permissions::capabilities_from_permissions(identity.permissions);
             return Ok(Authority {
+                subject,
                 owner,
                 ceiling: Some(asserted),
                 expires_at: Some(identity.expires_at),
@@ -87,16 +107,11 @@ impl AuthState {
                 .map_err(|_| UNAVAILABLE)?
                 .ok_or(StatusCode::UNAUTHORIZED)?;
             let (key_id, expires_at) = verified.account_key().ok_or(StatusCode::FORBIDDEN)?;
-            let owner = self
-                .store
-                .subject(&verified.subject)
-                .await
-                .map_err(|_| UNAVAILABLE)?
-                .filter(|owner| matches_lookup_subject(&verified.subject, &owner.subject))
-                .ok_or(StatusCode::FORBIDDEN)?;
+            let owner = self.lookup_owner(&verified.subject, false).await?;
             return Ok(Authority {
                 owner,
                 key_id: Some(key_id.to_owned()),
+                subject: verified.subject.clone(),
                 ceiling: Some(verified.authorization),
                 expires_at,
                 session: None,
@@ -125,7 +140,8 @@ impl AuthState {
             return Err(UNAVAILABLE);
         }
         Ok(Authority {
-            owner,
+            subject: login.subject,
+            owner: Some(owner),
             ceiling: None,
             expires_at: Some(login.expires_at),
             key_id: None,
@@ -146,9 +162,36 @@ impl AuthState {
         .map(|_| ())
     }
 
+    /// Verify the stored sign-in with its provider, under the limit of this request.
+    // formal: core — Verify the stored tokens and narrow their permission to the limit of this request. | Provider verification | Tokens that are used up stay retryable, because a lookup never renews them. | account_access_rules::creation_ceiling_allows
+    async fn verify_stored_owner<'a>(
+        &self,
+        owner: &'a SubjectAuthState,
+        ceiling: Option<&Authorization>,
+    ) -> Result<&'a DurableSubjectTokens, StatusCode> {
+        let Some(tokens) = owner.usable_tokens(SystemTime::now()) else {
+            return Err(StatusCode::SERVICE_UNAVAILABLE);
+        };
+        let verified =
+            cookie_authorization::request_for_browser_cookie(self, &owner.subject, owner.clone())
+                .await
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+                .ok_or(StatusCode::FORBIDDEN)?;
+        let effective = ceiling.map_or(verified.authorization.clone(), |ceiling| {
+            nyxid_proxy::intersect(ceiling, &verified.authorization)
+        });
+        if !creation_ceiling_allows(
+            self.owner_session_authority(&verified).is_some(),
+            Some(effective.allows(Capability::UseOwnSandboxes)),
+        ) {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        Ok(tokens)
+    }
+
+    // formal: core — Check the permission and the end of the credential, the stored sign-in, the account standing and the custody or the absence of a stored sign-in, and the end once more. | Auth store, provider and account standing | A credential that ends during the check refuses. A sign-in that appears during the check is retryable. Also decided by account_access_rules::optional_expiry_live. | account_access_rules::creation_ceiling_allows
     async fn verify_creation_standing(&self, authority: &Authority) -> Result<(), StatusCode> {
         let unavailable = |_| StatusCode::SERVICE_UNAVAILABLE;
-        let owner = &authority.owner;
         if !creation_ceiling_allows(
             observed_expiry_live(authority.expires_at),
             authority
@@ -158,34 +201,24 @@ impl AuthState {
         ) {
             return Err(StatusCode::FORBIDDEN);
         }
-        let Some(tokens) = owner.usable_tokens(SystemTime::now()) else {
-            return Err(StatusCode::SERVICE_UNAVAILABLE);
+        // A signed statement without a stored sign-in has nothing to renew or to
+        // compare. Its permission and its end are checked above and below.
+        let stored = match &authority.owner {
+            Some(owner) => {
+                let ceiling = authority.ceiling.as_ref();
+                Some((owner, self.verify_stored_owner(owner, ceiling).await?))
+            }
+            None => None,
         };
-        let verified =
-            cookie_authorization::request_for_browser_cookie(self, &owner.subject, owner.clone())
-                .await
-                .map_err(unavailable)?
-                .ok_or(StatusCode::FORBIDDEN)?;
-        let effective = authority
-            .ceiling
-            .as_ref()
-            .map_or(verified.authorization.clone(), |ceiling| {
-                nyxid_proxy::intersect(ceiling, &verified.authorization)
-            });
-        if !effective.allows(Capability::UseOwnSandboxes)
-            || self.owner_session_authority(&verified).is_none()
-        {
-            return Err(StatusCode::FORBIDDEN);
-        }
         if self
             .standing
-            .authoritative(&owner.subject)
+            .authoritative(&authority.subject)
             .await
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
         {
             return Err(StatusCode::FORBIDDEN);
         }
-        if let Some(session) = &authority.session {
+        if let (Some(session), Some((owner, tokens))) = (&authority.session, stored) {
             let (login, current) = self
                 .store
                 .browser_session(session)
@@ -198,10 +231,13 @@ impl AuthState {
             let current = current.ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
             cookie_authorization::require_matching_custody(owner, tokens, &current, false)
                 .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-        } else {
+        } else if let Some((owner, _)) = stored {
             cookie_authorization::require_current_custody(self, owner)
                 .await
                 .map_err(unavailable)?;
+        } else if !matches!(self.lookup_owner(&authority.subject, true).await, Ok(None)) {
+            // The person signed in meanwhile. The next lookup starts with that sign-in.
+            return Err(StatusCode::SERVICE_UNAVAILABLE);
         }
         if !observed_expiry_live(authority.expires_at) {
             return Err(StatusCode::FORBIDDEN);
@@ -238,7 +274,7 @@ pub(super) async fn attach(auth: &Arc<AuthState>, mut request: Request, next: Ne
         };
         auth.check_creation_standing(&authority).await?;
         crate::request_audit::bind(crate::request_audit::VerifiedActor {
-            subject: authority.owner.subject.clone(),
+            subject: authority.subject.clone(),
             channel,
             credential,
             scope: "personal",
@@ -247,11 +283,11 @@ pub(super) async fn attach(auth: &Arc<AuthState>, mut request: Request, next: Ne
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
         auth.http_projection.attach(
             request.extensions_mut(),
-            IdentityMarker::Subject(authority.owner.subject.clone()),
+            IdentityMarker::Subject(authority.subject.clone()),
         );
         auth.http_projection.attach(
             request.extensions_mut(),
-            IdentityMarker::CreationLookup(authority.owner.subject.clone()),
+            IdentityMarker::CreationLookup(authority.subject.clone()),
         );
         let response = next.run(request).await;
         let key_readback = key_headers.zip(authority.key_id.as_deref());
@@ -265,7 +301,7 @@ pub(super) async fn attach(auth: &Arc<AuthState>, mut request: Request, next: Ne
                     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
                     .ok_or(StatusCode::UNAUTHORIZED)?;
                 if !creation_key_readback(
-                    &authority.owner.subject,
+                    &authority.subject,
                     &current.subject,
                     id,
                     current.account_key().map(|(id, _)| id),
