@@ -1,5 +1,5 @@
 use super::{Binding, HostedContextRefresh, HostedShared, Shared};
-use crate::ingress_budget::source_erasure::HostedOwned;
+use crate::hosted::source_ownership::HostedOwned;
 use crate::hosted::{
     acp::ingress::typed::Shape, HostedAccessToolBinding, HostedAccessToolSource, HostedBackend,
     HostedProviderToolBinding, HostedProviderToolSource,

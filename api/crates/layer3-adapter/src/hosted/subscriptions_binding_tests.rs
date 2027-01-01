@@ -1,4 +1,4 @@
-use crate::ingress_budget::source_erasure::{HostedOwned, HostedPayload};
+use crate::hosted::source_ownership::{HostedOwned, HostedPayload};
 use super::*;
 use crate::allocation_probe::{deallocation, AllocationProbe};
 use crate::hosted::subscriptions::HostedSubscriptionCredential;

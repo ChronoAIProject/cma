@@ -1,8 +1,9 @@
 //! Supply Hosted trait-object views to the original counted allocation.
 
-use super::ownership::IngressSource;
-use super::{sizing, AdmissionRefusal, AllocationPlan, IngressClass, IngressOwnershipPolicy,
-    SharedOwned};
+use crate::ingress_budget::ownership::IngressSource;
+use crate::ingress_budget::{
+    sizing, AdmissionRefusal, AllocationPlan, IngressClass, IngressOwnershipPolicy, SharedOwned,
+};
 use cma_sandbox_adapter::hosted_acp_shared::SharedAdmission;
 use std::ops::Deref;
 
@@ -84,7 +85,11 @@ impl<T: ?Sized + Send + Sync + 'static> SharedAdmission<T> for HostedOwned<T> {
     type Error = AdmissionRefusal;
 
     // formal: no decision — Admit the original payload layout before allocating its transparent wrapper.
-    fn reserve_shared(value: T, policy: &Self::Policy, phase: &'static str) -> Result<Self, Self::Error>
+    fn reserve_shared(
+        value: T,
+        policy: &Self::Policy,
+        phase: &'static str,
+    ) -> Result<Self, Self::Error>
     where
         T: Sized,
     {

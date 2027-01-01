@@ -57,9 +57,6 @@ mod conversation;
 use cma_sandbox_contract::conversation_observation;
 pub mod create_allocation;
 pub use cma_sandbox_contract::terminal_observation;
-mod tool_diff {
-    pub(crate) use cma_sandbox_contract::tool_diff::reported_diffs;
-}
 #[cfg(test)]
 mod tool_diff_tests;
 pub use conversation_observation::{

@@ -4897,11 +4897,6 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Preserve shared ingress storage when adapting a Hosted source to a trait object."
-items = ["erase_shared_ingress_source"]
-
-[[package.metadata.cma.does]]
-check = "exports"
 text = "Preserve the original payload-free startup and attachment correlation and completion observations."
 items = [
     "startup_timing",
