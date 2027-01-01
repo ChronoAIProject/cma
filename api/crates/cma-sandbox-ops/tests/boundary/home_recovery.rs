@@ -246,6 +246,7 @@ impl SandboxAdapter for Provider {
     ) -> Result<RuntimeHandle> {
         assert_eq!(permit.runtime, previous.handle);
         assert_eq!(launch.generation, 2);
+        assert_eq!(previous.spec.runtime_image.as_deref(), Some("image-v1"));
         assert_eq!(launch.spec.runtime_image.as_deref(), Some("image-v1"));
         assert_eq!(launch.funded_until, Some(90));
         self.record("resume");
@@ -473,6 +474,10 @@ async fn revive_provider_preserves_original_effect_order() {
             2,
             Some(90),
             |source, successor| async move {
+                assert_eq!(
+                    source.previous().spec.runtime_image.as_deref(),
+                    Some("image-v1")
+                );
                 assert_eq!(successor.spec.runtime_image.as_deref(), Some("image-v1"));
                 let dispatch = ("runtime-old".into(), "b".repeat(32));
                 let observed = source

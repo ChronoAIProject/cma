@@ -239,9 +239,10 @@ where
         return Err(AdapterError::Rejected("Op 7 admission changed".into()).into());
     }
 
-    let previous = retained_runtime_request(sandbox, binding, deployment)?;
-    let mut successor = retained_revive_successor(sandbox, &previous, generation);
-    successor.spec.runtime_image = Some(recorded_image.to_owned());
+    let mut previous = retained_runtime_request(sandbox, binding, deployment)?;
+    // Resume compares the two specs before rendering them.
+    previous.spec.runtime_image = Some(recorded_image.to_owned());
+    let successor = retained_revive_successor(sandbox, &previous, generation);
     let source = ReviveSource {
         sandbox: sandbox.id.to_string(),
         previous,
