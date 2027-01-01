@@ -116,7 +116,7 @@ pub fn check_lookup_authority() {
     let no_person = lookup_authority(false, None);
     let other = lookup_authority(true, Some(false));
     let neither = lookup_authority(false, Some(false));
-    assert(stored is StoredOwner && stored_other is StoredOwner && statement is Statement && no_person is Refuse && other is Refuse && neither is Refuse); // checks lookup_authority_rule as access-lookup_authority_rule with check_lookup_authority in account_access::only_a_signed_statement_answers_without_a_stored_sign_in
+    assert(stored is StoredOwner && stored_other is StoredOwner && statement is Statement && no_person is Refuse && other is Refuse && neither is Refuse); // checks lookup_authority_rule as access-lookup_authority_rule with check_lookup_authority in account_access::only_the_statement_of_a_person_answers_without_a_stored_sign_in
 }
 
 pub fn check_creation_recheck() {
