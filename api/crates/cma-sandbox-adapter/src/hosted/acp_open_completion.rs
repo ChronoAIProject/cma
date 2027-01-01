@@ -1,13 +1,8 @@
-//! Exact native setup evidence supplements a missing durable confirmation only.
-use crate::ingress_budget::diagnostic::text;
-use std::time::Duration;
-
+//! A completed open is usable only on its original process and configuration.
+use super::acp_evidence as rules;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-
-use super::acp::Bridge;
-use crate::AdapterError;
 
 /// Opt-in contract demonstrated by a provider against its pinned runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,7 +12,7 @@ pub enum HostedOpenCompletionProtocol {
 
 #[derive(serde::Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct CompletionReceipt {
+pub struct CompletionReceipt {
     complete: bool,
     version: u64,
     session_id: String,
@@ -28,102 +23,52 @@ pub(super) struct CompletionReceipt {
     session_generation: u64,
 }
 
-pub(super) enum RetainedCompletion {
-    Legacy(CompletionReceipt),
-    Admitted(crate::ingress_budget::SharedOwned<CompletionReceipt>),
-}
-
-impl std::ops::Deref for RetainedCompletion {
-    type Target = CompletionReceipt;
-    fn deref(&self) -> &CompletionReceipt {
-        match self {
-            Self::Legacy(receipt) => receipt,
-            Self::Admitted(receipt) => receipt,
-        }
+impl CompletionReceipt {
+    // formal: no decision — Preserve the original open completion projection or storage operation in binding.
+    pub fn binding(&self) -> (&str, &str) {
+        (&self.session_id, &self.binding_digest)
     }
-}
-
-impl Bridge {
-    pub(super) async fn read_open_completion(
-        &self,
-        protocol: HostedOpenCompletionProtocol,
-        conversation: &str,
-        digest: &str,
-    ) -> crate::Result<RetainedCompletion> {
-        let HostedOpenCompletionProtocol::V1 = protocol;
-        let _request_storage = super::acp::ingress::identity::json_storage(
-            self.ingress.as_ref(),
-            &(conversation, digest, uuid::Uuid::nil()),
-        )?;
-        let challenge = uuid::Uuid::new_v4().to_string();
-        // This uses the same authenticated, boot-bound socket as initialize.
-        // No source is re-resolved and no native close/load/prompt is issued.
-        let result = self
-            .call_within(
-                "cma/open-completion",
-                json!({"action":"read", "sessionId":conversation,
-                    "bindingDigest":digest, "challenge":challenge}),
-                Duration::from_secs(3),
+    // formal: blocked — Compare the challenged generation and binding before adoption. | Strict typed JSON receipt, UUID, budgeted key sorting and SHA-256 | Compare the challenged generation and binding before adoption. Preserve canonical digest ordering across both allocation modes. | acp_evidence_tests::all_dialogue_digest_vectors
+    pub fn authentic(&self, conversation: &str, challenge: &str, digest: &str) -> bool {
+        rules::completion_envelope(
+            self.complete,
+            self.version,
+            &self.session_id,
+            conversation,
+            &self.challenge,
+            challenge,
+            &self.binding_digest,
+            digest,
+            self.session_generation,
+        ) && uuid4(&self.process_nonce)
+            && uuid4(&self.open_generation)
+    }
+    // formal: blocked — Compare the challenged generation and binding before adoption. | Strict typed JSON receipt, UUID, budgeted key sorting and SHA-256 | Compare the challenged generation and binding before adoption. Preserve canonical digest ordering across both allocation modes. | acp_evidence_tests::all_dialogue_digest_vectors
+    pub fn same_owner(&self, current: &Self) -> bool {
+        current.complete == self.complete
+            && current.version == self.version
+            && rules::completion_owner(
+                (
+                    &self.session_id,
+                    &self.binding_digest,
+                    &self.process_nonce,
+                    &self.open_generation,
+                    self.session_generation,
+                ),
+                (
+                    &current.session_id,
+                    &current.binding_digest,
+                    &current.process_nonce,
+                    &current.open_generation,
+                    current.session_generation,
+                ),
             )
-            .await
-            .map_err(|_| unavailable())?;
-        let receipt = match &self.ingress {
-            Some(policy) => {
-                let admission = super::acp::ingress::typed::TypedAdmission::new::<CompletionReceipt>(
-                    &result, policy,
-                )?;
-                RetainedCompletion::Admitted(
-                    admission
-                        .decode::<CompletionReceipt>(&result)
-                        .map_err(|_| unavailable())?
-                        .into_shared()?,
-                )
-            }
-            None => RetainedCompletion::Legacy(
-                CompletionReceipt::deserialize(&*result).map_err(|_| unavailable())?,
-            ),
-        };
-        if !receipt.complete
-            || receipt.version != 1
-            || receipt.session_id != conversation
-            || receipt.challenge != challenge
-            || receipt.binding_digest != digest
-            || !uuid4(&receipt.process_nonce)
-            || !uuid4(&receipt.open_generation)
-            || receipt.session_generation > 9_007_199_254_740_991
-        {
-            return Err(unavailable());
-        }
-        Ok(receipt)
-    }
-
-    pub(super) async fn recheck_open_completion(
-        &self,
-        protocol: HostedOpenCompletionProtocol,
-        previous: RetainedCompletion,
-    ) -> crate::Result<()> {
-        let current = self
-            .read_open_completion(protocol, &previous.session_id, &previous.binding_digest)
-            .await?;
-        // Every read has its own challenge; all native incarnation fields must
-        // remain identical across handshake settings and before publication.
-        if current.complete != previous.complete
-            || current.version != previous.version
-            || current.session_id != previous.session_id
-            || current.binding_digest != previous.binding_digest
-            || current.process_nonce != previous.process_nonce
-            || current.open_generation != previous.open_generation
-            || current.session_generation != previous.session_generation
-        {
-            return Err(unavailable());
-        }
-        Ok(())
     }
 }
 
 /// What an initialized bridge proves about its own completed opens when the
 /// caller holds no conversation identifier.
-pub(super) enum CurrentOpen {
+pub enum CurrentOpen {
     /// Exactly one completed, live open on this bridge process, with this
     /// Agent's exact binding. It is the open an interrupted attempt created.
     Adopt(String),
@@ -139,7 +84,7 @@ pub(super) enum CurrentOpen {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct CurrentOpens {
+pub struct CurrentOpens {
     version: u64,
     challenge: String,
     process_nonce: String,
@@ -154,85 +99,24 @@ struct CurrentSession {
     binding_digest: String,
 }
 
-impl Bridge {
-    /// Read-only: lists the process's completed opens. Adoption is verified
-    /// again through the exact completion receipt before any use.
-    pub(super) async fn current_open_completion(
-        &self,
-        protocol: HostedOpenCompletionProtocol,
-        digest: &str,
-    ) -> crate::Result<CurrentOpen> {
-        let HostedOpenCompletionProtocol::V1 = protocol;
-        let _request_storage = super::acp::ingress::identity::json_storage(
-            self.ingress.as_ref(),
-            &(digest, uuid::Uuid::nil()),
-        )?;
-        // A runtime without the action keeps today's refusal; never guess.
-        let support = self
-            .call_frame_within(
-                "cma/open-completion",
-                json!({"action": "support"}),
-                Duration::from_secs(3),
-            )
-            .await?;
-        if support.pointer("/error/code").and_then(Value::as_i64) == Some(-32601) {
-            return Ok(CurrentOpen::Legacy);
-        }
-        let support = super::acp::rpc_result("cma/open-completion", support)?;
-        if support.get("supported") != Some(&Value::Bool(true))
-            || support.get("version").and_then(Value::as_u64) != Some(1)
-        {
-            return Err(unavailable());
-        }
-        if support.get("current") != Some(&Value::Bool(true)) {
-            return Ok(CurrentOpen::Legacy);
-        }
-        let challenge = uuid::Uuid::new_v4().to_string();
-        let result = self
-            .call_within(
-                "cma/open-completion",
-                json!({"action": "current", "challenge": challenge}),
-                Duration::from_secs(3),
-            )
-            .await
-            .map_err(|_| unavailable())?;
-        let opens = match &self.ingress {
-            Some(policy) => {
-                let admission = super::acp::ingress::typed::TypedAdmission::new::<CurrentOpens>(
-                    &result, policy,
-                )?;
-                let decoded = admission
-                    .decode::<CurrentOpens>(&result)
-                    .map_err(|_| unavailable())?;
-                current_choice(&decoded, &challenge, digest)?
-            }
-            None => current_choice(
-                &CurrentOpens::deserialize(&*result).map_err(|_| unavailable())?,
-                &challenge,
-                digest,
-            )?,
-        };
-        Ok(opens)
-    }
-}
-
-fn current_choice(
+// formal: blocked — Compare the challenged generation and binding before adoption. | Strict typed JSON receipt, UUID, budgeted key sorting and SHA-256 | Compare the challenged generation and binding before adoption. Preserve canonical digest ordering across both allocation modes. | acp_evidence_tests::all_dialogue_digest_vectors
+pub fn current_choice(
     opens: &CurrentOpens,
     challenge: &str,
     digest: &str,
-) -> crate::Result<CurrentOpen> {
-    if opens.version != 1
-        || opens.challenge != challenge
-        || !uuid4(&opens.process_nonce)
-        || opens.sessions.len() > 32
+) -> Result<CurrentOpen, EncodingError> {
+    if !rules::current_scope(
+        opens.version,
+        &opens.challenge,
+        challenge,
+        opens.sessions.len(),
+    ) || !uuid4(&opens.process_nonce)
         || opens.sessions.iter().any(|session| {
-            session.session_id.is_empty()
-                || session.session_id.len() > 256
+            !rules::current_width(session.session_id.len(), session.binding_digest.len())
                 || session.session_id.chars().any(char::is_control)
-                || session.binding_digest.len() != 67
         })
     {
-        return Err(unavailable());
+        return Err(EncodingError);
     }
     if opens.opening {
         return Ok(CurrentOpen::InFlight);
@@ -244,75 +128,13 @@ fn current_choice(
     })
 }
 
-pub(super) fn binding_digest(cwd: &str, servers: &[Value]) -> crate::Result<String> {
-    if !std::path::Path::new(cwd).is_absolute() || servers.len() > 32 {
-        return Err(unavailable());
-    }
-    let canonical = canonical_json(&json!({"cwd":cwd, "mcpServers":servers}))?;
-    if canonical.len() > 65_536 {
-        return Err(unavailable());
-    }
-    Ok(format!("v1:{:x}", Sha256::digest(canonical.as_bytes())))
-}
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub struct EncodingError;
 
-pub(super) enum BindingDigest {
-    Legacy(String),
-    Admitted(crate::ingress_budget::SharedOwned<String>),
-}
-
-impl std::ops::Deref for BindingDigest {
-    type Target = str;
-    fn deref(&self) -> &str {
-        match self {
-            Self::Legacy(value) => value.as_str(),
-            Self::Admitted(value) => value.as_str(),
-        }
-    }
-}
-
-pub(super) fn binding_digest_with_policy(
-    cwd: &str,
-    servers: &[Value],
-    policy: Option<&crate::ingress_budget::IngressOwnershipPolicy>,
-) -> crate::Result<BindingDigest> {
-    use crate::ingress_budget::{sizing, AllocationPlan, IngressClass};
-    let Some(policy) = policy else {
-        return binding_digest(cwd, servers).map(BindingDigest::Legacy);
-    };
-    if !std::path::Path::new(cwd).is_absolute() || servers.len() > 32 {
-        return Err(unavailable());
-    }
-    let keys = servers.iter().try_fold(0usize, |total, value| {
-        total
-            .checked_add(sort_keys(value, 0)?)
-            .ok_or_else(unavailable)
-    })?;
-    let result = policy.reserve(
-        IngressClass::Data,
-        AllocationPlan::new(
-            "open-completion digest",
-            &[67, sizing::shared_owner_bytes::<String>()],
-        )?,
-    )?;
-    // Each object allocates one exact-capacity pointer vector. Parent vectors
-    // remain live during recursive values; summing the entire tree covers that
-    // overlap. sort_unstable_by is in-place and does not allocate sort scratch.
-    let _working = policy.reserve(
-        IngressClass::Transformation,
-        AllocationPlan::new(
-            "canonical digest key ordering",
-            &[sizing::array_bytes::<&String>(keys)?],
-        )?,
-    )?;
-    result
-        .try_initialize_static(|| streamed_digest(cwd, servers))
-        .map(BindingDigest::Admitted)
-        .map_err(|_| unavailable())
-}
-
-fn sort_keys(value: &Value, depth: usize) -> crate::Result<usize> {
-    if depth > 64 || value.is_number() {
-        return Err(unavailable());
+// formal: blocked — Compare the challenged generation and binding before adoption. | Strict typed JSON receipt, UUID, budgeted key sorting and SHA-256 | Compare the challenged generation and binding before adoption. Preserve canonical digest ordering across both allocation modes. | acp_evidence_tests::all_dialogue_digest_vectors
+fn sort_keys(value: &Value, depth: usize) -> Result<usize, EncodingError> {
+    if !rules::digest_depth(depth, value.is_number()) {
+        return Err(EncodingError);
     }
     let mut count = 0usize;
     match value {
@@ -321,14 +143,14 @@ fn sort_keys(value: &Value, depth: usize) -> crate::Result<usize> {
             for value in values.values() {
                 count = count
                     .checked_add(sort_keys(value, depth + 1)?)
-                    .ok_or_else(unavailable)?;
+                    .ok_or(EncodingError)?;
             }
         }
         Value::Array(values) => {
             for value in values {
                 count = count
                     .checked_add(sort_keys(value, depth + 1)?)
-                    .ok_or_else(unavailable)?;
+                    .ok_or(EncodingError)?;
             }
         }
         _ => {}
@@ -342,50 +164,72 @@ struct DigestWriter {
 }
 
 impl std::io::Write for DigestWriter {
+    // formal: blocked — Compare the challenged generation and binding before adoption. | Strict typed JSON receipt, UUID, budgeted key sorting and SHA-256 | Compare the challenged generation and binding before adoption. Preserve canonical digest ordering across both allocation modes. | acp_evidence_tests::all_dialogue_digest_vectors
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.bytes = self
-            .bytes
-            .checked_add(bytes.len())
-            .filter(|n| *n <= 65_536)
-            .ok_or(std::io::ErrorKind::InvalidData)?;
+        if !rules::digest_room(self.bytes, bytes.len()) {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        self.bytes += bytes.len();
         self.hash.update(bytes);
         Ok(bytes.len())
     }
+    // formal: no decision — Preserve the original open completion projection or storage operation in flush.
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
     }
 }
 
-fn streamed_digest(
-    cwd: &str,
-    servers: &[Value],
-) -> Result<String, crate::ingress_budget::AdmissionRefusal> {
-    use std::{fmt::Write as _, io::Write as _};
-    let mut writer = DigestWriter {
-        hash: Sha256::new(),
-        bytes: 0,
-    };
-    let encoded = (|| -> std::io::Result<()> {
-        writer.write_all(b"{\"cwd\":")?;
-        serde_json::to_writer(&mut writer, cwd)?;
-        writer.write_all(b",\"mcpServers\":[")?;
-        for (index, server) in servers.iter().enumerate() {
-            if index != 0 {
-                writer.write_all(b",")?;
-            }
-            write_canonical(&mut writer, server)?;
-        }
-        writer.write_all(b"]}")
-    })();
-    encoded.map_err(|_| crate::ingress_budget::AdmissionRefusal::InvalidPlan {
-        phase: "open-completion digest",
-    })?;
-    let mut digest = String::with_capacity(67);
-    write!(&mut digest, "v1:{:x}", writer.hash.finalize())
-        .expect("String formatting is infallible");
-    Ok(digest)
+// formal: blocked — Read admitted snapshots without allocating a second canonical object. | SHA-256 and Serde byte writer | Require the validated shape and account every separator before hashing. | digest_matches_all_pinned_native_vectors
+pub struct PreparedDigest<'a> {
+    cwd: &'a str,
+    servers: &'a [Value],
+    keys: usize,
 }
 
+impl<'a> PreparedDigest<'a> {
+    // formal: blocked — Borrow the same server tree for admission and hashing. | std::path, Serde, checked key count | Only accepted absolute roots with at most 32 servers reach canonical emission. | admitted_digest_rejects_invalid_input_and_releases_partial_reservations
+    pub fn prepare(cwd: &'a str, servers: &'a [Value]) -> Result<Self, EncodingError> {
+        if !std::path::Path::new(cwd).is_absolute() || servers.len() > 32 {
+            return Err(EncodingError);
+        }
+        let keys = servers.iter().try_fold(0usize, |total, value| {
+            total.checked_add(sort_keys(value, 0)?).ok_or(EncodingError)
+        })?;
+
+        Ok(Self { cwd, servers, keys })
+    }
+    // formal: no decision — Preserve the original open completion projection or storage operation in keys.
+    pub fn keys(&self) -> usize {
+        self.keys
+    }
+    // formal: blocked — Write the admitted snapshot in canonical order. | Serde UTF-16 ordering and SHA-256 | Preserve the reference vectors and use digest_room on each actual write before the hash absorbs it. | digest_matches_all_pinned_native_vectors
+    pub fn finish(self) -> Result<String, EncodingError> {
+        let Self { cwd, servers, .. } = self;
+        use std::{fmt::Write as _, io::Write as _};
+        let mut writer = DigestWriter {
+            hash: Sha256::new(),
+            bytes: 0,
+        };
+        let encoded = (|| -> std::io::Result<()> {
+            writer.write_all(b"{\"cwd\":")?;
+            serde_json::to_writer(&mut writer, cwd)?;
+            writer.write_all(b",\"mcpServers\":[")?;
+            for (index, server) in servers.iter().enumerate() {
+                if index != 0 {
+                    writer.write_all(b",")?;
+                }
+                write_canonical(&mut writer, server)?;
+            }
+            writer.write_all(b"]}")
+        })();
+        encoded.map_err(|_| EncodingError)?;
+        let mut digest = String::with_capacity(67);
+        write!(&mut digest, "v1:{:x}", writer.hash.finalize())
+            .expect("String formatting is infallible");
+        Ok(digest)
+    }
+}
+// formal: blocked — Compare the challenged generation and binding before adoption. | Strict typed JSON receipt, UUID, budgeted key sorting and SHA-256 | Compare the challenged generation and binding before adoption. Preserve canonical digest ordering across both allocation modes. | acp_evidence_tests::all_dialogue_digest_vectors
 fn write_canonical(writer: &mut DigestWriter, value: &Value) -> std::io::Result<()> {
     use std::io::Write as _;
     match value {
@@ -419,7 +263,20 @@ fn write_canonical(writer: &mut DigestWriter, value: &Value) -> std::io::Result<
     }
 }
 
-fn canonical_json(value: &Value) -> crate::Result<String> {
+// formal: blocked — Compare the challenged generation and binding before adoption. | Strict typed JSON receipt, UUID, budgeted key sorting and SHA-256 | Compare the challenged generation and binding before adoption. Preserve canonical digest ordering across both allocation modes. | acp_evidence_tests::all_dialogue_digest_vectors
+pub fn binding_digest(cwd: &str, servers: &[Value]) -> Result<String, EncodingError> {
+    if !std::path::Path::new(cwd).is_absolute() || servers.len() > 32 {
+        return Err(EncodingError);
+    }
+    let canonical = canonical_json(&json!({"cwd":cwd, "mcpServers":servers}))?;
+    if canonical.len() > 65_536 {
+        return Err(EncodingError);
+    }
+    Ok(format!("v1:{:x}", Sha256::digest(canonical.as_bytes())))
+}
+
+// formal: blocked — Compare the challenged generation and binding before adoption. | Strict typed JSON receipt, UUID, budgeted key sorting and SHA-256 | Compare the challenged generation and binding before adoption. Preserve canonical digest ordering across both allocation modes. | acp_evidence_tests::all_dialogue_digest_vectors
+pub fn canonical_json(value: &Value) -> Result<String, EncodingError> {
     match value {
         Value::Object(object) => {
             let mut keys: Vec<_> = object.keys().collect();
@@ -427,7 +284,7 @@ fn canonical_json(value: &Value) -> crate::Result<String> {
             let fields = keys
                 .into_iter()
                 .map(|key| Ok(format!("{}:{}", json!(key), canonical_json(&object[key])?)))
-                .collect::<crate::Result<Vec<_>>>()?;
+                .collect::<Result<Vec<_>, EncodingError>>()?;
             Ok(format!("{{{}}}", fields.join(",")))
         }
         Value::Array(values) => Ok(format!(
@@ -435,17 +292,18 @@ fn canonical_json(value: &Value) -> crate::Result<String> {
             values
                 .iter()
                 .map(canonical_json)
-                .collect::<crate::Result<Vec<_>>>()?
+                .collect::<Result<Vec<_>, EncodingError>>()?
                 .join(",")
         )),
         // Current typed HTTP descriptors have no numbers. Never assume that
         // Rust numeric serialization equals ECMAScript numeric serialization.
-        Value::Number(_) => Err(unavailable()),
+        Value::Number(_) => Err(EncodingError),
         _ => Ok(value.to_string()),
     }
 }
 
-fn uuid4(value: &str) -> bool {
+// formal: blocked — Compare the challenged generation and binding before adoption. | Strict typed JSON receipt, UUID, budgeted key sorting and SHA-256 | Compare the challenged generation and binding before adoption. Preserve canonical digest ordering across both allocation modes. | acp_evidence_tests::all_dialogue_digest_vectors
+pub fn uuid4(value: &str) -> bool {
     uuid::Uuid::parse_str(value).is_ok_and(|id| {
         let mut canonical = [0; 36];
         id.get_version_num() == 4
@@ -453,11 +311,3 @@ fn uuid4(value: &str) -> bool {
             && id.hyphenated().encode_lower(&mut canonical) == value
     })
 }
-
-fn unavailable() -> AdapterError {
-    AdapterError::Unavailable(text("exact completed conversation setup is not available"))
-}
-
-#[cfg(test)]
-#[path = "acp_open_completion_digest_tests.rs"]
-mod digest_tests;

@@ -1,468 +1,102 @@
-use super::acp::{ingress::identity, Bridge, CALL_DEADLINE, RETAINED_HISTORY_IDLE_DEADLINE};
-use super::update_relay::UpdateRelay;
-use super::{HostedAgentOpenSettings, HostedOpenReplyLoss};
-use crate::ingress_budget::diagnostic::text;
-use crate::AdapterError;
-
-#[path = "acp_handshake_auth.rs"]
-mod authentication;
-#[path = "acp_handshake_error_bridge.rs"]
-mod errors;
-#[path = "acp_retained_resume.rs"]
-mod retained;
-use super::acp_open_completion::CurrentOpen;
-use errors::{protected_setup_failure, unconfirmed_setup, validate_settings};
-
-enum Greeting {
-    Fresh(super::retained_json::JsonFrame),
+pub enum Greeting<F> {
+    Fresh(F),
     Existing,
 }
 
-impl Bridge {
-    pub(super) async fn handshake(
-        &self,
-        resume: Option<String>,
-        cwd: String,
-        settings: HostedAgentOpenSettings,
-        updates: &UpdateRelay,
-        open_reply_loss: Option<&dyn HostedOpenReplyLoss>,
-    ) -> crate::Result<()> {
-        let protected = settings.channel_tool.is_some()
-            || settings.provider_tool.is_some()
-            || settings.access_tool.is_some();
-        let mut phase = "settings_validation";
-        self.handshake_inner(resume, cwd, settings, updates, open_reply_loss, &mut phase)
-            .await
-            .map_err(|error| {
-                if protected {
-                    protected_setup_failure(error, phase)
-                } else {
-                    error
-                }
-            })
+// formal: blocked — Accept the native already-initialized signal only with the configured exact provider evidence. | Frame JSON | A missing field and a null field remain distinct. Every other reply passes to normal RPC decoding. | retained_handshake
+pub fn greeting<F: std::ops::Deref<Target = serde_json::Value>, E>(
+    frame: F,
+    expected: Option<&serde_json::Value>,
+    decode: impl FnOnce(F) -> Result<F, E>,
+) -> Result<Greeting<F>, E> {
+    if expected.is_some_and(|e| frame.get("error") == Some(e)) {
+        Ok(Greeting::Existing)
+    } else {
+        decode(frame).map(Greeting::Fresh)
     }
+}
 
-    // formal: blocked — Drive the original ACP session setup after the settings gate. | Async ACP channel and ingress reservation | Restore the selected mode immediately when applicable. Defer retained permission for pinned prompts and defer settings on the existing recovery path. | hosted::acp::tests::startup_timing_tests::actual_handshakes_attribute_all_session_branches_without_extra_calls
-    async fn handshake_inner(
-        &self,
-        resume: Option<String>,
-        cwd: String,
-        settings: HostedAgentOpenSettings,
-        updates: &UpdateRelay,
-        open_reply_loss: Option<&dyn HostedOpenReplyLoss>,
-        phase: &mut &'static str,
-    ) -> crate::Result<()> {
-        validate_settings(&cwd, &settings)?;
-        let _preparation_storage = self
-            .ingress
-            .as_ref()
-            .map(|policy| {
-                policy.reserve(
-                    crate::ingress_budget::IngressClass::Data,
-                    identity::handshake_plan(&cwd, &settings, self.agent_correlation_digest.len())?,
-                )
-            })
-            .transpose()?;
-        let mut timing =
-            super::startup_timing::StartupTiming::for_agent(self.agent_correlation_digest.clone());
-        *phase = "protocol_initialize";
-        // An active prompt on the same pinned stream already has a configured
-        // session. A full journal cannot append RPC replies until we return
-        // the channel and its recorder acknowledges the outstanding prefix.
-        let (recovering_prompt, pinned_prompt) = self.rejoining_prompt(resume.as_deref()).await;
-        let greeting = if pinned_prompt {
-            Greeting::Existing
-        } else {
-            self.greet(
-                identity::initialization_params(),
-                settings.already_initialized_error.as_ref(),
-                resume.is_some(),
-            )
-            .await?
-        };
-        timing.completed("protocol_initialize");
-
-        let tool_servers: Vec<_> = settings
-            .channel_tool
-            .as_ref()
-            .map(|binding| binding.acp_server())
-            .into_iter()
-            .chain(
-                settings
-                    .provider_tool
-                    .as_ref()
-                    .map(|binding| binding.acp_server()),
-            )
-            .chain(
-                settings
-                    .access_tool
-                    .as_ref()
-                    .map(|binding| binding.acp_server()),
-            )
-            .collect();
-        // An earlier attempt may have initialized this exact bridge and opened
-        // the conversation before it was interrupted, leaving no identifier to
-        // rejoin. Adopt only the single completed open the runtime proves for
-        // this Agent's binding; its exact receipt is verified again below.
-        let idle_resume =
-            resume.is_some() && !recovering_prompt && settings.recovered_prompt.is_none();
-        let resume = match (&greeting, resume, settings.open_completion) {
-            (Greeting::Existing, None, Some(protocol)) => {
-                *phase = "open_adoption";
-                let digest = super::acp_open_completion::binding_digest_with_policy(
-                    &cwd,
-                    &tool_servers,
-                    self.ingress.as_ref(),
-                )?;
-                match self.current_open_completion(protocol, &digest).await? {
-                    CurrentOpen::Adopt(conversation) => {
-                        tracing::info!("adopting the completed open of an interrupted attempt");
-                        Some(conversation)
-                    }
-                    CurrentOpen::InFlight => {
-                        return Err(AdapterError::Unavailable(text(
-                            "an earlier open of this conversation is still completing",
-                        )))
-                    }
-                    CurrentOpen::Legacy | CurrentOpen::Empty | CurrentOpen::Unproven => None,
-                }
-            }
-            (_, resume, _) => resume,
-        };
-        *phase = "open_completion";
-        let reopening = matches!(greeting, Greeting::Existing)
-            && resume.as_deref().is_some_and(|conversation| {
-                settings
-                    .access_tool
-                    .as_ref()
-                    .is_some_and(|binding| binding.reopened_for(conversation))
-            });
-        let mut resume_reopen = false;
-        let completion = if let (Greeting::Existing, Some(conversation), Some(protocol)) =
-            (&greeting, resume.as_deref(), settings.open_completion)
+// formal: blocked — Check native tool eligibility at the exact greeting transition. | JSON capability, retained binding and owner callbacks | Fresh setup requires explicit HTTP; an existing setup requires an exact admitted session even with a durable receipt. | fresh_and_resumed_sessions_receive_only_explicit_negotiated_channel_tool
+pub fn channel_tool<F: std::ops::Deref<Target = serde_json::Value>>(
+    greeting: &Greeting<F>,
+    resume: Option<&str>,
+    completed: bool,
+    reopening: bool,
+    owned: impl Fn(&str) -> bool,
+) -> Result<(), SetupFailure> {
+    match greeting {
+        Greeting::Fresh(hello)
+            if hello.pointer("/agentCapabilities/mcpCapabilities/http")
+                == Some(&serde_json::Value::Bool(true)) =>
         {
-            let missing_confirmation = !reopening
-                && (settings
-                    .channel_tool
-                    .as_ref()
-                    .is_some_and(|binding| !binding.retained_for(conversation))
-                    || settings
-                        .provider_tool
-                        .as_ref()
-                        .is_some_and(|binding| !binding.retained_for(conversation))
-                    || settings.access_tool.as_ref().is_some_and(|binding| {
-                        !binding.retained_for(conversation) && !binding.rebinds(conversation)
-                    }));
-            if reopening && idle_resume && !settings.own_credential {
-                let (proof, resume) = self
-                    .reopened_session(protocol, conversation, &cwd, &tool_servers)
-                    .await?;
-                resume_reopen = resume;
-                proof
-            } else if missing_confirmation {
-                let digest = super::acp_open_completion::binding_digest_with_policy(
-                    &cwd,
-                    &tool_servers,
-                    self.ingress.as_ref(),
-                )?;
-                Some((
-                    protocol,
-                    self.read_open_completion(protocol, conversation, &digest)
-                        .await?,
-                ))
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-        let completed = completion.is_some();
+            Ok(())
+        }
+        Greeting::Existing if resume.is_some_and(|id| owned(id) || reopening || completed) => {
+            Ok(())
+        }
+        Greeting::Existing => Err(SetupFailure::Unverified),
+        Greeting::Fresh(_) => Err(SetupFailure::Unsupported(
+            "runtime cannot establish the required channel reply tool connection",
+        )),
+    }
+}
 
-        *phase = if matches!(greeting, Greeting::Existing) {
-            "channel_tool_confirmation"
-        } else {
-            "channel_tool_capability"
-        };
-        if let Some(binding) = &settings.channel_tool {
-            match &greeting {
-                Greeting::Fresh(hello)
-                    if hello.pointer("/agentCapabilities/mcpCapabilities/http")
-                        == Some(&serde_json::Value::Bool(true)) => {}
-                Greeting::Existing
-                    if resume
-                        .as_deref()
-                        .is_some_and(|id| binding.retained_for(id) || reopening || completed) => {}
-                Greeting::Existing => return Err(unconfirmed_setup()),
-                _ => {
-                    return Err(AdapterError::Unsupported(text(
-                        "runtime cannot establish the required channel reply tool connection",
-                    )))
-                }
-            }
-        }
-        *phase = if matches!(greeting, Greeting::Existing) {
-            "provider_tool_confirmation"
-        } else {
-            "provider_tool_capability"
-        };
-        if let Some(binding) = &settings.provider_tool {
-            match &greeting {
-                Greeting::Fresh(hello)
-                    if binding.observed().is_some()
-                        && hello.pointer("/agentCapabilities/mcpCapabilities/http")
-                            == Some(&serde_json::Value::Bool(true)) => {}
-                Greeting::Existing
-                    if binding.observed().is_some()
-                        && resume.as_deref().is_some_and(|id| {
-                            binding.retained_for(id) || reopening || completed
-                        }) => {}
-                Greeting::Existing => return Err(unconfirmed_setup()),
-                _ => {
-                    return Err(AdapterError::Unsupported(text(
-                        "runtime cannot establish the required provider tools",
-                    )))
-                }
-            }
-        }
-        *phase = if matches!(greeting, Greeting::Existing) {
-            "access_tool_confirmation"
-        } else {
-            "access_tool_capability"
-        };
-        if let Some(binding) = &settings.access_tool {
-            match &greeting {
-                Greeting::Fresh(hello)
-                    if hello.pointer("/agentCapabilities/mcpCapabilities/http")
-                        == Some(&serde_json::Value::Bool(true)) => {}
-                Greeting::Existing
-                    if resume.as_deref().is_some_and(|id| {
-                        binding.retained_for(id) || binding.rebinds(id) || completed
-                    }) => {}
-                Greeting::Existing => return Err(unconfirmed_setup()),
-                _ => {
-                    return Err(AdapterError::Unsupported(text(
-                        "runtime cannot establish the required service access request tool",
-                    )))
-                }
-            }
-        }
-        *phase = "authentication";
-        if let (true, Some(subscription)) = (settings.own_credential, &self.subscription) {
-            subscription.authenticate(self, pinned_prompt).await?;
-        } else if settings.own_credential
-            && resume.is_none()
-            && matches!(greeting, Greeting::Fresh(_))
+// formal: blocked — Check native tool eligibility at the exact greeting transition. | JSON capability, retained binding and owner callbacks | Fresh setup requires explicit HTTP; an existing setup requires an exact admitted session even with a durable receipt. | fresh_and_resumed_sessions_receive_only_explicit_negotiated_channel_tool
+pub fn provider_tool<F: std::ops::Deref<Target = serde_json::Value>>(
+    greeting: &Greeting<F>,
+    resume: Option<&str>,
+    completed: bool,
+    reopening: bool,
+    observed: impl Fn() -> bool,
+    owned: impl Fn(&str) -> bool,
+) -> Result<(), SetupFailure> {
+    match greeting {
+        Greeting::Fresh(hello)
+            if observed()
+                && hello.pointer("/agentCapabilities/mcpCapabilities/http")
+                    == Some(&serde_json::Value::Bool(true)) =>
         {
-            let Greeting::Fresh(hello) = &greeting else {
-                unreachable!("fresh greeting was matched")
-            };
-            self.authenticate_owner(hello).await?;
+            Ok(())
         }
-
-        timing.completed("protocol_access_setup");
-        let defer_settings = pinned_prompt
-            || (matches!(greeting, Greeting::Existing)
-                && settings.recovered_context_sequence.is_some());
-        let mut retry_mode = None;
-        let session = match (greeting, resume) {
-            (Greeting::Fresh(hello), Some(conversation)) => {
-                *phase = "session_load";
-                timing
-                    .subphase(
-                        "fresh_load",
-                        "activate_session",
-                        self.activate_session(conversation.clone(), updates),
-                    )
-                    .await?;
-                timing
-                    .subphase(
-                        "fresh_load",
-                        "session_load",
-                        self.restore_session(
-                            &conversation,
-                            &cwd,
-                            &tool_servers,
-                            idle_resume && retained::supports_resume(&hello),
-                        ),
-                    )
-                    .await
-                    .map_err(|error| error.context("could not resume conversation"))?;
-                conversation
-            }
-            (Greeting::Fresh(_), None) => {
-                *phase = "session_new";
-                let started = timing
-                    .subphase(
-                        "fresh_new",
-                        "session_new",
-                        self.call(
-                            "session/new",
-                            serde_json::json!({ "cwd": cwd, "mcpServers": tool_servers }),
-                        ),
-                    )
-                    .await?;
-                let conversation =
-                    super::acp_session_identity::read(&started, self.json_pools.is_some())?;
-                if let (Some(claim), Some(protocol)) = (open_reply_loss, settings.open_completion) {
-                    self.drop_proven_open_reply(
-                        claim,
-                        protocol,
-                        &conversation,
-                        &cwd,
-                        &tool_servers,
-                    )
-                    .await?;
-                }
-                timing
-                    .subphase(
-                        "fresh_new",
-                        "activate_session",
-                        self.activate_session(conversation.clone(), updates),
-                    )
-                    .await?;
-                conversation
-            }
-            (Greeting::Existing, Some(conversation)) => {
-                *phase = "session_rejoin";
-                if !(reopening && completed)
-                    && settings
-                        .access_tool
-                        .as_ref()
-                        .is_some_and(|binding| binding.rebinds(&conversation))
-                {
-                    if settings.own_credential
-                        || recovering_prompt
-                        || settings.recovered_prompt.is_some()
-                        || (!reopening
-                            && (settings.channel_tool.is_some()
-                                || settings.provider_tool.is_some()))
-                    {
-                        return Err(AdapterError::Rejected(text(
-                            "prepared conversation has incompatible owner work",
-                        )));
-                    }
-                    // The pinned provider keeps a live thread's old MCP config
-                    // on load alone. Unsubscribe the idle prepared thread first,
-                    // then load its same persisted identity with owner tools.
-                    // A source-issued receipt is required before this branch;
-                    // ordinary retained conversations never take it.
-                    let mut rebinding = super::startup_timing::StartupTiming::new();
-                    *phase = "prepared_session_close";
-                    timing
-                        .subphase(
-                            "prepared_rejoin",
-                            "session_close",
-                            self.call(
-                                "session/close",
-                                serde_json::json!({ "sessionId": conversation }),
-                            ),
-                        )
-                        .await?;
-                    rebinding.completed("prepared_protocol_close");
-                    *phase = "prepared_session_load";
-                    timing
-                        .subphase(
-                            "prepared_rejoin",
-                            "activate_session",
-                            self.activate_session(conversation.clone(), updates),
-                        )
-                        .await?;
-                    timing
-                        .subphase(
-                            "prepared_rejoin",
-                            "session_load",
-                            self.restore_session(&conversation, &cwd, &tool_servers, resume_reopen),
-                        )
-                        .await
-                        .map_err(|error| error.context("could not bind prepared conversation"))?;
-                    rebinding.completed("prepared_protocol_load");
-                } else {
-                    if idle_resume && !completed {
-                        retry_mode = settings.open_completion;
-                    }
-                    timing
-                        .subphase(
-                            "existing_rejoin",
-                            "activate_session",
-                            self.activate_session(conversation.clone(), updates),
-                        )
-                        .await?;
-                }
-                tracing::info!("rejoining the conversation held by the runtime");
-                conversation
-            }
-            (Greeting::Existing, None) => {
-                return Err(AdapterError::Rejected(text(
-                    "an initialized bridge requires the held conversation identifier",
-                )));
-            }
-        };
-        timing.completed("protocol_session");
-
-        // A failed idle refresh can have closed its native session before load
-        // completed. Applying settings here would reject forever before replay
-        // can restore it. The restricted input accepts only the original refresh,
-        // which loads this same ID and acknowledges all settings before publication.
-        if pinned_prompt {
-            // The recorder must drain the active prompt before another RPC
-            // can be acknowledged. The next prompt requires this permission.
-            self.defer_attach_permission(settings.retained_permission)
-                .await;
-        } else if !defer_settings {
-            let mode = settings
-                .retained_permission
-                .map(super::acp_settings::permission_mode)
-                .or(settings.permission_mode.as_deref());
-            if let Some(mode) = mode {
-                *phase = "permission_mode";
-                self.restore_mode(
-                    &session,
-                    mode,
-                    retry_mode.map(|protocol| (protocol, cwd.as_str(), tool_servers.as_slice())),
-                )
-                .await
-                .map_err(|error| {
-                    error.context_formatted(format_args!(
-                        "conversation could not be held to permission mode {mode}"
-                    ))
-                })?;
-            }
+        Greeting::Existing
+            if observed() && resume.is_some_and(|id| owned(id) || reopening || completed) =>
+        {
+            Ok(())
         }
-        if settings.channel_tool.is_some() && !defer_settings {
-            // adapter_agent accepts this opaque binding only from the trusted
-            // channel source after durable creation-provenance and exact-open
-            // checks. Manual/Trigger Agents cannot opt in through runtime flags.
-            // Apply on new/load/rejoin so an existing Agent also benefits, without
-            // changing its immutable profile, home or launch request identity.
-            self.configure_channel_effort(&session).await;
-        }
-        timing.completed("protocol_settings");
-        if let Some((protocol, receipt)) = completion {
-            *phase = "open_completion_recheck";
-            self.recheck_open_completion(protocol, receipt).await?;
-        }
-        Ok(())
+        Greeting::Existing => Err(SetupFailure::Unverified),
+        Greeting::Fresh(_) => Err(SetupFailure::Unsupported(
+            "runtime cannot establish the required provider tools",
+        )),
     }
+}
 
-    async fn greet(
-        &self,
-        params: serde_json::Value,
-        already_initialized_error: Option<&serde_json::Value>,
-        resuming: bool,
-    ) -> crate::Result<Greeting> {
-        let idle_deadline = if resuming {
-            RETAINED_HISTORY_IDLE_DEADLINE
-        } else {
-            CALL_DEADLINE
-        };
-        let frame = self
-            .call_frame_within("initialize", params, idle_deadline)
-            .await?;
-        if already_initialized_error.is_some_and(|expected| frame.get("error") == Some(expected)) {
-            tracing::info!("runtime bridge was already initialized");
-            Ok(Greeting::Existing)
-        } else {
-            super::acp::rpc_result("initialize", frame).map(Greeting::Fresh)
+// formal: blocked — Check native tool eligibility at the exact greeting transition. | JSON capability, retained binding and owner callbacks | Fresh setup requires explicit HTTP; an existing setup requires an exact admitted session even with a durable receipt. | fresh_and_resumed_sessions_receive_only_explicit_negotiated_channel_tool
+pub fn access_tool<F: std::ops::Deref<Target = serde_json::Value>>(
+    greeting: &Greeting<F>,
+    resume: Option<&str>,
+    completed: bool,
+    rebinds: impl Fn(&str) -> bool,
+    owned: impl Fn(&str) -> bool,
+) -> Result<(), SetupFailure> {
+    match greeting {
+        Greeting::Fresh(hello)
+            if hello.pointer("/agentCapabilities/mcpCapabilities/http")
+                == Some(&serde_json::Value::Bool(true)) =>
+        {
+            Ok(())
         }
+        Greeting::Existing if resume.is_some_and(|id| owned(id) || rebinds(id) || completed) => {
+            Ok(())
+        }
+        Greeting::Existing => Err(SetupFailure::Unverified),
+        Greeting::Fresh(_) => Err(SetupFailure::Unsupported(
+            "runtime cannot establish the required service access request tool",
+        )),
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetupFailure {
+    Unverified,
+    Unsupported(&'static str),
 }
