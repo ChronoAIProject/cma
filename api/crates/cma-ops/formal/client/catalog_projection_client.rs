@@ -6,7 +6,7 @@ verus! {
 pub fn check_catalog_projection_collection() {
     proof! { reveal_strlit("home_backups"); reveal_strlit("home_backup_schedules"); reveal_strlit("sandboxes"); reveal_strlit("other"); }
     let backup = catalog_projection_collection("home_backups");
-    assert(backup matches Ok(kind) && kind is Backup); // checks catalog_projection_collection_rule as catalog-projection-collection with catalog_projection::check_catalog_projection_collection in catalog_projection_boundary::catalog_refuses_unsafe_nested_values_before_dispatch
+    assert(backup matches Ok(kind) && kind is Backup); // checks catalog_projection_collection_rule as catalog-projection-collection with catalog_projection_client::check_catalog_projection_collection in catalog_projection_boundary::catalog_refuses_unsafe_nested_values_before_dispatch
     let schedule = catalog_projection_collection("home_backup_schedules");
     assert(schedule matches Ok(kind) && kind is Schedule);
     let sandbox = catalog_projection_collection("sandboxes");
@@ -17,7 +17,7 @@ pub fn check_catalog_projection_collection() {
 
 pub fn check_catalog_int64(value: i64) {
     let upper = catalog_int64(9_007_199_254_740_992);
-    assert(upper matches Err(error) && error@ == "catalog_export_numeric_range"@); // checks catalog_int64_rule as catalog-int64 with catalog_projection::check_catalog_int64 in catalog_projection_boundary::catalog_refuses_unsafe_nested_values_before_dispatch
+    assert(upper matches Err(error) && error@ == "catalog_export_numeric_range"@); // checks catalog_int64_rule as catalog-int64 with catalog_projection_client::check_catalog_int64 in catalog_projection_boundary::catalog_refuses_unsafe_nested_values_before_dispatch
     let lower = catalog_int64(-9_007_199_254_740_992);
     assert(lower is Err);
     let upper_ok = catalog_int64(9_007_199_254_740_991);
@@ -29,34 +29,34 @@ pub fn check_catalog_int64(value: i64) {
 
 pub fn check_catalog_decoded(value: u8) {
     let observed = catalog_decoded(Some(value));
-    assert(observed == Ok(value)); // checks catalog_decoded_rule as catalog-decoded with catalog_projection::check_catalog_decoded in catalog_projection_boundary::catalog_refuses_unsafe_nested_values_before_dispatch
+    assert(observed == Ok(value)); // checks catalog_decoded_rule as catalog-decoded with catalog_projection_client::check_catalog_decoded in catalog_projection_boundary::catalog_refuses_unsafe_nested_values_before_dispatch
     let missing = catalog_decoded(None::<u8>);
     assert(missing matches Err(error) && error@ == "catalog_export_invalid_record"@);
 }
 
 pub fn check_catalog_sandbox_fields() {
     let fields = catalog_sandbox_fields(2u8, 3u8, 5u8);
-    assert(fields[0].0@ == "id"@ && fields[0].1 == 2); // checks catalog_sandbox_fields_rule as catalog-sandbox-fields with catalog_projection::check_catalog_sandbox_fields in catalog_projection_boundary::catalog_sandbox_keeps_only_the_digest_and_original_home
+    assert(fields[0].0@ == "id"@ && fields[0].1 == 2); // checks catalog_sandbox_fields_rule as catalog-sandbox-fields with catalog_projection_client::check_catalog_sandbox_fields in catalog_projection_boundary::catalog_sandbox_keeps_only_the_digest_and_original_home
     assert(fields[1].0@ == "owner_sha256"@ && fields[1].1 == 3);
     assert(fields[2].0@ == "home"@ && fields[2].1 == 5);
 }
 
 pub fn check_catalog_home_fields() {
     let fields = catalog_home_fields(2u8, 3u8);
-    assert(fields[0].0@ == "released"@ && fields[0].1 == 2); // checks catalog_home_fields_rule as catalog-home-fields with catalog_projection::check_catalog_home_fields in catalog_projection_boundary::catalog_sandbox_keeps_only_the_digest_and_original_home
+    assert(fields[0].0@ == "released"@ && fields[0].1 == 2); // checks catalog_home_fields_rule as catalog-home-fields with catalog_projection_client::check_catalog_home_fields in catalog_projection_boundary::catalog_sandbox_keeps_only_the_digest_and_original_home
     assert(fields[1].0@ == "receipt"@ && fields[1].1 == 3);
 }
 
 pub fn check_catalog_receipt_fields() {
     let fields = catalog_receipt_fields(2u8, 3u8, 5u8);
-    assert(fields[0].0@ == "storage_generation"@ && fields[0].1 == 2); // checks catalog_receipt_fields_rule as catalog-receipt-fields with catalog_projection::check_catalog_receipt_fields in catalog_projection_boundary::catalog_sandbox_keeps_only_the_digest_and_original_home
+    assert(fields[0].0@ == "storage_generation"@ && fields[0].1 == 2); // checks catalog_receipt_fields_rule as catalog-receipt-fields with catalog_projection_client::check_catalog_receipt_fields in catalog_projection_boundary::catalog_sandbox_keeps_only_the_digest_and_original_home
     assert(fields[1].0@ == "home_identity"@ && fields[1].1 == 3);
     assert(fields[2].0@ == "storage_reference"@ && fields[2].1 == 5);
 }
 
 pub fn check_catalog_authority(present: bool) {
     let held = catalog_authority(true);
-    assert(held.lease_present); // checks catalog_authority_rule as catalog-authority with catalog_projection::check_catalog_authority in catalog_projection_boundary::catalog_backup_keeps_the_exact_json_fields
+    assert(held.lease_present); // checks catalog_authority_rule as catalog-authority with catalog_projection_client::check_catalog_authority in catalog_projection_boundary::catalog_backup_keeps_the_exact_json_fields
     assert(held.validation@ == "strict_codec_v1"@);
     let bare = catalog_authority(false);
     assert(!bare.lease_present);
@@ -77,7 +77,7 @@ pub fn check_catalog_schedule_fields() {
         next_fence: 8u8,
         authority: 9u8,
     });
-    assert(fields[0].0@ == "id"@ && fields[0].1 == 0); // checks catalog_schedule_fields_rule as catalog-schedule-fields with catalog_projection::check_catalog_schedule_fields in catalog_projection_boundary::catalog_schedule_keeps_the_exact_json_fields
+    assert(fields[0].0@ == "id"@ && fields[0].1 == 0); // checks catalog_schedule_fields_rule as catalog-schedule-fields with catalog_projection_client::check_catalog_schedule_fields in catalog_projection_boundary::catalog_schedule_keeps_the_exact_json_fields
     assert(fields[1].0@ == "home"@ && fields[1].1 == 1);
     assert(fields[2].0@ == "state"@ && fields[2].1 == 2);
     assert(fields[3].0@ == "next_due_at"@ && fields[3].1 == 3);
@@ -107,7 +107,7 @@ pub fn check_catalog_backup_fields() {
         erasure: 13u8,
         authority: 14u8,
     });
-    assert(fields[0].0@ == "id"@ && fields[0].1 == 0); // checks catalog_backup_fields_rule as catalog-backup-fields with catalog_projection::check_catalog_backup_fields in catalog_projection_boundary::catalog_backup_keeps_the_exact_json_fields
+    assert(fields[0].0@ == "id"@ && fields[0].1 == 0); // checks catalog_backup_fields_rule as catalog-backup-fields with catalog_projection_client::check_catalog_backup_fields in catalog_projection_boundary::catalog_backup_keeps_the_exact_json_fields
     assert(fields[1].0@ == "sandbox_id"@ && fields[1].1 == 1);
     assert(fields[2].0@ == "epoch"@ && fields[2].1 == 2);
     assert(fields[3].0@ == "source"@ && fields[3].1 == 3);
