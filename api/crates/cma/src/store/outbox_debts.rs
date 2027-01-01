@@ -7,6 +7,7 @@ use cma_core_store::guarded::{
 pub(crate) use cma_core_store::sandbox_transactions::retirement_finish::{
     DebtRef, ExpectedDebtGroup, ExpectedDebtGroups, RetirementNoEffectProof,
 };
+pub(crate) use cma_sandbox_ops::outbox_shared_values::SettlementGate;
 use cma_service_migrations::{
     atomic_lifecycle::OUTBOX_DEBTS,
     warm_pool_v2::{POOL_CLAIM_LEASES, WARM_POOL_TARGETS_V2},
@@ -97,12 +98,6 @@ pub(crate) struct RetireCredentialGroup {
     /// also owes debt for other targets. Its retained guard resolution binds
     /// the predecessor to this exact winning retirement operation and fence.
     pub debts: Vec<DebtRef>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SettlementGate {
-    pub missing: Vec<String>,
-    pub unresolved: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -249,9 +244,14 @@ pub(crate) struct OutboxInventory {
     pub oldest_created_at_ms: i64,
 }
 
-impl SettlementGate {
-    pub fn is_closed(&self) -> bool {
-        self.missing.is_empty() && self.unresolved.is_empty()
+pub(crate) trait SettlementGateExt {
+    fn is_closed(&self) -> bool;
+}
+
+impl SettlementGateExt for SettlementGate {
+    // formal: blocked — Use the exact missing and unresolved debt lists through outbox_shared_values::outbox_settlement_closed. | cma-sandbox-ops | The rule is proved there and only called here. | outbox::debt_store_mongo_tests::d1_outbox_exact_retire_group_requires_every_key_settled
+    fn is_closed(&self) -> bool {
+        cma_sandbox_ops::outbox_shared_values::outbox_settlement_closed(self)
     }
 }
 

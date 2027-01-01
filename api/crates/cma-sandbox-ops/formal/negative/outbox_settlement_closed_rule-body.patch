@@ -1,0 +1,7 @@
+--- a/src/outbox_shared_values.rs
++++ b/src/outbox_shared_values.rs
+@@ -12,3 +12,3 @@
+ pub fn outbox_settlement_closed(gate: &SettlementGate) -> bool {
+-    gate.missing.is_empty() && gate.unresolved.is_empty()
++    gate.missing.is_empty()
+ }

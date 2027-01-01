@@ -13,6 +13,7 @@ use cma_core_store::sandbox_transactions::retirement_seal::{
     read_retirement_parent, read_retirement_seal, read_retirement_snapshot,
 };
 use cma_core_store::sandbox_transactions::takeover_guards;
+use cma_sandbox_ops::outbox_shared_values::outbox_settlement_closed;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::Sandbox;
@@ -169,12 +170,12 @@ impl Seal {
         tx: &mut ClientSession,
         write_fence: u64,
     ) -> Result<bool, ApplyError> {
-        Ok(store
+        let gate = store
             .outbox_debts()
             .settled_for_fence(tx, &origin(&self.receipt, write_fence), &self.debts)
             .await
-            .map_err(debt_writer_error)?
-            .is_closed())
+            .map_err(debt_writer_error)?;
+        Ok(outbox_settlement_closed(&gate))
     }
 
     // formal: no decision — Supply the stored debt identity and its origin to the seal reader.

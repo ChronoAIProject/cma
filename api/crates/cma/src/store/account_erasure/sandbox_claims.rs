@@ -5,7 +5,7 @@ use crate::store::{
     channel_storage_retention,
     durability::majority_collection,
     ledger_collection_progress,
-    outbox_debts::{DebtWriter, OutboxDebtStore},
+    outbox_debts::{DebtWriter, OutboxDebtStore, SettlementGateExt as _},
     sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome},
     sandboxes::read_sandbox,
     transaction_terminal::GuardedTerminal as _,

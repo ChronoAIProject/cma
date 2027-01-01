@@ -523,3 +523,5 @@ mod retained_custody_client;
 
 #[path = "revive_acquisition_client.rs"]
 mod revive_acquisition;
+
+mod outbox_shared_values_client;
