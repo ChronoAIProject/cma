@@ -3220,3 +3220,6 @@ mod sandbox_scheduler_rules;
 
 #[path = "boundary/live_budget_stop_policy.rs"]
 mod live_budget_stop_policy;
+
+#[path = "boundary/agent_schedule_rules.rs"]
+mod agent_schedule_rules;

@@ -1,0 +1,8 @@
+--- a/src/agent_schedule_rules_spec.rs
++++ b/src/agent_schedule_rules_spec.rs
+@@ -71,4 +71,4 @@
+
+ pub open spec fn agent_terminal_wake_rule(terminal: &str, waiting: Option<&str>, wake: bool) -> bool {
+-    wake <==> (waiting matches Some(agent) && agent@ == terminal@)
++    wake ==> (waiting matches Some(agent) && agent@ == terminal@)
+ }

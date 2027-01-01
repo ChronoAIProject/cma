@@ -3,6 +3,7 @@
 mod resource_execution;
 #[path = "sandbox_scheduler_port.rs"]
 mod sandbox_scheduler;
+#[path = "agent_scheduler_port.rs"]
 mod scheduler;
 pub(crate) use sandbox_scheduler::SandboxControlScheduler;
 

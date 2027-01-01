@@ -1,0 +1,9 @@
+--- a/src/agent_schedule_rules_spec.rs
++++ b/src/agent_schedule_rules_spec.rs
+@@ -66,5 +66,5 @@
+         AgentDiscoveryAdvance::Ordinary(cursor, empty) =>
+             !interrupt_only && cursor == received
+-                && (*empty <==> previous is None && received is None && page_items == 0),
++                && (*empty ==> previous is None && received is None && page_items == 0),
+     }
+ }

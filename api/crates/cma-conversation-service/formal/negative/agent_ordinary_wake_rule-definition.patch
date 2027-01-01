@@ -1,0 +1,8 @@
+--- a/src/agent_schedule_rules_spec.rs
++++ b/src/agent_schedule_rules_spec.rs
+@@ -10,4 +10,4 @@
+     poll: bool, dedicated: bool, queued: usize, allowed: bool,
+ ) -> bool {
+-    allowed <==> poll && (dedicated ==> queued == 0)
++    allowed ==> poll && (dedicated ==> queued == 0)
+ }

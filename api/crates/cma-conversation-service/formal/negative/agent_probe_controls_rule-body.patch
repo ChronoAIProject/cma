@@ -1,0 +1,8 @@
+--- a/src/agent_schedule_rules.rs
++++ b/src/agent_schedule_rules.rs
+@@ -28,4 +28,4 @@
+     limit: usize,
+ ) -> bool {
+-    polling || discovery_empty || queued != 0 || cursor || active >= limit
++    polling || discovery_empty || queued != 0 || (cursor && active >= limit)
+ }

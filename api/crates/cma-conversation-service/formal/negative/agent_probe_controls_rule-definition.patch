@@ -1,0 +1,8 @@
+--- a/src/agent_schedule_rules_spec.rs
++++ b/src/agent_schedule_rules_spec.rs
+@@ -17,4 +17,4 @@
+     active: usize, limit: usize, probe: bool,
+ ) -> bool {
+-    !probe <==> !polling && !discovery_empty && queued == 0 && !cursor && active < limit
++    !probe ==> !polling && !discovery_empty && queued == 0 && !cursor && active < limit
+ }

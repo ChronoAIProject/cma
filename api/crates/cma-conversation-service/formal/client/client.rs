@@ -87,3 +87,5 @@ mod relay_maintenance_policy_client;
 mod sandbox_scheduler_rules_client;
 
 mod live_budget_stop_policy_client;
+
+mod agent_schedule_rules_client;

@@ -1,0 +1,9 @@
+--- a/src/agent_schedule_rules_spec.rs
++++ b/src/agent_schedule_rules_spec.rs
+@@ -39,5 +39,5 @@
+ ) -> bool {
+     match lane {
+-        AgentQueueLane::InterruptOnly => agent_first_queue_item(queue@, true, None, selected),
++        AgentQueueLane::InterruptOnly => selected is Some || agent_first_queue_item(queue@, true, None, selected),
+         AgentQueueLane::Oldest => selected == Some(0),
+         AgentQueueLane::Prefer { interrupt, reserve_remaining } =>

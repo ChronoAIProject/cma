@@ -1,0 +1,9 @@
+--- a/src/agent_schedule_rules_spec.rs
++++ b/src/agent_schedule_rules_spec.rs
+@@ -53,5 +53,5 @@
+ ) -> bool {
+     match request {
+-        AgentDiscovery::Ordinary(original) => queued == 0 && original == ordinary,
++        AgentDiscovery::Ordinary(_) => queued == 0,
+         AgentDiscovery::Interrupts(original) => queued != 0 && original == interrupts,
+     }

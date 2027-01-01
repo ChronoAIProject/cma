@@ -1,0 +1,8 @@
+--- a/src/agent_schedule_rules_spec.rs
++++ b/src/agent_schedule_rules_spec.rs
+@@ -77,4 +77,4 @@
+     woken: bool, delay_ns: u128, count: usize, limit: usize, remember: bool,
+ ) -> bool {
+-    remember <==> count < limit && delay_ns != 0 && !woken
++    remember ==> count < limit && delay_ns != 0 && !woken
+ }

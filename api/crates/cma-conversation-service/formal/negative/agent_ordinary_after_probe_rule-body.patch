@@ -1,0 +1,7 @@
+--- a/src/agent_schedule_rules.rs
++++ b/src/agent_schedule_rules.rs
+@@ -235,3 +235,3 @@
+ pub fn agent_ordinary_after_probe(due: bool, queued: usize, probed: Option<bool>) -> bool {
+-    due && !(queued != 0 && probed == Some(true))
++    due && !(queued != 0 && probed == Some(false))
+ }

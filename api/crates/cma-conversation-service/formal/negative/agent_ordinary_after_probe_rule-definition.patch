@@ -1,0 +1,7 @@
+--- a/src/agent_schedule_rules_spec.rs
++++ b/src/agent_schedule_rules_spec.rs
+@@ -201,3 +201,3 @@
+ ) -> bool {
+-    poll <==> due && (queued == 0 || !(probed matches Some(true)))
++    poll <==> due && (queued == 0 || !(probed matches Some(false)))
+ }

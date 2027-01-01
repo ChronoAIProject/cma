@@ -1,0 +1,9 @@
+--- a/src/agent_schedule_rules_spec.rs
++++ b/src/agent_schedule_rules_spec.rs
+@@ -103,5 +103,5 @@
+         AgentReconciliationDelay::Keep { delay, fold } =>
+             observed matches AgentExecutionRead::Completed(original)
+-                && delay == original && fold == dispatched,
++                && delay == original,
+         AgentReconciliationDelay::Calculate { terminated } =>
+             dispatched && !(observed is Completed) && (*terminated <==> observed is Terminated),

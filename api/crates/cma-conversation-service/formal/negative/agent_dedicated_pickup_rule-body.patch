@@ -1,0 +1,6 @@
+--- a/src/agent_schedule_rules.rs
++++ b/src/agent_schedule_rules.rs
+@@ -257,2 +257,2 @@
+ ) -> bool {
+-    capacity && !queued() && !pending()
++    capacity && !queued() && pending()

@@ -1,0 +1,8 @@
+--- a/src/agent_schedule_rules.rs
++++ b/src/agent_schedule_rules.rs
+@@ -116,4 +116,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(wake => ensures agent_terminal_wake_rule(terminal, waiting, wake)))]
+ pub fn agent_terminal_wake(terminal: &str, waiting: Option<&str>) -> bool {
+-    matches!(waiting, Some(agent) if terminal == agent)
++    waiting.is_some()
+ }

@@ -1,0 +1,8 @@
+--- a/src/agent_schedule_rules_spec.rs
++++ b/src/agent_schedule_rules_spec.rs
+@@ -89,4 +89,4 @@
+
+ pub open spec fn agent_normal_tick_rule(paced: bool, empty: bool, due: bool) -> bool {
+-    !due <==> paced && empty
++    !due ==> paced && empty
+ }

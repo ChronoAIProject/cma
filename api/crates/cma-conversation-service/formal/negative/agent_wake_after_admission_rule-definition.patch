@@ -1,0 +1,7 @@
+--- a/src/agent_schedule_rules_spec.rs
++++ b/src/agent_schedule_rules_spec.rs
+@@ -217,3 +217,3 @@
+         exists |ready: bool| #[trigger] ordinary.ensures((), ready)
+-            && (wake <==> ready || control)
++            && (wake <==> ready && control)
+     } else {

@@ -188,3 +188,6 @@ pub mod relay_public_access;
 /// Exact Agent scope, HTTP reply and frame intake for the live relay.
 pub mod relay_live;
 pub mod relay_live_policy;
+
+pub mod agent_command_scheduler;
+pub mod agent_schedule_rules;

@@ -1,0 +1,7 @@
+--- a/src/agent_schedule_rules.rs
++++ b/src/agent_schedule_rules.rs
+@@ -79,3 +79,3 @@
+             }
+-            return Some(index);
++            return Some(0);
+         }

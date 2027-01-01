@@ -1,0 +1,6 @@
+--- a/src/agent_schedule_rules.rs
++++ b/src/agent_schedule_rules.rs
+@@ -216,2 +216,2 @@
+     }
+-    agent_idle_tick(paced, empty, can_wake())
++    !agent_idle_tick(paced, empty, can_wake())

@@ -1,0 +1,7 @@
+--- a/src/agent_schedule_rules.rs
++++ b/src/agent_schedule_rules.rs
+@@ -204,3 +204,3 @@
+     }
+-    agent_ordinary_poll(active, limit, polling, queued_interrupt())
++    !agent_ordinary_poll(active, limit, polling, queued_interrupt())
+ }

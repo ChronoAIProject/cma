@@ -1,6 +1,7 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
+use tokio::time::Instant;
 
 use tokio::sync::Notify;
 
@@ -19,7 +20,7 @@ impl CommandScheduler {
 
     pub(crate) fn driven(self) -> DrivenScheduler {
         DrivenScheduler {
-            work: ScheduledWork::new(self.worker, self.concurrency, self.reconcile_pacing),
+            work: scheduled_work(self.worker, self.concurrency, self.reconcile_pacing),
             interval: self.interval,
         }
     }
@@ -101,12 +102,12 @@ impl DrivenScheduler {
         mut completed: impl FnMut(&ScheduledAgentCommand, Duration),
     ) {
         self.work.poll();
-        while let Some(result) = self.work.tasks.join_next_with_id().await {
+        while let Some(result) = self.work.joined().await {
             let failure = match &result {
                 Err(error) => Some(format!("driven scheduler task failed: {error}")),
                 Ok((_, Err(error))) => Some(format!("driven scheduler work failed: {error:?}")),
                 Ok((id, Ok(TaskOutput::Completed(delay)))) => {
-                    let Some(TaskKind::Command(item, _)) = self.work.kinds.get(id) else {
+                    let Some(item) = self.work.registered_command(id) else {
                         panic!("command completed without scheduled work");
                     };
                     completed(item, *delay);
@@ -118,9 +119,9 @@ impl DrivenScheduler {
             assert!(failure.is_none(), "{failure:?}");
             self.work.fill_slots();
         }
-        assert!(self.work.in_flight.is_empty());
-        assert!(self.work.queued.is_empty());
-        assert!(!self.work.polling);
+        assert!(self.work.in_flight().is_empty());
+        assert!(self.work.queued().is_empty());
+        assert!(!self.work.polling());
     }
 }
 
@@ -551,7 +552,7 @@ async fn independent_pickup_observes_reserved_slot_limit_with_duplicate_discover
     for i in 0..10 {
         probe.put(&format!("message-{i}"), Behavior::Wait(release.clone()));
     }
-    let mut work = ScheduledWork::new(probe.clone(), 8, false);
+    let mut work = scheduled_work(probe.clone(), 8, false);
     let page = PageRequest {
         limit: PAGE_SIZE,
         cursor: None,
@@ -566,15 +567,15 @@ async fn independent_pickup_observes_reserved_slot_limit_with_duplicate_discover
     let controls = probe.discover(&page, true).await.unwrap().items;
     work.enqueue(controls.clone());
     work.enqueue(controls.clone());
-    assert_eq!(work.queued.iter().filter(|row| row.id == stop).count(), 1);
+    assert_eq!(work.queued().iter().filter(|row| row.id == stop).count(), 1);
     work.fill_slots();
     settle().await;
     work.enqueue(controls);
-    assert!(work.queued.iter().all(|row| row.id != stop));
+    assert!(work.queued().iter().all(|row| row.id != stop));
     assert_eq!(probe.count(&stop), 1);
     assert_eq!(probe.active.load(Ordering::SeqCst), 8);
     release.notify_waiters();
-    while let Some(result) = work.tasks.join_next_with_id().await {
+    while let Some(result) = work.joined().await {
         work.completed(result);
     }
     assert_eq!(probe.peak.load(Ordering::SeqCst), 8);

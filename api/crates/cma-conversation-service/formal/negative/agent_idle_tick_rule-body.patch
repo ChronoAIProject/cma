@@ -1,0 +1,8 @@
+--- a/src/agent_schedule_rules.rs
++++ b/src/agent_schedule_rules.rs
+@@ -144,4 +144,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(due => ensures agent_idle_tick_rule(paced, empty, can_wake, due)))]
+ pub fn agent_idle_tick(paced: bool, empty: bool, can_wake: bool) -> bool {
+-    paced && empty && can_wake
++    paced && empty || can_wake
+ }
