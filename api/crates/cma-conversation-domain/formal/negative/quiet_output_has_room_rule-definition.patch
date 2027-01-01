@@ -1,0 +1,7 @@
+--- a/src/output_coalesce_policy_spec.rs
++++ b/src/output_coalesce_policy_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn quiet_output_has_room_rule(buffered: usize, limit: usize, allowed: bool) -> bool {
+-    allowed == (buffered as int + 2 <= limit as int)
++    allowed ==> (buffered as int + 2 <= limit as int)
+ }

@@ -1,0 +1,7 @@
+--- a/src/output_coalesce_policy.rs
++++ b/src/output_coalesce_policy.rs
+@@ -16,3 +16,3 @@
+ pub fn quiet_output_has_room(buffered: usize, limit: usize) -> bool {
+-    limit > 0 && buffered < limit - 1
++    limit > 0 && buffered <= limit - 1
+ }

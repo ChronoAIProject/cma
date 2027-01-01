@@ -1,7 +1,9 @@
 //! Bounded, process-local receipt state; durable checkpoint version 1 stays unchanged.
 use std::time::Duration;
 
-use cma_conversation_domain::output_coalesce_policy::admits_output_coalesce_policy;
+use cma_conversation_domain::output_coalesce_policy::{
+    admits_output_coalesce_policy, quiet_output_has_room,
+};
 use cma_conversation_domain::recorder_state;
 use layer3_adapter::{ConversationUpdate, RuntimeOutputSource, SessionUpdate, ToolCallId};
 use tokio::time::Instant;
@@ -84,7 +86,7 @@ impl AgentMessageAssembly {
         };
         if generation != buffer.generation
             || Instant::now() >= buffer.deadline
-            || buffer.sources.len() + 1 >= buffer.max_frames
+            || !quiet_output_has_room(buffer.sources.len(), buffer.max_frames)
             || call != next_call
             || !buffer
                 .sources
@@ -133,7 +135,7 @@ impl AgentMessageAssembly {
             |buffer| buffer.deadline,
         );
         let frames = buffer.map_or(0, |buffer| buffer.sources.len());
-        if frames >= policy.max_frames - 1 || now >= deadline {
+        if !quiet_output_has_room(frames, policy.max_frames) || now >= deadline {
             return false;
         }
         let mut state = previous.output_state.take().unwrap_or_else(|| {
@@ -172,7 +174,7 @@ impl AgentMessageAssembly {
         };
         if buffer.agent_id != *id
             || buffer.generation != generation
-            || buffer.sources.len() >= policy.max_frames - 1
+            || !quiet_output_has_room(buffer.sources.len(), policy.max_frames)
             || Instant::now() >= buffer.deadline
         {
             return false;
