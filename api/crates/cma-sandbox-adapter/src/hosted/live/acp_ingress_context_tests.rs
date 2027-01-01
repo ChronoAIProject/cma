@@ -192,3 +192,42 @@ async fn refresh_refuses_tool_copy_before_backend_reads_or_writes() {
 
 #[path = "acp_ingress_refresh_source_tests.rs"]
 mod source_tests;
+
+#[tokio::test]
+async fn cancelling_history_load_disarms_its_deadline_but_keeps_the_written_call() {
+    for prepared in [false, true] {
+        let fixture = fixture();
+        fixture.activate().await;
+        let baseline = fixture.root.available_bytes();
+        let deadline = &fixture.bridge.retained_history_deadline;
+        assert!(deadline.observe().latest().is_none());
+        {
+            let params = json!({"sessionId":"conversation","cwd":"/workspace","mcpServers":[]});
+            let load = async {
+                if prepared {
+                    fixture.bridge.load_retained_prepared(&params).await
+                } else {
+                    fixture.bridge.load_retained_session(params).await
+                }
+            };
+            tokio::pin!(load);
+            let request = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                tokio::select! {
+                    _ = &mut load => panic!("load completed without its reply"),
+                    request = next_request(&fixture) => request,
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(request["method"], "session/load");
+            assert_eq!(request["params"]["sessionId"], "conversation");
+            assert!(deadline.observe().latest().is_some());
+        }
+        assert!(deadline.observe().latest().is_none());
+        let mut pending = fixture.bridge.pending.lock().await;
+        assert!(!pending.is_empty());
+        pending.clear();
+        drop(pending);
+        assert_eq!(fixture.root.available_bytes(), baseline);
+    }
+}

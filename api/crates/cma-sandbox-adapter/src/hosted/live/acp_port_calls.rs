@@ -10,12 +10,14 @@ use crate::AdapterError;
 struct RetainedLoad<'a>(&'a super::progress::ProgressSender<Option<tokio::time::Instant>>);
 
 impl Drop for RetainedLoad<'_> {
+    // formal: no decision — Clear the history watch by replacing its single value with None.
     fn drop(&mut self) {
         self.0.send_replace(None);
     }
 }
 
 impl Bridge {
+    // formal: blocked — Account for serialized request storage through the reply wait. | Serde serialization with an optional ingress reservation | Acquire the work permit before parameter conversion and retain it on the original call future until completion or cancellation. | hosted::live::acp::ingress::context_tests::cancelling_history_load_disarms_its_deadline_but_keeps_the_written_call
     pub(in crate::hosted::live) async fn call_prepared(
         &self,
         method: &str,
@@ -32,6 +34,7 @@ impl Bridge {
         self.call_within(method, params, deadline).await
     }
 
+    // formal: blocked — Arm history recovery only for this session load. | Tokio watch sender and cancellation guard | Set the absolute deadline before dispatching session/load with the history idle deadline. Drop the guard on every exit. | hosted::live::acp::ingress::context_tests::cancelling_history_load_disarms_its_deadline_but_keeps_the_written_call
     pub(in crate::hosted::live) async fn load_retained_session(
         &self,
         params: serde_json::Value,
@@ -43,6 +46,7 @@ impl Bridge {
             .await
     }
 
+    // formal: blocked — Arm the same history deadline across request preparation and the reply wait. | Tokio watch sender and Serde parameter ownership | Charge the borrowed request through call_prepared and always disarm the watch when the future drops. | hosted::live::acp::ingress::context_tests::cancelling_history_load_disarms_its_deadline_but_keeps_the_written_call
     pub(in crate::hosted::live) async fn load_retained_prepared(
         &self,
         params: &(impl serde::Serialize + Sync),
@@ -54,6 +58,7 @@ impl Bridge {
             .await
     }
 
+    // formal: blocked — Run an ordinary request under its normal deadline. | Tokio bridge request future | Forward the original method and parameters with CALL_DEADLINE, preserving the distinct history route. | hosted::live::acp::tests::recovery_deadline_tests::resumed_control_calls_retain_the_ordinary_rpc_deadline
     pub(in crate::hosted::live) async fn call(
         &self,
         method: &str,
@@ -62,6 +67,7 @@ impl Bridge {
         self.call_within(method, params, CALL_DEADLINE).await
     }
 
+    // formal: blocked — Interpret only a completed owned response. | Timed frame and owned diagnostic conversion | Retain the method through the original frame wait and pass the same response to rpc_result on success. | hosted::live::acp::ingress::error_tests::rpc_timeout_error_keeps_custody_after_bridge_and_operation_drop
     pub(in crate::hosted::live) async fn call_within(
         &self,
         method: &str,
@@ -73,6 +79,7 @@ impl Bridge {
     }
 
     /// Keep structured errors available for provider-proved handshake outcomes.
+    // formal: blocked — Bound the whole call even while durable progress renews the idle limit. | Tokio timers, progress observer, RPC sender and trace clock | Consult follows_output before registration, retain the absolute sign-in timeout and preserve the lost, unanswered and stalled refusal classes. | hosted::live::acp::tests::recovery_deadline_tests::recovery_ack_progress_renews_idle_but_keeps_the_absolute_call_bound
     pub(in crate::hosted::live) async fn call_frame_within(
         &self,
         method: &str,
@@ -145,6 +152,7 @@ impl Bridge {
     }
 }
 
+// formal: blocked — Keep the charged JSON frame or its original provider refusal. | Serde reply and typed diagnostic ownership | Pass the original frame to acp_calls::result and retain its allocation through method-specific error rendering. | hosted::live::acp::calls::error_tests::isolated_rpc_error_formatting_precedes_construction_and_retains_the_result
 pub(in crate::hosted::live) fn rpc_result(method: &str, frame: JsonFrame) -> crate::Result<JsonFrame> {
     native::result(
         frame,
