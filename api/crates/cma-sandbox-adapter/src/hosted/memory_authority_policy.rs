@@ -375,3 +375,49 @@ pub fn memory_status_identity(
 ) -> bool {
     sandbox == requested_sandbox && generation == requested_generation && home == requested_home
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum MemoryPurgeBinding<'a> {
+    NotObserved,
+    Missing,
+    Found(&'a str, &'a str),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemoryPurgeAdmission {
+    InvalidSlot,
+    InvalidWorktree,
+    ReadBinding,
+    ReadTarget,
+    Conflict,
+    Purge,
+}
+
+/// Authorize the exact purge target before any slot or worktree removal.
+/// A recorded binding wins; a target-existence observation is required only if it is absent.
+#[cfg_attr(verus_keep_ghost, verus_spec(admission => ensures memory_purge_admission_rule(slot, target, binding, target_exists, admission)))]
+pub fn memory_purge_admission(
+    slot: &str, target: Option<(&str, &str)>, binding: MemoryPurgeBinding<'_>, target_exists: Option<bool>,
+) -> MemoryPurgeAdmission {
+    use MemoryPurgeAdmission::*;
+    if !memory_safe_identity(slot.as_bytes()) {
+        return InvalidSlot;
+    }
+    let Some((workspace, name)) = target else { return Purge; };
+    if !memory_safe_identity(workspace.as_bytes()) || !memory_safe_identity(name.as_bytes()) {
+        return InvalidWorktree;
+    }
+    match binding {
+        MemoryPurgeBinding::NotObserved => ReadBinding,
+        MemoryPurgeBinding::Found(recorded_workspace, recorded_name) => {
+            if recorded_workspace == workspace && recorded_name == name { Purge } else { Conflict }
+        }
+        MemoryPurgeBinding::Missing => match target_exists {
+            None => ReadTarget,
+            Some(true) => Conflict,
+            Some(false) => Purge,
+        },
+    }
+}

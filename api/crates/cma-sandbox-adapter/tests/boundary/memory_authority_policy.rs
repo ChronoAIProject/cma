@@ -237,3 +237,19 @@ fn memory_identity_guards_preserve_original_fields() {
     assert!(!memory_status_identity("s", 1, "h", "s", 2, "h"));
     assert!(!memory_status_identity("s", 1, "h", "s", 1, "other"));
 }
+
+#[test]
+fn memory_purge_refuses_foreign_or_occupied_worktree() {
+    use cma_sandbox_adapter::memory_authority_policy::{memory_purge_admission, MemoryPurgeAdmission::*, MemoryPurgeBinding::*};
+    let target = Some(("workspace", "worktree"));
+    assert_eq!(memory_purge_admission(".", target, NotObserved, None), InvalidSlot);
+    assert_eq!(memory_purge_admission("agent", Some(("workspace", ".")), NotObserved, None), InvalidWorktree);
+    assert_eq!(memory_purge_admission("agent", None, NotObserved, None), Purge);
+    assert_eq!(memory_purge_admission("agent", target, NotObserved, None), ReadBinding);
+    assert_eq!(memory_purge_admission("agent", target, Found("other", "worktree"), None), Conflict);
+    assert_eq!(memory_purge_admission("agent", target, Found("workspace", "other"), None), Conflict);
+    assert_eq!(memory_purge_admission("agent", target, Found("workspace", "worktree"), Some(true)), Purge);
+    assert_eq!(memory_purge_admission("agent", target, Missing, None), ReadTarget);
+    assert_eq!(memory_purge_admission("agent", target, Missing, Some(true)), Conflict);
+    assert_eq!(memory_purge_admission("agent", target, Missing, Some(false)), Purge);
+}

@@ -1,3 +1,5 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+
 verus! {
 
 pub open spec fn memory_mutation_fence_rule(origin: u64, authority: u64, result: bool) -> bool {
@@ -198,5 +200,34 @@ pub open spec fn memory_status_identity_rule(
     requested_sandbox: &str, requested_generation: u64, requested_home: &str, valid: bool,
 ) -> bool {
     valid <==> (sandbox@ == requested_sandbox@ && generation == requested_generation && home@ == requested_home@)
+}
+
+pub open spec fn memory_purge_admission_rule(
+    slot: &str, target: Option<(&str, &str)>, binding: MemoryPurgeBinding<'_>, target_exists: Option<bool>,
+    admission: MemoryPurgeAdmission,
+) -> bool {
+    admission == if !memory_safe_identity_rule(slot.spec_bytes(), true) {
+        MemoryPurgeAdmission::InvalidSlot
+    } else if target is None {
+        MemoryPurgeAdmission::Purge
+    } else {
+        let (workspace, name) = target->0;
+        if !memory_safe_identity_rule(workspace.spec_bytes(), true) || !memory_safe_identity_rule(name.spec_bytes(), true) {
+            MemoryPurgeAdmission::InvalidWorktree
+        } else {
+            match binding {
+                MemoryPurgeBinding::NotObserved => MemoryPurgeAdmission::ReadBinding,
+                MemoryPurgeBinding::Found(recorded_workspace, recorded_name) =>
+                    if recorded_workspace@ == workspace@ && recorded_name@ == name@ {
+                        MemoryPurgeAdmission::Purge
+                    } else { MemoryPurgeAdmission::Conflict },
+                MemoryPurgeBinding::Missing => match target_exists {
+                    None => MemoryPurgeAdmission::ReadTarget,
+                    Some(true) => MemoryPurgeAdmission::Conflict,
+                    Some(false) => MemoryPurgeAdmission::Purge,
+                },
+            }
+        }
+    }
 }
 }

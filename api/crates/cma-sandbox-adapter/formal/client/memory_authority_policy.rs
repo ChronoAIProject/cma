@@ -1,5 +1,6 @@
 use cma_sandbox_adapter::memory_authority_policy::*;
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
@@ -265,5 +266,18 @@ pub fn check_memory_status_identity() {
     let wrong_home = memory_status_identity("s", 1, "h", "s", 1, "other");
     let wrong_generation = memory_status_identity("s", 1, "h", "s", 2, "h");
     assert(same && !wrong_home && !wrong_generation); // checks memory_status_identity_rule with check_memory_status_identity in memory_authority_policy::memory_identity_guards_preserve_original_fields
+}
+
+pub fn check_memory_purge_admission(slot: &str, workspace: &str, name: &str)
+    requires memory_safe_identity_rule(slot.spec_bytes(), true),
+        memory_safe_identity_rule(workspace.spec_bytes(), true),
+        memory_safe_identity_rule(name.spec_bytes(), true),
+{
+    use MemoryPurgeAdmission::*;
+    use MemoryPurgeBinding::*;
+    let before = memory_purge_admission(slot, Some((workspace, name)), NotObserved, None);
+    let exists = memory_purge_admission(slot, Some((workspace, name)), Missing, Some(true));
+    let retained = memory_purge_admission(slot, Some((workspace, name)), Found(workspace, name), Some(true));
+    assert(before == ReadBinding && exists == Conflict && retained == Purge); // checks memory_purge_admission_rule with check_memory_purge_admission in memory_authority_policy::memory_purge_refuses_foreign_or_occupied_worktree
 }
 }

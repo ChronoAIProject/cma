@@ -209,25 +209,31 @@ pub(super) fn purge_request(
     request: &PurgeAgentSlotPayload,
     workspace_id: &str,
 ) -> crate::Result<PurgeAgentSlotReceipt> {
-    if !safe_identity(request.slot.as_str()) {
-        return Err(AdapterError::Rejected("invalid agent slot".into()));
-    }
-    if let Some(worktree) = &request.worktree {
-        if !safe_identity(&worktree.workspace) || !safe_identity(&worktree.name) {
-            return Err(AdapterError::Rejected(
-                "invalid agent worktree target".into(),
-            ));
-        }
-        let mismatch = match runtime.worktree_bindings.get(&request.slot) {
-            Some(recorded) => recorded.worktree != *worktree,
-            None => runtime
-                .worktrees
-                .contains_key(&(worktree.workspace.clone(), worktree.name.clone())),
-        };
-        if mismatch {
-            return Err(AdapterError::OperationIdentityConflict(
+    use cma_sandbox_adapter::memory_authority_policy::{memory_purge_admission, MemoryPurgeAdmission, MemoryPurgeBinding};
+    use MemoryPurgeAdmission::*;
+    use MemoryPurgeBinding::*;
+    let target = request.worktree.as_ref().map(|worktree| (worktree.workspace.as_str(), worktree.name.as_str()));
+    let slot = request.slot.as_str();
+    let mut binding = NotObserved;
+    let mut target_exists = None;
+    loop {
+        match memory_purge_admission(slot, target, binding, target_exists) {
+            InvalidSlot => return Err(AdapterError::Rejected("invalid agent slot".into())),
+            InvalidWorktree => return Err(AdapterError::Rejected("invalid agent worktree target".into())),
+            ReadBinding => {
+                binding = match runtime.worktree_bindings.get(&request.slot) {
+                    Some(recorded) => Found(recorded.worktree.workspace.as_str(), recorded.worktree.name.as_str()),
+                    None => Missing,
+                };
+            }
+            ReadTarget => {
+                let worktree = request.worktree.as_ref().expect("checked target for worktree observation");
+                target_exists = Some(runtime.worktrees.contains_key(&(worktree.workspace.clone(), worktree.name.clone())));
+            }
+            Conflict => return Err(AdapterError::OperationIdentityConflict(
                 "purge target differs from the recorded agent worktree".into(),
-            ));
+            )),
+            Purge => break,
         }
     }
     purge(runtime, &request.slot, workspace_id);
@@ -316,7 +322,7 @@ pub(super) fn validate_launch(
 
 pub(super) fn validate_conversation(conversation: &ConversationId) -> crate::Result<()> {
     let id: &str = conversation.0.as_ref();
-    if id.is_empty() || id.len() > 512 || id.trim() != id || id.chars().any(char::is_control) {
+    if !cma_runtime_wire::bounded_text::valid(id, 512, true) {
         return Err(AdapterError::Rejected(
             "invalid agent conversation identity".into(),
         ));
