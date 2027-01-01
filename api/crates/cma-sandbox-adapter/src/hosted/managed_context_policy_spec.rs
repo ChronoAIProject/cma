@@ -25,6 +25,10 @@ pub open spec fn managed_receipt_gate_rule(sequence: u64, matches: Option<bool>,
     exact <==> sequence > 0 && matches == Some(true)
 }
 
+pub open spec fn managed_receipt_identity_rule(sequence: u64, observed: Option<&str>, supplied: &str, exact: bool) -> bool {
+    exact <==> sequence != 0 && observed is Some && observed->Some_0@ == supplied@
+}
+
 pub open spec fn managed_instruction_write_rule(path: bool, digest: Option<bool>, bytes: Option<bool>, exact: bool) -> bool {
     exact <==> path && digest == Some(true) && bytes == Some(true)
 }

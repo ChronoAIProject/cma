@@ -48,9 +48,12 @@ impl HostedContextRefresh {
                             .into());
                         }
                         let status = self.instruction_status_owned(&scope, policy).await?;
-                        let matched = (sequence != 0)
-                            .then(|| self.receipt(&status, session, sequence) == readiness_receipt);
-                        if !crate::hosted_managed_context_policy::managed_receipt_gate(sequence, matched) {
+                        let matches = {
+                            let observed = (sequence != 0)
+                                .then(|| self.receipt(&status, session, sequence));
+                            crate::hosted_managed_context_policy::managed_receipt_identity(sequence, observed.as_deref(), readiness_receipt)
+                        };
+                        if !matches {
                             return Err(AdapterError::OperationIdentityConflict(text(
                                 "managed context readiness belongs to another runtime identity",
                             ))

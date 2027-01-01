@@ -244,4 +244,14 @@ pub fn tool_refusal(observed: Option<&AdapterError>) {
     assert(original && absent is None && revoked is None); // checks context_tool_refusal_rule with managed_context_policy::tool_refusal in managed_context_policy::only_rejected_tool_errors_change_category
 }
 
+
+pub fn receipt_identity(sequence: u64, observed: Option<&str>, supplied: &str) {
+    let selected = managed_receipt_identity(sequence, observed, supplied);
+    let valid = managed_receipt_identity(1, Some("exact"), "exact");
+    let wrong = managed_receipt_identity(1, Some("actual"), "different");
+    let missing = managed_receipt_identity(1, None, "exact");
+    let zero = managed_receipt_identity(0, Some("exact"), "exact");
+    assert(selected == (sequence != 0 && observed is Some && observed->Some_0@ == supplied@) && valid && !wrong && !missing && !zero); // checks managed_receipt_identity_rule with managed_context_policy::receipt_identity in hosted::live::managed_context::writer_tests::readiness_receipt_checks_original_bytes_and_zero_sequence
+}
+
 }

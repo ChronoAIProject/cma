@@ -298,3 +298,48 @@ async fn stale_runtime_readiness_receipt_never_writes_a_replacement_boot() {
     ));
     assert_eq!(files.writes.load(std::sync::atomic::Ordering::SeqCst), 0);
 }
+
+#[tokio::test]
+async fn readiness_receipt_checks_original_bytes_and_zero_sequence() {
+    let (binding, files) = binding(0);
+    let receipt = binding.readiness_receipt("retained-session", 1).await.unwrap();
+    for (sequence, supplied) in [(0, receipt.as_str()), (1, "different")] {
+        assert!(matches!(
+            binding.append_guidance("retained-session", sequence, supplied, "New managed", &["Old managed".into()]).await,
+            Err(AdapterError::OperationIdentityConflict(_))
+        ));
+        assert_eq!(files.writes.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(*files.text.lock().unwrap(), "Old managed\n\nOwner exact text  \n");
+    }
+    binding.append_guidance("retained-session", 1, &receipt, "New managed", &["Old managed".into()]).await.unwrap();
+    assert_eq!(files.writes.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn legacy_instruction_confirmation_checks_actual_file_bytes() {
+    let (binding, files) = binding(0);
+    binding.confirm_instructions("Old managed\n\nOwner exact text  \n").await.unwrap();
+    assert!(matches!(
+        binding.confirm_instructions("different").await,
+        Err(AdapterError::OperationIdentityConflict(_))
+    ));
+    assert_eq!(files.writes.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+#[test]
+fn legacy_context_mutation_requires_unique_legacy_custody() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    let (mut original, _) = binding(0);
+    let clone = original.clone();
+    let (separate, _) = binding(0);
+    assert_eq!(original, clone);
+    assert_ne!(original, separate);
+    assert!(catch_unwind(AssertUnwindSafe(|| { let _ = original.legacy_mut(); })).is_err());
+    drop(clone);
+    assert_eq!(original.legacy_mut().cwd, "/home/cma/work");
+
+    let fixture = crate::hosted::live::acp::ingress::fixture::fixture();
+    let (mut admitted, _) = owned_binding(&fixture.policy, 0);
+    assert!(catch_unwind(AssertUnwindSafe(|| { let _ = admitted.legacy_mut(); })).is_err());
+}

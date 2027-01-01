@@ -43,6 +43,15 @@ pub fn managed_receipt_gate(sequence: u64, matches: Option<bool>) -> bool {
     sequence != 0 && matches == Some(true)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(exact => ensures managed_receipt_identity_rule(sequence, observed, supplied, exact)))]
+pub fn managed_receipt_identity(sequence: u64, observed: Option<&str>, supplied: &str) -> bool {
+    let equal = match observed {
+        Some(actual) => Some(actual == supplied),
+        None => None,
+    };
+    managed_receipt_gate(sequence, equal)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(exact => ensures managed_instruction_write_rule(path, digest, bytes, exact)))]
 pub fn managed_instruction_write_matches(path: bool, digest: Option<bool>, bytes: Option<bool>) -> bool {
     path && digest == Some(true) && bytes == Some(true)

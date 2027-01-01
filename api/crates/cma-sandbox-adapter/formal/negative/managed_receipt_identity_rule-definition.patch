@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context_policy_spec.rs
++++ b/src/hosted/managed_context_policy_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn managed_receipt_identity_rule(sequence: u64, observed: Option<&str>, supplied: &str, exact: bool) -> bool {
+-    exact <==> sequence != 0 && observed is Some && observed->Some_0@ == supplied@
++    (sequence != 0 && observed is Some && observed->Some_0@ == supplied@ ==> exact) && ((sequence == 0 || observed is None) ==> !exact)
+ }

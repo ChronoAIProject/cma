@@ -71,6 +71,7 @@ type Binding = crate::ManagedContextBinding<
 >;
 
 impl std::fmt::Debug for HostedContextRefresh {
+    // formal: no decision — Format the existing context path without exposing the backend or credentials.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HostedContextRefresh")
             .field("path", &self.0.path)
@@ -78,6 +79,7 @@ impl std::fmt::Debug for HostedContextRefresh {
     }
 }
 impl PartialEq for HostedContextRefresh {
+    // formal: blocked — Compare the original context allocations by identity. | Arc and shared custody identity | Compare the actual shared owners, including legacy clones and separate allocations. | hosted::live::managed_context::writer_tests::legacy_context_mutation_requires_unique_legacy_custody
     fn eq(&self, other: &Self) -> bool {
         self.0.ptr_eq(&other.0)
     }
@@ -101,6 +103,7 @@ impl HostedContextRefresh {
         })
     }
 
+    // formal: blocked — Bind one legacy context to the original Home path and requested runtime identity. | Runtime status validation and shared allocation | Validate the complete Home and typed identity before publishing the binding. | hosted::live::managed_context::writer_tests::exact_home_write_uses_compare_and_swap_and_confirms_receipt
     pub(super) fn new(
         backend: Arc<dyn HostedBackend>,
         handle: RuntimeHandle,
@@ -129,6 +132,7 @@ impl HostedContextRefresh {
         }))))
     }
 
+    // formal: blocked — Install the supplied Access binding and original source on the unique legacy owner. | Arc and legacy tool custody | Keep both original values in the existing context allocation. | hosted::live::acp::tests::transport_refresh_tests::transport_reattachment_confirmation_follows_exact_reload_and_settings_acknowledgements
     pub(super) fn with_access(
         mut self,
         source: Arc<dyn super::HostedAccessToolSource>,
@@ -137,10 +141,12 @@ impl HostedContextRefresh {
         self.legacy_mut().access = Some((HostedShared::Legacy(source), Initial::Legacy(binding)));
         self
     }
+    // formal: no decision — Borrow the original retained working directory.
     pub(super) fn cwd(&self) -> &str {
         &self.0.cwd
     }
 
+    // formal: blocked — Install the supplied Provider binding and original source on the unique legacy owner. | Arc and legacy tool custody | Keep both original values in the existing context allocation. | hosted::live::acp::tests::provider_refresh_tests::provider_relay_confirmation_follows_same_session_reload_and_settings_acknowledgements
     pub(super) fn with_provider(
         mut self,
         source: Arc<dyn super::HostedProviderToolSource>,
@@ -150,28 +156,40 @@ impl HostedContextRefresh {
         self
     }
 
+    // formal: blocked — Mutate only the original unique legacy context. | Arc unique-owner access | Refuse admitted or co-owned bindings before mutation. | hosted::live::managed_context::writer_tests::legacy_context_mutation_requires_unique_legacy_custody
     fn legacy_mut(&mut self) -> &mut Binding {
         let Shared::Legacy(binding) = &mut self.0 else {
             panic!("admitted context bindings are immutable")
         };
         Arc::get_mut(binding).expect("new context binding is uniquely owned")
     }
+    // formal: blocked — Return the selected original legacy tool descriptors. | RwLock and JSON descriptor preparation | Keep the original confirmed tool transport and unique matching rule. | hosted::live::managed_context::transport::ingress_tests::isolated_managed_tool_copy_contract
     pub(super) fn tools(&self) -> Vec<serde_json::Value> {
         self.tools_for_transport(None)
             .expect("confirmed transport has one managed server")
     }
 
+    // formal: blocked — Correlate the original reply with its requested operation. | Async provider exchange and Wire response | Apply the checked matching failure/success route before returning the original reply or diagnostic. | hosted::live::managed_context::writer_tests::lost_write_ack_replays_without_duplicate_and_corrupt_receipt_is_refused
     async fn exchange(&self, request: RequestFrame) -> crate::Result<ResponseFrame> {
         let operation = request.operation();
         let response = self.0.backend.exchange(&self.0.handle, request).await?;
-        match response {
-            ResponseFrame::Failure(failure) if failure.operation == operation => {
+        use crate::hosted_managed_context_policy::{instruction_reply_route, InstructionReplyObservation, InstructionReplyRoute};
+        let observation = match &response {
+            ResponseFrame::Failure(failure) => InstructionReplyObservation::Failure(failure.operation),
+            frame => InstructionReplyObservation::Frame(crate::hosted_exchange::received_operation(frame)),
+        };
+        match instruction_reply_route(operation, observation) {
+            InstructionReplyRoute::Failure => {
+                let ResponseFrame::Failure(failure) = response else {
+                    unreachable!("qualified instruction failure")
+                };
                 Err(super::reply::failure_error(failure))
             }
-            response if super::reply::response_operation(&response) == operation => Ok(response),
-            _ => Err(AdapterError::unexpected_reply("managed context")),
+            InstructionReplyRoute::Continue => Ok(response),
+            InstructionReplyRoute::Unexpected => Err(AdapterError::unexpected_reply("managed context")),
         }
     }
+    // formal: blocked — Check the actual retained runtime identity and readiness before exposing status. | Provider runtime status and typed request | Preserve the original validation order and exact ready refusal. | hosted::live::managed_context::writer_tests::stale_runtime_readiness_receipt_never_writes_a_replacement_boot
     async fn status(&self) -> crate::Result<RuntimeStatus> {
         let ResponseFrame::RuntimeStatus(status) = self
             .exchange(RequestFrame::RuntimeStatus(self.0.identity.clone()))
@@ -192,6 +210,7 @@ impl HostedContextRefresh {
         }
         Ok(status)
     }
+    // formal: blocked — Compute the original receipt only after the runtime status boundary. | Provider runtime read and receipt hashing | Bind the actual status, original session and sequence to the existing context. | hosted::live::managed_context::writer_tests::readiness_receipt_checks_original_bytes_and_zero_sequence
     pub(super) async fn readiness_receipt(
         &self,
         session: &str,
@@ -203,6 +222,7 @@ impl HostedContextRefresh {
 
     /// Confirm the failed instruction operation persisted exactly its desired
     /// bytes in this runtime generation before reloading the retained thread.
+    // formal: blocked — Compare the actual retained instruction path and bytes before confirming. | Provider file read and typed decode | Use the original status identity, exact path and original expected contents. | hosted::live::managed_context::writer_tests::legacy_instruction_confirmation_checks_actual_file_bytes
     pub(super) async fn confirm_instructions(&self, expected: &str) -> crate::Result<()> {
         let status = self.status().await?;
         let ResponseFrame::ReadAgentFile(file) = self
@@ -230,6 +250,7 @@ impl HostedContextRefresh {
     }
     /// Add only the managed block. The supervisor's existing descriptor-confined
     /// compare-and-swap preserves edits and rejects replacement boots or paths.
+    // formal: blocked — Apply guidance only under the original runtime receipt and compare-and-swap. | Provider status, file read and write | Check guidance and actual receipt before reading instructions, preserve the owner bytes and require the exact write receipt. | hosted::live::managed_context::writer_tests::readiness_receipt_checks_original_bytes_and_zero_sequence
     pub(super) async fn append_guidance(
         &self,
         session: &str,
@@ -246,10 +267,13 @@ impl HostedContextRefresh {
             )));
         }
         let status = self.status().await?;
-        if !crate::hosted_managed_context_policy::managed_receipt_gate(
-            sequence,
-            (sequence != 0).then(|| self.receipt(&status, session, sequence) == readiness_receipt),
-        ) {
+        let matches = {
+            let observed = (sequence != 0).then(|| self.receipt(&status, session, sequence));
+            crate::hosted_managed_context_policy::managed_receipt_identity(
+                sequence, observed.as_deref(), readiness_receipt,
+            )
+        };
+        if !matches {
             return Err(AdapterError::OperationIdentityConflict(text(
                 "managed context readiness belongs to another runtime identity",
             )));
@@ -318,6 +342,7 @@ fn guidance_refusal(reason: crate::GuidanceRefusal) -> AdapterError {
 }
 
 #[cfg(test)]
+// formal: no decision — Forward the three original inputs to the checked prefix replacement and refusal mapping.
 fn replace_managed_prefix(
     original: &str,
     guidance: &str,
