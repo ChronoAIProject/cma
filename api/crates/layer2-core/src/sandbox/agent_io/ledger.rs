@@ -15,6 +15,7 @@ use super::{
 };
 
 pub const MAX_COMMAND_QUEUE_CAPACITY: u16 = 64;
+pub const MAX_COMMAND_REVIEW_PAGE: usize = 4;
 
 #[derive(Debug, Clone)]
 pub struct CommandReservation {

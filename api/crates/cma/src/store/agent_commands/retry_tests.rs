@@ -37,7 +37,8 @@ pub(super) async fn exercise_replay_race() {
     };
     use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{record, request};
     use layer2_core::budget::OwnerBudget;
-    use layer2_core::sandbox::agent_io::{AgentCommand, AgentCommandStore};
+    use cma_core_store::agent_command_store::AgentCommandStore;
+    use layer2_core::sandbox::agent_io::AgentCommand;
     use layer2_core::sandbox::store::SandboxStore as _;
     use layer2_core::RuntimeCapabilities;
     use layer2_core::RuntimeCapability::{Conversation, Interrupt, Usage};
@@ -131,7 +132,7 @@ pub(super) async fn exercise_sandbox_fenced_admission() {
     };
     use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{record, request};
     use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
-    use layer2_core::sandbox::agent_io::AgentCommandStore as _;
+    use cma_core_store::agent_command_store::AgentCommandStore as _;
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use layer2_core::sandbox::store::SandboxStore as _;
     use mongodb::bson::doc;
@@ -229,7 +230,7 @@ pub(super) async fn exercise_revive_release(timed_out: bool) {
     use cma_am_mongo_primitives::guarded::{
         preempt_with_fence, transition_with_fence, PreemptionOutcome, TransitionOutcome,
     };
-    use layer2_core::sandbox::agent_io::AgentCommandStore as _;
+    use cma_core_store::agent_command_store::AgentCommandStore as _;
     use layer2_core::sandbox::agent_io::{AgentResponseStatus, CommandFailure, CommandFailureCode};
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use layer2_core::sandbox::store::SandboxStore as _;

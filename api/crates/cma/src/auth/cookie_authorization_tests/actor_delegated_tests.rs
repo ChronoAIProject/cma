@@ -1,5 +1,9 @@
 use super::super::super::resource_fixture;
 use super::*;
+use cma_conversation_service::agent_command_service::{
+    AgentCommandService, CommandSubmission, CommandSubmissionSource,
+};
+use cma_core_store::agent_command_store::AgentCommandStore;
 use layer2_core::resource_access::*;
 use layer2_core::sandbox::{agent_io::*, control::*, store::*, AgentStatus};
 

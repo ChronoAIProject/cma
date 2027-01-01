@@ -1,10 +1,8 @@
 //! Injectable authority ports shared by setup, delegated calls and continuations.
 use super::*;
 use crate::sandbox::SandboxCredentialCustody;
-use layer2_core::{
-    sandbox::{agent_io::AgentCommandStore, binding::BindingStore},
-    ActivityStore,
-};
+use cma_core_store::agent_command_store::AgentCommandStore;
+use layer2_core::{sandbox::binding::BindingStore, ActivityStore};
 use serde_json::Value;
 
 pub(super) trait EventStore: BindingStore + AgentCommandStore {}

@@ -1,5 +1,7 @@
-use super::{CommandAdmissionError, CommandLedgerError};
-use crate::diagnostic_context::DiagnosticContext;
+use super::{
+    command_access_error_kind, CommandAdmissionError, CommandAuthorizationError, CommandLedgerError,
+};
+use layer2_core::diagnostic_context::DiagnosticContext;
 use std::{future::Future, sync::Arc};
 use tokio::time::Instant;
 
@@ -122,12 +124,10 @@ pub(super) async fn observe<T>(
                     "store_unavailable"
                 }
                 CommandAdmissionError::Ledger(_) => "ledger_refusal",
-                CommandAdmissionError::Access(error) => {
-                    crate::sandbox::agent_io::command_access_error_kind(error)
+                CommandAdmissionError::Access(error) => command_access_error_kind(error),
+                CommandAdmissionError::Authority(CommandAuthorizationError::Unavailable) => {
+                    "authority_unavailable"
                 }
-                CommandAdmissionError::Authority(
-                    crate::sandbox::agent_io::CommandAuthorizationError::Unavailable,
-                ) => "authority_unavailable",
                 CommandAdmissionError::Authority(_) => "authority_refusal",
                 CommandAdmissionError::Input(_) => "invalid_input",
                 CommandAdmissionError::ModelMismatch => "model_mismatch",

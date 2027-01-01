@@ -7,8 +7,6 @@ use super::{
     TargetedControlReservation, TargetedResponse,
 };
 
-mod service;
-
 #[derive(Debug, Clone)]
 pub struct InterruptingMessageSubmission {
     pub agent_id: AgentId,

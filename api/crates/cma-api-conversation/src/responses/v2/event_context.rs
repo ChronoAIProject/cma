@@ -10,9 +10,10 @@ use axum::{
     response::{IntoResponse, Response},
     Extension, Json,
 };
+use cma_conversation_service::agent_command_service::CommandAdmissionError;
 use layer2_core::{
     resource_access::CredentialSource,
-    sandbox::agent_io::{CommandAdmissionError, CommandLedgerError, ExternalEventContext},
+    sandbox::agent_io::{CommandLedgerError, ExternalEventContext},
 };
 use serde::Deserialize;
 use serde_json::Value;

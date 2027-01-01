@@ -149,7 +149,8 @@ async fn paused_workspace_removal_requires_original_worktree_materialization() {
     use crate::sandbox::agent_worker_tests::startup_scheduling_tests::{
         claim_memory_startup, memory_startup_receipt,
     };
-    use layer2_core::sandbox::agent_io::{AgentCommandStore, AgentResponseStatus};
+    use cma_core_store::agent_command_store::AgentCommandStore;
+    use layer2_core::sandbox::agent_io::AgentResponseStatus;
     use layer2_core::sandbox::binding::{
         BindingConversationState, BindingState, BindingStore as _,
     };
@@ -406,10 +407,11 @@ async fn reserve_offline_command(
 ) -> layer2_core::sandbox::agent_io::AdmittedAgentCommand {
     use layer2_core::ids::{AgentCommandId, AgentResponseId};
     use layer2_core::resource_access::ResourcePolicyFence;
+    use cma_core_store::agent_command_store::AgentCommandStore;
     use layer2_core::sandbox::agent_io::{
         command_key_digest, AgentActor, AgentAuthorizationRevision, AgentCommand,
-        AgentCommandEnvelope, AgentCommandSource, AgentCommandStore, AgentOwner, AgentSourceKind,
-        CommandReservation, CommandReservationResult, AGENT_IO_SCHEMA_VERSION,
+        AgentCommandEnvelope, AgentCommandSource, AgentOwner, AgentSourceKind, CommandReservation,
+        CommandReservationResult, AGENT_IO_SCHEMA_VERSION,
     };
 
     let now = SystemTime::now();

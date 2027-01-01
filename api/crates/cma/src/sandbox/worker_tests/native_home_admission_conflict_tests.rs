@@ -190,9 +190,8 @@ async fn cold_create_rollback_settles_early_agent_and_first_command_atomically()
     use crate::sandbox::worker::fenced_timeout::{
         Confirmed, FencedTimeoutGuard, Outcome, PhaseBError,
     };
-    use layer2_core::sandbox::agent_io::{
-        AdmissionReceipt, AgentCommandStore, AgentResponseStatus,
-    };
+    use cma_core_store::agent_command_store::AgentCommandStore;
+    use layer2_core::sandbox::agent_io::{AdmissionReceipt, AgentResponseStatus};
     use layer2_core::sandbox::store::{AgentLogStore, AgentStore, WorktreeStore};
     use layer2_core::sandbox::AgentLogKind;
     use mongodb::bson::{doc, Document};

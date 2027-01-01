@@ -3,7 +3,7 @@ use axum::{
     body::{to_bytes, Body},
     http::{Method, StatusCode},
 };
-use layer2_core::sandbox::agent_io::AgentCommandStore;
+use cma_core_store::agent_command_store::AgentCommandStore;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
@@ -270,7 +270,8 @@ async fn event_context_requires_integer_schema_version_one_at_both_levels() {
 
 #[test]
 fn binding_retry_mapping_preserves_permanent_refusals_and_ordinary_client_conflicts() {
-    use layer2_core::sandbox::agent_io::{CommandAdmissionError, CommandLedgerError};
+    use cma_conversation_service::agent_command_service::CommandAdmissionError;
+    use layer2_core::sandbox::agent_io::CommandLedgerError;
     for refusal in [
         CommandLedgerError::NotAdmissible,
         CommandLedgerError::StaleClaim,
@@ -439,7 +440,8 @@ async fn sender_readback_race_classifies_the_elected_message_by_key() {
 
 #[tokio::test]
 async fn binding_missing_agent_is_an_explicit_permanent_refusal() {
-    use layer2_core::sandbox::agent_io::{CommandAdmissionError, CommandLedgerError};
+    use cma_conversation_service::agent_command_service::CommandAdmissionError;
+    use layer2_core::sandbox::agent_io::CommandLedgerError;
     let response = super::error::binding_admission(CommandAdmissionError::Ledger(
         CommandLedgerError::NotFound,
     ));

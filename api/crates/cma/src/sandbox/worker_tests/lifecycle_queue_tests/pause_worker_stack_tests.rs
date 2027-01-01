@@ -19,11 +19,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use cma_core_store::agent_command_store::AgentCommandStore as _;
 use futures_util::future::BoxFuture;
 use layer2_core::diagnostic_context::DiagnosticContext;
-use layer2_core::sandbox::agent_io::{
-    AdmittedAgentCommand, AgentCommandStore as _, AgentResponseStatus,
-};
+use layer2_core::sandbox::agent_io::{AdmittedAgentCommand, AgentResponseStatus};
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{
     AgentLogStore as _, AgentStore as _, SandboxStore as _, SandboxStoreError,

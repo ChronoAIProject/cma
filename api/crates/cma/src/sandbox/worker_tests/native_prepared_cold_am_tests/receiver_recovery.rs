@@ -1,6 +1,7 @@
 //! Recover a queued Message through paced receiver housekeeping across four Sandbox boots.
 use crate::sandbox::worker_tests::native_suspension_tests::{runtime_image, FencedNativeFixture};
 use crate::store::MongoSandboxStore;
+use cma_core_store::agent_command_store::AgentCommandStore;
 use cma_core_store::agent_command_worker_store::AgentCommandWorkerStore;
 use layer2_core::{
     agent_ownership::{
@@ -8,7 +9,7 @@ use layer2_core::{
         DEFAULT_LEASE_MS, PROTOCOL_VERSION,
     },
     sandbox::{
-        agent_io::{AgentCommandStore, AgentResponseStatus},
+        agent_io::AgentResponseStatus,
         store::{AgentStore, SandboxLifecycleCommand, SandboxLifecycleCommandStore},
         AgentMessageAssembly, AgentUpdateRecorder, DurableAgentUpdateRecorder, Sandbox,
         SandboxReviveCause, SandboxStatus,

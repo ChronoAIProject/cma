@@ -1,15 +1,15 @@
 use std::sync::Arc;
 
-use crate::profiles::{
+use layer2_core::profiles::{
     AgentProfileContent, AgentProfileSnapshot, AgentProvider, ModelAccess, PermissionLevel,
     SandboxProfileContent, SandboxProfileSnapshot, ThinkingEffort, WorkspaceLocation,
     WorkspaceProfileContent, WorkspaceProfileSnapshot,
 };
-use crate::sandbox::store::{
+use layer2_core::sandbox::store::{
     AgentLogStore, AgentStore, InMemorySandboxStore, SandboxStore, WorkspaceStore, WorktreeStore,
 };
-use crate::sandbox::*;
-use crate::{
+use layer2_core::sandbox::*;
+use layer2_core::{
     AgentId, AgentProfileId, RuntimeCapabilities, RuntimeCapability, SandboxId, SandboxProfileId,
     SubjectId, WorkspaceId, WorkspaceProfileId, WorktreeId,
 };

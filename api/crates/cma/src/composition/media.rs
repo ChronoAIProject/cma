@@ -2,12 +2,9 @@ use crate::{
     auth::AuthState, config::Config, media_continuations::MediaContinuations, store::MongoStores,
 };
 use cma_conversation_service::agent_command_worker::AgentCommandWorker;
+use cma_conversation_service::agent_command_service::AgentCommandService;
 use layer2_core::{
-    resource_access::ResourceAccessService,
-    sandbox::{
-        agent_attachments::AgentAttachmentService,
-        agent_io::{AgentCommandService, },
-    },
+    resource_access::ResourceAccessService, sandbox::agent_attachments::AgentAttachmentService,
 };
 pub(super) fn guard(
     service: &Option<Arc<MediaContinuations>>,

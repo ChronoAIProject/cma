@@ -1,5 +1,5 @@
 use super::*;
-use crate::sandbox::{
+use layer2_core::sandbox::{
     model_credit::{AdmissionHold, AgentTurnFunding, Checkpoint, FundingError},
     task_experience::TaskExperiencePolicy,
     AgentApprovalDecision,
@@ -14,9 +14,9 @@ pub(super) struct ReservationPolicy<'a> {
     pub(super) requires_funding: bool,
     pub(super) may_refresh: bool,
     pub(super) sandbox_fence: Option<u64>,
-    pub(super) retained_append: Option<&'a crate::sandbox::Agent>,
+    pub(super) retained_append: Option<&'a layer2_core::sandbox::Agent>,
     /// Set for the one command admitted under a Guild launch grant.
-    pub(super) guild_launch: Option<&'a crate::guild_shares::launch::GuildLaunchAdmission>,
+    pub(super) guild_launch: Option<&'a layer2_core::guild_shares::launch::GuildLaunchAdmission>,
 }
 
 impl ModelCreditRefusal {
@@ -165,11 +165,9 @@ impl AgentCommandService {
             })
             .await;
         if !matches!(&result, Ok(Ok(CommandReservationResult::Created(_)))) {
-            crate::sandbox::agent_io::outer_completion::clear_current_outer_completion_sealed();
+            clear_current_outer_completion_sealed();
         }
-        if crate::sandbox::agent_io::outer_completion::current_outer_completion_needs_fallback(
-            &key_sha256,
-        ) {
+        if current_outer_completion_needs_fallback(&key_sha256) {
             refusal.settle().await?;
             return Err(CommandLedgerError::Conflict.into());
         }
@@ -184,10 +182,7 @@ impl AgentCommandService {
         // return no private state and were already fenced inside the snapshot tx.
         let skip_post_commit_fence = !policy.requires_funding
             && matches!(&result, Ok(Ok(CommandReservationResult::Created(_))))
-            && crate::sandbox::agent_io::outer_completion::current_outer_operation_completion(
-                &key_sha256,
-            )
-            .is_some()
+            && current_outer_operation_completion(&key_sha256).is_some()
             && is_personal_owner_direct(authorized, target, capability);
         if !skip_post_commit_fence {
             self.fence(authorized, target, capability).await?;
@@ -222,13 +217,11 @@ impl AgentCommandService {
         .map_err(|error| AgentOperationError::from(error).into())
     }
 
-    pub(in crate::sandbox::agent_io) fn require_unfunded_admission(
-        &self,
-    ) -> Result<(), AgentOperationError> {
-        crate::sandbox::model_credit::require_available(self.model_credit_required)
+    pub(super) fn require_unfunded_admission(&self) -> Result<(), AgentOperationError> {
+        layer2_core::sandbox::model_credit::require_available(self.model_credit_required)
     }
 
-    pub(in crate::sandbox::agent_io) fn require_model_credit(
+    pub(super) fn require_model_credit(
         &self,
         command: &AgentCommand,
     ) -> Result<(), AgentOperationError> {
@@ -272,7 +265,7 @@ fn is_personal_owner_direct(
         && authorized.snapshot.scope(target).is_ok_and(|scope| {
             matches!(
                 &scope.owner,
-                crate::resource_access::ResourceOwner::Person { subject }
+                layer2_core::resource_access::ResourceOwner::Person { subject }
                     if subject == &authorized.caller.subject
             )
         })

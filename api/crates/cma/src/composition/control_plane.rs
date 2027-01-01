@@ -269,7 +269,7 @@ impl ControlPlaneComposition {
             &stores,
             standing.clone(),
             account_presence.clone(),
-            layer2_core::sandbox::agent_io::AgentCommandService::new(
+            cma_conversation_service::agent_command_service::AgentCommandService::new(
                 stores.sandbox_model.clone(),
                 resource_access.clone(),
                 auth.clone(),

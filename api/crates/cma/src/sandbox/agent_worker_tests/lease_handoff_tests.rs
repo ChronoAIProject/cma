@@ -1,8 +1,8 @@
 use super::super::connection_contention_tests::with_heartbeat;
 use super::super::first_message_contention_tests::scoped_startup::Fixture;
 use super::*;
+use cma_core_store::agent_command_store::AgentCommandStore;
 use layer2_core::ids::AgentCommandId;
-use layer2_core::sandbox::agent_io::AgentCommandStore;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::bson::{doc, Document};

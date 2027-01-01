@@ -1,5 +1,5 @@
 use super::*;
-use crate::resource_access::CredentialSource;
+use layer2_core::resource_access::CredentialSource;
 
 impl AgentCommandService {
     /// Recover only an already admitted exact request under fresh mutation
@@ -140,7 +140,7 @@ impl AgentCommandService {
         credential: &str,
         agent_id: &AgentId,
         command: &AgentCommand,
-        opening: Option<&crate::account_deletion::OpeningAccountStanding>,
+        opening: Option<&layer2_core::account_deletion::OpeningAccountStanding>,
     ) -> Result<AuthorizedResource, CommandAdmissionError> {
         if !context.validate_principal() || context.actor.ordinary_subject().is_none() {
             return Err(ResourceAccessError::Access(AccessError::NotFound).into());
@@ -178,7 +178,7 @@ impl AgentCommandService {
         self.fence(authorized, &target, capability).await
     }
 
-    pub(in crate::sandbox::agent_io) async fn fence(
+    pub(super) async fn fence(
         &self,
         authorized: &AuthorizedResource,
         target: &ResourceTarget,
@@ -194,7 +194,7 @@ impl AgentCommandService {
         Ok(())
     }
 
-    pub(in crate::sandbox::agent_io) async fn with_authority_bound<T>(
+    pub(super) async fn with_authority_bound<T>(
         &self,
         authorized: &AuthorizedResource,
         capability: ResourceCapability,

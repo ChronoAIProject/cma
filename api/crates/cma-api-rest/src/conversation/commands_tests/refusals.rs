@@ -1,5 +1,6 @@
 use super::{execution::*, fixtures::*};
 use axum::http::{HeaderValue, StatusCode};
+use cma_conversation_service::agent_command_service::CommandAdmissionError;
 use layer2_core::{
     sandbox::{agent_io::*, store::*, AgentOperationError},
     AgentId,

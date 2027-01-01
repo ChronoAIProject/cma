@@ -20,11 +20,11 @@ use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixtu
 use crate::sandbox::worker_tests::Harness;
 use crate::store::sandbox_maintenance::mongo_integration_tests::database;
 use crate::store::{ImageUpdateEffect, MongoSandboxCredentialStore, MongoSandboxStore};
+use cma_core_store::agent_command_store::AgentCommandStore;
 use futures_util::future::LocalBoxFuture;
 use layer2_core::agent_ownership::{
     ConfirmedMembership, Member, Membership, MembershipUpdate, WorkScope, PROTOCOL_VERSION,
 };
-use layer2_core::sandbox::agent_io::AgentCommandStore;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
     AgentStore, SandboxEventStore, SandboxStore, SandboxStoreError, WorktreeStore,

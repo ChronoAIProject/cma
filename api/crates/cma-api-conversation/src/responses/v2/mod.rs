@@ -4,7 +4,8 @@ use axum::{
     routing::{get, post},
     Router,
 };
-use layer2_core::sandbox::{agent_io::AgentCommandService, AgentReadService};
+use cma_conversation_service::agent_command_service::AgentCommandService;
+use layer2_core::sandbox::AgentReadService;
 use std::sync::Arc;
 
 #[cfg(test)]

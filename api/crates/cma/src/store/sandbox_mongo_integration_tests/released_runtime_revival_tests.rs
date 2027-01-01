@@ -493,7 +493,7 @@ impl MongoSandboxStore {
         use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{
             record, work_tests::live_request,
         };
-        use layer2_core::sandbox::agent_io::AgentCommandStore;
+        use cma_core_store::agent_command_store::AgentCommandStore;
 
         record(
             self.reserve_command(live_request(agent, sandbox, "fixture-reopen-input"))

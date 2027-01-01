@@ -2,6 +2,7 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+pub mod agent_command_service;
 pub mod agent_command_worker;
 mod agent_io;
 mod agent_managed_context;

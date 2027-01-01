@@ -7,12 +7,12 @@ use std::time::{Duration, SystemTime};
 use async_trait::async_trait;
 
 use super::super::*;
-use crate::resource_access::*;
-use crate::sandbox::store::{AgentStore, InMemorySandboxStore, PageRequest};
-use crate::sandbox::{AgentListQuery, AgentStatus, AgentStopReason, OwnerSandboxQuery};
-use crate::{Authorization, Caller, Capability, SandboxId, SubjectId};
+use layer2_core::resource_access::*;
+use layer2_core::sandbox::store::{AgentStore, InMemorySandboxStore, PageRequest};
+use layer2_core::sandbox::{AgentListQuery, AgentStatus, AgentStopReason, OwnerSandboxQuery};
+use layer2_core::{Authorization, Caller, Capability, SandboxId, SubjectId};
 
-#[path = "admission_recovery_test_seed.rs"]
+#[path = "recovery_test_seed.rs"]
 mod seed;
 
 pub(super) struct Harness {
@@ -62,7 +62,7 @@ impl Harness {
                 &accepted.receipt.command_id,
                 record.revision,
                 CommandFailureCode::AuthorityRevoked,
-                crate::now_rfc3339(),
+                layer2_core::now_rfc3339(),
             )
             .await
             .unwrap();
@@ -163,7 +163,7 @@ pub(super) async fn mutate_share(
             expected_share_revision: revoke.as_ref().map(|share| share.revision),
             policy_fence: snapshot.fence(),
             proposed_id: format!("share-{key}"),
-            at: crate::now_rfc3339(),
+            at: layer2_core::now_rfc3339(),
         })
         .await
         .unwrap()

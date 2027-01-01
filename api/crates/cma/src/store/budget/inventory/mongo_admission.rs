@@ -3,10 +3,10 @@ use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{
     execution_tests::composed_with_input, work_tests::live_request,
 };
 use cma_conversation_service::agent_command_worker::AgentCommandWorker;
+use cma_core_store::agent_command_store::AgentCommandStore;
 use layer2_core::budget::{BudgetSettings, PlatformBudgetPolicy};
 use layer2_core::sandbox::{
-    agent_io::AgentCommandStore, store::AgentStore, AgentMessageAssembly, AgentUpdateRecorder,
-    DurableAgentUpdateRecorder,
+    store::AgentStore, AgentMessageAssembly, AgentUpdateRecorder, DurableAgentUpdateRecorder,
 };
 use layer3_adapter::{ConversationInputSender, ConversationUpdate, PromptResponse, TurnStopReason};
 

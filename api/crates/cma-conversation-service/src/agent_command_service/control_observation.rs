@@ -1,16 +1,5 @@
-use crate::ids::AgentResponseId;
-use crate::resource_access::{
-    AccessPurpose, CallerContext, CredentialSource, ResourceAccessError, ResourceCapability,
-    ResourceTarget,
-};
-use crate::{AgentId, RuntimeCapabilities, RuntimeCapability};
-
-use super::super::admission_service::bounded;
-use super::super::queued_interrupt::active_for_queued_interrupt;
-use super::super::{
-    AgentCommand, AgentCommandService, CommandAdmissionError, CommandLedgerError, CommandStatusView,
-};
-use super::TargetedResponse;
+use super::*;
+use layer2_core::{resource_access::CredentialSource, RuntimeCapabilities, RuntimeCapability};
 
 // Binding and delegated transports permit observing controls but do not
 // expose the queued interruption route.
@@ -89,7 +78,7 @@ impl AgentCommandService {
         credential: Option<&str>,
         agent_id: &AgentId,
         response_id: &AgentResponseId,
-        opening: Option<&crate::account_deletion::OpeningAccountStanding>,
+        opening: Option<&layer2_core::account_deletion::OpeningAccountStanding>,
     ) -> Result<ResponseControlObservation, CommandAdmissionError> {
         let resource = ResourceTarget::Agent {
             agent_id: agent_id.clone(),

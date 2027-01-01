@@ -28,7 +28,7 @@ pub struct AgentRoutesState {
         Option<Arc<layer2_core::sandbox::message_feedback::MessageFeedbackService>>,
     pub(in crate::rest) skill_support:
         Option<Arc<dyn super::super::agent_skills::AgentSkillRuntimeSupport>>,
-    pub(in crate::rest) commands: Option<Arc<layer2_core::sandbox::agent_io::AgentCommandService>>,
+    pub(in crate::rest) commands: Option<Arc<cma_conversation_service::agent_command_service::AgentCommandService>>,
     pub(in crate::rest) agents: Arc<AgentService>,
     pub(in crate::rest) owner_agent_restart:
         Option<Arc<dyn layer2_core::sandbox::AgentRestartControl>>,
@@ -142,7 +142,7 @@ impl AgentRoutesState {
     /// compositions keep their established operation behavior until migrated.
     pub fn with_commands(
         mut self,
-        commands: Arc<layer2_core::sandbox::agent_io::AgentCommandService>,
+        commands: Arc<cma_conversation_service::agent_command_service::AgentCommandService>,
     ) -> Self {
         self.commands = Some(commands);
         self

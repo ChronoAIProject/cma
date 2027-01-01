@@ -1231,7 +1231,8 @@ async fn verify_cancel_pause_proof_after_restart(
 
 async fn read_back_cancelled_pause(state: CancelPauseRestarted) {
     use crate::sandbox::worker::fenced_timeout::Confirmed;
-    use layer2_core::sandbox::agent_io::{AgentCommandStore, AgentResponseStatus};
+    use cma_core_store::agent_command_store::AgentCommandStore;
+    use layer2_core::sandbox::agent_io::AgentResponseStatus;
     use layer2_core::sandbox::store::AgentLogStore;
     let CancelPauseRestarted {
         client,
@@ -1371,7 +1372,7 @@ fn late_batch_rollback(state: LateBatchFenced) -> LocalBoxFuture<'static, ()> {
 
 async fn race_late_batch_against_same_fence_r1() -> LateBatchFenced {
     use crate::sandbox::worker::fenced_timeout::{Confirmed, RollbackCause, TimeoutPersistence};
-    use layer2_core::sandbox::agent_io::AgentCommandStore;
+    use cma_core_store::agent_command_store::AgentCommandStore;
     use layer2_core::sandbox::lifecycle::OpExecPhase;
     use layer3_adapter::wire::v4::RuntimeIdentity;
     use mongodb::bson::{doc, Bson, Document};
@@ -1517,9 +1518,8 @@ async fn race_late_batch_against_same_fence_r1() -> LateBatchFenced {
 
 async fn roll_back_after_late_batch(state: LateBatchFenced) {
     use crate::sandbox::worker::fenced_timeout::{Confirmed, RollbackCause};
-    use layer2_core::sandbox::agent_io::{
-        AgentCommandStore, AgentResponseStatus, CommandFailureCode,
-    };
+    use cma_core_store::agent_command_store::AgentCommandStore;
+    use layer2_core::sandbox::agent_io::{AgentResponseStatus, CommandFailureCode};
     use mongodb::bson::Bson;
     let LateBatchFenced {
         client,

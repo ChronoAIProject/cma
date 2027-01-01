@@ -137,7 +137,7 @@ pub(super) async fn exercise_destructive_settlement() {
     use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{record, request};
     use crate::store::transaction_terminal::GuardedTerminal as _;
     use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
-    use layer2_core::sandbox::agent_io::AgentCommandStore as _;
+    use cma_core_store::agent_command_store::AgentCommandStore as _;
     use layer2_core::sandbox::store::SandboxStore as _;
 
     let (client, name, store) = database().await;

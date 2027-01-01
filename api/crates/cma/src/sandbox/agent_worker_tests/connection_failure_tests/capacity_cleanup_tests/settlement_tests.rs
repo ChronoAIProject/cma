@@ -10,8 +10,9 @@ use crate::sandbox::agent_worker_tests::{
     sdk_conformance_tests::command_worker_for_startup,
     startup_failure_tests::pending_startup_command,
 };
+use cma_core_store::agent_command_store::AgentCommandStore as _;
 use layer2_core::agent_ownership::AgentPlacementTarget;
-use layer2_core::sandbox::agent_io::{AgentCommandStore as _, AgentResponseStatus};
+use layer2_core::sandbox::agent_io::AgentResponseStatus;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer3_adapter::hosted::HostedMutation;
 

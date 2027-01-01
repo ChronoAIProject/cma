@@ -203,7 +203,8 @@ impl QueuedCancellationReservation {
     }
 }
 
-pub(in crate::sandbox::agent_io) fn validate_source(
+#[doc(hidden)]
+pub fn validate_source(
     agent: &Agent,
     owner: &super::super::AgentOwner,
     response: &AdmittedAgentCommand,

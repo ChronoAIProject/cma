@@ -86,7 +86,7 @@ async fn exercise_worker(single_marker: bool) {
         .run_one(&agent.id, as_time(&saved.work.ready_at))
         .await
         .unwrap());
-    use layer2_core::sandbox::agent_io::AgentCommandStore;
+    use cma_core_store::agent_command_store::AgentCommandStore;
     let parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
     store
         .reserve_command(

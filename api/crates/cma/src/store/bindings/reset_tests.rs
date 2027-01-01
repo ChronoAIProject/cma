@@ -251,6 +251,7 @@ async fn mongo_partition_reset_replays_after_reopen_and_fences_racing_writers() 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn mongo_partition_reset_rejects_old_agent_with_fresh_binding_authority() {
+    use cma_core_store::agent_command_store::AgentCommandStore;
     use layer2_core::sandbox::agent_io::*;
     let (client, database, store, binding, old) = fixture().await;
     store

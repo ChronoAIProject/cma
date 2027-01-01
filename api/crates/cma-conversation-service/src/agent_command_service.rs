@@ -1,19 +1,65 @@
+//! Admission, control and reading of Agent commands under live authority.
+
 use std::{
     sync::Arc,
     time::{Duration, SystemTime},
 };
 
-use crate::ids::{AgentCommandId, AgentResponseId};
-use crate::resource_access::{
-    AccessError, AccessPurpose, AuthorizedResource, CallerContext, ResourceAccessError,
-    ResourceAccessService, ResourceCapability, ResourceTarget,
+use cma_core_store::agent_command_store::{
+    AgentCommandStore, DirectPersonalCommandOutcome, DirectPersonalCommandRequest,
 };
-use crate::sandbox::{task_acceptance::permits_admission, AgentOperationError};
-use crate::AgentId;
+use layer2_core::{
+    ids::{AgentCommandId, AgentResponseId},
+    resource_access::{
+        AccessError, AccessPurpose, AuthorizedResource, CallerContext, ResourceAccessError,
+        ResourceAccessService, ResourceCapability, ResourceTarget,
+    },
+    sandbox::{
+        agent_io::*, task_acceptance::permits_admission, AgentOperationError, ApprovalOriginError,
+    },
+    AgentId,
+};
 
-use super::*;
+mod authority;
+#[cfg(test)]
+mod binding_tests;
+mod control_admission;
+mod control_observation;
+mod control_receipt;
+mod direct;
+mod external_continuation;
+mod external_event_read;
+mod guild_launch;
+mod interruption;
+mod message_replay_binding;
+mod model_credit;
+mod ownership;
+mod prepare;
+mod queued_cancellation;
+mod queued_cancellation_observation;
+mod queued_input;
+mod queued_interrupt;
+mod recovery;
+mod refresh;
+mod replay_binding;
+mod response_read;
+mod retained_input;
+mod review;
+mod status;
+mod targeted_control;
+#[cfg(test)]
+pub(crate) mod test_support;
 
-pub(super) const IO_BOUND: Duration = Duration::from_secs(15);
+pub use control_admission::TargetedControlError;
+pub use control_observation::{ResponseControlObservation, ResponseControlRuntimeSupport};
+pub use direct::{DirectPersonalAdmission, DirectPersonalRequest};
+pub use external_event_read::ExternalContextObservation;
+pub use queued_cancellation::QueuedCancellationError;
+use refresh::RevisionRefresh;
+pub use response_read::ObservedResponseReadError;
+pub use review::CommandReview;
+
+const IO_BOUND: Duration = Duration::from_secs(15);
 const ADMISSION_ATTEMPTS: usize = 3;
 
 #[derive(Clone, Copy)]
@@ -21,27 +67,6 @@ enum CustodyUse {
     Admission,
     Receipt,
 }
-
-#[path = "admission_authority.rs"]
-mod authority;
-#[path = "admission_direct.rs"]
-mod direct;
-#[path = "admission_guild_launch.rs"]
-mod guild_launch;
-#[path = "admission_ownership.rs"]
-mod ownership;
-#[path = "admission_prepare.rs"]
-mod prepare;
-
-#[path = "admission_model_credit.rs"]
-mod model_credit;
-#[path = "admission_recovery.rs"]
-mod recovery;
-#[path = "admission_refresh.rs"]
-mod refresh;
-
-pub use direct::{DirectPersonalAdmission, DirectPersonalRequest};
-use refresh::RevisionRefresh;
 
 /// Selected by a trusted interface adapter, separately from client intent.
 #[derive(Debug, Clone, Copy)]
@@ -73,16 +98,25 @@ pub enum CommandAdmissionError {
     ModelMismatch,
 }
 
+impl From<ApprovalOriginError> for CommandAdmissionError {
+    fn from(error: ApprovalOriginError) -> Self {
+        match error {
+            ApprovalOriginError::Access(error) => Self::Access(error),
+            ApprovalOriginError::Ledger(error) => Self::Ledger(error),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct AgentCommandService {
-    pub(super) store: Arc<dyn AgentCommandStore>,
-    pub(super) access: Arc<ResourceAccessService>,
-    pub(super) authority: Arc<dyn AgentCommandAdmissionAuthority>,
-    task_experience: Arc<crate::sandbox::task_experience::TaskExperiencePolicy>,
-    ownership: Option<Arc<crate::agent_ownership::OwnershipCoordinator>>,
+    store: Arc<dyn AgentCommandStore>,
+    access: Arc<ResourceAccessService>,
+    authority: Arc<dyn AgentCommandAdmissionAuthority>,
+    task_experience: Arc<layer2_core::sandbox::task_experience::TaskExperiencePolicy>,
+    ownership: Option<Arc<layer2_core::agent_ownership::OwnershipCoordinator>>,
     cancel_wake: Option<Arc<tokio::sync::Notify>>,
     model_credit_required: bool,
-    model_funding: Option<Arc<crate::sandbox::model_credit::AgentTurnFunding>>,
+    model_funding: Option<Arc<layer2_core::sandbox::model_credit::AgentTurnFunding>>,
 }
 
 impl AgentCommandService {
@@ -105,7 +139,7 @@ impl AgentCommandService {
 
     pub fn task_experience_policy(
         &self,
-    ) -> Arc<crate::sandbox::task_experience::TaskExperiencePolicy> {
+    ) -> Arc<layer2_core::sandbox::task_experience::TaskExperiencePolicy> {
         self.task_experience.clone()
     }
 
@@ -115,7 +149,7 @@ impl AgentCommandService {
         Arc::new(service)
     }
 
-    pub(super) async fn notify_new_cancel(
+    async fn notify_new_cancel(
         &self,
         envelope: &AgentCommandEnvelope,
         committed: &AdmittedAgentCommand,
@@ -295,7 +329,7 @@ impl AgentCommandService {
             .is_err();
         let policy_refused = (AnswerContext::from_command(&request.envelope.command)?.is_some()
             && !self.task_experience.allows(&context.caller.subject,
-                crate::sandbox::task_experience::TaskExperienceCapability::SuggestedFollowupAdmission))
+                layer2_core::sandbox::task_experience::TaskExperienceCapability::SuggestedFollowupAdmission))
             || !permits_admission(&self.task_experience, context, &request.envelope);
         if requires_funding || policy_refused || lookup_first {
             let existing = self
@@ -446,18 +480,10 @@ struct AdmitOptions {
     lookup_first: bool,
 }
 
-pub(super) async fn bounded<T>(
+async fn bounded<T>(
     work: impl std::future::Future<Output = T>,
 ) -> Result<T, CommandAdmissionError> {
     tokio::time::timeout(IO_BOUND, work)
         .await
         .map_err(|_| CommandLedgerError::Unavailable.into())
-}
-
-pub(super) fn command_capability(command: &AgentCommand) -> ResourceCapability {
-    match command {
-        AgentCommand::Message { .. } => ResourceCapability::Interact,
-        AgentCommand::Steer { .. } | AgentCommand::Interrupt => ResourceCapability::OperateAgent,
-        AgentCommand::AnswerApproval { .. } => ResourceCapability::ResolveApproval,
-    }
 }

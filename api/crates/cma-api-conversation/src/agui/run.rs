@@ -4,9 +4,10 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
+use cma_conversation_service::agent_command_service::CommandSubmission;
 use layer2_core::{
     sandbox::{
-        agent_io::{AgentCommand, AgentResponseStatus, AnswerContext, CommandSubmission},
+        agent_io::{AgentCommand, AgentResponseStatus, AnswerContext},
         AgentApprovalDecision,
     },
     AgentId,
@@ -98,7 +99,7 @@ pub(super) async fn run(
             )
             .await
         {
-            return commands::admission_failure(error);
+            return commands::admission_failure(error.into());
         }
     }
     let watching = match if is_message {

@@ -7,12 +7,13 @@ use crate::sandbox::agent_worker::support::effects::{
 use crate::sandbox::agent_worker::{ConnectionSweep, ScheduleOutcome};
 use crate::sandbox::live_agents::OnDemandAttachments;
 use crate::store::MongoSandboxStore;
+use cma_core_store::agent_command_store::AgentCommandStore;
 use layer2_core::agent_ownership::{
     execution_authority, Authority, Member, OwnershipCoordinator, OwnershipStore, OwnershipToken,
     WorkScope, PROTOCOL_VERSION,
 };
 use layer2_core::ids::AgentCommandId;
-use layer2_core::sandbox::agent_io::{AgentCommandStore, AgentResponseStatus};
+use layer2_core::sandbox::agent_io::AgentResponseStatus;
 use layer2_core::sandbox::store::{
     AgentLogPublicationIdentity, AgentLogStore, AgentStartupReady, SandboxStoreError,
 };

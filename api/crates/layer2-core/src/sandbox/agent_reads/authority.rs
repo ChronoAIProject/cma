@@ -96,6 +96,15 @@ impl AgentReadService {
     }
 }
 
+/// Why an approval may not be answered by this caller.
+#[derive(Debug, thiserror::Error)]
+pub enum ApprovalOriginError {
+    #[error(transparent)]
+    Access(#[from] crate::resource_access::ResourceAccessError),
+    #[error(transparent)]
+    Ledger(#[from] super::super::agent_io::CommandLedgerError),
+}
+
 impl AgentReadService {
     /// Check the origin before any adapter can replay an earlier answer or
     /// reserve an operation key. New commands recheck in the write transaction.
@@ -104,7 +113,7 @@ impl AgentReadService {
         caller: &Caller,
         resource: Option<(&CallerContext, Option<&str>)>,
         id: &AgentId,
-    ) -> Result<(), super::super::agent_io::CommandAdmissionError> {
+    ) -> Result<(), ApprovalOriginError> {
         use super::super::agent_io::{ApprovalOrigin, CommandLedgerError as Error};
         use crate::resource_access::CredentialSource;
         let (key, hash) = match ApprovalOrigin::current() {

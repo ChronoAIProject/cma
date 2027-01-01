@@ -175,8 +175,8 @@ async fn bootstrap_stop_supersedes_wait_and_delete_finishes_without_runtime_effe
 }
 
 use crate::sandbox::agent_worker_tests::first_message_contention_tests::scoped_startup::Fixture as StartupFixture;
+use cma_core_store::agent_command_store::AgentCommandStore;
 use layer2_core::ids::AgentCommandId;
-use layer2_core::sandbox::agent_io::AgentCommandStore;
 use layer2_core::sandbox::store::{AgentControlStore, AgentControlTarget};
 use layer3_adapter::{
     ContentBlock, ContentChunk, MessageId, PromptResponse, SessionUpdate, TurnStopReason,

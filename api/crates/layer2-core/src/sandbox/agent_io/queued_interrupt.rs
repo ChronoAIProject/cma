@@ -1,6 +1,5 @@
 //! Promote an ordinary queued input to the successor of an interrupted turn.
 mod reservation;
-mod service;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -44,7 +43,8 @@ pub struct AdmittedQueuedInterrupt {
     pub response: AdmittedAgentCommand,
 }
 
-pub(super) fn active_for_queued_interrupt(agent: &Agent, parent: SandboxStatus) -> bool {
+#[doc(hidden)]
+pub fn active_for_queued_interrupt(agent: &Agent, parent: SandboxStatus) -> bool {
     parent == SandboxStatus::Active
         && matches!(
             agent.status,
@@ -75,7 +75,8 @@ pub(super) fn promotable_input(record: &AdmittedAgentCommand) -> bool {
         && envelope.command.task_acceptance().is_none()
 }
 
-fn priority_message(
+#[doc(hidden)]
+pub fn priority_message(
     record: &AdmittedAgentCommand,
     turn_sequence: u64,
 ) -> Result<AgentCommand, CommandLedgerError> {

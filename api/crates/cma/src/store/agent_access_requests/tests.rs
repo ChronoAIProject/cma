@@ -629,7 +629,8 @@ pub(crate) async fn finish_and_rotate(
     saved: &AgentAccessRecord,
 ) {
     use crate::sandbox::{issue_access_fixture_key, ServiceAccessOwnerTokens};
-    use layer2_core::sandbox::agent_io::{AgentCommandStore, CommandReservationResult};
+    use cma_core_store::agent_command_store::AgentCommandStore;
+    use layer2_core::sandbox::agent_io::CommandReservationResult;
     use AgentAccessPhase::*;
     let claimed = store
         .claim_access_request("restarted")

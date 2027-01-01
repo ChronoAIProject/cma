@@ -71,10 +71,8 @@ fn labels_are_closed_and_counter_saturation_cannot_affect_streams() {
 
 #[test]
 fn close_evidence_keeps_ambiguity_and_failures_without_inventing_revocation() {
-    use layer2_core::sandbox::{
-        agent_io::{CommandAdmissionError as C, CommandAuthorizationError as A},
-        AgentReadError as R,
-    };
+    use cma_conversation_service::agent_command_service::CommandAdmissionError as C;
+    use layer2_core::sandbox::{agent_io::CommandAuthorizationError as A, AgentReadError as R};
     for error in [R::NotFound, R::Forbidden] {
         assert_eq!(
             CloseReason::read(&error),

@@ -6,6 +6,7 @@ use axum::{
     body::Body,
     http::{Method, Request, StatusCode},
 };
+use cma_conversation_service::agent_command_service::AgentCommandService;
 use futures_util::StreamExt;
 use layer2_core::{
     profiles::InMemoryProfileStore,

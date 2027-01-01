@@ -1,7 +1,6 @@
+use cma_conversation_service::agent_command_service::ResponseControlObservation;
 use layer2_core::sandbox::{
-    agent_io::{
-        CommandStatusView, ResponseControlObservation, TargetedControlStatusView, TargetedResponse,
-    },
+    agent_io::{CommandStatusView, TargetedControlStatusView, TargetedResponse},
     AgentApprovalDecision,
 };
 use serde::{Deserialize, Serialize};

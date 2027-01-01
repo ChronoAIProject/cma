@@ -132,7 +132,8 @@ pub fn current_outer_completion_needs_fallback(command_key_sha256: &str) -> bool
         .is_some_and(|completion| completion.needs_fallback())
 }
 
-pub(in crate::sandbox::agent_io) fn clear_current_outer_completion_sealed() {
+#[doc(hidden)]
+pub fn clear_current_outer_completion_sealed() {
     let _ = OUTER_OPERATION_COMPLETION.try_with(|completion| completion.clear_sealed());
 }
 

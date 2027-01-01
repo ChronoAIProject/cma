@@ -12,9 +12,9 @@ use super::{
     MediaCaller, MediaContinuations, MediaError as Error, MediaPath, MediaSupplement,
     MediaUploadRecord,
 };
+use crate::agent_command_service::CommandAdmissionError;
 use layer2_core::sandbox::agent_io::{
-    AgentResponseReading, CommandAdmissionError, CommandAuthorizationError, CommandLedgerError,
-    ExternalEventContinuation,
+    AgentResponseReading, CommandAuthorizationError, CommandLedgerError, ExternalEventContinuation,
 };
 impl MediaContinuations {
     // formal: core — Submit the exact checked continuation and retain the original admission refusal. | media_continuations::upload_policy::media_supplement_admission_failure

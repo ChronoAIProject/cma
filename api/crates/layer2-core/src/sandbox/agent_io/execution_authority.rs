@@ -65,7 +65,7 @@ impl ResourceAccessService {
                 context,
                 Some(credential),
                 &target(envelope),
-                super::admission_service::command_capability(&envelope.command),
+                super::command_capability(&envelope.command),
                 AccessPurpose::Mutation { started_at },
             )
             .await?;
@@ -99,7 +99,7 @@ impl ResourceAccessService {
             .authorize_personal(
                 caller,
                 &target(envelope),
-                super::admission_service::command_capability(&envelope.command),
+                super::command_capability(&envelope.command),
             )
             .await?;
         self.execution_authorization(caller.clone(), envelope, authorized, deadline)
@@ -123,7 +123,7 @@ impl ResourceAccessService {
         {
             return Err(AccessError::NotFound.into());
         }
-        let capability = super::admission_service::command_capability(&envelope.command);
+        let capability = super::command_capability(&envelope.command);
         let authorized = self
             .authorize_guild_launch(owner, &target(envelope), capability)
             .await?;
@@ -169,7 +169,7 @@ impl ResourceAccessService {
             }
             None => {}
         }
-        let capability = super::admission_service::command_capability(&envelope.command);
+        let capability = super::command_capability(&envelope.command);
         let deadline = authorized
             .decision
             .revalidation_deadline(capability)
@@ -412,9 +412,7 @@ fn target(envelope: &AgentCommandEnvelope) -> ResourceTarget {
     }
 }
 
-pub fn operation_error(
-    error: ResourceAccessError,
-) -> crate::sandbox::AgentOperationError {
+pub fn operation_error(error: ResourceAccessError) -> crate::sandbox::AgentOperationError {
     use crate::sandbox::AgentOperationError;
     match error {
         ResourceAccessError::AccountDeletionInProgress | ResourceAccessError::Access(_) => {

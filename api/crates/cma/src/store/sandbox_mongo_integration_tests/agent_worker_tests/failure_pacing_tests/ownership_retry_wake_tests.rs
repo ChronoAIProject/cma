@@ -509,7 +509,8 @@ async fn ownership_retry_hint_capture_rejects_later_agent_parent_and_owner_chang
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn ownership_retry_hint_new_command_wakes_both_commit_orderings_and_replay_retains_hold() {
     use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::request;
-    use layer2_core::sandbox::agent_io::{AgentCommandStore, CommandReservationResult};
+    use cma_core_store::agent_command_store::AgentCommandStore;
+    use layer2_core::sandbox::agent_io::CommandReservationResult;
     for hint_first in [false, true] {
         let (client, name, store, agent, authority, observed) = fixture("retry_command_race").await;
         let parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();

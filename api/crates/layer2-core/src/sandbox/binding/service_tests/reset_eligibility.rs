@@ -4,8 +4,8 @@ use super::*;
 async fn partition_reset_eligibility_distinguishes_absence_lifecycle_and_cleanup() {
     let f = fixture();
     let binding = f.ready().await;
-    let mapping = resource_access::ready_conversation(&f, &binding).await;
-    reset::delete(&f, &mapping).await;
+    let mapping = ready_conversation(&f, &binding).await;
+    delete(&f, &mapping).await;
     let agent = f.store.get_agent(&mapping.agent_id).await.unwrap().unwrap();
     let sandbox = f
         .store
@@ -150,8 +150,8 @@ async fn binding_service_requires_both_capabilities_and_owner_isolation() {
 async fn reset_promotes_consumer_and_receipt_scope_without_changing_healthy_heads() {
     let f = fixture();
     let binding = f.ready().await;
-    let mapping = resource_access::ready_conversation(&f, &binding).await;
-    reset::delete(&f, &mapping).await;
+    let mapping = ready_conversation(&f, &binding).await;
+    delete(&f, &mapping).await;
     let scope = ProviderBinding::new(
         "receipt-scope".into(),
         binding.manager.clone(),
@@ -225,17 +225,16 @@ async fn reset_promotes_consumer_and_receipt_scope_without_changing_healthy_head
 
 #[tokio::test]
 async fn reset_preserves_exact_predecessor_replay_and_continuation_lifecycle() {
-    use super::command_tests::{request, LocalAuthority};
     use crate::{resource_access::ResourceAccessService, sandbox::agent_io::*};
     let f = fixture();
     let binding = f.ready().await;
-    let mapping = resource_access::ready_conversation(&f, &binding).await;
+    let mapping = ready_conversation(&f, &binding).await;
     let bindings = BindingAccessService::new(f.store.clone());
     let authority = Arc::new(LocalAuthority(bindings.clone()));
     let access =
         ResourceAccessService::new(f.store.clone(), authority).with_bindings(bindings.clone());
     let mut original = request(&f, &bindings, &access, "original-before-reset").await;
-    super::event_tests::attach(&mut original);
+    attach(&mut original);
     let CommandReservationResult::Created(parent) =
         f.store.reserve_command(original.clone()).await.unwrap()
     else {
@@ -258,7 +257,7 @@ async fn reset_preserves_exact_predecessor_replay_and_continuation_lifecycle() {
     else {
         panic!("new continuation")
     };
-    reset::delete(&f, &mapping).await;
+    delete(&f, &mapping).await;
     let receipt = f
         .service
         .reset_conversation(

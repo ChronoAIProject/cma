@@ -2,12 +2,13 @@
 
 use std::{sync::Arc, time::Duration};
 
+use cma_conversation_service::agent_command_service::AgentCommandService;
 use futures_util::future::BoxFuture;
 use layer2_core::resource_access::CallerContext;
 use layer2_core::sandbox::agent_access::{AgentAccessError, CATALOG_SLUG_COLLISION_CODE};
 use layer2_core::sandbox::agent_access_catalog::RequestableCatalogSource;
 use layer2_core::sandbox::agent_io::{
-    AgentCommandService, CommandAuthorizationError, PersonalCommandAdmissionAuthority,
+    CommandAuthorizationError, PersonalCommandAdmissionAuthority,
 };
 use layer2_core::sandbox::SandboxStatus;
 use layer2_core::trigger_domain::{ServiceConnectionBroker, ServiceRequirementState};

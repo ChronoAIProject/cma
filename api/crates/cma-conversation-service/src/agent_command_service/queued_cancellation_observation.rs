@@ -1,11 +1,4 @@
-use crate::resource_access::{AccessPurpose, CallerContext, ResourceCapability, ResourceTarget};
-use crate::{ids::AgentResponseId, AgentId};
-
-use super::super::admission_service::bounded;
-use super::super::{
-    AgentCommandService, CommandAdmissionError, CommandLedgerError, CommandStatusView,
-};
-use super::{queued_cancellation_eligible, QueuedCancellationObservation};
+use super::*;
 
 impl AgentCommandService {
     /// Eligibility is observed under current human/API operation authority.
@@ -50,9 +43,9 @@ impl AgentCommandService {
         let owner = authorized
             .snapshot
             .scope(&target)
-            .map_err(crate::resource_access::ResourceAccessError::from)?
+            .map_err(layer2_core::resource_access::ResourceAccessError::from)?
             .owner;
-        super::reservation::validate_source(agent, &owner, &response, response_id)?;
+        validate_queued_source(agent, &owner, &response, response_id)?;
         Ok(QueuedCancellationObservation {
             response: CommandStatusView::from_record(&response),
             command_revision: response.revision,

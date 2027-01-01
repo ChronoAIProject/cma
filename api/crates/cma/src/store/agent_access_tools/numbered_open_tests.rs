@@ -243,7 +243,8 @@ async fn check_changed_identity(
 async fn mongo_restart_attachment_binds_access_grant_and_notification_generations() {
     use crate::store::agent_access_requests::{AgentAccessDecision, AgentAccessPhase};
     use crate::store::sandboxes::sandbox_replacement_fields;
-    use layer2_core::sandbox::agent_io::{AgentCommandStore, CommandReservationResult};
+    use cma_core_store::agent_command_store::AgentCommandStore;
+    use layer2_core::sandbox::agent_io::CommandReservationResult;
     use layer2_core::sandbox::store::{AgentStore, SandboxStore};
 
     for drift in [None, Some("agent"), Some("sandbox")] {

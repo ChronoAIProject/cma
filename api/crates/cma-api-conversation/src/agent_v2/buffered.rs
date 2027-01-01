@@ -28,7 +28,7 @@ pub(super) async fn page(
     );
     let window = state
         .reads
-        .buffered_event_window(&authorization, &state.commands, |header| {
+        .buffered_event_window(&authorization, state.commands.as_ref(), |header| {
             let identity = cursor::incarnation(header);
             let (through, after) = match page_cursor {
                 Some(value) => cursor::parse_page(&value, &identity, header.head)?,
@@ -80,7 +80,7 @@ pub(super) async fn head(
     let authorization = snapshot::authorize(state, auth, &id).await?;
     let window = state
         .reads
-        .buffered_event_window(&authorization, &state.commands, |_| {
+        .buffered_event_window(&authorization, state.commands.as_ref(), |_| {
             Ok::<_, Error>(AgentBufferedEventRequest::Head)
         })
         .await?;

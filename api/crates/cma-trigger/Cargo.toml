@@ -11,6 +11,7 @@ name = "boundary"
 path = "tests/boundary.rs"
 
 [dependencies]
+cma-conversation-service = { path = "../cma-conversation-service" }
 cma-core-store.workspace = true
 metrics.workspace = true
 uuid.workspace = true

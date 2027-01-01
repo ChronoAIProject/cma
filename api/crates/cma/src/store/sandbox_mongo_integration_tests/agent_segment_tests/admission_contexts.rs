@@ -1,6 +1,7 @@
 //! Contextual and targeted admissions after genuine legacy-to-v2 publication.
 use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use super::*;
+use cma_core_store::agent_command_store::AgentCommandStore;
 use layer2_core::sandbox::agent_io::*;
 use layer2_core::sandbox::{
     AgentApprovalDecision, AgentMessageAssembly, AgentUpdateRecorder, DurableAgentUpdateRecorder,

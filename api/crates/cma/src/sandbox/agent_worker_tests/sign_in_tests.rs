@@ -4,8 +4,9 @@ use super::ledger_hold_tests::{
 use super::*;
 use crate::sandbox::agent_worker::ScheduleOutcome;
 use crate::store::agent_log_segments::startup_failure::tests::configure_funding;
+use cma_core_store::agent_command_store::AgentCommandStore as _;
 use layer2_core::ids::AgentCommandId;
-use layer2_core::sandbox::agent_io::{AgentCommand, AgentCommandStore as _};
+use layer2_core::sandbox::agent_io::AgentCommand;
 use layer3_adapter::wire::v4::OpenAgentSignInNotice;
 use layer3_adapter::ConversationChannel;
 use mongodb::bson::{doc, DateTime, Document};

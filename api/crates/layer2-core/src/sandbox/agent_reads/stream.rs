@@ -13,10 +13,12 @@ const IO_BOUND: Duration = Duration::from_secs(15);
 #[derive(Clone)]
 pub struct AgentEventStreamAuthorization {
     held: Arc<AuthorizedResource>,
-    pub(in crate::sandbox) id: AgentId,
+    #[doc(hidden)]
+    pub id: AgentId,
     personal_caller: Option<Caller>,
     fresh_principal: Option<Arc<(CallerContext, Option<String>)>>,
-    pub(in crate::sandbox) observing: Option<u64>,
+    #[doc(hidden)]
+    pub observing: Option<u64>,
 }
 
 impl AgentEventStreamAuthorization {
@@ -37,7 +39,8 @@ impl AgentEventStreamAuthorization {
             .as_ref()
             .map(|agent| agent.created_at.as_str())
     }
-    pub(crate) fn resource(&self) -> (&AuthorizedResource, &AgentId, bool) {
+    #[doc(hidden)]
+    pub fn resource(&self) -> (&AuthorizedResource, &AgentId, bool) {
         (&self.held, &self.id, self.personal_caller.is_some())
     }
 
@@ -95,7 +98,8 @@ impl AgentEventStreamAuthorization {
             .map_or(deadline, |expires| expires.min(deadline))
     }
 
-    pub(in crate::sandbox) async fn bounded<T>(
+    #[doc(hidden)]
+    pub async fn bounded<T>(
         &self,
         operation: impl Future<Output = Result<T, AgentReadError>>,
     ) -> Result<T, AgentReadError> {

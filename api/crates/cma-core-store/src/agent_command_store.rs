@@ -1,28 +1,34 @@
-use super::{
-    AdmittedAgentCommand, CommandLedgerError, CommandReservation, CommandReservationResult,
-};
-use crate::ids::{AgentCommandId, AgentResponseId};
-use async_trait::async_trait;
+//! What command admission, control and reading ask of a store.
 
-/// One authority snapshot and a private command result, including lookup errors.
-pub type ReceiptSnapshotRead<'a> = futures_util::future::BoxFuture<
-    'a,
-    Result<
-        (
-            crate::resource_access::ResourceAccessSnapshot,
-            Result<super::super::agent_observation::ObservedCommand, CommandLedgerError>,
-        ),
-        crate::resource_access::ResourceAccessStoreError,
-    >,
->;
+use async_trait::async_trait;
+use layer2_core::{
+    ids::{AgentCommandId, AgentResponseId},
+    sandbox::{
+        agent_io::{
+            command_capability, AdmittedAgentCommand, AdmittedInterruptingMessage,
+            AdmittedQueuedInterrupt, AdmittedTargetedControl, AgentActor,
+            AgentAuthorizationRevision, AgentCommand, AgentCommandEnvelope, AgentCommandSource,
+            AgentOwner, AgentSourceKind, CommandLedgerError, CommandReservation,
+            CommandReservationResult, DirectAuthorityConfirmation, DirectAuthorityCurrentCheck,
+            InterruptingMessageReservation, QueuedCancellationOutcome,
+            QueuedCancellationReservation, QueuedInputOutcome, QueuedInputReservation,
+            QueuedInterruptReservation, ReceiptSnapshotRead, TargetedControlInspection,
+            TargetedControlReservation, AGENT_IO_SCHEMA_VERSION,
+        },
+        store::Page,
+    },
+    AgentId, SubjectId,
+};
+
+mod memory;
 
 #[async_trait]
 pub trait AgentCommandStore: Send + Sync {
     /// One transaction admits cancellation and its prioritized new response.
     async fn reserve_interrupting_message(
         &self,
-        _request: super::InterruptingMessageReservation,
-    ) -> Result<super::AdmittedInterruptingMessage, CommandLedgerError> {
+        _request: InterruptingMessageReservation,
+    ) -> Result<AdmittedInterruptingMessage, CommandLedgerError> {
         Err(CommandLedgerError::Unavailable)
     }
 
@@ -30,20 +36,20 @@ pub trait AgentCommandStore: Send + Sync {
     /// Older stores cannot claim that a cancellation was applied.
     async fn cancel_queued_response(
         &self,
-        _request: super::QueuedCancellationReservation,
-    ) -> Result<super::QueuedCancellationOutcome, CommandLedgerError> {
+        _request: QueuedCancellationReservation,
+    ) -> Result<QueuedCancellationOutcome, CommandLedgerError> {
         Err(CommandLedgerError::Unavailable)
     }
 
     async fn edit_queued_input(
         &self,
-        _request: super::QueuedInputReservation,
-    ) -> Result<super::QueuedInputOutcome, CommandLedgerError> {
+        _request: QueuedInputReservation,
+    ) -> Result<QueuedInputOutcome, CommandLedgerError> {
         Err(CommandLedgerError::Unavailable)
     }
     async fn list_queued_inputs(
         &self,
-        _agent_id: &crate::AgentId,
+        _agent_id: &AgentId,
     ) -> Result<Vec<AdmittedAgentCommand>, CommandLedgerError> {
         Err(CommandLedgerError::Unavailable)
     }
@@ -56,16 +62,16 @@ pub trait AgentCommandStore: Send + Sync {
     /// and priority successor. Replays must verify all three records.
     async fn reserve_queued_interrupt(
         &self,
-        _request: super::QueuedInterruptReservation,
-    ) -> Result<super::AdmittedQueuedInterrupt, CommandLedgerError> {
+        _request: QueuedInterruptReservation,
+    ) -> Result<AdmittedQueuedInterrupt, CommandLedgerError> {
         Err(CommandLedgerError::Unavailable)
     }
 
     /// Atomic explicit-target admission; older store compositions fail closed.
     async fn reserve_targeted_control(
         &self,
-        _request: super::TargetedControlReservation,
-    ) -> Result<super::AdmittedTargetedControl, CommandLedgerError> {
+        _request: TargetedControlReservation,
+    ) -> Result<AdmittedTargetedControl, CommandLedgerError> {
         Err(CommandLedgerError::Unavailable)
     }
 
@@ -73,8 +79,8 @@ pub trait AgentCommandStore: Send + Sync {
     /// This never creates work and still fences current resource authority.
     async fn lookup_targeted_control(
         &self,
-        _request: super::TargetedControlReservation,
-    ) -> Result<Option<super::AdmittedTargetedControl>, CommandLedgerError> {
+        _request: TargetedControlReservation,
+    ) -> Result<Option<AdmittedTargetedControl>, CommandLedgerError> {
         Err(CommandLedgerError::Unavailable)
     }
 
@@ -82,11 +88,11 @@ pub trait AgentCommandStore: Send + Sync {
     /// Older stores retain lookup semantics and cannot manufacture refusal proof.
     async fn inspect_targeted_control(
         &self,
-        request: super::TargetedControlReservation,
-    ) -> Result<super::TargetedControlInspection, CommandLedgerError> {
+        request: TargetedControlReservation,
+    ) -> Result<TargetedControlInspection, CommandLedgerError> {
         Ok(match self.lookup_targeted_control(request).await? {
-            Some(existing) => super::TargetedControlInspection::Existing(Box::new(existing)),
-            None => super::TargetedControlInspection::Missing,
+            Some(existing) => TargetedControlInspection::Existing(Box::new(existing)),
+            None => TargetedControlInspection::Missing,
         })
     }
 
@@ -95,7 +101,7 @@ pub trait AgentCommandStore: Send + Sync {
         &self,
         _scope: &str,
         _key_sha256: &str,
-    ) -> Result<Option<super::AdmittedTargetedControl>, CommandLedgerError> {
+    ) -> Result<Option<AdmittedTargetedControl>, CommandLedgerError> {
         Err(CommandLedgerError::Unavailable)
     }
 
@@ -138,7 +144,7 @@ pub trait AgentCommandStore: Send + Sync {
     async fn reserve_guild_launch(
         &self,
         _request: CommandReservation,
-        _admission: &crate::guild_shares::launch::GuildLaunchAdmission,
+        _admission: &layer2_core::guild_shares::launch::GuildLaunchAdmission,
     ) -> Result<CommandReservationResult, CommandLedgerError> {
         Err(CommandLedgerError::Unavailable)
     }
@@ -148,7 +154,7 @@ pub trait AgentCommandStore: Send + Sync {
     async fn reserve_retained_append(
         &self,
         request: CommandReservation,
-        _observed: &crate::sandbox::Agent,
+        _observed: &layer2_core::sandbox::Agent,
     ) -> Result<CommandReservationResult, CommandLedgerError> {
         self.reserve_command(request).await
     }
@@ -181,7 +187,7 @@ pub trait AgentCommandStore: Send + Sync {
     /// The service must still check standing, ownership, ancestry and receipt.
     fn receipt_snapshot<'a>(
         &'a self,
-        _agent: &'a crate::AgentId,
+        _agent: &'a AgentId,
         _id: &'a AgentCommandId,
     ) -> Option<ReceiptSnapshotRead<'a>> {
         None
@@ -190,11 +196,11 @@ pub trait AgentCommandStore: Send + Sync {
     /// Read one owner-scoped page of parked response commands from the ledger.
     async fn command_review_page(
         &self,
-        _agent: &crate::AgentId,
-        _owner: &crate::SubjectId,
+        _agent: &AgentId,
+        _owner: &SubjectId,
         _after: u64,
         _limit: usize,
-    ) -> Result<crate::sandbox::store::Page<AdmittedAgentCommand>, CommandLedgerError> {
+    ) -> Result<Page<AdmittedAgentCommand>, CommandLedgerError> {
         Err(CommandLedgerError::Unavailable)
     }
 
@@ -210,7 +216,7 @@ pub trait AgentCommandStore: Send + Sync {
     /// Persistence-only exact dispatch lookup. Duplicate operation bindings are corrupt.
     async fn get_operation_command(
         &self,
-        _agent_id: &crate::AgentId,
+        _agent_id: &AgentId,
         _operation_sequence: u64,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
         Err(CommandLedgerError::Unavailable)
@@ -242,24 +248,24 @@ pub trait AgentCommandStore: Send + Sync {
 
 /// Inputs for single-transaction personal-owner command reservation.
 pub struct DirectPersonalCommandRequest {
-    pub caller: crate::Caller,
-    pub actor: super::AgentActor,
-    pub source_kind: super::AgentSourceKind,
-    pub agent_id: crate::AgentId,
-    pub command: super::AgentCommand,
+    pub caller: layer2_core::Caller,
+    pub actor: AgentActor,
+    pub source_kind: AgentSourceKind,
+    pub agent_id: AgentId,
+    pub command: AgentCommand,
     pub command_id: AgentCommandId,
     pub response_id: Option<AgentResponseId>,
     pub request_fingerprint: String,
-    pub authorization: super::AgentAuthorizationRevision,
+    pub authorization: AgentAuthorizationRevision,
     pub key_sha256: String,
     pub admitted_at: String,
     pub queue_deadline: String,
     pub queue_capacity: u16,
     pub authority_deadline: Option<tokio::time::Instant>,
-    pub claim: crate::OperationClaim,
+    pub claim: layer2_core::OperationClaim,
     pub outcome: Vec<u8>,
-    pub confirm_authority: std::sync::Mutex<Option<super::DirectAuthorityConfirmation>>,
-    pub authority_is_current: super::DirectAuthorityCurrentCheck,
+    pub confirm_authority: std::sync::Mutex<Option<DirectAuthorityConfirmation>>,
+    pub authority_is_current: DirectAuthorityCurrentCheck,
 }
 
 impl DirectPersonalCommandRequest {
@@ -276,23 +282,23 @@ impl DirectPersonalCommandRequest {
 
     pub fn build_reservation(
         &self,
-        agent: &crate::sandbox::Agent,
-        parent: &crate::sandbox::Sandbox,
+        agent: &layer2_core::sandbox::Agent,
+        parent: &layer2_core::sandbox::Sandbox,
     ) -> Result<CommandReservation, CommandLedgerError> {
-        let target = crate::resource_access::ResourceTarget::Agent {
+        let target = layer2_core::resource_access::ResourceTarget::Agent {
             agent_id: self.agent_id.clone(),
         };
-        let capability = super::admission_service::command_capability(&self.command);
+        let capability = command_capability(&self.command);
         let decision =
-            crate::resource_access::AccessDecision::personal(&self.caller, &parent.owner);
+            layer2_core::resource_access::AccessDecision::personal(&self.caller, &parent.owner);
         decision
             .require(capability)
             .map_err(|_| CommandLedgerError::NotFound)?;
-        let owner = super::AgentOwner::Person {
+        let owner = AgentOwner::Person {
             subject: parent.owner.clone(),
         };
         let command_ref = self.command_id.to_string();
-        let audit = crate::resource_access::ResourceAuthorizationAudit {
+        let audit = layer2_core::resource_access::ResourceAuthorizationAudit {
             target,
             sandbox_id: parent.id.clone(),
             sandbox_created_at: parent.created_at.clone(),
@@ -300,19 +306,19 @@ impl DirectPersonalCommandRequest {
             actor: self.actor.clone(),
             policy_revision: 0,
             capability,
-            captured_at: crate::now_rfc3339(),
+            captured_at: layer2_core::now_rfc3339(),
             observations: decision.audit_observations().to_vec(),
         };
         Ok(CommandReservation {
             binding: None,
-            envelope: super::AgentCommandEnvelope {
+            envelope: AgentCommandEnvelope {
                 continuation: None,
-                schema_version: super::AGENT_IO_SCHEMA_VERSION,
+                schema_version: AGENT_IO_SCHEMA_VERSION,
                 command_id: self.command_id.clone(),
                 agent_id: agent.id.clone(),
                 owner,
                 actor: self.actor.clone(),
-                source: super::AgentCommandSource {
+                source: AgentCommandSource {
                     kind: self.source_kind,
                     reference: command_ref.clone(),
                 },
@@ -327,8 +333,8 @@ impl DirectPersonalCommandRequest {
             queue_deadline: self.queue_deadline.clone(),
             queue_capacity: self.queue_capacity,
             expected_agent_revision: agent.revision,
-            parent: crate::sandbox::store::SandboxMutationGuard::capture(parent),
-            policy: crate::resource_access::ResourcePolicyFence {
+            parent: layer2_core::sandbox::store::SandboxMutationGuard::capture(parent),
+            policy: layer2_core::resource_access::ResourcePolicyFence {
                 sandbox_id: parent.id.clone(),
                 sandbox_created_at: parent.created_at.clone(),
                 policy_revision: 0,

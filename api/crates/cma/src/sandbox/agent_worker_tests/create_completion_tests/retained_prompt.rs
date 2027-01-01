@@ -73,8 +73,9 @@ pub(in crate::sandbox::agent_worker_tests) async fn admit_trigger_first_prompt(
 }
 
 pub(in crate::sandbox::agent_worker_tests) async fn first_prompt_during_ready_reattachment() {
+    use cma_core_store::agent_command_store::AgentCommandStore;
     use layer2_core::agent_ownership::AgentPlacementTarget;
-    use layer2_core::sandbox::agent_io::{AgentCommandStore, AgentResponseStatus};
+    use layer2_core::sandbox::agent_io::AgentResponseStatus;
     use layer2_core::{Authorization, Caller, Capability};
     use mongodb::bson::{doc, Document};
 

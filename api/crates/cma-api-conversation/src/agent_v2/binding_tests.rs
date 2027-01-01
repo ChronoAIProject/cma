@@ -2,6 +2,8 @@ use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use super::{fixtures::*, AgentV2State};
 use async_trait::async_trait;
 use axum::http::{Method, StatusCode};
+use cma_conversation_service::agent_command_service::AgentCommandService;
+use cma_core_store::agent_command_store::AgentCommandStore;
 use layer2_core::{
     ids::{AgentCommandId, AgentResponseId},
     sandbox::agent_io::*,

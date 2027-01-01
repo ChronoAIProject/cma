@@ -18,12 +18,11 @@ mod upload_intent;
 pub mod upload_policy;
 #[doc(hidden)]
 pub use attachment_path::attachment_path;
+use crate::agent_command_service::AgentCommandService;
+use cma_core_store::agent_command_store::AgentCommandStore;
 use layer2_core::{
     resource_access::{CallerContext, ResourceAccessService},
-    sandbox::{
-        agent_attachments::AgentAttachmentService,
-        agent_io::{AgentCommandAuthorizer, AgentCommandService, AgentCommandStore},
-    },
+    sandbox::{agent_attachments::AgentAttachmentService, agent_io::AgentCommandAuthorizer},
 };
 #[doc(hidden)]
 pub use media_source_policy::{media_binding_suffix, parent_source_is_valid, source_window_is_current};

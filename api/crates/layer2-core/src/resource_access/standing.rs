@@ -1,7 +1,8 @@
 use super::*;
 use std::sync::Arc;
 impl ResourceAccessService {
-    pub(crate) async fn authorize_read_caller(
+    #[doc(hidden)]
+    pub async fn authorize_read_caller(
         &self,
         context: &CallerContext,
         opening: Option<&crate::account_deletion::OpeningAccountStanding>,

@@ -5,6 +5,9 @@ use axum::{
     http::{header, HeaderMap, HeaderValue},
     response::{IntoResponse, Response},
 };
+use cma_conversation_service::agent_command_service::{
+    CommandAdmissionError, CommandSubmission, CommandSubmissionSource,
+};
 use layer2_core::{ids::AgentCommandId, sandbox::agent_io::*, AgentId};
 
 use crate::{

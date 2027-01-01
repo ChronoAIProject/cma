@@ -6,6 +6,7 @@ use axum::{
     middleware::Next,
     response::Response,
 };
+use cma_conversation_service::agent_command_service::{AgentCommandService, CommandAdmissionError};
 use cma_conversation_service::{
     observation_admission as admission,
     observation_custody_policy::{ObservationLookupError, ObservationRead},
@@ -16,10 +17,7 @@ use cma_conversation_service::{
 use layer1_public::responses::v2;
 use layer2_core::{
     agent_ownership::OwnershipError,
-    sandbox::{
-        agent_io::{AgentCommandService, CommandAdmissionError},
-        AgentReadError, AgentReadService,
-    },
+    sandbox::{AgentReadError, AgentReadService},
 };
 
 #[cfg(test)]

@@ -2,10 +2,10 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime};
 
 use super::*;
-use crate::resource_access::*;
-use crate::sandbox::store::PageRequest;
+use layer2_core::resource_access::*;
+use layer2_core::sandbox::store::PageRequest;
 
-#[path = "admission_recovery_test_fixtures.rs"]
+#[path = "recovery_test_fixtures.rs"]
 mod fixtures;
 
 use fixtures::{
@@ -27,7 +27,7 @@ async fn only_unpinned_append_can_follow_output_in_the_same_authorized_turn() {
         .await
         .unwrap();
     let observed = authorized.snapshot.lineage.agent.as_mut().unwrap();
-    observed.status = crate::sandbox::AgentStatus::Working;
+    observed.status = layer2_core::sandbox::AgentStatus::Working;
     observed.conversation.active_turn = Some(1);
     let refresh = RevisionRefresh::capture(&authorized, &input, &request, true);
     let observed = refresh.retained_append(&authorized, &request).unwrap();
@@ -58,12 +58,12 @@ async fn only_unpinned_append_can_follow_output_in_the_same_authorized_turn() {
         ordered.validate_retained_append(observed, &next, parent),
         Err(CommandLedgerError::Conflict)
     );
-    let changes: [fn(&mut crate::sandbox::Agent); 7] = [
+    let changes: [fn(&mut layer2_core::sandbox::Agent); 7] = [
         |agent| agent.conversation.active_turn = Some(2),
         |agent| agent.conversation.active_turn = None,
         |agent| agent.conversation.runtime_generation = Some(4),
         |agent| agent.conversation.conversation_id = Some("replacement".into()),
-        |agent| agent.worktree_id = crate::WorktreeId("replacement".into()),
+        |agent| agent.worktree_id = layer2_core::WorktreeId("replacement".into()),
         |agent| agent.conversation.last_seq = 1,
         |agent| agent.work.next_fence += 1,
     ];

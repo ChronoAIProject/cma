@@ -1,17 +1,8 @@
-use super::{
-    admission_service::bounded, AgentCommandService, AgentResponseStatus, CommandAdmissionError,
-    CommandLedgerError, CommandStatusView,
-};
-use crate::{
-    ids::{AgentCommandId, AgentResponseId},
-    resource_access::{
-        AccessPurpose, CallerContext, ResourceCapability, ResourceOwner, ResourceTarget,
-    },
+use super::*;
+use layer2_core::{
+    resource_access::ResourceOwner,
     sandbox::{store::Page, AgentOperationDelivery},
-    AgentId,
 };
-
-pub const MAX_COMMAND_REVIEW_PAGE: usize = 4;
 
 pub struct CommandReview {
     pub command_id: AgentCommandId,
@@ -54,7 +45,7 @@ impl AgentCommandService {
         if authorized
             .snapshot
             .scope(&target)
-            .map_err(crate::resource_access::ResourceAccessError::from)?
+            .map_err(layer2_core::resource_access::ResourceAccessError::from)?
             .owner
             != owner
         {

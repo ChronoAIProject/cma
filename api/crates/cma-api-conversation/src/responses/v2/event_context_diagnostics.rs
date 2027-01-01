@@ -1,7 +1,6 @@
 use axum::http::StatusCode;
-use layer2_core::{
-    diagnostic_context::DiagnosticContext, sandbox::agent_io::ExternalContextObservation,
-};
+use cma_conversation_service::agent_command_service::ExternalContextObservation;
+use layer2_core::diagnostic_context::DiagnosticContext;
 use tokio::time::Instant;
 
 pub(in crate::responses::v2) struct Phase(Option<ActivePhase>);

@@ -473,9 +473,8 @@ async fn mongo_notification_retries_a_proved_runtime_pre_write_failure_within_bu
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn mongo_notification_turn_reselection_fences_an_inflight_old_admission_snapshot() {
-    use layer2_core::sandbox::agent_io::{
-        AgentCommandStore, CommandLedgerError, CommandReservation,
-    };
+    use cma_core_store::agent_command_store::AgentCommandStore;
+    use layer2_core::sandbox::agent_io::{CommandLedgerError, CommandReservation};
     use layer2_core::sandbox::store::SandboxMutationGuard;
     let (client, name, store, record) = notifying_fixture().await;
     let lease = record.lease.as_ref().unwrap();

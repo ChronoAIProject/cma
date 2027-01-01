@@ -156,7 +156,7 @@ async fn page_and_active_or_idle_head_use_exactly_three_snapshots_and_current_he
                 .unwrap()
                 .unwrap();
             let window = reads
-                .buffered_event_window(&held, &f.state.commands, |header| {
+                .buffered_event_window(&held, f.state.commands.as_ref(), |header| {
                     assert_eq!(header.head, current.conversation.last_seq);
                     Ok::<_, AgentReadError>(if head {
                         AgentBufferedEventRequest::Head
@@ -187,7 +187,7 @@ async fn selector_and_invalid_coordinate_errors_cannot_bypass_the_final_fence() 
                 count.deny_at.store(3, Ordering::SeqCst);
             }
             let result = reads
-                .buffered_event_window(&held, &f.state.commands, |header| {
+                .buffered_event_window(&held, f.state.commands.as_ref(), |header| {
                     if invalid_page {
                         Ok(AgentBufferedEventRequest::Page {
                             after: 0,
@@ -230,7 +230,7 @@ async fn dependency_failure_and_timeout_each_run_one_final_snapshot() {
         let (state, gate, resume) = gated(&f, fail);
         let pending = tokio::spawn(async move {
             reads
-                .buffered_event_window(&held, &state.commands, |header| {
+                .buffered_event_window(&held, state.commands.as_ref(), |header| {
                     Ok::<_, AgentReadError>(AgentBufferedEventRequest::Page {
                         after: 0,
                         through: header.head,

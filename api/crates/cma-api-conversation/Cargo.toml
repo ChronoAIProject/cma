@@ -18,6 +18,7 @@ test-support = []
 async-trait.workspace = true
 axum.workspace = true
 cma-api-rest.workspace = true
+cma-conversation-service = { path = "../cma-conversation-service" }
 futures-util.workspace = true
 layer2-core.workspace = true
 serde.workspace = true

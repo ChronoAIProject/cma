@@ -2,6 +2,7 @@ use super::*;
 use crate::auth::test_resources;
 use async_trait::async_trait;
 use axum::{body::Body, extract::Request, middleware};
+use cma_conversation_service::agent_command_service::AgentCommandService;
 use layer1_public::{agent_page::AgentPageOrigin, responses::v2};
 use layer2_core::{
     resource_access::{
@@ -10,7 +11,6 @@ use layer2_core::{
         ShareMutationReceipt,
     },
     sandbox::{
-        agent_io::AgentCommandService,
         store::{
             AgentStore, InMemorySandboxStore, PageRequest, SandboxStore, WorkspaceStore,
             WorktreeStore,

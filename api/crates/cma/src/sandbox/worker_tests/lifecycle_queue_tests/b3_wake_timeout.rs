@@ -208,9 +208,8 @@ async fn admit_wake_timeout_rollback() -> WakeTimeoutFixture {
 
 async fn publish_wake_timeout_rollback(fixture: WakeTimeoutFixture) {
     use crate::sandbox::worker::fenced_timeout::{Confirmed, RollbackCause};
-    use layer2_core::sandbox::agent_io::{
-        AgentCommandStore, AgentResponseStatus, CommandFailureCode,
-    };
+    use cma_core_store::agent_command_store::AgentCommandStore;
+    use layer2_core::sandbox::agent_io::{AgentResponseStatus, CommandFailureCode};
     use layer3_adapter::owner_protocol::ReceiverPauseLookup;
     use mongodb::bson::doc;
     let WakeTimeoutFixture {

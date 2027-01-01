@@ -16,6 +16,7 @@ use crate::guild_shares::{
     InMemoryGuildShareStore, StoredAgents,
 };
 use async_trait::async_trait;
+use cma_conversation_service::agent_command_service::AgentCommandService;
 use layer2_core::account_deletion::{AccountDeletionError, AccountStanding, AvailableAccounts};
 use layer2_core::account_presence::KnownAccounts;
 use layer2_core::{

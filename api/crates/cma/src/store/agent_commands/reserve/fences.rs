@@ -200,7 +200,8 @@ pub(in crate::store::agent_commands) async fn exercise_retained_sandbox_fences()
         active_sandbox, database, insert_agent, ready_agent,
     };
     use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::request;
-    use layer2_core::sandbox::agent_io::{AgentCommandStore as _, CommandReservationResult};
+    use cma_core_store::agent_command_store::AgentCommandStore as _;
+    use layer2_core::sandbox::agent_io::CommandReservationResult;
     use layer2_core::sandbox::store::SandboxStore as _;
     use mongodb::bson::doc;
 

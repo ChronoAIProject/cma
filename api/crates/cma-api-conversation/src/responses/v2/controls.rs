@@ -4,9 +4,9 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
+use cma_conversation_service::agent_command_service::CommandSubmissionSource;
 use layer2_core::{
     ids::{AgentCommandId, AgentResponseId},
-    sandbox::agent_io::CommandSubmissionSource,
     AgentId,
 };
 use serde::Deserialize;
@@ -146,7 +146,7 @@ pub(super) async fn submit(
             )
             .await
         {
-            return error::admission(value);
+            return error::admission(value.into());
         }
     }
     match state

@@ -1,3 +1,4 @@
+use crate::resource_access::AuthorizedResource;
 use crate::sandbox::{store::SandboxMutationGuard, Agent, AgentLogEntry, AgentLogKind, Sandbox};
 
 use super::super::{AdmittedAgentCommand, AgentCommand, CommandLedgerError, CommandReservation};
@@ -22,6 +23,32 @@ pub struct TargetedControlReservation {
     /// Request-local retry scheduling budget shared by inspection and admission.
     /// This does not alter credential authority, fingerprints or persisted receipts.
     pub retry_deadline: Option<tokio::time::Instant>,
+}
+
+impl TargetedControlReservation {
+    #[doc(hidden)]
+    pub fn from_prepared(
+        authorized: &AuthorizedResource,
+        command: CommandReservation,
+        target: TargetedResponse,
+    ) -> Result<Self, CommandLedgerError> {
+        let agent = authorized
+            .snapshot
+            .lineage
+            .agent
+            .as_ref()
+            .ok_or(CommandLedgerError::Corrupt)?;
+        let request = TargetedControlReservation {
+            command,
+            target,
+            observed_agent_revision: agent.revision,
+            revision_policy: Default::default(),
+            agent_created_at: agent.created_at.clone(),
+            retry_deadline: None,
+        };
+        request.validate()?;
+        Ok(request)
+    }
 }
 
 impl TargetedControlReservation {

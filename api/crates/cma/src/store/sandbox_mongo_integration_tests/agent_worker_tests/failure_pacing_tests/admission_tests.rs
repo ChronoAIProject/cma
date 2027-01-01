@@ -2,8 +2,9 @@
 //! generation must still wake inspection before either retry deadline.
 use super::*;
 use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::request;
+use cma_core_store::agent_command_store::AgentCommandStore;
 use layer2_core::sandbox::agent_io::{
-    AgentCommandStore, CommandLedgerError, CommandReservation, CommandReservationResult,
+    CommandLedgerError, CommandReservation, CommandReservationResult,
 };
 
 async fn admit_command(

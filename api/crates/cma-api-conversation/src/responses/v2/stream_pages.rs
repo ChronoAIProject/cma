@@ -9,11 +9,11 @@ use super::{
 };
 use crate::stream_telemetry::{CloseReason, Contract, ContractKind, Kind, Poll};
 use axum::response::{sse::Event, Response};
+use cma_conversation_service::agent_command_service::CommandAdmissionError;
 use futures_util::stream::unfold;
 use layer2_core::sandbox::{
     agent_io::{
-        AgentResponseReading, CommandAdmissionError, CommandLedgerError, CommandOutputBinding,
-        CommandReceiptView,
+        AgentResponseReading, CommandLedgerError, CommandOutputBinding, CommandReceiptView,
     },
     agent_observation::{durable_read_scope, AgentObservationSubscription, OBSERVATION_INTERVAL},
     AgentEventStreamAuthorization, AgentEventStreamHeader, AgentReadError,

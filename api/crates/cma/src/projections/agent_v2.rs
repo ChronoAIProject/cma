@@ -7,7 +7,7 @@ impl AgentProjectionServices {
     }
     pub(crate) fn command_service(
         &self,
-    ) -> Option<Arc<layer2_core::sandbox::agent_io::AgentCommandService>> {
+    ) -> Option<Arc<cma_conversation_service::agent_command_service::AgentCommandService>> {
         self.commands.clone()
     }
     pub(crate) fn agent_events_router(

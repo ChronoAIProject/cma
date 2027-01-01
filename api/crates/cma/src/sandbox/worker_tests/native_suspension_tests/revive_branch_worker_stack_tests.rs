@@ -46,9 +46,10 @@ use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixtu
 use crate::sandbox::worker_tests::Harness;
 use crate::store::sandbox_maintenance::mongo_integration_tests::database;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
+use cma_core_store::agent_command_store::AgentCommandStore;
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::agent_io::{
-    AdmittedAgentCommand, AgentCommandStore, AgentResponseStatus, CommandFailureCode,
+    AdmittedAgentCommand, AgentResponseStatus, CommandFailureCode,
 };
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{

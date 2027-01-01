@@ -4,9 +4,12 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
+use cma_conversation_service::agent_command_service::{
+    CommandSubmissionSource, TargetedControlError,
+};
 use layer2_core::sandbox::agent_io::{
-    AgentInputPolicy, CommandSubmissionSource, InterruptingMessageStatusView,
-    InterruptingMessageSubmission, TargetedControlError, TargetedControlSubmission,
+    AgentInputPolicy, InterruptingMessageStatusView, InterruptingMessageSubmission,
+    TargetedControlSubmission,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;

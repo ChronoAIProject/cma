@@ -47,9 +47,7 @@ pub struct FundedAgentMessage {
 }
 
 impl FundedAgentMessage {
-    pub fn admitted(
-        command: &AdmittedAgentCommand,
-    ) -> Result<Self, FundingError> {
+    pub fn admitted(command: &AdmittedAgentCommand) -> Result<Self, FundingError> {
         let effective = command
             .effective_command()
             .map_err(|_| FundingError::CheckpointChanged)?;
@@ -104,7 +102,8 @@ impl AgentTurnFunding {
         ModelCredit::new(self.authority.as_ref(), self.gateway.as_ref())
     }
 
-    pub(in crate::sandbox) async fn reserve_admission(
+    #[doc(hidden)]
+    pub async fn reserve_admission(
         &self,
         admission: &CommandReservation,
         agent: &Agent,
@@ -157,10 +156,8 @@ impl AgentTurnFunding {
         Ok(hold)
     }
 
-    pub(in crate::sandbox) async fn refuse_admission(
-        &self,
-        held: &AdmissionHold,
-    ) -> Result<(), FundingError> {
+    #[doc(hidden)]
+    pub async fn refuse_admission(&self, held: &AdmissionHold) -> Result<(), FundingError> {
         self.authority.refuse_admission(held).await
     }
 

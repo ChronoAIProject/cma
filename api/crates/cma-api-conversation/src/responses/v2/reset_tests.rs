@@ -1,10 +1,11 @@
 use super::binding_tests::{fixture, request};
 use crate::rest::agents_tests as fixtures;
 use axum::{body::to_bytes, http::StatusCode};
+use cma_core_store::agent_command_store::AgentCommandStore;
 use layer2_core::{
     profiles::content_digest,
     sandbox::{
-        agent_io::{external_event_key, AgentCommandStore},
+        agent_io::external_event_key,
         binding::*,
         store::{AgentStore, WorkspaceStore, WorktreeStore},
         AgentStatus, AgentStopReason, AgentWorkState,

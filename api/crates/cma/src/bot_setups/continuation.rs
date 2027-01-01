@@ -6,13 +6,14 @@ use axum::{
     http::Request,
     Router,
 };
+use cma_conversation_service::agent_command_service::{
+    AgentCommandService, CommandSubmission, CommandSubmissionSource,
+};
 use cma_gateway::{continuation_status, response_text, ContinuationStatus};
 use layer1_public::{AuthenticatedSubject, DelegatedCredential};
 use layer2_core::{
     resource_access::{CallerContext, CredentialContext, CredentialSource, ResourceActor},
-    sandbox::agent_io::{
-        AgentCommand, AgentCommandService, CommandSubmission, CommandSubmissionSource,
-    },
+    sandbox::agent_io::AgentCommand,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};

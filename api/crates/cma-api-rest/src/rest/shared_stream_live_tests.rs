@@ -87,7 +87,7 @@ impl Transport {
     fn router(self, f: &Fixture, recorder: Arc<DurableAgentUpdateRecorder>) -> Router {
         match self {
             Self::V2 => {
-                use layer2_core::sandbox::agent_io::AgentCommandService;
+                use cma_conversation_service::agent_command_service::AgentCommandService;
                 let commands = AgentCommandService::new(
                     f.store.clone(),
                     f.access.clone(),

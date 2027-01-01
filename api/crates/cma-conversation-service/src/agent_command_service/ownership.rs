@@ -1,5 +1,5 @@
 use super::*;
-use crate::{
+use layer2_core::{
     agent_ownership::OwnershipCoordinator,
     sandbox::{Agent, FirstMessageDelivery},
 };
@@ -17,7 +17,7 @@ impl AgentCommandService {
 
     /// Ordinary queued cancellation changes only the ledger. The original
     /// queued Trigger first message also projects terminal Agent history.
-    pub(in crate::sandbox::agent_io) async fn cancel_with_projection_owner(
+    pub(super) async fn cancel_with_projection_owner(
         &self,
         agent: &Agent,
         request: QueuedCancellationReservation,
@@ -39,7 +39,7 @@ impl AgentCommandService {
                     })
             });
         if !requires_owner
-            || crate::agent_ownership::execution_owner()
+            || layer2_core::agent_ownership::execution_owner()
                 .is_some_and(|token| token.agent_id == agent.id)
         {
             // A relayed request carries the one epoch verified by the receiving

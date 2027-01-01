@@ -3,9 +3,8 @@ use super::retained_assessment::{adopted_starting_fixture, fixture};
 use super::worker_discovery::publish_adopted_startup;
 use super::*;
 use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
-use layer2_core::sandbox::agent_io::{
-    AgentCommandStore, CommandLedgerError, CommandReservationResult,
-};
+use cma_core_store::agent_command_store::AgentCommandStore;
+use layer2_core::sandbox::agent_io::{CommandLedgerError, CommandReservationResult};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]

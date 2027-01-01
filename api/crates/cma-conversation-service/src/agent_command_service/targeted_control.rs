@@ -1,15 +1,4 @@
-use crate::resource_access::{AuthorizedResource, CallerContext, ResourceTarget};
-
-use super::super::admission_service::command_capability;
-use super::super::CommandReservation;
-use super::super::{
-    AgentCommandService, CommandAdmissionError, CommandLedgerError, CommandSubmission,
-    CommandSubmissionSource,
-};
-use super::{
-    TargetedControlReservation, TargetedControlStatusView, TargetedControlSubmission,
-    TargetedResponse,
-};
+use super::*;
 
 impl AgentCommandService {
     pub async fn admit_targeted_control(
@@ -70,14 +59,14 @@ impl AgentCommandService {
         Ok(Some(TargetedControlStatusView::from_record(&result)))
     }
 
-    pub(in crate::sandbox::agent_io) async fn prepare_targeted(
+    pub(super) async fn prepare_targeted(
         &self,
         context: &CallerContext,
         credential: &str,
         source: CommandSubmissionSource,
         submission: TargetedControlSubmission,
     ) -> Result<(AuthorizedResource, TargetedControlReservation), CommandAdmissionError> {
-        let (submission, target) = submission.into_command()?;
+        let (submission, target) = targeted_command(submission)?;
         let (authorized, command) = self
             .prepare(context, credential, source, submission)
             .await?;
@@ -86,46 +75,23 @@ impl AgentCommandService {
     }
 }
 
-impl TargetedControlSubmission {
-    pub(in crate::sandbox::agent_io) fn into_command(
-        self,
-    ) -> Result<(CommandSubmission, TargetedResponse), CommandLedgerError> {
-        self.target
-            .fingerprint(&self.agent_id, self.expected_agent_revision, &self.command)?;
-        Ok((
-            CommandSubmission {
-                agent_id: self.agent_id,
-                command: self.command,
-                idempotency_key: self.idempotency_key,
-                expected_agent_revision: Some(self.expected_agent_revision),
-                requested_model: None,
-            },
-            self.target,
-        ))
-    }
-}
-
-impl TargetedControlReservation {
-    pub(in crate::sandbox::agent_io) fn from_prepared(
-        authorized: &AuthorizedResource,
-        command: CommandReservation,
-        target: TargetedResponse,
-    ) -> Result<Self, CommandLedgerError> {
-        let agent = authorized
-            .snapshot
-            .lineage
-            .agent
-            .as_ref()
-            .ok_or(CommandLedgerError::Corrupt)?;
-        let request = TargetedControlReservation {
-            command,
-            target,
-            observed_agent_revision: agent.revision,
-            revision_policy: Default::default(),
-            agent_created_at: agent.created_at.clone(),
-            retry_deadline: None,
-        };
-        request.validate()?;
-        Ok(request)
-    }
+/// The ordinary command of a control and the response it names.
+pub(super) fn targeted_command(
+    control: TargetedControlSubmission,
+) -> Result<(CommandSubmission, TargetedResponse), CommandLedgerError> {
+    control.target.fingerprint(
+        &control.agent_id,
+        control.expected_agent_revision,
+        &control.command,
+    )?;
+    Ok((
+        CommandSubmission {
+            agent_id: control.agent_id,
+            command: control.command,
+            idempotency_key: control.idempotency_key,
+            expected_agent_revision: Some(control.expected_agent_revision),
+            requested_model: None,
+        },
+        control.target,
+    ))
 }

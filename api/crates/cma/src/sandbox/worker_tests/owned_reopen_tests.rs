@@ -23,10 +23,11 @@ mod b3b_mongo_contracts {
     use crate::sandbox::worker::lifecycle::native_pause_revive::RetainedReviveBatch;
     use crate::sandbox::worker::lifecycle::reopen_owned::RetainedReopenBatch;
     use crate::store::MongoSandboxStore;
+    use cma_core_store::agent_command_store::AgentCommandStore;
     use cma_core_store::agent_command_worker_store::AgentCommandWorkerStore;
     use futures_util::future::LocalBoxFuture;
     use layer2_core::sandbox::agent_io::{
-        AdmittedAgentCommand, AgentCommand, AgentCommandStore, AgentContent, CommandClaimRequest,
+        AdmittedAgentCommand, AgentCommand, AgentContent, CommandClaimRequest,
     };
     use layer2_core::sandbox::store::{AgentLogStore as _, AgentStore as _};
     use layer2_core::sandbox::{AgentLogEntry, AgentLogKind};

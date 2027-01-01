@@ -1,13 +1,10 @@
 //! Single-transaction personal-owner command admission folding opening lineage,
 //! policy, standing, outer claim insert, and command reservation into one tx.
-
-use crate::sandbox::agent_io::AgentCommandPolicy as _;
-use crate::resource_access::{CredentialSource, ResourceAccessError};
-use crate::rfc3339_at;
-use crate::{Capability, OperationClaim, SubjectId};
-
-use super::prepare::{validate_submission, QUEUE_LIFETIME};
+use super::prepare::validate_submission;
 use super::*;
+use layer2_core::{
+    resource_access::CredentialSource, rfc3339_at, Capability, OperationClaim, SubjectId,
+};
 
 pub enum DirectPersonalAdmission {
     Committed(Box<CommandStatusView>),
@@ -39,7 +36,7 @@ impl AgentCommandService {
     pub async fn require_opening_standing(
         &self,
         subject: &SubjectId,
-        opening: Option<&crate::account_deletion::OpeningAccountStanding>,
+        opening: Option<&layer2_core::account_deletion::OpeningAccountStanding>,
     ) -> Result<(), ResourceAccessError> {
         self.access.require_opening_standing(subject, opening).await
     }
@@ -129,7 +126,7 @@ impl AgentCommandService {
             authorization: direct_auth.authorization,
             key_sha256: validated.key_sha256,
             admitted_at: rfc3339_at(validated.started_at),
-            queue_deadline: rfc3339_at(validated.started_at + QUEUE_LIFETIME),
+            queue_deadline: rfc3339_at(validated.started_at + COMMAND_QUEUE_LIFETIME),
             queue_capacity: MAX_COMMAND_QUEUE_CAPACITY,
             authority_deadline: context.credential_deadline(),
             claim,

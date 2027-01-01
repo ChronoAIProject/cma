@@ -45,17 +45,17 @@ pub mod task_acceptance;
 mod task_acceptance_tests;
 pub mod task_experience;
 pub mod task_template;
-pub use agent_preferences::{AgentInstructionPolicy, AgentPreferences, AgentPreferencesUpdate};
 #[doc(hidden)]
 pub use agent_preferences::UnmanagedInstructions;
+pub use agent_preferences::{AgentInstructionPolicy, AgentPreferences, AgentPreferencesUpdate};
 mod agent_settings_authority;
 pub use agent_live_skills::{AgentSkillInstallStatus, AgentSkillInstallation};
 pub use agent_settings_authority::{AgentSettingsAuthorization, AgentSettingsFence};
 mod agent_settings_validation;
+pub use agent_settings::AgentSettings;
 pub use agent_settings_validation::{
     settings_request_input_guard, settings_restore_input_guard, SettingsInputStore,
 };
-pub use agent_settings::AgentSettings;
 mod admission;
 mod admission_checkpoint;
 mod agent_failure_projection;
@@ -308,6 +308,8 @@ pub use agent_read_types::{
     AgentTranscriptMessage, AgentTranscriptRole, AgentTranscriptTurn, AgentTurnOutcome, AgentUsage,
     AgentUsageReading, SandboxResourceReadError, SandboxResourceReader, SandboxResourceReading,
 };
+#[doc(hidden)]
+pub use agent_reads::AgentReplayWindowBinding;
 pub use agent_reads::{
     privacy_export, AgentBufferedEventRequest, AgentConfigurationRead, AgentDetailReading,
     AgentEventStreamAuthorization, AgentEventStreamHeader, AgentEventStreamSnapshot,
@@ -315,8 +317,8 @@ pub use agent_reads::{
     AgentOutputObservation, AgentReadService, AgentReplayEntry, AgentReplayWindow,
     AgentResponseBinding, AgentResponseObservation, AgentResponseObservationError,
     AgentRetainedOutput, AgentRetainedOutputAvailability, AgentRetainedOutputPage,
-    AgentSourceReadError, AgentSourceReading, AgentVisibleLogEntry, RetainedChoiceWarning,
-    SharedAgentDetail, SharedAgentOrigin, RETAINED_OUTPUT_CHUNK_BYTES,
+    AgentSourceReadError, AgentSourceReading, AgentVisibleLogEntry, ApprovalOriginError,
+    RetainedChoiceWarning, SharedAgentDetail, SharedAgentOrigin, RETAINED_OUTPUT_CHUNK_BYTES,
 };
 pub use agent_runtime::{
     AgentRuntimeConnection, AgentRuntimeError, AgentRuntimeInput, AgentRuntimeInputError,
@@ -345,6 +347,7 @@ pub use checkpoint::{
     SANDBOX_CHECKPOINT_INTERVAL_SECONDS,
 };
 pub use checkpoint_capture::{SandboxCheckpointCapture, SandboxCheckpointCapturePhase};
+pub use cma_sandbox_domain::agent_work_authority::AgentWorkAuthority;
 pub use conversation::{
     AgentConversationError, AgentMessageAssembly, AgentOutputCommit, AgentUpdateOutcome,
     AgentUpdateRecorder, MAX_DURABLE_AGENT_MESSAGE_BYTES,
@@ -373,7 +376,6 @@ pub use first_message::{
     FirstMessageDelivery, FirstMessageFailure, FirstMessagePreparation, FirstMessagePurpose,
     FirstMessageRecord, MAX_FIRST_MESSAGE_BYTES,
 };
-pub use cma_sandbox_domain::agent_work_authority::AgentWorkAuthority;
 pub use hierarchy::{
     AgentHierarchySummary, HierarchyCounts, HierarchyReadError, HierarchyReadService,
     HierarchyReadStore, OwnerSandboxQuery, SandboxAgentLineage, SandboxDetailPhase,
@@ -397,12 +399,12 @@ pub use interruption::{SandboxInterruption, SandboxInterruptionCause};
 pub use lifecycle_metadata::SandboxLifecycleMetadata;
 pub use lifecycle_service::SandboxLifecycleCommandError;
 pub use limits::{enforce_agent_limit, enforce_workspace_limit, SandboxLimitError};
+#[doc(hidden)]
+pub use queued_message::queued_message_origin;
 pub use queued_message::{
     QueuedAgentMessage, QueuedMessageState, MAX_AGENT_MESSAGE_BYTES, MAX_QUEUED_AGENT_MESSAGES,
     QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS,
 };
-#[doc(hidden)]
-pub use queued_message::queued_message_origin;
 pub use revive::{SandboxReviveCause, SandboxReviveFailureClass};
 pub use rotate::{
     image_rotation_required, SandboxRotationAccounting, SandboxRotationAccountingOutcome,

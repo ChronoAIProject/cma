@@ -1,6 +1,7 @@
 //! Bounded, authorized Agent chronology beside the standard Responses stream.
 use axum::{routing::get, Router};
-use layer2_core::sandbox::{agent_io::AgentCommandService, AgentReadService, AgentUpdateRecorder};
+use cma_conversation_service::agent_command_service::AgentCommandService;
+use layer2_core::sandbox::{AgentReadService, AgentUpdateRecorder};
 use std::sync::Arc;
 
 #[cfg(test)]

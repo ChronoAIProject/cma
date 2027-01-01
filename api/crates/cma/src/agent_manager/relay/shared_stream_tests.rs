@@ -2,6 +2,8 @@
 //! Authentication is a fixed test principal; no runtime receiver is simulated.
 use super::super::super::*;
 use axum::{Extension, Router};
+use cma_conversation_service::agent_command_service::AgentCommandService;
+use cma_core_store::agent_command_store::AgentCommandStore;
 use layer1_public::agent_v2::{router, AgentV2State};
 use layer2_core::{
     agent_ownership::{OwnershipError, HEARTBEAT_INTERVAL_MS, PROTOCOL_VERSION},

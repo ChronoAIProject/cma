@@ -108,7 +108,7 @@ pub(super) fn resource_access(
 
 pub(super) fn responses(
     stores: &MongoStores,
-    commands: Arc<layer2_core::sandbox::agent_io::AgentCommandService>,
+    commands: Arc<cma_conversation_service::agent_command_service::AgentCommandService>,
     reads: Arc<layer2_core::sandbox::AgentReadService>,
     agent_page_origin: layer1_public::agent_page::AgentPageOrigin,
     bindings: &BindingComposition,

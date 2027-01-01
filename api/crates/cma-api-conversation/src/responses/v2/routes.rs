@@ -10,9 +10,12 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
+use cma_conversation_service::agent_command_service::{
+    CommandAdmissionError, CommandSubmissionSource,
+};
 use layer2_core::{
     ids::{AgentCommandId, AgentResponseId},
-    sandbox::agent_io::{CommandAdmissionError, CommandLedgerError, CommandSubmissionSource},
+    sandbox::agent_io::CommandLedgerError,
     AgentId,
 };
 use serde_json::Value;

@@ -422,7 +422,8 @@ async fn paused_and_pausing_sandbox_refuse_workspace_removal_without_mutating_pa
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn c2_workspace_paused_delete_cascades_without_runtime() {
     use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{record, request};
-    use layer2_core::sandbox::agent_io::{AgentCommandStore, AgentResponseStatus};
+    use cma_core_store::agent_command_store::AgentCommandStore;
+    use layer2_core::sandbox::agent_io::AgentResponseStatus;
     use layer2_core::sandbox::binding::{BindingState, BindingStore as _};
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use layer2_core::sandbox::store::{

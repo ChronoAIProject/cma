@@ -2,10 +2,11 @@ use crate::replay_rules::{
     replay_read_before_deadline, replay_retry, replay_timeout, ReplayRetryBudget, ReplayTimeout,
 };
 use crate::stream_telemetry::CloseReason;
+use cma_conversation_service::agent_command_service::{
+    CommandAdmissionError, ObservedResponseReadError,
+};
 use layer2_core::sandbox::{
-    agent_io::{
-        AgentResponseReading, CommandAdmissionError, CommandReceiptView, ObservedResponseReadError,
-    },
+    agent_io::{AgentResponseReading, CommandReceiptView},
     agent_observation::AgentObservationSubscription,
     AgentEventStreamAuthorization, AgentReadError, AgentResponseObservationError,
 };

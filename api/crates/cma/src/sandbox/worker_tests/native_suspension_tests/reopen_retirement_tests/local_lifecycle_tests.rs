@@ -160,7 +160,7 @@ mod b5_reopen_mongo {
         use crate::sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::retained_worker;
         use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::bind_reopen_fixture;
         use crate::store::MongoSandboxStore;
-        use layer2_core::sandbox::agent_io::AgentCommandStore;
+        use cma_core_store::agent_command_store::AgentCommandStore;
         use layer3_adapter::AdapterError;
         use mongodb::bson::{doc, Document};
 

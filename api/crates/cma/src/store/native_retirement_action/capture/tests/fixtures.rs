@@ -97,7 +97,7 @@ impl MongoSandboxStore {
         use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{
             record, request,
         };
-        use layer2_core::sandbox::agent_io::AgentCommandStore as _;
+        use cma_core_store::agent_command_store::AgentCommandStore as _;
 
         let mut reservation = request(agent, parent, "retirement-startup");
         let now = std::time::SystemTime::now();

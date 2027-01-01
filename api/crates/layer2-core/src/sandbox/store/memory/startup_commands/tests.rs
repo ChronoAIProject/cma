@@ -14,9 +14,7 @@ async fn onboarding_execution_proof_retains_setup_and_task_purpose() {
 }
 
 async fn assert_startup_command(onboarding: Option<crate::sandbox::FirstMessagePurpose>) {
-    use crate::sandbox::agent_io::{
-        AgentCommandStore, CommandClaimRequest,
-    };
+    use crate::sandbox::agent_io::CommandClaimRequest;
     use crate::sandbox::store::{AgentStartupPublication, AgentWorkerStore};
     use crate::sandbox::{FirstMessagePurpose, FirstMessageRecord};
     use std::time::{Duration, SystemTime};
@@ -223,9 +221,7 @@ async fn assert_startup_command(onboarding: Option<crate::sandbox::FirstMessageP
 
 #[tokio::test]
 async fn stop_cancels_the_original_command_before_startup_ready() {
-    use crate::sandbox::agent_io::{
-        AgentCommandStore, AgentResponseStatus, CommandClaimRequest,
-    };
+    use crate::sandbox::agent_io::{AgentResponseStatus, CommandClaimRequest};
     use crate::sandbox::store::{AgentStartupPublication, AgentStopRequest, AgentWorkerStore};
     use crate::sandbox::{AgentStopReason, FirstMessageRecord};
     let store = super::super::agent_admission_tests::ready_store(2).await;
@@ -375,7 +371,6 @@ pub(super) async fn claim_for_ready(
 
 #[tokio::test]
 async fn profile_reuse_keeps_original_first_command_attribution() {
-    use crate::sandbox::agent_io::AgentCommandStore;
     use crate::sandbox::store::{AgentStartupPublication, AgentWorkerStore};
     use crate::sandbox::{FirstMessagePurpose, FirstMessageRecord};
 

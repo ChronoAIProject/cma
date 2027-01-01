@@ -4,11 +4,10 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
+use cma_conversation_service::agent_command_service::CommandSubmissionSource;
 use layer2_core::{
     ids::{AgentCommandId, AgentResponseId},
-    sandbox::agent_io::{
-        CommandSubmissionSource, QueuedCancellationTarget, QueuedInterruptSubmission,
-    },
+    sandbox::agent_io::{QueuedCancellationTarget, QueuedInterruptSubmission},
 };
 use serde::Deserialize;
 use utoipa::ToSchema;

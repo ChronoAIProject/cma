@@ -4,11 +4,11 @@ use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use axum::response::{IntoResponse, Response};
 use layer2_core::account_deletion::AccountDeletionError;
 use layer2_core::resource_access::{AuthorizedResource, CallerContext};
-use layer2_core::sandbox::agent_io::{
-    AgentCommand, AgentCommandService, AgentContent, CommandAdmissionError, CommandSubmission,
-    CommandSubmissionSource, DirectPersonalAdmission, DirectPersonalRequest,
-    OuterOperationCompletion,
+use cma_conversation_service::agent_command_service::{
+    AgentCommandService, CommandAdmissionError, CommandSubmission, CommandSubmissionSource,
+    DirectPersonalAdmission, DirectPersonalRequest,
 };
+use layer2_core::sandbox::agent_io::{AgentCommand, AgentContent, OuterOperationCompletion};
 use layer2_core::OperationClaim;
 
 pub(super) struct DirectPersonalAttempt<'a> {

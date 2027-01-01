@@ -2,7 +2,8 @@
 //! Fetches lineage, policy absence, active-share absence, account-deletion
 //! standing, outer idempotency claim, command ledger, and queue state together.
 
-use layer2_core::sandbox::agent_io::{AgentCommand, DirectPersonalCommandRequest};
+use cma_core_store::agent_command_store::DirectPersonalCommandRequest;
+use layer2_core::sandbox::agent_io::AgentCommand;
 use mongodb::bson::{doc, Bson, Document, RawDocumentBuf};
 use mongodb::ClientSession;
 

@@ -1,31 +1,7 @@
-use crate::resource_access::{
-    AuthorizedResource, ResourceAccessError, ResourceCapability, ResourceTarget,
-};
-use sha2::{Digest, Sha256};
-
-use super::super::{
-    queued_cancellation::reservation::validate_source, AdmittedInterruptingMessage, AgentActor,
-    AgentCommand, AgentCommandService, CommandAdmissionError, CommandLedgerError,
-    InterruptingMessageReservation, QueuedCancellationTarget, TargetedControlError,
-};
-use super::{priority_message, QueuedInterruptReservation};
-
-impl InterruptingMessageReservation {
-    pub(in crate::sandbox::agent_io) fn scope_queued_key(&mut self) {
-        // Raw keys cannot contain a control character. An ordinary interruption
-        // cannot choose a raw key equal to this operation's hash input.
-        let mut digest = Sha256::new();
-        digest.update(b"cma.queued-interrupt-key.v1\0");
-        digest.update(self.control.command.key_sha256.as_bytes());
-        self.control.command.key_sha256 = format!("{:x}", digest.finalize());
-        self.message
-            .key_sha256
-            .clone_from(&self.control.command.key_sha256);
-    }
-}
+use super::*;
 
 impl AgentCommandService {
-    pub(in crate::sandbox::agent_io) async fn queued_successor(
+    pub(super) async fn queued_successor(
         &self,
         authorized: &AuthorizedResource,
         actor: &AgentActor,
@@ -60,7 +36,7 @@ impl AgentCommandService {
             .await;
         self.fence(authorized, &resource, capability).await?;
         let record = result??.ok_or(CommandLedgerError::NotFound)?;
-        validate_source(agent, &owner, &record, &source.response_id)?;
+        validate_queued_source(agent, &owner, &record, &source.response_id)?;
         if &record.receipt.envelope.actor != actor
             || record.receipt.envelope.command_id != source.source_command_id
         {
@@ -74,7 +50,7 @@ impl AgentCommandService {
         ))
     }
 
-    pub(in crate::sandbox::agent_io) async fn reserve_queued_successor(
+    pub(super) async fn reserve_queued_successor(
         &self,
         pair: &InterruptingMessageReservation,
         source: &QueuedCancellationTarget,

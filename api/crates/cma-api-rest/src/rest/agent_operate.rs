@@ -227,7 +227,7 @@ pub(crate) async fn approval(
         )
         .await
     {
-        return crate::conversation::commands::admission_failure(error);
+        return crate::conversation::commands::admission_failure(error.into());
     }
     if state.commands.is_some() {
         return super::agent_command_admission::with_body(

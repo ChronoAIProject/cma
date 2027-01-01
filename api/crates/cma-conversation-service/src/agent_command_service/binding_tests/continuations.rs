@@ -1,9 +1,4 @@
-use super::{
-    command_tests::{request, LocalAuthority},
-    resource_access::{context, ready_conversation},
-    *,
-};
-use crate::{resource_access::ResourceAccessService, sandbox::agent_io::*};
+use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 struct Source(AtomicBool);
@@ -37,7 +32,7 @@ async fn continuation_is_exact_parent_append_replay_and_fresh_source_authority()
     );
     let commands = AgentCommandService::new(f.store.clone(), access.clone(), authority);
     let mut request = request(&f, &bindings, &access, "original-event").await;
-    super::event_tests::attach(&mut request);
+    attach(&mut request);
     let CommandReservationResult::Created(parent) = f.store.reserve_command(request).await.unwrap()
     else {
         panic!()
@@ -47,7 +42,7 @@ async fn continuation_is_exact_parent_append_replay_and_fresh_source_authority()
         .await
         .unwrap()
         .unwrap();
-    let context = context(&principal);
+    let context = binding_context(&principal);
     let source = Arc::new(Source(AtomicBool::new(true)));
     let proof = ExternalEventContinuation {
         parent_command_id: parent.receipt.envelope.command_id.clone(),
@@ -92,12 +87,12 @@ async fn continuation_is_exact_parent_append_replay_and_fresh_source_authority()
         matches!(&saved.receipt.envelope.command, AgentCommand::Message { order: AgentInputOrder::Append, input, metadata } if input.external_event().is_none() && metadata.is_empty())
     );
     assert!(
-        crate::seconds_from_rfc3339(&saved.queue_deadline).unwrap()
-            <= crate::seconds_from_rfc3339(&saved.receipt.admitted_at).unwrap() + 86_400
+        layer2_core::seconds_from_rfc3339(&saved.queue_deadline).unwrap()
+            <= layer2_core::seconds_from_rfc3339(&saved.receipt.admitted_at).unwrap() + 86_400
     );
     assert!(
-        crate::seconds_from_rfc3339(&saved.queue_deadline).unwrap()
-            > crate::seconds_from_rfc3339(&parent.queue_deadline).unwrap()
+        layer2_core::seconds_from_rfc3339(&saved.queue_deadline).unwrap()
+            > layer2_core::seconds_from_rfc3339(&parent.queue_deadline).unwrap()
     );
     assert_eq!(
         accepted.metadata["cma_parent_response_id"],
@@ -135,7 +130,7 @@ async fn continuation_is_exact_parent_append_replay_and_fresh_source_authority()
         ))
     ));
     let mut foreign = proof.clone();
-    foreign.parent_response_id = crate::ids::AgentResponseId::generate();
+    foreign.parent_response_id = layer2_core::ids::AgentResponseId::generate();
     assert!(commands
         .admit_external_continuation(&context, "", foreign, "late transcript".into(), &*source)
         .await
@@ -163,10 +158,10 @@ async fn continuation_is_exact_parent_append_replay_and_fresh_source_authority()
         parent.receipt
     );
     let mut invalid = saved.clone();
-    invalid.queue_deadline = crate::rfc3339_at(
+    invalid.queue_deadline = layer2_core::rfc3339_at(
         std::time::UNIX_EPOCH
             + std::time::Duration::from_secs(
-                crate::seconds_from_rfc3339(&saved.receipt.admitted_at).unwrap() + 86_401,
+                layer2_core::seconds_from_rfc3339(&saved.receipt.admitted_at).unwrap() + 86_401,
             ),
     );
     assert_eq!(invalid.validate(), Err(CommandLedgerError::Corrupt));
@@ -176,8 +171,8 @@ async fn continuation_is_exact_parent_append_replay_and_fresh_source_authority()
     let timed_out = execution.with_source_guard(Arc::new(PendingSource));
     assert!(matches!(
         timed_out.current_snapshot().await,
-        Err(crate::resource_access::ResourceAccessError::Store(
-            crate::resource_access::ResourceAccessStoreError::Unavailable
+        Err(layer2_core::resource_access::ResourceAccessError::Store(
+            layer2_core::resource_access::ResourceAccessStoreError::Unavailable
         ))
     ));
     tokio::time::resume();

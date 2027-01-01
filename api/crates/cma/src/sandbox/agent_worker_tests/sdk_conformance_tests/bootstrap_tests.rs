@@ -1,6 +1,7 @@
 use super::cross_interface_tests::{admitted, authenticated, Route};
 use super::*;
 use cma_conversation_service::agent_command_worker::AgentCommandWorker;
+use cma_core_store::agent_command_store::AgentCommandStore;
 use layer2_core::profiles::{InMemoryProfileStore, WorkspaceProfileStore};
 use layer2_core::sandbox::agent_io::*;
 use layer2_core::sandbox::store::{

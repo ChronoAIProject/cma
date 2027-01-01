@@ -48,6 +48,7 @@ zeroize = { workspace = true }
 
 [dev-dependencies]
 cma-conversation-service = { path = "../cma-conversation-service" }
+cma-core-store.workspace = true
 cma-trigger.workspace = true
 tracing-subscriber = { workspace = true, features = ["json"] }
 reqwest = { workspace = true }

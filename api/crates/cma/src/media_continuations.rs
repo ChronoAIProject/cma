@@ -2,9 +2,11 @@
 
 use std::sync::Arc;
 
+use cma_conversation_service::agent_command_service::AgentCommandService;
 use cma_conversation_service::media_continuations::{
     MediaCaller, MediaError, MediaPath, MediaSupplement, MediaUpload, MediaUploadParams,
 };
+use cma_core_store::agent_command_store::AgentCommandStore;
 use layer1_public::{
     rest::binding_media::{
         BindingMediaError, BindingMediaPath, BindingMediaService, BindingMediaSupplement,
@@ -17,8 +19,8 @@ use layer2_core::{
     sandbox::{
         agent_attachments::{AgentAttachment, AgentAttachmentService},
         agent_io::{
-            AgentCommandAuthorizer, AgentCommandEnvelope, AgentCommandService, AgentCommandStore,
-            AgentResponseReading, CommandAuthorizationError, CommandSourceGuard,
+            AgentCommandAuthorizer, AgentCommandEnvelope, AgentResponseReading,
+            CommandAuthorizationError, CommandSourceGuard,
         },
     },
 };

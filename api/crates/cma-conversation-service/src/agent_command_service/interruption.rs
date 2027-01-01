@@ -1,16 +1,5 @@
-use crate::resource_access::{CallerContext, ResourceCapability, ResourceTarget};
-use crate::sandbox::Agent;
-
-use super::super::{
-    AgentCommand, AgentCommandService, AgentInput, AgentInputOrder, CommandAdmissionError,
-    CommandLedgerError, CommandSubmission, CommandSubmissionSource, QueuedCancellationTarget,
-    QueuedInterruptSubmission, TargetedControlError, TargetedControlReservation,
-    TargetedControlSubmission,
-};
-use super::{
-    AdmittedInterruptingMessage, InterruptingMessageReservation, InterruptingMessageStatusView,
-    InterruptingMessageSubmission,
-};
+use super::*;
+use layer2_core::sandbox::Agent;
 
 enum Successor {
     New(String),
@@ -77,7 +66,8 @@ impl AgentCommandService {
         submission: TargetedControlSubmission,
         successor: Successor,
     ) -> Result<InterruptingMessageStatusView, TargetedControlError> {
-        let (control_submission, target) = submission.clone().into_command()?;
+        let (control_submission, target) =
+            super::targeted_control::targeted_command(submission.clone())?;
         let control = self
             .authorize_submission(context, credential, source, control_submission)
             .await?;
@@ -117,7 +107,7 @@ impl AgentCommandService {
             .await?;
         let mut control =
             TargetedControlReservation::from_prepared(&control_authority, command, target)?;
-        control.revision_policy = super::super::ControlRevisionPolicy::PairedInterrupt;
+        control.revision_policy = ControlRevisionPolicy::PairedInterrupt;
         control.retry_deadline = Some(retry_deadline);
         // Independently authorize both capabilities; a concurrent resource
         // revision cannot mix snapshots into a paired reservation.

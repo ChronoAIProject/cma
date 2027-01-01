@@ -10,11 +10,12 @@ use crate::guild_shares::GuildShareError;
 use crate::rules::{
     guild_retry_stop, guild_stop_refusal, GuildStopDisposition, GuildStopFailure, GuildStopReceipt,
 };
+use cma_conversation_service::agent_command_service::CommandAdmissionError;
 use layer2_core::{
     resource_access::{AccessError, ResourceAccessError},
     sandbox::agent_io::{
         command_key_digest, AdmittedAgentCommand, AgentCommand, AgentResponseStatus,
-        CommandAdmissionError, CommandAuthorizationError, CommandLedgerError, TargetedResponse,
+        CommandAuthorizationError, CommandLedgerError, TargetedResponse,
     },
 };
 

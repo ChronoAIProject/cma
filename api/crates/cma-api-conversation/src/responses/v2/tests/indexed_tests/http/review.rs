@@ -14,7 +14,7 @@ async fn parked_response_reads_and_buffered_frames_require_review() {
         bound: AtomicBool::new(true),
         review_required: AtomicBool::new(false),
     });
-    let commands = layer2_core::sandbox::agent_io::AgentCommandService::new(
+    let commands = cma_conversation_service::agent_command_service::AgentCommandService::new(
         command_store.clone(),
         data.access.clone(),
         Arc::new(Authority),

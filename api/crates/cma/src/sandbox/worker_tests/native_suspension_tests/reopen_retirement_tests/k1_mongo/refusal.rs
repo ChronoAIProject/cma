@@ -6,9 +6,8 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests::reopen_retirement_
     use crate::sandbox::worker::fenced_timeout::Outcome;
     use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::retained_fixture_scope;
     use crate::store::MongoSandboxStore;
-    use layer2_core::sandbox::agent_io::{
-        AgentCommandStore, AgentResponseStatus, CommandFailureCode,
-    };
+    use cma_core_store::agent_command_store::AgentCommandStore;
+    use layer2_core::sandbox::agent_io::{AgentResponseStatus, CommandFailureCode};
     use layer2_core::sandbox::store::{SandboxEventStore, SandboxStore};
     use layer2_core::sandbox::{SandboxEventKind, SandboxReviveFailureClass};
     use layer3_adapter::wire::v4::RuntimeIdentity;

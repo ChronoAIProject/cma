@@ -2,6 +2,7 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
+use cma_conversation_service::agent_command_service::CommandAdmissionError;
 use layer2_core::sandbox::agent_io::*;
 
 use crate::{

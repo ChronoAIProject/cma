@@ -175,7 +175,8 @@ pub struct TargetedControlStatusView {
 }
 
 impl TargetedControlStatusView {
-    pub(super) fn from_record(value: &AdmittedTargetedControl) -> Self {
+    #[doc(hidden)]
+    pub fn from_record(value: &AdmittedTargetedControl) -> Self {
         Self {
             control: CommandStatusView::from_record(&value.record),
             target: value.binding.target(),

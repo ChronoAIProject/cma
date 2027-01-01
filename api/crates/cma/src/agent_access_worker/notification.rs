@@ -1,7 +1,8 @@
 use super::*;
-use layer2_core::sandbox::agent_io::{
-    CommandAdmissionError, CommandLedgerError, CommandSubmission, CommandSubmissionSource,
+use cma_conversation_service::agent_command_service::{
+    CommandAdmissionError, CommandSubmission, CommandSubmissionSource,
 };
+use layer2_core::sandbox::agent_io::CommandLedgerError;
 use layer2_core::sandbox::{Agent, AgentOperationDelivery, Sandbox};
 
 impl AgentAccessWorker {

@@ -1,5 +1,6 @@
 use super::*;
-use layer2_core::sandbox::agent_io::{AdmissionReceipt, AgentCommandStore, AgentResponseStatus};
+use cma_core_store::agent_command_store::AgentCommandStore;
+use layer2_core::sandbox::agent_io::{AdmissionReceipt, AgentResponseStatus};
 use layer2_core::sandbox::store::AgentStartupPublication;
 use layer2_core::sandbox::AgentOperationDelivery;
 

@@ -1,5 +1,6 @@
 use super::*;
 use async_trait::async_trait;
+use cma_conversation_service::agent_command_service::AgentCommandService;
 use layer2_core::{
     resource_access::*,
     sandbox::{agent_io::*, store::*, *},

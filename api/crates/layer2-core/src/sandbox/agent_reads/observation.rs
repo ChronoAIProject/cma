@@ -3,7 +3,8 @@ use super::*;
 impl AgentReadService {
     // Used inside the combined read so the command result is still private
     // when the caller acquires the final authorization snapshot.
-    pub(in crate::sandbox) async fn observed_command_unreleased(
+    #[doc(hidden)]
+    pub async fn observed_command_unreleased(
         &self,
         authorization: &AgentEventStreamAuthorization,
         id: &crate::ids::AgentResponseId,

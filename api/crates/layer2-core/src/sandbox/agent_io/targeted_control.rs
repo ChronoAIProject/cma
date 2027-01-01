@@ -2,18 +2,12 @@
 //! evidence separately. Control delivery never proves response cancellation.
 
 mod model;
-mod observation;
-mod public_admission;
-mod receipt;
 mod reservation;
-mod service;
 
 pub use model::{
     AdmittedTargetedControl, TargetedControlBinding, TargetedControlInspection,
     TargetedControlStatusView, TargetedControlSubmission, TargetedResponse,
 };
-pub use observation::{ResponseControlObservation, ResponseControlRuntimeSupport};
-pub use public_admission::TargetedControlError;
 pub use reservation::{steerable, ControlRevisionPolicy, TargetedControlReservation};
 
 #[cfg(test)]

@@ -5,12 +5,11 @@ use crate::replay_rules::{
     ResponseConversationRefusal, ResponseCreateRefusal,
 };
 use axum::response::Response;
+use cma_conversation_service::agent_command_service::CommandSubmission;
 use layer2_core::sandbox::agent_io::AgentInputPolicy as _;
 use layer2_core::sandbox::task_acceptance::TaskAcceptanceIntentPolicy as _;
 use layer2_core::{
-    sandbox::agent_io::{
-        AgentCommand, AgentContent, AgentInput, AgentInputOrder, AnswerContext, CommandSubmission,
-    },
+    sandbox::agent_io::{AgentCommand, AgentContent, AgentInput, AgentInputOrder, AnswerContext},
     AgentId,
 };
 use serde_json::Value;

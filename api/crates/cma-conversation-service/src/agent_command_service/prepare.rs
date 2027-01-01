@@ -1,49 +1,7 @@
-use crate::sandbox::agent_io::AgentCommandPolicy as _;
-use crate::rfc3339_at;
-use crate::sandbox::store::SandboxMutationGuard;
-use crate::sandbox::{Agent, AgentStatus, SandboxStatus};
-
 use super::*;
+use layer2_core::{rfc3339_at, sandbox::store::SandboxMutationGuard};
 
-pub(super) const QUEUE_LIFETIME: Duration = Duration::from_secs(300);
-const REVIVAL_QUEUE_LIFETIME: Duration = Duration::from_secs(540);
-const ACTIVE_TURN_QUEUE_LIFETIME: Duration = Duration::from_secs(1_800);
-
-impl CommandReservation {
-    pub(in crate::sandbox::agent_io) fn with_admission_queue_deadline(
-        mut self,
-        agent: &Agent,
-    ) -> Self {
-        if self.binding.is_some() || self.envelope.has_startup_command_authority() {
-            return self;
-        }
-        let lifetime = match self.parent.status {
-            SandboxStatus::Paused | SandboxStatus::Reviving
-                if self.envelope.is_interactive_followup() =>
-            {
-                REVIVAL_QUEUE_LIFETIME
-            }
-            SandboxStatus::Active
-                if agent.status == AgentStatus::Working
-                    && agent.conversation.active_turn.is_some()
-                    && self.envelope.is_ordinary_append() =>
-            {
-                ACTIVE_TURN_QUEUE_LIFETIME
-            }
-            _ => return self,
-        };
-        let Some(start) = crate::seconds_from_rfc3339(&self.admitted_at) else {
-            return self;
-        };
-        let admitted = SystemTime::UNIX_EPOCH + Duration::from_secs(start);
-        if self.queue_deadline == rfc3339_at(admitted + QUEUE_LIFETIME) {
-            self.queue_deadline = rfc3339_at(admitted + lifetime);
-        }
-        self
-    }
-}
-
-pub(in crate::sandbox::agent_io) struct ValidatedSubmission {
+pub(super) struct ValidatedSubmission {
     pub(super) started_at: SystemTime,
     source: CommandSubmissionSource,
     pub(super) command: AgentCommand,
@@ -75,7 +33,7 @@ pub(super) fn validate_submission(
     let command = submission.command.canonical()?;
     // Current runtime content support must not silently discard attachments.
     if let AgentCommand::Message { input, .. } | AgentCommand::Steer { input } = &command {
-        super::input::into_text(input.clone())?;
+        agent_input_into_text(input.clone())?;
     }
     let key_sha256 = command_key_digest(&submission.idempotency_key)?;
     if submission.expected_agent_revision == Some(0) {
@@ -97,7 +55,7 @@ pub(super) fn validate_submission(
 }
 
 impl AgentCommandService {
-    pub(in crate::sandbox::agent_io) async fn prepare(
+    pub(super) async fn prepare(
         &self,
         context: &CallerContext,
         credential: &str,
@@ -137,7 +95,7 @@ impl AgentCommandService {
         .await
     }
 
-    pub(in crate::sandbox::agent_io) async fn authorize_submission(
+    pub(super) async fn authorize_submission(
         &self,
         context: &CallerContext,
         credential: &str,
@@ -161,7 +119,7 @@ impl AgentCommandService {
         Ok((authorized, validated))
     }
 
-    pub(in crate::sandbox::agent_io) async fn prepare_authorized(
+    pub(super) async fn prepare_authorized(
         &self,
         authorized: AuthorizedResource,
         context: &CallerContext,
@@ -182,7 +140,7 @@ impl AgentCommandService {
         .await
     }
 
-    pub(in crate::sandbox::agent_io) async fn prepare_paired_message(
+    pub(super) async fn prepare_paired_message(
         &self,
         context: &CallerContext,
         credential: &str,
@@ -303,13 +261,13 @@ impl ValidatedSubmission {
         let queue_lifetime = if matches!(command, AgentCommand::Message { .. }) {
             authorized
                 .binding_authority()
-                .map_or(QUEUE_LIFETIME, |authority| {
+                .map_or(COMMAND_QUEUE_LIFETIME, |authority| {
                     Duration::from_secs(u64::from(
                         authority.binding.profile.effective_queue_lifetime_seconds(),
                     ))
                 })
         } else {
-            QUEUE_LIFETIME
+            COMMAND_QUEUE_LIFETIME
         };
         let request = CommandReservation {
             binding: authorized.binding_authority().cloned(),

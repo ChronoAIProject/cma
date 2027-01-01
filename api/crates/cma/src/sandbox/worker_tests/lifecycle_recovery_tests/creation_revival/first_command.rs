@@ -1,11 +1,10 @@
 use super::*;
 use crate::sandbox::agent_worker_tests::first_message_contention_tests::command_worker_for_retained_startup;
 use crate::sandbox::live_agents::LiveAgentTarget;
+use cma_core_store::agent_command_store::AgentCommandStore;
 use layer2_core::agent_ownership::AgentPlacementTarget;
 use layer2_core::ids::AgentCommandId;
-use layer2_core::sandbox::agent_io::{
-    AdmissionReceipt, AgentCommand, AgentCommandStore, AgentResponseStatus,
-};
+use layer2_core::sandbox::agent_io::{AdmissionReceipt, AgentCommand, AgentResponseStatus};
 use layer2_core::sandbox::AgentOperationDelivery;
 use mongodb::bson::{doc, Document};
 

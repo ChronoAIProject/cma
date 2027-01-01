@@ -5,7 +5,8 @@ use crate::sandbox::worker::lifecycle::reopen_owned::{
 };
 use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::retained_dispatch_fixture_scope;
 use crate::store::MongoSandboxStore;
-use layer2_core::sandbox::agent_io::{AgentCommandStore, AgentResponseStatus};
+use cma_core_store::agent_command_store::AgentCommandStore;
+use layer2_core::sandbox::agent_io::AgentResponseStatus;
 use layer2_core::sandbox::store::{AgentLogStore, AgentStore, SandboxStoreError};
 use layer2_core::sandbox::{Agent, AgentStatus};
 use layer3_adapter::wire::v4::{

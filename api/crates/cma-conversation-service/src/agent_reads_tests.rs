@@ -14,4 +14,5 @@ use layer2_core::{
     WorktreeId,
 };
 
+use crate::agent_command_service::{test_support::setup, *};
 use crate::{AgentMessageOutcome, AgentOperationService};

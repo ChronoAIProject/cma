@@ -13,14 +13,15 @@ use crate::guild_shares::{
     GuildShareState,
 };
 use crate::rules::{guild_grant_readiness, GuildGrantReadiness};
+use cma_conversation_service::agent_command_service::{AgentCommandService, CommandAdmissionError};
+use cma_core_store::agent_command_store::AgentCommandStore;
 use layer2_core::{
     account_deletion::AccountStanding,
     account_presence::AccountPresence,
     resource_access::{AccessError, ResourceAccessError, ResourceAccessService},
     sandbox::agent_io::{
-        AdmittedAgentCommand, AgentCommand, AgentCommandEnvelope, AgentCommandService,
-        AgentCommandStore, CommandAdmissionError, CommandAuthorizationError, CommandLedgerError,
-        QueuedCommandAuthorization, ResourceCommandAuthorizationError,
+        AdmittedAgentCommand, AgentCommand, AgentCommandEnvelope, CommandAuthorizationError,
+        CommandLedgerError, QueuedCommandAuthorization, ResourceCommandAuthorizationError,
     },
 };
 use std::sync::Arc;

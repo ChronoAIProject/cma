@@ -1,13 +1,4 @@
-use super::super::admission_service::IO_BOUND;
-use super::super::{
-    AgentCommand, AgentCommandService, CommandAdmissionError, CommandLedgerError,
-    CommandSubmission, CommandSubmissionSource, QueuedCancellationReservation,
-};
-use super::{
-    QueuedInputOutcome, QueuedInputReservation, QueuedInputStatusView, QueuedInputSubmission,
-    QueuedInputView,
-};
-use crate::resource_access::{AccessPurpose, CallerContext, ResourceCapability, ResourceTarget};
+use super::*;
 
 const QUEUED_EDIT_ATTEMPTS: usize = 3;
 
@@ -18,12 +9,8 @@ impl AgentCommandService {
         credential: &str,
         source: CommandSubmissionSource,
         submission: QueuedInputSubmission,
-    ) -> Result<QueuedInputStatusView, super::super::QueuedCancellationError> {
-        super::queued_input_fingerprint(
-            &submission.agent_id,
-            &submission.target,
-            &submission.text,
-        )?;
+    ) -> Result<QueuedInputStatusView, QueuedCancellationError> {
+        queued_input_fingerprint(&submission.agent_id, &submission.target, &submission.text)?;
         let deadline = tokio::time::Instant::now() + IO_BOUND;
         let edit = CommandSubmission {
             agent_id: submission.agent_id,
@@ -90,7 +77,7 @@ impl AgentCommandService {
             })?;
             match outcome {
                 QueuedInputOutcome::NotAdmitted => {
-                    return Err(super::super::QueuedCancellationError::NotAdmitted);
+                    return Err(QueuedCancellationError::NotAdmitted);
                 }
                 QueuedInputOutcome::Applied(value) => {
                     let value =
@@ -172,8 +159,8 @@ impl AgentCommandService {
         &self,
         context: &CallerContext,
         credential: Option<&str>,
-        agent_id: &crate::AgentId,
-        opening: Option<&crate::account_deletion::OpeningAccountStanding>,
+        agent_id: &layer2_core::AgentId,
+        opening: Option<&layer2_core::account_deletion::OpeningAccountStanding>,
     ) -> Result<Vec<QueuedInputView>, CommandAdmissionError> {
         if !context.validate_principal() || context.actor.ordinary_subject().is_none() {
             return Err(CommandLedgerError::NotFound.into());
@@ -182,16 +169,14 @@ impl AgentCommandService {
             agent_id: agent_id.clone(),
         };
         let capability = ResourceCapability::OperateAgent;
-        let authorized = super::super::admission_service::bounded(
-            self.access.authorize_for_purpose_with_opening_standing(
-                context,
-                credential,
-                &target,
-                capability,
-                AccessPurpose::Read,
-                opening,
-            ),
-        )
+        let authorized = bounded(self.access.authorize_for_purpose_with_opening_standing(
+            context,
+            credential,
+            &target,
+            capability,
+            AccessPurpose::Read,
+            opening,
+        ))
         .await??;
         let result = self
             .with_authority_bound(
@@ -210,10 +195,10 @@ impl AgentCommandService {
         let owner = authorized
             .snapshot
             .scope(&target)
-            .map_err(crate::resource_access::ResourceAccessError::from)?
+            .map_err(layer2_core::resource_access::ResourceAccessError::from)?
             .owner;
         let records = result??;
-        let now = crate::now_rfc3339();
+        let now = layer2_core::now_rfc3339();
         let mut values = Vec::new();
         for record in records {
             let response_id = record
@@ -221,12 +206,7 @@ impl AgentCommandService {
                 .response_id
                 .as_ref()
                 .ok_or(CommandLedgerError::Corrupt)?;
-            super::super::queued_cancellation::reservation::validate_source(
-                agent,
-                &owner,
-                &record,
-                response_id,
-            )?;
+            validate_queued_source(agent, &owner, &record, response_id)?;
             values.push(QueuedInputView::for_actor(&record, &context.actor, &now)?);
         }
         Ok(values)

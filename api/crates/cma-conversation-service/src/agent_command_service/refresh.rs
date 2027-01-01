@@ -1,14 +1,8 @@
 use super::*;
-use crate::sandbox::{
-    Agent, AgentOperationDelivery, AgentOperationIntent, AgentOperationKind, AgentOperationRecord,
-    AgentStatus, ConversationState, FirstMessageDelivery, FirstMessageRecord, Sandbox,
-    SandboxStatus,
+use layer2_core::{
+    sandbox::{Agent, AgentOperationKind, AgentStatus, Sandbox, SandboxStatus},
+    RuntimeCapability,
 };
-use crate::RuntimeCapability;
-
-#[path = "same_turn_progress.rs"]
-mod progress;
-use progress::normalize_retained_progress;
 
 macro_rules! changed_fields {
     ($fields:expr, $previous:expr, $next:expr, $prefix:literal; $($field:ident),+ $(,)?) => {
@@ -228,202 +222,6 @@ fn retained_target_mismatches(
     fields
 }
 
-impl CommandReservation {
-    fn is_ordinary_append(&self) -> bool {
-        self.binding.is_none()
-            && self.envelope.continuation.is_none()
-            && matches!(
-                &self.envelope.command,
-                AgentCommand::Message { order: AgentInputOrder::Append, input, .. }
-                    if input.external_event().is_none()
-            )
-    }
-
-    /// Only an unpinned append can follow output on the same live turn.
-    /// All other observations, including the parent guard, remain exact.
-    pub fn validate_retained_append(
-        &self,
-        observed: &Agent,
-        current: &Agent,
-        parent: &Sandbox,
-    ) -> Result<(), CommandLedgerError> {
-        if self.expected_agent_revision == observed.revision
-            && self.is_ordinary_append()
-            && parent.status == SandboxStatus::Active
-            && observed.same_turn_progress(current)
-        {
-            let mut advanced = self.clone();
-            advanced.expected_agent_revision = current.revision;
-            return validate_command_reservation(&advanced, current, parent);
-        }
-        validate_command_reservation(self, current, parent)
-    }
-}
-
-fn monotonic_usage_totals(previous: &ConversationState, updated: &ConversationState) -> bool {
-    let previous_usage = previous.observations.usage.as_ref();
-    updated.observations.usage.as_ref().is_some_and(|usage| {
-        Some(&usage.conversation_id) == updated.conversation_id.as_ref()
-            && previous_usage.is_none_or(|prev| {
-                prev.input_tokens <= usage.input_tokens && prev.output_tokens <= usage.output_tokens
-            })
-    })
-}
-
-fn monotonic_usage(previous: &ConversationState, updated: &ConversationState) -> bool {
-    let previous_usage = previous.observations.usage.as_ref();
-    monotonic_usage_totals(previous, updated)
-        && updated
-            .observations
-            .usage
-            .as_ref()
-            .is_some_and(|usage| match previous.active_turn {
-                Some(seq) => usage
-                    .current_turn
-                    .as_ref()
-                    .is_some_and(|t| t.turn_sequence == seq),
-                None => {
-                    previous_usage != Some(usage)
-                        && previous_usage.and_then(|p| p.current_turn.as_ref())
-                            == usage.current_turn.as_ref()
-                }
-            })
-}
-
-fn operation_progress(
-    previous: &ConversationState,
-    next: &ConversationState,
-    allow_turn: bool,
-) -> bool {
-    if previous.operation == next.operation {
-        return true;
-    }
-    let Some(observed) = next.operation.as_ref() else {
-        return false;
-    };
-    if matches!(observed.intent, AgentOperationIntent::UpdateSettings { .. })
-        || previous.runtime_generation != Some(observed.runtime_generation)
-    {
-        return false;
-    }
-    match previous.operation.as_ref() {
-        Some(prev) if prev.sequence == observed.sequence => {
-            advances_operation_delivery(prev, observed)
-        }
-        Some(prev) if observed.sequence > prev.sequence => {
-            allow_turn
-                || previous.active_turn == Some(observed.turn_sequence)
-                || matches!(observed.intent, AgentOperationIntent::RefreshContext { .. })
-        }
-        None => {
-            allow_turn
-                || previous.active_turn == Some(observed.turn_sequence)
-                || matches!(observed.intent, AgentOperationIntent::RefreshContext { .. })
-        }
-        Some(_) => false,
-    }
-}
-
-fn advances_operation_delivery(
-    previous: &AgentOperationRecord,
-    next: &AgentOperationRecord,
-) -> bool {
-    if previous.sequence != next.sequence
-        || previous.runtime_generation != next.runtime_generation
-        || previous.turn_sequence != next.turn_sequence
-        || previous.intent != next.intent
-        || previous.dispatch_fenced_at != next.dispatch_fenced_at
-    {
-        return false;
-    }
-    let mut expected = previous.clone();
-    match (previous.state, next.state) {
-        (AgentOperationDelivery::DispatchFenced, AgentOperationDelivery::WriteConfirmed) => {
-            next.write_confirmed_at
-                .as_ref()
-                .is_some_and(|at| expected.mark_write_confirmed(at.clone()).is_ok())
-                && &expected == next
-        }
-        (AgentOperationDelivery::DispatchFenced, AgentOperationDelivery::ExecutionObserved) => {
-            next.write_confirmed_at
-                .as_ref()
-                .is_none_or(|at| expected.mark_write_confirmed(at.clone()).is_ok())
-                && next
-                    .execution_observed_at
-                    .as_ref()
-                    .is_some_and(|at| expected.mark_execution_observed(at.clone()).is_ok())
-                && &expected == next
-        }
-        (AgentOperationDelivery::WriteConfirmed, AgentOperationDelivery::ExecutionObserved) => {
-            next.execution_observed_at
-                .as_ref()
-                .is_some_and(|at| expected.mark_execution_observed(at.clone()).is_ok())
-                && &expected == next
-        }
-        _ => false,
-    }
-}
-
-fn first_message_progress(
-    previous: &ConversationState,
-    next: &ConversationState,
-    allow_turn_boundary: bool,
-) -> bool {
-    if previous.first_message == next.first_message {
-        return true;
-    }
-    let (Some(prev), Some(updated)) = (&previous.first_message, &next.first_message) else {
-        return false;
-    };
-    advances_first_message(prev, updated, allow_turn_boundary)
-}
-
-fn first_message_rank(state: FirstMessageDelivery) -> Option<u8> {
-    match state {
-        FirstMessageDelivery::Queued => Some(0),
-        FirstMessageDelivery::DispatchFenced => Some(1),
-        FirstMessageDelivery::WriteConfirmed => Some(2),
-        FirstMessageDelivery::ExecutionObserved => Some(3),
-        FirstMessageDelivery::Completed => Some(4),
-        FirstMessageDelivery::Failed | FirstMessageDelivery::RecoveryRequired => None,
-    }
-}
-
-fn advances_first_message(
-    previous: &FirstMessageRecord,
-    next: &FirstMessageRecord,
-    allow_turn_boundary: bool,
-) -> bool {
-    if previous.desktop != next.desktop
-        || previous.common_binding != next.common_binding
-        || previous.origin_key != next.origin_key
-        || previous.text != next.text
-        || previous.payload_sha256 != next.payload_sha256
-        || previous.purpose != next.purpose
-        || previous.queued_at != next.queued_at
-        || previous.recovery_generation != next.recovery_generation
-    {
-        return false;
-    }
-    let (Some(prev_rank), Some(next_rank)) = (
-        first_message_rank(previous.state),
-        first_message_rank(next.state),
-    ) else {
-        return false;
-    };
-    if next_rank <= prev_rank {
-        return false;
-    }
-    allow_turn_boundary
-        || (prev_rank >= 1
-            && next_rank <= 3
-            && previous.turn_sequence == next.turn_sequence
-            && previous.fence_sequence == next.fence_sequence
-            && previous.attempt == next.attempt
-            && previous.dispatch_generation == next.dispatch_generation
-            && previous.dispatch_fenced_at == next.dispatch_fenced_at)
-}
-
 fn record_agent_fields(fields: &mut Vec<&'static str>, previous: &Agent, next: &Agent) {
     changed_fields!(fields, previous, next, "agent.";
         id, worktree_id, workspace_id, sandbox_id, owner, creation_key, creation_fingerprint,
@@ -467,7 +265,7 @@ mod tests {
 
     #[test]
     fn retained_target_diagnostics_name_changed_fields_without_values() {
-        let previous = crate::sandbox::tests::agent();
+        let previous = layer2_core::sandbox::command_test_support::retained_agent();
         let mut next = previous.clone();
         next.title = Some("example title".into());
         next.conversation.last_seq += 1;

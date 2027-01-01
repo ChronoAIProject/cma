@@ -8,10 +8,10 @@ use cma_trigger::guild_shares::{
     GuildShareService, StoredAgents,
 };
 
+use cma_conversation_service::agent_command_service::AgentCommandService;
 use layer2_core::{
-    account_deletion::AccountStanding,
-    account_presence::AccountPresence,
-    sandbox::agent_io::{AgentCommandAuthorizer, AgentCommandService},
+    account_deletion::AccountStanding, account_presence::AccountPresence,
+    sandbox::agent_io::AgentCommandAuthorizer,
 };
 use std::{sync::Arc, time::Duration};
 use tokio::{sync::watch, task::JoinHandle};

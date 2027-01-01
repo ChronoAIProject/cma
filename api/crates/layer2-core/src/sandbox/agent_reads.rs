@@ -82,7 +82,10 @@ pub use response::{
 };
 #[path = "agent_reads/buffered.rs"]
 mod buffered;
+pub use authority::ApprovalOriginError;
 pub use buffered::AgentBufferedEventRequest;
+#[doc(hidden)]
+pub use buffered::AgentReplayWindowBinding;
 #[path = "agent_reads/window.rs"]
 mod window;
 pub use window::{

@@ -1,7 +1,26 @@
 //! One bounded private operation followed by one release fence.
 use super::*;
 use crate::diagnostic_context::DiagnosticContext;
-use crate::sandbox::agent_io::{AgentCommandService, AgentEventKind};
+use crate::sandbox::agent_io::AgentEventKind;
+
+/// Bind the entries of a window to the commands that were admitted for them.
+/// The caller keeps every result private until its own release fence.
+#[doc(hidden)]
+#[async_trait::async_trait]
+pub trait AgentReplayWindowBinding: Send + Sync {
+    async fn bind_replay_window_unfenced(
+        &self,
+        authorization: &AgentEventStreamAuthorization,
+        window: AgentReplayWindow,
+    ) -> Result<AgentReplayWindow, AgentReadError>;
+
+    async fn bind_message_window_unfenced(
+        &self,
+        reads: &AgentReadService,
+        authorization: &AgentEventStreamAuthorization,
+        window: AgentReplayWindow,
+    ) -> Result<AgentReplayWindow, AgentReadError>;
+}
 
 /// The transport chooses coordinates only after seeing the current header.
 /// Opaque cursor validation stays outside core without reopening authority.
@@ -21,7 +40,7 @@ impl AgentReadService {
     pub async fn buffered_event_window<E: From<AgentReadError> + Send>(
         &self,
         authorization: &AgentEventStreamAuthorization,
-        commands: &AgentCommandService,
+        commands: &dyn AgentReplayWindowBinding,
         select: impl FnOnce(&AgentEventStreamHeader) -> Result<AgentBufferedEventRequest, E> + Send,
     ) -> Result<AgentReplayWindow, E> {
         let context = DiagnosticContext::current();

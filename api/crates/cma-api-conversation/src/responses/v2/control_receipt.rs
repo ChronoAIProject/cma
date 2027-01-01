@@ -7,9 +7,9 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
+use cma_conversation_service::agent_command_service::CommandAdmissionError;
 use layer2_core::{
-    resource_access::CredentialSource,
-    sandbox::agent_io::{CommandAdmissionError, CommandAuthorizationError},
+    resource_access::CredentialSource, sandbox::agent_io::CommandAuthorizationError,
 };
 use serde::Serialize;
 use tokio::time::Instant;

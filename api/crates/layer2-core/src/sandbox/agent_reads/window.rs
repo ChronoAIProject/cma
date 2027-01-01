@@ -29,8 +29,10 @@ pub struct AgentReplayEntry {
     pub kind: Option<AgentEventKind>,
     pub response_binding: Option<AgentResponseBinding>,
     pub message_command_id: Option<crate::ids::AgentCommandId>,
-    pub(in crate::sandbox) command_candidate: Option<String>,
-    pub(in crate::sandbox) steering_operation: Option<u64>,
+    #[doc(hidden)]
+    pub command_candidate: Option<String>,
+    #[doc(hidden)]
+    pub steering_operation: Option<u64>,
 }
 
 pub struct AgentReplayWindow {
@@ -48,7 +50,8 @@ pub(super) struct WindowRead {
 }
 
 impl AgentReadService {
-    pub(in crate::sandbox) async fn personal_receipt_snapshot(
+    #[doc(hidden)]
+    pub async fn personal_receipt_snapshot(
         &self,
         authorization: &AgentEventStreamAuthorization,
         read: crate::sandbox::agent_io::ReceiptSnapshotRead<'_>,
@@ -113,7 +116,8 @@ impl AgentReadService {
 
     /// The predecessor was verified in the same page snapshot; no extra source
     /// scan or new authority decision is needed to correlate this projection.
-    pub(in crate::sandbox) async fn steering_operation(
+    #[doc(hidden)]
+    pub async fn steering_operation(
         &self,
         _authorization: &AgentEventStreamAuthorization,
         entry: &AgentReplayEntry,

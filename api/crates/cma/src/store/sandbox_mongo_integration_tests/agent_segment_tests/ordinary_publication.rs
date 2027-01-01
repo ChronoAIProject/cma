@@ -6,6 +6,7 @@ use crate::store::agent_conversation_store as conversation;
 use crate::store::agent_log_segments::{
     conversation as scoped, transaction_scope::TransactionScope,
 };
+use cma_core_store::agent_command_store::AgentCommandStore;
 use layer2_core::sandbox::agent_io::*;
 use layer2_core::sandbox::{AgentMessageAssembly, AgentUpdateRecorder, DurableAgentUpdateRecorder};
 use std::sync::Arc;

@@ -1,10 +1,11 @@
 //! Durable command/response reservation in an additive ledger. No runtime input
 //! is issued here; unknown commits are recovered by the same idempotency key.
 
+use cma_core_store::agent_command_store::AgentCommandStore;
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::{
-    AdmittedAgentCommand, AdmittedQueuedInterrupt, AgentCommandStore, CommandLedgerError,
-    CommandReservation, CommandReservationResult, QueuedInterruptReservation,
+    AdmittedAgentCommand, AdmittedQueuedInterrupt, CommandLedgerError, CommandReservation,
+    CommandReservationResult, QueuedInterruptReservation,
 };
 use mongodb::bson::doc;
 
@@ -507,8 +508,8 @@ impl AgentCommandStore for MongoSandboxStore {
 
     async fn reserve_direct_personal_command(
         &self,
-        request: layer2_core::sandbox::agent_io::DirectPersonalCommandRequest,
-    ) -> Result<layer2_core::sandbox::agent_io::DirectPersonalCommandOutcome, CommandLedgerError>
+        request: cma_core_store::agent_command_store::DirectPersonalCommandRequest,
+    ) -> Result<cma_core_store::agent_command_store::DirectPersonalCommandOutcome, CommandLedgerError>
     {
         reserve::direct::run(self, request).await
     }

@@ -38,7 +38,7 @@ pub(crate) struct AgentProjectionServices {
     agent_page_origin: layer1_public::agent_page::AgentPageOrigin,
     message_feedback: Option<Arc<dyn layer2_core::sandbox::message_feedback::MessageFeedbackStore>>,
     skill_support: Option<Arc<dyn layer1_public::rest::AgentSkillRuntimeSupport>>,
-    commands: Option<Arc<layer2_core::sandbox::agent_io::AgentCommandService>>,
+    commands: Option<Arc<cma_conversation_service::agent_command_service::AgentCommandService>>,
     agents: Arc<AgentService>,
     owner_agent_restart: Option<Arc<layer2_core::sandbox::AgentRestartService>>,
     operations: Arc<AgentOperationService>,
@@ -88,7 +88,7 @@ impl AgentProjectionServices {
     }
     pub(crate) fn with_commands(
         mut self,
-        commands: Arc<layer2_core::sandbox::agent_io::AgentCommandService>,
+        commands: Arc<cma_conversation_service::agent_command_service::AgentCommandService>,
     ) -> Self {
         self.commands = Some(commands);
         self

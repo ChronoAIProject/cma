@@ -86,7 +86,7 @@ async fn revoked_share_fence_overrides_private_failure_and_timeout() {
         let pending = tokio::spawn(async move {
             state
                 .reads
-                .buffered_event_window(&held, &state.commands, |_| {
+                .buffered_event_window(&held, state.commands.as_ref(), |_| {
                     Ok::<_, AgentReadError>(AgentBufferedEventRequest::Head)
                 })
                 .await

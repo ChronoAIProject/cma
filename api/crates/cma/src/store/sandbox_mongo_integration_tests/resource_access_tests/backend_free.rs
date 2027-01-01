@@ -15,7 +15,8 @@ use crate::store::{
     sandbox_mongo::{AGENT_COMMANDS, AGENT_COMMAND_ORDERS},
     sandbox_mongo_integration_tests::command_ledger_tests,
 };
-use layer2_core::{ids::AgentResponseId, sandbox::agent_io::AgentCommandStore};
+use cma_core_store::agent_command_store::AgentCommandStore;
+use layer2_core::ids::AgentResponseId;
 
 #[path = "backend_free/authentication.rs"]
 mod authentication;

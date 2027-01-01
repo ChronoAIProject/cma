@@ -136,7 +136,7 @@ async fn unbound_submit_switches_to_indexed_output_after_binding() {
         bound: AtomicBool::new(false),
         review_required: AtomicBool::new(false),
     });
-    let commands = layer2_core::sandbox::agent_io::AgentCommandService::new(
+    let commands = cma_conversation_service::agent_command_service::AgentCommandService::new(
         command_store.clone(),
         data.access.clone(),
         Arc::new(Authority),
@@ -204,7 +204,7 @@ async fn unbound_submit_can_bind_before_first_snapshot_without_source_probe() {
         bound: AtomicBool::new(false),
         review_required: AtomicBool::new(false),
     });
-    let commands = layer2_core::sandbox::agent_io::AgentCommandService::new(
+    let commands = cma_conversation_service::agent_command_service::AgentCommandService::new(
         command_store.clone(),
         data.access.clone(),
         Arc::new(Authority),
@@ -284,7 +284,7 @@ async fn check_indexed_handoff(answer: String, expected_error: Option<&'static s
         bound: AtomicBool::new(false),
         review_required: AtomicBool::new(false),
     });
-    let commands = layer2_core::sandbox::agent_io::AgentCommandService::new(
+    let commands = cma_conversation_service::agent_command_service::AgentCommandService::new(
         command_store.clone(),
         data.access.clone(),
         Arc::new(Authority),

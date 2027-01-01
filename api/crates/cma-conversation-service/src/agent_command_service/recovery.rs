@@ -1,7 +1,7 @@
 use super::*;
 
 #[cfg(test)]
-#[path = "admission_recovery_tests.rs"]
+#[path = "recovery_tests.rs"]
 mod tests;
 
 #[derive(Clone, Copy, PartialEq, Eq)]

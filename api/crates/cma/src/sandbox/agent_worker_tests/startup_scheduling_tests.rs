@@ -298,7 +298,7 @@ async fn startup_drain_stops_at_retry_deadline_without_issuing_open_early() {
 
 #[tokio::test]
 async fn worker_dispatches_the_original_command_released_by_ready() {
-    use layer2_core::sandbox::agent_io::AgentCommandStore;
+    use cma_core_store::agent_command_store::AgentCommandStore;
     use layer2_core::sandbox::store::AgentStartupPublication;
 
     let mut harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
@@ -398,8 +398,9 @@ async fn startup_without_a_first_prompt_releases_no_command() {
 
 pub(super) async fn first_message_write_conflicts_retry_without_retaining_eighteen_minute_lease() {
     use super::first_message_contention_tests::scoped_startup;
+    use cma_core_store::agent_command_store::AgentCommandStore;
     use layer2_core::ids::AgentCommandId;
-    use layer2_core::sandbox::agent_io::{AgentCommandStore, CommandLedgerError};
+    use layer2_core::sandbox::agent_io::CommandLedgerError;
     use mongodb::{bson::doc, options::ClientOptions, Client};
 
     let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").expect("disposable replica set");

@@ -104,7 +104,8 @@ impl ResourceAccessService {
 
     /// Obtain the next aggregate under the original policy and lifetime. This
     /// cannot renew a stream or adopt changed ownership/shares/target ancestry.
-    pub(crate) async fn current_read_snapshot(
+    #[doc(hidden)]
+    pub async fn current_read_snapshot(
         &self,
         authorized: &AuthorizedResource,
         target: &ResourceTarget,
@@ -146,7 +147,8 @@ impl ResourceAccessService {
 
     /// One response for one atomic pair. The first check covers the caller
     /// and owner, and both capabilities must still match this exact scope.
-    pub(crate) async fn validate_paired_read_result(
+    #[doc(hidden)]
+    pub async fn validate_paired_read_result(
         &self,
         target: &ResourceTarget,
         first: (&AuthorizedResource, ResourceCapability),

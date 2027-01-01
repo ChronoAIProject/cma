@@ -30,46 +30,6 @@ impl SandboxResourceReader for NoExternalAuthority {
     }
 }
 
-pub(super) fn context(principal: &BindingPrincipal) -> CallerContext {
-    CallerContext {
-        credential_source: CredentialSource::Binding,
-        caller: principal.caller(),
-        credential: CredentialContext {
-            issuer: "binding:local".into(),
-            subject: principal.owner().clone(),
-            credential_id: principal.key_sha256().into(),
-        },
-        actor: ResourceActor::Api {
-            subject: principal.owner().clone(),
-            delegation_id: None,
-        },
-        memberships: vec![],
-    }
-}
-
-pub(super) async fn ready_conversation(
-    f: &Fixture,
-    binding: &ProviderBinding,
-) -> BindingConversation {
-    let (mut conversation, _) = f
-        .service
-        .ensure_conversation(&f.caller, &binding.binding_id, "scoped-conversation")
-        .await
-        .unwrap();
-    f.service
-        .reconcile_conversation(binding, &conversation)
-        .await
-        .unwrap();
-    let revision = conversation.revision;
-    conversation.state = BindingConversationState::Ready;
-    conversation.revision += 1;
-    f.store
-        .save_binding_conversation(binding.revision, Some(revision), conversation.clone())
-        .await
-        .unwrap();
-    conversation
-}
-
 #[tokio::test]
 async fn binding_resource_access_grants_only_mapped_agent_interaction() {
     mapped_agent_interaction("human").await;

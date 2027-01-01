@@ -13,7 +13,8 @@ const MAX_REQUIREMENTS: usize = 16;
 const MAX_STEP_TITLE_BYTES: usize = 160;
 const MAX_OUTPUT_PATH_BYTES: usize = 512;
 
-pub(super) fn permits_admission(
+#[doc(hidden)]
+pub fn permits_admission(
     policy: &super::task_experience::TaskExperiencePolicy,
     context: &crate::resource_access::CallerContext,
     command: &super::agent_io::AgentCommandEnvelope,

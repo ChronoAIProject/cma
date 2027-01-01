@@ -1,6 +1,5 @@
-use super::{AgentCommand, AgentCommandService, AgentEventKind, AgentMessageRole};
-use crate::resource_access::ResourceTarget;
-use crate::sandbox::{
+use super::*;
+use layer2_core::sandbox::{
     agent_event_read_diagnostics as diagnostics, AgentEventStreamAuthorization, AgentReadError,
     AgentReadService, AgentReplayWindow,
 };
@@ -23,7 +22,7 @@ impl AgentCommandService {
     }
 
     /// The caller must bound all private IO and fence every result before release.
-    pub(in crate::sandbox) async fn bind_message_window_unfenced(
+    pub(super) async fn bind_message_window_unfenced(
         &self,
         reads: &AgentReadService,
         authorization: &AgentEventStreamAuthorization,

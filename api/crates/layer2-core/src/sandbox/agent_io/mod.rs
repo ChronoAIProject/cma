@@ -9,7 +9,6 @@
 mod admission;
 #[cfg(feature = "test-support")]
 pub use super::agent_runtime::reconnect_guard_for_test;
-mod admission_service;
 mod answer_context;
 pub use answer_context::{
     admission_predecessor, answer_context_for_log, require_idle_predecessor, AnswerContext,
@@ -24,9 +23,9 @@ mod capabilities;
 mod command;
 mod continuation;
 pub(in crate::sandbox) mod continuation_retry;
-pub use continuation_retry::{DeferredCommandAttempt, SOURCE_DEFERRED_FAILURE};
 #[doc(hidden)]
 pub use continuation_retry::deferred_detail;
+pub use continuation_retry::{DeferredCommandAttempt, SOURCE_DEFERRED_FAILURE};
 mod event;
 mod evidence;
 pub(in crate::sandbox) mod execution_authority;
@@ -35,16 +34,12 @@ pub use execution_authority::operation_error as resource_operation_error;
 pub(in crate::sandbox) mod execution_dispatch;
 #[doc(hidden)]
 pub use execution_dispatch::{command_dispatch_guard, trigger_dispatch_guard};
-mod external_event_read;
-pub use external_event_read::ExternalContextObservation;
 #[path = "input_policy.rs"]
 mod input;
 mod interruption;
-mod retained_input;
 pub use interruption::*;
 mod lane;
 mod ledger;
-mod ledger_store;
 mod outer_completion;
 mod queued_cancellation;
 mod queued_input;
@@ -54,16 +49,15 @@ pub use queued_interrupt::{
     AdmittedQueuedInterrupt, QueuedInterruptBinding, QueuedInterruptReservation,
     QueuedInterruptSubmission,
 };
-mod command_review;
-mod message_replay_binding;
 mod reconcile_pacing;
-mod replay_binding;
 mod reservation_policy;
 mod response_read;
 mod revival_authority;
+mod same_turn_progress;
+#[doc(hidden)]
+pub use same_turn_progress::normalize_retained_progress;
 mod service;
 mod status;
-pub use command_review::{CommandReview, MAX_COMMAND_REVIEW_PAGE};
 mod targeted_control;
 pub(in crate::sandbox) mod trigger;
 mod work;
@@ -73,10 +67,6 @@ pub use admission::{
     AdmissionIntegrity, AdmissionReceipt, AgentActor, AgentAuthorizationRevision,
     AgentCommandEnvelope, AgentCommandSource, AgentOwner, AgentResponseStatus, AgentSourceKind,
     GUILD_LAUNCH_AUTHORITY_PREFIX,
-};
-pub use admission_service::{
-    AgentCommandService, CommandAdmissionError, CommandSubmission, CommandSubmissionSource,
-    DirectPersonalAdmission, DirectPersonalRequest,
 };
 pub use authorization::{
     AgentCommandAdmissionAuthority, AgentCommandAuthorizer, CommandAuthorizationError,
@@ -101,9 +91,9 @@ pub use event::{
 };
 pub use evidence::{CertifiedCommandSource, CommandEvidence};
 pub use execution_authority::{CommandExecutionAuthorization, CommandExecutionFence};
-pub use input::{AgentAttachmentReference, AgentContent, AgentInput, AgentInputPolicy};
 #[doc(hidden)]
 pub use input::into_text as agent_input_into_text;
+pub use input::{AgentAttachmentReference, AgentContent, AgentInput, AgentInputPolicy};
 mod preparation_diagnostics;
 #[doc(hidden)]
 pub use preparation_diagnostics::InterruptTiming;
@@ -116,28 +106,31 @@ pub use lane::{command_ready_for_claim, CommandLane};
 pub use ledger::{
     command_key_digest, validate_command_reservation, AdmittedAgentCommand, CommandLedgerError,
     CommandReservation, CommandReservationResult, MAX_COMMAND_QUEUE_CAPACITY,
+    MAX_COMMAND_REVIEW_PAGE,
 };
-pub use ledger_store::{
-    AgentCommandStore, DirectPersonalCommandOutcome, DirectPersonalCommandRequest,
-    ReceiptSnapshotRead,
-};
+#[doc(hidden)]
+pub use outer_completion::clear_current_outer_completion_sealed;
 pub use outer_completion::{
     current_outer_completion_needs_fallback, current_outer_operation_completion,
     scope_outer_operation_completion, OuterOperationCompletion,
 };
+#[doc(hidden)]
+pub use queued_cancellation::validate_queued_source;
 pub use queued_cancellation::{
     queued_cancellation_eligible, AdmittedQueuedCancellation, QueuedCancellationBinding,
-    QueuedCancellationError, QueuedCancellationObservation, QueuedCancellationOutcome,
-    QueuedCancellationReservation, QueuedCancellationStatusView, QueuedCancellationSubmission,
-    QueuedCancellationTarget,
+    QueuedCancellationObservation, QueuedCancellationOutcome, QueuedCancellationReservation,
+    QueuedCancellationStatusView, QueuedCancellationSubmission, QueuedCancellationTarget,
 };
+#[doc(hidden)]
+pub use queued_interrupt::{active_for_queued_interrupt, priority_message};
 pub use reservation_policy::validate_command_reservation_policy;
-pub use response_read::{AgentResponseReading, CommandOutputBinding, ObservedResponseReadError};
+#[doc(hidden)]
+pub use reservation_policy::{command_capability, COMMAND_QUEUE_LIFETIME};
+pub use response_read::{AgentResponseReading, CommandOutputBinding, ReceiptSnapshotRead};
 pub use revival_authority::CommandRevivalAuthorization;
 pub use status::{CommandProjectionView, CommandReceiptView, CommandStatusView};
 pub use targeted_control::{
-    steerable, AdmittedTargetedControl, ControlRevisionPolicy, ResponseControlObservation,
-    ResponseControlRuntimeSupport, TargetedControlBinding, TargetedControlError,
+    steerable, AdmittedTargetedControl, ControlRevisionPolicy, TargetedControlBinding,
     TargetedControlInspection, TargetedControlReservation, TargetedControlStatusView,
     TargetedControlSubmission, TargetedResponse,
 };

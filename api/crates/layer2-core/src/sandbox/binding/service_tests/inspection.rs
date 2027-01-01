@@ -4,7 +4,7 @@ use super::*;
 async fn inspection_reports_the_retained_mapping_and_agent_lifecycle_without_rebinding() {
     let fixture = fixture();
     let binding = fixture.ready().await;
-    let conversation = resource_access::ready_conversation(&fixture, &binding).await;
+    let conversation = ready_conversation(&fixture, &binding).await;
     let mut agent = fixture
         .store
         .get_agent(&conversation.agent_id)
@@ -132,7 +132,7 @@ async fn inspection_requires_the_binding_manager_and_never_reserves_a_missing_ma
 async fn inspection_drift_tracks_owner_prompt_and_installed_skill_changes() {
     let fixture = fixture();
     let binding = fixture.ready().await;
-    let conversation = resource_access::ready_conversation(&fixture, &binding).await;
+    let conversation = ready_conversation(&fixture, &binding).await;
     let mut agent = fixture
         .store
         .get_agent(&conversation.agent_id)
@@ -167,7 +167,7 @@ async fn desired_profile_drift_compares_the_scope_that_binding_admission_would_g
     );
     desired["permission"]["service_scope"] = json!(["original-service"]);
     let binding = fixture.ready_with_profile(desired.clone(), None).await;
-    let conversation = resource_access::ready_conversation(&fixture, &binding).await;
+    let conversation = ready_conversation(&fixture, &binding).await;
 
     for scope in [None, Some(json!(["replacement-service"]))] {
         let scope_changed = scope.is_some();

@@ -140,9 +140,12 @@ impl CloseReason {
             _ => Self::ServerError,
         }
     }
-    pub fn command(error: &layer2_core::sandbox::agent_io::CommandAdmissionError) -> Self {
+    pub fn command(
+        error: &cma_conversation_service::agent_command_service::CommandAdmissionError,
+    ) -> Self {
+        use cma_conversation_service::agent_command_service::CommandAdmissionError as E;
         use layer2_core::sandbox::agent_io::{
-            CommandAdmissionError as E, CommandAuthorizationError as A, CommandLedgerError as L,
+            CommandAuthorizationError as A, CommandLedgerError as L,
         };
         match error {
             E::Authority(A::Revoked) => Self::AuthorizationRevoked,

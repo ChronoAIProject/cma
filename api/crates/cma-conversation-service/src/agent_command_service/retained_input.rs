@@ -1,13 +1,5 @@
 //! Authorized immutable input lookup before an interface applies current policy.
-use super::{
-    admission_service::bounded, command_key_digest, AgentCommand, AgentCommandService,
-    CommandAdmissionError, CommandLedgerError,
-};
-use crate::{
-    resource_access::{AccessPurpose, CallerContext, ResourceCapability, ResourceTarget},
-    AgentId,
-};
-use std::time::SystemTime;
+use super::*;
 
 impl AgentCommandService {
     /// Read an admitted message under the current binding's exact key scope.
@@ -37,8 +29,10 @@ impl AgentCommandService {
             .binding_authority()
             .ok_or(CommandLedgerError::NotFound)?;
         let authority = proof.command_authority();
-        let scope =
-            authority.idempotency_scope(agent_id, crate::sandbox::AgentOperationKind::SendMessage);
+        let scope = authority.idempotency_scope(
+            agent_id,
+            layer2_core::sandbox::AgentOperationKind::SendMessage,
+        );
         let result = self
             .with_authority_bound(
                 &authorized,

@@ -1,5 +1,4 @@
 //! Shared in-memory hierarchy and command admission fixtures for domain tests.
-use crate::sandbox::agent_io::AgentCommandPolicy as _;
 use super::{
     agent_io::*,
     store::{
@@ -9,6 +8,7 @@ use super::{
     *,
 };
 use crate::resource_access::*;
+use crate::sandbox::agent_io::AgentCommandPolicy as _;
 use crate::{
     profiles::{
         AgentProfileContent, AgentProfileSnapshot, AgentProvider, ModelAccess, PermissionLevel,
@@ -411,11 +411,11 @@ impl OrganizationAuthority for Authority {
     }
 }
 
-pub async fn setup(
+pub async fn admission_fixture(
     authority: Authority,
 ) -> (
     Arc<InMemorySandboxStore>,
-    Arc<AgentCommandService>,
+    Arc<ResourceAccessService>,
     Arc<Authority>,
     Agent,
 ) {
@@ -432,14 +432,7 @@ pub async fn setup(
     .await;
     let authority = Arc::new(authority);
     let access = Arc::new(ResourceAccessService::new(store.clone(), authority.clone()));
-    let service = AgentCommandService::new(store.clone(), access, authority.clone())
-        .with_task_experience(Arc::new(
-            serde_json::from_value(serde_json::json!({
-                "mode": "all", "accounts": [], "capabilities": ["suggested_followup_admission"]
-            }))
-            .unwrap(),
-        ));
-    (store, service, authority, agent)
+    (store, access, authority, agent)
 }
 
 pub async fn execution_fixture(
@@ -453,7 +446,7 @@ pub async fn execution_fixture(
     let mut authority = Authority::new();
     authority.lifetime = lifetime;
     *authority.membership.lock().unwrap() = Ok(OrganizationRole::Admin);
-    let (store, _, authority, mut agent) = setup(authority).await;
+    let (store, _, authority, mut agent) = admission_fixture(authority).await;
     let revision = agent.revision;
     agent.status = AgentStatus::Ready;
     agent.ready_at = Some(NOW.into());

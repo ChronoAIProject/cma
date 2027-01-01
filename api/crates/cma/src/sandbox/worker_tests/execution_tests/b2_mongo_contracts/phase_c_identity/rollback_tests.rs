@@ -8,7 +8,8 @@ pub(super) async fn assert_early_rollback(
     original: layer2_core::sandbox::Agent,
 ) {
     use crate::sandbox::worker::fenced_timeout::{FencedTimeoutGuard, Outcome};
-    use layer2_core::sandbox::agent_io::{AgentCommandStore, AgentResponseStatus};
+    use cma_core_store::agent_command_store::AgentCommandStore;
+    use layer2_core::sandbox::agent_io::AgentResponseStatus;
     use layer2_core::sandbox::store::{AgentLogStore, WorktreeStore};
     use layer2_core::sandbox::{FirstMessageDelivery, WorktreeStatus};
     let phases = store.sandbox_phases("provisioning");

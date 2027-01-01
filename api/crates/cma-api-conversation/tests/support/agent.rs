@@ -7,6 +7,8 @@ use cma_api_rest::{
     agent_page::AgentPageOrigin, conversation::test_support::AgentOperationService,
     AgentConversationState, AuthenticatedSubject,
 };
+use cma_conversation_service::agent_command_service::AgentCommandService;
+use cma_core_store::agent_command_store::AgentCommandStore;
 use layer2_core::{
     ids::{AgentCommandId, AgentResponseId},
     profiles::{
@@ -20,17 +22,17 @@ use layer2_core::{
     sandbox::{
         agent_io::{
             command_key_digest, AgentAuthorizationRevision, AgentCommand,
-            AgentCommandAdmissionAuthority, AgentCommandEnvelope, AgentCommandService,
-            AgentCommandSource, AgentCommandStore, AgentOwner, AgentSourceKind,
-            CommandAuthorizationError, CommandReservation, AGENT_IO_SCHEMA_VERSION,
+            AgentCommandAdmissionAuthority, AgentCommandEnvelope, AgentCommandSource, AgentOwner,
+            AgentSourceKind, CommandAuthorizationError, CommandReservation,
+            AGENT_IO_SCHEMA_VERSION,
         },
         binding::{
             map_profile, BindingAccessService, BindingConversation, BindingPrincipal, BindingState,
             BindingStore, BindingWork, ProviderBinding,
         },
         store::{InMemorySandboxStore, SandboxMutationGuard, SandboxStore, WorkspaceStore},
-        AgentContextService, AgentReadService, AgentRuntimeConnection,
-        AgentRuntimeError, AgentRuntimeRegistry, AgentRuntimeTarget, AgentService, AgentStatus,
+        AgentContextService, AgentReadService, AgentRuntimeConnection, AgentRuntimeError,
+        AgentRuntimeRegistry, AgentRuntimeTarget, AgentService, AgentStatus,
         FixedSandboxCredentialPrerequisite, Sandbox, SandboxPolicy, SandboxResourceReadError,
         SandboxResourceReader, SandboxResourceReading, SandboxService, WorkspaceService,
     },

@@ -71,7 +71,7 @@ async fn tenant_isolation_sandbox_receipts_hide_foreign_ids_and_recheck_revocati
 #[tokio::test]
 async fn tenant_isolation_v2_command_receipts_hide_foreign_and_absent_targets() {
     use crate::responses::v2::controls::fixtures::*;
-    use layer2_core::sandbox::agent_io::AgentCommandStore;
+    use cma_core_store::agent_command_store::AgentCommandStore;
     let f = fixture(true).await;
     let body = intent(&f, json!({"type":"cancel"})).await;
     let (status, accepted) = call(

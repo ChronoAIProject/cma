@@ -6,7 +6,8 @@ use super::lifecycle_connection_tests::admit_fixture_pause;
 use super::startup_failure_tests::pending_startup_command;
 use super::*;
 use crate::sandbox::agent_worker::ScheduleOutcome;
-use layer2_core::sandbox::agent_io::{AgentCommandStore as _, AgentResponseStatus};
+use cma_core_store::agent_command_store::AgentCommandStore as _;
+use layer2_core::sandbox::agent_io::AgentResponseStatus;
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::{AgentTitle, AgentTitleStore, SetAgentTitleOutcome};
 use mongodb::{

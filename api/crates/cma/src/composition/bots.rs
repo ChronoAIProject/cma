@@ -446,7 +446,7 @@ pub(super) fn compose_setup(
     auth: Arc<AuthState>,
     settings: Arc<PlatformSettingsService>,
     bots: Option<&BotComposition>,
-    command_service: Arc<layer2_core::sandbox::agent_io::AgentCommandService>,
+    command_service: Arc<cma_conversation_service::agent_command_service::AgentCommandService>,
     resource_routes: Router,
 ) -> Result<BotSetupComposition, String> {
     let mut actor_continuations = None;

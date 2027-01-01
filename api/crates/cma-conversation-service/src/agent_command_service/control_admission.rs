@@ -1,17 +1,5 @@
-use crate::resource_access::{
-    AuthorizedResource, CallerContext, ResourceCapability, ResourceTarget,
-};
-use crate::sandbox::Agent;
-
-use super::super::admission_service::command_capability;
-use super::super::{
-    AgentCommand, AgentCommandService, CommandAdmissionError, CommandLedgerError,
-    CommandSubmissionSource,
-};
-use super::{
-    AdmittedTargetedControl, ResponseControlRuntimeSupport, TargetedControlInspection,
-    TargetedControlReservation, TargetedControlStatusView, TargetedControlSubmission,
-};
+use super::*;
+use layer2_core::sandbox::Agent;
 
 /// Additive interface error; v1 admission errors and persisted failures retain
 /// their existing meanings. A later capability race remains a generic conflict.
@@ -47,7 +35,7 @@ impl AgentCommandService {
         // Both store phases share one retry scheduling budget. Active database
         // attempts and ambiguous commits must still finish normally; this is
         // separate from the original credential authority deadline.
-        request.revision_policy = super::ControlRevisionPolicy::PublicCancel;
+        request.revision_policy = ControlRevisionPolicy::PublicCancel;
         request.retry_deadline =
             Some(tokio::time::Instant::now() + std::time::Duration::from_secs(5));
         let resource = ResourceTarget::Agent {
@@ -109,7 +97,7 @@ impl AgentCommandService {
 
     /// Output can advance between authorization and commit. Reinspect the same
     /// key once under the original authority, submitted revision and target.
-    pub(in crate::sandbox::agent_io) async fn refresh_interrupt_observation(
+    pub(super) async fn refresh_interrupt_observation(
         &self,
         authorized: &AuthorizedResource,
         resource: &ResourceTarget,
@@ -148,7 +136,7 @@ impl AgentCommandService {
         Ok(agent)
     }
 
-    pub(in crate::sandbox::agent_io) async fn inspect_response_control(
+    pub(super) async fn inspect_response_control(
         &self,
         request: &TargetedControlReservation,
         agent: &Agent,

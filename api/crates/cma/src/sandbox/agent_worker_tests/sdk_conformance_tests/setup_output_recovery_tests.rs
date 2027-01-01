@@ -1,10 +1,11 @@
 use super::*;
 use crate::sandbox::agent_worker::ScheduleOutcome;
-use layer2_core::resource_access::ResourceAccessService;
-use layer2_core::sandbox::agent_io::{
-    AgentCommand, AgentCommandService, AgentCommandStore, AgentResponseStatus, CommandSubmission,
-    CommandSubmissionSource,
+use cma_conversation_service::agent_command_service::{
+    AgentCommandService, CommandSubmission, CommandSubmissionSource,
 };
+use cma_core_store::agent_command_store::AgentCommandStore;
+use layer2_core::resource_access::ResourceAccessService;
+use layer2_core::sandbox::agent_io::{AgentCommand, AgentResponseStatus};
 use layer2_core::sandbox::store::{
     AgentConversationStore, AgentLogStore, AgentMessageCheckpoint, AgentMessageSnapshot,
     AgentStore, Page, SandboxStoreError,

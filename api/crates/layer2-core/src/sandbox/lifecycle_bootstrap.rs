@@ -78,7 +78,8 @@ impl Agent {
     /// A retained prepared conversation can finish startup after its parent is
     /// Active. This identifies only retry eligibility after an uncommitted
     /// command conflict; every attempt must still reauthorize and reserve.
-    pub(in crate::sandbox) fn prepared_creation_lineage<'a>(
+    #[doc(hidden)]
+    pub fn prepared_creation_lineage<'a>(
         &'a self,
         parent: &Sandbox,
         workspace: &Workspace,

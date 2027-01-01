@@ -1,5 +1,5 @@
 use super::*;
-use crate::sandbox::agent_io::{AgentCommandStore, AgentResponseStatus};
+use crate::sandbox::agent_io::AgentResponseStatus;
 use crate::sandbox::lifecycle::MajorOpKind;
 use crate::sandbox::store::{
     AgentControlResult, AgentControlStore, AgentDeleteRequest, AgentStopRequest,

@@ -1,4 +1,3 @@
-use crate::sandbox::agent_io::AgentCommandPolicy as _;
 use super::super::{
     queued_cancellation::reservation::validate_source, AdmittedAgentCommand,
     AdmittedInterruptingMessage, CommandLane, CommandLedgerError, InterruptingMessageReservation,
@@ -8,7 +7,24 @@ use super::{
     active_for_queued_interrupt, fingerprint, priority_message, AdmittedQueuedInterrupt,
     QueuedInterruptBinding,
 };
+use crate::sandbox::agent_io::AgentCommandPolicy as _;
 use crate::sandbox::Agent;
+use sha2::{Digest, Sha256};
+
+impl InterruptingMessageReservation {
+    #[doc(hidden)]
+    pub fn scope_queued_key(&mut self) {
+        // Raw keys cannot contain a control character. An ordinary interruption
+        // cannot choose a raw key equal to this operation's hash input.
+        let mut digest = Sha256::new();
+        digest.update(b"cma.queued-interrupt-key.v1\0");
+        digest.update(self.control.command.key_sha256.as_bytes());
+        self.control.command.key_sha256 = format!("{:x}", digest.finalize());
+        self.message
+            .key_sha256
+            .clone_from(&self.control.command.key_sha256);
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct QueuedInterruptReservation {

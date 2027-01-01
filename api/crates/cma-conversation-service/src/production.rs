@@ -1,10 +1,11 @@
 //! Retained command execution remains composed independently of fresh ingress.
 use std::sync::Arc;
 
+use cma_core_store::agent_command_store::AgentCommandStore;
 use layer2_core::{
     resource_access::ResourceAccessService,
     sandbox::{
-        agent_io::{AgentCommandAuthorizer, AgentCommandStore, CommandSourceGuard},
+        agent_io::{AgentCommandAuthorizer, CommandSourceGuard},
         AgentContextService,
     },
 };

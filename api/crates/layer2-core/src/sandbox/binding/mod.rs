@@ -64,6 +64,8 @@ pub use service::{
 
 #[cfg(test)]
 mod service_tests;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 
 pub(super) fn valid_binding_id(id: &str) -> bool {
     model::valid_id(id, 1)

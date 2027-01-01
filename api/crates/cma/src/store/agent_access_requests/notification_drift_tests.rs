@@ -5,9 +5,10 @@ use crate::store::agent_access_requests::grant::tests::{
 };
 use crate::store::sandbox_mongo::record_bson;
 use crate::store::sandboxes::sandbox_replacement_fields;
+use cma_core_store::agent_command_store::AgentCommandStore;
 use layer2_core::sandbox::agent_io::{
-    AgentCommandStore, AgentResponseStatus, CommandClaim, CommandDispatch, CommandFailure,
-    CommandLedgerError, CommandReservation, CommandReservationResult,
+    AgentResponseStatus, CommandClaim, CommandDispatch, CommandFailure, CommandLedgerError,
+    CommandReservation, CommandReservationResult,
 };
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{SandboxMutationGuard, SandboxStore};
@@ -532,11 +533,11 @@ impl MongoSandboxStore {
         use crate::agent_access_worker::AgentAccessWorker;
         use crate::auth::{AuthMode, AuthState};
         use crate::trigger::CmaServiceConnectionBroker;
+        use cma_conversation_service::agent_command_service::AgentCommandService;
         use layer2_core::resource_access::{
             CallerContext, CredentialContext, CredentialSource, ResourceAccessService,
             ResourceActor,
         };
-        use layer2_core::sandbox::agent_io::AgentCommandService;
         use layer2_core::{Authorization, Caller, Capability};
         use std::sync::{
             atomic::{AtomicUsize, Ordering},

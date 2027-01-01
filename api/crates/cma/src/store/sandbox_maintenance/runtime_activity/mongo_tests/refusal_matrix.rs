@@ -214,7 +214,7 @@ async fn assert_unknown(store: &MongoSandboxStore, sandbox: &SandboxId) {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn capture_rejects_missing_or_mismatched_command_lane_and_log_tail() {
     use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{record, request};
-    use layer2_core::sandbox::agent_io::AgentCommandStore;
+    use cma_core_store::agent_command_store::AgentCommandStore;
 
     let (client, name, store) = database().await;
     let (sandbox, agent) = fixture(&store, "sbx_activity_command_mismatch").await;

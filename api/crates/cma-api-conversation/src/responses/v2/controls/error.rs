@@ -1,7 +1,8 @@
 use axum::{http::StatusCode, response::Response};
-use layer2_core::sandbox::agent_io::{
-    CommandAdmissionError, CommandLedgerError, TargetedControlError,
+use cma_conversation_service::agent_command_service::{
+    CommandAdmissionError, TargetedControlError,
 };
+use layer2_core::sandbox::agent_io::CommandLedgerError;
 
 use super::super::error;
 

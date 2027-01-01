@@ -75,7 +75,8 @@ impl ResourceAccessService {
         self.store.manual_startup_command_is_current(envelope).await
     }
 
-    pub(crate) fn for_control_receipt(&self) -> Self {
+    #[doc(hidden)]
+    pub fn for_control_receipt(&self) -> Self {
         Self {
             observation_snapshot: true,
             ..self.clone()
@@ -127,11 +128,13 @@ impl ResourceAccessService {
         opening.covers(&self.standing, caller)
     }
 
-    pub(crate) fn supports_direct_personal_command_admission(&self) -> bool {
+    #[doc(hidden)]
+    pub fn supports_direct_personal_command_admission(&self) -> bool {
         self.execution.is_none() && self.store.supports_direct_personal_command_admission()
     }
 
-    pub(crate) async fn require_opening_standing(
+    #[doc(hidden)]
+    pub async fn require_opening_standing(
         &self,
         subject: &crate::SubjectId,
         opening: Option<&crate::account_deletion::OpeningAccountStanding>,
@@ -185,7 +188,8 @@ impl ResourceAccessService {
         .await
     }
 
-    pub(crate) async fn authorize_for_purpose_with_opening_standing(
+    #[doc(hidden)]
+    pub async fn authorize_for_purpose_with_opening_standing(
         &self,
         context: &CallerContext,
         credential: Option<&str>,

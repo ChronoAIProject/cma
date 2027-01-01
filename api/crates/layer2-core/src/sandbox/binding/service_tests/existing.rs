@@ -9,7 +9,7 @@ async fn ready_agent(f: &Fixture, owner_kind: &str) -> (ProviderBinding, Binding
     let binding = f
         .ready_with_profile(value, Some("https://gateway.example/tools".into()))
         .await;
-    let conversation = resource_access::ready_conversation(f, &binding).await;
+    let conversation = ready_conversation(f, &binding).await;
     let mut worktree = f
         .store
         .get_worktree(&conversation.worktree_id)
@@ -243,12 +243,10 @@ async fn existing_agent_shares_one_mapping_for_all_senders_and_preserves_its_res
                 .await,
             Err(BindingError::NotFound)
         ));
-        let resources = ResourceAccessService::new(
-            f.store.clone(),
-            Arc::new(command_tests::LocalAuthority(access.clone())),
-        )
-        .with_bindings(access.clone());
-        let caller = resource_access::context(&principal);
+        let resources =
+            ResourceAccessService::new(f.store.clone(), Arc::new(LocalAuthority(access.clone())))
+                .with_bindings(access.clone());
+        let caller = context(&principal);
         let target = ResourceTarget::Agent {
             agent_id: first.agent_id.clone(),
         };

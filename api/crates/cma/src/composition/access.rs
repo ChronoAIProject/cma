@@ -2,13 +2,14 @@
 use std::sync::Arc;
 
 use axum::Router;
+use cma_conversation_service::agent_command_service::AgentCommandService;
 use layer2_core::{
     document_artifacts::DocumentService,
     resource_access::ResourceAccessService,
     sandbox::{
         agent_artifacts::AgentArtifactService, agent_filesystem::AgentFileService,
-        agent_io::AgentCommandService, answer_deliverables::AnswerDeliverableService,
-        AgentReadService, SandboxOperatorService, SandboxPolicySource, StoredSandboxRetirement,
+        answer_deliverables::AnswerDeliverableService, AgentReadService, SandboxOperatorService,
+        SandboxPolicySource, StoredSandboxRetirement,
     },
     ActivityService,
 };

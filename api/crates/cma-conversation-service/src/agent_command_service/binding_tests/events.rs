@@ -1,28 +1,5 @@
-use crate::sandbox::agent_io::AgentCommandPolicy as _;
-use super::{
-    command_tests::{request, LocalAuthority},
-    resource_access::{context, ready_conversation},
-    *,
-};
-use crate::{resource_access::ResourceAccessService, sandbox::agent_io::*};
-use serde_json::json;
+use super::*;
 
-pub(super) fn attach(request: &mut CommandReservation) {
-    let AgentCommand::Message { input, .. } = &mut request.envelope.command else {
-        unreachable!()
-    };
-    input.content.push(AgentContent::ExternalEvent {
-        context: ExternalEventContext {
-            provider_conversation_id: None,
-            source_id: "source".into(),
-            conversation_id: "scoped-conversation".into(),
-            event_id: "event".into(),
-            reference: "sealed-reference".into(),
-            payload: json!({"body":"x".repeat(300_000), "nested":{"keep":true}}),
-        },
-    });
-    request.envelope.request_fingerprint = request.envelope.command.fingerprint().unwrap();
-}
 #[tokio::test]
 async fn external_event_is_atomic_immutable_and_confined_to_current_binding() {
     let f = fixture();
@@ -39,8 +16,8 @@ async fn external_event_is_atomic_immutable_and_confined_to_current_binding() {
     attach(&mut first);
     let mut other = first.clone();
     other.key_sha256 = command_key_digest("event-other-key").unwrap();
-    other.envelope.command_id = crate::ids::AgentCommandId::generate();
-    other.response_id = Some(crate::ids::AgentResponseId::generate());
+    other.envelope.command_id = layer2_core::ids::AgentCommandId::generate();
+    other.response_id = Some(layer2_core::ids::AgentResponseId::generate());
     let (a, b) = tokio::join!(
         f.store.reserve_command(first.clone()),
         f.store.reserve_command(other)
@@ -59,7 +36,7 @@ async fn external_event_is_atomic_immutable_and_confined_to_current_binding() {
     let expected = first.envelope.command.external_event().unwrap();
     let read = commands
         .external_event_context(
-            &context(&principal),
+            &binding_context(&principal),
             None,
             &conversation.agent_id,
             &binding.binding_id,
@@ -84,7 +61,7 @@ async fn external_event_is_atomic_immutable_and_confined_to_current_binding() {
     );
     assert!(commands
         .external_event_context(
-            &super::resource_access::context(&principal),
+            &binding_context(&principal),
             None,
             &conversation.agent_id,
             "foreign-binding",
@@ -105,7 +82,7 @@ async fn external_event_is_atomic_immutable_and_confined_to_current_binding() {
         .unwrap();
     assert!(commands
         .external_event_context(
-            &super::resource_access::context(&principal),
+            &binding_context(&principal),
             None,
             &conversation.agent_id,
             &binding.binding_id,

@@ -4,9 +4,8 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use layer2_core::{
-    resource_access::CredentialSource, sandbox::agent_io::CommandSubmissionSource, AgentId,
-};
+use cma_conversation_service::agent_command_service::CommandSubmissionSource;
+use layer2_core::{resource_access::CredentialSource, AgentId};
 use serde_json::Value;
 
 use super::{

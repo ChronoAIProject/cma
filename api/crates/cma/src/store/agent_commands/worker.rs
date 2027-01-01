@@ -73,7 +73,7 @@ impl AgentCommandWorkerStore for MongoSandboxStore {
         code: CommandFailureCode,
         now: String,
     ) -> Result<(), CommandLedgerError> {
-        use layer2_core::sandbox::agent_io::AgentCommandStore;
+        use cma_core_store::agent_command_store::AgentCommandStore;
         let command = self
             .get_command(id)
             .await?

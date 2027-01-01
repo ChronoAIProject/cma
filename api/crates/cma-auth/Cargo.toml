@@ -36,6 +36,7 @@ uuid = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
+cma-conversation-service = { path = "../cma-conversation-service" }
 cma-core-store.workspace = true
 http-body-util = { workspace = true }
 layer1-public = { workspace = true, features = ["test-support"] }

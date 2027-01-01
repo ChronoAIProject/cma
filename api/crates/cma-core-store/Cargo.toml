@@ -34,6 +34,66 @@ role = "adapter"
 draft = false
 
 [[package.metadata.cma.does]]
+check = "exports"
+text = "Own the store contract of command admission, control and reading."
+items = [
+    "agent_command_store",
+    "agent_command_store::AgentCommandStore",
+    "agent_command_store::AgentCommandStore::cancel_queued_response",
+    "agent_command_store::AgentCommandStore::command_review_page",
+    "agent_command_store::AgentCommandStore::edit_queued_input",
+    "agent_command_store::AgentCommandStore::get_admitted_command",
+    "agent_command_store::AgentCommandStore::get_command",
+    "agent_command_store::AgentCommandStore::get_command_for_read",
+    "agent_command_store::AgentCommandStore::get_external_event_command",
+    "agent_command_store::AgentCommandStore::get_operation_command",
+    "agent_command_store::AgentCommandStore::get_response_command",
+    "agent_command_store::AgentCommandStore::inspect_targeted_control",
+    "agent_command_store::AgentCommandStore::list_queued_inputs",
+    "agent_command_store::AgentCommandStore::lookup_targeted_control",
+    "agent_command_store::AgentCommandStore::read_control_receipt",
+    "agent_command_store::AgentCommandStore::receipt_snapshot",
+    "agent_command_store::AgentCommandStore::reserve_command",
+    "agent_command_store::AgentCommandStore::reserve_command_at_sandbox_fence",
+    "agent_command_store::AgentCommandStore::reserve_direct_personal_command",
+    "agent_command_store::AgentCommandStore::reserve_guild_launch",
+    "agent_command_store::AgentCommandStore::reserve_interrupting_message",
+    "agent_command_store::AgentCommandStore::reserve_queued_interrupt",
+    "agent_command_store::AgentCommandStore::reserve_retained_append",
+    "agent_command_store::AgentCommandStore::reserve_targeted_control",
+    "agent_command_store::AgentCommandStore::response_source_matches",
+    "agent_command_store::AgentCommandStore::supports_folded_outer_claim",
+    "agent_command_store::AgentCommandStore::supports_queued_interrupt",
+    "agent_command_store::DirectPersonalCommandOutcome",
+    "agent_command_store::DirectPersonalCommandOutcome::AccountDeletionInProgress",
+    "agent_command_store::DirectPersonalCommandOutcome::Committed",
+    "agent_command_store::DirectPersonalCommandOutcome::Committed::0",
+    "agent_command_store::DirectPersonalCommandOutcome::Fallback",
+    "agent_command_store::DirectPersonalCommandRequest",
+    "agent_command_store::DirectPersonalCommandRequest::actor",
+    "agent_command_store::DirectPersonalCommandRequest::admitted_at",
+    "agent_command_store::DirectPersonalCommandRequest::agent_id",
+    "agent_command_store::DirectPersonalCommandRequest::authority_deadline",
+    "agent_command_store::DirectPersonalCommandRequest::authority_is_current",
+    "agent_command_store::DirectPersonalCommandRequest::authority_is_live",
+    "agent_command_store::DirectPersonalCommandRequest::authorization",
+    "agent_command_store::DirectPersonalCommandRequest::build_reservation",
+    "agent_command_store::DirectPersonalCommandRequest::caller",
+    "agent_command_store::DirectPersonalCommandRequest::claim",
+    "agent_command_store::DirectPersonalCommandRequest::command",
+    "agent_command_store::DirectPersonalCommandRequest::command_id",
+    "agent_command_store::DirectPersonalCommandRequest::confirm_authority",
+    "agent_command_store::DirectPersonalCommandRequest::key_sha256",
+    "agent_command_store::DirectPersonalCommandRequest::outcome",
+    "agent_command_store::DirectPersonalCommandRequest::queue_capacity",
+    "agent_command_store::DirectPersonalCommandRequest::queue_deadline",
+    "agent_command_store::DirectPersonalCommandRequest::request_fingerprint",
+    "agent_command_store::DirectPersonalCommandRequest::response_id",
+    "agent_command_store::DirectPersonalCommandRequest::scope",
+    "agent_command_store::DirectPersonalCommandRequest::source_kind",
+]
+
+[[package.metadata.cma.does]]
 check = "person"
 text = "Own persisted Agent log segment formats, delayed title metadata, retirement archive evidence, and bounded core object storage operations."
 

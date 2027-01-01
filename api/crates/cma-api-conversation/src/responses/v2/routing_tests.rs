@@ -3,11 +3,9 @@ use axum::{
     body::{to_bytes, Body},
     http::{Method, StatusCode},
 };
+use cma_core_store::agent_command_store::AgentCommandStore;
 use layer2_core::{
-    sandbox::{
-        agent_io::{AgentCommandStore, ExternalEventContext},
-        binding::BindingConversationState,
-    },
+    sandbox::{agent_io::ExternalEventContext, binding::BindingConversationState},
     AgentId,
 };
 use serde_json::{json, Value};

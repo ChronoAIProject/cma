@@ -1,7 +1,8 @@
 use super::*;
-use layer2_core::sandbox::agent_io::{
-    CommandAdmissionError, TargetedControlError, TargetedControlInspection,
+use cma_conversation_service::agent_command_service::{
+    CommandAdmissionError, TargetedControlError,
 };
+use layer2_core::sandbox::agent_io::TargetedControlInspection;
 use layer3_adapter::MessageId;
 
 #[tokio::test]

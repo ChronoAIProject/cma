@@ -14,10 +14,10 @@ pub mod test_support {
     pub use cma_conversation_service::AgentOperationService;
 }
 
+use cma_conversation_service::agent_command_service::AgentCommandService;
 use layer2_core::sandbox::{
-    agent_io::AgentCommandService, AgentContextError, AgentContextService,
-    AgentEventStreamAuthorization, AgentLiveFragmentKind, AgentLiveSubscription,
-    AgentReadError, AgentReadService, AgentUpdateRecorder,
+    AgentContextError, AgentContextService, AgentEventStreamAuthorization, AgentLiveFragmentKind,
+    AgentLiveSubscription, AgentReadError, AgentReadService, AgentUpdateRecorder,
 };
 
 use crate::rest::instance_problem::InstanceProblem;

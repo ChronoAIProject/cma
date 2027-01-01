@@ -4,7 +4,7 @@ use crate::sandbox::worker::lifecycle::reopen_owned::{
 };
 use crate::sandbox::worker::SandboxWorker;
 use crate::store::sandbox_maintenance::mongo_integration_tests::database;
-use layer2_core::sandbox::agent_io::AgentCommandStore;
+use cma_core_store::agent_command_store::AgentCommandStore;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{AgentStore, SandboxStore};
 use layer3_adapter::wire::v4::{

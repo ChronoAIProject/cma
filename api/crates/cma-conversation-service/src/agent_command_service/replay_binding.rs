@@ -1,9 +1,28 @@
-use super::{AgentCommand, AgentCommandService, AgentEventKind};
-use crate::resource_access::ResourceTarget;
-use crate::sandbox::{
+use super::*;
+use layer2_core::sandbox::{
     agent_event_read_diagnostics as diagnostics, AgentEventStreamAuthorization, AgentReadError,
-    AgentReadService, AgentReplayWindow, AgentResponseBinding,
+    AgentReadService, AgentReplayWindow, AgentReplayWindowBinding, AgentResponseBinding,
 };
+
+#[async_trait::async_trait]
+impl AgentReplayWindowBinding for AgentCommandService {
+    async fn bind_replay_window_unfenced(
+        &self,
+        authorization: &AgentEventStreamAuthorization,
+        window: AgentReplayWindow,
+    ) -> Result<AgentReplayWindow, AgentReadError> {
+        AgentCommandService::bind_replay_window_unfenced(self, authorization, window).await
+    }
+
+    async fn bind_message_window_unfenced(
+        &self,
+        reads: &AgentReadService,
+        authorization: &AgentEventStreamAuthorization,
+        window: AgentReplayWindow,
+    ) -> Result<AgentReplayWindow, AgentReadError> {
+        AgentCommandService::bind_message_window_unfenced(self, reads, authorization, window).await
+    }
+}
 
 impl AgentCommandService {
     /// Correlation is established from the durable source command under the
@@ -25,7 +44,7 @@ impl AgentCommandService {
     }
 
     /// The caller must bound all private IO and fence every result before release.
-    pub(in crate::sandbox) async fn bind_replay_window_unfenced(
+    pub(super) async fn bind_replay_window_unfenced(
         &self,
         authorization: &AgentEventStreamAuthorization,
         mut window: AgentReplayWindow,
@@ -46,7 +65,7 @@ impl AgentCommandService {
             let Some(AgentEventKind::TurnStarted { turn_sequence }) = &entry.kind else {
                 return Err(corrupt());
             };
-            let command_id = crate::ids::AgentCommandId(candidate);
+            let command_id = AgentCommandId(candidate);
             let record = self
                 .store
                 .get_command(&command_id)

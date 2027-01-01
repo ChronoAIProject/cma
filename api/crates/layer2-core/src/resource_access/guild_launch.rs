@@ -11,7 +11,8 @@ impl ResourceAccessService {
     /// grant began. The owner's account must be in standing.
     /// The result names the owner as caller but holds none of the owner's
     /// capabilities, so it authorizes nothing beyond its own decision.
-    pub(crate) async fn authorize_guild_launch(
+    #[doc(hidden)]
+    pub async fn authorize_guild_launch(
         &self,
         owner: &SubjectId,
         target: &ResourceTarget,

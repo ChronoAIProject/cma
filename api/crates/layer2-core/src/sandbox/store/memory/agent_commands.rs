@@ -1,10 +1,9 @@
 use crate::sandbox::agent_io::ExternalEventContinuationPolicy as _;
-use async_trait::async_trait;
 
 use crate::ids::AgentCommandId;
 use crate::sandbox::agent_io::{
-    validate_command_reservation, AdmittedAgentCommand, AgentCommandStore, AgentOwner,
-    AgentResponseStatus, CommandLedgerError, CommandReservation, CommandReservationResult,
+    validate_command_reservation, AdmittedAgentCommand, AgentOwner, AgentResponseStatus,
+    CommandLedgerError, CommandReservation, CommandReservationResult,
 };
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use crate::sandbox::store::{InMemorySandboxStore, SandboxStoreError};
@@ -113,33 +112,39 @@ pub(super) fn settle_workspace_delete_commands(
     Ok(())
 }
 
-#[async_trait]
-impl AgentCommandStore for InMemorySandboxStore {
-    fn supports_queued_interrupt(&self) -> bool {
+/// What the command contract of Core Store asks of this state.
+impl InMemorySandboxStore {
+    #[doc(hidden)]
+    pub fn supports_queued_interrupt(&self) -> bool {
         true
     }
 
-    async fn reserve_queued_interrupt(
+    #[doc(hidden)]
+    pub async fn reserve_queued_interrupt(
         &self,
         request: crate::sandbox::agent_io::QueuedInterruptReservation,
     ) -> Result<crate::sandbox::agent_io::AdmittedQueuedInterrupt, CommandLedgerError> {
         super::queued_interrupts::reserve(self, request)
     }
 
-    async fn reserve_interrupting_message(
+    #[doc(hidden)]
+    pub async fn reserve_interrupting_message(
         &self,
         request: crate::sandbox::agent_io::InterruptingMessageReservation,
     ) -> Result<crate::sandbox::agent_io::AdmittedInterruptingMessage, CommandLedgerError> {
         super::interrupting_messages::reserve(self, request)
     }
 
-    async fn edit_queued_input(
+    #[doc(hidden)]
+    pub async fn edit_queued_input(
         &self,
         request: crate::sandbox::agent_io::QueuedInputReservation,
     ) -> Result<crate::sandbox::agent_io::QueuedInputOutcome, CommandLedgerError> {
         super::queued_inputs::apply(self, request)
     }
-    async fn list_queued_inputs(
+
+    #[doc(hidden)]
+    pub async fn list_queued_inputs(
         &self,
         agent_id: &crate::AgentId,
     ) -> Result<Vec<AdmittedAgentCommand>, CommandLedgerError> {
@@ -164,14 +169,17 @@ impl AgentCommandStore for InMemorySandboxStore {
         Ok(records)
     }
 
-    #[cfg(feature = "test-support")]
-    async fn command_review_page(
+    #[doc(hidden)]
+    pub async fn command_review_page(
         &self,
         _agent: &crate::AgentId,
         _owner: &crate::SubjectId,
         after: u64,
         limit: usize,
     ) -> Result<crate::sandbox::store::Page<AdmittedAgentCommand>, CommandLedgerError> {
+        if !cfg!(feature = "test-support") {
+            return Err(CommandLedgerError::Unavailable);
+        }
         if after > i64::MAX as u64
             || !(1..=crate::sandbox::agent_io::MAX_COMMAND_REVIEW_PAGE).contains(&limit)
         {
@@ -185,35 +193,40 @@ impl AgentCommandStore for InMemorySandboxStore {
         })
     }
 
-    async fn cancel_queued_response(
+    #[doc(hidden)]
+    pub async fn cancel_queued_response(
         &self,
         request: crate::sandbox::agent_io::QueuedCancellationReservation,
     ) -> Result<crate::sandbox::agent_io::QueuedCancellationOutcome, CommandLedgerError> {
         super::queued_cancellations::apply(self, request)
     }
 
-    async fn reserve_targeted_control(
+    #[doc(hidden)]
+    pub async fn reserve_targeted_control(
         &self,
         request: crate::sandbox::agent_io::TargetedControlReservation,
     ) -> Result<crate::sandbox::agent_io::AdmittedTargetedControl, CommandLedgerError> {
         super::targeted_controls::apply(self, request, true)?.ok_or(CommandLedgerError::Corrupt)
     }
 
-    async fn lookup_targeted_control(
+    #[doc(hidden)]
+    pub async fn lookup_targeted_control(
         &self,
         request: crate::sandbox::agent_io::TargetedControlReservation,
     ) -> Result<Option<crate::sandbox::agent_io::AdmittedTargetedControl>, CommandLedgerError> {
         super::targeted_controls::apply(self, request, false)
     }
 
-    async fn inspect_targeted_control(
+    #[doc(hidden)]
+    pub async fn inspect_targeted_control(
         &self,
         request: crate::sandbox::agent_io::TargetedControlReservation,
     ) -> Result<crate::sandbox::agent_io::TargetedControlInspection, CommandLedgerError> {
         super::targeted_controls::inspect(self, request)
     }
 
-    async fn get_admitted_command(
+    #[doc(hidden)]
+    pub async fn get_admitted_command(
         &self,
         scope: &str,
         key_sha256: &str,
@@ -236,7 +249,8 @@ impl AgentCommandStore for InMemorySandboxStore {
         Ok(Some(record.clone()))
     }
 
-    async fn read_control_receipt(
+    #[doc(hidden)]
+    pub async fn read_control_receipt(
         &self,
         scope: &str,
         key_sha256: &str,
@@ -265,7 +279,8 @@ impl AgentCommandStore for InMemorySandboxStore {
         }))
     }
 
-    async fn get_external_event_command(
+    #[doc(hidden)]
+    pub async fn get_external_event_command(
         &self,
         key: &str,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
@@ -284,7 +299,8 @@ impl AgentCommandStore for InMemorySandboxStore {
         Ok(record)
     }
 
-    async fn get_operation_command(
+    #[doc(hidden)]
+    pub async fn get_operation_command(
         &self,
         agent_id: &crate::AgentId,
         operation_sequence: u64,
@@ -308,7 +324,8 @@ impl AgentCommandStore for InMemorySandboxStore {
         Ok(record)
     }
 
-    async fn get_response_command(
+    #[doc(hidden)]
+    pub async fn get_response_command(
         &self,
         id: &crate::ids::AgentResponseId,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
@@ -327,7 +344,8 @@ impl AgentCommandStore for InMemorySandboxStore {
         Ok(record)
     }
 
-    async fn reserve_command(
+    #[doc(hidden)]
+    pub async fn reserve_command(
         &self,
         request: CommandReservation,
     ) -> Result<CommandReservationResult, CommandLedgerError> {
@@ -337,7 +355,8 @@ impl AgentCommandStore for InMemorySandboxStore {
         reserve(&mut state, &request)
     }
 
-    async fn get_command(
+    #[doc(hidden)]
+    pub async fn get_command(
         &self,
         id: &AgentCommandId,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {

@@ -3,11 +3,12 @@ use super::*;
 use crate::store::agent_access_requests::{
     AgentAccessDecision, AgentAccessPhase, AgentAccessRecord,
 };
+use cma_conversation_service::agent_command_service::{
+    AgentCommandService, CommandSubmission, CommandSubmissionSource,
+};
 use layer2_core::resource_access::ResourceAccessService;
 use layer2_core::sandbox::agent_access_tool::{AgentAccessProposal, AgentAccessRequester};
-use layer2_core::sandbox::agent_io::{
-    AgentAuthorizationRevision, AgentCommandService, CommandSubmission, CommandSubmissionSource,
-};
+use layer2_core::sandbox::agent_io::AgentAuthorizationRevision;
 use layer2_core::sandbox::store::AgentProvenanceStore;
 use layer2_core::sandbox::{AgentCreationProvenance, AgentRuntimeConnection, AgentRuntimeError};
 

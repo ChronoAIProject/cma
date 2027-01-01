@@ -3,9 +3,8 @@ use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use super::{error, routing, BindingRouteError, ResponsesV2State};
 use crate::AuthenticatedResourceCaller;
 use axum::response::Response;
-use layer2_core::sandbox::agent_io::{
-    AgentCommand, AgentContent, CommandLedgerError, CommandSubmission,
-};
+use cma_conversation_service::agent_command_service::CommandSubmission;
+use layer2_core::sandbox::agent_io::{AgentCommand, AgentContent, CommandLedgerError};
 
 impl ResponsesV2State {
     pub(super) async fn apply_sender_context(

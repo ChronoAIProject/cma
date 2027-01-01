@@ -3,7 +3,8 @@ use super::ledger_hold_tests::{scoped_receiver, ReceiverEffect};
 use super::*;
 use crate::sandbox::agent_worker::ScheduleOutcome;
 use crate::store::agent_log_segments::startup_failure::tests::configure_funding;
-use layer2_core::sandbox::agent_io::{AgentCommandStore, AgentResponseStatus};
+use cma_core_store::agent_command_store::AgentCommandStore;
+use layer2_core::sandbox::agent_io::AgentResponseStatus;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use mongodb::bson::{doc, Document};
 
