@@ -16,6 +16,10 @@ pub mod binding_diagnostics;
 #[path = "../tests/support/allocation_probe.rs"]
 mod allocation_probe;
 
+pub mod codex {
+    pub mod connections;
+    pub mod deliverable_output;
+}
 pub mod conversation;
 pub mod conversation_channel;
 pub mod conversation_output;
@@ -34,6 +38,8 @@ pub mod conversation_observation;
 pub mod create_allocation;
 pub mod error;
 pub mod file_read_diagnostics;
+pub mod file_receiver_retry;
+pub mod file_receiver_retry_rules;
 pub mod home_finality;
 pub mod home_snapshot_job;
 pub mod ingress_budget;
@@ -51,6 +57,8 @@ pub mod runtime_retirement;
 mod runtime_startup;
 pub mod runtime_startup_policy;
 pub mod sandbox_metrics;
+pub mod tool_diff;
+pub mod workspace_prepare_observation;
 pub mod workspace_removal;
 
 /// Frames carried by the authenticated desktop WebSocket.

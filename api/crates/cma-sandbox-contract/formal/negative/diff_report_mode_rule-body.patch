@@ -1,0 +1,7 @@
+--- a/src/tool_diff.rs
++++ b/src/tool_diff.rs
+@@ -208,3 +208,3 @@
+         if !files[index].1.exact {
+-            return DiffReportMode::Incomplete;
++            return DiffReportMode::Exact;
+         }
