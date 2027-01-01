@@ -323,6 +323,7 @@ pub mod retained_json;
 pub mod acp_context_refresh;
 
 pub mod deployment_bridge;
+pub mod deployment_adoption_policy;
 pub mod deployment_request_binding;
 pub mod home_mount_bridge;
 pub use deployment_bridge::HostedDeployment;

@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::deployment::{self, DeploymentRef, DeploymentSpecRef};
+use super::deployment_adoption_policy::adopted_image_matches;
 #[cfg(test)]
 use crate::provider::ProviderImage;
 use crate::provider::ProviderSandboxRequest;
@@ -64,11 +65,7 @@ impl HostedDeployment {
             retained.image.uri.clone_from(image);
         }
         let request = retained.render_runtime(&adoption.spec, generation)?;
-        if adoption
-            .expected_image
-            .as_ref()
-            .is_some_and(|image| image != &request.image.uri)
-        {
+        if !adopted_image_matches(adoption.expected_image.as_deref(), &request.image.uri) {
             return Err(AdapterError::Rejected(
                 "persisted runtime image conflicts with its specification".into(),
             ));

@@ -479,4 +479,4 @@ use cma_sandbox_contract::{error::{AdapterError, Result}, inventory_cursor::{sel
 
 pub mod home_port_rules;
 
-pub use hosted::{deployment_bridge, deployment_request_binding, home_mount_bridge, HostedDeployment};
+pub use hosted::{deployment_adoption_policy, deployment_bridge, deployment_request_binding, home_mount_bridge, HostedDeployment};

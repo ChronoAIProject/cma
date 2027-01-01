@@ -1,0 +1,9 @@
+--- a/src/hosted/deployment_adoption_policy_spec.rs
++++ b/src/hosted/deployment_adoption_policy_spec.rs
+@@ -2,5 +2,5 @@
+ 
+ pub open spec fn adopted_image_matches_rule(expected: Option<&str>, rendered: &str, result: bool) -> bool {
+-    result <==> (expected.is_none() || expected.unwrap()@ == rendered@)
++    result ==> (expected.is_none() || expected.unwrap()@ == rendered@)
+ }
+ 

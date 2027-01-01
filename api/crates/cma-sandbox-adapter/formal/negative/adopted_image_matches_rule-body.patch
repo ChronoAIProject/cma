@@ -1,0 +1,9 @@
+--- a/src/hosted/deployment_adoption_policy.rs
++++ b/src/hosted/deployment_adoption_policy.rs
+@@ -10,5 +10,5 @@
+ pub fn adopted_image_matches(expected: Option<&str>, rendered: &str) -> bool {
+     match expected {
+-        Some(uri) => uri == rendered,
++        Some(_) => true,
+         None => true,
+     }
