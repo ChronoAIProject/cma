@@ -1,0 +1,5 @@
+--- a/src/billing_config_decision.rs
++++ b/src/billing_config_decision.rs
+@@ -60,1 +60,1 @@
+-    https_endpoint_valid(parts) && usage_api_path_valid(path)
++    https_endpoint_valid(parts)
