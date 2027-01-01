@@ -723,6 +723,9 @@ mod operation_readback;
 #[path = "boundary/outbox_effect_match.rs"]
 mod outbox_effect_match;
 
+#[path = "boundary/outbox_claim_storage.rs"]
+mod outbox_claim_storage;
+
 #[path = "boundary/outbox_debt_storage.rs"]
 mod outbox_debt_storage;
 

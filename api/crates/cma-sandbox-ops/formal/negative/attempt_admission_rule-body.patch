@@ -1,0 +1,11 @@
+--- a/src/outbox_attempt_rules.rs
++++ b/src/outbox_attempt_rules.rs
+@@ -55,7 +55,7 @@
+     own_refusal: bool,
+     attempts: i64,
+ ) -> AttemptAdmission {
+-    if refused && !(dead_letter && own_refusal) {
++    if refused && !dead_letter {
+         AttemptAdmission::RefusedDebt
+     } else if attempts == i64::MAX && !dead_letter {
+         AttemptAdmission::Exhausted

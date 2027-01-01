@@ -1,0 +1,11 @@
+--- a/src/outbox_attempt_rules_spec.rs
++++ b/src/outbox_attempt_rules_spec.rs
+@@ -8,7 +8,7 @@
+ }
+ 
+ pub open spec fn next_debt_revision_rule(last: Option<i64>, result: Option<i64>) -> bool {
+-    result == match last {
++    last is Some ==> result == match last {
+         None => Some(1i64),
+         Some(last) => if last == i64::MAX { None } else { Some((last + 1) as i64) },
+     }

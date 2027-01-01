@@ -1,0 +1,11 @@
+--- a/src/outbox_attempt_rules_spec.rs
++++ b/src/outbox_attempt_rules_spec.rs
+@@ -15,7 +15,7 @@
+ }
+ 
+ pub open spec fn claim_refusal_rule(discovered: Option<AttemptError>, claimed: Option<AttemptError>, result: Option<AttemptError>) -> bool {
+-    result == if discovered is Some { discovered } else { claimed }
++    discovered is None ==> result == if discovered is Some { discovered } else { claimed }
+ }
+ 
+ pub open spec fn attempt_admission_rule(refused: bool, dead_letter: bool, own_refusal: bool, attempts: i64, result: AttemptAdmission) -> bool {

@@ -6976,6 +6976,40 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Decide who may take over a claim, under which revision, and how an attempt on a debt ends."
+items = [
+    "outbox_attempt_rules",
+    "outbox_attempt_rules::holder_to_ask",
+    "outbox_attempt_rules::next_debt_revision",
+    "outbox_attempt_rules::claim_refusal",
+    "outbox_attempt_rules::AttemptAdmission",
+    "outbox_attempt_rules::AttemptAdmission::Admitted",
+    "outbox_attempt_rules::AttemptAdmission::RefusedDebt",
+    "outbox_attempt_rules::AttemptAdmission::Exhausted",
+    "outbox_attempt_rules::attempt_admission",
+    "outbox_attempt_rules::AttemptReport",
+    "outbox_attempt_rules::AttemptReport::Settled",
+    "outbox_attempt_rules::AttemptReport::HomeSettled",
+    "outbox_attempt_rules::AttemptReport::Readmitted",
+    "outbox_attempt_rules::AttemptReport::Held",
+    "outbox_attempt_rules::AttemptReport::Held::reauthorization",
+    "outbox_attempt_rules::AttemptReport::Repeated",
+    "outbox_attempt_rules::AttemptReport::Repeated::next_at_ms",
+    "outbox_attempt_rules::AttemptReport::DeadLetter",
+    "outbox_attempt_rules::AttemptEnd",
+    "outbox_attempt_rules::AttemptEnd::Settled",
+    "outbox_attempt_rules::AttemptEnd::Pending",
+    "outbox_attempt_rules::AttemptEnd::DeadLetter",
+    "outbox_attempt_rules::AttemptEnd::Exhausted",
+    "outbox_attempt_rules::AttemptEnd::NeedsEvidence",
+    "outbox_attempt_rules::AttemptEnd::HoldReason",
+    "outbox_attempt_rules::AttemptEnd::RetryTime",
+    "outbox_attempt_rules::attempt_end",
+    "outbox_attempt_rules::attempt_step",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Decide which page of due rows is read, and when a row may be claimed and tried again."
 items = [
     "outbox_claim_rules",

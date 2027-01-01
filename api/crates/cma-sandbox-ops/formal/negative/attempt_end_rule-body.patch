@@ -1,0 +1,11 @@
+--- a/src/outbox_attempt_rules.rs
++++ b/src/outbox_attempt_rules.rs
+@@ -105,7 +105,7 @@
+     now_ms: i64,
+ ) -> AttemptEnd {
+     match report {
+-        AttemptReport::Settled if needs_evidence => AttemptEnd::NeedsEvidence,
++        AttemptReport::Settled if needs_evidence && attempts > 0 => AttemptEnd::NeedsEvidence,
+         AttemptReport::Settled | AttemptReport::HomeSettled => AttemptEnd::Settled,
+         AttemptReport::Readmitted => AttemptEnd::Pending,
+         AttemptReport::Held { reauthorization } => {

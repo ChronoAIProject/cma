@@ -1,0 +1,11 @@
+--- a/src/outbox_attempt_rules_spec.rs
++++ b/src/outbox_attempt_rules_spec.rs
+@@ -44,7 +44,7 @@
+ }
+ 
+ pub open spec fn attempt_step_rule(attempts: i64, result: i64) -> bool {
+-    result as int == if attempts < i64::MAX { 1int } else { 0int }
++    attempts < i64::MAX ==> result as int == if attempts < i64::MAX { 1int } else { 0int }
+ }
+ 
+ }

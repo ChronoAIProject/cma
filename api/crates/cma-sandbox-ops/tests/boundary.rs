@@ -3005,6 +3005,9 @@ mod outbox_debt_evidence;
 #[path = "../../cma-core-store/tests/boundary/scripted_server.rs"]
 mod scripted_server;
 
+#[path = "boundary/outbox_debt_claim.rs"]
+mod outbox_debt_claim;
+
 #[path = "boundary/outbox_claim.rs"]
 mod outbox_claim;
 

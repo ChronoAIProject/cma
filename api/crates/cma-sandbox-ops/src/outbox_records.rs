@@ -14,6 +14,7 @@ use crate::outbox_shared_values::{
     UnbindTarget,
 };
 
+pub mod admission;
 pub mod fields;
 pub mod home_state;
 pub mod identity;

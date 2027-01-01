@@ -3,8 +3,6 @@
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
-use cma_sandbox_ops::outbox_debt_evidence_rules::debt_effect;
-use cma_sandbox_ops::outbox_stored_fields_rules::{stored_due_floor, StoredDue};
 use cma_service_migrations::{
     atomic_lifecycle::OUTBOX_DEBTS,
     warm_pool_v2::{POOL_CLAIM_LEASES, WARM_POOL_TARGETS_V2},
@@ -47,141 +45,9 @@ const GUARD: OutboxStatus = OutboxStatus::GuardPending;
 const PENDING: OutboxStatus = OutboxStatus::Pending;
 const SETTLED: OutboxStatus = OutboxStatus::Settled;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct DebtCandidate {
-    pub debt_key: String,
-    pub sandbox_id: String,
-    pub kind: CompensationDebtKind,
-    pub mint_quiescence_anchor_ms: Option<i64>,
-    pub credential_issuance_authority: Option<SealedCredentialAuthority>,
-    pub next_attempt_at_ms: i64,
-    pub origin_fence: Option<u64>,
-    pub shard_id: u16,
-    pub attempts: u64,
-    pub claim_revision: Option<u64>,
-    pub owner_id: SubjectId,
-    pub origin: Option<Origin>,
-    pub payload: DebtPayload,
-    pub reauthorization_parked: bool,
-    pub reauthorization_admission: Option<RetirementAuthorityVersion>,
-    pub sealed_grant: Option<RetirementAuthorityVersion>,
-    stored_origin_fence: Option<Bson>,
-    stored_claim: Option<Bson>,
-    stored_claim_revision: Option<Bson>,
-    stored_effect: Document,
-}
-
-impl DebtCandidate {
-    /// Historical rows lack an admitted operation. Dispatch those through
-    /// their preserved provider evidence.
-    // formal: blocked — Derive the effect key from exactly the values that outbox_debt_evidence_rules::debt_effect names. | cma_types::DeterministicKeyTree | The rule is proved in cma-sandbox-ops, the key builder is outside that proof. | store::outbox_debts::effect_key_tests::only_a_recorded_origin_with_a_readable_payload_names_an_effect
-    pub fn effect_key(&self, action: &str, target: &str) -> Option<DerivedOpKey> {
-        let effect = debt_effect(
-            self.origin.as_ref(),
-            self.payload.is_readable(),
-            self.kind,
-            action,
-            target,
-        )?;
-        Some(effect.origin.key_tree().compensation_effect_key(
-            effect.kind,
-            effect.action,
-            effect.target,
-        ))
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ClaimToken {
-    pub debt_key: String,
-    pub member: String,
-    pub revision: u64,
-    pub expires_at_ms: i64,
-    invalid: Option<AttemptError>,
-    settlement_blocked: bool,
-    home: Option<Box<worker::ClaimedHome>>,
-    stored_effect: Document,
-}
-
-impl ClaimToken {
-    /// The refusal of the exact claimed row or its discovery candidate. It
-    /// decides before any effect, since discovery may predate the claim.
-    // formal: no decision — Return the recorded refusal of the claimed row.
-    pub(crate) fn invalid(&self) -> Option<AttemptError> {
-        self.invalid
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ClaimOutcome {
-    Claimed(ClaimToken),
-    Isolated(AttemptError),
-    Superseded,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum AttemptResult {
-    /// Record a qualified owner authority and release the claim unsent.
-    Readmit {
-        admission: RetirementAuthorityVersion,
-    },
-    Settled {
-        evidence_id: String,
-    },
-    SettledWithLateMintWatch {
-        evidence_id: String,
-        watch: LateMintWatchHandoff,
-    },
-    ReservationSettled {
-        finality: Box<HomeReservationFinality>,
-    },
-    HomeGroupSettled {
-        finality: Vec<HomeReleaseFinality>,
-    },
-    Retry {
-        next_attempt_at_ms: i64,
-        error: AttemptError,
-    },
-    DeferMintQuiescence {
-        next_attempt_at_ms: i64,
-        anchor_ms: Option<i64>,
-    },
-    DeadLetter {
-        error: AttemptError,
-    },
-    Hold {
-        error: AttemptError,
-    },
-}
-
-impl AttemptResult {
-    // formal: no decision — Project the original attempt variant and return exactly the selected due time and payload.
-    pub(crate) fn clamp_retry_due(self, min_due_ms: i64) -> Self {
-        let attempt = match self {
-            Self::Retry {
-                next_attempt_at_ms,
-                error,
-            } => StoredDue::Retry(next_attempt_at_ms, error),
-            Self::DeferMintQuiescence {
-                next_attempt_at_ms,
-                anchor_ms,
-            } => StoredDue::Defer(next_attempt_at_ms, anchor_ms),
-            other => StoredDue::Unchanged(other),
-        };
-        match stored_due_floor(attempt, min_due_ms) {
-            StoredDue::Retry(next_attempt_at_ms, error) => Self::Retry {
-                next_attempt_at_ms,
-                error,
-            },
-            StoredDue::Defer(next_attempt_at_ms, anchor_ms) => Self::DeferMintQuiescence {
-                next_attempt_at_ms,
-                anchor_ms,
-            },
-            StoredDue::Unchanged(other) => other,
-        }
-    }
-}
-
+pub(crate) use cma_sandbox_ops::outbox_debt_claim::{
+    AttemptResult, ClaimOutcome, ClaimToken, DebtCandidate,
+};
 pub(crate) use cma_sandbox_ops::outbox_rules::AttemptError;
 
 pub(crate) use cma_sandbox_ops::outbox_metrics::OutboxInventory;
@@ -255,6 +121,27 @@ impl OutboxDebtStore {
             .get_datetime("localTime")
             .map(|time| time.timestamp_millis())
             .map_err(|_| WriterError::Invalid("server time"))
+    }
+}
+
+impl OutboxDebtStore {
+    /// The debt owner's Sandbox, whose current service scope the owner token
+    /// source observes. Its latest scope never replaces the sealed baseline.
+    // formal: no decision — Keep the exact owner and Sandbox Mongo lookup and original decoder.
+    pub(crate) async fn owner_sandbox(
+        &self,
+        debt: &DebtCandidate,
+    ) -> Result<Option<layer2_core::sandbox::Sandbox>, WriterError> {
+        let row = self
+            .rows
+            .client()
+            .database(&self.rows.namespace().db)
+            .collection::<Document>("sandboxes")
+            .find_one(doc! {"_id": &debt.sandbox_id, "owner": debt.owner_id.as_str()})
+            .await?;
+        row.map(|row| crate::store::sandboxes::read_sandbox(&row))
+            .transpose()
+            .map_err(|_| WriterError::Invalid("credential debt owner sandbox"))
     }
 }
 
@@ -338,10 +225,6 @@ mod authority;
 #[path = "outbox_debts/claim_metadata_tests.rs"]
 mod claim_metadata;
 mod dispatched_home;
-#[cfg(test)]
-#[path = "outbox_debts/effect_key_tests.rs"]
-mod effect_key_tests;
-use layer2_core::sandbox::RetirementAuthorityVersion;
 #[path = "outbox_debts/pool_claim_diagnostic_port.rs"]
 mod pool_claim_diagnostic;
 mod pool_claim_guard;
@@ -349,8 +232,6 @@ mod pool_claim_guard;
 mod prepared_home;
 #[path = "outbox_debts/quota_port.rs"]
 mod quota;
-#[path = "outbox_debts/reauthorization_port.rs"]
-mod reauthorization;
 use row_state::{GuardResolution, RetireLink};
 mod settlement;
 #[path = "outbox_debts/stored_identity_port.rs"]

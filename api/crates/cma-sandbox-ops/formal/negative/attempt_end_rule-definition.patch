@@ -1,0 +1,11 @@
+--- a/src/outbox_attempt_rules_spec.rs
++++ b/src/outbox_attempt_rules_spec.rs
+@@ -27,7 +27,7 @@
+ }
+ 
+ pub open spec fn attempt_end_rule(report: AttemptReport, needs_evidence: bool, revision: i64, attempts: i64, now_ms: i64, result: AttemptEnd) -> bool {
+-    result == match report {
++    !(report is Settled) ==> result == match report {
+         AttemptReport::Settled => if needs_evidence { AttemptEnd::NeedsEvidence } else { AttemptEnd::Settled },
+         AttemptReport::HomeSettled => AttemptEnd::Settled,
+         AttemptReport::Readmitted => AttemptEnd::Pending,

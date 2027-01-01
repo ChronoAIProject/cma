@@ -31,6 +31,7 @@ pub mod legacy_sandbox;
 pub mod message_feedback;
 pub mod operation_claims;
 pub mod outbox_authority_storage;
+pub mod outbox_claim_storage;
 pub mod outbox_debt_state;
 pub mod outbox_debt_storage;
 pub mod outbox_debt_transaction;

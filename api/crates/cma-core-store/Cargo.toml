@@ -253,6 +253,44 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Read, claim and count the pending debts under their stored conditions."
+items = [
+    "outbox_claim_storage",
+    "outbox_claim_storage::ReadDebt",
+    "outbox_claim_storage::ReadDebt::debt_key",
+    "outbox_claim_storage::ReadDebt::sandbox_id",
+    "outbox_claim_storage::ReadDebt::owner_id",
+    "outbox_claim_storage::ReadDebt::shard_id",
+    "outbox_claim_storage::ReadDebt::kind",
+    "outbox_claim_storage::ReadDebt::attempts",
+    "outbox_claim_storage::ReadDebt::next_attempt_at_ms",
+    "outbox_claim_storage::ReadDebt::stored_fence",
+    "outbox_claim_storage::ReadDebt::stored_claim",
+    "outbox_claim_storage::ReadDebt::stored_claim_revision",
+    "outbox_claim_storage::ReadDebt::stored_effect",
+    "outbox_claim_storage::ReadDebt::effect_fields",
+    "outbox_claim_storage::ClaimTime",
+    "outbox_claim_storage::ClaimTime::expires_at_ms",
+    "outbox_claim_storage::ClaimTime::ended_holder",
+    "outbox_claim_storage::DebtClaim",
+    "outbox_claim_storage::DebtClaim::member",
+    "outbox_claim_storage::DebtClaim::revision",
+    "outbox_claim_storage::DebtClaim::invalid_metadata",
+    "outbox_claim_storage::ClaimRows",
+    "outbox_claim_storage::ClaimRows::debts",
+    "outbox_claim_storage::ClaimRows::members",
+    "outbox_claim_storage::ClaimRows::ended",
+    "outbox_claim_storage::shard_scope",
+    "outbox_claim_storage::debt_inventory",
+    "outbox_claim_storage::ClaimRows::ended_holders",
+    "outbox_claim_storage::ClaimRows::ended_holder",
+    "outbox_claim_storage::ClaimRows::due",
+    "outbox_claim_storage::ClaimRows::isolate",
+    "outbox_claim_storage::ClaimRows::claim",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Read, claim and end the late mint watch of a settled debt under its stored conditions."
 items = [
     "outbox_watch_storage",

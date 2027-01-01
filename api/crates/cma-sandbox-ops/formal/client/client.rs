@@ -1059,6 +1059,9 @@ mod outbox_record_client;
 #[path = "outbox_debt_evidence_client.rs"]
 mod outbox_debt_evidence_client;
 
+#[path = "outbox_attempt_client.rs"]
+mod outbox_attempt_client;
+
 #[path = "outbox_claim_client.rs"]
 mod outbox_claim_client;
 

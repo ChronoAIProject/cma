@@ -19,8 +19,7 @@ pub(crate) use cma_sandbox_ops::outbox_candidate::CREDENTIAL_ISSUANCE_AUTHORITY;
 pub(crate) use cma_core_store::outbox_debt_storage::RetireDebtPlanContext as RetireDebtContext;
 
 pub(crate) use cma_core_store::outbox_debt_storage::SealedCredentialIssuance;
-pub(crate) type SealedCredentialAuthority =
-    cma_core_store::outbox_debt_storage::SealedCredentialAuthority<RetirementAuthorityVersion>;
+pub(crate) use cma_sandbox_ops::outbox_debt_claim::SealedCredentialAuthority;
 pub(crate) type SealedCredentialTargetAuthority =
     cma_core_store::outbox_debt_storage::SealedCredentialTargetAuthority<
         RetirementAuthorityVersion,

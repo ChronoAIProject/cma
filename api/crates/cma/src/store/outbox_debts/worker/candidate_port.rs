@@ -1,12 +1,13 @@
 //! Bind the original BSON debt row and decoders to Sandbox Ops.
 
 use super::*;
-use crate::store::outbox_debts::reauthorization::{decode_admission, sealed_grant};
 use cma_sandbox_ops::{
     outbox_candidate::{read_candidate, StoredCandidatePort},
     outbox_candidate_rules::CandidateLastError,
     outbox_claim_metadata::ClaimMetadata,
+    outbox_records::admission::{decode_admission, sealed_grant},
 };
+use layer2_core::sandbox::RetirementAuthorityVersion;
 
 // formal: no decision — Bind the original BSON source and convert the decoded fields to the worker's candidate type.
 pub(super) fn candidate(row: &Document) -> Result<DebtCandidate, WriterError> {

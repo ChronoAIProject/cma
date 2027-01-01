@@ -1,0 +1,11 @@
+--- a/src/outbox_attempt_rules_spec.rs
++++ b/src/outbox_attempt_rules_spec.rs
+@@ -21,7 +21,7 @@
+ pub open spec fn attempt_admission_rule(refused: bool, dead_letter: bool, own_refusal: bool, attempts: i64, result: AttemptAdmission) -> bool {
+     match result {
+         AttemptAdmission::RefusedDebt => refused && !(dead_letter && own_refusal),
+-        AttemptAdmission::Exhausted => (refused ==> dead_letter && own_refusal) && attempts == i64::MAX && !dead_letter,
++        AttemptAdmission::Exhausted => true,
+         AttemptAdmission::Admitted => (refused ==> dead_letter && own_refusal) && (attempts == i64::MAX ==> dead_letter),
+     }
+ }

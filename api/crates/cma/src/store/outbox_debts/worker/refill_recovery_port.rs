@@ -1,12 +1,14 @@
 //! Bind abandoned refill recovery to the existing outbox and membership stores.
 
 use crate::store::outbox_debts::DebtOriginExt as _;
-use super::{bucket_filter, candidate::candidate};
+use super::candidate::candidate;
 use crate::store::{
     agent_ownership::MongoAgentOwnership,
     outbox_debts::{DebtPayload, Origin, OutboxDebtStore, WriterError, GUARD},
 };
+use cma_core_store::outbox_claim_storage::shard_scope;
 use cma_sandbox_ops::{
+    outbox_debt_claim::known_shards,
     outbox_refill_recovery::{recover_refills, RefillCandidate, RefillRecoveryPort},
     outbox_refill_rules::RefillPayload,
 };
@@ -55,7 +57,8 @@ impl RefillRecoveryPort for RefillStore<'_> {
 
     // formal: no decision — Bind the original scoped query to MongoDB.
     fn filter(&self, buckets: &[u16], local_member: &str) -> Result<Document, WriterError> {
-        let mut filter = bucket_filter(buckets)?;
+        known_shards(buckets)?;
+        let mut filter = shard_scope(buckets);
         filter.extend(doc! {
             "status": GUARD.as_str(),
             "kind": CompensationDebtKind::PoolClaimCleanup.as_str(),

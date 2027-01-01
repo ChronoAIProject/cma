@@ -68,7 +68,7 @@ fn external_settlement_is_valid(row: &Document) -> Result<bool, WriterError> {
                 let key = row.get_str("debt_key").ok()?;
                 Some(HomeFinality {
                     evidence: &proof.first()?.evidence_id,
-                    valid: super::worker::valid_home_group_finality(key, &targets, proof),
+                    valid: super::home_state::valid_home_group_finality(key, &targets, proof),
                 })
             });
             Ok(external_settlement(
