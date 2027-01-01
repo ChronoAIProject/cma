@@ -61,7 +61,7 @@ async fn early_create_replays_parent_readiness_timeout() {
 }
 
 async fn parent_readiness_timeout_replay(early: bool) {
-    use crate::agent_lifecycle::progress::parent_wait_fixture::*;
+    use crate::agent_lifecycle::parent_wait_fixture::*;
     use axum::http::StatusCode;
     use layer2_core::sandbox::FixedSandboxCredentialPrerequisite::Ready;
 
@@ -195,8 +195,7 @@ async fn assert_timeout_receipt(
     let error_body = std::str::from_utf8(expected).unwrap();
     assert!(error_body.contains(&format!("setup operation ID {id}")));
     for _ in 0..2 {
-        let (status, body) =
-            crate::agent_lifecycle::progress::parent_wait_fixture::submit(app).await;
+        let (status, body) = crate::agent_lifecycle::parent_wait_fixture::submit(app).await;
         assert_eq!(status, axum::http::StatusCode::CONFLICT);
         assert_eq!(body.as_ref(), expected.as_slice());
     }
@@ -206,8 +205,7 @@ async fn assert_timeout_receipt(
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn contextual_facade_restarts_one_agent_without_new_parents_and_rechecks_authority() {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
-    let (client, mut samples) =
-        crate::agent_lifecycle::progress::parent_wait_fixture::client(&uri).await;
+    let (client, mut samples) = crate::agent_lifecycle::parent_wait_fixture::client(&uri).await;
     let db = client.database(&format!(
         "cma_workspace_lifecycle_test_{}",
         uuid::Uuid::new_v4().simple()

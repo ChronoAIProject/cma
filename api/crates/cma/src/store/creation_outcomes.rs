@@ -3,14 +3,15 @@
 use std::time::Duration;
 
 use axum::http::StatusCode;
+use cma_sandbox_ops::lifecycle_receipt_rules::{lifecycle_receipt_fields, lifecycle_stored_status};
 use layer1_public::rest::creation_outcomes::{
     self as contract, Backend, Begin, Identity, LookupRequest, Operation, Outcome, RefusalCode,
     ValidationRefusal,
 };
-use layer1_public::rest::AgentLifecycleCreateRequest;
+use layer1_public::rest::{AgentLifecycleCreateRequest, AgentLifecycleFailure};
 use layer2_core::{sandbox::store::CreationFence, StoreError, SubjectId};
 use mongodb::{
-    bson::{doc, Bson, DateTime, Document},
+    bson::{doc, spec::BinarySubtype, Binary, Bson, DateTime, Document},
     options::ReturnDocument,
     ClientSession, Collection, Database,
 };
@@ -31,7 +32,72 @@ pub(super) use publication::{
     refuse_with_operation, write_claimed_outcome,
 };
 
-pub(super) use crate::agent_lifecycle::TerminalReceipt;
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub(crate) struct TerminalReceipt {
+    status: i32,
+    body: Binary,
+}
+
+impl TerminalReceipt {
+    // formal: blocked — Encode the original JSON fields and BSON Binary after qualifying the receipt. | Serde JSON and BSON | lifecycle_receipt_fields | lifecycle_readiness::lifecycle_receipt_preserves_original_http_edges
+    pub(crate) fn from_outcome(
+        id: &str,
+        agent_id: Option<&str>,
+        error: Option<&str>,
+        failure: Option<&AgentLifecycleFailure>,
+        status_override: Option<StatusCode>,
+    ) -> Result<Self, StoreError> {
+        #[derive(Serialize)]
+        struct Body<'a> {
+            id: &'a str,
+            status: &'static str,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            agent_id: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            error: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            failure: Option<&'a AgentLifecycleFailure>,
+        }
+        let (state, status) = lifecycle_receipt_fields(
+            matches!(
+                failure,
+                Some(AgentLifecycleFailure::SandboxLimitReached { .. })
+            ),
+            error,
+            agent_id,
+            status_override.map(|code| code.as_u16()),
+        )
+        .ok_or_else(|| StoreError::Malformed("creation outcome is incomplete".into()))?;
+        let bytes = serde_json::to_vec(&Body {
+            id,
+            status: state,
+            agent_id,
+            error,
+            failure,
+        })
+        .map_err(|error| StoreError::Malformed(error.to_string()))?;
+        Ok(Self {
+            status: i32::from(status),
+            body: Binary {
+                subtype: BinarySubtype::Generic,
+                bytes,
+            },
+        })
+    }
+
+    // formal: core — Decode the original numeric status before returning the unchanged bytes. | lifecycle_receipt_rules::lifecycle_stored_status
+    pub(crate) fn into_parts(self) -> Result<(u16, Vec<u8>), StoreError> {
+        let status = lifecycle_stored_status(self.status)
+            .ok_or_else(|| StoreError::Malformed("invalid terminal creation HTTP status".into()))?;
+        Ok((status, self.body.bytes))
+    }
+
+    // formal: blocked — Serialize the unchanged internal BSON shape. | BSON | lifecycle_readiness::lifecycle_receipt_preserves_original_http_edges
+    pub(crate) fn into_bson(self) -> Result<Bson, StoreError> {
+        mongodb::bson::serialize_to_bson(&self)
+            .map_err(|error| StoreError::Malformed(error.to_string()))
+    }
+}
 
 pub(super) const COLLECTION: &str = "sandbox_creation_proofs";
 const VERSION: i64 = schema::DOCUMENT_SCHEMA_VERSION;

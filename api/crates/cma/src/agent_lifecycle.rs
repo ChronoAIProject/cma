@@ -11,6 +11,21 @@ pub(crate) use submission::payload_digest;
 pub(crate) use submission::{read_operation, replay_case, test_post, ReplayCase};
 
 use async_trait::async_trait;
+use cma_sandbox_ops::agent_lifecycle_readiness as readiness;
+use cma_sandbox_ops::lifecycle_cancel_driver::{cancel_unallocated, LifecycleCancelError};
+pub(crate) use cma_sandbox_ops::lifecycle_diagnostic::preparation_diagnostic;
+use cma_sandbox_ops::lifecycle_operation_driver::{
+    observe_preparation_failure, resolve_callback_url,
+};
+use cma_sandbox_ops::lifecycle_parent_wait::{wait_for_parent_workspace, ParentReadinessPort};
+use cma_sandbox_ops::lifecycle_receipt_rules::lifecycle_preparation_lookup;
+#[cfg(test)]
+use layer2_core::sandbox::{AgentLogEntry, AgentLogKind};
+use layer2_core::StoreError;
+
+#[cfg(test)]
+#[path = "agent_lifecycle_readiness_tests.rs"]
+mod readiness_tests;
 use cma_sandbox_ops::agent_lifecycle_bootstrap as bootstrap_ops;
 use cma_sandbox_ops::lifecycle_provision_rules::{
     lifecycle_canary_profiles, lifecycle_early_bootstrap, CanaryProfiles,
@@ -51,13 +66,10 @@ pub(crate) mod guidance;
 mod profiles;
 pub(crate) use profiles::inline_profile_key;
 
-#[path = "agent_lifecycle_sandbox.rs"]
-mod existing_sandbox;
-#[path = "agent_lifecycle_progress.rs"]
-mod progress;
-pub(crate) use progress::{preparation_diagnostic, TerminalReceipt};
 #[path = "agent_lifecycle_custody.rs"]
 mod custody;
+#[path = "agent_lifecycle_sandbox.rs"]
+mod existing_sandbox;
 #[path = "agent_lifecycle_worker.rs"]
 mod worker;
 pub(crate) use cma_sandbox_ops::agent_lifecycle_tasks::{
@@ -522,5 +534,349 @@ impl InlineAgentLifecycle {
 
     pub(crate) async fn recover_lifecycle_for_test(&self, id: &str) {
         self.run_worker(id).await.unwrap();
+    }
+}
+
+// formal: no decision — Map the exact observation refusal to the existing HTTP lifecycle error.
+fn observation_error(error: readiness::ObservationError) -> AgentLifecycleProvisioningError {
+    match error {
+        readiness::ObservationError::Workspace(error) => workspace_error(error),
+        readiness::ObservationError::Sandbox(error) => sandbox_error(error),
+        readiness::ObservationError::Conflict(detail) => {
+            AgentLifecycleProvisioningError::Conflict(detail)
+        }
+    }
+}
+
+impl InlineAgentLifecycle {
+    // formal: blocked — Record the original progress with the durable lifecycle writer. | MongoDB | lifecycle_readiness::parent_wait_keeps_original_budget_and_signal_order
+    pub(super) async fn progress(
+        &self,
+        lease: &LifecycleLease,
+        phase: &str,
+        status: &str,
+        message: &str,
+    ) -> Result<(), AgentLifecycleProvisioningError> {
+        self.operations
+            .record_progress(lease, phase, status, message)
+            .await
+            .map_err(|_| AgentLifecycleProvisioningError::Unavailable)
+    }
+
+    // formal: core — Bind the original operation lease and authenticated parent observation. | lifecycle_parent_wait::wait_for_parent_workspace
+    pub(super) async fn wait_for_agent_workspace(
+        &self,
+        caller: &Caller,
+        sandbox_id: &SandboxId,
+        lease: &LifecycleLease,
+        expected_workspace: Option<&layer2_core::WorkspaceId>,
+    ) -> Result<layer2_core::WorkspaceId, AgentLifecycleProvisioningError> {
+        wait_for_parent_workspace(&ParentReadinessEffects {
+            service: self,
+            caller,
+            sandbox_id,
+            lease,
+            expected_workspace,
+        })
+        .await
+    }
+
+    // formal: blocked — Write the same two progress events together. | MongoDB | lifecycle_readiness::parent_wait_keeps_original_budget_and_signal_order
+    pub(super) async fn progress_pair(
+        &self,
+        lease: &LifecycleLease,
+        first: (&str, &str, &str),
+        second: (&str, &str, &str),
+    ) -> Result<(), AgentLifecycleProvisioningError> {
+        self.operations
+            .record_progress_many(lease, &[first, second])
+            .await
+            .map_err(|_| AgentLifecycleProvisioningError::Unavailable)
+    }
+}
+
+struct ParentReadinessEffects<'a> {
+    service: &'a InlineAgentLifecycle,
+    caller: &'a Caller,
+    sandbox_id: &'a SandboxId,
+    lease: &'a LifecycleLease,
+    expected_workspace: Option<&'a layer2_core::WorkspaceId>,
+}
+
+#[async_trait]
+impl ParentReadinessPort for ParentReadinessEffects<'_> {
+    type Error = AgentLifecycleProvisioningError;
+
+    // formal: blocked — Read the current durable claim budget and retain its original first refusal. | MongoDB and tracing | lifecycle_readiness::parent_wait_keeps_original_budget_and_signal_order
+    async fn budget(&self) -> Result<Duration, Self::Error> {
+        self.service.operations.parent_ready_budget(self.lease).await.map_err(|_| {
+            tracing::warn!(operation_id = %self.lease.id, "could not establish parent readiness budget");
+            AgentLifecycleProvisioningError::Unavailable
+        })
+    }
+
+    // formal: no decision — Borrow the original prepared-parent notification.
+    fn readiness_signal(&self) -> Option<&tokio::sync::Notify> {
+        self.service
+            .native_prepared
+            .as_ref()
+            .map(|store| store.agent_parent_ready.as_ref())
+    }
+
+    // formal: no decision — Forward the authenticated parent and expected Workspace to the existing observation service.
+    async fn observe(&self) -> Result<readiness::Observation, Self::Error> {
+        readiness::observe(
+            &self.service.sandbox,
+            &self.service.workspaces,
+            self.caller,
+            self.sandbox_id,
+            self.expected_workspace,
+        )
+        .await
+        .map_err(observation_error)
+    }
+
+    // formal: no decision — Consume exactly that observation with the original Workspace service and Caller.
+    async fn ready_workspace(
+        &self,
+        observation: readiness::Observation,
+    ) -> Result<Option<layer2_core::WorkspaceId>, Self::Error> {
+        observation
+            .ready_workspace(&self.service.workspaces, self.caller)
+            .await
+            .map_err(workspace_error)
+    }
+
+    // formal: no decision — Publish the original Sandbox-ready and key-preparation pair.
+    async fn report_sandbox_ready(&self) -> Result<(), Self::Error> {
+        self.service
+            .progress_pair(
+                self.lease,
+                ("sandbox_ready", "ready", "Agent Sandbox is ready"),
+                (
+                    "key_scope_ready",
+                    "running",
+                    "Configuring Agent key permissions",
+                ),
+            )
+            .await
+    }
+
+    // formal: no decision — Publish the original key-ready and Workspace-preparation pair.
+    async fn report_key_ready(&self) -> Result<(), Self::Error> {
+        self.service
+            .progress_pair(
+                self.lease,
+                (
+                    "key_scope_ready",
+                    "ready",
+                    "Agent key permissions are ready",
+                ),
+                ("workspace_runtime", "running", "Preparing the workspace"),
+            )
+            .await
+    }
+
+    // formal: no decision — Project the public temporary-unavailability error tag.
+    fn is_unavailable(&self, error: &Self::Error) -> bool {
+        matches!(error, AgentLifecycleProvisioningError::Unavailable)
+    }
+
+    // formal: no decision — Construct the unchanged public transient failure.
+    fn unavailable(&self) -> Self::Error {
+        AgentLifecycleProvisioningError::Unavailable
+    }
+
+    // formal: no decision — Return the original operation id in the public timeout.
+    fn readiness_timeout(&self) -> Self::Error {
+        AgentLifecycleProvisioningError::ParentReadinessTimedOut {
+            operation_id: self.lease.id.clone(),
+        }
+    }
+}
+
+#[async_trait]
+impl AgentLifecycleOperationReader for InlineAgentLifecycle {
+    // formal: blocked — Bind the authenticated owner, same operation and original fenced writer. | MongoDB | lifecycle_cancel_driver::cancel_unallocated | lifecycle_readiness::cancellation_requires_original_fence_and_readback
+    async fn cancel_unallocated(
+        &self,
+        caller: &Caller,
+        operation_id: &str,
+    ) -> Result<AgentLifecycleOperationView, AgentLifecycleOperationReadError> {
+        let operations = &self.operations;
+        let owner = &caller.subject;
+        let grants = (
+            caller.authorization.allows(Capability::UseOwnSandboxes),
+            caller.authorization.allows(Capability::CreateSandbox),
+        );
+        let settled = cancel_unallocated(
+            grants,
+            || operations.read_for_owner(owner, operation_id),
+            |record| record.creation_fence.as_ref(),
+            || operations.creation_terminal_settlement_enabled(),
+            |record| async move { operations.cancel_fenced_creation(owner, &record).await },
+            |record| {
+                (
+                    &record.status,
+                    record.sandbox_id.as_deref(),
+                    record.agent_id.as_deref(),
+                )
+            },
+        )
+        .await
+        .map_err(cancellation_error)?;
+        Ok(settled.view())
+    }
+
+    // formal: blocked — Read the original owner-scoped row and retain callback-before-diagnostic order. | MongoDB, URL formatting and Agent service | lifecycle_preparation_lookup, resolve_callback_url, observe_preparation_failure | lifecycle_readiness::lifecycle_receipt_preserves_original_http_edges
+    async fn read(
+        &self,
+        caller: &Caller,
+        operation_id: &str,
+    ) -> Result<AgentLifecycleOperationView, AgentLifecycleOperationReadError> {
+        let record = self
+            .operations
+            .read_for_owner(&caller.subject, operation_id)
+            .await
+            .map_err(|_| AgentLifecycleOperationReadError::Unavailable)?
+            .ok_or(AgentLifecycleOperationReadError::NotFound)?;
+        let mut view = record.view();
+        view.callback_url = callback_url(
+            self.agent_records.as_ref(),
+            &self.agent_page_origin,
+            &record.id,
+            record.agent_id.as_deref(),
+        )
+        .await;
+        if lifecycle_preparation_lookup(
+            &record.status,
+            record.error.as_deref(),
+            &AgentLifecycleProvisioningError::Conflict(worker::PREPARATION_FAILED.into())
+                .to_string(),
+        ) {
+            view.error = observe_preparation_failure(
+                &self.agents,
+                self.native_prepared
+                    .as_deref()
+                    .map(|store| store as &dyn layer2_core::sandbox::store::AgentLogStore),
+                caller,
+                record.agent_id.as_deref(),
+                record.updated_at.timestamp_millis(),
+            )
+            .await
+            .map(|detail| AgentLifecycleProvisioningError::Conflict(detail).to_string())
+            .or(view.error);
+        }
+        Ok(view)
+    }
+}
+
+#[cfg(test)]
+#[path = "agent_lifecycle_preparation_diagnostic_tests.rs"]
+mod preparation_diagnostic_tests;
+
+/// Missing or Deleted Agents yield null; observation errors leave the link unknown.
+// formal: core — Format the resolved Agent's original link using the configured page origin. | lifecycle_operation_driver::resolve_callback_url
+pub(crate) async fn callback_url(
+    store: &dyn layer2_core::sandbox::store::AgentStore,
+    origin: &layer1_public::agent_page::AgentPageOrigin,
+    operation_id: &str,
+    agent_id: Option<&str>,
+) -> Option<Option<String>> {
+    resolve_callback_url(store, operation_id, agent_id, |id| origin.agent_url(id)).await
+}
+
+#[cfg(test)]
+pub(crate) mod parent_wait_fixture {
+    use super::*;
+    use mongodb::{
+        bson::{doc, DateTime, Document},
+        event::{command::CommandEvent, EventHandler},
+        options::ClientOptions,
+        Client, Collection,
+    };
+    use tokio::{sync::mpsc, time};
+
+    pub(crate) struct BudgetSample {
+        pub now: DateTime,
+        pub deadline: DateTime,
+    }
+
+    pub(crate) async fn client(uri: &str) -> (Client, mpsc::UnboundedReceiver<BudgetSample>) {
+        let (send, receive) = mpsc::unbounded_channel();
+        let mut options = ClientOptions::parse(uri).await.unwrap();
+        options.command_event_handler = Some(EventHandler::callback(move |event| {
+            let CommandEvent::Succeeded(event) = event else {
+                return;
+            };
+            let Ok(row) = event.reply.get_document("value") else {
+                return;
+            };
+            let (Ok(now), Ok(deadline)) = (
+                row.get_datetime("authority_now"),
+                row.get_datetime("parent_ready_deadline_at"),
+            ) else {
+                return;
+            };
+            send.send(BudgetSample {
+                now: *now,
+                deadline: *deadline,
+            })
+            .unwrap();
+        }));
+        (Client::with_options(options).unwrap(), receive)
+    }
+
+    pub(crate) async fn run_claim(
+        service: &InlineAgentLifecycle,
+        id: &str,
+        receive: &mut mpsc::UnboundedReceiver<BudgetSample>,
+        slice_seconds: u64,
+    ) -> BudgetSample {
+        let worker = service.run_worker(id);
+        tokio::pin!(worker);
+        let sample = tokio::select! {
+            result = &mut worker => panic!("worker exited before measuring parent readiness: {result:?}"),
+            sample = time::timeout(Duration::from_secs(5), receive.recv()) => sample.unwrap().unwrap(),
+        };
+        // Mongo server time does not advance with Tokio's test clock.
+        time::pause();
+        time::advance(Duration::from_secs(slice_seconds - 1)).await;
+        time::resume();
+        time::timeout(Duration::from_secs(3), worker)
+            .await
+            .expect("worker did not leave its parent wait at the claim deadline")
+            .unwrap_or_else(|error| panic!("claim with a {slice_seconds}-second slice: {error}"));
+        sample
+    }
+
+    pub(crate) async fn move_claim_clock(rows: &Collection<Document>, id: &str, elapsed: i64) {
+        let result = rows
+            .update_one(
+                doc! { "_id": id, "status": "queued" },
+                vec![doc! { "$set": {
+                    "retry_at": "$$NOW",
+                    "parent_ready_deadline_at": { "$add": ["$$NOW", 600_000_i64 - elapsed * 1000] }
+                } }],
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.matched_count, 1);
+    }
+    pub(crate) async fn submit(app: &axum::Router) -> (axum::http::StatusCode, axum::body::Bytes) {
+        use axum::{
+            body::{to_bytes, Body},
+            http::Request,
+        };
+        use tower::ServiceExt;
+        let request = Request::post("/api/v1/agents")
+            .header("Content-Type", "application/json")
+            .header("Idempotency-Key", "readiness-timeout")
+            .body(Body::from(r#"{"name":"Recorded outcome"}"#))
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+        (status, body)
     }
 }

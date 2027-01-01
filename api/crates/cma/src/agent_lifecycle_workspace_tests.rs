@@ -122,7 +122,7 @@ async fn lifecycle_callback_distinguishes_unknown_retained_deleted_and_missing_a
             error: None,
             events: vec![],
             connection: None,
-            callback_url: progress::callback_url(&store, &origin, "operation", id).await,
+            callback_url: callback_url(&store, &origin, "operation", id).await,
         };
         assert_eq!(
             serde_json::to_value(view)
