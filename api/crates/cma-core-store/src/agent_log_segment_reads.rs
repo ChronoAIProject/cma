@@ -32,7 +32,7 @@ use crate::{
 };
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::{
-    store::SandboxStoreError, Agent, AgentLogEntry, AgentLogKind, AgentTranscript,
+    store::SandboxStoreError, Agent, AgentOutputCapture, AgentLogEntry, AgentLogKind, AgentTranscript,
     AgentTranscriptPage, AgentTranscriptPageRequest, AgentUsageReading,
 };
 use mongodb::ClientSession;

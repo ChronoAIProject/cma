@@ -226,7 +226,7 @@ fn only_the_runtime_generation_may_be_missing() {
 fn an_invalid_turn_policy_is_refused_before_its_incarnation() {
     let mut agent = super::retained_decisions::agent();
     agent.conversation.turn_timeout = Some(
-        TurnTimeout::admit(
+        TurnTimeout::admit_timeout(
             TurnTimeoutBinding {
                 agent_id: agent.id.clone(),
                 creation_key: agent.creation_key.clone(),

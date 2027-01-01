@@ -1,4 +1,5 @@
 //! Scoped checkpoint domain validation; the root alone commits or aborts.
+use layer2_core::sandbox::AgentUpdateOutcomeExt as _;
 use crate::agent_log_segments::read_observation::ReadPort;
 use crate::agent_log_segments::transaction_scope::TransactionIdentity;
 use futures_util::future::BoxFuture;

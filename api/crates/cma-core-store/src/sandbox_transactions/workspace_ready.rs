@@ -3,7 +3,7 @@ use crate::sandbox_transaction_validation::rules::{
     workspace_ready_parent, workspace_ready_transition, ReadyParent, ReadyWorkspace, ReadyWrite,
 };
 use crate::CoreStore;
-use layer2_core::sandbox::{Sandbox, Workspace};
+use layer2_core::sandbox::{store::WorkspaceWorkerPolicy as _, Sandbox, Workspace};
 use mongodb::{
     bson::{doc, Document},
     ClientSession,
