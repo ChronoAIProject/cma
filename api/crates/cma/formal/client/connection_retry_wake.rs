@@ -1,17 +1,20 @@
-use maintenance_producer::wake_rule::{connection_retry_wake, elapsed_connection_retry};
+use maintenance_producer::wake_rule::{connection_retry_wake, elapsed_connection_retry, ConnectionRetryWake};
 use vstd::prelude::*;
 
 verus! {
 fn selects_the_existing_hold_end() {
-    let absent = connection_retry_wake(false, 100, 160, None);
-    let due = connection_retry_wake(true, 160, 160, None);
-    let passed = connection_retry_wake(true, 161, 160, None);
-    let later = connection_retry_wake(true, 159, 160, Some(161));
-    let same = connection_retry_wake(true, 100, 160, Some(160));
-    let earlier = connection_retry_wake(true, 100, 160, Some(159));
-    let future = connection_retry_wake(true, 100, 160, None);
-    assert(absent.is_none() && due.is_none() && passed.is_none() && later == Some(160)
-        && same.is_none() && earlier.is_none() && future == Some(160)); // checks connection_retry_wake_rule with selects_the_existing_hold_end in sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::waiting_message_retries_when_retained_connection_hold_ends
+    let absent = connection_retry_wake(false, 100, 160, 160, None);
+    let due = connection_retry_wake(true, 160, 160, 160, None);
+    let equality = connection_retry_wake(true, 159, 160, 160, Some(160));
+    let crossed = connection_retry_wake(true, 159, 161, 160, Some(170));
+    let later = connection_retry_wake(true, 100, 159, 160, Some(161));
+    let same = connection_retry_wake(true, 100, 100, 160, Some(160));
+    let earlier = connection_retry_wake(true, 100, 100, 160, Some(159));
+    let run_after_demand_ttl = connection_retry_wake(true, 100, 101, 400, None);
+    assert(absent is None && due is None && equality == ConnectionRetryWake::Request(true)
+        && crossed == ConnectionRetryWake::Request(false)
+        && later == ConnectionRetryWake::Arm(160) && same is None && earlier is None
+        && run_after_demand_ttl == ConnectionRetryWake::Arm(400)); // checks connection_retry_wake_rule with selects_the_existing_hold_end in sandbox::agent_worker_tests::sdk_conformance_tests::receiver_handoff_tests::waiting_message_retries_when_retained_connection_hold_ends
 }
 
 fn consumes_only_the_current_timer() {

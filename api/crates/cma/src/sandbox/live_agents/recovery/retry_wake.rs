@@ -7,7 +7,7 @@ use tokio::task::{Id, JoinHandle};
 use tokio::time::{sleep_until, Instant};
 
 use super::{
-    wake_rule::{connection_retry_wake, elapsed_connection_retry},
+    wake_rule::{connection_retry_wake, elapsed_connection_retry, ConnectionRetryWake},
     OnDemandAttachments,
 };
 use crate::store::MongoSandboxStore;
@@ -47,9 +47,22 @@ impl OnDemandAttachments {
         let observed_at = observed_at
             .duration_since(SystemTime::UNIX_EPOCH)
             .unwrap_or_default();
-        let Some(until) = connection_retry_wake(waiting, observed_at.as_secs(), until, armed)
-        else {
-            return;
+        let until = match connection_retry_wake(
+            waiting,
+            observed_at.as_secs(),
+            now.as_secs(),
+            until,
+            armed,
+        ) {
+            ConnectionRetryWake::None => return,
+            ConnectionRetryWake::Request(consume_same_deadline) => {
+                if consume_same_deadline {
+                    pending.remove(agent_id);
+                }
+                self.request(agent_id);
+                return;
+            }
+            ConnectionRetryWake::Arm(until) => until,
         };
         let delay = Duration::from_secs(until).saturating_sub(now);
         let Some(deadline) = monotonic_now.checked_add(delay) else {

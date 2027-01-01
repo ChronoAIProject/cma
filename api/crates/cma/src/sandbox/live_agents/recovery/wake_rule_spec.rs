@@ -1,14 +1,18 @@
 verus! {
 pub open spec fn connection_retry_wake_rule(
     waiting: bool,
-    now: u64,
+    observed_at: u64,
+    checked_at: u64,
     until: u64,
     armed: Option<u64>,
-    wake: Option<u64>,
+    wake: ConnectionRetryWake,
 ) -> bool {
-    &&& (wake is Some) <==> (waiting && until > now
+    let held_for_message = waiting && observed_at < until;
+    &&& (wake is Request) <==> (held_for_message && checked_at >= until)
+    &&& (wake is Arm) <==> (held_for_message && checked_at < until
         && (armed is Some ==> until < armed->Some_0))
-    &&& wake is Some ==> wake->Some_0 == until
+    &&& wake is Request ==> wake == ConnectionRetryWake::Request(armed == Some(until))
+    &&& wake is Arm ==> wake == ConnectionRetryWake::Arm(until)
 }
 
 pub open spec fn elapsed_connection_retry_rule(

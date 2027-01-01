@@ -3,23 +3,34 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("wake_rule_spec.rs");
 
-/// Choose the persisted end of a live hold only for a waiting message and
-/// only when the Agent has no wake that will run at or before it.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ConnectionRetryWake {
+    None,
+    Request(bool),
+    Arm(u64),
+}
+
+/// A hold that expires during the demand read needs a wake now. A future
+/// hold needs a timer only if the Agent lacks one at or before that deadline.
 #[cfg_attr(verus_keep_ghost, verus_spec(wake =>
-    ensures connection_retry_wake_rule(waiting, now, until, armed, wake)
+    ensures connection_retry_wake_rule(waiting, observed_at, checked_at, until, armed, wake)
 ))]
 pub fn connection_retry_wake(
     waiting: bool,
-    now: u64,
+    observed_at: u64,
+    checked_at: u64,
     until: u64,
     armed: Option<u64>,
-) -> Option<u64> {
-    if !waiting || now >= until {
-        return None;
+) -> ConnectionRetryWake {
+    if !waiting || observed_at >= until {
+        return ConnectionRetryWake::None;
+    }
+    if checked_at >= until {
+        return ConnectionRetryWake::Request(armed == Some(until));
     }
     match armed {
-        Some(existing) if existing <= until => None,
-        _ => Some(until),
+        Some(existing) if existing <= until => ConnectionRetryWake::None,
+        _ => ConnectionRetryWake::Arm(until),
     }
 }
 

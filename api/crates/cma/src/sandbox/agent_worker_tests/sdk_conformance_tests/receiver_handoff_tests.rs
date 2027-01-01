@@ -603,6 +603,7 @@ async fn waiting_message_retries_when_retained_connection_hold_ends() {
     use crate::agent_manager::shard_router::DispatchRouting;
     use crate::sandbox::agent_scheduler::AgentScheduler;
     use crate::sandbox::live_agents::OnDemandAttachments;
+    use futures_util::FutureExt as _;
     use layer2_core::sandbox::agent_io::AgentCommandStore;
     use mongodb::bson::{doc, Document};
     use tokio::sync::{watch, Notify};
@@ -619,7 +620,7 @@ async fn waiting_message_retries_when_retained_connection_hold_ends() {
         Arc::new(EmptyAgentSkillResolver),
         |config| {
             let mut config = config
-                .with_lazy_idle_attachments(demand)
+                .with_lazy_idle_attachments(demand.clone())
                 .with_command_wake(command_wake.clone());
             config.retry_delay = Duration::from_secs(5);
             config
@@ -645,6 +646,23 @@ async fn waiting_message_retries_when_retained_connection_hold_ends() {
     let id = &original.receipt.envelope.command_id;
     assert_eq!(original.status, AgentResponseStatus::Queued);
     assert!(original.work.dispatch.is_none());
+
+    // Use the real queued ledger row with a hold observed just before the
+    // boundary and demand read after it. Even a live demand TTL must re-wake.
+    demand.request(&ready.id);
+    assert!(wake.notified().now_or_never().is_some());
+    let crossed_until = SystemTime::UNIX_EPOCH.elapsed().unwrap().as_secs();
+    let observed_at = SystemTime::UNIX_EPOCH + Duration::from_secs(crossed_until - 1);
+    demand
+        .schedule_retained_retry(&harness.store, &ready.id, observed_at, crossed_until)
+        .await;
+    assert!(
+        wake.notified().now_or_never().is_some(),
+        "crossed hold wakes immediately"
+    );
+    assert!(wake.notified().now_or_never().is_none(), "one notification");
+    assert!(demand.is_requested(&ready.id));
+    demand.clear(&ready.id);
 
     fixture.detach(&owner);
     harness.backend.fail_next(
