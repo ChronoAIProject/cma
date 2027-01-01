@@ -1355,3 +1355,6 @@ mod home_port;
 
 #[path = "boundary/released_runtime.rs"]
 mod released_runtime;
+
+#[path = "boundary/hosted_files.rs"]
+mod hosted_files;
