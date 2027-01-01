@@ -66,6 +66,7 @@ impl MutexBackingAdmission for ReservationBundle {
     type Policy = IngressOwnershipPolicy;
     type Error = AdmissionRefusal;
 
+    // formal: no decision — Return the fixed backing allowance selected by the compiled platform.
     fn platform_bytes() -> Option<usize> {
         PLATFORM_BYTES
     }

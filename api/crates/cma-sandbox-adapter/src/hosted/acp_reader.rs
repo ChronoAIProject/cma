@@ -51,10 +51,12 @@ pub async fn activated<W: ActivationReceiver>(receiver: &mut Option<W>) -> bool 
 impl ActivationReceiver
     for cma_sandbox_contract::ingress_budget::observation::DeliveryWatchReceiver<bool>
 {
+    // formal: no decision — Forward the original watch value through the retained receiver.
     fn take_latest(&mut self) -> bool {
         cma_sandbox_contract::ingress_budget::observation::DeliveryWatchReceiver::take_latest(self)
     }
 
+    // formal: blocked — Await the original activation notification. | Tokio watch receiver | Report only a live notification and preserve the closed-owner result. | acp_evidence_tests::activation_consumes_one_latch_or_fails_on_close
     async fn changed(&mut self) -> bool {
         cma_sandbox_contract::ingress_budget::observation::DeliveryWatchReceiver::changed(self).await.is_ok()
     }
