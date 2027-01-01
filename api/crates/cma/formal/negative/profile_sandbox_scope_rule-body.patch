@@ -1,6 +1,6 @@
 --- a/src/store/account_erasure/profile_discovery_rules.rs
 +++ b/src/store/account_erasure/profile_discovery_rules.rs
-@@ -182,3 +182,3 @@
+@@ -183,3 +183,3 @@
  pub fn profile_sandbox_scope(collection: &str) -> Option<&'static str> {
 -    if collection == "sandboxes" || collection == "workspaces" || collection == "agents" {
 +    if collection == "sandboxes" || collection == "workspaces" {

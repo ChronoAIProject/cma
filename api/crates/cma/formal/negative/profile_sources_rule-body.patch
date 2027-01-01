@@ -1,6 +1,6 @@
 --- a/src/store/account_erasure/profile_discovery_rules.rs
 +++ b/src/store/account_erasure/profile_discovery_rules.rs
-@@ -255,3 +255,3 @@
+@@ -256,3 +256,3 @@
          ),
 -        ("platform_settings", None, vec!["settings.defaults"]),
 +        ("platform_settings", Some("owner"), vec!["settings.defaults"]),

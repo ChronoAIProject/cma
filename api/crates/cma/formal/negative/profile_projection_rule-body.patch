@@ -1,6 +1,6 @@
 --- a/src/store/account_erasure/profile_discovery_rules.rs
 +++ b/src/store/account_erasure/profile_discovery_rules.rs
-@@ -164,3 +164,3 @@
+@@ -165,3 +165,3 @@
                  Some("profile_id"),
 -                Some("revision"),
 +                Some("wrong_revision"),

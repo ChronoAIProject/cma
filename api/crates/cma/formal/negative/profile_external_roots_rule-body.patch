@@ -1,8 +1,7 @@
 --- a/src/store/account_erasure/profile_discovery_rules.rs
 +++ b/src/store/account_erasure/profile_discovery_rules.rs
-@@ -199,3 +199,3 @@
+@@ -200,3 +200,3 @@
          || matches!(id, Some((stored, organization)) if stored == organization)
 -        || matches!(sandbox, Some((stored, organization)) if stored == organization)
--}
 +        || false
-+}
+ }
