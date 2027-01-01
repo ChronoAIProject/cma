@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createClient, type InboxNotification } from '@cma/client';
 import { createRestWebClient } from '../api/rest';
@@ -9,12 +9,14 @@ import { parseRoute, routePath } from '../routing/routes';
 import { routeLoadingLabel, routeTitle } from '../routing/routePresentation';
 import { renderWithQueryClient } from '../test/query';
 import type { NotificationsClient } from '../data/notifications/queries';
+import { deferred } from '../data/testing/deferred.test-support';
 import { NotificationComposer } from './NotificationComposer';
 import { NotificationsPage } from './NotificationsPage';
 
 afterEach(() => {
   cleanup();
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   window.history.replaceState(null, '', '/');
 });
@@ -148,6 +150,68 @@ it('opens the typed destination and marks only the selected notification read', 
   expect(api.markRead).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Mark as read' }));
   await waitFor(() => expect(api.markRead).toHaveBeenCalledWith(notice.id, expect.any(Object)));
+});
+
+it('acknowledges an intersecting detail on shared page focus and retries a failed request', async () => {
+  let notify!: IntersectionObserverCallback;
+  const disconnect = vi.fn();
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(callback: IntersectionObserverCallback) {
+        notify = callback;
+      }
+      observe = vi.fn();
+      disconnect = disconnect;
+    },
+  );
+  const intersection = (isIntersecting: boolean) =>
+    notify([{ isIntersecting } as IntersectionObserverEntry], {} as IntersectionObserver);
+  const visibilityChanged = () =>
+    fireEvent(document, new Event('visibilitychange', { bubbles: true }));
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+  const first = deferred<void>();
+  const retry = deferred<void>();
+  const present = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(retry.promise);
+  const view = renderWithQueryClient(
+    <NotificationsPage api={client({ present })} notificationId={notice.id} active />,
+  );
+  await screen.findByRole('link', { name: 'Open Sandbox' });
+
+  await act(async () => intersection(true));
+  expect(present).not.toHaveBeenCalled();
+
+  visibility.mockReturnValue('visible');
+  hasFocus.mockReturnValue(false);
+  await act(async () => visibilityChanged());
+  expect(present).not.toHaveBeenCalled();
+
+  await act(async () => intersection(false));
+  hasFocus.mockReturnValue(true);
+  await act(async () => fireEvent.focus(window));
+  expect(present).not.toHaveBeenCalled();
+
+  hasFocus.mockReturnValue(false);
+  await act(async () => intersection(true));
+  expect(present).not.toHaveBeenCalled();
+  hasFocus.mockReturnValue(true);
+  await act(async () => fireEvent.focus(window));
+  expect(present).toHaveBeenCalledExactlyOnceWith(notice.id, expect.any(Object));
+
+  await act(async () => visibilityChanged());
+  expect(present).toHaveBeenCalledTimes(1);
+  await act(async () => first.reject(new Error('lost response')));
+  expect(present).toHaveBeenCalledTimes(1);
+  await act(async () => visibilityChanged());
+  expect(present).toHaveBeenCalledTimes(2);
+  expect(present).toHaveBeenLastCalledWith(notice.id, expect.any(Object));
+
+  await act(async () => retry.resolve(undefined));
+  await act(async () => visibilityChanged());
+  expect(present).toHaveBeenCalledTimes(2);
+  view.unmount();
+  expect(disconnect).toHaveBeenCalledOnce();
 });
 
 it('confirms the preview count and retains one request key on an uncertain send', async () => {

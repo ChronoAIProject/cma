@@ -6,6 +6,7 @@ import {
   useNotificationList,
   type NotificationsClient,
 } from '../data/notifications/queries';
+import { subscribeToPageFocus } from '../data/pageFocus';
 import { navigateAppPath } from '../routing/navigationGuard';
 import { routePath } from '../routing/routes';
 import { Alert } from '../ui/Alert';
@@ -79,13 +80,11 @@ function NotificationDetail({
       report();
     });
     observer.observe(content.current);
-    document.addEventListener('visibilitychange', report);
-    window.addEventListener('focus', report);
+    const unsubscribe = subscribeToPageFocus(report);
     return () => {
       active = false;
       observer.disconnect();
-      document.removeEventListener('visibilitychange', report);
-      window.removeEventListener('focus', report);
+      unsubscribe();
     };
   }, [value.id]);
   const target = destination(value.link);
