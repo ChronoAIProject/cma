@@ -20,7 +20,7 @@ pub mod rules;
 pub mod scan_rules;
 
 use rules::{page_rows, row_is_next, PageRows};
-use scan_rules::scan_cursor_goes_on;
+use scan_rules::{listed_page, scan_cursor_goes_on};
 
 #[async_trait]
 pub trait AgentCommandWorkerStore: AgentCommandStore {
@@ -171,4 +171,24 @@ pub fn finish_command_work_scan(
         items: checked.items,
         next: scanned.next,
     })
+}
+
+/// Check a page of command IDs that another service listed.
+// formal: core — Accept a list of command IDs with its cursor. | In-memory rows | Check the size and the cursor of the list first, then the order of its rows after the requested cursor. Also decided by agent_command_worker_store::rules::row_is_next. | agent_command_worker_store::scan_rules::listed_page
+pub fn check_command_id_scan(
+    page: &PageRequest,
+    listed: &Page<AgentCommandId>,
+) -> Result<(), CommandLedgerError> {
+    let last = listed.items.last().map(|last| last.as_str());
+    if !listed_page(page.limit, listed.items.len(), last, listed.next.as_deref()) {
+        return Err(CommandLedgerError::Corrupt);
+    }
+    let mut previous = page.cursor.as_deref();
+    for id in &listed.items {
+        if !row_is_next(false, previous, id.as_str()) {
+            return Err(CommandLedgerError::Corrupt);
+        }
+        previous = Some(id.as_str());
+    }
+    Ok(())
 }

@@ -206,13 +206,12 @@ impl InMemorySandboxStore {
         let mut items: Vec<_> = state
             .agent_commands
             .values()
+            .filter(|record| !record.status.is_terminal())
+            .filter(|record| !super::startup_commands::pending_startup(&state, record))
             .filter(|record| {
-                !record.status.is_terminal()
-                    && !super::startup_commands::pending_startup(&state, record)
-                    && page
-                        .cursor
-                        .as_deref()
-                        .is_none_or(|cursor| record.receipt.envelope.command_id.as_str() > cursor)
+                page.cursor
+                    .as_deref()
+                    .is_none_or(|cursor| record.receipt.envelope.command_id.as_str() > cursor)
             })
             .collect();
         items.sort_by(|a, b| {

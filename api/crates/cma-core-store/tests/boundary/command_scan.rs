@@ -1,5 +1,13 @@
-use cma_core_store::agent_command_worker_store::scan_rules::{
-    inside_frontier, listed_page, scan_cursor_goes_on, scan_frontier, Frontier,
+use cma_core_store::agent_command_worker_store::{
+    check_command_id_scan,
+    scan_rules::{inside_frontier, listed_page, scan_cursor_goes_on, scan_frontier, Frontier},
+};
+use layer2_core::{
+    sandbox::{
+        agent_io::CommandLedgerError,
+        store::{Page, PageRequest},
+    },
+    AgentCommandId,
 };
 
 #[test]
@@ -53,4 +61,26 @@ fn a_row_counts_up_to_the_frontier() {
     assert!(inside_frontier("b", Some("b")));
     assert!(inside_frontier("a", Some("b")));
     assert!(!inside_frontier("b", Some("a")));
+}
+
+#[test]
+fn a_list_of_ids_is_ordered_after_its_cursor() {
+    let ids = [1, 2, 3].map(|n| AgentCommandId::parse(format!("acmd_{n:032}")).unwrap());
+    let check = |cursor: Option<&AgentCommandId>, items: &[&AgentCommandId], next| {
+        let page = PageRequest::new(2, cursor.map(|id| id.to_string())).unwrap();
+        let items: Vec<_> = items.iter().map(|id| (*id).clone()).collect();
+        check_command_id_scan(&page, &Page { items, next })
+    };
+    let [a, b, c] = &ids;
+    assert_eq!(check(None, &[a, b], None), Ok(()));
+    assert_eq!(check(Some(a), &[b, c], Some(c.to_string())), Ok(()));
+    for (cursor, items) in [
+        (Some(a), vec![a, b]),
+        (None, vec![b, a]),
+        (None, vec![a, a]),
+        (None, vec![a, b, c]),
+    ] {
+        let answer = check(cursor, &items, None);
+        assert_eq!(answer, Err(CommandLedgerError::Corrupt));
+    }
 }

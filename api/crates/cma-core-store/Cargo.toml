@@ -103,3 +103,10 @@ items = [
     "agent_command_worker_store::scan_rules::scan_cursor_goes_on",
     "agent_command_worker_store::scan_rules::scan_frontier",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check a list of command IDs from another service."
+items = [
+    "agent_command_worker_store::check_command_id_scan",
+]

@@ -1,7 +1,7 @@
 use super::*;
 use cma_core_store::agent_command_worker_store::{
-    rules::row_is_next,
-    scan_rules::{inside_frontier, listed_page, scan_frontier, Frontier},
+    check_command_id_scan,
+    scan_rules::{inside_frontier, scan_frontier, Frontier},
 };
 use run_rules::funding_due;
 use std::collections::BTreeMap;
@@ -26,7 +26,7 @@ impl AgentCommandWorker {
 
     /// Merge two equally bounded, ordered indexes using the shared command-ID
     /// cursor. Funding obligations remain discoverable after ledger termination.
-    // formal: core — Add the commands with open model funding to one page. | AgentTurnFunding and ordered map | A late, failed or wrong list leaves the page as it was. Both lists count up to the place that both have reached. A row that is left over moves the cursor back to the last row of the page. Also decided by cma_core_store::agent_command_worker_store::scan_rules::listed_page, cma_core_store::agent_command_worker_store::scan_rules::inside_frontier, cma_core_store::agent_command_worker_store::rules::row_is_next. | cma_core_store::agent_command_worker_store::scan_rules::scan_frontier
+    // formal: core — Add the commands with open model funding to one page. | AgentTurnFunding and ordered map | A late, failed or wrong list leaves the page as it was. Both lists count up to the place that both have reached. A row that is left over moves the cursor back to the last row of the page. Core Store checks the list. Also decided by cma_core_store::agent_command_worker_store::scan_rules::inside_frontier. | cma_core_store::agent_command_worker_store::scan_rules::scan_frontier
     pub(super) async fn include_funding_work(
         &self,
         request: &PageRequest,
@@ -42,20 +42,7 @@ impl AgentCommandWorker {
             return ordinary;
         };
         let limit = usize::from(request.limit);
-        let mut previous = request.cursor.as_deref();
-        let listed = listed_page(
-            request.limit,
-            pending.items.len(),
-            pending.items.last().map(|last| last.as_str()),
-            pending.next.as_deref(),
-        );
-        if !listed
-            || !pending.items.iter().all(|id| {
-                let ordered = row_is_next(false, previous, id.as_str());
-                previous = Some(id.as_str());
-                ordered
-            })
-        {
+        if check_command_id_scan(request, &pending).is_err() {
             tracing::warn!("Pending model funding discovery returned an invalid page");
             return ordinary;
         }
