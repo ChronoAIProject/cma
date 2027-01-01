@@ -92,8 +92,30 @@ pub fn check_revive_home(kind: MajorOpKind, phase: OpExecPhase, lease: u64, home
     let settled = revive_holds_home(MajorOpKind::ReviveSandbox, OpExecPhase::Executing, (None::<u64>, lease), (Some(9u64), home),
         |_stored: u64, _verified: u64| -> (same: bool) requires false, { true },
         |stored: u64, verified: u64| -> (same: bool) ensures same == (stored == verified), { stored == verified });
+    let different_lease = revive_holds_home(MajorOpKind::ReviveSandbox, OpExecPhase::Executing,
+        (Some(7u64), 8), (Some(9u64), home),
+        |stored: u64, verified: u64| -> (same: bool) ensures same == (stored == verified), { stored == verified },
+        |_stored: u64, _verified: u64| -> (same: bool) requires false, { true });
+    let unstarted = revive_holds_home(MajorOpKind::ReviveSandbox, OpExecPhase::FencingRollback,
+        (Some(7u64), lease), (Some(9u64), home),
+        |_stored: u64, _verified: u64| -> (same: bool) requires false, { true },
+        |_stored: u64, _verified: u64| -> (same: bool) requires false, { true });
+    assert(!different_lease && !unstarted);
     let ghost exact = held == (kind is ReviveSandbox && phase is Executing && lease == 7 && home == 9) && !settled;
     assert(exact); // checks revive_home_rule with home_recovery_client::check_revive_home in home_recovery_cases::only_the_held_executing_revive_uses_its_recorded_home
 }
 
+
+/// The same inputs have one answer.
+proof fn revive_holds_home_has_one_answer<L, H, F: FnOnce(L, L) -> bool, G: FnOnce(H, H) -> bool>(
+    kind: MajorOpKind, phase: OpExecPhase, lease: (Option<L>, L), home: (Option<H>, H), same_lease: F, same_home: G, one: bool, other: bool,
+)
+    requires
+        revive_home_comparisons_one_answer(kind, phase, lease, home, same_lease, same_home),
+        revive_home_rule(kind, phase, lease, home, same_lease, same_home, one),
+        revive_home_rule(kind, phase, lease, home, same_lease, same_home, other),
+    ensures
+        one == other,
+{
+}
 } // verus!

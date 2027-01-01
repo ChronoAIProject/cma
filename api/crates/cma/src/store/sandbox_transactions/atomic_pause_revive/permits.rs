@@ -8,7 +8,7 @@ use cma_core_store::retained_provider_readback::revive_readback_rules::{
     retained_target, RetainedTarget,
 };
 use cma_core_store::retained_provider_readback::transition_permit_rules::{
-    dispatch_open, retained_permit_request, retained_permit_route, stored_permit_use,
+    dispatch_open, qualified_permit_route, stored_permit_use,
     PermitGeneration, PermitPurpose, PermitRuntime, StoredPermitUse,
 };
 use cma_core_store::retained_provider_readback::{
@@ -112,7 +112,7 @@ impl MongoSandboxStore {
             .await
     }
 
-    // formal: core — Qualify the request and route before reading or settling the exact retained permit. | retained_provider_readback::transition_permit_rules::retained_permit_route
+    // formal: core — Qualify the request and route before reading or settling the exact retained permit. | retained_provider_readback::transition_permit_rules::qualified_permit_route
     async fn retained_permit(
         &self,
         ctx: &OperationContext,
@@ -123,25 +123,18 @@ impl MongoSandboxStore {
         use crate::store::sandbox_mongo::start_transaction;
         use crate::store::work_schema::sandbox_phase_filter;
 
-        let Some(route) = retained_permit_route(
-            purpose,
-            ctx.lease.op_kind,
-            ctx.lease.phase,
-            ctx.runtime_generation,
-            expected.lifecycle.runtime_generation_high_water,
-        ) else {
-            return Ok(Confirmed::Superseded);
-        };
-        if !retained_permit_request(
+        let Some(route) = qualified_permit_route(
             &ctx.resource,
             ctx.sandbox_id.as_str(),
             expected.id.as_str(),
             purpose,
             proposed,
+            ctx.lease.op_kind,
             ctx.lease.phase,
-        ) {
+            (ctx.runtime_generation, expected.lifecycle.runtime_generation_high_water),
+        ) else {
             return Ok(Confirmed::Superseded);
-        }
+        };
         let source = match route.source {
             PermitRuntime::Current => expected.runtime.as_ref(),
             PermitRuntime::Suspended => expected.lifecycle.suspended_runtime.as_deref(),

@@ -568,6 +568,41 @@ fn pause_context() -> cma_operation_runner::fenced_timeout::OperationContext {
     }
 }
 
+#[test]
+fn pause_cancellation_requires_its_kind_cause_and_evidence() {
+    use cma_operation_runner::fenced_timeout::{
+        pause_cancellation_authorized, QuiescenceAuthority, QuiescenceEvidence, RollbackCause,
+    };
+
+    let mut context = pause_context();
+    context.lease.phase = OpExecPhase::FencingRollback;
+    let key = context.quiescence_key();
+    let evidence = QuiescenceEvidence::RetainedRuntime {
+        authority: QuiescenceAuthority {
+            action_key: key.to_string(),
+            runtime_generation: context.runtime_generation,
+            owner_member: context.lease.owner_member.clone(),
+            owner_epoch: context.owner_epoch,
+        },
+        runtime_id: "runtime".into(),
+        boot_id: "boot".into(),
+        home_identity: "home".into(),
+        suspend_dispatch_closed: true,
+        original_runtime_ready: true,
+    };
+    for cause in [RollbackCause::Deadline, RollbackCause::EffectRefused] {
+        assert!(pause_cancellation_authorized(&context, cause, key.as_str(), &evidence));
+        assert!(!pause_cancellation_authorized(&context, cause, "other", &evidence));
+    }
+    assert!(!pause_cancellation_authorized(
+        &context, RollbackCause::CreateCredentialExpiry, key.as_str(), &evidence,
+    ));
+    context.lease.op_kind = MajorOpKind::ReviveSandbox;
+    assert!(!pause_cancellation_authorized(
+        &context, RollbackCause::Deadline, key.as_str(), &evidence,
+    ));
+}
+
 #[tokio::test]
 async fn a_scoped_pause_confirms_rollback_only_on_the_next_qualified_sweep() {
     use cma_operation_runner::fenced_timeout::{

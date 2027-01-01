@@ -1,6 +1,6 @@
 use cma_sandbox_domain::status::SandboxStatus as PausePublicationStatus;
 use layer2_core::sandbox::store::pause_marker::{
-    pause_rollback_cause_matches, pause_rollback_cohort_matches, pause_rollback_publication_source,
+    pause_cancellation_current, pause_rollback_cause_matches, pause_rollback_cohort_matches, pause_rollback_publication_source,
     PauseRollbackPublicationSource,
 };
 use cma_operation_runner::fenced_timeout::RollbackCause;
@@ -112,6 +112,16 @@ pub fn check_pause_rollback_cause(recorded: Option<RollbackCause>, expected: Rol
     let different = pause_rollback_cause_matches(Some(RollbackCause::Deadline), RollbackCause::EffectRefused);
     let missing = pause_rollback_cause_matches(None, RollbackCause::Deadline);
     assert(observed == (recorded == Some(expected)) && exact && !different && !missing); // checks pause_rollback_cause_matches_rule with check_pause_rollback_cause in rollback_publication_requires_the_exact_cause_and_original_cohort
+}
+
+pub fn check_pause_cancellation_current(claim: cma_operation_runner::receiver::ReceiverClaim<'_>) {
+    let cause = RollbackCause::Deadline;
+    let exact = pause_cancellation_current(Some(cause), cause, claim, claim);
+    let missing = pause_cancellation_current(None, cause, claim, claim);
+    let changed = pause_cancellation_current(Some(RollbackCause::EffectRefused), cause, claim, claim);
+    let other = cma_operation_runner::receiver::ReceiverClaim { epoch: 4, ..claim };
+    let different = pause_cancellation_current(Some(cause), cause, other, claim);
+    assert(exact && !missing && !changed && (different <==> claim.epoch == 4)); // checks pause_cancellation_current_rule with check_pause_cancellation_current in pause_cancellation_requires_cause_and_renewed_receiver
 }
 
 pub fn check_pause_rollback_cohort(recorded: (&str, u64), current: (&str, u64)) {

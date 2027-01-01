@@ -1,6 +1,6 @@
 //! Decide which retained operation row a readback may use.
 
-use super::rules::{ProviderClaimVersion, ReviveAllocation};
+use super::rules::{retained_provider_counters_match, ProviderClaimVersion, ReviveAllocation, StoredCounter};
 use crate::sandbox_transactions::pause_source::PauseReplayTarget;
 use cma_operation_runner::fenced_timeout::{OperationResource, QuiescenceTarget};
 use cma_sandbox_domain::{
@@ -108,6 +108,25 @@ pub fn stored_target_matches<T>(
         Some(recorded) => same(recorded, requested),
         None => false,
     }
+}
+
+// Rule — Require the original attempt and generation before comparing the stored target with the requested one.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    requires stored matches Some(recorded) ==> (
+        retained_row_counters_current(counters, expected)
+        ==> (same.requires((recorded, requested))
+            && retained_comparison_single_answer(same, (recorded, requested)))),
+    ensures retained_row_binding(counters, expected, stored, requested, same, accepted)
+))]
+pub fn retained_row_matches<T>(
+    counters: (StoredCounter, StoredCounter),
+    expected: (u32, u64),
+    stored: Option<T>,
+    requested: T,
+    same: impl FnOnce(T, T) -> bool,
+) -> bool {
+    retained_provider_counters_match(counters.0, counters.1, expected.0, expected.1)
+        && stored_target_matches(stored, requested, same)
 }
 
 /// Whether the operation still holds the row that it reads.

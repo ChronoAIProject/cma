@@ -1,4 +1,5 @@
 use cma_operation_runner::fenced_timeout::RollbackCause;
+use cma_operation_runner::receiver::{receiver_operation_renews, ReceiverClaim};
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, OpExecPhase},
     status::SandboxStatus,
@@ -55,6 +56,17 @@ pub fn pause_rollback_cause_matches(
         Some(cause) => cause as u8 == requested as u8,
         None => false,
     }
+}
+
+// Rule — Replay or stage cancellation only for the recorded cause and a renewal of the exact requested receiver.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures pause_cancellation_current_rule(recorded, requested, observed, claim, accepted)))]
+pub fn pause_cancellation_current(
+    recorded: Option<RollbackCause>,
+    requested: RollbackCause,
+    observed: ReceiverClaim<'_>,
+    claim: ReceiverClaim<'_>,
+) -> bool {
+    pause_rollback_cause_matches(recorded, requested) && receiver_operation_renews(observed, claim)
 }
 
 /// Rule — The retained cohort belongs only to this operation and its original admitted fence.
@@ -151,6 +163,35 @@ pub fn install_pause_marker(
 ) {
     *phase = OpExecPhase::FencingRollback;
     *stored_cause = Some(cause);
+}
+
+#[cfg(test)]
+#[test]
+fn pause_cancellation_requires_cause_and_renewed_receiver() {
+    use cma_operation_runner::receiver::{ReceiverIdentity, ReceiverQuiescence, ReceiverResource};
+    use cma_sandbox_domain::lease::MajorOpKind;
+
+    let mut lease = ActiveOpLease::successor(
+        None, "pause".into(), MajorOpKind::PauseSandbox, "member".into(), 1_000,
+    ).unwrap();
+    lease.phase = OpExecPhase::FencingRollback;
+    let claim = ReceiverClaim {
+        sandbox: "sandbox",
+        resource: ReceiverResource::Sandbox,
+        target: ReceiverQuiescence::RetainedRuntime(ReceiverIdentity {
+            runtime: "runtime", boot: "boot", home: "home",
+        }),
+        lease: &lease,
+        epoch: 4,
+        generation: 7,
+        attempt: 1,
+    };
+    let cause = RollbackCause::Deadline;
+    assert!(pause_cancellation_current(Some(cause), cause, claim, claim));
+    assert!(!pause_cancellation_current(None, cause, claim, claim));
+    assert!(!pause_cancellation_current(Some(RollbackCause::EffectRefused), cause, claim, claim));
+    let moved = ReceiverClaim { epoch: 5, ..claim };
+    assert!(!pause_cancellation_current(Some(cause), cause, moved, claim));
 }
 
 #[cfg(test)]

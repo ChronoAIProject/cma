@@ -202,6 +202,7 @@ items = [
     "fenced_timeout::native_retry_published",
     "fenced_timeout::projected_provider_object",
     "fenced_timeout::quiescence_evidence_matches",
+    "fenced_timeout::pause_cancellation_authorized",
     "fenced_timeout::retry_wake_ms",
     "fenced_timeout::rollback_finality_read",
     "fenced_timeout::rollback_fence_cause",

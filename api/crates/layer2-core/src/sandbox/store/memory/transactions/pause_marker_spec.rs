@@ -17,6 +17,14 @@ pub open spec fn pause_rollback_cause_matches_rule(recorded: Option<RollbackCaus
     result == (recorded == Some(requested))
 }
 
+pub open spec fn pause_cancellation_current_rule(
+    recorded: Option<RollbackCause>, requested: RollbackCause,
+    observed: ReceiverClaim<'_>, claim: ReceiverClaim<'_>, accepted: bool,
+) -> bool {
+    accepted <==> recorded == Some(requested)
+        && cma_operation_runner::receiver::revive_operation_renewal_result(observed, claim, true)
+}
+
 pub open spec fn pause_rollback_cohort_matches_rule(recorded: (&str, u64), current: (&str, u64), result: bool) -> bool {
     result == ((recorded.0@, recorded.1) == (current.0@, current.1))
 }

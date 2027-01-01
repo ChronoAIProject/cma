@@ -77,6 +77,28 @@ fn a_target_of_another_operation_reads_no_row() {
 }
 
 #[test]
+fn a_retained_row_needs_both_counters_and_its_target() {
+    use cma_core_store::retained_provider_readback::provider_row_matches_target;
+    use mongodb::bson::doc;
+
+    let row = doc! { "op_attempt": 2_i32, "runtime_generation": 7_i64 };
+    let target = runtime_target();
+    let same = |left: &QuiescenceTarget, right: &QuiescenceTarget| left == right;
+    assert!(provider_row_matches_target(&row, (2, 7), Some(&target), &target, same));
+    assert!(!provider_row_matches_target(
+        &row, (2, 7), Some(&allocation_target()), &target, same,
+    ));
+    for expected in [(1, 7), (2, 8)] {
+        assert!(!provider_row_matches_target(&row, expected, Some(&target), &target, |_, _| {
+            panic!("a stale counter must stop before comparing the target")
+        }));
+    }
+    assert!(!provider_row_matches_target(&row, (2, 7), None, &target, |_, _| {
+        panic!("an absent target must not be compared")
+    }));
+}
+
+#[test]
 fn a_row_needs_its_target_and_a_renewed_lease() {
     use cma_core_store::retained_provider_readback::revive_readback_rules::{
         retained_custody, stored_target_matches, RetainedCustody,
@@ -355,6 +377,32 @@ fn each_retained_operation_has_its_own_permit() {
     assert_eq!(rollback.field, "op_revive_rollback_suspend_permit");
     assert_eq!(rollback.source, PermitRuntime::Suspended);
     assert_eq!(rollback.generation, PermitGeneration::Operation);
+}
+
+#[test]
+fn a_permit_requires_both_the_route_and_request() {
+    use cma_core_store::retained_provider_readback::transition_permit_rules::{
+        qualified_permit_route, PermitPurpose,
+    };
+
+    let resource = OperationResource::Sandbox;
+    let select = |observed, purpose, proposed, kind, generations| {
+        qualified_permit_route(
+            &resource, "sandbox-a", observed, purpose, proposed, kind,
+            OpExecPhase::FencingRollback, generations,
+        )
+    };
+    let pause = MajorOpKind::PauseSandbox;
+    let revive = MajorOpKind::ReviveSandbox;
+    let forward = PermitPurpose::Forward;
+    let rollback = PermitPurpose::ReviveRollback;
+    let read = select("sandbox-a", forward, None, pause, (7, 7)).unwrap();
+    assert_eq!(read.effect, "pause.suspend");
+    assert!(select("sandbox-a", forward, Some(&7), pause, (7, 7)).is_none());
+    assert!(select("sandbox-b", forward, None, pause, (7, 7)).is_none());
+    assert!(select("sandbox-a", rollback, Some(&7), revive, (7, 8)).is_none());
+    let current = select("sandbox-a", rollback, Some(&8), revive, (8, 8)).unwrap();
+    assert_eq!(current.field, "op_revive_rollback_suspend_permit");
 }
 
 #[test]
