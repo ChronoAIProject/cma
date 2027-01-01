@@ -5909,8 +5909,7 @@ items = [
     "runtime_recovery_command", "runtime_recovery_command::RuntimeRecoveryCommand",
     "runtime_recovery_command::RuntimeRecoveryCommand::fixture", "runtime_recovery_command::RuntimeRecoveryCommand::fixture_program",
     "runtime_recovery_command::RuntimeRecoveryCommand::fixture_args", "runtime_recovery_command::RuntimeRecoveryCommand::fixture_input",
-    "runtime_recovery_command::RuntimeRecoveryCommand::fixture_into_input", "codex_recovery::command",
-    "managed_context_goal::GOAL_SCRIPT", "managed_context_goal::goal_command", "managed_context_admitted_goal::GoalInput::command_in_scope",
+    "runtime_recovery_command::RuntimeRecoveryCommand::fixture_into_input",
 ]
 
 [[package.metadata.cma.does]]
