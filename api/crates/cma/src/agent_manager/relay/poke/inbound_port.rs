@@ -134,7 +134,7 @@ impl Inbound<'_> {
     }
 
     pub(super) fn notify_lanes(&self) {
-        for kind in WorkKind::ALL {
+        for kind in WorkKind::GENERIC_POKE_LANES {
             self.wake.lanes[kind as usize].notify_one();
         }
         if let Some(wake) = self.wake.command_admitted.get() {

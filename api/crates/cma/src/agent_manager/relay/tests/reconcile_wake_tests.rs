@@ -126,7 +126,7 @@ async fn reconcile_peer_wake_routes_to_owner_coalesces_and_rejects_stale_non_own
     let receiver_reconcile = receiver.reconciliation_wake();
     let sender_reconcile = sender.reconciliation_wake();
 
-    // 1. Routes to the shard owner and wakes ONLY reconciliation (never WorkKind::ALL).
+    // 1. Routes to the shard owner and wakes ONLY reconciliation (never the generic poke lanes).
     sender.reconciliation_committed(&sandbox_id);
     timeout(Duration::from_secs(1), receiver_reconcile.notified())
         .await

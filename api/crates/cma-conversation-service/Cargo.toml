@@ -3320,6 +3320,7 @@ items = [
     "relay_assembly::RelayRoutes",
     "relay_assembly::relay_routes",
     "relay_assembly::WorkKind",
+    "relay_assembly::WorkKind::GENERIC_POKE_LANES",
     "relay_assembly::PeerTransport",
     "relay_assembly_rules",
     "relay_assembly_rules::relay_member_admission",

@@ -238,6 +238,18 @@ pub enum WorkKind {
     PreparedBuffer = 5,
 }
 
+impl WorkKind {
+    // Generic `/poke` hints must not wake `PreparedBuffer`: prepared consumptions
+    // arrive on `/internal/relay/v1/prepared` and local cutovers notify their lane directly.
+    pub const GENERIC_POKE_LANES: [Self; 5] = [
+        Self::Sandbox,
+        Self::Workspace,
+        Self::Agent,
+        Self::Outbox,
+        Self::WarmPool,
+    ];
+}
+
 pub struct PeerTransport<'a, Host, Claim> {
     authentication: &'a Authentication<Host>,
     instance: &'a str,
