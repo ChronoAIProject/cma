@@ -61,6 +61,8 @@ pub(super) struct Worker {
     automatic_stops: bool,
     owned_position: OwnedPosition,
     work: BackgroundWork,
+    /// Paces the checks of reported Agents, so they never move the interval.
+    asks: BackgroundWork,
     reported: HashMap<Candidate, (&'static str, Instant)>,
 }
 
@@ -79,6 +81,7 @@ impl Worker {
             automatic_stops: true,
             owned_position: OwnedPosition::default(),
             work: BackgroundWork::new(background::shared(), NAME, SWEEP_DEADLINE, INTERVAL),
+            asks: BackgroundWork::new(background::shared(), NAME, SWEEP_DEADLINE, Duration::ZERO),
             reported: HashMap::new(),
         }
     }
@@ -102,6 +105,7 @@ impl Worker {
                     let mut ticker = tokio::time::interval(INTERVAL);
                     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
                     let registry = worker.registry.clone();
+                    let asks = worker.asks.clone();
                     loop {
                         activity.waiting(INTERVAL + SWEEP_DEADLINE, "stale_turn_scan");
                         tokio::select! {
@@ -114,15 +118,15 @@ impl Worker {
                                     outcome("sweep_unavailable");
                                 }
                             }
-                            agents = registry.unclear_sends.take() => {
+                            // After a failure the reports wait for its retry
+                            // delay. The interval checks the same records.
+                            agents = async {
+                                tokio::time::sleep_until(asks.next_run_at()).await;
+                                registry.unclear_sends.take().await
+                            } => {
                                 activity.scheduled();
                                 let _scan = activity.reconciliation();
-                                let work = worker.work.clone();
-                                // A busy or failing worker keeps its own pace.
-                                // The next interval checks the same records.
-                                if work.wake_idle()
-                                    && work.run(|| worker.ask_now(&agents)).await.is_err()
-                                {
+                                if asks.run(|| worker.ask_now(&agents)).await.is_err() {
                                     outcome("sweep_unavailable");
                                 }
                             }
