@@ -15,9 +15,11 @@ pub open spec fn staged_inspection_matches_rule(runtime: &str, recorded: &str, b
 }
 
 pub open spec fn current_header_route_rule(observed: Option<bool>, result: HeaderRoute) -> bool {
-    &&& (result is Absent) == observed.is_none()
-    &&& (result is Revoked) == (observed == Some(false))
-    &&& (result is Current) == (observed == Some(true))
+    match observed {
+        None => result is Absent,
+        Some(false) => result is Revoked,
+        Some(true) => result is Current,
+    }
 }
 
 }

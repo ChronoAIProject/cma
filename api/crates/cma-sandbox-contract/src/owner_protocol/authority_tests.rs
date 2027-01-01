@@ -1,4 +1,5 @@
 use super::*;
+use crate::owner_protocol::OwnershipFailureReason;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 struct PauseLookup {

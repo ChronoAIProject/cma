@@ -11,8 +11,7 @@ use super::{
 };
 
 use super::{
-    FirstOwnershipFailure, OwnershipEvidence, OwnershipFailure, OwnershipFailureReason,
-    OwnershipPhase, OwnershipReceiver, ReceiverRevocationSource,
+    OwnershipEvidence, OwnershipFailure, OwnershipPhase, OwnershipReceiver, ReceiverRevocationSource,
 };
 pub use crate::receiver_settlement::{ReceiverSettlementFailure, ReceiverSettlementWatch};
 
@@ -54,7 +53,7 @@ pub trait ReceiverRevocation: Send + Sync {
 }
 
 use super::{
-    CommittedReceiverStop, ReceiverCleanup, ReceiverConfirmationCustody, ReceiverReplacement,
+    CommittedReceiverStop, ReceiverCleanup, ReceiverReplacement,
 };
 
 #[async_trait::async_trait]
