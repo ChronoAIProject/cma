@@ -1,0 +1,7 @@
+--- a/src/answer_deliverables/status.rs
++++ b/src/answer_deliverables/status.rs
+@@ -83,3 +83,3 @@
+         DeliverableError::File(error) => {
+-            matches!(classify(error), ObservedDeliverableFailure::FileTooLarge)
++            matches!(classify(error), ObservedDeliverableFailure::FileMissing)
+         }

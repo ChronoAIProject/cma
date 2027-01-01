@@ -37,3 +37,37 @@ pub fn legacy_remaining_millis(remaining: i64) -> u64 {
         remaining as u64
     }
 }
+
+/// Which rows get the short term.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TermCap {
+    Always,
+    Protocol(&'static str),
+}
+
+/// How MongoDB joins the requested time, its own clock and the stored expiry.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct DeadlinePlan {
+    pub cap: TermCap,
+    pub capped: &'static str,
+    pub term_seconds: u64,
+    pub kept: &'static str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures deadline_plan_rule(short, term_seconds, plan)))]
+pub fn deadline_plan(short: bool, term_seconds: u64) -> DeadlinePlan {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! { reveal_strlit("$min"); reveal_strlit("$max"); }
+    DeadlinePlan {
+        cap: match renewal_deadline(short) {
+            RenewalDeadline::Short => TermCap::Always,
+            // A compatible OFF caller cannot bypass a retained short-claim floor
+            // through the older expiry-only API. Never-activated rows stay legacy.
+            RenewalDeadline::Legacy => TermCap::Protocol("renewed_v1"),
+        },
+        capped: "$min",
+        term_seconds,
+        kept: "$max",
+    }
+}

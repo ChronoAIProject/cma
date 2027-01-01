@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/sandbox_records/rules_spec.rs
++++ b/src/sandbox_storage/sandbox_records/rules_spec.rs
+@@ -57,3 +57,3 @@
+     &&& (columns.0 <==> lease_expiry is Some)
+-    &&& columns.1 == lease_expiry
++    &&& (lease_expiry is None ==> columns.1 is None)
+ }

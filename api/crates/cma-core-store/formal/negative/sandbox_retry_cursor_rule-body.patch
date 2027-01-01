@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/event_rules.rs
 +++ b/src/sandbox_storage/event_rules.rs
-@@ -25,3 +25,3 @@
+@@ -75,3 +75,3 @@
      match latest_progress {
 -        Some(sequence) => sequence,
 +        Some(_) => 0,

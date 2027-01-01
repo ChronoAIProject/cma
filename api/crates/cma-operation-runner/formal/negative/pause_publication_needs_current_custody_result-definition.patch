@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/pause_rules_spec.rs
++++ b/src/fenced_timeout/pause_rules_spec.rs
+@@ -107,3 +107,3 @@
+ ) -> bool {
+-    required <==> (before is Pausing && after is Paused)
++    required <==> (before is Pausing && (after is Paused || required))
+ }

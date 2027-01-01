@@ -54,7 +54,10 @@ pub(in crate::store) async fn visit_page(
         .snapshot(true)
         .await
         .map_err(unavailable)?;
-    let Some(head) = PreparedIntegrity.read_head(store, id, &mut session).await? else {
+    let Some(head) = PreparedIntegrity
+        .read_head(&store.logs(), id, &mut session)
+        .await?
+    else {
         return if through == 0 {
             Ok(())
         } else {
@@ -81,7 +84,7 @@ pub(in crate::store) async fn visit_page(
     };
     if let Some(segmented) = &head.segmented {
         segments::visit_range(
-            store,
+            store.logs(),
             segmented,
             LogRange {
                 after: start,
@@ -94,7 +97,7 @@ pub(in crate::store) async fn visit_page(
         )
         .await
         .map_err(domain)?;
-    } else if head.trusted {
+    } else if head.prefix_proved {
         let source = store.agent_log.clone_with_type::<RawDocumentBuf>();
         let mut read = crate::store::mongo_read_telemetry::Read::find(source.name());
         let mut cursor = source
@@ -164,7 +167,10 @@ pub(in crate::store) async fn point(
         .snapshot(true)
         .await
         .map_err(unavailable)?;
-    let Some(head) = PreparedIntegrity.read_head(store, id, &mut session).await? else {
+    let Some(head) = PreparedIntegrity
+        .read_head(&store.logs(), id, &mut session)
+        .await?
+    else {
         return Ok(None);
     };
     point_at(store, id, seq, &head, &mut session).await
@@ -237,7 +243,7 @@ pub(in crate::store) async fn seek_turn(
             .ok_or(SandboxStoreError::InvalidPage)?
     };
     let head = PreparedIntegrity
-        .read_head(store, &agent.id, &mut session)
+        .read_head(&store.logs(), &agent.id, &mut session)
         .await?
         .ok_or(SandboxStoreError::NotFound)?;
     if selected.seq != sequence
@@ -267,7 +273,10 @@ pub(in crate::store) async fn command_points(
         .await
         .map_err(unavailable)?;
     let id = &binding.agent_id;
-    let Some(head) = PreparedIntegrity.read_head(store, id, &mut session).await? else {
+    let Some(head) = PreparedIntegrity
+        .read_head(&store.logs(), id, &mut session)
+        .await?
+    else {
         return Ok((None, None));
     };
     command_points_at(store, binding, &head, &mut session).await
@@ -365,7 +374,7 @@ pub(super) async fn point_at(
     };
     let mut result = None;
     segments::visit_range(
-        store,
+        store.logs(),
         segmented,
         LogRange {
             after: seq - 1,

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segment_reads/rules.rs
++++ b/src/agent_log_segment_reads/rules.rs
+@@ -77,3 +77,3 @@
+         None => SelectedHistory::Legacy,
+-        Some(_) if head > maximum => SelectedHistory::Paged,
++        Some(_) if head >= maximum => SelectedHistory::Paged,
+         Some(segmented) => SelectedHistory::Read(segmented),

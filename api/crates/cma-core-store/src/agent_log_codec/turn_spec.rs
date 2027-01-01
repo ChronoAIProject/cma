@@ -78,4 +78,15 @@ pub open spec fn turn_event_rule(event: LogEvent, result: TurnEvent) -> bool {
     }
 }
 
+pub open spec fn stored_turn_read_rule(
+    sequence: i64, ordinal: StoredOrdinal, turn_text: Option<&str>, event: TurnEvent, result: bool,
+) -> bool {
+    match ordinal {
+        StoredOrdinal::Missing | StoredOrdinal::Null => result,
+        StoredOrdinal::Int32(value) => indexed_turn_read_rule(sequence, value as i64, turn_text, event, result),
+        StoredOrdinal::Int64(value) => indexed_turn_read_rule(sequence, value, turn_text, event, result),
+        StoredOrdinal::Other => !result,
+    }
+}
+
 }

@@ -1,0 +1,5 @@
+{
+  "package": "cma-documents",
+  "binary": "replica",
+  "test": "quota_baseline::document_quota_baseline_checks_retained_references_before_any_install_and_rejects_wrong_bytes"
+}

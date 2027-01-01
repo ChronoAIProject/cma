@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/inactivity_certification/rules_spec.rs
++++ b/src/sandbox_storage/inactivity_certification/rules_spec.rs
+@@ -18,4 +18,4 @@
+ pub open spec fn certification_progress_rule(agents: &[Progress], progress: Progress) -> bool {
+-    &&& (progress is Complete <==> forall |i: int| 0 <= i < agents@.len() ==> #[trigger] agents@[i] is Complete)
+-    &&& (progress is Preparing <==> exists |i: int| 0 <= i < agents@.len() && #[trigger] agents@[i] is Preparing)
++    &&& (progress is Complete <==> forall |i: int| 0 <= i < agents@.len() && i < 1 ==> #[trigger] agents@[i] is Complete)
++    &&& (progress is Preparing <==> exists |i: int| 0 <= i < agents@.len() && i < 1 && #[trigger] agents@[i] is Preparing)
+ }

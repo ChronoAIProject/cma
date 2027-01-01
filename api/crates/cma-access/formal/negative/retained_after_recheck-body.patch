@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -601,7 +601,6 @@
+@@ -3492,7 +3492,6 @@
  ) -> Result<T, E> {
      let value = retained?;
      match recheck() {

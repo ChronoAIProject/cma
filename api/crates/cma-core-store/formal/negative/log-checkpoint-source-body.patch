@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/checkpoint/rules.rs
++++ b/src/agent_log_segments/conversation/checkpoint/rules.rs
+@@ -44,3 +44,3 @@
+         Authority::Live => Source::Live(row),
+-        Authority::StaleTurn => Source::StaleTurn,
++        Authority::StaleTurn => Source::Checkpoint,
+         Authority::TurnPolicy => Source::TurnPolicy,

@@ -13,9 +13,9 @@ use mongodb::{ClientSession, Collection};
 use super::agent_capacity_recovery::source::{capture_segmented, fence_agent};
 use super::agent_log::scan_complete_log_with_session;
 use super::agent_log_integrity::TransactionLogError;
-use super::lifecycle_execution::LifecycleLoadError;
 use super::sandbox_mongo::{signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 use super::workspaces::read_workspace;
+use cma_core_store::lifecycle_execution::agents::LifecycleLoadError;
 
 mod scoped;
 pub(super) use scoped::validate_and_fence_begin_scoped;

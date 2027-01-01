@@ -1,0 +1,9 @@
+--- a/src/runtime_binding.rs
++++ b/src/runtime_binding.rs
+@@ -93,5 +93,5 @@
+                 Some(recorded) => candidate.provision_generation == Some(recorded),
+             };
+-            return same_boot && same_generation;
++            return same_generation;
+         }
+     }

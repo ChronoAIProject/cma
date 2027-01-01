@@ -1,4 +1,6 @@
 use super::*;
+use crate::store::agent_log_segments::source_keys::CmaReadPort;
+use cma_core_store::agent_log_segments::{log_store::log_database, source_keys};
 use mongodb::{
     event::{command::CommandEvent, EventHandler},
     options::ClientOptions,
@@ -25,7 +27,7 @@ impl Commands {
             );
         }
         assert_eq!(self.source_key_probes, 2 * (1 + self.point_reads));
-        assert_eq!(self.index_inventories, 1 + self.point_reads);
+        assert_eq!(self.index_inventories, 0, "reuse the qualified source index");
         assert_eq!(self.writes, 0);
     }
 }
@@ -65,7 +67,7 @@ async fn observed_store(name: &str) -> (MongoSandboxStore, Arc<Mutex<Commands>>)
             }
             if matches!(
                 event.command_name.as_str(),
-                "insert" | "update" | "delete" | "findAndModify"
+                "insert" | "update" | "delete" | "findAndModify" | "bulkWrite"
             ) {
                 observed.writes += 1;
             }
@@ -91,13 +93,18 @@ async fn previous_usage(store: &MongoSandboxStore, agent: &Agent) -> AgentUsageR
         .unwrap();
     assert_eq!(crate::store::agents::read_agent(&row).unwrap(), *agent);
     assert!(segments::read_format(&row).unwrap().is_some());
-    let head = segments::read_head(store, &row, &mut session, true)
+    let head = segments::read_head(store.logs(), &row, &mut session, true)
         .await
         .unwrap();
     assert_eq!(head.last_seq as u64, agent.conversation.last_seq);
-    let source = capture::capture(store, agent, &mut session, capture::CaptureMode::Snapshot)
-        .await
-        .unwrap();
+    let source = capture::capture(
+        store.logs(),
+        agent,
+        &mut session,
+        capture::CaptureMode::Snapshot,
+    )
+    .await
+    .unwrap();
     AgentUsageReading {
         agent_id: agent.id.clone(),
         through_seq: agent.conversation.last_seq,
@@ -111,9 +118,24 @@ async fn projections_capture_head_once_with_equal_results_and_fewer_find_command
     for closed in [0, 2] {
         let (_, db, _, agent, entries) = fixture(closed, false).await;
         let (store, commands) = observed_store(db.name()).await;
+        let logs = store.logs();
+        source_keys::require_index_cached::<CmaReadPort>(
+            &log_database(logs),
+            logs.source_key_index,
+            None,
+        )
+        .await
+        .unwrap();
+        let cold = std::mem::take(&mut *commands.lock().unwrap());
+        assert_eq!(
+            cold.index_inventories, 1,
+            "qualify the source index on a cold store"
+        );
+        assert_eq!(cold.writes, 0);
         let baseline = previous_usage(&store, &agent).await;
         let before = std::mem::take(&mut *commands.lock().unwrap());
         assert_eq!(before.writes, 0);
+        assert_eq!(before.index_inventories, 0);
 
         let usage = store
             .agent_log_usage_projection(&agent)

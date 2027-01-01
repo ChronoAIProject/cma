@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/scan_telemetry/rules.rs
++++ b/src/agent_log_storage/scan_telemetry/rules.rs
+@@ -69,3 +69,3 @@
+         PollStep::Suspend
+-    } else if measured {
++    } else if !measured {
+         PollStep::Measure

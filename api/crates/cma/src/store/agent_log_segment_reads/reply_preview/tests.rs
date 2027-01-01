@@ -246,7 +246,7 @@ async fn newer_failure_without_a_reply_preserves_the_actual_previous_message() {
         4,
     )
     .await;
-    let AgentReplyPreview::Ready { reply, .. } = read(&store, &agent).await.unwrap() else {
+    let AgentReplyPreview::Ready { reply, .. } = read(store.logs(), &agent).await.unwrap() else {
         panic!("expected original reply");
     };
     assert_eq!(
@@ -278,7 +278,7 @@ async fn only_certified_beginning_proves_none_and_tail_budget_never_skips_newer_
         }));
         let agent = install(&store, tail, 1, 4).await;
         trace.reset();
-        let result = read(&store, &agent).await.unwrap();
+        let result = read(store.logs(), &agent).await.unwrap();
         match (expected, result) {
             ("ready", AgentReplyPreview::Ready { reply, .. }) => {
                 assert_eq!(reply.message_sequence, 5);
@@ -312,7 +312,7 @@ async fn missing_newer_source_and_corrupt_message_membership_are_errors() {
         .await
         .unwrap();
     assert!(matches!(
-        read(&store, &agent).await,
+        read(store.logs(), &agent).await,
         Err(SandboxStoreError::Corrupt(_))
     ));
     store
@@ -320,7 +320,7 @@ async fn missing_newer_source_and_corrupt_message_membership_are_errors() {
         .delete_one(doc! {"agent_id":agent.id.as_str(),"seq":6_i64})
         .await
         .unwrap();
-    assert!(read(&store, &agent).await.is_err());
+    assert!(read(store.logs(), &agent).await.is_err());
     db.drop().await.unwrap();
 }
 
@@ -338,7 +338,7 @@ async fn large_active_unit_and_oversized_sealed_point_refuse_before_payload_down
         .await;
         trace.reset();
         assert_eq!(
-            read(&store, &agent).await.unwrap(),
+            read(store.logs(), &agent).await.unwrap(),
             AgentReplyPreview::Unavailable
         );
         let (bytes, writes, _, _) = trace.finish();
@@ -354,13 +354,13 @@ async fn large_active_unit_and_oversized_sealed_point_refuse_before_payload_down
     let agent = install(&store, vec![message.clone(), message], 1, 4).await;
     trace.reset();
     assert_eq!(
-        read(&store, &agent).await.unwrap(),
+        read(store.logs(), &agent).await.unwrap(),
         AgentReplyPreview::Unavailable
     );
     let (bytes, writes, source, commands) = trace.finish();
     assert_eq!(writes, 0);
     assert!(
-        bytes < capture::preview_budget::MAX_SOURCE_BYTES,
+        bytes < cma_core_store::agent_log_segments::preview_budget::MAX_SOURCE_BYTES,
         "aggregate download exceeded budget: {bytes}"
     );
     eprintln!("cumulative source_reads={source} all_commands={commands} reply_bytes={bytes}");
@@ -379,7 +379,7 @@ async fn deadline_cancels_source_work_without_followup_queries_or_writes() {
     trace.reset();
     let before = std::time::Instant::now();
     assert_eq!(
-        read(&store, &agent).await.unwrap(),
+        read(store.logs(), &agent).await.unwrap(),
         AgentReplyPreview::Unavailable
     );
     assert!(before.elapsed() < std::time::Duration::from_secs(3));

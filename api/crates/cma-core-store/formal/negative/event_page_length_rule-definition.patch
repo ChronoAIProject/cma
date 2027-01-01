@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/event_reads/rules_spec.rs
++++ b/src/sandbox_storage/event_reads/rules_spec.rs
+@@ -19,3 +19,3 @@
+     let available = if after < last_seq { last_seq as int - after as int } else { 0 };
+-    length as int == if available < limit as int { available } else { limit as int }
++    length as int <= if available < limit as int { available } else { limit as int }
+ }

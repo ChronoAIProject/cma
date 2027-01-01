@@ -15,7 +15,7 @@
 //! private to these tests. It records the thread of every provider call, so
 //! each witness shows where the production branch reached the provider.
 use std::future::Future;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -26,22 +26,23 @@ use layer2_core::sandbox::agent_io::{
 };
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{
-    AgentLogStore as _, AgentStore as _, SandboxStore as _, SandboxStoreError,
+    AgentLogStore as _, AgentStore as _, SandboxEventStore as _, SandboxStore as _,
+    SandboxStoreError,
 };
-use layer2_core::sandbox::{Agent, AgentStatus, Sandbox, SandboxStatus};
+use layer2_core::sandbox::{Agent, AgentStatus, Sandbox, SandboxEventKind, SandboxStatus};
 use layer3_adapter::{
     RuntimeAdoptionRequest, RuntimeHandle, RuntimeTransitionPermit, SandboxAdapter,
 };
 use mongodb::bson::{doc, Document};
 use tracing::Instrument as _;
 
-use super::b3_mongo_contracts::retained_worker;
+use super::b3_mongo_contracts::{retained_worker, retained_worker_with_funding};
 use super::retained_provider_fixture::{retained_fixture_scope, RetainedFixtureReceiver};
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::dependency_test_support::worker_stack::{
     on_workers, record_environment, setup_runtime, site, Capture, Site, Workers, TWO_MIB,
 };
-use crate::sandbox::funding::NoopFundingAdapter;
+use crate::sandbox::funding::{FundingError, NoopFundingAdapter, SandboxFundingAdapter};
 use crate::sandbox::native_image_update::NativeImageUpdate;
 use crate::sandbox::scoped_sandbox_effects::RetainedSandboxEffects;
 use crate::sandbox::worker::fenced_timeout::{
@@ -63,8 +64,11 @@ const COMPLETED: &str = "Sandbox operation dispatch completed";
 struct PauseProvider {
     checking_absence: tokio::sync::Notify,
     compute_absent: tokio::sync::Notify,
+    absence_confirmed: AtomicBool,
     suspend_calls: AtomicUsize,
     cancellation_boot: std::sync::Mutex<Option<String>>,
+    cancellation_credentials_unavailable: AtomicBool,
+    cancellation_fence_error: std::sync::Mutex<Option<layer3_adapter::AdapterError>>,
     fenced_permit: std::sync::Mutex<Option<RuntimeTransitionPermit>>,
     absence_request: std::sync::Mutex<Option<RuntimeAdoptionRequest>>,
     physical_transitions: std::sync::Mutex<Vec<RuntimeTransitionPermit>>,
@@ -191,6 +195,7 @@ impl SandboxAdapter for PauseProvider {
         *self.absence_request.lock().unwrap() = Some(request.clone());
         self.checking_absence.notify_one();
         self.compute_absent.notified().await;
+        self.absence_confirmed.store(true, Ordering::SeqCst);
         Ok(())
     }
 
@@ -202,6 +207,9 @@ impl SandboxAdapter for PauseProvider {
         self.record("fence");
         assert_eq!(request.handle, permit.runtime);
         assert_eq!(request.generation, permit.generation);
+        if let Some(error) = self.cancellation_fence_error.lock().unwrap().take() {
+            return Err(error);
+        }
         *self.fenced_permit.lock().unwrap() = Some(permit.clone());
         Ok(())
     }
@@ -219,7 +227,7 @@ impl SandboxAdapter for PauseProvider {
             "home_identity": request.spec.home_volume.as_ref().unwrap().identity().unwrap(),
             "boot_id": boot_id,
             "installation_ready": true,
-            "credential_ready": true,
+            "credential_ready": !self.cancellation_credentials_unavailable.load(Ordering::SeqCst),
             "restore_pending": false,
             "agent_processes": 0,
         }))
@@ -324,6 +332,53 @@ fn sandbox_sha256(id: &layer2_core::SandboxId) -> String {
     format!("{:x}", Sha256::digest(id.as_str()))
 }
 
+struct FundingObservation {
+    runtime: layer2_core::sandbox::RuntimeBinding,
+    home: String,
+    lease: ActiveOpLease,
+    site: Site,
+}
+
+struct PauseFunding {
+    provider: Arc<PauseProvider>,
+    started: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+    observed: std::sync::Mutex<Vec<FundingObservation>>,
+}
+
+#[async_trait::async_trait]
+impl SandboxFundingAdapter for PauseFunding {
+    async fn ensure_coverage(
+        &self,
+        _: &Sandbox,
+        _: SystemTime,
+    ) -> Result<Option<u64>, FundingError> {
+        panic!("Pause does not reserve funding")
+    }
+
+    async fn settle(&self, sandbox: &Sandbox, _: SystemTime) -> Result<(), FundingError> {
+        assert!(self.provider.absence_confirmed.load(Ordering::SeqCst));
+        assert_eq!(sandbox.status, SandboxStatus::Pausing);
+        self.observed.lock().unwrap().push(FundingObservation {
+            runtime: sandbox.runtime.as_ref().unwrap().clone(),
+            home: sandbox
+                .retained_home_recovery()
+                .unwrap()
+                .home_identity
+                .clone(),
+            lease: sandbox.in_flight_operation().unwrap().clone(),
+            site: site(),
+        });
+        self.started.notify_one();
+        self.release.notified().await;
+        Ok(())
+    }
+
+    async fn renew_due(&self, _: SystemTime) -> Result<usize, FundingError> {
+        panic!("Pause does not renew funding")
+    }
+}
+
 struct PauseFixture {
     client: mongodb::Client,
     database: String,
@@ -337,14 +392,19 @@ struct PauseFixture {
 }
 
 /// The selectors' admitted retained Pause and their `retained_worker`.
-async fn admitted_pause(prefix: &str) -> PauseFixture {
+async fn admitted_pause(
+    prefix: &str,
+    provider: Arc<PauseProvider>,
+    funding: Arc<dyn SandboxFundingAdapter>,
+) -> PauseFixture {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
     let client = mongodb::Client::with_uri_str(uri).await.unwrap();
     let database = format!("{prefix}_{}", uuid::Uuid::new_v4().simple());
     let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
     let (active, operation, live, terminal) = store.admit_retained_pause_fixture().await;
-    let provider = Arc::new(PauseProvider::default());
-    let worker = retained_worker(store.clone(), provider.clone()).await;
+    let worker =
+        retained_worker_with_funding(store.clone(), provider.clone(), "fixture-member", funding)
+            .await;
     PauseFixture {
         client,
         database,
@@ -400,18 +460,18 @@ struct Waiting {
 
 /// Releases the provider's absence wait however the observer ends, so a
 /// failed observation cannot hold the measured sweep.
-struct Release(Arc<PauseProvider>);
+struct Release<'a>(&'a tokio::sync::Notify);
 
-impl Drop for Release {
+impl Drop for Release<'_> {
     fn drop(&mut self) {
-        self.0.compute_absent.notify_one();
+        self.0.notify_one();
     }
 }
 
 /// The selector's observation while Pause waits for provider compute
 /// absence, read on the setup runtime.
 async fn observe_absence_wait(fixture: Arc<PauseFixture>) -> Option<Waiting> {
-    let _release = Release(fixture.provider.clone());
+    let _release = Release(&fixture.provider.compute_absent);
     let checking = fixture.provider.checking_absence.notified();
     tokio::time::timeout(Duration::from_secs(60), checking)
         .await
@@ -445,6 +505,20 @@ async fn paused_readback(fixture: &PauseFixture) {
     assert!(paused.runtime.is_none());
     assert_eq!(paused.retained_runtime_binding(), active.runtime.as_ref());
     assert_eq!(paused.lifecycle.home, active.lifecycle.home);
+    let events = store.sandbox_events(&active.id, 0, 20).await.unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(
+                event.kind,
+                SandboxEventKind::StatusChanged {
+                    from: SandboxStatus::Pausing,
+                    to: SandboxStatus::Paused,
+                }
+            ))
+            .count(),
+        1
+    );
     let parked = store.get_agent(&fixture.live.id).await.unwrap().unwrap();
     assert_eq!(parked.status, AgentStatus::Paused);
     assert!(matches!(
@@ -495,8 +569,16 @@ async fn paused_readback(fixture: &PauseFixture) {
 fn pause_waits_for_pod_absence_and_keeps_bound_home_on_two_mib_workers() {
     record_environment(PAUSE);
     let setup = setup_runtime();
-    let fixture = Arc::new(on_setup(&setup, || async {
-        let fixture = admitted_pause("b3_pause_absence_stack").await;
+    let provider = Arc::new(PauseProvider::default());
+    let funding = Arc::new(PauseFunding {
+        provider: provider.clone(),
+        started: tokio::sync::Notify::new(),
+        release: tokio::sync::Notify::new(),
+        observed: std::sync::Mutex::new(Vec::new()),
+    });
+    let adapter = funding.clone();
+    let fixture = Arc::new(on_setup(&setup, move || async {
+        let fixture = admitted_pause("b3_pause_absence_stack", provider, adapter).await;
         install_retained_effects(
             &fixture.worker,
             &fixture.client,
@@ -510,13 +592,59 @@ fn pause_waits_for_pod_absence_and_keeps_bound_home_on_two_mib_workers() {
     let capture = Capture::install();
     let workers = Workers::new(TWO_MIB);
     let observed = fixture.clone();
-    let observer = spawn_setup(&setup, move || observe_absence_wait(observed));
+    let observed_funding = funding.clone();
+    let observer = spawn_setup(&setup, move || async move {
+        let _release = Release(&observed_funding.release);
+        let waiting = observe_absence_wait(observed.clone()).await?;
+        tokio::time::timeout(Duration::from_secs(30), observed_funding.started.notified())
+            .await
+            .ok()?;
+        let settling = observed
+            .store
+            .get_sandbox(&observed.active.id)
+            .await
+            .unwrap()?;
+        let events = observed
+            .store
+            .sandbox_events(&observed.active.id, 0, 20)
+            .await
+            .unwrap();
+        assert!(!events.iter().any(|event| matches!(
+            event.kind,
+            SandboxEventKind::StatusChanged {
+                from: SandboxStatus::Pausing,
+                to: SandboxStatus::Paused,
+            }
+        )));
+        Some((waiting, settling))
+    });
     let sweep = scheduled_sweep(fixture.worker.clone(), PAUSE);
     let (swept, entry) = on_workers(&workers, PAUSE, sweep);
-    let waiting = join_setup(observer);
+    let ordered = join_setup(observer);
     assert_eq!(swept.unwrap(), 1);
-    let waiting = waiting.expect("Pause waited for exact provider compute absence");
+    let (waiting, settling) = ordered.expect("Pause waited for provider absence and funding");
     let active = &fixture.active;
+    assert_eq!(settling.status, SandboxStatus::Pausing);
+    assert_eq!(settling.runtime, active.runtime);
+    assert_eq!(settling.lifecycle.home, active.lifecycle.home);
+    let settling_lease = settling.in_flight_operation().unwrap();
+    assert_eq!(settling_lease.op_id, fixture.operation.lease.op_id);
+    assert_eq!(
+        settling_lease.deadline_at_ms,
+        fixture.operation.lease.deadline_at_ms
+    );
+    let funding_site = {
+        let funding_observations = funding.observed.lock().unwrap();
+        assert_eq!(funding_observations.len(), 1);
+        let funded = &funding_observations[0];
+        assert_eq!(Some(&funded.runtime), settling.runtime.as_ref());
+        assert_eq!(
+            funded.home,
+            settling.retained_home_recovery().unwrap().home_identity
+        );
+        assert!(settling_lease.renews(&funded.lease));
+        funded.site.clone()
+    };
     assert_eq!(waiting.sandbox.status, SandboxStatus::Pausing);
     assert_eq!(waiting.sandbox.runtime, active.runtime);
     assert_eq!(waiting.sandbox.lifecycle.home, active.lifecycle.home);
@@ -532,7 +660,7 @@ fn pause_waits_for_pod_absence_and_keeps_bound_home_on_two_mib_workers() {
     );
     let operation = fixture.operation.lease.op_id.as_str();
     let sandbox = sandbox_sha256(&active.id);
-    let mut sites = vec![entry];
+    let mut sites = vec![entry, ("funding settle".into(), funding_site)];
     sites.extend(provider);
     sites.extend(capture.sites(
         "Phase B entry",
@@ -612,7 +740,12 @@ async fn cancelled_pause() -> CancelFixture {
         operation,
         live,
         terminal,
-    } = admitted_pause("b3_pause_cancel_stack").await;
+    } = admitted_pause(
+        "b3_pause_cancel_stack",
+        Arc::new(PauseProvider::default()),
+        Arc::new(NoopFundingAdapter),
+    )
+    .await;
     let pausing = store.get_sandbox(&active.id).await.unwrap().unwrap();
     let parked = store.get_agent(&live.id).await.unwrap().unwrap();
     let command = store
@@ -678,6 +811,75 @@ async fn cancelled_pause() -> CancelFixture {
         .unwrap()
         .unwrap();
     let restarted = retained_worker(readback.clone(), provider.clone()).await;
+    let mut stale_rollback = rollback.clone();
+    stale_rollback.lease.op_fence = rollback.lease.op_fence.checked_sub(1).unwrap();
+    assert!(matches!(
+        readback
+            .retained_transition_permit(&stale_rollback, &current, None)
+            .await
+            .unwrap(),
+        Confirmed::StaleFence
+    ));
+    let provider_calls_before = provider.calls.lock().unwrap().len();
+    assert!(restarted
+        .fence_retained_pause_for_cancellation(&readback, &stale_rollback, &current)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(provider.calls.lock().unwrap().len(), provider_calls_before);
+    let newer_generation = rollback.runtime_generation.checked_add(1).unwrap();
+    for generation in [None, Some(newer_generation)] {
+        let mut changed = current.clone();
+        changed.runtime.as_mut().unwrap().provision_generation = generation;
+        let rejected = retained_fixture_scope(
+            &readback,
+            &rollback,
+            "fixture-version",
+            restarted.fence_retained_pause_for_cancellation(&readback, &rollback, &changed),
+        )
+        .await;
+        assert!(matches!(
+            rejected,
+            Err(layer3_adapter::AdapterError::Rejected(message))
+                if message == "Op 6 original runtime changed"
+        ));
+        assert_eq!(provider.calls.lock().unwrap().len(), provider_calls_before);
+    }
+    assert_eq!(
+        readback.get_sandbox(&active.id).await.unwrap(),
+        Some(current.clone())
+    );
+    assert_eq!(
+        commands.find_one(command_filter.clone()).await.unwrap(),
+        Some(held.clone())
+    );
+    let fence_failure =
+        layer3_adapter::AdapterError::Unavailable("Suspend fence unavailable".into());
+    *provider.cancellation_fence_error.lock().unwrap() = Some(fence_failure.clone());
+    let rejected = retained_fixture_scope(
+        &readback,
+        &rollback,
+        "fixture-version",
+        restarted.fence_retained_pause_for_cancellation(&readback, &rollback, &current),
+    )
+    .await;
+    assert!(matches!(rejected, Err(error) if error == fence_failure));
+    {
+        let calls = provider.calls.lock().unwrap();
+        assert_eq!(
+            call_names(&calls[provider_calls_before..]),
+            ["provider fence"]
+        );
+    }
+    assert!(provider.fenced_permit.lock().unwrap().is_none());
+    assert_eq!(
+        readback.get_sandbox(&active.id).await.unwrap(),
+        Some(current.clone())
+    );
+    assert_eq!(
+        commands.find_one(command_filter.clone()).await.unwrap(),
+        Some(held.clone())
+    );
     *provider.cancellation_boot.lock().unwrap() = Some("b".repeat(32));
     assert!(retained_fixture_scope(
         &readback,
@@ -691,8 +893,34 @@ async fn cancelled_pause() -> CancelFixture {
         readback.get_sandbox(&active.id).await.unwrap(),
         Some(current.clone())
     );
-    assert_eq!(commands.find_one(command_filter).await.unwrap(), Some(held));
+    assert_eq!(
+        commands.find_one(command_filter.clone()).await.unwrap(),
+        Some(held.clone())
+    );
     *provider.cancellation_boot.lock().unwrap() = active.runtime.as_ref().unwrap().boot_id.clone();
+    provider
+        .cancellation_credentials_unavailable
+        .store(true, Ordering::SeqCst);
+    let proof = retained_fixture_scope(
+        &readback,
+        &rollback,
+        "fixture-version",
+        restarted.fence_retained_pause_for_cancellation(&readback, &rollback, &current),
+    )
+    .await
+    .unwrap();
+    assert!(
+        proof.is_none(),
+        "the original boot has zero processes but credentials are unavailable"
+    );
+    assert_eq!(
+        readback.get_sandbox(&active.id).await.unwrap(),
+        Some(current.clone())
+    );
+    assert_eq!(commands.find_one(command_filter).await.unwrap(), Some(held));
+    provider
+        .cancellation_credentials_unavailable
+        .store(false, Ordering::SeqCst);
     let replay_proof = retained_fixture_scope(
         &readback,
         &rollback,

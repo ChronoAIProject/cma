@@ -1,0 +1,7 @@
+--- a/src/answer_deliverables/status.rs
++++ b/src/answer_deliverables/status.rs
+@@ -21,3 +21,3 @@
+ ) -> Result<T, DeliverableError<A, R, F>> {
+-    port.ok_or(DeliverableError::Unavailable)
++    port.ok_or(DeliverableError::NotFound)
+ }

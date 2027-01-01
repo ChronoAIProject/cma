@@ -1,0 +1,7 @@
+--- a/src/work_schema/active_receiver_renewal/rules.rs
++++ b/src/work_schema/active_receiver_renewal/rules.rs
+@@ -47,3 +47,3 @@
+ pub fn renewal_deadline(server_now: i64) -> Option<i64> {
+-    server_now.checked_add(ACTIVE_RECEIVER_GRANT_MS)
++    server_now.checked_add(ACTIVE_RECEIVER_GRANT_MS - 1)
+ }

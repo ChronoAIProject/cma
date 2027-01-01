@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/event_rules.rs
++++ b/src/sandbox_storage/event_rules.rs
+@@ -96,3 +96,3 @@
+         Some(actual) if same_event(&actual, expected) => Ok(Some(actual)),
+-        Some(_) => Err(SnapshotEventConflict),
++        Some(_) => Ok(None),
+         None => Ok(None),

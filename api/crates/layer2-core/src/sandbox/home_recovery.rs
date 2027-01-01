@@ -1,9 +1,9 @@
 //! Exact retained-home authority selected before replacement runtime I/O.
 
-use cma_sandbox_domain::home_recovery::home_recovery_valid;
+use cma_sandbox_domain::home_recovery::{home_recovery_valid, revive_holds_home};
 use serde::{Deserialize, Serialize};
 
-use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use super::lifecycle::ActiveOpLease;
 use super::{Sandbox, SandboxLifecycleMetadata, SandboxModelError};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,16 +108,20 @@ impl Sandbox {
     }
 
     /// Qualify the exact retained Home before the numbered Revive dispatch.
+    // formal: blocked — Require the held Revive and its recorded Home, then a stopped unpublished runtime and a valid Home. | cross-crate call | cma_sandbox_domain::home_recovery::revive_holds_home qualifies the actual lease and Home before unpublished-runtime and Home validation. | sandbox::home_recovery::tests::recovery_uses_disk_even_when_a_completed_older_archive_exists
     pub fn verify_revive_home(
         &self,
         verified: &SandboxHomeRecovery,
         lease: &ActiveOpLease,
     ) -> Result<(), SandboxModelError> {
-        if lease.op_kind != MajorOpKind::ReviveSandbox
-            || lease.phase != OpExecPhase::Executing
-            || self.in_flight_operation() != Some(lease)
-            || self.retained_home_recovery() != Some(verified)
-        {
+        if !revive_holds_home(
+            lease.op_kind,
+            lease.phase,
+            (self.in_flight_operation(), lease),
+            (self.retained_home_recovery(), verified),
+            |held, given| held == given,
+            |recorded, given| recorded == given,
+        ) {
             return Err(invalid());
         }
         self.require_unpublished_runtime_quiescence()?;

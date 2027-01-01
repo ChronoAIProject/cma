@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -87,3 +87,3 @@
+@@ -392,3 +392,3 @@
          }
 -        Err(MembershipError::NotMember) => Ok(None),
 +        Err(MembershipError::NotMember) => Err(MembershipError::Unavailable),

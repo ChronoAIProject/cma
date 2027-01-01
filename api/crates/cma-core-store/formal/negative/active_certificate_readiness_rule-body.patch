@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/active_proof/stored_rules.rs
++++ b/src/agent_log_segments/active_proof/stored_rules.rs
+@@ -60,3 +60,3 @@
+         Some(0) => Readiness::Ready,
+-        Some(_) => Readiness::Migrate,
++        Some(_) => Readiness::Ready,
+     }

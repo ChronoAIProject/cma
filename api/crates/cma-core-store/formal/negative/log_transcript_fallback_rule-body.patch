@@ -1,0 +1,7 @@
+--- a/src/agent_log_transcript/rules.rs
++++ b/src/agent_log_transcript/rules.rs
+@@ -66,3 +66,3 @@
+         RowRefusal::Corrupt | RowRefusal::Conflict => true,
+-        RowRefusal::Exceeded => bounded,
++        RowRefusal::Exceeded => true,
+         RowRefusal::Other => false,

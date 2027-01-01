@@ -1,0 +1,7 @@
+--- a/src/sandbox/live_agents/recovery/wake_rule.rs
++++ b/src/sandbox/live_agents/recovery/wake_rule.rs
+@@ -31,3 +31,3 @@
+     match armed {
+-        Some(existing) if checked_at < existing && existing <= until => ConnectionRetryWake::None,
++        Some(existing) if existing <= until => ConnectionRetryWake::None,
+         _ => ConnectionRetryWake::Arm(until),

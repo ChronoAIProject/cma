@@ -110,6 +110,23 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Publish the observed answer deliverable status with its existing JSON labels."
+items = [
+    "DeliverableStatus",
+    "DeliverableStatus::Changed",
+    "DeliverableStatus::Denied",
+    "DeliverableStatus::Missing",
+    "DeliverableStatus::NotReady",
+    "DeliverableStatus::Ready",
+    "DeliverableStatus::TooLarge",
+    "DeliverableStatus::Unavailable",
+    "DeliverableStatus::Unchecked",
+    "DeliverableStatus::VersionChanged",
+    "deliverable_status_wire",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Decide whether a private message checkpoint still belongs to the Agent, and how it follows an update or a reconnect."
 items = [
     "message_checkpoint",
@@ -167,33 +184,6 @@ items = [
 check = "exports"
 text = "Certify the retained facts of one Agent turn against its log interval and select its final answer."
 items = [
-    "queued_input_rules",
-    "queued_input_rules::QueuedInputCommand",
-    "queued_input_rules::QueuedInputCommand::Message",
-    "queued_input_rules::QueuedInputCommand::Steer",
-    "queued_input_rules::QueuedInputCommand::Interrupt",
-    "queued_input_rules::QueuedInputCommand::AnswerApproval",
-    "queued_input_rules::QueuedInputStatus",
-    "queued_input_rules::QueuedInputStatus::Queued",
-    "queued_input_rules::QueuedInputStatus::InProgress",
-    "queued_input_rules::QueuedInputStatus::WaitingAction",
-    "queued_input_rules::QueuedInputStatus::Completed",
-    "queued_input_rules::QueuedInputStatus::Failed",
-    "queued_input_rules::QueuedInputStatus::Cancelled",
-    "queued_input_rules::QueuedInput",
-    "queued_input_rules::QueuedInput::command",
-    "queued_input_rules::QueuedInput::actor",
-    "queued_input_rules::QueuedInput::status",
-    "queued_input_rules::QueuedInput::launch_grant",
-    "queued_input_rules::QueuedInput::continuation",
-    "queued_input_rules::QueuedInput::external_event",
-    "queued_input_rules::QueuedInput::dispatched",
-    "queued_input_rules::QueuedInput::observed",
-    "queued_input_rules::QueuedInput::failed",
-    "queued_input_rules::QueuedInput::targeted",
-    "queued_input_rules::QueuedInput::untouched",
-    "queued_input_rules::permits_queued_cancellation",
-    "queued_input_rules::permits_queued_edit",
     "retained_text",
     "retained_text::valid_retained_model",
     "retained_text::valid_retained_native_id",
@@ -245,6 +235,33 @@ items = [
     "turn_fact_rules::TurnFactValidation::ResponseOutOfInterval",
     "turn_fact_rules::TurnFactValidation::TurnOutOfInterval",
     "turn_fact_rules::validate_turn_fact_evidence",
+    "queued_input_rules",
+    "queued_input_rules::QueuedInputCommand",
+    "queued_input_rules::QueuedInputCommand::Message",
+    "queued_input_rules::QueuedInputCommand::Steer",
+    "queued_input_rules::QueuedInputCommand::Interrupt",
+    "queued_input_rules::QueuedInputCommand::AnswerApproval",
+    "queued_input_rules::QueuedInputStatus",
+    "queued_input_rules::QueuedInputStatus::Queued",
+    "queued_input_rules::QueuedInputStatus::InProgress",
+    "queued_input_rules::QueuedInputStatus::WaitingAction",
+    "queued_input_rules::QueuedInputStatus::Completed",
+    "queued_input_rules::QueuedInputStatus::Failed",
+    "queued_input_rules::QueuedInputStatus::Cancelled",
+    "queued_input_rules::QueuedInput",
+    "queued_input_rules::QueuedInput::command",
+    "queued_input_rules::QueuedInput::actor",
+    "queued_input_rules::QueuedInput::status",
+    "queued_input_rules::QueuedInput::launch_grant",
+    "queued_input_rules::QueuedInput::continuation",
+    "queued_input_rules::QueuedInput::external_event",
+    "queued_input_rules::QueuedInput::dispatched",
+    "queued_input_rules::QueuedInput::observed",
+    "queued_input_rules::QueuedInput::failed",
+    "queued_input_rules::QueuedInput::targeted",
+    "queued_input_rules::QueuedInput::untouched",
+    "queued_input_rules::permits_queued_cancellation",
+    "queued_input_rules::permits_queued_edit",
 ]
 
 [[package.metadata.cma.does]]
@@ -353,6 +370,102 @@ items = [
     "reopen_guard::ReopenExpiry::deadline_at_ms",
     "reopen_guard::reopen_parent_allowed",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide whether a message checkpoint may name its last native output, and how large its encoding may be."
+items = [
+    "checkpoint_output",
+    "checkpoint_output::CheckpointOutput",
+    "checkpoint_output::CheckpointOutput::conversation_id",
+    "checkpoint_output::CheckpointOutput::stream_id_valid",
+    "checkpoint_output::CheckpointOutput::cursor",
+    "checkpoint_output::CheckpointOutput::digest",
+    "checkpoint_output::checkpoint_digest_valid",
+    "checkpoint_output::checkpoint_output_valid",
+    "checkpoint_output::checkpoint_accepted",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the first complete turn that can supply a title and refuse an invalid prefix."
+items = [
+    "title_fold",
+    "title_fold::TitleFirstMessage",
+    "title_fold::TitleFirstMessage::purpose",
+    "title_fold::TitleFirstMessage::turn",
+    "title_fold::TitlePurpose",
+    "title_fold::TitlePurpose::Setup",
+    "title_fold::TitlePurpose::Task",
+    "title_fold::first_title_row",
+    "title_fold::fold_title_turn",
+    "title_fold::title_start_row",
+    "title_transcript",
+    "title_transcript::TitleTranscriptEvent",
+    "title_transcript::TitleTranscriptEvent::Assistant",
+    "title_transcript::TitleTranscriptEvent::Assistant::0",
+    "title_transcript::TitleTranscriptEvent::Complete",
+    "title_transcript::TitleTranscriptEvent::Complete::0",
+    "title_transcript::TitleTranscriptEvent::Other",
+    "title_transcript::TitleTranscriptEvent::Owner",
+    "title_transcript::TitleTranscriptEvent::Owner::0",
+    "title_transcript::TitleTranscriptEvent::Start",
+    "title_transcript::TitleTranscriptEvent::Start::0",
+    "title_transcript::TitleTranscriptEvent::Unsuccessful",
+    "title_transcript::TitleTranscriptPrefix",
+    "title_transcript::TitleTranscriptPrefix::assistant",
+    "title_transcript::TitleTranscriptPrefix::owner",
+    "title_transcript::TitleTranscriptPrefix::turn",
+    "title_transcript::TitleTranscriptStep",
+    "title_transcript::TitleTranscriptStep::Complete",
+    "title_transcript::TitleTranscriptStep::Complete::assistant",
+    "title_transcript::TitleTranscriptStep::Complete::owner",
+    "title_transcript::TitleTranscriptStep::Complete::turn",
+    "title_transcript::TitleTranscriptStep::Continue",
+    "title_transcript::TitleTranscriptStep::Continue::0",
+    "title_transcript::TitleTranscriptStep::Refuse",
+    "title_transcript::title_transcript_step",
+]
+
+[[package.metadata.cma.does_not]]
+check = "clippy"
+text = "Keep ambient observations and operations outside the conversation decisions."
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Keep authentication, capability resolution, clocks, runtime checks, and upload effects in the core service."
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Keep log parsing, timestamp validation, checkpoint storage and store errors in layer2-core."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Only layer2-core calls these rules directly."
+crates = ["layer2-core"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Supply the resolved ManageSharing capability, each snapshot share’s mode and exact identity and revision, membership of the caller in that share’s accepted link, and the selected revision pairs from the access decision."
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Supply the current turn fields, terminal sequence and outcome. Carry the fence timestamp as opaque text and persist the returned fields together."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use the existing attachment admission, runtime upload and checkpoint entry points in layer2-core."
+instead = ["layer2-core"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Resolve access and execute attachment uploads through layer2-core."
+instead = ["layer2-core"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Interpret log events, validate retained history and translate checkpoint refusals through layer2-core."
+instead = ["layer2-core"]
 
 [[package.metadata.cma.does]]
 check = "exports"
@@ -473,109 +586,13 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Decide whether a message checkpoint may name its last native output, and how large its encoding may be."
-items = [
-    "checkpoint_output",
-    "checkpoint_output::CheckpointOutput",
-    "checkpoint_output::CheckpointOutput::conversation_id",
-    "checkpoint_output::CheckpointOutput::stream_id_valid",
-    "checkpoint_output::CheckpointOutput::cursor",
-    "checkpoint_output::CheckpointOutput::digest",
-    "checkpoint_output::checkpoint_digest_valid",
-    "checkpoint_output::checkpoint_output_valid",
-    "checkpoint_output::checkpoint_accepted",
-]
-
-[[package.metadata.cma.does]]
-check = "exports"
-text = "Select the first complete turn that can supply a title and refuse an invalid prefix."
-items = [
-    "title_fold",
-    "title_fold::TitleFirstMessage",
-    "title_fold::TitleFirstMessage::purpose",
-    "title_fold::TitleFirstMessage::turn",
-    "title_fold::TitlePurpose",
-    "title_fold::TitlePurpose::Setup",
-    "title_fold::TitlePurpose::Task",
-    "title_fold::first_title_row",
-    "title_fold::fold_title_turn",
-    "title_fold::title_start_row",
-    "title_transcript",
-    "title_transcript::TitleTranscriptEvent",
-    "title_transcript::TitleTranscriptEvent::Assistant",
-    "title_transcript::TitleTranscriptEvent::Assistant::0",
-    "title_transcript::TitleTranscriptEvent::Complete",
-    "title_transcript::TitleTranscriptEvent::Complete::0",
-    "title_transcript::TitleTranscriptEvent::Other",
-    "title_transcript::TitleTranscriptEvent::Owner",
-    "title_transcript::TitleTranscriptEvent::Owner::0",
-    "title_transcript::TitleTranscriptEvent::Start",
-    "title_transcript::TitleTranscriptEvent::Start::0",
-    "title_transcript::TitleTranscriptEvent::Unsuccessful",
-    "title_transcript::TitleTranscriptPrefix",
-    "title_transcript::TitleTranscriptPrefix::assistant",
-    "title_transcript::TitleTranscriptPrefix::owner",
-    "title_transcript::TitleTranscriptPrefix::turn",
-    "title_transcript::TitleTranscriptStep",
-    "title_transcript::TitleTranscriptStep::Complete",
-    "title_transcript::TitleTranscriptStep::Complete::assistant",
-    "title_transcript::TitleTranscriptStep::Complete::owner",
-    "title_transcript::TitleTranscriptStep::Complete::turn",
-    "title_transcript::TitleTranscriptStep::Continue",
-    "title_transcript::TitleTranscriptStep::Continue::0",
-    "title_transcript::TitleTranscriptStep::Refuse",
-    "title_transcript::title_transcript_step",
-]
-
-[[package.metadata.cma.does_not]]
-check = "clippy"
-text = "Keep ambient observations and operations outside the conversation decisions."
-
-[[package.metadata.cma.does_not]]
-check = "person"
-text = "Keep authentication, capability resolution, clocks, runtime checks, and upload effects in the core service."
-
-[[package.metadata.cma.does_not]]
-check = "person"
-text = "Keep log parsing, timestamp validation, checkpoint storage and store errors in layer2-core."
-
-[[package.metadata.cma.use_when]]
-check = "callers"
-text = "Only layer2-core calls these rules directly."
-crates = ["layer2-core"]
-
-[[package.metadata.cma.use_when]]
-check = "person"
-text = "Supply the resolved ManageSharing capability, each snapshot share’s mode and exact identity and revision, membership of the caller in that share’s accepted link, and the selected revision pairs from the access decision."
-
-[[package.metadata.cma.use_when]]
-check = "person"
-text = "Supply the current turn fields, terminal sequence and outcome. Carry the fence timestamp as opaque text and persist the returned fields together."
-
-[[package.metadata.cma.do_not_use_when]]
-check = "other_callers"
-text = "Use the existing attachment admission, runtime upload and checkpoint entry points in layer2-core."
-instead = ["layer2-core"]
-
-[[package.metadata.cma.do_not_use_when]]
-check = "person"
-text = "Resolve access and execute attachment uploads through layer2-core."
-instead = ["layer2-core"]
-
-[[package.metadata.cma.do_not_use_when]]
-check = "person"
-text = "Interpret log events, validate retained history and translate checkpoint refusals through layer2-core."
-instead = ["layer2-core"]
-
-[[package.metadata.cma.does]]
-check = "exports"
 text = "Check that one stored output change joins its counters, names one message or one tool step, and lies at its position."
 items = [
     "output_change_rules",
     "output_change_rules::recorded_tool_valid",
     "output_change_rules::tool_change_valid",
-    "output_change_rules::output_call",
     "output_change_rules::output_change_valid",
+    "output_change_rules::output_call",
 ]
 
 [[package.metadata.cma.does]]

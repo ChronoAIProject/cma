@@ -1,0 +1,7 @@
+--- a/src/work_publication/rules.rs
++++ b/src/work_publication/rules.rs
+@@ -64,3 +64,3 @@
+         (ClaimedRow::Sandbox(row), ClaimedCollection::Sandboxes) => row == id,
+-        (ClaimedRow::Workspace(row), ClaimedCollection::Workspaces) => row == id,
++        (ClaimedRow::Workspace(_), ClaimedCollection::Workspaces) => true,
+         _ => false,

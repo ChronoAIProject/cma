@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_children/rules_spec.rs
++++ b/src/workspace_removal_children/rules_spec.rs
+@@ -40,3 +40,3 @@
+ pub open spec fn victims_offline_rule(agents: Seq<VictimAgent<'_>>, worktrees: Seq<VictimWorktree<'_>>, settles: bool) -> bool {
+-    settles <==> forall|i: int| 0 <= i < worktrees.len() ==> settles_offline(agents, #[trigger] worktrees[i])
++    settles ==> forall|i: int| 0 <= i < worktrees.len() ==> settles_offline(agents, #[trigger] worktrees[i])
+ }

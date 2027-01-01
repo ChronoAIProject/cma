@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_authority.rs
++++ b/src/sandbox/store/memory/transactions/pause_authority.rs
+@@ -61,3 +61,3 @@
+ ) -> ExpiredPauseClaim {
+-    if now_ms < expiry_ms {
++    if now_ms <= expiry_ms {
+         ExpiredPauseClaim::Live

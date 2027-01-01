@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/checkpoint/rules.rs
++++ b/src/agent_log_segments/conversation/checkpoint/rules.rs
+@@ -79,3 +79,3 @@
+         (Some(stored), Some(current)) => stored > current,
+-        (Some(_), None) => true,
++        (Some(_), None) => false,
+         (None, _) => false,

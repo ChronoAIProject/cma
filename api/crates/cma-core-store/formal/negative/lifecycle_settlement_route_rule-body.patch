@@ -1,0 +1,8 @@
+--- a/src/creation_settlement/rules.rs
++++ b/src/creation_settlement/rules.rs
+@@ -38,4 +38,4 @@
+             "op_lease",
++            "lease_expires_at",
+             "lease_token",
+-            "lease_expires_at",
+         ]),
