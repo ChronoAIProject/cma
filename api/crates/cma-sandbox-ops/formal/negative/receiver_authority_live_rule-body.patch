@@ -1,7 +1,7 @@
 --- a/src/worker/receiver_acquisition_rules.rs
 +++ b/src/worker/receiver_acquisition_rules.rs
-@@ -198,3 +198,3 @@
-             };
--            worker_unbound_create_authorizes(kind, target, remaining)
-+            worker_unbound_create_authorizes(kind, target, if remaining == 0 { 1 } else { remaining })
+@@ -204,3 +204,3 @@
          }
+-        None => receiver_window_live(remaining),
++        None => true,
+     }

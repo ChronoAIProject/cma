@@ -146,7 +146,7 @@ pub struct ReceiverAuthorityWindow<'a> {
     checked: Option<WorkerReceiverToken<'a>>,
 }
 
-// Rule — Only a valid bound token or an undispatched Create proof reaches the clock.
+// Rule — Only a valid bound token or an eligible cold allocation reaches the clock.
 #[cfg_attr(verus_keep_ghost, verus_spec(window => ensures receiver_authority_window_rule(claim, observed, &window)))]
 pub fn receiver_authority_window<'a>(
     claim: ReceiverClaim<'a>,
@@ -164,12 +164,29 @@ pub fn receiver_authority_window<'a>(
             };
             Some(token)
         }
-        ReceiverAuthorityObservation::UndispatchedCreate => None,
+        ReceiverAuthorityObservation::UndispatchedCreate => {
+            let target = match claim.target {
+                ReceiverQuiescence::Allocation {
+                    claim, controller, ..
+                } => TakeoverTarget::Allocation {
+                    claim_present: claim.is_some(),
+                    controller_present: controller.is_some(),
+                },
+                ReceiverQuiescence::RetainedRuntime(_) => TakeoverTarget::RetainedRuntime,
+                ReceiverQuiescence::AgentSlot { .. } => TakeoverTarget::AgentSlot,
+            };
+            // A positive window isolates the existing target eligibility rule. The caller
+            // samples the real deadline only after eligibility succeeds.
+            if !worker_unbound_create_authorizes(claim.lease.observe().kind, target, 1) {
+                return None;
+            }
+            None
+        }
     };
     Some(ReceiverAuthorityWindow { claim, checked })
 }
 
-// Rule — Require a live window and the retained Pause or unbound Create target from the same claim.
+// Rule — Require a live window and the exact retained target for a checked Pause receiver.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures receiver_authority_live_rule(&window, remaining, accepted)))]
 pub fn receiver_authority_live(window: ReceiverAuthorityWindow<'_>, remaining: u128) -> bool {
     let claim = window.claim;
@@ -185,19 +202,7 @@ pub fn receiver_authority_live(window: ReceiverAuthorityWindow<'_>, remaining: u
             };
             worker_receiver_authorizes(kind, retained, checked, remaining)
         }
-        None => {
-            let target = match claim.target {
-                ReceiverQuiescence::Allocation {
-                    claim, controller, ..
-                } => TakeoverTarget::Allocation {
-                    claim_present: claim.is_some(),
-                    controller_present: controller.is_some(),
-                },
-                ReceiverQuiescence::RetainedRuntime(_) => TakeoverTarget::RetainedRuntime,
-                ReceiverQuiescence::AgentSlot { .. } => TakeoverTarget::AgentSlot,
-            };
-            worker_unbound_create_authorizes(kind, target, remaining)
-        }
+        None => receiver_window_live(remaining),
     }
 }
 

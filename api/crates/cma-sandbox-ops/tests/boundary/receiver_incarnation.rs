@@ -1252,16 +1252,11 @@ fn receiver_authority_requires_the_owner_window_and_exact_target() {
     ));
 
     claim.lease.op_kind = ProvisionSandbox;
-    let calls = Cell::new(0);
     assert!(!authorize_receiver(
         claim.receiver_claim(),
         Observation::UndispatchedCreate,
-        || {
-            calls.set(calls.get() + 1);
-            1
-        }
+        || panic!("retained target sampled the cold Create deadline"),
     ));
-    assert_eq!(calls.get(), 1);
     for (claim_object, controller, expected) in [
         (None, None, true),
         (Some(("claim", "uid")), None, false),
@@ -1273,15 +1268,24 @@ fn receiver_authority_requires_the_owner_window_and_exact_target() {
             claim: claim_object,
             controller,
         };
-        assert_eq!(
-            authorize_receiver(observed, Observation::UndispatchedCreate, || 1),
-            expected
-        );
-        assert!(!authorize_receiver(
-            observed,
-            Observation::UndispatchedCreate,
-            || 0
-        ));
+        if expected {
+            assert!(authorize_receiver(
+                observed,
+                Observation::UndispatchedCreate,
+                || 1
+            ));
+            assert!(!authorize_receiver(
+                observed,
+                Observation::UndispatchedCreate,
+                || 0
+            ));
+        } else {
+            assert!(!authorize_receiver(
+                observed,
+                Observation::UndispatchedCreate,
+                || { panic!("allocated target sampled the undispatched Create deadline") }
+            ));
+        }
     }
     claim.quiescence_target = QuiescenceTarget::Allocation {
         allocation_id: "allocation".into(),
@@ -1292,7 +1296,7 @@ fn receiver_authority_requires_the_owner_window_and_exact_target() {
     assert!(!authorize_receiver(
         claim.receiver_claim(),
         Observation::UndispatchedCreate,
-        || 1
+        || panic!("prepared Create sampled the cold Create deadline")
     ));
 }
 

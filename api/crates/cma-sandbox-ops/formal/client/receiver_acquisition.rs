@@ -170,7 +170,9 @@ pub fn check_undispatched_create_witness_rule(phase: OpExecPhase) {
 pub fn check_receiver_authority_window_rule(
     claim: ReceiverClaim<'_>, observed: WorkerReceiverAuthority<'_>,
 ) {
-    let absent = receiver_authority_window(claim, ReceiverAuthorityObservation::UndispatchedCreate);
+    let undispatched = receiver_authority_window(claim, ReceiverAuthorityObservation::UndispatchedCreate);
+    let kind = claim.lease.observe().kind;
+    let eligible = kind is ProvisionSandbox && (claim.target matches ReceiverQuiescence::Allocation { claim: None, controller: None, .. });
     let malformed = WorkerReceiverAuthority {
         token: cma_runtime_wire::owner_protocol::SandboxOwnerToken {
             protocol: 0,
@@ -185,7 +187,7 @@ pub fn check_receiver_authority_window_rule(
     };
     let refused = receiver_authority_window(claim, ReceiverAuthorityObservation::Bound(malformed));
     let bound = receiver_authority_window(claim, ReceiverAuthorityObservation::Bound(observed));
-    assert(absent is Some && receiver_window_evidence(&absent.unwrap()) == (claim, None) && refused is None && (bound is Some ==> receiver_window_evidence(&bound.unwrap()) == (claim, Some(observed))) && (observed.token.protocol != OWNER_PROTOCOL_VERSION ==> bound is None) && (observed.token.epoch != claim.epoch || observed.token.sandbox@ != claim.sandbox@ ==> bound is None)); // checks receiver_authority_window_rule with receiver_acquisition::check_receiver_authority_window_rule in receiver_incarnation::receiver_authority_requires_the_owner_window_and_exact_target
+    assert((undispatched is Some <==> eligible) && (undispatched is Some ==> receiver_window_evidence(&undispatched.unwrap()) == (claim, None)) && refused is None && (bound is Some ==> receiver_window_evidence(&bound.unwrap()) == (claim, Some(observed))) && (observed.token.protocol != OWNER_PROTOCOL_VERSION ==> bound is None) && (observed.token.epoch != claim.epoch || observed.token.sandbox@ != claim.sandbox@ ==> bound is None)); // checks receiver_authority_window_rule with receiver_acquisition::check_receiver_authority_window_rule in receiver_incarnation::receiver_authority_requires_the_owner_window_and_exact_target
 }
 
 pub fn check_receiver_authority_live_rule(claim: ReceiverClaim<'_>, observed: WorkerReceiverAuthority<'_>, remaining: u128) {
@@ -198,13 +200,13 @@ pub fn check_receiver_authority_live_rule(claim: ReceiverClaim<'_>, observed: Wo
         generation: claim.generation,
         attempt: claim.attempt,
     };
-    let kind = cold.lease.observe().kind;
     let window = receiver_authority_window(cold, ReceiverAuthorityObservation::UndispatchedCreate);
     let expired_window = receiver_authority_window(cold, ReceiverAuthorityObservation::UndispatchedCreate);
-    assert(window is Some && expired_window is Some);
-    let live = receiver_authority_live(window.unwrap(), 1);
-    let expired = receiver_authority_live(expired_window.unwrap(), 0);
-    assert((live <==> kind is ProvisionSandbox) && !expired); // checks receiver_authority_live_rule with receiver_acquisition::check_receiver_authority_live_rule in receiver_incarnation::receiver_authority_requires_the_owner_window_and_exact_target
+    if let (Some(window), Some(expired_window)) = (window, expired_window) {
+        let live = receiver_authority_live(window, 1);
+        let expired = receiver_authority_live(expired_window, 0);
+        assert(live && !expired); // checks receiver_authority_live_rule with receiver_acquisition::check_receiver_authority_live_rule in receiver_incarnation::receiver_authority_requires_the_owner_window_and_exact_target
+    }
 
     if let Some(window) = receiver_authority_window(claim, ReceiverAuthorityObservation::Bound(observed)) {
         let actual = receiver_authority_live(window, remaining);

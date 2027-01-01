@@ -89,7 +89,14 @@ pub open spec fn receiver_authority_window_rule<'a>(
                 None
             }
         },
-        ReceiverAuthorityObservation::UndispatchedCreate => Some(None),
+        ReceiverAuthorityObservation::UndispatchedCreate =>
+            if lease_facts(claim.lease).1 is ProvisionSandbox
+                && (claim.target matches ReceiverQuiescence::Allocation { claim: None, controller: None, .. })
+            {
+                Some(None)
+            } else {
+                None
+            },
     };
     &&& (*window is Some <==> source is Some)
     &&& (*window matches Some(window) ==> receiver_window_evidence(&window) == (claim, source.unwrap()))
@@ -107,9 +114,7 @@ pub open spec fn receiver_authority_live_rule(
                     == (claim.generation, identity.runtime@, identity.boot@, identity.home@),
             _ => false,
         },
-        None => kind is ProvisionSandbox && (claim.target matches ReceiverQuiescence::Allocation {
-            claim: None, controller: None, ..
-        }),
+        None => true,
     };
     accepted <==> remaining > 0 && authorized
 }
