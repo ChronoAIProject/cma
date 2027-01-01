@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_metadata_policy.rs
++++ b/src/hosted/deployment_metadata_policy.rs
+@@ -142,3 +142,3 @@
+     match timeout {
+-        Some(timeout) => (1, Some(timeout)),
++        Some(timeout) => (0, Some(timeout)),
+         None => (0, None),

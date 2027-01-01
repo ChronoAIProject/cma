@@ -54,4 +54,12 @@ pub open spec fn fingerprint_metadata_included_rule(name: &str, include: bool) -
 pub open spec fn image_identity_matches_rule(recorded: &str, rendered: &str, matches: bool) -> bool {
     matches <==> recorded@ == rendered@
 }
+
+pub open spec fn deployment_hash_length_rule(length: usize, encoded: u64) -> bool {
+    encoded as int == if length as int > u64::MAX as int { u64::MAX as int } else { length as int }
+}
+
+pub open spec fn deployment_hash_timeout_rule(timeout: Option<u64>, frame: (u8, Option<u64>)) -> bool {
+    frame == if timeout is Some { (1u8, timeout) } else { (0u8, None) }
+}
 }

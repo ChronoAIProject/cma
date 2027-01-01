@@ -30,3 +30,13 @@ fn deployment_refusals_keep_original_order() {
     assert!(image_identity_matches("alpha", "alpha"));
     assert!(!image_identity_matches("alpha", "beta"));
 }
+
+#[test]
+fn fingerprint_framing_keeps_optional_timeout_and_length() {
+    for length in [0, 1, 17, usize::MAX] {
+        assert_eq!(deployment_hash_length(length), u64::try_from(length).unwrap_or(u64::MAX));
+    }
+    assert_eq!(deployment_hash_timeout(None), (0, None));
+    assert_eq!(deployment_hash_timeout(Some(0)), (1, Some(0)));
+    assert_eq!(deployment_hash_timeout(Some(u64::MAX)), (1, Some(u64::MAX)));
+}

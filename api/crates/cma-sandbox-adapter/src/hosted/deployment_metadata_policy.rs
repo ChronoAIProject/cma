@@ -129,3 +129,18 @@ pub fn fingerprint_metadata_included(name: &str) -> bool {
 pub fn image_identity_matches(recorded: &str, rendered: &str) -> bool {
     recorded == rendered
 }
+
+/// Preserve the original saturated 64-bit length encoding input.
+#[cfg_attr(verus_keep_ghost, verus_spec(encoded => ensures deployment_hash_length_rule(length, encoded)))]
+pub fn deployment_hash_length(length: usize) -> u64 {
+    if (length as u128) > u64::MAX as u128 { u64::MAX } else { length as u64 }
+}
+
+/// The fingerprint prefixes an absent timeout with zero and a present timeout with one.
+#[cfg_attr(verus_keep_ghost, verus_spec(frame => ensures deployment_hash_timeout_rule(timeout, frame)))]
+pub fn deployment_hash_timeout(timeout: Option<u64>) -> (u8, Option<u64>) {
+    match timeout {
+        Some(timeout) => (1, Some(timeout)),
+        None => (0, None),
+    }
+}

@@ -56,4 +56,17 @@ pub fn check_image_identity_matches() {
     let differing = image_identity_matches("alpha", "beta");
     assert(matching && !differing); // checks image_identity_matches_rule with check_image_identity_matches in deployment_metadata_policy::deployment_refusals_keep_original_order
 }
+
+pub fn check_deployment_hash_length() {
+    let zero = deployment_hash_length(0);
+    let nonzero = deployment_hash_length(17);
+    assert(zero == 0 && nonzero == 17); // checks deployment_hash_length_rule with check_deployment_hash_length in deployment_metadata_policy::fingerprint_framing_keeps_optional_timeout_and_length
+}
+
+pub fn check_deployment_hash_timeout() {
+    let absent = deployment_hash_timeout(None);
+    let present = deployment_hash_timeout(Some(0));
+    let nonzero = deployment_hash_timeout(Some(37));
+    assert(absent == (0, None) && present == (1, Some(0)) && nonzero == (1, Some(37))); // checks deployment_hash_timeout_rule with check_deployment_hash_timeout in deployment_metadata_policy::fingerprint_framing_keeps_optional_timeout_and_length
+}
 }

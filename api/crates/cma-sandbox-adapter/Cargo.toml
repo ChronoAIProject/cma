@@ -1354,6 +1354,8 @@ items = [
     "deployment_metadata_policy::deployment_spec_admission",
     "deployment_metadata_policy::fingerprint_metadata_included",
     "deployment_metadata_policy::image_identity_matches",
+    "deployment_metadata_policy::deployment_hash_length",
+    "deployment_metadata_policy::deployment_hash_timeout",
     "deployment_metadata_policy::DeploymentSpecAdmission",
     "deployment_metadata_policy::DeploymentSpecAdmission::InvalidSandbox",
     "deployment_metadata_policy::DeploymentSpecAdmission::InvalidCapacity",

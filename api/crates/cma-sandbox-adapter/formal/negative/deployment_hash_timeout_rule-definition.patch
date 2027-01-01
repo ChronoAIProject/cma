@@ -1,0 +1,7 @@
+--- a/src/hosted/deployment_metadata_policy_spec.rs
++++ b/src/hosted/deployment_metadata_policy_spec.rs
+@@ -62,3 +62,3 @@
+ pub open spec fn deployment_hash_timeout_rule(timeout: Option<u64>, frame: (u8, Option<u64>)) -> bool {
+-    frame == if timeout is Some { (1u8, timeout) } else { (0u8, None) }
++    frame == (0u8, None) || frame == if timeout is Some { (1u8, timeout) } else { (0u8, None) }
+ }

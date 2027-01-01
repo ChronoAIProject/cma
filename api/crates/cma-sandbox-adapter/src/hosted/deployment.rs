@@ -26,7 +26,7 @@ pub const RUNTIME_CONTRACT_METADATA: &str = "cma/runtime-contract";
 pub use super::provider_identity::ProviderIdentity;
 use super::deployment_route_policy::{environment_entry, model_route, EnvironmentEntry, ModelRoute};
 use super::deployment_metadata_policy::{
-    deployment_spec_admission, fingerprint_metadata_included, image_identity_matches,
+    deployment_hash_length, deployment_hash_timeout, deployment_spec_admission, fingerprint_metadata_included, image_identity_matches,
     metadata_generation, metadata_text_valid, DeploymentSpecAdmission,
 };
 
@@ -62,15 +62,15 @@ pub enum DeploymentError {
     Wire(cma_runtime_wire::runtime_failure::WireValueError),
 }
 
-// formal: no decision — Preserve the exact provider error for the caller.
 impl From<ProviderError> for DeploymentError {
+    // formal: no decision — Preserve the exact provider error for the caller.
     fn from(error: ProviderError) -> Self {
         Self::Provider(error)
     }
 }
 
-// formal: no decision — Preserve the original Wire refusal.
 impl From<cma_runtime_wire::runtime_failure::WireValueError> for DeploymentError {
+    // formal: no decision — Preserve the original Wire refusal.
     fn from(error: cma_runtime_wire::runtime_failure::WireValueError) -> Self {
         Self::Wire(error)
     }
@@ -280,12 +280,10 @@ pub fn provider_request_fingerprint(
     hash_strings(&mut digest, entrypoint);
     hash_map(&mut digest, env);
     hash_map(&mut digest, resource_limits);
-    match timeout {
-        Some(timeout) => {
-            digest.update([1]);
-            digest.update(timeout.to_be_bytes());
-        }
-        None => digest.update([0]),
+    let (tag, encoded_timeout) = deployment_hash_timeout(*timeout);
+    digest.update([tag]);
+    if let Some(timeout) = encoded_timeout {
+        digest.update(timeout.to_be_bytes());
     }
     let stable_metadata = metadata.iter().filter(|(name, _)| fingerprint_metadata_included(name));
     hash_length(&mut digest, stable_metadata.clone().count());
@@ -304,6 +302,7 @@ pub fn provider_request_fingerprint(
     Ok(URL_SAFE_NO_PAD.encode(digest.finalize()))
 }
 
+// formal: core — Compare the actual metadata identity with the SHA-256 digest derived from the original image URI. | hosted::deployment_metadata_policy::image_identity_matches
 pub fn provider_request_identity(
     request: &ProviderSandboxRequest,
 ) -> DeploymentResult<ProviderIdentity> {
@@ -360,6 +359,7 @@ pub fn provider_metadata_identity(
     })
 }
 
+// formal: core — Parse the actual nonblank generation label with the canonical decimal rule. | hosted::deployment_metadata_policy::metadata_generation
 fn required_generation(metadata: &BTreeMap<String, String>) -> DeploymentResult<u64> {
     let value = required_metadata(metadata, RUNTIME_GENERATION_METADATA, "runtime generation")?;
     metadata_generation(value.as_bytes()).ok_or_else(|| {
@@ -398,8 +398,9 @@ fn hash_string(digest: &mut Sha256, value: &str) {
     digest.update(value.as_bytes());
 }
 
+// formal: core — Encode the original saturated length in fixed big-endian order before the hash update. | hosted::deployment_metadata_policy::deployment_hash_length
 fn hash_length(digest: &mut Sha256, length: usize) {
-    digest.update(u64::try_from(length).unwrap_or(u64::MAX).to_be_bytes());
+    digest.update(deployment_hash_length(length).to_be_bytes());
 }
 
 // formal: core — Preserve first refusal for the actual sandbox, both capacity fields and both paths. | hosted::deployment_metadata_policy::deployment_spec_admission
