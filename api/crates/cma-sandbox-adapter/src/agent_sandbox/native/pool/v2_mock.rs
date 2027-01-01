@@ -15,9 +15,9 @@ use super::{
     home_origin, model, rejected, static_netpol, unavailable, NativePoolBinding, NativePoolClaim,
     NativePoolHomeOrigin, NativePoolStatus, Result,
 };
-use crate::{AdapterError, HomeVolumeAttachment, HomeVolumeReceipt};
+use crate::{HomeVolumeAttachment, HomeVolumeReceipt};
+use cma_sandbox_contract::error::AdapterError;
 
-#[path = "v2_mock/watch_fixture_caller.rs"]
 mod watch_fixture;
 
 /// Provider faults that the in-memory pool adapter can simulate.

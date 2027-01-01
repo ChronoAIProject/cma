@@ -45,7 +45,6 @@ mod sandbox_census;
 mod v2_claim;
 mod v2_cleanup;
 mod v2_control;
-#[path = "v2_mock_caller.rs"]
 mod v2_mock;
 use crate::v2_trace;
 
