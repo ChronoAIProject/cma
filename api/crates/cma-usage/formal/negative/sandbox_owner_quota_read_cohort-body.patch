@@ -1,0 +1,5 @@
+--- a/src/sandbox_owner_quota_rules.rs
++++ b/src/sandbox_owner_quota_rules.rs
+@@ -66,1 +66,1 @@
+-    limit.is_some()
++    true

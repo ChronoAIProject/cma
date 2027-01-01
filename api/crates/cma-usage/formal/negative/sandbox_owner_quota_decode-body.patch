@@ -1,0 +1,5 @@
+--- a/src/sandbox_owner_quota_rules.rs
++++ b/src/sandbox_owner_quota_rules.rs
+@@ -32,1 +32,1 @@
+-    if fields != 2 || revision < 1 || revision > MAX_OWNER_QUOTA_REVISION as i64 {
++    if revision < 1 || revision > MAX_OWNER_QUOTA_REVISION as i64 {

@@ -7163,3 +7163,28 @@ items = [
     "global_home::GlobalHomeStore::room", "global_home::GlobalHomeStore::receipts", "global_home::GlobalHomeStore::deployment_limit",
     "global_home::GlobalHomeStore::schema_version", "global_home::GlobalHomeStore::admit",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read and compare-and-set Sandbox quota overrides on the original owner admission fence."
+items = [
+    "sandbox_owner_quota_rules", "sandbox_owner_quota_rules::OwnerQuotaLimitField",
+    "sandbox_owner_quota_rules::OwnerQuotaLimitField::Cleared", "sandbox_owner_quota_rules::OwnerQuotaLimitField::Integer",
+    "sandbox_owner_quota_rules::OwnerQuotaLimitField::Integer::0", "sandbox_owner_quota_rules::OwnerQuotaLimitField::Invalid",
+    "sandbox_owner_quota_rules::OwnerQuotaField", "sandbox_owner_quota_rules::OwnerQuotaField::Missing",
+    "sandbox_owner_quota_rules::OwnerQuotaField::Invalid", "sandbox_owner_quota_rules::OwnerQuotaField::Present",
+    "sandbox_owner_quota_rules::OwnerQuotaField::Present::fields", "sandbox_owner_quota_rules::OwnerQuotaField::Present::revision",
+    "sandbox_owner_quota_rules::OwnerQuotaField::Present::limit", "sandbox_owner_quota_rules::sandbox_owner_quota_decode",
+    "sandbox_owner_quota_rules::OwnerQuotaWrite", "sandbox_owner_quota_rules::OwnerQuotaWrite::Conflict",
+    "sandbox_owner_quota_rules::OwnerQuotaWrite::Conflict::actual", "sandbox_owner_quota_rules::OwnerQuotaWrite::Exhausted",
+    "sandbox_owner_quota_rules::OwnerQuotaWrite::First", "sandbox_owner_quota_rules::OwnerQuotaWrite::First::revision",
+    "sandbox_owner_quota_rules::OwnerQuotaWrite::Existing", "sandbox_owner_quota_rules::OwnerQuotaWrite::Existing::old_revision",
+    "sandbox_owner_quota_rules::OwnerQuotaWrite::Existing::revision", "sandbox_owner_quota_rules::sandbox_owner_quota_write",
+    "sandbox_owner_quota_rules::sandbox_owner_quota_read_cohort", "sandbox_owner_quota_rules::sandbox_owner_quota_public_limit",
+    "sandbox_owner_quota", "sandbox_owner_quota::decode", "sandbox_owner_quota::PublicOwnerCohort",
+    "sandbox_owner_quota::PublicOwnerCohort::is_public", "sandbox_owner_quota::OwnerQuotaStore",
+    "sandbox_owner_quota::OwnerQuotaStore::admissions", "sandbox_owner_quota::OwnerQuotaStore::public_limit",
+    "sandbox_owner_quota::OwnerQuotaStore::schema_version", "sandbox_owner_quota::OwnerQuotaStore::cohort",
+    "sandbox_owner_quota::OwnerQuotaStore::public_owner_limit", "sandbox_owner_quota::OwnerQuotaStore::read_quota",
+    "sandbox_owner_quota::OwnerQuotaStore::change_quota",
+]

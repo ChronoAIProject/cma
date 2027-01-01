@@ -24,8 +24,8 @@ mod catalogue;
 #[path = "sandbox_admission/global_ports.rs"]
 mod global;
 mod names;
+#[path = "sandbox_admission/quota_ports.rs"]
 mod owner_quota;
-mod public_owner;
 mod replay;
 mod retry;
 pub(super) use replay::origin_filter;

@@ -438,3 +438,7 @@ pub mod launch_home;
 pub mod global_admission_rules;
 #[cfg(feature = "reporting")]
 pub mod global_home;
+
+pub mod sandbox_owner_quota_rules;
+#[cfg(feature = "reporting")]
+pub mod sandbox_owner_quota;
