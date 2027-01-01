@@ -10,8 +10,9 @@ verus! {
         let key = record_accepted(RecordCheck::Retained { valid, stored: ("turn", "8"), expected: ("turn", "7") });
         let invalid = record_accepted(RecordCheck::Retained { valid: false, stored: ("turn", "7"), expected: ("turn", "7") });
         assert(!kind && !key && !invalid);
-        let output = record_accepted(RecordCheck::Output);
+        let output = record_accepted(RecordCheck::Output { valid: true });
+        let refused = record_accepted(RecordCheck::Output { valid: false });
         let unchecked = record_accepted(RecordCheck::UncheckedOutput);
-        assert(output && !unchecked);
+        assert(output && !refused && !unchecked);
     }
 }

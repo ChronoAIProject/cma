@@ -64,6 +64,7 @@ pub(super) async fn read_only_summary_budgeted(
     Ok(proof.map(|(summary, _)| summary))
 }
 
+// formal: open — legacy_prefix_state and legacy_prefix_shape prove the position and the shape. Joining the shape with the semantic match of a current proof is not yet a checked rule.
 async fn read_only_summary_and_tail(
     store: &MongoSandboxStore,
     agent: &Agent,

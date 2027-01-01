@@ -53,6 +53,7 @@ impl CurrentPublication {
 
 /// Read-only and bounded by the certified active segment plus two small receipt
 /// rows. No scan over lifetime publications and no missing-evidence fallback.
+// formal: open — publication_witness_count and bounded_read_bytes prove the two read limits. Joining them for one row is not yet a checked rule.
 pub(in crate::store) async fn capture(
     store: &MongoSandboxStore,
     current: &Agent,

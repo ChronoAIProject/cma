@@ -5,7 +5,7 @@ use crate::segment_indexed_capture::rules::{
     capture_text_matches, capture_text_read, checkpoint_gate, tool_identity, CapturedAnchor,
     CheckpointAnchor, CheckpointRejection,
 };
-use crate::segment_response_advance::history_proves_advance;
+use crate::segment_response_advance::{history_proves_advance, rules::head_incompatible};
 use crate::segment_source_points::rules::{point_page, PointPage};
 use layer2_core::dependency_diagnostics::response_integrity::Branch;
 use layer2_core::sandbox::{
@@ -83,7 +83,10 @@ pub(super) async fn open<'a, P: ReadPort + 'a>(
         return Ok(None);
     }
     let advanced = !advance::same_output_head(agent, &snapshot_agent);
-    if advanced && !advance::may_have_advanced(agent, &snapshot_agent, turn) {
+    if head_incompatible(
+        advanced,
+        advance::may_have_advanced(agent, &snapshot_agent, turn),
+    ) {
         if capture_head_regressed(
             agent.revision,
             agent.conversation.last_seq,
