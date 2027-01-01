@@ -172,14 +172,16 @@ async fn apply(
     };
     // Replay still writes current resource fences and verifies its original
     // response binding. Fresh creation also fences the still-active source.
-    let (control, message) = targeted_control::reserve_in_session(
-        store,
-        &request.control,
-        (!existing).then_some(&request.message),
-        binding.as_ref(),
-        session,
-    )
-    .await?;
+    let (control, message) = store
+        .core()
+        .reserve_control_in_session(
+            store,
+            &request.control,
+            (!existing).then_some(&request.message),
+            binding.as_ref(),
+            session,
+        )
+        .await?;
     let message = match (existing, message) {
         (false, Some(message)) => message,
         (true, None) => {

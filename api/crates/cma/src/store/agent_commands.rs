@@ -15,7 +15,135 @@ mod indexes;
 mod interrupting_message;
 #[cfg(test)]
 mod lane_record_tests;
-pub(in crate::store) mod queued_cancellation;
+/// The withdrawal and the edit of a queued message live in Core Store. Here are
+/// the steps whose owners are still in this crate, and the forwards for the
+/// callers that hold an open worker or revive transaction.
+pub(in crate::store) mod queued_cancellation {
+    use cma_core_store::{
+        agent_commands::{
+            queued_cancellation::QueuedInputEffects, queued_withdrawal::WithdrawalEffects,
+        },
+        transaction_terminal::guarded::{AdmittedTransaction, GuardedSession},
+    };
+    use layer2_core::{
+        ids::AgentId,
+        resource_access::ResourcePolicyRecord,
+        sandbox::{
+            agent_io::{
+                CommandLedgerError, QueuedCancellationOutcome, QueuedCancellationReservation,
+            },
+            binding::BindingConversationAuthority,
+            Agent, Sandbox,
+        },
+    };
+    use mongodb::{
+        bson::{Document, Timestamp},
+        ClientSession,
+    };
+
+    use super::{ApplyError, MongoSandboxStore};
+    use crate::store::{
+        agent_log_segments::{command_worker, terminal, transaction_scope::TransactionScope},
+        agent_ownership::admission::store_deadline,
+        bindings, cancel_output_revisions, resource_access, sandboxes,
+    };
+
+    pub(in crate::store) mod apply {
+        use layer2_core::sandbox::agent_io::{
+            AdmittedAgentCommand, QueuedCancellationOutcome, QueuedCancellationReservation,
+        };
+        use mongodb::ClientSession;
+
+        use super::super::{ApplyError, MongoSandboxStore};
+
+        pub(in crate::store) async fn apply(
+            store: &MongoSandboxStore,
+            request: &QueuedCancellationReservation,
+            session: &mut ClientSession,
+        ) -> Result<QueuedCancellationOutcome, ApplyError> {
+            store
+                .core()
+                .cancel_queued_response_in_session(store, request, session)
+                .await
+        }
+
+        pub(in crate::store::agent_commands) async fn validate_revive_cancellation(
+            store: &MongoSandboxStore,
+            response: &AdmittedAgentCommand,
+            session: &mut ClientSession,
+        ) -> Result<(), ApplyError> {
+            store
+                .core()
+                .require_withdrawal_receipt_in_session(response, session)
+                .await
+        }
+    }
+
+    impl WithdrawalEffects for MongoSandboxStore {
+        fn owner_member(&self, agent: &AgentId) -> Option<String> {
+            self.admitted_owner_member(agent)
+        }
+
+        async fn open_withdrawal(
+            &self,
+            member: Option<&str>,
+        ) -> Result<(GuardedSession, Option<AdmittedTransaction>), CommandLedgerError> {
+            self.open_admitted_session(member, store_deadline(), "command_cancel")
+                .await
+                .map_err(|_| CommandLedgerError::Unavailable)
+        }
+
+        async fn withdraw(
+            &self,
+            request: &QueuedCancellationReservation,
+            scope: &mut TransactionScope<'_>,
+        ) -> Result<(QueuedCancellationOutcome, Option<terminal::Receipt>), ApplyError> {
+            command_worker::cancel(self, request, scope).await
+        }
+
+        async fn receipt_is_stored(
+            &self,
+            receipt: Option<&terminal::Receipt>,
+            at: Option<Timestamp>,
+        ) -> Result<bool, CommandLedgerError> {
+            terminal::reconcile(self, receipt, at).await
+        }
+    }
+
+    impl QueuedInputEffects for MongoSandboxStore {
+        async fn conversation_authority(
+            &self,
+            proof: Option<&BindingConversationAuthority>,
+            session: &mut ClientSession,
+        ) -> Result<(), ApplyError> {
+            self.bindings
+                .conversation_authority(proof, session)
+                .await
+                .map_err(bindings::command_fence_error)
+        }
+
+        fn policy_collection(&self) -> &str {
+            self.resource_policies.name()
+        }
+
+        fn read_sandbox(&self, row: &Document) -> Result<Sandbox, CommandLedgerError> {
+            sandboxes::read_sandbox(row).map_err(|_| CommandLedgerError::Corrupt)
+        }
+
+        fn read_policy(&self, row: &Document) -> Result<ResourcePolicyRecord, CommandLedgerError> {
+            resource_access::read_inventory_policy(row).map_err(|_| CommandLedgerError::Corrupt)
+        }
+
+        fn withdrawal_update(
+            &self,
+            row: &Document,
+            agent: &Agent,
+            replay: bool,
+        ) -> Option<Document> {
+            cancel_output_revisions::withdrawal_update(row, agent, replay)
+        }
+    }
+}
 pub(in crate::store) mod reconcile;
 pub(super) mod reconcile_park {
     pub(crate) mod recovery;
@@ -255,7 +383,167 @@ mod startup {
 }
 #[cfg(test)]
 mod startup_tests;
-pub(in crate::store) mod targeted_control;
+/// The control of a running message lives in Core Store. Here are the steps
+/// whose owners are still in this crate, and the forwards for its callers.
+pub(in crate::store) mod targeted_control {
+    use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
+    use cma_core_store::agent_commands::{
+        targeted_control::{ControlAttempts, ControlEffects, ControlReservation},
+        turn_cancel::TurnCancelEffects,
+    };
+    use layer2_core::{
+        ids::{AgentId, SandboxId},
+        sandbox::{
+            agent_io::{
+                AdmittedAgentCommand, CommandLedgerError, CommandReservation,
+                CommandReservationResult, TargetedControlReservation,
+            },
+            lifecycle::ActiveOpLease,
+            Agent, AgentLogEntry,
+        },
+    };
+    use mongodb::{bson::Document, ClientSession};
+    use tokio::{sync::OwnedMutexGuard, time::Instant};
+
+    use super::{records, reserve, retry::CommandAdmissionRetries, ApplyError, MongoSandboxStore};
+    use crate::store::{
+        agent_capacity_recovery::source::envelope_filter,
+        agent_conversation_store::ConversationReceipt,
+        agent_log_segments::{source_keys::CmaReadPort, StoreLogs},
+        cancel_output_revisions,
+    };
+
+    #[cfg(test)]
+    mod settlement_tests;
+    #[cfg(test)]
+    pub(in crate::store) use settlement_tests::TurnInterruptPublication;
+
+    pub(super) use cma_core_store::agent_commands::targeted_control::require_live_cancel;
+    pub(in crate::store) use cma_core_store::agent_commands::turn_cancel::matches_requested_stop;
+    pub(super) use cma_core_store::agent_commands::turn_cancel::{
+        binding, validate_retained_cancel,
+    };
+
+    impl TurnCancelEffects for MongoSandboxStore {
+        type Reads = CmaReadPort;
+
+        fn agent_logs(&self) -> StoreLogs<'_> {
+            self.logs()
+        }
+
+        async fn holds_sandbox_fence(
+            &self,
+            sandbox: &SandboxId,
+            fence: u64,
+            session: &mut ClientSession,
+        ) -> Result<bool, ApplyError> {
+            check_fence(&self.sandboxes, session, sandbox.as_str(), fence)
+                .await
+                .map(|fence| fence == FenceCheck::Current)
+                .map_err(records::guard_error)
+        }
+    }
+
+    /// The admission retries of this process, as Core Store drives them.
+    pub struct Attempts(CommandAdmissionRetries);
+
+    impl ControlAttempts for Attempts {
+        async fn next(&mut self) -> bool {
+            self.0.next().await
+        }
+
+        fn deadline(&self) -> Instant {
+            self.0.deadline()
+        }
+    }
+
+    impl ControlEffects for MongoSandboxStore {
+        type Attempts = Attempts;
+        /// Absent when this process does not coordinate its control writes.
+        type Writer = Option<OwnedMutexGuard<()>>;
+
+        fn control_attempts(&self, request: &TargetedControlReservation) -> Attempts {
+            Attempts(CommandAdmissionRetries::with_deadline(
+                request.command.authority_deadline,
+                request.retry_deadline,
+            ))
+        }
+
+        async fn control_writer(&self, agent: &AgentId, deadline: Instant) -> Option<Self::Writer> {
+            if self.agent_control_write_coordination {
+                self.agent_writes
+                    .lock_until(agent, deadline)
+                    .await
+                    .map(Some)
+            } else {
+                Some(None)
+            }
+        }
+
+        fn text_floor(&self, row: &Document, agent: &Agent, turn: u64) -> Option<u64> {
+            cancel_output_revisions::floor(row, agent, turn)
+        }
+
+        fn presentation_floor(&self, row: &Document, agent: &Agent, turn: u64) -> Option<u64> {
+            cancel_output_revisions::presentation_floor(row, agent, turn)
+        }
+
+        fn agent_fence_filter(
+            &self,
+            agent: &Agent,
+            row: &Document,
+        ) -> Result<Document, CommandLedgerError> {
+            envelope_filter(agent, row).map_err(|_| CommandLedgerError::Corrupt)
+        }
+
+        async fn reserve_control(
+            &self,
+            command: &CommandReservation,
+            control: ControlReservation<'_>,
+            session: &mut ClientSession,
+        ) -> Result<(CommandReservationResult, Option<Box<AdmittedAgentCommand>>), ApplyError>
+        {
+            let guard = reserve::ReservationGuard::Control {
+                response_fence: control.response_fence,
+                binding: control.binding,
+                cancel: control.cancel,
+                replacement: control.replacement,
+                queued: control.queued,
+            };
+            reserve::apply_guarded(self, command, guard, session).await
+        }
+    }
+
+    impl MongoSandboxStore {
+        /// Settle the exact turn captured before Op 6, after its interruption and
+        /// the Paused Agent have been staged in the caller's transaction.
+        pub async fn settle_pause_turn(
+            &self,
+            tx: &mut ClientSession,
+            pause: &ActiveOpLease,
+            previous: &Agent,
+            agent_fence: u64,
+            cutoff: &AgentLogEntry,
+        ) -> Result<(), ApplyError> {
+            self.core()
+                .settle_paused_turn(self, pause, (previous, agent_fence), cutoff, tx)
+                .await
+        }
+    }
+
+    /// Called only for a fresh recorder or sealed stop in its ownership-fenced transaction.
+    pub(in crate::store) async fn settle_published_interrupt(
+        store: &MongoSandboxStore,
+        previous: &Agent,
+        receipt: &ConversationReceipt,
+        tx: &mut ClientSession,
+    ) -> Result<(), ApplyError> {
+        store
+            .core()
+            .settle_published_interrupt(store, previous, receipt, tx)
+            .await
+    }
+}
 pub(in crate::store) mod worker;
 /// Worker writes for the callers that still live in this crate.
 pub(in crate::store) mod worker_apply {
@@ -423,39 +711,6 @@ pub(super) use cma_core_store::agent_commands::command_review;
 pub(in crate::store) use cma_core_store::agent_commands::lane_records;
 pub use cma_core_store::agent_commands::ApplyError;
 
-async fn read_control_resources(
-    store: &MongoSandboxStore,
-    agent: &layer2_core::AgentId,
-    target: Option<&layer2_core::sandbox::agent_io::TargetedControlReservation>,
-    session: &mut mongodb::ClientSession,
-) -> Result<
-    (
-        mongodb::bson::Document,
-        layer2_core::sandbox::Agent,
-        layer2_core::sandbox::Sandbox,
-        Option<mongodb::bson::Document>,
-        cma_core_store::command_control_resources::TargetRows,
-    ),
-    ApplyError,
-> {
-    use cma_core_store::command_control_resources::{read, Collections};
-
-    read(
-        Collections {
-            agents: &store.agents,
-            sandboxes: store.sandboxes.name(),
-            policies: store.resource_policies.name(),
-            commands: store.agent_commands.name(),
-        },
-        agent,
-        target,
-        session,
-        |row| super::agents::read_agent(row).map_err(|_| CommandLedgerError::Corrupt),
-        |row| super::sandboxes::read_sandbox(row).map_err(|_| CommandLedgerError::Corrupt),
-    )
-    .await
-}
-
 impl From<super::agent_conversation_store::ApplyError> for ApplyError {
     fn from(error: super::agent_conversation_store::ApplyError) -> Self {
         use super::agent_conversation_store::ApplyError as ConversationError;
@@ -477,7 +732,11 @@ impl From<super::agent_conversation_store::ApplyError> for ApplyError {
     }
 }
 
-use cma_core_store::agent_commands::{pickup::ControlCursor, pickup_page::InterruptEvidence};
+use cma_core_store::agent_commands::{
+    pickup::ControlCursor,
+    pickup_page::InterruptEvidence,
+    targeted_control::{existing_control, ControlMode},
+};
 
 impl InterruptEvidence for MongoSandboxStore {
     async fn read_checked_command(
@@ -672,7 +931,7 @@ impl AgentCommandStore for MongoSandboxStore {
         request: layer2_core::sandbox::agent_io::QueuedCancellationReservation,
     ) -> Result<layer2_core::sandbox::agent_io::QueuedCancellationOutcome, CommandLedgerError> {
         let mut observation = crate::telemetry::work::Admission::new("cancel_queued_response");
-        let result = queued_cancellation::run(self, request).await;
+        let result = self.core().withdraw_queued_response(self, request).await;
         observation.result(&result);
         result
     }
@@ -684,9 +943,11 @@ impl AgentCommandStore for MongoSandboxStore {
         let mut observation = crate::telemetry::work::Admission::new("reserve_targeted_control");
         let sandbox_id = request.command.parent.sandbox_id.clone();
         let result = async {
-            targeted_control::run(self, request, true)
-                .await?
-                .ok_or(CommandLedgerError::Corrupt)
+            let found = self
+                .core()
+                .targeted_control(self, request, ControlMode::Reserve)
+                .await?;
+            existing_control(found).ok_or(CommandLedgerError::Corrupt)
         }
         .await;
         if result
@@ -704,14 +965,19 @@ impl AgentCommandStore for MongoSandboxStore {
         request: layer2_core::sandbox::agent_io::TargetedControlReservation,
     ) -> Result<Option<layer2_core::sandbox::agent_io::AdmittedTargetedControl>, CommandLedgerError>
     {
-        targeted_control::run(self, request, false).await
+        self.core()
+            .targeted_control(self, request, ControlMode::Lookup)
+            .await
+            .map(existing_control)
     }
 
     async fn inspect_targeted_control(
         &self,
         request: layer2_core::sandbox::agent_io::TargetedControlReservation,
     ) -> Result<layer2_core::sandbox::agent_io::TargetedControlInspection, CommandLedgerError> {
-        targeted_control::inspect(self, request).await
+        self.core()
+            .targeted_control(self, request, ControlMode::Inspect)
+            .await
     }
 
     async fn get_admitted_command(

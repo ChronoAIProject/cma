@@ -1,0 +1,7 @@
+--- a/src/agent_commands/targeted_control/rules.rs
++++ b/src/agent_commands/targeted_control/rules.rs
+@@ -157,3 +157,3 @@
+ pub fn stop_is_live(stop: bool, expired: bool) -> bool {
+-    !stop || !expired
++    !stop || expired
+ }

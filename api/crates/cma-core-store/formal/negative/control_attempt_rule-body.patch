@@ -1,0 +1,7 @@
+--- a/src/agent_commands/targeted_control/rules.rs
++++ b/src/agent_commands/targeted_control/rules.rs
+@@ -56,3 +56,3 @@
+         ControlEnd::CommitAborted => NextControl::Again,
+-        ControlEnd::CommitUncertain => NextControl::Unavailable,
++        ControlEnd::CommitUncertain => NextControl::Again,
+     }

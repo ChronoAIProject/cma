@@ -1,0 +1,7 @@
+--- a/src/agent_commands/targeted_control/rules.rs
++++ b/src/agent_commands/targeted_control/rules.rs
+@@ -131,3 +131,3 @@
+     };
+-    !stop || same
++    !stop || same || sent_to.is_none()
+ }

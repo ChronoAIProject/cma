@@ -1,161 +1,138 @@
-use crate::store::agent_ownership::admission::store_deadline;
-use crate::store::transaction_terminal::{with_member_permit, GuardedTerminal as _};
-use cma_core_store::agent_commands::queued_cancellation::QueuedInputEffects;
+//! Withdraw one queued message in a transaction of its own, under the permission of its owner's member.
+
+use std::future::Future;
+
+use cma_kit_mongo::transactions::{is_duplicate_key, is_transient};
 use layer2_core::{
-    resource_access::ResourcePolicyRecord,
-    sandbox::{
-        agent_io::{CommandLedgerError, QueuedCancellationOutcome, QueuedCancellationReservation},
-        binding::BindingConversationAuthority,
-        Agent, Sandbox,
+    ids::AgentId,
+    sandbox::agent_io::{
+        CommandLedgerError, QueuedCancellationOutcome, QueuedCancellationReservation,
     },
 };
-use mongodb::{bson::Document, ClientSession};
+use mongodb::bson::Timestamp;
 
 use super::ApplyError;
-use crate::store::agent_log_segments::{
-    command_worker, terminal, transaction_scope::TransactionScope,
+use crate::{
+    agent_log_segments::{terminal::Receipt, transaction_scope::TransactionScope},
+    sandbox_storage::retirement_receipt::TRANSACTION_ATTEMPTS,
+    transaction_terminal::{
+        guarded::{with_member_permit, AdmittedTransaction, GuardedSession, GuardedTerminal as _},
+        publication::{commit_transaction, CommitOutcome},
+    },
+    CoreStore,
 };
-use crate::store::sandbox_mongo::{
-    commit_transaction, is_duplicate_key, is_transient, CommitOutcome, MongoSandboxStore,
-    TRANSACTION_ATTEMPTS,
-};
-use crate::store::{bindings, cancel_output_revisions, resource_access, sandboxes};
 
-/// The withdrawal itself lives in Core Store. These forwards serve the callers
-/// that hold an open worker or revive transaction.
-pub(in crate::store) mod apply {
-    use layer2_core::sandbox::agent_io::{
-        AdmittedAgentCommand, QueuedCancellationOutcome, QueuedCancellationReservation,
-    };
-    use mongodb::ClientSession;
+#[doc(hidden)]
+pub mod rules;
 
-    use super::super::ApplyError;
-    use crate::store::sandbox_mongo::MongoSandboxStore;
+use rules::{next_withdrawal, NextWithdrawal, WithdrawalEnd};
 
-    pub(in crate::store) async fn apply(
-        store: &MongoSandboxStore,
-        request: &QueuedCancellationReservation,
-        session: &mut ClientSession,
-    ) -> Result<QueuedCancellationOutcome, ApplyError> {
-        store
-            .core()
-            .cancel_queued_response_in_session(store, request, session)
-            .await
-    }
+type Withdrawn = (QueuedCancellationOutcome, Option<Receipt>);
 
-    pub(in crate::store::agent_commands) async fn validate_revive_cancellation(
-        store: &MongoSandboxStore,
-        response: &AdmittedAgentCommand,
-        session: &mut ClientSession,
-    ) -> Result<(), ApplyError> {
-        store
-            .core()
-            .require_withdrawal_receipt_in_session(response, session)
-            .await
-    }
+/// Steps of a withdrawal whose owners are outside this crate.
+pub trait WithdrawalEffects: Sync {
+    /// The member whose permission a write needs while its owner runs elsewhere.
+    fn owner_member(&self, agent: &AgentId) -> Option<String>;
+
+    /// Open a session, with the member's permit if one is asked for.
+    fn open_withdrawal<'a>(
+        &'a self,
+        member: Option<&'a str>,
+    ) -> impl Future<
+        Output = Result<(GuardedSession, Option<AdmittedTransaction>), CommandLedgerError>,
+    > + Send
+           + 'a;
+
+    /// Withdraw the message and end its row in the log on this transaction.
+    fn withdraw<'a>(
+        &'a self,
+        request: &'a QueuedCancellationReservation,
+        scope: &'a mut TransactionScope<'_>,
+    ) -> impl Future<Output = Result<Withdrawn, ApplyError>> + Send + 'a;
+
+    /// Whether the rows of this receipt are stored since the given time.
+    fn receipt_is_stored<'a>(
+        &'a self,
+        receipt: Option<&'a Receipt>,
+        at: Option<Timestamp>,
+    ) -> impl Future<Output = Result<bool, CommandLedgerError>> + Send + 'a;
 }
 
-pub(super) async fn run(
-    store: &MongoSandboxStore,
-    request: QueuedCancellationReservation,
-) -> Result<QueuedCancellationOutcome, CommandLedgerError> {
-    enum Step {
-        Committed(QueuedCancellationOutcome),
-        Retry {
-            yield_now: bool,
-        },
-        Unknown(
-            QueuedCancellationOutcome,
-            Option<terminal::Receipt>,
-            Option<mongodb::bson::Timestamp>,
-        ),
-    }
+/// What one attempt leaves for the time after its permit is released.
+enum Attempt {
+    Committed(QueuedCancellationOutcome),
+    Ended(WithdrawalEnd),
+    Unknown(Withdrawn, Option<Timestamp>),
+}
 
-    request.validate()?;
-    let member = store.admitted_owner_member(&request.command.envelope.agent_id);
-    for _ in 0..TRANSACTION_ATTEMPTS {
-        request.command.require_current_authority()?;
-        let (mut session, admission) = store
-            .open_admitted_session(member.as_deref(), store_deadline(), "command_cancel")
-            .await
-            .map_err(|_| CommandLedgerError::Unavailable)?;
-        let step = with_member_permit(admission, async {
-            let mut scope = TransactionScope::start(&mut session)
-                .await
-                .map_err(|_| CommandLedgerError::Unavailable)?;
-            let applied = Box::pin(command_worker::cancel(store, &request, &mut scope)).await;
-            let session = scope.release();
-            let (result, receipt) = match applied {
-                Ok(result) => result,
-                Err(ApplyError::Domain(error)) => {
-                    let _ = session.abort_guarded().await;
-                    return Err(error);
-                }
-                Err(ApplyError::Driver(error)) => {
-                    let _ = session.abort_guarded().await;
-                    if is_transient(&error) || is_duplicate_key(&error) {
-                        return Ok(Step::Retry { yield_now: true });
-                    }
-                    return Err(CommandLedgerError::Unavailable);
+impl CoreStore {
+    // formal: core — Withdraw one queued message, and start again only after an attempt that certainly wrote nothing. | MongoDB driver, member admission and command ledger | Ask for the member once. Require the caller's authority before every attempt and before its commit. An unknown commit is read back after the permit is released, and a refusal is passed forward after the abort. | agent_commands::queued_withdrawal::rules::next_withdrawal
+    pub async fn withdraw_queued_response(
+        &self,
+        effects: &impl WithdrawalEffects,
+        request: QueuedCancellationReservation,
+    ) -> Result<QueuedCancellationOutcome, CommandLedgerError> {
+        request.validate()?;
+        let member = effects.owner_member(&request.command.envelope.agent_id);
+        for _ in 0..TRANSACTION_ATTEMPTS {
+            request.command.require_current_authority()?;
+            let (mut session, admission) = effects.open_withdrawal(member.as_deref()).await?;
+            let attempt = with_member_permit(
+                admission,
+                attempt_withdrawal(effects, &request, &mut session),
+            )
+            .await?;
+            let (end, result) = match attempt {
+                Attempt::Committed(result) => return Ok(result),
+                Attempt::Ended(end) => (end, None),
+                Attempt::Unknown((result, receipt), at) => {
+                    let stored = effects.receipt_is_stored(receipt.as_ref(), at).await?;
+                    (WithdrawalEnd::CommitUnknown { stored }, Some(result))
                 }
             };
-            if let Err(error) = request.command.require_current_authority() {
-                let _ = session.abort_guarded().await;
-                return Err(error);
-            }
-            match commit_transaction(session).await {
-                CommitOutcome::Committed => Ok(Step::Committed(result)),
-                CommitOutcome::Retry(_) => Ok(Step::Retry { yield_now: false }),
-                CommitOutcome::Unknown(_) => {
-                    Ok(Step::Unknown(result, receipt, session.operation_time()))
-                }
-                CommitOutcome::Failed(_) => Err(CommandLedgerError::Unavailable),
-            }
-        })
-        .await?;
-        match step {
-            Step::Committed(result) => return Ok(result),
-            Step::Retry { yield_now } => {
-                if yield_now {
-                    tokio::task::yield_now().await;
-                }
-            }
-            Step::Unknown(result, receipt, op_time) => {
-                if terminal::reconcile(store, receipt.as_ref(), op_time).await? {
-                    return Ok(result);
-                }
-                return Err(CommandLedgerError::Unavailable);
+            match next_withdrawal(end) {
+                NextWithdrawal::AfterYield => tokio::task::yield_now().await,
+                NextWithdrawal::AtOnce => {}
+                NextWithdrawal::Answer => return result.ok_or(CommandLedgerError::Unavailable),
+                NextWithdrawal::Unavailable => return Err(CommandLedgerError::Unavailable),
             }
         }
+        Err(CommandLedgerError::Conflict)
     }
-    Err(CommandLedgerError::Conflict)
 }
 
-impl QueuedInputEffects for MongoSandboxStore {
-    async fn conversation_authority(
-        &self,
-        proof: Option<&BindingConversationAuthority>,
-        session: &mut ClientSession,
-    ) -> Result<(), ApplyError> {
-        self.bindings
-            .conversation_authority(proof, session)
-            .await
-            .map_err(bindings::command_fence_error)
+// formal: no decision — Run one transaction and report how it ended; a refusal is passed forward after the abort.
+async fn attempt_withdrawal(
+    effects: &impl WithdrawalEffects,
+    request: &QueuedCancellationReservation,
+    session: &mut GuardedSession,
+) -> Result<Attempt, CommandLedgerError> {
+    let mut scope = TransactionScope::start(session)
+        .await
+        .map_err(|_| CommandLedgerError::Unavailable)?;
+    let applied = Box::pin(effects.withdraw(request, &mut scope)).await;
+    let session = scope.release();
+    let withdrawn = match applied {
+        Ok(withdrawn) => withdrawn,
+        Err(error) => {
+            let _ = session.abort_guarded().await;
+            return match error {
+                ApplyError::Domain(error) => Err(error),
+                ApplyError::Driver(error) => Ok(Attempt::Ended(WithdrawalEnd::Driver {
+                    transient: is_transient(&error),
+                    duplicate: is_duplicate_key(&error),
+                })),
+            };
+        }
+    };
+    if let Err(error) = request.command.require_current_authority() {
+        let _ = session.abort_guarded().await;
+        return Err(error);
     }
-
-    fn policy_collection(&self) -> &str {
-        self.resource_policies.name()
-    }
-
-    fn read_sandbox(&self, row: &Document) -> Result<Sandbox, CommandLedgerError> {
-        sandboxes::read_sandbox(row).map_err(|_| CommandLedgerError::Corrupt)
-    }
-
-    fn read_policy(&self, row: &Document) -> Result<ResourcePolicyRecord, CommandLedgerError> {
-        resource_access::read_inventory_policy(row).map_err(|_| CommandLedgerError::Corrupt)
-    }
-
-    fn withdrawal_update(&self, row: &Document, agent: &Agent, replay: bool) -> Option<Document> {
-        cancel_output_revisions::withdrawal_update(row, agent, replay)
-    }
+    Ok(match commit_transaction(session).await {
+        CommitOutcome::Committed => Attempt::Committed(withdrawn.0),
+        CommitOutcome::Retry(_) => Attempt::Ended(WithdrawalEnd::CommitAborted),
+        CommitOutcome::Unknown(_) => Attempt::Unknown(withdrawn, session.operation_time()),
+        CommitOutcome::Failed(_) => Attempt::Ended(WithdrawalEnd::CommitFailed),
+    })
 }

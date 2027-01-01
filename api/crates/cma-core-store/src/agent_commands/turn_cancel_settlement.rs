@@ -456,7 +456,7 @@ impl CoreStore {
 }
 
 // formal: no decision — Keep a driver failure and report every other log refusal as corruption.
-fn log_error(error: TransactionLogError) -> ApplyError {
+pub(super) fn log_error(error: TransactionLogError) -> ApplyError {
     match error {
         TransactionLogError::Driver(error) => ApplyError::Driver(error),
         TransactionLogError::Domain(_) => CommandLedgerError::Corrupt.into(),

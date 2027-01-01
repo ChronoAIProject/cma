@@ -1,0 +1,7 @@
+--- a/src/agent_commands/targeted_control/rules.rs
++++ b/src/agent_commands/targeted_control/rules.rs
+@@ -147,3 +147,3 @@
+         StopDeadline::Passed
+-    } else if limit_first {
++    } else if !limit_first {
+         StopDeadline::Limit

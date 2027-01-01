@@ -131,7 +131,7 @@ use cma_core_store::agent_log_segments::{corrupt, digest};
 pub(in crate::store) mod ordinary {
     //! Name the shared bounded admission proofs for the existing application callers.
     pub(in crate::store) use cma_core_store::agent_log_segments::ordinary::{
-        answer, approval, source, source_with_prefetched, title, PrefetchedSource,
+        answer, source, source_with_prefetched, title, PrefetchedSource,
     };
 }
 pub(in crate::store) mod projection {

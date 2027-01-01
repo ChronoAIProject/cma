@@ -1,0 +1,7 @@
+--- a/src/agent_commands/queued_withdrawal/rules.rs
++++ b/src/agent_commands/queued_withdrawal/rules.rs
+@@ -49,3 +49,3 @@
+         WithdrawalEnd::CommitUnknown { stored } => {
+-            if stored {
++            if !stored {
+                 NextWithdrawal::Answer
