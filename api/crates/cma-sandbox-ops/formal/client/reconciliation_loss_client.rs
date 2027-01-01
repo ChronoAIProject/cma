@@ -235,4 +235,19 @@ pub fn check_reconciliation_refresh_finish_rule() {
     assert(!pending.clear_refresh && !pending.complete && resume_tail.clear_refresh && !resume_tail.complete && completed.clear_refresh && completed.complete && !no_refresh.clear_refresh && no_refresh.complete); // checks reconciliation_refresh_finish_rule with reconciliation_loss_client::check_reconciliation_refresh_finish_rule in reconciliation_loss::binding_refresh_precedes_retained_tail_and_completion
 }
 
+pub fn check_orphan_fence_change_rule() {
+    let untouched = orphan_fence_change(None, None);
+    let same = orphan_fence_change(Some(7), Some(7));
+    let lost = orphan_fence_change(Some(7), None);
+    let replaced = orphan_fence_change(Some(7), Some(21));
+    let acquired = orphan_fence_change(None, Some(17));
+    assert(untouched == OrphanFenceChange::Unchanged && same == OrphanFenceChange::Unchanged && lost == OrphanFenceChange::Lost && replaced == OrphanFenceChange::Acquired(21) && acquired == OrphanFenceChange::Acquired(17)); // checks orphan_fence_change_rule with reconciliation_loss_client::check_orphan_fence_change_rule in reconciliation_loss::orphan_fence_changes_keep_the_exact_new_token
+}
+
+pub fn check_orphan_renewed_fence_rule(fence: u64) {
+    let accepted = orphan_renewed_fence(fence, true);
+    let lost = orphan_renewed_fence(fence, false);
+    assert(accepted == Some(fence) && lost == None); // checks orphan_renewed_fence_rule with reconciliation_loss_client::check_orphan_renewed_fence_rule in reconciliation_loss::orphan_renewal_checks_leader_only_after_a_fence
+}
+
 }

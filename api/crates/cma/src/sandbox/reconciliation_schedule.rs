@@ -1,13 +1,14 @@
 //! Binding refresh and retained maintenance share one serialized work budget.
 use super::*;
 use cma_sandbox_ops::sandbox::reconciliation_loss_observation::{
-    confirm_orphan_leader, read_orphan_custody_page,
+    confirm_orphan_leader, read_orphan_custody_page, renew_orphan_fence,
 };
 use cma_sandbox_ops::sandbox::reconciliation_loss_rules::{
-    binding_page_action, orphan_custody_page_end, reconciliation_entry, reconciliation_orphan_fence,
+    binding_page_action, orphan_custody_page_end, orphan_fence_change, reconciliation_entry,
+    reconciliation_orphan_fence,
     reconciliation_orphan_member, reconciliation_placement_matches, reconciliation_queue_refresh,
     reconciliation_rank_zero, reconciliation_refresh_finish, reconciliation_step_deadline,
-    reconciliation_unscoped_orphan, BindingPageAction, ReconciliationEntry,
+    reconciliation_unscoped_orphan, BindingPageAction, OrphanFenceChange, ReconciliationEntry,
 };
 use std::sync::Arc;
 
@@ -166,11 +167,12 @@ impl SandboxReconciler {
         let Some(scope) = view.work_scope() else {
             return Ok(None);
         };
-        let result = self
-            .store
-            .claim_global_reconciliation(&self.deployment_id, &scope)
-            .await?;
-        Ok(result.filter(|_| self.rank_zero(revision).is_some()))
+        renew_orphan_fence(
+            self.store
+                .claim_global_reconciliation(&self.deployment_id, &scope),
+            || self.rank_zero(revision),
+        )
+        .await
     }
 
     #[cfg(test)]
@@ -259,9 +261,16 @@ impl SandboxReconciler {
             },
             None => None,
         };
-        if *orphan_fence != renewed {
-            sweep.reset_orphan_inventory(renewed.is_some() && !self.skip_k8s_orphan_inventory());
-            *orphan_fence = renewed;
+        match orphan_fence_change(*orphan_fence, renewed) {
+            OrphanFenceChange::Unchanged => {}
+            OrphanFenceChange::Lost => {
+                sweep.reset_orphan_inventory(false);
+                *orphan_fence = None;
+            }
+            OrphanFenceChange::Acquired(fence) => {
+                sweep.reset_orphan_inventory(!self.skip_k8s_orphan_inventory());
+                *orphan_fence = Some(fence);
+            }
         }
         if let (Some(view), Some(fence)) = (&placement, renewed) {
             PLACEMENT

@@ -350,3 +350,16 @@ pub async fn read_orphan_custody_page<Page>(
     }
     Ok(page)
 }
+
+// formal: blocked — Read the current leader only after the Store returns an actual fence. | Future and live routing snapshot | orphan_renewed_fence | reconciliation_loss::orphan_renewal_checks_leader_only_after_a_fence
+pub async fn renew_orphan_fence<Error, View>(
+    claim: impl Future<Output = Result<Option<u64>, Error>>,
+    current_leader: impl FnOnce() -> Option<View>,
+) -> Result<Option<u64>, Error> {
+    use super::reconciliation_loss_rules::orphan_renewed_fence;
+
+    let Some(renewed) = claim.await? else {
+        return Ok(None);
+    };
+    Ok(orphan_renewed_fence(renewed, current_leader().is_some()))
+}

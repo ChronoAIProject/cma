@@ -1,0 +1,5 @@
+--- a/src/sandbox/reconciliation_loss_rules_spec.rs
++++ b/src/sandbox/reconciliation_loss_rules_spec.rs
+@@ -231,1 +231,1 @@
+-    &&& (selected == Some(renewed) <==> leader_current)
++    &&& (selected is Some <==> leader_current)

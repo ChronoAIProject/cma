@@ -386,3 +386,33 @@ pub fn reconciliation_refresh_finish(
             && matches!(sweep, crate::rules::Phase::Complete),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum OrphanFenceChange {
+    Unchanged,
+    Lost,
+    Acquired(u64),
+}
+
+// Rule — Replace the current orphan fence only when the exact renewed fence differs.
+#[cfg_attr(verus_keep_ghost, verus_spec(change => ensures orphan_fence_change_rule(original, renewed, change)))]
+pub fn orphan_fence_change(original: Option<u64>, renewed: Option<u64>) -> OrphanFenceChange {
+    if original == renewed {
+        OrphanFenceChange::Unchanged
+    } else if let Some(fence) = renewed {
+        OrphanFenceChange::Acquired(fence)
+    } else {
+        OrphanFenceChange::Lost
+    }
+}
+
+// Rule — Retain the original renewed fence only while the exact leader remains current.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures orphan_renewed_fence_rule(renewed, leader_current, selected)))]
+pub fn orphan_renewed_fence(renewed: u64, leader_current: bool) -> Option<u64> {
+    if leader_current {
+        Some(renewed)
+    } else {
+        None
+    }
+}

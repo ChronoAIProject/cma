@@ -215,4 +215,21 @@ pub open spec fn reconciliation_refresh_finish_rule(
     &&& (result.complete <==> sweep == crate::rules::Phase::Complete && !pending)
 }
 
+pub open spec fn orphan_fence_change_rule(
+    original: Option<u64>, renewed: Option<u64>, change: OrphanFenceChange,
+) -> bool {
+    match change {
+        OrphanFenceChange::Unchanged => original == renewed,
+        OrphanFenceChange::Lost => original is Some && renewed is None,
+        OrphanFenceChange::Acquired(fence) => original != renewed && renewed == Some(fence),
+    }
+}
+
+pub open spec fn orphan_renewed_fence_rule(
+    renewed: u64, leader_current: bool, selected: Option<u64>,
+) -> bool {
+    &&& (selected == Some(renewed) <==> leader_current)
+    &&& (selected is None <==> !leader_current)
+}
+
 }

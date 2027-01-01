@@ -2115,3 +2115,53 @@ fn binding_refresh_precedes_retained_tail_and_completion() {
         }
     );
 }
+
+#[test]
+fn orphan_fence_changes_keep_the_exact_new_token() {
+    use cma_sandbox_ops::sandbox::reconciliation_loss_rules::{
+        orphan_fence_change,
+        OrphanFenceChange::{Acquired, Lost, Unchanged},
+    };
+    for (stored, observed, expected) in [
+        (None, None, Unchanged),
+        (Some(7), Some(7), Unchanged),
+        (Some(7), None, Lost),
+        (Some(7), Some(8), Acquired(8)),
+        (None, Some(17), Acquired(17)),
+    ] {
+        assert_eq!(orphan_fence_change(stored, observed), expected);
+    }
+}
+
+#[tokio::test]
+async fn orphan_renewal_checks_leader_only_after_a_fence() {
+    use cma_sandbox_ops::sandbox::reconciliation_loss_observation::renew_orphan_fence;
+    use std::cell::RefCell;
+
+    let effects = RefCell::new(Vec::new());
+    for (claim, current, expected, order) in [
+        (
+            Err("store unavailable"),
+            Some(1),
+            Err("store unavailable"),
+            vec!["claim"],
+        ),
+        (Ok(None), Some(1), Ok(None), vec!["claim"]),
+        (Ok(Some(17)), None, Ok(None), vec!["claim", "leader"]),
+        (Ok(Some(29)), Some(3), Ok(Some(29)), vec!["claim", "leader"]),
+    ] {
+        let result = renew_orphan_fence(
+            async {
+                effects.borrow_mut().push("claim");
+                claim
+            },
+            || {
+                effects.borrow_mut().push("leader");
+                current
+            },
+        )
+        .await;
+        assert_eq!(result, expected);
+        assert_eq!(effects.take(), order);
+    }
+}

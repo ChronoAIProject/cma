@@ -1,0 +1,5 @@
+--- a/src/sandbox/reconciliation_loss_rules.rs
++++ b/src/sandbox/reconciliation_loss_rules.rs
+@@ -404,1 +404,1 @@
+-        OrphanFenceChange::Acquired(fence)
++        OrphanFenceChange::Acquired(fence.saturating_add(1))
