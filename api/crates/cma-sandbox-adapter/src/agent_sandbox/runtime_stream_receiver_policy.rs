@@ -72,3 +72,43 @@ pub fn receiver_member_observation(
 pub fn receiver_needs_second_absence(member_name: &str, captured_name: &str) -> bool {
     member_name != captured_name
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retired_receiver_identity_rule(name, uid, captured_name, captured_uid, pod_uid, generation, captured_generation, result)))]
+pub fn retired_receiver_identity(
+    name: &str,
+    uid: &str,
+    captured_name: &str,
+    captured_uid: &str,
+    pod_uid: &str,
+    generation: u64,
+    captured_generation: Option<u64>,
+) -> bool {
+    receiver_captured_identity(name, uid, captured_name, captured_uid, pod_uid)
+        && receiver_transition_generation(ReceiverTransition::Retirement, captured_generation, generation)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retired_member_state_rule(actual_name, name, deleting, sandbox, expected_sandbox, result)))]
+pub fn retired_member_state(
+    actual_name: &str,
+    name: &str,
+    deleting: bool,
+    sandbox: Option<&str>,
+    expected_sandbox: &str,
+) -> bool {
+    actual_name == name && deleting && sandbox == Some(expected_sandbox)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retired_pod_absence_rule(name, captured_name, first, second, result)))]
+pub fn retired_pod_absence(
+    name: &str,
+    captured_name: &str,
+    first: Option<&str>,
+    second: Option<&str>,
+) -> bool {
+    first.is_some() && (name == captured_name || second.is_some())
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retired_second_read_rule(name, captured_name, first, result)))]
+pub fn retired_second_read_needed(name: &str, captured_name: &str, first: Option<&str>) -> bool {
+    first.is_some() && receiver_needs_second_absence(name, captured_name)
+}

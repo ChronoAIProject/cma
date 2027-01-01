@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/runtime_stream_receiver_policy.rs
++++ b/src/agent_sandbox/runtime_stream_receiver_policy.rs
+@@ -86,3 +86,2 @@
+     receiver_captured_identity(name, uid, captured_name, captured_uid, pod_uid)
+-        && receiver_transition_generation(ReceiverTransition::Retirement, captured_generation, generation)
+ }

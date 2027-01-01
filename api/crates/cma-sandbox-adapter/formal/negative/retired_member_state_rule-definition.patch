@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/runtime_stream_receiver_policy_spec.rs
++++ b/src/agent_sandbox/runtime_stream_receiver_policy_spec.rs
+@@ -53,3 +53,3 @@
+ ) -> bool {
+-    result <==> actual_name@ == name@ && deleting && sandbox.is_some()
++    result <==> actual_name@ == name@ && sandbox.is_some()
+         && sandbox.unwrap()@ == expected_sandbox@

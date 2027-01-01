@@ -1080,6 +1080,10 @@ items = [
     "runtime_stream_receiver_policy::receiver_captured_identity",
     "runtime_stream_receiver_policy::receiver_member_observation",
     "runtime_stream_receiver_policy::receiver_needs_second_absence",
+    "runtime_stream_receiver_policy::retired_receiver_identity",
+    "runtime_stream_receiver_policy::retired_member_state",
+    "runtime_stream_receiver_policy::retired_pod_absence",
+    "runtime_stream_receiver_policy::retired_second_read_needed",
 ]
 
 [[package.metadata.cma.does]]

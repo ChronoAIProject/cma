@@ -42,4 +42,43 @@ pub fn differently_named_predecessor_needs_a_second_witness() {
     assert(!same && different); // checks receiver_needs_second_absence_rule with runtime_stream_receiver::differently_named_predecessor_needs_a_second_witness in runtime_stream_receiver::pause_receiver_requires_the_suspended_member_and_both_absences
 }
 
+pub fn retired_receiver_matches_all_captured_fields() {
+    proof { reveal_strlit("a"); reveal_strlit("b"); reveal_strlit(""); }
+    let exact = retired_receiver_identity("a", "a", "a", "a", "a", 2, Some(2));
+    let wrong_name = retired_receiver_identity("a", "a", "b", "a", "a", 2, Some(2));
+    let wrong_uid = retired_receiver_identity("a", "a", "a", "b", "a", 2, Some(2));
+    let blank_pod = retired_receiver_identity("a", "a", "a", "a", "", 2, Some(2));
+    let old = retired_receiver_identity("a", "a", "a", "a", "a", 2, Some(1));
+    let zero = retired_receiver_identity("a", "a", "a", "a", "a", 0, Some(0));
+    let missing = retired_receiver_identity("a", "a", "a", "a", "a", 2, None);
+    assert(exact && !wrong_name && !wrong_uid && !blank_pod && !old && !zero && !missing); // checks retired_receiver_identity_rule with runtime_stream_receiver::retired_receiver_matches_all_captured_fields in runtime_stream_receiver::retired_receiver_policy_keeps_each_original_witness
+}
+
+pub fn retired_member_requires_original_name_and_deletion() {
+    proof { reveal_strlit("a"); reveal_strlit("b"); }
+    let original = retired_member_state("a", "a", true, Some("a"), "a");
+    let renamed = retired_member_state("b", "a", true, Some("a"), "a");
+    let live = retired_member_state("a", "a", false, Some("a"), "a");
+    let foreign = retired_member_state("a", "a", true, Some("b"), "a");
+    let missing = retired_member_state("a", "a", true, None, "a");
+    assert(original && !renamed && !live && !foreign && !missing); // checks retired_member_state_rule with runtime_stream_receiver::retired_member_requires_original_name_and_deletion in runtime_stream_receiver::retired_receiver_policy_keeps_each_original_witness
+}
+
+pub fn retired_pods_require_each_named_absence() {
+    proof { reveal_strlit("a"); reveal_strlit("b"); }
+    let same = retired_pod_absence("a", "a", Some("a"), None);
+    let both = retired_pod_absence("a", "b", Some("a"), Some("b"));
+    let missing_first = retired_pod_absence("a", "b", None, Some("b"));
+    let missing_second = retired_pod_absence("a", "b", Some("a"), None);
+    assert(same && both && !missing_first && !missing_second); // checks retired_pod_absence_rule with runtime_stream_receiver::retired_pods_require_each_named_absence in runtime_stream_receiver::retired_receiver_policy_keeps_each_original_witness
+}
+
+pub fn retired_second_read_follows_a_successful_first_read() {
+    proof { reveal_strlit("a"); reveal_strlit("b"); }
+    let different = retired_second_read_needed("a", "b", Some("a"));
+    let same = retired_second_read_needed("a", "a", Some("a"));
+    let pending = retired_second_read_needed("a", "b", None);
+    assert(different && !same && !pending); // checks retired_second_read_rule with runtime_stream_receiver::retired_second_read_follows_a_successful_first_read in runtime_stream_receiver::retired_receiver_policy_keeps_each_original_witness
+}
+
 }

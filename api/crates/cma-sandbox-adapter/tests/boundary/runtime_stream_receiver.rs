@@ -2,7 +2,9 @@ use cma_sandbox_adapter::{
     model_pod_binding::PodBinding,
     runtime_stream_receiver::{verify_paused_receiver_absent, ReceiverSubject},
     runtime_stream_receiver_policy::{
-        receiver_captured_identity, receiver_transition_generation, ReceiverTransition,
+        receiver_captured_identity, receiver_transition_generation, retired_member_state,
+        retired_pod_absence, retired_receiver_identity, retired_second_read_needed,
+        ReceiverTransition,
     },
 };
 use serde_json::json;
@@ -18,6 +20,47 @@ fn captured() -> PodBinding {
         runtime_generation: Some(2),
         runtime_container_id: None,
         runtime_restart_count: None,
+    }
+}
+
+#[test]
+fn retired_receiver_policy_keeps_each_original_witness() {
+    let mut binding = captured();
+    for (generation, captured_generation, expected) in [
+        (2, Some(2), true),
+        (2, Some(1), false),
+        (2, None, false),
+        (0, Some(0), false),
+    ] {
+        binding.runtime_generation = captured_generation;
+        assert_eq!(
+            retired_receiver_identity(
+                "sandbox", "member-uid", &binding.sandbox_name, &binding.sandbox_uid,
+                &binding.pod_uid, generation, binding.runtime_generation,
+            ),
+            expected,
+        );
+    }
+    for (name, deleting, sandbox, expected) in [
+        ("sandbox", true, Some("logical"), true),
+        ("other", true, Some("logical"), false),
+        ("sandbox", false, Some("logical"), false),
+        ("sandbox", true, Some("other"), false),
+        ("sandbox", true, None, false),
+    ] {
+        assert_eq!(
+            retired_member_state(name, "sandbox", deleting, sandbox, "logical"),
+            expected,
+        );
+    }
+    for (captured_name, first, second, read_second, absent) in [
+        ("sandbox", Some("31"), None, false, true),
+        ("previous-pod", Some("31"), Some("32"), true, true),
+        ("previous-pod", Some("31"), None, true, false),
+        ("previous-pod", None, Some("32"), false, false),
+    ] {
+        assert_eq!(retired_second_read_needed("sandbox", captured_name, first), read_second);
+        assert_eq!(retired_pod_absence("sandbox", captured_name, first, second), absent);
     }
 }
 
