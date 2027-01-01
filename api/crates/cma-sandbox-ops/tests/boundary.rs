@@ -2998,6 +2998,9 @@ mod outbox_record;
 #[path = "boundary/outbox_debt_evidence.rs"]
 mod outbox_debt_evidence;
 
+#[path = "boundary/outbox_late_mint_watch.rs"]
+mod outbox_late_mint_watch;
+
 #[path = "boundary/outbox_debt_settlement.rs"]
 mod outbox_debt_settlement;
 

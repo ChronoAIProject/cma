@@ -1,0 +1,12 @@
+--- a/src/outbox_late_mint_watch_rules.rs
++++ b/src/outbox_late_mint_watch_rules.rs
+@@ -202,6 +202,6 @@
+     }
+     match watch.end {
+         WatchEnd::Exhausted { at_ms } => all_exhausted && at_ms >= watch.expires_at_ms,
+-        WatchEnd::Revoked { in_time, same_keys } => in_time && same_keys,
+-    }
+-}
++        WatchEnd::Revoked { in_time, same_keys } => in_time,
++    }
++}

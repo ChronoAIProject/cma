@@ -6959,6 +6959,45 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Decide when a late mint watch starts, who may claim it and when it is closed."
+items = [
+    "outbox_late_mint_watch_rules",
+    "outbox_late_mint_watch_rules::WatchTimes",
+    "outbox_late_mint_watch_rules::WatchTimes::next_patrol_at_ms",
+    "outbox_late_mint_watch_rules::WatchTimes::expires_at_ms",
+    "outbox_late_mint_watch_rules::new_watch_times",
+    "outbox_late_mint_watch_rules::watch_has_targets",
+    "outbox_late_mint_watch_rules::watch_is_active",
+    "outbox_late_mint_watch_rules::WatchRevision",
+    "outbox_late_mint_watch_rules::WatchRevision::Unclaimed",
+    "outbox_late_mint_watch_rules::WatchRevision::Claimed",
+    "outbox_late_mint_watch_rules::WatchRevision::Claimed::0",
+    "outbox_late_mint_watch_rules::WatchRevision::Malformed",
+    "outbox_late_mint_watch_rules::WatchRevision::Missing",
+    "outbox_late_mint_watch_rules::watch_revision",
+    "outbox_late_mint_watch_rules::watch_claim_lease",
+    "outbox_late_mint_watch_rules::revoked_keys_agree",
+    "outbox_late_mint_watch_rules::EndedTarget",
+    "outbox_late_mint_watch_rules::EndedTarget::closed",
+    "outbox_late_mint_watch_rules::EndedTarget::exhausted",
+    "outbox_late_mint_watch_rules::WatchEnd",
+    "outbox_late_mint_watch_rules::WatchEnd::Exhausted",
+    "outbox_late_mint_watch_rules::WatchEnd::Exhausted::at_ms",
+    "outbox_late_mint_watch_rules::WatchEnd::Revoked",
+    "outbox_late_mint_watch_rules::WatchEnd::Revoked::in_time",
+    "outbox_late_mint_watch_rules::WatchEnd::Revoked::same_keys",
+    "outbox_late_mint_watch_rules::EndedWatch",
+    "outbox_late_mint_watch_rules::EndedWatch::claimed",
+    "outbox_late_mint_watch_rules::EndedWatch::created_at_ms",
+    "outbox_late_mint_watch_rules::EndedWatch::expires_at_ms",
+    "outbox_late_mint_watch_rules::EndedWatch::targets",
+    "outbox_late_mint_watch_rules::EndedWatch::end",
+    "outbox_late_mint_watch_rules::any_target_exhausted",
+    "outbox_late_mint_watch_rules::closed_watch",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Decide whether a stored cleanup debt is paid and closes its retirement or its owner."
 items = [
     "outbox_debt_settlement_rules",

@@ -116,6 +116,7 @@ pub mod outbox_home_rules;
 pub mod outbox_late_mint;
 pub mod outbox_late_mint_rules;
 pub mod outbox_late_mint_state;
+pub mod outbox_late_mint_watch_rules;
 pub mod outbox_metrics;
 pub mod outbox_pass;
 pub mod outbox_payable_mint;

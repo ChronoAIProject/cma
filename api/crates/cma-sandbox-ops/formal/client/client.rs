@@ -1059,6 +1059,9 @@ mod outbox_record_client;
 #[path = "outbox_debt_evidence_client.rs"]
 mod outbox_debt_evidence_client;
 
+#[path = "outbox_late_mint_watch_client.rs"]
+mod outbox_late_mint_watch_client;
+
 #[path = "outbox_home_client.rs"]
 mod outbox_home_client;
 

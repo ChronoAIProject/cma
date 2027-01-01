@@ -1,0 +1,11 @@
+--- a/src/outbox_late_mint_watch_rules.rs
++++ b/src/outbox_late_mint_watch_rules.rs
+@@ -21,7 +21,7 @@
+     initial_delay_ms: i64,
+     horizon_ms: i64,
+ ) -> Option<WatchTimes> {
+-    if targets == 0 || initial_delay_ms <= 0 || horizon_ms < initial_delay_ms {
++    if targets == 0 || initial_delay_ms <= 0 || horizon_ms < 0 {
+         return None;
+     }
+     Some(WatchTimes {

@@ -1,0 +1,11 @@
+--- a/src/outbox_late_mint_watch_rules_spec.rs
++++ b/src/outbox_late_mint_watch_rules_spec.rs
+@@ -18,7 +18,7 @@
+ }
+ 
+ pub open spec fn watch_is_active_rule(status: &str, result: bool) -> bool {
+-    result <==> status@ == "active"@
++    result ==> status@ == "active"@
+ }
+ 
+ pub open spec fn watch_revision_rule(attempts: u64, revision: Option<i64>, claimed: bool, result: WatchRevision) -> bool {

@@ -1,0 +1,11 @@
+--- a/src/outbox_late_mint_watch_rules_spec.rs
++++ b/src/outbox_late_mint_watch_rules_spec.rs
+@@ -51,7 +51,7 @@
+ }
+ 
+ pub open spec fn closed_watch_rule(watch: EndedWatch<'_>, result: bool) -> bool {
+-    result <==> (!watch.claimed
++    result ==> (!watch.claimed
+         && watch.created_at_ms < watch.expires_at_ms
+         && watch.targets@.len() > 0
+         && (forall|i: int| 0 <= i < watch.targets@.len() ==> (#[trigger] watch.targets@[i]).closed)

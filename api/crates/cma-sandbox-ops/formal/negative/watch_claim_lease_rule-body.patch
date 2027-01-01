@@ -1,0 +1,11 @@
+--- a/src/outbox_late_mint_watch_rules.rs
++++ b/src/outbox_late_mint_watch_rules.rs
+@@ -74,7 +74,7 @@
+ /// Rule — A recorded claim ends at a time above zero.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures watch_claim_lease_rule(lease_until_ms, result)))]
+ pub fn watch_claim_lease(lease_until_ms: i64) -> bool {
+-    lease_until_ms > 0
++    lease_until_ms >= 0
+ }
+ 
+ /// Rule — The stored revoked keys are exactly the revoked keys of the targets, at least one. Order and repetition do not count.

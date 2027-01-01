@@ -1,0 +1,11 @@
+--- a/src/outbox_late_mint_watch_rules_spec.rs
++++ b/src/outbox_late_mint_watch_rules_spec.rs
+@@ -43,7 +43,7 @@
+ }
+ 
+ pub open spec fn revoked_keys_agree_rule(stored: Seq<&str>, expected: Seq<&str>, result: bool) -> bool {
+-    result <==> (expected.len() > 0 && all_in(stored, expected) && all_in(expected, stored))
++    result ==> expected.len() > 0
+ }
+ 
+ pub open spec fn any_target_exhausted_rule(targets: Seq<EndedTarget>, result: bool) -> bool {

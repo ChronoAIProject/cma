@@ -1,0 +1,11 @@
+--- a/src/outbox_late_mint_watch_rules.rs
++++ b/src/outbox_late_mint_watch_rules.rs
+@@ -170,7 +170,7 @@
+         decreases targets@.len() - index,
+     ))]
+     while index < targets.len() {
+-        if targets[index].exhausted {
++        if targets[index].closed {
+             return true;
+         }
+         index += 1;

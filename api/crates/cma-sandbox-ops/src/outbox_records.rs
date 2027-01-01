@@ -18,6 +18,7 @@ use crate::outbox_shared_values::{
 pub mod fields;
 pub mod home_state;
 pub mod identity;
+pub mod late_mint_watch;
 pub mod pool_claim;
 pub mod row_state;
 

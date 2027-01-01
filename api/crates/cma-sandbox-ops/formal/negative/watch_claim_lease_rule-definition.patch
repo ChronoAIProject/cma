@@ -1,0 +1,11 @@
+--- a/src/outbox_late_mint_watch_rules_spec.rs
++++ b/src/outbox_late_mint_watch_rules_spec.rs
+@@ -31,7 +31,7 @@
+ }
+ 
+ pub open spec fn watch_claim_lease_rule(lease_until_ms: i64, result: bool) -> bool {
+-    result <==> lease_until_ms > 0
++    result ==> lease_until_ms > 0
+ }
+ 
+ pub open spec fn key_is_in(keys: Seq<&str>, key: &str) -> bool {
