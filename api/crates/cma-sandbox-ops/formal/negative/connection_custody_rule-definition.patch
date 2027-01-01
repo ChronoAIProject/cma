@@ -1,0 +1,7 @@
+--- a/src/agent_worker/connection_custody_rules_spec.rs
++++ b/src/agent_worker/connection_custody_rules_spec.rs
+@@ -10,3 +10,3 @@
+         ConnectionCustody::Parked => !skip && foreign is None && park == Some(true),
+-        ConnectionCustody::Acquire => !skip && foreign is None && park == Some(false),
++        ConnectionCustody::Acquire => !skip && foreign is None && park is Some,
+     }

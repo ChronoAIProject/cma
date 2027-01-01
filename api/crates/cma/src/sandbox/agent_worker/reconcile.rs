@@ -24,7 +24,7 @@ use cma_sandbox_ops::agent_worker::{
     reconcile::{
         driver::{self, ConnectionSweepPort},
         maintenance,
-        ownership::{acquire_connection_owner, defer_connection_ownership},
+        ownership::{qualify_connection_custody, defer_connection_ownership},
         sweep::{ConnectionVisitPort, ReconcileCounts},
     },
 };
@@ -110,35 +110,15 @@ impl AgentWorker {
     ) -> Result<(), SandboxStoreError> {
         let target = Self::reconciliation_target(&candidate);
         let (_, scope) = connection_scope;
-        let coordinator = self
-            .config
-            .ownership
-            .as_ref()
-            .ok_or(SandboxStoreError::Conflict)?;
-        if self.skip_reconciliation_ownership(&candidate, &target) {
-            counts.ownership_skipped += 1;
-            counts.recovery_deferred += 1;
-            return Ok(());
-        }
-        if let Some(deadline) = foreign_deadline {
-            counts.foreign_ownership_deferred += 1;
-            counts.earliest_foreign_deadline = Some(
-                counts
-                    .earliest_foreign_deadline
-                    .map_or(deadline, |earliest| earliest.min(deadline)),
-            );
-            return Ok(());
-        }
-        if self
-            .parked_for_reconciliation(connection_scope.0, &target)
-            .await?
-        {
-            counts.ownership_skipped += 1;
-            return Ok(());
-        }
-        counts.ownership_attempted += 1;
-        let Some(authority) = acquire_connection_owner(coordinator, scope, &candidate).await?
-        else {
+        let Some(authority) = qualify_connection_custody(
+            self.config.ownership.as_deref(),
+            scope,
+            &candidate,
+            counts,
+            foreign_deadline,
+            || self.skip_reconciliation_ownership(&candidate, &target),
+            self.parked_for_reconciliation(connection_scope.0, &target),
+        ).await? else {
             return Ok(());
         };
         let work = Box::pin(self.reconcile_candidate(candidate, &target, counts, connection_scope));

@@ -80,6 +80,7 @@ pub mod agent_worker {
     pub mod connection_sweep_rules;
     pub mod connection_batch_rules;
     pub mod connection_demand_rules;
+    pub mod connection_custody_rules;
     pub mod connection_visit_rules;
     pub mod connection_maintenance_rules;
     pub mod connection_page_rules;

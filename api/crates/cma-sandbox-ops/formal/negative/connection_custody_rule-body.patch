@@ -1,0 +1,7 @@
+--- a/src/agent_worker/connection_custody_rules.rs
++++ b/src/agent_worker/connection_custody_rules.rs
+@@ -31,3 +31,3 @@
+         None => ConnectionCustody::ReadPark,
+-        Some(true) => ConnectionCustody::Parked,
++        Some(true) => ConnectionCustody::Acquire,
+         Some(false) => ConnectionCustody::Acquire,

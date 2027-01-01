@@ -1780,3 +1780,104 @@ async fn scoped_sweep_entries_keep_page_and_wake_order() {
     assert_eq!(observed, ["first", "second", "third"]);
     assert_eq!(selected.iter().map(|id| id.as_str()).collect::<Vec<_>>(), ["first", "third"]);
 }
+
+#[tokio::test]
+async fn connection_custody_keeps_original_before_park() {
+    use std::{cell::Cell, future::{poll_fn, ready}, sync::Arc, time::Duration};
+
+    use cma_sandbox_ops::agent_worker::reconcile::{
+        ownership::qualify_connection_custody, sweep::ReconcileCounts,
+    };
+    use layer2_core::{
+        agent_ownership::{
+            test_support::MemoryOwnershipStore, Member, OwnershipCoordinator, WorkScope, PROTOCOL_VERSION,
+        },
+        sandbox::store::{AgentConnectionRecoveryCandidate, SandboxStoreError},
+        sandbox_shard_id, AgentId, SandboxId,
+    };
+    use tokio::time::Instant;
+
+    let sandbox = SandboxId("sandbox".into());
+    let agent = AgentId("agent".into());
+    let store = Arc::new(MemoryOwnershipStore::default());
+    store.set_parent(agent.clone(), sandbox.clone());
+    let coordinator = OwnershipCoordinator::register(
+        store,
+        Member {
+            instance_id: "worker".into(),
+            protocol: PROTOCOL_VERSION,
+            relay_address: "http://fixture.invalid".into(),
+            expires_at_ms: 0,
+            draining: false,
+            owned_agents: 0,
+            max_owned_agents: 4,
+        },
+    ).await.unwrap();
+    let scope = WorkScope {
+        member_instance_id: "worker",
+        protocol: PROTOCOL_VERSION,
+        buckets: &[sandbox_shard_id(sandbox.as_str())],
+        placement_revision: 7,
+    };
+    let candidate = AgentConnectionRecoveryCandidate {
+        agent_id: agent.clone(),
+        sandbox_id: sandbox.clone(),
+        conversation_id: "retained".into(),
+        runtime_generation: 3,
+        revision: 4,
+        recovery_eligible: true,
+        active_work: false,
+        managed_guidance_revision: 0,
+        managed_context_eligible: false,
+    };
+    let mut counts = ReconcileCounts::default();
+    let skip_reads = Cell::new(0);
+    let skip = |value| {
+        skip_reads.set(skip_reads.get() + 1);
+        value
+    };
+    let earliest = Instant::now() + Duration::from_secs(1);
+    assert!(matches!(
+        qualify_connection_custody(
+            None, &scope, &candidate, &mut counts, Some(earliest),
+            || panic!("no coordinator"), poll_fn(|_| panic!("no coordinator")),
+        ).await,
+        Err(SandboxStoreError::Conflict)
+    ));
+    assert!(qualify_connection_custody(
+        Some(&coordinator), &scope, &candidate, &mut counts, Some(earliest),
+        || skip(true), poll_fn(|_| panic!("skip before park")),
+    ).await.unwrap().is_none());
+    assert_eq!(counts.ownership_skipped, 1);
+    assert_eq!(counts.recovery_deferred, 1);
+    assert_eq!(counts.foreign_ownership_deferred, 0);
+
+    assert!(qualify_connection_custody(
+        Some(&coordinator), &scope, &candidate, &mut counts, Some(earliest),
+        || skip(false), poll_fn(|_| panic!("foreign owner before park")),
+    ).await.unwrap().is_none());
+    assert_eq!(counts.foreign_ownership_deferred, 1);
+    assert_eq!(counts.earliest_foreign_deadline, Some(earliest));
+    assert!(qualify_connection_custody(
+        Some(&coordinator), &scope, &candidate, &mut counts, None,
+        || skip(false), ready(Ok(true)),
+    ).await.unwrap().is_none());
+    assert_eq!(counts.ownership_skipped, 2);
+    assert_eq!(counts.ownership_attempted, 0);
+    assert!(matches!(
+        qualify_connection_custody(
+            Some(&coordinator), &scope, &candidate, &mut counts, None,
+            || skip(false), ready(Err(SandboxStoreError::Unavailable("park read".into()))),
+        ).await,
+        Err(SandboxStoreError::Unavailable(detail)) if detail == "park read"
+    ));
+    assert_eq!(counts.ownership_attempted, 0);
+    let admitted = qualify_connection_custody(
+        Some(&coordinator), &scope, &candidate, &mut counts, None,
+        || skip(false), ready(Ok(false)),
+    ).await.unwrap().unwrap();
+    assert_eq!(admitted.token.agent_id, agent);
+    assert_eq!(admitted.placement_target().unwrap().sandbox_id, sandbox);
+    assert_eq!(counts.ownership_attempted, 1);
+    assert_eq!(skip_reads.get(), 5);
+}
