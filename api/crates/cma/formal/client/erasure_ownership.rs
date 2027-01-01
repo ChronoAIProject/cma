@@ -10,6 +10,7 @@ use cma::store::account_erasure::{
         candidate_lineage_read, inventory_root_protection, inventory_root_reads, live_owner_read,
         history_parent_protection, history_root_read, history_root_paths,
         history_attribution_holds, history_attribution_len, history_attribution_matches,
+        match_history_row, admit_history_row, history_field_action, HistoryFieldAction,
         retain_history_roots, HistoryAttribution, HistoryAttributionRead,
         owner_protection, remember_carrier, root_protection, row_protection,
         empty_snapshot_fold, observe_snapshot, sidecar_owner_read, snapshot_owner, unprotected_root_ids, unprotected_root_prefix,
@@ -169,11 +170,50 @@ fn history_retains_all_matching_roots_and_no_unrelated_roots() {
         assert(history_attribution_matches(tail, 1));
     }
     reveal_with_fuel(candidate_lineage_ids_prefix, 5);
-    retain_history_roots(&mut roots, first, &["first", "second"]);
-    retain_history_roots(&mut roots, actor, &["actor-root"]);
-    retain_history_roots(&mut roots, unrelated, &["unrelated"]);
-    retain_history_roots(&mut roots, tail, &["first", "tail"]);
+    retain_history_roots(&mut roots, match_history_row(first), &["first", "second"]);
+    retain_history_roots(&mut roots, match_history_row(actor), &["actor-root"]);
+    retain_history_roots(&mut roots, match_history_row(unrelated), &["unrelated"]);
+    retain_history_roots(&mut roots, match_history_row(tail), &["first", "tail"]);
     assert(roots.deep_view() =~= set!["first"@, "second"@, "actor-root"@, "tail"@]); // checks erasure_history_roots_rule with history_retains_all_matching_roots_and_no_unrelated_roots in store::account_erasure::context::history::historical_roots_keep_all_matching_rows
+}
+
+fn history_matches_a_late_owner_and_rejects_an_empty_attribution() {
+    let owners: &[&str] = &["another", "member"];
+    let actual = HistoryAttribution::Subject { subject: "member", observed: owners };
+    let empty = HistoryAttribution::Subject { subject: "member", observed: &[] };
+    assert(history_attribution_holds(actual)) by {
+        assert(owners@.len() == 2);
+        assert(history_attribution_matches(actual, 1));
+    }
+    let matched = match_history_row(actual);
+    let unrelated = match_history_row(empty);
+    assert(matched.matches_subject() && !unrelated.matches_subject()); // checks erasure_history_match_rule with history_matches_a_late_owner_and_rejects_an_empty_attribution in store::account_erasure::context::history::historical_scan_checks_subject_and_every_protected_root
+}
+
+fn history_scan_requires_a_match_and_no_protected_root() {
+    let membership: &[bool] = &[false, true];
+    let actual = HistoryAttribution::CachedParents(membership);
+    assert(membership@ =~= seq![false, true]);
+    assert(history_attribution_holds(actual)) by {
+        assert(history_attribution_len(actual) == 2);
+        assert(history_attribution_matches(actual, 1));
+    }
+    let matched = match_history_row(actual);
+    let unrelated = match_history_row(HistoryAttribution::CachedParents(&[]));
+    let clear = admit_history_row(matched, &[]);
+    let blocked_first = admit_history_row(matched, &[true, false]);
+    let blocked_last = admit_history_row(matched, &[false, true]);
+    let foreign = admit_history_row(unrelated, &[]);
+    assert(clear && !blocked_first && !blocked_last && !foreign); // checks erasure_history_admission_rule with history_scan_requires_a_match_and_no_protected_root in store::account_erasure::context::history::historical_scan_checks_subject_and_every_protected_root
+}
+
+fn history_fields_validate_the_id_before_applying_the_exact_effect() {
+    let invalid = history_field_action(InventorySet::Agents, "_id", false, true);
+    let protect = history_field_action(InventorySet::Sandboxes, "root", false, true);
+    let ignored = history_field_action(InventorySet::Agents, "agent", true, true);
+    let add = history_field_action(InventorySet::Worktrees, "worktree", false, false);
+    let ghost exact = add matches HistoryFieldAction::AddInventory(set) && set is Worktrees;
+    assert(invalid is InvalidIdentity && protect is ProtectSandbox && ignored is Ignore && exact); // checks erasure_history_field_rule with history_fields_validate_the_id_before_applying_the_exact_effect in store::account_erasure::context::history::historical_scan_keeps_field_order_and_protects_only_sandboxes
 }
 
 fn root_organization_wins_and_the_second_owner_also_protects() {

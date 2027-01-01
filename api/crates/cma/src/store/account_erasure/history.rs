@@ -1,7 +1,8 @@
 //! Audited durable ownership sources that outlive ordinary Sandbox purges.
 use super::super::ownership_rules::{
-    history_parent_protection, history_root_read, inventory_root_reads, retain_history_roots,
-    HistoryAttribution, HistoryAttributionRead, HistoryRootRead, RootProtection,
+    admit_history_row, history_field_action, history_parent_protection, history_root_read,
+    inventory_root_reads, match_history_row, retain_history_roots, HistoryAttribution,
+    HistoryAttributionRead, HistoryFieldAction, HistoryMatch, HistoryRootRead, RootProtection,
 };
 use super::super::selectors::strings;
 use super::{Context, Error, Set, PAGE};
@@ -181,6 +182,7 @@ pub(in crate::store::account_erasure) async fn discover_usage_projections(
     Ok(report_count(contexts) != before)
 }
 
+// formal: core — Stream each bounded page through current parent protection before applying its checked historical row actions. | MongoDB and BSON | Forward the first read or row error and carry the source paths to each row and subject in their existing order. | store::account_erasure::ownership_rules::admit_history_row
 async fn scan(
     db: &Database,
     contexts: &mut [Context],
@@ -207,6 +209,7 @@ async fn scan(
         .projection(projection)
         .batch_size(PAGE as u32)
         .await?;
+    let read = history_root_read(source.ids, attribution);
     loop {
         let mut rows = Vec::new();
         while rows.len() < PAGE as usize {
@@ -215,56 +218,10 @@ async fn scan(
             };
             rows.push(row);
         }
-        protect_parents(db, contexts, source, &rows, attribution).await?;
+        protect_parents(db, contexts, &read, &rows).await?;
         for row in &rows {
             for context in contexts.iter_mut() {
-                let matched = if attribution.is_empty() {
-                    super::super::selectors::strings(row, "record.sandbox_id")
-                        .iter()
-                        .any(|id| {
-                            context
-                                .sets
-                                .get(&Set::Sandboxes)
-                                .is_some_and(|ids| ids.contains(*id))
-                        })
-                } else {
-                    attribution.iter().any(|path| {
-                        super::super::selectors::strings(row, path)
-                            .contains(&context.subject.as_str())
-                    })
-                };
-                if !matched {
-                    continue;
-                }
-                let foreign = source
-                    .ids
-                    .iter()
-                    .filter(|(set, _)| *set == Set::Sandboxes)
-                    .any(|(_, path)| {
-                        super::super::selectors::strings(row, path)
-                            .iter()
-                            .any(|id| context.protected.contains(*id))
-                    });
-                if foreign {
-                    continue;
-                }
-                for (set, path) in source.ids {
-                    if *path == "_id" && row.get_str("_id").is_err() {
-                        return Err(
-                            Error::InvalidRecord(source.collection).attribute(&context.subject)
-                        );
-                    }
-                    for id in super::super::selectors::strings(row, path) {
-                        if protect {
-                            if *set == Set::Sandboxes {
-                                context.protect(*set, id);
-                            }
-                        } else {
-                            context.add(*set, id)?;
-                        }
-                    }
-                }
-                context.bounds()?;
+                apply_history_row(context, source, &read, row, protect)?;
             }
         }
         if rows.len() < PAGE as usize {
@@ -273,15 +230,53 @@ async fn scan(
     }
     Ok(())
 }
+// formal: core — Admit only an attributed row whose current Sandbox roots are unprotected, then apply the checked effect to each projected field. | BSON and inventory sets | Forward the first failed field or inventory write before processing the next field. | store::account_erasure::ownership_rules::admit_history_row
+fn apply_history_row(
+    context: &mut Context,
+    source: &Source,
+    read: &HistoryRootRead<'_>,
+    row: &Document,
+    protect: bool,
+) -> Result<(), Error> {
+    let attribution = observe_history_match(context, row, &read.attribution);
+    let protected: Vec<_> = read
+        .roots
+        .iter()
+        .flat_map(|path| strings(row, path))
+        .map(|id| context.protected.contains(id))
+        .collect();
+    if !admit_history_row(attribution, &protected) {
+        return Ok(());
+    }
+    let scalar_id = row.get_str("_id").is_ok();
+    for &(set, path) in source.ids {
+        match history_field_action(set, path, scalar_id, protect) {
+            HistoryFieldAction::InvalidIdentity => {
+                return Err(Error::InvalidRecord(source.collection).attribute(&context.subject));
+            }
+            HistoryFieldAction::AddInventory(set) => {
+                for id in strings(row, path) {
+                    context.add(set, id)?;
+                }
+            }
+            HistoryFieldAction::ProtectSandbox => {
+                for id in strings(row, path) {
+                    context.protect(Set::Sandboxes, id);
+                }
+            }
+            HistoryFieldAction::Ignore => {}
+        }
+    }
+    context.bounds()
+}
+
 // formal: core — Query the union of projected Sandbox identities, then apply the historical parent verdict to each subject's checked attributed roots. | MongoDB and BSON | Submit every row's projected IDs and attribution evidence before checking either source's ownership records. | store::account_erasure::ownership_rules::retain_history_roots
 async fn protect_parents(
     db: &Database,
     contexts: &mut [Context],
-    source: &Source,
+    read: &HistoryRootRead<'_>,
     rows: &[Document],
-    attribution: &[&str],
 ) -> Result<(), Error> {
-    let read = history_root_read(source.ids, attribution);
     let ids: BTreeSet<_> = rows
         .iter()
         .flat_map(|row| read.roots.iter().flat_map(move |path| strings(row, path)))
@@ -307,7 +302,7 @@ async fn protect_parents(
             .try_collect()
             .await?;
     for context in contexts {
-        let interested = historical_roots_for_subject(context, &read, rows);
+        let interested = historical_roots_for_subject(context, read, rows);
         for row in policies.iter().chain(&roots) {
             let Ok(id) = row.get_str("_id") else {
                 continue;
@@ -345,33 +340,35 @@ fn historical_roots_for_subject(
             .iter()
             .flat_map(|path| strings(row, path))
             .collect();
-        match &read.attribution {
-            HistoryAttributionRead::CachedParent(path) => {
-                let cached = context.sets.get(&Set::Sandboxes);
-                let memberships: Vec<_> = strings(row, path)
-                    .into_iter()
-                    .map(|id| cached.is_some_and(|ids| ids.contains(id)))
-                    .collect();
-                retain_history_roots(
-                    &mut interested,
-                    HistoryAttribution::CachedParents(&memberships),
-                    &roots,
-                );
-            }
-            HistoryAttributionRead::SubjectPaths(paths) => {
-                let observed: Vec<_> = paths.iter().flat_map(|path| strings(row, path)).collect();
-                retain_history_roots(
-                    &mut interested,
-                    HistoryAttribution::Subject {
-                        subject: &context.subject,
-                        observed: &observed,
-                    },
-                    &roots,
-                );
-            }
-        }
+        let attribution = observe_history_match(context, row, &read.attribution);
+        retain_history_roots(&mut interested, attribution, &roots);
     }
     interested
+}
+
+// formal: core — Bind the source's attribution plan to the observed subject strings or memberships in the current Sandbox inventory. | BSON and inventory sets | Forward every observed attribution to the matching rule. | store::account_erasure::ownership_rules::match_history_row
+fn observe_history_match(
+    context: &Context,
+    row: &Document,
+    attribution: &HistoryAttributionRead<'_>,
+) -> HistoryMatch {
+    match attribution {
+        HistoryAttributionRead::CachedParent(path) => {
+            let cached = context.sets.get(&Set::Sandboxes);
+            let memberships: Vec<_> = strings(row, path)
+                .into_iter()
+                .map(|id| cached.is_some_and(|ids| ids.contains(id)))
+                .collect();
+            match_history_row(HistoryAttribution::CachedParents(&memberships))
+        }
+        HistoryAttributionRead::SubjectPaths(paths) => {
+            let observed: Vec<_> = paths.iter().flat_map(|path| strings(row, path)).collect();
+            match_history_row(HistoryAttribution::Subject {
+                subject: &context.subject,
+                observed: &observed,
+            })
+        }
+    }
 }
 
 #[cfg(test)]
@@ -409,6 +406,59 @@ fn historical_roots_keep_all_matching_rows() {
     assert_eq!(
         historical_roots_for_subject(&context, &cached, &rows),
         HashSet::from(["stale", "cached", "tail"].map(str::to_owned)),
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn historical_scan_checks_subject_and_every_protected_root() {
+    let source = source!("history", "actor", Agents => "_id",
+        Sandboxes => "record.sandbox_id", Sandboxes => "record.previous");
+    let paths = [source.owner];
+    let read = history_root_read(source.ids, &paths);
+    let mut context = Context {
+        subject: "member".to_owned(),
+        ..Context::default()
+    };
+    context.protect(Set::Sandboxes, "held");
+
+    let unrelated = doc! {"_id":7,"actor":"another"};
+    apply_history_row(&mut context, &source, &read, &unrelated, false).unwrap();
+    let held = doc! {"_id":7, "actor":["another","member"],
+    "record":{"sandbox_id":"clear","previous":"held"}};
+    apply_history_row(&mut context, &source, &read, &held, false).unwrap();
+    assert!(context.sets.is_empty());
+
+    let admitted = doc! {"_id":"agent","actor":["another","member"],
+    "record":{"sandbox_id":"clear","previous":"second"}};
+    apply_history_row(&mut context, &source, &read, &admitted, false).unwrap();
+    assert_eq!(context.ids(Set::Agents), ["agent"]);
+    assert_eq!(context.ids(Set::Sandboxes), ["clear", "second"]);
+}
+
+#[cfg(test)]
+#[test]
+fn historical_scan_keeps_field_order_and_protects_only_sandboxes() {
+    let source = source!("history", "actor", Sandboxes => "first", Agents => "_id",
+        Worktrees => "record.worktree", Sandboxes => "second");
+    let paths = [source.owner];
+    let read = history_root_read(source.ids, &paths);
+    let mut context = Context {
+        subject: "member".to_owned(),
+        ..Context::default()
+    };
+
+    let malformed = doc! {"_id":7,"actor":"member","first":"prefix","second":"skipped"};
+    assert!(apply_history_row(&mut context, &source, &read, &malformed, true).is_err());
+    assert_eq!(context.protected, BTreeSet::from(["prefix".to_owned()]));
+
+    let organization = doc! {"_id":"agent","actor":"member","first":"root-1","second":"root-2",
+    "record":{"worktree":"worktree"}};
+    apply_history_row(&mut context, &source, &read, &organization, true).unwrap();
+    assert!(context.sets.is_empty());
+    assert_eq!(
+        context.protected,
+        BTreeSet::from(["prefix", "root-1", "root-2"].map(str::to_owned)),
     );
 }
 

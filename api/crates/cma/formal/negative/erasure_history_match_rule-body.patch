@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/ownership_rules.rs
++++ b/src/store/account_erasure/ownership_rules.rs
+@@ -568,3 +568,3 @@
+     }
+-    HistoryMatch { matched }
++    HistoryMatch { matched: false }
+ }

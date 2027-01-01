@@ -1,0 +1,7 @@
+--- a/src/store/account_erasure/ownership_rules_spec.rs
++++ b/src/store/account_erasure/ownership_rules_spec.rs
+@@ -285,3 +285,3 @@
+     if path@ == "_id"@ && !scalar_id {
+-        action is InvalidIdentity
++        action is InvalidIdentity || action is Ignore
+     } else if protect {

@@ -516,17 +516,26 @@ pub enum HistoryAttribution<'a> {
     },
 }
 
-/// Keep each projected root exactly when the row belongs to this subject.
-#[cfg_attr(verus_keep_ghost, verus_spec(
-    requires vstd::std_specs::hash::hash_set_inv(old(roots)),
-        vstd::laws_eq::obeys_deep_eq::<String>(),
-    ensures erasure_history_roots_rule(old(roots), evidence, observed@, final(roots)),
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct HistoryMatch {
+    matched: bool,
+}
+
+#[cfg(verus_keep_ghost)]
+verus! {
+impl HistoryMatch {
+    pub closed spec fn matches_subject(self) -> bool {
+        self.matched
+    }
+}
+}
+
+/// Resolve the subject match against every observed owner or cached parent.
+#[cfg_attr(verus_keep_ghost, verus_spec(attribution =>
+    ensures erasure_history_match_rule(evidence, attribution),
 ))]
-pub fn retain_history_roots(
-    roots: &mut HashSet<String>,
-    evidence: HistoryAttribution<'_>,
-    observed: &[&str],
-) {
+pub fn match_history_row(evidence: HistoryAttribution<'_>) -> HistoryMatch {
     let count = match evidence {
         HistoryAttribution::CachedParents(parents) => parents.len(),
         HistoryAttribution::Subject { observed, .. } => observed.len(),
@@ -553,7 +562,29 @@ pub fn retain_history_roots(
         }
         index += 1;
     }
-    if !matched {
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        reveal(HistoryMatch::matches_subject);
+    }
+    HistoryMatch { matched }
+}
+
+/// Keep each projected root exactly when the row belongs to this subject.
+#[cfg_attr(verus_keep_ghost, verus_spec(
+    requires vstd::std_specs::hash::hash_set_inv(old(roots)),
+        vstd::laws_eq::obeys_deep_eq::<String>(),
+    ensures erasure_history_roots_rule(old(roots), attribution, observed@, final(roots)),
+))]
+pub fn retain_history_roots(
+    roots: &mut HashSet<String>,
+    attribution: HistoryMatch,
+    observed: &[&str],
+) {
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        reveal(HistoryMatch::matches_subject);
+    }
+    if !attribution.matched {
         return;
     }
     #[cfg(verus_keep_ghost)]
@@ -561,7 +592,7 @@ pub fn retain_history_roots(
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant index <= observed.len(),
-            history_attribution_holds(evidence),
+            attribution.matches_subject(),
             vstd::std_specs::hash::hash_set_inv(roots),
             vstd::laws_eq::obeys_deep_eq::<String>(),
             roots.deep_view() == candidate_lineage_ids_prefix(original, observed@, index as nat),
@@ -582,6 +613,68 @@ pub fn retain_history_roots(
             );
         }
         index += 1;
+    }
+}
+
+/// Admit a matched history row only while all of its observed roots are unprotected.
+#[cfg_attr(verus_keep_ghost, verus_spec(admitted =>
+    ensures erasure_history_admission_rule(attribution, protected@, admitted),
+))]
+pub fn admit_history_row(attribution: HistoryMatch, protected: &[bool]) -> bool {
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        reveal(HistoryMatch::matches_subject);
+    }
+    if !attribution.matched {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= protected.len(), attribution.matches_subject(),
+            forall |i: int| 0 <= i < index ==> !#[trigger] protected@[i],
+        decreases protected.len() - index,
+    ))]
+    while index < protected.len() {
+        if protected[index] {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(protected_lineage(protected@)) by {
+                    assert(protected@[index as int]);
+                }
+            }
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum HistoryFieldAction {
+    InvalidIdentity,
+    AddInventory(InventorySet),
+    ProtectSandbox,
+    Ignore,
+}
+
+/// Validate a required scalar identity before choosing the source's effect.
+#[cfg_attr(verus_keep_ghost, verus_spec(action =>
+    ensures erasure_history_field_rule(set, path, scalar_id, protect, action),
+))]
+pub fn history_field_action(
+    set: InventorySet,
+    path: &str,
+    scalar_id: bool,
+    protect: bool,
+) -> HistoryFieldAction {
+    if path == "_id" && !scalar_id {
+        HistoryFieldAction::InvalidIdentity
+    } else if !protect {
+        HistoryFieldAction::AddInventory(set)
+    } else if matches!(set, InventorySet::Sandboxes) {
+        HistoryFieldAction::ProtectSandbox
+    } else {
+        HistoryFieldAction::Ignore
     }
 }
 

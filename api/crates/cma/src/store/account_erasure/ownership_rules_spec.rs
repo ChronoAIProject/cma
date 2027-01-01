@@ -258,14 +258,36 @@ pub open spec fn history_attribution_holds(evidence: HistoryAttribution<'_>) -> 
     exists |i: int| 0 <= i < history_attribution_len(evidence) && #[trigger] history_attribution_matches(evidence, i)
 }
 
+pub open spec fn erasure_history_match_rule(evidence: HistoryAttribution<'_>, attribution: HistoryMatch) -> bool {
+    attribution.matches_subject() == history_attribution_holds(evidence)
+}
+
 pub open spec fn erasure_history_roots_rule(
-    before: &HashSet<String>, evidence: HistoryAttribution<'_>, ids: Seq<&str>, after: &HashSet<String>,
+    before: &HashSet<String>, attribution: HistoryMatch, ids: Seq<&str>, after: &HashSet<String>,
 ) -> bool {
     &&& vstd::std_specs::hash::hash_set_inv(after)
-    &&& after.deep_view() == if history_attribution_holds(evidence) {
+    &&& after.deep_view() == if attribution.matches_subject() {
         candidate_lineage_ids_prefix(before.deep_view(), ids, ids.len())
     } else {
         before.deep_view()
+    }
+}
+
+pub open spec fn erasure_history_admission_rule(
+    attribution: HistoryMatch, protected: Seq<bool>, admitted: bool,
+) -> bool {
+    admitted == (attribution.matches_subject() && !protected_lineage(protected))
+}
+
+pub open spec fn erasure_history_field_rule(
+    set: InventorySet, path: &str, scalar_id: bool, protect: bool, action: HistoryFieldAction,
+) -> bool {
+    if path@ == "_id"@ && !scalar_id {
+        action is InvalidIdentity
+    } else if protect {
+        if set is Sandboxes { action is ProtectSandbox } else { action is Ignore }
+    } else {
+        action matches HistoryFieldAction::AddInventory(actual) && actual == set
     }
 }
 
