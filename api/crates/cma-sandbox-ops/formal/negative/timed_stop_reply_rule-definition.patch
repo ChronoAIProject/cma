@@ -1,0 +1,9 @@
+--- a/src/agent_worker/control_effect_rules_spec.rs
++++ b/src/agent_worker/control_effect_rules_spec.rs
+@@ -8,5 +8,5 @@
+         StopReply::Accepted(receipt) => observed == Some(Ok(receipt)),
+         StopReply::StaleFence => observed == Some(Err(RestartProviderError::StaleFence)),
+-        StopReply::AccessRevoked => observed == Some(Err(RestartProviderError::AccessRevoked)),
++        StopReply::AccessRevoked => true,
+         StopReply::Failed(error) => observed == Some(Err(RestartProviderError::Other(error))),
+         StopReply::TimedOut => observed.is_none(),

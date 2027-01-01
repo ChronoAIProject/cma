@@ -13,11 +13,12 @@ use cma_operation_runner::fenced_timeout::{
     },
     restart_agent_rules::{
         restart_custody, restart_generation, restart_ready_action, restart_runtime_matches,
-        restart_timer, CustodyLoss, RestartCustodyAction, RestartProviderError, RestartProviderNext,
+        restart_timer, CustodyLoss, RestartCustodyAction, RestartProviderNext,
         RestartReadyAction, RestartReadyWrite, RestartRuntime, RestartTimer,
     },
 };
 use cma_sandbox_ops::agent_worker::{
+    control_effects::control_effect_refusal,
     restart_request::restart_request,
     restart_rules::{restart_cutoff_ms, restart_parents_ready, restart_remaining_ms},
 };
@@ -345,11 +346,7 @@ impl AgentWorker {
                 return Ok(outcome);
             }
             result = effect => {
-                let observed = result.map_err(|error| match error {
-                    AdapterError::StaleFence { .. } => RestartProviderError::StaleFence,
-                    AdapterError::AccessRevoked => RestartProviderError::AccessRevoked,
-                    error => RestartProviderError::Other(error),
-                });
+                let observed = result.map_err(control_effect_refusal);
                 match restart_provider_result(observed, cutoff_ms, current_time_ms)? {
                     RestartProviderNext::Continue(result) => result,
                     RestartProviderNext::StaleFence => return Ok(Outcome::StaleFence),

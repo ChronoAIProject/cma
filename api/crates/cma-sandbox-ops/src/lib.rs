@@ -30,6 +30,8 @@ pub mod agent_worker {
     pub mod completion_lookup_rules;
     pub mod connection_recovery_progress;
     pub mod control_claim;
+    pub mod control_effect_rules;
+    pub mod control_effects;
     pub mod control_retry;
     pub mod control_retry_rules;
     pub mod create_completion;

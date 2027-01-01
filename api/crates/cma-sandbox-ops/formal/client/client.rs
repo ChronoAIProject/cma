@@ -1689,3 +1689,5 @@ mod outbox_debt_write_client;
 
 #[path = "outbox_debt_settlement_client.rs"]
 mod outbox_debt_settlement_client;
+
+mod agent_control_effect_client;

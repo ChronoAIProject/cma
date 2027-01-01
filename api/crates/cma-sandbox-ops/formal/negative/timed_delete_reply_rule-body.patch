@@ -1,0 +1,9 @@
+--- a/src/agent_worker/control_effect_rules.rs
++++ b/src/agent_worker/control_effect_rules.rs
+@@ -33,5 +33,5 @@
+         Some(Ok(receipt)) => Ok(Some(receipt)),
+         Some(Err(RestartProviderError::StaleFence)) => Err(DeletePurgeFailure::StaleFence),
+-        Some(Err(RestartProviderError::AccessRevoked)) => Err(DeletePurgeFailure::AccessRevoked),
++        Some(Err(RestartProviderError::AccessRevoked)) => Err(DeletePurgeFailure::StaleFence),
+         Some(Err(RestartProviderError::Other(error))) => Err(DeletePurgeFailure::Retryable(error)),
+         None => Ok(None),

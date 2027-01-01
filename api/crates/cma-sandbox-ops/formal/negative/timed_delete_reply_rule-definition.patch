@@ -1,0 +1,9 @@
+--- a/src/agent_worker/control_effect_rules_spec.rs
++++ b/src/agent_worker/control_effect_rules_spec.rs
+@@ -22,5 +22,5 @@
+         Ok(None) => observed.is_none(),
+         Err(DeletePurgeFailure::StaleFence) => observed == Some(Err(RestartProviderError::StaleFence)),
+-        Err(DeletePurgeFailure::AccessRevoked) => observed == Some(Err(RestartProviderError::AccessRevoked)),
++        Err(DeletePurgeFailure::AccessRevoked) => true,
+         Err(DeletePurgeFailure::Retryable(error)) =>
+             observed == Some(Err(RestartProviderError::Other(error))),

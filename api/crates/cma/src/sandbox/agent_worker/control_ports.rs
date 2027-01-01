@@ -11,7 +11,7 @@ use cma_operation_runner::fenced_timeout::{
     delete_agent::{execute_agent_delete, DeleteAgentPort},
     delete_agent_rules::DeletePurgeFailure,
     stop_agent::{execute_agent_stop, StopAgentPort},
-    stop_agent_rules::{StopDispatch, StopReply},
+    stop_agent_rules::StopDispatch,
 };
 use layer2_core::agent_ownership::TrackedLifecycleLease;
 use layer2_core::sandbox::{
@@ -28,6 +28,7 @@ use layer3_adapter::{
 use cma_sandbox_ops::agent_worker::{
     agent_control_dispatch::{dispatch_agent_control, AgentControlClaim, AgentControlDispatchPort},
     control_claim::{claim_agent_control, confirm_agent_control, NumberedAgentControl},
+    control_effects::{dispatch_timed_agent_delete, dispatch_timed_agent_stop},
     control_retry::{run_control_retry, ControlRetryConfig, ControlRetryPort},
     scoped_stop_delete::{ScopedStopDeletePort, ScopedStopDeleteTarget},
 };
@@ -52,23 +53,15 @@ impl StopAgentPort for StopAgentEffects<'_> {
 
     async fn dispatch(&self) -> StopDispatch<Self::Reply, Self::Retry> {
         let clock = || mongodb::bson::DateTime::now().timestamp_millis();
-        let result = tokio::select! {
-            biased;
-            _ = wait_for_control_custody_loss(self.tracked, self.admitted, &clock) => {
-                return StopDispatch::CustodyLost;
-            }
-            reply = tokio::time::timeout(
-                self.timeout,
-                self.worker.dependencies.adapter.stop_agent(&self.context.runtime, &self.request),
-            ) => reply,
-        };
-        StopDispatch::Reply(match result {
-            Ok(Ok(reply)) => StopReply::Accepted(reply),
-            Ok(Err(AdapterError::StaleFence { .. })) => StopReply::StaleFence,
-            Ok(Err(AdapterError::AccessRevoked)) => StopReply::AccessRevoked,
-            Ok(Err(error)) => StopReply::Failed(error),
-            Err(_) => StopReply::TimedOut,
-        })
+        dispatch_timed_agent_stop(
+            self.timeout,
+            wait_for_control_custody_loss(self.tracked, self.admitted, &clock),
+            self.worker
+                .dependencies
+                .adapter
+                .stop_agent(&self.context.runtime, &self.request),
+        )
+        .await
     }
 
     fn confirm_lease(&self) -> Result<Self::Lease, Self::Error> {
@@ -121,7 +114,7 @@ impl DeleteAgentPort for DeleteAgentEffects<'_> {
     type Error = ExecError;
 
     async fn purge(&self) -> Result<Option<Self::Receipt>, DeletePurgeFailure<Self::Retry>> {
-        match tokio::time::timeout(
+        dispatch_timed_agent_delete(
             self.timeout,
             self.worker
                 .dependencies
@@ -129,13 +122,6 @@ impl DeleteAgentPort for DeleteAgentEffects<'_> {
                 .purge_agent_slot(&self.context.runtime, &self.request),
         )
         .await
-        {
-            Ok(Ok(receipt)) => Ok(Some(receipt)),
-            Ok(Err(AdapterError::StaleFence { .. })) => Err(DeletePurgeFailure::StaleFence),
-            Ok(Err(AdapterError::AccessRevoked)) => Err(DeletePurgeFailure::AccessRevoked),
-            Ok(Err(error)) => Err(DeletePurgeFailure::Retryable(error)),
-            Err(_) => Ok(None),
-        }
     }
 
     async fn settle(&self, receipt: Self::Receipt) -> Result<Outcome, Self::Error> {
